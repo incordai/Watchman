@@ -174,6 +174,8 @@ import { Popover } from "../../../shared/ui/Popover";
 import { UsageLimitNotice } from "./UsageLimitNotice";
 import { UsageLimitAccountPicker } from "./UsageLimitAccountPicker";
 import { consumePlanCommand, PLAN_COMMAND } from "../model/plan";
+import { WhiteboardChip, WhiteboardMenuItem } from "../../whiteboard/ui/WhiteboardModeSwitch";
+import { sessionChat, useWhiteboardMode, whiteboardMode } from "../../whiteboard/model/whiteboardMode";
 import {
   consumeOperatorCommand,
   OPERATOR_COMMAND,
@@ -710,6 +712,9 @@ export function Composer({
   // Research combines with the modes above: it runs before the turn is sent.
   const [researchSelected, setResearchSelected] = useState(false);
   const researchAvailable = canResearch(harness);
+  // Whiteboard mode (whiteboard/model/whiteboardMode.ts): this session's own, kept; the Chat page has its own (plusMenu).
+  const whiteboardKey = sessionId && !plusMenu ? sessionChat(sessionId) : null;
+  const whiteboardOn = useWhiteboardMode(whiteboardKey);
   const [slash, setSlash] = useState<SlashToken | null>(null);
   const [skillActive, setSkillActive] = useState(0);
   const [creatingSkill, setCreatingSkill] = useState(false);
@@ -2555,6 +2560,16 @@ export function Composer({
                       ) : null}
                     </button>
                   ) : null}
+                  {whiteboardKey ? (
+                    <WhiteboardMenuItem
+                      on={whiteboardOn}
+                      onToggle={() => {
+                        whiteboardMode.set(whiteboardKey, !whiteboardOn);
+                        setPlusOpen(false);
+                        ref.current?.focus();
+                      }}
+                    />
+                  ) : null}
                 </Popover>
               ) : null}
             </div>
@@ -2595,6 +2610,15 @@ export function Composer({
                 onClear={() => {
                   setDraftSelected(false);
                   clearLeadingMode(DRAFT_COMMAND.name);
+                  ref.current?.focus();
+                }}
+              />
+            ) : null}
+            {!compact && whiteboardKey ? (
+              <WhiteboardChip
+                on={whiteboardOn}
+                onClear={() => {
+                  whiteboardMode.set(whiteboardKey, false);
                   ref.current?.focus();
                 }}
               />

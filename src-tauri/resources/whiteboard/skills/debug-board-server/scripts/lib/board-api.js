@@ -6,6 +6,8 @@
 //   GET  /reveal.mjs       the pure half of the drawing animation, imported by app.js (Watchman Whiteboard)
 //   GET  /brand.mjs        the page's own menu items and labels, no Excalidraw branding (Watchman Whiteboard)
 //   GET  /look.mjs         Watchman's theme and glass from the link's hash (Watchman Whiteboard)
+//   GET  /voice.mjs        how the page shows Watchman's voice character (Watchman Whiteboard)
+//   POST /api/voice        what Watchman's voice says, from Watchman's own window (Watchman Whiteboard, board-voice.js)
 //   GET  /api/stream       Server-Sent Events to one page (Token in the query, as EventSource has no headers)
 //                          events: hello, elements, files, role, job, signal, inbox, ping, bye
 //   POST /api/elements     changed elements from a page
@@ -20,12 +22,15 @@ const fs = require("fs");
 const path = require("path");
 const { AppError } = require("./app-error");
 const { sendJson, readBody, parseJsonBody, sameSecret, sendError } = require("./http-util");
+const { checkVoice, voiceOrigin, corsHeaders } = require("./board-voice");
 
 const PAGE_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
 const MAX_ELEMENTS_BYTES = 8 * 1024 * 1024;
 const MAX_JOB_BYTES = 32 * 1024 * 1024;
 // A few images at a time; each one is checked again in board-files.js.
 const MAX_FILES_BYTES = 40 * 1024 * 1024;
+// Watchman Whiteboard: one sentence of Watchman's voice, with the character's picture at most (board-voice.js).
+const MAX_VOICE_BYTES = 1024 * 1024;
 const KEEP_ALIVE_MS = 20000;
 // Watchman Whiteboard: a page that answered no ping for this long has gone (three pings missed).
 const STALE_MS = 3 * KEEP_ALIVE_MS;
@@ -118,10 +123,11 @@ function loadPageFiles(pageDir) {
   const reveal = fs.readFileSync(path.join(pageDir, "reveal.mjs"), "utf8");
   const brand = fs.readFileSync(path.join(pageDir, "brand.mjs"), "utf8");
   const look = fs.readFileSync(path.join(pageDir, "look.mjs"), "utf8");
+  const voice = fs.readFileSync(path.join(pageDir, "voice.mjs"), "utf8");
   const local = hasVendor(pageDir) ? localPage(original, fs.readFileSync(path.join(pageDir, "vendor", "importmap.json"), "utf8").trim()) : null;
   const html = local || original;
   const hash = crypto.createHash("sha256").update(importMapOf(html)).digest("base64");
-  return Object.freeze({ html, script, reveal, brand, look, csp: contentSecurityPolicy(hash, local ? "" : PAGE_ORIGIN) });
+  return Object.freeze({ html, script, reveal, brand, look, voice, csp: contentSecurityPolicy(hash, local ? "" : PAGE_ORIGIN) });
 }
 
 // A request from another web site has another Origin. Pages of this Server send their own.
@@ -230,6 +236,21 @@ function createBoardApi({
   async function route(req, res) {
     const url = new URL(req.url, "http://localhost");
     const key = `${req.method} ${url.pathname}`;
+    // Watchman Whiteboard: what Watchman's voice says (lib/board-voice.js). Watchman's own window is another origin,
+    // so it alone gets a CORS answer; it posts with the board's Token, as a page does.
+    if (url.pathname === "/api/voice") {
+      const allowed = voiceOrigin(req.headers.origin);
+      if (allowed) for (const [name, value] of Object.entries(corsHeaders(allowed))) res.setHeader(name, value);
+      if (req.method === "OPTIONS") {
+        res.writeHead(allowed ? 204 : 403);
+        return res.end();
+      }
+      if (req.method !== "POST" || (!allowed && !isSameOrigin(req))) throw new AppError("BadOrigin", 403, "request from another site");
+      const voice = checkVoice(await readPost(req, MAX_VOICE_BYTES));
+      onActivity();
+      hub.setVoice(voice);
+      return sendJson(res, 200, {});
+    }
     if (!isSameOrigin(req)) throw new AppError("BadOrigin", 403, "request from another site");
     // Watchman Whiteboard: the libraries the page loads, staged in page/vendor (see vendorFile).
     if (req.method === "GET" && url.pathname.startsWith("/vendor/")) {
@@ -255,6 +276,8 @@ function createBoardApi({
         return sendFile(res, "text/javascript", files.brand);
       case "GET /look.mjs":
         return sendFile(res, "text/javascript", files.look);
+      case "GET /voice.mjs":
+        return sendFile(res, "text/javascript", files.voice);
       case "GET /favicon.ico":
         res.writeHead(204);
         return res.end();

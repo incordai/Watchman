@@ -17,9 +17,11 @@ import {
   WelcomeScreen,
 } from "@excalidraw/excalidraw";
 // Watchman Whiteboard: the page's own menu and welcome screen, no Excalidraw branding (see ../../../UPSTREAM).
-import { HIDDEN_TEXTS, WELCOME, menuItems, rebrand } from "/brand.mjs";
+import { HIDDEN_TEXTS, WELCOME, menuItems, rebrand, sendLabel, signalLabel } from "/brand.mjs";
 // Watchman Whiteboard: Watchman's theme and glass, from the link's hash (see ../../../UPSTREAM).
 import { canvasBackground, firstAppState, HAND_TOOL, lookAppState, lookFromHash } from "/look.mjs";
+// Watchman Whiteboard: Watchman's voice character on the board (see ../../../UPSTREAM).
+import { VOICE_LINGER_MS, voiceView } from "/voice.mjs";
 // Watchman Whiteboard: the pure half of the drawing animation (see ../../../UPSTREAM).
 import {
   ANIMATION_MARK, REVEAL, SAY_EVENT, animationSpeed, asLinear, isAnimationTemp, outlinePoints, polylineAt,
@@ -52,12 +54,8 @@ const FIT_WAIT_MS = 3000;
 // Time for Excalidraw to finish the text after the editor loses focus.
 const BLUR_WAIT_MS = 50;
 const BLUR_TRIES = 20;
-// Every label is "Claude: <verb> <object>", so it is clear who does what (the owner's rule).
-const SIGNAL_TEXT = Object.freeze({
-  reading: "Claude: reading your text",
-  working: "Claude: working on it",
-  waiting: "Claude: waiting for you",
-});
+// Every label is "<agent>: <verb> <object>", so it is clear who does what (the owner's rule); the agent is the one
+// that sent the signal (status.agent), else a neutral word: brand.mjs signalLabel and sendLabel.
 // The glyphs of the palette (0.7.2, R-058). They follow gr-scheduler FR-029: one viewBox for all, stroke 2,
 // round caps and joins, no fill, currentColor. IC-53 (grip) and IC-75 (fold) are borrowed from gr-scheduler.
 const GLYPH = Object.freeze({
@@ -90,7 +88,7 @@ let flushTimer = null;
 let source = null;
 let lastStreamMs = 0;
 let reopenTimer = null;
-let status = { online: false, leader: false, signal: "none", unsent: 0, autoSend: false, join: [], idleStopAtMs: null };
+let status = { online: false, leader: false, signal: "none", agent: null, voice: null, unsent: 0, autoSend: false, join: [], idleStopAtMs: null };
 // A touch on the page keeps the Server running (0.6.1, FR-159): at most one report every ACTIVITY_MS,
 // and at once while the idle warning is shown.
 const ACTIVITY_MS = 20000;
@@ -326,7 +324,8 @@ function onHello(data) {
   const inbox = data.inbox || { unsent: 0, autoSend: false };
   const join = Array.isArray(data.join) ? data.join.filter((target) => target && typeof target.url === "string") : [];
   const idleStopAtMs = Number.isFinite(data.idleStopAtMs) ? data.idleStopAtMs : null;
-  setStatus({ ...status, online: true, leader: isLeader, signal: data.signal || "none", ...inbox, join, idleStopAtMs });
+  setStatus({ ...status, online: true, leader: isLeader, signal: data.signal || "none", agent: data.agent || null, ...inbox, join, idleStopAtMs });
+  setVoice(data.voice || null);
 }
 
 // Watchman Whiteboard: the board's Library is the board's, not this browser's (the Server keeps it in library.json and
@@ -1460,7 +1459,8 @@ function openStream() {
     setStatus({ ...status, online: true, leader: isLeader });
     if (isLeader) fixAnswerSizes();
   });
-  on("signal", (data) => setStatus({ ...status, signal: data.state }));
+  on("signal", (data) => setStatus({ ...status, signal: data.state, agent: data.agent || null }));
+  on("voice", setVoice);
   on("idle", (data) => setStatus({ ...status, idleStopAtMs: Number.isFinite(data.stopAtMs) ? data.stopAtMs : null }));
   on("inbox", (data) => setStatus({ ...status, unsent: data.unsent, autoSend: data.autoSend }));
   on("job", runJob);
@@ -1635,6 +1635,46 @@ function Glyph({ name, width = 2 }) {
   });
 }
 
+// Watchman Whiteboard: what Watchman's voice says now (hello, the `voice` event), for VoiceLayer. The palette, which
+// shows the rest of the status, is not rendered (see App), so the voice has its own listeners.
+const voiceListeners = new Set();
+function setVoice(voice) {
+  status = { ...status, voice };
+  for (const listener of voiceListeners) listener(voice);
+}
+
+// Rendered beside the board by App: the voice character while Watchman's voice speaks.
+function VoiceLayer() {
+  const [voice, update] = React.useState(status.voice);
+  React.useEffect(() => {
+    voiceListeners.add(update);
+    update(status.voice);
+    return () => voiceListeners.delete(update);
+  }, []);
+  return h(VoiceCharacter, { voice });
+}
+
+// Watchman Whiteboard: Watchman's voice character over the board's corner while it speaks (voice.mjs voiceView). It
+// stays VOICE_LINGER_MS after the voice stops, so it does not blink out between sentences.
+function VoiceCharacter({ voice }) {
+  const [view, setView] = React.useState(() => voiceView(voice));
+  React.useEffect(() => {
+    const next = voiceView(voice);
+    if (next.shown) {
+      setView(next);
+      return undefined;
+    }
+    const timer = setTimeout(() => setView(next), VOICE_LINGER_MS);
+    return () => clearTimeout(timer);
+  }, [voice]);
+  if (!view.shown) return null;
+  return h("div", { className: "wbv", role: "status", "aria-live": "polite", "aria-label": view.label },
+    view.picture ? h("img", { className: "wbv-face", src: view.picture, alt: "" }) : h("div", { className: "wbv-face wbv-mark" }),
+    h("div", { className: "wbv-words" },
+      view.name ? h("div", { className: "wbv-name" }, view.name) : null,
+      view.subtitle ? h("div", { className: "wbv-text" }, view.subtitle) : null));
+}
+
 // The palette (0.7.2, R-052 to R-058): one vertical column of glyph buttons at the right, under the Library
 // button (under the right column in the phone layout). It folds into one button and does not move.
 // Each full text is a tooltip at the left (data-tip) and the accessible name.
@@ -1661,16 +1701,15 @@ function Palette() {
   // R-054: while auto send is on, Send stays in its place, pale, and cannot be pressed.
   const sendTip = shown.autoSend
     ? "Send: off while auto send is on"
-    : shown.unsent > 0
-      ? `Send your text and drawings to Claude (Ctrl+Shift+Enter): ${shown.unsent} unsent`
-      : "Send to Claude (Ctrl+Shift+Enter): nothing new to send";
+    : sendLabel(shown.unsent, shown.agent);
   const autoTip = shown.autoSend
     ? "Auto send: on. Each text goes by itself, 1.5 s after you stop typing"
     : "Auto send: off. Press to send each text by itself, 1.5 s after you stop typing";
   const connection = shown.online ? (shown.leader ? "leader" : "member") : "off";
   // R-060 (0.7.3): while not connected, the Signal is old news; only the broken chain stays.
-  const activity = shown.online && SIGNAL_TEXT[shown.signal]
-    ? h("div", { className: `wbp-btn wbp-${shown.signal}`, role: "status", tabIndex: 0, ...tip(SIGNAL_TEXT[shown.signal]) },
+  const activityText = signalLabel(shown.signal, shown.agent);
+  const activity = shown.online && activityText
+    ? h("div", { className: `wbp-btn wbp-${shown.signal}`, role: "status", tabIndex: 0, ...tip(activityText) },
       h(Glyph, { name: shown.signal }))
     : null;
   return h("div", { className: "wbp", role: "toolbar", "aria-orientation": "vertical", "aria-label": "Watchman Whiteboard" },
@@ -1785,7 +1824,8 @@ function App() {
   // The canvas colour goes in the first scene too: Excalidraw calls excalidrawAPI before it loads its first scene,
   // and that load set the colour back to white (seen on the Mac: a see-through board painted solid white, which the
   // dark theme shows near-black). onChange then keeps it, so nothing later puts it back either.
-  return h(Excalidraw, {
+  // Watchman Whiteboard: beside the board, Watchman's voice character while it speaks (VoiceLayer).
+  return h(React.Fragment, null, h(Excalidraw, {
     excalidrawAPI: (value) => {
       if (api !== null) return;
       api = value;
@@ -1802,7 +1842,7 @@ function App() {
     name: "Watchman Whiteboard",
     onLibraryChange,
     ...(shownLook.theme ? { theme: shownLook.theme } : {}),
-  }, h(BoardMenu), h(BoardWelcome));
+  }, h(BoardMenu), h(BoardWelcome)), h(VoiceLayer));
 }
 
 window.addEventListener("keydown", onKeyDown, true);
@@ -1827,7 +1867,7 @@ window.addEventListener("wheel", reportActivity, { capture: true, passive: true 
 document.addEventListener("visibilitychange", reportVisibility);
 
 if (!token) {
-  showNotice("This page needs the full link that Claude Code showed you. It ends with #t= and a code.");
+  showNotice("This page needs the full link that Watchman showed you. It ends with #t= and a code.");
 } else {
   createRoot(document.getElementById("root")).render(h(App));
   watchBranding();

@@ -368,6 +368,7 @@ import {
   type ProjectReturnMemory,
 } from "../features/projects/model/projectReturn";
 import type { InstalledUpdate } from "./model/updateNotice";
+import { startBoardVoice } from "../features/whiteboard/model/voiceOnBoard";
 import {
   closeBusyWindow,
   closeCurrentWindow,
@@ -534,6 +535,9 @@ function Workspace({
     if (isWebClient()) return;
     void reportPastCrashes();
   }, []);
+  // Whiteboard mode: hands-free's voice character shows on the board while it speaks (whiteboard/model/voiceOnBoard.ts).
+  // The desktop window only: the board is a page on this computer.
+  useEffect(() => (isWebClient() ? undefined : startBoardVoice()), []);
   useEffect(() => {
     // Every named account's own folder gets Incord (`accountFolders.ts`): the
     // accounts added before this existed, and any whose folder was set up by an

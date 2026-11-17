@@ -28,6 +28,23 @@ const RENAMED = Object.freeze([["Mermaid to Excalidraw", "Mermaid to diagram"]])
 // items to Excalidraw's public library site.
 export const HIDDEN_TEXTS = Object.freeze(["Publish"]);
 
+// Who works on the board, in the page's labels (the owner's rule: nothing names one agent): the agent's own name when
+// the board knows it (the MCP server learns it from its client: board-hub.js setSignal), else this word.
+export const AGENT_FALLBACK = "Agent";
+
+const SIGNAL_WORDS = Object.freeze({ reading: "reading your text", working: "working on it", waiting: "waiting for you" });
+
+// "<agent>: <what it does>" for a signal, or null for none. Every label says who does what.
+export function signalLabel(state, agent) {
+  return SIGNAL_WORDS[state] ? `${agent || AGENT_FALLBACK}: ${SIGNAL_WORDS[state]}` : null;
+}
+
+// The Send button's tooltip.
+export function sendLabel(unsent, agent) {
+  const to = agent || "the agent";
+  return unsent > 0 ? `Send your text and drawings to ${to} (Ctrl+Shift+Enter): ${unsent} unsent` : `Send to ${to} (Ctrl+Shift+Enter): nothing new to send`;
+}
+
 // The text with Excalidraw's labels renamed, or null when nothing changes.
 export function rebrand(text) {
   let out = String(text);

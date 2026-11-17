@@ -17,6 +17,8 @@ import { STOPPED_MARK } from "../model/chatPrompt";
 import { sessionTopicId } from "../../memory/model/topicMemory";
 import { researchStatus, type ResearchProgress } from "../model/research";
 import { ResearchChip, ResearchMenuItem } from "./ChatResearch";
+import { WhiteboardChip, WhiteboardMenuItem } from "../../whiteboard/ui/WhiteboardModeSwitch";
+import { pageChat, setShownPageChat, useWhiteboardMode, whiteboardMode } from "../../whiteboard/model/whiteboardMode";
 import { usageTotal } from "../model/chatUsage";
 import {
   newReplyTurn,
@@ -168,6 +170,18 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
   // this chat only — a new or another chat asks again until the name is given.
   const profile = useUserProfile();
   const [profileDismissed, setProfileDismissed] = useState(false);
+  // Whiteboard mode (whiteboard/model/whiteboardMode.ts): per chat, kept; a chat not started yet keeps the choice
+  // here until its first message makes it.
+  const whiteboardKey = activeChatId ? pageChat(activeChatId) : null;
+  const storedWhiteboard = useWhiteboardMode(whiteboardKey);
+  const [newChatWhiteboard, setNewChatWhiteboard] = useState(false);
+  const whiteboardOn = whiteboardKey ? storedWhiteboard : newChatWhiteboard;
+  const setWhiteboard = (on: boolean) => (whiteboardKey ? whiteboardMode.set(whiteboardKey, on) : setNewChatWhiteboard(on));
+  // The voice on the board speaks for the chat shown here (whiteboard/model/voiceOnBoard.ts).
+  useEffect(() => {
+    setShownPageChat(whiteboardKey);
+    return () => setShownPageChat(null);
+  }, [whiteboardKey]);
   const plusMenu = (close: () => void) => (
     <>
       <ChatTargetMenu target={target} onChange={setTarget} close={close} />
@@ -178,12 +192,20 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
           close();
         }}
       />
+      <WhiteboardMenuItem
+        on={whiteboardOn}
+        onToggle={() => {
+          setWhiteboard(!whiteboardOn);
+          close();
+        }}
+      />
     </>
   );
   const plusChip = (
     <>
       <ChatTargetChip target={target} onClear={() => (talking ? closeChatTab(targetTab(talking)) : showTarget(null))} />
       <ResearchChip on={researchOn} onClear={() => setResearchOn(false)} />
+      <WhiteboardChip on={whiteboardOn} onClear={() => setWhiteboard(false)} />
     </>
   );
 
@@ -347,11 +369,18 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
     }
 
     let chat = activeChat;
+    // Fixed for this reply, as Research is.
+    const withWhiteboard = whiteboardOn;
     if (!chat) {
       const [next, created] = startChat(store.load(), text || attached[0]!.name, Date.now(), scope.idPrefix);
       reportStorage(store.save(next));
       chat = created;
       setActiveChatId(created.id);
+      // Whiteboard mode chosen before the chat began goes with the chat.
+      if (newChatWhiteboard) {
+        whiteboardMode.set(pageChat(created.id), true);
+        setNewChatWhiteboard(false);
+      }
     }
     const chatId = chat.id;
     const history = chat.messages;
@@ -472,6 +501,7 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
             memory,
             topic,
             withResearch,
+            whiteboard: withWhiteboard,
             signal: controller.signal,
           },
           hooks,

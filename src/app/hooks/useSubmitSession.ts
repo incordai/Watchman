@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { flushSync } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
+import { WHITEBOARD_MODE_ORIGIN, whiteboardMode, whiteboardTurnBlock } from "../../features/whiteboard/model/whiteboardMode";
 import {
   appendSteerUser,
   appendUser,
@@ -1560,6 +1561,13 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
             const cli = `${shellPath(await invoke<string>("app_cli_path"))} app`;
             tails.push({ start: sendText.length, origin: "automated:watchman_instructions" });
             sendText +=`\n\n<watchman_app>\nThe user's Operator command enables app access in this thread, including later turns without the command. You can start sessions, list and create project worktrees, choose a new session's checkout, read and continue other project sessions, save unsent drafts, organize session folders, and read or write saved notes through its local CLI. Run \`${cli} --help\` for exact commands and JSON fields, then use it as needed for the user's request. When reading another session, start with its latest two or three user/assistant exchanges. Request older exchanges with nextBefore or a larger excerpt only if needed. The CLI uses a session credential already in your environment; never print it. New sessions inherit this session's permission mode unless runtimeMode is set explicitly. For a new session with a draft, call sessions.start with its prompt and draft:true; do not submit a seed prompt. Sessions you start appear in the user's sidebar without opening; the user opens them when they want. Only set placement right or down, or reveal:true, when the user asks to see a session open or side by side. The returned ID can be used as besideSessionId to split its pane again or moved into a folder immediately. A normal sessions.start submits its prompt but returns after acceptance, so do not wait for that agent to finish before organizing it.\n</watchman_app>`;
+          }
+          // Whiteboard mode (whiteboard/model/whiteboardMode.ts): this chat answers on the board, with a short
+          // spoken summary; the same block for every agent, on every turn while the switch is on.
+          const whiteboardBlock = whiteboardTurnBlock(whiteboardMode, sessionId, Boolean(rawCommand));
+          if (whiteboardBlock) {
+            tails.push({ start: sendText.length, origin: WHITEBOARD_MODE_ORIGIN });
+            sendText += whiteboardBlock;
           }
           // Research mode: small models of this provider look things up on
           // the web first, outside the project; the findings ride along.

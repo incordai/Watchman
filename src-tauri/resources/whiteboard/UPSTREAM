@@ -116,3 +116,16 @@ Changes made by Incord AI, newest last:
   browser.openLocal as `cwd`; Watchman opens the tab in that folder's project, else in the Chat page's tabs.
   An older Watchman that refuses the field ("unknown field `cwd`") is asked again without it. Tests: a new
   case in test/unit/watchman-tab.test.js and the cwd asserts in it and in test/integration/mcp.test.js.
+- 2026-11-17: math and science tools (draw_math, check_math, draw_plot, draw_chart, draw_geometry,
+  draw_molecule, draw_chart3d) with their libraries staged by Watchman's build; see NOTICE and the tests
+  named in each commit (test/unit/board-math, math-check, board-plot, board-geometry, board-chem,
+  board-plot3d; test/integration/math, plot).
+- 2026-11-17: nothing on the page names one agent (the owner's rule). The MCP Server learns its client's
+  name at initialize (mcp-stdio.js onInitialize, mcp.js agentNameOf: Claude, Codex, agy) and sends it with
+  each signal; the hub passes it on (setSignal, hello); the page's labels say "<agent>: ..." else "Agent"
+  (brand.mjs signalLabel, sendLabel). Tests: test/unit/agent-name.test.js, test/integration/plot.test.js.
+- 2026-11-17: Watchman's voice character on the board (the owner: "the character with voice in hands-free
+  is also visible on the whiteboard"). New POST /api/voice (scripts/lib/board-voice.js: Watchman's own
+  origins only, with a CORS answer, and the Token), hub.setVoice and a `voice` event (also in hello), and
+  page/voice.mjs with app.js VoiceLayer: the character's picture, name and sentence over the board's lower
+  right corner while the voice speaks. Tests: test/unit/board-voice.test.js, test/integration/voice.test.js.

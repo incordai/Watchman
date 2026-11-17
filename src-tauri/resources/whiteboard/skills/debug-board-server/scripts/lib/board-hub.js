@@ -22,6 +22,8 @@ const { chooseOrigin } = require("./board-ops");
 const ANSWER_FONT_SIZE_PX = 20;
 
 const SIGNALS = Object.freeze(["none", "reading", "working", "waiting"]);
+// Watchman Whiteboard: an agent's name in the page's labels (Claude, Codex, agy, ...).
+const AGENT_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9 ._-]{0,23}$/;
 // Jobs that change the Board for the Agent (Operations, FR-087 to FR-099).
 // Watchman Whiteboard: math, the steps of draw_math (lib/board-math.js), each drawn by the page as a PNG image.
 // picture: a 3D chart the page draws with its staged Plotly (lib/board-plot3d.js), one PNG image.
@@ -70,6 +72,11 @@ function createBoardHub({
   let current = null;
   let nextJobId = 1;
   let signal = "none";
+  // Watchman Whiteboard: the agent that sent the signal (setSignal), or null.
+  let signalAgent = null;
+  // Watchman Whiteboard: what Watchman's voice is saying (setVoice, lib/board-voice.js); the picture is kept for the
+  // sentences that come without it.
+  let voice = Object.freeze({ speaking: false, text: "", name: "", picture: null });
   // What the Send button shows on every page (FR-071, FR-074).
   let inbox = Object.freeze({ unsent: 0, autoSend: false });
 
@@ -229,7 +236,7 @@ function createBoardHub({
     pages.set(pageId, { send, editingId: null, visible: visible !== false, seenAtMs: now() });
     const isLeader = leaderId() === pageId;
     // Watchman Whiteboard: `library` is the board's Library (board-library.js), which the page shows as its own.
-    send("hello", { pageId, leader: isLeader, signal, inbox, elements: [...elements.values()], files: [...files.values()], join: joinTargets(), idleStopAtMs: idleStopAtMs(), library: library() });
+    send("hello", { pageId, leader: isLeader, signal, agent: signalAgent, voice, inbox, elements: [...elements.values()], files: [...files.values()], join: joinTargets(), idleStopAtMs: idleStopAtMs(), library: library() });
     events.emit({ event: "PageJoined", pageCount: pages.size });
     announceLeader(before, pageId);
     pump();
@@ -470,12 +477,26 @@ function createBoardHub({
     broadcast("idle", { stopAtMs });
   }
 
+  // Watchman Whiteboard: `agent` is the name of the agent that sent the signal (the MCP server's client: Claude,
+  // Codex, agy), which the page puts in its labels; anything that is not a short name is dropped.
   // @purity non-pure
-  function setSignal(state) {
+  function setSignal(state, agent = signalAgent) {
     if (!SIGNALS.includes(state)) throw new AppError("InvalidSignal", 400, `signal must be one of ${SIGNALS.join(", ")}`);
-    if (state === signal) return;
+    const name = typeof agent === "string" && AGENT_NAME_PATTERN.test(agent) ? agent : null;
+    if (state === signal && name === signalAgent) return;
     signal = state;
-    broadcast("signal", { state });
+    signalAgent = name;
+    broadcast("signal", { state, agent: name });
+  }
+
+  // Watchman Whiteboard: Watchman's voice is saying `next.text` (checked by board-voice.js checkVoice); every page
+  // draws its character (page/voice.mjs).
+  // @purity non-pure
+  function setVoice(next) {
+    voice = Object.freeze({
+      speaking: next.speaking, text: next.text, name: next.name, picture: next.picture !== undefined ? next.picture : voice.picture,
+    });
+    broadcast("voice", voice);
   }
 
   // @purity non-pure
@@ -503,6 +524,7 @@ function createBoardHub({
     applyServerChanges,
     finishJob,
     setSignal,
+    setVoice,
     setIdleWarning,
     setLibrary,
     boardCleared,

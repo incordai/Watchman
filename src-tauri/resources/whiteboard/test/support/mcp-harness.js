@@ -163,6 +163,7 @@ async function boardWithPage(name, port) {
   return {
     mcp,
     page,
+    token,
     async close() {
       page.close();
       await mcp.tool("close_board").catch(() => {});

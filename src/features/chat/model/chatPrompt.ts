@@ -1,6 +1,7 @@
 import type { PlainTurn } from "../../../integrations/harness/core/registry";
 import { modelText } from "./chatFiles";
 import type { ChatMessage } from "./chatStore";
+import { whiteboardModeInstructions } from "../../whiteboard/model/whiteboardMode";
 
 /*
  * The one prompt a reply is made from. The model runs isolated (no session
@@ -482,6 +483,8 @@ export function buildChatPrompt(opts: {
   newsBlock?: string;
   /** How much of the conversation to send back; HISTORY_CHARS unless the model's prompt is small. */
   historyChars?: number;
+  /** The chat is in Whiteboard mode (whiteboard/model/whiteboardMode.ts): the agent answers on the board. */
+  whiteboard?: boolean;
 }): string {
   const parts = [preamble(opts.agentTools === true, opts.newsSource === true), MARKDOWN_FORMAT];
   if (opts.tools?.trim()) parts.push(opts.tools.trim());
@@ -516,6 +519,8 @@ export function buildChatPrompt(opts: {
     );
   }
   if (opts.newsBlock?.trim()) parts.push(opts.newsBlock.trim());
+  // The same block a project chat's turn gets (app/hooks/useSubmitSession.ts), for every agent alike.
+  if (opts.whiteboard) parts.push(whiteboardModeInstructions());
   parts.push(`User: ${opts.message.trim()}\n\nReply as the Assistant.`);
   return parts.join("\n\n");
 }
