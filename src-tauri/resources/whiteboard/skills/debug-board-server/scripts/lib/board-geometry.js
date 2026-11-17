@@ -327,10 +327,11 @@ function buildGeometry(spec, prefix) {
       ...(style.arrow ? { startArrowhead: null, endArrowhead: "arrow" } : {}),
     };
   };
-  const textAt = (key, [x, y], text, size = 18, color = POINT_COLOR) => ({
-    type: "text", id: id(key), x: round(x), y: round(y), text: String(text), fontSize: size, fontFamily: 6, strokeColor: color,
+  const textAt = (key, [x, y], text, size = 18, color = POINT_COLOR, font = 6) => ({
+    type: "text", id: id(key), x: round(x), y: round(y), text: String(text), fontSize: size, fontFamily: font, strokeColor: color,
   });
-  if (spec.title) out.push(textAt("title", [VIEW.margin, 4], spec.title, 24, POINT_COLOR));
+  // The title in the board's hand-written font, as draw_plot's and draw_chart's.
+  if (spec.title) out.push(textAt("title", [VIEW.margin, 4], spec.title, 24, POINT_COLOR, 5));
   if (spec.axes) {
     const xt = niceTicks(box.x0, box.x1, 10);
     const yt = niceTicks(box.y0, box.y1, 8);
@@ -401,7 +402,9 @@ function buildGeometry(spec, prefix) {
       if (object.label !== undefined) {
         const text = object.label === "degrees" ? `${short(item.degrees)}°` : String(object.label).slice(0, 30);
         const middle = unit(add(u, v));
-        const at = [vx + middle[0] * (radius + 18) - text.length * 4.5, vy + middle[1] * (radius + 18) - 10];
+        // A narrow angle has little room between its arms: its label goes further out.
+        const distance = radius + 18 + (item.degrees < 45 ? 34 : 0);
+        const at = [vx + middle[0] * distance - text.length * 4.5, vy + middle[1] * distance - 10];
         out.push(textAt(`${name}-label`, at, text, 16, color));
       }
     } else if (item.kind === "text") {
@@ -409,6 +412,9 @@ function buildGeometry(spec, prefix) {
       out.push(textAt(name, [x + 8, y + 6], item.text, 18, colorOf(object.color, POINT_COLOR)));
     }
   }
+  // A point's name goes on the side away from the middle of the drawing, so it is outside the figure.
+  const middle = points.length > 0
+    ? mul(points.reduce((sum, [, item]) => add(sum, px(item.p)), [0, 0]), 1 / points.length) : [0, 0];
   for (const [name, item] of points) {
     const [x, y] = px(item.p);
     const color = colorOf(item.object && item.object.color, POINT_COLOR);
@@ -418,7 +424,10 @@ function buildGeometry(spec, prefix) {
     });
     const label = typeof item.label === "string" && item.label ? item.label.slice(0, 30) : name;
     if (item.object && item.object.hideLabel === true) continue;
-    out.push(textAt(`${name}-label`, [x + 7, y - 26], label, 18, color));
+    const away = sub([x, y], middle);
+    const [dx, dy] = len(away) < 20 ? [0.6, -0.8] : unit(away);
+    const width = label.length * 10;
+    out.push(textAt(`${name}-label`, [x + dx * 18 - width / 2, y + dy * 18 - 12], label, 18, color));
   }
   return { skeletons: out, measures: measures.join("; ") };
 }

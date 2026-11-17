@@ -408,6 +408,8 @@ function buildFunctionPlot(spec, math, prefix) {
   }
   const scale = scaleOf(xRange, yRange);
   const skeletons = axesOf(prefix, scale, spec, { grid: spec.grid !== false });
+  // Labels already placed, so the next one moves down until it is clear of them all.
+  const placed = [];
   sampled.forEach((s, i) => {
     const color = colorOf(functions[i].color, i);
     const lines = curveLines(`${prefix}-f${i + 1}`, piecesOf(s.values, scale), color);
@@ -417,7 +419,11 @@ function buildFunctionPlot(spec, math, prefix) {
       const [ex, ey] = [last.x + last.points[last.points.length - 1][0], last.y + last.points[last.points.length - 1][1]];
       const width = textWidth(s.label, 16);
       const x = ex + 8 + width > PLOT_BOX.left + PLOT_BOX.width + 60 ? ex - 8 - width : ex + 8;
-      skeletons.push(textOf(`${prefix}-f${i + 1}-label`, x, Math.max(PLOT_BOX.top, ey - 22), s.label, { size: 16, color }));
+      let y = Math.max(PLOT_BOX.top, ey - 22);
+      const hits = (box) => placed.some((p) => box.x < p.x + p.w && p.x < box.x + box.w && box.y < p.y + 22 && p.y < box.y + 22);
+      for (let tries = 0; tries < 20 && hits({ x, y, w: width }); tries += 1) y += 22;
+      placed.push({ x, y, w: width });
+      skeletons.push(textOf(`${prefix}-f${i + 1}-label`, x, y, s.label, { size: 16, color }));
     }
   });
   (spec.points || []).forEach((point, i) => {
