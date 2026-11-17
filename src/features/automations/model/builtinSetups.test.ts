@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   ENGINE_HARNESSES,
   engineAgent,
+  engineAuditor,
   findBuiltinSetup,
   forgetBuiltinSetup,
   harnessForAgent,
@@ -14,6 +15,7 @@ import {
   updateBuiltinKind,
   type BuiltinSetup,
 } from "./builtinSetups";
+import { parseAudit } from "../../memory/model/backgroundAgents";
 
 const proxy = (project: string): BuiltinSetup => ({
   kind: "proxy",
@@ -188,5 +190,46 @@ describe("the list from the engine", () => {
       model: "claude:sonnet-5",
       modelSettings: { effort: "low" },
     });
+  });
+});
+
+/*
+ * THE ENGINE'S OWN LISTS ARE THE SOURCE (the owner, 2026-11-17: every project is added to the auditor and the
+ * proxy, OFF, and the owner turns each on). The engine adds each registered project as a paused audit folder and a
+ * paused proxy brief, and answers which agent and model the auditor runs on (`resolved`), since a blank choice is
+ * automatic there. This machine's records add only what an older engine cannot say.
+ */
+describe("the engine's projects, added off", () => {
+  const engineAdded = parseAudit({
+    settings: { enabled: true, folders: ["D:/shop"], paused_folders: ["D:/shop"], agent: "", audit_model: "" },
+    resolved: { agent: "codex", model: "gpt-6-sol" },
+  });
+
+  // Fails if a project the engine added does not show, or shows switched on.
+  it("shows an engine-added project with both switches off", () => {
+    const rows = mergeEngineSetups([], {
+      proxy: { projects: [{ project: "D:/shop", on: false, trigger: "Off", agent: "claude", model: "" }] },
+      auditor: engineAuditor(engineAdded),
+      jobs: null,
+    });
+    expect(rows.map((r) => `${r.kind}:${r.project}:${r.enabled}`)).toEqual(["proxy:D:/shop:false", "auditor:D:/shop:false"]);
+  });
+
+  // Fails if the auditor row shows a model the engine does not run (a blank read as the first harness's default,
+  // or a stale record of this machine) instead of the engine's resolved agent and model.
+  it("shows the auditor's resolved agent and model, read-only, over a local record", () => {
+    expect(engineAdded.resolved).toEqual({ agent: "codex", model: "gpt-6-sol" });
+    const stale: BuiltinSetup = { ...proxy("D:/shop"), kind: "auditor", harness: "claude", model: "claude:opus" };
+    const [row] = mergeEngineSetups([stale], { proxy: null, auditor: engineAuditor(engineAdded), jobs: null }).filter(
+      (r) => r.kind === "auditor",
+    );
+    expect(row).toMatchObject({ harness: "codex", model: "gpt-6-sol" });
+  });
+
+  // Fails if an older engine, which sends no `resolved`, loses the agent and model it stores.
+  it("falls back to the stored agent and model from an older engine", () => {
+    const older = parseAudit({ settings: { enabled: true, folders: ["D:/a"], agent: "claude", audit_model: "opus" } });
+    expect(older.resolved).toBeNull();
+    expect(engineAuditor(older)).toMatchObject({ agent: "claude", model: "opus", resolved: false });
   });
 });
