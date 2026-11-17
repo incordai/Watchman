@@ -92,3 +92,16 @@ Changes made by Incord AI, newest last:
   way, wait up to 8 s (GRWB_PAGE_WAIT_MS) for its page, then run once, else NoPage "no page is open,
   and none connected within 8 s" (mcp.js ensurePage). Tests: new cases in test/unit/board-hub.test.js,
   test/integration/server.test.js and test/integration/mcp.test.js.
+- 2026-11-17: one board; a new drawing keeps the old one in the board's Library (the owner's choice).
+  New scripts/lib/board-library.js. The Library is the board's, not one browser's: <data>/library.json
+  (newest first, at most 100 items), sent in hello and in a `library` event, and a person's own library
+  edits come back through POST /api/library (checkLibrary) and go to the other pages (app.js
+  applyLibrary, onLibraryChange; board-hub.js setLibrary). The MCP Server names its agent session on
+  every draw (drawer) and the three draw tools take an optional fresh. The rule (newDrawingDue): a
+  drawing by another agent than the one whose drawing is on the board is new; the same agent's next
+  drawing adds to its own; fresh=true starts anew, fresh=false adds; arrows bound to shapes on the board
+  add; a request with no drawer (client.js) adds, as before. Before a new drawing the Server (a page must
+  be there) puts the board's live elements into the Library as one item named "YYYY-MM-DD HH:MM <first
+  text from the top left>" (UTC), then deletes them all as one Operation "clear" that undo takes back
+  (BoardCleared), then draws. Tests: test/unit/board-library.test.js, a new case in
+  test/integration/server.test.js and in test/integration/mcp.test.js.

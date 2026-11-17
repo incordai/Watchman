@@ -34,6 +34,9 @@ const { toExcalidrawFile, exportFileName } = require("./lib/excalidraw-file");
 const { lanAddresses, lanInterfaces, boardUrls, joinTargets } = require("./lib/lan");
 const { createCaHttpServer, defaultRouteAddress } = require("./lib/ca-http");
 const { AppError } = require("./lib/app-error");
+const {
+  newDrawingDue, libraryItemOf, addToLibrary, checkLibrary, checkDrawer, loadLibrary, saveLibrary,
+} = require("./lib/board-library");
 
 const SKILL_DIR = path.resolve(__dirname, "..");
 const PAGE_DIR = path.join(SKILL_DIR, "page");
@@ -129,6 +132,12 @@ async function main() {
   const loadedFiles = addFiles(files, loadFiles(paths.files));
   for (const bad of loadedFiles.rejected) events.emit({ event: "FileRejected", id: bad.id, reason: bad.reason });
 
+  // Watchman Whiteboard: the board's Library (lib/board-library.js), and the agent whose drawing is on the board now
+  // (the `drawer` of the last draw or mermaid that named one; null after a restart or a clear).
+  const libraryPath = path.join(config.dataDir, "library.json");
+  let library = loadLibrary(libraryPath);
+  let currentDrawer = null;
+
   // When the Server first got each Element, so added texts can be listed in the order they were written.
   const firstSeenMs = new Map();
   // The Board at the last Send (FR-076). Kept on disk, so a restart does not lose what is not sent yet.
@@ -174,6 +183,8 @@ async function main() {
   const hub = createBoardHub({
     elements, events, clock, jobTimeoutMs: config.jobTimeoutMs, gapPx: config.answerGapPx, indentPx: config.answerIndentPx,
     idleStopAtMs: () => idle.warningStopAtMs(),
+    // Watchman Whiteboard: the board's Library, in every page's hello.
+    library: () => library,
     // The LAN Board URLs for the "Join from another device" button (FR-154). `urls` is set before any page joins.
     joinTargets: () => join,
     onBoardChanged: (changed) => {
@@ -278,14 +289,60 @@ async function main() {
   // @purity non-pure
   function draw(body) {
     const checked = checkDraw(body, elements, config.maxTextChars);
+    const drawer = startNewDrawing(body, checked.boardTargets.length > 0);
     const job = { kind: "draw", elements: checked.skeletons, at: checked.at, boardTargets: checked.boardTargets, reused: checked.reused };
-    return runOperation(withSay(job, body));
+    return drawnBy(drawer, runOperation(withSay(job, body)));
   }
 
   // @purity non-pure
   function mermaid(body) {
     const checked = checkMermaid(body);
-    return runOperation(withSay({ kind: "mermaid", source: checked.source, at: checked.at }, body));
+    const drawer = startNewDrawing(body, false);
+    return drawnBy(drawer, runOperation(withSay({ kind: "mermaid", source: checked.source, at: checked.at }, body)));
+  }
+
+  // Watchman Whiteboard (the owner, 2026-11-17): before a NEW drawing (lib/board-library.js newDrawingDue: another
+  // agent's, or fresh=true), the drawing on the board goes into the board's Library and the board is cleared, as one
+  // Operation that undo takes back; a board with nothing on it has nothing to keep. A page must be there first (the
+  // drawing needs it), so a NoPage changes nothing. Returns the request's drawer. Called by draw and mermaid.
+  // @purity non-pure
+  function startNewDrawing(body, buildsOnBoard) {
+    const drawer = checkDrawer(body && body.drawer);
+    const fresh = body && typeof body.fresh === "boolean" ? body.fresh : null;
+    if (!newDrawingDue({ drawer, currentDrawer, fresh, buildsOnBoard })) return drawer;
+    const live = [...elements.values()].filter((element) => !element.isDeleted);
+    if (live.length === 0) return drawer;
+    if (hub.pageCount() === 0) throw new AppError("NoPage", 503, "no page is open; open the Board URL in a browser");
+    const item = libraryItemOf(live, Date.now());
+    setLibrary(addToLibrary(library, item), null);
+    const plan = planDelete(elements, { all: true, confirm: true }, hub.editingIds(), Date.now(), newNonce);
+    const opId = operationLog.reserveOpId();
+    applyOperationElements(opId, "clear", plan.changed, true);
+    events.emit({ event: "BoardCleared", opId, count: plan.count, libraryItem: item.id });
+    currentDrawer = null;
+    return drawer;
+  }
+
+  // The drawing of `drawer` is on the board once its Job is done (THE RULE in lib/board-library.js).
+  // @purity non-pure
+  function drawnBy(drawer, done) {
+    return done.then((result) => {
+      if (drawer) currentDrawer = drawer;
+      return result;
+    });
+  }
+
+  // Watchman Whiteboard: the board's Library is now `items`: kept in library.json and sent to every page but
+  // `exceptPageId` (the page that sent it). Called by startNewDrawing and the page's POST /api/library (board-api.js).
+  // @purity non-pure
+  function setLibrary(items, exceptPageId) {
+    library = items;
+    try {
+      saveLibrary(libraryPath, library);
+    } catch (error) {
+      events.emit({ event: "SaveFailed", message: hide(`cannot save the library: ${error && error.message}`) });
+    }
+    hub.setLibrary(library, exceptPageId);
   }
 
   // Watchman Whiteboard: the narration (say) of a drawing goes with its Job to the page.
@@ -428,6 +485,8 @@ async function main() {
     onActivity: () => idle.touch(),
     // Watchman Whiteboard: a page dropped because it stopped answering pings.
     onPageStale: () => events.emit({ event: "PageStale", pageCount: hub.pageCount() }),
+    // Watchman Whiteboard: a person changed the board's Library on a page (POST /api/library).
+    onLibrary: (pageId, items) => setLibrary(checkLibrary(items), pageId),
   });
 
   // Watchman Whiteboard (Mac, 2026-11-17: open_board counted a page that had gone): pings every page, drops the ones

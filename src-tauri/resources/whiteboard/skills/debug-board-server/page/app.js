@@ -322,10 +322,33 @@ function onHello(data) {
   sendNewFiles();
   if (firstHello) fitWhenSized(Date.now());
   firstHello = false;
+  applyLibrary(data.library || []);
   const inbox = data.inbox || { unsent: 0, autoSend: false };
   const join = Array.isArray(data.join) ? data.join.filter((target) => target && typeof target.url === "string") : [];
   const idleStopAtMs = Number.isFinite(data.idleStopAtMs) ? data.idleStopAtMs : null;
   setStatus({ ...status, online: true, leader: isLeader, signal: data.signal || "none", ...inbox, join, idleStopAtMs });
+}
+
+// Watchman Whiteboard: the board's Library is the board's, not this browser's (the Server keeps it in library.json and
+// sends it in hello and in `library` events; a new drawing by another agent puts the old one there,
+// scripts/lib/board-library.js). The page shows it as Excalidraw's library, and sends a person's own library changes
+// back (POST /api/library) once it has the board's, never an empty one from before hello.
+let libraryReady = false;
+let shownLibrary = "";
+
+function applyLibrary(items) {
+  if (api === null || !Array.isArray(items)) return;
+  shownLibrary = JSON.stringify(items);
+  libraryReady = true;
+  Promise.resolve(api.updateLibrary({ libraryItems: items, merge: false })).catch(() => {});
+}
+
+function onLibraryChange(items) {
+  if (!libraryReady || !Array.isArray(items)) return;
+  const json = JSON.stringify(items);
+  if (json === shownLibrary) return;
+  shownLibrary = json;
+  post("/api/library", { items }).catch(() => {});
 }
 
 // A timer, not requestAnimationFrame: animation frames stop while the page is not drawn
@@ -1222,6 +1245,7 @@ function openStream() {
   // stops counting, and the agents open the board again instead of drawing for no one).
   on("ping", () => post("/api/pong", {}).catch(() => {}));
   on("elements", (data) => applyRemote(data.elements, true));
+  on("library", (data) => applyLibrary(data.items));
   on("files", (data) => applyRemoteFiles(data.files));
   on("role", (data) => {
     isLeader = data.leader;
@@ -1561,6 +1585,7 @@ function App() {
       if (api !== null && background !== null && appState.viewBackgroundColor !== background) applyLook();
     },
     name: "Watchman Whiteboard",
+    onLibraryChange,
     ...(shownLook.theme ? { theme: shownLook.theme } : {}),
   }, h(BoardMenu), h(BoardWelcome));
 }

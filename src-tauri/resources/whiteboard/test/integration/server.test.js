@@ -271,6 +271,41 @@ test("image files go to the other pages, are saved, and come back after a restar
   }
 });
 
+// Watchman Whiteboard: the board's Library lives on the board, not in one browser: what a person keeps in it on one
+// page reaches the other pages, a page that opens later gets it, and it outlives a restart (library.json). Fails if
+// the Library stays in one page, is lost on a restart, or a bad list is taken.
+test("the board's Library goes to every page and is kept on disk", async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "wbc-library-"));
+  const logPath = path.join(dataDir, "server.log");
+  let server = await startServer(dataDir, logPath);
+  try {
+    const token = fs.readFileSync(path.join(dataDir, "token.txt"), "utf8").trim();
+    const first = openPage(token, "pageLIBR0001");
+    const second = openPage(token, "pageLIBR0002");
+    await until(() => first.find("hello") && second.find("hello"), 5000, "hello");
+    assert.deepEqual(first.find("hello").data.library, []);
+    const items = [{ id: "own1", status: "unpublished", created: 5, name: "kept", elements: [textElement("k1", "kept")] }];
+    assert.equal((await first.post("/api/library", { items })).status, 200);
+    const got = await until(() => second.find("library"), 5000, "the Library on the other page");
+    assert.deepEqual(got.data.items, items);
+    assert.equal(first.received.some((m) => m.type === "library"), false, "the sender does not get it back");
+    assert.equal((await first.post("/api/library", { items: [{ id: "" }] })).status, 400, "a bad list is refused");
+    first.close();
+    second.close();
+    await call(CONTROL_PORT, "POST", "/v1/stop");
+    await server.exited;
+    server = await startServer(dataDir, logPath);
+    const later = openPage(token, "pageLIBR0003");
+    await until(() => later.find("hello"), 5000, "hello after the restart");
+    assert.deepEqual(later.find("hello").data.library, items);
+    later.close();
+    await call(CONTROL_PORT, "POST", "/v1/stop");
+    await server.exited;
+  } finally {
+    server.child.kill();
+  }
+});
+
 // Watchman Whiteboard (Mac, 2026-11-17): open_board counted a page that had gone (pages=1), opened no tab, and the
 // next draw failed with NoPage. A page counts only while its stream is open and it answers the board's pings:
 // POST /v1/pages/probe pings every page and drops the ones that do not answer, and a closed stream stops counting.

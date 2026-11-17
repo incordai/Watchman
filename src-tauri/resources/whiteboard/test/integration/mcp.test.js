@@ -563,6 +563,78 @@ test("a draw with no page opens the board, waits for the page, and draws", async
   assert.equal(await mcp.exited, 0);
 });
 
+// Watchman Whiteboard (the owner, 2026-11-17): one board; a NEW drawing first saves the drawing on the board into the
+// board's Library (named with its date and a short title from its text), clears the board, and draws on a clean one.
+// The rule (board-library.js newDrawingDue): a drawing by another agent is new; the same agent's next drawing adds to
+// its own; fresh=true/false says it outright. Fails if another agent's drawing lands on the old one, the old one is
+// lost instead of kept in the Library, or an agent adding to its own drawing wipes it.
+test("a new drawing by another agent keeps the old one in the Library and starts on a clean board", async () => {
+  const token = "LIBTOKENabcdefghijklmn";
+  const port = PORT + 12;
+  const pluginData = boardData("wbc-mcp-lib-", token);
+  const env = {
+    CLAUDE_PLUGIN_DATA: pluginData, GRWB_OPEN_BROWSER: "0",
+    GRWB_CONTROL_PORT: String(CONTROL_PORT + 12), GRWB_BOARD_PORT: String(port),
+  };
+  const claude = startMcp(env);
+  const codex = startMcp(env);
+  let page = null;
+  const answerDraw = (kind) => page.answer(kind, (job) => (kind === "mermaid"
+    ? [el(`m${job.jobId}`, { type: "text", text: "Server and client", x: job.x, y: job.y })]
+    : job.elements.map((s) => el(s.id, { type: "text", text: (s.label && s.label.text) || s.text || "", x: job.x + s.x, y: job.y + s.y }))));
+  const ids = async (agent) => textOf(await agent.tool("read_board", { fields: ["id"] })).split("\n").slice(2);
+  const libraries = () => page.received.filter((m) => m.type === "library").map((m) => m.data.items);
+  try {
+    for (const agent of [claude, codex]) {
+      await agent.rpc("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "t", version: "1" } });
+    }
+    await claude.tool("open_board");
+    page = openPage(token, "pageLIB00001", { port });
+    await until(() => page.find("hello"), 5000, "hello");
+    assert.deepEqual(page.find("hello").data.library, [], "the page gets the board's Library, empty at first");
+
+    // Claude draws, then adds to its own drawing: nothing is cleared, nothing goes to the Library.
+    const first = claude.tool("draw_table", { rows: [["Login flow", "sign in"]] });
+    await answerDraw("draw");
+    assert.match(textOf(await first), /^ok op=\d+ kind=table/);
+    const more = claude.tool("draw_table", { rows: [["More", "rows"]] });
+    await answerDraw("draw");
+    assert.match(textOf(await more), /^ok op=\d+ kind=table/);
+    assert.equal((await ids(claude)).length, 4, "both of Claude's tables are on the board");
+    assert.deepEqual(libraries(), [], "adding to one's own drawing keeps nothing aside");
+
+    // Codex draws something new: Claude's drawing goes into the Library, the board is cleared, Codex draws on it.
+    const second = codex.tool("draw_mermaid", { source: "graph LR\n  S-->C" });
+    await answerDraw("mermaid");
+    assert.match(textOf(await second), /^ok op=\d+ kind=mermaid/);
+    const saved = await until(() => libraries().at(-1), 5000, "the Library on the page");
+    assert.equal(saved.length, 1);
+    assert.match(saved[0].name, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} Login flow$/, "the date and the first text, top left");
+    assert.equal(saved[0].elements.length, 4, "the whole old drawing");
+    assert.deepEqual(await ids(codex), ["m3"], "Codex's drawing is alone on the board");
+    const stored = JSON.parse(fs.readFileSync(path.join(pluginData, "board", "library.json"), "utf8"));
+    assert.equal(stored.items.length, 1, "the Library is kept on disk");
+
+    // Claude again (another agent than the board's last): new again. fresh=true makes the same agent start anew too.
+    const third = claude.tool("draw_mermaid", { source: "graph LR\n  A-->B", fresh: true });
+    await answerDraw("mermaid");
+    assert.match(textOf(await third), /^ok op=\d+ kind=mermaid/);
+    await until(() => libraries().at(-1).length === 2, 5000, "the second Library item");
+    assert.match(libraries().at(-1)[0].name, /Server and client$/, "the newest first");
+    const again = claude.tool("draw_mermaid", { source: "graph LR\n  A-->C", fresh: true });
+    await answerDraw("mermaid");
+    await again;
+    await until(() => libraries().at(-1).length === 3, 5000, "fresh=true keeps the agent's own drawing aside too");
+    assert.equal((await ids(claude)).length, 1);
+  } finally {
+    if (page) page.close();
+    await claude.tool("close_board").catch(() => {});
+    for (const agent of [claude, codex]) agent.child.stdin.end();
+  }
+  assert.equal(await claude.exited, 0);
+  assert.equal(await codex.exited, 0);
+});
+
 // Watchman Whiteboard: when the board cannot be brought up (no browser may open here), the draw still fails, and
 // says plainly that no page came, and what to do.
 test("a draw that still finds no page says so plainly", async () => {

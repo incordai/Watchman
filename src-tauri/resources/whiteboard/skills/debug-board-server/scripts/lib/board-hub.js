@@ -48,6 +48,7 @@ function isAnswerElement(element) {
 function createBoardHub({
   elements, events, clock, jobTimeoutMs, gapPx, indentPx = 0, onBoardChanged, onAnswerWritten = () => {},
   files = new Map(), onFilesAdded = () => {}, applyOperation = null, joinTargets = () => [], idleStopAtMs = () => null,
+  library = () => [],
 }) {
   // pageId -> { send(type, data), editingId, visible, seenAtMs }. A Map keeps the order in which pages joined.
   const pages = new Map();
@@ -215,7 +216,8 @@ function createBoardHub({
     const before = leaderId();
     pages.set(pageId, { send, editingId: null, visible: visible !== false, seenAtMs: now() });
     const isLeader = leaderId() === pageId;
-    send("hello", { pageId, leader: isLeader, signal, inbox, elements: [...elements.values()], files: [...files.values()], join: joinTargets(), idleStopAtMs: idleStopAtMs() });
+    // Watchman Whiteboard: `library` is the board's Library (board-library.js), which the page shows as its own.
+    send("hello", { pageId, leader: isLeader, signal, inbox, elements: [...elements.values()], files: [...files.values()], join: joinTargets(), idleStopAtMs: idleStopAtMs(), library: library() });
     events.emit({ event: "PageJoined", pageCount: pages.size });
     announceLeader(before, pageId);
     pump();
@@ -436,6 +438,13 @@ function createBoardHub({
     broadcast("inbox", inbox);
   }
 
+  // Watchman Whiteboard: the board's Library changed (server.js: a new drawing kept the old one, or a page changed it);
+  // every page but `exceptId` (the page that sent it) gets the whole list.
+  // @purity non-pure
+  function setLibrary(items, exceptId = null) {
+    broadcast("library", { items }, exceptId);
+  }
+
   // The idle warning (0.6.1, FR-160): stopAtMs, or null when a touch ended it. Every Page shows it.
   // @purity non-pure
   function setIdleWarning(stopAtMs) {
@@ -476,6 +485,7 @@ function createBoardHub({
     finishJob,
     setSignal,
     setIdleWarning,
+    setLibrary,
     signal: () => signal,
     setInbox,
     inbox: () => inbox,

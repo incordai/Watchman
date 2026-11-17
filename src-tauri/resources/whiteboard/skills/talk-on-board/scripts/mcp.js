@@ -291,11 +291,20 @@ const COLOR_NAMES = Object.keys(COLORS);
 // checks the same limits (board-ops.js checkSay).
 const SAY_SCHEMA = { type: "array", minItems: 1, maxItems: 20, items: { type: "string", minLength: 1, maxLength: 200 } };
 const SAY_RULE = "say (optional): a list of up to 20 sentences, one short sentence per part of the drawing, in drawing order; the board draws the parts one after another and announces each sentence as its part starts.";
+// Watchman Whiteboard: one board. A drawing by another agent than the one whose drawing is on the board starts anew:
+// the board keeps the old drawing in its Library and clears itself first. This agent's next drawing adds to its own.
+const FRESH_RULE = "fresh (optional): true starts a new drawing (the board keeps the drawing on it in its Library, then clears); false adds to the board. By default a drawing adds to your own drawing on the board, and starts anew on another agent's.";
+// This agent session, as the board knows its drawings (one MCP Server per agent session).
+const DRAWER = `mcp-${process.pid}-${Math.random().toString(36).slice(2, 10)}`;
 
 // The body of a draw or mermaid call, with the narration when there is one.
 // @purity pure
 function withSay(body, args) {
   if (args.say !== undefined) body.say = args.say;
+  // Watchman Whiteboard: who draws (this agent session) and whether it starts anew; the board decides from them
+  // whether the drawing on it goes to its Library first (debug-board-server/scripts/lib/board-library.js).
+  body.drawer = DRAWER;
+  if (args.fresh !== undefined) body.fresh = args.fresh;
   return body;
 }
 
@@ -710,7 +719,7 @@ const TOOLS = [
   },
   {
     name: "draw_mermaid",
-    description: `Draw a Mermaid diagram (graph or flowchart, sequenceDiagram, classDiagram, stateDiagram, erDiagram, pie). For a diagram in a spec or .md file, pass file (an absolute path) and block (or heading); never type it again. source is for a new diagram that is in no file. Style lines are removed (stripStyles); color with edit_items afterwards. ${SAY_RULE} ${FILE_RULE} ${NOT_EQUAL_RULE}`,
+    description: `Draw a Mermaid diagram (graph or flowchart, sequenceDiagram, classDiagram, stateDiagram, erDiagram, pie). For a diagram in a spec or .md file, pass file (an absolute path) and block (or heading); never type it again. source is for a new diagram that is in no file. Style lines are removed (stripStyles); color with edit_items afterwards. ${SAY_RULE} ${FRESH_RULE} ${FILE_RULE} ${NOT_EQUAL_RULE}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -720,6 +729,7 @@ const TOOLS = [
         heading: { type: "string", minLength: 1 },
         stripStyles: { type: "boolean" },
         say: SAY_SCHEMA,
+        fresh: { type: "boolean" },
         at: AT_SCHEMA,
       },
       additionalProperties: false,
@@ -728,7 +738,7 @@ const TOOLS = [
   },
   {
     name: "draw_table",
-    description: `Draw a table: rows of cell texts (row 1 is the header unless header=false), or file (an absolute path) and block (the number of the Markdown table in a .md file). Cell ids are PREFIX-rRcC, so edit_items can change one cell. ${SAY_RULE} ${FILE_RULE} ${NOT_EQUAL_RULE}`,
+    description: `Draw a table: rows of cell texts (row 1 is the header unless header=false), or file (an absolute path) and block (the number of the Markdown table in a .md file). Cell ids are PREFIX-rRcC, so edit_items can change one cell. ${SAY_RULE} ${FRESH_RULE} ${FILE_RULE} ${NOT_EQUAL_RULE}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -741,6 +751,7 @@ const TOOLS = [
         color: { enum: COLOR_NAMES },
         prefix: { type: "string", pattern: "^[A-Za-z0-9_]{1,12}$" },
         say: SAY_SCHEMA,
+        fresh: { type: "boolean" },
         at: AT_SCHEMA,
       },
       additionalProperties: false,
@@ -749,11 +760,13 @@ const TOOLS = [
   },
   {
     name: "draw_skeletons",
-    description: `Draw shapes from Skeletons (rectangle, ellipse, diamond, text, arrow, line; arrows bind with start/end {id}). Use only when neither draw_mermaid nor draw_table fits. ${SAY_RULE} ${NOT_EQUAL_RULE}`,
+    description: `Draw shapes from Skeletons (rectangle, ellipse, diamond, text, arrow, line; arrows bind with start/end {id}). Use only when neither draw_mermaid nor draw_table fits. ${SAY_RULE} ${FRESH_RULE} ${NOT_EQUAL_RULE}`,
     inputSchema: {
       type: "object",
       required: ["elements"],
-      properties: { elements: { type: "array", minItems: 1, maxItems: 500, items: { type: "object" } }, say: SAY_SCHEMA, at: AT_SCHEMA },
+      properties: {
+        elements: { type: "array", minItems: 1, maxItems: 500, items: { type: "object" } }, say: SAY_SCHEMA, fresh: { type: "boolean" }, at: AT_SCHEMA,
+      },
       additionalProperties: false,
     },
     run: drawSkeletons,

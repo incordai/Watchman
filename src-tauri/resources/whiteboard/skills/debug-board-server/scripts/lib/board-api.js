@@ -139,7 +139,9 @@ function isSameOrigin(req) {
 // hub: BoardHub. token: the Token. redact(text) hides secrets.
 // inbox: { send(pageId) -> { sent }, setAutoSend(on) } (the Send handling in server.js).
 // @purity non-pure
-function createBoardApi({ hub, inbox, token, pageDir, redact, clock, caDer = null, onActivity = () => {}, onPageStale = () => {} }) {
+function createBoardApi({
+  hub, inbox, token, pageDir, redact, clock, caDer = null, onActivity = () => {}, onPageStale = () => {}, onLibrary = () => {},
+}) {
   const files = loadPageFiles(pageDir);
   // pageId -> the open stream of that page. A page that connects again replaces its old stream.
   const streams = new Map();
@@ -273,6 +275,14 @@ function createBoardApi({ hub, inbox, token, pageDir, redact, clock, caDer = nul
       case "POST /api/pong":
         await readPost(req, MAX_ELEMENTS_BYTES);
         return sendJson(res, 200, {});
+      // Watchman Whiteboard: a person changed the board's Library on this page (server.js setLibrary keeps it and
+      // sends it to the other pages; lib/board-library.js checkLibrary refuses a bad list with 400).
+      case "POST /api/library": {
+        const body = await readPost(req, MAX_ELEMENTS_BYTES);
+        onActivity();
+        onLibrary(String(body.page || ""), body.items);
+        return sendJson(res, 200, {});
+      }
       // A Person touched the Page (keys, pointer); the Page sends this at most every 20 s (FR-159).
       case "POST /api/activity": {
         await readPost(req, MAX_ELEMENTS_BYTES);
