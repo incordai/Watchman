@@ -1,5 +1,6 @@
 import { ENGINE_API } from "../../../config/engineApi";
 import { engineJson, list, record } from "./memoryEngine";
+import { optionLook, type OptionVisual } from "../../sessions/model/questionVisuals";
 
 /*
  * The Incord owner console, as the proxy chat reads it: the feed the owner and
@@ -73,8 +74,12 @@ export const postToProxy = (text: string, project: string, kind: "ask" | "prd", 
 
 /* ── Decision cards ───────────────────────────────────────────────────────── */
 
-/** One option of an agent's multiple-choice question (`owner_web.rs` `CardQuestion`). */
-export interface CardOption {
+/**
+ * One option of an agent's multiple-choice question (`owner_web.rs` `CardQuestion`), with the
+ * picture its description's lines gave (`questionVisuals.ts` optionLook), drawn as a tile by
+ * `DecisionCard.tsx`; the description no longer holds those lines.
+ */
+export interface CardOption extends OptionVisual {
   label: string;
   description: string;
 }
@@ -152,9 +157,11 @@ function parseQuestion(raw: unknown): CardQuestion {
     header: str(q.header),
     multiSelect: q.multi_select === true,
     options: list(q.options)
-      .map((o) => {
+      .map((o): CardOption => {
         const option = record(o);
-        return { label: str(option.label), description: str(option.description) };
+        const label = str(option.label);
+        const look = optionLook(label, str(option.description), option);
+        return { label, description: look.description, ...look.visual };
       })
       .filter((o) => o.label !== ""),
   };

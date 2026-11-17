@@ -1,4 +1,4 @@
-import { splitVisualLines, visualFromFields, type OptionVisual } from "./questionVisuals";
+import { optionLook, splitOptionText, type OptionVisual } from "./questionVisuals";
 
 /** Shared clarifying-question model for every harness that can ask the user. */
 
@@ -230,8 +230,18 @@ function optionsFromUnknown(value: unknown): UserQuestionOption[] {
   const usedIds = new Set<string>();
   return value.flatMap((item) => {
     if (typeof item === "string" && item.trim()) {
-      const label = item.trim();
-      return [{ id: uniqueId(label, usedIds), label }];
+      // A plain string (Codex's async questions): its name, then its visual lines and words.
+      const { label, rest } = splitOptionText(item);
+      if (!label) return [];
+      const look = optionLook(label, rest);
+      return [
+        {
+          id: uniqueId(label, usedIds),
+          label,
+          ...(look.description ? { description: look.description } : {}),
+          ...look.visual,
+        },
+      ];
     }
     const rec = asRecord(item);
     if (!rec) return [];
@@ -241,9 +251,14 @@ function optionsFromUnknown(value: unknown): UserQuestionOption[] {
       stringField(rec, "text") ??
       stringField(rec, "id");
     if (!label) return [];
-    // The visual comes as the option's own fields or as lines at the end of its description.
-    const said = splitVisualLines(stringField(rec, "description") ?? stringField(rec, "detail") ?? "");
-    const description = said.description;
+    // The visual comes as the option's own fields or as lines at the end of its description,
+    // else from a label that names a colour.
+    const look = optionLook(
+      label,
+      stringField(rec, "description") ?? stringField(rec, "detail") ?? "",
+      rec,
+    );
+    const description = look.description;
     return [
       {
         id: uniqueId(
@@ -255,8 +270,7 @@ function optionsFromUnknown(value: unknown): UserQuestionOption[] {
         ),
         label,
         ...(description ? { description } : {}),
-        ...said.visual,
-        ...visualFromFields(rec),
+        ...look.visual,
       },
     ];
   });

@@ -30,6 +30,27 @@ describe("Codex question protocol", () => {
     });
   });
 
+  // The older item/tool/requestUserInput: options are {label, description}; the picture rides
+  // at the end of the description. Fails if those lines show as text or are lost.
+  it("draws an option's picture from the lines at the end of its description", () => {
+    const [question] = codexQuestions({
+      questions: [
+        {
+          id: "look",
+          question: "Which palette?",
+          options: [
+            { label: "Ocean", description: "Calm.\nswatches: #0b1020 #1d4ed8\ntag: Cool" },
+            { label: "Coral", description: "Warm." },
+          ],
+        },
+      ],
+    });
+    expect(question!.options).toEqual([
+      { id: "Ocean", label: "Ocean", description: "Calm.", tag: "Cool", swatches: ["#0b1020", "#1d4ed8"] },
+      { id: "Coral", label: "Coral", description: "Warm.", swatches: ["#ff7f50"] },
+    ]);
+  });
+
   it("does not offer an extra free-text choice for a closed question", () => {
     const [question] = codexQuestions({
       questions: [
@@ -147,6 +168,32 @@ describe("Codex async questions", () => {
     { questions: {} },
   ])("refuses a shape it cannot draw (%o)", (patch) => {
     expect(codexAsyncQuestions({ ...item, ...patch })).toBeNull();
+  });
+
+  // Fails if a Codex card shows its look choices as words (the owner, 2026-11-17).
+  it("draws an option's picture from its lines, and a colour name as a swatch", () => {
+    const [question] = codexAsyncQuestions({
+      ...item,
+      questions: [
+        {
+          title: "How should it look and feel?",
+          options: [
+            "Classic green felt\nswatches: #0b6623 #f5deb3\ntag: Classic",
+            "Modern dark lounge\ncss: linear-gradient(135deg, #0f172a, #334155)",
+            "Navy",
+          ],
+        },
+      ],
+    })!;
+    expect(question!.options).toEqual([
+      { id: "Classic green felt", label: "Classic green felt", tag: "Classic", swatches: ["#0b6623", "#f5deb3"] },
+      {
+        id: "Modern dark lounge",
+        label: "Modern dark lounge",
+        css: "linear-gradient(135deg, #0f172a, #334155)",
+      },
+      { id: "Navy", label: "Navy", swatches: ["#000080"] },
+    ]);
   });
 
   it("is not a card for another item type", () => {

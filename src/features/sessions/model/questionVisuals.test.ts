@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  colourOfName,
   hasVisual,
   hexColours,
+  optionLook,
   paletteSeed,
   previewPath,
   safeBackground,
+  splitOptionText,
   splitVisualLines,
   visualFromFields,
 } from "./questionVisuals";
@@ -123,5 +126,115 @@ describe("the visual options of a question tool's call", () => {
       ],
     });
     expect(question!.options[0]).toEqual({ id: "Centred", label: "Centred", preview: "/p/header-1.png", tag: "Header" });
+  });
+
+  // Codex's request_user_input_async sends options as plain strings (the owner, 2026-11-17: colour
+  // and look choices are shown, never words). Fails if a string option cannot carry its picture.
+  it("comes through a string option's own lines: the first is the name, the rest its picture and words", () => {
+    const [question] = questionsFromUnknown({
+      questions: [
+        {
+          question: "Which look?",
+          options: [
+            "Sunset\nswatches: #ff7e5f #feb47b\ndark: #2b1a12\ntag: Warm\nA warm evening glow.",
+            "Aurora\ncss: linear-gradient(135deg, #00c9ff, #92fe9d)",
+            "Plain words only",
+          ],
+        },
+      ],
+    });
+    expect(question!.options).toEqual([
+      {
+        id: "Sunset",
+        label: "Sunset",
+        description: "A warm evening glow.",
+        tag: "Warm",
+        swatches: ["#ff7e5f", "#feb47b"],
+        darkSwatches: ["#2b1a12"],
+      },
+      { id: "Aurora", label: "Aurora", css: "linear-gradient(135deg, #00c9ff, #92fe9d)" },
+      { id: "Plain words only", label: "Plain words only" },
+    ]);
+  });
+
+  // Fails if an option named for a colour is shown as a word.
+  it("draws an option whose name is a colour as a swatch of that colour, string or object", () => {
+    const [question] = questionsFromUnknown({
+      questions: [
+        {
+          question: "Accent colour?",
+          options: ["Green", "Navy", { label: "Coral", description: "Warm and bright." }, "#1D4ED8", "Classic green felt"],
+        },
+      ],
+    });
+    expect(question!.options.map((option) => [option.label, option.swatches])).toEqual([
+      ["Green", ["#008000"]],
+      ["Navy", ["#000080"]],
+      ["Coral", ["#ff7f50"]],
+      ["#1D4ED8", ["#1d4ed8"]],
+      ["Classic green felt", undefined],
+    ]);
+  });
+
+  // Fails if the name's colour overrides the picture the agent gave.
+  it("keeps the agent's own picture over the colour its name says", () => {
+    expect(optionLook("Red", "swatches: #111111 #222222").visual).toEqual({ swatches: ["#111111", "#222222"] });
+    expect(optionLook("Red", "", { css: "linear-gradient(red, blue)" }).visual).toEqual({ css: "linear-gradient(red, blue)" });
+    expect(optionLook("Red", "Bold.").visual).toEqual({ swatches: ["#ff0000"] });
+  });
+});
+
+/*
+ * ONE RULE FOR AN OPTION GIVEN AS ONE STRING. The engine (Inmem 238b5fa) splits an agent's option
+ * string into {label, description} for its owner cards (DecisionCard, `ownerConsole.ts`): the first
+ * line is the label, then the visual lines; a " | " before a visual line starts one, any other
+ * " | " stays in the label. Codex's async options are strings Watchman splits itself
+ * (`userQuestion.ts`). The engine's cases are copied here, with what the engine sends for them.
+ */
+describe("an option given as one string", () => {
+  const engineCases: { text: string; engine: { label: string; description: string } }[] = [
+    { text: "Green felt\npalette: #186b43", engine: { label: "Green felt", description: "palette: #186b43" } },
+    { text: "Blue | palette: calm", engine: { label: "Blue", description: "palette: calm" } },
+    { text: "A | B", engine: { label: "A | B", description: "" } },
+  ];
+
+  // Fails if Watchman's split of a string differs from the engine's, so the same option would
+  // look one way on a Codex card and another on an engine card.
+  it.each(engineCases)("reads $text as the engine does", ({ text, engine }) => {
+    const [question] = questionsFromUnknown({ questions: [{ question: "Pick?", options: [text] }] });
+    const [mine] = question!.options;
+    const theirs = optionLook(engine.label, engine.description);
+    expect(mine!.label).toBe(engine.label);
+    const { id: _id, label: _label, description: mineWords, ...mineVisual } = mine!;
+    expect(mineVisual).toEqual(theirs.visual);
+    expect(mineWords ?? "").toBe(theirs.description);
+  });
+
+  it("splits the label from its visual lines, by newline or ' | ' before one", () => {
+    expect(splitOptionText("Blue | palette: calm | tag: Cool")).toEqual({ label: "Blue", rest: "palette: calm\ntag: Cool" });
+    expect(splitOptionText("Green felt\npalette: #186b43\nSoft.")).toEqual({ label: "Green felt", rest: "palette: #186b43\nSoft." });
+    expect(splitOptionText("A | B")).toEqual({ label: "A | B", rest: "" });
+    expect(splitOptionText("Rock | Paper | css: linear-gradient(red, blue)")).toEqual({
+      label: "Rock | Paper",
+      rest: "css: linear-gradient(red, blue)",
+    });
+  });
+});
+
+describe("a colour by its name", () => {
+  it("knows the CSS colour names, in any case and spacing, and hex colours", () => {
+    expect(colourOfName("Green")).toBe("#008000");
+    expect(colourOfName("navy")).toBe("#000080");
+    expect(colourOfName("CORAL")).toBe("#ff7f50");
+    expect(colourOfName("Light Blue")).toBe("#add8e6");
+    expect(colourOfName("dark-slate-gray")).toBe("#2f4f4f");
+    expect(colourOfName("Rebecca Purple")).toBe("#663399");
+    expect(colourOfName(" #FFF ")).toBe("#fff");
+  });
+
+  // Fails if anything but a known name or a hex colour is taken: the map is fixed, nothing is evaluated.
+  it("takes nothing else", () => {
+    for (const text of ["Ocean", "Green felt", "transparent", "currentColor", "red; background: url(x)", "rgb(1,2,3)", "", "#12"])
+      expect(colourOfName(text), text).toBeUndefined();
   });
 });

@@ -16,6 +16,15 @@ vi.mock("../../memory/model/memoryEngine", async (importOriginal) => {
   };
 });
 
+// A palette option's set comes from the memory engine (`designPalette.ts`); a preview is read through the app.
+const palettes = vi.hoisted(() => ({
+  fetch: vi.fn<(seed: string) => Promise<{ swatches: string[]; darkSwatches: string[] } | null>>(async () => null),
+}));
+vi.mock("../../sessions/model/designPalette", () => ({ fetchPaletteSwatches: palettes.fetch }));
+vi.mock("../../../platform/tauri/fs", () => ({
+  readBinaryFile: vi.fn(async () => new Uint8Array([137, 80, 78, 71])),
+}));
+
 import { parseCard } from "../../memory/model/ownerConsole";
 import { DecisionCard } from "./DecisionCard";
 
@@ -226,5 +235,83 @@ describe("a decision card", () => {
     render({ title: "Guard blocked (Rule 1): rewrite" });
     expect(container.querySelector("h3 button")).toBeNull();
     expect(container.querySelector("h3")!.textContent).toBe("Guard blocked (Rule 1): rewrite");
+  });
+});
+
+/*
+ * LOOK CHOICES ARE SHOWN, NEVER WORDS (the owner, 2026-11-17). The engine routes agy's ask_question
+ * and every other engine question here with label + description per option; the picture rides as
+ * lines at the end of the description (`questionVisuals.ts`), drawn by the same tile as the
+ * session's own question form (`sessions/ui/OptionTile.tsx`).
+ */
+describe("a decision card's look choices", () => {
+  const looks = {
+    question: "Which look?",
+    header: "Look",
+    multi_select: false,
+    options: [
+      { label: "Ocean", description: "Calm blues.\nswatches: #0b1020 #1d4ed8\ndark: #f8fafc\ntag: Cool" },
+      { label: "Sunset", description: "css: linear-gradient(135deg, #ff7e5f, #feb47b)" },
+      { label: "Calm", description: "From the engine.\npalette: calm" },
+      { label: "Navy", description: "" },
+      { label: "Plain", description: "Just words." },
+    ],
+  };
+
+  // Fails if a drawn option is shown as text, or its raw lines leak into the card.
+  it("draws tiles from the lines, and never shows the lines as text", async () => {
+    palettes.fetch.mockResolvedValueOnce({ swatches: ["#fafbff", "#2563eb"], darkSwatches: ["#0a0f1a"] });
+    render({ source: "continuation", questions: [looks] });
+    await act(async () => undefined);
+    const tiles = [...container.querySelectorAll<HTMLButtonElement>("[data-option-card]")];
+    expect(tiles).toHaveLength(4);
+    expect(tiles.map((tile) => tile.textContent)).toEqual([
+      expect.stringContaining("Ocean"),
+      expect.stringContaining("Sunset"),
+      expect.stringContaining("Calm"),
+      expect.stringContaining("Navy"),
+    ]);
+    expect(tiles[0]!.textContent).toContain("Calm blues.");
+    expect(tiles[0]!.textContent).toContain("Cool");
+    expect(tiles[0]!.querySelectorAll("[data-option-swatches] > span")).toHaveLength(2);
+    expect(tiles[1]!.querySelector("[data-option-css]")).not.toBeNull();
+    expect(palettes.fetch).toHaveBeenCalledWith("calm");
+    const calmChips = tiles[2]!.querySelectorAll("[data-option-swatches] > span")[0]!.children;
+    expect([...calmChips].map((chip) => chip.getAttribute("title"))).toEqual(["#fafbff", "#2563eb"]);
+    // A colour's name alone is a swatch of it.
+    expect(
+      [...tiles[3]!.querySelectorAll("[data-option-swatches] span[title]")].map((chip) => chip.getAttribute("title")),
+    ).toContain("#000080");
+    for (const raw of ["swatches:", "css:", "palette:", "dark:", "tag:", "linear-gradient"])
+      expect(container.textContent, raw).not.toContain(raw);
+    // A text-only option is a row as before.
+    expect(button("Plain")?.textContent).toBe("Plain — Just words.");
+  });
+
+  // Fails if a tile loses the card's pick (one click answers a single choose-one question).
+  it("answers with the tile the owner picked", async () => {
+    const done = render({ source: "continuation", questions: [looks] });
+    const ocean = [...container.querySelectorAll<HTMLButtonElement>("[data-option-card]")][0]!;
+    await act(async () => ocean.click());
+    expect(engine.calls).toEqual([{ token: "tok", verb: "change", note: "Ocean", pin: "" }]);
+    expect(done).toHaveBeenCalledOnce();
+  });
+
+  // Fails if picking tiles in a several-question card, the own answer or the PIN stop working.
+  it("keeps picks across questions, the own answer and the PIN", async () => {
+    render({
+      source: "continuation",
+      pin_required: true,
+      questions: [looks, { ...looks, question: "Accent?", header: "Accent", options: [{ label: "Coral", description: "" }] }],
+    });
+    type('input[type="password"]', "1234");
+    const tiles = [...container.querySelectorAll<HTMLButtonElement>("[data-option-card]")];
+    await act(async () => tiles[1]!.click());
+    expect(tiles[1]!.getAttribute("aria-pressed")).toBe("true");
+    const own = [...container.querySelectorAll<HTMLButtonElement>("[data-own-answer]")][1]!;
+    await act(async () => own.click());
+    type('input[aria-label="Your own answer to: Accent?"]', "Teal-ish");
+    await click("Send answer");
+    expect(engine.calls.at(-1)).toEqual({ token: "tok", verb: "change", note: "Look: Sunset; Accent: Teal-ish", pin: "1234" });
   });
 });
