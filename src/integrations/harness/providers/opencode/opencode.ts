@@ -77,6 +77,7 @@ import {
   type UserQuestion,
   type UserQuestionReply,
 } from "../../../../features/sessions/model/userQuestion";
+import { explainField } from "../../../../features/explain/model/explainTool";
 
 /** Watchman's own command, not the owner's words (`session_events.rs`). */
 const COMPACTION_ORIGIN: PromptPart[] = [{ origin: "automated:compaction" }];
@@ -1213,6 +1214,8 @@ function emitTool(live: Live, part: OpenCodePart): void {
   const detail = detailFromToolPart(part);
   const tasks = taskListFromToolInput(tool, state.input);
   if (tasks) live.onEvent({ type: "tasks.updated", items: tasks });
+  // The engine's explain tool (`memory_explain`): its sentences play as the card in the reply (`features/explain`).
+  const explain = explainField(tool, state.input);
   if (status === "pending") {
     live.onEvent({
       type: "tool.started",
@@ -1221,6 +1224,7 @@ function emitTool(live: Live, part: OpenCodePart): void {
       kind,
       status: "pending",
       preview,
+      ...explain,
     });
     if (kind === "agent") trackSubagentRow(live, callId, part);
     return;
@@ -1244,6 +1248,7 @@ function emitTool(live: Live, part: OpenCodePart): void {
           : "Tool failed."
         : undefined),
     preview,
+    ...explain,
   });
   // Bind after creating the parent block: replayed steps need an owner.
   if (kind === "agent") trackSubagentRow(live, callId, part);

@@ -47,6 +47,7 @@ import { findingsBlock, research, type ResearchProgress, type ResearchUsage } fr
 import { loadResearchSettings } from "./research/researchSettings";
 import { LOCAL_READER_NAME, localWebReader, newTally, webReaderAvailable, type ReadTally } from "./webReader";
 import { WEB_TOOL_RULES, mayBeSearchRequest, runSearches, searchRequests } from "./webTool";
+import type { ExplainMeta } from "../../explain/model/explainTool";
 
 export const REPLY_TIMEOUT_MS = 180_000;
 /** How much of the conversation the research planner sees. */
@@ -63,6 +64,8 @@ export interface ReplyHooks {
   notice: (thing: string, title: string, detail?: string) => void;
   /** An error card. */
   fail: (thing: string, title: string, detail: string) => void;
+  /** The agent explained with the engine's `explain` tool: its call's id and sentences, for the reply's card. */
+  onExplain?: (id: string, explain: ExplainMeta) => void;
 }
 
 /** What one reply has used so far; kept by the page so a stopped reply still reports it. */
@@ -230,6 +233,8 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
         modelSettings: req.modelSettings,
         intent: "plan",
         research: tools.agentTools,
+        // A normal question may be answered with a spoken dot-art explanation (`features/explain`).
+        explain: true,
         prompt,
         messages,
         attachments: req.images.length ? req.images : undefined,
@@ -237,6 +242,9 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
         signal,
         onEvent: (event: HarnessEvent) => {
           meter.onEvent(event);
+          if ((event.type === "tool.started" || event.type === "tool.updated") && event.explain) {
+            hooks.onExplain?.(event.callId, event.explain);
+          }
           // A news source that did not connect to Claude's chat process (claudeText.ts mcpServerProblems).
           if (event.type === "status" && event.key === "mcp-source") {
             hooks.notice("news-source", "A news source did not connect", event.text);

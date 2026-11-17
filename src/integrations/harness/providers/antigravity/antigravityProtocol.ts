@@ -11,6 +11,7 @@ import {
   extractToolPreview,
 } from "../../core/preview";
 import { acpAgentInfo } from "../../core/acpSubagents";
+import { explainField } from "../../../../features/explain/model/explainTool";
 
 export type AntigravityModeId = "default" | "auto_edit" | "yolo";
 
@@ -230,6 +231,12 @@ export function eventsFromAcpUpdate(params: unknown): HarnessEvent[] {
         detail: toolDetail(update, tool),
         preview,
         ...acpAgentInfo(update, tool, toolKind, title),
+        // The engine's explain tool, by whichever of its names the agent gives: its sentences play as the card
+        // in the reply (`features/explain`).
+        ...explainField(
+          [update.name, tool.name, update.toolName, tool.toolName, update.title, tool.title],
+          update.rawInput ?? tool.rawInput ?? update.raw_input ?? tool.raw_input ?? update.input ?? tool.input,
+        ),
       },
     ];
   }

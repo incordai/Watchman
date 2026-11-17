@@ -272,6 +272,8 @@ export class AgyCliTranslator {
     const params = asRecord(info.parameters) ?? undefined;
     const fields = {
       title: toolLabel(name, params),
+      // The tool's own name too: the ACP mapper reads the explain tool by it (`features/explain/model/explainTool.ts`).
+      name,
       kind: agyToolKind(name),
       rawInput: toolInput(params),
       locations: pathsOf(params).map((path) => ({ path })),
@@ -307,6 +309,7 @@ export class AgyCliTranslator {
         status: "in_progress",
         preview: event.preview,
         ...(event.agentModel ? { agentModel: event.agentModel } : {}),
+        ...(event.explain ? { explain: event.explain } : {}),
       };
       // A DONE seen without its ACTIVE opens the call and settles it at once.
       return event.status === "in_progress" ? [started] : [started, event];

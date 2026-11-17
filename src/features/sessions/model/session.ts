@@ -6,6 +6,7 @@ import type { InboxComposerCard } from "../../inbox/model/githubTasks";
 import type { InboxAskContext } from "../../inbox/model/inboxAsk";
 import type { NoteCardMeta, NoteComposerCard } from "../../notes";
 import type { OrchestrationProposal } from "../../orchestration/model/orchestrationPlan";
+import type { ExplainMeta } from "../../explain/model/explainTool";
 import type { LinkedWorkItemUpdateCard } from "../../inbox/model/linkedWorkItemActivity";
 import {
   defaultSessionChoice,
@@ -455,6 +456,8 @@ export type Block = {
   /** Inner activity of a delegated run. Present on Agent/Task tool blocks. */
   agentRun?: AgentRunMeta;
   taskList?: TaskListMeta;
+  /** An `explain` tool call's sentences: the call is shown as the spoken dot-art card (`features/explain`). */
+  explain?: ExplainMeta;
   plan?: PlanBlockMeta;
   orchestration?: OrchestrationProposal;
   /** Parent conversation for an internal orchestration worker. */

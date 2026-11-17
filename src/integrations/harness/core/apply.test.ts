@@ -378,6 +378,22 @@ describe("streamed markdown", () => {
     session = applyHarnessEvent(session, { type: "reasoning.delta", text: "New thought" });
     expect(session.blocks.at(-1)).toMatchObject({ role: "reasoning", text: "New thought" });
   });
+
+  // THE EXPLAIN CARD STAYS ON ITS CALL (the owner, 2026-11-17): fails if the sentences an explain call carries are
+  // not kept on its block (so the chat history shows the card), are dropped by a later update that carries none,
+  // or are not taken from an update when the input arrived only then (Claude streams it).
+  it("keeps an explain call's sentences on its tool block", () => {
+    const explain = { sentences: ["One.", "Two."] };
+    let session = newSession("claude", "/tmp");
+    session = applyHarnessEvent(session, { type: "tool.started", callId: "x", title: "mcp__memory__explain", explain });
+    session = applyHarnessEvent(session, { type: "tool.updated", callId: "x", status: "completed" });
+    expect(session.blocks.find((b) => b.role === "tool")?.explain).toEqual(explain);
+
+    session = applyHarnessEvent(session, { type: "tool.started", callId: "y", title: "mcp__memory__explain" });
+    expect(session.blocks.find((b) => b.tool?.callId === "y")?.explain).toBeUndefined();
+    session = applyHarnessEvent(session, { type: "tool.updated", callId: "y", title: "mcp__memory__explain", explain });
+    expect(session.blocks.find((b) => b.tool?.callId === "y")?.explain).toEqual(explain);
+  });
 });
 
 describe("appendSteerUser", () => {
