@@ -10,6 +10,7 @@ import {
 import { appLog } from "../../../shared/appLog";
 import { hasProbedHarnessAvailability, isHarnessAvailable } from "./availability";
 import type { PrContent } from "../../../features/source-control/model/gitText";
+import { withoutAgentAttribution } from "../../../features/source-control/model/agentAttribution";
 import {
   generateHarnessCommitMessage,
   generateHarnessPrContent,
@@ -91,30 +92,32 @@ export async function warmupText(cwd: string, preferred?: HarnessId): Promise<vo
 /**
  * A commit message for the staged changes at `cwd`. Called by
  * `GitChangesPanel.tsx` and `SwitchBranchDialog.tsx`; runs
- * `generateHarnessCommitMessage` on `pickBackgroundText(preferred)`.
+ * `generateHarnessCommitMessage` on `pickBackgroundText(preferred)`, without an
+ * agent's credit line (`agentAttribution.ts`).
  */
-export function generateCommitMessage(
+export async function generateCommitMessage(
   cwd: string,
   preferred?: HarnessId,
   signal?: AbortSignal,
 ): Promise<string> {
   const text = pickBackgroundText(preferred);
-  if (!text) return Promise.reject(new Error(NO_TEXT_AGENT));
-  return generateHarnessCommitMessage(text.harness, cwd, signal, text.model);
+  if (!text) throw new Error(NO_TEXT_AGENT);
+  return withoutAgentAttribution(await generateHarnessCommitMessage(text.harness, cwd, signal, text.model));
 }
 
 /**
  * A pull request's title and body for the branch at `cwd`. Called by
  * `GitChangesPanel.tsx`; runs `generateHarnessPrContent` on
- * `pickBackgroundText(preferred)`.
+ * `pickBackgroundText(preferred)`; the body without an agent's credit line.
  */
-export function generatePrContent(
+export async function generatePrContent(
   cwd: string,
   preferred?: HarnessId,
 ): Promise<(PrContent & { base: string; head: string }) | null> {
   const text = pickBackgroundText(preferred);
-  if (!text) return Promise.resolve(null);
-  return generateHarnessPrContent(text.harness, cwd, text.model);
+  if (!text) return null;
+  const content = await generateHarnessPrContent(text.harness, cwd, text.model);
+  return content ? { ...content, body: withoutAgentAttribution(content.body) } : null;
 }
 
 /**

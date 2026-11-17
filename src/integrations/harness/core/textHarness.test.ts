@@ -440,3 +440,22 @@ describe("background text on any installed agent", () => {
     await expect(generateCommitMessage("/w/repo")).rejects.toThrow(/No agent that can write text is installed/);
   });
 });
+
+// A Codex text job is told by Codex to end a commit message with its co-author trailer and PR text with
+// a "Generated with" line (2026-11-17); what Watchman shows from it is the owner's (`agentAttribution.ts`).
+describe("background text without an agent's credit", () => {
+  // Fails if Codex's trailer or credit line reaches the commit box or the PR form.
+  it("drops Codex's trailer from a commit message and its credit from PR text", async () => {
+    registerHarness({
+      ...agent("codex"),
+      async generateCommitMessage() {
+        return "Fix the login redirect\n\nCo-authored-by: Codex <noreply@openai.com>";
+      },
+      async generatePrContent() {
+        return { title: "Fix", body: "Stops the loop.\n\nGenerated with [Codex](https://openai.com/codex/)", base: "main", head: "mc/fix" };
+      },
+    });
+    expect(await generateCommitMessage("/w/repo", "codex")).toBe("Fix the login redirect");
+    expect(await generatePrContent("/w/repo", "codex")).toMatchObject({ body: "Stops the loop." });
+  });
+});
