@@ -261,6 +261,11 @@ export interface AuditSettings {
    * per-folder switch, which can only turn the auditor on or off everywhere.
    */
   paused_folders: string[] | null;
+  /**
+   * Insi's daily limit per project in AGENT MINUTES (the owner, 2026-11-17; engine `insi_daily_minutes`, default
+   * 60, 0 = Insi off). Null from an engine without Insi, which is then sent nothing.
+   */
+  insi_daily_minutes: number | null;
   extra: Record<string, unknown>;
 }
 
@@ -289,6 +294,7 @@ const AUDIT_FIELDS = [
   "test_command",
   "auto_apply",
   "paused_folders",
+  "insi_daily_minutes",
 ] as const;
 
 export const AUDIT_CADENCES = [
@@ -319,6 +325,7 @@ export function parseAudit(body: unknown): AuditState {
       paused_folders: Array.isArray(s.paused_folders)
         ? s.paused_folders.filter((f): f is string => typeof f === "string")
         : null,
+      insi_daily_minutes: typeof s.insi_daily_minutes === "number" ? s.insi_daily_minutes : null,
       extra: without(s, AUDIT_FIELDS),
     },
     suggestedTestCommand:
@@ -336,9 +343,14 @@ function parseResolved(value: unknown): AuditState["resolved"] {
 }
 
 export function auditBody(settings: AuditSettings): Record<string, unknown> {
-  const { extra, paused_folders, ...known } = settings;
-  // An engine without the switch is sent nothing it would not keep.
-  return { ...extra, ...known, ...(paused_folders === null ? {} : { paused_folders }) };
+  const { extra, paused_folders, insi_daily_minutes, ...known } = settings;
+  // An engine without the switch (or without Insi) is sent nothing it would not keep.
+  return {
+    ...extra,
+    ...known,
+    ...(paused_folders === null ? {} : { paused_folders }),
+    ...(insi_daily_minutes === null ? {} : { insi_daily_minutes }),
+  };
 }
 
 /** Whether this engine can switch the auditor per folder: it reports the paused list. */
@@ -368,6 +380,16 @@ export function withFolderAudit(settings: AuditSettings, folder: string, on: boo
     paused_folders: settings.folders.filter((f) => paused.has(f)),
   };
 }
+
+/** What `POST /v1/memory/insi/run` is sent: the one project to run Insi on now. */
+export const insiRunBody = (folder: string) => ({ folder });
+
+/**
+ * Run Insi on `folder` now (engine `insi_runner::run_now`): only where the auditor is on, one run at a time, within
+ * the day's agent minutes. The engine's answer: whether it started, and why not.
+ */
+export const runInsiNow = async (folder: string) =>
+  record(await engineJson(ENGINE_API.settings.insiRun, { json: insiRunBody(folder) }));
 
 export const fetchAudit = async () => parseAudit(await engineJson(ENGINE_API.settings.audit));
 export const saveAudit = async (settings: AuditSettings) =>

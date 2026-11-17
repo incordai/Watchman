@@ -235,6 +235,8 @@ export const ENGINE_API = {
     /** POST: run the title job now instead of at the end of its wait. */
     jobsRun: "/v1/memory/settings/jobs/run",
     audit: "/v1/memory/settings/audit",
+    /** POST {folder}: run Insi on one project now (engine `guard/insi_runner.rs`). */
+    insiRun: "/v1/memory/insi/run",
     embed: "/v1/memory/settings/embed",
     /**
      * How many sub-agents one task may run at once (engine `agents/subagent_limit.rs`,
