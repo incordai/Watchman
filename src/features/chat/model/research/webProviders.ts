@@ -1,11 +1,11 @@
 /*
  * The web search providers Settings › Research › Web search offers beside
- * the built-in one (this machine's web reader): each a paid API used with the
- * user's own key. The key is saved in the OS credential store by
+ * the built-in one (the memory engine's own free search): each a paid API used
+ * with the owner's own key. The key is saved in the OS credential store by
  * src-tauri/src/provider_keys.rs (the same commands Settings › Providers uses,
- * under `search-<id>`) and read only by src-tauri/src/web_search_api.rs, which
- * makes the request; this side learns only whether a key is set.
- * sources/webApi.ts is the web adapter that calls it.
+ * under `search-<id>`) and copied into the memory engine by
+ * src-tauri/src/research_engine.rs; the engine makes the request (Inmem
+ * `agents/research`). This side learns only whether a key is set.
  */
 
 export const WEB_PROVIDER_IDS = ["perplexity", "exa", "google", "brave", "tavily", "serpapi", "jina"] as const;

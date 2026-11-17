@@ -3,8 +3,9 @@ import type { ConnectorAuth, ConnectorKind } from "./connectors";
 /*
  * Each research-capable connector's limits, by the way it signs in, in plain
  * words for the connector dialog and Settings › Research, and the window its
- * search can reach (research/sources/social.ts cuts the window to it and says
- * so). Figures from each provider's docs, read 2026-11-02:
+ * search can reach (the memory engine, which reads X with the access Settings
+ * › Research copies into it, cuts the window to it and says so). Figures from
+ * each provider's docs, read 2026-11-02:
  *   GitHub  docs.github.com/en/rest/search/search: search 30 requests a minute
  *           with a token, 10 without.
  *   X       docs.x.com/x-api/posts/search/introduction: recent search covers the

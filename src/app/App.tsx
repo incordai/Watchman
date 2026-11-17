@@ -103,6 +103,8 @@ import {
 } from "./hooks/useHistorySessionActions";
 import type { Submit } from "./workspaceSubmit";
 import { registerAllAccountFolders } from "../features/providers/model/accountFolders";
+import { syncResearchAtStart } from "../features/chat/model/research/researchEngineSync";
+import { loadResearchSettings } from "../features/chat/model/research/researchSettings";
 import {
   OLDER_BLOCKS_LOADED,
   type OlderBlocksLoaded,
@@ -540,6 +542,13 @@ function Workspace({
     // older engine. Desktop only; the engine finds a done folder and leaves it.
     if (isWebClient()) return;
     void registerAllAccountFolders();
+  }, []);
+  useEffect(() => {
+    // The memory engine runs research for every agent and Insi, with Watchman open or not: it gets Settings ›
+    // Research's choices, keys and connector access now, so an X log-in renewed since is there too
+    // (`researchEngineSync.ts`, `research_engine.rs`). Desktop only: the keys are this machine's.
+    if (isWebClient()) return;
+    syncResearchAtStart(loadResearchSettings);
   }, []);
   const sidebarProjects = useMemo(
     () => mergeEngineProjects(recents, [...engineFolders, ...desktopFolders], archivedPaths),

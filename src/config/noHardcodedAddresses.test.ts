@@ -81,7 +81,7 @@ const THIRD_PARTY: Group[] = [
   },
   {
     why: "the web search and page-reading providers the owner chooses between, and their sign-up pages",
-    files: ["src-tauri/src/web_search_api.rs", "src-tauri/src/web_reader.rs", "src/features/chat/model/research/webProviders.ts"],
+    files: ["src-tauri/src/web_reader.rs", "src/features/chat/model/research/webProviders.ts"],
     hosts: [
       "api.exa.ai",
       "docs.exa.ai",
@@ -120,39 +120,16 @@ const THIRD_PARTY: Group[] = [
     hosts: ["host"],
   },
   {
-    why: "the public sources a chat reads when it researches (GitHub, Hacker News, Polymarket, Reddit, YouTube)",
+    // SPEC CHANGED: the memory engine reads these sources now; Watchman keeps only the addresses each source's
+    // identity recognises (research/sources/engine.ts), so one story under two spellings is one candidate.
+    why: "the public sources a chat's research recognises by address (Hacker News, Reddit, YouTube), read by the memory engine",
     files: ["src/features/chat/model/research/sources/"],
-    hosts: [
-      "api.github.com",
-      "github.com",
-      "hn.algolia.com",
-      "news.ycombinator.com",
-      "gamma-api.polymarket.com",
-      "polymarket.com",
-      "www.reddit.com",
-      "www.youtube.com",
-    ],
+    hosts: ["news.ycombinator.com", "www.reddit.com", "www.youtube.com"],
   },
   {
-    why: "the public research APIs coding agents read through `watchman app research` (research_api.rs makes each request), the pages their rows link to, and where their free keys are made",
-    files: [
-      "src/features/chat/model/research/sources/repos.ts",
-      "src/features/chat/model/research/sources/papers.ts",
-      "src/features/chat/model/research/sources/packages.ts",
-      "src/features/chat/model/research/savedKeys.ts",
-    ],
-    hosts: [
-      "huggingface.co",
-      "api.semanticscholar.org",
-      "www.semanticscholar.org",
-      "api.openalex.org",
-      "openalex.org",
-      "export.arxiv.org",
-      "crates.io",
-      "registry.npmjs.org",
-      "www.npmjs.com",
-      "pypi.org",
-    ],
+    why: "where the free keys of the research sources the memory engine reads are made (Settings › Research)",
+    files: ["src/features/chat/model/research/savedKeys.ts"],
+    hosts: ["www.semanticscholar.org", "openalex.org"],
   },
   {
     why: "a sample link in the chat prompt's instructions, showing the model how to write a link; the app never opens it",

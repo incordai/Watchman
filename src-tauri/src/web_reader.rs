@@ -80,8 +80,7 @@ pub struct SearchResult {
     snippet: String,
 }
 
-/// The web reader to run, if this machine has one; also run as Inbrowse's MCP
-/// server by `social_calls.rs`.
+/// The web reader to run, if this machine has one.
 pub(crate) fn reader_path(app: &AppHandle) -> Option<PathBuf> {
     let install_dir = std::env::current_exe()
         .ok()
@@ -129,7 +128,7 @@ const OCR_KEY_ENV: &str = "INBROWSE_OCR_KEY";
 /// engine; a desktop's wants none). The key goes only into the child's
 /// environment, never an argument, a log or the frontend; with no key, one
 /// inherited from Watchman's own environment is removed rather than passed on.
-/// Used by `run_reader_as` and `social_calls.rs` `ProcessTransport::spawn`.
+/// Used by `run_reader_as` and `attachment_read.rs`.
 pub(crate) fn point_at_engine(cmd: &mut Command) {
     set_engine_env(
         cmd,

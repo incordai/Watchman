@@ -105,8 +105,8 @@ const APP_ACTIONS: [&str; 13] = [
 /// (`agent_tools.rs`). Every agent is told about them by that file's
 /// `watchmanToolsInstructions`, sent from `src/app/App.tsx` submitSession.
 pub const TOOL_ACTIONS: [&str; 24] = [
-    // Watchman's own research for a coding agent (`agentResearch.ts`,
-    // `research_api.rs`): library comparison, current versions and licences.
+    // Research for a coding agent (`agentResearch.ts`, served by the memory
+    // engine): library comparison, current versions and licences.
     "research",
     "terminal.open",
     "terminal.send",

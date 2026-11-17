@@ -94,9 +94,8 @@ mod test_dir;
 #[cfg(target_os = "windows")]
 mod tray;
 mod web_reader;
-mod web_search_api;
 mod agent_memory;
-mod research_api;
+mod research_engine;
 mod social_calls;
 mod window;
 mod window_transfer;
@@ -670,8 +669,7 @@ pub fn run() {
             web_reader::web_page_text,
             web_reader::web_fetch_raw,
             attachment_read::attachment_read,
-            web_search_api::web_search_api,
-            research_api::research_api_get,
+            research_engine::research_engine_sync,
             agent_memory::agent_memory,
             connectors::connectors_list,
             connectors::connector_create,
@@ -681,7 +679,6 @@ pub fn run() {
             connectors::connector_use_add,
             connectors::connector_use_remove,
             connectors::connector_use_sync,
-            social_calls::connector_social_search,
             mcp_sources::mcp_source_tools,
             mcp_sources::mcp_source_news,
             mcp_sources::mcp_source_latest,
