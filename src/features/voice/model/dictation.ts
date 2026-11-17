@@ -318,7 +318,7 @@ export class Dictation {
     this.queue = this.queue.then(async () => {
       try {
         if (this.failed || era !== this.era) return;
-        let text = (await this.transcribe(pcm, this.language(), SEND_PROMPT, this.cwd())).trim();
+        let text = (await this.transcribe(pcm, this.language(), SEND_PROMPT, this.cwd(), SEND_WORDS)).trim();
         // A command is whole as heard: it needs no second hearing to be sure of.
         if (this.events.commandWords?.() && matchVoiceCommand(text, loadPersonalPhrases())) {
           if (!this.failed && era === this.era) this.events.onText(text);
@@ -414,6 +414,14 @@ const TRAILING_SEND = /(?<!\bto)\s+send[.!?,]*\s*$/i;
  * the hint's style into what it writes.
  */
 const SEND_PROMPT = "Send. Go. Submit.";
+/**
+ * Every phrase `isSendWord` sends on, plain (`keep_words` on /stt/transcribe): the engine's default
+ * model scored the owner's lone "Go." at 0.54 and 0.68 (Mac log, 2026-11-17), inside its noise
+ * range, and dropped it, so nothing was sent. Named here, a phrase that is wholly one of these is
+ * written however low it scored; anything else that low is still dropped as noise. Kept in step
+ * with `SEND_PHRASES` and `LONE_SEND` (dictation.test.ts checks each one sends).
+ */
+export const SEND_WORDS: readonly string[] = ["send", "send it", "send now", "go", "go ahead", "submit", "enter", "sand"];
 /**
  * "Send" said alone, after a pause, comes back from the engine's speech model
  * as "Sand." — a word nobody dictates on its own into a chat box. Only the

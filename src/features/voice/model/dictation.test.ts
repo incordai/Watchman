@@ -6,6 +6,7 @@ import {
   microphoneError,
   openMicrophone,
   resampleTo16k,
+  SEND_WORDS,
   spokenSend,
   type OpenCapture,
 } from "./dictation";
@@ -188,7 +189,43 @@ describe("dictation", () => {
     dictation.samples(voice(1000));
     dictation.samples(quiet(900));
     await flush();
-    expect(transcribe.mock.calls[0].slice(1)).toEqual(["en", "Send. Go. Submit.", "/w/pool-hall"]);
+    expect(transcribe.mock.calls[0].slice(1)).toEqual(["en", "Send. Go. Submit.", "/w/pool-hall", SEND_WORDS]);
+  });
+
+  // The owner, 2026-11-17: a lone "go" in voice mode scored inside the engine's noise range and the
+  // engine dropped it, so nothing was sent. Fails if a dictated phrase does not name the send words
+  // as the engine's keep words, in the mic button's dictation and in hands-free alike.
+  it("names the send words to the engine as words it must not drop as noise", async () => {
+    for (const commandWords of [false, true]) {
+      const transcribe = vi.fn((_pcm: Uint8Array, _lang: string, _prompt?: string, _cwd?: string, _keep?: readonly string[]) =>
+        Promise.resolve("Go."),
+      );
+      const events = { onText: vi.fn(), onState: vi.fn(), onError: vi.fn(), commandWords: () => commandWords };
+      const dictation = new Dictation(events, () => "en", () => Promise.resolve({ stop: vi.fn() }), transcribe);
+      dictation.start();
+      await flush();
+      dictation.samples(quiet(500));
+      dictation.samples(voice(1000));
+      dictation.samples(quiet(900));
+      await flush();
+      await flush();
+      expect(transcribe.mock.calls[0][4], `hands-free ${commandWords}`).toEqual(expect.arrayContaining(["go", "send"]));
+      expect(transcribe.mock.calls[0][4], `hands-free ${commandWords}`).toEqual(SEND_WORDS);
+      expect(events.onText, `hands-free ${commandWords}`).toHaveBeenCalledWith("Go.");
+      dictation.abort();
+    }
+  });
+
+  // The engine compares whole phrases with these words, lowercased and stripped of punctuation;
+  // each must be one dictation itself sends on, or the engine keeps a word that then types.
+  it("keeps as send words only words that send, short and plain", () => {
+    expect(SEND_WORDS).toEqual(expect.arrayContaining(["go", "go ahead", "send", "send it", "send now", "submit", "enter", "sand"]));
+    expect(SEND_WORDS.length).toBeLessThanOrEqual(20);
+    for (const word of SEND_WORDS) {
+      expect(word, word).toMatch(/^[a-z]+(?: [a-z]+)?$/);
+      expect(spokenSend(word), word).toEqual({ text: "", send: true });
+      expect(spokenSend(`${word[0].toUpperCase()}${word.slice(1)}.`), word).toEqual({ text: "", send: true });
+    }
   });
 
   it("sends the phrase still going when stopped, then closes the microphone", async () => {
