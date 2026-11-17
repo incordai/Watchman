@@ -445,6 +445,13 @@ function createBoardHub({
     broadcast("library", { items }, exceptId);
   }
 
+  // Watchman Whiteboard: a new drawing cleared the board (server.js startNewDrawing); every page goes back to the
+  // Hand tool (page/app.js onBoardCleared).
+  // @purity non-pure
+  function boardCleared() {
+    broadcast("cleared", {});
+  }
+
   // The idle warning (0.6.1, FR-160): stopAtMs, or null when a touch ended it. Every Page shows it.
   // @purity non-pure
   function setIdleWarning(stopAtMs) {
@@ -486,6 +493,7 @@ function createBoardHub({
     setSignal,
     setIdleWarning,
     setLibrary,
+    boardCleared,
     signal: () => signal,
     setInbox,
     inbox: () => inbox,

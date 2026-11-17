@@ -105,3 +105,9 @@ Changes made by Incord AI, newest last:
   text from the top left>" (UTC), then deletes them all as one Operation "clear" that undo takes back
   (BoardCleared), then draws. Tests: test/unit/board-library.test.js, a new case in
   test/integration/server.test.js and in test/integration/mcp.test.js.
+- 2026-11-17: the board starts on the Hand tool (the owner: clicking or dragging selected things and opened
+  the properties). look.mjs HAND_TOOL and firstAppState (the first scene: the Hand, with Watchman's
+  canvas); after a new drawing clears the board the Server sends `cleared` and the page picks the Hand
+  again (hub.boardCleared, app.js onBoardCleared); a look change sets only the canvas (lookAppState),
+  so the tool the owner picks stays while the page is open. Tests: a new case in test/unit/look.test.js
+  and in test/integration/mcp.test.js.

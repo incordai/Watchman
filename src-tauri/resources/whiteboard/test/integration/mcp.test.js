@@ -612,6 +612,8 @@ test("a new drawing by another agent keeps the old one in the Library and starts
     assert.match(saved[0].name, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} Login flow$/, "the date and the first text, top left");
     assert.equal(saved[0].elements.length, 4, "the whole old drawing");
     assert.deepEqual(await ids(codex), ["m3"], "Codex's drawing is alone on the board");
+    // The page is told the board was cleared, and goes back to the Hand tool (look.mjs HAND_TOOL).
+    assert.ok(page.find("cleared"), "the page hears the clear");
     const stored = JSON.parse(fs.readFileSync(path.join(pluginData, "board", "library.json"), "utf8"));
     assert.equal(stored.items.length, 1, "the Library is kept on disk");
 

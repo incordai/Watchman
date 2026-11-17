@@ -319,6 +319,7 @@ async function main() {
     const opId = operationLog.reserveOpId();
     applyOperationElements(opId, "clear", plan.changed, true);
     events.emit({ event: "BoardCleared", opId, count: plan.count, libraryItem: item.id });
+    hub.boardCleared();
     currentDrawer = null;
     return drawer;
   }

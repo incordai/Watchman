@@ -19,7 +19,7 @@ import {
 // Watchman Whiteboard: the page's own menu and welcome screen, no Excalidraw branding (see ../../../UPSTREAM).
 import { HIDDEN_TEXTS, WELCOME, menuItems, rebrand } from "/brand.mjs";
 // Watchman Whiteboard: Watchman's theme and glass, from the link's hash (see ../../../UPSTREAM).
-import { canvasBackground, lookFromHash } from "/look.mjs";
+import { canvasBackground, firstAppState, HAND_TOOL, lookAppState, lookFromHash } from "/look.mjs";
 // Watchman Whiteboard: the pure half of the drawing animation (see ../../../UPSTREAM).
 import {
   ANIMATION_MARK, REVEAL, SAY_EVENT, animationSpeed, asLinear, isAnimationTemp, outlinePoints, polylineAt,
@@ -1246,6 +1246,7 @@ function openStream() {
   on("ping", () => post("/api/pong", {}).catch(() => {}));
   on("elements", (data) => applyRemote(data.elements, true));
   on("library", (data) => applyLibrary(data.items));
+  on("cleared", onBoardCleared);
   on("files", (data) => applyRemoteFiles(data.files));
   on("role", (data) => {
     isLeader = data.leader;
@@ -1507,10 +1508,17 @@ const lookListeners = new Set();
 
 function applyLook() {
   document.documentElement.classList.toggle("wm-glass", look.inWatchman && look.glass);
-  const background = canvasBackground(look);
-  if (api !== null && background !== null && api.getAppState().viewBackgroundColor !== background) {
-    api.updateScene({ appState: { viewBackgroundColor: background }, captureUpdate: CaptureUpdateAction.NEVER });
+  // The canvas only (lookAppState): never the tool, which stays the one the owner picked.
+  const change = lookAppState(look);
+  if (api !== null && change !== null && api.getAppState().viewBackgroundColor !== change.viewBackgroundColor) {
+    api.updateScene({ appState: change, captureUpdate: CaptureUpdateAction.NEVER });
   }
+}
+
+// Watchman Whiteboard: a new drawing cleared the board (the Server's `cleared` event): back to the Hand tool, so the
+// owner's next drag pans instead of selecting the new drawing.
+function onBoardCleared() {
+  if (api !== null) api.setActiveTool({ type: HAND_TOOL.type });
 }
 
 window.addEventListener("hashchange", () => {
@@ -1570,7 +1578,6 @@ function App() {
   // The canvas colour goes in the first scene too: Excalidraw calls excalidrawAPI before it loads its first scene,
   // and that load set the colour back to white (seen on the Mac: a see-through board painted solid white, which the
   // dark theme shows near-black). onChange then keeps it, so nothing later puts it back either.
-  const initialBackground = canvasBackground(look);
   return h(Excalidraw, {
     excalidrawAPI: (value) => {
       if (api !== null) return;
@@ -1578,7 +1585,8 @@ function App() {
       connect();
       applyLook();
     },
-    ...(initialBackground !== null ? { initialData: { appState: { viewBackgroundColor: initialBackground } } } : {}),
+    // Watchman Whiteboard: the first scene starts on the Hand tool (look.mjs firstAppState), with the canvas colour.
+    initialData: { appState: firstAppState(look) },
     onChange: (elements, appState, files) => {
       onChange(elements, appState, files);
       const background = canvasBackground(look);
