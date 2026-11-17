@@ -317,7 +317,8 @@ test("the MCP Server opens the board, draws, answers, reads, and keeps the Token
     const narratedJob = await page.answer("draw", (job) => job.elements.map((s) => el(s.id, { x: job.x + s.x, y: job.y + s.y })));
     assert.deepEqual(narratedJob.say, ["A box.", "That is all."]);
     assert.match(textOf(await narrated), /^ok op=\d+ kind=draw n=1 /);
-    const tableSay = call("draw_table", { rows: [["a"]], say: ["One cell."] });
+    // A prefix of its own: t2 was undone, and this fake page does not draw above deleted versions.
+    const tableSay = call("draw_table", { rows: [["a"]], prefix: "say1", say: ["One cell."] });
     const tableSayJob = await page.answer("draw", (job) => job.elements.map((s) => el(s.id, { x: job.x + s.x, y: job.y + s.y })));
     assert.deepEqual(tableSayJob.say, ["One cell."]);
     assert.match(textOf(await tableSay), /^ok op=\d+ kind=table /);

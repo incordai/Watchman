@@ -3,6 +3,7 @@
 // BoardApi (Adapter). Serves the page and talks with it. See spec 4.3.
 //   GET  /                 the page (no Token needed: it holds no Board data)
 //   GET  /app.js           the page script
+//   GET  /reveal.mjs       the pure half of the drawing animation, imported by app.js (Watchman Whiteboard)
 //   GET  /api/stream       Server-Sent Events to one page (Token in the query, as EventSource has no headers)
 //                          events: hello, elements, files, role, job, signal, inbox, ping, bye
 //   POST /api/elements     changed elements from a page
@@ -110,10 +111,11 @@ function localPage(html, importMap) {
 function loadPageFiles(pageDir) {
   const original = fs.readFileSync(path.join(pageDir, "index.html"), "utf8");
   const script = fs.readFileSync(path.join(pageDir, "app.js"), "utf8");
+  const reveal = fs.readFileSync(path.join(pageDir, "reveal.mjs"), "utf8");
   const local = hasVendor(pageDir) ? localPage(original, fs.readFileSync(path.join(pageDir, "vendor", "importmap.json"), "utf8").trim()) : null;
   const html = local || original;
   const hash = crypto.createHash("sha256").update(importMapOf(html)).digest("base64");
-  return Object.freeze({ html, script, csp: contentSecurityPolicy(hash, local ? "" : PAGE_ORIGIN) });
+  return Object.freeze({ html, script, reveal, csp: contentSecurityPolicy(hash, local ? "" : PAGE_ORIGIN) });
 }
 
 // A request from another web site has another Origin. Pages of this Server send their own.
@@ -216,6 +218,8 @@ function createBoardApi({ hub, inbox, token, pageDir, redact, clock, caDer = nul
         return sendFile(res, "text/html", files.html);
       case "GET /app.js":
         return sendFile(res, "text/javascript", files.script);
+      case "GET /reveal.mjs":
+        return sendFile(res, "text/javascript", files.reveal);
       case "GET /favicon.ico":
         res.writeHead(204);
         return res.end();

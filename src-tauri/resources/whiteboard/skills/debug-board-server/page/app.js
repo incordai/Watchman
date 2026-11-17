@@ -14,6 +14,11 @@ import {
   reconcileElements,
   restoreElements,
 } from "@excalidraw/excalidraw";
+// Watchman Whiteboard: the pure half of the drawing animation (see ../../../UPSTREAM).
+import {
+  ANIMATION_MARK, REVEAL, SAY_EVENT, animationSpeed, asLinear, isAnimationTemp, outlinePoints, polylineAt,
+  progressAt, revealPlan, revealSchedule, sayDetail, textAt,
+} from "/reveal.mjs";
 
 const h = React.createElement;
 const FLUSH_MS = 150;
@@ -155,6 +160,8 @@ async function flush() {
 function collectChanges() {
   if (!api) return;
   for (const element of api.getSceneElementsIncludingDeleted()) {
+    // Watchman Whiteboard: the frames of the drawing animation stay on this page (see revealDrawing).
+    if (isAnimationTemp(element)) continue;
     if (known.get(element.id) === element.version) continue;
     if (known.has(element.id) && isLayoutOnly(element.id)) known.set(element.id, element.version);
     else pending.set(element.id, element);
@@ -552,7 +559,7 @@ function marked(element) {
 function putInScene(list) {
   const byId = new Map(list.map((element) => [element.id, element]));
   for (const element of list) known.set(element.id, element.version);
-  const scene = api.getSceneElementsIncludingDeleted();
+  const scene = api.getSceneElementsIncludingDeleted().filter((element) => !isAnimationTemp(element));
   const kept = scene.map((element) => byId.get(element.id) || element);
   const sceneIds = new Set(scene.map((element) => element.id));
   const added = list.filter((element) => !sceneIds.has(element.id));
@@ -574,6 +581,124 @@ function toSkeleton(skeleton, origin) {
   return out;
 }
 
+// ---- Watchman Whiteboard: the drawing animation (see ../../../UPSTREAM) ----
+// A draw or mermaid Job shows its Elements like a person at a whiteboard: shapes traced, arrows growing, text
+// written letter by letter. reveal.mjs plans and times it; here the frames go on screen as local Elements
+// marked ANIMATION_MARK. collectChanges never sends them, they are locked (no Person can pick them), and at the
+// end they go away and the Job's Elements go in exactly as before (putInScene). The Job's reply waits for the
+// animation: it is kept below REVEAL.TIMEOUT_SHARE of the Job timeout, so the reply is always in time, and the
+// Server, read_board, take_screenshot, undo and the other pages only ever see the finished drawing.
+// The speed: REVEAL.DEFAULT_SPEED, or #anim=<speed> in the page link (0 = no animation).
+const FRAME_MS = 33;
+const ANIMATION_PARAM = new URLSearchParams(window.location.hash.slice(1)).get("anim");
+
+function animationSpeedNow() {
+  let reducedMotion = false;
+  try {
+    reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  } catch (error) {
+    reducedMotion = false;
+  }
+  return animationSpeed({ param: ANIMATION_PARAM, reducedMotion, hidden: document.visibilityState !== "visible" });
+}
+
+// One sentence of the narration: a DOM event on this window, and a message to the window that shows the board
+// (Watchman's browser tab), which may speak it. The board itself never speaks.
+function announceSay(detail) {
+  window.dispatchEvent(new CustomEvent(SAY_EVENT, { detail }));
+  const host = window.parent !== window ? window.parent : window.opener;
+  if (!host) return;
+  try {
+    host.postMessage({ type: SAY_EVENT, ...detail }, "*");
+  } catch (error) {
+    // The other window is gone.
+  }
+}
+
+// The frame of one step of the reveal at progress p (0..1): a local Element, or null for nothing yet.
+function frameOf(step, element, p, tracers) {
+  if (step.kind === "shape" && p < 1) {
+    if (!tracers.has(element.id)) {
+      const [line] = convertToExcalidrawElements([{
+        type: "line", x: element.x, y: element.y, points: [[0, 0], [1, 0]], strokeColor: element.strokeColor,
+        strokeWidth: element.strokeWidth, strokeStyle: element.strokeStyle, roughness: element.roughness, opacity: element.opacity,
+      }]);
+      tracers.set(element.id, line);
+    }
+    const path = polylineAt(outlinePoints(element), p);
+    return { ...tracers.get(element.id), ...asLinear(element.x, element.y, path), id: `anim-trace-${element.id}` };
+  }
+  if (step.kind === "line") {
+    return {
+      ...element, ...asLinear(element.x, element.y, polylineAt(element.points, p)), id: `anim-${element.id}`,
+      startBinding: null, endBinding: null, elbowed: false,
+    };
+  }
+  if (step.kind === "text") {
+    const text = textAt(element.text, p);
+    if (text === "") return null;
+    return { ...element, id: `anim-${element.id}`, text, originalText: text, containerId: null };
+  }
+  return { ...element, id: `anim-${element.id}` };
+}
+
+// Shows `fresh` (the Job's Elements, not yet in the scene) step by step, then takes the frames away.
+// The narration (job.say) splits it into parts; each sentence is announced as its part starts.
+async function revealDrawing(job, fresh) {
+  const say = Array.isArray(job.say) ? job.say.filter((text) => typeof text === "string") : [];
+  let announced = 0;
+  const announceUpTo = (part) => {
+    for (; announced <= part && announced < say.length; announced += 1) announceSay(sayDetail(say, announced, job.jobId));
+  };
+  const budgetMs = Number(job.timeoutMs) > 0 ? Math.min(REVEAL.MAX_TOTAL_MS, job.timeoutMs * REVEAL.TIMEOUT_SHARE) : REVEAL.MAX_TOTAL_MS;
+  const plan = revealPlan(fresh, Math.max(1, say.length));
+  const timing = revealSchedule(plan, { speed: animationSpeedNow(), maxTotalMs: budgetMs });
+  if (!(timing.totalMs > 0)) {
+    announceUpTo(say.length - 1);
+    return;
+  }
+  const byId = new Map(fresh.map((element) => [element.id, element]));
+  const tracers = new Map();
+  // Frames of finished steps do not change: the same object every frame, so Excalidraw keeps its drawing.
+  const finished = new Map();
+  const mark = { locked: true, link: null, groupIds: [], frameId: null, boundElements: null, customData: { [ANIMATION_MARK]: true } };
+  showAllIfHidden(fresh);
+  const startMs = Date.now();
+  let frame = 0;
+  try {
+    for (;;) {
+      // A hidden page gets slow timers: it finishes at once.
+      const elapsed = document.visibilityState === "visible" ? Date.now() - startMs : Infinity;
+      const now = progressAt(timing, elapsed);
+      announceUpTo(now.part);
+      if (now.done) break;
+      frame += 1;
+      const frames = [];
+      for (const step of timing.steps) {
+        const p = now.progress.get(step.id);
+        if (!(p > 0)) continue;
+        if (finished.has(step.id)) {
+          frames.push(finished.get(step.id));
+          continue;
+        }
+        const made = frameOf(step, byId.get(step.id), p, tracers);
+        if (!made) continue;
+        const local = { ...made, ...mark, version: frame + 1, versionNonce: randomNonce() };
+        if (p >= 1) finished.set(step.id, local);
+        frames.push(local);
+      }
+      const scene = api.getSceneElementsIncludingDeleted().filter((element) => !isAnimationTemp(element));
+      api.updateScene({ elements: [...scene, ...frames], captureUpdate: CaptureUpdateAction.NEVER });
+      await new Promise((resolve) => setTimeout(resolve, FRAME_MS));
+    }
+  } finally {
+    api.updateScene({
+      elements: api.getSceneElementsIncludingDeleted().filter((element) => !isAnimationTemp(element)),
+      captureUpdate: CaptureUpdateAction.NEVER,
+    });
+  }
+}
+
 async function drawSkeletons(job) {
   const origin = { x: job.x, y: job.y };
   const scene = new Map(api.getSceneElementsIncludingDeleted().map((element) => [element.id, element]));
@@ -590,7 +715,11 @@ async function drawSkeletons(job) {
   const targetIds = new Set(targets.map((shape) => shape.id));
   const fresh = made.filter((element) => !targetIds.has(element.id)).map(sizeFromPoints).map(marked)
     .map((element) => aboveTombstone(element, scene.get(element.id), (job.reused || {})[element.id]));
-  const bound = targets.map((shape) => {
+  await revealDrawing(job, fresh);
+  // Watchman Whiteboard: the Board shapes as they are after the animation (a Person may have changed one meanwhile).
+  const latest = new Map(api.getSceneElementsIncludingDeleted().map((element) => [element.id, element]));
+  const current = targets.map((shape) => latest.get(shape.id) || shape);
+  const bound = current.map((shape) => {
     const copy = made.find((element) => element.id === shape.id);
     const old = Array.isArray(shape.boundElements) ? shape.boundElements : [];
     const extra = (copy.boundElements || []).filter((b) => !old.some((o) => o.id === b.id));
@@ -598,7 +727,7 @@ async function drawSkeletons(job) {
   });
   putInScene([...fresh, ...bound]);
   showAllIfHidden(fresh);
-  return { elements: [...fresh, ...bound], ids: skeletons.map((skeleton) => skeleton.id), before: targets };
+  return { elements: [...fresh, ...bound], ids: skeletons.map((skeleton) => skeleton.id), before: current };
 }
 
 // An Element that takes the id of a deleted one gets a higher version, so it wins the merge (FR-090).
@@ -961,6 +1090,7 @@ async function drawMermaid(job) {
     for (const file of files) knownFiles.add(file.id);
     api.addFiles(files);
   }
+  await revealDrawing(job, fresh);
   putInScene(fresh);
   showAllIfHidden(fresh);
   return { elements: fresh, files, before: [] };

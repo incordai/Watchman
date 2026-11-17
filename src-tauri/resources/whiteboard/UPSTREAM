@@ -28,3 +28,16 @@ Changes made by Incord AI, newest last:
 - 2026-11-17: the tests that make temp folders or start a Board Server run in a private temp folder
   removed when the file ends (test/support/private-temp.js), so the suite leaves nothing behind;
   before, 21 folders and the screenshot folder stayed in the system temp folder after every run.
+- 2026-11-17: drawing animation and narration (the owner's choice). draw_mermaid, draw_table and
+  draw_skeletons show their drawing like a person at a whiteboard: shapes traced, then arrows and lines
+  growing, then text written letter by letter, a few seconds in all (new page/reveal.mjs, the pure half,
+  served by board-api.js at GET /reveal.mjs; app.js revealDrawing). The frames are local Elements marked
+  grwbAnimation that collectChanges never sends; the Job's reply waits for the animation, which stays
+  below 40% of the Job timeout (board-hub.js now sends timeoutMs with draw and mermaid Jobs), and the
+  final Elements are exactly as before. #anim=<speed> in the page link sets the speed (0 = none);
+  prefers-reduced-motion and a hidden page turn it off. The three draw tools take an optional `say`
+  (1 to 20 texts of 1 to 200 characters; mcp.js schemas, board-ops.js checkSay, server.js, the Job):
+  the page draws one part per sentence and, as each part starts, emits the window event
+  watchman-whiteboard:say {text, part, parts, jobId} and posts it to the parent or opener window.
+  drawSkeletons now binds arrows to the Board shapes as they are after the animation. Tests:
+  test/unit/reveal.test.js and new cases in board-ops, board-hub-ops, operations, server and mcp tests.

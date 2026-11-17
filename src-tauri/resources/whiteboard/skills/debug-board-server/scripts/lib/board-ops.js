@@ -226,6 +226,20 @@ function checkMermaid(body) {
   return { source, at: checkAt(body.at) };
 }
 
+// Watchman Whiteboard: the narration of a draw or mermaid Job, one short sentence per part of the drawing.
+// The page announces each sentence as it draws that part (page/reveal.mjs). Returns the list, or null.
+const MAX_SAY_PARTS = 20;
+const MAX_SAY_CHARS = 200;
+
+// @purity pure
+function checkSay(say) {
+  if (say === undefined || say === null) return null;
+  const ok = Array.isArray(say) && say.length >= 1 && say.length <= MAX_SAY_PARTS
+    && say.every((text) => typeof text === "string" && text.length >= 1 && text.length <= MAX_SAY_CHARS);
+  if (!ok) throw new AppError("InvalidSay", 400, `say must be a list of 1 to ${MAX_SAY_PARTS} texts of 1 to ${MAX_SAY_CHARS} characters`);
+  return [...say];
+}
+
 // The not-deleted text bound to `container` (its label), or null.
 // @purity pure
 function boundTextOf(elements, containerId) {
@@ -545,6 +559,7 @@ module.exports = {
   CONFIRM_ABOVE,
   checkDraw,
   checkMermaid,
+  checkSay,
   checkEdit,
   checkDeleteBody,
   planDelete,
