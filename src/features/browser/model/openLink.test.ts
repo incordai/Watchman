@@ -64,13 +64,16 @@ describe("openLink", () => {
     expect(browserOpens()).toEqual([]);
   });
 
-  it("falls back to the system browser when Watchman Browser refuses or fails", async () => {
+  // The owner, 2026-11-17: our browser first; the system's default only when ours is not available.
+  // A Watchman Browser that refuses is asked once more before the system browser opens the link.
+  it("asks Watchman Browser twice, then falls back to the system browser", async () => {
     mocks.invoke.mockImplementation(async (command: unknown) => {
       if (command === "browser_open") throw "could not open the browser";
       return undefined;
     });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     expect(await openLink("https://example.com")).toBe("system");
+    expect(browserOpens()).toHaveLength(2);
     expect(mocks.openUrl).toHaveBeenCalledWith("https://example.com");
     warn.mockRestore();
   });
@@ -87,14 +90,31 @@ describe("openLink", () => {
   });
 
   // A click that did nothing at all on macOS: the request reached a window that never made the tab.
-  it("goes to the system browser when no Watchman tab answers", async () => {
+  // Watchman is asked once more; then the system browser, so a link always opens (the owner, 2026-11-17).
+  it("asks Watchman again when no tab answers, then uses the system browser", async () => {
     vi.useFakeTimers();
     browserOpensAs(true);
     const opened = openLink("https://news.example.com/story?id=1");
-    await vi.advanceTimersByTimeAsync(OPEN_TAB_KNOWN_MS + 1);
+    await vi.advanceTimersByTimeAsync(2 * OPEN_TAB_KNOWN_MS + 2);
     expect(await opened).toBe("system");
+    expect(browserOpens()).toHaveLength(2);
     expect(mocks.openUrl).toHaveBeenCalledWith("https://news.example.com/story?id=1");
-    expect(logged().map(([event]) => event)).toEqual(["link.clicked", "link.unconfirmed", "link.opened"]);
+    expect(logged().map(([event]) => event)).toEqual(["link.clicked", "link.unconfirmed", "link.unconfirmed", "link.opened"]);
+  });
+
+  it("keeps the link in Watchman when the second ask answers", async () => {
+    let asks = 0;
+    mocks.invoke.mockImplementation(async (command: unknown, args?: unknown) => {
+      if (command !== "browser_open") return undefined;
+      asks += 1;
+      if (asks === 1) throw "busy";
+      noteOpenedBrowserTab((args as BrowserOpenArgs).request, "tab-2");
+      return true;
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(await openLink("https://example.com/b")).toBe("watchman-browser");
+    expect(mocks.openUrl).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   it("keeps the link in Watchman when the tab answers, and when the page went to its own window", async () => {

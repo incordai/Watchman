@@ -19,7 +19,7 @@ const { createTrackerState, trackMessages } = require("./lib/message-tracker");
 const { summarize, summarizeBoard, diffBoards, countOf, toSentEvent } = require("./lib/board-diff");
 const { toItems, pruneDeleted } = require("./lib/board-store");
 const {
-  checkDraw, checkMermaid, checkEdit, checkDeleteBody, planDelete, changedList, boxOf, filterDrawResult, filterEditResult,
+  checkDraw, checkMermaid, checkSay, checkEdit, checkDeleteBody, planDelete, changedList, boxOf, filterDrawResult, filterEditResult,
 } = require("./lib/board-ops");
 const { createOperationLog } = require("./lib/operation-log");
 const { createBoardHub } = require("./lib/board-hub");
@@ -274,13 +274,21 @@ async function main() {
   // @purity non-pure
   function draw(body) {
     const checked = checkDraw(body, elements, config.maxTextChars);
-    return runOperation({ kind: "draw", elements: checked.skeletons, at: checked.at, boardTargets: checked.boardTargets, reused: checked.reused });
+    const job = { kind: "draw", elements: checked.skeletons, at: checked.at, boardTargets: checked.boardTargets, reused: checked.reused };
+    return runOperation(withSay(job, body));
   }
 
   // @purity non-pure
   function mermaid(body) {
     const checked = checkMermaid(body);
-    return runOperation({ kind: "mermaid", source: checked.source, at: checked.at });
+    return runOperation(withSay({ kind: "mermaid", source: checked.source, at: checked.at }, body));
+  }
+
+  // Watchman Whiteboard: the narration (say) of a drawing goes with its Job to the page.
+  // @purity pure
+  function withSay(job, body) {
+    const say = checkSay(body && body.say);
+    return say ? { ...job, say } : job;
   }
 
   // @purity non-pure

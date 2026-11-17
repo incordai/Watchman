@@ -23,9 +23,10 @@ const MAIL = /^mailto:/i;
  * browser.rs`, whose `normalize_url` checks it again: a link in an agent's reply
  * is untrusted) unless Settings, Chat, "Open links in" says System browser
  * (`settings/model/displayPrefs.ts` `loadOpenLinksInWatchman`). It goes to the
- * system browser instead when that setting is off, in the phone/web client
- * (`platform/web/mode.ts` `isWebClient`: it has no Watchman Browser window), or
- * when Watchman Browser refuses or fails to open it. `mailto:` goes to the
+ * system browser instead only when that setting is off, or in the phone/web
+ * client (`platform/web/mode.ts` `isWebClient`: it has no Watchman Browser
+ * window), and when Watchman Browser refuses or fails twice (the owner,
+ * 2026-11-17: our browser first, the system's default only as the fallback). `mailto:` goes to the
  * system's mail app. Any other scheme (file:, javascript:, ...) opens nothing,
  * as these links never did: a reply must not open a file or a program.
  *
@@ -46,23 +47,30 @@ export async function openLink(url: string): Promise<LinkTarget> {
     return "none";
   }
   if (!isWebClient() && loadOpenLinksInWatchman()) {
-    try {
-      const opening = await askForBrowserTab(link, "link");
-      if (opening.how !== "unconfirmed") {
-        appLog("link.opened", `${where} in=${opening.how === "tab" ? "watchman-tab" : "watchman-window"}`);
-        return "watchman-browser";
+    // Our browser first (the owner, 2026-11-17: every link opens in Watchman; the system's default
+    // browser only when ours is not available). A Watchman Browser that refuses, or a window that
+    // never makes the tab (on macOS a click that did nothing at all), is asked once more; only then
+    // does the system browser open the link, so a link always opens somewhere.
+    for (let ask = 1; ask <= LINK_ASKS; ask += 1) {
+      try {
+        const opening = await askForBrowserTab(link, "link");
+        if (opening.how !== "unconfirmed") {
+          appLog("link.opened", `${where} in=${opening.how === "tab" ? "watchman-tab" : "watchman-window"}`);
+          return "watchman-browser";
+        }
+        appLog("link.unconfirmed", `${where} no Watchman tab opened within ${OPEN_TAB_KNOWN_MS} ms (ask ${ask} of ${LINK_ASKS})`);
+      } catch (error) {
+        appLog("link.failed", `${where} Watchman Browser: ${reasonWithout(error, link)} (ask ${ask} of ${LINK_ASKS})`);
+        console.warn("Watchman Browser did not open the link:", error);
       }
-      // Sent to a Watchman window and nothing came of it (on macOS this was a click that
-      // did nothing at all): the system browser, so a link always opens somewhere.
-      appLog("link.unconfirmed", `${where} no Watchman tab opened within ${OPEN_TAB_KNOWN_MS} ms; using the system browser`);
-    } catch (error) {
-      appLog("link.failed", `${where} Watchman Browser: ${reasonWithout(error, link)}; using the system browser`);
-      console.warn("Watchman Browser did not open the link; using the system browser:", error);
     }
   }
   await openInSystem(link, where);
   return "system";
 }
+
+/** How many times a link asks Watchman Browser before the system browser opens it. */
+const LINK_ASKS = 2;
 
 /**
  * The system browser, with the outcome in the log: where it went, or why it did not

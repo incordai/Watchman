@@ -129,7 +129,14 @@ function createBoardHub({
     const items = toItems(elements);
     job.origin = chooseOrigin(items, job.at, ownIdsOf(items), indentPx);
     const body = job.kind === "draw" ? { elements: job.elements, boardIds: job.boardTargets, reused: job.reused || {} } : { source: job.source };
-    return Object.assign(payload, { opId: job.opId, ...body, x: job.origin.x, y: job.origin.y });
+    // Watchman Whiteboard: the narration, and the time the page has, so its drawing animation ends well before it.
+    const reveal = { timeoutMs: timeoutOf(job), ...(job.say ? { say: job.say } : {}) };
+    return Object.assign(payload, { opId: job.opId, ...body, x: job.origin.x, y: job.origin.y, ...reveal });
+  }
+
+  // @purity pure
+  function timeoutOf(job) {
+    return job.kind === "mermaid" ? MERMAID_TIME_FACTOR * jobTimeoutMs : jobTimeoutMs;
   }
 
   // @purity non-pure
@@ -141,7 +148,7 @@ function createBoardHub({
     current.pageId = pageId;
     current.tried.add(pageId);
     const payload = jobPayload(current);
-    const timeoutMs = current.kind === "mermaid" ? MERMAID_TIME_FACTOR * jobTimeoutMs : jobTimeoutMs;
+    const timeoutMs = timeoutOf(current);
     current.timer = clock.setTimeout(() => timeOut(payload.jobId), timeoutMs);
     sendTo(pageId, "job", payload);
   }

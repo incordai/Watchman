@@ -10,6 +10,9 @@
 // GRWB_DATA_DIR (data folder outside a plugin), GRWB_OPEN_BROWSER=0 (open_board opens no browser; for tests),
 // GRWB_IDLE_STOP_MIN (the idle time of the
 // Board Server in minutes, 0 = never; default 60) and GRWB_IDLE_STOP_MS (the same in ms, for tests).
+// Watchman Whiteboard: WATCHMAN_APP_ENDPOINT and WATCHMAN_APP_TOKEN (an agent turn Watchman started) and
+// WATCHMAN_DATA_DIR (where runtime.json is, outside a turn) decide where open_board shows the board
+// (lib/watchman-tab.js).
 
 const fs = require("fs");
 const os = require("os");
@@ -22,7 +25,7 @@ const { validate } = require("./lib/json-schema");
 const { ITEM_FIELDS, sentLines, itemLines, paged, quoted, cut, safeWord } = require("./lib/brief");
 const { replaceNotEqual, pickMermaid, stripStyles, markdownTables } = require("./lib/mermaid-pick");
 const { COLORS, buildTable } = require("./lib/table");
-const { watchmanEndpoint, openInWatchman } = require("./lib/watchman-tab");
+const { showBoard } = require("./lib/watchman-tab");
 const { trustCommand } = require("../../debug-board-server/scripts/lib/cert");
 
 const SERVER_DIR = path.join(__dirname, "..", "..", "debug-board-server");
@@ -279,6 +282,18 @@ function openInBrowser(url) {
 
 const AT_SCHEMA = { type: "object", properties: { x: { type: "number" }, y: { type: "number" } }, required: ["x", "y"], additionalProperties: false };
 const COLOR_NAMES = Object.keys(COLORS);
+// Watchman Whiteboard: the narration of a drawing. The page draws it like a person at a whiteboard, split into
+// one part per sentence, and announces each sentence as its part starts (for Watchman's voice). The Board Server
+// checks the same limits (board-ops.js checkSay).
+const SAY_SCHEMA = { type: "array", minItems: 1, maxItems: 20, items: { type: "string", minLength: 1, maxLength: 200 } };
+const SAY_RULE = "say (optional): a list of up to 20 sentences, one short sentence per part of the drawing, in drawing order; the board draws the parts one after another and announces each sentence as its part starts.";
+
+// The body of a draw or mermaid call, with the narration when there is one.
+// @purity pure
+function withSay(body, args) {
+  if (args.say !== undefined) body.say = args.say;
+  return body;
+}
 
 // @purity non-pure
 async function openBoard(args) {
@@ -310,16 +325,10 @@ async function openBoard(args) {
   }
   let browser = "skipped";
   if (config.openBrowser && status.pageCount === 0 && url) {
-    // Watchman Whiteboard: in an agent turn Watchman started, the board opens in a Watchman tab; the
-    // browser of the OS only outside Watchman (lib/watchman-tab.js).
-    if (watchmanEndpoint(process.env)) {
-      const shown = await openInWatchman(url, process.env);
-      browser = shown.ok ? "watchman-tab" : `watchman-tab-failed reason=${quoted(cut(shown.error, 120))}`;
-      if (!shown.ok) log(`the Watchman tab did not open: ${shown.error}`);
-    } else {
-      openInBrowser(url);
-      browser = "opened";
-    }
+    // Watchman Whiteboard: the board opens in a Watchman tab whenever Watchman runs (the agent turn's own
+    // Watchman, else the one runtime.json names); the browser of the OS only when Watchman is not running,
+    // does not answer or cannot show it, and the reply says why (lib/watchman-tab.js showBoard).
+    browser = await showBoard(url, process.env, { openSystem: openInBrowser, log });
   }
   let line = `ok open pages=${status.pageCount} lan=${status.lan} version=${status.version || "?"} browser=${browser}`;
   if (status.version && status.version !== VERSION) line += ` serverVersion=${status.version} pluginVersion=${VERSION} restart=needed`;
@@ -462,7 +471,7 @@ async function drawMermaid(args) {
   }
   const done = replaceNotEqual(source);
   if (done.text.trim() === "") throw new ToolError("InvalidSource", "the Mermaid source is empty");
-  const body = { source: done.text };
+  const body = withSay({ source: done.text }, args);
   if (args.at) body.at = args.at;
   const { json } = await control("POST", "/v1/mermaid", body, OPERATION_TIMEOUT_MS);
   return textResult(drawnLine("mermaid", json, { stripped, dropped, replaced: done.replaced }));
@@ -499,7 +508,7 @@ async function drawTable(args) {
   const title = args.title === undefined ? undefined : replaceNotEqual(args.title);
   if (title) replaced += title.replaced;
   const built = buildTable(cells, { header: args.header, title: title && title.text, colWidths: args.colWidths, color: args.color, prefix });
-  const body = { elements: built.skeletons };
+  const body = withSay({ elements: built.skeletons }, args);
   if (args.at) body.at = args.at;
   const { json } = await control("POST", "/v1/draw", body, OPERATION_TIMEOUT_MS);
   return textResult(drawnLine("table", json, { prefix, listIds: false, replaced }));
@@ -509,7 +518,7 @@ async function drawTable(args) {
 async function drawSkeletons(args) {
   const elements = JSON.parse(JSON.stringify(args.elements));
   const replaced = replaceInFields(elements);
-  const body = { elements };
+  const body = withSay({ elements }, args);
   if (args.at) body.at = args.at;
   const { json } = await control("POST", "/v1/draw", body, OPERATION_TIMEOUT_MS);
   return textResult(drawnLine("draw", json, { replaced }));
@@ -638,7 +647,7 @@ const TOOLS = [
   },
   {
     name: "draw_mermaid",
-    description: `Draw a Mermaid diagram (graph or flowchart, sequenceDiagram, classDiagram, stateDiagram, erDiagram, pie). For a diagram in a spec or .md file, pass file (an absolute path) and block (or heading); never type it again. source is for a new diagram that is in no file. Style lines are removed (stripStyles); color with edit_items afterwards. ${FILE_RULE} ${NOT_EQUAL_RULE}`,
+    description: `Draw a Mermaid diagram (graph or flowchart, sequenceDiagram, classDiagram, stateDiagram, erDiagram, pie). For a diagram in a spec or .md file, pass file (an absolute path) and block (or heading); never type it again. source is for a new diagram that is in no file. Style lines are removed (stripStyles); color with edit_items afterwards. ${SAY_RULE} ${FILE_RULE} ${NOT_EQUAL_RULE}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -647,6 +656,7 @@ const TOOLS = [
         block: { type: "integer", minimum: 1 },
         heading: { type: "string", minLength: 1 },
         stripStyles: { type: "boolean" },
+        say: SAY_SCHEMA,
         at: AT_SCHEMA,
       },
       additionalProperties: false,
@@ -655,7 +665,7 @@ const TOOLS = [
   },
   {
     name: "draw_table",
-    description: `Draw a table: rows of cell texts (row 1 is the header unless header=false), or file (an absolute path) and block (the number of the Markdown table in a .md file). Cell ids are PREFIX-rRcC, so edit_items can change one cell. ${FILE_RULE} ${NOT_EQUAL_RULE}`,
+    description: `Draw a table: rows of cell texts (row 1 is the header unless header=false), or file (an absolute path) and block (the number of the Markdown table in a .md file). Cell ids are PREFIX-rRcC, so edit_items can change one cell. ${SAY_RULE} ${FILE_RULE} ${NOT_EQUAL_RULE}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -667,6 +677,7 @@ const TOOLS = [
         colWidths: { type: "array", maxItems: 10, items: { type: "number", minimum: 20, maximum: 2000 } },
         color: { enum: COLOR_NAMES },
         prefix: { type: "string", pattern: "^[A-Za-z0-9_]{1,12}$" },
+        say: SAY_SCHEMA,
         at: AT_SCHEMA,
       },
       additionalProperties: false,
@@ -675,11 +686,11 @@ const TOOLS = [
   },
   {
     name: "draw_skeletons",
-    description: `Draw shapes from Skeletons (rectangle, ellipse, diamond, text, arrow, line; arrows bind with start/end {id}). Use only when neither draw_mermaid nor draw_table fits. ${NOT_EQUAL_RULE}`,
+    description: `Draw shapes from Skeletons (rectangle, ellipse, diamond, text, arrow, line; arrows bind with start/end {id}). Use only when neither draw_mermaid nor draw_table fits. ${SAY_RULE} ${NOT_EQUAL_RULE}`,
     inputSchema: {
       type: "object",
       required: ["elements"],
-      properties: { elements: { type: "array", minItems: 1, maxItems: 500, items: { type: "object" } }, at: AT_SCHEMA },
+      properties: { elements: { type: "array", minItems: 1, maxItems: 500, items: { type: "object" } }, say: SAY_SCHEMA, at: AT_SCHEMA },
       additionalProperties: false,
     },
     run: drawSkeletons,

@@ -68,6 +68,11 @@
   .wbc-idle { position: fixed; top: 112px; left: 50%; transform: translateX(-50%); z-index: 15; max-width: 90vw;
     font: 600 14px/1.4 system-ui, sans-serif; background: #fff3bf; color: #1e1e1e; border: 1px solid #f08c00;
     border-radius: 8px; padding: 8px 14px; }
+  /* Watchman Whiteboard: none of Excalidraw's own branding (see app.js BoardMenu, brand.mjs). The library's
+     "Browse libraries" button goes to Excalidraw's library site, and the Help dialog's header links to Excalidraw's
+     docs, blog, GitHub and YouTube; the keyboard shortcuts below it stay. */
+  .library-menu-browse-button { display: none !important; }
+  .HelpDialog__header { display: none !important; }
 </style>
 <script type="importmap">{"imports":{"react":"https://esm.sh/react@19.2.8","react/jsx-runtime":"https://esm.sh/react@19.2.8/jsx-runtime","react-dom":"https://esm.sh/react-dom@19.2.8","react-dom/client":"https://esm.sh/react-dom@19.2.8/client","@excalidraw/excalidraw":"https://esm.sh/@excalidraw/excalidraw@0.18.1/dist/prod/index.js?external=react,react-dom","@excalidraw/mermaid-to-excalidraw":"https://esm.sh/@excalidraw/mermaid-to-excalidraw@2.2.2?deps=mermaid@11.13.0","qrcode-generator":"https://esm.sh/qrcode-generator@2.0.4"}}</script>
 </head>

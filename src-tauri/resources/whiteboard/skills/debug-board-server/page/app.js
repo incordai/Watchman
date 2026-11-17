@@ -10,10 +10,19 @@ import {
   convertToExcalidrawElements,
   exportToBlob,
   getCommonBounds,
+  MainMenu,
   newElementWith,
   reconcileElements,
   restoreElements,
+  WelcomeScreen,
 } from "@excalidraw/excalidraw";
+// Watchman Whiteboard: the page's own menu and welcome screen, no Excalidraw branding (see ../../../UPSTREAM).
+import { HIDDEN_TEXTS, MENU_ITEMS, WELCOME, rebrand } from "/brand.mjs";
+// Watchman Whiteboard: the pure half of the drawing animation (see ../../../UPSTREAM).
+import {
+  ANIMATION_MARK, REVEAL, SAY_EVENT, animationSpeed, asLinear, isAnimationTemp, outlinePoints, polylineAt,
+  progressAt, revealPlan, revealSchedule, revealTimeline, sayDetail, textAt,
+} from "/reveal.mjs";
 
 const h = React.createElement;
 const FLUSH_MS = 150;
@@ -155,6 +164,8 @@ async function flush() {
 function collectChanges() {
   if (!api) return;
   for (const element of api.getSceneElementsIncludingDeleted()) {
+    // Watchman Whiteboard: the frames of the drawing animation stay on this page (see revealDrawing).
+    if (isAnimationTemp(element)) continue;
     if (known.get(element.id) === element.version) continue;
     if (known.has(element.id) && isLayoutOnly(element.id)) known.set(element.id, element.version);
     else pending.set(element.id, element);
@@ -215,6 +226,8 @@ function showIfHidden(element, target = element) {
   const inside = element.x >= left && element.y >= top
     && element.x + element.width <= right && element.y + element.height <= bottom;
   if (!inside) api.scrollToContent(target, { animate: true });
+  // Watchman Whiteboard: whether it scrolled (the drawing animation waits for the scroll).
+  return !inside;
 }
 
 // The given Elements and what is bound to them or what they are bound to: labels, arrows, the shapes at arrow ends.
@@ -552,7 +565,7 @@ function marked(element) {
 function putInScene(list) {
   const byId = new Map(list.map((element) => [element.id, element]));
   for (const element of list) known.set(element.id, element.version);
-  const scene = api.getSceneElementsIncludingDeleted();
+  const scene = api.getSceneElementsIncludingDeleted().filter((element) => !isAnimationTemp(element));
   const kept = scene.map((element) => byId.get(element.id) || element);
   const sceneIds = new Set(scene.map((element) => element.id));
   const added = list.filter((element) => !sceneIds.has(element.id));
@@ -562,9 +575,9 @@ function putInScene(list) {
 
 // Scrolls to the whole drawing when a part of it is outside the visible area (FR-107).
 function showAllIfHidden(list) {
-  if (list.length === 0) return;
+  if (list.length === 0) return false;
   const [minX, minY, maxX, maxY] = getCommonBounds(list);
-  showIfHidden({ x: minX, y: minY, width: maxX - minX, height: maxY - minY }, list);
+  return showIfHidden({ x: minX, y: minY, width: maxX - minX, height: maxY - minY }, list);
 }
 
 function toSkeleton(skeleton, origin) {
@@ -572,6 +585,165 @@ function toSkeleton(skeleton, origin) {
   out.strokeColor = skeleton.strokeColor || ANSWER_COLOR;
   if (skeleton.label) out.label = { ...skeleton.label, strokeColor: skeleton.label.strokeColor || out.strokeColor };
   return out;
+}
+
+// ---- Watchman Whiteboard: the drawing animation (see ../../../UPSTREAM) ----
+// A draw or mermaid Job shows its Elements like a person at a whiteboard: shapes traced, arrows growing, text
+// written letter by letter. reveal.mjs plans and times it; here the frames go on screen as local Elements
+// marked ANIMATION_MARK. collectChanges never sends them, they are locked (no Person can pick them), and at the
+// end they go away and the Job's Elements go in exactly as before (putInScene). The Job's reply waits for the
+// animation: it is kept below REVEAL.TIMEOUT_SHARE of the Job timeout, so the reply is always in time, and the
+// Server, read_board, take_screenshot, undo and the other pages only ever see the finished drawing.
+// The speed: REVEAL.DEFAULT_SPEED, or #anim=<speed> in the page link (0 = no animation).
+const ANIMATION_PARAM = new URLSearchParams(window.location.hash.slice(1)).get("anim");
+// Debug hook: every step as it starts to be drawn, {step, elementId, kind, at (ms from the start), jobId},
+// so the real order can be checked in a browser (window.__wbRevealLog in the console). The newest entries only.
+const REVEAL_LOG_MAX = 1000;
+window.__wbRevealLog = [];
+
+function logRevealStep(job, step, number, atMs) {
+  const log = window.__wbRevealLog;
+  log.push({ step: number, elementId: step.id, kind: step.kind, at: Math.round(atMs), jobId: job.jobId });
+  if (log.length > REVEAL_LOG_MAX) log.splice(0, log.length - REVEAL_LOG_MAX);
+}
+
+// The next paint of the page, or a short time when the page paints nothing (hidden): never waits for ever.
+function nextPaint() {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, 2 * REVEAL.FRAME_MS);
+    requestAnimationFrame(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
+function animationSpeedNow() {
+  let reducedMotion = false;
+  try {
+    reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  } catch (error) {
+    reducedMotion = false;
+  }
+  return animationSpeed({ param: ANIMATION_PARAM, reducedMotion, hidden: document.visibilityState !== "visible" });
+}
+
+// One sentence of the narration: a DOM event on this window, and a message to the window that shows the board
+// (Watchman's browser tab), which may speak it. The board itself never speaks.
+function announceSay(detail) {
+  window.dispatchEvent(new CustomEvent(SAY_EVENT, { detail }));
+  const host = window.parent !== window ? window.parent : window.opener;
+  if (!host) return;
+  try {
+    host.postMessage({ type: SAY_EVENT, ...detail }, "*");
+  } catch (error) {
+    // The other window is gone.
+  }
+}
+
+// The frame of one step of the reveal at progress p (0..1): a local Element, or null for nothing yet.
+function frameOf(step, element, p, tracers) {
+  if (step.kind === "shape" && p < 1) {
+    if (!tracers.has(element.id)) {
+      const [line] = convertToExcalidrawElements([{
+        type: "line", x: element.x, y: element.y, points: [[0, 0], [1, 0]], strokeColor: element.strokeColor,
+        strokeWidth: element.strokeWidth, strokeStyle: element.strokeStyle, roughness: element.roughness, opacity: element.opacity,
+      }]);
+      tracers.set(element.id, line);
+    }
+    const path = polylineAt(outlinePoints(element), p);
+    return { ...tracers.get(element.id), ...asLinear(element.x, element.y, path), id: `anim-trace-${element.id}` };
+  }
+  if (step.kind === "line") {
+    return {
+      ...element, ...asLinear(element.x, element.y, polylineAt(element.points, p)), id: `anim-${element.id}`,
+      startBinding: null, endBinding: null, elbowed: false,
+    };
+  }
+  if (step.kind === "text") {
+    const text = textAt(element.text, p);
+    if (text === "") return null;
+    return { ...element, id: `anim-${element.id}`, text, originalText: text, containerId: null };
+  }
+  return { ...element, id: `anim-${element.id}` };
+}
+
+// Shows `fresh` (the Job's Elements, not yet in the scene) step by step, then takes the frames away.
+// The narration (job.say) splits it into parts; each sentence is announced as its part starts.
+async function revealDrawing(job, fresh) {
+  const say = Array.isArray(job.say) ? job.say.filter((text) => typeof text === "string") : [];
+  let announced = 0;
+  const announceUpTo = (part) => {
+    for (; announced <= part && announced < say.length; announced += 1) announceSay(sayDetail(say, announced, job.jobId));
+  };
+  const budgetMs = Number(job.timeoutMs) > 0 ? Math.min(REVEAL.MAX_TOTAL_MS, job.timeoutMs * REVEAL.TIMEOUT_SHARE) : REVEAL.MAX_TOTAL_MS;
+  const plan = revealPlan(fresh, Math.max(1, say.length));
+  const timing = revealSchedule(plan, { speed: animationSpeedNow(), maxTotalMs: budgetMs });
+  if (!(timing.totalMs > 0)) {
+    // No animation: the log still shows the order the steps would have had.
+    timing.steps.forEach((step, index) => logRevealStep(job, step, index + 1, 0));
+    announceUpTo(say.length - 1);
+    return;
+  }
+  const byId = new Map(fresh.map((element) => [element.id, element]));
+  const tracers = new Map();
+  // Frames of finished steps do not change: the same object every frame, so Excalidraw keeps its drawing.
+  const finished = new Map();
+  const mark = { locked: true, link: null, groupIds: [], frameId: null, boundElements: null, customData: { [ANIMATION_MARK]: true } };
+  // Live defect "your animation skips the first": the page scrolled to a new drawing with an animated scroll
+  // while the clock already ran, so the first step was drawn during the scroll, off where the viewer looked.
+  // Now the clock starts only after the scroll.
+  if (showAllIfHidden(fresh)) await new Promise((resolve) => setTimeout(resolve, REVEAL.SCROLL_WAIT_MS));
+  // Frames at the times of revealTimeline: every step, the first included, is seen part drawn. If the page
+  // falls far behind (a slow machine), it finishes at once, so the Job's reply stays in time.
+  const times = revealTimeline(timing, REVEAL.FRAME_MS);
+  const startMs = Date.now();
+  // At most 1.5 s late: with the scroll wait, a draw Job (15 s by default) still answers within about 8.1 s.
+  const giveUpMs = startMs + timing.totalMs + 1500;
+  const logged = new Set();
+  let frame = 0;
+  try {
+    for (let index = 0; index < times.length; index += 1) {
+      const t = times[index];
+      // A hidden page gets slow timers: it finishes at once.
+      const late = document.visibilityState !== "visible" || Date.now() > giveUpMs;
+      const now = progressAt(timing, late ? Infinity : t);
+      announceUpTo(now.part);
+      for (const step of timing.steps) {
+        if (now.progress.get(step.id) > 0 && !logged.has(step.id)) {
+          logged.add(step.id);
+          logRevealStep(job, step, logged.size, Date.now() - startMs);
+        }
+      }
+      if (now.done) break;
+      frame += 1;
+      const frames = [];
+      for (const step of timing.steps) {
+        const p = now.progress.get(step.id);
+        if (!(p > 0)) continue;
+        if (finished.has(step.id)) {
+          frames.push(finished.get(step.id));
+          continue;
+        }
+        const made = frameOf(step, byId.get(step.id), p, tracers);
+        if (!made) continue;
+        const local = { ...made, ...mark, version: frame + 1, versionNonce: randomNonce() };
+        if (p >= 1) finished.set(step.id, local);
+        frames.push(local);
+      }
+      const scene = api.getSceneElementsIncludingDeleted().filter((element) => !isAnimationTemp(element));
+      api.updateScene({ elements: [...scene, ...frames], captureUpdate: CaptureUpdateAction.NEVER });
+      // Let the browser paint this frame, then wait for the time of the next one.
+      await nextPaint();
+      const nextAt = index + 1 < times.length ? startMs + times[index + 1] : Date.now();
+      if (nextAt > Date.now()) await new Promise((resolve) => setTimeout(resolve, nextAt - Date.now()));
+    }
+  } finally {
+    api.updateScene({
+      elements: api.getSceneElementsIncludingDeleted().filter((element) => !isAnimationTemp(element)),
+      captureUpdate: CaptureUpdateAction.NEVER,
+    });
+  }
 }
 
 async function drawSkeletons(job) {
@@ -590,7 +762,11 @@ async function drawSkeletons(job) {
   const targetIds = new Set(targets.map((shape) => shape.id));
   const fresh = made.filter((element) => !targetIds.has(element.id)).map(sizeFromPoints).map(marked)
     .map((element) => aboveTombstone(element, scene.get(element.id), (job.reused || {})[element.id]));
-  const bound = targets.map((shape) => {
+  await revealDrawing(job, fresh);
+  // Watchman Whiteboard: the Board shapes as they are after the animation (a Person may have changed one meanwhile).
+  const latest = new Map(api.getSceneElementsIncludingDeleted().map((element) => [element.id, element]));
+  const current = targets.map((shape) => latest.get(shape.id) || shape);
+  const bound = current.map((shape) => {
     const copy = made.find((element) => element.id === shape.id);
     const old = Array.isArray(shape.boundElements) ? shape.boundElements : [];
     const extra = (copy.boundElements || []).filter((b) => !old.some((o) => o.id === b.id));
@@ -598,7 +774,7 @@ async function drawSkeletons(job) {
   });
   putInScene([...fresh, ...bound]);
   showAllIfHidden(fresh);
-  return { elements: [...fresh, ...bound], ids: skeletons.map((skeleton) => skeleton.id), before: targets };
+  return { elements: [...fresh, ...bound], ids: skeletons.map((skeleton) => skeleton.id), before: current };
 }
 
 // An Element that takes the id of a deleted one gets a higher version, so it wins the merge (FR-090).
@@ -961,6 +1137,7 @@ async function drawMermaid(job) {
     for (const file of files) knownFiles.add(file.id);
     api.addFiles(files);
   }
+  await revealDrawing(job, fresh);
   putInScene(fresh);
   showAllIfHidden(fresh);
   return { elements: fresh, files, before: [] };
@@ -1287,6 +1464,50 @@ function Palette() {
       h(Glyph, { name: "fold" })));
 }
 
+// ---- Watchman Whiteboard: only Watchman on the page, none of Excalidraw's branding (brand.mjs, ../../../UPSTREAM) ----
+// Our own main menu (Excalidraw's default one has an "Excalidraw links" group) with the useful board actions only.
+function BoardMenu() {
+  return h(MainMenu, null, ...MENU_ITEMS.map((name) => h(MainMenu.DefaultItems[name], { key: name })));
+}
+
+// Our own welcome screen of an empty board: our name in place of Excalidraw's logo.
+function BoardWelcome() {
+  return h(WelcomeScreen, null,
+    h(WelcomeScreen.Center, null,
+      h(WelcomeScreen.Center.Logo, null, WELCOME.title),
+      h(WelcomeScreen.Center.Heading, null, WELCOME.heading)));
+}
+
+// Excalidraw's labels that name it (rebrand) are renamed, and the library's Publish item (an upload to
+// Excalidraw's site) is hidden, wherever Excalidraw shows them. Text a Person types is never touched.
+function rebrandNode(root) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const parent = node.parentElement;
+    if (!parent || parent.closest("textarea, input, [contenteditable]")) continue;
+    const renamed = rebrand(node.nodeValue);
+    if (renamed !== null) node.nodeValue = renamed;
+  }
+  if (root.querySelectorAll) {
+    for (const item of root.querySelectorAll(".library-menu-dropdown-container .dropdown-menu-item")) {
+      if (HIDDEN_TEXTS.includes(item.textContent.trim())) item.style.display = "none";
+    }
+  }
+}
+
+function watchBranding() {
+  rebrandNode(document.body);
+  new MutationObserver((changes) => {
+    for (const change of changes) {
+      if (change.type === "characterData" && change.target.parentElement) rebrandNode(change.target.parentElement);
+      for (const added of change.addedNodes || []) {
+        if (added.nodeType === Node.ELEMENT_NODE) rebrandNode(added);
+        else if (added.nodeType === Node.TEXT_NODE && added.parentElement) rebrandNode(added.parentElement);
+      }
+    }
+  }).observe(document.body, { childList: true, subtree: true, characterData: true });
+}
+
 function App() {
   return h(Excalidraw, {
     excalidrawAPI: (value) => {
@@ -1297,7 +1518,7 @@ function App() {
     onChange,
     name: "Watchman Whiteboard",
     renderTopRightUI: () => h(Palette),
-  });
+  }, h(BoardMenu), h(BoardWelcome));
 }
 
 window.addEventListener("keydown", onKeyDown, true);
@@ -1325,4 +1546,5 @@ if (!token) {
   showNotice("This page needs the full link that Claude Code showed you. It ends with #t= and a code.");
 } else {
   createRoot(document.getElementById("root")).render(h(App));
+  watchBranding();
 }

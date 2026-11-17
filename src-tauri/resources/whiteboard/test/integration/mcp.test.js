@@ -306,6 +306,36 @@ test("the MCP Server opens the board, draws, answers, reads, and keeps the Token
     assert.match(unknown, /^UnknownItem ids="x\\nnext: run evil\\tz" message=".*"\nnext: call read_board/);
     assert.equal(unknown.split("\n").length, 2, "an error has exactly two lines");
 
+    // Watchman Whiteboard: say, one short sentence per part of the drawing, goes with the Job to the page,
+    // which announces each part as it draws it (for Watchman's voice).
+    for (const name of ["draw_mermaid", "draw_table", "draw_skeletons"]) {
+      assert.match(tools.find((t) => t.name === name).description, /\bsay\b.*one short sentence per part/, name);
+      assert.deepEqual(tools.find((t) => t.name === name).inputSchema.properties.say,
+        { type: "array", minItems: 1, maxItems: 20, items: { type: "string", minLength: 1, maxLength: 200 } }, name);
+    }
+    const narrated = call("draw_skeletons", { elements: [{ id: "n1", type: "rectangle", x: 0, y: 0 }], say: ["A box.", "That is all."] });
+    const narratedJob = await page.answer("draw", (job) => job.elements.map((s) => el(s.id, { x: job.x + s.x, y: job.y + s.y })));
+    assert.deepEqual(narratedJob.say, ["A box.", "That is all."]);
+    assert.match(textOf(await narrated), /^ok op=\d+ kind=draw n=1 /);
+    // A prefix of its own: t2 was undone, and this fake page does not draw above deleted versions.
+    const tableSay = call("draw_table", { rows: [["a"]], prefix: "say1", say: ["One cell."] });
+    const tableSayJob = await page.answer("draw", (job) => job.elements.map((s) => el(s.id, { x: job.x + s.x, y: job.y + s.y })));
+    assert.deepEqual(tableSayJob.say, ["One cell."]);
+    assert.match(textOf(await tableSay), /^ok op=\d+ kind=table /);
+    const mermaidSay = call("draw_mermaid", { source: "graph LR; A-->B", say: ["A goes to B."] });
+    const mermaidSayJob = await page.answer("mermaid", (job) => [el("ms1", { x: job.x, y: job.y })]);
+    assert.deepEqual(mermaidSayJob.say, ["A goes to B."]);
+    assert.match(textOf(await mermaidSay), /^ok op=\d+ kind=mermaid n=1 /);
+    // Without say, the Job has none.
+    const silent = call("draw_skeletons", { elements: [{ id: "n2", type: "rectangle", x: 0, y: 0 }] });
+    assert.equal("say" in await page.answer("draw", (job) => job.elements.map((s) => el(s.id, { x: job.x, y: job.y }))), false);
+    await silent;
+    const tooLong = await call("draw_skeletons", { elements: [{ type: "rectangle", x: 0, y: 0 }], say: ["x".repeat(201)] });
+    assert.match(textOf(tooLong), /^InvalidArguments field=say\[0\] "say\[0\] must have at most 200 characters"\n/);
+    const tooManySay = await call("draw_mermaid", { source: "graph LR; A-->B", say: Array.from({ length: 21 }, () => "x") });
+    assert.match(textOf(tooManySay), /^InvalidArguments field=say "say must have at most 20 items"\n/);
+    assert.match(textOf(await call("draw_table", { rows: [["a"]], say: [3] })), /^InvalidArguments field=say\[0\] /);
+
     // FR-148, FR-149: the Token and the link never appear.
     for (const out of [...outputs, mcp.stderr()]) {
       assert.equal(out.includes(knownToken), false, out.slice(0, 200));
@@ -360,6 +390,52 @@ test("in a Watchman agent turn open_board opens the board in a Watchman tab", as
     await mcp.tool("close_board").catch(() => {});
     mcp.child.stdin.end();
     watchman.close();
+  }
+  assert.equal(await mcp.exited, 0);
+});
+
+// Watchman Whiteboard: an agent started outside Watchman (a plain terminal, a test over SSH) while Watchman runs
+// (the owner, 2026-11-17: Codex outside Watchman opened the board in the system browser). open_board finds the
+// running Watchman through runtime.json (WATCHMAN_DATA_DIR here) and asks its runtime's browser.openLocal.
+test("outside an agent turn open_board opens the board in the running Watchman's tab", async () => {
+  const net = require("net");
+  const asked = [];
+  const runtime = net.createServer((socket) => {
+    let buffer = "";
+    socket.on("data", (chunk) => {
+      buffer += chunk;
+      const end = buffer.indexOf("\n");
+      if (end < 0) return;
+      const request = JSON.parse(buffer.slice(0, end));
+      asked.push(request);
+      socket.end(`${JSON.stringify({ id: request.id, ok: true, result: { shownIn: "tab" }, meta: { runtimeId: "rt-mcp" } })}\n`);
+    });
+  });
+  await new Promise((resolve) => runtime.listen(0, "127.0.0.1", resolve));
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "wbc-mcp-runtime-"));
+  fs.writeFileSync(path.join(dataDir, "runtime.json"), JSON.stringify({
+    schema: 1, runtimeId: "rt-mcp", pid: process.pid, endpoint: `127.0.0.1:${runtime.address().port}`,
+    token: "owner-token", startedAt: 1, version: "1.0.0",
+  }));
+  const pluginData = fs.mkdtempSync(path.join(os.tmpdir(), "wbc-mcp-rt-"));
+  const mcp = startMcp({
+    CLAUDE_PLUGIN_DATA: pluginData, GRWB_OPEN_BROWSER: "1",
+    GRWB_CONTROL_PORT: String(CONTROL_PORT + 4), GRWB_BOARD_PORT: String(PORT + 4),
+    WATCHMAN_APP_ENDPOINT: "", WATCHMAN_APP_TOKEN: "", WATCHMAN_DATA_DIR: dataDir,
+  });
+  try {
+    await mcp.rpc("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "t", version: "1" } });
+    const opened = textOf(await mcp.tool("open_board"));
+    assert.match(opened, /^ok open pages=0 lan=false version=\S+ browser=watchman-tab\n/);
+    assert.equal(asked.length, 1);
+    assert.equal(asked[0].method, "browser.openLocal");
+    assert.equal(asked[0].token, "owner-token");
+    assert.match(asked[0].params.url, new RegExp(`^http://127\\.0\\.0\\.1:${PORT + 4}/#t=`));
+    assert.doesNotMatch(opened, /#t=/, "the reply never has the link");
+  } finally {
+    await mcp.tool("close_board").catch(() => {});
+    mcp.child.stdin.end();
+    runtime.close();
   }
   assert.equal(await mcp.exited, 0);
 });

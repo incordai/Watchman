@@ -28,3 +28,43 @@ Changes made by Incord AI, newest last:
 - 2026-11-17: the tests that make temp folders or start a Board Server run in a private temp folder
   removed when the file ends (test/support/private-temp.js), so the suite leaves nothing behind;
   before, 21 folders and the screenshot folder stayed in the system temp folder after every run.
+- 2026-11-17: drawing animation and narration (the owner's choice). draw_mermaid, draw_table and
+  draw_skeletons show their drawing like a person at a whiteboard: shapes traced, then arrows and lines
+  growing, then text written letter by letter, a few seconds in all (new page/reveal.mjs, the pure half,
+  served by board-api.js at GET /reveal.mjs; app.js revealDrawing). The frames are local Elements marked
+  grwbAnimation that collectChanges never sends; the Job's reply waits for the animation, which stays
+  below 40% of the Job timeout (board-hub.js now sends timeoutMs with draw and mermaid Jobs), and the
+  final Elements are exactly as before. #anim=<speed> in the page link sets the speed (0 = none);
+  prefers-reduced-motion and a hidden page turn it off. The three draw tools take an optional `say`
+  (1 to 20 texts of 1 to 200 characters; mcp.js schemas, board-ops.js checkSay, server.js, the Job):
+  the page draws one part per sentence and, as each part starts, emits the window event
+  watchman-whiteboard:say {text, part, parts, jobId} and posts it to the parent or opener window.
+  drawSkeletons now binds arrows to the Board shapes as they are after the animation. Tests:
+  test/unit/reveal.test.js and new cases in board-ops, board-hub-ops, operations, server and mcp tests.
+- 2026-11-17: the drawing animation follows the diagram's flow (the owner, after watching it): each
+  shape is traced and its text written at once, then the arrow leaving it and its label, then its
+  target, breadth first from the shapes no arrow comes into (reveal.mjs revealGroups); back arrows are
+  drawn when their source is reached; free texts inside a shape or beside an arrow count as its label;
+  tables row by row. `say` parts follow the same step groups. The first step was drawn during the
+  animated scroll to the drawing: the animation now starts after the scroll, and frames follow
+  reveal.mjs revealTimeline, which shows every step half drawn. window.__wbRevealLog records each step
+  as it starts ({step, elementId, kind, at, jobId}) for checks in a browser.
+- 2026-11-17: the board page shows only Watchman, none of Excalidraw's own branding (the owner's
+  choice): app.js gives Excalidraw its own MainMenu (Export, Save as image, Search, Help, Clear canvas,
+  theme, background; no "Excalidraw links"/Socials, collaboration, load/save-to-file or command
+  palette) and its own WelcomeScreen ("Watchman Whiteboard" in place of the Excalidraw logo); the label
+  "Mermaid to Excalidraw" reads "Mermaid to diagram"; the library's Publish item is hidden; index.html
+  hides the library's "Browse libraries" button and the Help dialog's links to Excalidraw's sites (new
+  page/brand.mjs, served at GET /brand.mjs). Excalidraw's MIT credit stays in NOTICE. Tests:
+  test/unit/brand.test.js and a case in test/integration/server.test.js.
+- 2026-11-17: outside an agent turn Watchman started (an agent in a plain terminal, a test over SSH),
+  open_board shows the board in a tab of the running Watchman too (the owner's choice: the browser of
+  the OS only when Watchman is not available). lib/watchman-tab.js finds Watchman as watchman-cli does,
+  through runtime.json in its app-data folder (WATCHMAN_DATA_DIR first; else %APPDATA%,
+  ~/Library/Application Support, or $XDG_DATA_HOME or ~/.local/share, then ai.incord.watchman), checks
+  that its process runs and its endpoint is a loopback address, and asks the runtime method
+  browser.openLocal with the owner token, only for a board on this computer. When Watchman is not
+  running, does not answer or cannot show it, the browser of the OS opens the board and the reply says
+  browser=opened reason="...". The order (the turn's endpoint, then runtime.json, then the system
+  browser) is lib/watchman-tab.js showBoard, which mcp.js openBoard now calls. Tests: new cases in
+  test/unit/watchman-tab.test.js and test/integration/mcp.test.js.

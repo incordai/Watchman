@@ -88,6 +88,24 @@ test("a mermaid Job gets twice jobTimeoutMs; a mermaid failure code gives 422 (F
   assert.equal(emitted.find((e) => e.event === "OperationFailed").error, "MermaidError");
 });
 
+// Watchman Whiteboard: the narration (`say`) and the time the page has go with draw and mermaid Jobs, so the
+// page can split its drawing animation into parts and keep it well inside the Job timeout.
+test("draw and mermaid Jobs carry say and timeoutMs to the page; without say the Job has none", () => {
+  const { hub } = setup(() => ({ changed: [], result: {} }));
+  const leader = fakePage();
+  hub.addPage("pageAAAA1", leader.send);
+  hub.queueOperation({ kind: "draw", elements: [{ id: "a", type: "rectangle", x: 0, y: 0 }], at: null, boardTargets: [], say: ["One.", "Two."] }, () => 1);
+  const draw = leader.last("job").data;
+  assert.deepEqual([draw.say, draw.timeoutMs], [["One.", "Two."], 1000]);
+  hub.finishJob("pageAAAA1", { jobId: draw.jobId, ok: false, error: "x" });
+  hub.queueOperation({ kind: "mermaid", source: "graph LR; A-->B", at: null, say: ["A to B."] }, () => 2);
+  const mermaid = leader.last("job").data;
+  assert.deepEqual([mermaid.say, mermaid.timeoutMs], [["A to B."], 2000]);
+  hub.finishJob("pageAAAA1", { jobId: mermaid.jobId, ok: false, error: "x" });
+  hub.queueOperation({ kind: "draw", elements: [{ id: "b", type: "rectangle", x: 0, y: 0 }], at: null, boardTargets: [] }, () => 3);
+  assert.equal("say" in leader.last("job").data, false);
+});
+
 // Fires every timer that is due when `elapsedMs` have passed since it was set.
 // @purity non-pure
 function advance(clock, elapsedMs) {
