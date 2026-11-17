@@ -553,19 +553,56 @@ pub async fn browser_open(
     request: Option<String>,
 ) -> Result<bool, String> {
     let url = normalize_url(&url)?;
+    let label = if crate::window::is_workspace_window(caller.label()) {
+        caller.label().to_string()
+    } else {
+        crate::window::MAIN_LABEL.to_string()
+    };
+    open_in(&app, &label, caller.label(), url, request.as_deref())
+}
+
+/// Opens `url` as `browser_open` does a clicked link, for a caller with no
+/// window of its own: the runtime's `browser.openLocal` (`runtime/browser_tab.rs`,
+/// which has checked that `url` is a page on this computer). The tab goes to
+/// the focused Watchman window, else `main`, else the first workspace window;
+/// that window's `App.tsx` puts it in its active project, or in a new tab when
+/// no project is open. Answers whether it went to a tab.
+pub fn open_from_runtime(app: &AppHandle, url: Url) -> Result<bool, String> {
+    if !web_page(&url) {
+        return Err("Watchman's own pages don't open in the browser.".into());
+    }
+    let windows = crate::window::workspace_windows(app);
+    let label = windows
+        .iter()
+        .find(|window| window.is_focused().unwrap_or(false))
+        .or_else(|| {
+            windows
+                .iter()
+                .find(|window| window.label() == crate::window::MAIN_LABEL)
+        })
+        .or_else(|| windows.first())
+        .map(|window| window.label().to_string())
+        .unwrap_or_else(|| crate::window::MAIN_LABEL.to_string());
+    open_in(app, &label, &label, url, None)
+}
+
+/// A tab of workspace window `label` (Windows, macOS), or the browser window
+/// with its picks going to `picks_to` (Linux, or no such window).
+fn open_in(
+    app: &AppHandle,
+    label: &str,
+    picks_to: &str,
+    url: Url,
+    request: Option<&str>,
+) -> Result<bool, String> {
     if tabs::TABS_SUPPORTED {
-        let label = if crate::window::is_workspace_window(caller.label()) {
-            caller.label().to_string()
-        } else {
-            "main".to_string()
-        };
-        if let Some(window) = crate::window::app_window(&app, &label) {
+        if let Some(window) = crate::window::app_window(app, label) {
             let tab = OpenTab {
                 url: url.as_str(),
-                request: request.as_deref(),
+                request,
             };
             window
-                .emit_to(label.as_str(), OPEN_TAB_EVENT, tab)
+                .emit_to(label, OPEN_TAB_EVENT, tab)
                 .map_err(|e| e.to_string())?;
             let _ = window.unminimize();
             window.show().map_err(|e| e.to_string())?;
@@ -574,7 +611,7 @@ pub async fn browser_open(
         }
     }
     let view = WINDOW_VIEW.lock().unwrap_or_else(|e| e.into_inner()).0;
-    open_window(&app, caller.label(), url, view)?;
+    open_window(app, picks_to, url, view)?;
     Ok(false)
 }
 

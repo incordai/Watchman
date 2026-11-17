@@ -44,6 +44,12 @@ They live under `watchman app ACTION`, which works only inside an agent turn
 Watchman started (it reads that turn's WATCHMAN_APP_ENDPOINT and
 WATCHMAN_APP_TOKEN). Run `watchman app help` there for the list.
 
+Outside an agent turn, a page served on this computer opens in a Watchman
+browser tab of the active project with
+  watchman-cli call browser.openLocal --params '{\"url\":\"http://127.0.0.1:5173/\"}'
+It takes http(s) on localhost, 127.0.0.0/8 or [::1] only, and only from the
+owner of this Watchman (the token in runtime.json), never from a device.
+
 Watchman is found through runtime.json in its app-data folder; set
 WATCHMAN_DATA_DIR to look elsewhere.";
 
@@ -357,7 +363,9 @@ mod tests {
     }
 
     /// Testers called `browser.open` here, got method_not_found and had nowhere to go.
-    /// FAILS if the help stops naming where the browser and session actions are, or the exit codes.
+    /// FAILS if the help stops naming where the browser and session actions are, the exit codes,
+    /// or `browser.openLocal`, the one browser method served here (a page on this computer, outside
+    /// an agent turn: the Watchman Whiteboard started from a plain terminal, 2026-11-17).
     #[test]
     fn help_names_the_exit_codes_and_where_the_browser_and_sessions_live() {
         let dir = empty_dir("help");
@@ -374,6 +382,9 @@ mod tests {
             "method_not_found",
             "watchman app",
             "agent turn",
+            "browser.openLocal",
+            "localhost, 127.0.0.0/8 or [::1]",
+            "never from a device",
         ] {
             assert!(text.contains(want), "help lacks {want:?}: {text}");
         }

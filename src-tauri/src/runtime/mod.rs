@@ -4,6 +4,7 @@
 
 mod actions;
 mod agents;
+mod browser_tab;
 mod chats;
 pub mod cli;
 mod code;
@@ -98,6 +99,7 @@ fn all_methods() -> Vec<rpc::Method> {
     all.extend(turn_answers::all());
     all.extend(link_phones::all());
     all.extend(chats::all());
+    all.extend(browser_tab::all());
     all
 }
 

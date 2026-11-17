@@ -53,6 +53,8 @@ pub const OWNER_ONLY: &[&str] = &[
     "link.phones.list",
     "link.phones.allow",
     "link.phones.forget",
+    // Opens pages on the desktop (`browser_tab.rs`): a phone never does.
+    "browser.openLocal",
 ];
 
 /// The caller a token belongs to, if any. `owner_token` is `None` where the
