@@ -28,6 +28,8 @@ const { COLORS, buildTable } = require("./lib/table");
 const { showBoard } = require("./lib/watchman-tab");
 const { trustCommand } = require("../../debug-board-server/scripts/lib/cert");
 const { checkMath, TASKS: CHECK_TASKS, ENGINES: CHECK_ENGINES } = require("../../debug-board-server/scripts/lib/math-check");
+const { loadMathLib } = require("../../debug-board-server/scripts/lib/math-libs");
+const { buildFunctionPlot, buildChart, NAMED: PLOT_COLORS } = require("../../debug-board-server/scripts/lib/board-plot");
 
 const SERVER_DIR = path.join(__dirname, "..", "..", "debug-board-server");
 const BOARD_JS = path.join(SERVER_DIR, "scripts", "board.js");
@@ -93,6 +95,7 @@ const NEXT = Object.freeze({
   InvalidMath: "fix the LaTeX of that step where the message points (index is 0-based, position counts characters), then call again; nothing was drawn",
   MathUnavailable: "the board's math libraries are missing from this Watchman; tell the user (a build stages them with npm run stage:whiteboard)",
   MathTimeout: "the computation took too long and was stopped; try a simpler form, another engine, or split it into steps",
+  InvalidPlot: "fix the field the message names (expressions use mathjs syntax: x^2, sin(x), sqrt(x), e^x), then call again; nothing was drawn",
 });
 
 // ---- Settings (FR-130, FR-131) ----
@@ -630,9 +633,48 @@ async function checkMathTool(args) {
   try {
     return textResult(await checkMath(args));
   } catch (error) {
-    if (error && error.code && error.status) throw new ToolError(error.code, `message=${quoted(cut(String(error.message), 300))}`);
-    throw error;
+    throw asToolError(error);
   }
+}
+
+// Watchman Whiteboard: an AppError of a lib (board-plot.js, math-check.js) as the ToolError of the same code.
+// @purity pure
+function asToolError(error) {
+  if (error && error.code && error.status && !(error instanceof ToolError)) return new ToolError(error.code, `message=${quoted(cut(String(error.message), 300))}`);
+  return error;
+}
+
+// Watchman Whiteboard: a function plot (lib/board-plot.js), as the board's own elements through the draw path.
+// @purity non-pure
+async function drawPlot(args) {
+  const prefix = args.prefix || await freePrefix("p");
+  let built;
+  try {
+    built = buildFunctionPlot(args, await loadMathLib("mathjs"), prefix);
+  } catch (error) {
+    throw asToolError(error);
+  }
+  const body = withSay({ elements: built.skeletons }, args);
+  if (args.at) body.at = args.at;
+  const { json } = await withPage(() => control("POST", "/v1/draw", body, OPERATION_TIMEOUT_MS));
+  const range = (r) => r.map((n) => Number(n.toPrecision(4))).join("..");
+  return textResult(`${drawnLine("plot", json, { prefix, listIds: false })} x=${range(built.info.x)} y=${range(built.info.y)}`);
+}
+
+// Watchman Whiteboard: a data chart with its summary and the agent's explanation under it (lib/board-plot.js).
+// @purity non-pure
+async function drawChart(args) {
+  const prefix = args.prefix || await freePrefix("c");
+  let built;
+  try {
+    built = buildChart(args, await loadMathLib("mathjs"), prefix);
+  } catch (error) {
+    throw asToolError(error);
+  }
+  const body = withSay({ elements: built.skeletons }, args);
+  if (args.at) body.at = args.at;
+  const { json } = await withPage(() => control("POST", "/v1/draw", body, OPERATION_TIMEOUT_MS));
+  return textResult(`${drawnLine("chart", json, { prefix, listIds: false })}\nsummary: ${built.summary.replace(/\n/g, " | ")}`);
 }
 
 // The short form of edit_items: one change for many Items (spec 4.12.5).
@@ -860,6 +902,107 @@ const TOOLS = [
       additionalProperties: false,
     },
     run: checkMathTool,
+  },
+  {
+    name: "draw_plot",
+    description: `Plot functions on the board as its own lines and texts: axes with ticks and a grid, each curve in its color with its label. functions=[{expr} for y = f(x), {x, y} of t for a parametric curve, {r} of t for a polar one; label, color}], in mathjs syntax (x^2, sin(x), sqrt(x), e^x, abs(x), log(x)). x=[min, max] (default [-10, 10]); y is found from the curves unless given; t defaults to [0, 2 pi]; equalAxes=true keeps circles round; points=[{x, y, label}] marks points. A curve breaks at an asymptote. Ids: PREFIX-fN-K (pieces of curve N), PREFIX-fN-label, PREFIX-ptN, PREFIX-axis-x, PREFIX-axis-y, PREFIX-title (prefix default pN); change or erase one with edit_items or delete_items. ${SAY_RULE} ${FRESH_RULE}`,
+    inputSchema: {
+      type: "object",
+      required: ["functions"],
+      properties: {
+        functions: {
+          type: "array",
+          minItems: 1,
+          maxItems: 8,
+          items: {
+            type: "object",
+            properties: {
+              expr: { type: "string", minLength: 1, maxLength: 500 },
+              x: { type: "string", minLength: 1, maxLength: 500 },
+              y: { type: "string", minLength: 1, maxLength: 500 },
+              r: { type: "string", minLength: 1, maxLength: 500 },
+              t: { type: "array", minItems: 2, maxItems: 2, items: { type: "number" } },
+              label: { type: "string", minLength: 1, maxLength: 100 },
+              color: { type: "string", minLength: 1, maxLength: 20 },
+            },
+            additionalProperties: false,
+          },
+        },
+        x: { type: "array", minItems: 2, maxItems: 2, items: { type: "number" } },
+        y: { type: "array", minItems: 2, maxItems: 2, items: { type: "number" } },
+        equalAxes: { type: "boolean" },
+        grid: { type: "boolean" },
+        points: {
+          type: "array",
+          maxItems: 30,
+          items: {
+            type: "object",
+            required: ["x", "y"],
+            properties: { x: { type: "number" }, y: { type: "number" }, label: { type: "string", maxLength: 60 }, color: { type: "string", maxLength: 20 } },
+            additionalProperties: false,
+          },
+        },
+        title: { type: "string", minLength: 1, maxLength: 120 },
+        xLabel: { type: "string", minLength: 1, maxLength: 60 },
+        yLabel: { type: "string", minLength: 1, maxLength: 60 },
+        prefix: { type: "string", pattern: "^[A-Za-z0-9_]{1,12}$" },
+        say: SAY_SCHEMA,
+        fresh: { type: "boolean" },
+        at: AT_SCHEMA,
+      },
+      additionalProperties: false,
+    },
+    run: drawPlot,
+  },
+  {
+    name: "draw_chart",
+    description: `Draw a data chart with its analysis written under it: the numbers (n, mean, median, sd, min, max; quartiles for a box plot; the fitted line and r for a scatter plot) worked out for you, then your explanation. kind: bar or line (categories and series=[{name, values}]), scatter (x, y, and fit=true for a straight-line fit), histogram (data, bins), box (groups=[{name, data}]). explain is your reading of the data in a few short sentences. The reply gives the summary so you can say it. Ids: PREFIX-sJ-bI (bars), PREFIX-sJ-pI (points), PREFIX-summary, PREFIX-explain (prefix default cN). Colors: ${Object.keys(PLOT_COLORS).join(", ")} or #rrggbb. ${SAY_RULE} ${FRESH_RULE}`,
+    inputSchema: {
+      type: "object",
+      required: ["kind"],
+      properties: {
+        kind: { enum: ["bar", "line", "scatter", "histogram", "box"] },
+        categories: { type: "array", minItems: 1, maxItems: 40, items: { type: "string", minLength: 1, maxLength: 40 } },
+        series: {
+          type: "array",
+          minItems: 1,
+          maxItems: 6,
+          items: {
+            type: "object",
+            required: ["values"],
+            properties: { name: { type: "string", maxLength: 40 }, values: { type: "array", minItems: 1, maxItems: 40, items: { type: "number" } }, color: { type: "string", maxLength: 20 } },
+            additionalProperties: false,
+          },
+        },
+        x: { type: "array", minItems: 2, maxItems: 300, items: { type: "number" } },
+        y: { type: "array", minItems: 2, maxItems: 300, items: { type: "number" } },
+        fit: { type: "boolean" },
+        data: { type: "array", minItems: 2, maxItems: 10000, items: { type: "number" } },
+        bins: { type: "integer", minimum: 1, maximum: 40 },
+        groups: {
+          type: "array",
+          minItems: 1,
+          maxItems: 10,
+          items: {
+            type: "object",
+            required: ["data"],
+            properties: { name: { type: "string", maxLength: 40 }, data: { type: "array", minItems: 1, maxItems: 10000, items: { type: "number" } }, color: { type: "string", maxLength: 20 } },
+            additionalProperties: false,
+          },
+        },
+        color: { type: "string", maxLength: 20 },
+        title: { type: "string", minLength: 1, maxLength: 120 },
+        xLabel: { type: "string", minLength: 1, maxLength: 60 },
+        yLabel: { type: "string", minLength: 1, maxLength: 60 },
+        explain: { type: "string", minLength: 1, maxLength: 1200 },
+        prefix: { type: "string", pattern: "^[A-Za-z0-9_]{1,12}$" },
+        say: SAY_SCHEMA,
+        fresh: { type: "boolean" },
+        at: AT_SCHEMA,
+      },
+      additionalProperties: false,
+    },
+    run: drawChart,
   },
   {
     name: "edit_items",
