@@ -28,6 +28,7 @@ import { hasReadableText } from "../../../features/sessions/model/transcriptActi
 import { taskListText } from "../../../features/sessions/model/taskList";
 import { isReviewablePlan } from "../../../features/sessions/model/plan";
 import { resolveModel } from "../../../features/sessions/model/models";
+import { questionCardText } from "../../../features/sessions/model/userQuestion";
 import type { HarnessEvent } from "./types";
 
 /** Apply one delivery batch without copying the transcript for every token. */
@@ -115,19 +116,26 @@ export function applyHarnessEvent(
       );
       return { ...session, blocks };
     }
-    case "question.asked":
-      return {
-        ...session,
-        pendingQuestion: {
-          requestId: event.requestId,
-          questions: event.questions,
-          ...(event.title ? { title: event.title } : {}),
-          ...(event.autoResolveAt != null
-            ? { autoResolveAt: event.autoResolveAt }
-            : {}),
-          ...(event.answerAsMessage ? { answerAsMessage: true } : {}),
-        },
+    case "question.asked": {
+      const prompt = {
+        requestId: event.requestId,
+        questions: event.questions,
+        ...(event.title ? { title: event.title } : {}),
+        ...(event.autoResolveAt != null
+          ? { autoResolveAt: event.autoResolveAt }
+          : {}),
+        ...(event.answerAsMessage ? { answerAsMessage: true } : {}),
       };
+      const asked = { ...session, pendingQuestion: prompt };
+      if (!event.answerAsMessage) return asked;
+      // Kept in the transcript: the card outlives the turn and the app (`sessionStore.ts`).
+      return appendBlock(asked, {
+        id: crypto.randomUUID(),
+        role: "system",
+        text: questionCardText(event.questions),
+        askedQuestion: { prompt },
+      });
+    }
     case "question.updated":
       return session.pendingQuestion?.requestId === event.requestId
         ? {
@@ -139,9 +147,10 @@ export function applyHarnessEvent(
           }
         : session;
     case "question.resolved":
-      return session.pendingQuestion?.requestId === event.requestId
-        ? { ...session, pendingQuestion: undefined }
-        : session;
+      if (session.pendingQuestion?.requestId !== event.requestId) return session;
+      return session.pendingQuestion.answerAsMessage
+        ? closeMessageCard(session, event.decision)
+        : { ...session, pendingQuestion: undefined };
     case "context":
       return {
         ...session,
@@ -544,11 +553,12 @@ export function appendSteerUser(
   attachments: Attachment[] = [],
   extra?: UserTurnExtra,
 ): Session {
+  const answered = withoutMessageAnsweredQuestion(session);
   return {
-    ...withoutMessageAnsweredQuestion(session),
+    ...answered,
     busy: true,
     blocks: [
-      ...session.blocks,
+      ...answered.blocks,
       {
         id: crypto.randomUUID(),
         role: "user",
@@ -584,9 +594,39 @@ export function stopStreaming(session: Session): Session {
 
 /** The owner's message is the answer to a card answered by message, so the card closes. */
 function withoutMessageAnsweredQuestion(session: Session): Session {
-  return session.pendingQuestion?.answerAsMessage
-    ? { ...session, pendingQuestion: undefined }
-    : session;
+  return closeMessageCard(session, "answered");
+}
+
+/**
+ * Closes an open card answered by message (`UserQuestionPrompt.answerAsMessage`) and
+ * marks its transcript record with how (`Block.askedQuestion.closed`), so a restart does
+ * not open it again. Called on an answer or skip (`question.resolved`,
+ * `app/model/questionReply.ts`), a message (`appendUser`, `appendSteerUser`) and the
+ * owner's Stop (`useTurnControls.ts` onStop). Any other card is left as it is.
+ */
+export function closeMessageCard(
+  session: Session,
+  closed: "answered" | "skipped" | "cancelled",
+): Session {
+  if (!session.pendingQuestion?.answerAsMessage) return session;
+  const requestId = session.pendingQuestion.requestId;
+  let index = -1;
+  for (let i = session.blocks.length - 1; i >= 0; i--) {
+    const asked = session.blocks[i]!.askedQuestion;
+    if (asked && !asked.closed && asked.prompt.requestId === requestId) {
+      index = i;
+      break;
+    }
+  }
+  const blocks =
+    index < 0
+      ? session.blocks
+      : session.blocks.map((block, i) =>
+          i === index && block.askedQuestion
+            ? { ...block, askedQuestion: { ...block.askedQuestion, closed } }
+            : block,
+        );
+  return { ...session, pendingQuestion: undefined, blocks };
 }
 
 /**

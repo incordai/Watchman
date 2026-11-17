@@ -5,6 +5,7 @@ import {
   buildQuestionReply,
   questionAnswersComplete,
   questionIsComplete,
+  questionCardText,
   questionPromptTitle,
   questionReplyText,
   questionsFromUnknown,
@@ -72,6 +73,17 @@ describe("questionReplyText", () => {
     expect(answerByMessage(undefined, 7, answered, close, send)).toBe(false);
     expect(close).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it("writes the card itself as text for the transcript", () => {
+    expect(questionCardText(questions)).toBe(
+      "What kind of pool game would you like? (Solo practice / Local two-player 8-ball)\n" +
+        "How should it look and feel? (Classic green felt / Modern dark lounge)\n" +
+        "Pick colours (Red / Blue)",
+    );
+    expect(questionCardText([{ ...questions[0]!, options: [] }])).toBe(
+      "What kind of pool game would you like?",
+    );
   });
 
   it("leaves out an unanswered question, and is empty when skipped", () => {

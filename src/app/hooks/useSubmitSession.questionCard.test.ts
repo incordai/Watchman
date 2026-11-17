@@ -220,6 +220,26 @@ describe("a turn that ends on a question card", () => {
   });
 });
 
+describe("a worker's turn that ends on a question card", () => {
+  // Fails if the lead reads an empty result: the card replaces the agent's text, so the
+  // result it is handed must carry the question for it to answer.
+  it("hands the question to the orchestration in the turn's result", async () => {
+    script.events = [CARD];
+    const session = agent();
+    const { submit } = await mountSend(session);
+    const settled = vi.fn();
+    await act(async () => {
+      submit(session.id, "Make a pool game", [], { managed: true, onSettled: settled });
+    });
+    await settle();
+    expect(settled).toHaveBeenCalledOnce();
+    expect(settled.mock.calls[0]![0]).toMatchObject({
+      status: "completed",
+      text: "What kind of pool game would you like? (Local two-player 8-ball)",
+    });
+  });
+});
+
 describe("a turn that ends with nothing asked", () => {
   // Fails if the guard above holds back an ordinary turn's closing line or its roadmap.
   it("may be called done and sent on as before", async () => {

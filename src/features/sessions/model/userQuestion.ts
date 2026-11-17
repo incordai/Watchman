@@ -28,7 +28,8 @@ export type UserQuestionPrompt = {
   autoResolveAt?: number;
   /**
    * The agent's turn ends after asking (Codex's `request_user_input_async`), so the
-   * card outlives the turn (`apply.ts` stopStreaming) and the answer is the owner's
+   * card outlives the turn (`apply.ts` stopStreaming), is kept in the transcript
+   * (`Block.askedQuestion`, so it survives a restart) and the answer is the owner's
    * next message (`answerByMessage`), not a reply to the harness.
    */
   answerAsMessage?: boolean;
@@ -128,6 +129,18 @@ export function selectedAnswerLabels(
     const label = option?.label.trim() || id.trim();
     return label ? [label] : [];
   });
+}
+
+/** The card as text, one question per line with its options: "Which file? (a.ts / b.ts)". */
+export function questionCardText(questions: UserQuestion[]): string {
+  return questions
+    .map((question) => {
+      const labels = question.options.map((option) => option.label);
+      return labels.length > 0
+        ? `${question.prompt} (${labels.join(" / ")})`
+        : question.prompt;
+    })
+    .join("\n");
 }
 
 /** Each answered question and its answer, one per line: "Which file? a.ts". Empty when nothing was answered. */

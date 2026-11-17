@@ -208,6 +208,35 @@ describe("Codex async questions (request_user_input_async)", () => {
     expect(cards[0]!.requestId).not.toBe(cards[1]!.requestId);
   });
 
+  // A subagent's thread streams on the same connection, but its "next user message" comes
+  // from the agent that spawned it, not the owner, and Watchman's send path only reaches the
+  // session's own thread. Fails if such a question raises an owner card, or is hidden.
+  it("keeps a subagent's question on its agent row, without an owner card", async () => {
+    const events: HarnessEvent[] = [];
+    const { turn, turnId } = await startTurn(events);
+    notify("item/started", {
+      threadId: "thr_1",
+      item: {
+        id: "collab_1",
+        type: "collabAgentToolCall",
+        tool: "spawnAgent",
+        status: "inProgress",
+        prompt: "Design review",
+        agentsStates: { thr_child: { status: "running" } },
+      },
+    });
+    const item = agentMessage("child_q", { delivery: "async", questions: QUESTIONS });
+    notify("item/started", { item, threadId: "thr_child", turnId: "child_turn" });
+    notify("item/completed", { item, threadId: "thr_child", turnId: "child_turn" });
+    notify("turn/completed", { turn: { id: turnId, status: "completed" } });
+    await turn;
+    expect(asked(events)).toEqual([]);
+    const steps = events.filter(
+      (e): e is Extract<HarnessEvent, { type: "agent.step" }> => e.type === "agent.step",
+    );
+    expect(steps.map((s) => [s.callId, s.kind, s.text])).toEqual([["collab_1", "message", TEXT]]);
+  });
+
   it.each([
     { delivery: null, questions: null },
     { delivery: "async", questions: [] },

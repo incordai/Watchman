@@ -75,8 +75,10 @@ import {
   orchestrationCheckoutCwd,
   orchestrationProjectCwd,
   workspaceIdentity,
+  type OrchestrationHost,
 } from "../../features/orchestration/model/orchestration";
 import { orchestrator } from "../../features/orchestration/model/orchestrator";
+import { replyToQuestion } from "../model/questionReply";
 import {
   validateOrchestrationSettings,
   withOrchestrationProposal,
@@ -247,7 +249,7 @@ export function useOrchestrationHost(input: OrchestrationHostInput) {
   }, [tabs, activeTabId, orchestrationRuns]);
 
   useLayoutEffect(() => {
-    orchestrator.bind({
+    const host: OrchestrationHost = {
       session: (id) => sessionsRef.current.find((session) => session.id === id),
       sessions: () => sessionsRef.current,
       choices: () =>
@@ -604,8 +606,18 @@ export function useOrchestrationHost(input: OrchestrationHostInput) {
       },
       answerQuestion: (id, requestId, reply) => {
         const session = sessionsRef.current.find((entry) => entry.id === id);
-        if (session)
-          respondHarnessQuestion(session.harness, id, requestId, reply);
+        if (!session) return;
+        // A card answered by message (Codex's async questions) is answered with the
+        // worker's next turn, in the lead's words: a fresh turn once the worker's
+        // has ended, a steer while it still runs. Any other card goes to the harness.
+        replyToQuestion(session, requestId, reply, {
+          setSessions,
+          send: (text) => {
+            if (session.busy) void host.steer(id, text).catch(console.error);
+            else host.submit(id, text, () => undefined);
+          },
+          respond: () => respondHarnessQuestion(session.harness, id, requestId, reply),
+        });
       },
       stop: async (id) => {
         const session = sessionsRef.current.find((entry) => entry.id === id);
@@ -624,7 +636,8 @@ export function useOrchestrationHost(input: OrchestrationHostInput) {
           await invoke("control_turn_finished", { sessionId: id });
         }
       },
-    });
+    };
+    orchestrator.bind(host);
   }, [checkOpenWorktreeFiles, submitSession, onStop]);
 
   // A run left mid-flight (power cut, crash, reload) is paused now, with the

@@ -480,6 +480,15 @@ export type Block = {
    */
   notice?: "error" | "interrupt";
   statusKey?: string;
+  /**
+   * A question card answered by the owner's next message (`UserQuestionPrompt.answerAsMessage`),
+   * kept with the transcript so it opens again after a restart (`sessionStore.ts` recordToSession),
+   * and how it was closed. System blocks only; written by `apply.ts`.
+   */
+  askedQuestion?: {
+    prompt: UserQuestionPrompt;
+    closed?: "answered" | "skipped" | "cancelled";
+  };
 };
 
 export type RuntimeMode =

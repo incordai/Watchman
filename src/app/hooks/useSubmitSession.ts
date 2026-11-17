@@ -156,6 +156,7 @@ import {
   roadmapOwnerMessage,
 } from "../../features/projects/model/roadmapFlow";
 import { noteOwnerSpoke, noteOwnerStop } from "../../features/sessions/model/heartbeat";
+import { questionCardText } from "../../features/sessions/model/userQuestion";
 import { readReplyAloud, speaksSessionReply } from "../../features/voice/model/readAloud";
 import { beginTurnSpeech, finishTurnSpeech, sayWorkDone } from "../../features/voice/model/turnSpeech";
 import { nudgeWatchedFiles } from "../../features/files/model/fileWatch";
@@ -1135,6 +1136,10 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
             controlText = (controlText + event.text).slice(-20_000);
           if (options?.onSettled && event.type === "message.completed")
             controlText += "\n";
+          // A card answered by message stands for the agent's text: the caller (an
+          // orchestration lead) reads the question in the result, to answer it.
+          if (options?.onSettled && event.type === "question.asked" && event.answerAsMessage)
+            controlText = `${controlText}${questionCardText(event.questions)}\n`.slice(-20_000);
           if (event.type === "session.error")
             controlOutcome.error = event.message;
           if (
