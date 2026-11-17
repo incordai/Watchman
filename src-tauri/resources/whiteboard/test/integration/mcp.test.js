@@ -53,11 +53,13 @@ function post(port, urlPath, body, headers = {}) {
   });
 }
 
-// A fake page: reads Server-Sent Events, and answers Jobs.
+// A fake page: reads Server-Sent Events, and answers Jobs. It answers the board's pings as page/app.js does
+// (Watchman Whiteboard: a page counts only while it answers), unless `pong` is false: a page that has gone.
 // @purity non-pure
-function openPage(token, pageId) {
+function openPage(token, pageId, { port = PORT, pong = true } = {}) {
   const received = [];
-  const req = http.get({ host: "127.0.0.1", port: PORT, path: `/api/stream?t=${token}&page=${pageId}` }, (res) => {
+  const send = (urlPath, body) => post(port, urlPath, { page: pageId, ...body }, { "x-board-token": token });
+  const req = http.get({ host: "127.0.0.1", port, path: `/api/stream?t=${token}&page=${pageId}` }, (res) => {
     let buffer = "";
     res.setEncoding("utf8");
     res.on("data", (chunk) => {
@@ -67,12 +69,13 @@ function openPage(token, pageId) {
       for (const block of blocks) {
         const type = /^event: (.*)$/m.exec(block);
         const data = /^data: (.*)$/m.exec(block);
-        if (type && data) received.push({ type: type[1], data: JSON.parse(data[1]) });
+        if (!type || !data) continue;
+        received.push({ type: type[1], data: JSON.parse(data[1]) });
+        if (type[1] === "ping" && pong) send("/api/pong", {}).catch(() => {});
       }
     });
   });
   req.on("error", () => {});
-  const send = (urlPath, body) => post(PORT, urlPath, { page: pageId, ...body }, { "x-board-token": token });
   return {
     received,
     find: (type) => received.find((m) => m.type === type),
@@ -436,6 +439,147 @@ test("outside an agent turn open_board opens the board in the running Watchman's
     await mcp.tool("close_board").catch(() => {});
     mcp.child.stdin.end();
     runtime.close();
+  }
+  assert.equal(await mcp.exited, 0);
+});
+
+// A fake Watchman for an agent turn: records each `browser.open` and calls `onOpen(url)` for it.
+// @purity non-pure
+async function fakeWatchman(onOpen = () => {}) {
+  const net = require("net");
+  const asked = [];
+  const server = net.createServer((socket) => {
+    let buffer = "";
+    socket.on("data", (chunk) => {
+      buffer += chunk;
+      const end = buffer.indexOf("\n");
+      if (end < 0) return;
+      const request = JSON.parse(buffer.slice(0, end));
+      asked.push(request);
+      socket.end(`${JSON.stringify({ ok: true, result: { id: `tab-${asked.length}` } })}\n`);
+      onOpen(request.input.url);
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return { asked, endpoint: `127.0.0.1:${server.address().port}`, close: () => server.close() };
+}
+
+// A data folder with a known Token, so a fake page can open the stream.
+// @purity non-pure
+function boardData(prefix, token) {
+  const pluginData = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  fs.mkdirSync(path.join(pluginData, "board"));
+  fs.writeFileSync(path.join(pluginData, "board", "board.json"), JSON.stringify({ v: 1, elements: [] }));
+  fs.writeFileSync(path.join(pluginData, "board", "token.txt"), `${token}\n`);
+  return pluginData;
+}
+
+// Watchman Whiteboard (Mac, 2026-11-17): Claude's open_board said pages=1 browser=skipped for a page that had gone,
+// so no tab opened, and its draw failed with NoPage. open_board now counts only pages that answer, and a stale page
+// alone is no page: Watchman is asked again, with a fresh link (open=) so a board tab still there reloads. A live
+// page is brought forward in Watchman (the same tab), never reloaded. Fails if a stale page keeps the board from
+// opening, or a live one is reloaded.
+test("open_board opens the board again when only a stale page is left, and brings a live one forward", async () => {
+  const token = "STALETOKENabcdefghijkl";
+  const watchman = await fakeWatchman();
+  const port = PORT + 6;
+  const mcp = startMcp({
+    CLAUDE_PLUGIN_DATA: boardData("wbc-mcp-stale-", token), GRWB_OPEN_BROWSER: "1",
+    GRWB_CONTROL_PORT: String(CONTROL_PORT + 6), GRWB_BOARD_PORT: String(port),
+    WATCHMAN_APP_ENDPOINT: watchman.endpoint, WATCHMAN_APP_TOKEN: "turn-token",
+  });
+  const pages = [];
+  try {
+    await mcp.rpc("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "t", version: "1" } });
+    assert.match(textOf(await mcp.tool("open_board")), /^ok open pages=0 .* browser=watchman-tab\n/);
+    assert.equal(watchman.asked.length, 1);
+
+    // The tab's page went (closed, or its connection dropped without a word): it never answers.
+    const stale = openPage(token, "pageSTALE001", { port, pong: false });
+    pages.push(stale);
+    await until(() => stale.find("hello"), 5000, "hello");
+    const reopened = textOf(await mcp.tool("open_board"));
+    assert.match(reopened, /^ok open pages=0 .* browser=watchman-tab\n/, "the stale page does not count");
+    assert.equal(watchman.asked.length, 2, "Watchman is asked to show the board again");
+    assert.match(watchman.asked[1].input.url, /[#&]open=\d+/, "with a fresh link, so a tab still there reloads");
+
+    // A live page: open_board brings its tab forward, and does not reload it.
+    const live = openPage(token, "pageLIVE0001", { port });
+    pages.push(live);
+    await until(() => live.find("hello"), 5000, "hello");
+    assert.match(textOf(await mcp.tool("open_board")), /^ok open pages=1 .* browser=watchman-tab\n/);
+    assert.equal(watchman.asked.length, 3);
+    assert.doesNotMatch(watchman.asked[2].input.url, /[#&]open=/, "a live page is shown, not reloaded");
+  } finally {
+    for (const page of pages) page.close();
+    await mcp.tool("close_board").catch(() => {});
+    mcp.child.stdin.end();
+    watchman.close();
+  }
+  assert.equal(await mcp.exited, 0);
+});
+
+// Watchman Whiteboard: a draw that finds no live page opens the board as open_board does (a Watchman tab), waits for
+// the page to connect, and then draws, once. Fails if the draw fails with NoPage while the board can be opened, or
+// opens more than one tab.
+test("a draw with no page opens the board, waits for the page, and draws", async () => {
+  const token = "DRAWTOKENabcdefghijklm";
+  const port = PORT + 8;
+  const pages = [];
+  const opened = [];
+  // Watchman shows the board: its page connects a moment later and answers Jobs.
+  const watchman = await fakeWatchman(() => {
+    setTimeout(() => {
+      const page = openPage(token, `pageDRAW000${pages.length + 1}`, { port });
+      pages.push(page);
+      opened.push(page);
+    }, 300);
+  });
+  const mcp = startMcp({
+    CLAUDE_PLUGIN_DATA: boardData("wbc-mcp-draw-", token), GRWB_OPEN_BROWSER: "1",
+    GRWB_CONTROL_PORT: String(CONTROL_PORT + 8), GRWB_BOARD_PORT: String(port),
+    WATCHMAN_APP_ENDPOINT: watchman.endpoint, WATCHMAN_APP_TOKEN: "turn-token",
+  });
+  try {
+    await mcp.rpc("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "t", version: "1" } });
+    await mcp.tool("open_board");
+    await until(() => opened[0] && opened[0].find("hello"), 5000, "the first page");
+    // The owner closes the board's tab.
+    opened[0].close();
+    await delay(200);
+
+    const drawing = mcp.tool("draw_table", { rows: [["a", "b"]] });
+    const page = await until(() => opened[1], 10000, "the board opened again for the draw");
+    await page.answer("draw", (job) => job.elements.map((s) => el(s.id, { x: job.x + s.x, y: job.y + s.y })));
+    const drawn = textOf(await drawing);
+    assert.match(drawn, /^ok op=\d+ kind=table n=2 /, drawn);
+    assert.equal(watchman.asked.length, 2, "one opening for the draw");
+  } finally {
+    for (const page of pages) page.close();
+    await mcp.tool("close_board").catch(() => {});
+    mcp.child.stdin.end();
+    watchman.close();
+  }
+  assert.equal(await mcp.exited, 0);
+});
+
+// Watchman Whiteboard: when the board cannot be brought up (no browser may open here), the draw still fails, and
+// says plainly that no page came, and what to do.
+test("a draw that still finds no page says so plainly", async () => {
+  const port = PORT + 10;
+  const mcp = startMcp({
+    CLAUDE_PLUGIN_DATA: boardData("wbc-mcp-nopage-", "NOPAGETOKENabcdefghijk"), GRWB_OPEN_BROWSER: "0",
+    GRWB_CONTROL_PORT: String(CONTROL_PORT + 10), GRWB_BOARD_PORT: String(port), GRWB_PAGE_WAIT_MS: "400",
+  });
+  try {
+    await mcp.rpc("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "t", version: "1" } });
+    await mcp.tool("open_board");
+    const failed = await mcp.tool("draw_mermaid", { source: "graph LR\n  A-->B" });
+    assert.equal(failed.isError, true);
+    assert.match(textOf(failed), /^NoPage no page is open, and none connected within 0\.4 s\nnext: /);
+  } finally {
+    await mcp.tool("close_board").catch(() => {});
+    mcp.child.stdin.end();
   }
   assert.equal(await mcp.exited, 0);
 });

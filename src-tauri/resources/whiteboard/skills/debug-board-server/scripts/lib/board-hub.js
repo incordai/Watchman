@@ -49,8 +49,14 @@ function createBoardHub({
   elements, events, clock, jobTimeoutMs, gapPx, indentPx = 0, onBoardChanged, onAnswerWritten = () => {},
   files = new Map(), onFilesAdded = () => {}, applyOperation = null, joinTargets = () => [], idleStopAtMs = () => null,
 }) {
-  // pageId -> { send(type, data), editingId, visible }. A Map keeps the order in which pages joined.
+  // pageId -> { send(type, data), editingId, visible, seenAtMs }. A Map keeps the order in which pages joined.
   const pages = new Map();
+  // Watchman Whiteboard: when each page last showed it is there (it joined, answered a ping, or posted).
+  // @purity semi-pure-b
+  const now = () => (clock.now ? clock.now() : Date.now());
+  // The probes waiting for pages to answer (see probe).
+  const probes = new Set();
+  let nextProbeId = 1;
   // A Job goes to at most this many pages before it fails.
   const JOB_TRIES = 2;
   const jobs = [];
@@ -207,7 +213,7 @@ function createBoardHub({
   // @purity non-pure
   function addPage(pageId, send, visible = true) {
     const before = leaderId();
-    pages.set(pageId, { send, editingId: null, visible: visible !== false });
+    pages.set(pageId, { send, editingId: null, visible: visible !== false, seenAtMs: now() });
     const isLeader = leaderId() === pageId;
     send("hello", { pageId, leader: isLeader, signal, inbox, elements: [...elements.values()], files: [...files.values()], join: joinTargets(), idleStopAtMs: idleStopAtMs() });
     events.emit({ event: "PageJoined", pageCount: pages.size });
@@ -220,6 +226,8 @@ function createBoardHub({
     const before = leaderId();
     if (!pages.delete(pageId)) return;
     events.emit({ event: "PageLeft", pageCount: pages.size });
+    // A probe waits for no page that has left.
+    for (const waiting of [...probes]) waiting.answered(pageId);
     if (current !== null && current.pageId === pageId) {
       // The page left in the middle of a Job: give the Job to the next page.
       clock.clearTimeout(current.timer);
@@ -229,6 +237,51 @@ function createBoardHub({
     }
     announceLeader(before === pageId ? null : before);
     pump();
+  }
+
+  // Watchman Whiteboard (Mac, 2026-11-17: a page that had gone still counted, so open_board opened no tab and the
+  // next draw failed with NoPage). A page shows it is there by answering a ping (POST /api/pong) or by any post;
+  // board-api.js calls this for each. It ends the probes that waited only for this page.
+  // @purity non-pure
+  function touchPage(pageId) {
+    const page = pages.get(pageId);
+    if (!page) return;
+    page.seenAtMs = now();
+    for (const probe of [...probes]) probe.answered(pageId);
+  }
+
+  // Whether page `pageId` has shown no sign of being there for longer than `staleMs` (a page that is not there is not
+  // stale: it is gone). board-api.js drops a stale page at its next ping.
+  // @purity semi-pure-b
+  function isStale(pageId, staleMs) {
+    const page = pages.get(pageId);
+    return Boolean(page) && now() - page.seenAtMs > staleMs;
+  }
+
+  // Pings every page and waits until each has answered or `waitMs` passed; resolves with the ids of the pages that
+  // did not answer, for the board to drop (board-api.js dropPages). No page: nothing to wait for.
+  // @purity non-pure
+  function probe(waitMs) {
+    const waiting = new Set(pages.keys());
+    if (waiting.size === 0) return Promise.resolve([]);
+    const id = nextProbeId;
+    nextProbeId += 1;
+    return new Promise((resolve) => {
+      const entry = {
+        answered(pageId) {
+          waiting.delete(pageId);
+          if (waiting.size === 0) finish();
+        },
+      };
+      const timer = clock.setTimeout(() => finish(), waitMs);
+      function finish() {
+        if (!probes.delete(entry)) return;
+        clock.clearTimeout(timer);
+        resolve([...waiting].filter((pageId) => pages.has(pageId)));
+      }
+      probes.add(entry);
+      for (const pageId of waiting) sendTo(pageId, "ping", { probe: id });
+    });
   }
 
   // A page was shown or hidden (FR-085). The Leader may change.
@@ -409,6 +462,9 @@ function createBoardHub({
   return Object.freeze({
     addPage,
     removePage,
+    touchPage,
+    isStale,
+    probe,
     setVisible,
     receiveElements,
     receiveFiles,

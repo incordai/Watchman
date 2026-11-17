@@ -270,3 +270,49 @@ test("image files go to the other pages, are saved, and come back after a restar
     server.child.kill();
   }
 });
+
+// Watchman Whiteboard (Mac, 2026-11-17): open_board counted a page that had gone (pages=1), opened no tab, and the
+// next draw failed with NoPage. A page counts only while its stream is open and it answers the board's pings:
+// POST /v1/pages/probe pings every page and drops the ones that do not answer, and a closed stream stops counting.
+// Fails if a silent page still counts after a probe, a live one is dropped, or a closed one still counts.
+test("a page counts only while its stream is open and it answers the board's pings", async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "wbc-live-"));
+  const logPath = path.join(dataDir, "server.log");
+  const server = await startServer(dataDir, logPath);
+  const pageCount = async () => (await call(CONTROL_PORT, "GET", "/v1/status")).json.pageCount;
+  let answering = null;
+  try {
+    const token = fs.readFileSync(path.join(dataDir, "token.txt"), "utf8").trim();
+    const live = openPage(token, "pageLIVE0001");
+    const gone = openPage(token, "pageGONE0001");
+    await until(() => live.find("hello") && gone.find("hello"), 5000, "hello");
+    // The live page answers every ping, as page/app.js does; the gone one never answers.
+    answering = setInterval(() => {
+      for (const message of live.received) {
+        if (message.type === "ping" && !message.answered) {
+          message.answered = true;
+          live.post("/api/pong", {}).catch(() => {});
+        }
+      }
+    }, 20);
+    assert.equal(await pageCount(), 2, "both streams are open");
+    const probed = await call(CONTROL_PORT, "POST", "/v1/pages/probe", { body: { waitMs: 600 } });
+    assert.equal(probed.status, 200, probed.text);
+    assert.deepEqual([probed.json.pageCount, probed.json.dropped], [1, 1], "the silent page is dropped");
+    assert.equal(await pageCount(), 1);
+    assert.ok(readLog(logPath).some((e) => e.event === "PageStale"), "the drop is logged");
+    // A closed stream stops counting.
+    live.close();
+    const deadline = Date.now() + 5000;
+    while ((await pageCount()) !== 0) {
+      if (Date.now() > deadline) throw new Error("the closed page still counts");
+      await delay(50);
+    }
+    gone.close();
+    await call(CONTROL_PORT, "POST", "/v1/stop");
+    await server.exited;
+  } finally {
+    if (answering) clearInterval(answering);
+    server.child.kill();
+  }
+});

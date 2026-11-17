@@ -79,3 +79,16 @@ Changes made by Incord AI, newest last:
   only an agent that watches the board with Claude Code's Monitor tool; the welcome text no longer
   names Send. Tests: test/unit/look.test.js, new cases in brand.test.js, watchman-tab.test.js and
   test/integration/server.test.js.
+- 2026-11-17: a page counts only while it is there (Mac: Claude's open_board said pages=1 browser=skipped
+  for a page that had gone, and its draw failed with NoPage). The page answers each ping with POST
+  /api/pong (app.js); any post from a page marks it as there (board-hub.js touchPage). A page that
+  answered no ping for 60 s is dropped at its next ping (board-api.js, STALE_MS), and the new
+  POST /v1/pages/probe pings every page and drops the ones that do not answer within 1.5 s (hub.probe,
+  server.js probePages; logged as PageStale). open_board counts only the pages that answer, and always
+  asks Watchman to show the board: Watchman keeps one board tab and brings it forward; with no live page
+  the link carries open=<ms> so a board tab still there reloads; a live page in another browser opens
+  no system browser (watchman-tab.js showBoard systemBrowser). draw_mermaid, draw_table,
+  draw_skeletons, edit_items, write_answer and take_screenshot with no live page show the board the same
+  way, wait up to 8 s (GRWB_PAGE_WAIT_MS) for its page, then run once, else NoPage "no page is open,
+  and none connected within 8 s" (mcp.js ensurePage). Tests: new cases in test/unit/board-hub.test.js,
+  test/integration/server.test.js and test/integration/mcp.test.js.

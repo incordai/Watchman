@@ -1218,7 +1218,9 @@ function openStream() {
     handler(JSON.parse(event.data));
   });
   on("hello", onHello);
-  on("ping", () => {});
+  // Watchman Whiteboard: answer each ping, so the board knows this page is still here (a page that answers none
+  // stops counting, and the agents open the board again instead of drawing for no one).
+  on("ping", () => post("/api/pong", {}).catch(() => {}));
   on("elements", (data) => applyRemote(data.elements, true));
   on("files", (data) => applyRemoteFiles(data.files));
   on("role", (data) => {

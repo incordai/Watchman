@@ -46,6 +46,10 @@ const SAY_WAIT_MS = 8000;
 // The Pages show the idle warning this long before the Server stops (R-039).
 const IDLE_WARN_MS = 5 * 60000;
 const PNG_BASE64_HEAD = "iVBORw0KGgo";
+// Watchman Whiteboard: how long a probe waits for the pages to answer its ping, by default and at most. A page that
+// is there answers in milliseconds; one in a hidden browser tab may take a second.
+const PROBE_WAIT_MS = 1500;
+const PROBE_MAX_MS = 5000;
 const STARTED_AT_MS = Date.now();
 const EXIT_CODE = Object.freeze({ ok: 0, InvalidConfig: 2, CertMissing: 3, PortInUse: 4, Internal: 6 });
 
@@ -422,7 +426,20 @@ async function main() {
   const boardApi = createBoardApi({
     hub, inbox: { send: sendChanges, setAutoSend }, token, pageDir: PAGE_DIR, redact: hide, clock, caDer,
     onActivity: () => idle.touch(),
+    // Watchman Whiteboard: a page dropped because it stopped answering pings.
+    onPageStale: () => events.emit({ event: "PageStale", pageCount: hub.pageCount() }),
   });
+
+  // Watchman Whiteboard (Mac, 2026-11-17: open_board counted a page that had gone): pings every page, drops the ones
+  // that do not answer within `waitMs` (default PROBE_WAIT_MS, at most PROBE_MAX_MS), and answers how many are left.
+  // POST /v1/pages/probe; the MCP Server asks it before it opens the board or draws.
+  // @purity non-pure
+  async function probePages(body) {
+    const asked = body && Number.isFinite(body.waitMs) ? body.waitMs : PROBE_WAIT_MS;
+    const stale = await hub.probe(Math.min(Math.max(asked, 50), PROBE_MAX_MS));
+    boardApi.dropPages(stale);
+    return { pageCount: hub.pageCount(), dropped: stale.length };
+  }
   const boardServer = tls
     ? https.createServer({ cert: tls.cert, key: tls.key }, boardApi.handle)
     : http.createServer(boardApi.handle);
@@ -508,6 +525,7 @@ async function main() {
       edit,
       delete: deleteItems,
       undo,
+      probe: probePages,
     },
     maxTextChars: config.maxTextChars,
     sayWaitMs: SAY_WAIT_MS,

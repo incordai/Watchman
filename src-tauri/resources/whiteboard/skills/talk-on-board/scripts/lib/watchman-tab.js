@@ -208,9 +208,11 @@ function reasonOf(error, url) {
 // Shows the board: in this agent turn's Watchman tab; else in the running Watchman's tab; else, when Watchman is
 // not running, does not answer or cannot show it, with `openSystem` (the browser of the OS). Answers the word for
 // the reply's browser=: "watchman-tab", "watchman-tab-failed reason=..." (the turn's Watchman refused, as before)
-// or "opened reason=..." (the system browser, and why).
+// or "opened reason=..." (the system browser, and why). `systemBrowser: false` (mcp.js openBoard, when a live page
+// already shows the board elsewhere): Watchman may still show its tab, but no system browser opens ("skipped").
+// Watchman keeps ONE board tab: asked again, it brings that tab forward (src/app/App.tsx openBrowserTab).
 // @purity non-pure
-async function showBoard(url, env, { openSystem, log = () => {}, ...options } = {}) {
+async function showBoard(url, env, { openSystem, log = () => {}, systemBrowser = true, ...options } = {}) {
   const marked = watchmanLink(url);
   if (watchmanEndpoint(env)) {
     const shown = await openInWatchman(marked, env, options);
@@ -220,6 +222,7 @@ async function showBoard(url, env, { openSystem, log = () => {}, ...options } = 
   }
   const shown = await openInRunningWatchman(marked, env, options);
   if (shown.ok) return "watchman-tab";
+  if (!systemBrowser) return "skipped";
   log(`Watchman did not show the board (${reasonOf(shown.error, marked)}); the system browser opens it`);
   openSystem(url);
   return `opened reason=${reasonOf(shown.error, marked)}`;
