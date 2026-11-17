@@ -28,6 +28,7 @@ import {
   HARNESS_TITLE,
   canReplaceSessionTitle,
   formatSessionTitle,
+  sessionNeedsInput,
   sessionWorkCwd,
   titleFromPrompt,
   type Attachment,
@@ -1709,11 +1710,15 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
             );
             const visible = sessionId === activeSessionIdRef.current;
             if (finished) void announceSessionFinished(finished, visible);
+            // A question or approval card left open (Codex's async questions outlive the turn) waits on the
+            // owner: the turn is neither done nor sent on.
+            const waitsOnOwner = !!finished && sessionNeedsInput(finished);
             // The roadmap goes on (`roadmapFlow.ts`): an agent the engine's Stop hook does not continue is
             // asked about at every turn end of a project, and sent on when the engine says so. Not a plan,
-            // a native command, an Inbox question or an orchestration's turn.
+            // a native command, an Inbox question, an orchestration's turn or a turn waiting on the owner.
             if (
               finished &&
+              !waitsOnOwner &&
               buildSucceeded &&
               !providerFailureSeen &&
               !rawCommand &&
@@ -1745,7 +1750,8 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
               // Voice mode's own session has said its sentences as they were
               // written: only what is left goes now (turnSpeech.ts). The closing
               // line after real work follows the reply, however it was said.
-              if (finishTurnSpeech(sessionId, reply)) sayWorkDone(sessionId, workOk, reply, Date.now(), turnClock);
+              if (finishTurnSpeech(sessionId, reply))
+                sayWorkDone(sessionId, workOk, reply, Date.now(), turnClock, waitsOnOwner);
               else {
                 void readReplyAloud({
                   from: visible ? "session-on-screen" : "voice-mode-session",
@@ -1758,7 +1764,7 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
                   cwd: sessionWorkCwd(finished),
                 })
                   .catch(() => undefined)
-                  .then(() => sayWorkDone(sessionId, workOk, reply, Date.now(), turnClock));
+                  .then(() => sayWorkDone(sessionId, workOk, reply, Date.now(), turnClock, waitsOnOwner));
               }
             }
           }, 0);

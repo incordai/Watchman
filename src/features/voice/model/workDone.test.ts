@@ -50,7 +50,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const reply = "All of it is in place.";
 
 describe("when the closing line is due", () => {
-  const due = { ok: true, turnMs: LONG, chat: false, reply };
+  const due = { ok: true, turnMs: LONG, chat: false, reply, waitsOnOwner: false };
 
   it("is due after real work that ended well", () => {
     expect(workDoneDue(due)).toBe(true);
@@ -70,6 +70,13 @@ describe("when the closing line is due", () => {
 
   it("isn't due in chat mode, where the side conversation goes on", () => {
     expect(workDoneDue({ ...due, chat: true })).toBe(false);
+  });
+
+  // The Mac, 2026-11-17: a Codex turn stopped on "your approval of the folder layout"
+  // with a card open, and was called done.
+  it("isn't due when the turn left a question or approval card open, whatever the reply ends with", () => {
+    expect(workDoneDue({ ...due, waitsOnOwner: true })).toBe(false);
+    expect(workDoneDue({ ...due, waitsOnOwner: false })).toBe(true);
   });
 });
 
@@ -135,6 +142,14 @@ describe("saying it", () => {
     setWakeCanBeHeard(false);
     beginTurnSpeech("s1");
     sayWorkDone("s1", true, reply, Date.now() + LONG);
+    await settle();
+    expect(speech.said).toEqual([]);
+    expect(left).not.toHaveBeenCalled();
+  });
+
+  it("isn't said, and doesn't send the character away, while a card waits on the owner", async () => {
+    const turn = beginTurnSpeech("s1");
+    sayWorkDone("s1", true, reply, Date.now() + LONG, turn, true);
     await settle();
     expect(speech.said).toEqual([]);
     expect(left).not.toHaveBeenCalled();
