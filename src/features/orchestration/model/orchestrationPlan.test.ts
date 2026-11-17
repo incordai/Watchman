@@ -8,6 +8,7 @@ import {
   MILESTONE_PARTS_RULE,
   TALK_MORE_PROMPT,
   researchMoreNote,
+  replacedByResearch,
   validateOrchestrationSettings,
   validateProposedTasks,
   type OrchestrationProposal,
@@ -67,6 +68,16 @@ describe("the lead's rules for a milestone's parts and for explaining the plan",
     expect(TALK_MORE_PROMPT).toMatch(/plain words/);
     expect(TALK_MORE_PROMPT).toMatch(/Do not start workers/);
     expect(TALK_MORE_PROMPT).toMatch(/Go/);
+  });
+
+  // Research more closes the card it was pressed on: only the new card can be started. Fails if a
+  // card that is not ready is turned into a replaced one, or a replaced one keeps anything else.
+  it("closes the card Research more was pressed on, and only a ready one", () => {
+    const ready = { ...draft, status: "ready" as const, title: "Settings plan", tasks: [] };
+    expect(replacedByResearch(ready)).toEqual({ ...ready, status: "replaced" });
+    for (const status of ["planning", "invalid", "starting", "approved"] as const) {
+      expect(replacedByResearch({ ...ready, status })).toBeNull();
+    }
   });
 });
 import { newSession } from "../../sessions/model/session";

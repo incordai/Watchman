@@ -113,13 +113,32 @@ describe("the next milestone in the plan's memory", () => {
     expect(JSON.parse(String(asked[1].body))).toEqual({ cwd: "D:/Projects/app", ask: "status" });
   });
 
-  it("does not repeat a milestone the engine's plan context already carries", async () => {
-    const withMilestone = { ...context, text: `## The roadmap's next milestone\nm1 (Server and client) [in progress]\nfrom the engine\n\n${context.text}` };
-    fetchMock.mockImplementation(async (url: string) =>
-      /project\/roadmap$/.test(String(url)) ? json(roadmap) : json(withMilestone),
-    );
-    const found = await projectMemoryForPlan("x", "D:/Projects/app");
-    expect(found.text).toBe(withMilestone.text);
+  // ONE SOURCE OF TRUTH (step A): an engine whose plan context reads the roadmap says so in a structured
+  // field, `sources.milestone` (the next milestone's id, or null when none is open; Inmem
+  // `api/orch_api.rs` plan_context). Then its text is the plan's whole say on the roadmap and Watchman
+  // adds nothing, whatever the text's words; only an engine without the field gets Watchman's block.
+  it("adds nothing when the engine reports the milestone itself, by its structured field", async () => {
+    const engineSays = (milestone: string | null, text: string) =>
+      fetchMock.mockImplementation(async (url: string) =>
+        /project\/roadmap$/.test(String(url))
+          ? json(roadmap)
+          : json({ ...context, text, sources: { ...context.sources, first_commit_needed: false, milestone } }),
+      );
+    const withMilestone = `## The roadmap's next milestone\nm1 (Server and client) [in progress]\nworded otherwise\n\n${context.text}`;
+    engineSays("m1", withMilestone);
+    expect((await projectMemoryForPlan("x", "D:/Projects/app")).text).toBe(withMilestone);
+    // The engine's milestone section reworded: still not repeated, the field decides.
+    engineSays("m1", `## Next up\nm1 in other words\n\n${context.text}`);
+    expect((await projectMemoryForPlan("x", "D:/Projects/app")).text).not.toContain("## The roadmap's next milestone");
+    // The engine read the roadmap and found none open: none is added either.
+    engineSays(null, context.text);
+    expect((await projectMemoryForPlan("x", "D:/Projects/app")).text).toBe(context.text);
+  });
+
+  it("adds its own block only for an engine without the field", async () => {
+    routed(roadmap);
+    expect(context.sources).not.toHaveProperty("milestone");
+    expect((await projectMemoryForPlan("x", "D:/Projects/app")).text).toContain("## The roadmap's next milestone");
   });
 
   it("says when the next milestone names no parts, in the engine's words", () => {

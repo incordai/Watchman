@@ -627,6 +627,10 @@ export class Orchestrator {
     proposalId: string,
     proposal: OrchestrationProposal,
   ) {
+    if (proposal.status === "replaced")
+      throw new Error(
+        "This plan was replaced by a newer plan after Research more. Start the newest card instead.",
+      );
     if (proposal.status !== "ready")
       throw new Error("Review a completed proposal before starting");
     const settings = validateOrchestrationSettings(proposal.settings);

@@ -323,6 +323,17 @@ describe("local orchestration", () => {
     expect(f.manager.run("lead")?.maxWorkers).toBe(3);
   });
 
+  // After Research more the old card is replaced: only the new card may start the run. Fails if a
+  // replaced card starts anything, or the refusal does not say why.
+  it("never starts a card that Research more replaced", async () => {
+    const f = setup();
+    f.lead.busy = false;
+    await expect(f.manager.startApproved("lead", "card", { ...proposal(), status: "replaced" })).rejects.toThrow(
+      /replaced by a newer plan/,
+    );
+    expect(f.host.createWorker).not.toHaveBeenCalled();
+  });
+
   // Gap 4 of orchestration-check.md: the running lead gets the same milestone rule as the planner, so
   // a roadmap notice telling it to make worktrees and sub-agents itself never wins.
   it("tells the running lead that a milestone's parts are the run's workers, never its own worktrees", async () => {
