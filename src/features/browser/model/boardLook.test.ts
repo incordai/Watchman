@@ -2,7 +2,46 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { isBoardLink, withBoardLook } from "./boardLook";
+import { findBoardTab, isBoardLink, sameBoardPage, withBoardFileShown, withBoardLook } from "./boardLook";
+import { newBrowserFile, newEditorWorkspaceTab, newFileTab, type WorkspaceTab } from "../../workspace/model/layout";
+
+/*
+ * ONE BOARD, ONE WATCHMAN TAB (the owner, 2026-11-17): every agent's open_board, and every draw that brings the
+ * board up, asks Watchman to show the board; Watchman finds the tab already showing the board's origin and shows
+ * it again, reloading it only for a link that differs (open=, a new token), never a second tab.
+ */
+describe("the board's one tab", () => {
+  const asked = "http://127.0.0.1:47830/#t=TOK&wm=1";
+  const shown = "http://127.0.0.1:47830/#t=TOK&wm=1&theme=dark&glass=1";
+
+  it("is the browser tab on the board's origin, in any workspace tab and any pane", () => {
+    const site = newEditorWorkspaceTab(newBrowserFile("https://example.com/", "/p"));
+    const boardFile = newBrowserFile(shown, "/p");
+    const board: WorkspaceTab = newEditorWorkspaceTab(newFileTab("/p/readme.md", "/p"));
+    board.editorPanes = [...board.editorPanes, { ...board.editorPanes[0], id: "pane-board", files: [boardFile], activeFileId: boardFile.id }];
+    expect(findBoardTab(asked, [site, board])).toEqual({ tabId: board.id, paneId: "pane-board", fileId: boardFile.id, url: shown });
+    expect(findBoardTab(asked, [site])).toBeNull();
+    // A board link only: another local page never takes the board's tab, nor the board another page's.
+    expect(findBoardTab("http://127.0.0.1:47830/#t=TOK", [board])).toBeNull();
+    expect(findBoardTab("http://127.0.0.1:5173/#wm=1", [board])).toBeNull();
+  });
+
+  it("is shown as it is for the same board page, and reloaded for a fresh or different link", () => {
+    expect(sameBoardPage(shown, asked)).toBe(true);
+    expect(sameBoardPage(shown, `${asked}&open=123`)).toBe(false);
+    expect(sameBoardPage(shown, "http://127.0.0.1:47830/#t=OTHER&wm=1")).toBe(false);
+  });
+
+  it("is made the shown file of its pane", () => {
+    const first = newBrowserFile("https://example.com/", "/p");
+    const boardFile = newBrowserFile(shown, "/p");
+    const tab = newEditorWorkspaceTab(first);
+    tab.editorPanes = [{ ...tab.editorPanes[0], files: [first, boardFile], activeFileId: first.id }];
+    const paneId = tab.editorPanes[0].id;
+    expect(withBoardFileShown(tab, paneId, boardFile.id).editorPanes[0].activeFileId).toBe(boardFile.id);
+    expect(withBoardFileShown(tab, paneId, boardFile.id).editorPanes[0].files).toHaveLength(2);
+  });
+});
 
 /*
  * Watchman Whiteboard follows Watchman's look (the owner, 2026-11-17: "when the app is dark it's dark, with the

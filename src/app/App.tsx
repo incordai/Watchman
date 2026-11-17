@@ -255,8 +255,10 @@ import {
   noteOpenedBrowserTab,
   openingOrigin,
   OPEN_BROWSER_TAB_EVENT,
+  tabAddress,
   type OpenBrowserTab,
 } from "../features/browser/model/browserTabs";
+import { findBoardTab, onBoardOrigin, sameBoardPage, withBoardFileShown } from "../features/browser/model/boardLook";
 import { TerminalAgentDialog } from "../features/terminal/ui/TerminalAgentDialog";
 import {
   DEFAULT_PROVIDER_ACCOUNT_ID,
@@ -1857,9 +1859,20 @@ function Workspace({
   );
 
   /**
+   * Loads the board link `url` into the board's one tab `tabId` (boardLook.ts): a board with no live page asked to
+   * be shown, and its tab reloads instead of a second tab opening. A tab not yet on screen loads its page when shown.
+   */
+  const reloadBoardTab = (tabId: string, url: string) => {
+    void invoke("browser_agent_navigate", { id: tabId, url: tabAddress(url) }).catch((reason: unknown) =>
+      appLog("browser.board_reload_failed", `${tabId} ${String(reason)}`),
+    );
+  };
+
+  /**
    * Opens `url` (empty: a new tab waiting for an address) in a Watchman
    * Browser tab of its own, beside the active tab and in its project, or
    * shows the active tab when it is a browser tab already on that address.
+   * Watchman Whiteboard's link shows the board's one tab instead, wherever it is (boardLook.ts findBoardTab).
    * Callers: the Open Browser menu item, palette entry and title-bar button
    * (`openBrowserDialog`), and `browser_open` (`browser.rs`: links clicked in
    * chats and sessions through `openLink.ts`, the agent's `browser.open`),
@@ -1874,11 +1887,31 @@ function Workspace({
         // tabs are under the Chat page, so a tab opened there could not be seen (the owner,
         // 2026-11-06). An agent's `browser.open` is its session's, and stays in the workspace.
         const site = url ? linkPlace(url) : "(no address)";
-        if (opensInChat(chatViewOpenRef.current, request ? openingOrigin(request) : null, Boolean(request))) {
+        const toChat = opensInChat(chatViewOpenRef.current, request ? openingOrigin(request) : null, Boolean(request));
+        // ONE BOARD, ONE TAB (the owner, 2026-11-17; boardLook.ts): Watchman Whiteboard asked for again shows the
+        // tab already on the board, wherever it is, and never opens a second. It is reloaded only for a link that
+        // differs from its page's (open= from a board with no live page, or a new token). The Chat page's own board
+        // tab, when it has one and the opening goes there, is openInChat's to show.
+        const chatHasBoard =
+          toChat && Boolean(url) && chatBrowserRef.current.tabs.some((tab) => tab.browser?.url && onBoardOrigin(tab.browser.url, url));
+        const board = url && !chatHasBoard ? findBoardTab(url, tabsRef.current) : null;
+        if (board) {
+          setTabs((prev) =>
+            prev.map((tab) => (tab.id === board.tabId ? withBoardFileShown(tab, board.paneId, board.fileId) : tab)),
+          );
+          activateTab(board.tabId, board.paneId, "workspace");
+          const reload = !sameBoardPage(board.url, url);
+          if (reload) reloadBoardTab(board.fileId, url);
+          appLog("link.placed", `${site} in=project board tab=${board.fileId} reload=${reload}`);
+          if (request) noteOpenedBrowserTab(request, board.fileId);
+          return;
+        }
+        if (toChat) {
           const opening = openInChat(chatBrowserRef.current, url, () => newBrowserFile(url, projectCwdRef.current));
           updateChatBrowser(() => opening.state);
           appLog("link.placed", `${site} in=chat ${opening.how} tab=${opening.id}`);
           if (opening.how === "waiting") focusBrowserAddress(opening.id);
+          if (opening.reload) reloadBoardTab(opening.id, url);
           if (request) noteOpenedBrowserTab(request, opening.id);
           return;
         }

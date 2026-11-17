@@ -1,5 +1,6 @@
 import type { TerminalMetaPatch } from "../../terminal/model/terminalTab";
 import type { FilePaneTab } from "../../workspace/model/layout";
+import { onBoardOrigin, sameBoardPage } from "./boardLook";
 
 /**
  * The Watchman Browser tabs of the Chat page. A project's browser tabs live in
@@ -30,6 +31,8 @@ export type ChatOpening = {
   id: string;
   /** `new` made a tab; `shown` found the active tab already on the address; `waiting` went back to the empty tab already open. */
   how: "new" | "shown" | "waiting";
+  /** The board's one tab was shown with a link that differs from its page's: the caller loads the link in it. */
+  reload?: boolean;
 };
 
 /**
@@ -38,6 +41,11 @@ export type ChatOpening = {
  * already open, never a second one; anything else is a new tab, made by `make`.
  */
 export function openInChat(state: ChatBrowser, url: string, make: () => FilePaneTab): ChatOpening {
+  // One board, one tab (boardLook.ts): the board's tab is shown again, reloaded only for a link that differs.
+  const board = state.tabs.find((tab) => tab.browser?.url && onBoardOrigin(tab.browser.url, url));
+  if (board?.browser) {
+    return { state: { ...state, active: board.id }, id: board.id, how: "shown", reload: !sameBoardPage(board.browser.url, url) };
+  }
   const active = state.tabs.find((tab) => tab.id === state.active);
   if (url && active?.browser?.url === url) return { state, id: active.id, how: "shown" };
   if (!url) {

@@ -42,6 +42,20 @@ describe("the Chat page's browser tabs", () => {
     expect(again.state.active).toBe(first.id);
   });
 
+  // One board, one tab (the owner, 2026-11-17): the board asked for again shows its tab, wherever it is in the
+  // Chat page's tabs; it reloads only for a link that differs (open=, a new token).
+  it("shows the board's tab again instead of opening a second, and says when it must reload", () => {
+    const board = tab("http://127.0.0.1:47830/#t=TOK&wm=1&theme=dark&glass=1");
+    const other = tab("https://a.example");
+    const state: ChatBrowser = { tabs: [board, other], active: other.id };
+    const again = openInChat(state, "http://127.0.0.1:47830/#t=TOK&wm=1", () => tab("never"));
+    expect(again).toMatchObject({ how: "shown", id: board.id, reload: false });
+    expect(again.state).toEqual({ tabs: [board, other], active: board.id });
+    const fresh = openInChat(state, "http://127.0.0.1:47830/#t=TOK&wm=1&open=5", () => tab("never"));
+    expect(fresh).toMatchObject({ how: "shown", id: board.id, reload: true });
+    expect(fresh.state.tabs).toHaveLength(2);
+  });
+
   it("keeps its tabs when the page is left and come back to: the state is only changed by the owner's own acts", () => {
     const opened = openInChat(NO_CHAT_BROWSER, "https://a.example", () => tab("https://a.example")).state;
     expect(selectChatTab(opened, opened.active ?? "")).toBe(opened);
