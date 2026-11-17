@@ -257,6 +257,15 @@
       "claude": { "model": "haiku", "effort": "low" },
       "codex": { "model": "newest:luna", "effort": "low" }
     },
+    "audit_defaults": {
+      "$comment": "What the code auditor runs on when the owner has chosen nothing (the owner, 2026-11-17: every agent equal, the strongest available, never a hard-coded claude/opus). `order` is the agents strongest first: the first one installed runs (the engine's `audit::auditor_choice`); an agent the owner chose runs while it is installed. `models` gives each agent's model specs strongest first, the first one the agent's live list resolves is used: `opus` is Claude's own alias (its CLI picks the newest Opus), `newest:sol` the newest Sol of Codex's list, `top:<family>` agy's newest version of a family at its highest level (agy names the level in the model id). None resolving: the CLI's own default. The engine reads this block from the setup file (`providers::setup_sources::AuditDefaults`).",
+      "order": ["claude", "codex", "antigravity"],
+      "models": {
+        "claude": ["opus"],
+        "codex": ["newest:sol"],
+        "antigravity": ["top:pro", "top:flash"]
+      }
+    },
     "title_model_default": {
       "$comment": "What the session TITLE job runs on when the owner has chosen nothing (Settings > Providers > Background model, and a new Background jobs setup in Automations): the engine's own local model, on this machine (the owner, 2026-11-10: the title job only; commit messages, pull request text and worktree branch names stay on Automatic, each agent's own quick model). `harness` is the provider that serves it and `model` its catalogue id (src/features/sessions/model/models.ts). The owner's choice always wins. Every title tries this model first, however the last one went; where it is not downloaded, or cannot answer that one title, the title is written by the session's own agent on its model named in `fallback` (the owner, 2026-11-10: the cheapest of that agent) and the log line says so (src/integrations/harness/core/textHarness.ts). An agent `fallback` does not name runs its own quick model.",
       "harness": "local",
