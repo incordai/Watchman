@@ -48,9 +48,12 @@ export async function projectMemoryForPlan(request: string, cwd: string): Promis
       roadmapStatus(cwd),
     ]);
     const topics = sources?.topics?.filter((id) => typeof id === "string" && id) ?? [];
-    // The engine's plan context carries the milestone itself (Inmem `orchestration/roadmap_seed.rs`, in these
-    // same words); only an older engine's lacks it, and then this one stands in.
-    const milestone = text.includes(MILESTONE_HEADING) ? "" : nextMilestoneBlock(roadmap);
+    // ONE SOURCE OF TRUTH: an engine that reads the roadmap itself says so in `sources.milestone` (the next
+    // milestone's id, or null when none is open; Inmem `api/orch_api.rs` plan_context, `roadmap_seed.rs`),
+    // and its text is then the plan's whole say on it. Only an older engine, without the field, gets this
+    // block, in the engine's own words.
+    const engineReadsRoadmap = !!sources && Object.prototype.hasOwnProperty.call(sources, "milestone");
+    const milestone = engineReadsRoadmap ? "" : nextMilestoneBlock(roadmap);
     const all = [text.trim(), milestone].filter(Boolean).join("\n\n");
     return { text: all, problems, notInProject: false, ...(project ? { found: { project, topics } } : {}) };
   } catch (error) {
@@ -63,10 +66,7 @@ export async function projectMemoryForPlan(request: string, cwd: string): Promis
   }
 }
 
-/**
- * The heading of the milestone section, the engine's own (Inmem `orchestration/roadmap_seed.rs`
- * `milestone_section`), by which one already in its plan context is known.
- */
+/** The heading of the milestone section, the engine's own (Inmem `orchestration/roadmap_seed.rs` `milestone_section`). */
 export const MILESTONE_HEADING = "## The roadmap's next milestone";
 
 /**

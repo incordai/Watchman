@@ -227,7 +227,17 @@ export const orchEngine = {
    * folder in no project is refused 404 `not_in_project`.
    */
   planContext: (body: { cwd: string; request: string }) =>
-    call<{ project: string; text: string; problems: string[]; sources?: { topics?: string[] } }>(
+    call<{
+      project: string;
+      text: string;
+      problems: string[];
+      /**
+       * What the text was made from. `milestone` (the roadmap's next milestone's id, null when none is
+       * open) and `first_commit_needed` come from an engine that reads the roadmap and the repository
+       * itself (Inmem `orchestration/roadmap_seed.rs`); an older engine sends neither.
+       */
+      sources?: { topics?: string[]; milestone?: string | null; first_commit_needed?: boolean };
+    }>(
       ENGINE_API.orch.planContext,
       { body },
     ),
