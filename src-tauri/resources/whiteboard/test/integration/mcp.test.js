@@ -393,3 +393,49 @@ test("in a Watchman agent turn open_board opens the board in a Watchman tab", as
   }
   assert.equal(await mcp.exited, 0);
 });
+
+// Watchman Whiteboard: an agent started outside Watchman (a plain terminal, a test over SSH) while Watchman runs
+// (the owner, 2026-11-17: Codex outside Watchman opened the board in the system browser). open_board finds the
+// running Watchman through runtime.json (WATCHMAN_DATA_DIR here) and asks its runtime's browser.openLocal.
+test("outside an agent turn open_board opens the board in the running Watchman's tab", async () => {
+  const net = require("net");
+  const asked = [];
+  const runtime = net.createServer((socket) => {
+    let buffer = "";
+    socket.on("data", (chunk) => {
+      buffer += chunk;
+      const end = buffer.indexOf("\n");
+      if (end < 0) return;
+      const request = JSON.parse(buffer.slice(0, end));
+      asked.push(request);
+      socket.end(`${JSON.stringify({ id: request.id, ok: true, result: { shownIn: "tab" }, meta: { runtimeId: "rt-mcp" } })}\n`);
+    });
+  });
+  await new Promise((resolve) => runtime.listen(0, "127.0.0.1", resolve));
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "wbc-mcp-runtime-"));
+  fs.writeFileSync(path.join(dataDir, "runtime.json"), JSON.stringify({
+    schema: 1, runtimeId: "rt-mcp", pid: process.pid, endpoint: `127.0.0.1:${runtime.address().port}`,
+    token: "owner-token", startedAt: 1, version: "1.0.0",
+  }));
+  const pluginData = fs.mkdtempSync(path.join(os.tmpdir(), "wbc-mcp-rt-"));
+  const mcp = startMcp({
+    CLAUDE_PLUGIN_DATA: pluginData, GRWB_OPEN_BROWSER: "1",
+    GRWB_CONTROL_PORT: String(CONTROL_PORT + 4), GRWB_BOARD_PORT: String(PORT + 4),
+    WATCHMAN_APP_ENDPOINT: "", WATCHMAN_APP_TOKEN: "", WATCHMAN_DATA_DIR: dataDir,
+  });
+  try {
+    await mcp.rpc("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "t", version: "1" } });
+    const opened = textOf(await mcp.tool("open_board"));
+    assert.match(opened, /^ok open pages=0 lan=false version=\S+ browser=watchman-tab\n/);
+    assert.equal(asked.length, 1);
+    assert.equal(asked[0].method, "browser.openLocal");
+    assert.equal(asked[0].token, "owner-token");
+    assert.match(asked[0].params.url, new RegExp(`^http://127\\.0\\.0\\.1:${PORT + 4}/#t=`));
+    assert.doesNotMatch(opened, /#t=/, "the reply never has the link");
+  } finally {
+    await mcp.tool("close_board").catch(() => {});
+    mcp.child.stdin.end();
+    runtime.close();
+  }
+  assert.equal(await mcp.exited, 0);
+});
