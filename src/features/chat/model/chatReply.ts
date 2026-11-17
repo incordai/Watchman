@@ -156,6 +156,8 @@ export interface ReplyRequest {
   /** This chat's memory topic (`memory/model/topicMemory.ts` sessionTopicId). */
   topic: Awaited<ReturnType<typeof sessionTopicId>>;
   withResearch: boolean;
+  /** The chat is in Whiteboard mode (whiteboard/model/whiteboardMode.ts): the reply is drawn on the board. */
+  whiteboard?: boolean;
   signal: AbortSignal;
 }
 
@@ -275,6 +277,7 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
     newsSource: chatNewsTools({ harness, agentTools: tools.agentTools, sources }).length > 0,
     // Not read as asking for news while a source is on: the model is told how news reaches it, so a wrong guess is answered honestly.
     newsBlock: newsPromptBlock(news) || (sources.some((source) => source.enabled && source.url.trim()) ? NEWS_HINT : ""),
+    whiteboard: req.whiteboard === true,
   };
   // A plain reply may search the web itself, on this machine; Research plans its own searches.
   const webTool = tools.webTool;
