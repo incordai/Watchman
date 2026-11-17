@@ -32,6 +32,7 @@ const { loadMathLib } = require("../../debug-board-server/scripts/lib/math-libs"
 const { buildFunctionPlot, buildChart, NAMED: PLOT_COLORS } = require("../../debug-board-server/scripts/lib/board-plot");
 const { buildGeometry, TYPES: GEOMETRY_TYPES } = require("../../debug-board-server/scripts/lib/board-geometry");
 const { buildChart3d, COLORSCALES } = require("../../debug-board-server/scripts/lib/board-plot3d");
+const { buildTimeline, buildCycle, buildParts, buildCircuit, COMPONENTS: CIRCUIT_PARTS, SOURCES: CIRCUIT_SOURCES } = require("../../debug-board-server/scripts/lib/board-subjects");
 
 const SERVER_DIR = path.join(__dirname, "..", "..", "debug-board-server");
 const BOARD_JS = path.join(SERVER_DIR, "scripts", "board.js");
@@ -63,6 +64,10 @@ const INSTRUCTIONS = [
   "- Mathematics and science: check your working with check_math first,",
   "  then draw_math (LaTeX steps; \\ce for chemistry), draw_plot, draw_chart",
   "  (data with its analysis), draw_geometry, draw_molecule, draw_chart3d.",
+  "- Other subjects: draw_timeline (history), draw_cycle (processes and",
+  "  life cycles), draw_parts (label the parts), draw_circuit (physics).",
+  "- When the person says a part is wrong, fix that part only: edit_items",
+  "  or delete_items on its id (read_board lists the ids).",
   "- Write != for \"not equal\". Never write the character U+2260.",
   "- Keep answers short (about 40 characters a line).",
   "- After a drawing, check it with take_screenshot (scale 0.5), once.",
@@ -730,6 +735,33 @@ async function drawGeometry(args) {
   return textResult(`${drawnLine("geometry", json, { prefix, listIds: false })}\nmeasures: ${built.measures}`);
 }
 
+// draw_timeline, draw_cycle, draw_parts, draw_circuit (lib/board-subjects.js): built in Node, drawn as the board's
+// own elements; the reply says what was drawn, so the agent can tell the person and fix a part by its id.
+// @purity non-pure
+function drawSubject(kind, build, letter) {
+  return async (args) => {
+    const prefix = args.prefix || await freePrefix(letter);
+    let built;
+    try {
+      built = build(args, prefix);
+    } catch (error) {
+      throw asToolError(error);
+    }
+    const body = withSay({ elements: built.skeletons }, args);
+    if (args.at) body.at = args.at;
+    const { json } = await withPage(() => control("POST", "/v1/draw", body, OPERATION_TIMEOUT_MS));
+    return textResult(`${drawnLine(kind, json, { prefix, listIds: false })}\ndrawn: ${built.summary}`);
+  };
+}
+const PREFIX_SCHEMA = { type: "string", pattern: "^[A-Za-z0-9_]{1,12}$" };
+const TITLE_SCHEMA = { type: "string", minLength: 1, maxLength: 120 };
+const SUBJECT_TOOLS_TAIL = { prefix: PREFIX_SCHEMA, title: TITLE_SCHEMA };
+// The parts every subject tool takes besides its own (say, fresh, at), so each is told the same way.
+// @purity pure
+function subjectProperties(own) {
+  return { ...own, ...SUBJECT_TOOLS_TAIL, say: SAY_SCHEMA, fresh: { type: "boolean" }, at: AT_SCHEMA };
+}
+
 // The short form of edit_items: one change for many Items (spec 4.12.5).
 // @purity pure
 function shortChanges(args) {
@@ -1177,6 +1209,89 @@ const TOOLS = [
       additionalProperties: false,
     },
     run: drawChart3d,
+  },
+  {
+    name: "draw_timeline",
+    description: `Draw a timeline (history, a life, a project): events with when (a year or any short text) and label, an optional note under the label. Years are put in order (sort=false keeps your order); other dates stay in the order given. Ids PREFIX-eN-dot, -eN-when, -eN-label, PREFIX-axis (prefix default hN). To fix one event, edit_items or delete_items on its ids. ${SAY_RULE} ${FRESH_RULE}`,
+    inputSchema: {
+      type: "object",
+      required: ["events"],
+      properties: subjectProperties({
+        events: {
+          type: "array", minItems: 2, maxItems: 40,
+          items: {
+            type: "object", required: ["when", "label"],
+            properties: { when: { type: ["string", "number"] }, label: { type: "string", minLength: 1, maxLength: 80 }, note: { type: "string", minLength: 1, maxLength: 160 } },
+            additionalProperties: false,
+          },
+        },
+        sort: { type: "boolean" },
+      }),
+      additionalProperties: false,
+    },
+    run: drawSubject("timeline", buildTimeline, "h"),
+  },
+  {
+    name: "draw_cycle",
+    description: `Draw a cycle (water cycle, cell cycle, life cycles, the carbon cycle, any process that comes back to its start): steps in a ring clockwise from the top, an arrow from each to the next and from the last to the first; an optional note under a step and a center text. Ids PREFIX-sN (step), PREFIX-aN (arrow after step N), PREFIX-center (prefix default cN). For a process that does not return to its start, use draw_mermaid. ${SAY_RULE} ${FRESH_RULE}`,
+    inputSchema: {
+      type: "object",
+      required: ["steps"],
+      properties: subjectProperties({
+        steps: {
+          type: "array", minItems: 2, maxItems: 16,
+          items: { type: "object", required: ["label"], properties: { label: { type: "string", minLength: 1, maxLength: 60 }, note: { type: "string", minLength: 1, maxLength: 120 } }, additionalProperties: false },
+        },
+        center: { type: "string", minLength: 1, maxLength: 60 },
+      }),
+      additionalProperties: false,
+    },
+    run: drawSubject("cycle", buildCycle, "c"),
+  },
+  {
+    name: "draw_parts",
+    description: `Draw a labelled-parts diagram (parts of a cell, a flower, the heart, a volcano, a machine): the subject in the middle and each part in a box around it with a leader line, an optional note in the box. Ids PREFIX-subject, PREFIX-pN, PREFIX-pN-leader (prefix default pN). To correct a label, edit_items on PREFIX-pN. ${SAY_RULE} ${FRESH_RULE}`,
+    inputSchema: {
+      type: "object",
+      required: ["subject", "parts"],
+      properties: subjectProperties({
+        subject: { type: "string", minLength: 1, maxLength: 60 },
+        parts: {
+          type: "array", minItems: 1, maxItems: 20,
+          items: { type: "object", required: ["label"], properties: { label: { type: "string", minLength: 1, maxLength: 60 }, note: { type: "string", minLength: 1, maxLength: 160 } }, additionalProperties: false },
+        },
+      }),
+      additionalProperties: false,
+    },
+    run: drawSubject("parts", buildParts, "p"),
+  },
+  {
+    name: "draw_circuit",
+    description: `Draw an electric circuit with its usual symbols: a source (${CIRCUIT_SOURCES.join(", ")}) on the left, and branches of components (${CIRCUIT_PARTS.join(", ")}); the components of one branch are in series, several branches are in parallel between the top and bottom rails. Each part may have a label (R1) and a value (100 Ω, 9 V). Ids PREFIX-src, PREFIX-bB-cN (component N of branch B) with -label (prefix default kN). Work the numbers out with check_math. ${SAY_RULE} ${FRESH_RULE}`,
+    inputSchema: {
+      type: "object",
+      required: ["source", "branches"],
+      properties: subjectProperties({
+        source: {
+          type: "object", required: ["type"],
+          properties: { type: { enum: CIRCUIT_SOURCES }, label: { type: "string", minLength: 1, maxLength: 20 }, value: { type: "string", minLength: 1, maxLength: 20 } },
+          additionalProperties: false,
+        },
+        branches: {
+          type: "array", minItems: 1, maxItems: 6,
+          items: {
+            type: "array", minItems: 1, maxItems: 6,
+            items: {
+              type: "object", required: ["type"],
+              properties: { type: { enum: CIRCUIT_PARTS }, label: { type: "string", minLength: 1, maxLength: 20 }, value: { type: "string", minLength: 1, maxLength: 20 } },
+              additionalProperties: false,
+            },
+          },
+        },
+      }),
+      additionalProperties: false,
+    },
+    run: drawSubject("circuit", buildCircuit, "k"),
   },
   {
     name: "edit_items",

@@ -175,10 +175,11 @@ test("the MCP Server opens the board, draws, answers, reads, and keeps the Token
     assert.equal((await mcp.rpc("initialize", { protocolVersion: "1999-01-01" })).result.protocolVersion, "2025-06-18");
     assert.equal((await mcp.rpc("nope/method", {})).error.code, -32601);
 
-    // FR-132, FR-142: the tool list and the rules in the descriptions.
+    // FR-132, FR-142: the tool list and the rules in the descriptions. SPEC CHANGED (2026-11-17): the subject tools
+    // draw_circuit, draw_cycle, draw_parts and draw_timeline (lib/board-subjects.js) are in the list.
     const tools = (await mcp.rpc("tools/list", {})).result.tools;
     assert.deepEqual(tools.map((t) => t.name).sort(), [
-      "check_math", "close_board", "delete_items", "draw_chart", "draw_chart3d", "draw_geometry", "draw_math", "draw_mermaid", "draw_molecule", "draw_plot", "draw_skeletons", "draw_table", "edit_items", "open_board", "read_board",
+      "check_math", "close_board", "delete_items", "draw_chart", "draw_chart3d", "draw_circuit", "draw_cycle", "draw_geometry", "draw_math", "draw_mermaid", "draw_molecule", "draw_parts", "draw_plot", "draw_skeletons", "draw_table", "draw_timeline", "edit_items", "open_board", "read_board",
       "read_messages", "read_status", "show_activity", "take_screenshot", "undo_operation", "write_answer",
     ]);
     for (const name of ["write_answer", "draw_mermaid", "draw_table", "draw_skeletons", "edit_items"]) {
