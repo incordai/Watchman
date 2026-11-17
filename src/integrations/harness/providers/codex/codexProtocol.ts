@@ -25,6 +25,7 @@ import {
 import { formatShellIntent, inferShellIntent } from "../../core/shellIntent";
 import { streamTextDelta } from "../../core/streamText";
 import type { HarnessEvent } from "../../core/types";
+import { explainField } from "../../../../features/explain/model/explainTool";
 
 /** Codex approval / sandbox settings for thread/start and turn/start. */
 export type CodexThreadConfig = {
@@ -863,6 +864,8 @@ function mapToolItem(
         { kind: "other", title, rawInput: args },
         { kind: "other", title, rawInput: args },
       ) ?? undefined;
+    // The engine's explain tool: its sentences play as the card in the reply (`features/explain`).
+    const explain = explainField(title, args);
     if (!completed) {
       return {
         type: "tool.started",
@@ -871,6 +874,7 @@ function mapToolItem(
         kind: "other",
         status,
         preview,
+        ...explain,
       };
     }
     return {
@@ -880,6 +884,7 @@ function mapToolItem(
       kind: "other",
       status,
       preview,
+      ...explain,
     };
   }
 

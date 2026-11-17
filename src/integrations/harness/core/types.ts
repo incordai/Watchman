@@ -8,6 +8,7 @@ import type {
   TurnIntent,
   TurnMetrics,
 } from "../../../features/sessions/model/session";
+import type { ExplainMeta } from "../../../features/explain/model/explainTool";
 import type { UserQuestion } from "../../../features/sessions/model/userQuestion";
 
 export type HarnessEvent =
@@ -62,6 +63,8 @@ export type HarnessEvent =
       preview?: ToolPreview;
       /** Every path affected when one structured edit changes multiple files. */
       paths?: string[];
+      /** The engine's `explain` tool's sentences (`features/explain/model/explainTool.ts` explainField). */
+      explain?: ExplainMeta;
     }
   | {
       type: "tool.updated";
@@ -74,6 +77,8 @@ export type HarnessEvent =
       preview?: ToolPreview;
       /** Every path affected when one structured edit changes multiple files. */
       paths?: string[];
+      /** The engine's `explain` tool's sentences (`features/explain/model/explainTool.ts` explainField). */
+      explain?: ExplainMeta;
     }
   /** Something a subagent did, mirrored onto its parent Agent tool call. */
   | {

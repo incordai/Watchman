@@ -1,6 +1,7 @@
 import { CHAT_ID_PREFIX } from "./chatMemory";
 import type { ChatFile } from "./chatFiles";
 import type { ChatUsage } from "./chatUsage";
+import type { ExplainMeta } from "../../explain/model/explainTool";
 
 /*
  * The Chat window's local index: workspaces, the chats in each, and their
@@ -30,7 +31,20 @@ export type ChatMessage = {
   usage?: ChatUsage;
   /** On a user message: the files added to it, text files with their text (chatFiles.ts). */
   files?: ChatFile[];
+  /**
+   * On a reply: the spoken dot-art explanations its agent gave with the engine's `explain` tool, each by its call
+   * id (the card's seed), shown before the reply's text (`features/explain`, `ui/ChatPage.tsx`).
+   */
+  explains?: ChatExplain[];
 };
+
+/** One explanation in a reply: its tool call's id and what it says. */
+export type ChatExplain = ExplainMeta & { id: string };
+
+/** A reply's explanations with `next` in place of the one of its call (it streams in), else added at the end. */
+export function withExplain(explains: readonly ChatExplain[], next: ChatExplain): ChatExplain[] {
+  return explains.some((e) => e.id === next.id) ? explains.map((e) => (e.id === next.id ? next : e)) : [...explains, next];
+}
 
 export type ChatThread = {
   /** Also the conversation id in memory. */

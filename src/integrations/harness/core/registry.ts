@@ -52,6 +52,12 @@ export type TextPromptInput = {
   research?: boolean;
   /** With research: the project's files can be read too (a /btw). */
   readFiles?: boolean;
+  /**
+   * A Chat page reply, which may answer with the engine's `explain` tool (`features/explain`): Claude's chat
+   * process is given the engine's memory server for it (`claudeText.ts` textSettings); Codex and agy run with
+   * their own MCP setup, which already has it.
+   */
+  explain?: boolean;
   prompt: string;
   /**
    * The conversation as plain turns, for a provider that takes them as they

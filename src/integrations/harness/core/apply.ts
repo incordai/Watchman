@@ -30,6 +30,7 @@ import { isReviewablePlan } from "../../../features/sessions/model/plan";
 import { resolveModel } from "../../../features/sessions/model/models";
 import { questionCardText } from "../../../features/sessions/model/userQuestion";
 import type { HarnessEvent } from "./types";
+import type { ExplainMeta } from "../../../features/explain/model/explainTool";
 
 /** Apply one delivery batch without copying the transcript for every token. */
 export function applyHarnessEvents(
@@ -89,6 +90,7 @@ export function applyHarnessEvent(
         streaming: true,
         agentModel: event.agentModel,
         ...(event.background ? { background: true } : {}),
+        ...(event.explain ? { explain: event.explain } : {}),
       });
     case "tool.updated":
       return upsertTool(session, {
@@ -100,6 +102,7 @@ export function applyHarnessEvent(
         preview: event.preview,
         streaming: event.status !== "completed" && event.status !== "failed",
         agentModel: event.agentModel,
+        ...(event.explain ? { explain: event.explain } : {}),
       });
     case "agent.step":
       return recordAgentStep(session, event);
@@ -1041,6 +1044,8 @@ function upsertTool(
     streaming: boolean;
     agentModel?: string;
     background?: boolean;
+    /** An explain call's sentences, kept on its block once given (`features/explain`). */
+    explain?: ExplainMeta;
   },
 ): Session {
   const index = findToolIndex(session, patch);
@@ -1061,6 +1066,7 @@ function upsertTool(
       ...(patch.agentModel
         ? { agentRun: { name: label, model: patch.agentModel, steps: [] } }
         : {}),
+      ...(patch.explain ? { explain: patch.explain } : {}),
       tool: {
         callId: patch.callId,
         title: label,
@@ -1100,7 +1106,8 @@ function upsertTool(
     prev.tool?.detail === detail &&
     (!patch.agentModel || prev.agentRun?.model === patch.agentModel) &&
     (!prev.agentRun || prev.agentRun.name === agentName) &&
-    samePreview(prev.tool?.preview, preview)
+    samePreview(prev.tool?.preview, preview) &&
+    (!patch.explain || patch.explain === prev.explain)
   ) {
     return session;
   }
@@ -1109,6 +1116,7 @@ function upsertTool(
     ...prev,
     text: label,
     streaming: patch.streaming,
+    ...(patch.explain ? { explain: patch.explain } : {}),
     ...(patch.agentModel || prev.agentRun
       ? {
           agentRun: {

@@ -139,6 +139,7 @@ import {
   watchmanWorkSummary,
   type WatchmanToolCall,
 } from "../model/watchmanToolCall";
+import { ExplainAsk, ExplainDeck } from "../../explain/ui/ExplainDeck";
 import {
   isOperatorUserTurn,
   operatorUserPrompt,
@@ -751,6 +752,8 @@ function AgentTranscriptComponent({
   }, [visible, searchQuery, searchCurrent, visibleTurnCount, openWork]);
 
   return (
+    // An explanation card quotes the sentence it is asked about in the message box, as "Add to chat" does.
+    <ExplainAsk.Provider value={onAddToChat}>
     <div
       ref={setScroller}
       className="agent-transcript h-full overflow-y-auto overscroll-none [overflow-anchor:none] font-mono text-[13px] leading-5"
@@ -1111,6 +1114,7 @@ function AgentTranscriptComponent({
         />
       ) : null}
     </div>
+    </ExplainAsk.Provider>
   );
 }
 
@@ -3664,6 +3668,15 @@ function ToolCall({
   const expandable = !compact && !!detail && detail !== label;
 
   const frame = embedded ? "py-0.5" : "px-4 py-1";
+
+  // An `explain` call is the agent's spoken dot-art explanation: its card, not a tool row (`features/explain`).
+  if (block.explain) {
+    return (
+      <div className={embedded ? "py-1" : "px-4 py-1.5"}>
+        <ExplainDeck explain={block.explain} seed={block.tool?.callId ?? block.id} />
+      </div>
+    );
+  }
 
   const appCall = watchmanToolCall(block);
   if (appCall) {

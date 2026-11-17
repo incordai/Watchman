@@ -44,10 +44,13 @@ import {
   titleFrom,
   updateChat,
   upsertChat,
+  withExplain,
   type ChatMessage,
   type ChatState,
   type ChatThread,
 } from "../model/chatStore";
+import { explainBlock } from "../../explain/model/explainTool";
+import { acknowledgeQuoteRequest, type QuoteRequest } from "../../sessions/model/quoteDraft";
 import { ProxyChat } from "../../automations/ui/builtin/ConsoleChat";
 import { TeamChat } from "./TeamChat";
 import { ProfileCard } from "../../profile/ui/ProfileForm";
@@ -135,6 +138,14 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
   const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
   /** The reply as it streams in; stored once it is finished, not on every token. */
   const [live, setLive] = useState<{ id: string; text: string } | null>(null);
+  // What the transcript adds to the message box (an explanation's scene asked about, a selection): quoted there,
+  // as in a session (`SessionPane.tsx` addSelectionToChat).
+  const [quoteRequest, setQuoteRequest] = useState<QuoteRequest>();
+  const quoteId = useRef(0);
+  const addToChat = (text: string) => {
+    quoteId.current += 1;
+    setQuoteRequest({ id: quoteId.current, text });
+  };
   const abort = useRef<AbortController | null>(null);
   const [target, setTargetState] = useState<ChatTarget>(rememberedTarget);
   /** Shows `next` (null: the chat), leaving the tabs as they are. */
@@ -245,25 +256,30 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
 
   const blocks: Block[] = useMemo(
     () =>
-      (activeChat?.messages ?? []).map((m): Block => {
-        if (m.id === live?.id) return { id: m.id, role: m.role, text: live.text, streaming: true };
+      (activeChat?.messages ?? []).flatMap((m): Block[] => {
+        // A reply's spoken explanations come first, as the agent gave them before its text (`features/explain`).
+        const explains = (m.explains ?? []).map(({ id, ...explain }) => explainBlock(`${m.id}:${id}`, id, explain));
+        if (m.id === live?.id) return [...explains, { id: m.id, role: m.role, text: live.text, streaming: true }];
         // Its files show as a session's attachments do; their text is for the model.
         const attachments = m.files?.length ? m.files.map(({ text: _text, ...file }) => file) : undefined;
         // A message whose reply is done carries what the reply used: the turn's footer shows it.
         if (m.usage) {
-          return {
-            id: m.id,
-            role: m.role,
-            text: m.text,
-            attachments,
-            startedAt: m.usage.startedAt,
-            durationMs: m.usage.durationMs,
-            turnMetrics: usageTotal(m.usage),
-            turnMetricsParts: m.usage.parts,
-            turnSavings: m.usage.saved,
-          };
+          return [
+            ...explains,
+            {
+              id: m.id,
+              role: m.role,
+              text: m.text,
+              attachments,
+              startedAt: m.usage.startedAt,
+              durationMs: m.usage.durationMs,
+              turnMetrics: usageTotal(m.usage),
+              turnMetricsParts: m.usage.parts,
+              turnSavings: m.usage.saved,
+            },
+          ];
         }
-        return { id: m.id, role: m.role, text: m.text, attachments };
+        return [...explains, { id: m.id, role: m.role, text: m.text, attachments }];
       }),
     [activeChat, live],
   );
@@ -428,6 +444,18 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
         onProgress: setResearchProgress,
         notice: notify,
         fail: (thing, title, detail) => reportError(errorKey(thing), title, detail),
+        // Kept on the reply, so the card is in the chat's history (one per call, the latest words of it).
+        onExplain: (id, explain) =>
+          reportStorage(
+            commit((s) =>
+              updateChat(s, chatId, (c) => ({
+                ...c,
+                messages: c.messages.map((m) =>
+                  m.id === reply.id ? { ...m, explains: withExplain(m.explains ?? [], { id, ...explain }) } : m,
+                ),
+              })),
+            ),
+          ),
       };
       try {
         const said = await produceReply(
@@ -751,6 +779,7 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
               harness={harness}
               model={model}
               modelSettings={state.modelSettings}
+              onAddToChat={addToChat}
             />
           ) : (
             <div className="grid h-full place-items-center px-6">
@@ -796,6 +825,8 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
             onModelSettingsChange={(settings) => reportStorage(commit((s) => ({ ...s, modelSettings: settings })))}
             onRuntimeModeChange={() => undefined}
             onSubmit={(text, files) => send(text, files)}
+            quoteRequest={quoteRequest}
+            onQuoteRequestConsumed={(id) => setQuoteRequest((current) => acknowledgeQuoteRequest(current, id))}
             // Every chat's + adds files; the Chat window's also picks who to talk to.
             plusMenu={scope.chatWindow ? plusMenu : () => null}
             plusLabel={scope.chatWindow ? "Add files or choose who to talk to" : "Add files"}

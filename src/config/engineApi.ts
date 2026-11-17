@@ -45,6 +45,13 @@ export const ENGINE_API = {
     resolve: (cwd: string) => `/v1/memory/registry/resolve?cwd=${enc(cwd)}`,
   },
 
+  /*
+   * The engine's own embedder, OpenAI-shaped (engine `api/think_chat.rs` openai_embeddings):
+   *   POST ← { input: [text] } → { data: [{ embedding: [number], index }] }, 503 with no embedder loaded.
+   * Picks an explanation's dot-art scenes by meaning (`features/explain/model/sceneMatch.ts`).
+   */
+  embeddings: "/v1/memory/embeddings",
+
   /* Memory: recall, saving turns, and re-filing a conversation. */
   memory: {
     search: "/v1/memory/search",
