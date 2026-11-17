@@ -120,12 +120,14 @@ describe("a background job the agent left", () => {
 });
 
 describe("an open roadmap", () => {
-  // Fails if Claude Code or Codex (continued by the engine's Stop hook) are asked about or sent a roadmap nudge.
+  // Fails if Claude Code, Codex or Antigravity (continued by the engine's Stop hook) are asked about or sent a roadmap
+  // nudge: for Antigravity that would also send on a run that ended in an error, a limit or the owner's cancel.
   it("never nudges an agent the engine's Stop hook continues", async () => {
     const roadmap = vi.fn(async (): Promise<TurnEndAnswer> => ({ action: "continue", reason: REASON, milestone: "m3" }));
     const sessions = [
       session([user(), said("a1", "m2 done.")], { harness: "claude" }),
       session([user(), said("a1", "m2 done.")], { harness: "codex" }),
+      session([user(), said("a1", "m2 done.")], { harness: "antigravity" }),
     ];
     expect(await heartbeatBeat(newBeatMemory(), sessions, facts({ roadmap }))).toEqual([]);
     expect(roadmap).not.toHaveBeenCalled();
