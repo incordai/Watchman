@@ -101,10 +101,11 @@ export const BAR_PETS_MAX = 4;
  * owner, 2026-10-29: "the pet still does one thing, running, nothing else").
  */
 export function barPets(own: readonly BarAgent[], outside: readonly LiveAgent[]): BarAgent[] {
-  const folder = (cwd: string) => cwd.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "Claude Code";
+  const folder = (agent: LiveAgent) =>
+    agent.cwd.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || (agent.harness === "codex" ? "Codex" : "Claude Code");
   const theirs = outside
     .filter((agent) => !own.some((a) => a.id === agent.sessionId))
-    .map((agent) => ({ id: agent.sessionId, title: folder(agent.cwd), doing: agent.doing || "Thinking", done: false }));
+    .map((agent) => ({ id: agent.sessionId, title: folder(agent), doing: agent.doing || "Thinking", done: false }));
   return [...own, ...theirs].slice(0, BAR_PETS_MAX);
 }
 
@@ -134,10 +135,13 @@ export type MinibarAnswer =
   | { kind: "card-done"; token: string }
   | { kind: "reply-dismissed"; id: string };
 
-/** A Claude Code session at work outside Watchman, in a terminal or an editor (src-tauri/src/agents_live.rs). */
-export type LiveAgent = { sessionId: string; cwd: string; doing: string };
+/**
+ * A Claude Code or Codex session at work outside Watchman, in a terminal or an editor (src-tauri/src/agents_live.rs,
+ * agents_live_codex.rs). `harness` is absent from an older backend, which reads Claude Code only.
+ */
+export type LiveAgent = { sessionId: string; cwd: string; doing: string; harness?: "claude" | "codex" };
 
-/** The Claude Code sessions at work outside Watchman, but for `skip` (Watchman's own). */
+/** The Claude Code and Codex sessions at work outside Watchman, but for `skip` (Watchman's own). */
 export async function agentsLive(skip: string[]): Promise<LiveAgent[]> {
   const agents = await invoke<unknown>("agents_live", { skip });
   // Anything but a list (an older backend, a mock) is no agents, never a broken bar.

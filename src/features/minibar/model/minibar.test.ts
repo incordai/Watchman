@@ -27,6 +27,16 @@ describe("the bar's pets", () => {
     const many = Array.from({ length: 6 }, (_, i) => ({ sessionId: `s${i}`, cwd: "/p", doing: "Editing" }));
     expect(barPets([], many)).toHaveLength(BAR_PETS_MAX);
   });
+
+  // PARITY ROW 24 (2026-11-17): a Codex chat at work outside Watchman gets its pet too. Fails if one with no
+  // folder is named for Claude Code.
+  it("names an outside agent with no folder by its own CLI", async () => {
+    const { barPets } = await import("./minibar");
+    expect(barPets([], [{ sessionId: "x", cwd: "", doing: "Typing", harness: "codex" }])).toEqual([
+      { id: "x", title: "Codex", doing: "Typing", done: false },
+    ]);
+    expect(barPets([], [{ sessionId: "c", cwd: "", doing: "", harness: "claude" }])[0].title).toBe("Claude Code");
+  });
 });
 
 let kept: Map<string, string>;
