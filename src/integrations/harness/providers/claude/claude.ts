@@ -82,6 +82,7 @@ import {
 import { isAgentToolName } from "../../core/preview";
 import { COMPACT_KEEP_DROP } from "../../core/compactPrompt";
 import { joinStreamText, snapshotRemainder } from "../../core/streamText";
+import { explainField } from "../../../../features/explain/model/explainTool";
 import {
   questionPromptTitle,
   questionsFromUnknown,
@@ -1109,6 +1110,7 @@ function handleStreamEvent(live: Live, rec: Record<string, unknown>): void {
         : {}),
       status: isAgentToolName(tool.name) ? "in_progress" : "pending",
       preview: previewFromTool(tool.name, tool.input),
+      ...explainField(tool.name, tool.input),
     });
     emitTaskListIfNeeded(live, tool.name, tool.input);
     return;
@@ -1135,6 +1137,7 @@ function handleStreamEvent(live: Live, rec: Record<string, unknown>): void {
       status: "pending",
       detail: summarizeToolRequest(tool.name, parsed),
       preview: previewFromTool(tool.name, parsed),
+      ...explainField(tool.name, parsed),
     });
     emitTaskListIfNeeded(live, tool.name, parsed);
     return;
@@ -1189,6 +1192,7 @@ function handleAssistant(live: Live, rec: Record<string, unknown>): void {
             : {}),
           status: isAgentToolName(streamed.name) ? "in_progress" : "pending",
           preview: previewFromTool(streamed.name, use.input),
+          ...explainField(streamed.name, use.input),
         });
         emitTaskListIfNeeded(live, streamed.name, use.input);
       }
@@ -1216,6 +1220,7 @@ function handleAssistant(live: Live, rec: Record<string, unknown>): void {
         : {}),
       status: isAgentToolName(tool.name) ? "in_progress" : "pending",
       preview: previewFromTool(tool.name, tool.input),
+      ...explainField(tool.name, tool.input),
     });
     if (use.name === "ExitPlanMode") {
       const plan = extractExitPlanModePlan(use.input);

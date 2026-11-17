@@ -442,6 +442,24 @@ describe("claude streamed tool inputs", () => {
     expect(tool?.text).toBe("git status --short");
     expect(tool?.tool?.status).toBe("completed");
   });
+
+  // THE EXPLAIN TOOL IN A CLAUDE CODE SESSION (the owner, 2026-11-17): fails if the sentences of a streamed call
+  // to the engine's explain tool do not reach its block, where the card plays them.
+  it("carries an explain call's sentences to its block", async () => {
+    const { events, turn } = await startTurn("s1");
+    const start = { type: "tool_use", id: "toolu_explain", name: "mcp__memory__explain", input: {} };
+    emit({ type: "stream_event", session_id: "sess_1", event: { type: "content_block_start", index: 0, content_block: start } });
+    emit({
+      type: "stream_event",
+      session_id: "sess_1",
+      event: { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: '{"sentences":["One.","Two."]}' } },
+    });
+    emit({ type: "user", session_id: "sess_1", message: { content: [{ type: "tool_result", tool_use_id: "toolu_explain", content: "shown" }] } });
+    emit({ type: "result", subtype: "success", session_id: "sess_1" });
+    await turn;
+    const session = events.reduce(applyHarnessEvent, newSession("claude", "/repo"));
+    expect(session.blocks.find((block) => block.tool?.callId === "toolu_explain")?.explain).toEqual({ sentences: ["One.", "Two."] });
+  });
 });
 
 describe("claude task tools", () => {

@@ -100,6 +100,8 @@ export function isIncompleteTool(
 
 export function isHiddenTool(block: Block): boolean {
   if (block.role !== "tool" && block.role !== "approval") return false;
+  // An explanation is the reply itself (`features/explain`), shown from its first sentence on.
+  if (block.explain) return false;
   // Harnesses also publish todo mutations as ordinary tool calls. The
   // canonical tasks block is the user-facing representation, so keep the
   // provider-internal call out of the activity stack.
@@ -151,6 +153,8 @@ export function isActivityBlock(block: Block): boolean {
     return !block.interjection && !isNoticeBlock(block);
   }
   if (block.role !== "tool" && block.role !== "approval") return false;
+  // An explanation is what the agent says, not work: its card stays in the reply, never folded into the trail.
+  if (block.explain) return false;
   if (
     isEditTool(
       block.tool?.kind,

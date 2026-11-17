@@ -193,6 +193,22 @@ describe("groupTurnItems", () => {
     });
   });
 
+  // THE EXPLANATION IS THE REPLY (the owner, 2026-11-17): fails if an explain call's card is folded into the
+  // tool trail (or hidden while its call is still running) instead of standing in the reply.
+  it("keeps an explain call out of the stack, as its own card", () => {
+    const explain: Block = {
+      id: "x",
+      role: "tool",
+      text: "mcp__memory__explain",
+      streaming: true,
+      tool: { callId: "x", title: "mcp__memory__explain", status: "pending" },
+      explain: { sentences: ["One."] },
+    };
+    const items = groupTurnItems([shell("a"), explain, shell("c")]);
+    expect(items.map((item) => item.type)).toEqual(["activity", "block", "activity"]);
+    expect(items[1]).toMatchObject({ type: "block", block: { id: "x" } });
+  });
+
   it("keeps an edit awaiting approval out of the stack", () => {
     const pending = edit("b");
     pending.approval = { requestId: 1 };

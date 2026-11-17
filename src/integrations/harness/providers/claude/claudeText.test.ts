@@ -98,6 +98,33 @@ describe("textSettings", () => {
   });
 });
 
+/*
+ * THE EXPLAIN TOOL IN A CHAT REPLY (the owner, 2026-11-17: a normal question is answered with a spoken dot-art
+ * explanation in the chat). Claude's chat process runs with only the MCP servers it is given (`--strict-mcp-config`),
+ * so a Chat page reply is given the engine's `memory` server with its `explain` tool alone pre-approved.
+ */
+describe("a chat reply's explain tool", () => {
+  // Fails if a Chat page reply cannot call the explain tool, with or without the agent's own tools.
+  it("gives a chat reply the engine's memory server, with only explain allowed", () => {
+    for (const research of [false, true]) {
+      const settings = textSettings("m", undefined, "plan", research, false, [], false, true);
+      expect(settings.mcpServers?.memory?.url).toMatch(/\/v1\/memory\/mcp$/);
+      expect(settings.allowedTools).toContain("mcp__memory__explain");
+      expect(settings.allowedTools?.filter((t) => t.startsWith("mcp__memory__"))).toEqual(["mcp__memory__explain"]);
+      const args = buildClaudeSpawnArgs({ isolated: true, mcpServers: settings.mcpServers, allowedTools: settings.allowedTools });
+      expect(JSON.parse(args[args.indexOf("--mcp-config") + 1]!).mcpServers.memory.type).toBe("http");
+    }
+  });
+
+  // Fails if Watchman's own helpers (titles, commit messages) or a side question get the tool, or a process
+  // started without it is reused for a reply that needs it.
+  it("gives it to nothing else, and starts a new process for it", () => {
+    expect(textSettings("m", undefined, "plan").mcpServers).toBeUndefined();
+    expect(textSettings("m", undefined, undefined, false, true, [], false, true).mcpServers).toBeUndefined();
+    expect(textSettings("m", undefined, "plan", false, false, [], false, true).key).not.toBe(textSettings("m", undefined, "plan").key);
+  });
+});
+
 // The owner, 2026-10-30: "trendkia is still not used by any AI model in chat".
 describe("a chat reply's news sources", () => {
   const sources = [

@@ -33,6 +33,9 @@ import {
 import type { Attachment, TurnIntent } from "../../../../features/sessions/model/session";
 import type { HarnessEvent } from "../../core/types";
 import { mergeStream } from "../../core/streamText";
+import { explainField } from "../../../../features/explain/model/explainTool";
+import { MEMORY_ENGINE_ORIGIN } from "../../../../features/memory/model/memoryEngine";
+import { ENGINE_API } from "../../../../config/engineApi";
 import { loadMcpSources, mcpServerName, type McpSource } from "../../../../features/plugins/model/mcpSources";
 
 const TEXT_CHILD_ID = "watchman-claude-text";
@@ -147,7 +150,10 @@ export function textSettings(
   sources: readonly McpSource[] = research ? loadMcpSources() : [],
   /** With research: the project's files can be read too (a /btw). */
   readFiles = false,
+  /** A Chat page reply: it may answer with the engine's `explain` tool (`EXPLAIN_TOOL`). */
+  explain = false,
 ): TextSettings {
+  const withExplain = explain && !noTools;
   const news = research ? newsSourceTools(sources) : { servers: {}, allowed: [] };
   const effort = modelSettings?.effort?.trim() || undefined;
   const context = modelSettings?.context?.trim() || undefined;
@@ -158,36 +164,57 @@ export function textSettings(
   if (thinking) settings.alwaysThinkingEnabled = true;
   if (fast) settings.fastMode = true;
   if (isClaudeUltracodeEffort(effort)) settings.ultracode = true;
+  const tools = textTools(research, readFiles, readOnly, noTools, news);
   return {
-    key: JSON.stringify({ effort, context, thinking, fast, readOnly, research, readFiles, noTools, news: news.servers }),
+    key: JSON.stringify({ effort, context, thinking, fast, readOnly, research, readFiles, noTools, news: news.servers, explain: withExplain }),
     launchModel: resolveClaudeApiModelId(model, context),
     effort: normalizeClaudeCliEffort(effort, model),
     promptEffort: effort,
     settings,
-    // A read-only side question may read files and search to answer, so it
-    // gets no turn limit: one turn ended it before any tool's answer came back.
-    // A /btw (useBtwThreads.ts, `readFiles`) has the web and the project's files,
-    // all pre-approved, no plan mode: plan mode's instructions make Claude refuse
-    // to search (`RESEARCH_TOOLS`). Still no edit or shell tool.
-    ...(research && readFiles
+    ...tools,
+    // The engine's memory server with its explain tool alone pre-approved: the chat process has no other.
+    ...(withExplain
       ? {
-          tools: [...RESEARCH_TOOLS, ...READ_TOOLS],
-          allowedTools: [...RESEARCH_TOOLS, ...READ_TOOLS, ...news.allowed],
-          mcpServers: news.servers,
+          allowedTools: [...(tools.allowedTools ?? []), EXPLAIN_TOOL],
+          mcpServers: { ...tools.mcpServers, memory: { type: "http" as const, url: `${MEMORY_ENGINE_ORIGIN}${ENGINE_API.account.mcp}` } },
         }
-      : research
-        ? {
-            maxTurns: RESEARCH_MAX_TURNS,
-            tools: RESEARCH_TOOLS,
-            allowedTools: [...RESEARCH_TOOLS, ...news.allowed],
-            mcpServers: news.servers,
-          }
-      : readOnly
-        ? { permissionMode: "plan" as const }
-        : noTools
-          ? { tools: [] }
-          : {}),
+      : {}),
   };
+}
+
+/** The engine's explain tool as Claude names it (`features/explain/model/explainTool.ts`). */
+const EXPLAIN_TOOL = "mcp__memory__explain";
+
+/**
+ * What a text run may use. A read-only side question may read files and search to answer, so it gets no turn
+ * limit: one turn ended it before any tool's answer came back. A /btw (useBtwThreads.ts, `readFiles`) has the
+ * web and the project's files, all pre-approved, no plan mode: plan mode's instructions make Claude refuse to
+ * search (`RESEARCH_TOOLS`). Still no edit or shell tool.
+ */
+function textTools(
+  research: boolean,
+  readFiles: boolean,
+  readOnly: boolean,
+  noTools: boolean,
+  news: ReturnType<typeof newsSourceTools>,
+): Pick<TextSettings, "tools" | "allowedTools" | "mcpServers" | "maxTurns" | "permissionMode"> {
+  if (research && readFiles) {
+    return {
+      tools: [...RESEARCH_TOOLS, ...READ_TOOLS],
+      allowedTools: [...RESEARCH_TOOLS, ...READ_TOOLS, ...news.allowed],
+      mcpServers: news.servers,
+    };
+  }
+  if (research) {
+    return {
+      maxTurns: RESEARCH_MAX_TURNS,
+      tools: RESEARCH_TOOLS,
+      allowedTools: [...RESEARCH_TOOLS, ...news.allowed],
+      mcpServers: news.servers,
+    };
+  }
+  if (readOnly) return { permissionMode: "plan" };
+  return noTools ? { tools: [] } : {};
 }
 
 /**
@@ -264,6 +291,8 @@ export async function runClaudeTextPrompt(input: {
   readFiles?: boolean;
   /** Text only: no built-in tools (Watchman's own titles and git helpers). */
   noTools?: boolean;
+  /** A Chat page reply, which may explain with the engine's `explain` tool. */
+  explain?: boolean;
   prompt: string;
   /** Images sent with the prompt (Chat: `chat/model/chatFiles.ts`). */
   attachments?: Attachment[];
@@ -288,6 +317,7 @@ async function promptOnLive(input: {
   research?: boolean;
   readFiles?: boolean;
   noTools?: boolean;
+  explain?: boolean;
   prompt: string;
   attachments?: Attachment[];
   timeoutMs?: number;
@@ -304,6 +334,7 @@ async function promptOnLive(input: {
     input.noTools,
     undefined,
     input.readFiles,
+    input.explain,
   );
   const session = await ensureLive(
     input.cwd,
@@ -567,6 +598,7 @@ function handleStreamEvent(
         : {}),
       status: isAgentToolName(tool.name) ? "in_progress" : "pending",
       preview: previewFromTool(tool.name, tool.input),
+      ...explainField(tool.name, tool.input),
     });
     return;
   }
@@ -591,6 +623,7 @@ function handleStreamEvent(
     status: "pending",
     detail: summarizeToolRequest(tool.name, parsed),
     preview: previewFromTool(tool.name, parsed),
+    ...explainField(tool.name, parsed),
   });
 }
 

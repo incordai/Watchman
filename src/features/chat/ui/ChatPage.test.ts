@@ -202,6 +202,30 @@ describe("the chat page in its window", () => {
     expect(shownTab()).toBe("Latest plan");
   });
 
+  // THE EXPLANATION CARD ON THE CHAT PAGE (the owner, 2026-11-17: the same card in a project's chats and on the
+  // Chat page, kept in the history). Fails if a reply's explanation is not drawn as the card from the stored chat,
+  // before the reply's text, or its scene cannot ask about the sentence (the message box gets it quoted).
+  it("shows a reply's explanation as the card, from the chat's history, and asks about a scene", async () => {
+    seedChats();
+    const stored = JSON.parse(localStorage.getItem(chatStore().key)!);
+    stored.chats.find((c: { id: string }) => c.id === "last").messages = [
+      { id: "u1", role: "user", text: "How does memory work?", at: 1 },
+      { id: "a1", role: "assistant", text: "That is the short of it.", at: 2, explains: [{ id: "call-1", sentences: ["The engine keeps notes.", "Agents read them first."], title: "Memory" }] },
+    ];
+    localStorage.setItem(chatStore().key, JSON.stringify(stored));
+    chatStore().reset();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 503 })));
+    act(() => root.render(createElement(ChatView, { besideRail: true, onClose: () => {} })));
+    await settle();
+    const card = host.querySelector("[data-explain-deck]");
+    expect(card?.textContent).toContain("The engine keeps notes.");
+    const text = host.querySelector(".agent-transcript")!.textContent!;
+    expect(text.indexOf("The engine keeps notes.")).toBeLessThan(text.indexOf("That is the short of it."));
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Ask about this"]')!.click());
+    await settle();
+    expect(host.querySelector<HTMLTextAreaElement>("textarea")?.value ?? "").toContain("The engine keeps notes.");
+  });
+
   // The owner, 2026-10-28: "Personal ▾" belongs in the top bar, not the chat list.
   it("picks the workspace from the top bar, and the list shows that workspace's chats", async () => {
     seedChats();

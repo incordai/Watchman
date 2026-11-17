@@ -910,6 +910,20 @@ describe("OpenCode subagent trails", () => {
     );
     expect(session.blocks.filter((block) => block.role === "assistant")).toEqual([]);
   });
+
+  // THE EXPLAIN TOOL IN AN OPENCODE SESSION (the owner, 2026-11-17): fails if the sentences of a call to the
+  // engine's explain tool (`memory_explain`, as OpenCode names a server's tool) do not reach its block.
+  it("carries an explain call's sentences to its block", async () => {
+    const events: HarnessEvent[] = [];
+    const { done } = await startTurn(events);
+    const input = { sentences: ["One.", "Two."], title: "Memory" };
+    part("session_1", { id: "part_explain", type: "tool", tool: "memory_explain", callID: "explain", state: { status: "pending", input } });
+    part("session_1", { id: "part_explain", type: "tool", tool: "memory_explain", callID: "explain", state: { status: "completed", input, output: "shown" } });
+    idle();
+    await done;
+    const session = events.reduce(applyHarnessEvent, newSession("opencode", "/repo"));
+    expect(session.blocks.find((block) => block.tool?.callId === "explain")?.explain).toEqual(input);
+  });
 });
 
 describe("OpenCode event stream recovery", () => {

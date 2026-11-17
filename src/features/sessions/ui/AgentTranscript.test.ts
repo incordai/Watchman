@@ -45,6 +45,29 @@ describe("AgentTranscript running turn clock", () => {
   });
 });
 
+// THE EXPLANATION CARD IN A PROJECT'S CHAT (the owner, 2026-11-17): fails if an explain call in a session's
+// settled turn shows as a folded tool row instead of the card, in the reply among the other work.
+describe("AgentTranscript explanation card", () => {
+  it("draws an explain call as the card, outside the folded work", () => {
+    const markup = render([
+      { id: "user", role: "user", text: "How does memory work?" },
+      tool("first"),
+      {
+        id: "explain",
+        role: "tool",
+        text: "mcp__memory__explain",
+        tool: { callId: "call-1", title: "mcp__memory__explain", status: "completed" },
+        explain: { sentences: ["The engine keeps notes.", "Agents read them first."], title: "Memory" },
+      },
+      tool("last"),
+      { id: "reply", role: "assistant", text: "That is the short of it." },
+    ]);
+    expect(markup).toContain("data-explain-deck");
+    expect(markup).toContain("The engine keeps notes.");
+    expect(markup).not.toContain("mcp__memory__explain");
+  });
+});
+
 describe("AgentTranscript collapsed work", () => {
   it("shows a /operator request without the command in its amber bubble", () => {
     const markup = render([
