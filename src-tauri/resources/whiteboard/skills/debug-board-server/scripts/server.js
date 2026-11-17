@@ -23,6 +23,7 @@ const {
 } = require("./lib/board-ops");
 const { checkMathBody, renderSteps, renderTex } = require("./lib/board-math");
 const { checkMoleculeBody, renderMolecules } = require("./lib/board-chem");
+const { checkFigure } = require("./lib/board-plot3d");
 const { createOperationLog } = require("./lib/operation-log");
 const { createBoardHub } = require("./lib/board-hub");
 const { createBoardApi } = require("./lib/board-api");
@@ -254,13 +255,15 @@ async function main() {
       const changed = applyOperationElements(job.opId, job.kind, list, false);
       return { changed, result: { opId: changed.length > 0 ? job.opId : null, ids: changed.map((element) => element.id) } };
     }
-    const withImages = job.kind === "mermaid" || job.kind === "math";
+    const withImages = job.kind === "mermaid" || job.kind === "math" || job.kind === "picture";
     const drawn = filterDrawResult(reply.elements, elements, job.boardTargets || [], withImages);
     const { targets } = drawn;
     // Watchman Whiteboard: each math step carries the LaTeX the server checked, and each molecule its SMILES, whatever
     // the page sent.
     const dataOf = new Map((job.kind === "math" ? job.steps : [])
       .map((step) => [step.id, step.smiles !== undefined ? { smiles: step.smiles } : { mathTex: step.tex }]));
+    // A 3D chart's picture carries what it shows, for read_board.
+    if (job.kind === "picture") dataOf.set(job.elementId, { pictureOf: job.summary });
     const added = drawn.added.map((element) => (dataOf.has(element.id) && element.type === "image"
       ? { ...element, customData: { ...element.customData, ...dataOf.get(element.id) } } : element));
     const image = added.some((element) => element.type === "image");
@@ -275,6 +278,7 @@ async function main() {
       ids = job.elements.map((skeleton, index) => skeleton.id || (fromPage ? String(fromPage[index]) : null));
     }
     if (job.kind === "math") ids = job.steps.map((step) => step.id);
+    if (job.kind === "picture") ids = [job.elementId];
     const result = { opId: changed.length > 0 ? job.opId : null, ids, count: added.length, ...box };
     // Watchman Whiteboard: what the server worked out for each picture (a molecule's formula and molar mass).
     if (job.kind === "math" && job.steps.some((step) => step.formula)) {
@@ -338,6 +342,23 @@ async function main() {
     const steps = await renderMolecules(checked.molecules);
     const drawer = startNewDrawing(body, false);
     return drawnBy(drawer, runOperation(withSay({ kind: "math", steps, at: checked.at }, body)));
+  }
+
+  // Watchman Whiteboard: a 3D chart (draw_chart3d). Its figure (numbers and plain texts, lib/board-plot3d.js) is
+  // checked here; the page draws it with its staged Plotly and sends one PNG image back.
+  // @purity non-pure
+  function chart3d(body) {
+    const id = body && body.id;
+    if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw new AppError("InvalidPlot", 400, "id must be 1 to 64 letters, digits, - or _");
+    if (elements.has(id) && !elements.get(id).isDeleted) throw new AppError("DuplicateId", 409, `ids already on the Board: ${id}`, { ids: [id] });
+    checkFigure(body.figure);
+    const size = (value, fallback) => (Number.isInteger(value) && value >= 200 && value <= 1600 ? value : fallback);
+    const summary = typeof body.summary === "string" ? body.summary.slice(0, 300) : "3D chart";
+    const at = body.at && Number.isFinite(body.at.x) && Number.isFinite(body.at.y) ? { x: body.at.x, y: body.at.y } : null;
+    const drawer = startNewDrawing(body, false);
+    // elementId: the hub numbers its Jobs in job.id.
+    const job = { kind: "picture", elementId: id, figure: body.figure, width: size(body.width, 720), height: size(body.height, 540), summary, at };
+    return drawnBy(drawer, runOperation(withSay(job, body)));
   }
 
   // Watchman Whiteboard (the owner, 2026-11-17): before a NEW drawing (lib/board-library.js newDrawingDue: another
@@ -628,6 +649,7 @@ async function main() {
       mermaid,
       math,
       molecule,
+      chart3d,
       edit,
       delete: deleteItems,
       undo,

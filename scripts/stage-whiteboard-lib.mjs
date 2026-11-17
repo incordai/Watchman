@@ -20,6 +20,7 @@ export const PACKAGES = Object.freeze([
   "@excalidraw/mermaid-to-excalidraw",
   "mermaid",
   "qrcode-generator",
+  "plotly.js-dist-min",
 ]);
 
 /** esbuild entries, by output name: the generated source of each. */
@@ -34,6 +35,8 @@ export const ENTRIES = Object.freeze({
   ].join("\n"),
   mermaid: 'export * from "@excalidraw/mermaid-to-excalidraw";',
   qrcode: 'import qrcode from "qrcode-generator";\nexport default qrcode;\nexport { qrcode };',
+  // Watchman Whiteboard: Plotly, loaded only by a 3D chart (draw_chart3d; page/app.js drawPicture).
+  plotly: 'import Plotly from "plotly.js-dist-min";\nexport default Plotly;',
 });
 
 /** The source of asset-path.js, bundled first into core. */
@@ -53,6 +56,7 @@ export const IMPORTS = Object.freeze({
   "@excalidraw/excalidraw": `${VENDOR_URL}excalidraw.js`,
   "@excalidraw/mermaid-to-excalidraw": `${VENDOR_URL}mermaid.js`,
   "qrcode-generator": `${VENDOR_URL}qrcode.js`,
+  "plotly.js-dist-min": `${VENDOR_URL}plotly.js`,
 });
 
 /** The import map the board server puts in the page, as one line of JSON. */

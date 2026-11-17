@@ -90,6 +90,7 @@ function createControlApi({ handlers, maxTextChars, sayWaitMs, redact, clock, on
       // Watchman Whiteboard: math steps (server.js math, lib/board-math.js).
       case "POST /v1/math":
       case "POST /v1/molecule":
+      case "POST /v1/chart3d":
       case "POST /v1/edit":
       case "POST /v1/delete":
       case "POST /v1/undo": {

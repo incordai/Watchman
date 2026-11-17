@@ -31,6 +31,7 @@ const { checkMath, TASKS: CHECK_TASKS, ENGINES: CHECK_ENGINES } = require("../..
 const { loadMathLib } = require("../../debug-board-server/scripts/lib/math-libs");
 const { buildFunctionPlot, buildChart, NAMED: PLOT_COLORS } = require("../../debug-board-server/scripts/lib/board-plot");
 const { buildGeometry, TYPES: GEOMETRY_TYPES } = require("../../debug-board-server/scripts/lib/board-geometry");
+const { buildChart3d, COLORSCALES } = require("../../debug-board-server/scripts/lib/board-plot3d");
 
 const SERVER_DIR = path.join(__dirname, "..", "..", "debug-board-server");
 const BOARD_JS = path.join(SERVER_DIR, "scripts", "board.js");
@@ -693,6 +694,23 @@ async function drawMolecule(args) {
   return textResult(`${drawnLine("molecule", json, { prefix })}${details.length ? `\nmolecules: ${details.join("; ")}` : ""}`);
 }
 
+// Watchman Whiteboard: a 3D chart. Its numbers are worked out here (lib/board-plot3d.js); the page draws the figure with
+// Plotly as one PNG image with the id PREFIX (prefix default dN).
+// @purity non-pure
+async function drawChart3d(args) {
+  const prefix = args.prefix || await freePrefix("d");
+  let built;
+  try {
+    built = buildChart3d(args, await loadMathLib("mathjs"));
+  } catch (error) {
+    throw asToolError(error);
+  }
+  const body = withSay({ id: `${prefix}-3d`, figure: built.figure, summary: built.summary, width: args.width, height: args.height }, args);
+  if (args.at) body.at = args.at;
+  const { json } = await withPage(() => control("POST", "/v1/chart3d", body, OPERATION_TIMEOUT_MS));
+  return textResult(`${drawnLine("chart3d", json, { prefix })}\nshows: ${built.summary}`);
+}
+
 // Watchman Whiteboard: a geometric construction (lib/board-geometry.js) through the draw path, with its measures.
 // @purity non-pure
 async function drawGeometry(args) {
@@ -1116,6 +1134,46 @@ const TOOLS = [
       additionalProperties: false,
     },
     run: drawMolecule,
+  },
+  {
+    name: "draw_chart3d",
+    description: `Draw a 3D chart on the board as one picture: kind surface (expr z = f(x, y) in mathjs syntax, x and y ranges, default [-5, 5]), curve (x, y and z as functions of t, t range default [0, 2 pi]), or points (points={x: [...], y: [...], z: [...]}, labels). title, xLabel, yLabel, zLabel; colorscale ${COLORSCALES.join(", ")}; width and height in px (default 720 x 540). The numbers are worked out before anything is drawn, so a bad expression is refused with the parser's words. The id is PREFIX-3d (prefix default dN); read_board shows what it shows. For 2D use draw_plot or draw_chart. ${SAY_RULE} ${FRESH_RULE}`,
+    inputSchema: {
+      type: "object",
+      required: ["kind"],
+      properties: {
+        kind: { enum: ["surface", "curve", "points"] },
+        expr: { type: "string", minLength: 1, maxLength: 500 },
+        x: {},
+        y: {},
+        z: { type: "string", minLength: 1, maxLength: 500 },
+        t: { type: "array", minItems: 2, maxItems: 2, items: { type: "number" } },
+        points: {
+          type: "object",
+          required: ["x", "y", "z"],
+          properties: {
+            x: { type: "array", minItems: 1, maxItems: 2000, items: { type: "number" } },
+            y: { type: "array", minItems: 1, maxItems: 2000, items: { type: "number" } },
+            z: { type: "array", minItems: 1, maxItems: 2000, items: { type: "number" } },
+          },
+          additionalProperties: false,
+        },
+        labels: { type: "array", maxItems: 2000, items: { type: "string", maxLength: 40 } },
+        colorscale: { enum: COLORSCALES },
+        title: { type: "string", minLength: 1, maxLength: 120 },
+        xLabel: { type: "string", minLength: 1, maxLength: 60 },
+        yLabel: { type: "string", minLength: 1, maxLength: 60 },
+        zLabel: { type: "string", minLength: 1, maxLength: 60 },
+        width: { type: "integer", minimum: 200, maximum: 1600 },
+        height: { type: "integer", minimum: 200, maximum: 1600 },
+        prefix: { type: "string", pattern: "^[A-Za-z0-9_]{1,12}$" },
+        say: SAY_SCHEMA,
+        fresh: { type: "boolean" },
+        at: AT_SCHEMA,
+      },
+      additionalProperties: false,
+    },
+    run: drawChart3d,
   },
   {
     name: "edit_items",

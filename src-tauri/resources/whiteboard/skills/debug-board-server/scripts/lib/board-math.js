@@ -164,8 +164,10 @@ function isMathStep(element) {
 function pictureTextOf(element) {
   const tex = mathTexOf(element);
   if (tex !== null) return tex;
-  const smiles = element && element.type === "image" && element.customData && element.customData.smiles;
-  return typeof smiles === "string" ? `SMILES ${smiles}` : null;
+  const data = element && element.type === "image" && element.customData ? element.customData : {};
+  if (typeof data.smiles === "string") return `SMILES ${data.smiles}`;
+  // A 3D chart (draw_chart3d): what it shows.
+  return typeof data.pictureOf === "string" ? `3D ${data.pictureOf}` : null;
 }
 
 module.exports = {

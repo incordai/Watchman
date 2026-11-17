@@ -24,11 +24,14 @@ const ANSWER_FONT_SIZE_PX = 20;
 const SIGNALS = Object.freeze(["none", "reading", "working", "waiting"]);
 // Jobs that change the Board for the Agent (Operations, FR-087 to FR-099).
 // Watchman Whiteboard: math, the steps of draw_math (lib/board-math.js), each drawn by the page as a PNG image.
-const OPERATION_KINDS = Object.freeze(["draw", "edit", "mermaid", "math"]);
-// The page may say why a mermaid Job failed (FR-094, FR-095), or that it could not draw a math step.
-const PAGE_CODES = Object.freeze({ mermaid: ["MermaidError", "MermaidUnsupported"], math: ["MathUnavailable"], edit: ["MathUnavailable"] });
+// picture: a 3D chart the page draws with its staged Plotly (lib/board-plot3d.js), one PNG image.
+const OPERATION_KINDS = Object.freeze(["draw", "edit", "mermaid", "math", "picture"]);
+// The page may say why a mermaid Job failed (FR-094, FR-095), or that it could not draw a math step or a picture.
+const PAGE_CODES = Object.freeze({
+  mermaid: ["MermaidError", "MermaidUnsupported"], math: ["MathUnavailable"], edit: ["MathUnavailable"], picture: ["PictureUnavailable"],
+});
 // The Jobs whose result may bring image files.
-const IMAGE_KINDS = Object.freeze(["mermaid", "math", "edit"]);
+const IMAGE_KINDS = Object.freeze(["mermaid", "math", "edit", "picture"]);
 const MERMAID_MESSAGE_CHARS = 300;
 // The first mermaid Job on a page loads Mermaid (about 3 MB), so it gets twice the time (FR-096).
 const MERMAID_TIME_FACTOR = 2;
@@ -141,6 +144,7 @@ function createBoardHub({
     const bodies = {
       draw: () => ({ elements: job.elements, boardIds: job.boardTargets, reused: job.reused || {} }),
       math: () => ({ steps: job.steps }),
+      picture: () => ({ elementId: job.elementId, figure: job.figure, width: job.width, height: job.height, summary: job.summary }),
     };
     const body = bodies[job.kind] ? bodies[job.kind]() : { source: job.source };
     // Watchman Whiteboard: the narration, and the time the page has, so its drawing animation ends well before it.
@@ -150,7 +154,8 @@ function createBoardHub({
 
   // @purity pure
   function timeoutOf(job) {
-    return job.kind === "mermaid" ? MERMAID_TIME_FACTOR * jobTimeoutMs : jobTimeoutMs;
+    // A picture's first Job loads Plotly (about 4.5 MB), as a mermaid Job loads Mermaid.
+    return job.kind === "mermaid" || job.kind === "picture" ? MERMAID_TIME_FACTOR * jobTimeoutMs : jobTimeoutMs;
   }
 
   // @purity non-pure

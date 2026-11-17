@@ -1318,6 +1318,61 @@ async function drawMath(job) {
   return { elements: fresh, files, before: [] };
 }
 
+// ---- Watchman Whiteboard: a 3D chart (draw_chart3d; the board server's lib/board-plot3d.js) ----
+// The server sends a checked Plotly figure (numbers and plain texts). Plotly, staged in /vendor and loaded at the first
+// such Job, draws it off screen and gives a PNG; it becomes one image element with the Job's id.
+let plotlyModule = null;
+
+function loadPlotly() {
+  if (plotlyModule === null) {
+    plotlyModule = import("plotly.js-dist-min").catch((error) => {
+      plotlyModule = null;
+      throw error;
+    });
+  }
+  return plotlyModule;
+}
+
+async function drawPicture(job) {
+  let Plotly;
+  try {
+    const module = await loadPlotly();
+    Plotly = module.default || module;
+  } catch (error) {
+    throw jobError("PictureUnavailable", `Plotly did not load (${error && error.message})`);
+  }
+  const holder = document.createElement("div");
+  holder.setAttribute("style", `position:fixed;left:-100000px;top:0;width:${job.width}px;height:${job.height}px`);
+  document.body.appendChild(holder);
+  let dataURL;
+  try {
+    const layout = { ...job.figure.layout, width: job.width, height: job.height };
+    await Plotly.newPlot(holder, job.figure.data, layout, { staticPlot: true, displayModeBar: false });
+    dataURL = await Plotly.toImage(holder, { format: "png", width: job.width, height: job.height, scale: 2 });
+  } catch (error) {
+    throw jobError("PictureUnavailable", `this browser could not draw the 3D chart (${error && error.message})`);
+  } finally {
+    try {
+      Plotly.purge(holder);
+    } catch (error) {
+      // Nothing was drawn.
+    }
+    holder.remove();
+  }
+  if (typeof dataURL !== "string" || !dataURL.startsWith("data:image/png;base64,")) throw jobError("PictureUnavailable", "Plotly gave no PNG");
+  const file = { id: await sha1Hex(dataURL), mimeType: "image/png", dataURL, created: Date.now() };
+  const scene = new Map(api.getSceneElementsIncludingDeleted().map((element) => [element.id, element]));
+  const [made] = convertToExcalidrawElements([{ type: "image", id: job.elementId, x: 0, y: 0, width: job.width, height: job.height, fileId: file.id }], { regenerateIds: false });
+  const placed = marked({ ...made, x: job.x, y: job.y, frameId: null, status: "saved" });
+  const element = aboveTombstone({ ...placed, customData: { ...placed.customData, pictureOf: job.summary } }, scene.get(job.elementId), undefined);
+  knownFiles.add(file.id);
+  api.addFiles([file]);
+  await revealDrawing(job, [element]);
+  putInScene([element]);
+  showAllIfHidden([element]);
+  return { elements: [element], files: [file], before: [] };
+}
+
 // After a 409 (the Job is gone, or SnapshotFailed), only the Server's Board counts (spec 3.6):
 // take new Elements off, and put changed ones back as they were.
 function undoLocal(result) {
@@ -1342,6 +1397,7 @@ const JOB_RUNNERS = Object.freeze({
   edit: editElements,
   mermaid: drawMermaid,
   math: drawMath,
+  picture: drawPicture,
 });
 
 async function runJob(job) {

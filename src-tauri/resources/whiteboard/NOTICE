@@ -25,6 +25,7 @@ each one's licence text is in its published package.
 - nerdamer (Apache License 2.0)
 - Algebrite (MIT License)
 - OpenChemLib JS (BSD 3-Clause License)
+- plotly.js (MIT License), in the page, for 3D charts
 - Pyodide (Mozilla Public License 2.0; source at https://github.com/pyodide/pyodide),
   with the Python standard library (Python Software Foundation License)
 - SymPy and mpmath, as Pyodide's wheels (BSD 3-Clause License)

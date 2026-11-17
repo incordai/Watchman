@@ -7,7 +7,7 @@ require("../support/private-temp");
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { boardWithPage, textOf, el } = require("../support/mcp-harness");
+const { boardWithPage, textOf, el, pngFile } = require("../support/mcp-harness");
 
 const PORT = 46200 + Math.floor(Math.random() * 600) * 2;
 
@@ -62,6 +62,24 @@ test("draw_plot and draw_chart draw the board's own elements, with ids an agent 
     assert.match(textOf(await constructing), /^ok op=\d+ kind=geometry n=\d+ box=[-\d,]+ prefix=g1\nmeasures: A = \(0, 0\); B = \(4, 0\); C = \(0, 3\); T: area 6, perimeter 12; angle BAC = 90°$/);
     const badGeometry = await mcp.tool("draw_geometry", { objects: [{ type: "segment", from: "P", to: "Q" }] });
     assert.match(textOf(badGeometry), /^InvalidGeometry message="objects\[0\]: P is not defined above"\nnext: fix that object/);
+
+    // draw_chart3d: the page gets a checked Plotly figure of numbers, and answers with one PNG image.
+    assert.doesNotMatch(tools.find((t) => t.name === "draw_chart3d").description, /Claude|Codex|Gemini/);
+    const surface = mcp.tool("draw_chart3d", { kind: "surface", expr: "sin(x) * cos(y)", x: [-3, 3], y: [-3, 3], title: "Waves" });
+    const pictureJob = await page.answer("picture", (j) => ({
+      ok: true,
+      elements: [el(j.elementId, { type: "image", fileId: "chart3dfile01", x: j.x, y: j.y, width: j.width, height: j.height, status: "saved", customData: { grwbKind: "claudeItem" } })],
+      files: [pngFile("chart3dfile01")],
+    }));
+    assert.equal(pictureJob.elementId, "d1-3d");
+    assert.equal(pictureJob.figure.data[0].type, "surface");
+    assert.equal(pictureJob.figure.layout.title.text, "Waves");
+    assert.deepEqual([pictureJob.width, pictureJob.height], [720, 540]);
+    assert.match(textOf(await surface), /^ok op=\d+ kind=chart3d n=1 box=[-\d,]+ image=true prefix=d1 ids=d1-3d\nshows: surface z = sin\(x\) \* cos\(y\), x in \[-3, 3\], y in \[-3, 3\], z from -0\.99\d* to 0\.99\d*$/);
+    assert.match(textOf(await mcp.tool("read_board", { limit: 200 })), /\nd1-3d\timage\t3D surface z = sin\(x\) \* cos\(y\)/);
+    const badSurface = await mcp.tool("draw_chart3d", { kind: "surface", expr: "sin(x" });
+    assert.match(textOf(badSurface), /^InvalidPlot message="expr: [^"]+"\nnext: fix the field/);
+    assert.equal(page.jobs("picture").length, 1, "a bad chart sends no Job");
   } finally {
     assert.equal(await close(), 0);
   }
