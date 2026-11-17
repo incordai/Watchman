@@ -10,6 +10,7 @@ import {
   auditPerFolder,
   fetchAudit,
   parseAudit,
+  runInsiNow,
   saveAudit,
   type AuditSettings,
 } from "../../../memory/model/backgroundAgents";
@@ -107,6 +108,8 @@ export function AuditorEditor({
   const [unavailable, setUnavailable] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [insiBusy, setInsiBusy] = useState(false);
+  const [insiNote, setInsiNote] = useState<string | null>(null);
 
   useEffect(() => {
     if (folder === null) return;
@@ -192,6 +195,8 @@ export function AuditorEditor({
         enabled,
         paused_folders: perFolder ? [...pausedOthers, ...(draft.on ? [] : [stored])] : fresh.paused_folders,
         extra: fresh.extra,
+        // A new setup has not read the engine's limit: keep the one set for every project.
+        insi_daily_minutes: settings.insi_daily_minutes ?? fresh.insi_daily_minutes,
         source: "cli",
         agent: engineAgent(draft.harness),
         audit_model: engineModel(draft.model),
@@ -428,6 +433,57 @@ export function AuditorEditor({
           Shared by every project the auditor reviews.
         </p>
       </section>
+
+      {settings.insi_daily_minutes !== null && (
+        <section>
+          <SectionTitle>Insi</SectionTitle>
+          <div className="mt-3 divide-y divide-content/7 rounded-md border border-content/10">
+            <Row
+              label="Daily limit"
+              hint="Agent minutes Insi may use in each project per day, at night or when you run it. 0 turns Insi off."
+            >
+              <NumberField
+                label="Insi minutes per day"
+                value={settings.insi_daily_minutes}
+                min={0}
+                max={1440}
+                onChange={(insi_daily_minutes) => patchSettings({ insi_daily_minutes })}
+              />
+            </Row>
+            {!isNew && folder !== null && (
+              <Row
+                label="Run now"
+                hint={
+                  insiNote ??
+                  "Insi studies this project, tries up to two fixes with tests fixed first, and keeps only what passes: a draft pull request or a local branch, never merged."
+                }
+              >
+                <button
+                  type="button"
+                  className={ACTION_OUTLINE}
+                  disabled={insiBusy || !draft.on}
+                  onClick={async () => {
+                    setInsiBusy(true);
+                    try {
+                      const answer = await runInsiNow(folder);
+                      setInsiNote(typeof answer.note === "string" ? answer.note : "Insi is running");
+                    } catch (e) {
+                      setInsiNote(reasonText(e));
+                    } finally {
+                      setInsiBusy(false);
+                    }
+                  }}
+                >
+                  Run Insi now
+                </button>
+              </Row>
+            )}
+          </div>
+          <p className="mt-2 px-1 text-[11px] text-content/35">
+            The limit is shared by every project the auditor reviews; each project has its own minutes.
+          </p>
+        </section>
+      )}
     </EditorFrame>
   );
 }

@@ -4,6 +4,7 @@ import {
   auditOnFor,
   auditPerFolder,
   awaitJobsRun,
+  insiRunBody,
   jobsBody,
   jobsModel,
   jobsOn,
@@ -141,6 +142,24 @@ describe("auditor settings", () => {
 
   it("reads a missing suggestion as null", () => {
     expect(parseAudit(auditResponse).suggestedTestCommand).toBeNull();
+  });
+
+  // Insi's daily limit in agent minutes (the owner, 2026-11-17; engine `insi_daily_minutes`, default 60, 0 = off).
+  it("reads and saves Insi's daily minutes, and sends none to an engine without them", () => {
+    expect(parseAudit(auditResponse).settings.insi_daily_minutes).toBeNull();
+    expect(auditBody(parseAudit(auditResponse).settings)).not.toHaveProperty("insi_daily_minutes");
+
+    const withInsi = { ...auditResponse, settings: { ...auditResponse.settings, insi_daily_minutes: 60 } };
+    const { settings } = parseAudit(withInsi);
+    expect(settings.insi_daily_minutes).toBe(60);
+    expect(settings.extra).not.toHaveProperty("insi_daily_minutes");
+    expect(auditBody({ ...settings, insi_daily_minutes: 0 })).toEqual({ ...withInsi.settings, insi_daily_minutes: 0 });
+  });
+});
+
+describe("running Insi now", () => {
+  it("asks the engine to run Insi on one project", () => {
+    expect(insiRunBody("D:\\Projects\\game")).toEqual({ folder: "D:\\Projects\\game" });
   });
 });
 
