@@ -113,6 +113,23 @@ export function boardPlacement(cwd: string | null | undefined, projects: readonl
   return best === null ? { kind: "chat" } : { kind: "project", projectCwd: best };
 }
 
+/**
+ * Whether the Chat page is shown after an opening (the owner, 2026-11-17: the board must never sit hidden under the
+ * Chat page). `went`: where the tab is, the Chat page's tabs or a workspace tab; `board`: it is Watchman Whiteboard's.
+ * A tab in the Chat page's tabs shows that page; the board, or anything placed in a project, in a workspace tab puts
+ * the Chat page aside; any other workspace opening leaves the view as it is. Used by `App.tsx` openBrowserTab.
+ */
+export function chatViewAfterOpening(opening: {
+  place: BoardPlace;
+  went: "chat" | "workspace";
+  board: boolean;
+  chatOpen: boolean;
+}): boolean {
+  if (opening.went === "chat") return true;
+  if (opening.board || opening.place.kind === "project") return false;
+  return opening.chatOpen;
+}
+
 /** `path` without a trailing separator. */
 function trimEnd(path: string): string {
   return path.replace(/[\\/]+$/, "");

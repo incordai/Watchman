@@ -2,7 +2,15 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { boardPlacement, findBoardTab, isBoardLink, sameBoardPage, withBoardFileShown, withBoardLook } from "./boardLook";
+import {
+  boardPlacement,
+  chatViewAfterOpening,
+  findBoardTab,
+  isBoardLink,
+  sameBoardPage,
+  withBoardFileShown,
+  withBoardLook,
+} from "./boardLook";
 import { newBrowserFile, newEditorWorkspaceTab, newFileTab, type WorkspaceTab } from "../../workspace/model/layout";
 
 /*
@@ -32,6 +40,21 @@ describe("where the board opens", () => {
     // A session with no project ("~") or any folder that is not absolute names no place.
     expect(boardPlacement("~", projects)).toEqual({ kind: "here" });
     expect(boardPlacement("relative/dir", projects)).toEqual({ kind: "here" });
+  });
+
+  // The owner, 2026-11-17: the board must never sit hidden under the Chat page. FAILS if the board's workspace tab
+  // is shown while the Chat page stays over it, or an opening in the Chat page's tabs leaves that page closed.
+  it("shows the page the board is on, so it is never hidden under the Chat page", () => {
+    const project = { kind: "project", projectCwd: "D:/Projects/app" } as const;
+    // The one board is in a workspace tab: the Chat page steps aside, wherever the opening was placed.
+    expect(chatViewAfterOpening({ place: { kind: "chat" }, went: "workspace", board: true, chatOpen: true })).toBe(false);
+    expect(chatViewAfterOpening({ place: { kind: "here" }, went: "workspace", board: true, chatOpen: true })).toBe(false);
+    expect(chatViewAfterOpening({ place: project, went: "workspace", board: false, chatOpen: true })).toBe(false);
+    // In the Chat page's tabs: the Chat page is shown.
+    expect(chatViewAfterOpening({ place: { kind: "chat" }, went: "chat", board: true, chatOpen: false })).toBe(true);
+    // Any other page an agent opens in its session's workspace leaves the owner where they are (as before).
+    expect(chatViewAfterOpening({ place: { kind: "here" }, went: "workspace", board: false, chatOpen: true })).toBe(true);
+    expect(chatViewAfterOpening({ place: { kind: "here" }, went: "workspace", board: false, chatOpen: false })).toBe(false);
   });
 });
 

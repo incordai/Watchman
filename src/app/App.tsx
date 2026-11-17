@@ -261,7 +261,9 @@ import {
 } from "../features/browser/model/browserTabs";
 import {
   boardPlacement,
+  chatViewAfterOpening,
   findBoardTab,
+  isBoardLink,
   onBoardOrigin,
   sameBoardPage,
   withBoardFileShown,
@@ -1899,8 +1901,15 @@ function Workspace({
         // session's) goes into that folder's project, else into the Chat page's tabs (boardLook.ts
         // boardPlacement). A session with no project ("~") names no place and opens as before.
         const place = boardPlacement(askerCwd, knownProjectPaths());
-        if (place.kind === "chat" && !chatViewOpenRef.current) setChatViewOpen(true);
-        if (place.kind === "project" && chatViewOpenRef.current) setChatViewOpen(false);
+        // The page the tab is on is shown, so the board never sits hidden under the Chat page (boardLook.ts).
+        const showPage = (went: "chat" | "workspace") => {
+          const chatOpen = chatViewOpenRef.current;
+          const open = chatViewAfterOpening({ place, went, board: Boolean(url) && isBoardLink(url), chatOpen });
+          if (open !== chatOpen) {
+            setChatViewOpen(open);
+            appLog("link.view", `${site} chat=${open}`);
+          }
+        };
         const toChat =
           place.kind === "chat" ||
           (place.kind === "here" && opensInChat(chatViewOpenRef.current, request ? openingOrigin(request) : null, Boolean(request)));
@@ -1916,6 +1925,7 @@ function Workspace({
             prev.map((tab) => (tab.id === board.tabId ? withBoardFileShown(tab, board.paneId, board.fileId) : tab)),
           );
           activateTab(board.tabId, board.paneId, "workspace");
+          showPage("workspace");
           const reload = !sameBoardPage(board.url, url);
           if (reload) reloadBoardTab(board.fileId, url);
           appLog("link.placed", `${site} in=project board tab=${board.fileId} reload=${reload}`);
@@ -1925,6 +1935,7 @@ function Workspace({
         if (toChat) {
           const opening = openInChat(chatBrowserRef.current, url, () => newBrowserFile(url, projectCwdRef.current));
           updateChatBrowser(() => opening.state);
+          showPage("chat");
           appLog("link.placed", `${site} in=chat ${opening.how} tab=${opening.id}`);
           if (opening.how === "waiting") focusBrowserAddress(opening.id);
           if (opening.reload) reloadBoardTab(opening.id, url);
@@ -1934,6 +1945,7 @@ function Workspace({
         const active = tabsRef.current.find((tab) => tab.id === activeTabIdRef.current);
         const shown = active && focusedFileTab(active);
         if (url && shown?.browser?.url === url) {
+          showPage("workspace");
           appLog("link.placed", `${site} in=project shown tab=${shown.id}`);
           appLog("browser.tab_shown", `${shown.id} ${linkPlace(url)}`);
           if (request) noteOpenedBrowserTab(request, shown.id);
@@ -1957,6 +1969,7 @@ function Workspace({
         const created = newEditorWorkspaceTab(file);
         appendTab(created, cwd === "~" ? undefined : cwd);
         activateTab(created.id, created.focusedId, "workspace");
+        showPage("workspace");
         appLog("link.placed", `${site} in=project new tab=${file.id}`);
         appLog("browser.tab_new", `${file.id} ${url ? linkPlace(url) : "(no address: waiting for one)"}`);
         if (request) noteOpenedBrowserTab(request, file.id);
