@@ -156,6 +156,25 @@ describe("a chat reply's whiteboard", () => {
     }
   });
 
+  // The lead, 2026-11-17: plan mode must not hold the board's draws, and a research chat's turn limit must not cut a
+  // drawing short. Fails if a chat with the board runs in plan mode, has any built-in tool beyond the web (research),
+  // or keeps the 8-turn limit; or a chat without the board changes.
+  it("lets a chat with the board draw: no plan mode, no other tools, room for the steps", () => {
+    const plain = textSettings("m", undefined, "plan", false, false, [], false, true, board);
+    expect(plain.permissionMode).toBeUndefined();
+    expect(plain.tools).toEqual([]);
+    expect(plain.maxTurns).toBeUndefined();
+    const research = textSettings("m", undefined, "plan", true, false, news, false, true, board);
+    expect(research.permissionMode).toBeUndefined();
+    expect(research.tools).toEqual(["WebSearch", "WebFetch"]);
+    expect(research.maxTurns).toBeGreaterThanOrEqual(30);
+    // Every tool it may run is pre-approved; nothing else exists to act.
+    expect(research.allowedTools).toEqual(["WebSearch", "WebFetch", "mcp__trendkia__*", "mcp__memory__explain", "mcp__whiteboard__*"]);
+    // No board: as before (plan mode; research keeps its 8 turns).
+    expect(textSettings("m", undefined, "plan", false, false, [], false, true, null).permissionMode).toBe("plan");
+    expect(textSettings("m", undefined, "plan", true, false, news, false, true, null).maxTurns).toBe(8);
+  });
+
   // Fails if Watchman's own helpers or a side question get the board, a chat without one (none shipped, not wired)
   // breaks, or a process started without the board is reused for a reply that has it.
   it("gives it to nothing else, and works without one", () => {
