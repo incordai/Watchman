@@ -9,7 +9,20 @@ export type OrchestrationChoice = {
 export type OrchestrationSettings = {
   choices: OrchestrationChoice[];
   maxWorkers: number;
+  /**
+   * The owner's sub-agent limit when the card was made (`subagents.max_running`, Settings › Agents;
+   * `features/settings/model/subagentLimit.ts`): the card offers no more workers than this. Absent on
+   * a card from before it, which offers up to [`MAX_WORKERS`].
+   */
+  workerLimit?: number;
 };
+
+/**
+ * The most workers any run may have: the engine's sub-agent maximum (engine `agents/subagent_limit.rs`,
+ * 3), the same for the local path and the engine's (orchestration-check.md gap 6). The owner's own
+ * setting (2 by default) is the run's real limit (`Orchestrator.startRun`).
+ */
+export const MAX_WORKERS = 3;
 export type ProposedTask = {
   id: string;
   title: string;
@@ -123,12 +136,16 @@ export function validateOrchestrationSettings(
   value: unknown,
 ): OrchestrationSettings {
   const input = record(value);
+  const limited = input.workerLimit !== undefined;
+  if (limited && (!Number.isInteger(input.workerLimit) || Number(input.workerLimit) < 1 || Number(input.workerLimit) > MAX_WORKERS))
+    throw new Error(`The worker limit must be 1 to ${MAX_WORKERS}`);
+  const most = limited ? Number(input.workerLimit) : MAX_WORKERS;
   if (
     !Number.isInteger(input.maxWorkers) ||
     Number(input.maxWorkers) < 1 ||
-    Number(input.maxWorkers) > 4
+    Number(input.maxWorkers) > most
   )
-    throw new Error("Choose 1 to 4 parallel workers");
+    throw new Error(`Choose 1 to ${most} parallel workers`);
   if (
     !Array.isArray(input.choices) ||
     !input.choices.length ||
@@ -149,6 +166,7 @@ export function validateOrchestrationSettings(
   });
   return {
     maxWorkers: Number(input.maxWorkers),
+    ...(limited ? { workerLimit: most } : {}),
     choices: choices.filter(
       (choice, index) =>
         choices.findIndex(

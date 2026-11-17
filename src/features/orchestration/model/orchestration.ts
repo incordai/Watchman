@@ -1,10 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { HARNESSES, type HarnessId, type Session } from "../../sessions/model/session";
 import { pathKey } from "../../../shared/lib/paths";
+import { SUBAGENT_LIMIT_DEFAULT, fetchSubagentLimit } from "../../settings/model/subagentLimit";
 import type { ApprovalDecision, HarnessEvent } from "../../../integrations/harness/core/types";
 import { pendingApprovalForSession } from "../../notifications/model/approvalToast";
 import type { UserQuestionReply } from "../../sessions/model/userQuestion";
 import {
+  MAX_WORKERS,
   validateOrchestrationSettings,
   validateProposedTasks,
   type OrchestrationChoice,
@@ -732,8 +734,16 @@ export class Orchestrator {
       lead.worktreeCwd ?? lead.cwd,
       lead.branch,
     );
-    if (!Number.isInteger(maxWorkers) || maxWorkers < 1 || maxWorkers > 4)
-      throw new Error("Choose 1 to 4 workers");
+    // One worker cap for every path (orchestration-check.md gap 6): the owner's sub-agent limit, as
+    // the engine keeps and enforces it (default 2 when it cannot say, never more than MAX_WORKERS).
+    const limit = Math.min(
+      MAX_WORKERS,
+      (await fetchSubagentLimit().catch(() => SUBAGENT_LIMIT_DEFAULT)).value,
+    );
+    if (!Number.isInteger(maxWorkers) || maxWorkers < 1 || maxWorkers > limit)
+      throw new Error(
+        `This run may have at most ${limit} workers: the owner's sub-agent limit (subagents.max_running, Settings › Agents). Every worker builds the same code in its own checkout, so more only makes everything slower.`,
+      );
     const available = this.host!.choices().map((choice) => choice.harness);
     if (
       !allowedHarnesses.length ||

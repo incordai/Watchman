@@ -5,9 +5,23 @@ import {
   orchestrationRepairPrompt,
   orchestrationPlanningPrompt,
   proposalBlock,
+  validateOrchestrationSettings,
   validateProposedTasks,
   type OrchestrationProposal,
 } from "./orchestrationPlan";
+
+// Gap 6 of orchestration-check.md: never more than 3 workers (the engine's sub-agent maximum), and
+// never more than the owner's limit the card carries.
+describe("the card's worker settings", () => {
+  const choices = [{ harness: "codex", model: "codex:test", name: "Worker" }];
+  it("takes 1 to 3 workers, and no more than the owner's limit", () => {
+    expect(validateOrchestrationSettings({ maxWorkers: 3, choices }).maxWorkers).toBe(3);
+    expect(() => validateOrchestrationSettings({ maxWorkers: 4, choices })).toThrow(/1 to 3/);
+    expect(validateOrchestrationSettings({ maxWorkers: 2, workerLimit: 2, choices })).toMatchObject({ maxWorkers: 2, workerLimit: 2 });
+    expect(() => validateOrchestrationSettings({ maxWorkers: 3, workerLimit: 2, choices })).toThrow(/1 to 2/);
+    expect(() => validateOrchestrationSettings({ maxWorkers: 1, workerLimit: 5, choices })).toThrow(/limit/);
+  });
+});
 import { newSession } from "../../sessions/model/session";
 import { sanitizeSessionForPersist } from "../../sessions/data/sessionStore";
 import { stopStreaming } from "../../../integrations/harness/core/apply";

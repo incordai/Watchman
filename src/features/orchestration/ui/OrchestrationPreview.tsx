@@ -8,9 +8,10 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { HARNESS_TITLE, type Block } from "../../sessions/model/session";
-import type {
-  OrchestrationChoice,
-  ProposedTask,
+import {
+  MAX_WORKERS,
+  type OrchestrationChoice,
+  type ProposedTask,
 } from "../model/orchestrationPlan";
 import { orchestrator } from "../model/orchestrator";
 import { resizeComposer } from "../../sessions/model/composerResize";
@@ -737,7 +738,11 @@ export function OrchestrationPreview({
                   aria-label="Parallel workers"
                   className="flex items-center gap-0.5 rounded-md bg-content/5 p-0.5"
                 >
-                  {[1, 2, 3, 4].map((number) => (
+                  {/* No more than the owner's sub-agent limit (Settings › Agents) the card was made with. */}
+                  {Array.from(
+                    { length: proposal.settings.workerLimit ?? MAX_WORKERS },
+                    (_, i) => i + 1,
+                  ).map((number) => (
                     <button
                       key={number}
                       type="button"

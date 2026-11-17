@@ -6,6 +6,11 @@ vi.mock("../../../integrations/harness/core/availability", () => ({
 vi.mock("../../../integrations/harness/core/registry", () => ({
   refreshHarnessCatalogs: vi.fn(async () => {}),
 }));
+vi.mock("../../settings/model/subagentLimit", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../settings/model/subagentLimit")>();
+  return { ...real, fetchSubagentLimit: vi.fn(async () => real.SUBAGENT_LIMIT_DEFAULT) };
+});
+import { fetchSubagentLimit } from "../../settings/model/subagentLimit";
 import { discoverOrchestrationSettings } from "./orchestrationCatalog";
 import {
   isHarnessAvailable,
@@ -20,6 +25,23 @@ afterEach(() => {
   vi.mocked(isHarnessAvailable).mockImplementation(
     (id) => id === "codex" || id === "claude",
   );
+});
+
+// Gap 6 of orchestration-check.md: one worker cap, the owner's `subagents.max_running`.
+describe("the card's workers follow the owner's sub-agent limit", () => {
+  it("starts the card at the owner's limit, and offers no more than it", async () => {
+    vi.mocked(fetchSubagentLimit).mockResolvedValueOnce({ value: 3, min: 1, max: 3, fallback: 2 });
+    const settings = await discoverOrchestrationSettings();
+    expect(settings.maxWorkers).toBe(3);
+    expect(settings.workerLimit).toBe(3);
+  });
+
+  it("uses the default of 2 when the engine cannot say", async () => {
+    vi.mocked(fetchSubagentLimit).mockRejectedValueOnce(new Error("engine away"));
+    const settings = await discoverOrchestrationSettings();
+    expect(settings.maxWorkers).toBe(2);
+    expect(settings.workerLimit).toBe(2);
+  });
 });
 
 describe("automatic orchestration catalog", () => {
