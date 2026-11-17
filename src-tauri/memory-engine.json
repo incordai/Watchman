@@ -209,7 +209,7 @@
   },
   "watchman": {
     "default_plugins": {
-      "$comment": "The plugins installed and ON in every Claude profile of every machine, at every engine setup and fresh install (the owner, 2026-11-13: the important plugins on by default on every machine; the index and the loadout keep the per-task cost low; plugins that need an outside account stay off the list, and so do plugins that need a tool a clean machine lacks: hyperframes needs git-lfs and failed on the Mac's clean install, 2026-11-17). `marketplaces` says where each marketplace comes from, for `claude plugin marketplace add`, so a machine that has never seen it can fetch it; `plugins` are `name@marketplace`. A plugin the owner removes stays removed, and one that fails to install is reported once and never stops the rest. The engine reads this as `providers::setup_sources::DefaultPlugins` and names no plugin of its own.",
+      "$comment": "The plugins installed and ON in every Claude profile of every machine, at every engine setup and fresh install (the owner, 2026-11-13: the important plugins on by default on every machine; the index and the loadout keep the per-task cost low; plugins that need an outside account stay off the list, and so do plugins that need a tool a clean machine lacks: hyperframes needs git-lfs and failed on the Mac's clean install, 2026-11-17; semgrep asks for a Semgrep login, so the owner removed it, 2026-11-17). `marketplaces` says where each marketplace comes from, for `claude plugin marketplace add`, so a machine that has never seen it can fetch it; `plugins` are `name@marketplace`. A plugin the owner removes stays removed, and one that fails to install is reported once and never stops the rest. The engine reads this as `providers::setup_sources::DefaultPlugins` and names no plugin of its own.",
       "marketplaces": { "claude-plugins-official": "anthropics/claude-plugins-official" },
       "plugins": [
         "frontend-design@claude-plugins-official",
@@ -223,7 +223,6 @@
         "commit-commands@claude-plugins-official",
         "security-guidance@claude-plugins-official",
         "claude-security@claude-plugins-official",
-        "semgrep@claude-plugins-official",
         "context7@claude-plugins-official",
         "rust-analyzer-lsp@claude-plugins-official",
         "pyright-lsp@claude-plugins-official",
