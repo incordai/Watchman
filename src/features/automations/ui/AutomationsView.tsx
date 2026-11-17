@@ -141,16 +141,12 @@ import {
   findBuiltinSetup,
   loadBuiltinSetups,
   mergeEngineSetups,
-  projectCards,
   recordBuiltinSetup,
   setupKey,
-  sharedRunsOn,
   subscribeBuiltinSetups,
   updateBuiltinKind,
   type BuiltinSetup,
-  type BuiltinSetupKind,
   type EngineBuiltins,
-  type ProjectCard,
 } from "../model/builtinSetups";
 import { proxyProjects } from "../../chat/model/chatTarget";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
@@ -185,8 +181,6 @@ interface BuiltinRow {
   key: string;
   selection: BuiltinSelection;
   id: BuiltinId;
-  /** The same as `id`, by the name the setups use (`projectCards`). */
-  kind: BuiltinSetupKind;
   title: string;
   /** The project's folder or name; empty for an install-wide agent. */
   project: string;
@@ -218,7 +212,6 @@ function builtinRows(setups: readonly BuiltinSetup[]): BuiltinRow[] {
           ? { kind: "auditor", folder: setup.project }
           : { kind: "jobs" },
     id: setup.kind,
-    kind: setup.kind,
     title: builtinById(setup.kind).name,
     project: setup.project,
     trigger: setup.trigger,
@@ -455,23 +448,17 @@ function AutomationsContent({
     };
   }, [automations, selectedId]);
 
-  // One card per project with its auditor and proxy side by side, and the install-wide title job's own card. A
-  // project's card shows while either of its two matches the filter, so it never loses one switch to a filter.
-  const builtinList = useMemo(() => {
+  const visibleBuiltins = useMemo(() => {
     const rows = builtinRows(mergeEngineSetups(setups, engineBuiltins));
     const needle = query.trim().toLocaleLowerCase();
-    const matches = (row: BuiltinRow | null) =>
-      row !== null &&
-      `${row.title}\n${row.trigger}\n${row.project}\n${projectLabel(row.project)}`.toLocaleLowerCase().includes(needle);
-    const { cards, installWide } = projectCards(rows);
-    return {
-      cards: needle ? cards.filter((card) => matches(card.auditor) || matches(card.proxy)) : cards,
-      installWide: needle ? installWide.filter(matches) : installWide,
-      // The auditor runs on one agent and model for every project: said once, above the cards.
-      auditorRunsOn: sharedRunsOn(rows, "auditor"),
-    };
+    return needle
+      ? rows.filter((row) =>
+          `${row.title}\n${row.trigger}\n${row.project}\n${projectLabel(row.project)}`
+            .toLocaleLowerCase()
+            .includes(needle),
+        )
+      : rows;
   }, [query, setups, engineBuiltins]);
-  const builtinCount = builtinList.cards.length + builtinList.installWide.length;
 
   const visible = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
@@ -630,43 +617,13 @@ function AutomationsContent({
           ref={listLock}
           className="min-h-0 flex-1 overflow-y-auto overscroll-none p-1.5"
         >
-          {loading && builtinCount === 0 ? (
+          {loading && visibleBuiltins.length === 0 ? (
             <div className="grid place-items-center py-12 text-content/35">
               <LoaderCircle className="size-4 animate-spin" />
             </div>
-          ) : builtinCount > 0 || visible.length > 0 ? (
+          ) : visibleBuiltins.length > 0 || visible.length > 0 ? (
             <ul className="space-y-0.5">
-              {builtinList.cards.length > 0 && builtinList.auditorRunsOn ? (
-                <li className="flex min-w-0 items-center gap-1.5 px-2.5 pt-1 pb-0.5 text-[11px] text-content/45">
-                  <span className="shrink-0">Auditor runs on</span>
-                  <HarnessIcon harness={builtinList.auditorRunsOn.harness} className="size-3.5 shrink-0" />
-                  <span className="min-w-0 truncate text-content/60" title={builtinList.auditorRunsOn.model}>
-                    {builtinList.auditorRunsOn.model}
-                  </span>
-                </li>
-              ) : null}
-              {builtinList.cards.map((card) => (
-                <li key={card.key}>
-                  <ProjectBuiltinCard
-                    card={card}
-                    selected={builtin}
-                    showAuditorModel={builtinList.auditorRunsOn === null}
-                    logos={logos}
-                    labels={groupLabels}
-                    mascots={groupMascots}
-                    colors={groupColors}
-                    customColors={groupCustomColors}
-                    onSelect={(row) => {
-                      setDraft(null);
-                      setPickerOpen(false);
-                      setBuiltin(row.selection);
-                      split.showDetail();
-                    }}
-                    onToggle={(row, enabled) => void toggleBuiltin(row, enabled)}
-                  />
-                </li>
-              ))}
-              {builtinList.installWide.map((row) => (
+              {visibleBuiltins.map((row) => (
                 <li key={row.key}>
                   <BuiltinCard
                     row={row}
@@ -1020,108 +977,6 @@ function BuiltinCard({
           </span>
         </span>
       </button>
-    </div>
-  );
-}
-
-/**
- * One project's card: its name, then its auditor and its proxy side by side, each with its own switch that saves
- * through the same per-project path as before (`toggleBuiltin`), and its name opening that one's editor. A kind the
- * engine has no setup for in this project (an older engine) shows its switch greyed, as it has nothing to switch.
- */
-function ProjectBuiltinCard({
-  card,
-  selected,
-  showAuditorModel,
-  logos,
-  labels,
-  mascots,
-  colors,
-  customColors,
-  onSelect,
-  onToggle,
-}: {
-  card: ProjectCard<BuiltinRow>;
-  selected: BuiltinSelection | null;
-  /** The auditor's agent and model on the card itself, when they are not one for every project (said above then). */
-  showAuditorModel: boolean;
-  logos: Record<string, string>;
-  labels: Record<string, string>;
-  mascots: Record<string, string>;
-  colors: Record<string, number>;
-  customColors: Record<string, string>;
-  onSelect: (row: BuiltinRow) => void;
-  onToggle: (row: BuiltinRow, enabled: boolean) => void;
-}) {
-  const seed = projectName(card.project);
-  const key = projectKey(card.project);
-  const name = resolveTabGroupLabel(key, labels, seed);
-  const logoPath = resolveTabGroupLogo(key, logos);
-  const active = [card.auditor, card.proxy].some((row) => row !== null && sameSelection(selected, row.selection));
-  const line = (kind: "auditor" | "proxy", row: BuiltinRow | null, showModel: boolean) => {
-    const Icon = TEMPLATE_ICONS[builtinById(kind).icon];
-    const here = row !== null && sameSelection(selected, row.selection);
-    // Its trigger and model ride on the name's tooltip: the card's line holds the two switches side by side.
-    const about = row ? [row.trigger, showModel ? row.model : ""].filter(Boolean).join(" · ") : "Not set up";
-    return (
-      <div data-builtin-kind={kind} className="flex min-w-0 flex-1 items-center gap-1.5">
-        <button
-          type="button"
-          title={about}
-          aria-current={here ? "true" : undefined}
-          disabled={row === null}
-          onClick={() => row && onSelect(row)}
-          className={`flex min-w-0 flex-1 items-center gap-1.5 text-left text-[11px] disabled:cursor-default ${
-            here ? "text-content" : "text-content/60"
-          }`}
-        >
-          {row && showModel ? (
-            <HarnessIcon harness={row.harness} className="size-3 shrink-0" />
-          ) : (
-            <Icon className="size-3 shrink-0" strokeWidth={1.75} />
-          )}
-          <span className="min-w-0 truncate font-medium">{builtinById(kind).name}</span>
-        </button>
-        <ToggleSwitch
-          label={
-            row
-              ? `${row.enabled ? "Turn off" : "Turn on"} ${row.scope}`
-              : `The ${kind} is not set up for ${projectLabel(card.project)}`
-          }
-          on={row?.enabled ?? false}
-          onChange={(enabled) => row && onToggle(row, enabled)}
-          disabled={row === null}
-          compact
-        />
-      </div>
-    );
-  };
-  return (
-    <div
-      data-builtin-project={card.project}
-      className={`rounded-md border px-2.5 py-2 ${
-        active ? "border-transparent bg-selection" : "border-transparent hover:bg-content/5"
-      }`}
-    >
-      <div className="flex min-w-0 items-center gap-1.5 text-[13px] font-semibold text-content">
-        {logoPath ? (
-          <ProjectLogoIcon path={logoPath} className="size-3.5 shrink-0 rounded-sm" imageClassName="size-3.5" />
-        ) : (
-          <ProjectMascot
-            project={seed}
-            color={resolveTabGroupColor(key, colors, customColors, seed)}
-            name={resolveTabGroupMascot(key, mascots)}
-            className="size-3 shrink-0"
-          />
-        )}
-        <span className="min-w-0 truncate" title={card.project}>
-          {name}
-        </span>
-      </div>
-      <div className="mt-1.5 flex min-w-0 items-center gap-3">
-        {line("auditor", card.auditor, showAuditorModel)}
-        {line("proxy", card.proxy, true)}
-      </div>
     </div>
   );
 }

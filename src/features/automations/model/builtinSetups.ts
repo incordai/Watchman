@@ -5,7 +5,6 @@ import { titleModelDefault } from "../../settings/model/backgroundModel";
 import { resolveSpecModel } from "../../../integrations/harness/core/modelNewest";
 import type { AuditState, JobsRunsOn } from "../../memory/model/backgroundAgents";
 import { isHarnessAvailable } from "../../../integrations/harness/core/availabilityState";
-import { pathKey } from "../../../shared/lib/paths";
 
 /*
  * The Incord built-ins (proxy, auditor, background jobs) the user has CREATED
@@ -312,51 +311,6 @@ export function mergeEngineSetups(local: readonly BuiltinSetup[], engine: Engine
         })
       : local.filter((s) => s.kind === "jobs")),
   ];
-}
-
-/** One project's card in the list: its auditor and its proxy, each null where that kind has none for the project. */
-export interface ProjectCard<T> {
-  key: string;
-  /** The folder as the first of the two names it. */
-  project: string;
-  auditor: T | null;
-  proxy: T | null;
-}
-
-/**
- * The list's cards (the owner, 2026-11-17: "every project, both, the user just turns them on or off"): one per
- * project, its auditor and proxy side by side, matched by folder however it is spelled (`pathKey`), in the order the
- * projects first appear; the install-wide title job keeps a card of its own (`installWide`).
- */
-export function projectCards<T extends Pick<BuiltinSetup, "kind" | "project">>(
-  setups: readonly T[],
-): { cards: ProjectCard<T>[]; installWide: T[] } {
-  const cards = new Map<string, ProjectCard<T>>();
-  const installWide: T[] = [];
-  for (const setup of setups) {
-    if (setup.kind === "jobs" || !setup.project.trim()) {
-      installWide.push(setup);
-      continue;
-    }
-    const key = pathKey(setup.project.trim());
-    const card = cards.get(key) ?? { key, project: setup.project, auditor: null, proxy: null };
-    // The first of a kind for a folder wins, as one switch per kind is all a card has.
-    if (setup.kind === "auditor") card.auditor ??= setup;
-    else card.proxy ??= setup;
-    cards.set(key, card);
-  }
-  return { cards: [...cards.values()], installWide };
-}
-
-/** The agent and model every project's `kind` runs on, said once on the list; null when they differ or there is none. */
-export function sharedRunsOn(
-  setups: readonly Pick<BuiltinSetup, "kind" | "harness" | "model">[],
-  kind: BuiltinSetupKind,
-): { harness: HarnessId; model: string } | null {
-  const of = setups.filter((s) => s.kind === kind);
-  const [first] = of;
-  if (!first || of.some((s) => s.harness !== first.harness || s.model !== first.model)) return null;
-  return { harness: first.harness, model: first.model };
 }
 
 export function subscribeBuiltinSetups(listener: () => void) {
