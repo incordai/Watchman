@@ -335,7 +335,9 @@ describe("no address of ours is written into the code", () => {
       spelled,
       "an address is written into the code: put it in src-tauri/memory-engine.json and read it from there, or, if it is a third-party service the app talks to, add it to THIRD_PARTY with its reason",
     ).toEqual([]);
-  });
+    // It reads every source file: about a second alone, longer than vitest's 5 s default when the machine is busy
+    // (it timed out inside the full suite while a build ran, 2026-11-17), so it gets a minute.
+  }, 60_000);
 
   it("reads the settings file's addresses from the file and nowhere else", () => {
     // The addresses that moved are still in the one file, so the scan has something to protect.
