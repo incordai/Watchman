@@ -165,6 +165,7 @@ function setup() {
     steer: vi.fn(async () => {}),
     respondApproval: vi.fn(),
     answerQuestion: vi.fn(),
+    clearWorkers: vi.fn(async () => {}),
   } satisfies OrchestrationHost;
   const projects = vi.fn(async (): Promise<string[]> => []);
   const manager = new EngineOrchestrator(fake.engine, store, "desk-1", projects);
@@ -425,6 +426,21 @@ describe("the engine's Orchestrator, executed by Watchman", () => {
     f.fake.show(runView({ tasks: [taskView({ status: "completed", result: "Settings done" })] }));
     await vi.waitFor(() => expect(f.manager.run("lead")?.tasks[0]?.status).toBe("completed"));
     expect(f.saved.get("lead")?.tasks[0]?.result).toBe("Settings done");
+  });
+
+  // The owner's design, step 8: when everything matches, the sub-agents are cleared. Once, when the run turns finished.
+  it("clears the workers once, when the engine reports the run finished", async () => {
+    const f = await started();
+    f.fake.show(runView({ tasks: [taskView({ status: "completed", result: "Settings done" })] }));
+    await vi.waitFor(() => expect(f.manager.run("lead")?.tasks[0]?.status).toBe("completed"));
+    expect(f.host.clearWorkers).not.toHaveBeenCalled();
+    f.fake.show(runView({ status: "finished", tasks: [taskView({ status: "completed", result: "Settings done" })] }));
+    await vi.waitFor(() => expect(f.host.clearWorkers).toHaveBeenCalledTimes(1));
+    expect(f.host.clearWorkers.mock.calls[0][0]).toMatchObject({ leadId: "lead", status: "finished" });
+    // A later view of the same finished run clears nothing again.
+    f.fake.show(runView({ status: "finished", tasks: [taskView({ status: "completed", result: "Settings done" })] }));
+    await new Promise((done) => setTimeout(done, 50));
+    expect(f.host.clearWorkers).toHaveBeenCalledTimes(1);
   });
 
   it("lists each project's runs at startup, so the engine writes what a stop left unwritten", async () => {

@@ -35,10 +35,12 @@ import {
   flushSessionWrites,
   getSession,
   listSessionsByProject,
+  setSessionArchived,
   shouldPersistSession,
   upsertSession,
   type SessionSummary,
 } from "../../features/sessions/data/sessionStore";
+import { stopStreaming } from "../../integrations/harness/core/apply";
 import { mergeModelSettings, modelsFor, resolveModel } from "../../features/sessions/model/models";
 import { sessionChildHarnesses } from "../../features/sessions/model/handoff";
 import { inheritedMemoryLink } from "../../features/sessions/model/sessionMemory";
@@ -637,6 +639,21 @@ export function useOrchestrationHost(input: OrchestrationHostInput) {
           await invoke("harness_kill", { sessionId: id });
           await invoke("control_turn_finished", { sessionId: id });
         }
+      },
+      clearWorkers: async (run) => {
+        // The owner's design, step 8: a finished run's sub-agents are cleared. Each worker's agent is stopped and its
+        // session saved and archived (it stays in history and in memory), then it leaves the lead's panel.
+        const workerIds = new Set(run.tasks.map((task) => task.sessionId));
+        for (const id of workerIds) {
+          const worker = sessionsRef.current.find((entry) => entry.id === id);
+          if (!worker) continue;
+          await host.stop(id);
+          const stopped = stopStreaming(worker);
+          if (shouldPersistSession(stopped)) await upsertSession(stopped);
+          await setSessionArchived(id, true);
+        }
+        sessionsRef.current = sessionsRef.current.filter((entry) => !workerIds.has(entry.id));
+        setSessions(sessionsRef.current);
       },
     };
     orchestrator.bind(host);

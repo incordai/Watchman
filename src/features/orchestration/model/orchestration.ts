@@ -58,6 +58,12 @@ export type OrchestrationHost = {
   /** Answer on a worker's behalf; the lead, not the user, decides. */
   respondApproval(id: string, requestId: number, decision: ApprovalDecision): void;
   answerQuestion(id: string, requestId: number, reply: UserQuestionReply): void;
+  /**
+   * A finished run's workers are cleared (the owner's design, step 8: "clear the sub-agents"): each worker's agent is
+   * stopped and its session saved and archived, so it leaves the lead's panel and stays in history. Called once, when
+   * the engine reports the run finished (`engine/engineOrchestrator.ts` adopt).
+   */
+  clearWorkers(run: OrchestrationRun): Promise<void>;
 };
 
 /** Two checkout paths name the same folder (separators and case as the platform compares them). */

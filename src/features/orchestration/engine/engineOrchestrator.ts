@@ -292,6 +292,9 @@ export class EngineOrchestrator {
       ? this.runs.map((run) => (run.leadId === next.leadId ? next : run))
       : [...this.runs, next];
     this.emit();
+    // The run just finished: its workers are cleared (the owner's design, step 8), once.
+    if (previous && previous.status !== "finished" && next.status === "finished")
+      void this.host?.clearWorkers(next).catch((error: unknown) => console.error("Could not clear the run's workers", error));
     await this.store.save(next).catch((error: unknown) =>
       console.error("Could not save the engine's orchestration run", error),
     );
