@@ -39,29 +39,29 @@ test("highlighted countries are filled, labelled, and the view zooms to them; pl
   const { skeletons, summary } = buildMap({
     highlight: [{ country: "India", color: "orange", label: "India" }, { country: "Nepal", color: "green" }],
     markers: [{ lon: 77.2, lat: 28.6, label: "New Delhi" }],
-  }, "m1");
-  assertDrawable(skeletons, "m1");
-  const india = byId(skeletons, "m1-india");
+  }, "w5");
+  assertDrawable(skeletons, "w5");
+  const india = byId(skeletons, "w5-india");
   assert.equal(india.backgroundColor, "#ffd8a8");
-  assert.equal(byId(skeletons, "m1-nepal").backgroundColor, "#b2f2bb");
-  assert.equal(byId(skeletons, "m1-india-label").text, "India");
-  assert.equal(byId(skeletons, "m1-m1-label").text, "New Delhi");
-  assert.ok(!byId(skeletons, "m1-brazil"), "far countries are left out of a zoomed view");
+  assert.equal(byId(skeletons, "w5-nepal").backgroundColor, "#b2f2bb");
+  assert.equal(byId(skeletons, "w5-india-label").text, "India");
+  assert.equal(byId(skeletons, "w5-m1-label").text, "New Delhi");
+  assert.ok(!byId(skeletons, "w5-brazil"), "far countries are left out of a zoomed view");
   assert.match(summary, /highlighted India, Nepal; marked New Delhi/);
 });
 
 test("common names work, and a wrong name is refused with suggestions", () => {
-  const { summary } = buildMap({ highlight: [{ country: "USA" }] }, "m2");
+  const { summary } = buildMap({ highlight: [{ country: "USA" }] }, "w2");
   assert.match(summary, /United States of America/);
-  assert.throws(() => buildMap({ highlight: [{ country: "Atlantis" }] }, "m3"), refused(/no country named "Atlantis"/));
-  assert.throws(() => buildMap({ highlight: [{ country: "Peru", color: "pink" }] }, "m3"), refused(/color must be one of/));
-  assert.throws(() => buildMap({ markers: [{ lon: 200, lat: 0, label: "x" }] }, "m3"), refused(/lon/));
-  assert.throws(() => buildMap({ region: [10, 0, 5, 20] }, "m3"), refused(/west < east/));
+  assert.throws(() => buildMap({ highlight: [{ country: "Atlantis" }] }, "w3"), refused(/no country named "Atlantis"/));
+  assert.throws(() => buildMap({ highlight: [{ country: "Peru", color: "pink" }] }, "w3"), refused(/color must be one of/));
+  assert.throws(() => buildMap({ markers: [{ lon: 200, lat: 0, label: "x" }] }, "w3"), refused(/lon/));
+  assert.throws(() => buildMap({ region: [10, 0, 5, 20] }, "w3"), refused(/west < east/));
 });
 
 test("a region box shows only what is inside it", () => {
-  const { skeletons } = buildMap({ region: [-10, 35, 30, 60], markers: [{ lon: 2.35, lat: 48.86, label: "Paris" }] }, "e1");
-  assertDrawable(skeletons, "e1");
-  assert.ok(byId(skeletons, "e1-france") && byId(skeletons, "e1-germany"));
-  assert.ok(!byId(skeletons, "e1-japan"));
+  const { skeletons } = buildMap({ region: [-10, 35, 30, 60], markers: [{ lon: 2.35, lat: 48.86, label: "Paris" }] }, "w4");
+  assertDrawable(skeletons, "w4");
+  assert.ok(byId(skeletons, "w4-france") && byId(skeletons, "w4-germany"));
+  assert.ok(!byId(skeletons, "w4-japan"));
 });

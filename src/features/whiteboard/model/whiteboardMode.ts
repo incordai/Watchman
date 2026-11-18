@@ -116,6 +116,8 @@ export function whiteboardModeInstructions(): string {
     "- Answer on the board with your whiteboard tools (the MCP server named whiteboard). Call open_board first.",
     "- Check mathematics with check_math before you write it, then write the working with draw_math (one step per line, LaTeX; \\ce for chemistry, \\pu for quantities).",
     "- Use draw_plot for functions, draw_chart for data with its explanation, draw_geometry for constructions, draw_molecule for structures, draw_chart3d for 3D, draw_table and draw_mermaid for tables and diagrams, and write_answer for a few words.",
+    "- For other subjects: draw_timeline (history), draw_cycle (processes), draw_parts (labelled parts), draw_circuit, draw_map, draw_music; board_index lists the tool for every subject.",
+    "- When the student says a part is wrong, fix it on the board: edit_items or delete_items on its id, or the same tool again with replace=PREFIX.",
     "- Give each drawing a say narration, one short sentence per part, so the student hears it as it is drawn.",
     "- Your chat reply is only a short spoken summary: one to three plain sentences, with no formulas, symbols, code, links or markdown. It is read aloud, and the board holds everything else.",
     "- If a board tool fails, say so in one sentence in your reply.",

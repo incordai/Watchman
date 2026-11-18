@@ -76,7 +76,7 @@ function createBoardHub({
   let signalAgent = null;
   // Watchman Whiteboard: what Watchman's voice is saying (setVoice, lib/board-voice.js); the picture is kept for the
   // sentences that come without it.
-  let voice = Object.freeze({ speaking: false, text: "", name: "", picture: null });
+  let voice = Object.freeze({ speaking: false, text: "", name: "", picture: null, model: null });
   // What the Send button shows on every page (FR-071, FR-074).
   let inbox = Object.freeze({ unsent: 0, autoSend: false });
 
@@ -493,8 +493,10 @@ function createBoardHub({
   // draws its character (page/voice.mjs).
   // @purity non-pure
   function setVoice(next) {
+    // The character's model ({ id, clips }, board-voice.js voiceModel) is kept for the next sentences, as the picture.
     voice = Object.freeze({
       speaking: next.speaking, text: next.text, name: next.name, picture: next.picture !== undefined ? next.picture : voice.picture,
+      model: next.model !== undefined ? next.model : voice.model,
     });
     broadcast("voice", voice);
   }

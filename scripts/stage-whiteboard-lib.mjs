@@ -21,7 +21,23 @@ export const PACKAGES = Object.freeze([
   "mermaid",
   "qrcode-generator",
   "plotly.js-dist-min",
+  // Watchman Whiteboard: the voice character, the same as voice mode's (CHARACTER_PACKAGES).
+  "three",
+  "@pixiv/three-vrm",
+  "@pixiv/three-vrm-animation",
 ]);
+
+// ---- The voice character on the board (the owner, 2026-11-17: the SAME 3-D character as Watchman) ----
+// Watchman's own code (src/features/whiteboard/board/boardCharacter.ts, which draws with voice mode's
+// voice/ui/avatar files) is bundled with the libraries voice mode uses into vendor/character.js; the page imports it
+// lazily as "watchman-character" (page/app.js startFigure). stage-whiteboard.mjs points CHARACTER_MODULE at the source.
+
+/** The bare name the character entry imports; esbuild's alias maps it to CHARACTER_SOURCE. */
+export const CHARACTER_MODULE = "watchman-board-character";
+/** The character's source, from the repository root. */
+export const CHARACTER_SOURCE = "src/features/whiteboard/board/boardCharacter.ts";
+/** The libraries it is drawn with, pinned in package.json dependencies (voice mode's own). */
+export const CHARACTER_PACKAGES = Object.freeze(["three", "@pixiv/three-vrm", "@pixiv/three-vrm-animation"]);
 
 /** esbuild entries, by output name: the generated source of each. */
 export const ENTRIES = Object.freeze({
@@ -37,6 +53,8 @@ export const ENTRIES = Object.freeze({
   qrcode: 'import qrcode from "qrcode-generator";\nexport default qrcode;\nexport { qrcode };',
   // Watchman Whiteboard: Plotly, loaded only by a 3D chart (draw_chart3d; page/app.js drawPicture).
   plotly: 'import Plotly from "plotly.js-dist-min";\nexport default Plotly;',
+  // Watchman Whiteboard: the voice character, loaded only once Watchman's voice speaks with a character (page/app.js).
+  character: 'export { mountBoardCharacter } from "watchman-board-character";',
 });
 
 /** The source of asset-path.js, bundled first into core. */
@@ -57,6 +75,7 @@ export const IMPORTS = Object.freeze({
   "@excalidraw/mermaid-to-excalidraw": `${VENDOR_URL}mermaid.js`,
   "qrcode-generator": `${VENDOR_URL}qrcode.js`,
   "plotly.js-dist-min": `${VENDOR_URL}plotly.js`,
+  "watchman-character": `${VENDOR_URL}character.js`,
 });
 
 /** The import map the board server puts in the page, as one line of JSON. */

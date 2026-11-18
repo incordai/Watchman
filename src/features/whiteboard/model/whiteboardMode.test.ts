@@ -91,7 +91,10 @@ describe("what the agent is told", () => {
   it("is the same block for every agent: the board tools, a narration, and a short spoken reply", () => {
     const text = whiteboardModeInstructions();
     expect(text).toMatch(/^<watchman_whiteboard_mode>\n[\s\S]*\n<\/watchman_whiteboard_mode>$/);
-    for (const tool of ["open_board", "check_math", "draw_math", "draw_plot", "draw_chart", "draw_geometry", "draw_molecule", "draw_chart3d", "write_answer"]) {
+    for (const tool of [
+      "open_board", "check_math", "draw_math", "draw_plot", "draw_chart", "draw_geometry", "draw_molecule", "draw_chart3d", "write_answer",
+      "draw_timeline", "draw_cycle", "draw_parts", "draw_circuit", "draw_map", "draw_music", "board_index", "replace=PREFIX", "edit_items",
+    ]) {
       expect(text).toContain(tool);
     }
     expect(text).toMatch(/\bsay\b/);

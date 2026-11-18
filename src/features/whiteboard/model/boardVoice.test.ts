@@ -2,7 +2,7 @@
 // visible on the whiteboard"): while hands-free speaks for a chat in Whiteboard mode, Watchman tells the board page
 // what is being said and by whom; the page shows the character with the words.
 import { describe, expect, it, vi } from "vitest";
-import { boardVoiceTarget, characterName, createBoardVoice, mirrorWanted } from "./boardVoice";
+import { BOARD_CLIPS_MAX, boardVoiceTarget, characterName, createBoardVoice, mirrorWanted } from "./boardVoice";
 
 const BOARD = "http://127.0.0.1:47830/#t=SECRETtoken1234567&wm=1&theme=dark&glass=1";
 
@@ -71,6 +71,35 @@ describe("what the board is sent", () => {
     await again.update(BOARD, { speaking: true, text: "One.", name: "Rin", picture: "data:image/png;base64,AA" });
     await again.update("http://127.0.0.1:47999/#t=OTHERtoken12345678&wm=1", { speaking: true, text: "One.", name: "Rin", picture: "data:image/png;base64,AA" });
     expect(JSON.parse(String((ok.mock.calls[1] as unknown as [string, RequestInit])[1].body)).picture).toBe("data:image/png;base64,AA");
+  });
+
+  // The owner, 2026-11-17: the board shows the SAME 3-D character as Watchman. The board serves the files Watchman's
+  // voice mode draws, so Watchman names them, once per board and character.
+  it("names the character's .vrm and clips once per board and character, and again when the character changes", async () => {
+    const fetch = vi.fn(async () => new Response("{}", { status: 200 }));
+    const voice = createBoardVoice({ fetch });
+    const rin = { character: "/app/voice/rin.vrm", clips: ["/app/voice/clips/bow.vrma", "/app/voice/clips/idle_relaxed.vrma"] };
+    const who = { name: "Rin", picture: "", files: rin };
+    await voice.update(BOARD, { speaking: true, text: "One.", ...who });
+    await voice.update(BOARD, { speaking: true, text: "Two.", ...who });
+    await voice.update(BOARD, { speaking: true, text: "Three.", name: "Aoi", picture: "", files: { character: "/chars/aoi.vrm", clips: [] } });
+    await voice.update(BOARD, { speaking: true, text: "Four.", name: "Aoi", picture: "" });
+    const bodies = fetch.mock.calls.map((call) => JSON.parse(String((call as unknown as [string, RequestInit])[1].body)));
+    expect(bodies.map((b) => [b.character, b.clips])).toEqual([
+      [rin.character, rin.clips],
+      [undefined, undefined],
+      ["/chars/aoi.vrm", []],
+      [undefined, undefined],
+    ]);
+  });
+
+  it("names at most the clips the board takes", async () => {
+    const fetch = vi.fn(async () => new Response("{}", { status: 200 }));
+    const voice = createBoardVoice({ fetch });
+    const clips = Array.from({ length: 120 }, (_, i) => `/c/${i}.vrma`);
+    await voice.update(BOARD, { speaking: true, text: "Hi.", name: "Rin", picture: "", files: { character: "/c/rin.vrm", clips } });
+    const body = JSON.parse(String((fetch.mock.calls[0] as unknown as [string, RequestInit])[1].body));
+    expect(body.clips).toHaveLength(BOARD_CLIPS_MAX);
   });
 
   it("cuts a long sentence and leaves out a picture that is not a small image", async () => {
