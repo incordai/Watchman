@@ -20,7 +20,7 @@ function fakeDeps(overrides: Partial<BoardVoiceDeps> = {}) {
     voiceOpen: () => true,
     whiteboardOn: () => true,
     boardLink: () => BOARD,
-    character: async () => ({ name: "Rin", picture: "data:image/webp;base64,AAAA" }),
+    character: async () => ({ name: "Rin", picture: "data:image/webp;base64,AAAA", files: { character: "/app/voice/rin.vrm", clips: ["/app/voice/clips/bow.vrma"] } }),
     fetch: vi.fn(async (_url: string, init: RequestInit) => {
       posted.push(JSON.parse(String(init.body)));
       return new Response("{}", { status: 200 });
@@ -62,6 +62,9 @@ describe("hands-free's voice on the board", () => {
       [false, ""],
     ]);
     expect(fake.posted[0]!.picture).toBe("data:image/webp;base64,AAAA");
+    // The same 3-D character as voice mode: its files are named with the first sentence only.
+    expect(fake.posted.map((body) => body.character)).toEqual(["/app/voice/rin.vrm", undefined, undefined]);
+    expect(fake.posted[0]!.clips).toEqual(["/app/voice/clips/bow.vrma"]);
     stop();
   });
 

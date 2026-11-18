@@ -1,5 +1,6 @@
 // Stages Watchman Whiteboard's page/vendor folder: React, ReactDOM, Excalidraw (with its stylesheet
-// and fonts), Excalidraw's Mermaid converter and a QR code library, bundled from node_modules with
+// and fonts), Excalidraw's Mermaid converter, a QR code library, Plotly, and the voice character (three.js
+// and three-vrm with Watchman's own avatar code, src/features/whiteboard/board/boardCharacter.ts), bundled from node_modules with
 // esbuild, so the board page works with no internet. What goes in and the import map are in
 // stage-whiteboard-lib.mjs (tested by stage-whiteboard.test.mjs); the board server serves the folder
 // (board-api.js /vendor/ route) and swaps in the map once vendor/manifest.json exists, which this
@@ -15,7 +16,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import {
-  ENTRIES, FACADES, PACKAGES, ASSET_PATH_SOURCE, importMap, manifest,
+  ENTRIES, FACADES, PACKAGES, ASSET_PATH_SOURCE, CHARACTER_MODULE, CHARACTER_SOURCE, importMap, manifest,
   MATH_PACKAGES, PYTHON_PACKAGES, PYODIDE_FILES, NODE_BANNER, bareImports, packageOf, pythonWheels, wheelUrl, sizeTable,
 } from "./stage-whiteboard-lib.mjs";
 
@@ -170,6 +171,8 @@ async function main() {
     loader: { ".woff2": "file", ".woff": "file", ".ttf": "file", ".png": "file", ".svg": "file" },
     define: { "process.env.NODE_ENV": '"production"' },
     nodePaths: [path.join(ROOT, "node_modules")],
+    // The voice character: Watchman's own avatar code (stage-whiteboard-lib.mjs CHARACTER_SOURCE).
+    alias: { [CHARACTER_MODULE]: path.join(ROOT, CHARACTER_SOURCE) },
     logLevel: "warning",
     legalComments: "linked",
   });
@@ -209,6 +212,9 @@ async function main() {
   };
   pageRow("plotly.js-dist-min", "plotly.js-dist-min (page)", pageBytes(["plotly"]));
   pageRow("katex", "katex (page: css, fonts)", pageBytes(["katex"]));
+  // The voice character (page/vendor/character.js): three.js and three-vrm with Watchman's own avatar code. The
+  // character and clips themselves are not copied: the board serves the files voice mode draws (board-voice.js).
+  pageRow("three", "three + @pixiv/three-vrm (page: voice character)", pageBytes(["character"]));
   console.log(`[whiteboard] staged the math libraries for Node in ${((Date.now() - mathStarted) / 1000).toFixed(1)} s:\n${sizeTable(rows)}`);
 }
 

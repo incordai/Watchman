@@ -129,3 +129,11 @@ Changes made by Incord AI, newest last:
   origins only, with a CORS answer, and the Token), hub.setVoice and a `voice` event (also in hello), and
   page/voice.mjs with app.js VoiceLayer: the character's picture, name and sentence over the board's lower
   right corner while the voice speaks. Tests: test/unit/board-voice.test.js, test/integration/voice.test.js.
+- 2026-11-17: the same 3-D voice character as Watchman (the owner's decision). POST /api/voice also takes
+  the .vrm and .vrma paths Watchman's voice mode draws (board-voice.js checkVoice); the board keeps them,
+  tells pages only an id and the clips' names (voiceModel), and serves the files with the Token at
+  GET /api/voice/character and /api/voice/clip/N (voiceFile). page/app.js startFigure draws them with
+  vendor/character.js (Watchman's src/features/whiteboard/board/boardCharacter.ts with three.js and
+  three-vrm, staged by Watchman's scripts/stage-whiteboard.mjs); the picture stands in when it cannot.
+  The page's CSP connect-src adds blob: (a .vrm's textures are read from blob: URLs). Tests:
+  test/unit/board-voice.test.js, test/unit/config-lan.test.js, test/integration/voice.test.js.

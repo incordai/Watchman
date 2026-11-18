@@ -1658,12 +1658,89 @@ function VoiceLayer() {
   return h(VoiceCharacter, { voice });
 }
 
+// Watchman Whiteboard: the voice character in 3-D, the same as Watchman's voice mode (the owner, 2026-11-17), drawn by
+// Watchman's own code (vendor/character.js, src/features/whiteboard/board/boardCharacter.ts) from the files the board
+// serves (/api/voice/character, /api/voice/clip/N; lib/board-voice.js). One stage per character, kept while the voice
+// pauses between sentences, so the character loads once; drawn only while shown. Without the staged bundle (the page
+// served from esm.sh) or WebGL, or when its files will not load, the picture stands instead.
+let characterModule = null;
+function loadCharacterModule() {
+  if (characterModule === null) {
+    characterModule = import("watchman-character").catch((error) => {
+      console.warn("[board] the voice character's code did not load", error);
+      return null;
+    });
+  }
+  return characterModule;
+}
+const figure = { id: "", canvas: null, stage: null, ready: false, failed: "", listeners: new Set() };
+function figureChanged() {
+  for (const listener of figure.listeners) listener(figure.ready ? figure.id : "");
+}
+// @purity non-pure
+async function voiceFileBytes(part) {
+  const reply = await fetch(`/api/voice/${part}`, { headers: { "x-board-token": token }, cache: "no-store" });
+  if (!reply.ok) throw new Error(`/api/voice/${part}: HTTP ${reply.status}`);
+  return reply.arrayBuffer();
+}
+// @purity non-pure
+async function startFigure(model) {
+  if (!model || figure.id === model.id || figure.failed === model.id) return;
+  if (figure.stage) figure.stage.dispose();
+  Object.assign(figure, { id: model.id, canvas: null, stage: null, ready: false });
+  figureChanged();
+  const lib = await loadCharacterModule();
+  if (figure.id !== model.id) return;
+  const failed = (why) => {
+    console.warn("[board] the voice character did not load:", why);
+    if (figure.stage) figure.stage.dispose();
+    Object.assign(figure, { failed: model.id, canvas: null, stage: null, ready: false });
+    figureChanged();
+  };
+  if (!lib) return failed("no vendor/character.js");
+  const canvas = document.createElement("canvas");
+  canvas.className = "wbv-figure";
+  canvas.setAttribute("aria-hidden", "true");
+  try {
+    figure.canvas = canvas;
+    figure.stage = lib.mountBoardCharacter(canvas, {
+      character: () => voiceFileBytes("character"),
+      clips: model.clips.map((name, index) => `${index}/${name}`),
+      clip: (key) => voiceFileBytes(`clip/${key.split("/")[0]}`),
+    }, {
+      onReady: () => {
+        if (figure.id !== model.id) return;
+        figure.ready = true;
+        figureChanged();
+      },
+      onError: failed,
+    });
+  } catch (error) {
+    failed(error && error.message ? error.message : String(error));
+  }
+}
+
+// The id of the character ready to show, "" while none is.
+function useFigure() {
+  const [ready, setReady] = React.useState(figure.ready ? figure.id : "");
+  React.useEffect(() => {
+    figure.listeners.add(setReady);
+    return () => figure.listeners.delete(setReady);
+  }, []);
+  return ready;
+}
+
 // Watchman Whiteboard: Watchman's voice character over the board's corner while it speaks (voice.mjs voiceView). It
 // stays VOICE_LINGER_MS after the voice stops, so it does not blink out between sentences.
 function VoiceCharacter({ voice }) {
   const [view, setView] = React.useState(() => voiceView(voice));
+  const slot = React.useRef(null);
+  const ready = useFigure();
   React.useEffect(() => {
     const next = voiceView(voice);
+    if (next.model) void startFigure(next.model);
+    // The mouth moves only while the voice speaks; the character stays through the linger.
+    if (figure.stage) figure.stage.speaking(next.shown);
     if (next.shown) {
       setView(next);
       return undefined;
@@ -1671,9 +1748,19 @@ function VoiceCharacter({ voice }) {
     const timer = setTimeout(() => setView(next), VOICE_LINGER_MS);
     return () => clearTimeout(timer);
   }, [voice]);
+  const figureShown = view.shown && view.model !== null && ready === view.model.id;
+  React.useEffect(() => {
+    if (!figure.stage) return undefined;
+    figure.stage.show(figureShown);
+    if (figureShown && slot.current && figure.canvas && figure.canvas.parentNode !== slot.current) slot.current.appendChild(figure.canvas);
+    return undefined;
+  }, [figureShown, ready]);
   if (!view.shown) return null;
+  const face = figureShown
+    ? h("div", { className: "wbv-stand", ref: slot })
+    : view.picture ? h("img", { className: "wbv-face", src: view.picture, alt: "" }) : h("div", { className: "wbv-face wbv-mark" });
   return h("div", { className: "wbv", role: "status", "aria-live": "polite", "aria-label": view.label },
-    view.picture ? h("img", { className: "wbv-face", src: view.picture, alt: "" }) : h("div", { className: "wbv-face wbv-mark" }),
+    face,
     h("div", { className: "wbv-words" },
       view.name ? h("div", { className: "wbv-name" }, view.name) : null,
       view.subtitle ? h("div", { className: "wbv-text" }, view.subtitle) : null));

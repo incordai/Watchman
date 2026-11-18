@@ -14,7 +14,23 @@ import { isBoardLink } from "../../browser/model/boardLook";
  */
 
 export type BoardVoiceTarget = { endpoint: string; token: string };
-export type BoardVoiceState = { speaking: boolean; text: string; name: string; picture: string };
+/** The files voice mode draws the character from, by path on this computer: the .vrm and its .vrma clips. */
+export type CharacterFiles = { character: string; clips: string[] };
+export type BoardVoiceState = {
+  speaking: boolean;
+  text: string;
+  name: string;
+  picture: string;
+  /**
+   * The same 3-D character as voice mode (the owner, 2026-11-17): the board serves these very files to its page,
+   * which draws them with voice mode's own code (whiteboard/board/boardCharacter.ts). Sent once per board and
+   * character; none for the blob.
+   */
+  files?: CharacterFiles | null;
+};
+
+/** The most clips the board takes (debug-board-server/scripts/lib/board-voice.js VOICE_FILE_LIMITS.clips). */
+export const BOARD_CLIPS_MAX = 80;
 
 /** The longest sentence sent; the board shows it as a subtitle. */
 export const VOICE_TEXT_MAX = 400;
@@ -59,6 +75,7 @@ type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 export function createBoardVoice({ fetch }: { fetch: Fetch }) {
   let lastSent = "";
   let pictureSentTo = "";
+  let filesSentTo = "";
   return {
     async update(boardLink: string, state: BoardVoiceState): Promise<boolean> {
       const target = boardVoiceTarget(boardLink);
@@ -70,9 +87,12 @@ export function createBoardVoice({ fetch }: { fetch: Fetch }) {
       };
       const picture = PICTURE.test(state.picture) && state.picture.length <= PICTURE_MAX ? state.picture : "";
       const pictureKey = `${target.endpoint}|${picture}`;
+      const files = state.files?.character ? { character: state.files.character, clips: state.files.clips.slice(0, BOARD_CLIPS_MAX) } : null;
+      const filesKey = files ? `${target.endpoint}|${JSON.stringify(files)}` : filesSentTo;
       const key = `${target.endpoint}|${JSON.stringify(body)}`;
-      if (key === lastSent && pictureSentTo === pictureKey) return true;
+      if (key === lastSent && pictureSentTo === pictureKey && filesSentTo === filesKey) return true;
       if (picture && pictureSentTo !== pictureKey) body.picture = picture;
+      if (files && filesSentTo !== filesKey) Object.assign(body, files);
       try {
         const reply = await fetch(target.endpoint, {
           method: "POST",
@@ -82,6 +102,7 @@ export function createBoardVoice({ fetch }: { fetch: Fetch }) {
         if (!reply.ok) return false;
         lastSent = key;
         if (body.picture) pictureSentTo = pictureKey;
+        if (body.character) filesSentTo = filesKey;
         return true;
       } catch {
         return false;

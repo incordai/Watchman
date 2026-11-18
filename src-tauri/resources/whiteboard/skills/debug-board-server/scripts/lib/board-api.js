@@ -8,6 +8,8 @@
 //   GET  /look.mjs         Watchman's theme and glass from the link's hash (Watchman Whiteboard)
 //   GET  /voice.mjs        how the page shows Watchman's voice character (Watchman Whiteboard)
 //   POST /api/voice        what Watchman's voice says, from Watchman's own window (Watchman Whiteboard, board-voice.js)
+//   GET  /api/voice/character, /api/voice/clip/N   the voice character's files Watchman named, to a page with the
+//                          Token (Watchman Whiteboard, board-voice.js voiceFile)
 //   GET  /api/stream       Server-Sent Events to one page (Token in the query, as EventSource has no headers)
 //                          events: hello, elements, files, role, job, signal, inbox, ping, bye
 //   POST /api/elements     changed elements from a page
@@ -22,7 +24,7 @@ const fs = require("fs");
 const path = require("path");
 const { AppError } = require("./app-error");
 const { sendJson, readBody, parseJsonBody, sameSecret, sendError } = require("./http-util");
-const { checkVoice, voiceOrigin, corsHeaders } = require("./board-voice");
+const { checkVoice, voiceOrigin, corsHeaders, voiceModel, voiceFile } = require("./board-voice");
 
 const PAGE_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
 const MAX_ELEMENTS_BYTES = 8 * 1024 * 1024;
@@ -48,7 +50,8 @@ function contentSecurityPolicy(importMapHash, outside = PAGE_ORIGIN) {
     `style-src 'self' 'unsafe-inline'${from}`,
     `font-src 'self' data:${from}`,
     "img-src 'self' data: blob:",
-    `connect-src 'self'${from}`,
+    // blob: (Watchman Whiteboard): the voice character's textures are read from blob: URLs with fetch() (config-lan.test.js).
+    `connect-src 'self' blob:${from}`,
     `worker-src 'self' blob:${from}`,
     "frame-ancestors 'none'",
     "base-uri 'none'",
@@ -149,6 +152,8 @@ function createBoardApi({
   hub, inbox, token, pageDir, redact, clock, caDer = null, onActivity = () => {}, onPageStale = () => {}, onLibrary = () => {},
 }) {
   const files = loadPageFiles(pageDir);
+  // Watchman Whiteboard: the voice character's files Watchman named last ({ character, clips }, board-voice.js), or null.
+  let voiceFiles = null;
   // pageId -> the open stream of that page. A page that connects again replaces its old stream.
   const streams = new Map();
 
@@ -246,12 +251,31 @@ function createBoardApi({
         return res.end();
       }
       if (req.method !== "POST" || (!allowed && !isSameOrigin(req))) throw new AppError("BadOrigin", 403, "request from another site");
-      const voice = checkVoice(await readPost(req, MAX_VOICE_BYTES));
+      const { character, clips, ...voice } = checkVoice(await readPost(req, MAX_VOICE_BYTES));
       onActivity();
+      // The character's files stay here; the pages hear only which character it is (board-voice.js voiceModel).
+      if (character) {
+        voiceFiles = Object.freeze({ character, clips: Object.freeze(clips) });
+        voice.model = voiceModel(voiceFiles);
+      }
       hub.setVoice(voice);
       return sendJson(res, 200, {});
     }
     if (!isSameOrigin(req)) throw new AppError("BadOrigin", 403, "request from another site");
+    // Watchman Whiteboard: the voice character's .vrm and clips Watchman named (board-voice.js voiceFile), for a page
+    // of this board with the Token; the page draws them (app.js startFigure).
+    if (req.method === "GET" && url.pathname.startsWith("/api/voice/")) {
+      if (!sameSecret(req.headers["x-board-token"], token)) throw new AppError("BadToken", 403, "wrong or missing token");
+      const file = voiceFile(voiceFiles, url.pathname.slice("/api/voice/".length));
+      if (!file) throw new AppError("NotFound", 404, "no such voice file");
+      res.writeHead(200, {
+        "content-type": "application/octet-stream",
+        "content-length": file.size,
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+      });
+      return fs.createReadStream(file.path).on("error", () => res.destroy()).pipe(res);
+    }
     // Watchman Whiteboard: the libraries the page loads, staged in page/vendor (see vendorFile).
     if (req.method === "GET" && url.pathname.startsWith("/vendor/")) {
       const file = vendorFile(pageDir, decodeURIComponent(url.pathname.slice("/vendor/".length)));

@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  IMPORTS, FACADES, ENTRIES, VENDOR_URL, importMap, bareImports, manifest,
+  IMPORTS, FACADES, ENTRIES, VENDOR_URL, PACKAGES, CHARACTER_MODULE, CHARACTER_SOURCE, CHARACTER_PACKAGES, importMap, bareImports, manifest,
   MATH_PACKAGES, PYTHON_PACKAGES, PYODIDE_FILES, pythonWheels, wheelUrl, packageOf, sizeTable,
 } from "./stage-whiteboard-lib.mjs";
 
@@ -30,6 +30,22 @@ test("every import goes to the vendor folder and to a file the stage writes", ()
     assert.ok(written.has(url.slice(VENDOR_URL.length)), `${name} -> ${url} is not written`);
   }
   assert.doesNotMatch(importMap(), /https?:/);
+});
+
+// The owner, 2026-11-17: the board shows the SAME 3-D voice character as Watchman. Its bundle is Watchman's own avatar
+// code with the three.js and three-vrm Watchman uses, at the versions Watchman pins.
+test("the voice character's bundle is Watchman's own character code, with Watchman's three.js and three-vrm", () => {
+  assert.equal(IMPORTS["watchman-character"], `${VENDOR_URL}character.js`);
+  assert.match(ENTRIES.character, new RegExp(`from "${CHARACTER_MODULE}"`));
+  assert.ok(fs.existsSync(path.join(ROOT, CHARACTER_SOURCE)), CHARACTER_SOURCE);
+  const pinned = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).dependencies;
+  for (const name of CHARACTER_PACKAGES) {
+    assert.ok(PACKAGES.includes(name), `${name} is in the manifest's versions`);
+    assert.match(pinned[name], /^\d+\.\d+\.\d+$/, `${name} is pinned`);
+  }
+  // Every library the character's code imports is one of them.
+  const source = fs.readFileSync(path.join(ROOT, CHARACTER_SOURCE), "utf8");
+  for (const name of bareImports(source)) assert.ok(CHARACTER_PACKAGES.includes(packageOf(name)), name);
 });
 
 test("the Excalidraw facade gives the page each name it imports", () => {

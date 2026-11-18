@@ -72,6 +72,18 @@ test("with the libraries staged locally the page loads nothing from another site
   assert.doesNotMatch(csp, /https?:\/\//);
 });
 
+// Watchman Whiteboard: the voice character's textures (seen in headless Chrome, 2026-11-17, as in Watchman's own window
+// on 2026-10-30, src/features/voice/ui/avatar/vrmCsp.test.ts): GLTFLoader hands a .vrm's embedded textures to
+// ImageBitmapLoader as blob: URLs, read with fetch(), which falls under connect-src; refused, three-vrm fails with
+// "Cannot set properties of undefined (setting 'colorSpace')". A blob: URL addresses only data already in the page.
+test("the page may read its own blob: URLs, so the voice character's textures load, and nothing wider", () => {
+  for (const outside of ["", "https://esm.sh"]) {
+    const connect = contentSecurityPolicy("HASH", outside).split(";").map((part) => part.trim()).find((part) => part.startsWith("connect-src "));
+    assert.ok(connect.split(/\s+/).includes("blob:"), connect);
+    assert.doesNotMatch(connect, /\*|data:|https: /);
+  }
+});
+
 test("a staged page swaps its import map and the Excalidraw stylesheet for the local ones", () => {
   const html = [
     '<link rel="stylesheet" href="https://esm.sh/@excalidraw/excalidraw@0.18.1/dist/prod/index.css">',
