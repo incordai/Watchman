@@ -128,10 +128,6 @@ const BUSY_RETRY_SECONDS = 5;
  * carries detail, such as the real token count of a prompt that is too long.
  */
 async function refusal(response: Response): Promise<Error> {
-  if (response.status === 404) {
-    // An engine from before the chat route: it reports the model but cannot answer with it.
-    return new Error("This Incord Memory is too old to chat with Incord Mini. Update Incord Memory, then try again.");
-  }
   const text = await response.text().catch(() => "");
   let message = "";
   let code: unknown = null;
@@ -141,6 +137,11 @@ async function refusal(response: Response): Promise<Error> {
     code = record(error).code ?? null;
   } catch {
     message = text.length <= 300 ? text.trim() : "";
+  }
+  // A 404 with no error code is an engine from before the chat route: it reports the model but cannot answer
+  // with it. The engine's own 404s carry a code (model_not_found, model_not_available) and are read as such.
+  if (response.status === 404 && code === null) {
+    return new Error("This Incord Memory is too old to chat with Incord Mini. Update Incord Memory, then try again.");
   }
   const after = Number(response.headers.get("retry-after"));
   return explained(code, message, `The local model couldn't answer (${response.status})`, after);
@@ -160,6 +161,9 @@ function explained(code: unknown, message: string, fallback: string, retryAfter 
       );
     case "model_unavailable":
       return new Error(`Incord Mini isn't available right now${detail}.`);
+    // The engine's model_not_available (the owner, 2026-11-18): this computer has no local model, and the engine says why.
+    case "model_not_available":
+      return new Error(`Incord Mini isn't available on this computer${detail}. Pick Claude, Codex or agy for this chat.`);
     case "timeout":
       return new Error(TIMEOUT_MESSAGE);
     default:

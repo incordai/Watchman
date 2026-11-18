@@ -276,6 +276,16 @@ describe("a reply from Incord Mini", () => {
     await expect(runLocalTextPrompt({ cwd: "", prompt: "x" })).rejects.toThrow("didn't finish within 5 minutes");
   });
 
+  // The owner, 2026-11-18: a computer with no local model is told so, with the engine's reason, not an error.
+  it("says the model is not on this computer, and why", async () => {
+    engineAnswering(404, {
+      error: { message: "the local language model needs 10 GB of memory and this computer has 8 GB", type: "invalid_request_error", code: "model_not_available" },
+    });
+    await expect(runLocalTextPrompt({ cwd: "", prompt: "x" })).rejects.toThrow(
+      "Incord Mini isn't available on this computer: the local language model needs 10 GB of memory and this computer has 8 GB. Pick Claude, Codex or agy for this chat.",
+    );
+  });
+
   it("keeps the engine's words for a plain bad request", async () => {
     engineAnswering(400, {
       error: { message: "tool messages are not supported", type: "invalid_request_error", code: null },
