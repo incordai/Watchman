@@ -40,11 +40,22 @@ export function defaultRoleChoice(role: OrchestratorRole, installed: readonly Ha
   for (const name of config.prefer[role] ?? []) {
     const harness = name as HarnessId;
     if (!installed.includes(harness)) continue;
-    const row = config[name]?.[role];
-    if (!row) continue;
-    return { harness, model: tierModel(harness, row.model), effort: cleanEffort(row.effort) };
+    const choice = roleDefaultFor(role, harness);
+    if (choice) return choice;
   }
   return null;
+}
+
+/** The agents a role can run on: those the config names for it, in its `prefer` order. */
+export function roleAgents(role: OrchestratorRole): HarnessId[] {
+  return (config.prefer[role] ?? []).filter((name) => Boolean(config[name]?.[role])).map((name) => name as HarnessId);
+}
+
+/** `role`'s default on `harness` (when the owner picks that agent for it), or null where the config has none. */
+export function roleDefaultFor(role: OrchestratorRole, harness: HarnessId): RoleChoice | null {
+  const row = config[harness]?.[role];
+  if (!row) return null;
+  return { harness, model: tierModel(harness, row.model), effort: cleanEffort(row.effort) };
 }
 
 const KEY = "watchman.orchestratorRoles";

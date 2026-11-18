@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it } from "vitest";
-import { defaultRoleChoice, roleChoice, roleChoices, saveRoleChoice } from "./orchestratorRoles";
+import { defaultRoleChoice, roleAgents, roleChoice, roleChoices, roleDefaultFor, saveRoleChoice } from "./orchestratorRoles";
 
 // The orchestrator's roles (the owner, 2026-11-17, docs/Watchman Orchestrator design, question 1): a default model per
 // role from the agents the owner has, from `memory-engine.json` `watchman.orchestrator_roles`, and the owner's own
@@ -45,6 +45,12 @@ describe("orchestrator roles", () => {
     expect(roleChoice("builder", ["claude"])?.harness).toBe("claude");
     saveRoleChoice("builder", null);
     expect(roleChoice("builder", ["claude", "codex"])?.harness).toBe("claude");
+  });
+
+  it("each role can run on the agents the config names for it, and has a default on each", () => {
+    expect(roleAgents("planner")).toEqual(["claude", "codex", "antigravity"]);
+    expect(roleDefaultFor("reader", "claude")).toEqual({ harness: "claude", model: "haiku", effort: "high" });
+    expect(roleDefaultFor("builder", "cursor")).toBeNull();
   });
 
   it("a stored value it cannot read leaves the defaults standing", () => {

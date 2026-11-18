@@ -40,6 +40,7 @@ import {
   type SubagentLimit,
 } from "../model/subagentLimit";
 import { Group, Row, Segmented, Select, Toggle } from "./settingsControls";
+import { OrchestratorRoles } from "./OrchestratorRolesSettings";
 import { TOOLS_NOT_REACHED } from "../../agent-app/model/agentTools";
 import { cacheLifetimeCoverage } from "../../sessions/model/cacheGuard";
 
@@ -318,6 +319,7 @@ function OrchestratorSetting() {
           }}
         />
       </Row>
+      <OrchestratorRoles />
     </Group>
   );
 }
