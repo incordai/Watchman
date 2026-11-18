@@ -83,13 +83,14 @@ function engineModels(state: AuditState) {
   const { settings, resolved } = state;
   const auditor = engineChoice(resolved?.agent ?? settings.agent, resolved?.model ?? settings.audit_model);
   const checkerName = resolved?.checkerModel || settings.coder_model;
+  const modelSettings: Record<string, string> = settings.effort ? { effort: settings.effort } : {};
   return {
     harness: auditor.harness,
     model: auditor.model,
     checkerModel: checkerName ? engineChoice(engineAgent(auditor.harness), checkerName).model : auditor.model,
     auto: settings.audit_model.trim() === "",
     checkerAuto: settings.coder_model.trim() === "",
-    modelSettings: settings.effort ? { effort: settings.effort } : {},
+    modelSettings,
   };
 }
 
