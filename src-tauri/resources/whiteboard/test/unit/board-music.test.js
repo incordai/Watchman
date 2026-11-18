@@ -40,6 +40,13 @@ test("Twinkle Twinkle: notes climb the staff, half notes are hollow, a bar line 
   assert.ok(byId(skeletons, "u1-bar1") && byId(skeletons, "u1-bar2"), "two full bars");
   assert.equal(byId(skeletons, "u1-n7-lyric").text, "star");
   assert.match(summary, /^treble clef, 4\/4, 7 notes, 2 full bars: C4\/4 C4\/4 G4\/4/);
+  // Seen in Chrome: the clef as a text character (U+1D11E) showed as an empty box; it is drawn as lines, which every
+  // font shows.
+  const clef = byId(skeletons, "u1-clef");
+  assert.equal(clef.type, "line");
+  assert.ok(clef.points.length >= 12, "a curve, not a stroke");
+  const ys = clef.points.map((p) => clef.y + p[1]);
+  assert.ok(Math.max(...ys) - Math.min(...ys) > 5 * 12, "the treble clef reaches above and below the staff");
 });
 
 test("eighths have flags, sharps and flats are written, dotted notes and rests count in the bar", () => {
@@ -52,6 +59,15 @@ test("eighths have flags, sharps and flats are written, dotted notes and rests c
   assert.equal(byId(skeletons, "u2-n2-acc").text, "♭");
   assert.ok(byId(skeletons, "u2-n5-dot"));
   assert.match(summary, /bass clef, 3\/4, 5 notes, 2 full bars/);
+  assert.equal(byId(skeletons, "u2-clef").type, "line");
+  // Rests are drawn too (seen in Chrome: the rest characters showed as empty boxes).
+  assert.equal(byId(skeletons, "u2-n3").type, "line", "a quarter rest is a zigzag");
+  const rests = buildMusic({ notes: [1, 2, 8, 16].map((duration) => ({ pitch: "rest", duration })) }, "u4").skeletons;
+  assertDrawable(rests, "u4");
+  assert.deepEqual(["u4-n1", "u4-n2", "u4-n3", "u4-n4"].map((rid) => byId(rests, rid).type), ["rectangle", "rectangle", "line", "line"]);
+  assert.ok(byId(rests, "u4-n4-restdot2"), "a sixteenth rest has two dots");
+  assert.equal(rests.some((s) => s.type === "text" && /[\u{1D100}-\u{1D1FF}]/u.test(s.text)), false, "no music character a font may lack");
+  assert.ok(byId(skeletons, "u2-clef-dot1") && byId(skeletons, "u2-clef-dot2"), "the bass clef's two dots");
 });
 
 test("bad music is refused with the note named, and nothing is drawn", () => {
