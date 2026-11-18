@@ -40,8 +40,18 @@ describe("engine notices shown as toasts", () => {
     expect(notice?.body).toContain("Commit or stash");
   });
 
+  // The live test, 2026-11-18: titles fell back to an agent's model and a stopped job was only logged.
+  it("shows a stopped background job and the local model's fallback, silently", () => {
+    expect(engineNotice({ kind: "job_failure", id: 1, title: "Conversation titles paused" })).toMatchObject({
+      id: "job-failure:1:1",
+      title: "Conversation titles paused",
+      speak: false,
+    });
+    expect(engineNotice({ kind: "local_model_fallback", id: 2 })).toMatchObject({ title: "Titles use an agent's model", speak: false });
+  });
+
   it("shows no other kind here", () => {
-    expect(engineNotice({ kind: "job_failure", id: 1 })).toBeNull();
+    expect(engineNotice({ kind: "model_failover", id: 1 })).toBeNull();
     expect(engineNotice({ id: 1 })).toBeNull();
   });
 });

@@ -28,6 +28,10 @@ const SHOWN: Record<string, { prefix: string; title: string; speak: boolean }> =
   // An Insi run that did not happen or failed, with why and what to do (engine `guard/insi_runner.rs` run_notice;
   // the live test, 2026-11-18: a refusal for uncommitted changes was only in the engine's log).
   insi_run: { prefix: "insi-run", title: "Insi did not run", speak: false },
+  // A background job that stopped (titles paused, the auditor failing): shown, never only logged (2026-11-18).
+  job_failure: { prefix: "job-failure", title: "A background job stopped", speak: false },
+  // Titles written by an agent's model because the local model cannot run here (engine `models/title_job.rs`).
+  local_model_fallback: { prefix: "local-model", title: "Titles use an agent's model", speak: false },
 };
 
 /** The toast for engine notification `note`, or null for a kind Watchman does not show here. */
