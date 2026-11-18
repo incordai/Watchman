@@ -31,7 +31,9 @@ import {
 const h = React.createElement;
 const FLUSH_MS = 150;
 const RETRY_MS = 1000;
-const ANSWER_COLOR = "#1971c2";
+// The agent's ink: Watchman's clay (the owner, 2026-11-17; it was blue). The same as scripts/lib/agent-ink.js
+// AGENT_INK, which this browser module cannot load: change both together.
+const ANSWER_COLOR = "#d97757";
 const ANSWER_FONT_SIZE = 20;
 const ANSWER_MARK = "answer";
 const CLAUDE_MARK = "claudeItem";
@@ -69,6 +71,9 @@ const GLYPH = Object.freeze({
   unlink: '<path d="M13.2 4.8 A4.5 4.5 0 0 1 19.6 11.2 L18 12.8"/><path d="M10.8 19.2 A4.5 4.5 0 0 1 4.4 12.8 L6 11.2"/><path d="M3 3 L21 21"/>',
   qr: '<rect x="3.5" y="3.5" width="6" height="6" rx="1"/><rect x="14.5" y="3.5" width="6" height="6" rx="1"/><rect x="3.5" y="14.5" width="6" height="6" rx="1"/><path d="M14.5 14.5 H17 M20.5 14.5 V17 M14.5 20.5 H20.5 M17.5 17.5 H17.6"/>',
   fold: '<path d="M6 17 H18"/>',
+  // The drawing tools' fold button (ToolsToggle): a pencil while folded, a chevron to fold them away.
+  tools: '<path d="M15.5 4.5 L19.5 8.5 L8.5 19.5 H4.5 V15.5 Z"/><path d="M13 7 L17 11"/>',
+  collapse: '<path d="M6 15 L12 9 L18 15"/>',
 });
 const CONNECTION_TEXT = Object.freeze({
   leader: "Watchman Whiteboard: connected (this page writes the agent's answers)",
@@ -1830,6 +1835,40 @@ function Palette() {
       h(Glyph, { name: "fold" })));
 }
 
+// ---- Watchman Whiteboard: the drawing tools at the right, folded (the owner, 2026-11-17) ----
+// Excalidraw's toolbar (hand, select, shapes, pen, text…) left the top of the board: it is a column at the right,
+// under the Library button, where the palette was, and starts folded, since an agent draws most boards. This button,
+// under Library, shows and folds it; index.html places the toolbar under the button (`.App-toolbar-container`) and
+// hides it while `html.wb-tools-folded` is set. Rendered by App. The keyboard shortcuts work either way. A folded or
+// open choice is remembered per viewer (browser storage, a convenience only: it may be missing, and folded is the
+// default then). The phone layout keeps Excalidraw's own toolbar at the bottom (index.html), so no button there.
+const TOOLS_FOLDED_KEY = "watchman-whiteboard.toolsFolded";
+
+function readToolsFolded() {
+  try {
+    return window.localStorage.getItem(TOOLS_FOLDED_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+function ToolsToggle() {
+  const [folded, setFolded] = React.useState(readToolsFolded);
+  React.useEffect(() => {
+    document.documentElement.classList.toggle("wb-tools-folded", folded);
+    try {
+      window.localStorage.setItem(TOOLS_FOLDED_KEY, folded ? "1" : "0");
+    } catch {
+      // No storage here (a private window): the choice lasts until the page closes.
+    }
+  }, [folded]);
+  const text = folded ? "Show the drawing tools" : "Fold the drawing tools";
+  return h("button", {
+    type: "button", className: folded ? "wbt" : "wbt wbt-open", title: text, "aria-label": text,
+    "aria-expanded": !folded, onClick: () => setFolded(!folded),
+  }, h(Glyph, { name: folded ? "tools" : "collapse" }));
+}
+
 // ---- Watchman Whiteboard: only Watchman on the page, none of Excalidraw's branding (brand.mjs, ../../../UPSTREAM) ----
 // Our own main menu (Excalidraw's default one has an "Excalidraw links" group) with the useful board actions only.
 function BoardMenu() {
@@ -1933,7 +1972,7 @@ function App() {
     name: "Watchman Whiteboard",
     onLibraryChange,
     ...(shownLook.theme ? { theme: shownLook.theme } : {}),
-  }, h(BoardMenu), h(BoardWelcome)), h(VoiceLayer));
+  }, h(BoardMenu), h(BoardWelcome)), h(ToolsToggle), h(VoiceLayer));
 }
 
 window.addEventListener("keydown", onKeyDown, true);

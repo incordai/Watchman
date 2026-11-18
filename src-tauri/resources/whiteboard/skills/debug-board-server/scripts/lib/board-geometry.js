@@ -10,6 +10,7 @@
 
 const { AppError } = require("./app-error");
 const { niceTicks } = require("./board-plot");
+const { AGENT_INK } = require("./agent-ink");
 
 const TYPES = Object.freeze([
   "point", "midpoint", "intersection", "foot", "segment", "line", "ray", "vector", "polygon", "circle", "circumcircle", "incircle",
@@ -21,7 +22,8 @@ const VIEW = Object.freeze({ width: 560, height: 420, margin: 36 });
 const NAMED = Object.freeze({
   blue: "#1971c2", red: "#e03131", green: "#2f9e44", orange: "#f08c00", violet: "#9c36b5", cyan: "#0c8599", gray: "#495057", black: "#1e1e1e",
 });
-const LINE_COLOR = "#1971c2";
+// Lines in the agent's ink unless the agent names a colour (agent-ink.js).
+const LINE_COLOR = AGENT_INK;
 const POINT_COLOR = "#1e1e1e";
 const MEASURE_COLOR = "#495057";
 const EPS = 1e-9;

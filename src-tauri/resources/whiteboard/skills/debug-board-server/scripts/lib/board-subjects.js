@@ -10,11 +10,13 @@
 // Pure; errors are AppError InvalidSubject (400) naming the field. Called by talk-on-board's mcp.js.
 
 const { AppError } = require("./app-error");
+const { AGENT_INK, AGENT_FILL } = require("./agent-ink");
 
 const INK = "#1e1e1e";
-const LINE = "#1971c2";
+// The agent's ink and its pale fill (agent-ink.js).
+const LINE = AGENT_INK;
 const SOFT = "#495057";
-const FILL = "#e7f5ff";
+const FILL = AGENT_FILL;
 const MAX_ITEMS = 40;
 
 // @purity pure

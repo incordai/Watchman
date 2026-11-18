@@ -82,8 +82,9 @@ test("draw_math checks each step, draws PNG steps with ids, read_board shows the
     });
     const job = await page.answer("math", (j) => ({ ok: true, elements: mathElements(j, fileIds), files: fileIds.map(pngFile) }));
     assert.deepEqual(job.steps.map((s) => s.id), ["m1-s1", "m1-s2", "m1-s3"]);
+    // In the agent's ink, Watchman's clay (scripts/lib/agent-ink.js).
     for (const step of job.steps) {
-      assert.match(step.svg, /^<svg color="#1971c2"/);
+      assert.match(step.svg, /^<svg color="#d97757"/);
       assert.ok(step.width > 0 && step.height > 0);
     }
     assert.deepEqual(job.steps.map((s) => s.note), ["start", null, null]);
@@ -104,7 +105,7 @@ test("draw_math checks each step, draws PNG steps with ids, read_board shows the
       return { ok: true, elements: [element], files: [pngFile("mathfile0009")] };
     });
     assert.equal(edit.changes[0].tex, "2x = 7 - 3");
-    assert.match(edit.changes[0].svg, /^<svg color="#1971c2"/);
+    assert.match(edit.changes[0].svg, /^<svg color="#d97757"/);
     assert.match(textOf(await editing), /^ok op=\d+ kind=edit ids=1$/);
     assert.match(textOf(await mcp.tool("read_board", {})), /\nm1-s2\timage\t2x = 7 - 3(\n|$)/);
 
