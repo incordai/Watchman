@@ -399,6 +399,13 @@ export const insiRunBody = (folder: string) => ({ folder });
 export const runInsiNow = async (folder: string) =>
   record(await engineJson(ENGINE_API.settings.insiRun, { json: insiRunBody(folder) }));
 
-export const fetchAudit = async () => parseAudit(await engineJson(ENGINE_API.settings.audit));
+/**
+ * The auditor's settings, and what it runs on: for `folder`'s project when given (automatic follows the agent that
+ * project's sessions run, engine `audit::auditor_now_in`), else this machine's default choice.
+ */
+export const fetchAudit = async (folder?: string) =>
+  parseAudit(
+    await engineJson(folder ? `${ENGINE_API.settings.audit}?cwd=${encodeURIComponent(folder)}` : ENGINE_API.settings.audit),
+  );
 export const saveAudit = async (settings: AuditSettings) =>
   parseAudit(await engineJson(ENGINE_API.settings.audit, { json: auditBody(settings) }));

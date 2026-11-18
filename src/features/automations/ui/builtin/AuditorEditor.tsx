@@ -104,7 +104,7 @@ function modelNote(draft: Draft, engine: AuditState | null): string {
   const auditor = !draft.auto
     ? `Your choice: ${name(draft.model)}.`
     : engineAuto
-      ? `Automatic: the engine runs ${name(draft.model)}, the strongest installed agent's top model.`
+      ? `Automatic: the engine runs ${name(draft.model)}, the top model of the agent you work with in this project (or of the strongest one installed).`
       : "Automatic: the engine picks the model when you save.";
   const checker = draft.checkerAuto
     ? "The checker runs the auditor's model."
@@ -167,7 +167,8 @@ export function AuditorEditor({
 
   useEffect(() => {
     let alive = true;
-    fetchAudit()
+    // For this project: automatic follows the agent its sessions run (engine `audit::auditor_now_in`).
+    fetchAudit(folder ?? undefined)
       .then((state) => {
         if (!alive) return;
         // The engine is the one source for the models and the shared settings, for a new project too.
@@ -266,7 +267,7 @@ export function AuditorEditor({
         trigger: auditTriggerLabel(next.settings.cadence),
       });
       // What the engine now runs on: an automatic choice resolves only there.
-      const after = await fetchAudit();
+      const after = await fetchAudit(stored);
       setEngine(after);
       const saved = {
         ...draft,
