@@ -1234,7 +1234,7 @@ export function useOrchestrationHost(input: OrchestrationHostInput) {
           })!;
           // Save the edited card before anything can execute.
           await upsertSession(starting);
-          await orchestrator.startApproved(leadId, blockId, proposal);
+          await orchestrator.startApproved(leadId, proposal);
           updateOrchestrationCard(leadId, blockId, {
             ...proposal,
             status: "approved",

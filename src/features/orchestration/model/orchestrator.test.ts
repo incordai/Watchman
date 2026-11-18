@@ -1,19 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 import type { EngineOrchestrator } from "../engine/engineOrchestrator";
-import type { Orchestrator } from "./orchestration";
 import type { OrchestrationProposal } from "./orchestrationPlan";
 import type { OrchestrationRun } from "./orchestrationState";
 import { OrchestratorRouter } from "./orchestrator";
 
-const run = (leadId: string, engine?: boolean) =>
-  ({
-    leadId,
-    status: "active",
-    tasks: [{ id: "t", sessionId: `${leadId}-worker` }],
-    ...(engine ? { engine: { runId: "r", project: "/repo", envelope: "" } } : {}),
-  }) as unknown as OrchestrationRun;
+// The one orchestrator is the engine's (the owner, 2026-11-18): the router sends every call there. Replaces the tests
+// of the router between Watchman's own orchestrator and the engine's, removed with the former.
 
-function side(runs: OrchestrationRun[]) {
+const run = (leadId: string) =>
+  ({ leadId, status: "active", tasks: [{ id: "t", sessionId: `${leadId}-worker` }], engine: { runId: "r", project: "/repo", envelope: "" } }) as unknown as OrchestrationRun;
+
+function engine(runs: OrchestrationRun[]) {
   let listener = () => {};
   return {
     runs,
@@ -26,7 +23,6 @@ function side(runs: OrchestrationRun[]) {
     forSession: (id: string) => runs.find((r) => r.leadId === id || r.tasks.some((t) => t.sessionId === id)),
     changed: () => listener(),
     startApproved: vi.fn(async () => {}),
-    start: vi.fn(async () => {}),
     resume: vi.fn(async () => {}),
     handle: vi.fn(async () => "handled"),
     cancelTask: vi.fn(async () => {}),
@@ -34,56 +30,44 @@ function side(runs: OrchestrationRun[]) {
   };
 }
 
-describe("one Orchestrator for local and engine runs", () => {
-  it("sends each run's calls to the side that has it", async () => {
-    const local = side([run("local-lead")]);
-    const engine = side([run("engine-lead", true)]);
-    const router = new OrchestratorRouter(local as unknown as Orchestrator, engine as unknown as EngineOrchestrator);
-    await router.handle("engine-lead", "q", "list", {});
-    await router.handle("local-lead", "q", "list", {});
-    expect(engine.handle).toHaveBeenCalledWith("engine-lead", "q", "list", {});
-    expect(local.handle).toHaveBeenCalledWith("local-lead", "q", "list", {});
-    // A worker belongs to its lead's side.
-    await router.cancelTask("engine-lead-worker", "t");
-    expect(engine.cancelTask).toHaveBeenCalled();
-    // Resume of an engine run is the engine's resume.
-    await router.start("engine-lead", ["codex"], 2);
-    expect(engine.resume).toHaveBeenCalledWith("engine-lead", 2);
-    expect(local.start).not.toHaveBeenCalled();
+describe("the one orchestrator, the engine's", () => {
+  it("sends every call to the engine, a worker's included, and resumes with the engine's resume", async () => {
+    const e = engine([run("lead")]);
+    const router = new OrchestratorRouter(e as unknown as EngineOrchestrator);
+    expect(await router.handle("lead", "q", "list", {})).toBe("handled");
+    await router.cancelTask("lead-worker", "t");
+    expect(e.cancelTask).toHaveBeenCalledWith("lead-worker", "t");
+    await router.start("lead", 2);
+    expect(e.resume).toHaveBeenCalledWith("lead", 2);
   });
 
-  it("starts a card on the side that planned it", async () => {
-    const local = side([]);
-    const engine = side([]);
-    const router = new OrchestratorRouter(local as unknown as Orchestrator, engine as unknown as EngineOrchestrator);
+  it("starts only a card the engine planned, and says why otherwise", async () => {
+    const e = engine([]);
+    const router = new OrchestratorRouter(e as unknown as EngineOrchestrator);
     const card = { status: "ready" } as OrchestrationProposal;
-    await router.startApproved("lead", "b1", card);
-    expect(local.startApproved).toHaveBeenCalledWith("lead", "b1", card);
+    await expect(router.startApproved("lead", card)).rejects.toThrow("not planned by the memory engine");
     const planned = { ...card, engine: { proposalId: "p1", project: "/repo" } };
-    await router.startApproved("lead", "b2", planned);
-    expect(engine.startApproved).toHaveBeenCalledWith("lead", planned);
+    await router.startApproved("lead", planned);
+    expect(e.startApproved).toHaveBeenCalledWith("lead", planned);
+    await expect(router.start("nobody", 2)).rejects.toThrow("no orchestration run to resume");
   });
 
-  it("shows both sides' runs as one list that changes only when a side does", () => {
-    const local = side([run("a")]);
-    const engine = side([run("b", true)]);
-    const router = new OrchestratorRouter(local as unknown as Orchestrator, engine as unknown as EngineOrchestrator);
-    const first = router.snapshot();
-    expect(first.map((r) => r.leadId)).toEqual(["a", "b"]);
-    expect(router.snapshot()).toBe(first);
+  it("shows the engine's runs, and tells a listener when they change", () => {
+    const e = engine([run("a")]);
+    const router = new OrchestratorRouter(e as unknown as EngineOrchestrator);
+    expect(router.snapshot().map((r) => r.leadId)).toEqual(["a"]);
     const heard = vi.fn();
     router.subscribe(heard);
-    engine.runs.push(run("c", true));
-    engine.changed();
+    e.runs.push(run("b"));
+    e.changed();
     expect(heard).toHaveBeenCalledOnce();
-    expect(router.snapshot().map((r) => r.leadId)).toEqual(["a", "b", "c"]);
+    expect(router.snapshot().map((r) => r.leadId)).toEqual(["a", "b"]);
   });
 
-  it("asks both sides whether a checkout is taken", () => {
-    const local = side([]);
-    const engine = side([]);
-    engine.submissionError.mockReturnValueOnce("This checkout has an active orchestrator.");
-    const router = new OrchestratorRouter(local as unknown as Orchestrator, engine as unknown as EngineOrchestrator);
+  it("asks the engine whether a checkout is taken", () => {
+    const e = engine([]);
+    e.submissionError.mockReturnValueOnce("This checkout has an active orchestrator.");
+    const router = new OrchestratorRouter(e as unknown as EngineOrchestrator);
     expect(router.submissionError("other")).toBe("This checkout has an active orchestrator.");
   });
 });

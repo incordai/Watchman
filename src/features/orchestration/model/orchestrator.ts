@@ -1,122 +1,80 @@
 import type { HarnessEvent } from "../../../integrations/harness/core/types";
-import type { HarnessId } from "../../sessions/model/session";
 import { EngineOrchestrator } from "../engine/engineOrchestrator";
-import {
-  Orchestrator,
-  type OrchestrationHost,
-} from "./orchestration";
-import type { OrchestrationChoice, OrchestrationProposal } from "./orchestrationPlan";
-import type { OrchestrationRun, OrchestrationTask } from "./orchestrationState";
+import type { OrchestrationHost } from "./orchestration";
+import type { OrchestrationProposal } from "./orchestrationPlan";
+import type { OrchestrationRun } from "./orchestrationState";
 
 /**
- * The app's one Orchestrator. A run is either local (`Orchestrator`,
- * `orchestration.ts`: Watchman plans, schedules and decides) or the engine's
- * (`EngineOrchestrator`, `engine/engineOrchestrator.ts`: the memory engine
- * decides and Watchman executes), and each call goes to the one that has the
- * run. A new run is the engine's when its card was planned there
- * (`OrchestrationProposal.engine`, set by `engine/engineProposal.ts`).
+ * The app's one Orchestrator: the memory engine's (the owner, 2026-11-18: one orchestration, in Inmem). The engine
+ * plans, schedules and decides; Watchman executes through `engine/engineOrchestrator.ts`. There is no client-side
+ * orchestrator any more, so every call goes to the engine's.
  *
  * Imported as `orchestrator` by App.tsx, SessionPane, OrchestrationPreview,
  * OrchestrationSidebarAgents and sessionRemoval.
  */
 export class OrchestratorRouter {
-  private merged: OrchestrationRun[] = [];
-  private listeners = new Set<() => void>();
-
-  constructor(
-    readonly local: Orchestrator,
-    readonly engine: EngineOrchestrator,
-  ) {
-    local.subscribe(this.changed);
-    engine.subscribe(this.changed);
-    this.merged = [...local.snapshot(), ...engine.snapshot()];
-  }
-
-  private changed = () => {
-    this.merged = [...this.local.snapshot(), ...this.engine.snapshot()];
-    for (const listener of this.listeners) listener();
-  };
-
-  /** The implementation holding `id`'s run (its lead or one of its workers). */
-  private of(id: string): Orchestrator | EngineOrchestrator {
-    return this.engine.forSession(id) ? this.engine : this.local;
-  }
+  constructor(readonly engine: EngineOrchestrator) {}
 
   bind(host: OrchestrationHost) {
-    this.local.bind(host);
     this.engine.bind(host);
   }
-  subscribe = (listener: () => void) => {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
-  };
-  snapshot = () => this.merged;
+  subscribe = (listener: () => void) => this.engine.subscribe(listener);
+  snapshot = (): OrchestrationRun[] => this.engine.snapshot();
   run(id: string): OrchestrationRun | undefined {
-    return this.engine.run(id) ?? this.local.run(id);
+    return this.engine.run(id);
   }
   forSession(id: string): OrchestrationRun | undefined {
-    return this.engine.forSession(id) ?? this.local.forSession(id);
+    return this.engine.forSession(id);
   }
   resumeBlocker(leadId: string, checkoutCwd?: string) {
-    return this.of(leadId).resumeBlocker(leadId, checkoutCwd);
+    return this.engine.resumeBlocker(leadId, checkoutCwd);
   }
   resumeLeadBusy(leadId: string) {
-    return this.of(leadId).resumeLeadBusy(leadId);
+    return this.engine.resumeLeadBusy(leadId);
   }
-  /** Each implementation loads only its own kind of saved run. */
   async hydrate(id: string) {
-    await Promise.all([this.local.hydrate(id), this.engine.hydrate(id)]);
+    await this.engine.hydrate(id);
   }
   async recoverUnfinished() {
-    await Promise.all([this.local.recoverUnfinished(), this.engine.recoverUnfinished()]);
+    await this.engine.recoverUnfinished();
   }
-  /** Start, or resume a paused run (the sidebar's Resume). */
-  start(
-    leadId: string,
-    allowedHarnesses: HarnessId[],
-    maxWorkers: number,
-    approved?: { proposalId: string; allowedModels: OrchestrationChoice[]; tasks: OrchestrationTask[] },
-  ) {
-    return this.engine.run(leadId)
-      ? this.engine.resume(leadId, maxWorkers)
-      : this.local.start(leadId, allowedHarnesses, maxWorkers, approved);
+  /** Resume a paused run (the sidebar's Resume). */
+  start(leadId: string, maxWorkers: number) {
+    if (!this.engine.run(leadId)) return Promise.reject(new Error("This session has no orchestration run to resume."));
+    return this.engine.resume(leadId, maxWorkers);
   }
-  startApproved(leadId: string, proposalId: string, proposal: OrchestrationProposal) {
-    return proposal.engine
-      ? this.engine.startApproved(leadId, proposal)
-      : this.local.startApproved(leadId, proposalId, proposal);
+  startApproved(leadId: string, proposal: OrchestrationProposal) {
+    if (!proposal.engine)
+      return Promise.reject(new Error("This card was not planned by the memory engine. Plan it again to start it."));
+    return this.engine.startApproved(leadId, proposal);
   }
-  /** Either kind of run can hold the checkout, so both are asked. */
   submissionError(id: string, managed = false): string | null {
-    return this.local.submissionError(id, managed) ?? this.engine.submissionError(id, managed);
+    return this.engine.submissionError(id, managed);
   }
   prompt(id: string, prompt: string): string {
-    return this.of(id).prompt(id, prompt);
+    return this.engine.prompt(id, prompt);
   }
   handle(leadId: string, requestId: string, action: string, input: Record<string, unknown>) {
-    return this.of(leadId).handle(leadId, requestId, action, input);
+    return this.engine.handle(leadId, requestId, action, input);
   }
   cancelTask(leadId: string, taskId: string) {
-    return this.of(leadId).cancelTask(leadId, taskId);
+    return this.engine.cancelTask(leadId, taskId);
   }
   stopRun(leadId: string) {
-    return this.of(leadId).stopRun(leadId);
+    return this.engine.stopRun(leadId);
   }
   stopForSession(id: string): Promise<void> | null {
-    return this.of(id).stopForSession(id);
+    return this.engine.stopForSession(id);
   }
   deleteSession(id: string, remove: () => Promise<void>): Promise<void> {
-    return this.of(id).deleteSession(id, remove);
+    return this.engine.deleteSession(id, remove);
   }
   sync() {
-    this.local.sync();
     this.engine.sync();
   }
   observe(id: string, event: HarnessEvent) {
-    this.of(id).observe(id, event);
+    this.engine.observe(id, event);
   }
 }
 
-export const orchestrator = new OrchestratorRouter(new Orchestrator(), new EngineOrchestrator());
+export const orchestrator = new OrchestratorRouter(new EngineOrchestrator());

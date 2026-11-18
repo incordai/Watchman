@@ -71,8 +71,8 @@ export type OrchestrationTask = {
   prompt: string;
   files: string[];
   /**
-   * How this module is tested on its own, from the plan (`orchestrationPlan.ts` ProposedTask::test): given to the
-   * worker with its assignment (`workerTurnPrompt`), and the module is complete only when it passes.
+   * How this module is tested on its own, from the plan (`orchestrationPlan.ts` ProposedTask::test): the engine gives it
+   * to the worker with its assignment (Inmem `text.rs` worker_turn_prompt), and the module is complete only when it passes.
    */
   test?: string;
   /** The plan's estimate of this module's model use (ProposedTask::estimate). */

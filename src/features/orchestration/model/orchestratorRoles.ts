@@ -15,8 +15,8 @@ import type { HarnessId } from "../../sessions/model/session";
  * each role takes the first agent of its `prefer` list the owner has. The owner's own choice is kept on this machine
  * (localStorage), as the sub-agent choices are (`providers/model/subagentPrefs.ts`), and always wins while its agent
  * is still installed.
- * Read by the Orchestrator settings section (`ui/OrchestratorRolesSection.tsx`) and the planning prompt
- * (`orchestrationPlan.ts` `orchestrationPlanningPrompt`).
+ * Read by the Orchestrator settings section (`settings/ui/OrchestratorRolesSettings.tsx`) and the card's settings
+ * (`orchestrationCatalog.ts`), which send the builder and reader to the engine's planner (Inmem `plan.rs` roles_rule).
  */
 
 export type OrchestratorRole = "planner" | "builder" | "reader";

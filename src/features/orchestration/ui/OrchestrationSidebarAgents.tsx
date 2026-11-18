@@ -298,11 +298,7 @@ export function OrchestrationSidebarAgents({
               }
               onClick={() =>
                 void perform(() =>
-                  orchestrator.start(
-                    leadId,
-                    run.allowedHarnesses,
-                    run.maxWorkers,
-                  ),
+                  orchestrator.start(leadId, run.maxWorkers),
                 )
               }
             >

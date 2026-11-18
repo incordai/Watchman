@@ -110,7 +110,7 @@ import { watchmanToolsInstructions } from "../../features/agent-app/model/agentT
 import { shellPath, type ControlOutcome } from "../../features/orchestration/model/orchestration";
 import { orchestrator } from "../../features/orchestration/model/orchestrator";
 import {
-  completeOrchestrationProposal,
+  failedProposal,
   proposalBlock,
   researchMoreNote,
   withOrchestrationProposal,
@@ -1677,13 +1677,11 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
                       proposalId,
                       completedProposal && !providerFailed && buildSucceeded
                         ? completedProposal
-                        : completeOrchestrationProposal(
+                        : // The engine judged no answer: the turn failed, or the engine could not plan.
+                          failedProposal(
                             proposalDraft,
+                            controlOutcome.error ?? "The lead could not finish planning.",
                             nativeProposalText || proposalText,
-                            providerFailed || !buildSucceeded
-                              ? (controlOutcome.error ??
-                                  "The lead could not finish planning.")
-                              : undefined,
                           ),
                     )
                   : intent === "plan" && !nativePlanSeen && !providerFailed
@@ -1803,10 +1801,9 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
                   ? withOrchestrationProposal(
                       stopped,
                       proposalId,
-                      completeOrchestrationProposal(
+                      failedProposal(
                         proposalDraft,
-                        "",
-                        controlOutcome.error,
+                        controlOutcome.error ?? "The lead could not finish planning.",
                       ),
                     )
                   : stopped;
