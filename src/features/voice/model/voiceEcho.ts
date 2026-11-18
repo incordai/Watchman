@@ -3,7 +3,24 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { normalisePhrase } from "./voiceCommands";
+import { isOwnEcho, matchVoiceCommand, normalisePhrase, type PersonalPhrases } from "./voiceCommands";
+
+/**
+ * What becomes of a phrase heard while the voice speaks, or in the moments after (the owner, 2026-11-18: the AI's own
+ * spoken reply was written into the text input, "it should never do it"). Nothing heard then is typed: a misheard
+ * echo is not the voice's words, so no likeness test can tell it from the owner. In hands-free a voice command still
+ * goes through (the owner stops or steers the voice over it), unless the voice is saying that very command now.
+ * `"command"`: hand it to the command router; `"drop"`: nothing is typed or sent.
+ */
+export function heardOverTheVoice(
+  text: string,
+  handsFree: boolean,
+  sayingNow: string,
+  personal: PersonalPhrases = {},
+): "command" | "drop" {
+  if (!handsFree || isOwnEcho(text, sayingNow)) return "drop";
+  return matchVoiceCommand(text, personal) ? "command" : "drop";
+}
 
 /*
  * What hands-free drops instead of typing (the owner, 2026-11-11): the voice's own words

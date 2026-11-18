@@ -4,7 +4,23 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { describe, expect, it } from "vitest";
-import { isFillerOnly, isVoiceEcho } from "./voiceEcho";
+import { heardOverTheVoice, isFillerOnly, isVoiceEcho } from "./voiceEcho";
+
+// The owner, 2026-11-18: the AI's spoken reply was written into the text input. Over the voice nothing is typed;
+// in hands-free only a command goes through, and not one the voice itself is saying.
+describe("what is heard while the voice speaks", () => {
+  it("types nothing, a misheard echo included", () => {
+    expect(heardOverTheVoice("the build passes on the mac now", false, "The build passed on the Mac now.")).toBe("drop");
+    expect(heardOverTheVoice("so I fixed the timer and the tests", true, "So I fixed the timer, and the tests pass.")).toBe("drop");
+    expect(heardOverTheVoice("please also add a dark mode", true, "")).toBe("drop");
+  });
+
+  it("lets a command through in hands-free, unless the voice is saying it", () => {
+    expect(heardOverTheVoice("stop talking", true, "Here is what I changed in the menu.")).toBe("command");
+    expect(heardOverTheVoice("stop talking", false, "Here is what I changed.")).toBe("drop");
+    expect(heardOverTheVoice("stop talking", true, "If it is too long, say stop talking and I will")).toBe("drop");
+  });
+});
 
 /*
  * What hands-free drops instead of typing (the owner, 2026-11-11): the voice's own words

@@ -41,7 +41,7 @@ import { VoiceMode, keepFocus } from "./VoiceMode";
  * sent then. 1000, was 400 (the owner, 2026-11-11: the voice's tail was typed and sent).
  */
 const SPEECH_TAIL_MS = 1000;
-/** How long after the voice is done a phrase is still checked for being its echo (`isVoiceEcho`). */
+/** How long after the voice is done a phrase heard is still over the voice (`heardOverTheVoice`): never typed. */
 const ECHO_AFTER_MS = 3000;
 
 /** What is said back to a spoken command: hands-free, the owner may not be looking. */
@@ -109,7 +109,7 @@ import {
   subscribeVoicePreferences,
 } from "../model/voicePreferences";
 import { clearError, reportError } from "../../notifications/model/errorNotices";
-import { isVoiceEcho } from "../model/voiceEcho";
+import { heardOverTheVoice, isVoiceEcho } from "../model/voiceEcho";
 import { greetedBefore, greetingLine } from "../model/voiceGreeting";
 import { firstName } from "../model/acknowledgements";
 import { profileSnapshot } from "../../profile/model/userProfile";
@@ -334,12 +334,25 @@ export function VoiceButton({
       {
         onText: (text) => {
           clearError("voice:dictation");
-          // The voice heard back through the microphone, while it speaks or just after: dropped,
-          // never typed and never a send (the owner, 2026-11-11), in hands-free and at the mic alone
-          // (2026-11-17), which now records over the voice too. What the owner says over it is written.
+          // Heard while the voice speaks or just after: NEVER typed and never a send (the owner,
+          // 2026-11-18: the AI's spoken reply was written into the text input; a misheard echo is not
+          // the voice's words, so no likeness test catches it). In hands-free a command still goes
+          // through, so the owner can stop the voice over it (`heardOverTheVoice`).
           const recent = voiceTalking.current || Date.now() - voiceDoneAt.current < ECHO_AFTER_MS;
-          if (recent && isVoiceEcho(text, saidRecently(), wordsBeingSaid())) {
-            appLog("voice.echo_dropped", `chars=${text.length} talking=${voiceTalking.current} mic=${!autoRef.current}`);
+          // A send word alone types nothing: it still queues the send for when the voice is done (2026-11-17).
+          const sendWordOnly = (() => {
+            if (!loadVoicePreferences().spokenSend) return false;
+            const spoken = spokenSend(text);
+            return spoken.send && !spoken.text.trim() && !isOwnEcho(text, wordsBeingSaid());
+          })();
+          if (recent && !sendWordOnly) {
+            const handsFree = voiceModeRef.current && autoRef.current;
+            if (heardOverTheVoice(text, handsFree, wordsBeingSaid(), loadPersonalPhrases()) === "command") {
+              routerRef.current?.heard(text);
+              return;
+            }
+            const echo = isVoiceEcho(text, saidRecently(), wordsBeingSaid());
+            appLog("voice.over_voice_dropped", `chars=${text.length} talking=${voiceTalking.current} mic=${!autoRef.current} echo=${echo}`);
             return;
           }
           if (voiceModeRef.current && autoRef.current) {
@@ -719,7 +732,9 @@ export function VoiceButton({
     : (unavailable ?? "Hands-free voice: talk, it sends when you pause and speaks the answer");
   // Whether a spoken send works now (model/sendLight.ts): the same hold for the mic and hands-free.
   const hold = { stopped: auto && stopped, voiceTalking: sendHold.talking, sendQueued: sendHold.queued };
-  const micLight = sendLight({ on: listening || auto, ...hold });
+  // The mic is speech-to-text alone (the owner, 2026-11-18): it lights only while IT records, never with hands-free
+  // on, so the two icons never show one colour together; the AI's speaking shows on the hands-free waves.
+  const micLight = sendLight({ on: listening && !auto, ...hold });
   const autoLight = sendLight({ on: auto, ...hold });
   const withLight = (label: string, light: SendLight) => (light === "off" ? label : `${label} · ${SEND_LIGHT_LABEL[light]}`);
   const holdLabel = micLight === "wait" || micLight === "queued" ? SEND_LIGHT_LABEL[micLight] : null;
