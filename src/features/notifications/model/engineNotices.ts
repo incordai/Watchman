@@ -25,6 +25,9 @@ const SHOWN: Record<string, { prefix: string; title: string; speak: boolean }> =
   proxy_reply: { prefix: "proxy-reply", title: "Your proxy answered", speak: true },
   project_docs: { prefix: "project-docs", title: "Project documents to write first", speak: false },
   project_added: { prefix: "project-added", title: "A new project's auditor and proxy are off", speak: false },
+  // An Insi run that did not happen or failed, with why and what to do (engine `guard/insi_runner.rs` run_notice;
+  // the live test, 2026-11-18: a refusal for uncommitted changes was only in the engine's log).
+  insi_run: { prefix: "insi-run", title: "Insi did not run", speak: false },
 };
 
 /** The toast for engine notification `note`, or null for a kind Watchman does not show here. */

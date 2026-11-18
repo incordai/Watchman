@@ -28,6 +28,18 @@ describe("engine notices shown as toasts", () => {
     expect(engineNotice({ kind: "project_docs", id: 3 })).toMatchObject({ title: "Project documents to write first", speak: false });
   });
 
+  // The live test, 2026-11-18: Insi's refusal for uncommitted changes was only in the engine's log.
+  it("shows an Insi run that did not happen, with the engine's reason", () => {
+    const notice = engineNotice({
+      kind: "insi_run",
+      id: 9,
+      title: "Insi's run on table-pool failed",
+      body: "failed (0s): needs a clean committed checkout\nCommit or stash the changes in table-pool, then run Insi again.",
+    });
+    expect(notice).toMatchObject({ id: "insi-run:9:1", title: "Insi's run on table-pool failed", speak: false });
+    expect(notice?.body).toContain("Commit or stash");
+  });
+
   it("shows no other kind here", () => {
     expect(engineNotice({ kind: "job_failure", id: 1 })).toBeNull();
     expect(engineNotice({ id: 1 })).toBeNull();
