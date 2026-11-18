@@ -162,22 +162,23 @@ const button = (label: string) => container.querySelector<HTMLButtonElement>(`bu
 // sends right now. Fails if the light does not follow the voice's speaking and the held send
 // (`voiceTalking`, `sendWhenDone`), or shows when the microphone is off.
 describe("the send light on the voice buttons", () => {
+  // SPEC CHANGED 2026-11-18 (the owner: the mic is speech-to-text alone and never shows hands-free's colour): in
+  // hands-free only the waves carry the light; the mic is unlit.
   it("is green, red while the voice speaks, queued after a send word, and green again once it went", async () => {
-    expect(lights()).toEqual(["ready", "ready"]);
+    expect(lights()).toEqual(["ready"]);
     expect(lightLabel()).toBe("");
     await voiceSpeaks(true);
-    expect(lights()).toEqual(["wait", "wait"]);
+    expect(lights()).toEqual(["wait"]);
     expect(lightLabel()).toBe("AI is speaking — wait to send");
     expect(button("End voice mode").title).toContain("AI is speaking — wait to send");
-    await say("check the docs");
     await say("send");
-    expect(lights()).toEqual(["queued", "queued"]);
+    expect(lights()).toEqual(["queued"]);
     expect(lightLabel()).toBe("Will send when the AI stops");
     expect(send).not.toHaveBeenCalled();
     await voiceSpeaks(false);
     await wait(1200);
     expect(send).toHaveBeenCalledTimes(1);
-    expect(lights()).toEqual(["ready", "ready"]);
+    expect(lights()).toEqual(["ready"]);
     expect(lightLabel()).toBe("");
   });
 
@@ -194,33 +195,34 @@ describe("the send light on the voice buttons", () => {
         expect(b.className).not.toMatch(/ring-|outline-|border-(red|emerald)/);
       }
     };
-    expect(icon(mic())).toContain("text-emerald-600");
+    // The mic is unlit in hands-free (SPEC CHANGED 2026-11-18): only the waves are coloured.
+    const unlit = (b: HTMLButtonElement) => expect(icon(b)).not.toMatch(/text-(emerald|red)-600/);
+    unlit(mic());
     expect(icon(waves())).toContain("text-emerald-600");
     expect(mic().children).toHaveLength(1);
     expect(waves().children).toHaveLength(1);
     noBox();
 
     await voiceSpeaks(true);
-    expect(icon(mic())).toContain("text-red-600");
-    expect(icon(mic())).toContain("dark:text-red-500");
-    expect(icon(mic())).toContain("motion-safe:animate-pulse");
-    expect(icon(mic()).replace(/motion-safe:animate-pulse/g, "")).not.toContain("animate");
+    unlit(mic());
     expect(icon(waves())).toContain("text-red-600");
+    expect(icon(waves())).toContain("dark:text-red-500");
     expect(icon(waves())).toContain("voice-waves-moving");
     expect(mic().children).toHaveLength(1);
     expect(waves().children).toHaveLength(1);
     noBox();
 
     await say("send");
-    expect(icon(mic())).toContain("text-red-600");
-    expect(mic().querySelector("[data-send-queued]")).not.toBeNull();
+    unlit(mic());
+    expect(mic().querySelector("[data-send-queued]")).toBeNull();
     expect(waves().querySelector("[data-send-queued]")).not.toBeNull();
     noBox();
 
     await voiceSpeaks(false);
     await wait(1200);
-    expect(icon(mic())).toContain("text-emerald-600");
-    expect(mic().querySelector("[data-send-queued]")).toBeNull();
+    unlit(mic());
+    expect(icon(waves())).toContain("text-emerald-600");
+    expect(waves().querySelector("[data-send-queued]")).toBeNull();
   });
 
   // The owner, 2026-11-17, for the mic too: record while the AI speaks, send only once it stops.
@@ -235,8 +237,10 @@ describe("the send light on the voice buttons", () => {
     await voiceSpeaks(true);
     expect(lights()).toEqual(["wait"]);
     expect(lightLabel()).toBe("AI is speaking — wait to send");
+    // SPEC CHANGED 2026-11-18 (the owner: the AI's spoken reply was typed into the input, "it should never do
+    // it"): words heard over the voice are not typed; a send word alone still queues the send.
     await say("fix the parser");
-    expect(written()).toEqual(["fix the parser"]);
+    expect(written()).toEqual([]);
     await say("send");
     expect(send).not.toHaveBeenCalled();
     expect(lights()).toEqual(["queued"]);
@@ -294,29 +298,20 @@ describe("the send light on the voice buttons", () => {
 });
 
 describe("the owner talking while the voice speaks", () => {
-  it("writes the owner's words, sends nothing meanwhile, and sends once the voice is done", async () => {
+  // SPEC CHANGED 2026-11-18 (the owner: the AI's spoken reply was typed into the input, "it should never do it"):
+  // nothing heard over the voice is typed, so nothing is sent from it either, with the pause on.
+  it("types nothing heard over the voice, so the pause sends nothing from it", async () => {
     saveAutoSend(true);
     saveAutoSendMs("1000");
     await voiceSpeaks(true);
     voice.now = "Here is what I changed in the build.";
     voice.said = voice.now;
     await say("also check the docs");
-    expect(written()).toEqual(["also check the docs"]);
-    await wait(1300);
-    expect(send).not.toHaveBeenCalled();
-    // A gap between two lines: the voice is not done yet.
+    expect(written()).toEqual([]);
     await voiceSpeaks(false);
-    await wait(300);
-    await voiceSpeaks(true);
-    await wait(1300);
+    // The tail, then the pause: still nothing to send.
+    await wait(2500);
     expect(send).not.toHaveBeenCalled();
-    await voiceSpeaks(false);
-    // The tail (1 s), then the pause (1 s).
-    await wait(1500);
-    expect(send).not.toHaveBeenCalled();
-    await wait(800);
-    expect(send).toHaveBeenCalledTimes(1);
-    // It waits through two lines, the tail and the pause on real timers: about 5 s.
   }, 15_000);
 
   it("holds a spoken send until the voice is done, with the pause off", async () => {
@@ -329,14 +324,15 @@ describe("the owner talking while the voice speaks", () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
-  it("drops the voice heard back, and keeps what the owner says", async () => {
+  // SPEC CHANGED 2026-11-18: a misheard echo is not the voice's words, so over the voice nothing is typed at all.
+  it("drops the voice heard back and anything else said over it", async () => {
     await voiceSpeaks(true);
     voice.said = "I fixed the parser and ran all the tests, they pass.";
     voice.now = voice.said;
     await say("fixed the parser and ran all the tests");
     await say("ran");
     await say("great now update the changelog");
-    expect(written()).toEqual(["great now update the changelog"]);
+    expect(written()).toEqual([]);
   });
 
   it("drops the voice heard back just after it is done, but not later", async () => {
