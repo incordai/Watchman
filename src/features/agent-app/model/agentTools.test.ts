@@ -16,6 +16,7 @@ import {
   incompleteLine,
   isAgentToolAction,
   lastLines,
+  orchestrationRequest,
   plainTerminalText,
   watchmanToolsInstructions,
   type AdminRequest,
@@ -84,6 +85,7 @@ function fixture(terminals: AgentTerminal[] = []) {
     resolveSubfolder: vi.fn(async (start: string, folder: string) => `${start}/${folder}`),
     askOpenProject: vi.fn(async () => true),
     joinProject: vi.fn(async () => ({ memory: "Added to memory as a new project." })),
+    proposeOrchestration: vi.fn((): { queued: true } | { queued: false; reason: string } => ({ queued: true })),
     research: vi.fn(async (request: ResearchRequest) => ({ ...request, rows: [], note: "data" })),
     // Typing pauses pass at once; the owner's 2-minute timeout never fires
     // unless a test says so.
@@ -112,12 +114,15 @@ describe("agent tools", () => {
   // browser.watch are new, and project.create and project.open (a new project's start) too, so
   // twenty-three actions, not eighteen.
   // SPEC CHANGED 2026-11-15 (the owner's research action): research is new, so twenty-four.
-  it("names the same twenty-four actions as the CLI", () => {
+  // SPEC CHANGED 2026-11-18 (the live test: a milestone with parts was built by one agent alone):
+  // orchestration.propose is new, so twenty-five.
+  it("names the same twenty-five actions as the CLI", () => {
     expect([...AGENT_TOOL_ACTIONS].sort()).toEqual(
       [
         "research",
         "project.create",
         "project.open",
+        "orchestration.propose",
         "browser.snapshot",
         "browser.pick",
         "browser.open",
@@ -143,6 +148,25 @@ describe("agent tools", () => {
     );
     expect(isAgentToolAction("terminal.send")).toBe(true);
     expect(isAgentToolAction("sessions.start")).toBe(false);
+  });
+
+  // The live test, 2026-11-18: one agent built a milestone with several parts alone. The agent can now ask for
+  // the owner's Orchestrator request on a milestone; it is queued in its session, never run without the card.
+  it("queues the Orchestrator request for a milestone, and says why when it cannot", async () => {
+    const { source, host } = fixture();
+    const answer = await handleAgentTool(source, "orchestration.propose", { milestone: "m2" }, host);
+    expect(host.proposeOrchestration).toHaveBeenCalledWith(source.id, "m2");
+    expect(answer).toMatchObject({ queued: true, milestone: "m2" });
+    await expect(handleAgentTool(source, "orchestration.propose", { milestone: " " }, host)).rejects.toThrow(
+      /name the roadmap milestone/,
+    );
+    host.proposeOrchestration.mockReturnValueOnce({ queued: false, reason: "already queued in this session" });
+    await expect(handleAgentTool(source, "orchestration.propose", { milestone: "m2" }, host)).rejects.toThrow(
+      /already queued/,
+    );
+    const request = orchestrationRequest("m3");
+    expect(request).toMatchObject({ intent: "orchestrate", attachments: [] });
+    expect(request.text).toContain("milestone m3");
   });
 
   // Fails if research reaches the host unchecked (an unknown source or field, a bad limit), or the

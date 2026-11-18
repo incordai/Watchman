@@ -122,7 +122,7 @@ const APP_ACTIONS: [&str; 13] = [
 /// terminal or run as administrator first passes the memory engine's guard
 /// (`agent_tools.rs`). Every agent is told about them by that file's
 /// `watchmanToolsInstructions`, sent from `src/app/App.tsx` submitSession.
-pub const TOOL_ACTIONS: [&str; 24] = [
+pub const TOOL_ACTIONS: [&str; 25] = [
     // Research for a coding agent (`agentResearch.ts`, served by the memory
     // engine): library comparison, current versions and licences.
     "research",
@@ -137,6 +137,9 @@ pub const TOOL_ACTIONS: [&str; 24] = [
     "project.create",
     // The same, for a project that already exists in a folder inside where the session started.
     "project.open",
+    // A roadmap milestone with several parts goes to the orchestrator: the owner's Orchestrator request,
+    // queued in the session for the owner's Go (`agentTools.ts`, the live test 2026-11-18).
+    "orchestration.propose",
     "browser.open",
     // Drive the Watchman Browser tab the owner sees (`browser/agent.rs`).
     "browser.read",
@@ -273,6 +276,13 @@ Terminal and browser — every Watchman agent, during its turn:
                   (a path, or relative to it). The owner is asked in Watchman
                   (2 minutes); on yes it is added as a project and this chat
                   continues in it from its next turn.
+  orchestration.propose {"milestone":"m2"}
+                  In a project, for a roadmap milestone with several parts:
+                  when this turn ends, Watchman asks the planner for the
+                  milestone's orchestration card (a task and a test for each
+                  part, on the owner's planner, builder and reader models) and
+                  the owner presses Go. End your turn after it; do not build
+                  that milestone yourself.
   browser.look   {"url":"http://localhost:5173","views":"all","select":{"text":"Save"},
                   "wait_for":{"text":"Loaded"},"read":true}
                   USE THIS (one call) rather than opening, waiting and
@@ -716,6 +726,7 @@ fn validate_tool(action: &str, input: &Value) -> Result<(), String> {
         "terminal.run_admin" => (&["command", "reason"], &["cwd", "folder"]),
         "project.create" => (&["name"], &["summary"]),
         "project.open" => (&["folder"], &[]),
+        "orchestration.propose" => (&["milestone"], &[]),
         // With a `tab` the address opens in that tab, not a new one.
         "browser.open" => (&["url"], &["tab"]),
         "browser.reload" => (&[], &["tab"]),
@@ -1401,6 +1412,18 @@ mod tests {
         assert!(open(json!({"folder": "shop", "name": "x"})).is_err());
         assert!(app_help().contains("project.open"));
         assert!(read_timeout(true, "project.open") > crate::agent_tools::OWNER_ASK_WAIT);
+    }
+
+    /// The live test, 2026-11-18: an agent built a milestone with several parts alone. It can now ask for the
+    /// owner's Orchestrator request on the milestone: one field, refused without it or with another.
+    #[test]
+    fn orchestration_propose_takes_a_milestone() {
+        let propose = |input: Value| tool("orchestration.propose", &input.to_string());
+        assert!(propose(json!({"milestone": "m2"})).is_ok());
+        assert!(propose(json!({})).is_err());
+        assert!(propose(json!({"milestone": " "})).is_err());
+        assert!(propose(json!({"milestone": "m2", "folder": "x"})).is_err());
+        assert!(app_help().contains("orchestration.propose"));
     }
 
     /// A real agent run had to dispatch synthetic pointer events through browser.eval to play a game,
