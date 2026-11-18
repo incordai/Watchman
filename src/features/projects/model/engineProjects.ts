@@ -78,7 +78,7 @@ function cacheEngineFolders(folders: readonly string[]) {
  * checkout's marker, case-insensitive paths), never a copy of it here. The
  * engine refuses everything else (`not_in_project`) and files nothing under
  * `personal` for it, so a folder outside every project has no memory at all.
- * Asked by `engineProposal.ts` plansWithEngine before the engine plans.
+ * Asked by `engineProposal.ts` requireEnginePlanning before the engine plans.
  */
 export async function engineKnowsFolder(cwd: string): Promise<boolean> {
   return (await resolveFolder(cwd)) !== null;

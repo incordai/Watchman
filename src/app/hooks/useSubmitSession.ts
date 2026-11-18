@@ -111,9 +111,6 @@ import { shellPath, type ControlOutcome } from "../../features/orchestration/mod
 import { orchestrator } from "../../features/orchestration/model/orchestrator";
 import {
   completeOrchestrationProposal,
-  completeOrRepairOrchestrationProposal,
-  orchestrationPlanningPrompt,
-  orchestrationRepairPrompt,
   proposalBlock,
   researchMoreNote,
   withOrchestrationProposal,
@@ -125,7 +122,7 @@ import {
   completeEngineProposal,
   failEngineProposal,
   openEngineProposal,
-  plansWithEngine,
+  requireEnginePlanning,
 } from "../../features/orchestration/engine/engineProposal";
 import {
   createWorktree,
@@ -1229,13 +1226,18 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
           // A plan (an Orchestrator lead's, or a /plan turn's) is made from
           // the project's memory: its last saved session, what memory holds
           // on the request, the owner's brief, the auditor's open findings
-          // and earlier runs. A part that can't be read is named. With the
-          // engine running the Orchestrator, the engine reads that memory and
-          // writes the planning prompt itself.
+          // and earlier runs. A part that can't be read is named. An
+          // orchestration is always planned by the engine, the one
+          // orchestrator (the owner, 2026-11-18): it reads that memory and
+          // writes the planning prompt itself, and Try again plans afresh with
+          // it. A folder in no project, or an engine that can't be reached,
+          // fails the card with the reason (`requireEnginePlanning`).
           const planTurn = !proposalDraft && intent === "plan" && !rawCommand;
           let planMemory = "";
           let enginePlanPrompt: string | undefined;
-          if (proposalDraft && (await plansWithEngine(current.cwd))) {
+          if (proposalDraft) {
+            await requireEnginePlanning(current.cwd);
+            if (turnGen.current.get(sessionId) !== gen) return;
             const opened = await openEngineProposal(proposalDraft, prompt);
             if (turnGen.current.get(sessionId) !== gen) return;
             proposalDraft = opened.proposal;
@@ -1247,10 +1249,7 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
               });
               flushHarnessEvents();
             }
-          } else if (
-            (proposalDraft || planTurn) &&
-            !options?.orchestrationRetry?.response
-          ) {
+          } else if (planTurn) {
             const found = await projectMemoryForPlan(prompt, current.cwd);
             if (turnGen.current.get(sessionId) !== gen) return;
             planMemory = found.text;
@@ -1281,24 +1280,10 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
             }
           }
           const turnPrompt = proposalDraft
-            ? options?.orchestrationRetry?.response
-              ? orchestrationRepairPrompt({
-                  ...proposalDraft,
-                  error: options.orchestrationRetry.error,
-                  response: options.orchestrationRetry.response,
-                })
-              : enginePlanPrompt
-                ? // The owner's Research more rides on the engine's plan prompt too.
-                  [enginePlanPrompt, options?.orchestrationResearch ? researchMoreNote(options.orchestrationResearch) : ""]
-                    .filter(Boolean)
-                    .join("\n\n")
-                : orchestrationPlanningPrompt(
-                    prompt,
-                    proposalDraft.settings,
-                    proposalDraft.checkoutCwd ?? proposalDraft.cwd,
-                    planMemory,
-                    options?.orchestrationResearch ? researchMoreNote(options.orchestrationResearch) : "",
-                  )
+            ? // The engine's planning prompt; the owner's Research more rides on it.
+              [enginePlanPrompt ?? "", options?.orchestrationResearch ? researchMoreNote(options.orchestrationResearch) : ""]
+                .filter(Boolean)
+                .join("\n\n")
             : planTurn
               ? planTurnPrompt(prompt, planMemory)
               : prompt;
@@ -1603,10 +1588,7 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
           acceptEditedResend();
           if (proposalDraft && !providerFailureSeen) {
             // The engine judges its own card's answer, with its one repair.
-            const complete = proposalDraft.engine
-              ? completeEngineProposal
-              : completeOrRepairOrchestrationProposal;
-            completedProposal = await complete(
+            completedProposal = await completeEngineProposal(
               proposalDraft,
               nativeProposalText || proposalText,
               async (repairPrompt) => {

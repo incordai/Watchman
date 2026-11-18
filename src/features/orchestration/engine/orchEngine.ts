@@ -157,6 +157,9 @@ export type EngineProposal = {
   status: "planning" | "ready" | "invalid" | "approved" | "abandoned";
   title?: string;
   summary?: string;
+  /** The plan in plain words for the owner. */
+  explanation?: string | null;
+  /** The engine's own task shape: read with `engineProposal.ts` `taskFromEngine`. */
   tasks?: unknown[];
   error?: string | null;
 };
@@ -247,7 +250,11 @@ export const orchEngine = {
     lead_session_id: string;
     request: string;
     author: OrchestrationChoice;
-    settings: { max_workers: number; choices: OrchestrationChoice[] };
+    settings: {
+      max_workers: number;
+      choices: OrchestrationChoice[];
+      roles?: Partial<Record<"builder" | "reader", OrchestrationChoice>>;
+    };
     checkout_cwd?: string;
   }) => call<{ proposal_id: string; prompt: string; problems: string[] }>(ENGINE_API.orch.proposals, { body }),
 

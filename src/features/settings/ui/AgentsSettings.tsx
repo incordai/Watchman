@@ -1,9 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import {
-  orchestrationByEngine,
-  setOrchestrationByEngine,
-} from "../../orchestration/engine/engineProposal";
-import {
   HEARTBEAT_CHOICES,
   heartbeatLabel,
   loadHeartbeatMinutes,
@@ -295,30 +291,16 @@ function AgentFlowSettings() {
 }
 
 /**
- * Who runs the Orchestrator: Watchman, or the memory engine (M7, `features/orchestration/engine`). Read
- * when a plan starts, so a run keeps the choice it began with.
+ * The Orchestrator's roles. The memory engine runs the one orchestrator (the owner, 2026-11-18): it plans from the
+ * project's memory and decides what happens next; Watchman starts the agents and runs their turns. There is no
+ * choice of who runs it.
  */
 function OrchestratorSetting() {
-  const [byEngine, setByEngine] = useState(orchestrationByEngine);
   return (
     <Group
       title="Orchestrator"
-      description="The lead you pick plans the work, then hands it to agents of its own."
+      description="The lead you pick plans the work with the memory engine, then hands each module to an agent of its own."
     >
-      <Row
-        id="orchestration-engine"
-        label="Let the memory engine run the Orchestrator"
-        description="The memory engine plans from the project's memory, schedules the agents and decides what happens next; Watchman starts the agents, runs their turns and reports back. Only for a project the engine knows; elsewhere Watchman runs it as before."
-      >
-        <Toggle
-          label="Let the memory engine run the Orchestrator"
-          on={byEngine}
-          onChange={(on) => {
-            setOrchestrationByEngine(on);
-            setByEngine(on);
-          }}
-        />
-      </Row>
       <OrchestratorRoles />
     </Group>
   );

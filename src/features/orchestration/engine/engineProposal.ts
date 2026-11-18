@@ -1,37 +1,58 @@
-import { readFlag, writeFlag } from "../../settings/model/storageFlags";
 import { engineKnowsFolder } from "../../projects/model/engineProjects";
+import type { HarnessId } from "../../sessions/model/session";
 import type { OrchestrationProposal, ProposedTask } from "../model/orchestrationPlan";
 import { orchEngine, type EngineProposal, type OrchEngine } from "./orchEngine";
 
 /*
- * Planning an orchestration with the engine (M7). The engine writes the
- * planning prompt from the project's memory and judges the lead's answer,
- * with one repair; Watchman runs the lead's turns and shows the card.
- * Used by App.tsx's turn (`submitSession`); the card it makes is started by
- * `engineOrchestrator.ts` `startApproved`. The local planner it replaces is
- * `orchestrationPlan.ts` with `orchestrationMemory.ts`, still used when the
- * switch is off or the folder is in no Incord project.
+ * Planning an orchestration with the engine. THE ONE ORCHESTRATOR IS THE ENGINE'S (the owner, 2026-11-18: "only one
+ * orchestration, not 2 duplicate, and better in Inmem"): it writes the planning prompt from the project's memory, with
+ * the modules, roles and explanation rules (Inmem `agents/orchestration/plan.rs`), and judges the lead's answer, with
+ * one repair; Watchman runs the lead's turns and shows the card. There is no local planner to fall back to: a folder
+ * in no project, or an engine that cannot be reached, is said on the card.
+ * Used by `app/hooks/useSubmitSession.ts`; the card it makes is started by `engineOrchestrator.ts` `startApproved`.
  */
 
-/** The setting: let the memory engine run the Orchestrator. Off unless chosen. */
-export const ORCHESTRATION_ENGINE_FLAG = "watchman.orchestrationByEngine";
-
-export function orchestrationByEngine(): boolean {
-  return readFlag(ORCHESTRATION_ENGINE_FLAG) === true;
-}
-
-export function setOrchestrationByEngine(on: boolean) {
-  writeFlag(ORCHESTRATION_ENGINE_FLAG, on);
+/**
+ * The engine plans for `cwd`, or this says why not, as the card's error: a folder in no project has no memory and no
+ * orchestration (the owner, 2026-11-18: a session needs its project's folder).
+ */
+export async function requireEnginePlanning(cwd: string, knows = engineKnowsFolder): Promise<void> {
+  let known: boolean;
+  try {
+    known = await knows(cwd);
+  } catch (reason) {
+    throw new Error(
+      `The memory engine could not be reached to plan this (${reason instanceof Error ? reason.message : String(reason)}). Start it and try again.`,
+    );
+  }
+  if (!known)
+    throw new Error(
+      `${cwd} is in no Incord project, so the orchestrator cannot plan for it. Set the folder up as a project first.`,
+    );
 }
 
 /**
- * Whether this plan goes to the engine: the switch is on and the folder is
- * in one of its projects (it plans nothing elsewhere). A failed check plans
- * locally, as before the switch.
+ * One task of the engine's card, as Watchman's card holds it: the engine keeps its own field names (`depends_on`,
+ * `model_settings`, Inmem `model.rs` ProposedTask), so each is read by name, never cast.
  */
-export async function plansWithEngine(cwd: string, knows = engineKnowsFolder): Promise<boolean> {
-  if (!orchestrationByEngine()) return false;
-  return knows(cwd).catch(() => false);
+export function taskFromEngine(value: unknown): ProposedTask {
+  const t = (value ?? {}) as Record<string, unknown>;
+  const text = (v: unknown) => (typeof v === "string" ? v : "");
+  const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+  const settings = t.model_settings ?? t.modelSettings;
+  const estimate = t.estimate;
+  return {
+    id: text(t.id),
+    title: text(t.title),
+    prompt: text(t.prompt),
+    harness: text(t.harness) as HarnessId,
+    model: text(t.model),
+    ...(settings && typeof settings === "object" ? { modelSettings: settings as Record<string, string> } : {}),
+    files: list(t.files),
+    dependsOn: list(t.depends_on ?? t.dependsOn),
+    ...(typeof t.test === "string" && t.test ? { test: t.test } : {}),
+    ...(typeof estimate === "number" && Number.isInteger(estimate) && estimate > 0 ? { estimate } : {}),
+  };
 }
 
 /** Open the engine's card for `draft` and take its planning prompt. */
@@ -45,7 +66,12 @@ export async function openEngineProposal(
     lead_session_id: draft.leadId,
     request,
     author: draft.author,
-    settings: { max_workers: draft.settings.maxWorkers, choices: draft.settings.choices },
+    settings: {
+      max_workers: draft.settings.maxWorkers,
+      choices: draft.settings.choices,
+      // The owner's builder and reader (Settings › Agents › Orchestrator); the engine keeps them only from the catalog.
+      ...(draft.settings.roles ? { roles: draft.settings.roles } : {}),
+    },
     ...(draft.checkoutCwd ? { checkout_cwd: draft.checkoutCwd } : {}),
   });
   return {
@@ -62,7 +88,8 @@ export function proposalFromEngine(draft: OrchestrationProposal, card: EnginePro
       ...draft,
       title: card.title ?? draft.title,
       summary: card.summary ?? "",
-      tasks: (card.tasks ?? []) as ProposedTask[],
+      explanation: card.explanation || undefined,
+      tasks: (card.tasks ?? []).map(taskFromEngine),
       status: "ready",
       error: undefined,
       response: undefined,

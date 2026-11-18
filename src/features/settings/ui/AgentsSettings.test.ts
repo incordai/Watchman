@@ -93,7 +93,6 @@ describe("the Agents page", () => {
         "cache-expiry",
         "roadmap-continuation",
         "question-popups",
-        "orchestration-engine",
         "auto-worktree",
         "coverage-tools",
         "coverage-memory",

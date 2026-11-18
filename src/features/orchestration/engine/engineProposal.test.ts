@@ -4,8 +4,8 @@ import type { OrchestrationProposal } from "../model/orchestrationPlan";
 import {
   completeEngineProposal,
   openEngineProposal,
-  plansWithEngine,
-  setOrchestrationByEngine,
+  proposalFromEngine,
+  requireEnginePlanning,
 } from "./engineProposal";
 import type { OrchEngine } from "./orchEngine";
 
@@ -36,15 +36,56 @@ beforeEach(() => localStorage.clear());
 afterEach(() => vi.restoreAllMocks());
 
 describe("planning with the engine", () => {
-  it("plans with the engine only when the setting is on and the folder is one of its projects", async () => {
-    const knows = vi.fn(async () => true);
-    expect(await plansWithEngine("/repo", knows)).toBe(false);
-    expect(knows).not.toHaveBeenCalled();
-    setOrchestrationByEngine(true);
-    expect(await plansWithEngine("/repo", knows)).toBe(true);
-    expect(await plansWithEngine("/elsewhere", async () => false)).toBe(false);
-    // A failed check plans locally, as before the setting.
-    expect(await plansWithEngine("/repo", async () => Promise.reject(new Error("down")))).toBe(false);
+  // The engine is the one orchestrator (the owner, 2026-11-18): no setting, and no local planner to fall back to.
+  it("plans with the engine for a project folder, and says why not on the card otherwise", async () => {
+    await expect(requireEnginePlanning("/repo", async () => true)).resolves.toBeUndefined();
+    await expect(requireEnginePlanning("/elsewhere", async () => false)).rejects.toThrow(
+      "/elsewhere is in no Incord project",
+    );
+    await expect(requireEnginePlanning("/repo", async () => Promise.reject(new Error("down")))).rejects.toThrow(
+      "could not be reached to plan this (down)",
+    );
+  });
+
+  it("sends the owner's builder and reader with the catalog", async () => {
+    const propose = vi.fn(async () => ({ proposal_id: "p1", prompt: "P", problems: [] }));
+    const builder = { harness: "codex" as const, model: "codex:test", name: "Test" };
+    await openEngineProposal({ ...draft, settings: { ...draft.settings, roles: { builder } } }, "Build", {
+      propose,
+    } as unknown as OrchEngine);
+    expect(propose.mock.calls[0][0]).toMatchObject({ settings: { roles: { builder } } });
+  });
+
+  it("reads the engine's tasks by name: its dependencies, model settings, test and estimate", () => {
+    const card = proposalFromEngine(draft, {
+      proposal_id: "p1",
+      status: "ready",
+      title: "Settings",
+      summary: "s",
+      explanation: "First the view.",
+      tasks: [
+        {
+          id: "ui",
+          title: "Settings UI",
+          prompt: "Build the view",
+          harness: "codex",
+          model: "codex:test",
+          model_settings: { reasoningEffort: "high" },
+          files: ["src/settings"],
+          depends_on: ["types"],
+          test: "npm test -- settings: green",
+          estimate: 40000,
+        },
+      ],
+    });
+    expect(card.explanation).toBe("First the view.");
+    expect(card.tasks[0]).toEqual({
+      ...task,
+      modelSettings: { reasoningEffort: "high" },
+      dependsOn: ["types"],
+      test: "npm test -- settings: green",
+      estimate: 40000,
+    });
   });
 
   it("opens the engine's card with the lead, the catalog and the checkout, and plans from its prompt", async () => {

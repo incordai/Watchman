@@ -497,11 +497,24 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     label: "Agent questions as popup cards",
     keywords: "question ask popup card multiple choice options answer",
   },
+  // The orchestrator's roles (`ui/OrchestratorRolesSettings.tsx`): which agent and model plans, builds and reads code.
   {
-    id: "orchestration-engine",
+    id: "orchestrator-planner",
     section: "agents",
-    label: "Let the memory engine run the Orchestrator",
-    keywords: "orchestrator orchestration lead agents workers incord memory engine plan",
+    label: "Planner and checker",
+    keywords: "orchestrator orchestration planner checker plan roadmap modules documents model role",
+  },
+  {
+    id: "orchestrator-builder",
+    section: "agents",
+    label: "Builder",
+    keywords: "orchestrator orchestration builder build module worker sub-agent model role",
+  },
+  {
+    id: "orchestrator-reader",
+    section: "agents",
+    label: "Code reader",
+    keywords: "orchestrator orchestration code reader read cheap fast model role",
   },
   {
     id: "browser-auto-snapshot",
