@@ -71,6 +71,8 @@ export type Fact =
       status: "completed" | "failed" | "cancelled";
       text_tail?: string;
       error?: string;
+      /** The turn's model use (input + output + thinking), for the run's budget. */
+      used?: number;
     }
   | {
       fact: "needs_input";

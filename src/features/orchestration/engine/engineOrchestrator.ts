@@ -223,6 +223,12 @@ export class EngineOrchestrator {
   private facts = new Map<string, Promise<void>>();
   /** A lead turn in progress: one the engine asked for, or the user's own. */
   private leadTurns = new Map<string, "engine" | "user">();
+  /**
+   * Each worker's model use in its current turn, from its `turn.metrics` (input + output + thinking; cache reads cost
+   * far less and are left out), sent with the turn's `turn_settled` so the engine keeps the run's budget (the owner,
+   * 2026-11-17, docs/Watchman Orchestrator design, question 7). Every agent reports a turn's use once, when it ends.
+   */
+  private turnUse = new Map<string, number>();
   /** The input each worker is blocked on, as last reported. */
   private inputs = new Map<string, number>();
   /** Each worker's checkout as Watchman made it, by task id (`mirrorOf`). */
@@ -747,6 +753,8 @@ export class EngineOrchestrator {
   }
 
   private settle(leadId: string, sessionId: string, dispatchId: string | undefined, outcome: ControlOutcome) {
+    const used = this.turnUse.get(sessionId);
+    this.turnUse.delete(sessionId);
     this.report(leadId, {
       fact: "turn_settled",
       session_id: sessionId,
@@ -754,6 +762,7 @@ export class EngineOrchestrator {
       status: outcome.status,
       text_tail: outcome.text.slice(-TEXT_TAIL),
       ...(outcome.error ? { error: outcome.error } : {}),
+      ...(used ? { used } : {}),
     });
   }
 
@@ -807,6 +816,14 @@ export class EngineOrchestrator {
 
   /** A worker's reported write (`App.tsx` applyTurnEvent); the engine checks it against the scope. */
   observe(id: string, event: HarnessEvent) {
+    if (event.type === "turn.metrics") {
+      const run = this.forSession(id);
+      // A worker's turn only: the budget is the modules' (the lead plans and reviews).
+      if (!run?.engine || !run.tasks.some((entry) => entry.sessionId === id)) return;
+      const turn = (event.inputTokens ?? 0) + (event.outputTokens ?? 0) + (event.thinkingTokens ?? 0);
+      if (turn > 0) this.turnUse.set(id, (this.turnUse.get(id) ?? 0) + turn);
+      return;
+    }
     if (event.type !== "tool.started" && event.type !== "tool.updated") return;
     if (event.preview?.kind !== "write") return;
     const run = this.forSession(id);
