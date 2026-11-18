@@ -1,6 +1,12 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mountBoardCharacter, spokenLevel, type BoardCharacterFiles } from "./boardCharacter";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fullBodyView } from "../../voice/model/avatar";
+import { mountBoardCharacter, spokenLevel, walkFrame, type BoardCharacterFiles } from "./boardCharacter";
+
+// The real camera's field of view (vrmView.ts FOV), which the stand-in below leaves out.
+const FOV = 22;
 
 /*
  * The voice character on the whiteboard (the owner, 2026-11-17: the board shows the SAME 3-D character as Watchman
@@ -23,6 +29,8 @@ const made = vi.hoisted(() => ({
   /** The mixer's "finished" listener: a gesture ran to its end. */
   finished: null as ((event: { action: unknown }) => void) | null,
   actions: new Map<string, unknown>(),
+  /** The bounds the camera was framed on, in order. */
+  framed: [] as unknown[],
 }));
 
 vi.mock("three", () => {
@@ -78,7 +86,11 @@ vi.mock("../../voice/ui/avatar/vrmParse", () => ({
   parseCharacter: (bytes: ArrayBuffer) => made.parseCharacter(bytes),
   parseClip: (bytes: ArrayBuffer) => {
     const name = new TextDecoder().decode(bytes);
-    return Promise.resolve(name === "broken" ? null : { clip: { name }, motion: name.length });
+    // The walks as the shipped ones move (measured from walk_in_from_right.vrma): the hips stand 1.26 m to the side,
+    // then walk to their place.
+    const walk = name.startsWith("walk_in_from_") ? (name.endsWith("right") ? 1.26 : -1.26) : 0;
+    const tracks = walk ? [{ name: "hips.position", times: [0, 2, 6], values: [walk, 0.9, 0, walk, 0.9, 0, 0, 0.9, 0] }] : [];
+    return Promise.resolve(name === "broken" ? null : { clip: { name, tracks }, motion: name.length });
   },
 }));
 vi.mock("../../voice/ui/avatar/vrmView", () => ({
@@ -88,7 +100,9 @@ vi.mock("../../voice/ui/avatar/vrmView", () => ({
     made.renderers.push(renderer);
     return { renderer, scene: { add() {}, remove() {} }, camera: {}, observer: null };
   },
-  frame: () => undefined,
+  frame: (_camera: unknown, bounds: unknown) => {
+    made.framed.push(bounds);
+  },
   restBounds: () => ({ min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1.6, z: 1 } }),
   restPose: () => undefined,
   reveal: (model: { scene: { visible: boolean } }) => {
@@ -150,6 +164,7 @@ beforeEach(() => {
   made.once.length = 0;
   made.actions.clear();
   made.finished = null;
+  made.framed.length = 0;
   made.parseCharacter = () => Promise.resolve(fakeModel());
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
     const id = made.nextFrame++;
@@ -162,6 +177,46 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+describe("walkFrame", () => {
+  it("takes in the character at its place and where its walk starts, on either side", () => {
+    const rest = { min: { x: -0.3, y: 0, z: -0.2 }, max: { x: 0.3, y: 1.6, z: 0.2 } };
+    expect(walkFrame(rest, { x: 1.26, z: 0 })).toEqual({ min: { x: -0.3, y: 0, z: -0.2 }, max: { x: 1.56, y: 1.6, z: 0.2 } });
+    expect(walkFrame(rest, { x: -1.26, z: 0.1 })).toEqual({ min: { x: -1.56, y: 0, z: -0.2 }, max: { x: 0.3, y: 1.6, z: 0.30000000000000004 } });
+  });
+});
+
+// The figure's box on the page (index.html .wbv-stand, .wbv): the shipped character's whole walk fits it at the size she
+// had before (the height decides the size, not the width), and the subtitle keeps the room it had.
+describe("the figure's box on the board page", () => {
+  const html = readFileSync(join(process.cwd(), "src-tauri/resources/whiteboard/skills/debug-board-server/page/index.html"), "utf8");
+  const stand = /\.wbv-stand \{ width: (\d+)px; height: (\d+)px;/.exec(html);
+  const gapOf = /\.wbv \{[^}]*gap: (\d+)px;/.exec(html);
+  const maxOf = /\.wbv:has\(\.wbv-stand\) \{ max-width: min\((\d+)px,/.exec(html);
+  const row = gapOf && maxOf ? [gapOf[0], gapOf[1], maxOf[1]] : null;
+  it("is as tall as before and wide enough for the whole walk", () => {
+    expect(stand).not.toBeNull();
+    const [width, height] = [Number(stand![1]), Number(stand![2])];
+    expect(height).toBe(240);
+    // A person like the shipped character (1.55 m, 0.7 m across with hair and bag) and the shipped walk's 1.26 m.
+    const union = walkFrame({ min: { x: -0.35, y: 0, z: -0.2 }, max: { x: 0.35, y: 1.55, z: 0.2 } }, { x: 1.26, z: 0 });
+    const view = fullBodyView(union, width / height, FOV);
+    const halfHeight = (view.top - view.bottom) / 2;
+    const halfWidth = halfHeight * (width / height);
+    expect(union.min.x).toBeGreaterThanOrEqual(view.target.x - halfWidth);
+    expect(union.max.x).toBeLessThanOrEqual(view.target.x + halfWidth);
+    // The same scale as the 150 x 240 box before: the view is as tall as the character needs, no taller.
+    const before = fullBodyView({ min: { x: -0.35, y: 0, z: -0.2 }, max: { x: 0.35, y: 1.55, z: 0.2 } }, 150 / 240, FOV);
+    expect(view.top - view.bottom).toBeCloseTo(before.top - before.bottom, 5);
+  });
+
+  it("leaves the subtitle the room it had beside the old box", () => {
+    expect(row).not.toBeNull();
+    const [gap, max] = [Number(row![1]), Number(row![2])];
+    // Before: at most 460 px for the row, the 150 px figure and a 10 px gap.
+    expect(max - Number(stand![1]) - gap).toBeGreaterThanOrEqual(460 - 150 - 10);
+  });
 });
 
 describe("spokenLevel", () => {
@@ -234,6 +289,21 @@ describe("mountBoardCharacter", () => {
     await settle();
     expect(made.once).toEqual(["walk_in_from_right", "wave_hello"]);
     expect(made.played.at(-1)).toBe("idle_relaxed");
+    stage.dispose();
+  });
+
+  // The owner, 2026-11-17: the whole walk shows. The camera takes in where it stands and where its walk starts, so it
+  // enters at the canvas's right edge and ends standing at the left; the frame stays put after, so nothing jumps.
+  it("frames the walk's start beside its place, before it shows, and keeps that frame", async () => {
+    const stage = mountBoardCharacter(document.createElement("canvas"), files(["0/walk_in_from_right.vrma", "1/wave_hello.vrma", "2/idle_relaxed.vrma"]));
+    stage.speaking(true);
+    await settle();
+    expect(made.framed.at(-1)).toEqual({ min: { x: 0, y: 0, z: 0 }, max: { x: 2.26, y: 1.6, z: 1 } });
+    finish("walk_in_from_right");
+    await settle();
+    finish("wave_hello");
+    await settle();
+    expect(made.framed.at(-1)).toEqual({ min: { x: 0, y: 0, z: 0 }, max: { x: 2.26, y: 1.6, z: 1 } });
     stage.dispose();
   });
 

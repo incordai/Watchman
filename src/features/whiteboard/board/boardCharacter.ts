@@ -1,11 +1,11 @@
 import * as THREE from "three";
 import { VRMUtils, type VRM } from "@pixiv/three-vrm";
-import { clipRotation, type ClipRole } from "../../voice/model/avatar";
+import { clipRotation, type Bounds, type ClipRole } from "../../voice/model/avatar";
 import { MOMENT_CLIPS, type Side } from "../../voice/model/gestures";
 import { parseCharacter, parseClip, type LoadedClip } from "../../voice/ui/avatar/vrmParse";
 import { createStageView, frame, PLACEHOLDER, restBounds, restPose, reveal } from "../../voice/ui/avatar/vrmView";
 import { newFace, stepBlink, stepMouth } from "../../voice/ui/avatar/vrmFace";
-import { newClipPools, poolLoadedClip, rotationPool } from "../../voice/ui/avatar/vrmClips";
+import { clipTravel, newClipPools, poolLoadedClip, rotationPool, walkOffset } from "../../voice/ui/avatar/vrmClips";
 import { createGestureQueue } from "../../voice/ui/avatar/vrmGestures";
 
 /*
@@ -33,6 +33,22 @@ import { createGestureQueue } from "../../voice/ui/avatar/vrmGestures";
 const FADE = 0.5;
 /** Where the figure stands on the board: the lower right, as voice mode's on a desktop (VoiceMode.tsx side="right"). */
 const SIDE: Side = "right";
+/** A clip that moves the hips farther than this, in metres, is a walk: the camera takes in where it starts. */
+const WALK_M = 0.3;
+
+/**
+ * What the camera frames for a walk-in (the owner, 2026-11-17: the whole walk shows): the character at rest, `rest`,
+ * and the same body where its walk starts, `reach` metres from its place. The page's box for the figure is wide enough
+ * for the shipped walk (index.html .wbv-stand; boardCharacter.test.ts checks the two together), so the character enters
+ * at the box's right edge, beside the subtitle, and ends standing at its left, at its usual size.
+ * Called by `mountBoardCharacter`'s play; calls nothing.
+ */
+export function walkFrame(rest: Bounds, reach: { x: number; z: number }): Bounds {
+  return {
+    min: { x: Math.min(rest.min.x, rest.min.x + reach.x), y: rest.min.y, z: Math.min(rest.min.z, rest.min.z + reach.z) },
+    max: { x: Math.max(rest.max.x, rest.max.x + reach.x), y: rest.max.y, z: Math.max(rest.max.z, rest.max.z + reach.z) },
+  };
+}
 
 /** The files of the character Watchman's voice mode shows: the .vrm, and each clip by its key "N/name.vrma". */
 export type BoardCharacterFiles = {
@@ -101,6 +117,9 @@ export function mountBoardCharacter(
   // rest (VrmAvatar.tsx createClipPlayer). True when the clip started.
   let current: THREE.AnimationAction | null = null;
   let wanted = "";
+  /** Its bounds standing at rest; and whether the camera already takes in its walk-in (`walkFrame`). */
+  let rest = PLACEHOLDER;
+  let walkFramed = false;
   const stand = (model: VRM) => {
     mixer?.stopAllAction();
     current = null;
@@ -119,6 +138,14 @@ export function mountBoardCharacter(
     if (!got) return current ? false : stand(model);
     const next = mixer.clipAction(got.clip);
     if (next === current && !once) return true;
+    // The walk-in: the camera takes in where it starts, before its first frame shows, and keeps that frame after.
+    const travel = once && !walkFramed ? clipTravel(got.clip) : null;
+    if (travel && Math.hypot(travel.x, travel.z) > WALK_M) {
+      walkFramed = true;
+      const moved = walkOffset(travel, model.scene.rotation.y, 1);
+      bounds = walkFrame(rest, { x: -moved.x, z: -moved.z });
+      frame(view.camera, bounds);
+    }
     if (once) {
       next.setLoop(THREE.LoopOnce, 1);
       next.clampWhenFinished = true;
@@ -188,7 +215,8 @@ export function mountBoardCharacter(
       mixer = new THREE.AnimationMixer(model.scene);
       // A gesture ran to its end: the next one, or back to the talking clips.
       mixer.addEventListener("finished", (event) => gestures.finished(event.action));
-      bounds = restBounds(model);
+      rest = restBounds(model);
+      bounds = rest;
       frame(view.camera, bounds);
       // It walks in onto its place, then says hello (VrmAvatar.tsx walkIn); with neither clip it stands.
       gestures.learn(files.clips);
