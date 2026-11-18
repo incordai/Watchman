@@ -356,6 +356,17 @@ export const MILESTONE_PARTS_RULE =
 export const MODULE_RULE =
   'Each task is one module: one agent builds it from start to end, independent of the others where it can be (for example the auth pages, then the other pages on the same styling; or a backend module such as auth). Give each task "test": the exact commands that test the module on its own and the result that proves it done; a module that cannot be tested on its own is split differently. Give each task "estimate": the model use it needs, as a whole number in the units your agents report, so the owner sees the cost before Go. The agent finishes its module, runs its test, and the module is complete only when the test passes.';
 
+/**
+ * How the lead accepts and commits modules (the owner, 2026-11-17, docs/Watchman Orchestrator design, question 5: a
+ * module is complete only when its test passes, and is committed then, one commit per tested module). The commits are
+ * made after finish, not as each module is accepted: integration refuses a worker whose branch moved while it ran
+ * (`app/hooks/useOrchestrationHost.ts` integrateWorker), so a commit mid-run would fail every worker still running.
+ * Module scopes are disjoint, so staging one module's files gives exactly its work. Read by `orchestration.ts`
+ * `Orchestrator.prompt`.
+ */
+export const MODULE_REVIEW_RULE =
+  'A task with a "test" (get shows it) is a module: accept it with review only when the worker\'s report shows that exact test run and passing; otherwise message the worker to fix it and run the test again. Never accept a module part way. When every module is accepted and the combined checks pass, call finish, then commit from the lead checkout one commit per accepted module, in the order you accepted them: stage only that module\'s files (git add -- <its files>), and write a message naming the module and the test it passed. Files two modules share go in the later module\'s commit. Push, or any other final operation, only if the user asked for it.';
+
 /** What a card's `explanation` is: the plan for the owner, before they confirm it. */
 const EXPLANATION_RULE =
   'Explain the plan to the owner in plain words in "explanation": what each task does, in what order and why, and what they will have at the end, in a few short sentences, without file lists or jargon. The card shows it above the tasks, with Go, Talk more and Research more.';

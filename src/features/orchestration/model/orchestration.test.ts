@@ -17,7 +17,7 @@ import {
   shellPath,
 } from "./orchestration";
 import { newSession } from "../../sessions/model/session";
-import { MILESTONE_PARTS_RULE, type OrchestrationProposal } from "./orchestrationPlan";
+import { MILESTONE_PARTS_RULE, MODULE_REVIEW_RULE, type OrchestrationProposal } from "./orchestrationPlan";
 import { normalizeOrchestrationRun } from "./orchestrationState";
 import { previewFromToolPart } from "../../../integrations/harness/providers/opencode/opencodeProtocol";
 
@@ -342,6 +342,24 @@ describe("local orchestration", () => {
     const prompt = f.manager.prompt("lead", "go on");
     expect(prompt).toContain(MILESTONE_PARTS_RULE);
     expect(prompt).toContain("create worktrees");
+  });
+
+  // The owner's question 5: a module is accepted only once its test passed, and committed alone after finish.
+  it("tells the lead to accept a module only on its passing test and commit each module on its own", async () => {
+    const f = setup();
+    await f.start();
+    const prompt = f.manager.prompt("lead", "go on");
+    expect(prompt).toContain(MODULE_REVIEW_RULE);
+    expect(prompt).toContain("one commit per accepted module");
+  });
+
+  it("a module the lead delegates carries its test to the worker", async () => {
+    const f = setup();
+    await f.start();
+    await f.delegate(["src/auth"], { test: "npm test -- auth: green" });
+    await vi.waitFor(() => expect(f.host.submit).toHaveBeenCalledTimes(1));
+    expect(f.tasks()[0].test).toBe("npm test -- auth: green");
+    expect(vi.mocked(f.host.submit).mock.calls[0][1]).toContain('tested on its own by: "npm test -- auth: green"');
   });
 
   it("starts with the default limit of 2 when the engine cannot say, and never more than 3", async () => {

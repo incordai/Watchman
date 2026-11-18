@@ -15,12 +15,15 @@ Actions, with the JSON object each one takes:
             harness/model IDs you may assign.
   delegate  {"title":"Short title","harness":"<id from list>",
              "model":"<id from list>","prompt":"Self-contained instructions",
-             "files":["src/feature"],"dependsOn":["<taskId>"]}
+             "files":["src/feature"],"dependsOn":["<taskId>"],
+             "test":"Exact commands and the result that proves it done"}
             Queue a worker and return its taskId. "model" is optional and
             defaults to the first model list allows for that harness.
             "files" is the write scope: project-relative paths, where a
             directory covers its descendants and ["."] reserves the whole
             checkout. "dependsOn" holds taskIds that must be reviewed first.
+            "test" makes the task a module: the worker runs it before it
+            finishes, and you accept it only when it passed.
   get       {"taskId":"..."}
             One task, including its latest result.
   wait      {"timeoutSeconds":20}
@@ -46,7 +49,8 @@ Actions, with the JSON object each one takes:
   cancel    {"taskId":"..."}
             Cancel a task, whether it is running or still queued.
   review    {"taskId":"..."}
-            Accept a completed task's result.
+            Accept a completed task's result. A module (a task with "test")
+            only once its report shows that test passing.
   finish    {}
             End the run, once every task is accepted or cancelled.
 
