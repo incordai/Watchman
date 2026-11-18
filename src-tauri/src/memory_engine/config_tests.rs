@@ -534,3 +534,21 @@ fn an_owners_github_client_id_wins_over_the_shipped_one() {
     assert_eq!(cfg.setup_sources["github"]["client_id"], "Iv-mine");
     assert_eq!(cfg.setup_sources["github"]["app_slug"], EngineConfig::load(None, &machine()).unwrap().setup_sources["github"]["app_slug"]);
 }
+
+/// THE PUBLIC SERVICES REACH THE ENGINE (the owner, 2026-11-05: no address written into the engine's code). The
+/// engine reads `services` as a top-level key of the setup file (`providers::setup_sources::service`): a base
+/// address per service id, with no closing slash. Fails if the block does not reach the engine as the file has it,
+/// an id the engine's research and GitHub client read is missing, or an address is not https.
+#[test]
+fn the_public_services_reach_the_engine() {
+    let cfg = EngineConfig::load(None, &machine()).unwrap();
+    let services = cfg.setup_sources["services"].as_object().expect("services");
+    for id in [
+        "github_api", "github", "huggingface", "semantic_scholar_api", "semantic_scholar", "openalex", "arxiv", "crates_io",
+        "npm_registry", "npm", "pypi", "perplexity", "exa", "google_search", "brave_search", "tavily", "serpapi", "jina_search",
+        "reddit", "youtube", "hacker_news_search", "hacker_news", "polymarket_api", "polymarket", "duckduckgo", "bing",
+    ] {
+        let address = services.get(id).and_then(|a| a.as_str()).unwrap_or_else(|| panic!("services.{id}"));
+        assert!(address.starts_with("https://") && !address.ends_with('/'), "services.{id}: {address}");
+    }
+}

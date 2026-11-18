@@ -134,6 +134,9 @@ struct Raw {
     setup_file: String,
     model_base_url: String,
     hosts: Value,
+    /// The public services the engine reaches, by id (`services` in the file).
+    #[serde(default)]
+    services: Value,
     agents: Value,
     tools: Value,
     watchman: Value,
@@ -360,6 +363,9 @@ fn resolve(raw: Raw, machine: &Machine) -> EngineConfig {
         setup_file: path(&raw.setup_file),
         setup_sources: serde_json::json!({
             "hosts": raw.hosts,
+            // The public services the engine reaches (research, the GitHub client): the engine's
+            // `providers::setup_sources::service`; no address is written into its code.
+            "services": if raw.services.is_null() { serde_json::json!({}) } else { raw.services.clone() },
             "agents": raw.agents,
             "tools": raw.tools,
             "model_base_url": raw.model_base_url,
