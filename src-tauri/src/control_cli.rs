@@ -53,6 +53,13 @@ Actions, with the JSON object each one takes:
             only once its report shows that test passing.
   finish    {}
             End the run, once every task is accepted or cancelled.
+  budget    {"continue":true} or {"continue":true,"raiseTo":N}
+            Answer a budget hold with the owner's decision. Use it only after
+            list or wait shows "budgetHold" on the run, and after the owner
+            has answered (owner_ask, then owner_wait). {"continue":true} goes
+            on past the budget and queued tasks start again; "raiseTo" sets
+            the run's budget to N (a whole number above the run's "used")
+            first. Nothing running is ever stopped by a budget.
 
 Usual loop: list -> delegate ... -> wait or get -> steer an agent that drifts,
 unblock one with respond or answer -> inspect the changes yourself -> message
@@ -82,9 +89,11 @@ Watchman sets WATCHMAN_CONTROL_ENDPOINT and WATCHMAN_CONTROL_TOKEN for the lead
 agent's process only. They are already in your environment; never print them.
 "#;
 
-const ACTIONS: [&str; 12] = [
+const ACTIONS: [&str; 13] = [
     "list", "delegate", "get", "steer", "message", "retry", "cancel", "wait", "review", "finish",
     "respond", "answer",
+    // The engine's run budget (Inmem `agents/orchestration/actions.rs` budget, step B6).
+    "budget",
 ];
 const APP_ACTIONS: [&str; 13] = [
     "models.list",
