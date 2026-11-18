@@ -9,7 +9,9 @@ import {
 } from "react";
 import { HARNESS_TITLE, type Block } from "../../sessions/model/session";
 import {
+  formatEstimate,
   MAX_WORKERS,
+  planEstimate,
   type OrchestrationChoice,
   type ProposedTask,
 } from "../model/orchestrationPlan";
@@ -537,6 +539,17 @@ export function OrchestrationPreview({
                 {proposal.tasks.length === 1 ? "task" : "tasks"}
               </span>
             )}
+            {(() => {
+              // The plan's estimate before Go (the owner's question 7); a module with none is counted aside.
+              const { total, missing } = planEstimate(proposal.tasks);
+              if (!total) return null;
+              return (
+                <span className="shrink-0" title="The lead's estimate of the model use this plan needs">
+                  · about {formatEstimate(total)}
+                  {missing ? ` + ${missing} not estimated` : ""}
+                </span>
+              );
+            })()}
           </div>
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-0.5">
@@ -717,6 +730,12 @@ export function OrchestrationPreview({
                         {task.prompt}
                       </p>
                     )}
+                    {task.test ? (
+                      <p className="whitespace-pre-wrap">
+                        <span className={fieldLabel}>Tested by</span> {task.test}
+                      </p>
+                    ) : null}
+                    {task.estimate !== undefined ? <p>Estimate · about {formatEstimate(task.estimate)}</p> : null}
                     {!!task.dependsOn.length && (
                       <p>
                         After ·{" "}

@@ -5,7 +5,10 @@ import {
   orchestrationRepairPrompt,
   orchestrationPlanningPrompt,
   proposalBlock,
+  formatEstimate,
   MILESTONE_PARTS_RULE,
+  MODULE_RULE,
+  planEstimate,
   TALK_MORE_PROMPT,
   researchMoreNote,
   replacedByResearch,
@@ -25,6 +28,46 @@ describe("the card's worker settings", () => {
     expect(validateOrchestrationSettings({ maxWorkers: 2, workerLimit: 2, choices })).toMatchObject({ maxWorkers: 2, workerLimit: 2 });
     expect(() => validateOrchestrationSettings({ maxWorkers: 3, workerLimit: 2, choices })).toThrow(/1 to 2/);
     expect(() => validateOrchestrationSettings({ maxWorkers: 1, workerLimit: 5, choices })).toThrow(/limit/);
+  });
+});
+
+// Modules (the owner, 2026-11-17, docs/Watchman Orchestrator design, questions 2, 5 and 7): each task of a new plan says
+// how it is tested on its own and may say its model-use estimate; the card shows both before Go.
+describe("a plan's modules carry their test and estimate", () => {
+  const choices = [{ harness: "codex", model: "codex:test", name: "Worker" }];
+  const settings = validateOrchestrationSettings({ maxWorkers: 2, choices });
+  const module = { id: "auth", title: "Auth pages", prompt: "Build them", harness: "codex", model: "codex:test", files: ["src/auth"], dependsOn: [] };
+
+  it("refuses a new plan's module that says no test, and says how to fix it", () => {
+    expect(() => validateProposedTasks([module], settings, undefined, true)).toThrow(/a test for assignment 1 \(auth\).*split differently/);
+    // A card from before (an edit, a restored card) is read as it is.
+    expect(validateProposedTasks([module], settings)[0].test).toBeUndefined();
+  });
+
+  it("keeps the test and a whole-number estimate, and refuses a nonsense estimate", () => {
+    const [kept] = validateProposedTasks([{ ...module, test: "npm test -- auth: green", estimate: 40000 }], settings, undefined, true);
+    expect(kept).toMatchObject({ test: "npm test -- auth: green", estimate: 40000 });
+    expect(() => validateProposedTasks([{ ...module, test: "t", estimate: 1.5 }], settings)).toThrow(/whole number/);
+    expect(() => validateProposedTasks([{ ...module, test: "t", estimate: 0 }], settings)).toThrow(/whole number/);
+  });
+
+  it("sums the plan's estimate for the card, counting the modules that gave none apart", () => {
+    const tasks = validateProposedTasks(
+      [
+        { ...module, id: "a", test: "t", estimate: 40000 },
+        { ...module, id: "b", test: "t", estimate: 1_250_000 },
+        { ...module, id: "c", test: "t" },
+      ],
+      settings,
+    );
+    expect(planEstimate(tasks)).toEqual({ total: 1_290_000, missing: 1 });
+    expect([formatEstimate(850), formatEstimate(40000), formatEstimate(1_290_000)]).toEqual(["850", "40k", "1.3M"]);
+  });
+
+  it("asks the lead for modules with their test and estimate", () => {
+    const prompt = orchestrationPlanningPrompt("build the app", settings, "/w/app");
+    expect(prompt).toContain(MODULE_RULE);
+    expect(prompt).toContain('"test":"The exact commands and the result that proves it done","estimate":40000');
   });
 });
 
@@ -134,6 +177,8 @@ const task = {
   model: "codex:test",
   files: ["src/settings"],
   dependsOn: [],
+  // Every module of a new plan says how it is tested on its own (the owner's question 5).
+  test: "npm test -- settings: every settings test passes",
 };
 const payload = {
   title: "Settings",

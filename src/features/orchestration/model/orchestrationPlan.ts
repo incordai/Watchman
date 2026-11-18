@@ -38,7 +38,41 @@ export type ProposedTask = {
   modelSettings?: Record<string, string>;
   files: string[];
   dependsOn: string[];
+  /**
+   * How this module is tested on its own: the exact commands and the result that proves it done (the owner,
+   * 2026-11-17, docs/Watchman Orchestrator design, question 5: a module is handed out only if it can be tested on its
+   * own, and is complete only when this passes). Required of a new plan ([`completeOrchestrationProposal`]); absent on
+   * a card from before.
+   */
+  test?: string;
+  /**
+   * The lead's estimate of the model use this module needs, in the units the agent reports (question 7: shown in the
+   * plan before Go, and later compared with what it used). Absent when the lead gave none.
+   */
+  estimate?: number;
 };
+
+/** The most a single module's estimate may say: anything above is a typo, not a plan. */
+export const MAX_MODULE_ESTIMATE = 20_000_000;
+
+/**
+ * The plan's estimate for the card's header (the owner's question 7: the estimates are shown before Go): the sum of
+ * the modules' estimates, and how many modules gave none, so a partial sum is never read as the whole. Read by
+ * `ui/OrchestrationPreview.tsx`.
+ */
+export function planEstimate(tasks: readonly ProposedTask[]): { total: number; missing: number } {
+  return tasks.reduce(
+    (acc, task) => (task.estimate === undefined ? { ...acc, missing: acc.missing + 1 } : { ...acc, total: acc.total + task.estimate }),
+    { total: 0, missing: 0 },
+  );
+}
+
+/** An estimate as the card shows it: `850`, `40k`, `1.2M`. */
+export function formatEstimate(units: number): string {
+  if (units >= 1_000_000) return `${Number((units / 1_000_000).toFixed(1))}M`;
+  if (units >= 1_000) return `${Math.round(units / 1_000)}k`;
+  return String(units);
+}
 export type OrchestrationProposal = {
   version: 1;
   leadId: string;
@@ -202,6 +236,8 @@ export function validateProposedTasks(
   value: unknown,
   settings: OrchestrationSettings,
   cwd?: string,
+  /** A new plan from the lead: every module must say how it is tested ([`ProposedTask::test`]). */
+  requireTests = false,
 ): ProposedTask[] {
   if (!Array.isArray(value) || !value.length || value.length > 40)
     throw new Error("Provide 1 to 40 assignments");
@@ -243,6 +279,21 @@ export function validateProposedTasks(
       throw new Error(
         `Assignment "${id}" has no file scopes. Use project-relative paths, or '.' for the whole project`,
       );
+    const givenTest = typeof task.test === "string" && task.test.trim() !== "";
+    const test =
+      requireTests || givenTest
+        ? required(
+            task.test,
+            `a test for ${label}: the exact commands and the result that proves it done (a module that cannot be tested on its own is split differently)`,
+            2000,
+          )
+        : undefined;
+    let estimate: number | undefined;
+    if (task.estimate !== undefined && task.estimate !== null) {
+      if (!Number.isInteger(task.estimate) || Number(task.estimate) < 1 || Number(task.estimate) > MAX_MODULE_ESTIMATE)
+        throw new Error(`The estimate for ${label} must be a whole number from 1 to ${MAX_MODULE_ESTIMATE}`);
+      estimate = Number(task.estimate);
+    }
     return {
       id,
       title: required(task.title, "a task title", 160),
@@ -256,6 +307,8 @@ export function validateProposedTasks(
           }),
       files,
       dependsOn: stringList(task.dependsOn ?? [], "dependencies", 40),
+      ...(test === undefined ? {} : { test }),
+      ...(estimate === undefined ? {} : { estimate }),
     };
   });
   const ids = new Set(tasks.map((task) => task.id));
@@ -294,6 +347,14 @@ export const LEAD_MEMORY_RULES =
  */
 export const MILESTONE_PARTS_RULE =
   'A milestone\'s parts: if a roadmap notice or a project rule tells you to split a milestone between sub-agents, each in a git worktree you make yourself, do it as this orchestration instead. Propose the parts as the card: one task for what the parts share first, then one task per part with disjoint files, then one task with files ["."] for the checks. Watchman makes every worker\'s checkout: never run `git worktree add`, and never start sub-agents or other agents yourself.';
+
+/**
+ * Each task is one MODULE that one agent builds from start to end and that is tested on its own, with its test and an
+ * estimate of its model use (the owner, 2026-11-17, docs/Watchman Orchestrator design, questions 2, 5 and 7). Read by
+ * [`proposalRules`]; [`validateProposedTasks`] refuses a new plan's task with no test.
+ */
+export const MODULE_RULE =
+  'Each task is one module: one agent builds it from start to end, independent of the others where it can be (for example the auth pages, then the other pages on the same styling; or a backend module such as auth). Give each task "test": the exact commands that test the module on its own and the result that proves it done; a module that cannot be tested on its own is split differently. Give each task "estimate": the model use it needs, as a whole number in the units your agents report, so the owner sees the cost before Go. The agent finishes its module, runs its test, and the module is complete only when the test passes.';
 
 /** What a card's `explanation` is: the plan for the owner, before they confirm it. */
 const EXPLANATION_RULE =
@@ -337,8 +398,9 @@ function proposalRules(request: string, settings: OrchestrationSettings, cwd: st
     `The exact checkout root is ${JSON.stringify(cwd)}. Every files entry must be "." or a path relative to this root. For example, a discovered absolute path beneath this root must be returned without the root prefix. Never use an absolute path or '..'.`,
     "Return your final proposal as one JSON object inside <watchman_proposal>...</watchman_proposal>. The app renders it as an editable card, so do not ask for approval in prose. No Markdown inside the JSON fields. Tasks may reference any task ID; the graph must be acyclic.",
     MILESTONE_PARTS_RULE,
+    MODULE_RULE,
     EXPLANATION_RULE,
-    'Schema: {"title":"Short project title","summary":"What you will do and how the work fits together","explanation":"The plan in plain words for the owner","tasks":[{"id":"task-1","title":"Short task title","prompt":"Self-contained instructions, constraints and checks","harness":"exact harness ID","model":"exact model ID","files":["src/feature"],"dependsOn":[]}]}',
+    'Schema: {"title":"Short project title","summary":"What you will do and how the work fits together","explanation":"The plan in plain words for the owner","tasks":[{"id":"task-1","title":"Short task title","prompt":"Self-contained instructions, constraints and checks","harness":"exact harness ID","model":"exact model ID","files":["src/feature"],"dependsOn":[],"test":"The exact commands and the result that proves it done","estimate":40000}]}',
     `Parallel worker limit: ${settings.maxWorkers}`,
     `<available_models>\n${JSON.stringify(settings.choices)}\n</available_models>`,
     ...rolesRule(settings),
@@ -407,11 +469,8 @@ export function completeOrchestrationProposal(
         input.explanation === undefined || input.explanation === null || input.explanation === ""
           ? undefined
           : required(input.explanation, "a plain-words explanation of at most 4000 characters", 4000),
-      tasks: validateProposedTasks(
-        input.tasks,
-        draft.settings,
-        draft.checkoutCwd ?? draft.cwd,
-      ),
+      // A new plan: every module says how it is tested (the owner's question 5).
+      tasks: validateProposedTasks(input.tasks, draft.settings, draft.checkoutCwd ?? draft.cwd, true),
       status: "ready",
       error: undefined,
       response: undefined,
