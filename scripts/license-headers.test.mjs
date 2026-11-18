@@ -33,4 +33,6 @@ test("a #! line stays first and the file's line endings are kept", () => {
     "# https://incord.ai",
   ]);
   assert.ok(withHeader("const a = 1;\n", ".ts").startsWith("// Copyright (c) 2026-2027 Incord Ai.\n"));
+  // A Rust inner attribute is not a `#!` line: the header goes above it.
+  assert.ok(withHeader("#![allow(dead_code)]\nfn a() {}\n", ".rs").startsWith("// Copyright (c) 2026-2027 Incord Ai.\n"));
 });

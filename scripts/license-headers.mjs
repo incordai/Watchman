@@ -51,7 +51,8 @@ export function hasLicense(text) {
 export function withHeader(text, ext) {
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
   const head = header(ext, eol);
-  if (text.startsWith("#!")) {
+  // A script's `#!` line stays first; a Rust inner attribute (`#![allow(...)]`) is no such line.
+  if (text.startsWith("#!") && !text.startsWith("#![")) {
     const end = text.indexOf("\n") + 1;
     return text.slice(0, end) + head + eol + text.slice(end);
   }
