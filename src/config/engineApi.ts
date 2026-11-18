@@ -292,6 +292,23 @@ export const ENGINE_API = {
     signOut: "/v1/memory/plugins/auth/sign-out",
   },
 
+  /*
+   * Connecting GitHub with GitHub's device flow (engine `api/github_api.rs`, `guard/github_signin.rs`), local owner
+   * only. The sign-in is kept in the engine on this machine and no route answers a token:
+   *   GET  status     → { client_id_set, connected, login, install_url,
+   *                     signin: { user_code, verification_uri, expires_in, interval } | null, error }
+   *   POST start      → { user_code, verification_uri, expires_in, interval }  (400 + reason when no client id is set)
+   *   POST poll       → { status: "pending", interval, slow_down } | { status: "connected", login }
+   *                     | { status: "expired" } | { status: "denied" } | { status: "failed", reason }
+   *   POST disconnect → { ok }
+   */
+  github: {
+    status: "/v1/memory/github",
+    start: "/v1/memory/github/device/start",
+    poll: "/v1/memory/github/device/poll",
+    disconnect: "/v1/memory/github/disconnect",
+  },
+
   /* The guard's per-check enforcement, autopilot and approve-everything flags. */
   guard: {
     enforcement: "/v1/memory/enforcement",
