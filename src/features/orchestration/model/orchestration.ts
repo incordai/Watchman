@@ -184,18 +184,31 @@ export function memoryAuthorLine(author: MemoryAuthor): string {
   return `When you save anything to memory with lesson_write, attribute it: agent_id ${JSON.stringify(author.agentId)}, session_id ${JSON.stringify(author.sessionId)}, task_id ${JSON.stringify(author.taskId)}.`;
 }
 
+/**
+ * The module's own test as the worker hears it (the owner, 2026-11-17, docs/Watchman Orchestrator design, question 5):
+ * run it before finishing; the module is complete only when it passes. Empty for a task with no test (a card from
+ * before modules). Read by [`workerTurnPrompt`].
+ */
+export function moduleTestLine(test?: string): string {
+  const text = test?.trim();
+  return text
+    ? ` Your module is tested on its own by: ${JSON.stringify(text)}. Run exactly this before you finish and report its output; the module is complete only when it passes. If it cannot pass inside your scope, say why and stop.`
+    : "";
+}
+
 /** Prompt the worker receives, including the envelope the transcript hides. */
 export function workerTurnPrompt(
   prompt: string,
   files: string[],
   scratchDir?: string,
   author?: MemoryAuthor,
+  test?: string,
 ): string {
   const scratch = scratchDir
     ? ` Temporary helpers and test output may be written in your private scratch directory: ${JSON.stringify(scratchDir)}. TMPDIR, TMP and TEMP point there. Use this directory for scratch files; do not write elsewhere outside the project. Deliver final changes in your assigned project files.`
     : "";
   const memory = author ? ` ${memoryAuthorLine(author)}` : "";
-  return `${prompt}\n\n<watchman_assignment>\nYou are a worker managed by a Watchman lead. Work only in the checkout selected for this run. The workspace, scope and Git rules in this assignment envelope override any contradictory wording in the task text above. Your assigned write scope is: ${files.join(", ")}.${scratch} Read other files as needed, but do not edit outside your scope. If another file or shared operation is needed, report the blocker and stop so the lead can expand or create a new assignment. Do not spawn agents, create worktrees, switch branches, stage, commit, push, install dependencies or run broad formatters/generators. A task owning '.' may run explicitly requested project-wide validation or generation, but Git finalization remains the lead's responsibility after integration. Other workers may be working concurrently in separate checkouts; do not rely on their work until the lead has accepted it.${memory} Report focused checks, changed files, remaining issues and a concise final result.\n</watchman_assignment>`;
+  return `${prompt}\n\n<watchman_assignment>\nYou are a worker managed by a Watchman lead. Work only in the checkout selected for this run. The workspace, scope and Git rules in this assignment envelope override any contradictory wording in the task text above. Your assigned write scope is: ${files.join(", ")}.${scratch} Read other files as needed, but do not edit outside your scope. If another file or shared operation is needed, report the blocker and stop so the lead can expand or create a new assignment. Do not spawn agents, create worktrees, switch branches, stage, commit, push, install dependencies or run broad formatters/generators. A task owning '.' may run explicitly requested project-wide validation or generation, but Git finalization remains the lead's responsibility after integration. Other workers may be working concurrently in separate checkouts; do not rely on their work until the lead has accepted it.${memory}${moduleTestLine(test)} Report focused checks, changed files, remaining issues and a concise final result.\n</watchman_assignment>`;
 }
 
 /** Task text a person should see: the assignment envelope stays in the send. */
@@ -1644,6 +1657,7 @@ export class Orchestrator {
                 sessionId: task.sessionId,
                 taskId: task.assignmentId ?? task.id,
               },
+              task.test,
             );
             this.host.submit(task.sessionId, prompt, (outcome) => {
               void this.settle(run.leadId, task.id, outcome, dispatchId).catch(

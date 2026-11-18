@@ -1545,3 +1545,15 @@ describe("local orchestration", () => {
     expect(f.manager.submissionError("lead")).toBeNull();
   });
 });
+
+// A module's own test reaches its worker (the owner, 2026-11-17, docs/Watchman Orchestrator design, question 5).
+describe("a worker hears its module's test", () => {
+  it("names the exact test, and says the module is complete only when it passes", () => {
+    const sent = workerTurnPrompt("Build the auth pages.", ["src/auth"], undefined, undefined, "npm test -- auth: green");
+    expect(sent).toContain('Your module is tested on its own by: "npm test -- auth: green"');
+    expect(sent).toContain("the module is complete only when it passes");
+  });
+  it("says nothing of a test for a task from before modules", () => {
+    expect(workerTurnPrompt("Fix it.", ["src"])).not.toContain("tested on its own");
+  });
+});

@@ -70,6 +70,13 @@ export type OrchestrationTask = {
   modelSettings?: Record<string, string>;
   prompt: string;
   files: string[];
+  /**
+   * How this module is tested on its own, from the plan (`orchestrationPlan.ts` ProposedTask::test): given to the
+   * worker with its assignment (`workerTurnPrompt`), and the module is complete only when it passes.
+   */
+  test?: string;
+  /** The plan's estimate of this module's model use (ProposedTask::estimate). */
+  estimate?: number;
   /** Logical scopes in the lead checkout, used for scheduling overlap. */
   scopes: string[];
   /** The same scopes resolved inside this worker's isolated checkout. */
