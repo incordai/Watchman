@@ -122,7 +122,7 @@ const APP_ACTIONS: [&str; 13] = [
 /// terminal or run as administrator first passes the memory engine's guard
 /// (`agent_tools.rs`). Every agent is told about them by that file's
 /// `watchmanToolsInstructions`, sent from `src/app/App.tsx` submitSession.
-pub const TOOL_ACTIONS: [&str; 25] = [
+pub const TOOL_ACTIONS: [&str; 26] = [
     // Research for a coding agent (`agentResearch.ts`, served by the memory
     // engine): library comparison, current versions and licences.
     "research",
@@ -140,6 +140,9 @@ pub const TOOL_ACTIONS: [&str; 25] = [
     // A roadmap milestone with several parts goes to the orchestrator: the owner's Orchestrator request,
     // queued in the session for the owner's Go (`agentTools.ts`, the live test 2026-11-18).
     "orchestration.propose",
+    // One task on another company's agent (Codex, agy, ...), through the orchestrator's card (the owner,
+    // 2026-11-18): `agentTools.ts` delegationRequest.
+    "orchestration.delegate",
     "browser.open",
     // Drive the Watchman Browser tab the owner sees (`browser/agent.rs`).
     "browser.read",
@@ -283,6 +286,12 @@ Terminal and browser — every Watchman agent, during its turn:
                   part, on the owner's planner, builder and reader models) and
                   the owner presses Go. End your turn after it; do not build
                   that milestone yourself.
+  orchestration.delegate {"task":"...","harness":"codex","model":"..."}
+                  Hand ONE task to another company's agent (codex,
+                  antigravity, ...; model optional) through the orchestrator:
+                  the owner sees its card and presses Go, and it is run,
+                  tested and reviewed. End your turn after it; do not do that
+                  task yourself.
   browser.look   {"url":"http://localhost:5173","views":"all","select":{"text":"Save"},
                   "wait_for":{"text":"Loaded"},"read":true}
                   USE THIS (one call) rather than opening, waiting and
@@ -727,6 +736,7 @@ fn validate_tool(action: &str, input: &Value) -> Result<(), String> {
         "project.create" => (&["name"], &["summary"]),
         "project.open" => (&["folder"], &[]),
         "orchestration.propose" => (&["milestone"], &[]),
+        "orchestration.delegate" => (&["task", "harness"], &["model"]),
         // With a `tab` the address opens in that tab, not a new one.
         "browser.open" => (&["url"], &["tab"]),
         "browser.reload" => (&[], &["tab"]),
@@ -1424,6 +1434,19 @@ mod tests {
         assert!(propose(json!({"milestone": " "})).is_err());
         assert!(propose(json!({"milestone": "m2", "folder": "x"})).is_err());
         assert!(app_help().contains("orchestration.propose"));
+    }
+
+    /// The owner, 2026-11-18: one task can go to another company's agent through the orchestrator. A task and a
+    /// harness are required, a model is optional, nothing else is taken.
+    #[test]
+    fn orchestration_delegate_takes_a_task_and_a_harness() {
+        let delegate = |input: Value| tool("orchestration.delegate", &input.to_string());
+        assert!(delegate(json!({"task": "write the parser", "harness": "codex"})).is_ok());
+        assert!(delegate(json!({"task": "write the parser", "harness": "codex", "model": "gpt-5.5"})).is_ok());
+        assert!(delegate(json!({"task": "write the parser"})).is_err());
+        assert!(delegate(json!({"harness": "codex"})).is_err());
+        assert!(delegate(json!({"task": "x", "harness": "codex", "folder": "y"})).is_err());
+        assert!(app_help().contains("orchestration.delegate"));
     }
 
     /// A real agent run had to dispatch synthetic pointer events through browser.eval to play a game,

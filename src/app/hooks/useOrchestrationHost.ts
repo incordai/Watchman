@@ -63,7 +63,6 @@ import {
 import {
   handleAgentTool,
   isAgentToolAction,
-  orchestrationRequest,
   type AdminRequest,
   type AdminResult,
   type AgentTerminal,
@@ -908,14 +907,13 @@ export function useOrchestrationHost(input: OrchestrationHostInput) {
                 setAsk: setNewProjectAsk,
                 onProjectCreated,
               }),
-              // The agent's request to build a milestone with the orchestrator: the owner's own Orchestrator
-              // request, queued in its session and sent when its turn ends (`useQueuedTurns.ts`).
-              proposeOrchestration: (sessionId, milestone) => {
+              // The agent's request to the orchestrator (a milestone, or one task on another harness): the owner's
+              // own Orchestrator request, queued in its session and sent when its turn ends (`useQueuedTurns.ts`).
+              proposeOrchestration: (sessionId, request) => {
                 const session = sessionsRef.current.find((s) => s.id === sessionId);
                 if (!session) return { queued: false, reason: "This session is not open in Watchman." };
                 if ((session.queuedMessages ?? []).some((m) => m.intent === "orchestrate"))
                   return { queued: false, reason: "An orchestration request is already queued in this session." };
-                const request = orchestrationRequest(milestone);
                 setSessions((prev) =>
                   prev.map((s) =>
                     s.id === sessionId ? { ...s, queuedMessages: [...(s.queuedMessages ?? []), request] } : s,

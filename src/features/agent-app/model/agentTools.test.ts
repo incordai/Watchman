@@ -5,7 +5,7 @@
 
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from "vitest";
-import { newSession } from "../../sessions/model/session";
+import { newSession, type QueuedMessage } from "../../sessions/model/session";
 import {
   ADMIN_ASK_MS,
   ADMIN_ELEVATED_FILES_WARNING,
@@ -15,6 +15,7 @@ import {
   handleAgentTool,
   incompleteLine,
   isAgentToolAction,
+  delegationRequest,
   lastLines,
   orchestrationRequest,
   plainTerminalText,
@@ -85,7 +86,9 @@ function fixture(terminals: AgentTerminal[] = []) {
     resolveSubfolder: vi.fn(async (start: string, folder: string) => `${start}/${folder}`),
     askOpenProject: vi.fn(async () => true),
     joinProject: vi.fn(async () => ({ memory: "Added to memory as a new project." })),
-    proposeOrchestration: vi.fn((): { queued: true } | { queued: false; reason: string } => ({ queued: true })),
+    proposeOrchestration: vi.fn(
+      (_sessionId: string, _request: QueuedMessage): { queued: true } | { queued: false; reason: string } => ({ queued: true }),
+    ),
     research: vi.fn(async (request: ResearchRequest) => ({ ...request, rows: [], note: "data" })),
     // Typing pauses pass at once; the owner's 2-minute timeout never fires
     // unless a test says so.
@@ -155,7 +158,10 @@ describe("agent tools", () => {
   it("queues the Orchestrator request for a milestone, and says why when it cannot", async () => {
     const { source, host } = fixture();
     const answer = await handleAgentTool(source, "orchestration.propose", { milestone: "m2" }, host);
-    expect(host.proposeOrchestration).toHaveBeenCalledWith(source.id, "m2");
+    expect(host.proposeOrchestration).toHaveBeenCalledWith(
+      source.id,
+      expect.objectContaining({ intent: "orchestrate", text: expect.stringContaining("milestone m2") }),
+    );
     expect(answer).toMatchObject({ queued: true, milestone: "m2" });
     await expect(handleAgentTool(source, "orchestration.propose", { milestone: " " }, host)).rejects.toThrow(
       /milestone must be a non-empty string/,
@@ -167,6 +173,31 @@ describe("agent tools", () => {
     const request = orchestrationRequest("m3");
     expect(request).toMatchObject({ intent: "orchestrate", attachments: [] });
     expect(request.text).toContain("milestone m3");
+  });
+
+  // The owner, 2026-11-18: one task may go to another company's agent (Codex, agy), through the orchestrator's
+  // card so the owner sees it, never as the agent's own hidden sub-agent.
+  it("queues one task for another harness through the orchestrator, and refuses a harness that cannot run", async () => {
+    const { source, host } = fixture();
+    const answer = await handleAgentTool(
+      source,
+      "orchestration.delegate",
+      { task: "write the CSV parser and its test", harness: "Codex", model: "gpt-5.5" },
+      host,
+    );
+    expect(answer).toMatchObject({ queued: true, harness: "codex", model: "gpt-5.5" });
+    const request = host.proposeOrchestration.mock.calls.at(-1)![1] as QueuedMessage;
+    expect(request.intent).toBe("orchestrate");
+    expect(request.text).toContain("the codex harness on model gpt-5.5");
+    expect(request.text).toContain("exactly this one task");
+    expect(request.text).toContain("The task: write the CSV parser and its test");
+    expect(delegationRequest("x", "antigravity").text).toContain("assigned to the antigravity harness,");
+    await expect(handleAgentTool(source, "orchestration.delegate", { task: "x", harness: "local" }, host)).rejects.toThrow(
+      /harness must be one of: claude, codex/,
+    );
+    await expect(handleAgentTool(source, "orchestration.delegate", { harness: "codex" }, host)).rejects.toThrow(
+      /task must be a non-empty string/,
+    );
   });
 
   // Fails if research reaches the host unchecked (an unknown source or field, a bad limit), or the
