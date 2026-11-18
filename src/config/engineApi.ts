@@ -333,8 +333,8 @@ export const ENGINE_API = {
   /* The code auditor's findings. */
   audit: {
     findings: (cwd: string) => `/v1/memory/audit/findings?cwd=${enc(cwd)}`,
-    findingAction: (id: string, action: "apply" | "dismiss") =>
-      `/v1/memory/audit/findings/${enc(id)}/${action}`,
+    /** The owner withdraws a finding. There is no apply: the project's coding agent and Insi fix findings. */
+    dismissFinding: (id: string) => `/v1/memory/audit/findings/${enc(id)}/dismiss`,
     /** ← { cwd } → { cleared } — deletes only the resolved and withdrawn findings under `cwd`. */
     clearSolved: "/v1/memory/audit/findings/clear_solved",
   },

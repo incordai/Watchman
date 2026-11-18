@@ -18,12 +18,14 @@ import {
   runInsiNow,
   saveAudit,
   type AuditSettings,
+  type AuditState,
 } from "../../../memory/model/backgroundAgents";
 import { sameProject } from "../../../memory/model/proxy";
+import { findModel } from "../../../sessions/model/models";
 import {
   engineAgent,
+  engineChoice,
   engineModel,
-  findBuiltinSetup,
   forgetBuiltinSetup,
   recordBuiltinSetup,
   updateBuiltinKind,
@@ -64,13 +66,55 @@ interface Draft {
   on: boolean;
   /** Whether the engine can switch the auditor for one folder (`auditPerFolder`); a new setup cannot tell yet. */
   perFolder: boolean;
+  /** The agent and model the auditor runs on, as the engine resolved them, or as the owner picked. */
   harness: HarnessId;
   model: string;
-  fixerModel: string;
+  /** The checker's model, on the same agent: it checks each finding against the code. */
+  checkerModel: string;
+  /** No model chosen: the engine picks (its `resolved`), and a save keeps it that way. */
+  auto: boolean;
+  /** No checker model chosen: the checker runs the auditor's model. */
+  checkerAuto: boolean;
   modelSettings: Record<string, string>;
 }
 
-/** A new auditor, filled from the automation defaults: nothing is read from the engine. */
+/** What the engine runs the auditor on, in the picker's terms (`engineChoice`), from its answer. */
+function engineModels(state: AuditState) {
+  const { settings, resolved } = state;
+  const auditor = engineChoice(resolved?.agent ?? settings.agent, resolved?.model ?? settings.audit_model);
+  const checkerName = resolved?.checkerModel || settings.coder_model;
+  return {
+    harness: auditor.harness,
+    model: auditor.model,
+    checkerModel: checkerName ? engineChoice(engineAgent(auditor.harness), checkerName).model : auditor.model,
+    auto: settings.audit_model.trim() === "",
+    checkerAuto: settings.coder_model.trim() === "",
+    modelSettings: settings.effort ? { effort: settings.effort } : {},
+  };
+}
+
+/**
+ * What the model section says: the model the engine runs when nothing is chosen (named only once the engine has
+ * resolved it), or the owner's choice, and the checker's.
+ */
+function modelNote(draft: Draft, engine: AuditState | null): string {
+  const name = (id: string) => findModel(id)?.name ?? id;
+  const engineAuto = engine !== null && engine.resolved !== null && engine.settings.audit_model.trim() === "";
+  const auditor = !draft.auto
+    ? `Your choice: ${name(draft.model)}.`
+    : engineAuto
+      ? `Automatic: the engine runs ${name(draft.model)}, the strongest installed agent's top model.`
+      : "Automatic: the engine picks the model when you save.";
+  const checker = draft.checkerAuto
+    ? "The checker runs the auditor's model."
+    : `The checker runs ${name(draft.checkerModel)}.`;
+  return `${auditor} ${checker} Shared by every project the auditor reviews.`;
+}
+
+/**
+ * A new auditor before the engine has answered: the automation defaults, shown only until the engine's own
+ * settings and models replace them (the models and schedule are shared by every audited project).
+ */
 function newDraft(defaults: BuiltinDefaults): Draft {
   return {
     project: defaults.project,
@@ -79,16 +123,18 @@ function newDraft(defaults: BuiltinDefaults): Draft {
     perFolder: true,
     harness: defaults.harness,
     model: defaults.model,
-    fixerModel: defaults.model,
+    checkerModel: defaults.model,
+    auto: true,
+    checkerAuto: true,
     modelSettings: {},
   };
 }
 
 /**
  * The auditor set up for one project, in the automation editor's layout. A new
- * one (`folder` null) is edited entirely in Watchman and reaches the engine only
- * when Create is pressed. Schedule, models and the test command are one config in
- * the engine, shared by every audited project, and say so.
+ * one (`folder` null) reaches the engine only when Create is pressed. The models
+ * and schedule are one config in the engine, shared by every audited project, and
+ * are read from it, so the page shows what the auditor really runs on.
  */
 export function AuditorEditor({
   folder,
@@ -110,7 +156,8 @@ export function AuditorEditor({
   const isNew = folder === null;
   const [initial, setInitial] = useState<Draft | null>(() => (isNew ? newDraft(defaults) : null));
   const [draft, setDraft] = useState<Draft | null>(initial);
-  const [suggestedTest, setSuggestedTest] = useState<string | null>(null);
+  /** The engine's answer, for what automatic resolves to. */
+  const [engine, setEngine] = useState<AuditState | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -118,30 +165,23 @@ export function AuditorEditor({
   const [insiNote, setInsiNote] = useState<string | null>(null);
 
   useEffect(() => {
-    if (folder === null) return;
     let alive = true;
     fetchAudit()
       .then((state) => {
         if (!alive) return;
-        const local = findBuiltinSetup("auditor", folder);
+        // The engine is the one source for the models and the shared settings, for a new project too.
         const start: Draft = {
           ...newDraft(defaults),
-          project: folder,
+          ...(folder === null
+            ? {}
+            : { project: folder, on: auditOnFor(state.settings, folder), perFolder: auditPerFolder(state.settings) }),
           settings: state.settings,
-          on: auditOnFor(state.settings, folder),
-          perFolder: auditPerFolder(state.settings),
-          ...(local
-            ? {
-                harness: local.harness,
-                model: local.model,
-                fixerModel: local.fixerModel ?? local.model,
-                modelSettings: local.modelSettings,
-              }
-            : {}),
+          ...engineModels(state),
         };
-        setSuggestedTest(state.suggestedTestCommand);
+        setEngine(state);
         setInitial(start);
-        setDraft(start);
+        // A project already picked for a new setup stays picked.
+        setDraft((before) => (folder === null && before ? { ...start, project: before.project } : start));
         clearError("auditor:load");
       })
       .catch((reason: unknown) => {
@@ -167,7 +207,6 @@ export function AuditorEditor({
   const settings = draft.settings;
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
   const canSave = draft.project !== "" && draft.model !== "" && (isNew || dirty);
-  const canApply = settings.test_command.trim() !== "";
   const patch = (next: Partial<Draft>) => {
     setMessage(null);
     setDraft({ ...draft, ...next });
@@ -204,9 +243,10 @@ export function AuditorEditor({
         // A new setup has not read the engine's limit: keep the one set for every project.
         insi_daily_minutes: settings.insi_daily_minutes ?? fresh.insi_daily_minutes,
         source: "cli",
-        agent: engineAgent(draft.harness),
-        audit_model: engineModel(draft.model),
-        coder_model: engineModel(draft.fixerModel),
+        // Automatic stays automatic: blank, so the engine keeps picking (`audit::auditor_now`, `checker_model`).
+        agent: draft.auto ? fresh.agent : engineAgent(draft.harness),
+        audit_model: draft.auto ? "" : engineModel(draft.model),
+        coder_model: draft.checkerAuto ? "" : engineModel(draft.checkerModel),
         effort: draft.modelSettings.effort ?? "",
       });
       recordBuiltinSetup({
@@ -214,7 +254,6 @@ export function AuditorEditor({
         project: stored,
         harness: draft.harness,
         model: draft.model,
-        fixerModel: draft.fixerModel,
         modelSettings: draft.modelSettings,
         enabled: auditOnFor(next.settings, stored),
         trigger: auditTriggerLabel(next.settings.cadence),
@@ -225,12 +264,16 @@ export function AuditorEditor({
         ...(auditPerFolder(next.settings) ? {} : { enabled: next.settings.enabled }),
         trigger: auditTriggerLabel(next.settings.cadence),
       });
+      // What the engine now runs on: an automatic choice resolves only there.
+      const after = await fetchAudit();
+      setEngine(after);
       const saved = {
         ...draft,
         project: stored,
-        settings: next.settings,
-        on: auditOnFor(next.settings, stored),
-        perFolder: auditPerFolder(next.settings),
+        settings: after.settings,
+        on: auditOnFor(after.settings, stored),
+        perFolder: auditPerFolder(after.settings),
+        ...engineModels(after),
       };
       setInitial(saved);
       setDraft(saved);
@@ -280,7 +323,7 @@ export function AuditorEditor({
       onPickProject={(path) => patch({ project: path })}
       removeLabel="Stop auditing this project"
       onRemove={isNew ? undefined : () => void remove()}
-      chatLabel="Findings: the auditor and the fixer"
+      chatLabel="Findings: the auditor and the checker"
       chat={
         isNew ? undefined : (
           <AuditorChat folder={draft.project} harness={draft.harness} model={draft.model} />
@@ -372,62 +415,55 @@ export function AuditorEditor({
             modelSettings={draft.modelSettings}
             project={draft.project}
             label="Auditor"
-            fixer={{ model: draft.fixerModel, onChange: (fixerModel) => patch({ fixerModel }) }}
+            checker={{
+              model: draft.checkerModel,
+              onChange: (checkerModel) => patch({ checkerModel, checkerAuto: false }),
+            }}
             onChange={(harness, model) =>
               patch({
                 harness,
                 model,
-                // The fixer runs on the same CLI, so a new CLI resets it.
-                ...(harness !== draft.harness ? { fixerModel: model } : {}),
+                auto: false,
+                // The checker runs on the same agent, so a new agent puts it back on the auditor's model.
+                ...(harness !== draft.harness ? { checkerModel: model, checkerAuto: true } : {}),
               })
             }
             onSettingsChange={(modelSettings) => patch({ modelSettings })}
           />
         </div>
         <p className="mt-2 px-1 text-[11px] text-content/35">
-          The models are shared by every project the auditor reviews.
+          {modelNote(draft, engine)}{" "}
+          {!draft.auto || !draft.checkerAuto ? (
+            <button
+              type="button"
+              className="underline decoration-content/25 underline-offset-2 hover:text-content/60"
+              onClick={() => patch({ auto: true, checkerAuto: true })}
+            >
+              Use automatic
+            </button>
+          ) : null}
         </p>
       </section>
 
       <section>
-        <SectionTitle>Fixes</SectionTitle>
+        <SectionTitle>Review</SectionTitle>
         <div className="mt-3 divide-y divide-content/7 rounded-md border border-content/10">
-          <div className="px-4 py-2.5">
-            <label className="block text-[12px] text-content/75" htmlFor="audit-test-command">
-              Test command
-            </label>
-            <p className="mt-0.5 text-[11px] leading-snug text-content/40">
-              Runs after every applied fix; if it fails, the fix is reverted and left for you. It must
-              run the tests: a build alone only proves the code compiles, and a wrong fix compiles fine.
-              {suggestedTest ? ` This project looks like “${suggestedTest}”.` : ""}
-            </p>
-            <input
-              id="audit-test-command"
-              value={settings.test_command}
-              placeholder={suggestedTest ?? "e.g. cargo test"}
-              spellCheck={false}
-              onChange={(event) => patchSettings({ test_command: event.target.value })}
-              className="mt-2 h-7 w-full max-w-md rounded-md border border-content/10 bg-transparent px-2 font-mono text-[12px] text-content outline-none select-text placeholder:text-content/35 focus:border-content/25"
-            />
-          </div>
           <Row
-            label="Auto-apply fixes"
-            hint={
-              canApply
-                ? "The fixer applies approved findings itself; reverted if the tests fail."
-                : "Set a test command to enable."
-            }
+            label="Model reads the code"
+            hint="On: the auditor's model also reads each changed file. Off: only the static checks run (function size, complexity, import cycles), with no model use."
           >
             <Switch
-              label="Auto-apply fixes"
-              on={settings.auto_apply && canApply}
-              disabled={!canApply}
-              onChange={(auto_apply) => patchSettings({ auto_apply })}
+              label="Model reads the code"
+              on={settings.llm_enabled}
+              onChange={(llm_enabled) => patchSettings({ llm_enabled })}
             />
           </Row>
-          <Row label="Max rounds" hint="Auditor and fixer exchanges before a finding comes to you.">
+          <Row
+            label="Rounds"
+            hint="Exchanges between the auditor and the checker on one finding before it comes to you."
+          >
             <NumberField
-              label="Max rounds"
+              label="Rounds"
               value={settings.max_rounds}
               min={1}
               max={20}
@@ -436,7 +472,8 @@ export function AuditorEditor({
           </Row>
         </div>
         <p className="mt-2 px-1 text-[11px] text-content/35">
-          Shared by every project the auditor reviews.
+          Confirmed findings go to the project's coding agent at its next turn, and to Insi. Shared by every project
+          the auditor reviews.
         </p>
       </section>
 

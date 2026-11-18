@@ -27,8 +27,6 @@ export interface BuiltinSetup {
   harness: HarnessId;
   /** Watchman's model id, as the model picker holds it. */
   model: string;
-  /** The auditor's second model, on the same harness. */
-  fixerModel?: string;
   modelSettings: Record<string, string>;
   enabled: boolean;
   /** The card's trigger line, as last saved. */
@@ -120,7 +118,9 @@ export function harnessForAgent(agent: string, among: readonly HarnessId[] = ENG
 /**
  * The picker's choice for what the engine has a built-in set to, for a
  * machine with no record of its own: the harness, and the catalogue model the
- * engine's model name is — else that harness's default.
+ * engine's model name is — its native id, or a name the live list resolves
+ * (`opus`, `newest:<family>`, as the engine stores them) — else that harness's
+ * default.
  */
 export function engineChoice(
   agent: string,
@@ -128,7 +128,8 @@ export function engineChoice(
   among: readonly HarnessId[] = ENGINE_HARNESSES,
 ): { harness: HarnessId; model: string } {
   const harness = harnessForAgent(agent, among);
-  const known = modelsFor(harness).find((m) => nativeModelId(m) === model);
+  const list = modelsFor(harness);
+  const known = list.find((m) => nativeModelId(m) === model) ?? (model ? resolveSpecModel(harness, model, list) : null);
   return { harness, model: known?.id ?? settingsDefaultModelId(harness) };
 }
 
@@ -286,12 +287,18 @@ export function mergeEngineSetups(local: readonly BuiltinSetup[], engine: Engine
       const record = local.find((s) => s.kind === kind && (kind === "jobs" || sameProject(s.project, project)));
       // What the engine resolved it runs on is shown as it is; a record of this machine cannot say otherwise.
       const chosen = source.resolved ? undefined : record;
+      const among = kind === "jobs" ? JOBS_HARNESSES : ENGINE_HARNESSES;
+      const harness = chosen?.harness ?? harnessForAgent(source.agent, among);
+      // A resolved model in the picker's terms where the live list knows it (`opus` is Claude's newest Opus),
+      // else the engine's own name: never a default the engine does not run.
+      const resolvedModel = source.resolved
+        ? (resolveSpecModel(harness, source.model, modelsFor(harness))?.id ?? source.model)
+        : undefined;
       return {
         kind,
         project,
-        harness: chosen?.harness ?? harnessForAgent(source.agent, kind === "jobs" ? JOBS_HARNESSES : ENGINE_HARNESSES),
-        model: chosen?.model ?? source.model,
-        ...(record?.fixerModel ? { fixerModel: record.fixerModel } : {}),
+        harness,
+        model: chosen?.model ?? resolvedModel ?? source.model,
         modelSettings: record?.modelSettings ?? {},
         enabled: source.on && !(source.off ?? []).includes(project),
         trigger: source.trigger,

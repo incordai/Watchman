@@ -308,7 +308,8 @@ export function Pill({
  * The model picker under the instructions, as in the automation editor: the
  * same Watchman picker, limited to the agent CLIs the Incord engine runs, and
  * read from Watchman's own model list, so nothing connects while it is set up.
- * `fixer` adds the auditor's second model, on the same CLI.
+ * `checker` adds the auditor's second model, on the same CLI: the one that checks
+ * each finding against the code before it reaches the owner.
  */
 export function PickerBar({
   harness,
@@ -316,7 +317,7 @@ export function PickerBar({
   modelSettings,
   project,
   label,
-  fixer,
+  checker,
   harnesses = ENGINE_HARNESSES,
   onChange,
   onSettingsChange,
@@ -329,7 +330,7 @@ export function PickerBar({
   label?: string;
   /** What the built-in can run on; the engine's agent CLIs unless it says more. */
   harnesses?: readonly HarnessId[];
-  fixer?: { model: string; onChange: (model: string) => void };
+  checker?: { model: string; onChange: (model: string) => void };
   onChange: (harness: HarnessId, model: string) => void;
   onSettingsChange: (settings: Record<string, string>) => void;
 }) {
@@ -347,17 +348,17 @@ export function PickerBar({
           onChange={onChange}
           onSettingsChange={onSettingsChange}
         />
-        {fixer ? (
+        {checker ? (
           <>
-            {tag("Fixer")}
+            {tag("Checker")}
             <ModelPicker
               harness={harness}
-              model={fixer.model}
+              model={checker.model}
               values={modelSettings}
               project={project || undefined}
               allowedHarnesses={[harness]}
               hideSettings
-              onChange={(_, next) => fixer.onChange(next)}
+              onChange={(_, next) => checker.onChange(next)}
               onSettingsChange={onSettingsChange}
             />
           </>

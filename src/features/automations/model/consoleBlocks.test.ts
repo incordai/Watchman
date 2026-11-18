@@ -38,6 +38,20 @@ describe("audit transcript", () => {
     const { blocks, actions } = auditTranscript([finding("f1", "approved"), finding("f2", "resolved")]);
     expect(blocks.filter((b) => b.approval).length).toBe(1);
     expect([...actions.values()]).toEqual(["f1"]);
-    expect(blocks.some((b) => b.text.startsWith("**Fixer:**"))).toBe(true);
+    // The engine's `coder` checks a finding against the code; it never applies one.
+    expect(blocks.some((b) => b.text.startsWith("**Checker:**"))).toBe(true);
+    expect(blocks.some((b) => /fixer|apply/i.test(b.text))).toBe(false);
+    expect(blocks.find((b) => b.approval)?.text).toBe("Dismiss the finding in src/a.rs · run?");
+  });
+
+  it("does not ask again about a finding the owner kept", () => {
+    const finding = {
+      id: "f1", file: "src/a.rs", symbol: "run", category: "bug", severity: 4, status: "approved", updatedAt: 1,
+      rounds: [{ author: "watch", text: "tests pass is failing", at: 1 }],
+    };
+    const { blocks, actions } = auditTranscript([finding], new Set(["f1"]));
+    expect(blocks.some((b) => b.approval)).toBe(false);
+    expect(actions.size).toBe(0);
+    expect(blocks.some((b) => b.text.startsWith("**Project check:**"))).toBe(true);
   });
 });

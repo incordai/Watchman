@@ -47,7 +47,7 @@ export const BUILTIN_AUTOMATIONS: readonly BuiltinAutomation[] = [
     name: "Auditor",
     summary: "Reviews one project's changed code",
     description:
-      "Reads recently changed files, argues each problem out between an auditor and a fixer, and hands you the fixes worth making.",
+      "Checks recently changed files (a model reads them too when you switch that on), has a second model check each finding against the code, and hands the confirmed ones to the project's coding agent and Insi to fix.",
     category: "review",
     icon: "search",
   },

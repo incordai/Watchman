@@ -258,8 +258,11 @@ export interface AuditSettings {
   budget: number;
   settle_minutes: number;
   max_rounds: number;
-  test_command: string;
-  auto_apply: boolean;
+  /**
+   * The auditor's model also reads each changed file (engine `llm_enabled`, off by default): off, only the static
+   * checks run (size, complexity, import cycles) and no model is used to find problems.
+   */
+  llm_enabled: boolean;
   /**
    * Folders still listed but not audited: the auditor is off there while
    * `enabled` stays on for the rest. Null from an engine without the
@@ -276,12 +279,12 @@ export interface AuditSettings {
 
 export interface AuditState {
   settings: AuditSettings;
-  suggestedTestCommand: string | null;
   /**
-   * The agent and model the auditor runs on, as the engine resolved them: a blank choice is automatic there (the
-   * strongest installed agent's top model, engine `audit::auditor_now`). Null from an engine that does not say.
+   * The agent and models the auditor runs on, as the engine resolved them: a blank choice is automatic there
+   * (engine `audit::auditor_now`; the checker's `audit::checker_model`, the auditor's model unless one is chosen).
+   * `checkerModel` is "" from an engine that does not name it. Null from an engine that does not say.
    */
-  resolved: { agent: string; model: string } | null;
+  resolved: { agent: string; model: string; checkerModel: string } | null;
 }
 
 const AUDIT_FIELDS = [
@@ -296,8 +299,7 @@ const AUDIT_FIELDS = [
   "budget",
   "settle_minutes",
   "max_rounds",
-  "test_command",
-  "auto_apply",
+  "llm_enabled",
   "paused_folders",
   "insi_daily_minutes",
 ] as const;
@@ -325,25 +327,26 @@ export function parseAudit(body: unknown): AuditState {
       budget: num(s.budget, 10),
       settle_minutes: num(s.settle_minutes, 2),
       max_rounds: num(s.max_rounds, 6),
-      test_command: str(s.test_command),
-      auto_apply: s.auto_apply === true,
+      llm_enabled: s.llm_enabled === true,
       paused_folders: Array.isArray(s.paused_folders)
         ? s.paused_folders.filter((f): f is string => typeof f === "string")
         : null,
       insi_daily_minutes: typeof s.insi_daily_minutes === "number" ? s.insi_daily_minutes : null,
       extra: without(s, AUDIT_FIELDS),
     },
-    suggestedTestCommand:
-      typeof root.suggested_test_command === "string" ? root.suggested_test_command : null,
     resolved: parseResolved(root.resolved),
   };
 }
 
-/** The engine's `resolved` auditor: both fields strings, the agent named; null otherwise. */
+/** The engine's `resolved` auditor: agent and model strings, the agent named; null otherwise. */
 function parseResolved(value: unknown): AuditState["resolved"] {
   const r = record(value);
   return typeof r.agent === "string" && r.agent.trim() !== "" && typeof r.model === "string"
-    ? { agent: r.agent.trim(), model: r.model.trim() }
+    ? {
+        agent: r.agent.trim(),
+        model: r.model.trim(),
+        checkerModel: typeof r.checker_model === "string" ? r.checker_model.trim() : "",
+      }
     : null;
 }
 

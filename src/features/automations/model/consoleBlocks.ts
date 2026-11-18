@@ -51,15 +51,24 @@ export function openQuestion(posts: readonly FeedPost[]): FeedPost | null {
   return null;
 }
 
+/**
+ * Who wrote each round, as the engine names them: `coder` is the CHECKER, which checks a finding against the code
+ * and never edits it (`guard/audit.rs` coder_model); `watch` is one of the project's checks (`.incord/watch.toml`).
+ */
 const ROUND_AUTHOR: Record<string, string> = {
   auditor: "Auditor",
-  coder: "Fixer",
+  coder: "Checker",
+  watch: "Project check",
   agent: "Agent",
   system: "Incord",
 };
 
-/** Each finding's argument between the auditor and the fixer; an open one asks to apply the fix. */
-export function auditTranscript(findings: readonly Finding[]): ConsoleTranscript {
+/**
+ * Each finding's argument between the auditor and the checker. An open one asks whether to dismiss it; kept, it
+ * stays with the project's coding agent, which is handed it at its next turn. `kept` are the ones the owner chose
+ * to keep while this view is open, which are not asked again.
+ */
+export function auditTranscript(findings: readonly Finding[], kept: ReadonlySet<string> = new Set()): ConsoleTranscript {
   const actions = new Map<number, string>();
   const blocks: Block[] = [];
   [...findings]
@@ -78,17 +87,17 @@ export function auditTranscript(findings: readonly Finding[]): ConsoleTranscript
           text: `**${ROUND_AUTHOR[round.author] ?? round.author}:** ${round.text}`,
         });
       });
-      if (OPEN_FINDING_STATUSES.includes(finding.status)) {
+      if (OPEN_FINDING_STATUSES.includes(finding.status) && !kept.has(finding.id)) {
         const requestId = index + 1;
         actions.set(requestId, finding.id);
         blocks.push({
           id: `finding:${finding.id}:act`,
           role: "tool",
-          text: `Apply the fix to ${where}`,
+          text: `Dismiss the finding in ${where}?`,
           tool: {
-            title: `Apply the fix to ${where}`,
-            kind: "edit",
-            status: "Allow applies it, gated by the test command; Deny dismisses the finding",
+            title: `Dismiss the finding in ${where}?`,
+            kind: "other",
+            status: "Allow dismisses it; Deny keeps it for the project's coding agent, handed it at its next turn",
           },
           approval: { requestId },
         });

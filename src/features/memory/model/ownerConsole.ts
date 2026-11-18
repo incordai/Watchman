@@ -325,17 +325,15 @@ export async function fetchFindings(folder: string): Promise<Finding[]> {
   );
 }
 
-const findingAction = async (id: string, action: "apply" | "dismiss") => {
-  const body = record(
-    await engineJson(ENGINE_API.audit.findingAction(id, action), { json: {} }),
-  );
-  if (body.ok === false) throw new Error(`The engine did not ${action} the finding.`);
+/**
+ * The owner withdraws a finding. Nothing here applies one: the engine edits no project file (2026-11-16), the
+ * project's coding agent is handed findings between its turns, and Insi tries fixes on its own runs.
+ */
+export const dismissFinding = async (id: string) => {
+  const body = record(await engineJson(ENGINE_API.audit.dismissFinding(id), { json: {} }));
+  if (body.ok === false) throw new Error("The engine did not dismiss the finding.");
   return str(body.status);
 };
-
-/** The fixer applies the fix; the test command decides whether it stays. */
-export const applyFinding = (id: string) => findingAction(id, "apply");
-export const dismissFinding = (id: string) => findingAction(id, "dismiss");
 
 /**
  * Deletes the solved findings (resolved or withdrawn) under one folder and says

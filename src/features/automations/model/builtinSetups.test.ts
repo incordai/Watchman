@@ -223,7 +223,7 @@ describe("the engine's projects, added off", () => {
   // Fails if the auditor row shows a model the engine does not run (a blank read as the first harness's default,
   // or a stale record of this machine) instead of the engine's resolved agent and model.
   it("shows the auditor's resolved agent and model, read-only, over a local record", () => {
-    expect(engineAdded.resolved).toEqual({ agent: "codex", model: "gpt-6-sol" });
+    expect(engineAdded.resolved).toEqual({ agent: "codex", model: "gpt-6-sol", checkerModel: "" });
     const stale: BuiltinSetup = { ...proxy("D:/shop"), kind: "auditor", harness: "claude", model: "claude:opus" };
     const [row] = mergeEngineSetups([stale], { proxy: null, auditor: engineAuditor(engineAdded), jobs: null }).filter(
       (r) => r.kind === "auditor",

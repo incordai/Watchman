@@ -42,7 +42,6 @@ const auditResponse = {
   settings: {
     agent: "claude",
     audit_model: "opus",
-    auto_apply: false,
     budget: 10,
     cadence: "hourly",
     coder_model: "opus",
@@ -54,10 +53,7 @@ const auditResponse = {
     service_url: "",
     settle_minutes: 2,
     source: "cli",
-    test_command: "cargo test",
-    test_cwd: "D:\\Projects\\Chat\\incord-memory-service",
   },
-  suggested_test_command: null,
 };
 
 describe("background jobs settings", () => {
@@ -135,18 +131,28 @@ describe("background jobs settings", () => {
 });
 
 describe("auditor settings", () => {
-  it("keeps fields this app does not model, such as test_cwd", () => {
+  it("keeps fields this app does not model, such as service_url", () => {
     const { settings } = parseAudit(auditResponse);
-    expect(settings.extra).toEqual({
-      llm_enabled: false,
-      service_url: "",
-      test_cwd: "D:\\Projects\\Chat\\incord-memory-service",
-    });
+    expect(settings.extra).toEqual({ service_url: "" });
     expect(auditBody(settings)).toEqual(auditResponse.settings);
   });
 
-  it("reads a missing suggestion as null", () => {
-    expect(parseAudit(auditResponse).suggestedTestCommand).toBeNull();
+  it("reads whether the model reviews the code, and saves the switch", () => {
+    const { settings } = parseAudit(auditResponse);
+    expect(settings.llm_enabled).toBe(false);
+    expect(auditBody({ ...settings, llm_enabled: true })).toEqual({ ...auditResponse.settings, llm_enabled: true });
+  });
+
+  it("reads the models the engine resolved, the checker's included, and claims none it did not name", () => {
+    expect(parseAudit(auditResponse).resolved).toBeNull();
+    const resolved = { agent: "codex", model: "gpt-top", checker_model: "gpt-top" };
+    expect(parseAudit({ ...auditResponse, resolved }).resolved).toEqual({
+      agent: "codex",
+      model: "gpt-top",
+      checkerModel: "gpt-top",
+    });
+    const older = { agent: "codex", model: "gpt-top" };
+    expect(parseAudit({ ...auditResponse, resolved: older }).resolved?.checkerModel).toBe("");
   });
 
   // Insi's daily limit in agent minutes (the owner, 2026-11-17; engine `insi_daily_minutes`, default 60, 0 = off).

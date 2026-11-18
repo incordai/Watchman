@@ -13,7 +13,6 @@ import { DecisionCard } from "../../../notifications/ui/DecisionCard";
 import { cardMove, isExpired } from "../../../memory/model/decisionCards";
 import { fetchProxyConfig, proxyWatches, type ProxyConfig } from "../../../memory/model/proxy";
 import {
-  applyFinding,
   clearSolvedFindings,
   dismissFinding,
   fetchFindings,
@@ -229,10 +228,12 @@ const FINDING_TABS: { tab: FindingTab; label: string; empty: string }[] = [
  * The auditor's findings for one project in three tabs, so solved ones never
  * mix with live work (the owner, 2026-10-24): Open (still argued), Needs you
  * (`needs_human`) and Solved (resolved or withdrawn, which can be cleared).
- * Each finding carries the auditor ↔ fixer argument, and an open one is
- * answered in place: Allow applies the fix (the test command decides whether
- * it stays), Deny dismisses it. The engine takes no written reply on a
- * finding, so there is nothing to type here. Tabs: `ownerConsole.ts` findingTab.
+ * Each finding carries the auditor ↔ checker argument, and an open one asks
+ * whether to dismiss it: Allow dismisses it, Deny keeps it with the project's
+ * coding agent (handed it at its next turn) and is not asked again while this
+ * view is open. Nothing here applies a fix: the engine edits no project file.
+ * The engine takes no written reply on a finding, so there is nothing to type
+ * here. Tabs: `ownerConsole.ts` findingTab.
  */
 export function AuditorChat({ folder, harness, model }: { folder: string; harness: HarnessId; model: string }) {
   const [findings, setFindings] = useState<Finding[]>([]);
@@ -243,6 +244,8 @@ export function AuditorChat({ folder, harness, model }: { folder: string; harnes
   /** "Clear solved" asks once more before it deletes anything. */
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearing, setClearing] = useState(false);
+  /** Open findings the owner kept for the coding agent: not asked about again while this view is open. */
+  const [kept, setKept] = useState<ReadonlySet<string>>(() => new Set());
 
   const load = useCallback(() => {
     fetchFindings(folder)
@@ -264,7 +267,7 @@ export function AuditorChat({ folder, harness, model }: { folder: string; harnes
     return groups;
   }, [findings]);
   const tab: FindingTab = picked ?? (byTab.needs.length > 0 ? "needs" : "open");
-  const transcript = useMemo(() => auditTranscript(byTab[tab]), [byTab, tab]);
+  const transcript = useMemo(() => auditTranscript(byTab[tab], kept), [byTab, tab, kept]);
 
   const clearSolved = () => {
     setClearing(true);
@@ -327,17 +330,17 @@ export function AuditorChat({ folder, harness, model }: { folder: string; harnes
             onApproval={(requestId, decision) => {
               const id = transcript.actions.get(requestId);
               if (!id) return;
-              (decision === "allow" ? applyFinding(id) : dismissFinding(id))
+              if (decision !== "allow") {
+                setKept((before) => new Set(before).add(id));
+                return;
+              }
+              dismissFinding(id)
                 .then(() => {
                   clearError("auditor:decide");
                   load();
                 })
                 .catch((reason: unknown) =>
-                  reportError(
-                    "auditor:decide",
-                    decision === "allow" ? "Couldn't apply that finding" : "Couldn't dismiss that finding",
-                    reasonText(reason),
-                  ),
+                  reportError("auditor:decide", "Couldn't dismiss that finding", reasonText(reason)),
                 );
             }}
           />

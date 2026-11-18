@@ -25,7 +25,7 @@ export const PROXY_GUIDELINES: readonly EngineGuideline[] = [
   {
     title: "Proxy",
     use: "Every decision it reviews. The standing rules and this project's brief are added after it.",
-    source: "src/proxy.rs build_prompts",
+    source: "src/guard/proxy.rs build_prompts",
     text:
       "You are the owner's PROXY for software work: answer this pending decision exactly as the owner would. " +
       "Be decisive but conservative — a wrong approval costs more than an escalation. " +
@@ -55,12 +55,15 @@ export const PROXY_GUIDELINES: readonly EngineGuideline[] = [
   },
 ];
 
-/** `audit.rs`: the auditor raises findings; the fixer validates and applies them. */
+/**
+ * `guard/audit.rs`, word for word: the auditor raises findings and the checker checks each against the code. No
+ * prompt applies a fix: confirmed findings go to the project's coding agent and Insi.
+ */
 export const AUDIT_GUIDELINES: readonly EngineGuideline[] = [
   {
     title: "Auditor",
-    use: "Reviewing each changed file.",
-    source: "src/audit.rs AUDIT_SYSTEM",
+    use: "Reviewing each changed file, when the model review is on.",
+    source: "src/guard/audit.rs AUDIT_SYSTEM",
     text:
       "You are a rigorous senior code auditor. Review ONE file for REAL issues only, in " +
       "three categories: correctness BUGS, SECURITY problems, and concrete IMPROVEMENTS " +
@@ -86,8 +89,8 @@ export const AUDIT_GUIDELINES: readonly EngineGuideline[] = [
   },
   {
     title: "Auditor",
-    use: "Answering the fixer when it disputes a finding.",
-    source: "src/audit.rs AUDITOR_RECHECK_SYSTEM",
+    use: "Answering the checker when it disputes a finding.",
+    source: "src/guard/audit.rs AUDITOR_RECHECK_SYSTEM",
     text:
       "You are the auditor. The coder DISPUTED your finding with the counter-argument in " +
       "the conversation below. Re-examine the ACTUAL code against their specific point — " +
@@ -96,9 +99,9 @@ export const AUDIT_GUIDELINES: readonly EngineGuideline[] = [
       'JSON: {"verdict":"reaffirm|withdraw","reason":"<reasoning, citing the code>"}.',
   },
   {
-    title: "Fixer",
-    use: "Judging each finding before anything is changed.",
-    source: "src/audit.rs CODER_VALIDATE_SYSTEM",
+    title: "Checker",
+    use: "Checking each finding against the code before it reaches you.",
+    source: "src/guard/audit.rs CODER_VALIDATE_SYSTEM",
     text:
       "You are a coding agent. An auditor raised the finding below about a file you own. " +
       "Read the ACTUAL code and judge whether it is a REAL issue you should fix. Do NOT " +
@@ -114,17 +117,5 @@ export const AUDIT_GUIDELINES: readonly EngineGuideline[] = [
       "guess into an approved defect, so it must rest on code you actually opened. " +
       "Reply with ONLY JSON: " +
       '{"verdict":"agree|dispute","reason":"<your reasoning, citing the code>"}.',
-  },
-  {
-    title: "Fixer",
-    use: "Applying an approved fix.",
-    source: "src/audit.rs CODER_FIX_SYSTEM",
-    text:
-      "You are a coding agent applying an APPROVED fix to a file you own. Make the MINIMAL " +
-      "change that resolves the finding and nothing else. Reply with ONLY JSON: " +
-      '{"find":"<code that EXISTS in the file right now, copied VERBATIM, that appears ' +
-      'EXACTLY ONCE>","replace":"<the corrected code to put in its place>"}. The `find` ' +
-      "text must match the file character-for-character, indentation included. If you cannot " +
-      'express the fix as one safe find/replace, reply {"find":"","replace":""}.',
   },
 ];
