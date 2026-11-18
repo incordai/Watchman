@@ -289,6 +289,8 @@ function checkEdit(body, elements, busyIds, maxTextChars) {
     textAlign: rules.textAlign.ok,
     // Watchman Whiteboard: the new LaTeX of a math step (lib/board-math.js); the server draws it before the Job.
     tex: (v) => typeof v === "string" && v.trim() !== "" && v.length <= MATH_LIMITS.texChars,
+    // Watchman Whiteboard: the new SMILES of a molecule (lib/board-chem.js); the server draws it before the Job.
+    smiles: (v) => typeof v === "string" && v.trim() !== "" && v.length <= 500 && !/\s/.test(v.trim()),
   };
   const seen = new Set();
   list.forEach((change, index) => {
@@ -323,6 +325,9 @@ function checkEdit(body, elements, busyIds, maxTextChars) {
       }
       if (field === "tex" && !isMathStep(element)) {
         throw invalid("InvalidChanges", index, field, `${change.id} is not a math step; draw math with draw_math`);
+      }
+      if (field === "smiles" && !(element.type === "image" && element.customData && typeof element.customData.smiles === "string")) {
+        throw invalid("InvalidChanges", index, field, `${change.id} is not a molecule; draw molecules with draw_molecule`);
       }
       const types = CHANGE_STYLE_TYPES[field];
       if (types === "notText" && isText) throw invalid("InvalidChanges", index, field, `field ${field} is not for text`);

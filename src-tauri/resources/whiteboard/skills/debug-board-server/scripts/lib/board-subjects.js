@@ -147,7 +147,10 @@ function buildCycle(spec, prefix) {
     const d = [b[0] - a[0], b[1] - a[1]];
     const length = Math.hypot(d[0], d[1]) || 1;
     const u = [d[0] / length, d[1] / length];
-    const cut = Math.min(length / 2 - 10, Math.abs(u[0]) * boxW / 2 > Math.abs(u[1]) * boxH / 2 ? boxW / 2 / Math.abs(u[0] || 1) : boxH / 2 / Math.abs(u[1] || 1)) + 8;
+    // Where the ray from the center leaves the box: the nearer of its side and its top or bottom edge (seen in
+    // Chrome: taking the farther one shrank the arrows between wide boxes to stubs).
+    const edge = Math.min(Math.abs(u[0]) > 1e-9 ? boxW / 2 / Math.abs(u[0]) : Infinity, Math.abs(u[1]) > 1e-9 ? boxH / 2 / Math.abs(u[1]) : Infinity);
+    const cut = Math.min(length / 2 - 20, edge + 8);
     out.push(m.line(`a${k + 1}`, [[a[0] + u[0] * cut, a[1] + u[1] * cut], [b[0] - u[0] * cut, b[1] - u[1] * cut]], { arrow: true, color: SOFT }));
   });
   if (spec.center !== undefined) {

@@ -248,9 +248,11 @@ async function main() {
   function applyJobResult(job, reply) {
     if (job.kind === "edit") {
       // Watchman Whiteboard: a math step changed with tex keeps the server's LaTeX, and its new picture must pass.
-      const texOf = new Map(job.changes.filter((change) => change.tex !== undefined).map((change) => [change.id, change.tex]));
+      // A molecule changed with smiles keeps the server's SMILES the same way.
+      const dataOf = new Map(job.changes.flatMap((change) => (change.tex !== undefined ? [[change.id, { mathTex: change.tex }]]
+        : change.smiles !== undefined ? [[change.id, { smiles: change.smiles }]] : [])));
       const list = filterEditResult(reply.elements, elements, job.changes.map((change) => change.id))
-        .map((element) => (texOf.has(element.id) ? { ...element, customData: { ...element.customData, mathTex: texOf.get(element.id) } } : element));
+        .map((element) => (dataOf.has(element.id) ? { ...element, customData: { ...element.customData, ...dataOf.get(element.id) } } : element));
       checkJobFiles(list, reply.files);
       const changed = applyOperationElements(job.opId, job.kind, list, false);
       return { changed, result: { opId: changed.length > 0 ? job.opId : null, ids: changed.map((element) => element.id) } };
@@ -414,12 +416,33 @@ async function main() {
   }
 
   // @purity non-pure
+  // The picture of a molecule change's SMILES: { svg, width, height }; a bad SMILES is InvalidChemistry for change `index`.
+  // @purity non-pure
+  async function renderSmiles(change, index) {
+    try {
+      const [drawn] = await renderMolecules([{ id: change.id, smiles: change.smiles.trim(), name: null, note: null }]);
+      return { smiles: drawn.smiles, svg: drawn.svg, width: drawn.width, height: drawn.height };
+    } catch (error) {
+      if (error && error.code === "InvalidChemistry") {
+        throw new AppError("InvalidChemistry", 400, String(error.message).replace(/^molecules\[0\]/, `changes[${index}]`), { index, field: "smiles" });
+      }
+      throw error;
+    }
+  }
+
   async function edit(body) {
     const checked = checkEdit(body, elements, hub.editingIds(), config.maxTextChars);
     // Watchman Whiteboard: a math step's new LaTeX is checked and drawn first, as a step of draw_math is.
+    // A molecule's new SMILES is drawn first too, as draw_molecule draws one (lib/board-chem.js).
     const changes = [];
     for (const [index, change] of checked.entries()) {
-      changes.push(change.tex === undefined ? change : { ...change, ...(await renderTex(change.tex, index)) });
+      if (change.tex !== undefined) {
+        changes.push({ ...change, ...(await renderTex(change.tex, index)) });
+      } else if (change.smiles !== undefined) {
+        changes.push({ ...change, ...(await renderSmiles(change, index)) });
+      } else {
+        changes.push(change);
+      }
     }
     return runOperation({ kind: "edit", changes });
   }

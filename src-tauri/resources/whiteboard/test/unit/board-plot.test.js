@@ -109,6 +109,13 @@ test("a bar chart: one bar per category and series, heights to scale, a legend, 
   assert.equal(summary, skeletons.find((s) => s.id === "c1-summary").text);
 });
 
+test("a chart of values that are all positive starts its axis at 0, not one step below (seen in Chrome)", () => {
+  const { skeletons } = buildChart({ kind: "bar", categories: ["Mon", "Tue", "Wed"], series: [{ name: "Cups", values: [3, 6, 2] }] }, math, "c9");
+  const labels = skeletons.filter((s) => /^c9-ty\d+$/.test(s.id)).map((s) => s.text);
+  assert.equal(labels[0], "0", labels.join(" "));
+  assert.ok(!labels.includes("-1"), labels.join(" "));
+});
+
 test("a histogram, a box plot and a scatter plot with its fitted line", () => {
   const data = [2, 4, 4, 4, 5, 5, 7, 9];
   const histogram = buildChart({ kind: "histogram", data, bins: 4 }, math, "c2");

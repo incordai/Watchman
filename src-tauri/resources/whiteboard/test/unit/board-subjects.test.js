@@ -51,7 +51,11 @@ test("a cycle rings its steps with an arrow from each to the next and back to th
   assert.equal(summary, "Evaporation -> Condensation -> Precipitation -> Collection -> Evaporation");
   for (let k = 1; k <= 4; k++) {
     assert.equal(byId(skeletons, `c1-s${k}`).label.text, steps[k - 1].label);
-    assert.equal(byId(skeletons, `c1-a${k}`).type, "arrow");
+    const arrow = byId(skeletons, `c1-a${k}`);
+    assert.equal(arrow.type, "arrow");
+    // Seen in Chrome: arrows between wide boxes shrank to stubs. Each must run between the two boxes' edges.
+    const [, [dx, dy]] = arrow.points;
+    assert.ok(Math.hypot(dx, dy) >= 40, `c1-a${k} is ${Math.round(Math.hypot(dx, dy))} px long`);
   }
   assert.equal(byId(skeletons, "c1-center").text, "Water cycle");
   assert.throws(() => buildCycle({ steps: [{ label: "alone" }] }, "c2"), refused(/steps must be a list of 2/));
