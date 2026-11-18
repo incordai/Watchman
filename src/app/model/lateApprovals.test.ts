@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import { parseCard, type OwnerCard } from "../../features/memory/model/ownerConsole";
 import type { Session } from "../../features/sessions/model/session";
 import {
+  approvedAction,
   awaitingApprovals,
   createLateApprovalResumer,
   lateApprovalPrompt,
@@ -38,6 +39,21 @@ describe("lateApprovalPrompt", () => {
     expect(lateApprovalPrompt(card({ decided_by: "proxy" }))).toMatch(/^Your proxy approved it after you stopped waiting: Run `npm publish`\./);
     expect(lateApprovalPrompt(card({ decided_by: "owner" }))).toMatch(/^The owner approved it after/);
     expect(lateApprovalPrompt(card({ decided_by: "" }))).toMatch(/^It was approved after/);
+  });
+
+  // The live test, 2026-11-18: a fresh thread got "Guard blocked (Rule 12) ... do it now" and had to ask the owner
+  // which package. The approved action itself is handed over, without the engine's own lines.
+  it("hands over the approved action itself, and lets an action already done be left", () => {
+    const detail =
+      "project: /Users/me/Projects/table-pool\nsession: 582f600d\ncommand: Edit file: /Users/me/Projects/table-pool/package.json\n\n" +
+      'change:\n--- replaces\n  "type": "module",\n+++ with\n  "type": "module",\n  "engines": { "node": ">=22.12.0" },\n\n' +
+      "Approve = allow it (releases the waiting command, or arms ONE retry). Dismiss = keep it blocked.";
+    const prompt = lateApprovalPrompt(card({ decided_by: "owner", title: "Guard blocked (Rule 12)", detail }));
+    expect(prompt).toContain("command: Edit file: /Users/me/Projects/table-pool/package.json");
+    expect(prompt).toContain('"engines": { "node": ">=22.12.0" }');
+    expect(prompt).toContain("already done another way");
+    expect(prompt).not.toMatch(/project: |session: |Approve = /);
+    expect(approvedAction("x".repeat(2_500)).endsWith("[cut]")).toBe(true);
   });
 });
 

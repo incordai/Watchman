@@ -30,7 +30,7 @@ import { sessionDraftBlock, type Session } from "../../features/sessions/model/s
  * card records it (`decided_by`): the owner (2026-10-23) was told "the owner
  * approved it" for what the proxy had decided.
  */
-export function lateApprovalPrompt(card: Pick<OwnerCard, "title" | "decidedBy">): string {
+export function lateApprovalPrompt(card: Pick<OwnerCard, "title" | "decidedBy" | "detail">): string {
   const what = card.title.trim() || "the action you were waiting on";
   const approved =
     card.decidedBy === "owner"
@@ -38,7 +38,32 @@ export function lateApprovalPrompt(card: Pick<OwnerCard, "title" | "decidedBy">)
       : card.decidedBy === "proxy"
         ? "Your proxy approved it"
         : "It was approved";
-  return `${approved} after you stopped waiting: ${what}. Go ahead and do it now, then carry on with the task.`;
+  const action = approvedAction(card.detail);
+  if (!action) return `${approved} after you stopped waiting: ${what}. Go ahead and do it now, then carry on with the task.`;
+  // The action itself (the live test, 2026-11-18): the agent may be a fresh thread that never saw the card, and
+  // a title alone ("Guard blocked (Rule 12)") did not say which file or what change.
+  return (
+    `${approved} after you stopped waiting: ${what}.\n` +
+    `The approved action, as the card showed it:\n${action}\n` +
+    "If it was already done another way, or is no longer needed, say so and do nothing. Otherwise do exactly this now, then carry on with the task."
+  );
+}
+
+/** The longest part of a card's detail a late approval repeats; the rest is cut and marked. */
+const ACTION_CHARS = 2_000;
+
+/**
+ * The action a guard card asked about, from its detail (`command:` and the change): without the engine's own
+ * `project:`, `session:` and `agent:` lines and the card's Approve/Dismiss footer, at most ACTION_CHARS. "" when
+ * nothing is left.
+ */
+export function approvedAction(detail: string): string {
+  const kept = detail
+    .split("\n")
+    .filter((line) => !/^(project|session|agent):\s/.test(line) && !/^Approve = /.test(line))
+    .join("\n")
+    .trim();
+  return kept.length > ACTION_CHARS ? `${kept.slice(0, ACTION_CHARS)}\n[cut]` : kept;
 }
 
 /** The request id the resume prompt is sent under, so a second send is recognised. */
