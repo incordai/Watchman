@@ -9,6 +9,7 @@ import {
   TALK_MORE_PROMPT,
   researchMoreNote,
   replacedByResearch,
+  rolesRule,
   validateOrchestrationSettings,
   validateProposedTasks,
   type OrchestrationProposal,
@@ -24,6 +25,32 @@ describe("the card's worker settings", () => {
     expect(validateOrchestrationSettings({ maxWorkers: 2, workerLimit: 2, choices })).toMatchObject({ maxWorkers: 2, workerLimit: 2 });
     expect(() => validateOrchestrationSettings({ maxWorkers: 3, workerLimit: 2, choices })).toThrow(/1 to 2/);
     expect(() => validateOrchestrationSettings({ maxWorkers: 1, workerLimit: 5, choices })).toThrow(/limit/);
+  });
+});
+
+// The owner's orchestrator roles (2026-11-17, docs/Watchman Orchestrator design, question 1): the card carries the
+// builder's and reader's models, each an exact catalog pair, and the lead is told to use them.
+describe("the orchestrator roles on the card and in the lead's rules", () => {
+  const choices = [
+    { harness: "claude", model: "sonnet", name: "Sonnet" },
+    { harness: "claude", model: "haiku", name: "Haiku" },
+  ];
+  it("keeps a role only when it is one of the choices, and a card without roles is unchanged", () => {
+    const settings = validateOrchestrationSettings({
+      maxWorkers: 2,
+      choices,
+      roles: { builder: choices[0], reader: { harness: "claude", model: "not-listed", name: "x" } },
+    });
+    expect(settings.roles).toEqual({ builder: choices[0] });
+    expect(validateOrchestrationSettings({ maxWorkers: 2, choices }).roles).toBeUndefined();
+  });
+
+  it("tells the lead the builder and reader pairs, and says nothing without roles", () => {
+    const settings = validateOrchestrationSettings({ maxWorkers: 2, choices, roles: { builder: choices[0], reader: choices[1] } });
+    const prompt = orchestrationPlanningPrompt("build the login page", settings, "/w/app");
+    expect(prompt).toContain("- builder: claude/sonnet (Sonnet)");
+    expect(prompt).toContain("- reader: claude/haiku (Haiku)");
+    expect(rolesRule(validateOrchestrationSettings({ maxWorkers: 2, choices }))).toEqual([]);
   });
 });
 

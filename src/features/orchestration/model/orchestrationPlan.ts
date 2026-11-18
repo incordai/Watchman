@@ -8,6 +8,12 @@ export type OrchestrationChoice = {
 };
 export type OrchestrationSettings = {
   choices: OrchestrationChoice[];
+  /**
+   * The owner's orchestrator roles (Settings › Agents › Orchestrator, `orchestratorRoles.ts`), each an exact entry of
+   * `choices`: the builder takes the tasks by default, the reader the tasks that only read code. Absent on a card from
+   * before roles, or for a role no listed model matches.
+   */
+  roles?: Partial<Record<"builder" | "reader", OrchestrationChoice>>;
   maxWorkers: number;
   /**
    * The owner's sub-agent limit when the card was made (`subagents.max_running`, Settings › Agents;
@@ -170,16 +176,24 @@ export function validateOrchestrationSettings(
       name: required(item.name, "a model name", 256),
     };
   });
+  const unique = choices.filter(
+    (choice, index) =>
+      choices.findIndex((entry) => entry.harness === choice.harness && entry.model === choice.model) === index,
+  );
+  // A role is kept only when it is one of the choices: the lead may assign exact catalog pairs only.
+  const roles: NonNullable<OrchestrationSettings["roles"]> = {};
+  const objectOr = (value: unknown): Record<string, unknown> =>
+    value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  for (const role of ["builder", "reader"] as const) {
+    const given = objectOr(objectOr(input.roles)[role]);
+    const found = unique.find((choice) => choice.harness === given.harness && choice.model === given.model);
+    if (found) roles[role] = found;
+  }
   return {
     maxWorkers: Number(input.maxWorkers),
     ...(limited ? { workerLimit: most } : {}),
-    choices: choices.filter(
-      (choice, index) =>
-        choices.findIndex(
-          (entry) =>
-            entry.harness === choice.harness && entry.model === choice.model,
-        ) === index,
-    ),
+    choices: unique,
+    ...(Object.keys(roles).length ? { roles } : {}),
   };
 }
 
@@ -327,7 +341,26 @@ function proposalRules(request: string, settings: OrchestrationSettings, cwd: st
     'Schema: {"title":"Short project title","summary":"What you will do and how the work fits together","explanation":"The plan in plain words for the owner","tasks":[{"id":"task-1","title":"Short task title","prompt":"Self-contained instructions, constraints and checks","harness":"exact harness ID","model":"exact model ID","files":["src/feature"],"dependsOn":[]}]}',
     `Parallel worker limit: ${settings.maxWorkers}`,
     `<available_models>\n${JSON.stringify(settings.choices)}\n</available_models>`,
+    ...rolesRule(settings),
     `<user_request>\n${request}\n</user_request>`,
+  ];
+}
+
+/**
+ * The owner's orchestrator roles as the lead's instruction (Settings › Agents › Orchestrator; the owner, 2026-11-17,
+ * docs/Watchman Orchestrator design, question 1): each task on the builder's model unless it only reads code, which
+ * goes to the reader's. Nothing when the card carries no roles. Read by [`proposalRules`].
+ */
+export function rolesRule(settings: OrchestrationSettings): string[] {
+  const { builder, reader } = settings.roles ?? {};
+  if (!builder && !reader) return [];
+  const pair = (choice: OrchestrationChoice) => `${choice.harness}/${choice.model} (${choice.name})`;
+  return [
+    [
+      "The owner chose a model per role. Use these exact pairs unless the owner's request names another:",
+      ...(builder ? [`- builder: ${pair(builder)} — every task that builds or changes something, one module start to end.`] : []),
+      ...(reader ? [`- reader: ${pair(reader)} — a task that only reads or maps code and changes nothing.`] : []),
+    ].join("\n"),
   ];
 }
 
