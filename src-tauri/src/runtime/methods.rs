@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! The methods this Watchman serves. Read-only to start, each backed by the
 //! store the desktop app already uses, so the CLI sees what the window sees.
 

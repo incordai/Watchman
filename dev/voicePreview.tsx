@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /*
  * DEV ONLY — not a build input (vite.config.ts lists the pages it builds), so
  * it never ships. Open /dev/voice-preview.html on the dev server to see voice

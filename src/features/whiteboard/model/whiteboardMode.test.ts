@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 // Whiteboard mode (the owner, 2026-11-17: "whatever we ask is shown only on the whiteboard"): a per-chat switch, kept
 // across runs, and one instruction block that every agent gets the same.
 import { describe, expect, it, vi } from "vitest";

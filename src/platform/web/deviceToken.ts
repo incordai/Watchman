@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 // The web client's device token, kept in this browser only. Written by the
 // sign-in (`install.ts` once `WebSignIn` provides it), forgotten on refusal
 // (`install.ts`) and on sign-out (the phone app's More tab).

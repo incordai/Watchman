@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! The address a tab's page is at, read without ever panicking.
 //!
 //! `Webview::url()` on macOS is wry's `url_from_webview`, which unwraps WKWebView's `URL`. WebKit

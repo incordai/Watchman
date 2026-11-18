@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 // Imported first by the page. In the desktop window Tauri has already set up
 // `window.__TAURI_INTERNALS__` and this does nothing. In a browser it puts the
 // WebSocket bridge there instead (bridge.ts), so the same app runs unchanged.

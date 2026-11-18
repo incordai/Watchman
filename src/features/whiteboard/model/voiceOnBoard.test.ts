@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 // The mirror of hands-free's voice to the board: each sentence while it speaks, the stop a moment after, and nothing
 // at all unless voice mode is open for a chat in Whiteboard mode with a board shown.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

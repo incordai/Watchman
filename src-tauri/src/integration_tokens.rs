@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Access tokens for the issue-tracker integrations (Linear, GitLab, Jira,
 //! Azure DevOps), kept in the OS credential store beside the provider keys
 //! (`provider_keys.rs`) instead of in their settings files. A settings file

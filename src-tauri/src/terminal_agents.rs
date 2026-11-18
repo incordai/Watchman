@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Agent CLIs Watchman has no harness for, run in a terminal tab.
 //!
 //! Aider, Goose, Gemini CLI and the rest have their own interactive UI: the tab

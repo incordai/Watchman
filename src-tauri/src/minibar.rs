@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! The floating bar Watchman minimizes to. When the owner minimizes a workspace
 //! window and Settings › General › "Minimize to a floating bar" is on, that
 //! window calls `minibar_show` (`src/features/minibar/model/minibar.ts`): the

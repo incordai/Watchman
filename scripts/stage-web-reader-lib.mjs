@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 // What scripts/stage-web-reader.mjs does when no local Inbrowse build is named:
 // fetch the release the settings pin (`tools.inbrowse.bundled_tag` in
 // src-tauri/memory-engine.json) for the build TARGET's operating system and

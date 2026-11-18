@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 // Stage Insi (github.com/incordai/Insi) where Tauri bundles it beside Watchman and the engine.
 //
 // Every value comes from src-tauri/memory-engine.json `tools.insi`. Tauri resolves `externalBin:

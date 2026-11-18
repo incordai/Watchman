@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 // Stage the headless web reader where Tauri bundles it beside Watchman on
 // Windows, so Chat's Research and a plain reply's web search work from the
 // first start (src-tauri/src/web_reader.rs `reader_path` runs the one shipped

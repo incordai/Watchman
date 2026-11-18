@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 // Watchman's service worker, for the web client a phone adds to its home
 // screen (`public/manifest.json`). Registered by `src/platform/web/serviceWorker.ts`
 // on pages Watchman serves over https or localhost, and on the hosted phone

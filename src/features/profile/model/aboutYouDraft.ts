@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /*
  * The words of an unfinished spoken note about the owner, kept on this device
  * (text only, never audio) so a long note isn't lost when no model could

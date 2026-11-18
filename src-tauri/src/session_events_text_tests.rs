@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! The plain `text` of an event, for each agent's classifier: a prompt's text, a reply's or a
 //! delta's, a tool call as its name and input, a tool result's text, an error's message. The
 //! payload stays the whole line. Lines are made up, never copied from a real conversation.

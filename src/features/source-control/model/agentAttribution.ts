@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /*
  * COMMITS MADE IN WATCHMAN ARE THE OWNER'S (the owner, 2026-10-27): their own git identity, no agent's
  * co-author trailer or "Generated with" line. Claude Code is told so at launch (`claudeProtocol.ts`

@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! The session event log's table, its writer and its read side. Lines are made up in the shape
 //! of Claude's stream, never copied from a real conversation.
 

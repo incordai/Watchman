@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 // Build a local test installer of Watchman in ONE command, each step checked,
 // so no flag, feature or staging step is left to memory:
 //

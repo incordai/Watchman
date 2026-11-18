@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 import { writeChild } from "../../core/child";
 import type { PromptPart } from "../../core/types";
 import { parseJsonLine, parseRpcResponse, stringField } from "./piProtocol";

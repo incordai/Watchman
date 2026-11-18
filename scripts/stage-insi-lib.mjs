@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 // The decisions behind scripts/stage-insi.mjs, kept apart so they are tested without cargo
 // (scripts/stage-insi.test.mjs). Every value comes from memory-engine.json `tools.insi`.
 import { readFileSync } from 'node:fs'

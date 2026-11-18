@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /*
  * The drawings a scene can name: each entry in a scene's `draw` list is ["name", ...arguments], and DIM and HOT
  * stand for the two dot colours (written "DIM" or "HOT" in arguments). Ported from the owner's website

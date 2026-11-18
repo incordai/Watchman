@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Running an agent on the desktop for a device: the phone app's chat sends
 //! its turn here and the agent runs on this computer, as it does for the
 //! window. The web client (`src/platform/web/bridge.ts` ROUTES) carries the

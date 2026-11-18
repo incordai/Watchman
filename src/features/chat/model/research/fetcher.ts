@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /*
  * Research's wait on an answer: every source is read by the memory engine now
  * (sources/engine.ts, agentResearch.ts), so what is left here is the one

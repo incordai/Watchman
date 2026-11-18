@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! The plugin library (Settings › Plugins): Claude Code plugins from
 //! Anthropic's official marketplace, `claude-plugins-official`, and nothing
 //! else (the owner, 2026-10-27: "all official only"; the whole marketplace,

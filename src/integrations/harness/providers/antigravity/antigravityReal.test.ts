@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 // Real-endpoint integration test: drives the actual adapter against the
 // installed `agy_acp_server.par` over stdio. Skipped unless AGY_REAL=1 and the
 // endpoint exists — CI and machines without the binary are unaffected.

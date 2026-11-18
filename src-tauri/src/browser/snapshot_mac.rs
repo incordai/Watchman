@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! The two commands a picture of a page needs, answered by WKWebView on macOS
 //! (`snapshot.rs` `Page for Webview`): `Runtime.evaluate` through
 //! `evaluateJavaScript`, `Page.captureScreenshot` through `takeSnapshot`. Written

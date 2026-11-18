@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Codex sessions working outside Watchman (parity row 24), for the floating bar beside the Claude Code ones
 //! (`agents_live.rs`). Codex keeps no per-process status file; each session writes its rollout,
 //! `<CODEX_HOME>/sessions/<yyyy>/<mm>/<dd>/rollout-<time>-<id>.jsonl`, as it works (read on codex-cli 0.167):

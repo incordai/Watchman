@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! The session event log for every agent but Claude, through the writer as `harness.rs` drives
 //! it: which agents are logged, what a run learns from its own lines, and where its rows are
 //! stored. Lines are made up in each agent's shape, never copied from a real conversation.

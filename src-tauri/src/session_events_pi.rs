@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Pi and Omp (`pi --mode rpc`, `omp --mode rpc`: one JSON object per line on stdin and stdout),
 //! classified for the session event log (`session_events.rs`). The two speak the same protocol,
 //! so one classifier serves both under their own agent names. The line itself is stored whole.

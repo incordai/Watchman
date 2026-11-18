@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 import { characterPictures, pictureId } from "../../voice/model/characterDownloads";
 import { avatarSnapshot, loadAvatarPreferences, scanAvatarFolder, voiceSources, withBundledClips } from "../../voice/model/avatar";
 import { bundledVoice } from "../../voice/model/bundledVoice";

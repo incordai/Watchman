@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 // Soak / stress integration test: drives the real `agy_acp_server.par` at LOW
 // effort (gemini-3.8-flash-low) through a fleet of concurrent threads, rapid
 // queued sends, cancel/stop/forget cycles, process kills, and cwd drift —

@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /*
  * Whether voice mode's character is standing on its place right now, kept apart from the stage
  * that draws it (ui/avatar/VrmAvatar.tsx). Changing page rebuilds the stage, and before this every

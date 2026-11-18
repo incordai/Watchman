@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! How a client finds the running Watchman: `runtime.json` in app data.
 //!
 //! The file holds the endpoint and the token, so it is written to a temp file

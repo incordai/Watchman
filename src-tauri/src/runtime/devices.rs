@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Devices allowed to reach this Watchman: a phone, a browser, another
 //! machine. Each has its own token, shown once when it is added and stored
 //! only as a SHA-256 hash, so `devices.json` can't be used to log in.

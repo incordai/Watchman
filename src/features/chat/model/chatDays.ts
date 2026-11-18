@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /*
  * The history sidebar's date groups: Today, Yesterday, Previous 7 days,
  * Previous 30 days, then one group per month — by the local calendar.

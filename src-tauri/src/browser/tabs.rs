@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Watchman Browser as tabs of a Watchman window: each browser tab's page is a
 //! child webview of the window (`Window::add_child`, tauri's `unstable`
 //! feature), laid over the empty box the tab draws below its browser bar

@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! A session start has the engine wire agents installed since its last pass, FIRST
 //! (the owner, 2026-11-05: "if the user has one on any start it should add
 //! settings"): the ask is made before the agent is launched, carries the engine's

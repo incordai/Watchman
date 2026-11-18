@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 import { closeLeaf, leafIds, type WorkspaceTab } from "../../workspace/model/layout";
 import type { OrchestrationRun } from "./orchestration";
 import type { Session } from "../../sessions/model/session";

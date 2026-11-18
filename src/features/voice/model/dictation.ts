@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 import { DEFAULTS, PhraseSegmenter, isNonSpeech, toPcm16, type Phrase } from "./voiceSegmenter";
 import { transcribePhrase, VoiceError } from "./voiceEngine";
 import { COMMAND_PROMPT, commandKeepWords, matchVoiceCommand } from "./voiceCommands";

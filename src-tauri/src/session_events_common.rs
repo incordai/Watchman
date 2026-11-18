@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! What the agents' classifiers for the session event log share (`session_events.rs`): reading
 //! a line, the event's own time, token numbers, the prompts Watchman sent, and what a
 //! classifier remembers between the lines of one run.

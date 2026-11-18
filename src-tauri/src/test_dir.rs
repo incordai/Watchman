@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! A fresh folder for one test, removed when it goes out of scope: at the end
 //! of the test, and on the way out of a failed assertion too, so test runs
 //! leave nothing behind in the system temp folder.

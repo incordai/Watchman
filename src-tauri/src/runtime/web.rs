@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! The web client, served by `watchman serve` on the WebSocket's own port:
 //! the same app the window runs, its files read from the app bundle, so a
 //! browser opens `http://host:6768/` and talks to the WebSocket beside it.

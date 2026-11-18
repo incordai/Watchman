@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /**
  * 16-bit little-endian PCM bytes as samples, for the engine's streamed voice
  * (`engineSpeech.ts` synthesizeStream). A network chunk can end in the middle of a sample: its

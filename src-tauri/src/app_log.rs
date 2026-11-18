@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! What Watchman does, one line per event, in `watchman.log` in app data.
 //!
 //! The owner, 2026-10-25: "add correct logs at start-up and close, so it

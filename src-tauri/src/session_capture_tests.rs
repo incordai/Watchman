@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! The sender of the session log: paging, the engine's 409 and 413, an engine that is down, what
 //! moves `captured_seq`, the end of a provider session, and when Watchman's own rows are deleted.
 //! The engine is a local HTTP server that keeps the numbering the real one keeps. Lines are made

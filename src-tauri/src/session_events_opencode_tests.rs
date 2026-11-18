@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! OpenCode's event stream and the requests Watchman sends it, through the real classifier
 //! (`session_events_opencode.rs`). Every line is made up in the shape `opencodeProtocol.ts` and
 //! `opencodeV2Events.ts` read, never copied from a real conversation.

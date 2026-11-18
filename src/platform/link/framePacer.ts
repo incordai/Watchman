@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /*
  * Holds the phone's frames back so no one-second span carries more than
  * FRAMES_PER_SEC. The relay drops every frame over its own limit

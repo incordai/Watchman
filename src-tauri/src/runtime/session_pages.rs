@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! A large session sent to a device a page at a time (issue 35).
 //!
 //! A device opened a session by reading it whole (`methods.rs` sessions.get).

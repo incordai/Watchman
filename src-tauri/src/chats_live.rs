@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! A Chat window conversation, live on every device, both ways.
 //!
 //! Each device keeps its own list of chats (`src/features/chat/model/chatStore.ts`)

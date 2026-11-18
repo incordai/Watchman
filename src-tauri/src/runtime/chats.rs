@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! A device's Chat window conversation, pushed live to every other device:
 //! the web client (`src/platform/web/bridge.ts` ROUTES) carries the window's
 //! `chat_stream_push` here as `chats.push`, and this announces it exactly as

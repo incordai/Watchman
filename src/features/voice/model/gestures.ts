@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /*
  * The VRoid character's gestures: which of the owner's named clips plays at
  * which moment of a conversation (the owner, 2026-10-30, with the clips he

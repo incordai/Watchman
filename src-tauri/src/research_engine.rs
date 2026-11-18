@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! RESEARCH'S KEYS AND ACCESS, KEPT IN THE ENGINE (the owner, 2026-11-17: the memory engine serves research to
 //! Insi, every agent and Watchman, even with Watchman closed, so it cannot ask Watchman's credential store; owner
 //! decision B: X is read through the X connector's access kept in the engine). Settings › Research saves keys and

@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! `browser.openLocal`: show a page served on this computer in a Watchman
 //! browser tab, for a program that runs outside a Watchman agent turn (the
 //! owner, 2026-11-17: the Watchman Whiteboard, started by an agent in a plain

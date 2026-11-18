@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Stops what Watchman started when Watchman itself dies, on Linux and macOS.
 //!
 //! Windows has the job object for this (`windows.rs`). On Unix a child simply

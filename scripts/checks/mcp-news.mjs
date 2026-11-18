@@ -1,4 +1,9 @@
 #!/usr/bin/env node
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 // Check (GLOBAL RULE 22) for the hourly MCP news refresh (src-tauri/src/mcp_sources.rs,
 // src/features/plugins/model/mcpSources.ts): the default source still answers the way
 // Watchman reads it. It opens an MCP session, searches one interest in English, reads the

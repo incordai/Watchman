@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 // First: in a browser this stands in for Tauri before anything calls it.
 import "./platform/web/install";
 import React, { useLayoutEffect } from "react";

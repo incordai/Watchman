@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! The Incord cloud sign-in, kept out of the window.
 //!
 //! The OAuth session (access token, refresh token, client id, the gateway that

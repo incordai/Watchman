@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /*
  * The dot figures an explanation's scenes are made of, drawn as masks for the dot field (`ui/dotField.ts`): DIM
  * paint gives the theme's quiet dots, HOT paint gives accent ones, and what is erased stays empty, which is how an

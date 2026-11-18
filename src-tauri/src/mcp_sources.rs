@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! MCP sources (Settings › Plugins › MCP sources): news servers Watchman asks
 //! for headlines about the owner's interests, for Incord Mini's chat (the
 //! owner, 2026-10-29: "add a news MCP, mcp.trendkia.com, so it gets news about

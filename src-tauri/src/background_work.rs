@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Optional background reads share a small set of blocking threads, so a burst
 //! of them (every pane polling Git status, file listings after each agent tool
 //! call) cannot occupy the runtime's whole blocking pool and starve the reads

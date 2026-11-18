@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /**
  * One z-index scale for everything that floats over the app chrome. Panels and
  * buttons inside a surface stay below 50; anything that escapes its pane —

@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 export const NOTIFICATION_CATEGORIES = [
   { id: "pullRequests", label: "Pull requests / Merge requests" },
   { id: "issues", label: "Issues and Linear tasks" },

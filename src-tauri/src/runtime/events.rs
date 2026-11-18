@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Live events for WebSocket subscribers: what the app already emits to its
 //! window (terminal output, automation, reminder and session changes), passed
 //! on to remote clients by topic.

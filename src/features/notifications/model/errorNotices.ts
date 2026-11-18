@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /*
  * Errors are said in notification cards, never on the page (the owner's rule,
  * 2026-09-29), and so is every other notice a page has for the owner (2026-10-18:

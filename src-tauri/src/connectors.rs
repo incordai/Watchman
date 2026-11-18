@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Connectors, kept by Watchman on this machine (Settings › Connectors,
 //! `src/features/spaces/model/connectors.ts`): one signed-in account or source
 //! set up once, then used by companies, agents and research.

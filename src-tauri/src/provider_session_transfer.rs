@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Carry a `claude` or `codex` conversation to another account of the same
 //! provider. Each account keeps its native transcripts under its own home, so
 //! a usage limit on one account would otherwise strand the conversation there.

@@ -1,3 +1,8 @@
+# Copyright (c) 2026-2027 Incord Ai.
+# https://incord.ai
+#
+# SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 """Lumi, Watchman's own chibi pixel character, with the Watchwheel, at double detail.
 
 An 8x9 pet atlas (1536x1872, 192x208 per frame, rows idle,

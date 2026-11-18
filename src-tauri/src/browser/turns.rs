@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! One thing at a time on a browser tab's page. A picture lays the page out at
 //! a device size and puts it back; a view change closes the page and builds
 //! another. Two at once saved the wrong layout under a view's name, or orphaned

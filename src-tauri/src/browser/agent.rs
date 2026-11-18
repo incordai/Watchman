@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! An agent drives the Watchman Browser tab the owner can see, through the
 //! Watchman CLI it already uses (`src/features/agent-app/model/agentTools.ts`
 //! `browser.read`, `browser.click`, `browser.type`; `control_cli.rs` checks the

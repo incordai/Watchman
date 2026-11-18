@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Watchman's own crashes, kept so the next launch can say what happened.
 //!
 //! A panic hook writes each panic to `crash-log.json` in app data: when, which

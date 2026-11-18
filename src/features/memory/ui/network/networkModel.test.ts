@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 import { describe, expect, it } from "vitest";
 import type { SelfNode, TeamPeer } from "../../../team/model/teamEngine";
 import { addrHost, networkVitals, p2pDisabled, placeByCountry, reachLabel } from "./networkModel";

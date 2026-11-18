@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 // Run by `npm run test:scripts`. What scripts/stage-web-reader.mjs picks and
 // checks when no local Inbrowse build is named: the release the settings pin,
 // the file for the build target's OS and architecture, and the SHA-256 check,

@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 import { useEffect, useRef } from "react";
 import { groupToRegister, registerGroup, withGroupMemoryId } from "../model/chatGroups";
 import type { ChatState } from "../model/chatStore";

@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Antigravity, which Watchman runs two ways: as an ACP server (`session_events_acp.rs`) and,
 //! where that server does not exist (always so on Windows), through the `agy` CLI's stream-json
 //! mode, whose lines this classifies for the session event log (`session_events.rs`). The line

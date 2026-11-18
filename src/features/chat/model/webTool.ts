@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /*
  * Web search in a plain Chat reply (Research off), when this machine has a web
  * reader (webReader.ts): the answering model may ask for searches instead of

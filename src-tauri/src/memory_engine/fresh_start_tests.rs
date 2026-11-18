@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! ACCEPTANCE, BY HAND, ON A MAC: a first start on a machine with nothing, through the
 //! code Watchman runs at launch (`host::ensure` with the real `SystemOps`), and an agent
 //! installed after that start. Not run by `cargo test`: it starts a real launchd job.

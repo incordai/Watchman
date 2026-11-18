@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 // Stages Watchman Whiteboard's page/vendor folder: React, ReactDOM, Excalidraw (with its stylesheet
 // and fonts), Excalidraw's Mermaid converter, a QR code library, Plotly, and the voice character (three.js
 // and three-vrm with Watchman's own avatar code, src/features/whiteboard/board/boardCharacter.ts), bundled from node_modules with

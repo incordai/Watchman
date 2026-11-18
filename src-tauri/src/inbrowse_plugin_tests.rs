@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! `inbrowse_plugin.rs` without Claude Code: what it reads from the CLI's
 //! list and what it would run. A stand-in for Claude Code ([`Fake`]) keeps the
 //! marketplace and the install as the real one does, so the tests follow the

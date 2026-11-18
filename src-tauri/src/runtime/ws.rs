@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! The WebSocket transport: the same methods and envelope as the loopback
 //! line transport (`server.rs`), one request per text message and many per
 //! connection, for the web client and remote clients.

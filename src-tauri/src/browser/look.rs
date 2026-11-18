@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! `browser.look`: what an agent otherwise needs five calls for (open, wait,
 //! snapshot, pick, read, and a look at the console), in one. `agentTools.ts`
 //! picks the tab (the one named, one already on the address, or a new one) and

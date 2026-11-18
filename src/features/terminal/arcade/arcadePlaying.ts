@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /**
  * Which game each session's empty pane is playing right now, for display only.
  * Written by the strip (`ui/TerminalGridBackground.tsx`) as play starts and

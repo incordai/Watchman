@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Suppress Wry's synchronous application activation only while constructing a
 //! hidden window. Do not change Dock policy or reactivate another application.
 use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};

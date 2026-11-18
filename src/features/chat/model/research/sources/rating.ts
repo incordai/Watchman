@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /*
  * Helpers the source adapters (sources/*.ts) share to rate and word their own
  * items: each adapter places its audience counts on a 0–100 log scale whose

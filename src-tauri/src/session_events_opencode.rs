@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! OpenCode, classified for the session event log (`session_events.rs`). OpenCode does not run
 //! as a child process whose output Watchman reads: its server speaks HTTP, and the window gets
 //! what the agent says from a server-sent event stream. Both go through `harness.rs`, which

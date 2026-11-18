@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /*
  * THE CUES (the owner, 2026-11-17: each sentence timed to its scene). The engine's speech model says each
  * sentence as its own clip (`explainVoice.ts`), so the cues come from the clips' own lengths: a scene starts when

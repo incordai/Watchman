@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /*
  * WHEN THE X IS ASKED ABOUT (`SidebarSessionCard.tsx` useCloseVisible). Whether a
  * chat is cold and saved takes reading the chat and asking the engine, so it

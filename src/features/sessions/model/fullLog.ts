@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /*
  * WHICH AGENTS ARE IN THE FULL SESSION LOG. Watchman writes every line these agents say and are
  * told to a log in the desktop's database (`src-tauri/src/session_events.rs`) and the desktop

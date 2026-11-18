@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Phone access: the desktop app's runtime on the local network, so a phone on
 //! the same Wi-Fi opens the web client (`src/app/mobile`) at
 //! `http://<this computer>:<port>/`. Off by default.

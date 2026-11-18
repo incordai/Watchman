@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Only one Watchman app per machine (the owner, 2026-11-13: duplicate apps).
 //!
 //! macOS knows every copy of the app it has seen, each registered in Launch

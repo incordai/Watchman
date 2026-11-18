@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 // Run by `npm run test:scripts`. The Windows installer hooks, read as the
 // NSIS compiler reads them: src-tauri/windows/hooks.nsh, with the values
 // scripts/stage-engine.mjs writes into engine.nsh from memory-engine.json.

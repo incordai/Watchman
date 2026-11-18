@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 // @vitest-environment happy-dom
 // Tests `antigravity.ts` antigravitySpawnTail: what agy's spawn gets for the
 // Settings › Providers › Subagents switch (the owner, 2026-11-03: agy's

@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! The full, append-only log of what an agent run in a Watchman chat says and is told.
 //!
 //! WHY (the owner, 2026-11-12): a chat's record reaches memory from Watchman's own saved data

@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /*
  * Whether a spoken "send"/"go" sends right now, shown on the microphone and the hands-free
  * control (ui/VoiceButton.tsx, ui/SendLightMark.tsx; the owner, 2026-11-17). Read from the hold

@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 // A unit test must never reach the owner's running engine. Eleven test files
 // did, unmocked (found 2026-10-22): mounting the composer, the approval card,
 // the orchestration flow and the settings views fetched skills, speech status,

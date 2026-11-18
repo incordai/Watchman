@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Which of the window's sessions have a turn running right now, for the phone.
 //!
 //! The phone reads the desktop's sessions from the store (`runtime/methods.rs`

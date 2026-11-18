@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /**
  * Cuts a live microphone stream into phrases at the pauses between them, and
  * sends only what is a voice. Ported unchanged from the Incord dashboard

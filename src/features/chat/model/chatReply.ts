@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /**
  * One chat reply, start to finish, apart from the page that shows it: the
  * files read, the memory recalled, Research or the reader's web searches, the

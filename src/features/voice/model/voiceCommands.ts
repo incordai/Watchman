@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /*
  * What the owner can say to voice mode itself. A command counts only when it
  * is the WHOLE utterance: "stop the server" and "don't stop" are for the agent.

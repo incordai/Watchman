@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! The loopback transport: one JSON request line in, one response line out,
 //! per connection. A bounded pool serves it; when the pool is full the client
 //! is told `busy` rather than having its connection dropped without a word.

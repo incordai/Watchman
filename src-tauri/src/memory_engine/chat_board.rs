@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! WATCHMAN WHITEBOARD ON THE CHAT PAGE (the owner, 2026-11-17: the board must work on the Chat page too).
 //!
 //! A Chat page reply runs Claude isolated (`--strict-mcp-config`, `claudeText.ts`): it has none of the servers

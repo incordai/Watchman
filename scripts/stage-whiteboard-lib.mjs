@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 // The pure half of stage-whiteboard.mjs: what Watchman Whiteboard's page/vendor folder holds and the
 // import map that points the page at it. The page (src-tauri/resources/whiteboard/skills/
 // debug-board-server/page/app.js) imports React, ReactDOM, Excalidraw, Excalidraw's Mermaid converter

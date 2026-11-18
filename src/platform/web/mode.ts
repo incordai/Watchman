@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 // Whether this page is the web client (the app in a browser, talking to
 // Watchman over the WebSocket bridge) rather than the desktop window, and the
 // sign-in it may be waiting on. `install.ts` sets this up before anything else

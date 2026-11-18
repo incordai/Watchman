@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /**
  * The chat page's open conversations as tabs in its top bar, like the session
  * window's (the owner, 2026-10-28). A tab is a chat id, or `null` for the new

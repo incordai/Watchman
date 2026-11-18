@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Attachments read ON THIS COMPUTER before the AI sees them (the owner,
 //! 2026-11-03: "decode docs, images, video and audio so the AI is cheap"). A
 //! file dropped into a session or the chat box is read by the bundled

@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Claude's stream-json lines as the event log classifies them. The lines are made up in the
 //! shape of the stream, never copied from a real conversation.
 

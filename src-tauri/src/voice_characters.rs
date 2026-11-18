@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! The VRoid characters Settings › Voice offers as one-click downloads, beside
 //! the one Watchman ships (rin, `resources/voice/`): a gallery repository apart
 //! from Watchman, as the pets are (`pets.rs`), whose `catalog.json` lists

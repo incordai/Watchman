@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Watchman's runtime API: one method registry, reachable from the CLI today
 //! and from a WebSocket and the cloud server later. The plan is in
 //! `docs/runtime-api-roadmap.md`.

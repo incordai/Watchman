@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! A device's turn kept on the desktop: the session it is in saved to the
 //! desktop's session store, and the project's files snapshotted around it so
 //! the turn's changes can be kept or undone, as the window does for its own.

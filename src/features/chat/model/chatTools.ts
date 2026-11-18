@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /*
  * Who looks things up for a chat reply: the CLI agent with its own tools, or
  * this machine's web reader (`webReader.ts`, `src-tauri/src/web_reader.rs`)

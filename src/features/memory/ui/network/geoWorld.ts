@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 // Generated from the Natural Earth public-domain map dataset
 // (naturalearthdata.com, 1:110m admin-0 countries); copied unchanged from the
 // Incord dashboard's `components/viz/geo-world.ts`.

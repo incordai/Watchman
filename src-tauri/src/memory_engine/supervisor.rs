@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! The OS service that keeps the memory engine running whether Watchman is
 //! open or not: a Task Scheduler task on Windows, a LaunchAgent on macOS, a
 //! systemd user unit on Linux. Each starts the engine at log-on and starts it

@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /** Matches the composer's `max-h-40`, so the field stops growing where it clips. */
 export const COMPOSER_MAX_HEIGHT = 160;
 

@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /*
  * What the character says as hands-free opens (the owner, 2026-11-11): one line, said with its
  * wave once the voice is ready, never two hellos over each other. "Hi" the first time,

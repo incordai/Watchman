@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 // Start script of every Watchman browser tab's page (tabs.rs `build`). Tab pages are built see-through, so
 // Watchman Whiteboard shows the app behind it (the owner, 2026-11-17: the same glass as the main app). Every other
 // page gets the browser's normal background here, first in the page, so a site's own background still wins and no

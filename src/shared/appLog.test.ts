@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 import { beforeEach, expect, it, vi } from "vitest";
 
 // The app's command, as a plain function the tests swap. Measured 2026-10-25:

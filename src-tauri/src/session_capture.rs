@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Sends the full session log (`session_events.rs`) to the memory engine, records what the
 //! engine accepted, and deletes Watchman's own log rows once the engine holds them embedded.
 //!

@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! The optional galleries: a repository apart from Watchman whose
 //! `catalog.json` lists files the owner may choose to download, each with
 //! its size and SHA-256, and the fetching of one, checked before it is kept:

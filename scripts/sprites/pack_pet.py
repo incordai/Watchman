@@ -1,3 +1,8 @@
+# Copyright (c) 2026-2027 Incord Ai.
+# https://incord.ai
+#
+# SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 """Pack a loosely drawn pet sheet into the pet atlas the app reads.
 
 The app plays every pet from one layout (`spritePet.ts` `KAI_ATLAS` and

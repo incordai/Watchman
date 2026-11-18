@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /**
  * Incord's turbine mark, the same path the Incord dashboard draws (its
  * `components/Logo.tsx`), so the apps read as one product. In the text colour

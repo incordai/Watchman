@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Optional pets from the pet gallery: a repository apart from Watchman, of
 //! third-party pets each owner chooses to download (`pet-gallery.json` holds
 //! where it is). Watchman ships only its own pet, Kai; a downloaded pet lives

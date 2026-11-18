@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Claude Code's stream-json lines, classified for the session event log
 //! (`session_events.rs`). The line itself is stored whole; this only reads what a reader needs
 //! to find it: the kind, Claude's ids, the time, the model and the tokens.

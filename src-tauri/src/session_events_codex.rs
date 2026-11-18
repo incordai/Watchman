@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Codex's app-server lines (JSON-RPC without a version header, one JSON object per line),
 //! classified for the session event log (`session_events.rs`). The line itself is stored whole;
 //! this only reads what a reader needs to find it. The method and field names are the ones

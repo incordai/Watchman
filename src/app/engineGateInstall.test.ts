@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 // The first install downloads the search model while the engine is down: the screen follows its lines.
 import { describe, expect, it } from "vitest";
 import { model_packs } from "../../src-tauri/memory-engine.json";

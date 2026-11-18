@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Files Watchman keeps on a conversation's behalf: the images and other
 //! files pasted into its composer. Each conversation has its own folder,
 //! `<app data>/session-files/<session id>/attachments/`, so the files outlive

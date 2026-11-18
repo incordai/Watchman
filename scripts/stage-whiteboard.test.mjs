@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 // Tests of stage-whiteboard-lib.mjs: the local import map answers every library the board page
 // imports, only from the vendor folder, and the facades export what the page takes from each.
 import test from "node:test";

@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 // Copies the recorded sounds voice mode ships (the laughs, src/features/voice/
 // model/clipSounds.ts) from a folder into the app's resources:
 //

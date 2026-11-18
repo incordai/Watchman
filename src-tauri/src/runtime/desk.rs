@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! What a device asks about the desktop it reaches: its home folder, which
 //! agent programs are installed there, reminders, a saved orchestration run,
 //! whether each integration and provider account is connected, and GitHub's

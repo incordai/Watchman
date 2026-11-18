@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! `watchman-cli`: talk to the running Watchman from a terminal or a script.
 //!
 //! Output is one JSON line. Exit codes are the same with or without anything

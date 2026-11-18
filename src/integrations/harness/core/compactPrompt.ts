@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /**
  * What a compaction keeps and what it drops, shared by every agent Watchman
  * can steer. A summary is for the agent that carries on: it needs the user's

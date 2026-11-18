@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Settings › Local models: which speech model the engine fetches (Fast, Small or
 //! both). The memory embedder and reranker and the Mini LLM ship at q4 only (the
 //! owner, 2026-11-10), so they have no switch.

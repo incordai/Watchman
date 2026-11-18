@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 import { language } from "@codemirror/language";
 import { EditorState, type Extension } from "@codemirror/state";
 import { describe, expect, it } from "vitest";

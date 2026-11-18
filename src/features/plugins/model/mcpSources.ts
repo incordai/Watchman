@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 import { invoke } from "@tauri-apps/api/core";
 import { mcp_sources, retired_mcp_sources } from "../../../../src-tauri/memory-engine.json";
 import { loadProfile } from "../../profile/model/userProfile";

@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! `attachment_read.rs` without the reader or the engine: what each file is
 //! read as, and how Inbrowse's answers (shapes taken from real runs of
 //! Inbrowse 0.3.0, 2026-11-03) become the text handed on.

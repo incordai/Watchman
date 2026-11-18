@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 // The character stays on its place across a page change, and walks in only when voice mode starts
 // or it comes back from being sent away (characterPresence.ts; the owner, 2026-11-11).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

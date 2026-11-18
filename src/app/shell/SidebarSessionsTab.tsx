@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { useWorktreeFocus } from "../../features/source-control/model/worktreeFocus";
 import { sessionDisplayTitle, type LinkedWorkItem } from "../../features/sessions/model/session";

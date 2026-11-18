@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Methods that change things: notes, terminals and worktrees. Each calls the
 //! code the window's own command calls, so the API can do what the window
 //! can and is checked the same way. A device needs `full` access for every

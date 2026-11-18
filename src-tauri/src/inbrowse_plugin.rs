@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Inbrowse as a Claude Code PLUGIN, on by default for everyone who installs
 //! Watchman (the owner, 2026-11-03: "anyone installing Watchman gets memory
 //! and Inbrowse by default"). The plugin (its MCP server, three skills and

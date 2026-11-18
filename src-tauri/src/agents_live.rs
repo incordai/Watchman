@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Claude Code sessions working outside Watchman — in a terminal or an editor —
 //! and what each is doing now, for the floating bar (`minibar.rs`,
 //! `src/features/minibar/ui/MiniBar.tsx`), which would otherwise say "Idle"

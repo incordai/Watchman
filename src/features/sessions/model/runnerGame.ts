@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /**
  * The jump game the composer's runner becomes when its play button is pressed
  * (`ui/ComposerRunner.tsx`), after the browser's offline dinosaur: the

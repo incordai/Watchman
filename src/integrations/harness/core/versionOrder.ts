@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /**
  * Orders two versions written as lists of numbers (`[5, 5]` > `[5]` > `[4, 8]`; a missing
  * number is 0): negative when `a` is older, positive when newer, 0 when equal. Each provider

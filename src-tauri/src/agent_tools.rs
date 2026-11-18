@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! The guard and the administrator run behind the Watchman CLI's agent tools
 //! (`control_cli.rs` TOOL_ACTIONS: terminal.open, terminal.send, terminal.read,
 //! terminal.list, terminal.run_admin and browser.open).

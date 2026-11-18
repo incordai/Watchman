@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /** A second drop within this many ms of the last is the same drop seen twice. */
 export const REPEAT_DROP_MS = 250;
 

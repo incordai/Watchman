@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Web reading for Chat's Research, without a model: a headless browser run on
 //! this machine searches the web and reads pages, so no search or page read is
 //! paid for in model tokens. Reached from `src/features/chat/model/webReader.ts`

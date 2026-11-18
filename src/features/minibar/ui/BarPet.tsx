@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 import { useEffect, useRef, useState } from "react";
 import { MINIBAR_PET_CHANGE_EVENT, loadMinibarPet } from "../../settings/model/settings";
 import { petSheetStyle } from "../../terminal/arcade/pets";

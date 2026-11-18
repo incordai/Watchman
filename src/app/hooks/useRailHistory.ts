@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 import { useCallback, type Dispatch, type SetStateAction } from "react";
 import { isPhoneMode } from "../mobile/phoneLayout";
 import type { SpaceSelection } from "../../features/spaces/model/spaces";

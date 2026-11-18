@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 import { expect, it } from "vitest";
 import { summaryFromSession } from "../../sessions/data/sessionHistory";
 import { appendPreparingHandoff } from "../../sessions/model/handoff";

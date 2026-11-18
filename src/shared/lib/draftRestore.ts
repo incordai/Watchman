@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /**
  * Putting back text a paste handler withheld from the webview. The native
  * clipboard read crosses an IPC hop, so a draft can be typed into or text

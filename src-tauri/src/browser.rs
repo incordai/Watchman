@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Watchman Browser: a window for the user's dev server or any web page, with
 //! design mode — pick an element and its HTML, styles and React component go
 //! into the chat composer of the Watchman window that opened the browser.

@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Places that are never ADDED as a project (the owner, 2026-11-12): the top
 //! of a drive (`C:\`, `D:\`, `/`), the home folder, and the folders in it that
 //! hold the owner's own files (Desktop, Downloads, Documents and the like). A

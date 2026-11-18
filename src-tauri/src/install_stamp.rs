@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Ties the window's saved state to the app data it belongs to.
 //!
 //! The window keeps its own state (recent projects, the project rail, tab

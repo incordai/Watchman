@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Making sure the memory engine Watchman ships is the one running.
 //!
 //! `ensure` runs once per launch on its own thread (`memory_engine::init`,

@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 import { describe, expect, it, vi } from "vitest";
 import { Dictation, type OpenCapture } from "./dictation";
 import { TOO_LONG_MESSAGE, activeTake, hear, startTeach, tooLong } from "./voiceTeach";

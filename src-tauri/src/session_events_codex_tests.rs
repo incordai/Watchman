@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Codex's app-server lines through the real classifier (`session_events_codex.rs`). Every line
 //! is made up in the shape `codexProtocol.ts` reads, never copied from a real conversation.
 

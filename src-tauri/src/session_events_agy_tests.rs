@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Antigravity's `agy` CLI stream-json lines through the real classifier
 //! (`session_events_agy.rs`), and the hand-off of its ACP server's lines to the ACP classifier.
 //! Every line is made up in the shape `antigravityCliProtocol.ts` reads, never copied from a real

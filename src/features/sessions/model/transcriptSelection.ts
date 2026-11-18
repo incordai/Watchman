@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 export const SELECTABLE_AGENT_RESPONSE_ATTR = "data-selectable-agent-response";
 
 export type TranscriptSelection = {

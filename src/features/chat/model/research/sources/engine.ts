@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 import { engineResearch, ROWS_NOTE, RESEARCH_LIMIT_MAX, type EngineResearch } from "../agentResearch";
 import { row, type ResearchRow } from "../lookupRow";
 import { cleanText, COMMENT_CHARS, safeUrl, TEXT_CHARS } from "../text";

@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 import { useEffect, useState, type KeyboardEvent } from "react";
 import { FoldVertical, UnfoldVertical, type IconComponent } from "../../shared/ui/icons";
 import { IncordWordmark } from "../../shared/ui/IncordLogo";

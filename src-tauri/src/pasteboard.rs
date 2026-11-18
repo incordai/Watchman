@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! The webview only sees text on paste. Finder puts file URLs on the native
 //! pasteboard as `public.file-url` items, one per file, and screenshot tools
 //! put image data there, so pasted images are read from the native clipboard

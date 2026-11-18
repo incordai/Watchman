@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 // One notice along the top of the web client's page, for something the owner
 // has to act on before the page can go on, said in words and done with a tap.
 // Nothing here reloads by itself: the page reloads only when it is tapped (the

@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Linux and anything else: Watchman asks the system for nothing here, so no
 //! permission is listed and the window shows none. Siblings: `mac.rs`, `win.rs`.
 

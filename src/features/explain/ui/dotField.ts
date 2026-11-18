@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /*
  * The dot field an explanation's scenes are drawn in: one canvas of dots that re-forms from one scene to the next,
  * the dots a new scene shares with the old one staying put, the rest flying to their new places (a spring) and

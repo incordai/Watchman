@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 // The Chat page's prompt carries the Whiteboard mode block when the chat has the mode on, and only then.
 import { describe, expect, it } from "vitest";
 import { buildChatPrompt } from "./chatPrompt";

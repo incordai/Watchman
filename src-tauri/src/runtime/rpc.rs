@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! One method registry and one dispatcher for every way into Watchman.
 //!
 //! The CLI's loopback socket today, and the WebSocket and the desktop window

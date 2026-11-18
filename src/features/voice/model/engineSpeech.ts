@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 import { ENGINE_API } from "../../../config/engineApi";
 import { engineJson, fetchEngine } from "../../memory/model/memoryEngine";
 import { pcm16Samples } from "./pcm16";

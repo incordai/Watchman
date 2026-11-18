@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Phones allowed to reach this Watchman over the phone link, and what each
 //! may do. A phone on the link has no Watchman token: the relay knows it by
 //! the device id it was given when it paired (`server/src/link/` in the

@@ -1,4 +1,9 @@
 #!/bin/bash
+# Copyright (c) 2026-2027 Incord Ai.
+# https://incord.ai
+#
+# SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 # Makes the local signing identity a macOS dev build is signed with, once.
 #
 # Why: macOS keeps a permission grant (Accessibility, Screen Recording,

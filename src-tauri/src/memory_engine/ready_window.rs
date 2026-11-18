@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Watchman opens only once its memory answers (the owner, 2026-10-23, and
 //! 2026-11-04: "it should not open until all APIs are 200 from memory; until then
 //! just a loading screen").

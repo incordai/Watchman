@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { ChatBrowserBar, ChatBrowserPage, ChatListHeaderActions, ChatTopBarActions, ChatTopBarSlot, type ChatBrowserBarState, type ChatPageActions } from "./chatTopBar";
 import { OverlayNav } from "../../../app/shell/TitleBar";

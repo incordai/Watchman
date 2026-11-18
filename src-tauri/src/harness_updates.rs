@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Updates for the agent CLIs Watchman runs, offered from our own packages.
 //!
 //! Every value is in `src-tauri/memory-engine.json`, under `watchman.harness_updates`

@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Spotlight-style composer: a global shortcut floats a small panel over
 //! whatever app is in front, and its prompt starts a session in a workspace
 //! window without bringing that window forward.

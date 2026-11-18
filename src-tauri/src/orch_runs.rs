@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! Runs of the engine's Orchestrator (Incord, `/v1/orch/…`), from the desktop's
 //! side: the one secret each run has, and the lead's actions that need it.
 //!

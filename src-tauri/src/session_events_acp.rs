@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! The Agent Client Protocol's lines (JSON-RPC 2.0 over the agent's stdin and stdout),
 //! classified for the session event log (`session_events.rs`). One classifier serves every agent
 //! that speaks it: Cursor, Grok, Hermes, Incode, Fx, and Antigravity's server. The line itself is

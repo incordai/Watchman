@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 import { useRef, useState, type ReactNode } from "react";
 import { useLockOverscroll } from "../../../../shared/hooks/useLockOverscroll";
 import { LoaderCircle, MessageSquare, MoreHorizontal, Trash2 } from "../../../../shared/ui/icons";

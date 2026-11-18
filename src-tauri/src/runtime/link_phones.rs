@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! `link.phones.*`: the phones let in over the phone link, for the owner
 //! without a window. On a desktop the owner lets a paired phone in from
 //! Settings › Phones (the `phone_link_*` window commands in `link_local.rs`);

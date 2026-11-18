@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 // The decisions scripts/stage-insi.mjs makes, without cargo or a real build (node --test).
 import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync } from 'node:fs'

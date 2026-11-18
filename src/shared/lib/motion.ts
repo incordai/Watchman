@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /** Read the shared CSS tokens so pointer gestures and CSS use the same timing. */
 export function reorderMotion() {
   const style = window.getComputedStyle(document.documentElement);

@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 // Builds the character gallery: the VRoid characters Settings › Voice offers
 // as downloads (src-tauri/src/voice_characters.rs reads it from the gallery
 // repository named in src-tauri/character-gallery.json).

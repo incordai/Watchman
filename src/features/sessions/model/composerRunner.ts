@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 /**
  * Kai (`terminal/arcade/spritePet.ts`), running the composer's top edge while
  * a turn is in flight: drawn by `ui/ComposerRunner.tsx`, which also turns the

@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 //! macOS chrome: traffic lights and WindowServer background blur.
 //!
 //! The overlay titlebar is ~28pt. Our HTML tab bar is 40px (`h-10`), so the

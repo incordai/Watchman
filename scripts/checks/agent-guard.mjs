@@ -1,3 +1,8 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
 // The guard every agent tool depends on (GLOBAL RULE 22 check).
 //
 // Watchman's agent tools (src-tauri/src/agent_tools.rs agent_guard) send each
