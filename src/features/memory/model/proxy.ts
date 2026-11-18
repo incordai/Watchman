@@ -35,6 +35,12 @@ export interface ProxyBrief {
   /** When the PRD last changed, in unix seconds; 0 when never. */
   prdAt: number;
   /**
+   * The project's documents the proxy's belief was drawn from (engine `doc_reads`, one per file). When there are
+   * any, the belief keeps no copy of them and `prd` is empty (the owner, 2026-11-18: the proxy saves beliefs only;
+   * engine `proxy_prd.rs` keep_beliefs_only). Read only; never sent back as its own field.
+   */
+  docsRead: string[];
+  /**
    * The proxy is switched off for this project, its decision setup kept for
    * when it is switched back on. Null from an engine without the per-project
    * switch (`proxyPerProject`).
@@ -151,6 +157,14 @@ const BRIEF_FIELDS = [
 const DECISION_FIELDS = ["mode", "auto_max_severity", "source", "agent", "model", "effort", "rules"];
 const CONFIG_FIELDS = ["briefs"];
 
+/** The files of the engine's `doc_reads` (one stamp per part, `docs/PRD.md#2`), each named once, in order. */
+export function docsReadOf(value: unknown): string[] {
+  const files = list(value)
+    .map((raw) => str(record(raw).id).replace(/#[^#]*$/, "").trim())
+    .filter(Boolean);
+  return [...new Set(files)];
+}
+
 function rest(source: Record<string, unknown>, known: string[]) {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(source)) if (!known.includes(key)) out[key] = value;
@@ -214,8 +228,10 @@ export function parseProxyConfig(body: unknown): ProxyConfig {
           };
         }),
         prdAt: num(b.prd_at),
+        docsRead: docsReadOf(b.doc_reads),
         paused: typeof b.paused === "boolean" ? b.paused : null,
         decision: parseDecision(b.decision),
+        // `doc_reads` stays here too: the engine's own record, sent back untouched.
         extra: rest(b, BRIEF_FIELDS),
       };
     }),

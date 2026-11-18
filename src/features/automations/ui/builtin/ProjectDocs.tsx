@@ -25,6 +25,8 @@ export interface ProjectDocsValue {
   prd: string;
   prdAt: number;
   roadmap: RoadmapItem[];
+  /** The project's documents the belief was drawn from; the proxy keeps no copy of them. */
+  docsRead: string[];
 }
 
 /**
@@ -42,7 +44,7 @@ export function ProjectDocs({
   const file = useRef<HTMLInputElement>(null);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [prdOpen, setPrdOpen] = useState(false);
-  const { synopsis, prd, prdAt, roadmap } = value;
+  const { synopsis, prd, prdAt, roadmap, docsRead } = value;
   const openItems = roadmap.filter((item) => item.status !== "done").length;
 
   const load = async (picked: File | null | undefined) => {
@@ -109,7 +111,10 @@ export function ProjectDocs({
                   ? `${prd.length.toLocaleString()} characters${
                       prdAt ? ` · updated ${formatRelativeTime(new Date(prdAt * 1000).toISOString())}` : ""
                     } · searched when a decision touches it`
-                  : "None attached. Searched when a decision touches it."}
+                  : docsRead.length
+                    ? // The proxy keeps beliefs, not copies (the owner, 2026-11-18): the project's own files are the document.
+                      `The project's own: ${docsRead.slice(0, 4).join(", ")}${docsRead.length > 4 ? ` and ${docsRead.length - 4} more` : ""}. The proxy keeps only what it concluded from them.`
+                    : "None attached. Searched when a decision touches it."}
               </span>
             </span>
             <button type="button" className={ACTION_OUTLINE} onClick={() => file.current?.click()}>

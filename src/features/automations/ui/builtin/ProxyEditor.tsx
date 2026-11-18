@@ -76,6 +76,8 @@ interface Draft {
   prd: string;
   prdAt: number;
   roadmap: RoadmapItem[];
+  /** The project's documents the belief was drawn from (`ProxyBrief.docsRead`); shown, never edited or saved. */
+  docsRead: string[];
   handoff: boolean;
   watchAgent: boolean;
   approveEverything: boolean;
@@ -109,6 +111,7 @@ function newDraft(defaults: BuiltinDefaults): Draft {
     prd: "",
     prdAt: 0,
     roadmap: [],
+    docsRead: [],
     handoff: false,
     watchAgent: false,
     approveEverything: false,
@@ -200,6 +203,7 @@ export function ProxyEditor({
           prd: brief?.prd ?? "",
           prdAt: brief?.prdAt ?? 0,
           roadmap: brief?.roadmap ?? [],
+          docsRead: brief?.docsRead ?? [],
           handoff: brief?.handoff ?? false,
           watchAgent: brief?.watchAgent ?? false,
           approveEverything: forwardAllOn(fwd, project),
@@ -288,6 +292,8 @@ export function ProxyEditor({
               ? Math.floor(Date.now() / 1000)
               : 0
             : (existing?.prdAt ?? draft.prdAt),
+        // Read only: the engine keeps its own record in `extra` (`doc_reads`).
+        docsRead: existing?.docsRead ?? [],
         roadmap: draft.roadmap
           .map((item) => ({ ...item, title: item.title.trim() }))
           .filter((item) => item.title !== ""),
@@ -561,6 +567,7 @@ export function ProxyEditor({
           prd: draft.prd,
           prdAt: draft.prdAt,
           roadmap: draft.roadmap,
+          docsRead: draft.docsRead,
         }}
         onChange={patch}
       />

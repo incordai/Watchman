@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import {
   briefDecision,
   decisionFor,
+  docsReadOf,
   forwardAllOn,
   mergeDecision,
   nextRoadmapId,
@@ -127,6 +128,15 @@ describe("proxy config", () => {
     expect(brief).toMatchObject({ prd: "# PRD", synopsis: "An agent loop.", prdAt: 1 });
     expect(brief.roadmap).toEqual([{ id: "r1", title: "Loop", status: "doing", note: "", at: 1 }]);
     expect(Object.keys(brief.extra).sort()).toEqual(["blocked_at", "blocked_why", "doc_reads"]);
+  });
+
+  // The owner, 2026-11-18: the proxy keeps beliefs, not copies; the card names the documents it drew them from.
+  it("names each document the belief was drawn from once, from the engine's part stamps", () => {
+    expect(docsReadOf([{ id: "docs/PRD.md#1" }, { id: "docs/PRD.md#2" }, { id: "README.md" }, { id: "" }, "x"])).toEqual([
+      "docs/PRD.md",
+      "README.md",
+    ]);
+    expect(docsReadOf(undefined)).toEqual([]);
   });
 });
 
