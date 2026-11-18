@@ -69,6 +69,16 @@ const TOOLS = [
   { tool: "draw_table", args: { rows: [["verb", "I"], ["être", "es"]] }, fixed: { rows: [["verb", "I"], ["être", "suis"]] }, part: "-r2c2", box: true, erase: "-r2c1" },
 ];
 
+// Each draw tool's default prefix letter: all different (molecules keep k, 3D charts d, math m, music u).
+const FIRST_LETTER = Object.freeze({
+  draw_plot: "p", draw_chart: "c", draw_geometry: "g", draw_timeline: "h", draw_cycle: "y", draw_parts: "l",
+  draw_circuit: "e", draw_map: "w", draw_music: "u", draw_table: "t",
+});
+test("every draw tool's default prefix letter is its own", () => {
+  const letters = [...Object.values(FIRST_LETTER), "m", "k", "d"];
+  assert.equal(new Set(letters).size, letters.length);
+});
+
 // The fake page: draws each Skeleton as the real page does, a box's words as a text bound to it, every element above
 // any deleted one of the same id; changes a text or a box's words for an edit Job.
 function fakePage(page) {
@@ -139,6 +149,8 @@ test("every draw tool's drawing can be changed in place, have one part erased, a
       const first = await page.answer("draw", fake.draw);
       const reply = textOf(await drawing);
       const prefix = /prefix=([A-Za-z0-9_]+)/.exec(reply)[1];
+      // Each tool has a letter of its own, so on one board every first drawing is <letter>1 and a prefix names one tool.
+      assert.equal(prefix, `${FIRST_LETTER[spec.tool]}1`, `${spec.tool} default prefix`);
       const where = fake.topLeft(first);
 
       // One part changed in place: a text, or a box's words.

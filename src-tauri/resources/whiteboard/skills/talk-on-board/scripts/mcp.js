@@ -1338,7 +1338,7 @@ const TOOLS = [
   },
   {
     name: "draw_cycle",
-    description: `Draw a cycle (water cycle, cell cycle, life cycles, the carbon cycle, any process that comes back to its start): steps in a ring clockwise from the top, an arrow from each to the next and from the last to the first; an optional note under a step and a center text. Ids PREFIX-sN (step), PREFIX-aN (arrow after step N), PREFIX-center (prefix default cN). For a process that does not return to its start, use draw_mermaid. ${CORRECT_RULE} ${SAY_RULE} ${FRESH_RULE}`,
+    description: `Draw a cycle (water cycle, cell cycle, life cycles, the carbon cycle, any process that comes back to its start): steps in a ring clockwise from the top, an arrow from each to the next and from the last to the first; an optional note under a step and a center text. Ids PREFIX-sN (step), PREFIX-aN (arrow after step N), PREFIX-center (prefix default yN). For a process that does not return to its start, use draw_mermaid. ${CORRECT_RULE} ${SAY_RULE} ${FRESH_RULE}`,
     inputSchema: {
       type: "object",
       required: ["steps"],
@@ -1351,11 +1351,11 @@ const TOOLS = [
       }),
       additionalProperties: false,
     },
-    run: drawSubject("cycle", buildCycle, "c"),
+    run: drawSubject("cycle", buildCycle, "y"),
   },
   {
     name: "draw_parts",
-    description: `Draw a labelled-parts diagram (parts of a cell, a flower, the heart, a volcano, a machine): the subject in the middle and each part in a box around it with a leader line, an optional note in the box. Ids PREFIX-subject, PREFIX-pN, PREFIX-pN-leader (prefix default pN). ${CORRECT_RULE} ${SAY_RULE} ${FRESH_RULE}`,
+    description: `Draw a labelled-parts diagram (parts of a cell, a flower, the heart, a volcano, a machine): the subject in the middle and each part in a box around it with a leader line, an optional note in the box. Ids PREFIX-subject, PREFIX-pN, PREFIX-pN-leader (prefix default lN). ${CORRECT_RULE} ${SAY_RULE} ${FRESH_RULE}`,
     inputSchema: {
       type: "object",
       required: ["subject", "parts"],
@@ -1368,11 +1368,11 @@ const TOOLS = [
       }),
       additionalProperties: false,
     },
-    run: drawSubject("parts", buildParts, "p"),
+    run: drawSubject("parts", buildParts, "l"),
   },
   {
     name: "draw_circuit",
-    description: `Draw an electric circuit with its usual symbols: a source (${CIRCUIT_SOURCES.join(", ")}) on the left, and branches of components (${CIRCUIT_PARTS.join(", ")}); the components of one branch are in series, several branches are in parallel between the top and bottom rails. Each part may have a label (R1) and a value (100 Ω, 9 V). Ids PREFIX-src, PREFIX-bB-cN (component N of branch B) with -label (prefix default kN). Work the numbers out with check_math. ${CORRECT_RULE} ${SAY_RULE} ${FRESH_RULE}`,
+    description: `Draw an electric circuit with its usual symbols: a source (${CIRCUIT_SOURCES.join(", ")}) on the left, and branches of components (${CIRCUIT_PARTS.join(", ")}); the components of one branch are in series, several branches are in parallel between the top and bottom rails. Each part may have a label (R1) and a value (100 Ω, 9 V). Ids PREFIX-src, PREFIX-bB-cN (component N of branch B) with -label (prefix default eN). Work the numbers out with check_math. ${CORRECT_RULE} ${SAY_RULE} ${FRESH_RULE}`,
     inputSchema: {
       type: "object",
       required: ["source", "branches"],
@@ -1396,11 +1396,11 @@ const TOOLS = [
       }),
       additionalProperties: false,
     },
-    run: drawSubject("circuit", buildCircuit, "k"),
+    run: drawSubject("circuit", buildCircuit, "e"),
   },
   {
     name: "draw_map",
-    description: `Draw a map (geography, history, news): the world's countries as outlines, offline. highlight: countries to fill (color ${MAP_COLORS.join(", ")}; default blue) with an optional label; markers: places by lon and lat with a label. The view zooms to the highlighted countries and markers, or region "world", or region [west, south, east, north] in degrees. Country names as in English (USA, UK and a few others also work); a wrong name is refused with suggestions. Ids PREFIX-<country> (e.g. m1-india), PREFIX-<country>-label, PREFIX-mN (marker) (prefix default mN). ${CORRECT_RULE} ${SAY_RULE} ${FRESH_RULE}`,
+    description: `Draw a map (geography, history, news): the world's countries as outlines, offline. highlight: countries to fill (color ${MAP_COLORS.join(", ")}; default blue) with an optional label; markers: places by lon and lat with a label. The view zooms to the highlighted countries and markers, or region "world", or region [west, south, east, north] in degrees. Country names as in English (USA, UK and a few others also work); a wrong name is refused with suggestions. Ids PREFIX-<country> (e.g. w1-india), PREFIX-<country>-label, PREFIX-mN (marker) (prefix default wN). ${CORRECT_RULE} ${SAY_RULE} ${FRESH_RULE}`,
     inputSchema: {
       type: "object",
       properties: subjectProperties({
@@ -1416,7 +1416,7 @@ const TOOLS = [
       }),
       additionalProperties: false,
     },
-    run: drawSubject("map", buildMap, "m"),
+    run: drawSubject("map", buildMap, "w"),
   },
   {
     name: "draw_music",
