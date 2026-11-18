@@ -17,6 +17,10 @@
  *                 `calm`): the card shows that set's swatches, light over dark, fetched from the
  *                 engine (`designPalette.ts`), so they are the very colours `inmem design palette`
  *                 writes into DESIGN.md (the owner, 2026-11-15)
+ *   gallery       `backgrounds`: the option is a gallery of the engine's shaded page backgrounds,
+ *                 every one in a row per theme that scrolls (`ui/BackgroundGallery.tsx`,
+ *                 `designBackgrounds.ts`); the owner picks one light and one dark, and the answer
+ *                 carries both ids (the owner, 2026-11-18)
  *
  * A question tool whose options are only a label and a description (Claude Code's AskUserQuestion,
  * the others') carries them as lines at the end of the description, which Watchman takes out
@@ -42,7 +46,16 @@ export type OptionVisual = {
   preview?: string;
   css?: string;
   palette?: string;
+  gallery?: Gallery;
 };
+
+/** The galleries an option can be: today the engine's page backgrounds. */
+export type Gallery = "backgrounds";
+
+/** A gallery's name, when it is one Watchman draws; undefined otherwise. */
+export function galleryName(value: unknown): Gallery | undefined {
+  return typeof value === "string" && value.trim().toLowerCase() === "backgrounds" ? "backgrounds" : undefined;
+}
 
 const MAX_SWATCHES = 12;
 const MAX_TAG = 24;
@@ -55,7 +68,7 @@ const CSS_CHARS = /^[a-zA-Z0-9#%.,()\s/+*-]+$/;
 const CSS_LAYER = /(?:linear|radial|conic|repeating-linear|repeating-radial|repeating-conic)-gradient\(/i;
 const CSS_COLOUR = /^(?:#[0-9a-f]{3,8}|(?:rgb|rgba|hsl|hsla)\([0-9a-z\s.,%/+-]+\))$/i;
 
-const DIRECTIVE = /^\s*(swatches|dark|preview|css|tag|palette)\s*:\s*(.+?)\s*$/i;
+const DIRECTIVE = /^\s*(swatches|dark|preview|css|tag|palette|gallery)\s*:\s*(.+?)\s*$/i;
 /** A mood's name as the engine lists them (`design_palette.rs` MOODS): one word. */
 const MOOD = /^[a-z]{2,16}$/;
 
@@ -111,12 +124,13 @@ export function visualFromFields(rec: Record<string, unknown>): OptionVisual {
     preview: previewPath(rec.preview),
     css: safeBackground(rec.css),
     palette: paletteSeed(rec.palette),
+    gallery: galleryName(rec.gallery),
   });
 }
 
 /**
  * A description without its visual lines, and the visual they gave. The text before them stays the
- * description; a line that is not one of the five names stays in it.
+ * description; a line that is not one of the names above stays in it.
  */
 export function splitVisualLines(description: string): { description: string; visual: OptionVisual } {
   const kept: string[] = [];
@@ -135,6 +149,7 @@ export function splitVisualLines(description: string): { description: string; vi
       preview: previewPath(found.preview),
       css: safeBackground(found.css),
       palette: paletteSeed(found.palette),
+      gallery: galleryName(found.gallery),
     }),
   };
 }
@@ -213,7 +228,7 @@ export function optionLook(
 ): { description: string; visual: OptionVisual } {
   const said = splitVisualLines(description);
   const visual = { ...said.visual, ...visualFromFields(fields) };
-  const colour = hasVisual(visual) ? undefined : colourOfName(label);
+  const colour = hasVisual(visual) || visual.gallery ? undefined : colourOfName(label);
   return {
     description: said.description,
     visual: colour ? { ...visual, swatches: [colour] } : visual,

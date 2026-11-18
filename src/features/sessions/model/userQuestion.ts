@@ -69,6 +69,16 @@ export function questionPromptTitle(questions: UserQuestion[]): string {
   return first?.header || first?.prompt || "Question";
 }
 
+/**
+ * Where a gallery option's picks are kept among a form's typed answers (`custom`): their own key, so the picks
+ * (`ui/BackgroundGallery.tsx`) never mix with an "Other" answer to the same question.
+ */
+export function galleryKey(questionId: string, optionId: string): string {
+  return `${questionId}#gallery:${optionId}`;
+}
+
+const isGallery = (question: UserQuestion, id: string) => Boolean(question.options.find((item) => item.id === id)?.gallery);
+
 export function questionIsComplete(
   question: UserQuestion,
   answers: Record<string, string[]>,
@@ -80,6 +90,8 @@ export function questionIsComplete(
   }
   if (!question.multiSelect && selected.length !== 1) return false;
   return selected.every((id) => {
+    // A gallery is answered by what was picked in it.
+    if (isGallery(question, id)) return !!custom[galleryKey(question.id, id)]?.trim();
     if (!isCustomSelection(question, id)) return true;
     return !!custom[question.id]?.trim();
   });
@@ -113,6 +125,10 @@ export function buildQuestionReply(
     if (selected?.length) nextAnswers[question.id] = selected;
     const text = custom[question.id]?.trim();
     if (text) nextCustom[question.id] = text;
+    for (const id of selected ?? []) {
+      const picked = isGallery(question, id) ? custom[galleryKey(question.id, id)]?.trim() : undefined;
+      if (picked) nextCustom[galleryKey(question.id, id)] = picked;
+    }
   }
   return {
     kind: "answered",
@@ -132,6 +148,9 @@ export function selectedAnswerLabels(
     if (isCustomSelection(question, id)) return custom ? [custom] : [];
     const option = question.options.find((item) => item.id === id);
     const label = option?.label.trim() || id.trim();
+    // A gallery's answer is what was picked in it, after its name: "Pick the backgrounds: page-background-light: …".
+    const picked = option?.gallery ? reply.custom?.[galleryKey(question.id, id)]?.trim() : undefined;
+    if (picked) return [`${label}: ${picked}`];
     return label ? [label] : [];
   });
 }

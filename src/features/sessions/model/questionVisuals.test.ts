@@ -88,6 +88,18 @@ describe("what an agent may show as an option", () => {
     expect(hasVisual({ palette: "calm" })).toBe(true);
   });
 
+  // The owner, 2026-11-18: the page backgrounds all shown in a scroll, from one option's last line.
+  it("takes a gallery of the engine's backgrounds, and no other gallery", () => {
+    expect(splitVisualLines("The page behind every screen.\ngallery: backgrounds")).toEqual({
+      description: "The page behind every screen.",
+      visual: { gallery: "backgrounds" },
+    });
+    expect(visualFromFields({ gallery: " Backgrounds " })).toEqual({ gallery: "backgrounds" });
+    expect(visualFromFields({ gallery: "fonts" })).toEqual({});
+    // A gallery is drawn by its own strip, not as a tile, and never gets a colour guessed from its label.
+    expect(hasVisual({ gallery: "backgrounds" })).toBe(false);
+  });
+
   it("calls an option drawn when it has swatches, a preview or a safe background, not for a tag alone", () => {
     expect(hasVisual({ swatches: ["#fff"] })).toBe(true);
     expect(hasVisual({ darkSwatches: ["#000"] })).toBe(true);

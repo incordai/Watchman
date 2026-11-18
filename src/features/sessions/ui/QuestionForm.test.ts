@@ -17,6 +17,18 @@ const engine = vi.hoisted(() => ({
   fetch: vi.fn<(seed: string) => Promise<{ swatches: string[]; darkSwatches: string[] } | null>>(async () => null),
 }));
 vi.mock("../model/designPalette", () => ({ fetchPaletteSwatches: engine.fetch }));
+// A gallery's backgrounds come from the memory engine too (`designBackgrounds.ts`); the rest of that model is real.
+const backgrounds = vi.hoisted(() => ({
+  list: [
+    { id: "teal-glow", name: "Teal Glow", mode: "light", style: [["background-image", "radial-gradient(125% 125% at 50% 90%, #ffffff 40%, #14b8a6 100%)"]] },
+    { id: "pink-glow", name: "Pink Glow", mode: "light", base: "#ffffff", style: [["background-image", "radial-gradient(125% 125% at 50% 90%, #ffffff 40%, #ec4899 100%)"]] },
+    { id: "azure-depths", name: "Azure Depths", mode: "dark", style: [["background", "radial-gradient(125% 125% at 50% 100%, #000000 40%, #010133 100%)"]] },
+  ],
+}));
+vi.mock("../model/designBackgrounds", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../model/designBackgrounds")>()),
+  fetchBackgrounds: async () => backgrounds.list,
+}));
 
 import { QuestionForm } from "./QuestionForm";
 import type {
@@ -335,5 +347,35 @@ describe("options drawn as cards", () => {
     expect(document.querySelector("[data-preview-zoom]")).toBeNull();
     act(() => root.render(createElement("div")));
     expect(revoked).toHaveBeenCalledWith("blob:preview-1");
+  });
+});
+
+// The owner, 2026-11-18: every shaded page background in a row per theme that scrolls, one picked of each.
+describe("a gallery of page backgrounds", () => {
+  const gallery = () =>
+    ask(11, [q("look", [{ id: "bg", label: "Pick the backgrounds", description: "The page behind every screen.", gallery: "backgrounds" }])]);
+
+  it("draws every background in its theme's scrolling row, and answers with the two picked", async () => {
+    const onReply = vi.fn();
+    renderAsk(gallery(), onReply);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    const light = container.querySelector("[data-background-row='light']")!;
+    const dark = container.querySelector("[data-background-row='dark']")!;
+    expect(light.querySelectorAll("button")).toHaveLength(2);
+    expect(dark.querySelectorAll("button")).toHaveLength(1);
+    expect(light.className).toContain("overflow-x-auto");
+    expect((light.querySelector("[data-background-layer]") as HTMLElement).style.backgroundImage).toContain("radial-gradient");
+    // One theme alone already answers it (the other keeps DESIGN.md's default); both is the full answer.
+    press("Pink Glow");
+    expect(container.querySelector<HTMLButtonElement>("button[type='submit']")!.disabled).toBe(false);
+    press("Azure Depths");
+    expect(container.querySelectorAll("[aria-pressed='true']")).toHaveLength(2);
+    act(() => container.querySelector("form")!.requestSubmit());
+    const reply = onReply.mock.calls[0]![1] as Extract<UserQuestionReply, { kind: "answered" }>;
+    const question = gallery().questions[0]!;
+    const { selectedAnswerLabels } = await import("../model/userQuestion");
+    expect(selectedAnswerLabels(question, reply)).toEqual([
+      "Pick the backgrounds: page-background-light: pink-glow, page-background-dark: azure-depths",
+    ]);
   });
 });

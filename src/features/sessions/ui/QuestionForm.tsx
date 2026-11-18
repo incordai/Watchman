@@ -15,6 +15,7 @@ import { Check, MessageSquare } from "../../../shared/ui/icons";
 import {
   CUSTOM_OPTION_ID,
   buildQuestionReply,
+  galleryKey,
   isOtherOption,
   questionIsComplete,
   type UserQuestion,
@@ -23,6 +24,8 @@ import {
   type UserQuestionReply,
 } from "../model/userQuestion";
 import { hasVisual } from "../model/questionVisuals";
+import { picksOf, picksText } from "../model/designBackgrounds";
+import { BackgroundGallery } from "./BackgroundGallery";
 import { OptionTile, type OptionButtonProps } from "./OptionTile";
 
 type Props = {
@@ -112,6 +115,15 @@ export function QuestionForm({ prompt, onReply, onInteraction, bounded = false }
               number={total > 1 ? index + 1 : undefined}
               selected={answers[question.id] ?? []}
               custom={custom[question.id] ?? ""}
+              galleryText={(optionId) => custom[galleryKey(question.id, optionId)] ?? ""}
+              onGallery={(optionId, text) => {
+                setCustom((current) => ({ ...current, [galleryKey(question.id, optionId)]: text }));
+                setAnswers((current) => {
+                  const selected = current[question.id] ?? [];
+                  if (selected.includes(optionId)) return current;
+                  return { ...current, [question.id]: question.multiSelect ? [...selected, optionId] : [optionId] };
+                });
+              }}
               onSelect={(optionId) =>
                 setAnswers((current) => ({
                   ...current,
@@ -158,6 +170,8 @@ function QuestionFields({
   number,
   selected,
   custom,
+  galleryText,
+  onGallery,
   onSelect,
   onCustom,
 }: {
@@ -166,6 +180,10 @@ function QuestionFields({
   number?: number;
   selected: string[];
   custom: string;
+  /** What was picked in a gallery option (`BackgroundGallery.tsx`), as its answer's words. */
+  galleryText: (optionId: string) => string;
+  /** A gallery option's picks changed: keep their words and select the option. */
+  onGallery: (optionId: string, text: string) => void;
   onSelect: (optionId: string) => void;
   onCustom: (value: string) => void;
 }) {
@@ -284,9 +302,20 @@ function QuestionFields({
               </div>
             </>
           ) : null}
+          {options
+            .filter((option) => option.gallery === "backgrounds")
+            .map((option) => (
+              <BackgroundGallery
+                key={option.id}
+                label={option.label}
+                description={option.description}
+                picks={picksOf(galleryText(option.id))}
+                onPick={(picks) => onGallery(option.id, picksText(picks))}
+              />
+            ))}
           <div className="mt-1.5 flex flex-col gap-1" role="group">
             {options.map((option, optionIndex) => {
-              if (hasVisual(option)) return null;
+              if (hasVisual(option) || option.gallery) return null;
               const isCustom = isOtherOption(option) || option.id === CUSTOM_OPTION_ID;
               const active = selected.includes(option.id);
               return (
