@@ -1,19 +1,26 @@
 import * as THREE from "three";
 import { VRMUtils, type VRM } from "@pixiv/three-vrm";
 import { clipRotation, type ClipRole } from "../../voice/model/avatar";
+import { MOMENT_CLIPS, type Side } from "../../voice/model/gestures";
 import { parseCharacter, parseClip, type LoadedClip } from "../../voice/ui/avatar/vrmParse";
 import { createStageView, frame, PLACEHOLDER, restBounds, restPose, reveal } from "../../voice/ui/avatar/vrmView";
 import { newFace, stepBlink, stepMouth } from "../../voice/ui/avatar/vrmFace";
 import { newClipPools, poolLoadedClip, rotationPool } from "../../voice/ui/avatar/vrmClips";
+import { createGestureQueue } from "../../voice/ui/avatar/vrmGestures";
 
 /*
  * THE VOICE CHARACTER ON THE WHITEBOARD, IN 3-D (the owner, 2026-11-17: the board shows the SAME 3-D character as
  * Watchman while hands-free speaks in Whiteboard mode, not only its picture). The board is a page in a child webview
  * that Watchman's own drawing cannot cover, so the page draws the character itself, with Watchman's own code: the
  * character and clips parsed as voice mode parses them (voice/ui/avatar/vrmParse.ts), the same renderer and camera
- * (vrmView.ts), the same blink and mouth (vrmFace.ts), and the same talking clips (vrmClips.ts `rotationPool`,
- * model/avatar.ts `clipRotation`). Voice mode's walk-in, gestures and desk and floor scenes stay in voice mode: the
- * board has none of their props, and the character is there only while the voice speaks.
+ * (vrmView.ts), the same blink and mouth (vrmFace.ts), the same gesture queue (vrmGestures.ts) and the same talking
+ * clips (vrmClips.ts `rotationPool`, model/avatar.ts `clipRotation`).
+ *
+ * It arrives as in voice mode (the owner, 2026-11-17: "exactly as in Watchman's voice mode, same clips and order"):
+ * VrmAvatar.tsx `walkIn`, the arrive clip from the side it stands on (the lower right, as voice mode's figure on a
+ * desktop) and then the greeting, each whole and once, and only then its talking clips. Once per stage: shown again
+ * for the next sentence, it is already there. Voice mode's idle stages, reply gestures, walk-off and desk and floor
+ * scenes stay in voice mode: the board has none of their props, and the character is there only while the voice speaks.
  *
  * Bundled with three.js and three-vrm into the board page's vendor/character.js by scripts/stage-whiteboard.mjs
  * (stage-whiteboard-lib.mjs ENTRIES.character); the page (debug-board-server/page/app.js `startFigure`) imports it
@@ -24,6 +31,8 @@ import { newClipPools, poolLoadedClip, rotationPool } from "../../voice/ui/avata
 
 /** The cross-fade between two clips, in seconds, as voice mode's (VrmAvatar.tsx FADE). */
 const FADE = 0.5;
+/** Where the figure stands on the board: the lower right, as voice mode's on a desktop (VoiceMode.tsx side="right"). */
+const SIDE: Side = "right";
 
 /** The files of the character Watchman's voice mode shows: the .vrm, and each clip by its key "N/name.vrma". */
 export type BoardCharacterFiles = {
@@ -51,9 +60,10 @@ export function spokenLevel(seconds: number): number {
 }
 
 /**
- * The character on `canvas`: loaded from `files`, standing at rest until a clip plays, its mouth moving while the
- * voice speaks. Called by the board page (app.js `startFigure`); calls `createStageView`, `parseCharacter`,
- * `parseClip`, `clipRotation`, `stepMouth`, `stepBlink`.
+ * The character on `canvas`: loaded from `files`, hidden until its first clip's pose is on, walking in and greeting,
+ * then its talking clips, its mouth moving while the voice speaks. Called by the board page (app.js `startFigure`);
+ * calls `createStageView`, `parseCharacter`, `parseClip`, `createGestureQueue`, `clipRotation`, `stepMouth`,
+ * `stepBlink`.
  */
 export function mountBoardCharacter(
   canvas: HTMLCanvasElement,
@@ -74,30 +84,69 @@ export function mountBoardCharacter(
   const clock = new THREE.Clock();
   const view = createStageView(canvas, () => bounds);
   const pools = newClipPools();
-  const loaded = new Map<string, LoadedClip>();
-  let current: THREE.AnimationAction | null = null;
 
-  // One clip at a time, looping, cross-faded; "" stands it at rest (VrmAvatar.tsx createClipPlayer's loop half).
-  const play = (key: string) => {
-    if (!vrm || !mixer) return;
-    const got = key ? loaded.get(key) : undefined;
-    if (!got) {
-      mixer.stopAllAction();
-      current = null;
-      restPose(vrm);
-      reveal(vrm, mixer);
-      return;
+  // Each clip fetched and parsed once, on first ask (a gesture asks before the rest have loaded); null when it fails.
+  const cache = new Map<string, Promise<LoadedClip | null>>();
+  const clipAt = (key: string, model: VRM): Promise<LoadedClip | null> => {
+    if (!cache.has(key)) {
+      cache.set(key, files.clip(key).then((bytes) => parseClip(bytes, model)).catch((error: unknown) => {
+        console.warn(`[board] the clip ${key} did not load`, error);
+        return null;
+      }));
     }
-    const next = mixer.clipAction(got.clip);
-    if (next === current) return;
-    next.setLoop(THREE.LoopRepeat, Infinity);
-    next.reset().play();
-    if (current) current.crossFadeTo(next, FADE, true);
-    current = next;
-    reveal(vrm, mixer);
+    return cache.get(key)!;
   };
+
+  // One clip at a time, cross-faded: on a loop, or whole and once holding its last frame (a gesture); "" stands it at
+  // rest (VrmAvatar.tsx createClipPlayer). True when the clip started.
+  let current: THREE.AnimationAction | null = null;
+  let wanted = "";
+  const stand = (model: VRM) => {
+    mixer?.stopAllAction();
+    current = null;
+    model.scene.position.set(0, 0, 0);
+    restPose(model);
+    reveal(model, mixer);
+    return false;
+  };
+  const play = async (key: string, once = false): Promise<boolean> => {
+    wanted = key;
+    const model = vrm;
+    if (!model || !mixer) return false;
+    if (!key) return stand(model);
+    const got = await clipAt(key, model);
+    if (disposed || wanted !== key || !mixer) return false;
+    if (!got) return current ? false : stand(model);
+    const next = mixer.clipAction(got.clip);
+    if (next === current && !once) return true;
+    if (once) {
+      next.setLoop(THREE.LoopOnce, 1);
+      next.clampWhenFinished = true;
+    } else {
+      next.setLoop(THREE.LoopRepeat, Infinity);
+    }
+    next.reset().play();
+    model.scene.position.set(0, 0, 0);
+    if (current && current !== next) current.crossFadeTo(next, FADE, true);
+    current = next;
+    reveal(model, mixer);
+    return true;
+  };
+
   const role = (): ClipRole => (speaking ? "talking" : "idle");
-  const rotation = clipRotation({ clips: () => rotationPool(role(), pools), play });
+  const rotation = clipRotation({ clips: () => rotationPool(role(), pools), play: (key) => void play(key) });
+  const gestures = createGestureQueue({
+    play: (key, once) => play(key, once),
+    current: () => current,
+    stopRotation: () => rotation.stop(),
+    applyPose: () => applyPose(),
+    disposed: () => disposed,
+  });
+  // The talking (or idle) clips, unless a gesture plays; nothing while hidden.
+  const applyPose = () => {
+    if (!vrm || !shown || gestures.busy()) return;
+    rotation.setRole(role());
+  };
 
   const tick = () => {
     raf = requestAnimationFrame(tick);
@@ -132,26 +181,32 @@ export function mountBoardCharacter(
         VRMUtils.deepDispose(model.scene);
         return;
       }
+      // Hidden until its first pose is on, so the T-pose never shows (vrmView.ts `reveal`).
       model.scene.visible = false;
       view.scene.add(model.scene);
       vrm = model;
       mixer = new THREE.AnimationMixer(model.scene);
+      // A gesture ran to its end: the next one, or back to the talking clips.
+      mixer.addEventListener("finished", (event) => gestures.finished(event.action));
       bounds = restBounds(model);
       frame(view.camera, bounds);
-      // Stands at rest until a clip loads; the first clip starts the rotation.
-      play("");
+      // It walks in onto its place, then says hello (VrmAvatar.tsx walkIn); with neither clip it stands.
+      gestures.learn(files.clips);
+      const walks = gestures.gesture(MOMENT_CLIPS.arrive, SIDE);
+      const greets = gestures.gesture(MOMENT_CLIPS.greet);
+      if (!walks && !greets) stand(model);
+      // The rest load in turn; the first that loads starts the talking clips when nothing else plays
+      // (VrmAvatar.tsx loadClips).
+      let started = gestures.busy();
       for (const key of files.clips) {
-        let got: LoadedClip | null = null;
-        try {
-          got = await parseClip(await files.clip(key), model);
-        } catch (error) {
-          console.warn(`[board] the clip ${key} did not load`, error);
-        }
+        const got = await clipAt(key, model);
         if (disposed) return;
         if (!got) continue;
-        loaded.set(key, got);
         poolLoadedClip(pools, key, got.motion);
-        if (shown) rotation.refresh();
+        if (!started) {
+          started = true;
+          applyPose();
+        }
       }
     } catch (error) {
       if (!disposed) events.onError?.(error instanceof Error ? error.message : String(error));
@@ -165,7 +220,7 @@ export function mountBoardCharacter(
     speaking(on) {
       if (on === speaking) return;
       speaking = on;
-      if (vrm && shown) rotation.setRole(role());
+      applyPose();
     },
     show(on) {
       if (on === shown) return;
@@ -173,7 +228,7 @@ export function mountBoardCharacter(
       if (on) {
         clock.getDelta();
         startFrames();
-        if (vrm) rotation.setRole(role());
+        applyPose();
       } else {
         stopFrames();
         rotation.stop();
@@ -184,6 +239,7 @@ export function mountBoardCharacter(
       disposed = true;
       stopFrames();
       rotation.stop();
+      gestures.clear();
       view.observer?.disconnect();
       if (mixer) {
         mixer.stopAllAction();
@@ -196,7 +252,7 @@ export function mountBoardCharacter(
         VRMUtils.deepDispose(vrm.scene);
         vrm = null;
       }
-      loaded.clear();
+      cache.clear();
       view.renderer.dispose();
       // Frees the GPU context now: a webview allows only a few live ones.
       view.renderer.forceContextLoss();

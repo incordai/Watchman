@@ -18,36 +18,55 @@ const made = vi.hoisted(() => ({
   nextFrame: 1,
   parseCharacter: (_bytes: ArrayBuffer): Promise<unknown> => Promise.resolve(null),
   disposed: 0,
+  /** Each clip played whole and once (a gesture), by name. */
+  once: [] as string[],
+  /** The mixer's "finished" listener: a gesture ran to its end. */
+  finished: null as ((event: { action: unknown }) => void) | null,
+  actions: new Map<string, unknown>(),
 }));
 
 vi.mock("three", () => {
   class AnimationMixer {
     clipAction(clip: { name: string }) {
-      return {
-        clip,
-        setLoop() {},
-        reset() {
-          return this;
-        },
-        play() {
-          made.played.push(clip.name);
-          return this;
-        },
-        crossFadeTo() {},
-      };
+      if (!made.actions.has(clip.name)) {
+        made.actions.set(clip.name, {
+          clip,
+          time: 0,
+          loop: 0,
+          clampWhenFinished: false,
+          setLoop(loop: number) {
+            this.loop = loop;
+          },
+          reset() {
+            return this;
+          },
+          play() {
+            made.played.push(clip.name);
+            if (this.loop === 2200) made.once.push(clip.name);
+            return this;
+          },
+          crossFadeTo() {},
+        });
+      }
+      return made.actions.get(clip.name);
     }
     update() {}
     stopAllAction() {}
     uncacheRoot() {}
-    addEventListener() {}
+    addEventListener(_type: string, listener: (event: { action: unknown }) => void) {
+      made.finished = listener;
+    }
   }
   class Clock {
     getDelta() {
       return 0.016;
     }
   }
-  return { AnimationMixer, Clock, LoopRepeat: 2201 };
+  return { AnimationMixer, Clock, LoopRepeat: 2201, LoopOnce: 2200 };
 });
+
+/** The gesture `name` ran to its end. */
+const finish = (name: string) => made.finished?.({ action: made.actions.get(name) });
 vi.mock("@pixiv/three-vrm", () => ({
   VRMUtils: {
     deepDispose: () => {
@@ -128,6 +147,9 @@ beforeEach(() => {
   made.aa.length = 0;
   made.frames.clear();
   made.disposed = 0;
+  made.once.length = 0;
+  made.actions.clear();
+  made.finished = null;
   made.parseCharacter = () => Promise.resolve(fakeModel());
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
     const id = made.nextFrame++;
@@ -186,6 +208,61 @@ describe("mountBoardCharacter", () => {
     await settle();
     expect(made.played.length).toBeGreaterThan(0);
     expect(made.played.every((name) => name === "idle_relaxed")).toBe(true);
+    stage.dispose();
+  });
+
+  // The owner, 2026-11-17: on the board the character walks in and greets exactly as in voice mode (VrmAvatar.tsx
+  // walkIn: the arrive clip from the side it stands on, then the greeting, each whole and once), then talks.
+  it("walks in from the right and waves, each whole and once, before its talking clips, as voice mode does", async () => {
+    const clips = ["0/idle_relaxed.vrma", "1/walk_in_from_left.vrma", "2/walk_in_from_right.vrma", "3/wave_hello.vrma"];
+    const asked: string[] = [];
+    const onReady = vi.fn();
+    const stage = mountBoardCharacter(document.createElement("canvas"), files(clips, asked), { onReady });
+    stage.speaking(true);
+    await settle();
+    // The walk is fetched first, and the character shows only once it walks: no T-pose before it.
+    expect(asked.slice(0, 2)).toEqual(["character", "2/walk_in_from_right.vrma"]);
+    expect(made.played[0]).toBe("walk_in_from_right");
+    runFrames(1);
+    expect(onReady).toHaveBeenCalledTimes(1);
+    // Every clip loaded meanwhile; still walking, nothing else plays over it.
+    expect(made.played).toEqual(["walk_in_from_right"]);
+    finish("walk_in_from_right");
+    await settle();
+    expect(made.played).toEqual(["walk_in_from_right", "wave_hello"]);
+    finish("wave_hello");
+    await settle();
+    expect(made.once).toEqual(["walk_in_from_right", "wave_hello"]);
+    expect(made.played.at(-1)).toBe("idle_relaxed");
+    stage.dispose();
+  });
+
+  it("walks in once: hidden and shown again between sentences, it is already there", async () => {
+    const stage = mountBoardCharacter(document.createElement("canvas"), files(["0/walk_in_from_right.vrma", "1/wave_hello.vrma", "2/idle_relaxed.vrma"]));
+    stage.speaking(true);
+    await settle();
+    finish("walk_in_from_right");
+    await settle();
+    finish("wave_hello");
+    await settle();
+    stage.speaking(false);
+    stage.show(false);
+    stage.show(true);
+    stage.speaking(true);
+    await settle();
+    expect(made.once).toEqual(["walk_in_from_right", "wave_hello"]);
+    stage.dispose();
+  });
+
+  it("stands and talks at once when the character has no walk-in or greeting clip", async () => {
+    const onReady = vi.fn();
+    const stage = mountBoardCharacter(document.createElement("canvas"), files(["0/idle_relaxed.vrma"]), { onReady });
+    stage.speaking(true);
+    await settle();
+    runFrames(1);
+    expect(onReady).toHaveBeenCalledTimes(1);
+    expect(made.once).toEqual([]);
+    expect(made.played).toEqual(["idle_relaxed"]);
     stage.dispose();
   });
 
