@@ -853,40 +853,52 @@
     var root = host.attachShadow({ mode: "closed" });
     var sheet = new CSSStyleSheet();
     // Watchman's own browser bar (BrowserTabView.tsx), drawn without its
-    // stylesheet. The default dark theme's colours: the panel grey the desktop
-    // shows over its glass, ink rgb(235,235,235) (appearance.ts defaults), a
-    // hairline border, 24px icon buttons
-    // (`size-6 rounded-md`, faint ink until hovered, the selection fill when
-    // on) and a bordered address field that takes the clay accent on focus.
+    // stylesheet, in Watchman's theme (the owner, 2026-11-17: it was dark in
+    // the light theme too). The theme arrives as the page's
+    // `prefers-color-scheme`: Watchman pins its window to the chosen theme
+    // (appearance.ts syncWindowTheme), so a change shows here at once. Dark:
+    // the panel grey the desktop shows over its glass, ink rgb(235,235,235)
+    // (appearance.ts defaults); light: the light glass's near white, ink at
+    // the light theme's content lightness (18%). Both: a hairline border, 24px
+    // icon buttons (`size-6 rounded-md`, faint ink until hovered, the
+    // selection fill when on) and a bordered address field that takes the
+    // clay accent on focus. The Watchman Whiteboard's menus copy these values
+    // (whiteboard page/index.html, `--wb-*`): change them together.
     // Minimised (`.min`), the bar keeps only its last button, so it shrinks in
     // place to a pill around the button that brings it back.
     sheet.replaceSync(
-      ":host{all:initial}" +
+      ":host{all:initial;--panel:rgba(33,33,33,.96);--edge:rgba(235,235,235,.1);--ink:rgba(235,235,235,.95);" +
+        "--faint:rgba(235,235,235,.55);--hover:rgba(235,235,235,.1);--on:rgba(235,235,235,.14);" +
+        "--field:rgba(235,235,235,.05);--shadow:0 6px 24px rgba(0,0,0,.35)}" +
+        "@media (prefers-color-scheme:light){:host{--panel:rgba(249,249,249,.96);--edge:rgba(0,0,0,.1);" +
+        "--ink:rgba(46,46,46,.95);--faint:rgba(46,46,46,.55);--hover:rgba(46,46,46,.08);--on:rgba(46,46,46,.12);" +
+        "--field:rgba(46,46,46,.04);--shadow:0 6px 24px rgba(0,0,0,.12)}}" +
         ".bar{position:fixed;right:12px;bottom:12px;z-index:2147483647;display:flex;align-items:center;gap:4px;" +
         "box-sizing:border-box;height:36px;max-width:calc(100vw - 24px);padding:0 6px;border-radius:10px;" +
-        "border:1px solid rgba(235,235,235,.1);background:rgba(33,33,33,.96);" +
-        "box-shadow:0 6px 24px rgba(0,0,0,.35);color:rgba(235,235,235,.95);" +
+        "border:1px solid var(--edge);background:var(--panel);" +
+        "box-shadow:var(--shadow);color:var(--ink);" +
         "font:12px/1.2 system-ui,-apple-system,Segoe UI,sans-serif;-webkit-font-smoothing:antialiased}" +
         ".bar.min{height:32px;padding:0 3px;border-radius:16px}" +
         ".bar.min>:not(.toggle){display:none}" +
         "button{all:unset;box-sizing:border-box;flex:none;display:grid;place-items:center;width:24px;height:24px;" +
-        "border-radius:6px;cursor:pointer;color:rgba(235,235,235,.55)}" +
-        "button:hover{background:rgba(235,235,235,.1);color:rgba(235,235,235,.95)}" +
+        "border-radius:6px;cursor:pointer;color:var(--faint)}" +
+        "button:hover{background:var(--hover);color:var(--ink)}" +
         "button:focus-visible{outline:2px solid rgba(217,119,87,.7);outline-offset:1px}" +
-        "button.on{background:rgba(235,235,235,.14);color:rgba(235,235,235,.95)}" +
+        "button.on{background:var(--on);color:var(--ink)}" +
         ".bar.min button{border-radius:13px}" +
         "svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}" +
         "input{all:unset;box-sizing:border-box;width:280px;min-width:80px;flex:1 1 auto;height:24px;padding:0 8px;" +
-        "border-radius:6px;border:1px solid rgba(235,235,235,.1);background:rgba(235,235,235,.05);" +
-        "color:rgba(235,235,235,.95)}" +
+        "border-radius:6px;border:1px solid var(--edge);background:var(--field);" +
+        "color:var(--ink)}" +
         "input:focus{border-color:rgba(217,119,87,.6)}" +
-        ".status{padding:0 6px;color:rgba(235,235,235,.55);white-space:nowrap}" +
+        ".status{padding:0 6px;color:var(--faint);white-space:nowrap}" +
         ".hidden{display:none}" +
         ".overlay{position:fixed;inset:0;z-index:2147483646;cursor:crosshair}" +
-        ".box{position:fixed;pointer-events:none;z-index:2147483646;border:2px solid #3b82f6;" +
-        "background:rgba(59,130,246,.12);border-radius:2px}" +
+        // The element under the pointer and its name: Watchman's clay, not blue (the owner, 2026-11-17).
+        ".box{position:fixed;pointer-events:none;z-index:2147483646;border:2px solid #d97757;" +
+        "background:rgba(217,119,87,.12);border-radius:2px}" +
         ".label{position:fixed;pointer-events:none;z-index:2147483647;padding:2px 6px;border-radius:4px;" +
-        "background:#3b82f6;color:#fff;font:11px/1.4 ui-monospace,monospace;white-space:nowrap}",
+        "background:#d97757;color:#fff;font:11px/1.4 ui-monospace,monospace;white-space:nowrap}",
     );
     root.adoptedStyleSheets = [sheet];
 

@@ -9,10 +9,12 @@
 // Called by talk-on-board's mcp.js (draw_plot, draw_chart).
 
 const { AppError } = require("./app-error");
+const { AGENT_INK } = require("./agent-ink");
 
 // Where the plot area sits in the drawing: room above for the title, at the left for the y ticks.
 const PLOT_BOX = Object.freeze({ left: 70, top: 56, width: 600, height: 400 });
-const PALETTE = Object.freeze(["#1971c2", "#e03131", "#2f9e44", "#f08c00", "#9c36b5", "#0c8599", "#e8590c", "#495057"]);
+// The first series in the agent's ink (agent-ink.js); "blue" in NAMED stays blue for an agent that asks for it.
+const PALETTE = Object.freeze([AGENT_INK, "#1971c2", "#e03131", "#2f9e44", "#f08c00", "#9c36b5", "#0c8599", "#e8590c", "#495057"]);
 const NAMED = Object.freeze({
   blue: "#1971c2", red: "#e03131", green: "#2f9e44", orange: "#f08c00", violet: "#9c36b5", cyan: "#0c8599", gray: "#495057", black: "#1e1e1e",
 });
@@ -20,7 +22,7 @@ const AXIS_COLOR = "#495057";
 const GRID_COLOR = "#ced4da";
 const TEXT_COLOR = "#1e1e1e";
 const SUMMARY_COLOR = "#495057";
-const AGENT_BLUE = "#1971c2";
+const AGENT_BLUE = AGENT_INK;
 // Excalidraw font numbers: 6 Nunito (clean, for numbers), 5 Excalifont (hand-written, for the explanation).
 const FONT_CLEAN = 6;
 const FONT_HAND = 5;

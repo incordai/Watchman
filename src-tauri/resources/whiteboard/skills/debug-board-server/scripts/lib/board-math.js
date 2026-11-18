@@ -10,6 +10,7 @@
 
 const { AppError } = require("./app-error");
 const mathLibs = require("./math-libs");
+const { AGENT_INK } = require("./agent-ink");
 
 const MATH_LIMITS = Object.freeze({ steps: 30, texChars: 2000, noteChars: 300 });
 // A step id leaves room for "-note", the id of its note, within the 64 characters of an element id.
@@ -19,8 +20,8 @@ const NOTE_SUFFIX = "-note";
 // MathJax gives sizes in ex (half an em). One ex is this many pixels on the board: a 26 px em, a little larger than
 // the board's 20 px text, as formulas need.
 const EX_PX = 13;
-// The agent's blue, as the page draws the agent's other items (page/app.js ANSWER_COLOR).
-const MATH_COLOR = "#1971c2";
+// The agent's ink (agent-ink.js), as the page draws the agent's other items (page/app.js ANSWER_COLOR).
+const MATH_COLOR = AGENT_INK;
 // KaTeX as a checker: no \href, \url or \includegraphics (trust false), and bounded macro expansion.
 const KATEX_OPTIONS = Object.freeze({ throwOnError: true, displayMode: true, strict: "ignore", trust: false, maxExpand: 1000, maxSize: 100 });
 
