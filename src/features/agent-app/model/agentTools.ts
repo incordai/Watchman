@@ -1546,8 +1546,8 @@ export async function handleAgentTool(
       // presses Go, exactly as the owner's own Orchestrator request does.
       if (!looksLikeProject(source.cwd))
         throw new Error("This session is not in a project yet: open or create the project first (project.open, project.create)");
+      // A blank one is refused by `text`.
       const milestone = text(input.milestone, "milestone", 200).trim();
-      if (!milestone) throw new Error("milestone: name the roadmap milestone to build, as docs/ROADMAP.md names it (e.g. m2)");
       const queued = host.proposeOrchestration(source.id, milestone);
       if (!queued.queued) throw new Error(queued.reason);
       return {

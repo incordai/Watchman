@@ -158,7 +158,7 @@ describe("agent tools", () => {
     expect(host.proposeOrchestration).toHaveBeenCalledWith(source.id, "m2");
     expect(answer).toMatchObject({ queued: true, milestone: "m2" });
     await expect(handleAgentTool(source, "orchestration.propose", { milestone: " " }, host)).rejects.toThrow(
-      /name the roadmap milestone/,
+      /milestone must be a non-empty string/,
     );
     host.proposeOrchestration.mockReturnValueOnce({ queued: false, reason: "already queued in this session" });
     await expect(handleAgentTool(source, "orchestration.propose", { milestone: "m2" }, host)).rejects.toThrow(
