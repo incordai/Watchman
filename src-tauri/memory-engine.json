@@ -39,6 +39,35 @@
     "trusted_origins": ["https://watchman.incord.ai"],
     "push_contact": "mailto:owner@incord.ai"
   },
+  "services": {
+    "$comment": "The public services the engine reaches, by id, each a base address with no closing slash (the owner, 2026-11-05: no address is written into the engine's code; 2026-11-18: research and the GitHub client moved here). The engine reads them from the setup file (`providers::setup_sources::service`); only each service's own paths stay in its code, and a call whose address is missing here is refused naming it (research/services.rs lists every id). `github_api`: GitHub's REST API; `github`: its site (sign-in, git, the app's install page, links); `huggingface`, `semantic_scholar_api` / `semantic_scholar`, `openalex`, `arxiv`, `crates_io`, `npm_registry` / `npm`, `pypi`: the public APIs and links of research; `perplexity`, `exa`, `google_search`, `brave_search`, `tavily`, `serpapi`, `jina_search`: the paid web searches the owner may choose; `reddit`, `youtube`, `hacker_news_search` / `hacker_news`, `polymarket_api` / `polymarket`: the discussion and market sources; `duckduckgo`, `bing`: the free web search.",
+    "github_api": "https://api.github.com",
+    "github": "https://github.com",
+    "huggingface": "https://huggingface.co",
+    "semantic_scholar_api": "https://api.semanticscholar.org",
+    "semantic_scholar": "https://www.semanticscholar.org",
+    "openalex": "https://api.openalex.org",
+    "arxiv": "https://export.arxiv.org",
+    "crates_io": "https://crates.io",
+    "npm_registry": "https://registry.npmjs.org",
+    "npm": "https://www.npmjs.com",
+    "pypi": "https://pypi.org",
+    "perplexity": "https://api.perplexity.ai",
+    "exa": "https://api.exa.ai",
+    "google_search": "https://customsearch.googleapis.com",
+    "brave_search": "https://api.search.brave.com",
+    "tavily": "https://api.tavily.com",
+    "serpapi": "https://serpapi.com",
+    "jina_search": "https://s.jina.ai",
+    "reddit": "https://www.reddit.com",
+    "youtube": "https://www.youtube.com",
+    "hacker_news_search": "https://hn.algolia.com",
+    "hacker_news": "https://news.ycombinator.com",
+    "polymarket_api": "https://gamma-api.polymarket.com",
+    "polymarket": "https://polymarket.com",
+    "duckduckgo": "https://html.duckduckgo.com",
+    "bing": "https://www.bing.com"
+  },
   "model_base_url": "https://incord.ai/dl/models/",
   "models": [
   ],
@@ -299,6 +328,11 @@
         "codex": ["newest:sol"],
         "antigravity": ["top:pro", "top:flash"]
       }
+    },
+    "github": {
+      "$comment": "The GitHub App users sign in to with Connect GitHub (Settings > Auditor; the owner, 2026-11-18: a user who downloads the app only clicks Connect, no key and no secret anywhere). Both values are PUBLIC identifiers, not secrets: the app's client id (what GitHub's device sign-in asks for; no client secret is used) and the app's slug (for the install link). The engine reads them from the setup file (`providers::setup_sources::GithubDefaults`) as its last default: the auditor setting `github_client_id` and the engine config file's `[github]` block, when the owner sets them, win. The sign-in itself is kept only in the engine on the user's machine.",
+      "client_id": "Iv23ctPiwthNs0xleqQC",
+      "app_slug": "incordai"
     },
     "model_prices": {
       "$comment": "What a turn costs for an agent that reports tokens only (Codex, agy), at the provider's API list price per 1,000,000 tokens in USD (parity row 25, 2026-11-17: prices from this table, never in code; a turn whose model is not here shows no cost). Read by src/features/sessions/model/turnPrice.ts. A model is named by its id without the agent's prefix or agy's level suffix (-low, -high, ...). Each model has its prices as a list of periods, the first whose `until` (last day, UTC) has not passed applies, one with no `until` from then on. `input_counts_cache_reads`: the agent's input tokens include its cache reads (Codex), so they are taken out before the input price. `cache_write` is the price of writing to the cache where the provider charges for it (OpenAI's 30-minute write). Copied from the providers' own pages: Codex from https://developers.openai.com/api/docs/pricing (Standard tier, read 2026-11-17); agy from https://ai.google.dev/gemini-api/docs/pricing (Paid tier, read 2026-11-17; Gemini 3.1 Pro at its prompts-up-to-200k rate, Google names it gemini-3.1-pro-preview). Models those pages do not list (gpt-6.1-luna, gpt-6.2-luna on 2026-11-17) are left out until they do.",

@@ -48,6 +48,7 @@ import {
 } from "./panelParts";
 import { projectLabel, type BuiltinDefaults } from "./ProxyEditor";
 import { AuditorChat } from "./ConsoleChat";
+import { GithubConnect } from "./GithubConnect";
 import { clearError, reasonText, reportError } from "../../../notifications/model/errorNotices";
 
 /** Stored in the engine's own spelling, so one folder is never listed twice. */
@@ -438,6 +439,8 @@ export function AuditorEditor({
           Shared by every project the auditor reviews.
         </p>
       </section>
+
+      <GithubConnect />
 
       {settings.insi_daily_minutes !== null && (
         <section>

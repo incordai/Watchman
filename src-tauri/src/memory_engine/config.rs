@@ -139,6 +139,9 @@ struct Raw {
     setup_file: String,
     model_base_url: String,
     hosts: Value,
+    /// The public services the engine reaches, by id (`services` in the file).
+    #[serde(default)]
+    services: Value,
     agents: Value,
     tools: Value,
     watchman: Value,
@@ -365,6 +368,9 @@ fn resolve(raw: Raw, machine: &Machine) -> EngineConfig {
         setup_file: path(&raw.setup_file),
         setup_sources: serde_json::json!({
             "hosts": raw.hosts,
+            // The public services the engine reaches (research, the GitHub client): the engine's
+            // `providers::setup_sources::service`; no address is written into its code.
+            "services": if raw.services.is_null() { serde_json::json!({}) } else { raw.services.clone() },
             "agents": raw.agents,
             "tools": raw.tools,
             "model_base_url": raw.model_base_url,
@@ -389,6 +395,10 @@ fn resolve(raw: Raw, machine: &Machine) -> EngineConfig {
             // equal, the strongest available): `providers::setup_sources::AuditDefaults`. An empty object when
             // the file names none, which the engine reads as the first installed agent on its CLI's default.
             "audit_defaults": raw.watchman.get("audit_defaults").cloned().unwrap_or_else(|| serde_json::json!({})),
+            // The GitHub App's public client id and slug (the owner, 2026-11-18: a user only clicks Connect
+            // GitHub): `providers::setup_sources::GithubDefaults`, the engine's last default for the sign-in.
+            // An empty object when the file names none, which leaves GitHub off until one is set.
+            "github": raw.watchman.get("github").cloned().unwrap_or_else(|| serde_json::json!({})),
         }),
         watchman: raw.watchman.clone(),
         env: raw
