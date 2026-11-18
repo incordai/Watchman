@@ -1,15 +1,10 @@
-import type * as THREE from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { VRMLoaderPlugin, VRMUtils, type VRM } from "@pixiv/three-vrm";
-import {
-  VRMAnimationLoaderPlugin,
-  VRMLookAtQuaternionProxy,
-  createVRMAnimationClip,
-  type VRMAnimation,
-} from "@pixiv/three-vrm-animation";
+import type { VRM } from "@pixiv/three-vrm";
 import { listDir, readBinaryFile } from "../../../../platform/tauri/fs";
-import { armMotion, scanAvatarFolder, withBundledClips } from "../../model/avatar";
+import { scanAvatarFolder, withBundledClips } from "../../model/avatar";
 import { logLoadFailed } from "./clipLog";
+import { parseCharacter, parseClip, type LoadedClip } from "./vrmParse";
+
+export type { LoadedClip } from "./vrmParse";
 
 /** A file's bytes as one whole ArrayBuffer, copied only when the read gave a view into a larger one. */
 async function bytesOf(path: string): Promise<ArrayBuffer> {
@@ -20,50 +15,19 @@ async function bytesOf(path: string): Promise<ArrayBuffer> {
 }
 
 /**
- * The .vrm at `path`, ready to draw: trimmed, its skeletons combined, a VRM 0
- * turned to face the camera, never culled, with the gaze proxy clips drive.
- * Called by `loadStage` (VrmAvatar.tsx); calls `readBinaryFile` (through
- * `bytesOf`), GLTFLoader with VRMLoaderPlugin, VRMUtils.
+ * The .vrm at `path`, ready to draw (vrmParse.ts `parseCharacter`, which the whiteboard's character uses too).
+ * Called by `loadStage` (VrmAvatar.tsx); calls `readBinaryFile` (through `bytesOf`), `parseCharacter`.
  */
 export async function loadCharacter(path: string): Promise<VRM> {
-  const loader = new GLTFLoader();
-  loader.register((parser) => new VRMLoaderPlugin(parser, { autoUpdateHumanBones: true }));
-  const gltf = await loader.parseAsync(await bytesOf(path), "");
-  const vrm = gltf.userData.vrm as VRM | undefined;
-  if (!vrm) throw new Error("That file is not a VRM character.");
-  VRMUtils.removeUnnecessaryVertices(gltf.scene);
-  VRMUtils.combineSkeletons(gltf.scene);
-  VRMUtils.rotateVRM0(vrm);
-  vrm.scene.traverse((object) => {
-    object.frustumCulled = false;
-  });
-  // A clip's gaze tracks drive this proxy; without it they are dropped (qor-avatar.jsx adds it too).
-  if (vrm.lookAt) {
-    const proxy = new VRMLookAtQuaternionProxy(vrm.lookAt);
-    proxy.name = "lookAtQuaternionProxy";
-    vrm.scene.add(proxy);
-  }
-  return vrm;
+  return parseCharacter(await bytesOf(path));
 }
 
-export type LoadedClip = { clip: THREE.AnimationClip; motion: number };
-
 /**
- * The .vrma at `path` as a clip for `vrm`, with how much it moves the arms
- * (model/avatar.ts `armMotion`); null when the file holds no animation.
- * Called by `createClipCache`; calls GLTFLoader with VRMAnimationLoaderPlugin,
- * `createVRMAnimationClip`, `armMotion`.
+ * The .vrma at `path` as a clip for `vrm` (vrmParse.ts `parseClip`); null when the file holds no animation.
+ * Called by `createClipCache`; calls `bytesOf`, `parseClip`.
  */
 async function loadClip(path: string, vrm: VRM): Promise<LoadedClip | null> {
-  const loader = new GLTFLoader();
-  loader.register((parser) => new VRMAnimationLoaderPlugin(parser));
-  const gltf = await loader.parseAsync(await bytesOf(path), "");
-  const animation = (gltf.userData.vrmAnimations as VRMAnimation[] | undefined)?.[0];
-  if (!animation) return null;
-  return {
-    clip: createVRMAnimationClip(animation, vrm),
-    motion: armMotion(animation.humanoidTracks.rotation, animation.duration),
-  };
+  return parseClip(await bytesOf(path), vrm);
 }
 
 /**
