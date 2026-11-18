@@ -18,17 +18,23 @@ import { newProjectHost, type NewProjectAsk } from "./newProjectHost";
  * engine registration and for a picked folder, also by what the disk says.
  */
 
-const mocks = vi.hoisted(() => ({ invoke: vi.fn(), engineJson: vi.fn() }));
+const mocks = vi.hoisted(() => ({ invoke: vi.fn(), engineJson: vi.fn(), engineProjectOf: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("../../features/memory/model/memoryEngine", async (original) => ({
   ...(await original<typeof import("../../features/memory/model/memoryEngine")>()),
   engineJson: mocks.engineJson,
+}));
+vi.mock("../../features/projects/model/engineProjects", async (original) => ({
+  ...(await original<typeof import("../../features/projects/model/engineProjects")>()),
+  engineProjectOf: mocks.engineProjectOf,
 }));
 
 beforeEach(() => {
   localStorage.clear();
   mocks.invoke.mockReset();
   mocks.engineJson.mockReset();
+  mocks.engineProjectOf.mockReset();
+  mocks.engineProjectOf.mockResolvedValue(null);
 });
 afterEach(() => localStorage.clear());
 
@@ -80,6 +86,18 @@ describe("newProjectHost", () => {
     expect(mocks.engineJson).toHaveBeenCalledTimes(1);
     expect(created).toEqual(["s1 /home/me/Projects/shop"]);
     expect(joined.memory).toMatch(/Added to memory/);
+  });
+
+  // The live test, 2026-11-18: the agent's first write had registered the folder, the engine refused it again
+  // ("already a root of project"), and the owner was told memory could not add it.
+  it("takes a folder the engine already has as that project, without registering it again", async () => {
+    mocks.invoke.mockResolvedValue(null);
+    mocks.engineProjectOf.mockResolvedValue("table-pool-terfhk");
+    const { parts, created } = host();
+    const joined = await parts.joinProject("s1", "/home/me/Projects/table-pool");
+    expect(mocks.engineJson).not.toHaveBeenCalled();
+    expect(created).toEqual(["s1 /home/me/Projects/table-pool"]);
+    expect(joined.memory).toBe("Already a project in memory.");
   });
 
   it("still moves the chat when the engine cannot be reached, and says so", async () => {

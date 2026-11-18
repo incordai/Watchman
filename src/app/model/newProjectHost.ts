@@ -11,7 +11,7 @@ import type {
   OpenProjectRequest,
 } from "../../features/agent-app/model/agentTools";
 import { loadProjectsPlace, saveProjectsPlace } from "../../features/projects/model/newProject";
-import { registerEngineProject } from "../../features/projects/model/engineProjects";
+import { engineProjectOf, registerEngineProject } from "../../features/projects/model/engineProjects";
 import { createProjectFolder, defaultProjectsPlace, resolveProjectSubfolder } from "../../platform/tauri/fs";
 
 /*
@@ -93,9 +93,13 @@ export function newProjectHost({
     joinProject: async (sessionId, path) => {
       let memory: string;
       try {
-        const outcome = await registerEngineProject(path);
-        memory =
-          outcome.kind === "registered"
+        // A folder the engine already has (an agent's first write there registers it) is that project: registering
+        // it again is refused by the engine, and that refusal is not a failure to report (the live test, 2026-11-18).
+        const known = await engineProjectOf(path);
+        const outcome = known ? null : await registerEngineProject(path);
+        memory = known
+          ? "Already a project in memory."
+          : outcome?.kind === "registered"
             ? "Added to memory as a project."
             : "Memory has a project with this folder's git history and needs the owner to say whether this is it or a new one.";
       } catch (error) {

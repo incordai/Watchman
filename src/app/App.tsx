@@ -230,6 +230,7 @@ import {
   fetchEngineProjectFolders,
   loadCachedEngineFolders,
   mergeEngineProjects,
+  subscribeEngineProjects,
 } from "../features/projects/model/engineProjects";
 import { clearError, reasonText, reportError } from "../features/notifications/model/errorNotices";
 import { onceEngineSettled } from "../features/account/model/engineHost";
@@ -501,6 +502,29 @@ function Workspace({
                 "projects:engine-list",
                 "Couldn't read the engine's projects",
                 `The sidebar shows only projects opened here. (${reasonText(reason)})`,
+              ),
+          );
+        }),
+      ),
+    [],
+  );
+  // A project the engine registers while the window is open (an agent's first
+  // write in a new folder, a setup, another window) is listed at once, not at
+  // the next start (the live test, 2026-11-18).
+  useEffect(
+    () =>
+      unlessServing(() =>
+        subscribeEngineProjects(() => {
+          fetchEngineProjectFolders().then(
+            (folders) => {
+              setEngineFolders(folders);
+              clearError("projects:engine-list");
+            },
+            (reason: unknown) =>
+              reportError(
+                "projects:engine-list",
+                "Couldn't read the engine's projects",
+                `A new project may not show until Watchman restarts. (${reasonText(reason)})`,
               ),
           );
         }),

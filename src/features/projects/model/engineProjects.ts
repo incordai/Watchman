@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { ENGINE_API } from "../../../config/engineApi";
-import { engineJson, fetchEngine, list, record } from "../../memory/model/memoryEngine";
+import { engineJson, fetchEngine, list, MEMORY_ENGINE_ORIGIN, record } from "../../memory/model/memoryEngine";
 import { refusedFolder } from "./refusedFolder";
 import { looksLikeProject, normalizeProjectPath, sameProjectPath, type RecentProject } from "./recents";
 
@@ -177,4 +177,32 @@ export async function fetchEngineProjectFolders(): Promise<string[]> {
   const folders = engineProjectFolders(projects);
   cacheEngineFolders(folders);
   return folders;
+}
+
+/** The owner-stream event the engine announces a newly registered project with (engine `resolve.rs` PROJECT_EVENT). */
+export const ENGINE_PROJECT_EVENT = "project";
+
+/**
+ * Calls `onAdded` with the project's folder each time the engine registers a new project, however it came (an
+ * agent's first write in a new folder, a setup, another window), so the sidebar lists it at once rather than at
+ * the next start (the live test, 2026-11-18). The stream reconnects by itself when the engine restarts. Returns
+ * the unsubscribe; nothing is listened to where the window has no EventSource.
+ */
+export function subscribeEngineProjects(onAdded: (folder: string) => void): () => void {
+  if (typeof EventSource === "undefined") return () => undefined;
+  const stream = new EventSource(`${MEMORY_ENGINE_ORIGIN}${ENGINE_API.owner.stream}`);
+  const listener = (event: Event) => {
+    const data = (event as MessageEvent<string>).data;
+    try {
+      const folder = record(JSON.parse(data)).folder;
+      if (typeof folder === "string" && folder.trim()) onAdded(folder);
+    } catch {
+      // Not this event's shape: nothing to add.
+    }
+  };
+  stream.addEventListener(ENGINE_PROJECT_EVENT, listener);
+  return () => {
+    stream.removeEventListener(ENGINE_PROJECT_EVENT, listener);
+    stream.close();
+  };
 }

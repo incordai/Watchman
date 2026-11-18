@@ -8,7 +8,57 @@ import { describe, expect, it, vi } from "vitest";
 const fetchMock = vi.fn();
 vi.stubGlobal("fetch", fetchMock);
 
-import { engineKnowsFolder, engineProjectFolders, mergeEngineProjects, registerEngineProject } from "./engineProjects";
+import {
+  ENGINE_PROJECT_EVENT,
+  engineKnowsFolder,
+  engineProjectFolders,
+  mergeEngineProjects,
+  registerEngineProject,
+  subscribeEngineProjects,
+} from "./engineProjects";
+
+/** A stand-in for the browser's EventSource: the test fires the engine's events by name. */
+class FakeStream {
+  static last: FakeStream | null = null;
+  url: string;
+  closed = false;
+  listeners = new Map<string, (event: Event) => void>();
+  constructor(url: string) {
+    this.url = url;
+    FakeStream.last = this;
+  }
+  addEventListener(name: string, listener: (event: Event) => void) {
+    this.listeners.set(name, listener);
+  }
+  removeEventListener(name: string) {
+    this.listeners.delete(name);
+  }
+  close() {
+    this.closed = true;
+  }
+  fire(name: string, data: string) {
+    this.listeners.get(name)?.(new MessageEvent(name, { data }));
+  }
+}
+
+// The live test, 2026-11-18: a project the engine registered while the window was open never showed.
+describe("a project the engine registers while Watchman is open", () => {
+  it("is reported with its folder at once, and the stream closes on unsubscribe", () => {
+    vi.stubGlobal("EventSource", FakeStream);
+    const added: string[] = [];
+    const stop = subscribeEngineProjects((folder) => added.push(folder));
+    const stream = FakeStream.last!;
+    expect(stream.url).toContain("/v1/owner/stream");
+    stream.fire(ENGINE_PROJECT_EVENT, JSON.stringify({ id: "table-pool-terfhk", folder: "/Users/me/Projects/table-pool" }));
+    stream.fire(ENGINE_PROJECT_EVENT, "not json");
+    stream.fire(ENGINE_PROJECT_EVENT, JSON.stringify({ id: "x" }));
+    expect(added).toEqual(["/Users/me/Projects/table-pool"]);
+    stop();
+    expect(stream.closed).toBe(true);
+    vi.unstubAllGlobals();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+});
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
