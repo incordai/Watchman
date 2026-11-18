@@ -31,6 +31,8 @@ export type ResearchRow = {
   where?: string;
   /** Its body or snippet, longer than the summary (a transcript up to 1,500 characters). */
   text?: string;
+  /** What it links to (a Hacker News story's own address, a paper's code), so the same story found elsewhere joins it. */
+  link?: string;
 };
 
 export type RowFields = {

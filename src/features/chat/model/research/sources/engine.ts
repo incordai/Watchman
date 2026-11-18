@@ -1,6 +1,6 @@
 import { engineResearch, ROWS_NOTE, RESEARCH_LIMIT_MAX, type EngineResearch } from "../agentResearch";
 import { row, type ResearchRow } from "../lookupRow";
-import { cleanText, COMMENT_CHARS, TEXT_CHARS } from "../text";
+import { cleanText, COMMENT_CHARS, safeUrl, TEXT_CHARS } from "../text";
 import type { Engagement, ResearchItem, SourceAdapter, SourceContext, SourceId } from "../types";
 import { inWindow } from "../window";
 import { countWord, log1p, logScale, money, words } from "./rating";
@@ -135,7 +135,10 @@ export function itemsOf(source: SourceId, rows: ResearchRow[], query: string, ct
     if (date === null && source !== "web") continue;
     const engagement = engagementOf(answered);
     const where = cleanText(answered.where, WHERE_CHARS);
+    // What it links to (a Hacker News story's own address): fusion.ts joins it with the same story found elsewhere.
+    const link = safeUrl(answered.link);
     items.push({
+      ...(link ? { link } : {}),
       source,
       url: checked.url,
       title: checked.title,

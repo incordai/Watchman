@@ -52,6 +52,20 @@ describe("the engine's rows as each source's items", () => {
     expect(SCALES.hackernews.identity!("https://news.ycombinator.com/item?id=50097549&p=2")).toBe("news.ycombinator.com/item?id=50097549");
   });
 
+  it("Hacker News: the story's own link is kept, so fusion joins it with the same story found on the web", () => {
+    const story: ResearchRow = {
+      title: "Show HN: GitVolt",
+      url: "https://news.ycombinator.com/item?id=50097549",
+      summary: "4 points, 0 comments.",
+      date: "2026-10-15T00:25:59Z",
+      engagement: { score: 4, comments: 0 },
+      link: "https://gitvolt.com/",
+    };
+    const [item] = itemsOf("hackernews", [story, { ...story, link: "javascript:alert(1)" }], "GitVolt", ctx());
+    expect(item!.link).toBe("https://gitvolt.com/");
+    expect(itemsOf("hackernews", [{ ...story, link: "javascript:alert(1)" }], "GitVolt", ctx())[0]).not.toHaveProperty("link");
+  });
+
   it("Reddit: upvotes and comments, its subreddit as the place, one identity for every spelling", async () => {
     const items = await engineAdapter("reddit", recordedEngine()).search("Tauri", ctx());
     expect(items.map((i) => i.where)).toEqual(["r/IndiaAlgoTrading", "r/hungary"]);
