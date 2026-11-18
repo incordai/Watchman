@@ -478,7 +478,8 @@ function valueRange(values, withZero = true) {
   let hi = Math.max(...values, ...(withZero ? [0] : []));
   if (hi - lo < 1e-9) hi = lo + 1;
   const { step } = niceTicks(lo, hi, 6);
-  lo = Math.floor(lo / step - 1e-9) * step;
+  // + 1e-9: a value on a tick (0 above all) stays on it; seen in Chrome, - 1e-9 put a chart of positive bars on -1.
+  lo = Math.floor(lo / step + 1e-9) * step;
   hi = Math.ceil(hi / step - 1e-9) * step;
   return [lo, hi === lo ? lo + step : hi];
 }
