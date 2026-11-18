@@ -300,6 +300,11 @@
         "antigravity": ["top:pro", "top:flash"]
       }
     },
+    "github": {
+      "$comment": "The GitHub App users sign in to with Connect GitHub (Settings > Auditor; the owner, 2026-11-18: a user who downloads the app only clicks Connect, no key and no secret anywhere). Both values are PUBLIC identifiers, not secrets: the app's client id (what GitHub's device sign-in asks for; no client secret is used) and the app's slug (for the install link). The engine reads them from the setup file (`providers::setup_sources::GithubDefaults`) as its last default: the auditor setting `github_client_id` and the engine config file's `[github]` block, when the owner sets them, win. The sign-in itself is kept only in the engine on the user's machine.",
+      "client_id": "Iv23ctPiwthNs0xleqQC",
+      "app_slug": "incordai"
+    },
     "model_prices": {
       "$comment": "What a turn costs for an agent that reports tokens only (Codex, agy), at the provider's API list price per 1,000,000 tokens in USD (parity row 25, 2026-11-17: prices from this table, never in code; a turn whose model is not here shows no cost). Read by src/features/sessions/model/turnPrice.ts. A model is named by its id without the agent's prefix or agy's level suffix (-low, -high, ...). Each model has its prices as a list of periods, the first whose `until` (last day, UTC) has not passed applies, one with no `until` from then on. `input_counts_cache_reads`: the agent's input tokens include its cache reads (Codex), so they are taken out before the input price. `cache_write` is the price of writing to the cache where the provider charges for it (OpenAI's 30-minute write). Copied from the providers' own pages: Codex from https://developers.openai.com/api/docs/pricing (Standard tier, read 2026-11-17); agy from https://ai.google.dev/gemini-api/docs/pricing (Paid tier, read 2026-11-17; Gemini 3.1 Pro at its prompts-up-to-200k rate, Google names it gemini-3.1-pro-preview). Models those pages do not list (gpt-6.1-luna, gpt-6.2-luna on 2026-11-17) are left out until they do.",
       "codex": {

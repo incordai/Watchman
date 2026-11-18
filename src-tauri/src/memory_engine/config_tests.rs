@@ -507,3 +507,30 @@ fn the_auditors_agent_order_and_models_reach_the_engine() {
         assert!(!specs.is_empty() && specs.iter().all(|s| s.as_str().is_some_and(|s| !s.is_empty())), "{agent}: {audit}");
     }
 }
+
+/// THE GITHUB APP'S PUBLIC IDS REACH THE ENGINE (the owner, 2026-11-18: a user who downloads the app only clicks
+/// Connect GitHub). The engine reads `github` as a top-level key of the setup file
+/// (`providers::setup_sources::GithubDefaults`): the app's client id and slug, as the file has them. Fails if the
+/// block does not reach the engine, either value is empty, the id looks like anything but a client id, or the
+/// block holds anything beyond the two public ids (a key or a secret never belongs in this file).
+#[test]
+fn the_github_apps_public_ids_reach_the_engine() {
+    let cfg = EngineConfig::load(None, &machine()).unwrap();
+    let github = &cfg.setup_sources["github"];
+    assert_eq!(github, &cfg.watchman["github"]);
+    let id = github["client_id"].as_str().unwrap_or("");
+    assert!(id.starts_with("Iv") && id.len() < 40 && !id.contains(char::is_whitespace), "a client id: {github}");
+    assert!(github["app_slug"].as_str().is_some_and(|s| !s.is_empty()), "{github}");
+    let keys: Vec<&String> = github.as_object().unwrap().keys().filter(|k| !k.starts_with('$')).collect();
+    assert_eq!(keys.len(), 2, "only the two public ids, no secret: {keys:?}");
+}
+
+/// The owner's own client id in the app config folder's file wins over the shipped one, and the slug stays.
+#[test]
+fn an_owners_github_client_id_wins_over_the_shipped_one() {
+    let dir = TestDir::new("engine-config-github");
+    std::fs::write(dir.path().join(OVERRIDE_FILE), r#"{ "watchman": { "github": { "client_id": "Iv-mine" } } }"#).unwrap();
+    let cfg = EngineConfig::load(Some(dir.path()), &machine()).unwrap();
+    assert_eq!(cfg.setup_sources["github"]["client_id"], "Iv-mine");
+    assert_eq!(cfg.setup_sources["github"]["app_slug"], EngineConfig::load(None, &machine()).unwrap().setup_sources["github"]["app_slug"]);
+}
