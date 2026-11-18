@@ -126,6 +126,13 @@ type LiveText = {
   settingsKey: string;
   collecting: boolean;
   output: string;
+  /**
+   * Where the current assistant message's text starts in `output`. Claude resends each message's full text when the
+   * message ends (an `assistant` record), and that copy holds THIS message only: a reply that used a tool is two
+   * messages, so the copy of the second is reconciled with the second's text, never with the whole reply (which
+   * appended it twice: the owner saw a Chat reply with its last paragraph doubled, Mac, 2026-11-18).
+   */
+  messageStart: number;
   closed: boolean;
   ready: boolean;
   turnDone: (() => void) | null;
@@ -406,6 +413,7 @@ async function promptOnLive(input: {
   );
   input.signal?.throwIfAborted();
   session.output = "";
+  session.messageStart = 0;
   session.collecting = true;
   session.onEvent = input.onEvent;
   for (const problem of session.mcpProblems) {
@@ -508,6 +516,7 @@ async function startLive(
     settingsKey: settings.key,
     collecting: false,
     output: "",
+    messageStart: 0,
     closed: false,
     ready: false,
     turnDone: null,
@@ -577,6 +586,18 @@ async function dropLive(): Promise<void> {
   await killChild(TEXT_CHILD_ID).catch(() => undefined);
 }
 
+/**
+ * The reply with one assistant message's full text (`snapshot`) put in place of what streamed for that message: the
+ * text before `messageStart` (earlier messages, ended by a tool call) is kept as it is, and only this message's part is
+ * reconciled with the copy. The next message's text starts after it. Called by [`handleLine`].
+ */
+export function withMessageSnapshot(session: { output: string; messageStart: number }, snapshot: string): string {
+  const before = session.output.slice(0, session.messageStart);
+  const merged = before + mergeStream(session.output.slice(session.messageStart), snapshot);
+  session.messageStart = merged.length;
+  return merged;
+}
+
 function handleLine(session: LiveText, line: string): void {
   const rec = parseJsonLine(line);
   if (!rec) return;
@@ -594,7 +615,7 @@ function handleLine(session: LiveText, line: string): void {
   if (!session.collecting) return;
   if (type === "assistant") {
     const snapshot = assistantTextBlocks(rec).join("");
-    if (snapshot) session.output = mergeStream(session.output, snapshot);
+    if (snapshot) session.output = withMessageSnapshot(session, snapshot);
     return;
   }
   if (type === "stream_event") {

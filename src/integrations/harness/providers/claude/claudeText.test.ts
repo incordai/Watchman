@@ -11,7 +11,7 @@ vi.mock("../../core/child", () => ({
 
 import * as child from "../../core/child";
 import type { HarnessEvent } from "../../core/types";
-import { newsSourceTools, runClaudeTextPrompt, textSettings } from "./claudeText";
+import { newsSourceTools, runClaudeTextPrompt, textSettings, withMessageSnapshot } from "./claudeText";
 import { buildClaudeSpawnArgs } from "./claudeProtocol";
 
 describe("runClaudeTextPrompt", () => {
@@ -51,6 +51,46 @@ describe("runClaudeTextPrompt", () => {
       // One process per prompt: its running total is this call's cost.
       costUsd: 0.0123,
     });
+  });
+
+  // The owner, Mac, 2026-11-18: Chat asked to draw a formula; the reply used the board, and its last paragraph showed
+  // twice. A reply that calls a tool is two messages; Claude resends each message's own text when it ends, and the
+  // second copy was joined to the whole reply instead of to the second message.
+  it("a reply that used a tool keeps each message's text once", async () => {
+    let onLine: (line: string) => void = () => {};
+    const delta = (text: string) =>
+      JSON.stringify({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
+    const message = (content: unknown[]) => JSON.stringify({ type: "assistant", message: { content } });
+    const first = "I'll draw the distributive law on the whiteboard.";
+    const second = "I've drawn two multiplication formulas on the board.";
+    vi.mocked(child.resolveClaudeBinary).mockResolvedValue({ path: "claude" } as never);
+    vi.mocked(child.watchChild).mockImplementation(((_id: string, line: (l: string) => void) => {
+      onLine = line;
+    }) as never);
+    vi.mocked(child.spawnChild).mockImplementation((async () => {
+      onLine(JSON.stringify({ type: "system", subtype: "init" }));
+    }) as never);
+    vi.mocked(child.writeChild).mockImplementation((async () => {
+      onLine(delta("I'll draw the distributive law "));
+      onLine(delta("on the whiteboard."));
+      onLine(message([{ type: "text", text: first }]));
+      onLine(message([{ type: "tool_use", id: "t1", name: "mcp__whiteboard__draw", input: {} }]));
+      onLine(delta("I've drawn two multiplication "));
+      onLine(delta("formulas on the board."));
+      onLine(message([{ type: "text", text: second }]));
+      onLine(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: second, session_id: "s2" }));
+    }) as never);
+    vi.mocked(child.killChild).mockResolvedValue(undefined as never);
+
+    const reply = await runClaudeTextPrompt({ cwd: "C:/chat", prompt: "Draw a formula for multiplication" });
+    expect(reply).toBe(first + second);
+  });
+
+  it("a reply whose messages arrive only as full copies, with no streamed text, keeps each once", () => {
+    const session = { output: "", messageStart: 0 };
+    session.output = withMessageSnapshot(session, "First.");
+    session.output = withMessageSnapshot(session, "Second.");
+    expect(session.output).toBe("First.Second.");
   });
 });
 
