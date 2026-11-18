@@ -10,7 +10,9 @@
 //! `save`, `locked`), under service "Watchman connectors" and user
 //! `<id>:<FIELD>`. They are written once from the connector dialog and never
 //! read back to the frontend: only `social_calls.rs` and `connector_test` read
-//! one, to make a request. A "My account" connector keeps no secret here: its
+//! one, to make a request, and `research_engine.rs`, to copy the GitHub token
+//! and the X access research uses into the memory engine's research store.
+//! A "My account" connector keeps no secret here: its
 //! session is the log-in window's profile (`social_login.rs`).
 //!
 //! Before this, the page called memory-engine routes that were never built;
@@ -156,7 +158,7 @@ pub(crate) fn find(app: &AppHandle, id: &str) -> Result<Record, String> {
 }
 
 /// Every connector's record, for Rust code that picks one to sign in with
-/// (`research_api.rs` github_sign_in). Records hold no secret.
+/// (`research_engine.rs` github_connector). Records hold no secret.
 pub(crate) fn all(app: &AppHandle) -> Result<Vec<Record>, String> {
     let path = store_path(app)?;
     let _guard = FILE_LOCK.lock().unwrap_or_else(|p| p.into_inner());

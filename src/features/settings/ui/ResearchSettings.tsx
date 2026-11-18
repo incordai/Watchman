@@ -15,7 +15,7 @@ import { modelsFor } from "../../sessions/model/models";
 import type { HarnessId } from "../../sessions/model/session";
 import { ResearchConnectors } from "./ResearchConnectors";
 import { ResearchKeys } from "./ResearchKeys";
-import { ResearchWebSearch, webWindowNote } from "./ResearchWebSearch";
+import { ResearchWebSearch, syncResearch, webWindowNote } from "./ResearchWebSearch";
 import { Group, Row, Segmented, Select, Toggle } from "./settingsControls";
 
 /*
@@ -34,8 +34,8 @@ const PROVIDERS: { id: HarnessId; name: string }[] = [
 ];
 
 const SOURCE_HELP: Record<SourceId, string> = {
-  web: "Search results from the web reader's search, dated where the result says when.",
-  reddit: "Threads and their top comments, from Reddit's own pages, or through the connector picked under Accounts.",
+  web: "Search results from the web search chosen below, dated where the result says when.",
+  reddit: "Threads and their top comments, from Reddit's own pages.",
   hackernews: "Stories and their points and comments, from Hacker News search.",
   youtube: "Videos, their views, and their captions where YouTube lets them be read.",
   polymarket: "Open prediction markets on the subject and their current odds.",
@@ -52,7 +52,13 @@ function useResearchSettings(): [ResearchSettings, (next: ResearchSettings) => v
     window.addEventListener(RESEARCH_SETTINGS_CHANGE_EVENT, changed);
     return () => window.removeEventListener(RESEARCH_SETTINGS_CHANGE_EVENT, changed);
   }, []);
-  return [settings, saveResearchSettings];
+  return [settings, saveAndSync];
+}
+
+/** Saves Settings › Research and brings the memory engine, which runs research, up to date with it. */
+function saveAndSync(next: ResearchSettings): void {
+  saveResearchSettings(next);
+  syncResearch(loadResearchSettings());
 }
 
 export function ResearchSettingsPage() {

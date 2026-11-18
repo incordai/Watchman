@@ -5,9 +5,12 @@
 //! is `<app local data>/social-sessions/<site>-<profile>`. The member logs in
 //! there; the session stays in that profile on this machine. Watchman asks
 //! whether the site's session cookie is present, and for research only
-//! (`research_session_cookies`, called by `social_calls.rs`) reads the few
-//! named cookies Inbrowse needs, at call time, into that one call; they never
-//! reach the frontend, a log or a file.
+//! (`research_session_cookies`) reads the few named cookies Inbrowse needs:
+//! `connectors.rs` connector_test to say whether the member is logged in, and
+//! `research_engine.rs` to copy the X connector's into the memory engine's
+//! research store (owner decision B, 2026-11-17: the engine reads X with
+//! Watchman closed), kept there as plugin keys are. They never reach the
+//! frontend or a log.
 //!
 //! These windows show remote sites. They get no IPC: the capability files grant
 //! nothing to remote origins, and no initialisation script is injected.
@@ -26,8 +29,9 @@ struct Site {
     home_url: &'static str,
     /// Cookies the site sets only for a signed-in member; any one present means signed in.
     session_cookies: &'static [&'static str],
-    /// The cookies handed to Inbrowse, per call, when research reads the site as
-    /// the member (`social_calls.rs`); empty where research does not use the site.
+    /// The cookies research reads the site with as the member (the memory
+    /// engine hands them to Inbrowse, `research_engine.rs` copies them there);
+    /// empty where research does not use the site.
     research_cookies: &'static [&'static str],
 }
 
@@ -183,7 +187,8 @@ pub async fn social_login_status(
 }
 
 /// One session cookie, as Inbrowse's `browser_set_cookie` takes it. Never
-/// serialized toward the frontend: only `social_calls.rs` handles these.
+/// serialized toward the frontend: only `research_engine.rs` sends these, to
+/// the memory engine's research store.
 #[derive(Clone)]
 pub(crate) struct SessionCookie {
     pub name: String,

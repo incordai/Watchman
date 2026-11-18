@@ -7,9 +7,9 @@ import { invoke } from "@tauri-apps/api/core";
  * research.ts (`research`, its `reader` option) when ChatPage.tsx finds a
  * reader installed; otherwise research's web-tool worker models do this job.
  * `readTask` also serves a plain reply's own searches (webTool.ts
- * `runSearches`). Research's last-30-days stage (research/stage.ts) uses the
- * reader's `search` for its web source and the reader's raw-body command
- * (research/fetcher.ts, `web_fetch_raw`) for the other sources.
+ * `runSearches`). Research's last-30-days stage (research/stage.ts) does not
+ * use it: the memory engine reads those sources with its own Inbrowse
+ * (research/sources/engine.ts).
  */
 
 export type WebResult = { title: string; url: string; snippet: string };

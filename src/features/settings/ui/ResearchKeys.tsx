@@ -5,13 +5,14 @@ import { KeyRows } from "./ResearchWebSearch";
 
 /*
  * Settings › Research › Research keys: the free keys of the research sources
- * a coding agent reads through `watchman app research`
- * (chat/model/research/agentResearch.ts). Semantic Scholar needs one;
- * OpenAlex works without one on a small shared budget. Saved to the OS
- * credential store through provider_keys.rs and read only by
- * src-tauri/src/research_api.rs, which makes the request; never read back
- * here. The GitHub sign-in for repository search is the GitHub connector
- * under Accounts. Rendered by ResearchSettings.tsx.
+ * the memory engine reads for every agent (its `research` tool, and
+ * `watchman app research`, chat/model/research/agentResearch.ts). Semantic
+ * Scholar needs one; OpenAlex works without one on a small shared budget.
+ * Saved to the OS credential store through provider_keys.rs, and copied into
+ * the engine, which makes the request (src-tauri/src/research_engine.rs, run
+ * by KeyRows after a save); never read back here. The GitHub sign-in for
+ * repository search is the GitHub connector under Accounts. Rendered by
+ * ResearchSettings.tsx.
  */
 
 export function ResearchKeys() {

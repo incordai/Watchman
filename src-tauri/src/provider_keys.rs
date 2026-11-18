@@ -18,9 +18,11 @@
 //! `account_key`). Codex API-key accounts keep their key in Codex's own
 //! profile, so nothing is stored here for them.
 //!
-//! Chat Research's paid web search keeps its keys here too, under
-//! `search-<provider>` (Settings › Research › Web search). No CLI reads them:
-//! `web_search_api.rs` reads one (`saved_key`) to make the request itself.
+//! Research keeps its keys here too: a paid web search's under
+//! `search-<provider>` (Settings › Research › Web search) and a research
+//! source's under `research-<source>` (Settings › Research › Research keys).
+//! No CLI reads them: `research_engine.rs` reads them (`saved_key`) and copies
+//! them into the memory engine, which makes the requests.
 
 use std::process::Command;
 use std::sync::{LazyLock, Mutex};
@@ -95,28 +97,16 @@ fn key_names(provider: &str) -> Result<Vec<String>, String> {
         // What `apply_fx_env` / `apply_grok_env` already forward from the shell.
         "fx" => vec!["AI_GATEWAY_API_KEY".to_string()],
         "grok" => vec!["XAI_API_KEY".to_string()],
-        // Chat Research's paid web search (`web_search_api.rs`): read there
-        // for the request only; `apply` never runs for these, as no CLI is named so.
-        other if other.starts_with("search-") => {
-            let provider = other
-                .strip_prefix("search-")
-                .and_then(|id| crate::web_search_api::Provider::parse(id).ok())
-                .ok_or_else(|| format!("{other} does not take API keys here."))?;
-            let mut names = vec![provider.key_name().to_string()];
-            if provider == crate::web_search_api::Provider::Google {
-                names.push(crate::web_search_api::GOOGLE_ENGINE_ID.to_string());
-            }
-            names
-        }
-        // The research APIs a coding agent reads (`research_api.rs`): read
-        // there for the request only, like the web search keys.
-        other if other.starts_with("research-") => {
-            let name = other
-                .strip_prefix("research-")
-                .and_then(|id| crate::research_api::Api::parse(id).ok())
-                .and_then(crate::research_api::Api::key_name)
-                .ok_or_else(|| format!("{other} does not take API keys here."))?;
-            vec![name.to_string()]
+        // Research's keys: a paid web search's (`search-*`) and a research
+        // source's (`research-*`), read only by `research_engine.rs`, which
+        // copies them into the memory engine; `apply` never runs for these, as
+        // no CLI is named so.
+        other if other.starts_with("search-") || other.starts_with("research-") => {
+            crate::research_engine::store_names(other)
+                .ok_or_else(|| format!("{other} does not take API keys here."))?
+                .into_iter()
+                .map(str::to_string)
+                .collect()
         }
         other => return Err(format!("{other} does not take API keys here.")),
     };
@@ -190,8 +180,8 @@ fn allowed(provider: &str, name: &str) -> Result<(), String> {
     }
 }
 
-/// A key saved for `provider` under `name`, for Rust code that makes the call
-/// itself (`web_search_api.rs`); refused for a name the provider doesn't read.
+/// A key saved for `provider` under `name`, for Rust code that hands it on
+/// itself (`research_engine.rs`); refused for a name the provider doesn't read.
 pub(crate) fn saved_key(provider: &str, name: &str) -> Result<Option<String>, String> {
     allowed(provider, name)?;
     stored(provider, name)
@@ -374,7 +364,7 @@ mod tests {
         assert!(allowed("search-brave", "XAI_API_KEY").is_err());
     }
 
-    /// Fails if the research keys Settings › Research saves (`research_api.rs`)
+    /// Fails if the research keys Settings › Research saves (`research_engine.rs`)
     /// stop being storable, or a source with no key, or another name, can be.
     #[test]
     fn research_sources_keep_their_two_keys_here() {

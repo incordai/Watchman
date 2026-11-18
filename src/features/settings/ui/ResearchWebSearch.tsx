@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import type { ResearchSettings } from "../../chat/model/research/researchSettings";
-import { PROVIDER_LIMITS, usageOf, usedInPeriod } from "../../chat/model/research/webLimits";
+import { engineUsage, syncResearchToEngine, usedOf, type EngineUsage } from "../../chat/model/research/researchEngineSync";
+import { loadResearchSettings, type ResearchSettings } from "../../chat/model/research/researchSettings";
+import { PROVIDER_LIMITS } from "../../chat/model/research/webLimits";
 import { removeKey, saveKey, savedKeysStatus, type KeyField } from "../../chat/model/research/savedKeys";
 import { WEB_PROVIDER_IDS, WEB_PROVIDERS, webProviderStore } from "../../chat/model/research/webProviders";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
@@ -9,15 +10,27 @@ import { Group, Row, Select, Toggle } from "./settingsControls";
 
 /*
  * Settings › Research › Web search: who runs Research's web searches. The
- * built-in choice is this machine's web reader; the others are paid APIs used
- * with the user's own key (chat/model/research/webProviders.ts), each shown
- * with its limits in plain words (webLimits.ts) and today's or this month's
- * usage, and with the switch that lets it go past the free quota. Keys are
- * saved to the OS credential store through provider_keys.rs and never read
- * back: only whether each is set. Rendered by ResearchSettings.tsx.
+ * memory engine runs them (for Chat, every agent and Insi): the built-in
+ * choice is its own free search; the others are paid APIs used with the
+ * owner's own key (chat/model/research/webProviders.ts), each shown with its
+ * limits in plain words (webLimits.ts) and today's or this month's usage as
+ * the engine counts it, and with the switch that lets it go past the free
+ * quota. Keys are saved to the OS credential store through provider_keys.rs
+ * and copied into the engine (researchEngineSync.ts, research_engine.rs);
+ * never read back here: only whether each is set. Rendered by
+ * ResearchSettings.tsx.
  */
 
 const ERROR_KEY = "research:web-search-keys";
+const SYNC_ERROR_KEY = "research:engine-sync";
+
+/** Brings the engine up to date with Settings › Research; a failure is said, never thrown. */
+export function syncResearch(settings: ResearchSettings = loadResearchSettings()): void {
+  syncResearchToEngine(settings).then(
+    () => clearError(SYNC_ERROR_KEY),
+    (reason) => reportError(SYNC_ERROR_KEY, "Research's keys didn't reach the memory engine", reasonText(reason)),
+  );
+}
 const PERIOD: Record<"day" | "month" | "once", string> = { day: "today", month: "this month", once: "so far" };
 
 /** "Window note" for the time-window row: what the chosen provider can't cover. */
@@ -63,6 +76,7 @@ export function KeyRows({ store, name, fields }: { store: string; name: string; 
       await saveKey(store, editing.name, editing.value);
       setEditing(null);
       await load();
+      syncResearch();
     } catch (reason) {
       reportError(ERROR_KEY, `Couldn't save ${name}'s key`, reasonText(reason));
     } finally {
@@ -74,6 +88,7 @@ export function KeyRows({ store, name, fields }: { store: string; name: string; 
     try {
       await removeKey(store, field);
       await load();
+      syncResearch();
     } catch (reason) {
       reportError(ERROR_KEY, `Couldn't remove ${name}'s key`, reasonText(reason));
     }
@@ -148,16 +163,26 @@ export function ResearchWebSearch({
   const choice = settings.webSearch;
   const provider = choice === "builtin" ? null : WEB_PROVIDERS[choice];
   const limits = choice === "builtin" ? null : PROVIDER_LIMITS[choice];
-  const used = choice !== "builtin" && limits ? usedInPeriod(usageOf(choice, Date.now()), limits.free.per) : 0;
+  // The engine counts each paid search; null while it is read, or when it can't be.
+  const [usage, setUsage] = useState<EngineUsage | null>(null);
+  useEffect(() => {
+    let live = true;
+    setUsage(null);
+    if (choice !== "builtin") engineUsage().then((u) => live && setUsage(u), () => live && setUsage(null));
+    return () => {
+      live = false;
+    };
+  }, [choice]);
+  const used = choice !== "builtin" && limits && usage ? `${usedOf(usage[choice], limits.free.per)}` : "unknown";
   return (
     <Group
       title="Web search"
-      description="Who runs Research's web searches. Built-in uses this machine's web reader at no cost; a provider uses your own key, kept in your system's credential store and sent only to that provider."
+      description="Who runs Research's web searches, for Chat and for coding agents alike (the memory engine runs them). Built-in is its own search, at no cost; a provider uses your own key, kept in your system's credential store and the engine's, and sent only to that provider."
     >
       <Row
         id="research-web-search"
         label="Search with"
-        description={provider ? `${provider.name}: ${limits!.words}${provider.note ? ` ${provider.note}` : ""}` : "This machine's web reader (free)."}
+        description={provider ? `${provider.name}: ${limits!.words}${provider.note ? ` ${provider.note}` : ""}` : "The memory engine's own web search (free)."}
       >
         <Select
           label="Web search provider"

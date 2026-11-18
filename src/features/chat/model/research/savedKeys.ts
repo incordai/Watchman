@@ -5,9 +5,10 @@ import { invoke } from "@tauri-apps/api/core";
  * (webProviders.ts, under `search-<id>`) and a research source's
  * (RESEARCH_KEY_SOURCES, under `research-<id>`). They go to the OS credential
  * store through src-tauri/src/provider_keys.rs, which takes only the names
- * each one reads, and are read back only by the Rust code that makes the
- * request (web_search_api.rs, research_api.rs): this side learns whether a
- * key is set, never the key.
+ * each one reads, and are read back only by research_engine.rs, which copies
+ * them into the memory engine that makes the requests (researchEngineSync.ts
+ * asks it after each save): this side learns whether a key is set, never the
+ * key.
  */
 
 export type KeyField = { name: string; label: string };
@@ -21,9 +22,9 @@ export const saveKey = (store: string, name: string, value: string) =>
 
 export const removeKey = (store: string, name: string) => invoke<void>("provider_key_delete", { provider: store, name });
 
-/** A research source (`watchman app research`, research_api.rs) that reads a key of the owner's. */
+/** A research source (the engine's `research`, `watchman app research`) that reads a key of the owner's. */
 export type KeyedResearchSource = {
-  /** The source's id, as agentResearch.ts and research_api.rs name it. */
+  /** The source's id, as agentResearch.ts and the engine name it. */
   id: "semantic-scholar" | "openalex";
   name: string;
   fields: KeyField[];
@@ -50,5 +51,5 @@ export const RESEARCH_KEY_SOURCES: readonly KeyedResearchSource[] = [
   },
 ];
 
-/** The `provider_keys.rs` provider a research source's key is saved under (research_api.rs `store_id`). */
+/** The `provider_keys.rs` provider a research source's key is saved under (research_engine.rs SAVED_KEYS). */
 export const researchKeyStore = (id: KeyedResearchSource["id"]) => `research-${id}`;
