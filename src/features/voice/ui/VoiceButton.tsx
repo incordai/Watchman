@@ -737,7 +737,9 @@ export function VoiceButton({
   const micLight = sendLight({ on: listening && !auto, ...hold });
   const autoLight = sendLight({ on: auto, ...hold });
   const withLight = (label: string, light: SendLight) => (light === "off" ? label : `${label} · ${SEND_LIGHT_LABEL[light]}`);
-  const holdLabel = micLight === "wait" || micLight === "queued" ? SEND_LIGHT_LABEL[micLight] : null;
+  // The wait or queued line, from whichever control is lit: the mic while it dictates, the waves in hands-free.
+  const lit = micLight !== "off" ? micLight : autoLight;
+  const holdLabel = lit === "wait" || lit === "queued" ? SEND_LIGHT_LABEL[lit] : null;
 
   return (
     <span ref={root} className="relative flex items-center gap-0.5">
