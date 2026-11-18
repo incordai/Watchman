@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it } from "vitest";
-import { defaultRoleChoice, roleAgents, roleChoice, roleChoices, roleDefaultFor, saveRoleChoice } from "./orchestratorRoles";
+import { defaultRoleChoice, plannerPick, roleAgents, roleChoice, roleChoices, roleDefaultFor, saveRoleChoice } from "./orchestratorRoles";
 
 // The orchestrator's roles (the owner, 2026-11-17, docs/Watchman Orchestrator design, question 1): a default model per
 // role from the agents the owner has, from `memory-engine.json` `watchman.orchestrator_roles`, and the owner's own
@@ -51,6 +51,15 @@ describe("orchestrator roles", () => {
     expect(roleAgents("planner")).toEqual(["claude", "codex", "antigravity"]);
     expect(roleDefaultFor("reader", "claude")).toEqual({ harness: "claude", model: "haiku", effort: "high" });
     expect(roleDefaultFor("builder", "cursor")).toBeNull();
+  });
+
+  // The lead of a new orchestration is the planner role (the owner's design, question 1).
+  it("the planner as the lead: its agent and the catalog's id for its model, or nothing the catalog lacks", () => {
+    const catalog = (harness: string) =>
+      harness === "claude" ? [{ id: "claude-opus-catalog", nativeId: "opus" }, { id: "sonnet" }] : [];
+    expect(plannerPick(["claude"], catalog as never)).toEqual({ harness: "claude", model: "claude-opus-catalog" });
+    expect(plannerPick(["claude"], (() => []) as never)).toBeNull();
+    expect(plannerPick([], catalog as never)).toBeNull();
   });
 
   it("a stored value it cannot read leaves the defaults standing", () => {

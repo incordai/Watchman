@@ -93,7 +93,9 @@ import type {
   WorkspaceMode,
   ComposerTurnOptions,
 } from "../model/session";
-import { HARNESS_TITLE, harnessSupportsAttachments } from "../model/session";
+import { HARNESSES, HARNESS_TITLE, harnessSupportsAttachments } from "../model/session";
+import { modelsFor } from "../model/models";
+import { plannerPick } from "../../orchestration/model/orchestratorRoles";
 import {
   ALTERNATE_SEND_COMMAND,
   alternateModifier,
@@ -2486,6 +2488,13 @@ export function Composer({
                         setOrchestrationSelected(!orchestrationActive);
                         if (orchestrationActive) {
                           clearLeadingMode(ORCHESTRATOR_COMMAND.name);
+                        } else if (draftWorkspace) {
+                          // A new conversation's lead is the planner role (Settings › Agents › Orchestrator); the
+                          // picker still shows it and the owner can change it before sending. A conversation that
+                          // has begun keeps its agent: switching it would hand the conversation over.
+                          const installed = HARNESSES.filter((id) => modelHarnessAvailable?.(id) ?? true);
+                          const pick = plannerPick(installed, modelsFor);
+                          if (pick && (pick.harness !== harness || pick.model !== model)) onModelChange(pick.harness, pick.model);
                         }
                         setPlanSelected(false);
                         setOperatorSelected(false);

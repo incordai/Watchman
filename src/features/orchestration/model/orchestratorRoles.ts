@@ -100,6 +100,22 @@ export function roleChoices(installed: readonly HarnessId[]): Record<Orchestrato
   };
 }
 
+/**
+ * The lead's agent and model when the owner turns the orchestrator on in a new conversation: the planner role (the
+ * owner, 2026-11-17, docs/Watchman Orchestrator design, question 1: the planner plans and checks). The role keeps the
+ * id the agent's CLI takes; the composer's picker takes the catalog's id, so the model is matched on either. Null when
+ * no installed agent can plan or its catalog lists no such model. Read by `sessions/ui/Composer.tsx`.
+ */
+export function plannerPick(
+  installed: readonly HarnessId[],
+  catalog: (harness: HarnessId) => readonly { id: string; nativeId?: string }[],
+): { harness: HarnessId; model: string } | null {
+  const planner = roleChoice("planner", installed);
+  if (!planner?.model) return null;
+  const model = catalog(planner.harness).find((entry) => entry.id === planner.model || entry.nativeId === planner.model);
+  return model ? { harness: planner.harness, model: model.id } : null;
+}
+
 /** Keep the owner's choice for `role`; `null` goes back to the default. */
 export function saveRoleChoice(role: OrchestratorRole, choice: RoleChoice | null): void {
   const all = readSaved();
