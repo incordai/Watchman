@@ -1,0 +1,121 @@
+import { useSyncExternalStore } from "react";
+import { watchman } from "../../../../src-tauri/memory-engine.json";
+import { cleanEffort, cleanModel, tierModel } from "../../providers/model/subagentPrefs";
+import type { HarnessId } from "../../sessions/model/session";
+
+/*
+ * The orchestrator's roles and the model each runs on (the owner, 2026-11-17, docs/Watchman Orchestrator design,
+ * question 1: an Orchestrator settings page; Watchman reads which agents the owner has and fills a default model per
+ * role, and the owner can change any of it).
+ *   - planner: writes the documents, splits the roadmap into modules, and cross-checks the finished work;
+ *   - builder: builds one module, start to end;
+ *   - reader: reads parts of the code for the planner (cheap and fast).
+ * The defaults are `memory-engine.json` `watchman.orchestrator_roles` (no model is named in code: Claude's family alias
+ * or `newest:<family>`, resolved against the agent's live model list by `tierModel`). With several agents installed,
+ * each role takes the first agent of its `prefer` list the owner has. The owner's own choice is kept on this machine
+ * (localStorage), as the sub-agent choices are (`providers/model/subagentPrefs.ts`), and always wins while its agent
+ * is still installed.
+ * Read by the Orchestrator settings section (`ui/OrchestratorRolesSection.tsx`) and the planning prompt
+ * (`orchestrationPlan.ts` `orchestrationPlanningPrompt`).
+ */
+
+export type OrchestratorRole = "planner" | "builder" | "reader";
+export const ORCHESTRATOR_ROLES: readonly OrchestratorRole[] = ["planner", "builder", "reader"];
+
+/** One role's agent, model and effort. `model` or `effort` empty: the agent's own default. */
+export type RoleChoice = { harness: HarnessId; model: string; effort: string };
+
+type ConfigRow = { model?: unknown; effort?: unknown };
+type RolesConfig = {
+  prefer: Record<OrchestratorRole, readonly string[]>;
+} & Partial<Record<string, Partial<Record<OrchestratorRole, ConfigRow>>>>;
+
+const config = watchman.orchestrator_roles as unknown as RolesConfig;
+
+/**
+ * The default for `role` among the `installed` agents: the first agent of the role's `prefer` list that is installed
+ * and has a row for the role, with its model resolved to that agent's newest of the family. Null when none fits.
+ */
+export function defaultRoleChoice(role: OrchestratorRole, installed: readonly HarnessId[]): RoleChoice | null {
+  for (const name of config.prefer[role] ?? []) {
+    const harness = name as HarnessId;
+    if (!installed.includes(harness)) continue;
+    const row = config[name]?.[role];
+    if (!row) continue;
+    return { harness, model: tierModel(harness, row.model), effort: cleanEffort(row.effort) };
+  }
+  return null;
+}
+
+const KEY = "watchman.orchestratorRoles";
+const CHANGE_EVENT = "watchman:orchestratorroleschange";
+
+function readSaved(): Partial<Record<OrchestratorRole, RoleChoice>> {
+  try {
+    const raw = globalThis.localStorage?.getItem(KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : {};
+    if (!parsed || typeof parsed !== "object") return {};
+    const out: Partial<Record<OrchestratorRole, RoleChoice>> = {};
+    for (const role of ORCHESTRATOR_ROLES) {
+      const value = (parsed as Record<string, unknown>)[role];
+      if (!value || typeof value !== "object") continue;
+      const { harness, model, effort } = value as Record<string, unknown>;
+      if (typeof harness !== "string" || !harness) continue;
+      out[role] = { harness: harness as HarnessId, model: cleanModel(model), effort: cleanEffort(effort) };
+    }
+    return out;
+  } catch {
+    // No storage (a private window), or a value another version wrote: the defaults stand.
+    return {};
+  }
+}
+
+/**
+ * The model `role` runs on: the owner's choice while its agent is still `installed`, else the default
+ * ([`defaultRoleChoice`]). Null when no installed agent can take the role.
+ */
+export function roleChoice(role: OrchestratorRole, installed: readonly HarnessId[]): RoleChoice | null {
+  const saved = readSaved()[role];
+  if (saved && installed.includes(saved.harness)) return saved;
+  return defaultRoleChoice(role, installed);
+}
+
+/** Every role's model ([`roleChoice`]). */
+export function roleChoices(installed: readonly HarnessId[]): Record<OrchestratorRole, RoleChoice | null> {
+  return {
+    planner: roleChoice("planner", installed),
+    builder: roleChoice("builder", installed),
+    reader: roleChoice("reader", installed),
+  };
+}
+
+/** Keep the owner's choice for `role`; `null` goes back to the default. */
+export function saveRoleChoice(role: OrchestratorRole, choice: RoleChoice | null): void {
+  const all = readSaved();
+  if (choice) {
+    all[role] = { harness: choice.harness, model: cleanModel(choice.model), effort: cleanEffort(choice.effort) };
+  } else {
+    delete all[role];
+  }
+  try {
+    globalThis.localStorage?.setItem(KEY, JSON.stringify(all));
+  } catch {
+    // No storage: the choice lasts until the page closes, through the event below.
+  }
+  globalThis.dispatchEvent?.(new Event(CHANGE_EVENT));
+}
+
+let version = 0;
+function subscribe(onChange: () => void): () => void {
+  const bump = () => {
+    version += 1;
+    onChange();
+  };
+  globalThis.addEventListener?.(CHANGE_EVENT, bump);
+  return () => globalThis.removeEventListener?.(CHANGE_EVENT, bump);
+}
+
+/** Re-renders when the owner changes a role (`saveRoleChoice`); read the choices with [`roleChoices`]. */
+export function useRoleChoicesVersion(): number {
+  return useSyncExternalStore(subscribe, () => version, () => version);
+}

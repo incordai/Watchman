@@ -262,6 +262,29 @@
         "codex": { "model": "newest:luna", "effort": "low" }
       }
     },
+    "orchestrator_roles": {
+      "$comment": "The model of each orchestrator role when the owner has chosen nothing in Settings > Orchestrator (src/features/orchestration/model/orchestratorRoles.ts; the owner, 2026-11-17, docs/Watchman Orchestrator design: Claude only, Opus plans and checks, Sonnet builds, Haiku reads code; Codex only, Sol plans and builds, Luna reads; agy only, its strong model plans, its fast model builds and reads). `planner` writes the documents, splits the roadmap into modules and cross-checks the finished work; `builder` builds one module; `reader` reads parts of the code for the planner. With several agents installed, each role takes the first agent of its `prefer` list the owner has. The owner's choice always wins. Written as under `subagent_defaults`: Claude's family alias, or `newest:<family>`, never a pinned id.",
+      "prefer": {
+        "planner": ["claude", "codex", "antigravity"],
+        "builder": ["claude", "codex", "antigravity"],
+        "reader": ["claude", "codex", "antigravity"]
+      },
+      "claude": {
+        "planner": { "model": "opus", "effort": "high" },
+        "builder": { "model": "sonnet", "effort": "high" },
+        "reader": { "model": "haiku", "effort": "high" }
+      },
+      "codex": {
+        "planner": { "model": "newest:sol", "effort": "high" },
+        "builder": { "model": "newest:sol", "effort": "high" },
+        "reader": { "model": "newest:luna", "effort": "high" }
+      },
+      "antigravity": {
+        "planner": { "model": "newest:pro", "effort": "high" },
+        "builder": { "model": "newest:flash", "effort": "high" },
+        "reader": { "model": "newest:flash", "effort": "high" }
+      }
+    },
     "btw_defaults": {
       "$comment": "What a /btw side question runs on when the owner has chosen nothing in Settings > Providers > Side questions (src/features/sessions/model/btwPrefs.ts): a side chat over the conversation, not coding, so the cheap model at LOW effort (the owner, 2026-11-11: \"/btw is only normal chat, not coding\"; it was high, 2026-11-07). The model picked in the /btw sheet still wins for that question. Agents not listed ask on the turn's own model. The newest of the family, written as under `subagent_defaults`.",
       "claude": { "model": "haiku", "effort": "low" },
