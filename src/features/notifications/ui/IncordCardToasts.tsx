@@ -21,6 +21,7 @@ import { cardOrigin } from "../model/cardSession";
 import { announceIncord } from "../model/notifications";
 import type { Session } from "../../sessions/model/session";
 import { useDecisionFooterSlot } from "../model/decisionFooterSlot";
+import { engineNotice } from "../model/engineNotices";
 import { publishBarCards, setBarCardHandlers } from "../../minibar/model/barCards";
 import { DecisionCard, MinimizeButton, TimeoutBar } from "./DecisionCard";
 
@@ -125,9 +126,9 @@ export function IncordCardToasts({
     const stream = supported ? new EventSource(`${MEMORY_ENGINE_ORIGIN}${ENGINE_API.owner.stream}`) : null;
     stream?.addEventListener("pending", cardsChanged);
     stream?.addEventListener("decided", cardsChanged);
-    // The engine's notification bus carries the proxy's replies, and what a project's documents
-    // still need when an agent starts in it (`project_docs`, engine `cli/docs_gate.rs`; the owner,
-    // 2026-11-11: it was told to the agent only); live arrivals only.
+    // The engine's notification bus carries the proxy's replies, what a project's documents still
+    // need when an agent starts in it, and a project added with its auditor and proxy off
+    // (`engineNotices.ts`); live arrivals only.
     const bus = supported ? new EventSource(`${MEMORY_ENGINE_ORIGIN}${ENGINE_API.owner.notifications}`) : null;
     bus?.addEventListener("notification", (event) => {
       let note: Record<string, unknown>;
@@ -136,16 +137,12 @@ export function IncordCardToasts({
       } catch {
         return;
       }
-      const docs = note.kind === "project_docs";
-      if (note.kind !== "proxy_reply" && !docs) return;
-      const reply: ProxyReply = {
-        id: `${docs ? "project-docs" : "proxy-reply"}:${String(note.id)}:${String(note.count ?? 1)}`,
-        title: typeof note.title === "string" ? note.title : docs ? "Project documents to write first" : "Your proxy answered",
-        body: typeof note.body === "string" ? note.body : "",
-      };
+      const notice = engineNotice(note);
+      if (!notice) return;
+      const reply: ProxyReply = { id: notice.id, title: notice.title, body: notice.body };
       setReplies((current) => [...current.filter((r) => r.id !== reply.id), reply].slice(-REPLIES_SHOWN));
       void announceIncord(reply.id, { title: "Watchman", subtitle: reply.title, body: reply.body }, null);
-      if (docs) return;
+      if (!notice.speak) return;
       // Its own title only; one without is "a proxy notification".
       void readNotificationAloud("proxy", typeof note.title === "string" ? note.title : "", reply.id).catch(
         () => undefined,
