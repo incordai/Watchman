@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { CHAT_ID_PREFIX, saveRequest } from "./chatMemory";
 import { dayLabel, groupByDay } from "./chatDays";
-import { buildChatPrompt, recentHistory } from "./chatPrompt";
+import { buildChatPrompt, recentHistory, REPLY_TOPIC_FORMAT } from "./chatPrompt";
 import {
   addWorkspace,
   initialState,
@@ -165,6 +165,12 @@ describe("chat prompt", () => {
     const prompt = buildChatPrompt({ history: [], message: "hi", memory: [] });
     expect(prompt).toContain("Use Markdown where it helps");
     expect(prompt.indexOf("Use Markdown where it helps")).toBeLessThan(prompt.indexOf("User: hi"));
+  });
+
+  it("asks every reply to open with its topic, before the conversation", () => {
+    const prompt = buildChatPrompt({ history: [], message: "hi", memory: [] });
+    expect(prompt).toContain(REPLY_TOPIC_FORMAT);
+    expect(prompt.indexOf("`Topic: <the subject, in a few words>`")).toBeLessThan(prompt.indexOf("User: hi"));
   });
 
   it("asks for web pages as full links, so they can be opened and show their icon", () => {

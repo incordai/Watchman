@@ -60,6 +60,12 @@ function preamble(agentTools: boolean, newsSource: boolean): string {
 }
 /** How a reply is written. */
 const MARKDOWN_FORMAT = "Use Markdown where it helps (lists, code blocks).";
+/**
+ * Every reply names its topic (the owner, 2026-11-19), so memory files each saved turn by it and never guesses
+ * (the engine's `labeller::file_stated_topic`). The engine's own wording, `code_index::tools::REPLY_TOPIC_RULE`.
+ */
+export const REPLY_TOPIC_FORMAT =
+  "Open every reply with one line `Topic: <the subject, in a few words>`: the same name as before when you continue a subject, a new short name when the subject changed. Memory files the conversation by it.";
 
 /** The latest turns that fit in `budget` characters, oldest first. */
 export function recentHistory(messages: ChatMessage[], budget = HISTORY_CHARS): ChatMessage[] {
@@ -491,7 +497,7 @@ export function buildChatPrompt(opts: {
   /** The chat is in Whiteboard mode (whiteboard/model/whiteboardMode.ts): the agent answers on the board. */
   whiteboard?: boolean;
 }): string {
-  const parts = [preamble(opts.agentTools === true, opts.newsSource === true), MARKDOWN_FORMAT];
+  const parts = [preamble(opts.agentTools === true, opts.newsSource === true), MARKDOWN_FORMAT, REPLY_TOPIC_FORMAT];
   if (opts.tools?.trim()) parts.push(opts.tools.trim());
   if (opts.who?.trim()) parts.push(opts.who.trim());
   if (opts.instructions?.trim()) {
