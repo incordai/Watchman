@@ -119,13 +119,16 @@ describe("agent tools", () => {
   // SPEC CHANGED 2026-11-15 (the owner's research action): research is new, so twenty-four.
   // SPEC CHANGED 2026-11-18 (the live test: a milestone with parts was built by one agent alone):
   // orchestration.propose is new, so twenty-five.
-  it("names the same twenty-five actions as the CLI", () => {
+  // SPEC CHANGED 2026-11-18 (fix #16: one task handed to Codex or agy through the orchestrator):
+  // orchestration.delegate is new, so twenty-six (`control_cli.rs` lists it too).
+  it("names the same twenty-six actions as the CLI", () => {
     expect([...AGENT_TOOL_ACTIONS].sort()).toEqual(
       [
         "research",
         "project.create",
         "project.open",
         "orchestration.propose",
+        "orchestration.delegate",
         "browser.snapshot",
         "browser.pick",
         "browser.open",
