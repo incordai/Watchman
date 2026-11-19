@@ -6,6 +6,7 @@
 import { ENGINE_API } from "../../../config/engineApi";
 import { omitFencedCode } from "../../chat/model/researchMemory";
 import { fetchEngine, record } from "../../memory/model/memoryEngine";
+import { replyTopic, topicName } from "../../memory/model/memoryTopic";
 
 /*
  * An implementation plan the user approved (the plan card's Build), kept in
@@ -23,6 +24,19 @@ const FIELD_CHARS = 4_000;
 const ID_CHARS = 128;
 const AGENT_ID = "watchman/plan";
 const WHY = "The user reviewed this implementation plan in Watchman and approved it to be built.";
+
+/**
+ * The topic an approved plan is filed under: the `Topic:` line its reply opens with, else its own first line of
+ * prose (a heading's marks taken off), else "plan".
+ * Topic: memory topics
+ */
+export function planTopic(plan: string): string {
+  const first = plan
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^[#>*\-\s]+/, "").trim())
+    .find(Boolean);
+  return replyTopic(plan) ?? topicName(first ?? "") ?? "plan";
+}
 
 /** The plan as memory keeps it: within the field limit and without pasted code. */
 export function planDecisionText(plan: string): string {
@@ -45,6 +59,8 @@ export async function planDecisionLesson(plan: string, cwd: string, sessionId: s
   return {
     kind: "decision",
     record: { decision, why: WHY },
+    // Filed under the topic the plan's reply named, else its own first line: never a guessed one (`memoryTopic.ts`).
+    topic: planTopic(plan),
     agent_id: AGENT_ID,
     session_id: sessionId.slice(0, ID_CHARS),
     task_id: planBlockId.slice(0, ID_CHARS),

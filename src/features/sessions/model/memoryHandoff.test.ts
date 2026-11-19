@@ -51,9 +51,11 @@ describe("the handoff's marker, spelled as the engine reads it (hooks.rs space_f
   it("asks the agent to open with that marker and the engine's sections, without tools", () => {
     const prompt = memoryHandoffPrompt("D:\\Projects\\watchman");
     expect(prompt).toContain("\n[handoff project=watchman]\n");
-    for (const section of ["WHERE THE WORK STANDS", "DONE AND VERIFIED", "NOT VERIFIED", "STILL OPEN", "FILES TOUCHED"]) {
+    for (const section of ["WHERE THE WORK STANDS", "DONE AND VERIFIED", "NOT VERIFIED", "STILL OPEN", "FILES TOUCHED", "TOPICS"]) {
       expect(prompt).toContain(section);
     }
+    // Each part names its topic, so the engine files the handoff there and never guesses (the owner, 2026-11-19).
+    expect(prompt).toContain("`Topic: <the subject, in a few words>`");
     expect(prompt).toContain("do not call tools");
   });
 

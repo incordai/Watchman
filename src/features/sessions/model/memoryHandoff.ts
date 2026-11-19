@@ -84,6 +84,7 @@ Then cover, explicitly:
 - NOT VERIFIED: anything believed to work but never actually run. Say so plainly.
 - STILL OPEN: the next concrete step, and any decision waiting on the owner.
 - FILES TOUCHED: paths, with the line numbers that matter.
+- TOPICS: open the part about each subject with its own line \`Topic: <the subject, in a few words>\`: memory files the handoff under every topic it names, and never guesses.
 
 Write it from this conversation only, and reply with the handoff and nothing else.`;
 }

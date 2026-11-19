@@ -5,6 +5,7 @@
 
 import { ENGINE_API } from "../../../config/engineApi";
 import { fetchEngine, list, record } from "../../memory/model/memoryEngine";
+import { topicName } from "../../memory/model/memoryTopic";
 import { recallChatMemory, saveTurns, type MemoryScope } from "./chatMemory";
 import type { Finding } from "./research";
 
@@ -161,10 +162,12 @@ export function findingText(finding: Finding, question: string): string {
  * One finding as a memory item of kind `finding` (its `issue` field) in the
  * project `cwd` belongs to, with the sub-agent that found it.
  */
-export function findingLesson(finding: Finding, question: string, cwd: string, author: FindingAuthor) {
+export function findingLesson(finding: Finding, question: string, cwd: string, author: FindingAuthor, topic?: string | null) {
   return {
     kind: "finding",
     record: { issue: findingText(finding, question) },
+    // Filed under the subject the research planner named, else the question: never a guessed topic (`memoryTopic.ts`).
+    topic: topicName(topic ?? "") ?? topicName(question) ?? "web research",
     agent_id: author.agentId.slice(0, AUTHOR_CHARS),
     session_id: author.sessionId.slice(0, AUTHOR_CHARS),
     task_id: author.taskId.slice(0, AUTHOR_CHARS),
@@ -183,6 +186,7 @@ export async function saveFinding(
   question: string,
   target: ResearchMemory,
   author: FindingAuthor,
+  topic?: string | null,
 ): Promise<void> {
   if (finding.failed || !finding.text.trim()) return;
   if (target.kind === "chat") {
@@ -196,7 +200,7 @@ export async function saveFinding(
     return;
   }
   const response = await engine(ENGINE_API.memory.lessonWrite, {
-    json: findingLesson(finding, question, target.cwd, author),
+    json: findingLesson(finding, question, target.cwd, author, topic),
   });
   if (!response.ok) {
     const said = record(await response.json().catch(() => null)).error;

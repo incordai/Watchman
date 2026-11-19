@@ -300,7 +300,7 @@ export async function research(opts: {
   const runId = crypto.randomUUID();
   // Saved now, not at the end: the session may not live to the end.
   const save = (finding: Finding, index: number) =>
-    saveFinding(finding, opts.question, opts.memory, researchAuthor(runId, index, opts.sessionId)).catch((e: unknown) =>
+    saveFinding(finding, opts.question, opts.memory, researchAuthor(runId, index, opts.sessionId), plan?.topic).catch((e: unknown) =>
       opts.onMemoryError(`Couldn't save a finding to memory ("${finding.task}"): ${reason(e)}`),
     );
   const planned = Promise.all(

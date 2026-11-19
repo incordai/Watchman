@@ -155,7 +155,7 @@ describe("research", () => {
   it("hands the planner what memory already knows, and saves every finding as it arrives", async () => {
     recallKnown.mockResolvedValue(["- Kyoto trip budget is mid-range (saved earlier)"]);
     run
-      .mockResolvedValueOnce('{"tasks": ["hotels", "sights"]}')
+      .mockResolvedValueOnce('{"tasks": ["hotels", "sights"], "topic": "Kyoto trip"}')
       .mockResolvedValueOnce("hotel facts")
       .mockRejectedValueOnce(new Error("timed out"));
     const out = await research({ ...base, signal: new AbortController().signal, onProgress: () => {} });
@@ -171,6 +171,8 @@ describe("research", () => {
       base.question,
       { kind: "chat", scope: { userChat: true } },
       expect.objectContaining({ agentId: "watchman/research/1", sessionId: "wchat-1" }),
+      // The planner's subject: the topic the finding is filed under (the owner, 2026-11-19).
+      "Kyoto trip",
     );
     const author = saveFinding.mock.calls[0]![3] as { taskId: string };
     expect(author.taskId).toMatch(/^[0-9a-f-]{36}\/1$/);
