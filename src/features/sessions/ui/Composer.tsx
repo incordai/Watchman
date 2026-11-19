@@ -100,7 +100,7 @@ import type {
 } from "../model/session";
 import { HARNESSES, HARNESS_TITLE, harnessSupportsAttachments } from "../model/session";
 import { modelsFor } from "../model/models";
-import { plannerPick } from "../../orchestration/model/orchestratorRoles";
+import { leadSwitch, plannerPick } from "../../orchestration/model/orchestratorRoles";
 import {
   ALTERNATE_SEND_COMMAND,
   alternateModifier,
@@ -2493,14 +2493,16 @@ export function Composer({
                         setOrchestrationSelected(!orchestrationActive);
                         if (orchestrationActive) {
                           clearLeadingMode(ORCHESTRATOR_COMMAND.name);
-                        } else if (draftWorkspace) {
-                          // A new conversation's lead is the planner role of the agent picked here (Settings › Agents ›
-                          // Orchestrator: each agent that can lead keeps its own setup); the picker still shows it and
-                          // the owner can change it before sending. A conversation that has begun keeps its agent:
-                          // switching it would hand the conversation over.
+                        } else {
+                          // The lead is the planner role of the agent picked here (Settings › Agents › Orchestrator: each
+                          // agent that can lead keeps its own setup); the picker still shows it and the owner can change
+                          // it before sending. A new conversation takes the planner's agent and model. One that has begun
+                          // keeps its agent (switching it would hand the conversation over) but takes the planner's
+                          // model on that agent: the live test, 2026-11-18, turned the orchestrator on in a project's
+                          // conversation that had begun on Sonnet, and the whole project was led on Sonnet, not Opus.
                           const installed = HARNESSES.filter((id) => modelHarnessAvailable?.(id) ?? true);
-                          const pick = plannerPick(installed, modelsFor, harness);
-                          if (pick && (pick.harness !== harness || pick.model !== model)) onModelChange(pick.harness, pick.model);
+                          const next = leadSwitch(plannerPick(installed, modelsFor, harness), { harness, model }, Boolean(draftWorkspace));
+                          if (next) onModelChange(next.harness, next.model);
                         }
                         setPlanSelected(false);
                         setOperatorSelected(false);

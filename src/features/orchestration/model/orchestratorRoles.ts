@@ -171,6 +171,23 @@ export function plannerPick(
   return model ? { harness: planner.harness, model: model.id } : null;
 }
 
+/**
+ * What the composer switches to when the owner turns the orchestrator on, given the lead's planner `pick` and the
+ * conversation's `current` agent and model; null to leave it. A new conversation takes the planner's agent and model.
+ * One that has begun keeps its agent (switching it would hand the conversation over) but takes the planner's model on
+ * that agent (the live test, 2026-11-18: the orchestrator turned on in a conversation begun on Sonnet left the whole
+ * project led on Sonnet, not Opus). Read by `sessions/ui/Composer.tsx`.
+ */
+export function leadSwitch(
+  pick: { harness: HarnessId; model: string } | null,
+  current: { harness: HarnessId; model: string },
+  newConversation: boolean,
+): { harness: HarnessId; model: string } | null {
+  if (!pick) return null;
+  if (newConversation) return pick.harness !== current.harness || pick.model !== current.model ? pick : null;
+  return pick.harness === current.harness && pick.model !== current.model ? { harness: current.harness, model: pick.model } : null;
+}
+
 /** Keep the owner's choice for `role` in `lead`'s setup (`null` lead: the single setup); `null` goes back to the default. */
 export function saveRoleChoice(lead: HarnessId | null, role: OrchestratorRole, choice: RoleChoice | null): void {
   const saved = readSaved();

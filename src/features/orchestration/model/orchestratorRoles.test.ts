@@ -9,6 +9,7 @@ import {
   defaultRoleChoice,
   leadAgents,
   leadDefault,
+  leadSwitch,
   plannerPick,
   roleAgents,
   roleChoice,
@@ -146,6 +147,17 @@ describe("one setup per lead (the owner, 2026-11-19)", () => {
     saveRoleChoice("claude", "builder", { harness: "claude", model: "sonnet-x", effort: "low" });
     expect(roleChoice("builder", [...all], "claude")?.model).toBe("sonnet-x");
     expect(roleChoice("builder", [...all], "antigravity")?.model).toBe("sol-x");
+  });
+
+  // The live test, 2026-11-18: the orchestrator turned on in a conversation begun on Sonnet left the project led on
+  // Sonnet. A begun conversation keeps its agent but takes the planner's model; a new one takes both.
+  it("turning the orchestrator on: the planner's model, keeping a begun conversation's agent", () => {
+    const opus = { harness: "claude" as const, model: "opus-cat" };
+    expect(leadSwitch(opus, { harness: "claude", model: "sonnet-cat" }, false)).toEqual({ harness: "claude", model: "opus-cat" });
+    expect(leadSwitch(opus, { harness: "claude", model: "opus-cat" }, false)).toBeNull();
+    expect(leadSwitch(opus, { harness: "codex", model: "sol" }, false)).toBeNull();
+    expect(leadSwitch(opus, { harness: "codex", model: "sol" }, true)).toEqual(opus);
+    expect(leadSwitch(null, { harness: "claude", model: "sonnet-cat" }, true)).toBeNull();
   });
 
   it("the planner pick follows the lead the composer has", () => {
