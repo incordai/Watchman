@@ -502,24 +502,31 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     label: "Agent questions as popup cards",
     keywords: "question ask popup card multiple choice options answer",
   },
-  // The orchestrator's roles (`ui/OrchestratorRolesSettings.tsx`): which agent and model plans, builds and reads code.
+  // The orchestrator's roles (`ui/OrchestratorRolesSettings.tsx`): for each agent that can lead, which agent, model and
+  // effort plans, builds and reads code.
+  {
+    id: "orchestrator-lead",
+    section: "agents",
+    label: "Lead",
+    keywords: "orchestrator orchestration lead claude codex antigravity agy setup per agent cross company",
+  },
   {
     id: "orchestrator-planner",
     section: "agents",
     label: "Planner and checker",
-    keywords: "orchestrator orchestration planner checker plan roadmap modules documents model role",
+    keywords: "orchestrator orchestration planner checker plan roadmap modules documents model effort role",
   },
   {
     id: "orchestrator-builder",
     section: "agents",
     label: "Builder",
-    keywords: "orchestrator orchestration builder build module worker sub-agent model role",
+    keywords: "orchestrator orchestration builder build module worker sub-agent model effort high low role",
   },
   {
     id: "orchestrator-reader",
     section: "agents",
     label: "Code reader",
-    keywords: "orchestrator orchestration code reader read cheap fast model role",
+    keywords: "orchestrator orchestration code reader read comment topic orphan cheap fast model effort low role",
   },
   {
     id: "browser-auto-snapshot",

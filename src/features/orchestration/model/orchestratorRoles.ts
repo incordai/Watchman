@@ -22,13 +22,27 @@ import type { HarnessId } from "../../sessions/model/session";
  * is still installed.
  * Read by the Orchestrator settings section (`settings/ui/OrchestratorRolesSettings.tsx`) and the card's settings
  * (`orchestrationCatalog.ts`), which send the builder and reader to the engine's planner (Inmem `plan.rs` roles_rule).
+ *
+ * ONE SETUP PER LEAD (the owner, 2026-11-19: "each of the three CLIs has its own setup, so it knows which model to use
+ * when it hands work to Codex or agy"): the roles are kept for each agent that can lead — Claude Code, Codex,
+ * Antigravity — and an orchestration uses the setup of the agent its lead runs on. Its planner IS the lead, so it runs
+ * on the lead's own agent; its builder and reader may run on any company's agent. A lead with nothing chosen starts
+ * from its own agent's row of the config (`roleDefaultFor(role, lead)`). The single setup kept before (no lead) still
+ * stands for a lead that has none of its own.
  */
 
 export type OrchestratorRole = "planner" | "builder" | "reader";
 export const ORCHESTRATOR_ROLES: readonly OrchestratorRole[] = ["planner", "builder", "reader"];
 
-/** One role's agent, model and effort. `model` or `effort` empty: the agent's own default. */
+/**
+ * One role's agent, model and effort. `model` or `effort` empty: the agent's own default. The effort is any level the
+ * chosen model offers (the owner, 2026-11-19: every effort each CLI has, read from the model's own effort setting,
+ * `models.ts` modelEffortSetting, as the sub-agent settings do).
+ */
 export type RoleChoice = { harness: HarnessId; model: string; effort: string };
+
+/** One lead's roles as the owner chose them; a role left out is the default. */
+type LeadRoles = Partial<Record<OrchestratorRole, RoleChoice>>;
 
 type ConfigRow = { model?: unknown; effort?: unknown };
 type RolesConfig = {
@@ -66,71 +80,110 @@ export function roleDefaultFor(role: OrchestratorRole, harness: HarnessId): Role
 const KEY = "watchman.orchestratorRoles";
 const CHANGE_EVENT = "watchman:orchestratorroleschange";
 
-function readSaved(): Partial<Record<OrchestratorRole, RoleChoice>> {
+/** What is kept: each lead's roles, and the single setup kept before there was one per lead (`shared`). */
+type Saved = { byLead: Partial<Record<HarnessId, LeadRoles>>; shared: LeadRoles };
+
+/** One kept setup's roles, each read as far as it is valid. */
+function readRoles(value: unknown): LeadRoles {
+  const out: LeadRoles = {};
+  if (!value || typeof value !== "object") return out;
+  for (const role of ORCHESTRATOR_ROLES) {
+    const row = (value as Record<string, unknown>)[role];
+    if (!row || typeof row !== "object") continue;
+    const { harness, model, effort } = row as Record<string, unknown>;
+    if (typeof harness !== "string" || !harness) continue;
+    out[role] = { harness: harness as HarnessId, model: cleanModel(model), effort: cleanEffort(effort) };
+  }
+  return out;
+}
+
+function readSaved(): Saved {
   try {
     const raw = globalThis.localStorage?.getItem(KEY);
     const parsed: unknown = raw ? JSON.parse(raw) : {};
-    if (!parsed || typeof parsed !== "object") return {};
-    const out: Partial<Record<OrchestratorRole, RoleChoice>> = {};
-    for (const role of ORCHESTRATOR_ROLES) {
-      const value = (parsed as Record<string, unknown>)[role];
-      if (!value || typeof value !== "object") continue;
-      const { harness, model, effort } = value as Record<string, unknown>;
-      if (typeof harness !== "string" || !harness) continue;
-      out[role] = { harness: harness as HarnessId, model: cleanModel(model), effort: cleanEffort(effort) };
-    }
-    return out;
+    if (!parsed || typeof parsed !== "object") return { byLead: {}, shared: {} };
+    const record = parsed as Record<string, unknown>;
+    // Written before there was one setup per lead: its roles stand for every lead with none of its own.
+    if (!("byLead" in record)) return { byLead: {}, shared: readRoles(record) };
+    const byLead: Saved["byLead"] = {};
+    const leads = record.byLead && typeof record.byLead === "object" ? (record.byLead as Record<string, unknown>) : {};
+    for (const [lead, roles] of Object.entries(leads)) byLead[lead as HarnessId] = readRoles(roles);
+    return { byLead, shared: readRoles(record.shared) };
   } catch {
     // No storage (a private window), or a value another version wrote: the defaults stand.
-    return {};
+    return { byLead: {}, shared: {} };
   }
 }
 
+/** The agents that can lead an orchestration, among `installed`: those the config gives a planner. */
+export function leadAgents(installed: readonly HarnessId[]): HarnessId[] {
+  return roleAgents("planner").filter((harness) => installed.includes(harness));
+}
+
 /**
- * The model `role` runs on: the owner's choice while its agent is still `installed`, else the default
- * ([`defaultRoleChoice`]). Null when no installed agent can take the role.
+ * `role`'s default for an orchestration led by `lead`: the lead's own agent's row (its planner always runs there), else
+ * the first preferred agent installed ([`defaultRoleChoice`]). With no lead, the preferred order alone.
  */
-export function roleChoice(role: OrchestratorRole, installed: readonly HarnessId[]): RoleChoice | null {
-  const saved = readSaved()[role];
-  if (saved && installed.includes(saved.harness)) return saved;
+export function leadDefault(role: OrchestratorRole, installed: readonly HarnessId[], lead: HarnessId | null = null): RoleChoice | null {
+  if (lead && installed.includes(lead)) {
+    const own = roleDefaultFor(role, lead);
+    if (own) return own;
+    if (role === "planner") return null;
+  }
   return defaultRoleChoice(role, installed);
 }
 
-/** Every role's model ([`roleChoice`]). */
-export function roleChoices(installed: readonly HarnessId[]): Record<OrchestratorRole, RoleChoice | null> {
+/**
+ * The model `role` runs on in an orchestration led by `lead`: that lead's own choice while its agent is still
+ * `installed`, else the choice kept before there was one per lead, else the default ([`leadDefault`]). The planner is
+ * the lead, so a planner on another agent than the lead is not taken. Null when no installed agent can take the role.
+ */
+export function roleChoice(role: OrchestratorRole, installed: readonly HarnessId[], lead: HarnessId | null = null): RoleChoice | null {
+  const saved = readSaved();
+  const usable = (choice: RoleChoice | undefined) =>
+    choice && installed.includes(choice.harness) && (role !== "planner" || !lead || choice.harness === lead) ? choice : null;
+  return usable(lead ? saved.byLead[lead]?.[role] : undefined) ?? usable(saved.shared[role]) ?? leadDefault(role, installed, lead);
+}
+
+/** Every role's model for an orchestration led by `lead` ([`roleChoice`]). */
+export function roleChoices(installed: readonly HarnessId[], lead: HarnessId | null = null): Record<OrchestratorRole, RoleChoice | null> {
   return {
-    planner: roleChoice("planner", installed),
-    builder: roleChoice("builder", installed),
-    reader: roleChoice("reader", installed),
+    planner: roleChoice("planner", installed, lead),
+    builder: roleChoice("builder", installed, lead),
+    reader: roleChoice("reader", installed, lead),
   };
 }
 
 /**
- * The lead's agent and model when the owner turns the orchestrator on in a new conversation: the planner role (the
- * owner, 2026-11-17, docs/Watchman Orchestrator design, question 1: the planner plans and checks). The role keeps the
- * id the agent's CLI takes; the composer's picker takes the catalog's id, so the model is matched on either. Null when
- * no installed agent can plan or its catalog lists no such model. Read by `sessions/ui/Composer.tsx`.
+ * The lead's agent and model when the owner turns the orchestrator on in a new conversation on `lead`: that lead's
+ * planner role (the owner, 2026-11-17, docs/Watchman Orchestrator design, question 1: the planner plans and checks).
+ * The role keeps the id the agent's CLI takes; the composer's picker takes the catalog's id, so the model is matched
+ * on either. Null when no installed agent can plan or its catalog lists no such model. Read by `sessions/ui/Composer.tsx`.
  */
 export function plannerPick(
   installed: readonly HarnessId[],
   catalog: (harness: HarnessId) => readonly { id: string; nativeId?: string }[],
+  lead: HarnessId | null = null,
 ): { harness: HarnessId; model: string } | null {
-  const planner = roleChoice("planner", installed);
+  const planner = roleChoice("planner", installed, lead);
   if (!planner?.model) return null;
   const model = catalog(planner.harness).find((entry) => entry.id === planner.model || entry.nativeId === planner.model);
   return model ? { harness: planner.harness, model: model.id } : null;
 }
 
-/** Keep the owner's choice for `role`; `null` goes back to the default. */
-export function saveRoleChoice(role: OrchestratorRole, choice: RoleChoice | null): void {
-  const all = readSaved();
+/** Keep the owner's choice for `role` in `lead`'s setup (`null` lead: the single setup); `null` goes back to the default. */
+export function saveRoleChoice(lead: HarnessId | null, role: OrchestratorRole, choice: RoleChoice | null): void {
+  const saved = readSaved();
+  const roles: LeadRoles = lead ? { ...(saved.byLead[lead] ?? {}) } : { ...saved.shared };
   if (choice) {
-    all[role] = { harness: choice.harness, model: cleanModel(choice.model), effort: cleanEffort(choice.effort) };
+    roles[role] = { harness: choice.harness, model: cleanModel(choice.model), effort: cleanEffort(choice.effort) };
   } else {
-    delete all[role];
+    delete roles[role];
   }
+  if (lead) saved.byLead[lead] = roles;
+  else saved.shared = roles;
   try {
-    globalThis.localStorage?.setItem(KEY, JSON.stringify(all));
+    globalThis.localStorage?.setItem(KEY, JSON.stringify(saved));
   } catch {
     // No storage: the choice lasts until the page closes, through the event below.
   }

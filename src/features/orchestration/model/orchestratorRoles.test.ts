@@ -5,30 +5,40 @@
 
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it } from "vitest";
-import { defaultRoleChoice, plannerPick, roleAgents, roleChoice, roleChoices, roleDefaultFor, saveRoleChoice } from "./orchestratorRoles";
+import {
+  defaultRoleChoice,
+  leadAgents,
+  leadDefault,
+  plannerPick,
+  roleAgents,
+  roleChoice,
+  roleChoices,
+  roleDefaultFor,
+  saveRoleChoice,
+} from "./orchestratorRoles";
 
 // The orchestrator's roles (the owner, 2026-11-17, docs/Watchman Orchestrator design, question 1): a default model per
 // role from the agents the owner has, from `memory-engine.json` `watchman.orchestrator_roles`, and the owner's own
-// choice always wins.
+// choice always wins. One setup per lead (the owner, 2026-11-19): each agent that can lead keeps its own.
 
 beforeEach(() => {
   localStorage.clear();
 });
 
 describe("orchestrator roles", () => {
-  it("Claude only: Opus plans and checks, Sonnet builds, Haiku reads code (the family aliases the CLI resolves)", () => {
+  it("Claude only: Opus plans and checks, Sonnet builds, Haiku reads code at low effort (the family aliases the CLI resolves)", () => {
     const roles = roleChoices(["claude"]);
     expect(roles.planner).toEqual({ harness: "claude", model: "opus", effort: "high" });
     expect(roles.builder).toEqual({ harness: "claude", model: "sonnet", effort: "high" });
-    expect(roles.reader).toEqual({ harness: "claude", model: "haiku", effort: "high" });
+    expect(roles.reader).toEqual({ harness: "claude", model: "haiku", effort: "low" });
   });
 
-  it("Codex only and agy only: every role on that agent, at high effort", () => {
+  it("Codex only and agy only: every role on that agent; planning and building at high effort, reading at low", () => {
     for (const harness of ["codex", "antigravity"] as const) {
       const roles = roleChoices([harness]);
       for (const role of ["planner", "builder", "reader"] as const) {
         expect(roles[role]?.harness, `${harness} ${role}`).toBe(harness);
-        expect(roles[role]?.effort, `${harness} ${role}`).toBe("high");
+        expect(roles[role]?.effort, `${harness} ${role}`).toBe(role === "reader" ? "low" : "high");
       }
     }
   });
@@ -44,17 +54,17 @@ describe("orchestrator roles", () => {
   });
 
   it("the owner's choice wins while its agent is installed, and a reset goes back to the default", () => {
-    saveRoleChoice("builder", { harness: "codex", model: "gpt-x", effort: "medium" });
+    saveRoleChoice(null, "builder", { harness: "codex", model: "gpt-x", effort: "medium" });
     expect(roleChoice("builder", ["claude", "codex"])).toEqual({ harness: "codex", model: "gpt-x", effort: "medium" });
     // Its agent removed: the default for what is installed.
     expect(roleChoice("builder", ["claude"])?.harness).toBe("claude");
-    saveRoleChoice("builder", null);
+    saveRoleChoice(null, "builder", null);
     expect(roleChoice("builder", ["claude", "codex"])?.harness).toBe("claude");
   });
 
   it("each role can run on the agents the config names for it, and has a default on each", () => {
     expect(roleAgents("planner")).toEqual(["claude", "codex", "antigravity"]);
-    expect(roleDefaultFor("reader", "claude")).toEqual({ harness: "claude", model: "haiku", effort: "high" });
+    expect(roleDefaultFor("reader", "claude")).toEqual({ harness: "claude", model: "haiku", effort: "low" });
     expect(roleDefaultFor("builder", "cursor")).toBeNull();
   });
 
@@ -72,5 +82,77 @@ describe("orchestrator roles", () => {
     expect(roleChoice("planner", ["claude"])?.model).toBe("opus");
     localStorage.setItem("watchman.orchestratorRoles", JSON.stringify({ planner: { harness: 7 } }));
     expect(roleChoice("planner", ["claude"])?.model).toBe("opus");
+    localStorage.setItem("watchman.orchestratorRoles", JSON.stringify({ byLead: { claude: { builder: { harness: 7 } } } }));
+    expect(roleChoice("builder", ["claude"], "claude")?.model).toBe("sonnet");
+  });
+});
+
+describe("one setup per lead (the owner, 2026-11-19)", () => {
+  const all = ["claude", "codex", "antigravity"] as const;
+
+  it("the agents that can lead are those installed that can plan", () => {
+    expect(leadAgents([...all])).toEqual(["claude", "codex", "antigravity"]);
+    expect(leadAgents(["codex", "cursor"])).toEqual(["codex"]);
+  });
+
+  it("with nothing chosen, each lead's roles start on its own agent, whatever the preferred order says", () => {
+    for (const lead of all) {
+      const roles = roleChoices([...all], lead);
+      for (const role of ["planner", "builder", "reader"] as const) {
+        expect(roles[role]?.harness, `${lead} ${role}`).toBe(lead);
+        expect(roles[role], `${lead} ${role}`).toEqual(roleDefaultFor(role, lead));
+      }
+    }
+  });
+
+  it("each lead keeps its own choices: setting one leaves the others as they were", () => {
+    saveRoleChoice("claude", "reader", { harness: "codex", model: "luna-x", effort: "minimal" });
+    saveRoleChoice("codex", "builder", { harness: "antigravity", model: "flash-x", effort: "medium" });
+    // A Claude lead hands its reading to Codex, at the effort chosen.
+    expect(roleChoice("reader", [...all], "claude")).toEqual({ harness: "codex", model: "luna-x", effort: "minimal" });
+    expect(roleChoice("builder", [...all], "claude")).toEqual(roleDefaultFor("builder", "claude"));
+    // A Codex lead builds on agy; its reader is still its own default.
+    expect(roleChoice("builder", [...all], "codex")).toEqual({ harness: "antigravity", model: "flash-x", effort: "medium" });
+    expect(roleChoice("reader", [...all], "codex")).toEqual(roleDefaultFor("reader", "codex"));
+    // An agy lead has chosen nothing.
+    expect(roleChoices([...all], "antigravity").builder).toEqual(roleDefaultFor("builder", "antigravity"));
+    // Reset one lead's role: only it goes back.
+    saveRoleChoice("claude", "reader", null);
+    expect(roleChoice("reader", [...all], "claude")).toEqual(roleDefaultFor("reader", "claude"));
+    expect(roleChoice("builder", [...all], "codex")?.harness).toBe("antigravity");
+  });
+
+  it("a cross-company role whose agent is removed falls back to the lead's own default", () => {
+    saveRoleChoice("claude", "builder", { harness: "codex", model: "sol-x", effort: "high" });
+    expect(roleChoice("builder", ["claude"], "claude")).toEqual(roleDefaultFor("builder", "claude"));
+  });
+
+  it("the planner is the lead: it runs on the lead's agent, never another company's", () => {
+    saveRoleChoice("claude", "planner", { harness: "claude", model: "opus-x", effort: "max" });
+    expect(roleChoice("planner", [...all], "claude")).toEqual({ harness: "claude", model: "opus-x", effort: "max" });
+    // The single setup kept before named Codex as the planner: a Claude lead does not take it.
+    localStorage.setItem(
+      "watchman.orchestratorRoles",
+      JSON.stringify({ planner: { harness: "codex", model: "sol-x", effort: "high" } }),
+    );
+    expect(roleChoice("planner", [...all], "claude")).toEqual(roleDefaultFor("planner", "claude"));
+    // With the lead installed, its planner default is always on the lead's own agent.
+    for (const lead of all) expect(leadDefault("planner", [...all], lead)?.harness).toBe(lead);
+  });
+
+  it("the single setup kept before stands for a lead with none of its own", () => {
+    localStorage.setItem("watchman.orchestratorRoles", JSON.stringify({ builder: { harness: "codex", model: "sol-x", effort: "high" } }));
+    expect(roleChoice("builder", [...all], "claude")).toEqual({ harness: "codex", model: "sol-x", effort: "high" });
+    saveRoleChoice("claude", "builder", { harness: "claude", model: "sonnet-x", effort: "low" });
+    expect(roleChoice("builder", [...all], "claude")?.model).toBe("sonnet-x");
+    expect(roleChoice("builder", [...all], "antigravity")?.model).toBe("sol-x");
+  });
+
+  it("the planner pick follows the lead the composer has", () => {
+    const catalog = (harness: string) =>
+      harness === "codex" ? [{ id: "codex-sol", nativeId: "sol-x" }] : harness === "claude" ? [{ id: "claude-opus", nativeId: "opus" }] : [];
+    saveRoleChoice("codex", "planner", { harness: "codex", model: "sol-x", effort: "high" });
+    expect(plannerPick([...all], catalog as never, "codex")).toEqual({ harness: "codex", model: "codex-sol" });
+    expect(plannerPick([...all], catalog as never, "claude")).toEqual({ harness: "claude", model: "claude-opus" });
   });
 });

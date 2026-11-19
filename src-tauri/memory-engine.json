@@ -292,7 +292,7 @@
       }
     },
     "orchestrator_roles": {
-      "$comment": "The model of each orchestrator role when the owner has chosen nothing in Settings > Orchestrator (src/features/orchestration/model/orchestratorRoles.ts; the owner, 2026-11-17, docs/Watchman Orchestrator design: Claude only, Opus plans and checks, Sonnet builds, Haiku reads code; Codex only, Sol plans and builds, Luna reads; agy only, its strong model plans, its fast model builds and reads). `planner` writes the documents, splits the roadmap into modules and cross-checks the finished work; `builder` builds one module; `reader` reads parts of the code for the planner. With several agents installed, each role takes the first agent of its `prefer` list the owner has. The owner's choice always wins. Written as under `subagent_defaults`: Claude's family alias, or `newest:<family>`, never a pinned id.",
+      "$comment": "The model of each orchestrator role when the owner has chosen nothing in Settings > Orchestrator (src/features/orchestration/model/orchestratorRoles.ts; the owner, 2026-11-17, docs/Watchman Orchestrator design: Claude only, Opus plans and checks, Sonnet builds, Haiku reads code; Codex only, Sol plans and builds, Luna reads; agy only, its strong model plans, its fast model builds and reads). `planner` writes the documents, splits the roadmap into modules and cross-checks the finished work; `builder` builds one module; `reader` reads parts of the code for the planner, and in an old project comments every function with its topic, at LOW effort (the owner, 2026-11-19: power high or low; reading and commenting is cheap work). Each agent that can lead keeps its own setup, and a lead with none starts from its own agent's rows below. With several agents installed and no lead given, each role takes the first agent of its `prefer` list the owner has. The owner's choice always wins. Written as under `subagent_defaults`: Claude's family alias, or `newest:<family>`, never a pinned id.",
       "prefer": {
         "planner": ["claude", "codex", "antigravity"],
         "builder": ["claude", "codex", "antigravity"],
@@ -301,17 +301,17 @@
       "claude": {
         "planner": { "model": "opus", "effort": "high" },
         "builder": { "model": "sonnet", "effort": "high" },
-        "reader": { "model": "haiku", "effort": "high" }
+        "reader": { "model": "haiku", "effort": "low" }
       },
       "codex": {
         "planner": { "model": "newest:sol", "effort": "high" },
         "builder": { "model": "newest:sol", "effort": "high" },
-        "reader": { "model": "newest:luna", "effort": "high" }
+        "reader": { "model": "newest:luna", "effort": "low" }
       },
       "antigravity": {
         "planner": { "model": "newest:pro", "effort": "high" },
         "builder": { "model": "newest:flash", "effort": "high" },
-        "reader": { "model": "newest:flash", "effort": "high" }
+        "reader": { "model": "newest:flash", "effort": "low" }
       }
     },
     "btw_defaults": {

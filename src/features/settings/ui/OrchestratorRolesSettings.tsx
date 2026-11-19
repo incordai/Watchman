@@ -3,7 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   getHarnessAvailabilitySnapshot,
   isHarnessAvailable,
@@ -11,9 +11,10 @@ import {
 } from "../../../integrations/harness/core/availability";
 import { refreshHarnessCatalogs } from "../../../integrations/harness/core/registry";
 import { getModelSnapshot, modelsFor, subscribeModels } from "../../sessions/model/models";
-import { HARNESS_TITLE } from "../../sessions/model/session";
+import { HARNESS_TITLE, type HarnessId } from "../../sessions/model/session";
 import {
-  defaultRoleChoice,
+  leadAgents,
+  leadDefault,
   ORCHESTRATOR_ROLES,
   roleAgents,
   roleChoice,
@@ -21,13 +22,19 @@ import {
   saveRoleChoice,
   useRoleChoicesVersion,
   type OrchestratorRole,
+  type RoleChoice,
 } from "../../orchestration/model/orchestratorRoles";
-import { Row, Select } from "./settingsControls";
+import { Row, Segmented, Select } from "./settingsControls";
+import { subagentEffortOptions } from "./SubagentSettings";
 
 /*
  * Settings › Agents › Orchestrator, the roles (the owner, 2026-11-17, docs/Watchman Orchestrator design, question 1):
- * the agent and model of each orchestrator role, filled from the agents installed here and changeable by the owner
- * (`orchestration/model/orchestratorRoles.ts`). Rendered by `AgentsSettings.tsx` `OrchestratorSetting`.
+ * the agent, model and effort of each orchestrator role, filled from the agents installed here and changeable by the
+ * owner (`orchestration/model/orchestratorRoles.ts`). ONE SETUP PER LEAD (the owner, 2026-11-19): the owner picks the
+ * agent that leads — Claude Code, Codex, Antigravity — and sets its roles; each lead keeps its own, and an orchestration
+ * uses the setup of the agent its lead runs on. The planner is the lead itself, so its agent is the lead's; the builder
+ * and reader may run on any company's agent. The effort lists every level the chosen model offers, as the sub-agent
+ * settings do (`SubagentSettings.tsx` subagentEffortOptions). Rendered by `AgentsSettings.tsx` `OrchestratorSetting`.
  */
 
 const DEFAULT = "default";
@@ -36,15 +43,16 @@ const ROLE_TEXT: Record<OrchestratorRole, { label: string; description: string }
   planner: {
     label: "Planner and checker",
     description:
-      "Writes the project's documents with you, splits the roadmap into modules, and checks the finished work against the documents.",
+      "The lead itself: writes the project's documents with you, splits the roadmap into modules, and checks the finished work against the documents.",
   },
   builder: {
     label: "Builder",
-    description: "Builds one module from start to end, then is cleared. Each module can run on its own agent.",
+    description: "Builds one module from start to end, then is cleared. It can run on another company's agent.",
   },
   reader: {
     label: "Code reader",
-    description: "Reads parts of the code for the planner, quickly and cheaply, so the plan knows what is there.",
+    description:
+      "Reads the code for the planner and, in an old project, comments every function with its topic. Cheap work: a fast model at low effort is enough.",
   },
 };
 
@@ -53,79 +61,114 @@ function cliModelId(model: { id: string; nativeId?: string }): string {
   return model.nativeId ?? model.id;
 }
 
-function RoleRow({ role }: { role: OrchestratorRole }) {
-  const agents = roleAgents(role).filter((harness) => isHarnessAvailable(harness));
-  const choice = roleChoice(role, agents);
-  const fallback = defaultRoleChoice(role, agents);
+/** One role of `lead`'s setup: its agent (not for the planner, which is the lead's own), model and effort. */
+function RoleRow({ lead, role, installed }: { lead: HarnessId | null; role: OrchestratorRole; installed: HarnessId[] }) {
   const text = ROLE_TEXT[role];
-  if (!choice) {
+  const choice = lead ? roleChoice(role, installed, lead) : null;
+  if (!lead || !choice) {
     return (
       <Row id={`orchestrator-${role}`} label={text.label} description={`${text.description} No installed agent can take this role yet.`}>
         {null}
       </Row>
     );
   }
+  const agents = role === "planner" ? [lead] : roleAgents(role).filter((harness) => installed.includes(harness));
+  const fallback = leadDefault(role, installed, lead);
+  const save = (next: RoleChoice | null) => saveRoleChoice(lead, role, next);
   const models = modelsFor(choice.harness);
-  const isDefault = fallback !== null && choice.harness === fallback.harness && choice.model === fallback.model;
+  // The model this role runs on by default on the chosen agent (the config's row, `roleDefaultFor`).
+  const roleModelDefault = roleDefaultFor(role, choice.harness)?.model ?? "";
+  const isDefault = fallback !== null && choice.harness === fallback.harness && choice.model === fallback.model && choice.effort === fallback.effort;
   const named = models.find((model) => cliModelId(model) === choice.model)?.name ?? (choice.model || "the agent's own default");
+  const effort = choice.effort ? `${choice.effort} effort` : "the model's default effort";
   return (
     <Row
+      // One lead's rows show at a time, so the role alone names the row (the settings search index's id).
       id={`orchestrator-${role}`}
       label={text.label}
-      description={`${text.description} Now: ${HARNESS_TITLE[choice.harness]}, ${named}${isDefault ? " (the default)" : ""}.`}
+      description={`${text.description} Now: ${HARNESS_TITLE[choice.harness]}, ${named}, ${effort}${isDefault ? " (the default)" : ""}.`}
     >
-      <Select
-        label={`Agent for the ${text.label.toLowerCase()}`}
-        value={choice.harness}
-        options={agents.map((harness) => ({ value: harness, label: HARNESS_TITLE[harness] }))}
-        onChange={(value) => {
-          const harness = agents.find((agent) => agent === value);
-          if (!harness) return;
-          // Back to the default when it is the default agent; else that agent's default for this role.
-          saveRoleChoice(role, harness === fallback?.harness ? null : roleDefaultFor(role, harness));
-        }}
-      />
+      {role === "planner" ? null : (
+        <Select
+          label={`Agent for the ${text.label.toLowerCase()}`}
+          value={choice.harness}
+          options={agents.map((harness) => ({ value: harness, label: HARNESS_TITLE[harness] }))}
+          onChange={(value) => {
+            const harness = agents.find((agent) => agent === value);
+            if (!harness) return;
+            // Back to the default when it is the default agent; else that agent's default for this role.
+            save(harness === fallback?.harness ? null : roleDefaultFor(role, harness));
+          }}
+        />
+      )}
       <Select
         label={`Model for the ${text.label.toLowerCase()}`}
-        value={isDefault ? DEFAULT : choice.model || DEFAULT}
+        value={choice.model === roleModelDefault ? DEFAULT : choice.model || DEFAULT}
         onOpen={() => void refreshHarnessCatalogs([choice.harness], { force: true })}
         onChange={(value) => {
-          if (value === DEFAULT) {
-            saveRoleChoice(role, choice.harness === fallback?.harness ? null : roleDefaultFor(role, choice.harness));
-            return;
-          }
-          saveRoleChoice(role, { harness: choice.harness, model: value, effort: choice.effort });
+          // The role's default model on this agent, keeping the effort chosen.
+          const model = value === DEFAULT ? roleModelDefault : value;
+          save({ harness: choice.harness, model, effort: choice.effort });
         }}
         options={[
           { value: DEFAULT, label: "Default for this role" },
           ...models.map((model) => ({ value: cliModelId(model), label: model.name })),
           // A saved model the catalog no longer lists still shows as chosen.
-          ...(choice.model && !isDefault && !models.some((model) => cliModelId(model) === choice.model)
+          ...(choice.model && choice.model !== roleModelDefault && !models.some((model) => cliModelId(model) === choice.model)
             ? [{ value: choice.model, label: choice.model }]
             : []),
         ]}
+      />
+      <Select
+        label={`Effort for the ${text.label.toLowerCase()}`}
+        value={choice.effort || DEFAULT}
+        onChange={(value) => save({ ...choice, effort: value === DEFAULT ? "" : value })}
+        options={subagentEffortOptions(models, choice.model, fallback?.model ?? "", choice.effort)}
       />
     </Row>
   );
 }
 
-/** The three role rows; re-rendered when an agent is installed, its models load, or the owner changes a role. */
+/**
+ * The lead switcher and its three role rows; re-rendered when an agent is installed, its models load, or the owner
+ * changes a role.
+ */
 export function OrchestratorRoles() {
   useRoleChoicesVersion();
   useSyncExternalStore(subscribeModels, getModelSnapshot, getModelSnapshot);
   useSyncExternalStore(subscribeHarnessAvailability, getHarnessAvailabilitySnapshot, getHarnessAvailabilitySnapshot);
-  const installed = [...new Set(ORCHESTRATOR_ROLES.flatMap((role) => roleAgents(role)))].filter((harness) =>
-    isHarnessAvailable(harness),
-  );
+  const installed = [...new Set(ORCHESTRATOR_ROLES.flatMap((role) => roleAgents(role)))].filter((harness) => isHarnessAvailable(harness));
+  const leads = leadAgents(installed);
+  const [picked, setPicked] = useState<HarnessId | null>(null);
+  const lead = picked && leads.includes(picked) ? picked : (leads[0] ?? null);
   // Keyed by the list's text: it changes only when an agent is installed or removed.
   const installedKey = installed.join(",");
   useEffect(() => {
-    if (installedKey) void refreshHarnessCatalogs(installedKey.split(",") as typeof installed);
+    if (installedKey) void refreshHarnessCatalogs(installedKey.split(",") as HarnessId[]);
   }, [installedKey]);
   return (
     <>
+      <Row
+        id="orchestrator-lead"
+        label="Lead"
+        description={
+          lead
+            ? "Each agent that can lead keeps its own setup of the roles below; an orchestration uses the setup of the agent its lead runs on."
+            : "No installed agent can lead an orchestration yet: install Claude Code, Codex or Antigravity."
+        }
+      >
+        {lead ? (
+          <Segmented
+            label="The lead whose roles to set"
+            value={lead}
+            options={leads.map((harness) => ({ value: harness, label: HARNESS_TITLE[harness] }))}
+            onChange={(value) => setPicked(value)}
+            optionIdPrefix="orchestrator-lead"
+          />
+        ) : null}
+      </Row>
       {ORCHESTRATOR_ROLES.map((role) => (
-        <RoleRow key={role} role={role} />
+        <RoleRow key={`${lead}-${role}`} lead={lead} role={role} installed={installed} />
       ))}
     </>
   );

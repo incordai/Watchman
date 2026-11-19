@@ -1005,7 +1005,8 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
         launchTitleGeneration(workCwd);
         if (turnGen.current.get(sessionId) !== gen) return;
         if (proposalDraft && proposalId) {
-          const settings = await discoverOrchestrationSettings();
+          // The roles of the agent this lead runs on (each lead keeps its own setup, Settings › Agents › Orchestrator).
+          const settings = await discoverOrchestrationSettings(current.harness);
           if (turnGen.current.get(sessionId) !== gen) return;
           proposalDraft = { ...proposalDraft, settings };
           const discovering = proposalDraft;

@@ -2494,11 +2494,12 @@ export function Composer({
                         if (orchestrationActive) {
                           clearLeadingMode(ORCHESTRATOR_COMMAND.name);
                         } else if (draftWorkspace) {
-                          // A new conversation's lead is the planner role (Settings › Agents › Orchestrator); the
-                          // picker still shows it and the owner can change it before sending. A conversation that
-                          // has begun keeps its agent: switching it would hand the conversation over.
+                          // A new conversation's lead is the planner role of the agent picked here (Settings › Agents ›
+                          // Orchestrator: each agent that can lead keeps its own setup); the picker still shows it and
+                          // the owner can change it before sending. A conversation that has begun keeps its agent:
+                          // switching it would hand the conversation over.
                           const installed = HARNESSES.filter((id) => modelHarnessAvailable?.(id) ?? true);
-                          const pick = plannerPick(installed, modelsFor);
+                          const pick = plannerPick(installed, modelsFor, harness);
                           if (pick && (pick.harness !== harness || pick.model !== model)) onModelChange(pick.harness, pick.model);
                         }
                         setPlanSelected(false);

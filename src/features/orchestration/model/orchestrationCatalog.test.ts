@@ -3,6 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
+// @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("../../../integrations/harness/core/availability", () => ({
   isHarnessAvailable: vi.fn((id: string) => id === "codex" || id === "claude"),
@@ -91,5 +92,53 @@ describe("automatic orchestration catalog", () => {
     await expect(discoverOrchestrationSettings()).rejects.toThrow(
       "No worker models are available",
     );
+  });
+});
+
+// The owner, 2026-11-19: the card carries the roles of the lead's own setup, each with its effort, so a worker runs on
+// the model and at the effort chosen for its role, on whichever company's agent.
+describe("the card carries the lead's own roles with their effort", () => {
+  it("a Codex lead's reader on Claude goes on the card with its effort; a Claude lead's setup is its own", async () => {
+    localStorage.clear();
+    // Each model's effort as its CLI names it: Claude's `effort`, Codex's `reasoningEffort`.
+    const effort = (id: string, levels: string[]) => [
+      { id, kind: "select" as const, label: "Effort", value: levels[0], options: levels.map((value) => ({ value, label: value })) },
+    ];
+    setHarnessModels("claude", [
+      { id: "claude-haiku-cat", nativeId: "haiku", name: "Haiku", settings: effort("effort", ["low", "medium", "high"]) },
+      { id: "claude-sonnet-cat", nativeId: "sonnet", name: "Sonnet", settings: effort("effort", ["low", "high", "max"]) },
+    ]);
+    setHarnessModels("codex", [
+      { id: "codex-sol-cat", nativeId: "sol-x", name: "Sol", settings: effort("reasoningEffort", ["low", "high", "xhigh"]) },
+    ]);
+    const { saveRoleChoice } = await import("./orchestratorRoles");
+    saveRoleChoice("codex", "reader", { harness: "claude", model: "haiku", effort: "medium" });
+    saveRoleChoice("codex", "builder", { harness: "codex", model: "sol-x", effort: "xhigh" });
+    const codexLed = await discoverOrchestrationSettings("codex");
+    // A Codex lead reads on Claude, at the effort chosen, under Claude's own setting.
+    expect(codexLed.roles?.reader).toEqual({
+      harness: "claude",
+      model: "claude-haiku-cat",
+      name: "Haiku",
+      effort: "medium",
+      modelSettings: { effort: "medium" },
+    });
+    expect(codexLed.roles?.builder).toEqual({
+      harness: "codex",
+      model: "codex-sol-cat",
+      name: "Sol",
+      effort: "xhigh",
+      modelSettings: { reasoningEffort: "xhigh" },
+    });
+    const claudeLed = await discoverOrchestrationSettings("claude");
+    expect(claudeLed.roles?.builder).toEqual({
+      harness: "claude",
+      model: "claude-sonnet-cat",
+      name: "Sonnet",
+      effort: "high",
+      modelSettings: { effort: "high" },
+    });
+    expect(claudeLed.roles?.reader?.modelSettings).toEqual({ effort: "low" });
+    localStorage.clear();
   });
 });

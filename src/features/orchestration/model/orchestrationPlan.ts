@@ -16,6 +16,10 @@ export type OrchestrationChoice = {
   harness: HarnessId;
   model: string;
   name: string;
+  /** A role's effort (Settings › Agents › Orchestrator: any level its model offers); none on a catalog entry. */
+  effort?: string;
+  /** A role's effort as its model's own setting (`{ reasoningEffort: "low" }`), which the engine gives its tasks. */
+  modelSettings?: Record<string, string>;
 };
 export type OrchestrationSettings = {
   choices: OrchestrationChoice[];
@@ -146,7 +150,20 @@ export function validateOrchestrationSettings(value: unknown): OrchestrationSett
   for (const role of ["builder", "reader"] as const) {
     const given = objectOr(objectOr(input.roles)[role]);
     const found = unique.find((choice) => choice.harness === given.harness && choice.model === given.model);
-    if (found) roles[role] = found;
+    // The role's effort rides with it (the owner, 2026-11-19), as a word and as its model's own setting; each a short
+    // plain word, as the engine keeps them (Inmem `plan.rs` role_model_settings).
+    const word = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_-]{1,32}$/.test(value);
+    const effort = word(given.effort) ? given.effort : "";
+    const settings = Object.fromEntries(
+      Object.entries(objectOr(given.modelSettings)).filter((entry): entry is [string, string] => word(entry[0]) && word(entry[1])),
+    );
+    if (found) {
+      roles[role] = {
+        ...found,
+        ...(effort ? { effort } : {}),
+        ...(Object.keys(settings).length ? { modelSettings: settings } : {}),
+      };
+    }
   }
   return {
     maxWorkers: Number(input.maxWorkers),
