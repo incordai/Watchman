@@ -89,7 +89,7 @@
   "devDependencies": {
     "@cortex-js/compute-engine": "0.193.0",
     "@excalidraw/excalidraw": "0.18.1",
-    "@excalidraw/mermaid-to-excalidraw": "2.2.2",
+    "@excalidraw/mermaid-to-excalidraw": "3.2.0",
     "@tailwindcss/vite": "^4",
     "@tauri-apps/cli": "^2",
     "@types/react": "^19.1.8",
