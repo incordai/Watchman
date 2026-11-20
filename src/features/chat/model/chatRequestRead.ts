@@ -5,6 +5,7 @@
 
 import { ENGINE_API } from "../../../config/engineApi";
 import { engineJson } from "../../memory/model/memoryEngine";
+import { appLog } from "../../../shared/appLog";
 import type { MemoryScope } from "./chatMemory";
 
 /*
@@ -46,6 +47,12 @@ export function renderRequestRead(answer: unknown): string {
   ].join("\n");
 }
 
+/** The engine's reason a message was not read (`{skipped: "short" | "slow" | "no model" | …}`), or "no reading". */
+export function skippedWhy(answer: unknown): string {
+  const skipped = answer !== null && typeof answer === "object" ? (answer as { skipped?: unknown }).skipped : undefined;
+  return typeof skipped === "string" && skipped.trim() !== "" ? skipped : "no reading";
+}
+
 /** The request-reader block for `prompt`, read where the chat saves (`scope`), or "" (skipped, slow, down, unsaved). */
 export async function chatRequestBlock(prompt: string, scope: MemoryScope | null): Promise<string> {
   if (!scope || !prompt.trim()) return "";
@@ -54,8 +61,12 @@ export async function chatRequestBlock(prompt: string, scope: MemoryScope | null
       json: { project: readProject(scope), prompt },
       timeoutMs: READ_WAIT_MS,
     });
-    return renderRequestRead(answer);
-  } catch {
+    const block = renderRequestRead(answer);
+    // Said, not silent: the Mac's chat once went without the reading on every message and nothing showed it.
+    appLog("chat.read", block ? "read" : `skipped ${skippedWhy(answer)}`);
+    return block;
+  } catch (error) {
+    appLog("chat.read", `failed: ${error instanceof Error ? error.message : String(error)}`);
     return "";
   }
 }

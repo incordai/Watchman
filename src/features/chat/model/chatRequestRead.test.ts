@@ -10,9 +10,19 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const engineJson = vi.fn();
 vi.mock("../../memory/model/memoryEngine", () => ({ engineJson: (...args: unknown[]) => engineJson(...args) }));
 
-const { chatRequestBlock, renderRequestRead } = await import("./chatRequestRead");
+const { chatRequestBlock, renderRequestRead, skippedWhy } = await import("./chatRequestRead");
 
 afterEach(() => engineJson.mockReset());
+
+// The chat logs why a message went without its reading (the Mac, 2026-11-20: every read was missed, silently).
+describe("skippedWhy", () => {
+  it("names the engine's reason, or says there was no reading", () => {
+    expect(skippedWhy({ skipped: "slow" })).toBe("slow");
+    expect(skippedWhy({ skipped: "" })).toBe("no reading");
+    expect(skippedWhy(null)).toBe("no reading");
+    expect(skippedWhy("text")).toBe("no reading");
+  });
+});
 
 describe("the Chat page's request reader", () => {
   it("renders the engine's reading as the prompt hook does", () => {
