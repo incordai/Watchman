@@ -69,8 +69,8 @@ describe("orchestrator roles", () => {
     // SPEC CHANGED 2026-11-19 by the owner: GitHub Copilot everywhere Claude is, last, so today's defaults stand.
     expect(roleAgents("planner")).toEqual(["claude", "codex", "antigravity", "copilot"]);
     expect(roleDefaultFor("reader", "claude")).toEqual({ harness: "claude", model: "haiku", effort: "low" });
-    // Copilot's own choice of model (`--model auto`): no model of its list is named in the config.
-    expect(roleDefaultFor("reader", "copilot")).toEqual({ harness: "copilot", model: "auto", effort: "low" });
+    // Copilot's default is its own company's newest (`newest:mai`), worked out from its live list: none before it is read.
+    expect(roleDefaultFor("reader", "copilot")).toEqual({ harness: "copilot", model: "", effort: "low" });
     expect(roleDefaultFor("builder", "cursor")).toBeNull();
   });
 

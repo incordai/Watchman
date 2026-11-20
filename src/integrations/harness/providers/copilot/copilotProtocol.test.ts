@@ -19,13 +19,17 @@ import {
 describe("Copilot's model list", () => {
   // The owner's plan, as Copilot itself listed it (session.auto_mode_resolved availableModels, 2026-11-20).
   it("is the models the account can use, Auto first, each with the effort select", () => {
-    const models = modelsFromCopilotIds(["mai-code-2-flash", "gpt-6.2-sol"]);
-    expect(models.map((m) => m.nativeId)).toEqual(["auto", "mai-code-2-flash", "gpt-6.2-sol"]);
+    const models = modelsFromCopilotIds(["mai-code-2-flash", "mai-code-2"]);
+    expect(models.map((m) => m.nativeId)).toEqual(["auto", "mai-code-2-flash", "mai-code-2"]);
     expect(models.every((m) => m.harness === "copilot" && m.id === `copilot:${m.nativeId}`)).toBe(true);
     expect(models[1]!.name).toBe("MAI Code 2 Flash");
-    expect(models[2]!.name).toBe("GPT 6.2 Sol");
     expect(models[1]!.settings?.[0]?.options.map((o) => o.value)).toEqual(["low", "medium", "high", "xhigh", "max"]);
     expect(models[0]!.settings).toBeUndefined();
+  });
+
+  // The owner, 2026-11-19: every model the account offers stays choosable; only the default is Copilot's own.
+  it("lists every model the account offers, other companies' too", () => {
+    expect(modelsFromCopilotIds(["gpt-6.2-sol", "mai-code-2-flash"]).map((m) => m.nativeId)).toEqual(["auto", "gpt-6.2-sol", "mai-code-2-flash"]);
   });
 
   it("gives nothing before Copilot has said, so the seed list stands, and never lists Auto twice or a bad id", () => {

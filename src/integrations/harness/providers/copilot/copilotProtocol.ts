@@ -112,6 +112,7 @@ function displayName(nativeId: string): string {
  * select; "Auto" (Copilot picks among them, `--model auto`) first. Empty when there are none, so the seed list stands.
  */
 export function modelsFromCopilotIds(raw: readonly string[]): AgentModel[] {
+  // Every model the account offers is listed; the default is Microsoft's own (memory-engine.json `default_models`).
   const ids = [...new Set(raw.map((id) => id.trim()).filter((id) => /^[\w.:/-]{1,80}$/.test(id) && id !== "auto"))];
   if (ids.length === 0) return [];
   const effort = effortSetting();

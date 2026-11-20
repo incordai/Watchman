@@ -307,10 +307,10 @@
         "reader": ["claude", "codex", "antigravity", "copilot"]
       },
       "copilot": {
-        "$comment": "GitHub Copilot CLI (the owner, 2026-11-19: Copilot everywhere Claude is): `auto` is its own choice of model (`--model auto`), so no model of its list is named here; the owner picks one in Settings > Orchestrator.",
-        "planner": { "model": "auto", "effort": "high" },
-        "builder": { "model": "auto", "effort": "high" },
-        "reader": { "model": "auto", "effort": "low" }
+        "$comment": "GitHub Copilot CLI (the owner, 2026-11-19: each CLI defaults to its own company's models, Copilot to Microsoft's MAI, and any model the account offers stays choosable in Settings > Orchestrator): the newest MAI model of its live list.",
+        "planner": { "model": "newest:mai", "effort": "high" },
+        "builder": { "model": "newest:mai", "effort": "high" },
+        "reader": { "model": "newest:mai", "effort": "low" }
       },
       "claude": {
         "planner": { "model": "opus", "effort": "high" },
@@ -398,7 +398,7 @@
       "omp": "omp:default",
       "fx": "fx:zai/glm-5.2-fast",
       "hermes": "hermes:default",
-      "copilot": "copilot:auto",
+      "copilot": "newest:mai",
       "antigravity": "antigravity:gemini-3.8-flash-high",
       "local": "local:incord-mini"
     },
