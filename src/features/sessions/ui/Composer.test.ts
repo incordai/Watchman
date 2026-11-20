@@ -509,9 +509,12 @@ describe("Composer question focus", () => {
     );
     expect(send.disabled).toBe(false);
     await act(async () => send.click());
+    // SPEC CHANGED (owner 2026-11-20: Orchestrator is every session's default mode): a message with no mode
+    // chosen goes as the orchestrator's; it was `intent: "default"`.
     expect(onSubmit).toHaveBeenCalledWith("Continue this feature", [], {
       origin: "owner",
-      intent: "default",
+      intent: "orchestrate",
+      modeDefault: true,
     });
   });
 
@@ -854,9 +857,11 @@ describe("Composer question focus", () => {
         .click(),
     );
 
+    // SPEC CHANGED (owner 2026-11-20: Orchestrator is every session's default mode): was `intent: "default"`.
     expect(onSubmit).toHaveBeenCalledWith("Ship the empty-state fix", [], {
       origin: "owner",
-      intent: "default",
+      intent: "orchestrate",
+      modeDefault: true,
     });
     expect(onDraftChange).toHaveBeenCalledWith("");
     expect(parentDraft).toBe("");
@@ -1003,7 +1008,9 @@ describe("Composer question focus", () => {
     );
 
     expect(onSubmit).toHaveBeenCalledTimes(2);
-    expect(onSubmit.mock.calls[1][2]).toEqual({ origin: "owner", intent: "default" });
+    // SPEC CHANGED (owner 2026-11-20: Orchestrator is every session's default mode): the retried prompt is a
+    // normal unsent one, so it takes the default; was `intent: "default"`.
+    expect(onSubmit.mock.calls[1][2]).toEqual({ origin: "owner", intent: "orchestrate", modeDefault: true });
   });
 
   it("preserves attachment ownership when a resend is restored", async () => {

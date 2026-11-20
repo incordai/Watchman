@@ -714,7 +714,15 @@ export function Composer({
   const [plusOpen, setPlusOpen] = useState(false);
   const [planSelected, setPlanSelected] = useState(false);
   const [operatorSelected, setOperatorSelected] = useState(false);
-  const [orchestrationSelected, setOrchestrationSelected] = useState(false);
+  // Orchestrator is every session's default mode (`../model/submitMode.ts`), so it starts selected here, in a
+  // new session and an old one alike, and nothing is saved. The owner can take it off; it then stays off in
+  // this open composer until they pick it again. Showing the session again (a tab switch, a reopened app)
+  // puts it back (the effect below on `enabled`; a new composer starts selected). Plan, Operator and Draft are
+  // picked for one message and the pill returns after it.
+  const [orchestrationOff, setOrchestrationOff] = useState(false);
+  useEffect(() => {
+    if (!enabled) setOrchestrationOff(false);
+  }, [enabled]);
   const [draftSelected, setDraftSelected] = useState(false);
   // Research combines with the modes above: it runs before the turn is sent.
   const [researchSelected, setResearchSelected] = useState(false);
@@ -859,10 +867,14 @@ export function Composer({
   // A leading mode command in the text shows the same pill as picking the mode.
   const operatorActive =
     operatorSelected || leadingMode?.name === OPERATOR_COMMAND.name;
-  const orchestrationActive =
-    orchestrationSelected || leadingMode?.name === ORCHESTRATOR_COMMAND.name;
   const draftActive = draftSelected || leadingMode?.name === DRAFT_COMMAND.name;
   const planActive = planSelected || leadingMode?.name === PLAN_COMMAND.name;
+  // The default mode shows selected unless the owner took it off or picked another mode for this message.
+  // A composer without the top bar (a chat, a side question, an Inbox ask) has no Orchestrator at all.
+  const orchestrationActive =
+    !hideTopBar &&
+    (leadingMode?.name === ORCHESTRATOR_COMMAND.name ||
+      (!orchestrationOff && !planActive && !operatorActive && !draftActive));
 
   /** Turning a mode off also drops its leading command from the text. */
   const clearLeadingMode = (name: string) => {
@@ -1101,7 +1113,6 @@ export function Composer({
     onDraftChange?.("");
     setDraftSelected(false);
     setPlanSelected(false);
-    setOrchestrationSelected(false);
     setSessionFolderSelected(false);
     setSessionFolderOpen(false);
     setPlusOpen(false);
@@ -1709,6 +1720,19 @@ export function Composer({
         : text;
     const files = attachmentsRef.current;
     if (!text && files.length === 0 && !noteCard && !handoffCard) return;
+    // No mode chosen for this message and the Orchestrator pill is on: the default applies. Whether the
+    // session can take it (a run in progress, a pending answer) is `useSubmitSession.ts`'s to say. A raw
+    // native command (`/review` on a CLI that runs them) and an Operator message are never planned.
+    const orchestrateByDefault =
+      !hideTopBar &&
+      !orchestrationOff &&
+      !orchestratorCommand.matched &&
+      !planSelected &&
+      !command.planning &&
+      !operatorSelected &&
+      !resendEdited &&
+      !consumeOperatorCommand(text).matched &&
+      !isNativeCommandPrompt(text, harness);
     // Clear the parent draft before onSubmit. The app can synchronously remount
     // the composer when the first message leaves an empty session (EmptySession →
     // docked layout). If draftRef still holds the sent text, the new instance
@@ -1724,9 +1748,10 @@ export function Composer({
       intent:
         planSelected || command.planning
           ? "plan"
-          : orchestrationSelected || orchestratorCommand.matched
+          : orchestratorCommand.matched || orchestrateByDefault
             ? "orchestrate"
             : "default",
+      ...(orchestrateByDefault ? { modeDefault: true } : {}),
       ...(researchSelected && researchAvailable ? { research: true } : {}),
       ...(alternate ? { alternateFollowUp: true } : {}),
       ...(resendEdited
@@ -1762,7 +1787,6 @@ export function Composer({
     onEditingLastTurnChange?.(false);
     setPlanSelected(false);
     setOperatorSelected(false);
-    setOrchestrationSelected(false);
     setResearchSelected(false);
     setSessionFolderSelected(false);
     setSessionFolderOpen(false);
@@ -2438,7 +2462,6 @@ export function Composer({
                       setPlanSelected(!planActive);
                       if (planActive) clearLeadingMode(PLAN_COMMAND.name);
                       setOperatorSelected(false);
-                      setOrchestrationSelected(false);
                       setDraftSelected(false);
                       setPlusOpen(false);
                       ref.current?.focus();
@@ -2466,7 +2489,6 @@ export function Composer({
                         clearLeadingMode(OPERATOR_COMMAND.name);
                       }
                       setPlanSelected(false);
-                      setOrchestrationSelected(false);
                       setDraftSelected(false);
                       setPlusOpen(false);
                       ref.current?.focus();
@@ -2490,7 +2512,8 @@ export function Composer({
                       aria-pressed={orchestrationActive}
                       onMouseDown={(event) => event.preventDefault()}
                       onClick={() => {
-                        setOrchestrationSelected(!orchestrationActive);
+                        // On by default: this row takes it off, or puts it back (and leaves Plan, Operator, Draft).
+                        setOrchestrationOff(orchestrationActive);
                         if (orchestrationActive) {
                           clearLeadingMode(ORCHESTRATOR_COMMAND.name);
                         } else {
@@ -2534,7 +2557,6 @@ export function Composer({
                         if (draftActive) clearLeadingMode(DRAFT_COMMAND.name);
                         setPlanSelected(false);
                         setOperatorSelected(false);
-                        setOrchestrationSelected(false);
                         setPlusOpen(false);
                         ref.current?.focus();
                       }}
@@ -2605,7 +2627,7 @@ export function Composer({
               <ModeCommandPill
                 name={ORCHESTRATOR_COMMAND.name}
                 onClear={() => {
-                  setOrchestrationSelected(false);
+                  setOrchestrationOff(true);
                   clearLeadingMode(ORCHESTRATOR_COMMAND.name);
                   ref.current?.focus();
                 }}
@@ -2747,8 +2769,12 @@ export function Composer({
                         busy,
                         steerable,
                         alternate: alternateHeld,
+                        // The default Orchestrator does not make a mid-turn message a mode turn: it steers
+                        // or queues behind the running turn (`submitMode.ts`, reason busy).
                         modeTurn:
-                          planActive || orchestrationActive || operatorActive,
+                          planActive ||
+                          operatorActive ||
+                          leadingMode?.name === ORCHESTRATOR_COMMAND.name,
                       })
                 }
                 onSend={(alternate) =>

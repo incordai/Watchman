@@ -40,6 +40,8 @@ import {
   resolveModel,
 } from "../../features/sessions/model/models";
 import { harnessForTurn } from "../../features/sessions/model/secondOpinion";
+import { btwLogLine } from "../../features/sessions/model/submitMode";
+import { appLog } from "../../shared/appLog";
 
 /*
  * SIDE QUESTIONS ("btw", `App.tsx` Workspace): a question asked beside a
@@ -412,6 +414,10 @@ export function useBtwThreads(input: BtwThreadsInput) {
       }
       const sourceBlock = sourceBlockEarly;
       if (!sourceBlock) return false;
+      // One `session.submit` line, as every message writes (`useSubmitSession.ts`): a side question never
+      // starts the orchestrator, whatever the session's default mode.
+      const submitLog = btwLogLine(sessionId);
+      appLog(submitLog.event, submitLog.detail);
       const existing = existingEarly;
       // A question sent with no model (voice asks one so) starts on the side
       // questions' own model for its agent (`btwPrefs.ts`), else the turn's.

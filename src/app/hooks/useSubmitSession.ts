@@ -68,6 +68,9 @@ import {
   UNMARKED_ORIGIN,
 } from "../../features/sessions/model/promptOrigin";
 import type { PromptOrigin, PromptPart } from "../../integrations/harness/core/types";
+import { appLog } from "../../shared/appLog";
+import { pendingReplyQuestion } from "../../features/sessions/model/replyQuestion";
+import { resolveSubmitMode, submitLogLine } from "../../features/sessions/model/submitMode";
 import {
   createEditedResendAttempt,
   createEditedResendCoordinator,
@@ -330,7 +333,23 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
       if (editedResend) {
         current = { ...current, blocks: editedResend.blocks };
       }
-      const intent = options?.intent ?? "default";
+      // Orchestrator is every session's default mode (`submitMode.ts`): a message the composer sent with no
+      // mode chosen arrives as `orchestrate` + `modeDefault`, and goes as a plain turn instead when the session
+      // is inside an orchestration run (lead or worker), answers a pending question, proposal or plan, or is an
+      // Inbox ask. One `session.submit` line says which way it went and why (the owner could not tell from
+      // the log why a message did not use the orchestrator).
+      const ownRun = orchestrator.forSession(sessionId);
+      const submitMode = resolveSubmitMode({
+        requested: options?.intent ?? "default",
+        modeDefault: options?.modeDefault === true,
+        fromOwner: options?.origin === "owner",
+        session: current,
+        inRun: ownRun?.status === "active" || ownRun?.status === "paused",
+        replyAsked: pendingReplyQuestion(current) != null,
+      });
+      const submitLog = submitLogLine(sessionId, submitMode);
+      appLog(submitLog.event, submitLog.detail);
+      const intent = submitMode.intent;
       if (intent === "orchestrate") {
         try {
           const run = orchestrator.forSession(sessionId);

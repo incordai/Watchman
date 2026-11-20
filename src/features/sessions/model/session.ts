@@ -111,6 +111,13 @@ export type EditedResendRejection = {
 };
 export type ComposerTurnOptions = {
   intent?: TurnIntent;
+  /**
+   * Set by the session composer when the owner chose no mode for this message and Orchestrator, the default of
+   * every session, applies: `intent` is then `orchestrate`, and `useSubmitSession.ts` turns it into a plain
+   * turn when the session is in an orchestration run or answering something (`submitMode.ts`). Left out, the
+   * intent was chosen (a typed `/orchestrator`, Plan, a plain agent) or sent by Watchman, and stands as it is.
+   */
+  modeDefault?: boolean;
   /** Small models research the web first; their findings ride along with the prompt. */
   research?: boolean;
   resendEdited?: boolean;
