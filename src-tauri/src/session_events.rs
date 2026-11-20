@@ -534,7 +534,7 @@ pub(crate) fn supports(agent: &str) -> bool {
 /// agent not listed is logged all the same, but its rows stay, unsent and undeleted, until the
 /// engine reads it and it is added here. Keep it the same as `FULL_LOG_AGENTS` in
 /// `src/features/sessions/model/fullLog.ts`, which keeps the old saver off for exactly these.
-const SENT_TO_MEMORY: [&str; 11] = [
+const SENT_TO_MEMORY: [&str; 12] = [
     "claude",
     "codex",
     "cursor",
@@ -544,6 +544,7 @@ const SENT_TO_MEMORY: [&str; 11] = [
     "omp",
     "fx",
     "hermes",
+    "copilot",
     "incode",
     "antigravity",
 ];
@@ -567,7 +568,7 @@ fn classify(
     match agent {
         "claude" => crate::session_events_claude::classify(direction, raw, received_ms, marks),
         "codex" => crate::session_events_codex::classify(direction, raw, received_ms, marks, state),
-        "cursor" | "grok" | "hermes" | "incode" | "fx" => {
+        "cursor" | "grok" | "hermes" | "copilot" | "incode" | "fx" => {
             crate::session_events_acp::classify(direction, raw, received_ms, marks, state)
         }
         "antigravity" => crate::session_events_agy::classify(direction, raw, received_ms, marks, state),

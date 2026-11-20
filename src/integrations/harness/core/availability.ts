@@ -11,6 +11,7 @@ import {
   resolveAntigravityBinary,
   resolveClaudeBinary,
   resolveCodexBinary,
+  resolveCopilotBinary,
   resolveCursorBinary,
   resolveFxBinary,
   resolveGrokBinary,
@@ -149,6 +150,14 @@ export function probeHarnessAvailability(
       if (id === "hermes") {
         try {
           await resolveHermesBinary();
+          return [id, true] as const;
+        } catch {
+          return [id, false] as const;
+        }
+      }
+      if (id === "copilot") {
+        try {
+          await resolveCopilotBinary();
           return [id, true] as const;
         } catch {
           return [id, false] as const;

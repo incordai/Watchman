@@ -78,6 +78,7 @@ const managedOnTheDesktop = () => {
 const AGENTS = [
   "claude",
   "codex",
+  "copilot",
   "incode",
   "cursor",
   "grok",

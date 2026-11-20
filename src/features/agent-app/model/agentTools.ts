@@ -309,6 +309,7 @@ export function orchestrationRequest(milestone: string): QueuedMessage {
 export const ORCHESTRATION_HARNESSES = [
   "claude",
   "codex",
+  "copilot",
   "incode",
   "cursor",
   "grok",

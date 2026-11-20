@@ -111,6 +111,7 @@ export type LastModelChoice = {
 const HARNESS_ORDER: HarnessId[] = [
   "claude",
   "codex",
+  "copilot",
   "incode",
   "cursor",
   "grok",

@@ -215,6 +215,14 @@
       "note": "From Hermes's own docs: MCP servers go in ~/.hermes/config.yaml (or HERMES_HOME) under mcp_servers, each with a url; written as a line edit that keeps every comment and refuses a form it does not understand. Hermes has its own `hermes mcp add <name> --url`, but its docs do not say how it behaves with no terminal or with the engine not yet up, so a tested file edit is used instead. Not written: project instructions are read from the folder you work in (the only global file is SOUL.md, its personality), and its hooks are a hooks block in that same YAML, in a form its docs do not give."
     },
     {
+      "id": "copilot",
+      "label": "GitHub Copilot",
+      "home": ".copilot",
+      "home_env": "COPILOT_HOME",
+      "mcp": { "file": "mcp-config.json", "shape": "mcp_servers_typed_http_all_tools" },
+      "note": "Measured on Copilot CLI 1.0.114 (2026-11-19): `copilot help config` names ~/.copilot/mcp-config.json (or COPILOT_HOME) as the user's MCP servers, and `copilot mcp add --transport http <name> <url>` writes each as {type: http, url, tools: [\"*\"]} under mcpServers, which is the form written here. Its hooks (~/.copilot/hooks/*.json) are written by the engine's own Copilot provider (Inmem providers::copilot). Not written: its personal instructions (copilot-instructions.md), which are the owner's own file."
+    },
+    {
       "id": "incode",
       "label": "Incord Code",
       "home": ".incode",
@@ -294,9 +302,15 @@
     "orchestrator_roles": {
       "$comment": "The model of each orchestrator role when the owner has chosen nothing in Settings > Orchestrator (src/features/orchestration/model/orchestratorRoles.ts; the owner, 2026-11-17, docs/Watchman Orchestrator design: Claude only, Opus plans and checks, Sonnet builds, Haiku reads code; Codex only, Sol plans and builds, Luna reads; agy only, its strong model plans, its fast model builds and reads). `planner` writes the documents, splits the roadmap into modules and cross-checks the finished work; `builder` builds one module; `reader` reads parts of the code for the planner, and in an old project comments every function with its topic, at LOW effort (the owner, 2026-11-19: power high or low; reading and commenting is cheap work). Each agent that can lead keeps its own setup, and a lead with none starts from its own agent's rows below. With several agents installed and no lead given, each role takes the first agent of its `prefer` list the owner has. The owner's choice always wins. Written as under `subagent_defaults`: Claude's family alias, or `newest:<family>`, never a pinned id.",
       "prefer": {
-        "planner": ["claude", "codex", "antigravity"],
-        "builder": ["claude", "codex", "antigravity"],
-        "reader": ["claude", "codex", "antigravity"]
+        "planner": ["claude", "codex", "antigravity", "copilot"],
+        "builder": ["claude", "codex", "antigravity", "copilot"],
+        "reader": ["claude", "codex", "antigravity", "copilot"]
+      },
+      "copilot": {
+        "$comment": "GitHub Copilot CLI (the owner, 2026-11-19: Copilot everywhere Claude is): `auto` is its own choice of model (`--model auto`), so no model of its list is named here; the owner picks one in Settings > Orchestrator.",
+        "planner": { "model": "auto", "effort": "high" },
+        "builder": { "model": "auto", "effort": "high" },
+        "reader": { "model": "auto", "effort": "low" }
       },
       "claude": {
         "planner": { "model": "opus", "effort": "high" },
@@ -384,6 +398,7 @@
       "omp": "omp:default",
       "fx": "fx:zai/glm-5.2-fast",
       "hermes": "hermes:default",
+      "copilot": "copilot:auto",
       "antigravity": "antigravity:gemini-3.8-flash-high",
       "local": "local:incord-mini"
     },
@@ -442,6 +457,7 @@
       "omp": { "name": "omp CLI", "install_command": "curl -fsSL https://omp.sh/install | sh" },
       "fx": { "name": "fx CLI", "install_url": "https://fx.sh", "install_command": "curl -fsSL https://fx.sh/setup.sh | bash", "login": "fx login" },
       "hermes": { "name": "Hermes Agent CLI", "install_url": "https://hermes-agent.nousresearch.com", "login": "hermes model" },
+      "copilot": { "name": "GitHub Copilot CLI", "install_url": "https://github.com/features/copilot/cli", "install_command": "npm install -g @github/copilot", "login": "copilot login" },
       "antigravity": { "name": "Antigravity CLI (agy) or ACP server (agy_acp_server.par)" }
     }
   },

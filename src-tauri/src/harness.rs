@@ -480,6 +480,16 @@ pub fn harness_resolve_grok() -> Result<CursorBinary, String> {
         .ok_or_else(|| cli_not_found("grok"))
 }
 
+/// Resolve GitHub Copilot CLI (`copilot`), which speaks ACP under `--acp`.
+#[tauri::command(async)]
+pub fn harness_resolve_copilot() -> Result<CursorBinary, String> {
+    resolve_copilot()
+        .map(|path| CursorBinary {
+            path: path.to_string_lossy().into_owned(),
+        })
+        .ok_or_else(|| cli_not_found("copilot"))
+}
+
 /// Resolve Nous Research Hermes Agent (`hermes`).
 #[tauri::command(async)]
 pub fn harness_resolve_hermes() -> Result<CursorBinary, String> {
@@ -1718,6 +1728,7 @@ fn is_harness_argv_token(part: &str) -> bool {
             | "omp"
             | "fx"
             | "hermes"
+            | "copilot"
             | "incode"
             | "agy_acp_server.par"
             | "pi"
@@ -1958,6 +1969,7 @@ fn resolve_harness_binary_default(provider: &str) -> Option<PathBuf> {
         "omp" => resolve_omp(),
         "fx" => resolve_fx(),
         "hermes" => resolve_hermes(),
+        "copilot" => resolve_copilot(),
         "incode" => resolve_incode(),
         "antigravity" => resolve_antigravity(),
         "agy" => resolve_agy_cli(),
@@ -2023,6 +2035,7 @@ fn resolve_harness_binary_override(provider: &str, binary_path: &str) -> Result<
         "omp" => &["omp"],
         "fx" => &["fx"],
         "hermes" => &["hermes"],
+        "copilot" => &["copilot"],
         "incode" => &["incode"],
         "antigravity" => &["agy_acp_server.par"],
         _ => {
@@ -2099,6 +2112,8 @@ fn validate_harness_binary_version(provider: &str, path: &Path) -> Result<(), St
         "claude" => lower.contains("claude"),
         "codex" => lower.contains("codex"),
         "hermes" => lower.contains("hermes"),
+        // `GitHub Copilot CLI 1.0.114.`
+        "copilot" => lower.contains("copilot"),
         "incode" => lower.contains("incode"),
         _ => true,
     };
@@ -2529,6 +2544,62 @@ fn resolve_grok() -> Option<PathBuf> {
     }
 
     first_binary_matching(candidates, is_grok_agent)
+}
+
+/// GitHub Copilot CLI. On Windows npm installs it as `copilot.cmd`, a wrapper that needs `node` on the child's PATH;
+/// the real program is the `copilot.exe` npm keeps inside the package (its ACP `initialize` names it as the login
+/// command, Copilot CLI 1.0.114), so that is taken first, as for Codex (`resolve_codex`).
+fn resolve_copilot() -> Option<PathBuf> {
+    let home = dirs_home().map(PathBuf::from);
+    let from_shell = which_via_login_shell("copilot");
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    #[cfg(windows)]
+    {
+        let npm_bins = [
+            from_shell.as_deref().and_then(Path::parent).map(Path::to_path_buf),
+            std::env::var_os("APPDATA").map(|appdata| PathBuf::from(appdata).join("npm")),
+        ];
+        for bin in npm_bins.into_iter().flatten() {
+            if let Some(exe) = copilot_exe_in_package(&bin.join("node_modules").join("@github").join("copilot")) {
+                candidates.push(exe);
+            }
+        }
+    }
+    if let Some(home) = &home {
+        candidates.push(home.join(".local/bin/copilot"));
+        candidates.push(home.join(".npm-global/bin/copilot"));
+    }
+    #[cfg(target_os = "macos")]
+    candidates.push(PathBuf::from("/opt/homebrew/bin/copilot"));
+    candidates.push(PathBuf::from("/usr/local/bin/copilot"));
+    candidates.push(PathBuf::from("/usr/bin/copilot"));
+    if let Some(found) = from_shell {
+        candidates.push(found);
+    }
+    first_binary(candidates)
+}
+
+/// The `copilot.exe` inside an npm install of Copilot: npm keeps it in a platform package
+/// (`node_modules/@github/copilot-win32-x64/copilot.exe`), whose name holds the platform, so it is found.
+#[cfg(windows)]
+fn copilot_exe_in_package(root: &Path) -> Option<PathBuf> {
+    /// Far enough for `node_modules/@github/<platform>/copilot.exe`.
+    const DEPTH: usize = 4;
+    let mut stack = vec![(root.to_path_buf(), 0)];
+    while let Some((dir, depth)) = stack.pop() {
+        let exe = dir.join("copilot.exe");
+        if exe.is_file() {
+            return Some(exe);
+        }
+        if depth < DEPTH {
+            for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    stack.push((entry.path(), depth + 1));
+                }
+            }
+        }
+    }
+    None
 }
 
 fn resolve_hermes() -> Option<PathBuf> {

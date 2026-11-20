@@ -53,7 +53,7 @@ export const HEARTBEAT_ORIGIN = "automated:heartbeat" as const;
  */
 export const BACKGROUND_JOBS_SEEN: readonly HarnessId[] = ["claude", "codex"];
 export const BACKGROUND_JOBS_HANDED_BACK: readonly HarnessId[] = ["hermes"];
-export const BACKGROUND_JOBS_NOT_COVERED: readonly HarnessId[] = ["cursor", "grok", "opencode", "pi", "omp", "fx", "antigravity", "incode"];
+export const BACKGROUND_JOBS_NOT_COVERED: readonly HarnessId[] = ["cursor", "grok", "opencode", "pi", "omp", "fx", "antigravity", "incode", "copilot"];
 
 /** The heartbeat's coverage in words, for its row in Settings › Agents. */
 export function backgroundJobCoverage(): string {

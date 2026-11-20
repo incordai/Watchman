@@ -9,6 +9,7 @@ import { ensureCursorRegistered } from "../providers/cursor/cursorAdapter";
 import { ensureFxRegistered } from "../providers/fx/fxAdapter";
 import { ensureGrokRegistered } from "../providers/grok/grokAdapter";
 import { ensureHermesRegistered } from "../providers/hermes/hermesAdapter";
+import { ensureCopilotRegistered } from "../providers/copilot/copilotAdapter";
 import { ensureIncodeRegistered } from "../providers/incode/incodeAdapter";
 import { ensureOpenCodeRegistered } from "../providers/opencode/opencodeAdapter";
 import { ensureOmpRegistered } from "../providers/omp/ompAdapter";
@@ -21,6 +22,7 @@ export function registerBuiltinHarnesses(): void {
   ensureClaudeRegistered();
   ensureCursorRegistered();
   ensureCodexRegistered();
+  ensureCopilotRegistered();
   ensureIncodeRegistered();
   ensureGrokRegistered();
   ensureOpenCodeRegistered();

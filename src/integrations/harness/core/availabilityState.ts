@@ -24,6 +24,7 @@ let availability: HarnessAvailability = {
   fx: false,
   hermes: false,
   antigravity: false,
+  copilot: false,
   // Probed by asking the engine (`availability.ts`, providers/local/localText.ts localModelAvailable).
   local: false,
 };

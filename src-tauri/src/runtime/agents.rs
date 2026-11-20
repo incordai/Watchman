@@ -58,6 +58,7 @@ const AGENTS: &[&str] = &[
     "omp",
     "fx",
     "hermes",
+    "copilot",
     "antigravity",
     "agy",
 ];

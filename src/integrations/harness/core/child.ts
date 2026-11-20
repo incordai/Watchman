@@ -442,6 +442,7 @@ async function resolveHarnessBinary(
     omp: "harness_resolve_omp",
     fx: "harness_resolve_fx",
     hermes: "harness_resolve_hermes",
+    copilot: "harness_resolve_copilot",
     antigravity: "harness_resolve_antigravity",
   };
   return invoke(command[provider]);
@@ -493,6 +494,13 @@ export function resolveGrokBinary(
   binaryPath?: string | null,
 ): Promise<{ path: string }> {
   return resolveHarnessBinary("grok", binaryPath);
+}
+
+/** GitHub Copilot CLI (`copilot`): the native program, not npm's wrapper (`harness.rs` resolve_copilot). */
+export function resolveCopilotBinary(
+  binaryPath?: string | null,
+): Promise<{ path: string }> {
+  return resolveHarnessBinary("copilot", binaryPath);
 }
 
 export function resolveHermesBinary(

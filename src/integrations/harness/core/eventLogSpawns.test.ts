@@ -37,6 +37,7 @@ const chatStarts = [
   "providers/cursor/cursor.ts",
   "providers/grok/grok.ts",
   "providers/hermes/hermes.ts",
+  "providers/copilot/copilot.ts",
   "providers/incode/incode.ts",
   "providers/fx/fx.ts",
   "providers/antigravity/antigravity.ts",

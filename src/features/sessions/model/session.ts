@@ -34,6 +34,7 @@ export type HarnessId =
   | "fx"
   | "hermes"
   | "antigravity"
+  | "copilot"
   | "local";
 
 /**
@@ -48,6 +49,8 @@ export const CHAT_ONLY_HARNESSES: readonly HarnessId[] = ["local"];
 export const HARNESSES: HarnessId[] = [
   "claude",
   "codex",
+  // GitHub Copilot CLI, beside the two it is most used with (the owner, 2026-11-19: everywhere Claude is).
+  "copilot",
   "incode",
   "cursor",
   "grok",
@@ -717,6 +720,7 @@ export const HARNESS_LABEL: Record<HarnessId, string> = {
   fx: "fx",
   hermes: "hermes",
   antigravity: "antigravity",
+  copilot: "copilot",
   local: "local",
 };
 
@@ -732,6 +736,7 @@ export const HARNESS_TITLE: Record<HarnessId, string> = {
   fx: "fx",
   hermes: "Hermes Agent",
   antigravity: "Antigravity",
+  copilot: "GitHub Copilot",
   local: "Local LLM",
 };
 

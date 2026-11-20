@@ -20,6 +20,7 @@
 export const FULL_LOG_AGENTS: ReadonlySet<string> = new Set([
   "claude",
   "codex",
+  "copilot",
   "cursor",
   "grok",
   "opencode",

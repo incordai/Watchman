@@ -10,6 +10,7 @@ import { CURSOR_SEED_MODELS } from "../providers/cursor/cursorSeed";
 import { FX_SEED_MODELS } from "../providers/fx/fxSeed";
 import { GROK_SEED_MODELS } from "../providers/grok/grokSeed";
 import { HERMES_SEED_MODELS } from "../providers/hermes/hermesSeed";
+import { COPILOT_SEED_MODELS } from "../providers/copilot/copilotSeed";
 import { LOCAL_SEED_MODELS } from "../providers/local/localSeed";
 import { OMP_SEED_MODELS } from "../providers/omp/ompSeed";
 import { PI_SEED_MODELS } from "../providers/pi/piSeed";
@@ -27,6 +28,7 @@ import { PI_SEED_MODELS } from "../providers/pi/piSeed";
  */
 export const SEED_MODELS: AgentModel[] = [
   ...CLAUDE_SEED_MODELS,
+  ...COPILOT_SEED_MODELS,
   ...CURSOR_SEED_MODELS,
   ...GROK_SEED_MODELS,
   ...PI_SEED_MODELS,

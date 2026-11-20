@@ -243,6 +243,7 @@ fn agents_locate(_: &dyn Host, params: Agent) -> Result<Value, RpcError> {
         "omp" => found(harness::harness_resolve_omp()),
         "fx" => found(harness::harness_resolve_fx()),
         "hermes" => found(harness::harness_resolve_hermes()),
+        "copilot" => found(harness::harness_resolve_copilot()),
         "antigravity" => found(harness::harness_resolve_antigravity()),
         "agy" => found(harness::harness_resolve_agy()),
         other => Err(RpcError::new(
