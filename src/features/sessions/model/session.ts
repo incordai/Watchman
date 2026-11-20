@@ -124,9 +124,8 @@ export type ComposerTurnOptions = {
    */
   alternateFollowUp?: boolean;
   /**
-   * What the agent receives in place of the text, which the transcript shows:
-   * the commit pill's short "Commit your changes" stands for its full git
-   * instructions (`sessionGitActions.ts` gitActionPrompt).
+   * What the agent receives in place of the text, which the transcript shows
+   * (a short line standing for longer instructions; `useSubmitSession.ts`).
    */
   agentPrompt?: string;
   /**

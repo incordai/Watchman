@@ -274,6 +274,11 @@ export interface AuditSettings {
    * 60, 0 = Insi off). Null from an engine without Insi, which is then sent nothing.
    */
   insi_daily_minutes: number | null;
+  /**
+   * Insi also researches and proposes new work (the owner, 2026-11-19; engine `insi_research`, default off): off, it
+   * only fixes failing checks and GitHub issues. Null from an engine without the switch, which is then sent nothing.
+   */
+  insi_research: boolean | null;
   extra: Record<string, unknown>;
 }
 
@@ -302,6 +307,7 @@ const AUDIT_FIELDS = [
   "llm_enabled",
   "paused_folders",
   "insi_daily_minutes",
+  "insi_research",
 ] as const;
 
 export const AUDIT_CADENCES = [
@@ -332,6 +338,7 @@ export function parseAudit(body: unknown): AuditState {
         ? s.paused_folders.filter((f): f is string => typeof f === "string")
         : null,
       insi_daily_minutes: typeof s.insi_daily_minutes === "number" ? s.insi_daily_minutes : null,
+      insi_research: typeof s.insi_research === "boolean" ? s.insi_research : null,
       extra: without(s, AUDIT_FIELDS),
     },
     resolved: parseResolved(root.resolved),
@@ -351,13 +358,14 @@ function parseResolved(value: unknown): AuditState["resolved"] {
 }
 
 export function auditBody(settings: AuditSettings): Record<string, unknown> {
-  const { extra, paused_folders, insi_daily_minutes, ...known } = settings;
+  const { extra, paused_folders, insi_daily_minutes, insi_research, ...known } = settings;
   // An engine without the switch (or without Insi) is sent nothing it would not keep.
   return {
     ...extra,
     ...known,
     ...(paused_folders === null ? {} : { paused_folders }),
     ...(insi_daily_minutes === null ? {} : { insi_daily_minutes }),
+    ...(insi_research === null ? {} : { insi_research }),
   };
 }
 

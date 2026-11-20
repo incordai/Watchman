@@ -11,10 +11,10 @@ import type { Session } from "../../features/sessions/model/session";
 import type { HarnessEvent } from "../../integrations/harness";
 
 /*
- * The commit pill's turn through the real send path (useSubmitSession.ts):
- * the transcript shows the short "Commit your changes", the agent receives
- * the full git instructions (`agentPrompt`). Only the agent's process is a
- * stand-in (sendHarnessTurn, which records what it was sent).
+ * A turn sent with `agentPrompt`, through the real send path (useSubmitSession.ts):
+ * the transcript shows the short line, the agent receives the longer prompt.
+ * Only the agent's process is a stand-in (sendHarnessTurn, which records what
+ * it was sent). Topic: tests
  */
 
 const sent = vi.hoisted(() => [] as string[]);
@@ -47,7 +47,6 @@ vi.mock("../../platform/web/mode", () => ({ isWebClient: () => false }));
 
 const { newSession } = await import("../../features/sessions/model/session");
 const { applyHarnessEvents } = await import("../../integrations/harness");
-const { gitActionMessage, gitActionPrompt } = await import("../../features/source-control/model/sessionGitActions");
 const { useSubmitSession } = await import("./useSubmitSession");
 
 const inert = () =>
@@ -71,8 +70,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("a commit pill turn", () => {
-  it("shows the short message and sends the agent the full instructions", async () => {
+describe("a turn with a separate agent prompt", () => {
+  it("shows the short message and sends the agent the full prompt", async () => {
     const session = { ...newSession("claude", "~"), title: "Login bug" } as Session;
     const sessionsRef: MutableRefObject<Session[]> = { current: [session] };
     const queued = new Map<string, HarnessEvent[]>();
@@ -118,9 +117,9 @@ describe("a commit pill turn", () => {
       return null;
     }
     await act(async () => root.render(createElement(Driver)));
-    const prompt = gitActionPrompt("commit", ["/repo/src/auth.ts"]);
+    const prompt = "Commit the changes you made in this session: /repo/src/auth.ts";
     await act(async () => {
-      expect(submit!(session.id, gitActionMessage("commit"), [], { agentPrompt: prompt })).toBe(true);
+      expect(submit!(session.id, "Commit your changes", [], { agentPrompt: prompt })).toBe(true);
     });
     for (let i = 0; i < 10; i++) await act(async () => await new Promise((resolve) => setTimeout(resolve, 20)));
 

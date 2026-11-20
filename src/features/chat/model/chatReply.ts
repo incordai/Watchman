@@ -27,6 +27,7 @@ import { loadChatAgentTools } from "../../settings/model/settings";
 import { interestHeadlines, loadMcpSources } from "../../plugins/model/mcpSources";
 import { loadProfile, profileBlock, profileSnapshot } from "../../profile/model/userProfile";
 import { sessionTopicId } from "../../memory/model/topicMemory";
+import { chatRequestBlock } from "./chatRequestRead";
 import { reasonText } from "../../notifications/model/errorNotices";
 import { readChatFiles, type ReadChatFiles } from "./chatFiles";
 import { recallAcross, recallChatMemory } from "./chatMemory";
@@ -282,6 +283,8 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
     newsSource: chatNewsTools({ harness, agentTools: tools.agentTools, sources }).length > 0,
     // Not read as asking for news while a source is on: the model is told how news reaches it, so a wrong guess is answered honestly.
     newsBlock: newsPromptBlock(news) || (sources.some((source) => source.enabled && source.url.trim()) ? NEWS_HINT : ""),
+    // The request reader, as an agent's session gets it from the engine's prompt hook (`chatRequestRead.ts`).
+    requestBlock: await chatRequestBlock(req.text || req.asked, req.scope.save),
     whiteboard: req.whiteboard === true,
   };
   // A plain reply may search the web itself, on this machine; Research plans its own searches.

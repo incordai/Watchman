@@ -492,6 +492,8 @@ export function buildChatPrompt(opts: {
   newsSource?: boolean;
   /** What the news source gave for this message, or why it gave none (`chatNews.ts` newsPromptBlock). */
   newsBlock?: string;
+  /** The request reader's reading of this message: its topic and request (`chatRequestRead.ts`); "" when skipped. */
+  requestBlock?: string;
   /** How much of the conversation to send back; HISTORY_CHARS unless the model's prompt is small. */
   historyChars?: number;
   /** The chat is in Whiteboard mode (whiteboard/model/whiteboardMode.ts): the agent answers on the board. */
@@ -530,6 +532,8 @@ export function buildChatPrompt(opts: {
     );
   }
   if (opts.newsBlock?.trim()) parts.push(opts.newsBlock.trim());
+  // As an agent's session gets it from the engine's prompt hook: the message read for its topic and request.
+  if (opts.requestBlock?.trim()) parts.push(opts.requestBlock.trim());
   // The same block a project chat's turn gets (app/hooks/useSubmitSession.ts), for every agent alike.
   if (opts.whiteboard) parts.push(whiteboardModeInstructions());
   parts.push(`User: ${opts.message.trim()}\n\nReply as the Assistant.`);

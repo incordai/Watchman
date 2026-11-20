@@ -55,8 +55,8 @@ export function AuditorModelSetting() {
       ...settings,
       agent: engineAgent(next.harness),
       audit_model: engineModel(next.model),
-      // The checker runs on the auditor's agent: a new agent puts it back on the auditor's model.
-      coder_model: next.harness === choiceOf(settings).harness ? settings.coder_model : "",
+      // No separate checker model (the owner, 2026-11-19): the checker runs the auditor's model.
+      coder_model: "",
       effort: next.effort,
     };
     setSettings(sent);
@@ -74,7 +74,7 @@ export function AuditorModelSetting() {
           label="Auditor"
           description={
             problem ??
-            "Reads each changed file and raises what it finds; its checker confirms each finding on the same agent. Agent's default: the engine picks the strongest model of that agent."
+            "Reads each changed file and raises what it finds; its checker confirms each finding on the same model. Insi works on this model too. Agent's default: the engine picks the strongest model of that agent."
           }
           agents={agents}
           choice={choiceOf(settings)}

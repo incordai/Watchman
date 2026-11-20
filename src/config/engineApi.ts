@@ -82,6 +82,11 @@ export const ENGINE_API = {
   memory: {
     search: "/v1/memory/search",
     messagesBatch: "/v1/memory/messages/batch",
+    /**
+     * ← { cwd | project, prompt } → { topic, request, related[{id,label}] } or { skipped } — the request reader: the
+     * prompt read for its topic, spelling fixed, by the title job's model (engine `api/prompt_read_api.rs`).
+     */
+    promptRead: "/v1/memory/prompt/read",
     /** ← { conv_id, cwd } → { marked } — a turn's start: the project's state, for what changes in it (engine `api/run_api.rs`). */
     runBegin: "/v1/memory/run/begin",
     /** ← { conv_id, events } → { turns, shadow } — a turn's end: what was said and run, filtered by the one rule (`sessionRunLog.ts`). */

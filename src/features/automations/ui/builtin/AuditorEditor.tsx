@@ -69,34 +69,30 @@ interface Draft {
   /** The agent and model the auditor runs on, as the engine resolved them, or as the owner picked. */
   harness: HarnessId;
   model: string;
-  /** The checker's model, on the same agent: it checks each finding against the code. */
-  checkerModel: string;
   /** No model chosen: the engine picks (its `resolved`), and a save keeps it that way. */
   auto: boolean;
-  /** No checker model chosen: the checker runs the auditor's model. */
-  checkerAuto: boolean;
   modelSettings: Record<string, string>;
 }
 
-/** What the engine runs the auditor on, in the picker's terms (`engineChoice`), from its answer. */
+/**
+ * What the engine runs the auditor on, in the picker's terms (`engineChoice`), from its answer. The checker runs the
+ * auditor's own model (the owner, 2026-11-19: "remove the old checker model"): there is no second choice.
+ */
 function engineModels(state: AuditState) {
   const { settings, resolved } = state;
   const auditor = engineChoice(resolved?.agent ?? settings.agent, resolved?.model ?? settings.audit_model);
-  const checkerName = resolved?.checkerModel || settings.coder_model;
   const modelSettings: Record<string, string> = settings.effort ? { effort: settings.effort } : {};
   return {
     harness: auditor.harness,
     model: auditor.model,
-    checkerModel: checkerName ? engineChoice(engineAgent(auditor.harness), checkerName).model : auditor.model,
     auto: settings.audit_model.trim() === "",
-    checkerAuto: settings.coder_model.trim() === "",
     modelSettings,
   };
 }
 
 /**
  * What the model section says: the model the engine runs when nothing is chosen (named only once the engine has
- * resolved it), or the owner's choice, and the checker's.
+ * resolved it), or the owner's choice; the checker runs the same model.
  */
 function modelNote(draft: Draft, engine: AuditState | null): string {
   const name = (id: string) => findModel(id)?.name ?? id;
@@ -106,10 +102,7 @@ function modelNote(draft: Draft, engine: AuditState | null): string {
     : engineAuto
       ? `Automatic: the engine runs ${name(draft.model)}, the top model of the agent you work with in this project (or of the strongest one installed).`
       : "Automatic: the engine picks the model when you save.";
-  const checker = draft.checkerAuto
-    ? "The checker runs the auditor's model."
-    : `The checker runs ${name(draft.checkerModel)}.`;
-  return `${auditor} ${checker} Shared by every project the auditor reviews.`;
+  return `${auditor} The checker runs the same model. Shared by every project the auditor reviews.`;
 }
 
 /**
@@ -124,9 +117,7 @@ function newDraft(defaults: BuiltinDefaults): Draft {
     perFolder: true,
     harness: defaults.harness,
     model: defaults.model,
-    checkerModel: defaults.model,
     auto: true,
-    checkerAuto: true,
     modelSettings: {},
   };
 }
@@ -245,10 +236,11 @@ export function AuditorEditor({
         // A new setup has not read the engine's limit: keep the one set for every project.
         insi_daily_minutes: settings.insi_daily_minutes ?? fresh.insi_daily_minutes,
         source: "cli",
-        // Automatic stays automatic: blank, so the engine keeps picking (`audit::auditor_now`, `checker_model`).
+        // Automatic stays automatic: blank, so the engine keeps picking (`audit::auditor_now`).
         agent: draft.auto ? fresh.agent : engineAgent(draft.harness),
         audit_model: draft.auto ? "" : engineModel(draft.model),
-        coder_model: draft.checkerAuto ? "" : engineModel(draft.checkerModel),
+        // No separate checker model (the owner, 2026-11-19): blank, so the checker runs the auditor's model.
+        coder_model: "",
         effort: draft.modelSettings.effort ?? "",
       });
       recordBuiltinSetup({
@@ -417,29 +409,17 @@ export function AuditorEditor({
             modelSettings={draft.modelSettings}
             project={draft.project}
             label="Auditor"
-            checker={{
-              model: draft.checkerModel,
-              onChange: (checkerModel) => patch({ checkerModel, checkerAuto: false }),
-            }}
-            onChange={(harness, model) =>
-              patch({
-                harness,
-                model,
-                auto: false,
-                // The checker runs on the same agent, so a new agent puts it back on the auditor's model.
-                ...(harness !== draft.harness ? { checkerModel: model, checkerAuto: true } : {}),
-              })
-            }
+            onChange={(harness, model) => patch({ harness, model, auto: false })}
             onSettingsChange={(modelSettings) => patch({ modelSettings })}
           />
         </div>
         <p className="mt-2 px-1 text-[11px] text-content/35">
           {modelNote(draft, engine)}{" "}
-          {!draft.auto || !draft.checkerAuto ? (
+          {!draft.auto ? (
             <button
               type="button"
               className="underline decoration-content/25 underline-offset-2 hover:text-content/60"
-              onClick={() => patch({ auto: true, checkerAuto: true })}
+              onClick={() => patch({ auto: true })}
             >
               Use automatic
             </button>
@@ -497,6 +477,18 @@ export function AuditorEditor({
                 onChange={(insi_daily_minutes) => patchSettings({ insi_daily_minutes })}
               />
             </Row>
+            {settings.insi_research !== null && (
+              <Row
+                label="Research"
+                hint="Off: Insi runs your tests with no model, and uses the auditor's model only to fix a failing check or work on a GitHub issue. On: it also researches the project and proposes new work."
+              >
+                <Switch
+                  label="Insi research"
+                  on={settings.insi_research}
+                  onChange={(insi_research) => patchSettings({ insi_research })}
+                />
+              </Row>
+            )}
             {!isNew && folder !== null && (
               <Row
                 label="Run now"
