@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { resolveSpecModel } from "../../../integrations/harness/core/modelNewest";
-import { runHarnessTextPrompt } from "../../../integrations/harness/core/registry";
+import { canRunHarnessTextPrompt, runHarnessTextPrompt } from "../../../integrations/harness/core/registry";
 import { modelEffortSetting, modelsFor, nativeModelId } from "../../sessions/model/models";
 import { settingsModelPattern } from "../../sessions/model/modelWords";
 import type { HarnessId } from "../../sessions/model/session";
@@ -16,7 +16,15 @@ import {
   type FindingAuthor,
   type ResearchMemory,
 } from "./researchMemory";
-import { LOCAL_READER_NAME, newTally, readTask, type ReadTally, type WebReader } from "./webReader";
+import {
+  LOCAL_READER_NAME,
+  localWebReader,
+  newTally,
+  readTask,
+  webReaderAvailable,
+  type ReadTally,
+  type WebReader,
+} from "./webReader";
 import { MetricsMeter } from "./chatUsage";
 import type { TurnMetrics } from "../../sessions/model/session";
 import { pickedResearchEffort, pickedResearchModel } from "./research/researchSettings";
@@ -35,14 +43,34 @@ import { runCommunityStage, stageLabel, stageWanted, type CommunityStage } from 
  */
 
 /**
- * Providers whose text runner can research: Claude (`--tools WebSearch
- * WebFetch`), Codex (`web_search = "live"`) and agy (its own search_web and
- * read_url). Anywhere else a "worker" would answer from memory, not the web.
+ * Providers whose text runner searches the web itself: Claude (`--tools WebSearch WebFetch`), Codex
+ * (`web_search = "live"`) and agy (its own search_web and read_url). Their workers search and read.
  */
-const RESEARCH_HARNESSES: readonly HarnessId[] = ["claude", "codex", "antigravity"];
+const SEARCHES_ITSELF: readonly HarnessId[] = ["claude", "codex", "antigravity"];
 
+/** Whether `harness`'s own workers search the web; otherwise this machine's web reader does it for them. */
+export function searchesItself(harness: HarnessId): boolean {
+  return SEARCHES_ITSELF.includes(harness);
+}
+
+/**
+ * Research works on every agent that can run a text prompt (the owner, 2026-11-20: "research should work with every
+ * agent, as we have their default settings"): one that searches the web itself researches with its own workers;
+ * any other (Copilot: no web search of its own) plans with its own model while this machine's web reader
+ * (`webReader.ts`, the bundled Inbrowse) searches and reads each task, so no model answers from memory as if it
+ * had searched. Read by the composer (`Composer.tsx`), a session turn (`useSubmitSession.ts`) and /btw.
+ */
 export function canResearch(harness: HarnessId): boolean {
-  return RESEARCH_HARNESSES.includes(harness);
+  return searchesItself(harness) || canRunHarnessTextPrompt(harness);
+}
+
+/** What reads the web for `harness`'s research: the one given, else this machine's reader for an agent with no web search. */
+async function readerFor(harness: HarnessId, given: WebReader | undefined): Promise<WebReader | undefined> {
+  if (given || searchesItself(harness)) return given;
+  if (await webReaderAvailable()) return localWebReader;
+  throw new Error(
+    "This agent has no web search of its own, and this machine's web reader is not installed, so Research cannot search the web. Reinstall Watchman to restore its web reader.",
+  );
 }
 
 /** The most tasks one question is split into. */
@@ -275,11 +303,13 @@ export async function research(opts: {
   const reading = new MetricsMeter();
   const tally = newTally();
   let researched = 0;
+  // The reader that did the web work, once chosen below: the one given, or this machine's for an agent with no search.
+  let reader: WebReader | undefined = opts.reader;
   const usage = (): ResearchUsage => ({
     planning: planning.total,
     reading: reading.total,
-    byReader: !!opts.reader,
-    ...(opts.reader ? { read: tally, tasks: researched } : {}),
+    byReader: !!reader,
+    ...(reader ? { read: tally, tasks: researched } : {}),
   });
   const run = (prompt: string, research: boolean) =>
     runHarnessTextPrompt({
@@ -302,7 +332,8 @@ export async function research(opts: {
   if (!tasks.length) return { worker, findings: [], known, usage: usage() };
 
   let done = 0;
-  const reader = opts.reader;
+  // An agent with no web search of its own plans; this machine's reader searches and reads for it (`canResearch`).
+  reader = await readerFor(opts.harness, opts.reader);
   const researcher = reader ? LOCAL_READER_NAME : worker.name;
   const stage = stageWanted(opts.community) ? opts.community : undefined;
   const labels = stage ? [...tasks, stageLabel(stage.settings)] : tasks;

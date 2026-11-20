@@ -30,6 +30,7 @@ export const TEXT_HARNESSES: HarnessId[] = [
   "grok",
   "opencode",
   "antigravity",
+  "copilot",
 ];
 
 /** The message when no agent in TEXT_HARNESSES is installed. */

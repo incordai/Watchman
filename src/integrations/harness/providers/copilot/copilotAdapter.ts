@@ -13,6 +13,7 @@ import {
   stopCopilotSession,
 } from "./copilot";
 import { refreshCopilotCatalog } from "./copilotCatalog";
+import { runCopilotTextPrompt, stopCopilotTextPrompt } from "./copilotText";
 import { registerHarness, type HarnessAdapter } from "../../core/registry";
 
 /** GitHub Copilot CLI as a harness (`copilot.ts`), registered with the others in `core/register.ts`. */
@@ -27,6 +28,9 @@ export const copilotAdapter: HarnessAdapter = {
   forgetSession: forgetCopilotSession,
   bindSession: bindCopilotSession,
   refreshCatalog: refreshCopilotCatalog,
+  // One-shot text (titles, Chat, Research's planning): `copilotText.ts`.
+  runTextPrompt: runCopilotTextPrompt,
+  stopTextPrompt: stopCopilotTextPrompt,
 };
 
 let registered = false;

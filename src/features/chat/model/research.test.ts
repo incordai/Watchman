@@ -8,7 +8,24 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const run = vi.fn();
 vi.mock("../../../integrations/harness/core/registry", () => ({
   runHarnessTextPrompt: (input: unknown) => run(input),
+  // Every agent here has a text runner but "none" (an agent with no one-shot text at all).
+  canRunHarnessTextPrompt: (harness: string) => harness !== "none",
 }));
+
+// This machine's web reader (webReader.ts), for an agent with no web search of its own (Copilot).
+const readerInstalled = vi.fn();
+const machineSearch = vi.fn();
+vi.mock("./webReader", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./webReader")>();
+  return {
+    ...real,
+    webReaderAvailable: () => readerInstalled(),
+    localWebReader: {
+      search: (query: string) => machineSearch(query),
+      page: async () => "Kyoto hotels near Gion cost about 20,000 yen a night in spring, according to the city guide.",
+    },
+  };
+});
 
 const catalog: Record<string, unknown[]> = {};
 vi.mock("../../sessions/model/models", () => ({
@@ -46,6 +63,8 @@ const effort = (values: string[]) => ({
 
 beforeEach(() => {
   run.mockReset();
+  readerInstalled.mockReset().mockResolvedValue(false);
+  machineSearch.mockReset();
   recallKnown.mockReset().mockResolvedValue([]);
   topicContext.mockReset().mockResolvedValue([]);
   saveFinding.mockReset().mockResolvedValue(undefined);
@@ -186,6 +205,49 @@ describe("research", () => {
     expect(author.taskId).toMatch(/^[0-9a-f-]{36}\/1$/);
     // A chat has no project, so no topics are read.
     expect(topicContext).not.toHaveBeenCalled();
+  });
+
+  // The owner, 2026-11-20: "research should work with every agent". Copilot has no web search of its own (only
+  // web_fetch), so it plans and this machine's web reader searches and reads each task: no model answers from memory.
+  it("researches on an agent with no web search through this machine's reader, its model only planning", async () => {
+    catalog.copilot = [{ id: "copilot:mai-code-2-flash", name: "MAI Code 2 Flash", harness: "copilot" }];
+    readerInstalled.mockResolvedValue(true);
+    machineSearch.mockResolvedValue({
+      engine: "DuckDuckGo",
+      results: [{ title: "Kyoto hotels", url: "https://example.com/kyoto-hotels", snippet: "Kyoto hotels near Gion" }],
+    });
+    run.mockResolvedValueOnce('{"tasks": ["hotels"], "topic": "Kyoto trip"}');
+    const out = await research({
+      ...base,
+      harness: "copilot",
+      pickedModel: "copilot:mai-code-2-flash",
+      signal: new AbortController().signal,
+      onProgress: () => {},
+    });
+    // One model call, the plan; the task went to the reader.
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run.mock.calls[0]![0]).toMatchObject({ harness: "copilot", research: false });
+    expect(machineSearch).toHaveBeenCalledTimes(1);
+    expect(out.usage.byReader).toBe(true);
+  });
+
+  it("says so when an agent with no web search has no reader on this machine, never answering from memory", async () => {
+    catalog.copilot = [{ id: "copilot:mai-code-2-flash", name: "MAI Code 2 Flash", harness: "copilot" }];
+    readerInstalled.mockResolvedValue(false);
+    run.mockResolvedValueOnce('{"tasks": ["hotels"]}');
+    await expect(
+      research({ ...base, harness: "copilot", pickedModel: "copilot:mai-code-2-flash", signal: new AbortController().signal, onProgress: () => {} }),
+    ).rejects.toThrow("has no web search of its own");
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets an agent that searches the web itself research with its own workers", async () => {
+    readerInstalled.mockResolvedValue(true);
+    run.mockResolvedValueOnce('{"tasks": ["hotels"]}').mockResolvedValueOnce("hotel facts");
+    const out = await research({ ...base, signal: new AbortController().signal, onProgress: () => {} });
+    expect(run.mock.calls[1]![0]).toMatchObject({ research: true });
+    expect(machineSearch).not.toHaveBeenCalled();
+    expect(out.usage.byReader).toBe(false);
   });
 
   it("reads the project's topics for a coding turn", async () => {
