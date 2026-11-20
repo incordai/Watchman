@@ -49,6 +49,7 @@ import {
 } from "./panelParts";
 import { projectLabel, type BuiltinDefaults } from "./ProxyEditor";
 import { AuditorChat } from "./ConsoleChat";
+import { InsiChecks, InsiIssues, InsiResearch, useInsiReport } from "./InsiReport";
 import { GithubConnect } from "./GithubConnect";
 import { clearError, reasonText, reportError } from "../../../notifications/model/errorNotices";
 
@@ -88,6 +89,16 @@ function engineModels(state: AuditState) {
     modelSettings,
   };
 }
+
+/** The Auditor page's tabs, in order (the owner, 2026-11-20): what was found first, the settings last. */
+type AuditorView = "findings" | "checks" | "research" | "issues" | "settings";
+const AUDITOR_VIEWS: { id: AuditorView; label: string }[] = [
+  { id: "findings", label: "Findings" },
+  { id: "checks", label: "Insi checks" },
+  { id: "research", label: "Research and development" },
+  { id: "issues", label: "Issues Insi worked" },
+  { id: "settings", label: "Settings" },
+];
 
 /**
  * A new auditor before the engine has answered: the automation defaults, shown only until the engine's own
@@ -137,6 +148,10 @@ export function AuditorEditor({
   const [message, setMessage] = useState<string | null>(null);
   const [insiBusy, setInsiBusy] = useState(false);
   const [insiNote, setInsiNote] = useState<string | null>(null);
+  /** The page's tab: what was found first, the settings last (the owner, 2026-11-20). */
+  const [view, setView] = useState<AuditorView>("findings");
+  // Read again each time a tab is opened, so the latest run always shows.
+  const insi = useInsiReport(folder ?? "", view);
 
   useEffect(() => {
     let alive = true;
@@ -179,6 +194,8 @@ export function AuditorEditor({
   if (!draft || !initial) return <PanelLoading label="Loading the auditor…" />;
 
   const settings = draft.settings;
+  // Research shows only while Insi's research is on (`insi_research`).
+  const pageTabs = AUDITOR_VIEWS.filter((tab) => tab.id !== "research" || settings.insi_research === true);
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
   const canSave = draft.project !== "" && draft.model !== "" && (isNew || dirty);
   const patch = (next: Partial<Draft>) => {
@@ -297,12 +314,6 @@ export function AuditorEditor({
       onPickProject={(path) => patch({ project: path })}
       removeLabel="Stop auditing this project"
       onRemove={isNew ? undefined : () => void remove()}
-      chatLabel="Findings: the auditor and the checker"
-      chat={
-        isNew ? undefined : (
-          <AuditorChat folder={draft.project} harness={draft.harness} model={draft.model} />
-        )
-      }
       actions={
         <>
           <SaveNote message={message} />
@@ -327,6 +338,34 @@ export function AuditorEditor({
         </>
       }
     >
+      {/* THE AUDITOR PAGE'S TABS (the owner, 2026-11-20): what the auditor and Insi found comes first; the settings
+          are last. A new setup has nothing found yet, so it opens on its settings. */}
+      {!isNew ? (
+        <div role="tablist" aria-label="Auditor" className="flex flex-wrap items-center gap-1 text-[12px] text-content/50">
+          {pageTabs.map(({ id, label }) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={view === id}
+              onClick={() => setView(id)}
+              className={`h-7 rounded-md px-2.5 ${view === id ? "bg-selection text-content" : "hover:bg-content/5 hover:text-content"}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {view === "findings" && !isNew ? (
+        <div className="rounded-md border border-content/10">
+          <AuditorChat folder={draft.project} harness={draft.harness} model={draft.model} />
+        </div>
+      ) : null}
+      {view === "checks" && !isNew ? <InsiChecks report={insi.report} problem={insi.problem} /> : null}
+      {view === "research" && !isNew ? <InsiResearch report={insi.report} problem={insi.problem} /> : null}
+      {view === "issues" && !isNew ? <InsiIssues report={insi.report} problem={insi.problem} /> : null}
+      {view === "settings" || isNew ? (
+      <>
       <section>
         <SectionTitle>Triggers</SectionTitle>
         <div className="mt-3 rounded-md border border-content/10">
@@ -484,6 +523,8 @@ export function AuditorEditor({
           </p>
         </section>
       )}
+      </>
+      ) : null}
     </EditorFrame>
   );
 }

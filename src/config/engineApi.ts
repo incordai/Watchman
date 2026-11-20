@@ -274,6 +274,11 @@ export const ENGINE_API = {
     audit: "/v1/memory/settings/audit",
     /** POST {folder}: run Insi on one project now (engine `guard/insi_runner.rs`). */
     insiRun: "/v1/memory/insi/run",
+    /**
+     * GET: Insi's report for one project (engine `insi_runner::report`): the LATEST run's checks (pass or fail),
+     * issues, CI and research, Insi's tasks with their status, its pause and the last run's outcome.
+     */
+    insiReport: (cwd: string) => `/v1/memory/insi/report?cwd=${enc(cwd)}`,
     embed: "/v1/memory/settings/embed",
     /**
      * How many sub-agents one task may run at once (engine `agents/subagent_limit.rs`,

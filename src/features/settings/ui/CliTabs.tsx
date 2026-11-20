@@ -10,7 +10,7 @@ import {
   subscribeHarnessAvailability,
 } from "../../../integrations/harness/core/availability";
 import { HARNESS_TITLE, type HarnessId } from "../../sessions/model/session";
-import { Row, Segmented } from "./settingsControls";
+import { Row } from "./settingsControls";
 
 /*
  * A TAB PER MODEL SOURCE, AS THE ORCHESTRATOR'S SETTINGS HAVE (the owner, 2026-11-20, standing for EVERY model
@@ -62,15 +62,19 @@ export function useInstalledClis(among: readonly HarnessId[] = MODEL_CLIS): Mode
   return [...among, LOCAL_TAB, MANTHAN_TAB];
 }
 
-/** Whether a tab's models can be chosen now: its CLI is installed (Local: always a tab; Manthan: not until its API). */
+/**
+ * Whether a tab's models can be chosen now: its CLI is installed; Local only when the engine says it runs a local
+ * model on this machine (the owner's 8 GB Mac, 2026-11-20: the Local tab listed Incord Mini, which a machine under
+ * 10 GB never gets; a model that is not there is never named); Manthan not until its API is added.
+ */
 export function tabAvailable(tab: ModelTab): boolean {
   if (tab === MANTHAN_TAB) return false;
-  if (tab === LOCAL_TAB) return true;
   return isHarnessAvailable(tab);
 }
 
-/** What a CLI that is not installed says in place of its models. */
+/** What a tab whose models cannot be chosen says in place of them. */
 export function notAvailable(tab: ModelTab): string {
+  if (tab === LOCAL_TAB) return "This machine runs no local model, so none is available here.";
   return `${tabTitle(tab)} is not installed on this machine, so its models are not available. Install it to choose them.`;
 }
 
@@ -124,26 +128,43 @@ export function CliTabsRow({
 }) {
   const anyCli = clis.some((tab) => tab !== LOCAL_TAB && tab !== MANTHAN_TAB && tabAvailable(tab));
   return (
-    <Row
-      id={id}
-      label={label}
-      description={
-        anyCli ? description : `${description} No agent CLI is installed: install Claude Code, Codex, Antigravity, GitHub Copilot or Incode.`
-      }
-    >
+    <>
+      <Row
+        id={id}
+        label={label}
+        description={
+          anyCli ? description : `${description} No agent CLI is installed: install Claude Code, Codex, Antigravity, GitHub Copilot or Incode.`
+        }
+      >
+        {null}
+      </Row>
+      {/* The tabs on a line of their own, each name on one line, wrapping to a second line only when the window is
+          narrow (the owner, 2026-11-20: "keep the company name on one line, more space for the tabs"). A tab whose
+          models cannot be chosen is marked not available. */}
       {shown ? (
-        <Segmented
-          label={label}
-          value={shown}
-          // A CLI that is not installed keeps its tab, marked not available (the owner, 2026-11-20).
-          options={clis.map((tab) => ({
-            value: tab,
-            label: tab === LOCAL_TAB || tab === MANTHAN_TAB || tabAvailable(tab) ? tabTitle(tab) : `${tabTitle(tab)} (not available)`,
-          }))}
-          onChange={onShow}
-          optionIdPrefix={id}
-        />
+        <div role="tablist" aria-label={label} className="flex flex-wrap gap-1 px-1 pb-2">
+          {clis.map((tab) => {
+            const available = tab === MANTHAN_TAB || tabAvailable(tab);
+            return (
+              <button
+                key={tab}
+                id={`${id}-${tab}`}
+                type="button"
+                role="tab"
+                aria-selected={tab === shown}
+                onClick={() => onShow(tab)}
+                className={`whitespace-nowrap rounded-md border px-3 py-1 text-[12px] ${
+                  tab === shown
+                    ? "border-content/25 bg-selection text-content"
+                    : "border-content/10 text-content/65 hover:bg-content/5 hover:text-content"
+                } ${available ? "" : "opacity-60"}`}
+              >
+                {available ? tabTitle(tab) : `${tabTitle(tab)} (not available)`}
+              </button>
+            );
+          })}
+        </div>
       ) : null}
-    </Row>
+    </>
   );
 }
