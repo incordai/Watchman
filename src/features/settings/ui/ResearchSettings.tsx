@@ -20,7 +20,6 @@ import { modelsFor } from "../../sessions/model/models";
 import { HARNESS_TITLE, type HarnessId } from "../../sessions/model/session";
 import {
   CliTabsRow,
-  LOCAL_EFFORTS,
   LOCAL_TAB,
   MANTHAN_PENDING,
   MANTHAN_TAB,
@@ -31,7 +30,7 @@ import {
   useInstalledClis,
   useShownCli,
 } from "./CliTabs";
-import { jobEffortOptions } from "./JobModelRow";
+import { BackgroundEffortSelect } from "./JobModelRow";
 import { ResearchConnectors } from "./ResearchConnectors";
 import { ResearchKeys } from "./ResearchKeys";
 import { ResearchWebSearch, syncResearch, webWindowNote } from "./ResearchWebSearch";
@@ -87,11 +86,8 @@ export function ResearchSettingsPage() {
   const provider = tab && tab !== MANTHAN_TAB ? tab : null;
   // A provider whose models aren't listed yet offers its default only; the local tab is empty with no local model.
   const models = provider ? modelsFor(provider) : [];
-  const efforts = provider === LOCAL_TAB
-    ? [{ value: "default", label: "Model default" }, ...LOCAL_EFFORTS]
-    : provider
-      ? jobEffortOptions(provider, settings.models[provider] ?? "", settings.efforts[provider] ?? "")
-      : [];
+  // The model picked, or none when research runs on its default (`AUTO_MODEL`), for the levels the effort picker offers.
+  const pickedModel = provider && settings.models[provider] !== AUTO_MODEL ? (settings.models[provider] ?? "") : "";
   return (
     <>
       <Group
@@ -132,14 +128,15 @@ export function ResearchSettingsPage() {
               ]}
               onChange={(value) => save({ ...settings, models: { ...settings.models, [provider]: value } })}
             />
-            <Select
+            <BackgroundEffortSelect
               label={`${HARNESS_TITLE[provider]} research effort`}
-              value={settings.efforts[provider] || "default"}
-              options={efforts}
-              onChange={(value) => {
+              harness={provider}
+              modelId={pickedModel}
+              saved={settings.efforts[provider] ?? ""}
+              onChange={(effort) => {
                 const next = { ...settings.efforts };
-                if (value === "default") delete next[provider];
-                else next[provider] = value;
+                if (!effort) delete next[provider];
+                else next[provider] = effort;
                 save({ ...settings, efforts: next });
               }}
             />

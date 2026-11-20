@@ -159,7 +159,8 @@ describe("the clip → sound table", () => {
     // SPEC CHANGED 2026-11-19 by the owner (his new pack, no furniture): desk_sleepy gave way to
     // floor_hug_knees, and wave and cheer joined the greeting and the success, 25 → 27. The talking
     // gestures and the laptop's one-shots are silent (gestures.ts `SILENT_GESTURES`): no sentence.
-    expect(Object.keys(CLIP_SOUNDS)).toHaveLength(27);
+    // SPEC CHANGED 2026-11-20 by the owner: his second pack's 22 gesture clips joined the table (27 → 49).
+    expect(Object.keys(CLIP_SOUNDS)).toHaveLength(49);
     // The owner, 2026-11-07: plain sentences, never a drawn-out sound or a laugh the speech model can't say.
     for (const [clip, sound] of Object.entries(CLIP_SOUNDS)) {
       expect(sound.say.trim(), clip).not.toBe("");

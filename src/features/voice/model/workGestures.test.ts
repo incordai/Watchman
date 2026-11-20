@@ -34,8 +34,11 @@ describe("every clip Watchman ships", () => {
   // walk is not shipped: the walks in and off already move her. Work loops, the listening and talking
   // loops and the silent gestures are chosen by what she is doing, so only a clip that plays as a
   // gesture with its sentence (GESTURE_CLIPS) needs a sound.
-  it("is the 50 the owner counted", () => {
-    expect(shipped).toHaveLength(50);
+  // SPEC CHANGED 2026-11-20 by the owner: his second pack adds 31 clips (50 → 81), mixed in with the older
+  // ones by what each means (gestures.ts, gestureTone.ts, here). Its in-place WalkLoop is not shipped, as
+  // the first pack's was not.
+  it("is the 81 the owner counted", () => {
+    expect(shipped).toHaveLength(81);
   });
 
   it.each(shipped)("%s has a moment to play in, and a sound when it plays as a gesture", (clip) => {
@@ -55,6 +58,17 @@ describe("every clip Watchman ships", () => {
       "laptop_take_out",
       "laugh_big",
       "laugh_small",
+      // The 2026-11-20 pack's idle poses and fidgets, its thinking poses and its talking poses.
+      "posing_cute",
+      "posing_desperate_for_attention",
+      "posing_for_attention",
+      "relax_pose",
+      "showing_affection",
+      "sitting_down_showing_affection",
+      "sitting_down_showing_affection_legs_cross",
+      "sitting_on_floor_looking_at_you",
+      "something_got_stuck_in_left_leg",
+      "something_got_stuck_in_right_leg",
       "talk_base",
       "talk_beat",
       "talk_count",
@@ -66,13 +80,26 @@ describe("every clip Watchman ships", () => {
       "talk_self",
       "talk_shrug",
       "talk_think",
+      "talking_hand_posing_up",
+      "talking_hands_behind_head_pose",
+      "talking_important_stuff_pose",
+      "talking_leaning_down_hand_on_leg_pose",
+      "talking_leaning_down_pose",
+      "talking_one_hand_behind_head_pose",
+      "talking_playing_with_hairs_pose",
+      "talking_shy_pose",
+      "talking_with_grace_pose",
       // The standing thinking clips: no longer the loop of a kind of work (the pack's are), still
       // the thinking loop when no kind of work has its own (vrmClips.ts `rotationPool`).
       "thinking",
+      "thinking_casualty_pose",
+      "thinking_deep_pose",
       "thinking_left_hand",
+      "thinking_what_to_tell_pose",
       "waiting",
       "walk_in_from_left",
       "walk_in_from_right",
+      "wating_for_reply",
     ]);
   });
 
@@ -159,7 +186,18 @@ describe("how often it gestures", () => {
     expect(pick("long_work_done", 2)).toBe("victory");
     // SPEC CHANGED 2026-11-11 (the owner's pack): the stretch and yawn joined the end of a long turn.
     expect(pick("long_work_done", 3)).toBe("stretch_yawn");
-    expect(pick("long_work_done", 4)).toBe("cheer_jump");
+    // SPEC CHANGED 2026-11-20 (the owner's second pack): the victory with both hands joined it.
+    expect(pick("long_work_done", 4)).toBe("victory_with_both_hands");
+    expect(pick("long_work_done", 5)).toBe("cheer_jump");
+  });
+
+  it("mixes the second pack's clips in with the older ones of a moment, none left out", () => {
+    expect(WORK_CLIPS.tests_passed).toEqual(["clap", "victory", "victory_with_one_hand"]);
+    expect(WORK_CLIPS.tests_failed).toEqual(["shake_no", "made_a_mistake_pose"]);
+    expect(WORK_CLIPS.asks_owner).toContain("asking_you_your_decision");
+    expect(WORK_CLIPS.owner_answered).toEqual(["nod_yes", "replying_with_ok"]);
+    expect(WORK_CLIPS.very_long_work_done).toEqual(["dance_groove", "dancing", "happy_pose", "ex_happy"]);
+    expect(WORK_CLIPS.turn_failed).toEqual(["shrug", "asking_for_forgiveness"]);
   });
 
   it("holds ordinary work to one gesture a while, so a run of edits isn't a fit", () => {

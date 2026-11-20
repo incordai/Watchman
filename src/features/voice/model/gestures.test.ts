@@ -3,11 +3,13 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
+import { readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   GESTURE_CLIPS,
   IDLE_STAGES,
   MOMENT_CLIPS,
+  TALK_GESTURES,
   clipsByName,
   clipsForMoment,
   idleStage,
@@ -27,6 +29,12 @@ const OWNER_CLIPS = [
   // The owner's pack (2026-11-19, no furniture): resting on the floor is the last idle stage, and
   // its wave and cheer join the greeting and the success.
   "floor_hug_knees", "wave", "cheer",
+  // The owner's pack of 2026-11-20, mixed in with the older clips by what each means.
+  "replying_with_ok", "thinking_casualty_pose", "thinking_deep_pose", "thinking_what_to_tell_pose", "wating_for_reply",
+  "victory_with_both_hands", "victory_with_one_hand", "happy_pose", "ex_happy", "asking_for_forgiveness",
+  "made_a_mistake_pose", "asking_you_your_decision", "relax_pose", "posing_cute", "posing_desperate_for_attention",
+  "posing_for_attention", "something_got_stuck_in_left_leg", "something_got_stuck_in_right_leg", "showing_affection",
+  "sitting_down_showing_affection", "sitting_down_showing_affection_legs_cross", "sitting_on_floor_looking_at_you",
 ];
 const owned = clipsByName(OWNER_CLIPS.map((name) => `C:/clips/${name}.vrma`));
 
@@ -48,6 +56,13 @@ describe("the moment a spoken reply calls for", () => {
     ["Hehe, that's cute.", "giggle"],
     ["It made me giggle.", "giggle"],
     ["Here is how the parser reads a line.", null],
+    // The owner's 2026-11-20 pack: an apology and a question for his decision.
+    ["Sorry, that was my mistake.", "apologize"],
+    ["I apologize, I made a mistake in the config.", "apologize"],
+    ["Sorry, I can't push to main.", "apologize"],
+    ["Do you want me to run the tests?", "ask"],
+    ["That is your decision to make.", "ask"],
+    ["Yes. Should I go on?", "agree"],
   ];
   for (const [said, moment] of cases) {
     it(`"${said}" → ${moment ?? "the automatic animations"}`, () => {
@@ -122,13 +137,26 @@ describe("the gesture played for a moment", () => {
 
 describe("the idle stages", () => {
   // SPEC CHANGED 2026-11-19 by the owner (his pack, no desk): after the dance, a long quiet ends resting on the floor.
+  // SPEC CHANGED 2026-11-20 by the owner (his new pack, mixed in): each stage also plays the new idle clips,
+  // the old one first and the others in turn with it.
   it("go waiting, relaxed, bored, a dance, then resting on the floor, by how long nothing happened", () => {
     expect(idleStage(5_000)).toBe(null);
-    expect(IDLE_STAGES[idleStage(20_000)!]!.clips).toEqual(["waiting"]);
-    expect(IDLE_STAGES[idleStage(60_000)!]!.clips).toEqual(["idle_relaxed"]);
-    expect(IDLE_STAGES[idleStage(100_000)!]!.clips).toEqual(["bored"]);
+    expect(IDLE_STAGES[idleStage(20_000)!]!.clips).toEqual(["waiting", "wating_for_reply"]);
+    expect(IDLE_STAGES[idleStage(60_000)!]!.clips).toEqual(["idle_relaxed", "relax_pose"]);
+    expect(IDLE_STAGES[idleStage(100_000)!]!.clips[0]).toBe("bored");
     expect(IDLE_STAGES[idleStage(200_000)!]!.clips).toContain("dancing");
-    expect(IDLE_STAGES[idleStage(10 * 60_000)!]!.clips).toEqual(["floor_hug_knees"]);
+    expect(IDLE_STAGES[idleStage(10 * 60_000)!]!.clips[0]).toBe("floor_hug_knees");
+  });
+
+  it("mix the new fidgets, poses and sitting clips in with the old ones of their stage", () => {
+    const stage = (quiet: number) => IDLE_STAGES[idleStage(quiet)!]!.clips;
+    for (const clip of ["something_got_stuck_in_left_leg", "something_got_stuck_in_right_leg", "posing_cute", "posing_for_attention", "posing_desperate_for_attention"]) {
+      expect(stage(100_000), clip).toContain(clip);
+    }
+    expect(stage(200_000)).toContain("showing_affection");
+    for (const clip of ["sitting_down_showing_affection", "sitting_down_showing_affection_legs_cross", "sitting_on_floor_looking_at_you"]) {
+      expect(stage(10 * 60_000), clip).toContain(clip);
+    }
   });
 });
 
@@ -156,9 +184,26 @@ describe("every clip has its moment", () => {
   }
 
   // SPEC CHANGED 2026-11-19 by the owner: his new pack drops desk_sleepy for floor_hug_knees and adds wave and cheer (25 → 27).
-  it("all 27 of the owner's gesture clips are in the tables, and nothing else", () => {
-    expect(OWNER_CLIPS).toHaveLength(27);
+  // SPEC CHANGED 2026-11-20 by the owner: his pack of 22 more gesture clips is mixed in with the older ones (27 → 49).
+  it("all 49 of the owner's gesture clips are in the tables, and nothing else", () => {
+    expect(OWNER_CLIPS).toHaveLength(49);
     expect([...GESTURE_CLIPS].sort()).toEqual([...OWNER_CLIPS].sort());
+  });
+
+  it("mixes the new clips in with the old ones of each moment, never in place of them", () => {
+    expect(MOMENT_CLIPS.agree).toEqual(["nod_yes", "replying_with_ok"]);
+    expect(MOMENT_CLIPS.working).toEqual(expect.arrayContaining(["thinking", "thinking_left_hand", "waiting", "thinking_casualty_pose", "thinking_deep_pose", "thinking_what_to_tell_pose", "wating_for_reply"]));
+    expect(MOMENT_CLIPS.success).toEqual(expect.arrayContaining(["victory", "cheer_jump", "victory_with_both_hands", "victory_with_one_hand"]));
+    expect(MOMENT_CLIPS.celebrate).toEqual(["dance_groove", "dancing", "happy_pose", "ex_happy"]);
+    expect(MOMENT_CLIPS.apologize).toEqual(["asking_for_forgiveness", "made_a_mistake_pose"]);
+    expect(MOMENT_CLIPS.ask).toEqual(["asking_you_your_decision"]);
+  });
+
+  it("every clip the tables name is a file Watchman ships, and the talking gestures too", () => {
+    const shipped = new Set(readdirSync("src-tauri/resources/voice/clips").map((file) => file.replace(/\.vrma$/, "")));
+    for (const clip of [...GESTURE_CLIPS, ...TALK_GESTURES]) expect(shipped.has(clip), clip).toBe(true);
+    expect(TALK_GESTURES).toEqual(expect.arrayContaining(["talk_explain", "talking_shy_pose", "talking_with_grace_pose"]));
+    expect(TALK_GESTURES.filter((clip) => clip.startsWith("talking_"))).toHaveLength(9);
   });
 
   it("big laughs play laugh_big and light ones laugh_small; with only one of them, it covers both", () => {
@@ -178,7 +223,7 @@ describe("every clip has its moment", () => {
 
   it("each moment the reply words name is in the clip table", () => {
     const said = [
-      "hello", "yes", "no", "not sure", "done", "congratulations", "goodbye", "haha", "hehe",
+      "hello", "yes", "no", "not sure", "done", "congratulations", "goodbye", "haha", "hehe", "sorry", "should I",
     ].map(momentForReply);
     expect(new Set(said)).toEqual(new Set(Object.keys(MOMENT_CLIPS).filter((m) => m !== "arrive" && m !== "working")));
     for (const moment of said) expect(MOMENT_CLIPS[moment!]).toBeDefined();

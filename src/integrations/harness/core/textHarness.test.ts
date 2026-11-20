@@ -12,6 +12,7 @@ import {
 import {
   BACKGROUND_MODEL_CHANGE_EVENT,
   loadBackgroundModel,
+  saveBackgroundEffortFor,
   saveBackgroundModel,
   saveBackgroundModelFor,
   titleFallbackModel,
@@ -163,7 +164,9 @@ describe("the title job's default model is the local Mini LLM", () => {
     setHarnessAvailability({ ...INSTALLED, local: true });
     registerHarness(mini());
     const target = backgroundTitleTarget("claude", "work");
-    expect(target).toEqual({ harness: "local", model: "incord-mini", byDefault: true, providerAccountId: undefined });
+    // SPEC CHANGED (owner 2026-11-20: every model setting has an effort, and a background job defaults to the lowest):
+    // the title's Mini runs at low, which is no thinking.
+    expect(target).toEqual({ harness: "local", model: "incord-mini", byDefault: true, providerAccountId: undefined, modelSettings: { effort: "low" } });
     const { generateHarnessTitle } = await import("./registry");
     const run = (t: TitleTarget) =>
       generateHarnessTitle(t.harness, { sessionId: "s", cwd: "/repo", message: "hi", model: t.model });
@@ -474,5 +477,62 @@ describe("background text without an agent's credit", () => {
     });
     expect(await generateCommitMessage("/w/repo", "codex")).toBe("Fix the login redirect");
     expect(await generatePrContent("/w/repo", "codex")).toMatchObject({ body: "Stops the loop." });
+  });
+});
+
+// SPEC CHANGED (owner 2026-11-20: every model setting has model and effort; a background job runs at the LOWEST effort
+// unless one is chosen in Settings › Agents): the effort rides with the agent and model to every background job.
+describe("background jobs' effort", () => {
+  const efforts = (id: string, values: string[]) => ({
+    id,
+    label: "Effort",
+    kind: "select" as const,
+    value: values[values.length - 1]!,
+    options: values.map((value) => ({ value, label: value })),
+  });
+  const seen: { job: string; model?: string; modelSettings?: Record<string, string> }[] = [];
+
+  beforeEach(() => {
+    seen.length = 0;
+    setHarnessModels("claude", [
+      { id: "claude:haiku", nativeId: "haiku", harness: "claude", name: "Haiku", settings: [efforts("effort", ["low", "medium", "high"])] },
+    ]);
+    setHarnessModels("codex", [
+      { id: "codex-luna", nativeId: "gpt-6-luna", harness: "codex", name: "Luna", settings: [efforts("reasoningEffort", ["high", "medium", "low"])] },
+    ]);
+    for (const id of ["claude", "codex"] as const) {
+      registerHarness({
+        ...agent(id),
+        async generateCommitMessage(_cwd, _signal, model, modelSettings) {
+          seen.push({ job: `${id}:commit`, model, modelSettings });
+          return "Fix the login redirect";
+        },
+        async generatePrContent(_cwd, model, modelSettings) {
+          seen.push({ job: `${id}:pr`, model, modelSettings });
+          return { title: "Fix", body: "", base: "main", head: "mc/fix" };
+        },
+      });
+    }
+  });
+
+  it("is LOW for each CLI when none is saved, with its model or its quick model", async () => {
+    expect(pickBackgroundText("claude")).toEqual({ harness: "claude", modelSettings: { effort: "low" } });
+    saveBackgroundModelFor("codex", "codex-luna");
+    expect(pickBackgroundText("codex")).toEqual({ harness: "codex", model: "gpt-6-luna", modelSettings: { reasoningEffort: "low" } });
+    await generateCommitMessage("/repo", "claude");
+    await generatePrContent("/repo", "codex");
+    expect(seen).toEqual([
+      { job: "claude:commit", model: undefined, modelSettings: { effort: "low" } },
+      { job: "codex:pr", model: "gpt-6-luna", modelSettings: { reasoningEffort: "low" } },
+    ]);
+  });
+
+  it("is the effort saved for that CLI, and the session title gets it too", async () => {
+    saveBackgroundModelFor("codex", "codex-luna");
+    saveBackgroundEffortFor("codex", "high");
+    saveBackgroundEffortFor("claude", "medium");
+    expect(backgroundTitleTarget("codex")).toMatchObject({ harness: "codex", model: "gpt-6-luna", modelSettings: { reasoningEffort: "high" } });
+    await generateCommitMessage("/repo", "claude");
+    expect(seen[0]).toEqual({ job: "claude:commit", model: undefined, modelSettings: { effort: "medium" } });
   });
 });

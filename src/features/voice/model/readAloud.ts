@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { runHarnessTextPrompt } from "../../../integrations/harness/core/registry";
+import { backgroundModelSettings } from "../../../integrations/harness/core/backgroundEffort";
 import { pickTextHarness } from "../../../integrations/harness/core/textHarness";
 import { HARNESS_TITLE, type HarnessId, type ToolPreview } from "../../sessions/model/session";
 import { loadProfile, profileSnapshot } from "../../profile/model/userProfile";
@@ -264,6 +265,8 @@ export async function readReplyAloud(input: {
             runHarnessTextPrompt({
               harness: summarizer,
               cwd: input.cwd,
+              // At the lowest effort unless the owner chose one in Settings › Agents (2026-11-20: a background job).
+              modelSettings: backgroundModelSettings(summarizer),
               prompt,
               intent: "plan",
               timeoutMs: SUMMARY_TIMEOUT_MS,

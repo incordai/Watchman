@@ -118,7 +118,7 @@ export function subscribeBackgroundModel(onStoreChange: () => void) {
 /** The saved choice as one string, so `useSyncExternalStore` sees a stable snapshot. */
 export function backgroundModelSnapshot(): string {
   const value = loadBackgroundModel();
-  return `${value ? `${value.harness}\n${value.model}` : ""}\n${JSON.stringify(loadBackgroundModels())}`;
+  return `${value ? `${value.harness}\n${value.model}` : ""}\n${JSON.stringify(loadBackgroundModels())}\n${JSON.stringify(loadBackgroundEfforts())}`;
 }
 
 /*
@@ -137,7 +137,8 @@ export function loadBackgroundModels(): Partial<Record<HarnessId, string>> {
     const value: unknown = raw ? JSON.parse(raw) : {};
     if (value && typeof value === "object") {
       for (const [harness, model] of Object.entries(value as Record<string, unknown>)) {
-        const known = HARNESSES.find((id) => id === harness);
+        // Local, this machine's own model, keeps its own choice like every CLI tab (the owner, 2026-11-20).
+        const known = HARNESSES.find((id) => id === harness) ?? CHAT_ONLY_HARNESSES.find((id) => id === harness);
         if (known && typeof model === "string" && model.trim()) out[known] = model.trim();
       }
     }
@@ -164,6 +165,51 @@ export function saveBackgroundModelFor(harness: HarnessId, model: string | null)
     // The single choice from before is now this agent's entry (or cleared with it): never read twice.
     const legacy = loadBackgroundModel();
     if (legacy?.harness === harness) localStorage.removeItem(BACKGROUND_MODEL_KEY);
+  } catch {
+    // private mode / quota: the choice lasts until the window closes
+  }
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(BACKGROUND_MODEL_CHANGE_EVENT));
+}
+
+/*
+ * EACH CLI'S OWN BACKGROUND EFFORT (the owner, 2026-11-20: every model setting has a model AND an effort, as the
+ * orchestrator's; every background job defaults to the LOWEST effort the CLI takes). Kept beside the model, by agent id,
+ * on this machine. An agent with none saved (every value saved before effort existed) runs the lowest effort its model
+ * offers: `integrations/harness/core/backgroundEffort.ts` backgroundEffortFor does that reading and is what
+ * `textHarness.ts` hands each CLI's text runner.
+ */
+const BACKGROUND_EFFORTS_KEY = "watchman.backgroundEfforts";
+
+/** Each agent's chosen background effort (one plain word, as the CLIs name them), by agent; an agent left out runs the lowest. */
+export function loadBackgroundEfforts(): Partial<Record<HarnessId, string>> {
+  const out: Partial<Record<HarnessId, string>> = {};
+  try {
+    const raw = localStorage.getItem(BACKGROUND_EFFORTS_KEY);
+    const value: unknown = raw ? JSON.parse(raw) : {};
+    if (value && typeof value === "object") {
+      for (const [harness, effort] of Object.entries(value as Record<string, unknown>)) {
+        const known = HARNESSES.find((id) => id === harness) ?? CHAT_ONLY_HARNESSES.find((id) => id === harness);
+        if (known && typeof effort === "string" && /^[a-z]{2,16}$/.test(effort.trim())) out[known] = effort.trim();
+      }
+    }
+  } catch {
+    // No storage, or a value another version wrote: no agent has a choice.
+  }
+  return out;
+}
+
+/** The background effort chosen for `harness`, or undefined for the lowest its model offers. */
+export function savedBackgroundEffort(harness: HarnessId): string | undefined {
+  return loadBackgroundEfforts()[harness];
+}
+
+/** Save `harness`'s background effort (`null`: the lowest again) and tell subscribers. */
+export function saveBackgroundEffortFor(harness: HarnessId, effort: string | null): void {
+  const next = loadBackgroundEfforts();
+  if (effort?.trim()) next[harness] = effort.trim();
+  else delete next[harness];
+  try {
+    localStorage.setItem(BACKGROUND_EFFORTS_KEY, JSON.stringify(next));
   } catch {
     // private mode / quota: the choice lasts until the window closes
   }

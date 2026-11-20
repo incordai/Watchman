@@ -832,6 +832,7 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
                   message: titleMessage,
                   providerAccountId: target.providerAccountId,
                   model: target.model,
+                  modelSettings: target.modelSettings,
                 }),
             )
           : Promise.resolve(null);
@@ -977,6 +978,7 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
                 workCwd,
                 branchMessage,
                 branchText.model,
+                branchText.modelSettings,
               )
             : Promise.resolve(null)
           )

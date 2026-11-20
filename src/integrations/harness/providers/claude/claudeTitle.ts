@@ -24,12 +24,14 @@ export async function generateClaudeSessionTitle(input: {
   message: string;
   providerAccountId?: string;
   model?: string;
+  modelSettings?: Record<string, string>;
 }): Promise<GeneratedSessionTitle | null> {
   try {
     const output = await runClaudeTextPrompt({
       cwd: input.cwd,
       providerAccountId: input.providerAccountId,
       model: input.model,
+      modelSettings: input.modelSettings,
       prompt: buildThreadTitlePrompt(input.message),
       timeoutMs: TITLE_TIMEOUT_MS,
       noTools: true,

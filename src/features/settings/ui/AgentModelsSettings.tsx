@@ -5,6 +5,7 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { ENGINE_API } from "../../../config/engineApi";
+import { backgroundEffortFor } from "../../../integrations/harness/core/backgroundEffort";
 import { refreshHarnessCatalogs } from "../../../integrations/harness/core/registry";
 import { engineAgent } from "../../automations/model/builtinSetups";
 import { engineJson } from "../../memory/model/memoryEngine";
@@ -13,12 +14,13 @@ import { HARNESS_TITLE, type HarnessId } from "../../sessions/model/session";
 import {
   backgroundModelFor,
   backgroundModelSnapshot,
+  saveBackgroundEffortFor,
   saveBackgroundModelFor,
+  savedBackgroundEffort,
   subscribeBackgroundModel,
 } from "../model/backgroundModel";
 import {
   CliTabsRow,
-  LOCAL_EFFORTS,
   LOCAL_TAB,
   MANTHAN_PENDING,
   MANTHAN_TAB,
@@ -28,7 +30,7 @@ import {
   useInstalledClis,
   useShownCli,
 } from "./CliTabs";
-import { jobEffortOptions } from "./JobModelRow";
+import { BackgroundEffortSelect } from "./JobModelRow";
 import { Group, Row, Select } from "./settingsControls";
 
 /*
@@ -37,8 +39,9 @@ import { Group, Row, Select } from "./settingsControls";
  * on the CLI the user works with (the project's agent, else the one installed) and takes that CLI's choice here; a CLI
  * with none runs the job's own default. The main choice is here, not in each job's own panel.
  *   - Background jobs: Watchman's session titles, branch names, commit and PR text, kept on this machine
- *     (`backgroundModel.ts` backgroundModelFor, read by `textHarness.ts` pickBackgroundText). A model only: those
- *     jobs' generators take no effort.
+ *     (`backgroundModel.ts` backgroundModelFor and savedBackgroundEffort, read by `textHarness.ts` pickBackgroundText).
+ *     SPEC CHANGED (owner 2026-11-20: every model setting has model and effort; a background job defaults to the
+ *     LOWEST effort): each also has the effort picker, and the effort reaches the CLI (`backgroundEffort.ts`).
  *   - Titles and prompt reader, Auditor and Insi, Proxy: the engine's jobs, kept by the engine (`settings::AgentModels`,
  *     `/v1/memory/settings/agent-models`; read by Inmem `title_job`, `audit::auditor_run_in`, `proxy::make_synth`).
  * The engine keys a CLI by its own name (`engineAgent`: Antigravity is `agy`) and keeps the CLI's own model id.
@@ -102,17 +105,13 @@ function EngineJobRow({
   const chosen = models[job][agent] ?? { model: "", effort: "" };
   const list = modelsFor(cli);
   const listed = list.find((model) => cliId(model) === chosen.model);
-  // The local model thinks more or less by its effort (`LOCAL_EFFORTS`); a CLI's model offers its own levels.
-  const efforts =
-    cli === LOCAL_TAB
-      ? [{ value: DEFAULT, label: "Model default" }, ...LOCAL_EFFORTS]
-      : jobEffortOptions(cli, listed?.id ?? "", chosen.effort);
   const note = cli === LOCAL_TAB && list.length === 0 ? " No local model is installed on this machine yet." : "";
   // A CLI that is not installed keeps its tab and says its models are not available (the owner, 2026-11-20).
   if (!tabAvailable(cli)) {
     return (
       <Row id={`job-model-${job}`} label={label} description={`${description} ${notAvailable(cli)}`}>
         <Select label={`${label} model on ${HARNESS_TITLE[cli]}`} value="default" options={NOT_AVAILABLE_OPTIONS} onChange={() => undefined} />
+        <Select label={`${label} effort on ${HARNESS_TITLE[cli]}`} value="default" options={NOT_AVAILABLE_OPTIONS} onChange={() => undefined} />
       </Row>
     );
   }
@@ -127,13 +126,19 @@ function EngineJobRow({
           ...list.map((model) => ({ value: cliId(model), label: model.name })),
           ...(chosen.model && !listed ? [{ value: chosen.model, label: chosen.model }] : []),
         ]}
-        onChange={(value) => onSave(job, agent, { model: value === DEFAULT ? "" : value, effort: chosen.effort })}
+        onChange={(value) => {
+          const model = value === DEFAULT ? "" : value;
+          // The effort stays when the new model offers it, else the lowest it offers (a job runs at the lowest).
+          const catalogId = list.find((entry) => cliId(entry) === model)?.id;
+          onSave(job, agent, { model, effort: backgroundEffortFor(cli, catalogId, chosen.effort || null) ?? "" });
+        }}
       />
-      <Select
+      <BackgroundEffortSelect
         label={`${label} effort on ${HARNESS_TITLE[cli]}`}
-        value={chosen.effort || DEFAULT}
-        options={efforts}
-        onChange={(value) => onSave(job, agent, { model: chosen.model, effort: value === DEFAULT ? "" : value })}
+        harness={cli}
+        modelId={listed?.id ?? ""}
+        saved={chosen.effort}
+        onChange={(effort) => onSave(job, agent, { model: chosen.model, effort })}
       />
     </Row>
   );
@@ -144,6 +149,7 @@ function useEngineAgentModels(): {
   models: AgentModels | null;
   problem: string | null;
   saveEngine: (job: EngineJob, agent: string, next: ModelEffort) => void;
+  replaceEngine: (sent: AgentModels) => void;
 } {
   const [models, setModels] = useState<AgentModels | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -157,16 +163,42 @@ function useEngineAgentModels(): {
       alive = false;
     };
   }, []);
-  const saveEngine = (job: EngineJob, agent: string, next: ModelEffort) => {
-    const current = models ?? EMPTY;
-    const sent: AgentModels = { ...current, [job]: { ...current[job], [agent]: next } };
+  const replaceEngine = (sent: AgentModels) => {
     setModels(sent);
     engineJson(ENGINE_API.settings.agentModels, { json: sent }).then(
       (saved) => setModels(readModels(saved)),
       (error: unknown) => setProblem(error instanceof Error ? error.message : String(error)),
     );
   };
-  return { models, problem, saveEngine };
+  const saveEngine = (job: EngineJob, agent: string, next: ModelEffort) => {
+    const current = models ?? EMPTY;
+    replaceEngine({ ...current, [job]: { ...current[job], [agent]: next } });
+  };
+  return { models, problem, saveEngine, replaceEngine };
+}
+
+/**
+ * The engine's job models with every installed CLI's empty effort filled with the LOWEST its model offers (the owner,
+ * 2026-11-20: every background job defaults to the lowest effort; the engine runs the model's own default when none is
+ * kept, so the default is written once). An effort already kept is never changed; a CLI whose model takes none (Copilot's
+ * Auto) keeps none. Returns `models` itself when nothing was missing. Called by `AgentModelsSettings` when the lists load.
+ */
+export function withLowEfforts(models: AgentModels, clis: readonly HarnessId[]): AgentModels {
+  let changed = false;
+  const next: AgentModels = { titles: { ...models.titles }, auditor: { ...models.auditor }, proxy: { ...models.proxy } };
+  for (const job of ["titles", "auditor", "proxy"] as const) {
+    for (const cli of clis) {
+      const agent = engineAgent(cli);
+      const entry = next[job][agent] ?? { model: "", effort: "" };
+      if (entry.effort) continue;
+      const catalogId = modelsFor(cli).find((model) => cliId(model) === entry.model)?.id;
+      const level = backgroundEffortFor(cli, catalogId, null);
+      if (!level) continue;
+      next[job][agent] = { model: entry.model, effort: level };
+      changed = true;
+    }
+  }
+  return changed ? next : models;
 }
 
 /**
@@ -208,12 +240,24 @@ export function AgentModelsSettings() {
   const [tab, showTab] = useShownCli("job-models", tabs);
   // Manthan's tab has no models until its API is added; every other tab is an agent.
   const cli = tab && tab !== MANTHAN_TAB ? tab : null;
-  const { models, problem, saveEngine } = useEngineAgentModels();
+  const { models, problem, saveEngine, replaceEngine } = useEngineAgentModels();
   useEffect(() => {
     if (cli) void refreshHarnessCatalogs([cli]);
   }, [cli]);
+  // Every installed CLI's engine job runs at the lowest effort unless one is kept: written once, as the catalogs arrive.
+  const catalogs = useSyncExternalStore(subscribeModels, getModelSnapshot, getModelSnapshot);
+  const installedClis = tabs.filter((entry): entry is HarnessId => entry !== MANTHAN_TAB && tabAvailable(entry));
+  const installedKey = installedClis.join(",");
+  useEffect(() => {
+    if (!models) return;
+    const filled = withLowEfforts(models, installedKey ? (installedKey.split(",") as HarnessId[]) : []);
+    if (filled !== models) replaceEngine(filled);
+    // `replaceEngine` is new each render; the lists, the catalogs and the installed CLIs are what can change the result.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [models, catalogs, installedKey]);
 
   const background = cli ? backgroundModelFor(cli) : undefined;
+  const backgroundEffort = cli ? savedBackgroundEffort(cli) : undefined;
   const backgroundList = cli ? modelsFor(cli) : [];
   return (
     <Group
@@ -241,19 +285,31 @@ export function AgentModelsSettings() {
             description="Session titles, branch names, commit messages and pull request text."
           >
             {tabAvailable(cli) ? (
-              <Select
-                label={`Background jobs model on ${HARNESS_TITLE[cli]}`}
-                value={background ?? DEFAULT}
-                onOpen={() => void refreshHarnessCatalogs([cli], { force: true })}
-                options={[
-                  { value: DEFAULT, label: "Agent's quick model" },
-                  ...backgroundList.map((model) => ({ value: model.id, label: model.name })),
-                  ...(background && !backgroundList.some((model) => model.id === background) ? [{ value: background, label: background }] : []),
-                ]}
-                onChange={(value) => saveBackgroundModelFor(cli, value === DEFAULT ? null : value)}
-              />
+              <>
+                <Select
+                  label={`Background jobs model on ${HARNESS_TITLE[cli]}`}
+                  value={background ?? DEFAULT}
+                  onOpen={() => void refreshHarnessCatalogs([cli], { force: true })}
+                  options={[
+                    { value: DEFAULT, label: "Agent's quick model" },
+                    ...backgroundList.map((model) => ({ value: model.id, label: model.name })),
+                    ...(background && !backgroundList.some((model) => model.id === background) ? [{ value: background, label: background }] : []),
+                  ]}
+                  onChange={(value) => saveBackgroundModelFor(cli, value === DEFAULT ? null : value)}
+                />
+                <BackgroundEffortSelect
+                  label={`Background jobs effort on ${HARNESS_TITLE[cli]}`}
+                  harness={cli}
+                  modelId={background ?? ""}
+                  saved={backgroundEffort ?? ""}
+                  onChange={(effort) => saveBackgroundEffortFor(cli, effort || null)}
+                />
+              </>
             ) : (
-              <Select label={`Background jobs model on ${HARNESS_TITLE[cli]}`} value="default" options={NOT_AVAILABLE_OPTIONS} onChange={() => undefined} />
+              <>
+                <Select label={`Background jobs model on ${HARNESS_TITLE[cli]}`} value="default" options={NOT_AVAILABLE_OPTIONS} onChange={() => undefined} />
+                <Select label={`Background jobs effort on ${HARNESS_TITLE[cli]}`} value="default" options={NOT_AVAILABLE_OPTIONS} onChange={() => undefined} />
+              </>
             )}
           </Row>
           {models ? (

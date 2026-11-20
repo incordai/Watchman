@@ -28,26 +28,51 @@ export type Moment =
   | "celebrate"
   | "goodbye"
   | "laugh"
-  | "giggle";
+  | "giggle"
+  | "apologize"
+  | "ask";
 
 /** Each moment's clips, by file name (without .vrma), taken in turn so none repeats twice running. */
 export const MOMENT_CLIPS: Record<Moment, readonly string[]> = {
   // Voice mode opens: it walks in onto its place, from the side it stands on.
   arrive: ["walk_in_from_right", "walk_in_from_left"],
   greet: ["wave_hello", "wave_hello_left_hand", "wave"],
-  agree: ["nod_yes"],
+  // Agreeing: a nod, or the "okay" sign (the owner's 2026-11-20 pack mixed in with the older clips).
+  agree: ["nod_yes", "replying_with_ok"],
   refuse: ["shake_no"],
   unsure: ["shrug"],
-  // While the agent works or thinks.
-  working: ["thinking", "thinking_left_hand", "waiting"],
+  // While the agent works or thinks: the standing thinking clips, the pack's thinking poses, and waiting for the reply.
+  working: [
+    "thinking",
+    "thinking_left_hand",
+    "waiting",
+    "thinking_casualty_pose",
+    "thinking_deep_pose",
+    "thinking_what_to_tell_pose",
+    "wating_for_reply",
+  ],
   // Done it: confident, rotated so none repeats.
-  success: ["victory", "cheer_jump", "cheer", "clap", "bragging", "posing", "finger_shot"],
+  success: [
+    "victory",
+    "cheer_jump",
+    "cheer",
+    "clap",
+    "bragging",
+    "posing",
+    "finger_shot",
+    "victory_with_both_hands",
+    "victory_with_one_hand",
+  ],
   // Happy news.
-  celebrate: ["dance_groove", "dancing"],
+  celebrate: ["dance_groove", "dancing", "happy_pose", "ex_happy"],
   goodbye: ["bow", "exiting_hello"],
   // Something funny (the owner's own laughs, 2026-10-31): a big laugh, or a light one.
   laugh: ["laugh_big"],
   giggle: ["laugh_small"],
+  // A sorry, or a mistake owned up to (the owner's 2026-11-20 pack).
+  apologize: ["asking_for_forgiveness", "made_a_mistake_pose"],
+  // A question for the owner to decide: it asks for his decision.
+  ask: ["asking_you_your_decision"],
 };
 
 /**
@@ -78,6 +103,11 @@ export const SPOKEN_MOMENTS: readonly { moment: Moment; words: RegExp }[] = [
   { moment: "giggle", words: /\b(he(he)+|giggles?|giggling|cute)\b/i },
   { moment: "laugh", words: /\b(ha(ha)+|lol|lmao|hilarious|funny|jokes?|joking|laugh(s|ing|ed)?)\b/i },
   { moment: "celebrate", words: /\b(congratulations|congrats|great news|hooray|woo-?hoo|celebrate|we did it)\b/i },
+  // An apology, before a "no" or a "failed" in the same breath ("Sorry, I can't"): it owns up.
+  {
+    moment: "apologize",
+    words: /\b(sorry|apologi[sz]e|apologies|my (mistake|bad|fault)|forgive me|i (was wrong|made a mistake|messed up))\b/i,
+  },
   { moment: "unsure", words: /\b(not sure|unsure|maybe|perhaps|i don(?:'|’)?t know|unclear|possibly)\b/i },
   {
     moment: "success",
@@ -87,6 +117,11 @@ export const SPOKEN_MOMENTS: readonly { moment: Moment; words: RegExp }[] = [
   { moment: "refuse", words: /\b(no|nope|can(?:'|’)?t|cannot|won(?:'|’)?t|unable|not possible|refuse|failed|didn(?:'|’)?t work)\b/i },
   { moment: "greet", words: /\b(hi|hello|hey|good (morning|afternoon|evening)|welcome)\b/i },
   { moment: "agree", words: /\b(yes|yeah|yep|sure|of course|okay|ok|agreed|absolutely|right)\b/i },
+  // Last: a question to the owner only when the reply is nothing else.
+  {
+    moment: "ask",
+    words: /\b(your (decision|call|choice)|which (one )?(do you|would you)|do you want me to|would you like me to|shall i|should i)\b/i,
+  },
 ];
 
 /**
@@ -132,12 +167,31 @@ export function afterClip(words: string, clip: string | null | undefined): strin
  * dance — and each again only after more quiet.
  */
 export const IDLE_STAGES: readonly { after: number; clips: readonly string[] }[] = [
-  { after: 20_000, clips: ["waiting"] },
-  { after: 45_000, clips: ["idle_relaxed"] },
-  { after: 90_000, clips: ["bored"] },
-  { after: 150_000, clips: ["dance_groove", "dancing"] },
+  { after: 20_000, clips: ["waiting", "wating_for_reply"] },
+  { after: 45_000, clips: ["idle_relaxed", "relax_pose"] },
+  // Bored: it fidgets, a leg with something stuck to it, or poses to be noticed (the owner's 2026-11-20 pack).
+  {
+    after: 90_000,
+    clips: [
+      "bored",
+      "something_got_stuck_in_left_leg",
+      "something_got_stuck_in_right_leg",
+      "posing_for_attention",
+      "posing_cute",
+      "posing_desperate_for_attention",
+    ],
+  },
+  { after: 150_000, clips: ["dance_groove", "dancing", "showing_affection"] },
   // A long quiet: it sits down on the floor and rests (the owner's pack: no furniture since 2026-11-19).
-  { after: 240_000, clips: ["floor_hug_knees"] },
+  {
+    after: 240_000,
+    clips: [
+      "floor_hug_knees",
+      "sitting_down_showing_affection",
+      "sitting_down_showing_affection_legs_cross",
+      "sitting_on_floor_looking_at_you",
+    ],
+  },
 ];
 
 /**
@@ -188,6 +242,16 @@ export const TALK_GESTURES: readonly string[] = [
   "talk_self",
   "talk_offer",
   "talk_pace",
+  // The owner's 2026-11-20 pack: talking poses, mixed in with the ones above.
+  "talking_hand_posing_up",
+  "talking_hands_behind_head_pose",
+  "talking_important_stuff_pose",
+  "talking_leaning_down_hand_on_leg_pose",
+  "talking_leaning_down_pose",
+  "talking_one_hand_behind_head_pose",
+  "talking_playing_with_hairs_pose",
+  "talking_shy_pose",
+  "talking_with_grace_pose",
 ];
 
 /**

@@ -29,13 +29,13 @@ export const TONE_CLIPS: Record<Tone, readonly string[]> = {
   // Bad news, a market crash, a disaster: a shake of the head, a worried thought.
   serious: ["shake_no", "thinking_left_hand"],
   // A win, a record, a rally.
-  good: ["clap", "cheer_jump", "victory"],
+  good: ["clap", "cheer_jump", "victory", "victory_with_both_hands"],
   // A wedding, a birthday, a festival: the same dances as a celebration.
   party: MOMENT_CLIPS.celebrate,
   // Wow: caught off guard.
   surprised: ["shrug", "finger_shot"],
   // Turning something over.
-  ponder: ["thinking", "thinking_left_hand", "waiting"],
+  ponder: ["thinking", "thinking_left_hand", "waiting", "thinking_casualty_pose", "thinking_deep_pose", "thinking_what_to_tell_pose"],
   // Laying something out: a reason, an example, a step.
   explain: ["nod_yes", "thinking", "thinking_left_hand"],
 };

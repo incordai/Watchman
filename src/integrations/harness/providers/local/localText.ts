@@ -302,6 +302,17 @@ async function readAnswer(response: Response, signal: AbortSignal, emit: (text: 
 }
 
 /**
+ * The request's effort (the owner, 2026-11-20: Local's effort is high = more thinking, medium = a little, low = none),
+ * as OpenAI's `reasoning_effort` field, which is how the engine's OpenAI-style route is spoken to. The engine reads only
+ * the fields of `OaRequest` (`Inmem` local_model.rs) and ignores this one until it gains a thinking switch, so today it
+ * changes nothing on the engine side; it is sent so the choice reaches the model's route the moment that exists.
+ */
+export function localEffortField(input: { modelSettings?: Record<string, string> }): { reasoning_effort?: string } {
+  const effort = input.modelSettings?.effort?.trim();
+  return effort && ["low", "medium", "high"].includes(effort) ? { reasoning_effort: effort } : {};
+}
+
+/**
  * One request to the engine, streamed into `emit`, bounded whole by
  * `boundMs`. The caller's `signal` stops it at any point with its own reason.
  */
@@ -320,7 +331,7 @@ async function askOnce(
     const response = await fetchEngine(CHAT_PATH, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ model: LOCAL_NATIVE_MODEL, messages, max_tokens: LOCAL_MAX_TOKENS, stream: true }),
+      body: JSON.stringify({ model: LOCAL_NATIVE_MODEL, messages, max_tokens: LOCAL_MAX_TOKENS, stream: true, ...localEffortField(input) }),
       signal: round.signal,
       timeoutMs: boundMs,
     });

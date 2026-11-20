@@ -6,6 +6,7 @@
 import type { HarnessId } from "../../../features/sessions/model/session";
 import { modelsFor, nativeModelId } from "../../../features/sessions/model/models";
 import { cheapestLaunchId, newestFamilyOf, resolveSpecModel } from "./modelNewest";
+import { backgroundModelSettings } from "./backgroundEffort";
 import {
   backgroundModelFor,
   titleFallbackHarnesses,
@@ -53,8 +54,12 @@ export function pickTextHarness(preferred?: HarnessId): HarnessId | null {
   return writes && !hasProbedHarnessAvailability() ? preferred : null;
 }
 
-/** Where a background job runs: an agent, and the provider's own model id (absent: that agent's quick model). */
-export type BackgroundText = { harness: HarnessId; model?: string };
+/**
+ * Where a background job runs: an agent, the provider's own model id (absent: that agent's quick model), and the model
+ * settings that carry its effort (`backgroundEffort.ts`: the effort chosen in Settings › Agents, else the lowest the
+ * model offers; absent where the CLI takes none, as Copilot's Auto).
+ */
+export type BackgroundText = { harness: HarnessId; model?: string; modelSettings?: Record<string, string> };
 
 /**
  * The agent and model a background job runs on: the CLI the user works with (`preferred`, the session's agent, else
@@ -68,14 +73,18 @@ export type BackgroundText = { harness: HarnessId; model?: string };
 function chosenText(harness: HarnessId): BackgroundText | null {
   const model = backgroundModelFor(harness);
   if (!model || !TEXT_HARNESSES.includes(harness) || !isHarnessAvailable(harness)) return null;
-  return { harness, model: nativeModelId(model) || undefined };
+  const modelSettings = backgroundModelSettings(harness, model);
+  return { harness, model: nativeModelId(model) || undefined, ...(modelSettings ? { modelSettings } : {}) };
 }
 
 export function pickBackgroundText(preferred?: HarnessId): BackgroundText | null {
   const harness = pickTextHarness(preferred);
   if (!harness) return null;
   const model = backgroundModelFor(harness);
-  return model ? { harness, model: nativeModelId(model) || undefined } : { harness };
+  // The effort too (the owner, 2026-11-20: every model setting has one; a job runs at the lowest unless chosen).
+  const modelSettings = backgroundModelSettings(harness, model);
+  const effort = modelSettings ? { modelSettings } : {};
+  return model ? { harness, model: nativeModelId(model) || undefined, ...effort } : { harness, ...effort };
 }
 
 /** Starts the background model's agent ahead of a job; calls `warmupHarnessText`. */
@@ -97,7 +106,7 @@ export async function generateCommitMessage(
 ): Promise<string> {
   const text = pickBackgroundText(preferred);
   if (!text) throw new Error(NO_TEXT_AGENT);
-  return withoutAgentAttribution(await generateHarnessCommitMessage(text.harness, cwd, signal, text.model));
+  return withoutAgentAttribution(await generateHarnessCommitMessage(text.harness, cwd, signal, text.model, text.modelSettings));
 }
 
 /**
@@ -111,7 +120,7 @@ export async function generatePrContent(
 ): Promise<(PrContent & { base: string; head: string }) | null> {
   const text = pickBackgroundText(preferred);
   if (!text) return null;
-  const content = await generateHarnessPrContent(text.harness, cwd, text.model);
+  const content = await generateHarnessPrContent(text.harness, cwd, text.model, text.modelSettings);
   return content ? { ...content, body: withoutAgentAttribution(content.body) } : null;
 }
 
@@ -131,7 +140,8 @@ export type TitleTarget = BackgroundText & { providerAccountId?: string; byDefau
 function titleDefaultTarget(): TitleTarget | null {
   const model = titleModelDefault();
   if (!model || !isHarnessAvailable(model.harness)) return null;
-  return { harness: model.harness, model: nativeModelId(model.model) || undefined, byDefault: true };
+  const modelSettings = backgroundModelSettings(model.harness, undefined);
+  return { harness: model.harness, model: nativeModelId(model.model) || undefined, byDefault: true, ...(modelSettings ? { modelSettings } : {}) };
 }
 
 /**

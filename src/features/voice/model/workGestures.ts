@@ -21,20 +21,20 @@ import type { WorkMoment, WorkPhase } from "./agentActivity";
 
 /** Which clips each moment plays, taken in turn. */
 export const WORK_CLIPS: Record<WorkMoment, readonly string[]> = {
-  tests_passed: ["clap", "victory"],
-  tests_failed: ["shake_no"],
+  tests_passed: ["clap", "victory", "victory_with_one_hand"],
+  tests_failed: ["shake_no", "made_a_mistake_pose"],
   tool_failed: ["shrug"],
   edited: ["finger_shot", "posing"],
   shipped: ["bragging", "posing"],
-  helper_started: ["nod_yes"],
-  // The owner has something to answer: it waves to say so.
-  asks_owner: ["wave_hello_left_hand", "wave_hello", "wave"],
-  owner_answered: ["nod_yes"],
+  helper_started: ["nod_yes", "replying_with_ok"],
+  // The owner has something to answer: it waves to say so, or asks for his decision.
+  asks_owner: ["wave_hello_left_hand", "wave_hello", "wave", "asking_you_your_decision"],
+  owner_answered: ["nod_yes", "replying_with_ok"],
   // The turn is over: joy by how long it took, then a bow as it says the closing line.
-  long_work_done: ["cheer_jump", "cheer", "victory", "stretch_yawn"],
-  very_long_work_done: ["dance_groove", "dancing"],
+  long_work_done: ["cheer_jump", "cheer", "victory", "stretch_yawn", "victory_with_both_hands"],
+  very_long_work_done: ["dance_groove", "dancing", "happy_pose", "ex_happy"],
   signing_off: ["bow", "exiting_hello"],
-  turn_failed: ["shrug"],
+  turn_failed: ["shrug", "asking_for_forgiveness"],
 };
 
 /**

@@ -32,6 +32,8 @@ export async function generateCodexCommitMessage(
   cwd: string,
   signal?: AbortSignal,
   model?: string,
+  /** The effort to run at (`backgroundEffort.ts`): `{ reasoningEffort }`, read by codexText.ts pickTextEffort. */
+  modelSettings?: Record<string, string>,
 ): Promise<string> {
   signal?.throwIfAborted();
   const context = await gitStagedContext(cwd);
@@ -39,6 +41,7 @@ export async function generateCodexCommitMessage(
   const output = await runCodexTextPrompt({
     cwd,
     model,
+    modelSettings,
     prompt: buildCommitMessagePrompt({
       branch: context.branch,
       stagedSummary: context.summary,
@@ -66,6 +69,7 @@ export async function generateCodexCommitMessage(
 export async function generateCodexPrContent(
   cwd: string,
   model?: string,
+  modelSettings?: Record<string, string>,
 ): Promise<(PrContent & { base: string; head: string }) | null> {
   const range = await gitRangeContext(cwd);
   let parsed: PrContent | null = null;
@@ -73,6 +77,7 @@ export async function generateCodexPrContent(
     const output = await runCodexTextPrompt({
       cwd,
       model,
+      modelSettings,
       prompt: buildPrContentPrompt({
         baseBranch: range.base,
         headBranch: range.head,
@@ -107,11 +112,13 @@ export async function generateCodexBranchName(
   cwd: string,
   message: string,
   model?: string,
+  modelSettings?: Record<string, string>,
 ): Promise<string | null> {
   try {
     const output = await runCodexTextPrompt({
       cwd,
       model,
+      modelSettings,
       prompt: buildBranchNamePrompt(message),
       timeoutMs: GIT_TIMEOUT_MS,
     });

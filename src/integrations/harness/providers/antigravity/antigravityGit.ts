@@ -37,11 +37,14 @@ export async function generateAntigravitySessionTitle(input: {
   cwd: string;
   message: string;
   model?: string;
+  /** The effort (`backgroundEffort.ts`): `{ effort }`, folded into the `--model` id by antigravityText.ts agyModelArg. */
+  modelSettings?: Record<string, string>;
 }): Promise<GeneratedSessionTitle | null> {
   try {
     const output = await runAntigravityTextPrompt({
       cwd: input.cwd,
       model: input.model,
+      modelSettings: input.modelSettings,
       prompt: buildThreadTitlePrompt(input.message),
       timeoutMs: TITLE_TIMEOUT_MS,
     });
@@ -53,13 +56,19 @@ export async function generateAntigravitySessionTitle(input: {
 }
 
 /** A commit message for the staged changes; throws with what agy answered when it is not one. */
-export async function generateAntigravityCommitMessage(cwd: string, signal?: AbortSignal, model?: string): Promise<string> {
+export async function generateAntigravityCommitMessage(
+  cwd: string,
+  signal?: AbortSignal,
+  model?: string,
+  modelSettings?: Record<string, string>,
+): Promise<string> {
   signal?.throwIfAborted();
   const context = await gitStagedContext(cwd);
   signal?.throwIfAborted();
   const output = await runAntigravityTextPrompt({
     cwd,
     model,
+    modelSettings,
     prompt: buildCommitMessagePrompt({ branch: context.branch, stagedSummary: context.summary, stagedPatch: context.patch }),
     timeoutMs: GIT_TIMEOUT_MS,
     signal,
@@ -71,13 +80,18 @@ export async function generateAntigravityCommitMessage(cwd: string, signal?: Abo
 }
 
 /** A pull request's title and body for the branch; the commits stand in when agy cannot write them. */
-export async function generateAntigravityPrContent(cwd: string, model?: string): Promise<(PrContent & { base: string; head: string }) | null> {
+export async function generateAntigravityPrContent(
+  cwd: string,
+  model?: string,
+  modelSettings?: Record<string, string>,
+): Promise<(PrContent & { base: string; head: string }) | null> {
   const range = await gitRangeContext(cwd);
   let parsed: PrContent | null = null;
   try {
     const output = await runAntigravityTextPrompt({
       cwd,
       model,
+      modelSettings,
       prompt: buildPrContentPrompt({
         baseBranch: range.base,
         headBranch: range.head,
@@ -96,9 +110,14 @@ export async function generateAntigravityPrContent(cwd: string, model?: string):
 }
 
 /** A branch name from a session's first message, or null when agy cannot write one. */
-export async function generateAntigravityBranchName(cwd: string, message: string, model?: string): Promise<string | null> {
+export async function generateAntigravityBranchName(
+  cwd: string,
+  message: string,
+  model?: string,
+  modelSettings?: Record<string, string>,
+): Promise<string | null> {
   try {
-    const output = await runAntigravityTextPrompt({ cwd, model, prompt: buildBranchNamePrompt(message), timeoutMs: GIT_TIMEOUT_MS });
+    const output = await runAntigravityTextPrompt({ cwd, model, modelSettings, prompt: buildBranchNamePrompt(message), timeoutMs: GIT_TIMEOUT_MS });
     return parseBranchName(output);
   } catch (error) {
     console.debug("[watchman] branch name", error);

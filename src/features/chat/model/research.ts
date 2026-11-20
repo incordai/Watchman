@@ -3,6 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
+import { lowestEffort, backgroundEffortFor } from "../../../integrations/harness/core/backgroundEffort";
 import { resolveSpecModel } from "../../../integrations/harness/core/modelNewest";
 import { canRunHarnessTextPrompt, runHarnessTextPrompt } from "../../../integrations/harness/core/registry";
 import { modelEffortSetting, modelsFor, nativeModelId } from "../../sessions/model/models";
@@ -130,15 +131,21 @@ export function workerModel(
   const preset = tier.model ? (resolveSpecModel(harness, tier.model, models) ?? undefined) : undefined;
   const small = named ?? preset ?? models.find((m) => SMALL_MODEL.test(`${m.name} ${m.nativeId ?? ""} ${m.id}`));
   const chosen = small ?? models.find((m) => m.id === pickedModel);
+  // Local has no levels on its model: its effort (high thinks more, low not at all) goes as its own setting, low unless picked.
+  if (harness === "local" && chosen) {
+    const level = backgroundEffortFor("local", undefined, chosenEffort || null);
+    return { model: chosen.id, name: chosen.name, modelSettings: level ? { effort: level } : {}, small: small !== undefined };
+  }
   if (!chosen) return { model: pickedModel, name: pickedModel, modelSettings: {}, small: false };
   const effort = modelEffortSetting(chosen);
   const offered = (value: string) => !!effort?.options.some((o) => o.value === value);
+  // SPEC CHANGED (owner 2026-11-20: every model setting has model and effort; every background job defaults to the
+  // LOWEST effort): with no effort picked in Settings › Research, the lowest the model offers, no longer the research
+  // tier's high (`subagent_defaults.read_only`, which the read-only sub-agents keep).
   const level =
     chosenEffort && offered(chosenEffort)
       ? chosenEffort
-      : tier.effort && offered(tier.effort)
-        ? tier.effort
-        : LOW_EFFORT.find(offered);
+      : lowestEffort((effort?.options ?? []).map((o) => o.value)) ?? LOW_EFFORT.find(offered);
   return {
     model: chosen.id,
     name: chosen.name,
@@ -163,7 +170,9 @@ export function researchDefaultLabel(harness: HarnessId): string {
   const tier = readOnlyDefault(harness);
   if (!tier.model) return "the provider's small, fast model";
   const listed = resolveSpecModel(harness, tier.model, modelsFor(harness));
-  return [listed?.name ?? tier.model, tier.effort].filter(Boolean).join(", ");
+  // The effort research runs at by default is the lowest the model offers (`workerModel`; the owner, 2026-11-20).
+  const levels = (listed ? modelEffortSetting(listed)?.options : undefined)?.map((option) => option.value) ?? [];
+  return [listed?.name ?? tier.model, lowestEffort(levels)].filter(Boolean).join(", ");
 }
 
 export function planPrompt(question: string, context: string, known: string[] = []): string {

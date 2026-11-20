@@ -53,6 +53,7 @@ export async function defaultSummarisers(): Promise<Summariser[]> {
           harness: picked.harness,
           cwd: await chatWorkspaceDir(),
           model: picked.model,
+          modelSettings: picked.modelSettings,
           prompt,
           intent: "plan",
           timeoutMs: AGENT_TIMEOUT_MS,

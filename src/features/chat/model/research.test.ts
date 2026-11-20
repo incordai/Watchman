@@ -79,17 +79,25 @@ beforeEach(() => {
 });
 
 describe("workerModel", () => {
-  // The owner, 2026-11-07: research runs at the research tier's effort (`read_only` in the settings
-  // file, high).
-  it("picks the provider's small model at the research tier's effort", () => {
+  // SPEC CHANGED (owner 2026-11-20: every model setting has model and effort, and every background job defaults to the
+  // LOWEST effort): research ran at the research tier's effort (`read_only` in the settings file, high, the owner
+  // 2026-11-07); with no effort picked in Settings it now runs at the lowest the model offers. The tier keeps its high
+  // for the read-only sub-agents.
+  it("picks the provider's small model at the LOWEST effort it offers", () => {
     const tier = readOnlyDefault("claude");
     expect(tier.effort).toBe("high");
     expect(workerModel("claude", "claude:opus-5")).toEqual({
       model: "claude:haiku-4.5",
       name: "Claude Haiku 4.5",
-      modelSettings: { effort: "high" },
+      modelSettings: { effort: "low" },
       small: true,
     });
+  });
+
+  it("runs Local at low (no thinking) unless Settings picks one", () => {
+    catalog.local = [{ id: "local:incord-mini", name: "Incord Mini", harness: "local" }];
+    expect(workerModel("local", "local:incord-mini")).toMatchObject({ modelSettings: { effort: "low" } });
+    expect(workerModel("local", "local:incord-mini", null, "high")).toMatchObject({ modelSettings: { effort: "high" } });
   });
 
   // Spec change, the owner's decision of 2026-11-07: agy's sub-agents and search agents run on the
@@ -114,14 +122,15 @@ describe("workerModel", () => {
   // tier from the file and list a Luna for Codex first.
   it("names in Settings the default each provider really runs on", () => {
     const claude = readOnlyDefault("claude");
-    expect(researchDefaultLabel("claude")).toBe(`${claude.model}, high`);
-    catalog.claude.push({ id: `claude:${claude.model}`, nativeId: claude.model, name: "Claude Research Tier", harness: "claude" });
-    expect(researchDefaultLabel("claude")).toBe("Claude Research Tier, high");
+    // SPEC CHANGED (owner 2026-11-20): the default effort named is the lowest the model offers, no longer the tier's high.
+    expect(researchDefaultLabel("claude")).toBe(claude.model);
+    catalog.claude.push({ id: `claude:${claude.model}`, nativeId: claude.model, name: "Claude Research Tier", harness: "claude", settings: [effort(["high", "low"])] });
+    expect(researchDefaultLabel("claude")).toBe("Claude Research Tier, low");
     // Codex's list holds no Luna yet: the tier has no model to name.
     expect(researchDefaultLabel("codex")).toBe("the provider's small, fast model");
-    catalog.codex.push({ id: "codex:gpt-6-luna", nativeId: "gpt-6-luna", name: "GPT-6 Luna", harness: "codex" });
+    catalog.codex.push({ id: "codex:gpt-6-luna", nativeId: "gpt-6-luna", name: "GPT-6 Luna", harness: "codex", settings: [effort(["high", "medium", "low"])] });
     expect(readOnlyDefault("codex").model).toBe("gpt-6-luna");
-    expect(researchDefaultLabel("codex")).toBe("GPT-6 Luna, high");
+    expect(researchDefaultLabel("codex")).toBe("GPT-6 Luna, low");
     expect(researchDefaultLabel("antigravity")).toBe("the session's own model");
   });
 
@@ -129,8 +138,9 @@ describe("workerModel", () => {
     const claude = readOnlyDefault("claude").model;
     catalog.claude.push({ id: `claude:${claude}`, nativeId: claude, name: "Research tier", harness: "claude", settings: [effort(["low", "high"])] });
     catalog.codex.push({ id: "codex:gpt-6-luna", nativeId: "gpt-6-luna", name: "Codex research tier", harness: "codex", settings: [effort(["low", "medium", "high"])] });
-    expect(workerModel("claude", "claude:opus-5")).toMatchObject({ model: `claude:${claude}`, modelSettings: { effort: "high" }, small: true });
-    expect(workerModel("codex", "codex:gpt-5.5")).toMatchObject({ model: "codex:gpt-6-luna", modelSettings: { effort: "high" }, small: true });
+    // SPEC CHANGED (owner 2026-11-20): the default effort is the lowest the model offers, not the tier's high.
+    expect(workerModel("claude", "claude:opus-5")).toMatchObject({ model: `claude:${claude}`, modelSettings: { effort: "low" }, small: true });
+    expect(workerModel("codex", "codex:gpt-5.5")).toMatchObject({ model: "codex:gpt-6-luna", modelSettings: { effort: "low" }, small: true });
   });
 
   // The owner, 2026-11-19: every model choice with its effort beside it; Settings › Research's effort wins when the
@@ -138,7 +148,8 @@ describe("workerModel", () => {
   it("runs at the effort picked in Settings, when the model offers it", () => {
     catalog.codex.push({ id: "codex:gpt-6-luna", nativeId: "gpt-6-luna", name: "Codex research tier", harness: "codex", settings: [effort(["low", "medium", "high"])] });
     expect(workerModel("codex", "codex:gpt-5.5", null, "low")).toMatchObject({ modelSettings: { effort: "low" } });
-    expect(workerModel("codex", "codex:gpt-5.5", null, "max")).toMatchObject({ modelSettings: { effort: "high" } });
+    // One the model does not offer is never sent: the lowest it offers instead (SPEC CHANGED 2026-11-20, was the tier's high).
+    expect(workerModel("codex", "codex:gpt-5.5", null, "max")).toMatchObject({ modelSettings: { effort: "low" } });
   });
 
   it("uses the picked model, and says so, when the provider lists no small one", () => {

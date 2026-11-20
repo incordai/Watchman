@@ -33,6 +33,8 @@ export async function generateClaudeCommitMessage(
   cwd: string,
   signal?: AbortSignal,
   model?: string,
+  /** The effort to run at (`backgroundEffort.ts`): `{ effort }`, passed to Claude as given. */
+  modelSettings?: Record<string, string>,
 ): Promise<string> {
   signal?.throwIfAborted();
   const context = await gitStagedContext(cwd);
@@ -40,6 +42,7 @@ export async function generateClaudeCommitMessage(
   const output = await runClaudeTextPrompt({
     cwd,
     model,
+    modelSettings,
     noTools: true,
     prompt: buildCommitMessagePrompt({
       branch: context.branch,
@@ -68,6 +71,7 @@ export async function generateClaudeCommitMessage(
 export async function generateClaudePrContent(
   cwd: string,
   model?: string,
+  modelSettings?: Record<string, string>,
 ): Promise<(PrContent & { base: string; head: string }) | null> {
   const range = await gitRangeContext(cwd);
   let parsed: PrContent | null = null;
@@ -75,6 +79,7 @@ export async function generateClaudePrContent(
     const output = await runClaudeTextPrompt({
       cwd,
       model,
+      modelSettings,
       noTools: true,
       prompt: buildPrContentPrompt({
         baseBranch: range.base,
@@ -110,11 +115,13 @@ export async function generateClaudeBranchName(
   cwd: string,
   message: string,
   model?: string,
+  modelSettings?: Record<string, string>,
 ): Promise<string | null> {
   try {
     const output = await runClaudeTextPrompt({
       cwd,
       model,
+      modelSettings,
       noTools: true,
       prompt: buildBranchNamePrompt(message),
       timeoutMs: GIT_TIMEOUT_MS,

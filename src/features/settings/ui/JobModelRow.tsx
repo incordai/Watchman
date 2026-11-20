@@ -3,10 +3,16 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
+import {
+  backgroundCatalogModel,
+  backgroundEffortFor,
+  backgroundEffortLevels,
+} from "../../../integrations/harness/core/backgroundEffort";
 import { refreshHarnessCatalogs } from "../../../integrations/harness/core/registry";
 import { modelEffortSetting, modelsFor } from "../../sessions/model/models";
 import { HARNESS_TITLE, type HarnessId } from "../../sessions/model/session";
 import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
+import { LOCAL_EFFORTS, LOCAL_TAB } from "./CliTabs";
 import { Row, Select } from "./settingsControls";
 
 /*
@@ -31,6 +37,60 @@ export function jobEffortOptions(harness: HarnessId, model: string, saved: strin
     ...offered.map((choice) => ({ value: choice.value, label: choice.label })),
     ...(saved && !offered.some((choice) => choice.value === saved) ? [{ value: saved, label: saved }] : []),
   ];
+}
+
+/**
+ * THE EFFORT PICKER OF EVERY BACKGROUND MODEL SETTING (the owner, 2026-11-20: every model setting is the
+ * orchestrator's, a model AND an effort on every tab, and a background job defaults to the LOWEST effort). The levels
+ * the chosen model offers on `harness` (Local: high thinks more, medium a little, low none; Copilot's Auto and Incode
+ * take none, and say so), shown at `saved` or, with none saved, at the lowest (`backgroundEffort.ts` backgroundEffortFor,
+ * the same reading the job's run makes). `modelId` is a catalog id; empty is the agent's own quick model. Used by the
+ * job models page (`AgentModelsSettings.tsx`) and Research (`ResearchSettings.tsx`).
+ */
+export function BackgroundEffortSelect({
+  label,
+  harness,
+  modelId,
+  saved,
+  onChange,
+}: {
+  label: string;
+  harness: HarnessId;
+  modelId: string;
+  saved: string;
+  onChange: (effort: string) => void;
+}) {
+  const options = backgroundEffortOptions(harness, modelId, saved);
+  return (
+    <Select
+      label={label}
+      value={backgroundEffortFor(harness, modelId || undefined, saved || null) ?? DEFAULT}
+      options={options}
+      onChange={(value) => onChange(value === DEFAULT ? "" : value)}
+    />
+  );
+}
+
+/**
+ * The levels a background job on `harness` can run at, as the picker lists them: Local's three, else the chosen model's
+ * own levels (no "Model default": a job runs at the lowest unless one is picked); with none to offer, the one reason why.
+ */
+export function backgroundEffortOptions(harness: HarnessId, modelId: string, saved: string): { value: string; label: string }[] {
+  if (harness === LOCAL_TAB) return LOCAL_EFFORTS;
+  const levels = backgroundEffortLevels(harness, modelId || undefined);
+  if (levels.length === 0) {
+    const why =
+      harness === "copilot"
+        ? "No effort (Auto takes none)"
+        : harness === "incode"
+          ? "No effort (Incode routes by role)"
+          : "Pick a model to set its effort";
+    return [{ value: DEFAULT, label: why }];
+  }
+  const offered = jobEffortOptions(harness, backgroundCatalogModel(harness, modelId || undefined)?.id ?? "", saved).filter(
+    (choice) => choice.value !== DEFAULT && levels.includes(choice.value),
+  );
+  return offered.length > 0 ? offered : levels.map((value) => ({ value, label: value }));
 }
 
 export function JobModelRow({

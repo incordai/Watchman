@@ -59,7 +59,8 @@ describe("the bundled voice", () => {
     expect(sources!.files).toEqual([]);
 
     const played = withBundledClips([], sources!.bundledClips);
-    expect(played).toHaveLength(50);
+    // SPEC CHANGED 2026-11-20 by the owner: his second pack's 31 clips joined the bundled ones (50 → 81).
+    expect(played).toHaveLength(81);
     expect(played.map(name)).toEqual(expect.arrayContaining(["laugh_big", "laugh_small", "talk_base", "talk_explain"]));
     // Exactly the clips something plays by name: every moment, idle stage and kind of work has its clip.
     expect(new Set(played.map(name))).toEqual(PLAYED_BY_NAME);
@@ -79,7 +80,7 @@ describe("the bundled voice", () => {
     const own = ["/mine/jump.vrma", "/mine/Wave_Hello.vrma", "/mine/ann.vrm", ...sources.files];
     const played = withBundledClips(own, sources.bundledClips);
     expect(played.slice(0, 3)).toEqual(["/mine/Wave_Hello.vrma", "/mine/jump.vrma", "/one/spin.vrma"]);
-    expect(played).toHaveLength(3 + 49);
+    expect(played).toHaveLength(3 + 80);
     // The owner's wave_hello plays, not the bundled one.
     expect(clipsByName(played).get("wave_hello")).toBe("/mine/Wave_Hello.vrma");
     expect(played.filter((path) => name(path) === "wave_hello")).toHaveLength(1);
@@ -90,7 +91,7 @@ describe("the bundled voice", () => {
     const bundled = await findBundledVoice(resolve, list);
     const mine = voiceSources(parseAvatarPreferences(JSON.stringify({ kind: "vroid", character: "/mine/ann.vrm" })), bundled)!;
     expect(mine.character).toBe("/mine/ann.vrm");
-    expect(mine.bundledClips).toHaveLength(50);
+    expect(mine.bundledClips).toHaveLength(81);
     expect(voiceSources(parseAvatarPreferences(JSON.stringify({ kind: "blob" })), bundled)).toBeNull();
     // Not found yet (or the phone): no character to show, so the blob stands meanwhile.
     expect(voiceSources(parseAvatarPreferences(null), null)).toBeNull();

@@ -36,6 +36,8 @@ export type TitleInput = {
   providerAccountId?: string;
   /** The provider's own model id to title with; the harness's quick model when absent (`textHarness.ts` pickBackgroundText). */
   model?: string;
+  /** The model settings carrying the effort to title at (`backgroundEffort.ts` backgroundModelSettings). */
+  modelSettings?: Record<string, string>;
 };
 
 /** One turn of a conversation sent as it is (`TextPromptInput.messages`). */
@@ -139,22 +141,25 @@ export type HarnessAdapter = {
   refreshCatalog?(): Promise<void>;
   /** Optional LLM tab title for the first turn. */
   generateTitle?(input: TitleInput): Promise<GeneratedSessionTitle | null>;
-  /** Optional LLM commit message from staged changes, on `model` when given. */
+  /** Optional LLM commit message from staged changes, on `model` at `modelSettings`' effort when given. */
   generateCommitMessage?(
     cwd: string,
     signal?: AbortSignal,
     model?: string,
+    modelSettings?: Record<string, string>,
   ): Promise<string>;
-  /** Optional LLM pull request title/body from branch diff context, on `model` when given. */
+  /** Optional LLM pull request title/body from branch diff context, on `model` at `modelSettings`' effort when given. */
   generatePrContent?(
     cwd: string,
     model?: string,
+    modelSettings?: Record<string, string>,
   ): Promise<(PrContent & { base: string; head: string }) | null>;
-  /** Optional LLM branch name from a user message, on `model` when given. */
+  /** Optional LLM branch name from a user message, on `model` at `modelSettings`' effort when given. */
   generateBranchName?(
     cwd: string,
     message: string,
     model?: string,
+    modelSettings?: Record<string, string>,
   ): Promise<string | null>;
   /** Optional warmup for text-generation backends. */
   warmupText?(cwd: string): Promise<void>;
@@ -557,13 +562,14 @@ export async function generateHarnessCommitMessage(
   cwd: string,
   signal?: AbortSignal,
   model?: string,
+  modelSettings?: Record<string, string>,
 ): Promise<string> {
   const adapter = requireHarness(harness);
   if (!adapter.generateCommitMessage) {
     throw new Error(`${harness} does not support commit message generation`);
   }
   signal?.throwIfAborted();
-  return adapter.generateCommitMessage(cwd, signal, model);
+  return adapter.generateCommitMessage(cwd, signal, model, modelSettings);
 }
 
 /**
@@ -574,10 +580,11 @@ export async function generateHarnessPrContent(
   harness: HarnessId,
   cwd: string,
   model?: string,
+  modelSettings?: Record<string, string>,
 ): Promise<(PrContent & { base: string; head: string }) | null> {
   const adapter = getHarness(harness);
   if (!adapter?.generatePrContent) return null;
-  return adapter.generatePrContent(cwd, model);
+  return adapter.generatePrContent(cwd, model, modelSettings);
 }
 
 /**
@@ -590,10 +597,11 @@ export async function generateHarnessBranchName(
   cwd: string,
   message: string,
   model?: string,
+  modelSettings?: Record<string, string>,
 ): Promise<string | null> {
   const adapter = getHarness(harness);
   if (!adapter?.generateBranchName) return null;
-  return adapter.generateBranchName(cwd, message, model);
+  return adapter.generateBranchName(cwd, message, model, modelSettings);
 }
 
 export async function warmupHarnessText(

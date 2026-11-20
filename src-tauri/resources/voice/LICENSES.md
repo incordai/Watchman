@@ -29,6 +29,21 @@ idle_breathe, laptop_put_away, laptop_read_stand, laptop_take_out, laptop_think_
 laptop_type_stand, phone_scroll, stretch_yawn, talk_base, talk_beat, talk_count, talk_explain,
 talk_offer, talk_open_palms, talk_pace, talk_point, talk_self, talk_shrug, talk_think, wave.
 
+The 31 clips of Ravi's pack of 2026-11-20 (talking and thinking poses, happy and victory poses,
+asking, apology, replying with ok, posing, sitting and affection, something stuck in a leg), also
+© Ravi, made for Watchman. The pack's remade versions of the clips above replaced the same-named
+files (the talk_* clips and the two walks changed; the rest came out the same):
+
+asking_for_forgiveness, asking_you_your_decision, ex_happy, happy_pose, made_a_mistake_pose,
+posing_cute, posing_desperate_for_attention, posing_for_attention, relax_pose, replying_with_ok,
+showing_affection, sitting_down_showing_affection, sitting_down_showing_affection_legs_cross,
+sitting_on_floor_looking_at_you, something_got_stuck_in_left_leg, something_got_stuck_in_right_leg,
+talking_hand_posing_up, talking_hands_behind_head_pose, talking_important_stuff_pose,
+talking_leaning_down_hand_on_leg_pose, talking_leaning_down_pose, talking_one_hand_behind_head_pose,
+talking_playing_with_hairs_pose, talking_shy_pose, talking_with_grace_pose, thinking_casualty_pose,
+thinking_deep_pose, thinking_what_to_tell_pose, victory_with_both_hands, victory_with_one_hand,
+wating_for_reply.
+
 ## Props
 
 The props in `props/` the pack's clips hold (`laptop.glb`, its lid carrying Watchman's own logo,
