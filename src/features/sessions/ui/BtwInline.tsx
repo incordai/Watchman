@@ -3,6 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
+import { withoutReplyTopic } from "../../memory/model/memoryTopic";
 import type { BtwThread } from "../model/session";
 import { AgentMarkdown } from "./AgentMarkdown";
 
@@ -35,7 +36,8 @@ export function BtwInline({ threads }: { threads: BtwThread[] }) {
               </p>
             ) : (
               <div key={message.id} className="mt-1">
-                <AgentMarkdown text={message.text} />
+                {/* The reply's `Topic:` line is for memory, never shown (memoryTopic.ts `withoutReplyTopic`). */}
+                <AgentMarkdown text={withoutReplyTopic(message.text)} />
               </div>
             ),
           )}

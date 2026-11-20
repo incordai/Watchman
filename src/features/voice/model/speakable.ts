@@ -168,8 +168,15 @@ export interface SpeakableOptions {
   afterProse?: boolean;
 }
 
+/**
+ * A reply's `Topic:` line, as agents write it (`Topic: voice`, `**Topic:** voice`, `> Topic: voice`): for memory, never
+ * said (the owner, 2026-11-19: "the topic is for memory, not for the voice to read"; memoryTopic.ts `withoutReplyTopic`
+ * leaves it out of what is shown). Matched on every line, since a reply reaches the voice a piece at a time.
+ */
+const TOPIC_LINE = /^[\s>#*_`-]*topic[*_`]*\s*:.*$/gim;
+
 export function speakableText(markdown: string, options: SpeakableOptions = {}): string {
-  let text = markdown.replace(/\r\n?/g, "\n");
+  let text = markdown.replace(/\r\n?/g, "\n").replace(TOPIC_LINE, "");
   text = text.replace(/```[\s\S]*?(?:```|$)/g, "\n"); // fenced code: shown, not said
   text = text.replace(/^\s*\|.*\|\s*$/gm, ""); // table rows
   text = text.replace(/!\[[^\]]*\]\([^)]*\)/g, ""); // images
@@ -278,7 +285,9 @@ function keepMeaningfulMarks(text: string): string {
  * Contractions are said in full (`fullWords`).
  */
 export function sayableText(text: string): string {
-  const cleaned = keepMeaningfulMarks(shortenPaths(addressesAsWords(fullWords(text))).replace(FLAG, "$1"))
+  // Everything said passes here last, so a `Topic:` line that came by another way is still never said.
+  const words = text.replace(TOPIC_LINE, "");
+  const cleaned = keepMeaningfulMarks(shortenPaths(addressesAsWords(fullWords(words))).replace(FLAG, "$1"))
     .replace(/\s*[—–]\s*|\s+-+\s+/g, ", ") // a dash between words is a pause
     .replace(/([A-Za-z0-9])[-_/\\]+(?=[A-Za-z0-9])/g, "$1 ") // kebab-case, snake_case, either/or
     .replace(/[`*_#|<>=~^{}[\]()"\\/]+/g, " ") // marks nobody says

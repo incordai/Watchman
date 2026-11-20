@@ -43,3 +43,32 @@ export function replyTopic(reply: string): string | null {
   }
   return null;
 }
+
+/** A reply line as `replyTopic` reads it: trimmed, its markdown marks taken off. */
+const plainLine = (line: string) => line.trim().replace(/[*`_]/g, "").replace(/^[#>\-\s]+/, "");
+
+/**
+ * The reply as the owner sees and hears it: without its `Topic:` line (the owner, 2026-11-19: "the topic is for memory,
+ * not for the user to see or the voice to read; it stays in the chat but is not visible in any chat"). The saved reply
+ * keeps it, so memory files the turn by it ([`replyTopic`]); only what is drawn and said leaves it out, with the blank
+ * line after it. While the reply streams in, a first line that is still on its way to `Topic:` is held back too, so
+ * the line never flashes up before it is complete.
+ * Called by `sessions/ui/assistantText.tsx`, `AgentTranscript.tsx`, `BtwInline.tsx` and `voice/model/speakable.ts`.
+ * Topic: memory topics
+ */
+export function withoutReplyTopic(reply: string, streaming = false): string {
+  const lines = reply.split(/\r?\n/);
+  let read = 0;
+  for (let i = 0; i < lines.length && read < REPLY_TOPIC_LINES; i += 1) {
+    if (!lines[i]!.trim()) continue;
+    read += 1;
+    const plain = plainLine(lines[i]!);
+    const last = i === lines.length - 1;
+    // Still arriving: "To", "Topic", "Topic:" as the reply's last line so far.
+    if (streaming && last && read === 1 && plain.length > 0 && "topic:".startsWith(plain.toLowerCase())) return "";
+    if (!/^topic\s*:/i.test(plain)) continue;
+    const after = i + 1 < lines.length && !lines[i + 1]!.trim() ? i + 2 : i + 1;
+    return [...lines.slice(0, i), ...lines.slice(after)].join("\n");
+  }
+  return reply;
+}

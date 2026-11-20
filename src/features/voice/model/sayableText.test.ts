@@ -169,3 +169,16 @@ describe("a path in an approval", () => {
     expect(pathsAsWords("/usr/local/bin/tool")).not.toMatch(/[\\/]/);
   });
 });
+
+// The owner, 2026-11-19: the Topic line is for memory, never for the voice to read.
+describe("a reply's Topic line", () => {
+  it("is never said, whichever way it is written and wherever the piece starts", () => {
+    for (const line of ["Topic: voice cpu", "**Topic:** voice cpu", "> Topic: voice cpu"]) {
+      const said = speakableText(`${line}\n\nThe voice is faster now.`);
+      expect(said, line).not.toMatch(/topic/i);
+      expect(said).toContain("The voice is faster now.");
+      expect(sayableText(`${line}\nIt works.`), line).not.toMatch(/topic/i);
+    }
+    expect(speakableText("The topic of the talk was voice.")).toMatch(/topic/);
+  });
+});

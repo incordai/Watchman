@@ -100,6 +100,7 @@ import type { TranscriptLayout } from "../../settings/model/appearance";
 import { AgentMarkdown } from "./AgentMarkdown";
 import { BtwInline } from "./BtwInline";
 import { AssistantText } from "./assistantText";
+import { withoutReplyTopic } from "../../memory/model/memoryTopic";
 import { TranscriptSelectionMenu } from "./TranscriptSelectionMenu";
 import { parseUserMessageLink } from "../model/linkPreview";
 import { UserLinkPreview } from "./UserLinkPreview";
@@ -2618,7 +2619,8 @@ function ActivityPhaseGroup({
                         ? "agent-reasoning"
                         : undefined
                     }
-                    text={headline.text}
+                    // A message the agent wrote between its tools opens with its `Topic:` line too: never shown.
+                    text={withoutReplyTopic(headline.text)}
                     cwd={cwd}
                     onOpenFile={onOpenFile}
                   />
@@ -2956,7 +2958,8 @@ function SubagentPanel({
                   </pre>
                 ) : (
                   <AgentMarkdown
-                    text={report}
+                    // A sub-agent's report opens with its `Topic:` line too: for memory, never shown.
+                    text={withoutReplyTopic(report)}
                     cwd={cwd}
                     onOpenFile={onOpenFile}
                   />

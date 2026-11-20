@@ -5,6 +5,7 @@
 
 import { createContext, useContext, type ReactNode } from "react";
 import type { OpenFileFn } from "../../search/model/search";
+import { withoutReplyTopic } from "../../memory/model/memoryTopic";
 import { AgentMarkdown } from "./AgentMarkdown";
 
 /** Where a reply's file links point: the session's folder, and how to open one. */
@@ -23,9 +24,11 @@ export const AssistantTextContext = createContext<AssistantTextRenderer | null>(
 
 export function AssistantText(props: { text: string; streaming?: boolean; cwd?: string; onOpenFile?: OpenFileFn }) {
   const render = useContext(AssistantTextContext);
+  // The reply's `Topic:` line is for memory, never shown (memoryTopic.ts `withoutReplyTopic`).
+  const text = withoutReplyTopic(props.text, props.streaming === true);
   return (
-    render?.(props.text, props.streaming === true, { cwd: props.cwd, onOpenFile: props.onOpenFile }) ?? (
-      <AgentMarkdown {...props} />
+    render?.(text, props.streaming === true, { cwd: props.cwd, onOpenFile: props.onOpenFile }) ?? (
+      <AgentMarkdown {...props} text={text} />
     )
   );
 }
