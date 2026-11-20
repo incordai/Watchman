@@ -4,11 +4,19 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useSyncExternalStore } from "react";
+import { isHarnessAvailable } from "../../../integrations/harness/core/availability";
 import {
-  getHarnessAvailabilitySnapshot,
-  isHarnessAvailable,
-  subscribeHarnessAvailability,
-} from "../../../integrations/harness/core/availability";
+  CliTabsRow,
+  LOCAL_TAB,
+  MANTHAN_PENDING,
+  MANTHAN_TAB,
+  NOT_AVAILABLE_OPTIONS,
+  notAvailable,
+  tabAvailable,
+  tabTitle,
+  useInstalledClis,
+  useShownCli,
+} from "./CliTabs";
 import { refreshHarnessCatalogs } from "../../../integrations/harness/core/registry";
 import { getModelSnapshot, modelsFor, subscribeModels } from "../../sessions/model/models";
 import { HARNESS_TITLE } from "../../sessions/model/session";
@@ -40,7 +48,8 @@ function ProviderBtw({ provider }: { provider: BtwProvider }) {
     ? `A /btw question beside a ${title} turn starts on ${model || "the turn's own model"}${effort ? ` at ${effort} effort` : ""}. It only reads and looks things up; the model picked in the /btw sheet still wins for that question.`
     : `${title} is not installed; this applies once it is.`;
   return (
-    <Row id={`btw-${provider}`} label={`${title} side questions`} description={description}>
+    // One tab shows at a time (`BtwSettings`), so the row has one id the settings search finds.
+    <Row id="btw" label={`${title} side questions`} description={description}>
       <Select
         label={`Effort for ${title} side questions`}
         value={saved.effort || DEFAULT}
@@ -75,12 +84,39 @@ function ProviderBtw({ provider }: { provider: BtwProvider }) {
  */
 export function BtwSettings() {
   useSyncExternalStore(subscribeModels, getModelSnapshot, getModelSnapshot);
-  useSyncExternalStore(subscribeHarnessAvailability, getHarnessAvailabilitySnapshot, getHarnessAvailabilitySnapshot);
+  // The tabs every model setting has (the owner, 2026-11-20: `CliTabs.tsx`), each CLI keeping its own choice.
+  const tabs = useInstalledClis();
+  const [tab, showTab] = useShownCli("btw", tabs);
+  const provider = BTW_PROVIDERS.find((id) => id === tab);
   return (
     <Group title="Side questions (/btw)">
-      {BTW_PROVIDERS.map((provider) => (
+      <CliTabsRow
+        id="btw-cli"
+        label="Agent"
+        description="Each agent keeps its own model and effort for a /btw question asked beside its turn."
+        clis={tabs}
+        shown={tab}
+        onShow={showTab}
+      />
+      {provider && tabAvailable(provider) ? (
         <ProviderBtw key={provider} provider={provider} />
-      ))}
+      ) : tab && tab !== MANTHAN_TAB && tab !== LOCAL_TAB && !tabAvailable(tab) ? (
+        <Row id="btw" label={`${tabTitle(tab)} side questions`} description={notAvailable(tab)}>
+          <Select label={`Model for ${tabTitle(tab)} side questions`} value="default" options={NOT_AVAILABLE_OPTIONS} onChange={() => undefined} />
+        </Row>
+      ) : tab ? (
+        <Row
+          id="btw"
+          label={`${tabTitle(tab)} side questions`}
+          description={
+            tab === MANTHAN_TAB
+              ? MANTHAN_PENDING
+              : `A /btw question beside a ${tabTitle(tab)} turn runs on the turn's own model: there is no separate setting for it yet.`
+          }
+        >
+          {null}
+        </Row>
+      ) : null}
     </Group>
   );
 }

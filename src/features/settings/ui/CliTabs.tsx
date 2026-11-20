@@ -54,15 +54,33 @@ export const LOCAL_EFFORTS: { value: string; label: string }[] = [
 ];
 
 /**
- * The tabs: the CLIs among `among` installed on this machine, then Local and Manthan (always). Re-renders when a CLI
- * is installed or removed.
+ * The tabs: EVERY CLI of `among`, installed or not (the owner, 2026-11-20: "if a CLI is not installed it shows not
+ * available in every CLI's model dropdown"), then Local and Manthan. Re-renders when a CLI is installed or removed.
  */
 export function useInstalledClis(among: readonly HarnessId[] = MODEL_CLIS): ModelTab[] {
   useSyncExternalStore(subscribeHarnessAvailability, getHarnessAvailabilitySnapshot, getHarnessAvailabilitySnapshot);
-  return [...among.filter((harness) => isHarnessAvailable(harness)), LOCAL_TAB, MANTHAN_TAB];
+  return [...among, LOCAL_TAB, MANTHAN_TAB];
 }
 
-/** The tab shown on the page `key`, kept on this machine; the first tab when none is kept or it is gone. */
+/** Whether a tab's models can be chosen now: its CLI is installed (Local: always a tab; Manthan: not until its API). */
+export function tabAvailable(tab: ModelTab): boolean {
+  if (tab === MANTHAN_TAB) return false;
+  if (tab === LOCAL_TAB) return true;
+  return isHarnessAvailable(tab);
+}
+
+/** What a CLI that is not installed says in place of its models. */
+export function notAvailable(tab: ModelTab): string {
+  return `${tabTitle(tab)} is not installed on this machine, so its models are not available. Install it to choose them.`;
+}
+
+/** The only option a model or effort dropdown offers for a CLI that is not installed. */
+export const NOT_AVAILABLE_OPTIONS: { value: string; label: string }[] = [{ value: "default", label: "Not available (not installed)" }];
+
+/**
+ * The tab shown on the page `key`, kept on this machine; with none kept or it gone, the first installed CLI, else the
+ * first tab.
+ */
 export function useShownCli(key: string, tabs: readonly ModelTab[]): [ModelTab | null, (tab: ModelTab) => void] {
   const storageKey = `watchman.cliTab.${key}`;
   const [kept, setKept] = useState<string | null>(() => {
@@ -72,7 +90,11 @@ export function useShownCli(key: string, tabs: readonly ModelTab[]): [ModelTab |
       return null;
     }
   });
-  const shown = tabs.find((tab) => tab === kept) ?? tabs[0] ?? null;
+  const shown =
+    tabs.find((tab) => tab === kept) ??
+    tabs.find((tab) => tab !== LOCAL_TAB && tab !== MANTHAN_TAB && tabAvailable(tab)) ??
+    tabs[0] ??
+    null;
   const show = (tab: ModelTab) => {
     setKept(tab);
     try {
@@ -100,7 +122,7 @@ export function CliTabsRow({
   shown: ModelTab | null;
   onShow: (tab: ModelTab) => void;
 }) {
-  const anyCli = clis.some((tab) => tab !== LOCAL_TAB && tab !== MANTHAN_TAB);
+  const anyCli = clis.some((tab) => tab !== LOCAL_TAB && tab !== MANTHAN_TAB && tabAvailable(tab));
   return (
     <Row
       id={id}
@@ -113,7 +135,11 @@ export function CliTabsRow({
         <Segmented
           label={label}
           value={shown}
-          options={clis.map((tab) => ({ value: tab, label: tabTitle(tab) }))}
+          // A CLI that is not installed keeps its tab, marked not available (the owner, 2026-11-20).
+          options={clis.map((tab) => ({
+            value: tab,
+            label: tab === LOCAL_TAB || tab === MANTHAN_TAB || tabAvailable(tab) ? tabTitle(tab) : `${tabTitle(tab)} (not available)`,
+          }))}
           onChange={onShow}
           optionIdPrefix={id}
         />

@@ -25,6 +25,9 @@ import {
   MANTHAN_PENDING,
   MANTHAN_TAB,
   MODEL_CLIS,
+  NOT_AVAILABLE_OPTIONS,
+  notAvailable,
+  tabAvailable,
   useInstalledClis,
   useShownCli,
 } from "./CliTabs";
@@ -108,7 +111,13 @@ export function ResearchSettingsPage() {
             {null}
           </Row>
         ) : null}
-        {provider ? (
+        {provider && !tabAvailable(provider) ? (
+          // A CLI that is not installed keeps its tab and says its models are not available (the owner, 2026-11-20).
+          <Row id="research-model" label={`${HARNESS_TITLE[provider]} research model`} description={notAvailable(provider)}>
+            <Select label={`${HARNESS_TITLE[provider]} research model`} value="default" options={NOT_AVAILABLE_OPTIONS} onChange={() => undefined} />
+          </Row>
+        ) : null}
+        {provider && tabAvailable(provider) ? (
           <Row
             id="research-model"
             label={`${HARNESS_TITLE[provider]} research model`}

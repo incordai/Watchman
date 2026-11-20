@@ -4,11 +4,19 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useEffect, useSyncExternalStore } from "react";
+import { isHarnessAvailable } from "../../../integrations/harness/core/availability";
 import {
-  getHarnessAvailabilitySnapshot,
-  isHarnessAvailable,
-  subscribeHarnessAvailability,
-} from "../../../integrations/harness/core/availability";
+  CliTabsRow,
+  LOCAL_TAB,
+  MANTHAN_PENDING,
+  MANTHAN_TAB,
+  NOT_AVAILABLE_OPTIONS,
+  notAvailable,
+  tabAvailable,
+  tabTitle,
+  useInstalledClis,
+  useShownCli,
+} from "./CliTabs";
 import { refreshHarnessCatalogs } from "../../../integrations/harness/core/registry";
 import {
   defaultModelId,
@@ -79,7 +87,8 @@ function ProviderSubagents({ provider }: { provider: SubagentProvider }) {
   const choose = subagentModelChoice(provider);
   return (
     <Row
-      id={`subagents-${provider}`}
+      // One tab shows at a time (`SubagentSettings`), so the row has one id the settings search finds.
+      id="subagents"
       label={`${title} subagents`}
       description={describe(provider, title, pref.enabled, pref)}
     >
@@ -128,19 +137,42 @@ function ProviderSubagents({ provider }: { provider: SubagentProvider }) {
  */
 export function SubagentSettings() {
   useSyncExternalStore(subscribeModels, getModelSnapshot, getModelSnapshot);
-  useSyncExternalStore(subscribeHarnessAvailability, getHarnessAvailabilitySnapshot, getHarnessAvailabilitySnapshot);
-  const installed = SUBAGENT_PROVIDERS.filter((provider) => isHarnessAvailable(provider));
-  // Keyed by the list's text: it changes only when an agent is installed or removed.
-  const installedKey = installed.join(",");
+  // The tabs every model setting has (the owner, 2026-11-20: `CliTabs.tsx`), each CLI keeping its own choice.
+  const tabs = useInstalledClis();
+  const [tab, showTab] = useShownCli("subagents", tabs);
+  const provider = SUBAGENT_PROVIDERS.find((id) => id === tab);
   useEffect(() => {
-    const list = SUBAGENT_PROVIDERS.filter((provider) => installedKey.split(",").includes(provider));
-    if (list.length) void refreshHarnessCatalogs(list);
-  }, [installedKey]);
+    if (provider && isHarnessAvailable(provider)) void refreshHarnessCatalogs([provider]);
+  }, [provider]);
   return (
     <Group title="Subagents">
-      {SUBAGENT_PROVIDERS.map((provider) => (
+      <CliTabsRow
+        id="subagents-cli"
+        label="Agent"
+        description="Each agent keeps its own subagent setup: whether it may hand parts of a task to subagents, on which model and at which effort."
+        clis={tabs}
+        shown={tab}
+        onShow={showTab}
+      />
+      {provider && tabAvailable(provider) ? (
         <ProviderSubagents key={provider} provider={provider} />
-      ))}
+      ) : tab && tab !== MANTHAN_TAB && tab !== LOCAL_TAB && !tabAvailable(tab) ? (
+        <Row id="subagents" label={`${tabTitle(tab)} subagents`} description={notAvailable(tab)}>
+          <Select label={`Model for ${tabTitle(tab)} subagents`} value="default" options={NOT_AVAILABLE_OPTIONS} onChange={() => undefined} />
+        </Row>
+      ) : tab ? (
+        <Row
+          id="subagents"
+          label={`${tabTitle(tab)} subagents`}
+          description={
+            tab === MANTHAN_TAB
+              ? MANTHAN_PENDING
+              : `${tabTitle(tab)} has no subagent setting of its own: its subagents, where it has any, run on the session's own model.`
+          }
+        >
+          {null}
+        </Row>
+      ) : null}
     </Group>
   );
 }

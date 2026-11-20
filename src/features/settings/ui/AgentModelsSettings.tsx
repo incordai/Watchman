@@ -16,7 +16,18 @@ import {
   saveBackgroundModelFor,
   subscribeBackgroundModel,
 } from "../model/backgroundModel";
-import { CliTabsRow, LOCAL_EFFORTS, LOCAL_TAB, MANTHAN_PENDING, MANTHAN_TAB, useInstalledClis, useShownCli } from "./CliTabs";
+import {
+  CliTabsRow,
+  LOCAL_EFFORTS,
+  LOCAL_TAB,
+  MANTHAN_PENDING,
+  MANTHAN_TAB,
+  NOT_AVAILABLE_OPTIONS,
+  notAvailable,
+  tabAvailable,
+  useInstalledClis,
+  useShownCli,
+} from "./CliTabs";
 import { jobEffortOptions } from "./JobModelRow";
 import { Group, Row, Select } from "./settingsControls";
 
@@ -97,6 +108,14 @@ function EngineJobRow({
       ? [{ value: DEFAULT, label: "Model default" }, ...LOCAL_EFFORTS]
       : jobEffortOptions(cli, listed?.id ?? "", chosen.effort);
   const note = cli === LOCAL_TAB && list.length === 0 ? " No local model is installed on this machine yet." : "";
+  // A CLI that is not installed keeps its tab and says its models are not available (the owner, 2026-11-20).
+  if (!tabAvailable(cli)) {
+    return (
+      <Row id={`job-model-${job}`} label={label} description={`${description} ${notAvailable(cli)}`}>
+        <Select label={`${label} model on ${HARNESS_TITLE[cli]}`} value="default" options={NOT_AVAILABLE_OPTIONS} onChange={() => undefined} />
+      </Row>
+    );
+  }
   return (
     <Row id={`job-model-${job}`} label={label} description={`${description}${note}`}>
       <Select
@@ -181,17 +200,21 @@ export function AgentModelsSettings() {
             label="Background jobs"
             description="Session titles, branch names, commit messages and pull request text."
           >
-            <Select
-              label={`Background jobs model on ${HARNESS_TITLE[cli]}`}
-              value={background ?? DEFAULT}
-              onOpen={() => void refreshHarnessCatalogs([cli], { force: true })}
-              options={[
-                { value: DEFAULT, label: "Agent's quick model" },
-                ...backgroundList.map((model) => ({ value: model.id, label: model.name })),
-                ...(background && !backgroundList.some((model) => model.id === background) ? [{ value: background, label: background }] : []),
-              ]}
-              onChange={(value) => saveBackgroundModelFor(cli, value === DEFAULT ? null : value)}
-            />
+            {tabAvailable(cli) ? (
+              <Select
+                label={`Background jobs model on ${HARNESS_TITLE[cli]}`}
+                value={background ?? DEFAULT}
+                onOpen={() => void refreshHarnessCatalogs([cli], { force: true })}
+                options={[
+                  { value: DEFAULT, label: "Agent's quick model" },
+                  ...backgroundList.map((model) => ({ value: model.id, label: model.name })),
+                  ...(background && !backgroundList.some((model) => model.id === background) ? [{ value: background, label: background }] : []),
+                ]}
+                onChange={(value) => saveBackgroundModelFor(cli, value === DEFAULT ? null : value)}
+              />
+            ) : (
+              <Select label={`Background jobs model on ${HARNESS_TITLE[cli]}`} value="default" options={NOT_AVAILABLE_OPTIONS} onChange={() => undefined} />
+            )}
           </Row>
           {models ? (
             ENGINE_JOBS.map((row) => (

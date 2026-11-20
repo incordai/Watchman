@@ -3,7 +3,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { CliTabsRow, LOCAL_TAB, MANTHAN_PENDING, MANTHAN_TAB, notAvailable, tabTitle, type ModelTab } from "./CliTabs";
 import {
   getHarnessAvailabilitySnapshot,
   isHarnessAvailable,
@@ -26,7 +27,7 @@ import {
   type OrchestratorRole,
   type RoleChoice,
 } from "../../orchestration/model/orchestratorRoles";
-import { Row, Segmented, Select } from "./settingsControls";
+import { Row, Select } from "./settingsControls";
 import { subagentEffortOptions } from "./SubagentSettings";
 
 /*
@@ -158,35 +159,52 @@ export function OrchestratorRoles() {
   const leads = leadAgents(installed);
   // The lead picked last, kept with the roles, so the page opens on the setup the owner was working on.
   const lead = shownLead(leads);
+  // The tabs every model setting has (`CliTabs.tsx`): each lead, then Local and Manthan, which cannot lead an
+  // orchestration yet and say so (the owner, 2026-11-20: Incode, Local and Manthan in every model setting).
+  // Every CLI that can lead, installed or not: one that is not installed shows not available (the owner, 2026-11-20).
+  const missing = roleAgents("planner").filter((harness) => !leads.includes(harness));
+  const tabs: ModelTab[] = [...leads, ...missing, LOCAL_TAB, MANTHAN_TAB];
+  const [other, setOther] = useState<ModelTab | null>(null);
+  const shown: ModelTab | null = other ?? lead;
   // Keyed by the list's text: it changes only when an agent is installed or removed.
   const installedKey = installed.join(",");
   useEffect(() => {
     if (installedKey) void refreshHarnessCatalogs(installedKey.split(",") as HarnessId[]);
   }, [installedKey]);
+  const showTab = (tab: ModelTab) => {
+    const asLead = leads.find((harness) => harness === tab);
+    setOther(asLead ? null : tab);
+    if (asLead) saveShownLead(asLead);
+  };
   return (
     <>
-      <Row
+      <CliTabsRow
         id="orchestrator-lead"
         label="Lead"
-        description={
-          lead
-            ? "Each agent that can lead keeps its own setup of the roles below; an orchestration uses the setup of the agent its lead runs on."
-            : "No installed agent can lead an orchestration yet: install Claude Code, Codex or Antigravity."
-        }
-      >
-        {lead ? (
-          <Segmented
-            label="The lead whose roles to set"
-            value={lead}
-            options={leads.map((harness) => ({ value: harness, label: HARNESS_TITLE[harness] }))}
-            onChange={(value) => saveShownLead(value)}
-            optionIdPrefix="orchestrator-lead"
-          />
-        ) : null}
-      </Row>
-      {ORCHESTRATOR_ROLES.map((role) => (
-        <RoleRow key={`${lead}-${role}`} lead={lead} role={role} installed={installed} leads={leads} />
-      ))}
+        description="Each agent that can lead keeps its own setup of the roles below; an orchestration uses the setup of the agent its lead runs on."
+        clis={tabs}
+        shown={shown}
+        onShow={showTab}
+      />
+      {other ? (
+        <Row
+          id="orchestrator-lead-pending"
+          label={tabTitle(other)}
+          description={
+            other === MANTHAN_TAB
+              ? MANTHAN_PENDING
+              : other === LOCAL_TAB
+                ? "This machine's own model cannot lead an orchestration yet: an orchestration needs an agent CLI to plan and build."
+                : notAvailable(other)
+          }
+        >
+          {null}
+        </Row>
+      ) : (
+        ORCHESTRATOR_ROLES.map((role) => (
+          <RoleRow key={`${lead}-${role}`} lead={lead} role={role} installed={installed} leads={leads} />
+        ))
+      )}
     </>
   );
 }

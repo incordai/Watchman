@@ -302,9 +302,15 @@
     "orchestrator_roles": {
       "$comment": "The model of each orchestrator role when the owner has chosen nothing in Settings > Orchestrator (src/features/orchestration/model/orchestratorRoles.ts; the owner, 2026-11-17, docs/Watchman Orchestrator design: Claude only, Opus plans and checks, Sonnet builds, Haiku reads code; Codex only, Sol plans and builds, Luna reads; agy only, its strong model plans, its fast model builds and reads). `planner` writes the documents, splits the roadmap into modules and cross-checks the finished work; `builder` builds one module; `reader` reads parts of the code for the planner, and in an old project comments every function with its topic, at LOW effort (the owner, 2026-11-19: power high or low; reading and commenting is cheap work). Each agent that can lead keeps its own setup, and a lead with none starts from its own agent's rows below. With several agents installed and no lead given, each role takes the first agent of its `prefer` list the owner has. The owner's choice always wins. Written as under `subagent_defaults`: Claude's family alias, or `newest:<family>`, never a pinned id.",
       "prefer": {
-        "planner": ["claude", "codex", "antigravity", "copilot"],
-        "builder": ["claude", "codex", "antigravity", "copilot"],
-        "reader": ["claude", "codex", "antigravity", "copilot"]
+        "planner": ["claude", "codex", "antigravity", "copilot", "incode"],
+        "builder": ["claude", "codex", "antigravity", "copilot", "incode"],
+        "reader": ["claude", "codex", "antigravity", "copilot", "incode"]
+      },
+      "incode": {
+        "$comment": "Incode, our own CLI (the owner, 2026-11-20: Incode, Local and Manthan in every model setting): its own default model for each role until it names its models; any model it lists stays choosable in Settings > Orchestrator.",
+        "planner": { "model": "", "effort": "" },
+        "builder": { "model": "", "effort": "" },
+        "reader": { "model": "", "effort": "" }
       },
       "copilot": {
         "$comment": "GitHub Copilot CLI: Auto (the owner, 2026-11-20). Copilot picks the best model of the account's plan for each prompt. MAI by name is refused on an account that reaches it only through Auto (Copilot CLI 1.0.114: --model mai-code-2-flash is 'not available'), and Auto takes no effort level ('does not support reasoning effort configuration'), so none is set. Any model the account offers stays choosable in Settings > Orchestrator.",

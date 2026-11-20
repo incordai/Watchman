@@ -914,41 +914,32 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     label: "Titles and prompt reader",
     keywords: "prompt reader request topic title job dream cycle memory engine model effort",
   },
+  // A tab per agent CLI, Local and Manthan (the owner, 2026-11-20; `SubagentSettings.tsx`).
   {
-    id: "subagents-claude",
+    id: "subagents-cli",
     section: "agents",
-    label: "Claude subagents",
-    keywords: "subagent sub agent agent tool task helper model haiku sonnet opus effort low medium high off on",
+    label: "Subagents",
+    keywords:
+      "subagent sub agent agent tool task helper multi_agent spawn invoke tab claude codex antigravity agy gemini copilot incode local manthan",
   },
   {
-    id: "subagents-codex",
+    id: "subagents",
     section: "agents",
-    label: "Codex subagents",
-    keywords: "subagent sub agent multi_agent spawn helper model effort reasoning low medium high off on",
+    label: "Subagents on the agent shown",
+    keywords: "subagent sub agent model effort reasoning low medium high off on",
+  },
+  // A tab per agent CLI, Local and Manthan (the owner, 2026-11-20; `BtwSettings.tsx`).
+  {
+    id: "btw-cli",
+    section: "agents",
+    label: "Side questions (/btw)",
+    keywords: "btw side question aside tab claude codex antigravity agy gemini copilot incode local manthan",
   },
   {
-    id: "subagents-antigravity",
+    id: "btw",
     section: "agents",
-    label: "agy subagents",
-    keywords: "subagent sub agent antigravity agy gemini invoke helper off on",
-  },
-  {
-    id: "btw-claude",
-    section: "agents",
-    label: "Claude side questions",
+    label: "Side questions on the agent shown",
     keywords: "btw side question aside model effort read only research",
-  },
-  {
-    id: "btw-codex",
-    section: "agents",
-    label: "Codex side questions",
-    keywords: "btw side question aside model effort read only research",
-  },
-  {
-    id: "btw-antigravity",
-    section: "agents",
-    label: "Antigravity side questions",
-    keywords: "btw side question aside model effort read only research agy gemini",
   },
   {
     id: "provider-accounts",

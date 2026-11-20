@@ -67,7 +67,9 @@ describe("orchestrator roles", () => {
 
   it("each role can run on the agents the config names for it, and has a default on each", () => {
     // SPEC CHANGED 2026-11-19 by the owner: GitHub Copilot everywhere Claude is, last, so today's defaults stand.
-    expect(roleAgents("planner")).toEqual(["claude", "codex", "antigravity", "copilot"]);
+    // SPEC CHANGED 2026-11-20 by the owner: Incode, our own CLI, in every model setting, on its own default model.
+    expect(roleAgents("planner")).toEqual(["claude", "codex", "antigravity", "copilot", "incode"]);
+    expect(roleDefaultFor("builder", "incode")).toEqual({ harness: "incode", model: "", effort: "" });
     expect(roleDefaultFor("reader", "claude")).toEqual({ harness: "claude", model: "haiku", effort: "low" });
     // SPEC CHANGED 2026-11-20 by the owner: Copilot's default is Auto, with no effort (Copilot refuses one on Auto; MAI by
     // name is refused on an account that reaches it only through Auto).
