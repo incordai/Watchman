@@ -36,9 +36,11 @@ describe("the default model before a live list is known", () => {
     for (const harness of [...HARNESSES, "local" as const]) {
       const entry = named[harness];
       if (typeof entry === "string" && entry.startsWith("newest:")) {
-        // "newest of a family": a seed model of that agent, worked out from its list.
+        // "newest of a family": a seed model of that agent, worked out from its list. An agent whose seed holds none
+        // of the family (Copilot: Auto only, its MAI models come from its live list) has none until that list is read.
         const resolved = settingsDefaultModelId(harness);
-        expect(MODELS.some((model) => model.id === resolved && model.harness === harness), `${harness}: ${resolved}`).toBe(true);
+        const seedHasNone = resolved === "" && harness === "copilot";
+        expect(seedHasNone || MODELS.some((model) => model.id === resolved && model.harness === harness), `${harness}: ${resolved}`).toBe(true);
       } else {
         expect(settingsDefaultModelId(harness), harness).toBe(typeof entry === "string" ? entry : "");
       }
