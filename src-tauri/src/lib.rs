@@ -30,6 +30,7 @@ mod fs;
 mod game_window;
 mod minibar;
 mod gitlab;
+mod copilot_models;
 mod harness;
 mod harness_updates;
 mod inbox_media;
@@ -766,6 +767,7 @@ pub fn run() {
             harness::harness_resolve_grok,
             harness::harness_resolve_hermes,
             harness::harness_resolve_copilot,
+            copilot_models::copilot_available_models,
             harness::harness_resolve_incode,
             harness::harness_resolve_antigravity,
             harness::harness_resolve_agy,

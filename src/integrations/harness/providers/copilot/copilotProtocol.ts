@@ -11,7 +11,8 @@ import type { Attachment } from "../../../../features/sessions/model/session";
  * GitHub Copilot CLI over ACP (`copilot --acp`), as measured on Copilot CLI 1.0.114 (2026-11-19): `initialize` names it
  * "Copilot" with `loadSession`; `session/new` returns the session id, three modes (agent, plan, autopilot) and two
  * config options (`mode`, `allow_all`), and no model list. The model and the reasoning effort are given when the CLI
- * starts (`--model`, `--reasoning-effort`), and its models are the list `copilot help config` prints under `model`.
+ * starts (`--model`, `--reasoning-effort`), and its models are those its own account can use, as Copilot last said
+ * (`src-tauri/src/copilot_models.rs`; the owner's plan has Microsoft's MAI Code, not the Claude models Copilot lists).
  * Read by `copilot.ts` (the live session) and `copilotCatalog.ts` (the model list).
  */
 
@@ -97,55 +98,32 @@ export function copilotArgs(model: string, effort: string | null): string[] {
   return args;
 }
 
-/** The company behind a Copilot model id, for the picker's groups; undefined for one it does not know. */
-function providerOf(nativeId: string): AgentModel["provider"] {
-  const head = nativeId.split("-")[0]!.toLowerCase();
-  const names: Record<string, string> = { claude: "Anthropic", gpt: "OpenAI", gemini: "Google", grok: "xAI", kimi: "Moonshot" };
-  return names[head] ? { id: head, name: names[head] } : undefined;
-}
-
-/** A model id as a name: `claude-sonnet-5.5` → `Claude Sonnet 5.5`, `gpt-6.2-sol` → `GPT 6.2 Sol`. */
+/** A model id as a name: `mai-code-2-flash` → `MAI Code 2 Flash`, `gpt-6.2-sol` → `GPT 6.2 Sol`. */
 function displayName(nativeId: string): string {
+  const acronyms = /^(gpt|mai)$/i;
   return nativeId
     .split("-")
-    .map((part) => (/^gpt$/i.test(part) ? "GPT" : part.charAt(0).toUpperCase() + part.slice(1)))
+    .map((part) => (acronyms.test(part) ? part.toUpperCase() : part.charAt(0).toUpperCase() + part.slice(1)))
     .join(" ");
 }
 
 /**
- * Copilot's models, from the text `copilot help config` prints: the quoted ids listed under its `model` key, in its
- * order, each with the effort select. "Auto" (Copilot picks) comes first, as the CLI offers it (`--model auto`). Empty
- * when the text names none, so the seed list stands.
+ * Copilot's models from the ids its account can use (`copilot_models.rs`), in Copilot's order, each with the effort
+ * select; "Auto" (Copilot picks among them, `--model auto`) first. Empty when there are none, so the seed list stands.
  */
-export function modelsFromCopilotConfigHelp(text: string): AgentModel[] {
-  const lines = text.split(/\r?\n/);
-  const start = lines.findIndex((line) => /^\s*`model`\s*:/.test(line));
-  if (start < 0) return [];
-  const ids: string[] = [];
-  for (const line of lines.slice(start + 1)) {
-    const item = /^\s*-\s*"([^"]+)"\s*$/.exec(line);
-    if (!item) {
-      if (ids.length > 0 || /^\s*`/.test(line)) break;
-      continue;
-    }
-    const id = item[1]!.trim();
-    if (/^[\w.:/-]{1,80}$/.test(id) && !ids.includes(id)) ids.push(id);
-  }
+export function modelsFromCopilotIds(raw: readonly string[]): AgentModel[] {
+  const ids = [...new Set(raw.map((id) => id.trim()).filter((id) => /^[\w.:/-]{1,80}$/.test(id) && id !== "auto"))];
   if (ids.length === 0) return [];
   const effort = effortSetting();
   return [
     { id: "copilot:auto", harness: "copilot", name: "Auto", nativeId: "auto" },
-    ...ids.map((nativeId) => {
-      const provider = providerOf(nativeId);
-      return {
-        id: `copilot:${nativeId}`,
-        harness: "copilot" as const,
-        name: displayName(nativeId),
-        nativeId,
-        ...(provider ? { provider } : {}),
-        settings: [effort],
-      };
-    }),
+    ...ids.map((nativeId) => ({
+      id: `copilot:${nativeId}`,
+      harness: "copilot" as const,
+      name: displayName(nativeId),
+      nativeId,
+      settings: [effort],
+    })),
   ];
 }
 

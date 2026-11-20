@@ -13,50 +13,25 @@ import {
   copilotModes,
   copilotSessionId,
   copilotStderrAuthError,
-  modelsFromCopilotConfigHelp,
+  modelsFromCopilotIds,
 } from "./copilotProtocol";
 
-/** The `model` part of `copilot help config`, as Copilot CLI 1.0.114 printed it (shortened), and the key after it. */
-const CONFIG_HELP = [
-  "  `logLevel`: How much to log.",
-  "  `model`: AI model to use for Copilot CLI, including custom and local models; can be changed with /model command or --model flag option. Refer to `copilot help providers`.",
-  '    - "claude-sonnet-5.5"',
-  '    - "claude-opus-5.5"',
-  '    - "gpt-6.2-sol"',
-  '    - "gemini-3.8-flash"',
-  '    - "grok-4.7"',
-  '    - "mai-code-1.1-flash"',
-  "",
-  "  `modelProviderId`: Provider owning the selected model.",
-  '    - "not-a-model"',
-].join("\n");
-
 describe("Copilot's model list", () => {
-  it("is read from `copilot help config`: Auto first, then every listed model in its order, each with the effort select", () => {
-    const models = modelsFromCopilotConfigHelp(CONFIG_HELP);
-    expect(models.map((m) => m.nativeId)).toEqual([
-      "auto",
-      "claude-sonnet-5.5",
-      "claude-opus-5.5",
-      "gpt-6.2-sol",
-      "gemini-3.8-flash",
-      "grok-4.7",
-      "mai-code-1.1-flash",
-    ]);
+  // The owner's plan, as Copilot itself listed it (session.auto_mode_resolved availableModels, 2026-11-20).
+  it("is the models the account can use, Auto first, each with the effort select", () => {
+    const models = modelsFromCopilotIds(["mai-code-2-flash", "gpt-6.2-sol"]);
+    expect(models.map((m) => m.nativeId)).toEqual(["auto", "mai-code-2-flash", "gpt-6.2-sol"]);
     expect(models.every((m) => m.harness === "copilot" && m.id === `copilot:${m.nativeId}`)).toBe(true);
-    const sonnet = models[1]!;
-    expect(sonnet.name).toBe("Claude Sonnet 5.5");
-    expect(sonnet.provider).toEqual({ id: "claude", name: "Anthropic" });
-    expect(models[3]!.name).toBe("GPT 6.2 Sol");
-    expect(sonnet.settings?.[0]?.options.map((o) => o.value)).toEqual(["low", "medium", "high", "xhigh", "max"]);
-    // A model whose company it does not know has no group, and Auto has no effort of its own.
-    expect(models[6]!.provider).toBeUndefined();
+    expect(models[1]!.name).toBe("MAI Code 2 Flash");
+    expect(models[2]!.name).toBe("GPT 6.2 Sol");
+    expect(models[1]!.settings?.[0]?.options.map((o) => o.value)).toEqual(["low", "medium", "high", "xhigh", "max"]);
     expect(models[0]!.settings).toBeUndefined();
   });
 
-  it("gives nothing when the text names no model, so the seed list stands", () => {
-    expect(modelsFromCopilotConfigHelp("")).toEqual([]);
-    expect(modelsFromCopilotConfigHelp("  `model`: AI model\n  `effortLevel`: effort")).toEqual([]);
+  it("gives nothing before Copilot has said, so the seed list stands, and never lists Auto twice or a bad id", () => {
+    expect(modelsFromCopilotIds([])).toEqual([]);
+    expect(modelsFromCopilotIds(["auto", "bad id; rm"])).toEqual([]);
+    expect(modelsFromCopilotIds(["mai-code-2-flash", "mai-code-2-flash"]).map((m) => m.nativeId)).toEqual(["auto", "mai-code-2-flash"]);
   });
 });
 
