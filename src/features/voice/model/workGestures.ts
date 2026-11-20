@@ -28,10 +28,10 @@ export const WORK_CLIPS: Record<WorkMoment, readonly string[]> = {
   shipped: ["bragging", "posing"],
   helper_started: ["nod_yes"],
   // The owner has something to answer: it waves to say so.
-  asks_owner: ["wave_hello_left_hand", "wave_hello"],
+  asks_owner: ["wave_hello_left_hand", "wave_hello", "wave"],
   owner_answered: ["nod_yes"],
   // The turn is over: joy by how long it took, then a bow as it says the closing line.
-  long_work_done: ["cheer_jump", "victory", "stretch_yawn"],
+  long_work_done: ["cheer_jump", "cheer", "victory", "stretch_yawn"],
   very_long_work_done: ["dance_groove", "dancing"],
   signing_off: ["bow", "exiting_hello"],
   turn_failed: ["shrug"],
@@ -40,15 +40,16 @@ export const WORK_CLIPS: Record<WorkMoment, readonly string[]> = {
 /**
  * The loop that fits each kind of work, by clip name; the thinking pool as usual for the rest.
  * The working clips of the owner's pack, at a laptop, on a phone or on the floor (the owner,
- * 2026-11-11: "most have a laptop and mobile, use them for agent working, agent testing").
+ * 2026-11-11: "most have a laptop and mobile, use them for agent working, agent testing"; since
+ * 2026-11-19 the laptop is held standing, no desk: reading it, thinking over it, typing on it).
  */
 export const WORK_LOOPS: Partial<Record<WorkPhase, string>> = {
-  reading: "desk_thinking",
-  searching: "desk_thinking",
+  reading: "laptop_read_stand",
+  searching: "laptop_think_stand",
   web: "phone_scroll",
-  editing: "desk_typing",
+  editing: "laptop_type_stand",
   helper: "floor_crosslegged",
-  shipping: "desk_typing",
+  shipping: "laptop_type_stand",
   testing: "floor_laptop",
   command: "floor_laptop",
   queued: "floor_hug_knees",

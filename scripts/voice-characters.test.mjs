@@ -96,14 +96,15 @@ test("never offers sora-yellow or sana, nor what the app ships", () => {
     [
       { name: "sora-yellow.vrm", bytes: good },
       { name: "sana.vrm", bytes: good },
-      { name: "rin.vrm", bytes: good },
+      { name: "kira.vrm", bytes: good },
     ],
-    new Set(["rin"]),
+    new Set(["kira"]),
   );
   assert.deepEqual(characters, []);
   assert.deepEqual(refused.map((r) => r.reason), ["the owner said never to offer it", "the owner said never to offer it"]);
-  assert.deepEqual(skipped, ["rin.vrm"]);
-  assert.ok(bundledIds().has("rin"), "rin ships in src-tauri/resources/voice/");
+  assert.deepEqual(skipped, ["kira.vrm"]);
+  assert.ok(bundledIds().has("kira"), "kira ships in src-tauri/resources/voice/");
+  assert.ok(!bundledIds().has("rin"), "rin is a gallery download since 2026-11-19, not shipped");
 });
 
 test("the README names each character's author, licence and credit", () => {
@@ -113,19 +114,19 @@ test("the README names each character's author, licence and credit", () => {
   assert.match(text, /「知らん女2024」 by 奈落ゆい \(VRoid Hub\)/);
 });
 
-// The owner's own folder, where it is (this machine): exactly the seven.
+// The owner's own folder, where it is (this machine): exactly the eight, Rin among them since Kira ships instead.
 const OWNER_FOLDER = "D:/animations/default";
-test("the owner's character folder gives exactly the seven, refusing sora-yellow and sana for their licences", { skip: !existsSync(OWNER_FOLDER) && "the owner's folder isn't on this machine" }, () => {
+test("the owner's character folder gives exactly the eight, refusing sora-yellow and sana for their licences", { skip: !existsSync(OWNER_FOLDER) && "the owner's folder isn't on this machine" }, () => {
   const files = readdirSync(OWNER_FOLDER)
     .filter((name) => name.endsWith(".vrm"))
     .map((name) => ({ name, bytes: readFileSync(join(OWNER_FOLDER, name)) }));
   const { characters, refused, skipped } = buildGallery(files, bundledIds());
-  assert.deepEqual(characters.map((c) => c.id), ["anubis", "aoi", "hana", "himari", "mei", "sora-red", "yui"]);
+  assert.deepEqual(characters.map((c) => c.id), ["anubis", "aoi", "hana", "himari", "mei", "rin", "sora-red", "yui"]);
   assert.deepEqual(refused, [
     { file: "sana.vrm", reason: "its licence requires credit but it names no author" },
     { file: "sora-yellow.vrm", reason: "its licence forbids redistribution" },
   ]);
-  assert.deepEqual(skipped, ["rin.vrm"]);
+  assert.deepEqual(skipped, []);
   assert.equal(characters.find((c) => c.id === "hana").credit, "「知らん女2024」 by 奈落ゆい (VRoid Hub)");
   for (const c of characters) if (c.id !== "hana") assert.equal(c.credit, null, c.id);
 });

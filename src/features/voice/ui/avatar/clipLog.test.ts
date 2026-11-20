@@ -63,9 +63,9 @@ describe("what would not load, in watchman.log", () => {
 describe("the props' size, in watchman.log", () => {
   it("says what the character measures and the scale the props were given", () => {
     appLog.mockClear();
-    logPropsFitted({ hips: 0.823, width: 0.5 }, { size: 0.865, desk: 0.59 }, 0.649);
+    logPropsFitted({ hips: 0.823, width: 0.5 }, 0.865);
     expect(appLog.mock.calls).toEqual([
-      ["voice.props_fitted", "hips=0.823 width=0.500 scale=0.865 deskScale=0.590 deskWidth=0.649"],
+      ["voice.props_fitted", "hips=0.823 width=0.500 scale=0.865"],
     ]);
   });
 });

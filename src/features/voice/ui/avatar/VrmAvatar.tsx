@@ -9,7 +9,7 @@ import { VRMUtils, type VRM } from "@pixiv/three-vrm";
 import { clipRole, clipRotation, keepsPlaying, type Bounds, type ClipRole } from "../../model/avatar";
 import type { WorkState } from "../blob/WorkBlob";
 import { agentPhaseHeld, subscribeAgentPhase } from "../../model/agentActivity";
-import { MOMENT_CLIPS, WALK_BACK_CLIP, WALK_OFF_CLIP, type Said, type Side } from "../../model/gestures";
+import { MOMENT_CLIPS, WALK_BACK_CLIP, WALK_OFF_CLIP, clipsByName, type Said, type Side } from "../../model/gestures";
 import { createClipCache, findClips, loadCharacter, type ClipCache } from "./vrmLoad";
 import { createStageView, frame, PLACEHOLDER, restBounds, restPose, reveal, type StageView } from "./vrmView";
 import { newFace, stepBlink, stepMouth, type FaceState } from "./vrmFace";
@@ -25,8 +25,8 @@ import {
   type ClipPools,
   type ClipTravel,
 } from "./vrmClips";
-import { createGestureQueue, startIdleWatch, type GestureQueue } from "./vrmGestures";
-import { createPropStage, measureCharacter, propsForClip, type CharacterSize, type PropStage } from "./vrmProps";
+import { createGestureQueue, startIdleWatch, startTalkGestures, type GestureQueue } from "./vrmGestures";
+import { createPropStage, laptopBridge, measureCharacter, propsForClip, type CharacterSize, type PropStage } from "./vrmProps";
 import { logClipStart, logLoadFailed } from "./clipLog";
 import { characterPresent, markCharacterArrived, markCharacterLeft } from "../../model/characterPresence";
 import { bundledVoice } from "../../model/bundledVoice";
@@ -52,7 +52,7 @@ import { bundledVoice } from "../../model/bundledVoice";
  * The stage's parts live beside this file: loading (vrmLoad.ts), the
  * renderer and camera (vrmView.ts), the face's blink and mouth (vrmFace.ts),
  * the clip pools (vrmClips.ts), the gesture queue and idle watch
- * (vrmGestures.ts), and the props the owner's pack clips sit at or hold (vrmProps.ts).
+ * (vrmGestures.ts), and the props the owner's pack clips hold in a hand or on the lap (vrmProps.ts).
  */
 
 export interface VrmAvatarProps {
@@ -83,6 +83,9 @@ export interface VrmAvatarProps {
 /** The cross-fade between two clips, in seconds (vidol's). */
 const FADE = 0.5;
 
+/** A clip's name from its path ("" for none): the file's name, lower case, without .vrma. */
+const clipName = (path: string | null): string => (path ? (clipsByName([path]).keys().next().value ?? "") : "");
+
 type Stage = {
   /** The pose now: its clips choose themselves. */
   pose: (role: ClipRole) => void;
@@ -110,6 +113,12 @@ type StageState = {
   /** The pack's props (vrmProps.ts), once loaded, and the clip on screen whose props show. */
   props: PropStage | null;
   shown: string | null;
+  /**
+   * Her clips are still loading: with nothing yet to play for her pose she stays hidden behind the
+   * loading circle, never shown in her bare rest pose (the owner, 2026-11-19: on a page change she
+   * stood with her arms up until a clip came; it must be the full circle until then).
+   */
+  loading: boolean;
 };
 
 /**
@@ -134,7 +143,7 @@ function startAction(action: THREE.AnimationAction, once: boolean) {
  * Exported for voiceWalk.test.ts.
  */
 export function createClipPlayer(
-  state: Pick<StageState, "disposed" | "vrm" | "mixer" | "pose" | "walk">,
+  state: Pick<StageState, "disposed" | "vrm" | "mixer" | "pose" | "walk"> & Partial<Pick<StageState, "loading">>,
   clips: Pick<ClipCache, "at">,
   onClipStart: (path: string) => void,
   /** The clip now on screen, null when it stands with none: its props show (vrmProps.ts). */
@@ -154,7 +163,8 @@ export function createClipPlayer(
     model.scene.position.set(0, 0, 0);
     state.mixer?.stopAllAction();
     restPose(model);
-    reveal(model, state.mixer);
+    // While her clips load, a pose with none yet waits hidden: the loading circle stays (`StageState.loading`).
+    if (!state.loading) reveal(model, state.mixer);
     onShow(null);
     return false;
   };
@@ -236,6 +246,7 @@ type StageParts = {
   rotation: ReturnType<typeof clipRotation>;
   gestures: GestureQueue;
   idle: ReturnType<typeof startIdleWatch>;
+  talk: ReturnType<typeof startTalkGestures>;
   applyPose: () => void;
   stopFrames: () => void;
 };
@@ -255,14 +266,17 @@ function animateModel(model: VRM, mixer: THREE.AnimationMixer | null, face: Face
 }
 
 /**
- * Draws every animation frame until the returned stop is called.
- * Called by `mountStage`; calls `newFace`, `animateModel`, the renderer, and
+ * Draws every animation frame until the returned stop is called. `afterMove`, when given, runs
+ * each frame once the clips have moved her and before the frame is drawn (the props' lid and
+ * hand, vrmProps.ts `update`).
+ * Called by `mountStage`; calls `newFace`, `animateModel`, `afterMove`, the renderer, and
  * `onReady` once, on the first frame the character is visible (voiceAvatar.test.ts).
  */
 export function startFrameLoop(
   view: Pick<StageView, "renderer" | "scene" | "camera">,
   state: Pick<StageState, "vrm" | "mixer" | "walk">,
   live: { current: Live },
+  afterMove: () => void = () => undefined,
 ) {
   const face = newFace();
   const clock = new THREE.Clock();
@@ -273,6 +287,7 @@ export function startFrameLoop(
     const delta = Math.min(clock.getDelta(), 0.1);
     const model = state.vrm;
     if (model) animateModel(model, state.mixer, face, live.current, delta);
+    if (model) afterMove();
     if (model && state.walk) {
       const at = walkOffset(state.walk.travel, model.scene.rotation.y, state.walk.action.getEffectiveWeight());
       model.scene.position.set(at.x, model.scene.position.y, at.z);
@@ -313,19 +328,25 @@ function placeModel({ state, view, gestures }: StageParts, model: VRM) {
  * rotation as they load.
  * Called by `loadStage`; calls `clips.at`, `poolLoadedClip`, `applyPose`.
  */
-async function loadClips({ state, clips, pools, gestures, applyPose }: StageParts, model: VRM, paths: string[]) {
+async function loadClips({ state, clips, pools, gestures, rotation, applyPose }: StageParts, model: VRM, paths: string[]) {
   let started = gestures.busy();
   for (const path of paths) {
     const got = await clips.at(path, model);
     if (state.disposed) return;
     if (!got) continue;
     poolLoadedClip(pools, path, got.motion);
-    if (!started) {
+    // Her pose starts with its first clip, not with the first clip of any kind: a gesture loaded
+    // first gave the pose nothing to play, and she stood in her rest pose until the pose changed.
+    if (!started && rotationPool(state.pose.role, pools, agentPhaseHeld()).length > 0) {
       started = true;
       applyPose();
     }
   }
+  state.loading = false;
   if (!started) applyPose();
+  // Every clip is in: a pose that began on the first of its clips picks again from them all, and
+  // one left standing while they loaded is shown now. A gesture playing moves on by itself.
+  else if (!gestures.busy()) rotation.refresh();
 }
 
 /**
@@ -372,11 +393,11 @@ async function loadStage(parts: StageParts, character: string) {
  * The pack's props (vrmProps.ts) on the stage, showing those of the clip already on screen.
  * Called by `loadStage`; calls `bundledVoice`, `createPropStage`.
  */
-async function loadProps({ state, view }: StageParts, model: VRM) {
+async function loadProps({ state }: StageParts, model: VRM) {
   try {
     const voice = await bundledVoice();
     if (!voice?.props.length || state.disposed || !state.size) return;
-    const props = await createPropStage(view.scene, model, voice.props, state.size);
+    const props = await createPropStage(model, voice.props, state.size);
     if (state.disposed || state.vrm !== model) {
       props.dispose();
       return;
@@ -398,6 +419,7 @@ function disposeStage(parts: StageParts) {
   const { state, view } = parts;
   state.disposed = true;
   parts.idle.stop();
+  parts.talk.stop();
   parts.gestures.clear();
   parts.rotation.stop();
   parts.stopFrames();
@@ -446,6 +468,7 @@ function mountStage(
     walk: null,
     props: null,
     shown: null,
+    loading: true,
   };
   const pools = newClipPools();
   const clips = createClipCache();
@@ -471,7 +494,13 @@ function mountStage(
     clips: () => rotationPool(state.pose.role, pools, agentPhaseHeld()),
     // The pool depends on the phase only while it thinks.
     key: (role) => (role === "thinking" ? (agentPhaseHeld() ?? "") : ""),
-    play: (path) => void player.play(path),
+    play: (path) => {
+      // Into or out of a laptop loop, she takes the laptop out or puts it away first (vrmProps.ts
+      // `laptopBridge`); the rotation picks again once that has played.
+      const bridge = laptopBridge(clipName(state.shown), clipName(path));
+      if (bridge && gestures.gesture([bridge], "center", true)) return;
+      void player.play(path);
+    },
   });
   const gestures = createGestureQueue({
     play: player.play,
@@ -484,12 +513,18 @@ function mountStage(
     canIdle: () => idleAllowed(state.vrm !== null, gestures.busy(), state.pose.role),
     gesture: (names) => gestures.gesture(names),
   });
+  // While she speaks: a talking gesture every few seconds over the talking stance, silent.
+  const talk = startTalkGestures({
+    canTalk: () => state.vrm !== null && !gestures.busy() && state.pose.role === "talking",
+    gesture: (name) => gestures.gesture([name], "center", true),
+  });
   const applyPose = () => {
     if (!state.vrm || gestures.busy()) return;
     rotation.setRole(state.pose.role);
   };
-  const stopFrames = startFrameLoop(view, state, live);
-  const parts: StageParts = { state, view, live, clips, pools, player, rotation, gestures, idle, applyPose, stopFrames };
+  // The laptop's lid and hand follow the clip's time (vrmProps.ts `update`).
+  const stopFrames = startFrameLoop(view, state, live, () => state.props?.update(player.current()?.time ?? 0));
+  const parts: StageParts = { state, view, live, clips, pools, player, rotation, gestures, idle, talk, applyPose, stopFrames };
   // A new work phase picks a new clip now, not at the next rotation (a gesture playing keeps the stage).
   const stopWatchingPhase = subscribeAgentPhase(() => {
     if (state.vrm && !gestures.busy()) rotation.recheck();

@@ -216,3 +216,26 @@ describe("where it stands", () => {
     expect(player.current()).toBeNull();
   });
 });
+
+// The owner, 2026-11-19: after a page change she stood with her arms up until a clip came; until
+// her clips are in, it must be the full loading circle (VoiceAvatar.tsx shows it until she is visible).
+describe("standing while her clips load", () => {
+  it("keeps her hidden in the rest pose while the clips load, and shows her once they are in", async () => {
+    const { player, state, scene } = stage(walking);
+    scene.visible = false;
+    Object.assign(state, { loading: true });
+    await player.play("");
+    expect(scene.visible).toBe(false);
+    Object.assign(state, { loading: false });
+    await player.play("");
+    expect(scene.visible).toBe(true);
+  });
+
+  it("shows her as soon as a real clip plays, loading or not", async () => {
+    const { player, state, scene } = stage(walking);
+    scene.visible = false;
+    Object.assign(state, { loading: true });
+    await player.play("/clips/idle_breathe.vrma");
+    expect(scene.visible).toBe(true);
+  });
+});

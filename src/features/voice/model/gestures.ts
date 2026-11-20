@@ -34,14 +34,14 @@ export type Moment =
 export const MOMENT_CLIPS: Record<Moment, readonly string[]> = {
   // Voice mode opens: it walks in onto its place, from the side it stands on.
   arrive: ["walk_in_from_right", "walk_in_from_left"],
-  greet: ["wave_hello", "wave_hello_left_hand"],
+  greet: ["wave_hello", "wave_hello_left_hand", "wave"],
   agree: ["nod_yes"],
   refuse: ["shake_no"],
   unsure: ["shrug"],
   // While the agent works or thinks.
   working: ["thinking", "thinking_left_hand", "waiting"],
   // Done it: confident, rotated so none repeats.
-  success: ["victory", "cheer_jump", "clap", "bragging", "posing", "finger_shot"],
+  success: ["victory", "cheer_jump", "cheer", "clap", "bragging", "posing", "finger_shot"],
   // Happy news.
   celebrate: ["dance_groove", "dancing"],
   goodbye: ["bow", "exiting_hello"],
@@ -136,19 +136,22 @@ export const IDLE_STAGES: readonly { after: number; clips: readonly string[] }[]
   { after: 45_000, clips: ["idle_relaxed"] },
   { after: 90_000, clips: ["bored"] },
   { after: 150_000, clips: ["dance_groove", "dancing"] },
-  // A long quiet: it dozes at its desk (the owner's pack, 2026-11-11), props and all (ui/avatar/vrmProps.ts).
-  { after: 240_000, clips: ["desk_sleepy"] },
+  // A long quiet: it sits down on the floor and rests (the owner's pack: no furniture since 2026-11-19).
+  { after: 240_000, clips: ["floor_hug_knees"] },
 ];
 
 /**
- * The owner's pack clips that sit at a desk, on the floor or hold a phone (2026-11-11): each
- * needs its place and props (ui/avatar/vrmProps.ts), so they never join the general rotation.
- * The work loops among them play while the agent works (workGestures.ts `WORK_LOOPS`).
+ * The owner's pack clips that hold the laptop or the phone, or sit on the floor (2026-11-11; the
+ * desk and its chair gone since 2026-11-19, the props held in her hands instead): each needs its
+ * place or prop (ui/avatar/vrmProps.ts), so they never join the general rotation. The work loops
+ * among them play while the agent works (workGestures.ts `WORK_LOOPS`).
  */
 export const SCENE_CLIPS: ReadonlySet<string> = new Set([
-  "desk_typing",
-  "desk_thinking",
-  "desk_sleepy",
+  "laptop_type_stand",
+  "laptop_read_stand",
+  "laptop_think_stand",
+  "laptop_take_out",
+  "laptop_put_away",
   "floor_crosslegged",
   "floor_laptop",
   "floor_hug_knees",
@@ -162,6 +165,41 @@ export const SCENE_CLIPS: ReadonlySet<string> = new Set([
  * (the owner, 2026-11-11: "idle_breathe we can use for some other case").
  */
 export const LISTEN_CLIP = "idle_breathe";
+
+/**
+ * The loop while she speaks (the owner's pack, 2026-11-19: "add the talking animation for when the
+ * character speaks"): a talking stance, with `TALK_GESTURES` played over it.
+ */
+export const TALK_LOOP = "talk_base";
+
+/**
+ * The hand gestures of someone talking, one every few seconds while she speaks, picked at random
+ * so she never moves the same way twice running (ui/avatar/vrmGestures.ts `startTalkGestures`).
+ * Silent: she is already speaking. `talk_pace` walks a few steps aside and back as she talks.
+ */
+export const TALK_GESTURES: readonly string[] = [
+  "talk_explain",
+  "talk_beat",
+  "talk_open_palms",
+  "talk_point",
+  "talk_count",
+  "talk_shrug",
+  "talk_think",
+  "talk_self",
+  "talk_offer",
+  "talk_pace",
+];
+
+/**
+ * The laptop's two one-shots (the owner's pack): from behind her back into her hand and open, and
+ * closed and back. Played between a laptop loop and anything else, so it never pops in or out
+ * (ui/avatar/vrmProps.ts `laptopBridge`). Silent, like the move from one loop to another.
+ */
+export const LAPTOP_TAKE_OUT = "laptop_take_out";
+export const LAPTOP_PUT_AWAY = "laptop_put_away";
+
+/** Gestures played without a sentence of their own: the talking gestures and the laptop's one-shots. */
+export const SILENT_GESTURES: ReadonlySet<string> = new Set([...TALK_GESTURES, LAPTOP_TAKE_OUT, LAPTOP_PUT_AWAY]);
 
 /** The idle stage reached after `quietMs` of quiet, or null before the first. */
 export function idleStage(quietMs: number): number | null {

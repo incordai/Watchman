@@ -5,7 +5,16 @@
 
 import type { ClipRole, ScoredClip } from "../../model/avatar";
 import type { WorkPhase } from "../../model/agentActivity";
-import { FALLBACK_LOOPS, GESTURE_CLIPS, LISTEN_CLIP, MOMENT_CLIPS, SCENE_CLIPS, clipsByName } from "../../model/gestures";
+import {
+  FALLBACK_LOOPS,
+  GESTURE_CLIPS,
+  LISTEN_CLIP,
+  MOMENT_CLIPS,
+  SCENE_CLIPS,
+  SILENT_GESTURES,
+  TALK_LOOP,
+  clipsByName,
+} from "../../model/gestures";
 import { WORK_CLIPS, WORK_LOOPS } from "../../model/workGestures";
 
 /**
@@ -30,6 +39,8 @@ export type ClipPools = {
   scene: ScoredClip[];
   /** The loop while the owner speaks (gestures.ts `LISTEN_CLIP`). */
   listen: ScoredClip[];
+  /** The loop while she speaks (gestures.ts `TALK_LOOP`), the talking gestures played over it. */
+  talk: ScoredClip[];
 };
 
 /**
@@ -37,7 +48,7 @@ export type ClipPools = {
  * Called by `mountStage` (VrmAvatar.tsx); calls nothing.
  */
 export function newClipPools(): ClipPools {
-  return { general: [], working: [], fallback: [], scene: [], listen: [] };
+  return { general: [], working: [], fallback: [], scene: [], listen: [], talk: [] };
 }
 
 /**
@@ -52,7 +63,14 @@ export function poolLoadedClip(pools: ClipPools, path: string, motion: number) {
   if (FALLBACK_LOOPS.includes(name)) pools.fallback.push(clip);
   if (SCENE_CLIPS.has(name)) pools.scene.push(clip);
   if (name === LISTEN_CLIP) pools.listen.push(clip);
-  const hasItsOwnTime = GESTURE_CLIPS.has(name) || SCENE_CLIPS.has(name) || name === LISTEN_CLIP || WORK_MOMENT_CLIPS.has(name);
+  if (name === TALK_LOOP) pools.talk.push(clip);
+  const hasItsOwnTime =
+    GESTURE_CLIPS.has(name) ||
+    SILENT_GESTURES.has(name) ||
+    SCENE_CLIPS.has(name) ||
+    name === LISTEN_CLIP ||
+    name === TALK_LOOP ||
+    WORK_MOMENT_CLIPS.has(name);
   if (!hasItsOwnTime) pools.general.push(clip);
 }
 
@@ -72,6 +90,7 @@ export function rotationPool(role: ClipRole, pools: ClipPools, phase: WorkPhase 
     if (pools.working.length) return pools.working;
   }
   if (role === "listening" && pools.listen.length) return pools.listen;
+  if (role === "talking" && pools.talk.length) return pools.talk;
   return pools.general.length ? pools.general : pools.fallback;
 }
 

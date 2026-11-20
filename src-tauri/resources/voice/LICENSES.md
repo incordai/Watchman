@@ -7,9 +7,10 @@ resource path (`src/features/voice/model/bundledVoice.ts`).
 
 | File | Name | Author | Licence |
 | --- | --- | --- | --- |
-| `rin.vrm` | Cecil | Achou | VRoid Hub licence: corporate and personal commercial use, redistribution and modification allowed; credit not required; no sexual or violent expression. https://hub.vroid.com/license?allowed_to_use_user=everyone&characterization_allowed_user=everyone&corporate_commercial_use=allow&credit=unnecessary&modification=allow&personal_commercial_use=profit&redistribution=allow&sexual_expression=disallow&version=1&violent_expression=disallow |
+| `kira.vrm` | Kira | Ravikash / Incord | VRM Public License 1.0: corporate commercial use, redistribution and modification allowed; credit not required; no antisocial or hateful use. https://vrm.dev/licenses/1.0/ — character design and outfit by Incord; base model VRM1_Constraint_Twist_Sample © 2022 pixiv Inc., VRM Public License 1.0. |
 
-The licence is the one in the file's own VRM meta.
+The licence is the one in the file's own VRM meta. Rin ("Cecil" by Achou), the character shipped
+before Kira, is offered as a download in Settings › Voice from the character gallery.
 
 ## Animations
 
@@ -20,15 +21,18 @@ finger_shot, idle_relaxed, laugh_big, laugh_small, nod_yes, posing, shake_no, sh
 thinking_left_hand, victory, waiting, walk_in_from_left, walk_in_from_right,
 wave_hello, wave_hello_left_hand.
 
-The 11 clips of Ravi's pack (2026-11-11), also © Ravi, made for Watchman:
+The 26 clips of Ravi's pack (2026-11-19, no furniture: standing, on the floor, or holding the
+laptop or the phone), also © Ravi, made for Watchman:
 
-desk_sleepy, desk_thinking, desk_typing, floor_crosslegged, floor_hug_knees,
-floor_laptop, floor_lying_kick, floor_side_sit, idle_breathe, phone_scroll, stretch_yawn.
+cheer, floor_crosslegged, floor_hug_knees, floor_laptop, floor_lying_kick, floor_side_sit,
+idle_breathe, laptop_put_away, laptop_read_stand, laptop_take_out, laptop_think_stand,
+laptop_type_stand, phone_scroll, stretch_yawn, talk_base, talk_beat, talk_count, talk_explain,
+talk_offer, talk_open_palms, talk_pace, talk_point, talk_self, talk_shrug, talk_think, wave.
 
 ## Props
 
-The props in `props/` the pack's clips sit at or hold (`desk_chair_laptop.glb`,
-`cushion.glb`, `laptop.glb`, the laptop lid carrying Watchman's own logo), © Ravi, made for Watchman.
+The props in `props/` the pack's clips hold (`laptop.glb`, its lid carrying Watchman's own logo,
+and `phone.glb`), © Ravi, made for Watchman.
 
 ## Sounds
 

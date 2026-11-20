@@ -42,7 +42,7 @@ export type OfferedCharacter = {
 type Listed = { characters: OfferedCharacter[]; problems: string[]; galleryError: string | null };
 
 /** The id the built-in character's picture is kept under (src-tauri voice_characters.rs `BUILT_IN`). */
-export const BUILT_IN_PICTURE = "rin";
+export const BUILT_IN_PICTURE = "kira";
 
 /**
  * Whose picture the chosen character shows (`characterPictures`): the built-in one's for "", a

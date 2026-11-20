@@ -156,8 +156,10 @@ describe("when a filler sound plays (the owner: not just random)", () => {
 describe("the clip → sound table", () => {
   it("gives every clip in the gesture table a sound, and only those", () => {
     expect(Object.keys(CLIP_SOUNDS).sort()).toEqual([...GESTURE_CLIPS].sort());
-    // SPEC CHANGED 2026-11-11 by the owner (the pack: "use all of them"): desk_sleepy joined the idle stages, 24 → 25.
-    expect(Object.keys(CLIP_SOUNDS)).toHaveLength(25);
+    // SPEC CHANGED 2026-11-19 by the owner (his new pack, no furniture): desk_sleepy gave way to
+    // floor_hug_knees, and wave and cheer joined the greeting and the success, 25 → 27. The talking
+    // gestures and the laptop's one-shots are silent (gestures.ts `SILENT_GESTURES`): no sentence.
+    expect(Object.keys(CLIP_SOUNDS)).toHaveLength(27);
     // The owner, 2026-11-07: plain sentences, never a drawn-out sound or a laugh the speech model can't say.
     for (const [clip, sound] of Object.entries(CLIP_SOUNDS)) {
       expect(sound.say.trim(), clip).not.toBe("");

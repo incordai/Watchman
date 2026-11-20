@@ -53,13 +53,9 @@ export function logClipStart(input: Parameters<typeof clipStartLine>[0]) {
  * The line for the props sized to the character (vrmProps.ts `propScale`): her hips and body
  * width, and the scale given the props, so a prop out of size can be read off the log.
  */
-export function propsFittedLine(
-  size: { hips: number; width: number },
-  scale: { size: number; desk: number },
-  deskWidth: number,
-): string {
+export function propsFittedLine(size: { hips: number; width: number }, scale: number): string {
   const m = (n: number) => n.toFixed(3);
-  return `hips=${m(size.hips)} width=${m(size.width)} scale=${m(scale.size)} deskScale=${m(scale.desk)} deskWidth=${m(deskWidth)}`;
+  return `hips=${m(size.hips)} width=${m(size.width)} scale=${m(scale)}`;
 }
 
 /** The props were sized to the character: one line in the log. */

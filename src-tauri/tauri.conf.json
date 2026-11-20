@@ -57,7 +57,7 @@
     ],
     "resources": {
       "macos/Assets.car": "Assets.car",
-      "resources/voice/rin.vrm": "voice/rin.vrm",
+      "resources/voice/kira.vrm": "voice/kira.vrm",
       "resources/voice/clips/*.vrma": "voice/clips/",
       "resources/voice/sounds/*.mp3": "voice/sounds/",
       "resources/voice/props/*.glb": "voice/props/",

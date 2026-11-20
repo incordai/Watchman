@@ -7,6 +7,8 @@ import type * as THREE from "three";
 import {
   GESTURE_CLIPS,
   IDLE_STAGES,
+  SILENT_GESTURES,
+  TALK_GESTURES,
   clipsByName,
   clipsForMoment,
   idleStage,
@@ -107,7 +109,7 @@ export function createGestureQueue(options: GestureQueueOptions) {
     busy: () => busy,
     /** Learns which of the found clips are named gestures. */
     learn(paths: readonly string[]) {
-      for (const [name, path] of clipsByName(paths)) if (GESTURE_CLIPS.has(name)) gestures.set(name, path);
+      for (const [name, path] of clipsByName(paths)) if (GESTURE_CLIPS.has(name) || SILENT_GESTURES.has(name)) gestures.set(name, path);
     },
     /**
      * A reply's gesture: its sound was played before the reply (readAloud.ts
@@ -198,6 +200,61 @@ export function startIdleWatch(options: {
       lastActivity = performance.now();
       idleReached = null;
     },
+    stop() {
+      window.clearInterval(timer);
+    },
+  };
+}
+
+/** How often the talking gestures are looked at, ms. */
+export const TALK_CHECK_MS = 400;
+
+/**
+ * The pause in the talking stance before the next talking gesture, ms, least and most: someone
+ * talking moves their hands every few seconds, not without a break (the owner's pack, talk-controller.js).
+ */
+export const TALK_GAP_MS: readonly [number, number] = [1000, 3000];
+
+/** A talking gesture at random, never `previous` again (model/gestures.ts `TALK_GESTURES`). */
+export function nextTalkGesture(previous: string, random: () => number): string {
+  const fresh = TALK_GESTURES.filter((name) => name !== previous);
+  return fresh[Math.min(fresh.length - 1, Math.floor(random() * fresh.length))]!;
+}
+
+/**
+ * While she speaks: a talking gesture after each pause of `TALK_GAP_MS`, over the talking stance.
+ * The pause starts again whenever she cannot gesture (not speaking, or another gesture playing), so
+ * a reply's own gesture or one talking gesture is never followed at once by the next.
+ * Called by `mountStage` (VrmAvatar.tsx); calls `canTalk`, `gesture`, `nextTalkGesture`.
+ */
+export function startTalkGestures(options: {
+  canTalk: () => boolean;
+  /** Plays the named clip once, silent; false when this character hasn't got it. */
+  gesture: (name: string) => boolean;
+  random?: () => number;
+  now?: () => number;
+}) {
+  const random = options.random ?? Math.random;
+  const now = options.now ?? (() => performance.now());
+  const gap = () => TALK_GAP_MS[0] + (TALK_GAP_MS[1] - TALK_GAP_MS[0]) * random();
+  let last = "";
+  let dueAt: number | null = null;
+  const timer = window.setInterval(() => {
+    if (!options.canTalk()) {
+      dueAt = null;
+      return;
+    }
+    const at = now();
+    if (dueAt === null) {
+      dueAt = at + gap();
+      return;
+    }
+    if (at < dueAt) return;
+    const name = nextTalkGesture(last, random);
+    if (options.gesture(name)) last = name;
+    dueAt = at + gap();
+  }, TALK_CHECK_MS);
+  return {
     stop() {
       window.clearInterval(timer);
     },

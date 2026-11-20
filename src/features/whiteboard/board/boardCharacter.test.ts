@@ -262,7 +262,8 @@ describe("mountBoardCharacter", () => {
   });
 
   it("plays Watchman's talking clips while it speaks, never a scene whose props the board does not have", async () => {
-    const stage = mountBoardCharacter(document.createElement("canvas"), files(["0/desk_typing.vrma", "1/floor_laptop.vrma", "2/idle_relaxed.vrma"]));
+    // SPEC CHANGED 2026-11-19 by the owner (no desk): the laptop held standing is the pack's prop scene now.
+    const stage = mountBoardCharacter(document.createElement("canvas"), files(["0/laptop_type_stand.vrma", "1/floor_laptop.vrma", "2/idle_relaxed.vrma"]));
     await settle();
     stage.speaking(true);
     await settle();

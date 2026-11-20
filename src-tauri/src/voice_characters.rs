@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 //! The VRoid characters Settings › Voice offers as one-click downloads, beside
-//! the one Watchman ships (rin, `resources/voice/`): a gallery repository apart
+//! the one Watchman ships (Kira, `resources/voice/`): a gallery repository apart
 //! from Watchman, as the pets are (`pets.rs`), whose `catalog.json` lists
 //! each character's name, author, licence URL, credit, and its file's size and
 //! SHA-256. Where it is lives in `character-gallery.json`; the catalog and its
@@ -124,8 +124,9 @@ fn offered(catalog: Catalog) -> Vec<Character> {
 
 /// The largest picture fetched: a gallery picture is a ~50 KB thumbnail.
 const PICTURE_MAX_BYTES: u64 = 512 * 1024;
-/// The built-in character's id and picture in the gallery (Watchman ships rin itself).
-const BUILT_IN: (&str, &str) = ("rin", "rin.png");
+/// The built-in character's id and picture in the gallery (Watchman ships Kira itself; Rin, the one before her,
+/// is a gallery download since 2026-11-19).
+const BUILT_IN: (&str, &str) = ("kira", "kira.png");
 
 /// The picture of `c` in the gallery: the catalog's `picture` when it names one, else `<id>.png`.
 /// A name that is not a plain `.png` file name is refused, so it can never climb out of the gallery.

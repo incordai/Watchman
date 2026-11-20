@@ -132,7 +132,7 @@ describe("Settings › Voice › Voice mode", () => {
     await show(DEFAULT_AVATAR);
     expect(rows()).toEqual(VROID_ROWS);
     expect(host.querySelector('[data-row="Voice avatar"] button')!.getAttribute("aria-label")).toBe("Voice avatar: VRoid character");
-    expect(host.querySelector('[data-row="Character"] button')!.getAttribute("aria-label")).toBe("Character: Rin (built in)");
+    expect(host.querySelector('[data-row="Character"] button')!.getAttribute("aria-label")).toBe("Character: Kira (built in)");
   });
 
   // SPEC CHANGED 2026-11-11 by the owner ("by default extra large"): it starts at Extra large.

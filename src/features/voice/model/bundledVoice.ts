@@ -11,9 +11,9 @@ import { isClipFile } from "./avatar";
 
 /*
  * The character and clips Watchman ships, so voice mode works out of the box
- * (the owner, 2026-10-31): one character, rin ("Cecil" by Achou, licensed for
- * commercial use and redistribution), and the owner's own 24 clips, the ones
- * model/gestures.ts names. They are the installer's resources
+ * (the owner, 2026-10-31): one character, Kira (Incord's own, by Ravikash /
+ * Incord, since 2026-11-19; Rin before her is now a gallery download), and the
+ * owner's own clips, the ones model/gestures.ts names. They are the installer's resources
  * (src-tauri/resources/voice/, mapped to `voice/` by tauri.conf.json's
  * bundle.resources, with LICENSES.md beside them), found through Tauri's
  * resource path, never a written-down folder, on every OS alike.
@@ -25,13 +25,13 @@ import { isClipFile } from "./avatar";
  */
 
 /** Where the bundled character and clips are, under the app's resources. */
-export const BUNDLED_CHARACTER = "voice/rin.vrm";
+export const BUNDLED_CHARACTER = "voice/kira.vrm";
 export const BUNDLED_CLIPS = "voice/clips";
 /** What the bundled character is called in Settings › Voice. */
-export const BUNDLED_CHARACTER_LABEL = "Rin (built in)";
+export const BUNDLED_CHARACTER_LABEL = "Kira (built in)";
 
 export const BUNDLED_SOUNDS = "voice/sounds";
-/** The props the owner's pack clips sit at or hold (ui/avatar/vrmProps.ts): desk set, cushion, laptop. */
+/** The props the owner's pack clips hold in a hand or on the lap (ui/avatar/vrmProps.ts): the laptop and the phone. */
 export const BUNDLED_PROPS = "voice/props";
 
 export type BundledVoice = {

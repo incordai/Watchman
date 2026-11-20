@@ -9,11 +9,21 @@ import { describe, expect, it, vi } from "vitest";
 import type { FsEntry } from "../../../platform/tauri/fs";
 import { parseAvatarPreferences, voiceSources, withBundledClips, MAX_OWN_CLIPS } from "./avatar";
 import { BUNDLED_CHARACTER, BUNDLED_CLIPS, findBundledVoice } from "./bundledVoice";
-import { clipsByName, GESTURE_CLIPS, LISTEN_CLIP, SCENE_CLIPS } from "./gestures";
+import { clipsByName, GESTURE_CLIPS, LISTEN_CLIP, SCENE_CLIPS, SILENT_GESTURES, TALK_LOOP } from "./gestures";
 import { WORK_CLIPS } from "./workGestures";
 
-/** Every clip something plays: a moment or idle stage, the pack's sitting loops, the listening loop, a work gesture. */
-const PLAYED_BY_NAME = new Set([...GESTURE_CLIPS, ...SCENE_CLIPS, LISTEN_CLIP, ...Object.values(WORK_CLIPS).flat()]);
+/**
+ * Every clip something plays: a moment or idle stage, the pack's laptop, phone and floor loops, the
+ * listening and talking loops, the silent gestures (talking, the laptop's one-shots), a work gesture.
+ */
+const PLAYED_BY_NAME = new Set([
+  ...GESTURE_CLIPS,
+  ...SCENE_CLIPS,
+  LISTEN_CLIP,
+  TALK_LOOP,
+  ...SILENT_GESTURES,
+  ...Object.values(WORK_CLIPS).flat(),
+]);
 
 vi.mock("@tauri-apps/api/path", () => ({ resolveResource: () => Promise.reject(new Error("not in a test")) }));
 
@@ -37,22 +47,24 @@ const name = (path: string) => clipsByName([path]).keys().next().value!;
 describe("the bundled voice", () => {
   // SPEC CHANGED 2026-11-11 by the owner: his pack added 11 clips (all but its wave), 24 → 35; the
   // pack's sitting and listening loops play by name too, not only the gesture table's clips.
-  it("with no saved preferences, voice mode shows the bundled rin and plays exactly the 35 bundled clips", async () => {
+  // SPEC CHANGED 2026-11-19 by the owner: Kira is the built-in character (Rin a gallery download), his
+  // new pack has 50 clips, and the props are held, no furniture: the laptop and the phone.
+  it("with no saved preferences, voice mode shows the bundled Kira and plays exactly the 50 bundled clips", async () => {
     const bundled = await findBundledVoice(resolve, list);
     const sources = voiceSources(parseAvatarPreferences(null), bundled);
     expect(sources).not.toBeNull();
-    expect(sources!.character).toBe(join(RESOURCES, "voice", "rin.vrm"));
+    expect(sources!.character).toBe(join(RESOURCES, "voice", "kira.vrm"));
     expect(statSync(sources!.character).size).toBeGreaterThan(1_000_000);
     expect(sources!.folders).toEqual([]);
     expect(sources!.files).toEqual([]);
 
     const played = withBundledClips([], sources!.bundledClips);
-    expect(played).toHaveLength(35);
-    expect(played.map(name)).toEqual(expect.arrayContaining(["laugh_big", "laugh_small"]));
+    expect(played).toHaveLength(50);
+    expect(played.map(name)).toEqual(expect.arrayContaining(["laugh_big", "laugh_small", "talk_base", "talk_explain"]));
     // Exactly the clips something plays by name: every moment, idle stage and kind of work has its clip.
     expect(new Set(played.map(name))).toEqual(PLAYED_BY_NAME);
-    // And the props the sitting clips need, shipped beside them (ui/avatar/vrmProps.ts).
-    expect(bundled.props.map((p) => p.split(/[\\/]/).pop()).sort()).toEqual(["cushion.glb", "desk_chair_laptop.glb", "laptop.glb"]);
+    // And the props the laptop and phone clips hold, shipped beside them (ui/avatar/vrmProps.ts).
+    expect(bundled.props.map((p) => p.split(/[\\/]/).pop()).sort()).toEqual(["laptop.glb", "phone.glb"]);
   });
 
   it("the owner's folders add their clips to the bundled ones, and their own of a name plays for it", async () => {
@@ -67,18 +79,18 @@ describe("the bundled voice", () => {
     const own = ["/mine/jump.vrma", "/mine/Wave_Hello.vrma", "/mine/ann.vrm", ...sources.files];
     const played = withBundledClips(own, sources.bundledClips);
     expect(played.slice(0, 3)).toEqual(["/mine/Wave_Hello.vrma", "/mine/jump.vrma", "/one/spin.vrma"]);
-    expect(played).toHaveLength(3 + 34);
+    expect(played).toHaveLength(3 + 49);
     // The owner's wave_hello plays, not the bundled one.
     expect(clipsByName(played).get("wave_hello")).toBe("/mine/Wave_Hello.vrma");
     expect(played.filter((path) => name(path) === "wave_hello")).toHaveLength(1);
     expect(clipsByName(played).get("bow")).toBe(join(RESOURCES, "voice", "clips", "bow.vrma"));
   });
 
-  it("the owner's own character stands instead of rin, and the blob only when chosen", async () => {
+  it("the owner's own character stands instead of Kira, and the blob only when chosen", async () => {
     const bundled = await findBundledVoice(resolve, list);
     const mine = voiceSources(parseAvatarPreferences(JSON.stringify({ kind: "vroid", character: "/mine/ann.vrm" })), bundled)!;
     expect(mine.character).toBe("/mine/ann.vrm");
-    expect(mine.bundledClips).toHaveLength(35);
+    expect(mine.bundledClips).toHaveLength(50);
     expect(voiceSources(parseAvatarPreferences(JSON.stringify({ kind: "blob" })), bundled)).toBeNull();
     // Not found yet (or the phone): no character to show, so the blob stands meanwhile.
     expect(voiceSources(parseAvatarPreferences(null), null)).toBeNull();
@@ -93,7 +105,7 @@ describe("the bundled voice", () => {
 
   it("a clips folder that can't be read leaves the character standing", async () => {
     const bundled = await findBundledVoice(resolve, () => Promise.reject(new Error("denied")));
-    expect(bundled).toEqual({ character: join(RESOURCES, "voice", "rin.vrm"), clips: [], sounds: [], props: [] });
+    expect(bundled).toEqual({ character: join(RESOURCES, "voice", "kira.vrm"), clips: [], sounds: [], props: [] });
   });
 
   it("is in every platform's installer, with its licences", () => {
@@ -101,7 +113,7 @@ describe("the bundled voice", () => {
       bundle: { resources: Record<string, string | null> | null };
     };
     const resources = conf("tauri.conf.json").bundle.resources!;
-    expect(resources["resources/voice/rin.vrm"]).toBe(BUNDLED_CHARACTER);
+    expect(resources["resources/voice/kira.vrm"]).toBe(BUNDLED_CHARACTER);
     expect(resources["resources/voice/clips/*.vrma"]).toBe(`${BUNDLED_CLIPS}/`);
     expect(resources["resources/voice/LICENSES.md"]).toBe("voice/LICENSES.md");
     // Windows and Linux drop only the macOS asset catalog (a merge patch), keeping the voice files.
@@ -109,10 +121,11 @@ describe("the bundled voice", () => {
       expect(conf(file).bundle.resources).toEqual({ "macos/Assets.car": null });
     }
     const licences = readFileSync(join(RESOURCES, "voice", "LICENSES.md"), "utf8");
-    expect(licences).toContain("Cecil");
-    expect(licences).toContain("Achou");
-    expect(licences).toContain("https://hub.vroid.com/license?");
+    // Kira, by her own VRM meta (the VRM Public License 1.0, crediting pixiv's base model).
+    expect(licences).toContain("`kira.vrm` | Kira | Ravikash / Incord");
+    expect(licences).toContain("https://vrm.dev/licenses/1.0/");
+    expect(licences).toContain("pixiv Inc.");
     expect(licences).toContain("© Ravi, made for Watchman");
-    for (const clip of GESTURE_CLIPS) expect(licences).toContain(clip);
+    for (const clip of [...GESTURE_CLIPS, ...SILENT_GESTURES, TALK_LOOP, ...SCENE_CLIPS]) expect(licences).toContain(clip);
   });
 });

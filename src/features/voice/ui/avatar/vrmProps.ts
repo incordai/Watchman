@@ -5,106 +5,152 @@
 
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import type { VRM } from "@pixiv/three-vrm";
+import type { VRM, VRMHumanBoneName } from "@pixiv/three-vrm";
 import { readBinaryFile } from "../../../../platform/tauri/fs";
 import type { Bounds } from "../../model/avatar";
 import { clipsByName } from "../../model/gestures";
 import { logLoadFailed, logPropsFitted } from "./clipLog";
 
 /*
- * The props the owner's pack clips sit at or hold (the owner, 2026-11-11: "most of them have a
- * laptop and mobile"): the desk with its chair and laptop, a cushion, a laptop for the lap, and a
- * phone in the right hand. Places are the pack's own (its README), in metres, with the
- * character's root on the floor at the origin facing +Z, which is where the clip player keeps it
- * (VrmAvatar.tsx `createClipPlayer`: every clip but a walk puts it back at 0, 0, 0). The desk set
- * and cushion GLBs are already placed in that frame; the lap laptop and the phone are placed here.
- * The pack has no phone model, so the phone is drawn here: a dark slab with a lit screen.
+ * The props the owner's pack clips hold (the owner, 2026-11-19: "I removed the table and chair, now
+ * it uses hands only"): the laptop in her left hand or on her lap, and the phone in her right hand.
+ * No furniture. Each prop is parented to a bone, so it follows her hands on any body: placed in the
+ * bone's own normalized frame, as the pack's props.js places it (`MOUNTS`), and turned for a VRM
+ * 0.x character, whose normalized bones face the other way. The laptop's lid is its `Lid` node,
+ * hinged about x; it opens as she takes the laptop out and shuts as she puts it away
+ * (`LAPTOP_TIMELINE`, the pack's own timing).
  *
  * Shipped in src-tauri/resources/voice/props (model/bundledVoice.ts `BUNDLED_PROPS`); loaded and
- * shown by VrmAvatar.tsx (`loadStage` loads them, the player's `onShow` shows a clip's props).
+ * shown by VrmAvatar.tsx (`loadStage` loads them, the player's `onShow` shows a clip's props, the
+ * frame loop moves the lid).
  */
 
-/** What a clip uses, by prop. `laptopZ`: where the desk's laptop sits (pushed back while she dozes). */
-export type PropUse =
-  | { prop: "desk"; laptopZ?: number }
-  | { prop: "cushion" }
-  | { prop: "lapLaptop" }
-  | { prop: "phone" };
+/** Where a prop is held. */
+export type MountName = "laptopHand" | "laptopLap" | "phoneHand";
 
-/** The desk's laptop, as the desk set places it (README: base centred at z 0.43). */
-export const DESK_LAPTOP_Z = 0.43;
+/** What a clip uses, by prop, and where it is held. */
+export type PropUse = { prop: "laptop"; mount: "laptopHand" | "laptopLap" } | { prop: "phone"; mount: "phoneHand" };
+
+/** A bone, and the prop's place and turn in that bone's normalized frame (metres; quaternion x, y, z, w). */
+export type Mount = { bone: VRMHumanBoneName; position: readonly [number, number, number]; quaternion: readonly [number, number, number, number] };
 
 /**
- * How far the desk laptop's lid leans back from upright while she types, in degrees. The pack
- * draws it 16° back, and its top then stands at 0.99 m: from the straight-on camera that hides her
- * from the belly to the base of the neck (owner, 2026-11-13: she is never hidden). At 75° (the
- * screen open to 165°, still facing her) the top edge is at 0.83 m, under her upper chest bone
- * (0.859 m seated, `SEATED_UPPER_CHEST`), by 0.054 of the picture's half height. Her hands, on
- * the base's front edge, are not moved by it.
+ * The pack's mounts (props.js `MOUNTS`), in VRM 1.0 normalized bone space. The phone's turn is the
+ * pack's Euler (-90°, 0, 90°) in XYZ order, written out (vrmProps.test.ts checks it), so nothing of
+ * three.js is made when this file is imported.
  */
-export const LID_OPEN_BACK = 75;
+export const MOUNTS: Readonly<Record<MountName, Mount>> = {
+  laptopHand: { bone: "leftHand", position: [0.05, -0.022, 0], quaternion: [-0.70711, 0, 0.70711, 0] },
+  laptopLap: { bone: "hips", position: [0, -0.0154, 0.29], quaternion: [0, 0.99369, 0.11212, 0] },
+  phoneHand: { bone: "rightHand", position: [-0.075, -0.03, 0], quaternion: [-0.5, 0.5, 0.5, 0.5] },
+};
 
-/** The lid lying shut on the base, toward her: the laptop pushed back while she dozes. */
-export const LID_SHUT = -90;
-
-/**
- * Where her upper chest bone is while she sits at the desk, in the pack's own measures (the
- * desk_typing and desk_thinking clips' rest pose: y 0.859, z -0.022 from the floor and the origin),
- * scaled by `PropScale.size` for another character.
- */
-export const SEATED_UPPER_CHEST = { y: 0.859, z: -0.022 } as const;
-
-/** How far the lid leans back, in degrees, with the laptop at `z`: shut once it is pushed back from where the desk places it. */
-export function lidBackAt(z: number): number {
-  return z > DESK_LAPTOP_Z + 1e-6 ? LID_SHUT : LID_OPEN_BACK;
-}
+const LAPTOP_IN_HAND: readonly PropUse[] = [{ prop: "laptop", mount: "laptopHand" }];
 
 /** Each pack clip's props, by clip name; a clip not here stands with none. */
 export const PROPS_FOR: Readonly<Record<string, readonly PropUse[]>> = {
-  desk_typing: [{ prop: "desk" }],
-  desk_thinking: [{ prop: "desk" }],
-  // README: "for desk_sleepy, push it back to z ≈ 0.68", out from under her folded arms.
-  desk_sleepy: [{ prop: "desk", laptopZ: 0.68 }],
-  floor_crosslegged: [{ prop: "cushion" }],
-  floor_laptop: [{ prop: "lapLaptop" }],
-  phone_scroll: [{ prop: "phone" }],
+  laptop_take_out: LAPTOP_IN_HAND,
+  laptop_type_stand: LAPTOP_IN_HAND,
+  laptop_read_stand: LAPTOP_IN_HAND,
+  laptop_think_stand: LAPTOP_IN_HAND,
+  laptop_put_away: LAPTOP_IN_HAND,
+  floor_laptop: [{ prop: "laptop", mount: "laptopLap" }],
+  phone_scroll: [{ prop: "phone", mount: "phoneHand" }],
 };
+
+/** The clip's name from its path: the file's name, lower case, without .vrma. */
+const nameOf = (path: string) => clipsByName([path]).keys().next().value ?? "";
 
 /** The props clip `path` uses, by its file's name. */
 export function propsForClip(path: string | null): readonly PropUse[] {
   if (!path) return [];
-  const name = clipsByName([path]).keys().next().value ?? "";
-  return PROPS_FOR[name] ?? [];
+  return PROPS_FOR[nameOf(path)] ?? [];
+}
+
+/** Whether clip `name` holds the laptop in her hand (`laptop_*`): leaving or reaching one goes by the take-out and put-away. */
+export function holdsLaptop(name: string): boolean {
+  return PROPS_FOR[name]?.some((use) => use.mount === "laptopHand") ?? false;
+}
+
+/**
+ * The one-shot to play first when the rotation moves from clip `from` to clip `to` (names): the
+ * take-out into a laptop loop, the put-away out of one, so the laptop never pops into or out of her
+ * hand. Null when neither holds it, or both do; the take-out and put-away themselves bridge nothing.
+ * Called by the rotation in `mountStage` (VrmAvatar.tsx); calls `holdsLaptop`.
+ */
+export function laptopBridge(from: string, to: string): "laptop_take_out" | "laptop_put_away" | null {
+  const ends = new Set(["laptop_take_out", "laptop_put_away"]);
+  if (ends.has(to)) return null;
+  const had = holdsLaptop(from) && from !== "laptop_put_away";
+  const wants = holdsLaptop(to);
+  if (wants && !had) return "laptop_take_out";
+  if (had && !wants) return "laptop_put_away";
+  return null;
 }
 
 /** Which prop each shipped file is, by file name. */
-const PROP_FILES: Readonly<Record<string, "desk" | "cushion" | "laptop">> = {
-  "desk_chair_laptop.glb": "desk",
-  "cushion.glb": "cushion",
+const PROP_FILES: Readonly<Record<string, "laptop" | "phone">> = {
   "laptop.glb": "laptop",
+  "phone.glb": "phone",
 };
 
-const DEG = Math.PI / 180;
+/** The lid's hinge angle, radians, when open (the pack's `LID_OPEN`); 0 is shut. */
+export const LID_OPEN = 1.85;
+
+/** Seconds into a one-shot, and the lid's hinge angle there. */
+type LidKey = readonly [number, number];
 
 /**
- * The size the props were authored for (owner, 2026-11-13: the desk was far too long and hid the
- * character; props are always sized to her, never bigger than she is). The pack's clips are made
- * on a character whose hips stand 0.951 m high (every .vrma's rest pose), and the desk set, the
- * cushion and the laptop are drawn for that body: seat at 0.47 m, desk top at 0.75 m, the laptop
- * 0.43 m out. A clip played on another character is retargeted by the ratio of the two hips
- * heights (three-vrm-animation `createVRMAnimationClip`: hips movement scaled by it), so the props
- * are scaled by that same ratio and her seat, hands and desk stay where the clip puts them.
+ * When the laptop shows and where its lid is during the take-out and put-away, in seconds into the
+ * clip (the pack's `TIMELINE`, which mirrors its animation data): it comes from behind her back at
+ * 0.55 s and opens; it shuts and goes behind her back by 1.5 s.
+ */
+export const LAPTOP_TIMELINE: Readonly<Record<string, { visibleFrom?: number; visibleUntil?: number; lid: readonly LidKey[] }>> = {
+  laptop_take_out: { visibleFrom: 0.55, lid: [[0, 0], [1.4, 0], [1.85, LID_OPEN]] },
+  laptop_put_away: { visibleUntil: 1.5, lid: [[0, LID_OPEN], [0.25, LID_OPEN], [0.8, 0]] },
+};
+
+const smooth = (x: number) => {
+  const t = Math.max(0, Math.min(1, x));
+  return t * t * (3 - 2 * t);
+};
+
+/** The lid's hinge angle at `time` along `keys`, eased between them (the pack's `keyed`). */
+export function lidAt(time: number, keys: readonly LidKey[]): number {
+  const first = keys[0]!;
+  if (time <= first[0]) return first[1];
+  for (let i = 0; i < keys.length - 1; i += 1) {
+    const [t0, v0] = keys[i]!;
+    const [t1, v1] = keys[i + 1]!;
+    if (time <= t1) {
+      const u = smooth(t1 > t0 ? (time - t0) / (t1 - t0) : 1);
+      return v0 * (1 - u) + v1 * u;
+    }
+  }
+  return keys[keys.length - 1]![1];
+}
+
+/** The laptop at `time` into clip `name`: whether it shows, and its lid. Open and shown in every clip but the two one-shots. */
+export function laptopAt(name: string, time: number): { visible: boolean; lid: number } {
+  const timeline = LAPTOP_TIMELINE[name];
+  if (!timeline) return { visible: true, lid: LID_OPEN };
+  const visible = time >= (timeline.visibleFrom ?? -Infinity) && time <= (timeline.visibleUntil ?? Infinity);
+  return { visible, lid: lidAt(time, timeline.lid) };
+}
+
+/** Turns the lid to hinge angle `angle` (0 shut, `LID_OPEN` open): the glb's lid stands upright at a quarter turn. */
+function setLid(laptop: THREE.Object3D, angle: number) {
+  const lid = laptop.getObjectByName("Lid");
+  if (lid) lid.rotation.x = -(angle - Math.PI / 2);
+}
+
+/**
+ * The size the clips were made for: the pack's character's hips stand 0.951 m high (every .vrma's
+ * rest pose). A clip on another character is retargeted by the ratio of the two hips heights
+ * (three-vrm-animation `createVRMAnimationClip`), so the props are scaled by that same ratio (the
+ * owner, 2026-11-13: props are always sized to her, never bigger than she is).
  */
 export const REF_HIPS_HEIGHT = 0.951;
-
-/** The desk top as authored: 1.1 m across (desk_chair_laptop.glb). */
-export const DESK_WIDTH = 1.1;
-
-/**
- * How much wider than the character's own body (arms down) the desk may be, as a share of that
- * width: it is a table she sits at, not a counter she disappears behind.
- */
-export const DESK_WIDTH_MARGIN = 0.3;
 
 /** Scales outside these are a measuring mistake, not a character. */
 const SCALE_LIMITS = { min: 0.3, max: 2 } as const;
@@ -117,25 +163,13 @@ export type CharacterSize = {
   width: number;
 };
 
-/** How each prop is sized for a character: `size` for height, depth and everything held; `desk` across the desk. */
-export type PropScale = { size: number; desk: number };
-
 /**
- * The scale of the props for a character of `size`: the hips-height ratio, and across the desk
- * never more than the body's width plus `DESK_WIDTH_MARGIN`. Linear in the hips height, so a tall
- * character and a short one get proportionally sized props.
+ * The props' scale for a character of `size`: the hips-height ratio, kept within `SCALE_LIMITS`.
  * Called by `createPropStage`; calls nothing.
  */
-export function propScale(size: CharacterSize): PropScale {
+export function propScale(size: CharacterSize): number {
   const ratio = size.hips / REF_HIPS_HEIGHT;
-  const uniform = Math.min(SCALE_LIMITS.max, Math.max(SCALE_LIMITS.min, Number.isFinite(ratio) ? ratio : 1));
-  const reach = (Math.max(0, size.width) * (1 + DESK_WIDTH_MARGIN)) / DESK_WIDTH;
-  return { size: uniform, desk: Math.min(uniform, reach) };
-}
-
-/** How wide the desk top is for `scale`, in metres. */
-export function deskWidthFor(scale: PropScale): number {
-  return DESK_WIDTH * scale.desk;
+  return Math.min(SCALE_LIMITS.max, Math.max(SCALE_LIMITS.min, Number.isFinite(ratio) ? ratio : 1));
 }
 
 /** A character with no hips bone is taken to have hips this share of her height up. */
@@ -157,57 +191,6 @@ export function measureCharacter(vrm: Pick<VRM, "humanoid" | "scene">, bounds: B
   };
 }
 
-/**
- * Puts the desk's laptop at `z` on the desk and leans its lid by `lidBackAt(z)`. The lid is the
- * hinged part that carries the logo (desk_chair_laptop.glb: its node has no name).
- * Called by `createPropStage`'s show; calls `lidBackAt`.
- */
-export function placeDeskLaptop(laptop: THREE.Object3D, z: number) {
-  laptop.position.z = z;
-  const lid = laptop.getObjectByName("LaptopLogo")?.parent;
-  // The glb hinges the lid about x, and a lean back is a turn the negative way.
-  if (lid && lid !== laptop) lid.rotation.x = -lidBackAt(z) * DEG;
-}
-
-/**
- * Sizes the props to `scale`. The desk set is scaled across by `desk` and in height and depth by
- * `size`, and its laptop is given back the width it loses so the laptop is only ever scaled by
- * `size`; the cushion, the lap laptop (and where it sits) and the phone by `size`.
- * Called by `createPropStage`; calls nothing.
- */
-export function fitProps(
-  parts: {
-    desk: THREE.Object3D | null;
-    deskLaptop: THREE.Object3D | null;
-    cushion: THREE.Object3D | null;
-    lapLaptop: THREE.Object3D | null;
-    phone: THREE.Object3D;
-  },
-  scale: PropScale,
-) {
-  parts.desk?.scale.set(scale.desk, scale.size, scale.size);
-  parts.deskLaptop?.scale.set(scale.size / scale.desk, 1, 1);
-  parts.cushion?.scale.setScalar(scale.size);
-  if (parts.lapLaptop) {
-    parts.lapLaptop.scale.setScalar(scale.size);
-    parts.lapLaptop.position.set(LAP.at[0] * scale.size, LAP.at[1] * scale.size, LAP.at[2] * scale.size);
-  }
-  parts.phone.scale.setScalar(scale.size);
-  parts.phone.position.set(PHONE.offset[0] * scale.size, PHONE.offset[1] * scale.size, PHONE.offset[2] * scale.size);
-}
-
-/**
- * The README's lap laptop: about (0, 0.17, 0.27), screen towards her, tilted ~7° her way. Plain
- * numbers, not three.js objects, so nothing of three.js is made when this file is imported.
- */
-const LAP = { at: [0, 0.17, 0.27] as const, turnY: Math.PI, tiltX: -7 * DEG };
-
-/**
- * The phone in her right hand, in the hand bone's own frame: a guess at the palm, to be checked
- * on the character (the pack says only "parent it to the right hand bone").
- */
-const PHONE = { size: [0.072, 0.15, 0.009] as const, offset: [0, -0.06, 0.03] as const, tiltX: -70 * DEG };
-
 async function loadGlb(path: string): Promise<THREE.Object3D> {
   const bytes = await readBinaryFile(path);
   const buffer =
@@ -219,44 +202,47 @@ async function loadGlb(path: string): Promise<THREE.Object3D> {
   return gltf.scene;
 }
 
-/** The drawn phone: a dark body with its screen lit, facing +Z in its own frame. */
-function makePhone(): THREE.Object3D {
-  const [w, h, d] = PHONE.size;
-  const phone = new THREE.Group();
-  phone.add(new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color: 0x1b1b1f, roughness: 0.4 })));
-  const screen = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.9, h * 0.92), new THREE.MeshBasicMaterial({ color: 0x9fb8ff }));
-  screen.position.z = d / 2 + 0.0005;
-  phone.add(screen);
-  phone.rotation.x = PHONE.tiltX;
-  phone.position.set(...PHONE.offset);
-  phone.visible = false;
-  return phone;
+/**
+ * Holds `prop` at `mount` on `vrm`, scaled by `scale`: a holder on the bone, turned for a VRM 0.x
+ * character, and inside it the prop at the mount's place and turn (the pack's `attachProp`).
+ * Returns the holder, or null when the character has no such bone.
+ * Called by `createPropStage`; calls nothing.
+ */
+export function holdProp(vrm: Pick<VRM, "humanoid" | "meta">, prop: THREE.Object3D, mount: Mount, scale: number): THREE.Object3D | null {
+  const bone = vrm.humanoid.getNormalizedBoneNode(mount.bone);
+  if (!bone) return null;
+  const holder = new THREE.Group();
+  holder.name = `prop_${mount.bone}`;
+  // VRM 0.x normalized bones face the other way (three-vrm `VRMUtils.rotateVRM0`).
+  if (vrm.meta?.metaVersion === "0") holder.rotation.y = Math.PI;
+  const inner = new THREE.Group();
+  inner.position.fromArray(mount.position);
+  inner.quaternion.fromArray(mount.quaternion);
+  inner.scale.setScalar(scale);
+  holder.add(inner);
+  inner.add(prop);
+  bone.add(holder);
+  return holder;
 }
 
 export type PropStage = {
-  /** The props that loaded and can be shown (a file that would not load, or no hand for the phone, leaves one out). */
+  /** The props that loaded and can be shown (a file that would not load, or no bone to hold it, leaves one out). */
   available: readonly PropUse["prop"][];
-  /** Shows the props clip `path` uses and hides the rest; null stands with none. */
+  /** Shows the props clip `path` uses, where it holds them, and hides the rest; null stands with none. */
   show: (path: string | null) => void;
+  /** Each frame, `time` seconds into the clip shown: the laptop comes out and goes away, its lid opens and shuts. */
+  update: (time: number) => void;
   /** Frees everything it made. */
   dispose: () => void;
 };
 
 /**
- * The props on `scene` for `vrm`, loaded from `paths` (the shipped .glb files). A file that
- * will not load leaves that prop out; the clips play all the same.
- * Called by `loadStage` (VrmAvatar.tsx); calls `loadGlb`, `makePhone`.
+ * The props for `vrm`, loaded from `paths` (the shipped .glb files). A file that will not load
+ * leaves that prop out; the clips play all the same.
+ * Called by `loadStage` (VrmAvatar.tsx); calls `loadGlb`, `holdProp`, `laptopAt`.
  */
-export async function createPropStage(
-  scene: THREE.Scene,
-  vrm: VRM,
-  paths: readonly string[],
-  size: CharacterSize,
-): Promise<PropStage> {
-  const group = new THREE.Group();
-  group.name = "voiceProps";
-  scene.add(group);
-  const loaded: Partial<Record<"desk" | "cushion" | "laptop", THREE.Object3D>> = {};
+export async function createPropStage(vrm: VRM, paths: readonly string[], size: CharacterSize): Promise<PropStage> {
+  const loaded: Partial<Record<"laptop" | "phone", THREE.Object3D>> = {};
   await Promise.all(
     paths.map(async (path) => {
       const kind = PROP_FILES[path.split(/[\\/]/).pop()?.toLowerCase() ?? ""];
@@ -269,55 +255,62 @@ export async function createPropStage(
       }
     }),
   );
-  const desk = loaded.desk ?? null;
-  const cushion = loaded.cushion ?? null;
-  const lapLaptop = loaded.laptop ?? null;
-  const deskLaptop = desk?.getObjectByName("Laptop") ?? null;
-  for (const prop of [desk, cushion, lapLaptop]) {
-    if (!prop) continue;
-    prop.visible = false;
-    group.add(prop);
-  }
-  if (lapLaptop) lapLaptop.rotation.set(LAP.tiltX, LAP.turnY, 0, "YXZ");
-  const phone = makePhone();
-  const hand = vrm.humanoid.getRawBoneNode("rightHand");
-  hand?.add(phone);
-  // Every prop at the character's own size, never the size it was drawn at.
   const scale = propScale(size);
-  fitProps({ desk, deskLaptop, cushion, lapLaptop, phone }, scale);
-  logPropsFitted(size, scale, deskWidthFor(scale));
-
-  const available: PropUse["prop"][] = [];
-  if (desk) available.push("desk");
-  if (cushion) available.push("cushion");
-  if (lapLaptop) available.push("lapLaptop");
-  if (hand) available.push("phone");
+  logPropsFitted(size, scale);
+  // One holder per prop and mount, made once; only the one in use shows.
+  const holders = new Map<MountName, { prop: "laptop" | "phone"; holder: THREE.Object3D; object: THREE.Object3D }>();
+  const mountsOf: Record<"laptop" | "phone", MountName[]> = { laptop: ["laptopHand", "laptopLap"], phone: ["phoneHand"] };
+  for (const prop of ["laptop", "phone"] as const) {
+    const source = loaded[prop];
+    if (!source) continue;
+    mountsOf[prop].forEach((mount, index) => {
+      // The first mount takes the loaded prop; another gets its own copy (a node has one parent).
+      const object = index === 0 ? source : source.clone(true);
+      const holder = holdProp(vrm, object, MOUNTS[mount], scale);
+      if (!holder) return;
+      holder.visible = false;
+      holders.set(mount, { prop, holder, object });
+    });
+  }
+  const available = [...new Set([...holders.values()].map((h) => h.prop))];
+  let shownName = "";
 
   return {
     available,
     show: (path) => {
+      shownName = path ? nameOf(path) : "";
       const uses = propsForClip(path);
-      const use = (prop: PropUse["prop"]) => uses.find((u) => u.prop === prop);
-      const atDesk = use("desk");
-      if (desk) desk.visible = atDesk !== undefined;
-      if (deskLaptop && atDesk?.prop === "desk") placeDeskLaptop(deskLaptop, atDesk.laptopZ ?? DESK_LAPTOP_Z);
-      if (cushion) cushion.visible = use("cushion") !== undefined;
-      if (lapLaptop) lapLaptop.visible = use("lapLaptop") !== undefined;
-      phone.visible = hand !== null && use("phone") !== undefined;
+      for (const [mount, held] of holders) {
+        const used = uses.some((use) => use.mount === mount);
+        // The take-out starts with the laptop still behind her back: hidden from its first frame, not one frame late.
+        const start = laptopAt(shownName, 0);
+        held.holder.visible = used && (held.prop !== "laptop" || start.visible);
+        if (used && held.prop === "laptop") setLid(held.object, start.lid);
+      }
+    },
+    update: (time) => {
+      if (!LAPTOP_TIMELINE[shownName]) return;
+      const held = holders.get("laptopHand");
+      if (!held) return;
+      const now = laptopAt(shownName, time);
+      held.holder.visible = now.visible;
+      setLid(held.object, now.lid);
     },
     dispose: () => {
-      phone.removeFromParent();
-      scene.remove(group);
-      for (const root of [group, phone]) {
-        root.traverse((object) => {
+      const disposed = new Set<THREE.Material | THREE.BufferGeometry | THREE.Texture>();
+      for (const { holder } of holders.values()) {
+        holder.removeFromParent();
+        holder.traverse((object) => {
           if (!(object instanceof THREE.Mesh)) return;
-          object.geometry.dispose();
+          disposed.add(object.geometry);
           for (const material of [object.material].flat()) {
-            for (const value of Object.values(material)) if (value instanceof THREE.Texture) value.dispose();
-            material.dispose();
+            for (const value of Object.values(material)) if (value instanceof THREE.Texture) disposed.add(value);
+            disposed.add(material);
           }
         });
       }
+      for (const thing of disposed) thing.dispose();
+      holders.clear();
     },
   };
 }

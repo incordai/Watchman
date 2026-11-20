@@ -172,7 +172,7 @@ describe("the voice avatar setting", () => {
     expect(character()).not.toBeNull();
     expect(blob()).toBeNull();
     expect(made.renderers).toHaveLength(1);
-    expect(made.read[0]).toBe("/app/resources/voice/rin.vrm");
+    expect(made.read[0]).toBe("/app/resources/voice/kira.vrm");
   });
 
   it("loads no 3D at all while the blob is chosen", async () => {
@@ -204,7 +204,7 @@ describe("the voice avatar setting", () => {
     saveAvatarPreferences({ ...vroid, character: "" });
     await show();
     expect(character()).not.toBeNull();
-    expect(made.read[0]).toBe("/app/resources/voice/rin.vrm");
+    expect(made.read[0]).toBe("/app/resources/voice/kira.vrm");
   });
 
   it("keeps the blob in the phone and browser app with nothing saved", async () => {
