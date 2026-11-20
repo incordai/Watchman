@@ -307,10 +307,10 @@
         "reader": ["claude", "codex", "antigravity", "copilot"]
       },
       "copilot": {
-        "$comment": "GitHub Copilot CLI (the owner, 2026-11-19: each CLI defaults to its own company's models, Copilot to Microsoft's MAI, and any model the account offers stays choosable in Settings > Orchestrator): the newest MAI model of its live list.",
-        "planner": { "model": "newest:mai", "effort": "high" },
-        "builder": { "model": "newest:mai", "effort": "high" },
-        "reader": { "model": "newest:mai", "effort": "low" }
+        "$comment": "GitHub Copilot CLI: Auto (the owner, 2026-11-20). Copilot picks the best model of the account's plan for each prompt. MAI by name is refused on an account that reaches it only through Auto (Copilot CLI 1.0.114: --model mai-code-2-flash is 'not available'), and Auto takes no effort level ('does not support reasoning effort configuration'), so none is set. Any model the account offers stays choosable in Settings > Orchestrator.",
+        "planner": { "model": "auto", "effort": "" },
+        "builder": { "model": "auto", "effort": "" },
+        "reader": { "model": "auto", "effort": "" }
       },
       "claude": {
         "planner": { "model": "opus", "effort": "high" },
@@ -398,7 +398,7 @@
       "omp": "omp:default",
       "fx": "fx:zai/glm-5.2-fast",
       "hermes": "hermes:default",
-      "copilot": "newest:mai",
+      "copilot": "copilot:auto",
       "antigravity": "antigravity:gemini-3.8-flash-high",
       "local": "local:incord-mini"
     },

@@ -46,6 +46,13 @@ describe("starting Copilot", () => {
     expect(copilotArgs("", null)).toEqual(["--acp"]);
   });
 
+  // Copilot CLI 1.0.114 refuses an effort on Auto, and runs Auto when no model is named (measured 2026-11-20).
+  it("gives an effort only with a named model", () => {
+    expect(copilotArgs("auto", "high")).toEqual(["--acp"]);
+    expect(copilotArgs("", "low")).toEqual(["--acp"]);
+    expect(copilotArgs("default", "high")).toEqual(["--acp"]);
+  });
+
   it("starts with an effort only when it is one Copilot takes", () => {
     expect(copilotEffortArg({ effort: "xhigh" })).toBe("xhigh");
     expect(copilotEffortArg({ effort: "turbo" })).toBeNull();

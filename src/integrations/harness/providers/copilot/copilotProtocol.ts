@@ -90,11 +90,16 @@ export function copilotEffortArg(settings: Record<string, string> | undefined): 
   return picked && (COPILOT_EFFORTS as readonly string[]).includes(picked) ? picked : null;
 }
 
-/** The arguments Copilot starts with: ACP, and the model and effort the turn asks for when it names them. */
+/**
+ * The arguments Copilot starts with: ACP, and the model and effort the turn asks for when it names them. An effort goes
+ * only with a named model: Copilot refuses one on Auto, and with no model named it runs Auto (measured 2026-11-20,
+ * Copilot CLI 1.0.114: `Model "auto" does not support reasoning effort configuration`).
+ */
 export function copilotArgs(model: string, effort: string | null): string[] {
   const args = ["--acp"];
-  if (model && model !== "default" && model !== "auto") args.push("--model", model);
-  if (effort) args.push("--reasoning-effort", effort);
+  const named = Boolean(model) && model !== "default" && model !== "auto";
+  if (named) args.push("--model", model);
+  if (named && effort) args.push("--reasoning-effort", effort);
   return args;
 }
 
