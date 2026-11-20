@@ -17,7 +17,9 @@ import { SOURCE_IDS, SOURCE_NAMES, type SourceId } from "../../chat/model/resear
 import { WINDOW_CHOICES } from "../../chat/model/research/window";
 import { researchDefaultLabel } from "../../chat/model/research";
 import { modelsFor } from "../../sessions/model/models";
-import type { HarnessId } from "../../sessions/model/session";
+import { HARNESS_TITLE, type HarnessId } from "../../sessions/model/session";
+import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
+import { jobEffortOptions } from "./JobModelRow";
 import { ResearchConnectors } from "./ResearchConnectors";
 import { ResearchKeys } from "./ResearchKeys";
 import { ResearchWebSearch, syncResearch, webWindowNote } from "./ResearchWebSearch";
@@ -83,6 +85,11 @@ export function ResearchSettingsPage() {
             label={provider.name}
             description={`Default runs on ${researchDefaultLabel(provider.id)}.`}
           >
+            {/* The agent, its model and its effort side by side, as every model choice is (the owner, 2026-11-19). */}
+            <span className="inline-flex items-center gap-1.5 text-[12px] text-content/70">
+              <HarnessIcon harness={provider.id} className="size-3.5 shrink-0" />
+              {HARNESS_TITLE[provider.id]}
+            </span>
             <Select
               label={`${provider.name} research model`}
               value={settings.models[provider.id] ?? AUTO_MODEL}
@@ -91,6 +98,17 @@ export function ResearchSettingsPage() {
                 ...provider.models.map((model) => ({ value: model.id, label: model.name })),
               ]}
               onChange={(value) => save({ ...settings, models: { ...settings.models, [provider.id]: value } })}
+            />
+            <Select
+              label={`${provider.name} research effort`}
+              value={settings.efforts[provider.id] || "default"}
+              options={jobEffortOptions(provider.id, settings.models[provider.id] ?? "", settings.efforts[provider.id] ?? "")}
+              onChange={(value) => {
+                const efforts = { ...settings.efforts };
+                if (value === "default") delete efforts[provider.id];
+                else efforts[provider.id] = value;
+                save({ ...settings, efforts });
+              }}
             />
           </Row>
         ))}

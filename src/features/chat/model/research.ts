@@ -19,7 +19,7 @@ import {
 import { LOCAL_READER_NAME, newTally, readTask, type ReadTally, type WebReader } from "./webReader";
 import { MetricsMeter } from "./chatUsage";
 import type { TurnMetrics } from "../../sessions/model/session";
-import { pickedResearchModel } from "./research/researchSettings";
+import { pickedResearchEffort, pickedResearchModel } from "./research/researchSettings";
 import { readOnlyDefault, subagentModelChoice, SUBAGENT_PROVIDERS, type SubagentProvider } from "../../providers/model/subagentPrefs";
 import { runCommunityStage, stageLabel, stageWanted, type CommunityStage } from "./research/stage";
 
@@ -85,7 +85,13 @@ export type ResearchProgress =
  * workers run on the session's own model and settings (the owner, 2026-11-07:
  * agy's sub-agents and search agents use the session's model and mode).
  */
-export function workerModel(harness: HarnessId, pickedModel: string, chosenModel?: string | null): WorkerModel {
+export function workerModel(
+  harness: HarnessId,
+  pickedModel: string,
+  chosenModel?: string | null,
+  /** The effort picked in Settings › Research; taken when the model offers it, else the tier's own. */
+  chosenEffort?: string | null,
+): WorkerModel {
   const models = modelsFor(harness);
   const tier = readOnlyDefault(harness);
   const named = chosenModel ? models.find((m) => m.id === chosenModel) : undefined;
@@ -99,7 +105,12 @@ export function workerModel(harness: HarnessId, pickedModel: string, chosenModel
   if (!chosen) return { model: pickedModel, name: pickedModel, modelSettings: {}, small: false };
   const effort = modelEffortSetting(chosen);
   const offered = (value: string) => !!effort?.options.some((o) => o.value === value);
-  const level = tier.effort && offered(tier.effort) ? tier.effort : LOW_EFFORT.find(offered);
+  const level =
+    chosenEffort && offered(chosenEffort)
+      ? chosenEffort
+      : tier.effort && offered(tier.effort)
+        ? tier.effort
+        : LOW_EFFORT.find(offered);
   return {
     model: chosen.id,
     name: chosen.name,
@@ -242,7 +253,8 @@ export async function research(opts: {
   onSourceNotice?: (message: string) => void;
 }): Promise<{ worker: WorkerModel; findings: Finding[]; known: string[]; usage: ResearchUsage }> {
   const chosen = opts.community ? pickedResearchModel(opts.community.settings, opts.harness) : null;
-  const worker = workerModel(opts.harness, opts.pickedModel, chosen);
+  const effort = opts.community ? pickedResearchEffort(opts.community.settings, opts.harness) : null;
+  const worker = workerModel(opts.harness, opts.pickedModel, chosen, effort);
   const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
   opts.onProgress({ stage: "remembering" });

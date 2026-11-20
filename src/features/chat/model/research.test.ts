@@ -114,6 +114,14 @@ describe("workerModel", () => {
     expect(workerModel("codex", "codex:gpt-5.5")).toMatchObject({ model: "codex:gpt-6-luna", modelSettings: { effort: "high" }, small: true });
   });
 
+  // The owner, 2026-11-19: every model choice with its effort beside it; Settings › Research's effort wins when the
+  // model offers it, and one it does not offer is never sent.
+  it("runs at the effort picked in Settings, when the model offers it", () => {
+    catalog.codex.push({ id: "codex:gpt-6-luna", nativeId: "gpt-6-luna", name: "Codex research tier", harness: "codex", settings: [effort(["low", "medium", "high"])] });
+    expect(workerModel("codex", "codex:gpt-5.5", null, "low")).toMatchObject({ modelSettings: { effort: "low" } });
+    expect(workerModel("codex", "codex:gpt-5.5", null, "max")).toMatchObject({ modelSettings: { effort: "high" } });
+  });
+
   it("uses the picked model, and says so, when the provider lists no small one", () => {
     expect(workerModel("codex", "codex:gpt-5.5")).toMatchObject({ model: "codex:gpt-5.5", small: false });
   });

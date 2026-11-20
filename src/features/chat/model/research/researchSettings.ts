@@ -28,6 +28,11 @@ export const DEPTHS: readonly Depth[] = ["quick", "default", "deep"];
 export type ResearchSettings = {
   /** Per provider (harness id): a catalog model id, or AUTO_MODEL. */
   models: Record<string, string>;
+  /**
+   * Per provider (harness id): the effort research plans and reads at, one the model offers; none = the research tier's
+   * own (the owner, 2026-11-19: every model choice with its effort beside it).
+   */
+  efforts: Record<string, string>;
   sources: Record<SourceId, boolean>;
   depth: Depth;
   windowDays: number;
@@ -49,6 +54,7 @@ export type ConnectorSource = (typeof CONNECTOR_SOURCES)[number];
 
 export const DEFAULT_RESEARCH_SETTINGS: ResearchSettings = {
   models: {},
+  efforts: {},
   // X is read only through a connector, so it starts off.
   sources: { web: true, reddit: true, hackernews: true, youtube: true, polymarket: true, github: true, x: false },
   depth: "default",
@@ -71,12 +77,18 @@ export function parseResearchSettings(raw: unknown): ResearchSettings {
       (entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].length > 0 && entry[1].length <= 200,
     ),
   );
+  const storedEfforts = value.efforts && typeof value.efforts === "object" ? (value.efforts as Record<string, unknown>) : {};
+  // An effort is one plain word, as the CLIs name them (`subagentPrefs.ts` cleanEffort).
+  const efforts = Object.fromEntries(
+    Object.entries(storedEfforts).filter((entry): entry is [string, string] => typeof entry[1] === "string" && /^[a-z]{2,16}$/.test(entry[1])),
+  );
   const storedAllowPaid =
     value.allowPaid && typeof value.allowPaid === "object" ? (value.allowPaid as Record<string, unknown>) : {};
   const storedConnectors =
     value.connectors && typeof value.connectors === "object" ? (value.connectors as Record<string, unknown>) : {};
   return {
     models,
+    efforts,
     sources,
     depth: DEPTHS.includes(value.depth as Depth) ? (value.depth as Depth) : DEFAULT_RESEARCH_SETTINGS.depth,
     windowDays: windowDays(value.windowDays),
@@ -118,4 +130,9 @@ export function saveResearchSettings(settings: ResearchSettings): void {
 export function pickedResearchModel(settings: ResearchSettings, harness: string): string | null {
   const model = settings.models[harness];
   return model && model !== AUTO_MODEL ? model : null;
+}
+
+/** The effort research uses for `harness`: the one picked in Settings, or null for the research tier's own. */
+export function pickedResearchEffort(settings: ResearchSettings, harness: string): string | null {
+  return settings.efforts[harness] || null;
 }
