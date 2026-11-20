@@ -890,6 +890,18 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   },
   // Every model a job runs on is on Settings › Agents, beside the orchestrator's (the owner, 2026-11-19).
   {
+    id: "title-job-model",
+    section: "agents",
+    label: "Prompts, titles and topics",
+    keywords: "prompt reader request topic title job dream cycle memory model effort agent company",
+  },
+  {
+    id: "auditor-model",
+    section: "agents",
+    label: "Auditor",
+    keywords: "auditor audit code review checker model effort agent company",
+  },
+  {
     id: "background-model",
     section: "agents",
     label: "Model for background jobs",

@@ -43,6 +43,9 @@ import {
 import { Group, Row, Segmented, Select, Toggle } from "./settingsControls";
 import { OrchestratorRoles } from "./OrchestratorRolesSettings";
 import { BackgroundModelSetting } from "./BackgroundModelSetting";
+import { AuditorModelSetting } from "./AuditorModelSetting";
+import { ProxyModelSetting } from "./ProxyModelSetting";
+import { TitleJobModelSetting } from "./TitleJobModelSetting";
 import { SubagentSettings } from "./SubagentSettings";
 import { BtwSettings } from "./BtwSettings";
 import { TOOLS_NOT_REACHED } from "../../agent-app/model/agentTools";
@@ -69,6 +72,9 @@ export function AgentsPage() {
       <OrchestratorSetting />
       {/* Every model a job runs on, in one place beside the orchestrator's (the owner, 2026-11-19). */}
       <BackgroundModelSetting />
+      <TitleJobModelSetting />
+      <AuditorModelSetting />
+      <ProxyModelSetting />
       <SubagentSettings />
       <BtwSettings />
       <NewAgentSetting />
