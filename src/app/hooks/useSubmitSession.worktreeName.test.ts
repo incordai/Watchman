@@ -66,7 +66,7 @@ vi.mock("../../platform/web/mode", () => ({ isWebClient: () => false }));
 const { newSession } = await import("../../features/sessions/model/session");
 const { useSubmitSession } = await import("./useSubmitSession");
 const { resetHarnessModelOverlays, setHarnessModels } = await import("../../features/sessions/model/models");
-const { saveBackgroundModel } = await import("../../features/settings/model/backgroundModel");
+const { saveBackgroundModelFor } = await import("../../features/settings/model/backgroundModel");
 const { setHarnessAvailability } = await import("../../integrations/harness/core/availabilityState");
 
 const NOTHING_INSTALLED = {
@@ -192,17 +192,19 @@ describe("the background model chosen in Settings", () => {
     setHarnessAvailability(NOTHING_INSTALLED);
   });
 
+  // SPEC CHANGED 2026-11-20 by the owner: each CLI keeps its own background model; the session's agent (Claude here)
+  // runs its title and branch name on Claude's choice, never on another agent's.
   it("writes a new session's title and its worktree's branch name", async () => {
     setHarnessAvailability({ ...NOTHING_INSTALLED, claude: true, codex: true });
-    setHarnessModels("codex", [
-      { id: "codex-gpt-5-mini", harness: "codex", name: "GPT-5 mini", nativeId: "gpt-5-mini" },
+    setHarnessModels("claude", [
+      { id: "claude-sonnet-catalog", harness: "claude", name: "Claude Sonnet", nativeId: "sonnet" },
     ]);
-    saveBackgroundModel({ harness: "codex", model: "codex-gpt-5-mini" });
+    saveBackgroundModelFor("claude", "claude-sonnet-catalog");
     await firstSend("Fix the login redirect loop");
     expect(jobs).toEqual(
       expect.arrayContaining([
-        { job: "title", harness: "codex", model: "gpt-5-mini" },
-        { job: "branch", harness: "codex", model: "gpt-5-mini" },
+        { job: "title", harness: "claude", model: "sonnet" },
+        { job: "branch", harness: "claude", model: "sonnet" },
       ]),
     );
   });

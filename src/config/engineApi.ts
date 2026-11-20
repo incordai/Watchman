@@ -265,6 +265,12 @@ export const ENGINE_API = {
     jobs: "/v1/memory/settings/jobs",
     /** POST: run the title job now instead of at the end of its wait. */
     jobsRun: "/v1/memory/settings/jobs/run",
+    /**
+     * Each agent CLI's model and effort for the engine's jobs (engine `settings::AgentModels`): GET/POST
+     * `{ auditor, proxy, titles: { <claude|codex|agy|copilot>: { model, effort } } }`. Set in Settings › Agents
+     * (`settings/ui/AgentModelsSettings.tsx`); the job runs on the CLI the user works with and takes that CLI's.
+     */
+    agentModels: "/v1/memory/settings/agent-models",
     audit: "/v1/memory/settings/audit",
     /** POST {folder}: run Insi on one project now (engine `guard/insi_runner.rs`). */
     insiRun: "/v1/memory/insi/run",

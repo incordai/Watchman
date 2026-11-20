@@ -42,10 +42,7 @@ import {
 } from "../model/subagentLimit";
 import { Group, Row, Segmented, Select, Toggle } from "./settingsControls";
 import { OrchestratorRoles } from "./OrchestratorRolesSettings";
-import { BackgroundModelSetting } from "./BackgroundModelSetting";
-import { AuditorModelSetting } from "./AuditorModelSetting";
-import { ProxyModelSetting } from "./ProxyModelSetting";
-import { TitleJobModelSetting } from "./TitleJobModelSetting";
+import { AgentModelsSettings } from "./AgentModelsSettings";
 import { SubagentSettings } from "./SubagentSettings";
 import { BtwSettings } from "./BtwSettings";
 import { TOOLS_NOT_REACHED } from "../../agent-app/model/agentTools";
@@ -70,11 +67,8 @@ export function AgentsPage() {
       <CacheSetting />
       <AgentFlowSettings />
       <OrchestratorSetting />
-      {/* Every model a job runs on, in one place beside the orchestrator's (the owner, 2026-11-19). */}
-      <BackgroundModelSetting />
-      <TitleJobModelSetting />
-      <AuditorModelSetting />
-      <ProxyModelSetting />
+      {/* Every job's model, a tab per agent CLI as the orchestrator's (the owner, 2026-11-20). */}
+      <AgentModelsSettings />
       <SubagentSettings />
       <BtwSettings />
       <NewAgentSetting />

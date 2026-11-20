@@ -7,7 +7,7 @@ import type { HarnessId } from "../../../features/sessions/model/session";
 import { modelsFor, nativeModelId } from "../../../features/sessions/model/models";
 import { cheapestLaunchId, newestFamilyOf, resolveSpecModel } from "./modelNewest";
 import {
-  loadBackgroundModel,
+  backgroundModelFor,
   titleFallbackHarnesses,
   titleFallbackModel,
   titleModelDefault,
@@ -56,37 +56,26 @@ export function pickTextHarness(preferred?: HarnessId): HarnessId | null {
 /** Where a background job runs: an agent, and the provider's own model id (absent: that agent's quick model). */
 export type BackgroundText = { harness: HarnessId; model?: string };
 
-/** The model the owner chose in Settings, when its agent is installed and can write text. */
-function chosenText(): BackgroundText | null {
-  const chosen = loadBackgroundModel();
-  if (
-    chosen &&
-    TEXT_HARNESSES.includes(chosen.harness) &&
-    isHarnessAvailable(chosen.harness)
-  ) {
-    return {
-      harness: chosen.harness,
-      model: nativeModelId(chosen.model) || undefined,
-    };
-  }
-  return null;
+/**
+ * The agent and model a background job runs on: the CLI the user works with (`preferred`, the session's agent, else
+ * the first installed that writes text: `pickTextHarness`), on THAT CLI's model from Settings › Agents (the owner,
+ * 2026-11-20: a tab per CLI, each keeping its own; `backgroundModel.ts` backgroundModelFor), else its own quick model.
+ * Called by `warmupText`, `generateCommitMessage` and `generatePrContent` below, and by `useSubmitSession` for a new
+ * worktree's branch name. The session title job alone has a default of its own, see `backgroundTitleTarget`. Null
+ * when no agent that writes text is installed.
+ */
+/** `harness`'s background model from Settings › Agents while it is installed and writes text, else null. */
+function chosenText(harness: HarnessId): BackgroundText | null {
+  const model = backgroundModelFor(harness);
+  if (!model || !TEXT_HARNESSES.includes(harness) || !isHarnessAvailable(harness)) return null;
+  return { harness, model: nativeModelId(model) || undefined };
 }
 
-/**
- * The agent and model a background job runs on. The model chosen in
- * Settings › Providers › Background model (`backgroundModel.ts`) wins while
- * its agent is installed and can write text; otherwise Watchman's automatic
- * pick, `pickTextHarness(preferred)` on that agent's quick model. Called by
- * `warmupText`, `generateCommitMessage` and `generatePrContent` below, and by
- * `useSubmitSession` for a new worktree's branch name; calls `chosenText` and
- * `pickTextHarness`. The session title job alone has a default of its own, see
- * `backgroundTitleTarget`. Null when no agent that writes text is installed.
- */
 export function pickBackgroundText(preferred?: HarnessId): BackgroundText | null {
-  const chosen = chosenText();
-  if (chosen) return chosen;
   const harness = pickTextHarness(preferred);
-  return harness ? { harness } : null;
+  if (!harness) return null;
+  const model = backgroundModelFor(harness);
+  return model ? { harness, model: nativeModelId(model) || undefined } : { harness };
 }
 
 /** Starts the background model's agent ahead of a job; calls `warmupHarnessText`. */
@@ -183,13 +172,9 @@ export function backgroundTitleTarget(
   harness: HarnessId,
   providerAccountId?: string,
 ): TitleTarget {
-  const chosen = chosenText();
-  if (chosen?.model) {
-    return {
-      ...chosen,
-      providerAccountId: chosen.harness === harness ? providerAccountId : undefined,
-    };
-  }
+  // The session's own CLI on its background model from Settings (a tab per CLI, the owner, 2026-11-20).
+  const chosen = chosenText(harness);
+  if (chosen?.model) return { ...chosen, providerAccountId };
   if (!titleModelDefault()) return { harness, providerAccountId };
   return titleDefaultTarget() ?? titleFallbackTarget(harness, providerAccountId);
 }
@@ -202,7 +187,7 @@ export function backgroundTitleTarget(
  */
 function noteTitleDefaultNotReady(target: TitleTarget): void {
   const model = titleModelDefault();
-  if (!model || chosenText()?.model || isHarnessAvailable(model.harness)) return;
+  if (!model || chosenText(target.harness)?.model || isHarnessAvailable(model.harness)) return;
   appLog(
     "background.default",
     `session title: ${model.label} is not ready (the engine has no local model to run), so this title uses ${target.harness} on ${target.model ?? "its quick model"}`,
@@ -246,7 +231,7 @@ export async function runTitleJob<R>(
   own: TitleTarget,
   run: (target: TitleTarget) => Promise<R>,
 ): Promise<R> {
-  if (chosenText()?.model) return run(target);
+  if (chosenText(target.harness)?.model) return run(target);
   if (!target.byDefault) noteTitleDefaultNotReady(target);
   const queue = target.byDefault
     ? [target, own, ...titleBackupTargets(own.harness)]

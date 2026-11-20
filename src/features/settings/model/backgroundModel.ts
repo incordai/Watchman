@@ -118,5 +118,54 @@ export function subscribeBackgroundModel(onStoreChange: () => void) {
 /** The saved choice as one string, so `useSyncExternalStore` sees a stable snapshot. */
 export function backgroundModelSnapshot(): string {
   const value = loadBackgroundModel();
-  return value ? `${value.harness}\n${value.model}` : "";
+  return `${value ? `${value.harness}\n${value.model}` : ""}\n${JSON.stringify(loadBackgroundModels())}`;
+}
+
+/*
+ * EACH CLI'S OWN BACKGROUND MODEL (the owner, 2026-11-20: every model setting as the orchestrator's, a tab per CLI,
+ * each keeping its own; a job runs on the CLI the user works with and takes that CLI's). Kept on this machine by the
+ * agent's id; set in Settings › Agents (`AgentModelsSettings.tsx`), read by `textHarness.ts` pickBackgroundText. The
+ * single choice above, from before, still counts as its own agent's entry until that agent has one of its own.
+ */
+const BACKGROUND_MODELS_KEY = "watchman.backgroundModels";
+
+/** Each agent's chosen background model (a catalog id), by agent; an agent left out runs its own quick model. */
+export function loadBackgroundModels(): Partial<Record<HarnessId, string>> {
+  const out: Partial<Record<HarnessId, string>> = {};
+  try {
+    const raw = localStorage.getItem(BACKGROUND_MODELS_KEY);
+    const value: unknown = raw ? JSON.parse(raw) : {};
+    if (value && typeof value === "object") {
+      for (const [harness, model] of Object.entries(value as Record<string, unknown>)) {
+        const known = HARNESSES.find((id) => id === harness);
+        if (known && typeof model === "string" && model.trim()) out[known] = model.trim();
+      }
+    }
+  } catch {
+    // No storage, or a value another version wrote: no agent has a choice.
+  }
+  const legacy = loadBackgroundModel();
+  if (legacy && !out[legacy.harness]) out[legacy.harness] = legacy.model;
+  return out;
+}
+
+/** The background model chosen for `harness` (a catalog id), or undefined for its own quick model. */
+export function backgroundModelFor(harness: HarnessId): string | undefined {
+  return loadBackgroundModels()[harness];
+}
+
+/** Save `harness`'s background model (`null`: its own quick model again) and tell subscribers. */
+export function saveBackgroundModelFor(harness: HarnessId, model: string | null): void {
+  const next = loadBackgroundModels();
+  if (model?.trim()) next[harness] = model.trim();
+  else delete next[harness];
+  try {
+    localStorage.setItem(BACKGROUND_MODELS_KEY, JSON.stringify(next));
+    // The single choice from before is now this agent's entry (or cleared with it): never read twice.
+    const legacy = loadBackgroundModel();
+    if (legacy?.harness === harness) localStorage.removeItem(BACKGROUND_MODEL_KEY);
+  } catch {
+    // private mode / quota: the choice lasts until the window closes
+  }
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(BACKGROUND_MODEL_CHANGE_EVENT));
 }

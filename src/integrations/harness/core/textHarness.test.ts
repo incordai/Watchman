@@ -13,6 +13,7 @@ import {
   BACKGROUND_MODEL_CHANGE_EVENT,
   loadBackgroundModel,
   saveBackgroundModel,
+  saveBackgroundModelFor,
   titleFallbackModel,
   titleModelDefault,
 } from "../../../features/settings/model/backgroundModel";
@@ -171,11 +172,13 @@ describe("the title job's default model is the local Mini LLM", () => {
     expect(mocks.appLog).not.toHaveBeenCalled();
   });
 
-  it("is beaten by the owner's own choice, keeping its account only on its own agent", () => {
+  // SPEC CHANGED 2026-11-20 by the owner: each CLI keeps its own background model (a tab per CLI in Settings); a
+  // session's title runs on its own agent's choice, never moved to another agent's.
+  it("is beaten by the session agent's own choice, on its own account", () => {
     setHarnessAvailability({ ...INSTALLED, local: true });
-    saveBackgroundModel({ harness: "codex", model: "codex-gpt-5" });
-    expect(backgroundTitleTarget("claude", "work")).toEqual({ harness: "codex", model: "gpt-5", providerAccountId: undefined });
+    saveBackgroundModelFor("codex", "codex-gpt-5");
     expect(backgroundTitleTarget("codex", "work")).toEqual({ harness: "codex", model: "gpt-5", providerAccountId: "work" });
+    expect(backgroundTitleTarget("claude", "work").harness).not.toBe("codex");
   });
 
   it("is not used while the model is not downloaded: the session's agent writes the title, and the log says so", async () => {
@@ -195,8 +198,8 @@ describe("the title job's default model is the local Mini LLM", () => {
   });
 
   it("says nothing about the default when the owner chose a model", async () => {
-    saveBackgroundModel({ harness: "codex", model: "codex-gpt-5-mini" });
-    const target = backgroundTitleTarget("claude");
+    saveBackgroundModelFor("codex", "codex-gpt-5-mini");
+    const target = backgroundTitleTarget("codex");
     await runTitleJob(target, own(), async () => "x");
     expect(mocks.appLog).not.toHaveBeenCalled();
   });
@@ -331,9 +334,9 @@ describe("the title job's default model is the local Mini LLM", () => {
   });
 
   it("does not run a title again when the first try was the owner's choice", async () => {
-    saveBackgroundModel({ harness: "codex", model: "codex-gpt-5" });
+    saveBackgroundModelFor("codex", "codex-gpt-5");
     const run = vi.fn(async () => null);
-    await runTitleJob(backgroundTitleTarget("claude"), own(), run);
+    await runTitleJob(backgroundTitleTarget("codex"), own(), run);
     expect(run).toHaveBeenCalledTimes(1);
   });
 
@@ -366,15 +369,23 @@ describe("background jobs", () => {
     ]);
   });
 
-  it("run on the chosen model, by its provider's own id, whatever the session's agent", async () => {
-    saveBackgroundModel({ harness: "codex", model: "codex-gpt-5-mini" });
-    expect(pickBackgroundText("claude")).toEqual({ harness: "codex", model: "gpt-5-mini" });
-    await generateCommitMessage("/repo", "claude");
-    await generatePrContent("/repo", "claude");
+  // SPEC CHANGED 2026-11-20 by the owner: a job runs on the CLI the user works with, on that CLI's own choice.
+  it("run on the session's agent, on that agent's chosen model by its provider's own id", async () => {
+    saveBackgroundModelFor("codex", "codex-gpt-5-mini");
+    expect(pickBackgroundText("codex")).toEqual({ harness: "codex", model: "gpt-5-mini" });
+    expect(pickBackgroundText("claude")).toEqual({ harness: "claude" });
+    await generateCommitMessage("/repo", "codex");
+    await generatePrContent("/repo", "codex");
     expect(calls).toEqual([
       { harness: "codex", job: "commit", model: "gpt-5-mini" },
       { harness: "codex", job: "pr", model: "gpt-5-mini" },
     ]);
+  });
+
+  it("take the single choice kept from before as its own agent's", () => {
+    saveBackgroundModel({ harness: "codex", model: "codex-gpt-5-mini" });
+    expect(pickBackgroundText("codex")).toEqual({ harness: "codex", model: "gpt-5-mini" });
+    expect(pickBackgroundText("claude")).toEqual({ harness: "claude" });
   });
 
   it("fall back to the automatic pick while the chosen agent is not installed", async () => {
@@ -394,11 +405,12 @@ describe("background jobs", () => {
       providerAccountId: "work",
       model: "haiku",
     });
-    saveBackgroundModel({ harness: "codex", model: "codex-gpt-5" });
+    // SPEC CHANGED 2026-11-20: Codex's choice is Codex's alone; Claude's session keeps its own.
+    saveBackgroundModelFor("codex", "codex-gpt-5");
     expect(backgroundTitleTarget("claude", "work")).toEqual({
-      harness: "codex",
-      model: "gpt-5",
-      providerAccountId: undefined,
+      harness: "claude",
+      providerAccountId: "work",
+      model: "haiku",
     });
     expect(backgroundTitleTarget("codex", "work")).toEqual({
       harness: "codex",

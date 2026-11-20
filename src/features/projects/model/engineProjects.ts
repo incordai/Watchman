@@ -6,7 +6,14 @@
 import { ENGINE_API } from "../../../config/engineApi";
 import { engineJson, fetchEngine, list, MEMORY_ENGINE_ORIGIN, record } from "../../memory/model/memoryEngine";
 import { refusedFolder } from "./refusedFolder";
-import { looksLikeProject, normalizeProjectPath, sameProjectPath, type RecentProject } from "./recents";
+import {
+  loadRecents,
+  looksLikeProject,
+  normalizeProjectPath,
+  onProjectRemembered,
+  sameProjectPath,
+  type RecentProject,
+} from "./recents";
 
 /*
  * Every project the Incord engine knows, for the sidebar's project list.
@@ -167,6 +174,27 @@ export async function registerEngineProject(folder: string): Promise<EngineRegis
   throw new Error(`the memory engine answered an unknown registration: ${JSON.stringify(body).slice(0, 200)}`);
 }
 
+/** Folders registered with the engine this run, so opening a project again sends nothing. */
+const registeredThisRun = new Set<string>();
+
+/**
+ * EVERY PROJECT ADDED IN WATCHMAN IS THE ENGINE'S TOO (the Mac, 2026-11-20: table-pool was added in Watchman, the
+ * engine knew no project, so the auditor and the proxy were never added for it). Each folder added or opened as a
+ * project (`recents.ts` rememberProject) is registered once a run; the engine then adds it to the auditor and the
+ * proxy, switched off (Inmem `watch_projects.rs`). A folder that shares another project's git history is left for the
+ * owner to choose ("choose"); a failed call is tried again the next time the project is opened.
+ */
+function registerRemembered(folder: string): void {
+  const key = normalizeProjectPath(folder);
+  if (registeredThisRun.has(key) || !looksLikeProject(folder)) return;
+  registeredThisRun.add(key);
+  registerEngineProject(folder).catch((error: unknown) => {
+    registeredThisRun.delete(key);
+    console.debug("[watchman] could not register the project with the memory engine", folder, error);
+  });
+}
+onProjectRemembered(registerRemembered);
+
 /** The engine's project folders, kept for the next start. */
 export async function fetchEngineProjectFolders(): Promise<string[]> {
   const body = record(await engineJson(ENGINE_API.settings.projects));
@@ -176,6 +204,13 @@ export async function fetchEngineProjectFolders(): Promise<string[]> {
   });
   const folders = engineProjectFolders(projects);
   cacheEngineFolders(folders);
+  // A project this machine lists that the engine does not know (added before Watchman registered what it adds) is
+  // registered now, so the engine adds it to the auditor and the proxy too (the listener above).
+  for (const recent of loadRecents()) {
+    if (looksLikeProject(recent.path) && !folders.some((folder) => sameProjectPath(folder, recent.path))) {
+      registerRemembered(recent.path);
+    }
+  }
   return folders;
 }
 

@@ -67,6 +67,20 @@ function save(next: RecentProject[]) {
   }
 }
 
+/** Told of every folder added or opened as a project (`onProjectRemembered`). */
+const rememberedListeners = new Set<(path: string) => void>();
+
+/**
+ * Hear every folder added or opened as a project. `engineProjects.ts` registers each with the engine, which then adds
+ * it to the auditor and the proxy, switched off (Inmem `watch_projects.rs`). The Mac, 2026-11-20: a project added in
+ * Watchman was only in this list, the engine had none, so neither was ever added. A listener, since `engineProjects.ts`
+ * already reads this file.
+ */
+export function onProjectRemembered(listener: (path: string) => void): () => void {
+  rememberedListeners.add(listener);
+  return () => rememberedListeners.delete(listener);
+}
+
 export function rememberProject(path: string): RecentProject[] {
   const normalized = normalize(path);
   // Never a project, so never on the rail (`projectPlaces.ts`).
@@ -78,6 +92,7 @@ export function rememberProject(path: string): RecentProject[] {
     MAX,
   );
   save(next);
+  for (const listener of rememberedListeners) listener(normalized);
   return next;
 }
 

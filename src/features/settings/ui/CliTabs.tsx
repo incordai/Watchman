@@ -1,0 +1,123 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
+import { useState, useSyncExternalStore } from "react";
+import {
+  getHarnessAvailabilitySnapshot,
+  isHarnessAvailable,
+  subscribeHarnessAvailability,
+} from "../../../integrations/harness/core/availability";
+import { HARNESS_TITLE, type HarnessId } from "../../sessions/model/session";
+import { Row, Segmented } from "./settingsControls";
+
+/*
+ * A TAB PER MODEL SOURCE, AS THE ORCHESTRATOR'S SETTINGS HAVE (the owner, 2026-11-20, standing for EVERY model
+ * setting: each source keeps its own model and effort; with only Codex installed only Codex's CLI tab shows):
+ *   - the agent CLIs installed here: Claude Code, Codex, Antigravity, GitHub Copilot, and Incode, our own;
+ *   - Local, this machine's own model (Incord Mini today, more later): always shown, empty with no local model;
+ *   - Manthan, our own model API router (Settings › Services): always shown, empty until its API is added.
+ * The rows under the tabs set the shown source's choice. Used by the job models (`AgentModelsSettings.tsx`) and
+ * Research (`ResearchSettings.tsx`); the orchestrator's lead switcher is the same control (`OrchestratorRolesSettings.tsx`).
+ * The engine keeps the same sources (Inmem `settings::AgentModels`).
+ */
+
+/** The agent CLIs a job can run on, in the order the tabs show them; each shows only when installed. */
+export const MODEL_CLIS: readonly HarnessId[] = ["claude", "codex", "antigravity", "copilot", "incode"];
+
+/** This machine's own model: always a tab, empty when no local model is installed. */
+export const LOCAL_TAB: HarnessId = "local";
+
+/** Manthan, our own model API router: always a tab, empty until its API is added (`services.ts` `manthan`). */
+export const MANTHAN_TAB = "manthan" as const;
+
+/** One tab: an agent (a CLI or the local model) or Manthan. */
+export type ModelTab = HarnessId | typeof MANTHAN_TAB;
+
+/** The tab's name. */
+export function tabTitle(tab: ModelTab): string {
+  return tab === MANTHAN_TAB ? "Manthan" : HARNESS_TITLE[tab];
+}
+
+/** What Manthan's tab says until its API is added. */
+export const MANTHAN_PENDING = "Manthan, our own model API router: its models show here once its API is added.";
+
+/**
+ * The local model's effort levels, by how much it thinks (the owner, 2026-11-20: high is more tokens, medium is a
+ * little thinking, low is no thinking).
+ */
+export const LOCAL_EFFORTS: { value: string; label: string }[] = [
+  { value: "high", label: "High (more thinking)" },
+  { value: "medium", label: "Medium (a little thinking)" },
+  { value: "low", label: "Low (no thinking)" },
+];
+
+/**
+ * The tabs: the CLIs among `among` installed on this machine, then Local and Manthan (always). Re-renders when a CLI
+ * is installed or removed.
+ */
+export function useInstalledClis(among: readonly HarnessId[] = MODEL_CLIS): ModelTab[] {
+  useSyncExternalStore(subscribeHarnessAvailability, getHarnessAvailabilitySnapshot, getHarnessAvailabilitySnapshot);
+  return [...among.filter((harness) => isHarnessAvailable(harness)), LOCAL_TAB, MANTHAN_TAB];
+}
+
+/** The tab shown on the page `key`, kept on this machine; the first tab when none is kept or it is gone. */
+export function useShownCli(key: string, tabs: readonly ModelTab[]): [ModelTab | null, (tab: ModelTab) => void] {
+  const storageKey = `watchman.cliTab.${key}`;
+  const [kept, setKept] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(storageKey);
+    } catch {
+      return null;
+    }
+  });
+  const shown = tabs.find((tab) => tab === kept) ?? tabs[0] ?? null;
+  const show = (tab: ModelTab) => {
+    setKept(tab);
+    try {
+      localStorage.setItem(storageKey, tab);
+    } catch {
+      // private mode: the tab is kept until the page closes
+    }
+  };
+  return [shown, show];
+}
+
+/** The tab bar: one tab per source. */
+export function CliTabsRow({
+  id,
+  label,
+  description,
+  clis,
+  shown,
+  onShow,
+}: {
+  id: string;
+  label: string;
+  description: string;
+  clis: readonly ModelTab[];
+  shown: ModelTab | null;
+  onShow: (tab: ModelTab) => void;
+}) {
+  const anyCli = clis.some((tab) => tab !== LOCAL_TAB && tab !== MANTHAN_TAB);
+  return (
+    <Row
+      id={id}
+      label={label}
+      description={
+        anyCli ? description : `${description} No agent CLI is installed: install Claude Code, Codex, Antigravity, GitHub Copilot or Incode.`
+      }
+    >
+      {shown ? (
+        <Segmented
+          label={label}
+          value={shown}
+          options={clis.map((tab) => ({ value: tab, label: tabTitle(tab) }))}
+          onChange={onShow}
+          optionIdPrefix={id}
+        />
+      ) : null}
+    </Row>
+  );
+}

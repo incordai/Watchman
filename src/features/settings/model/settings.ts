@@ -787,9 +787,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { id: "local-model-speech", section: "local-models", label: "Speech to text version", keywords: "local model speech dictation microphone fast small both download disk" },
   { id: "local-model-voice", section: "local-models", label: "Voice (text to speech) model", keywords: "local model voice text to speech read aloud status" },
   { id: "local-model-text", section: "local-models", label: "Text recognition (OCR) model", keywords: "local model text recognition ocr images screenshots status" },
-  { id: "research-model-claude", section: "research", label: "Claude research model", keywords: "research model haiku automatic" },
-  { id: "research-model-codex", section: "research", label: "Codex research model", keywords: "research model mini automatic" },
-  { id: "research-model-antigravity", section: "research", label: "agy research model", keywords: "research model gemini flash automatic" },
+  {
+    id: "research-model-cli",
+    section: "research",
+    label: "Research model",
+    keywords: "research model agent cli tab claude codex antigravity agy copilot incode local mini manthan automatic effort",
+  },
+  { id: "research-model", section: "research", label: "Research model and effort", keywords: "research model effort automatic" },
   { id: "research-source-web", section: "research", label: "Web", keywords: "research source search engine" },
   { id: "research-source-reddit", section: "research", label: "Reddit", keywords: "research source threads comments" },
   { id: "research-source-hackernews", section: "research", label: "Hacker News", keywords: "research source hn stories" },
@@ -888,25 +892,27 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     label: "Agent CLIs",
     keywords: "codex incode incord opencode cursor grok pi omp fx hermes antigravity binary path",
   },
-  // Every model a job runs on is on Settings › Agents, beside the orchestrator's (the owner, 2026-11-19).
+  // Every job's model on Settings › Agents, a tab per agent CLI, Local and Manthan, as the orchestrator's (the owner,
+  // 2026-11-20; `AgentModelsSettings.tsx`).
   {
-    id: "title-job-model",
+    id: "job-models-cli",
     section: "agents",
-    label: "Prompts, titles and topics",
-    keywords: "prompt reader request topic title job dream cycle memory model effort agent company",
-  },
-  {
-    id: "auditor-model",
-    section: "agents",
-    label: "Auditor",
-    keywords: "auditor audit code review checker model effort agent company",
-  },
-  {
-    id: "background-model",
-    section: "agents",
-    label: "Model for background jobs",
+    label: "Job models",
     keywords:
-      "background model title generation commit message branch worktree name pull request haiku fast small",
+      "job models agent cli tab claude codex antigravity agy copilot incode local mini manthan auditor insi proxy prompt reader request topic title job dream cycle model effort",
+  },
+  {
+    id: "job-model-background",
+    section: "agents",
+    label: "Background jobs",
+    keywords:
+      "background model title generation commit message branch worktree name pull request fast small",
+  },
+  {
+    id: "job-model-titles",
+    section: "agents",
+    label: "Titles and prompt reader",
+    keywords: "prompt reader request topic title job dream cycle memory engine model effort",
   },
   {
     id: "subagents-claude",

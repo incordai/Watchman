@@ -18,7 +18,16 @@ import { WINDOW_CHOICES } from "../../chat/model/research/window";
 import { researchDefaultLabel } from "../../chat/model/research";
 import { modelsFor } from "../../sessions/model/models";
 import { HARNESS_TITLE, type HarnessId } from "../../sessions/model/session";
-import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
+import {
+  CliTabsRow,
+  LOCAL_EFFORTS,
+  LOCAL_TAB,
+  MANTHAN_PENDING,
+  MANTHAN_TAB,
+  MODEL_CLIS,
+  useInstalledClis,
+  useShownCli,
+} from "./CliTabs";
 import { jobEffortOptions } from "./JobModelRow";
 import { ResearchConnectors } from "./ResearchConnectors";
 import { ResearchKeys } from "./ResearchKeys";
@@ -33,12 +42,11 @@ import { Group, Row, Segmented, Select, Toggle } from "./settingsControls";
  * chat/ui/ChatPage.tsx. Rendered by SettingsView.tsx for the "research" section.
  */
 
-/** Providers whose text runner can research (research.ts `canResearch`), as the model rows name them. */
-const PROVIDERS: { id: HarnessId; name: string }[] = [
-  { id: "claude", name: "Claude" },
-  { id: "codex", name: "Codex" },
-  { id: "antigravity", name: "agy" },
-];
+/**
+ * Every agent can research (research.ts `canResearch`; the owner, 2026-11-20): a tab per installed CLI and the local
+ * model's tab, as every model setting has (`CliTabs.tsx`), each keeping its own research model and effort.
+ */
+const PROVIDERS: readonly HarnessId[] = MODEL_CLIS;
 
 const SOURCE_HELP: Record<SourceId, string> = {
   web: "Search results from the web search chosen below, dated where the result says when.",
@@ -70,48 +78,64 @@ function saveAndSync(next: ResearchSettings): void {
 
 export function ResearchSettingsPage() {
   const [settings, save] = useResearchSettings();
-  // A provider whose models aren't listed yet offers Automatic only.
-  const providers = PROVIDERS.map((p) => ({ ...p, models: modelsFor(p.id) }));
+  const tabs = useInstalledClis(PROVIDERS);
+  const [tab, showTab] = useShownCli("research", tabs);
+  // Manthan's tab has no models until its API is added; every other tab is an agent.
+  const provider = tab && tab !== MANTHAN_TAB ? tab : null;
+  // A provider whose models aren't listed yet offers its default only; the local tab is empty with no local model.
+  const models = provider ? modelsFor(provider) : [];
+  const efforts = provider === LOCAL_TAB
+    ? [{ value: "default", label: "Model default" }, ...LOCAL_EFFORTS]
+    : provider
+      ? jobEffortOptions(provider, settings.models[provider] ?? "", settings.efforts[provider] ?? "")
+      : [];
   return (
     <>
       <Group
         title="Research model"
-        description="The model that splits a question into web tasks and, without this machine's web reader, reads the web for them. The model you chat with still writes the answer."
+        description="The model that splits a question into web tasks and, for an agent that searches the web itself, reads the web for them; otherwise this machine's web reader does. The model you chat with still writes the answer."
       >
-        {providers.map((provider) => (
+        <CliTabsRow
+          id="research-model-cli"
+          label="Agent"
+          description="Each agent keeps its own research model; research runs on the agent you chat with."
+          clis={tabs}
+          shown={tab}
+          onShow={showTab}
+        />
+        {tab === MANTHAN_TAB ? (
+          <Row id="research-model-manthan" label="Manthan" description={MANTHAN_PENDING}>
+            {null}
+          </Row>
+        ) : null}
+        {provider ? (
           <Row
-            key={provider.id}
-            id={`research-model-${provider.id}`}
-            label={provider.name}
-            description={`Default runs on ${researchDefaultLabel(provider.id)}.`}
+            id="research-model"
+            label={`${HARNESS_TITLE[provider]} research model`}
+            description={`Default runs on ${researchDefaultLabel(provider)}.${provider === LOCAL_TAB && models.length === 0 ? " No local model is installed on this machine yet." : ""}`}
           >
-            {/* The agent, its model and its effort side by side, as every model choice is (the owner, 2026-11-19). */}
-            <span className="inline-flex items-center gap-1.5 text-[12px] text-content/70">
-              <HarnessIcon harness={provider.id} className="size-3.5 shrink-0" />
-              {HARNESS_TITLE[provider.id]}
-            </span>
             <Select
-              label={`${provider.name} research model`}
-              value={settings.models[provider.id] ?? AUTO_MODEL}
+              label={`${HARNESS_TITLE[provider]} research model`}
+              value={settings.models[provider] ?? AUTO_MODEL}
               options={[
-                { value: AUTO_MODEL, label: `Default (${researchDefaultLabel(provider.id)})` },
-                ...provider.models.map((model) => ({ value: model.id, label: model.name })),
+                { value: AUTO_MODEL, label: `Default (${researchDefaultLabel(provider)})` },
+                ...models.map((model) => ({ value: model.id, label: model.name })),
               ]}
-              onChange={(value) => save({ ...settings, models: { ...settings.models, [provider.id]: value } })}
+              onChange={(value) => save({ ...settings, models: { ...settings.models, [provider]: value } })}
             />
             <Select
-              label={`${provider.name} research effort`}
-              value={settings.efforts[provider.id] || "default"}
-              options={jobEffortOptions(provider.id, settings.models[provider.id] ?? "", settings.efforts[provider.id] ?? "")}
+              label={`${HARNESS_TITLE[provider]} research effort`}
+              value={settings.efforts[provider] || "default"}
+              options={efforts}
               onChange={(value) => {
-                const efforts = { ...settings.efforts };
-                if (value === "default") delete efforts[provider.id];
-                else efforts[provider.id] = value;
-                save({ ...settings, efforts });
+                const next = { ...settings.efforts };
+                if (value === "default") delete next[provider];
+                else next[provider] = value;
+                save({ ...settings, efforts: next });
               }}
             />
           </Row>
-        ))}
+        ) : null}
       </Group>
       <Group
         title="Recent community sources"
