@@ -80,8 +80,12 @@ export function roleDefaultFor(role: OrchestratorRole, harness: HarnessId): Role
 const KEY = "watchman.orchestratorRoles";
 const CHANGE_EVENT = "watchman:orchestratorroleschange";
 
-/** What is kept: each lead's roles, and the single setup kept before there was one per lead (`shared`). */
-type Saved = { byLead: Partial<Record<HarnessId, LeadRoles>>; shared: LeadRoles };
+/**
+ * What is kept: each lead's roles, the single setup kept before there was one per lead (`shared`), and the lead whose
+ * setup Settings shows (`lead`; the owner, 2026-11-19: the page went back to Claude's setup each time it opened, so the
+ * Codex and Antigravity setups he had saved looked lost).
+ */
+type Saved = { byLead: Partial<Record<HarnessId, LeadRoles>>; shared: LeadRoles; lead?: HarnessId };
 
 /** One kept setup's roles, each read as far as it is valid. */
 function readRoles(value: unknown): LeadRoles {
@@ -108,7 +112,8 @@ function readSaved(): Saved {
     const byLead: Saved["byLead"] = {};
     const leads = record.byLead && typeof record.byLead === "object" ? (record.byLead as Record<string, unknown>) : {};
     for (const [lead, roles] of Object.entries(leads)) byLead[lead as HarnessId] = readRoles(roles);
-    return { byLead, shared: readRoles(record.shared) };
+    const lead = typeof record.lead === "string" && record.lead ? (record.lead as HarnessId) : undefined;
+    return { byLead, shared: readRoles(record.shared), ...(lead ? { lead } : {}) };
   } catch {
     // No storage (a private window), or a value another version wrote: the defaults stand.
     return { byLead: {}, shared: {} };
@@ -199,12 +204,30 @@ export function saveRoleChoice(lead: HarnessId | null, role: OrchestratorRole, c
   }
   if (lead) saved.byLead[lead] = roles;
   else saved.shared = roles;
+  writeSaved(saved);
+}
+
+function writeSaved(saved: Saved): void {
   try {
     globalThis.localStorage?.setItem(KEY, JSON.stringify(saved));
   } catch {
     // No storage: the choice lasts until the page closes, through the event below.
   }
   globalThis.dispatchEvent?.(new Event(CHANGE_EVENT));
+}
+
+/**
+ * The lead whose setup Settings shows: the one the owner last picked while it can still lead (`leads`), else the first.
+ * Null when none can. Read by `settings/ui/OrchestratorRolesSettings.tsx`.
+ */
+export function shownLead(leads: readonly HarnessId[]): HarnessId | null {
+  const kept = readSaved().lead;
+  return kept && leads.includes(kept) ? kept : (leads[0] ?? null);
+}
+
+/** Keep `lead` as the lead whose setup Settings shows ([`shownLead`]). */
+export function saveShownLead(lead: HarnessId): void {
+  writeSaved({ ...readSaved(), lead });
 }
 
 let version = 0;

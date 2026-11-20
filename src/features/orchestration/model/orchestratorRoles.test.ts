@@ -16,6 +16,8 @@ import {
   roleChoices,
   roleDefaultFor,
   saveRoleChoice,
+  saveShownLead,
+  shownLead,
 } from "./orchestratorRoles";
 
 // The orchestrator's roles (the owner, 2026-11-17, docs/Watchman Orchestrator design, question 1): a default model per
@@ -166,5 +168,23 @@ describe("one setup per lead (the owner, 2026-11-19)", () => {
     saveRoleChoice("codex", "planner", { harness: "codex", model: "sol-x", effort: "high" });
     expect(plannerPick([...all], catalog as never, "codex")).toEqual({ harness: "codex", model: "codex-sol" });
     expect(plannerPick([...all], catalog as never, "claude")).toEqual({ harness: "claude", model: "claude-opus" });
+  });
+
+  // The owner, 2026-11-19: "the orchestrator settings don't save, they go back to the default". The roles were kept
+  // (his Mac's store held all three leads' setups); the page opened on Claude's setup every time, so the Codex and
+  // Antigravity ones he had set looked lost. The lead picked is kept now, beside the roles.
+  it("keeps the lead picked in Settings, and opens on it while it can still lead", () => {
+    const leads = ["claude", "codex", "antigravity"] as const;
+    expect(shownLead([...leads])).toBe("claude");
+    saveShownLead("codex");
+    expect(shownLead([...leads])).toBe("codex");
+    // Saving a role keeps the lead, and the lead keeps the roles.
+    saveRoleChoice("codex", "builder", { harness: "codex", model: "sol-x", effort: "high" });
+    expect(shownLead([...leads])).toBe("codex");
+    saveShownLead("antigravity");
+    expect(roleChoice("builder", [...leads], "codex")).toEqual({ harness: "codex", model: "sol-x", effort: "high" });
+    // A lead no longer installed: the first that can lead.
+    expect(shownLead(["claude", "codex"])).toBe("claude");
+    expect(shownLead([])).toBeNull();
   });
 });

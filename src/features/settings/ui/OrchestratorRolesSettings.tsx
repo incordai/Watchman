@@ -3,7 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import {
   getHarnessAvailabilitySnapshot,
   isHarnessAvailable,
@@ -20,6 +20,8 @@ import {
   roleChoice,
   roleDefaultFor,
   saveRoleChoice,
+  saveShownLead,
+  shownLead,
   useRoleChoicesVersion,
   type OrchestratorRole,
   type RoleChoice,
@@ -139,8 +141,8 @@ export function OrchestratorRoles() {
   useSyncExternalStore(subscribeHarnessAvailability, getHarnessAvailabilitySnapshot, getHarnessAvailabilitySnapshot);
   const installed = [...new Set(ORCHESTRATOR_ROLES.flatMap((role) => roleAgents(role)))].filter((harness) => isHarnessAvailable(harness));
   const leads = leadAgents(installed);
-  const [picked, setPicked] = useState<HarnessId | null>(null);
-  const lead = picked && leads.includes(picked) ? picked : (leads[0] ?? null);
+  // The lead picked last, kept with the roles, so the page opens on the setup the owner was working on.
+  const lead = shownLead(leads);
   // Keyed by the list's text: it changes only when an agent is installed or removed.
   const installedKey = installed.join(",");
   useEffect(() => {
@@ -162,7 +164,7 @@ export function OrchestratorRoles() {
             label="The lead whose roles to set"
             value={lead}
             options={leads.map((harness) => ({ value: harness, label: HARNESS_TITLE[harness] }))}
-            onChange={(value) => setPicked(value)}
+            onChange={(value) => saveShownLead(value)}
             optionIdPrefix="orchestrator-lead"
           />
         ) : null}
