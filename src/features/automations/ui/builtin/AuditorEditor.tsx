@@ -21,7 +21,7 @@ import {
   type AuditState,
 } from "../../../memory/model/backgroundAgents";
 import { sameProject } from "../../../memory/model/proxy";
-import { findModel } from "../../../sessions/model/models";
+import { JobModelSummary } from "../../../settings/ui/AgentModelsSettings";
 import {
   engineAgent,
   engineChoice,
@@ -40,7 +40,6 @@ import {
   PanelLoading,
   PanelShell,
   PanelUnavailable,
-  PickerBar,
   Pill,
   reportUnavailable,
   Row,
@@ -91,21 +90,6 @@ function engineModels(state: AuditState) {
 }
 
 /**
- * What the model section says: the model the engine runs when nothing is chosen (named only once the engine has
- * resolved it), or the owner's choice; the checker runs the same model.
- */
-function modelNote(draft: Draft, engine: AuditState | null): string {
-  const name = (id: string) => findModel(id)?.name ?? id;
-  const engineAuto = engine !== null && engine.resolved !== null && engine.settings.audit_model.trim() === "";
-  const auditor = !draft.auto
-    ? `Your choice: ${name(draft.model)}.`
-    : engineAuto
-      ? `Automatic: the engine runs ${name(draft.model)}, the top model of the agent you work with in this project (or of the strongest one installed).`
-      : "Automatic: the engine picks the model when you save.";
-  return `${auditor} The checker runs the same model. Shared by every project the auditor reviews.`;
-}
-
-/**
  * A new auditor before the engine has answered: the automation defaults, shown only until the engine's own
  * settings and models replace them (the models and schedule are shared by every audited project).
  */
@@ -148,8 +132,6 @@ export function AuditorEditor({
   const isNew = folder === null;
   const [initial, setInitial] = useState<Draft | null>(() => (isNew ? newDraft(defaults) : null));
   const [draft, setDraft] = useState<Draft | null>(initial);
-  /** The engine's answer, for what automatic resolves to. */
-  const [engine, setEngine] = useState<AuditState | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -171,7 +153,6 @@ export function AuditorEditor({
           settings: state.settings,
           ...engineModels(state),
         };
-        setEngine(state);
         setInitial(start);
         // A project already picked for a new setup stays picked.
         setDraft((before) => (folder === null && before ? { ...start, project: before.project } : start));
@@ -260,7 +241,6 @@ export function AuditorEditor({
       });
       // What the engine now runs on: an automatic choice resolves only there.
       const after = await fetchAudit(stored);
-      setEngine(after);
       const saved = {
         ...draft,
         project: stored,
@@ -402,29 +382,10 @@ export function AuditorEditor({
 
       <section>
         <SectionTitle>Model</SectionTitle>
-        <div className="mt-3 rounded-md border border-content/10 pt-2">
-          <PickerBar
-            harness={draft.harness}
-            model={draft.model}
-            modelSettings={draft.modelSettings}
-            project={draft.project}
-            label="Auditor"
-            onChange={(harness, model) => patch({ harness, model, auto: false })}
-            onSettingsChange={(modelSettings) => patch({ modelSettings })}
-          />
+        {/* The model is chosen in Settings, never here (the owner, 2026-11-20): this page only says what runs. */}
+        <div className="mt-3">
+          <JobModelSummary job="auditor" />
         </div>
-        <p className="mt-2 px-1 text-[11px] text-content/35">
-          {modelNote(draft, engine)}{" "}
-          {!draft.auto ? (
-            <button
-              type="button"
-              className="underline decoration-content/25 underline-offset-2 hover:text-content/60"
-              onClick={() => patch({ auto: true })}
-            >
-              Use automatic
-            </button>
-          ) : null}
-        </p>
       </section>
 
       <section>

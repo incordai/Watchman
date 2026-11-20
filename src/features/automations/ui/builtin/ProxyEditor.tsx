@@ -46,7 +46,6 @@ import {
   PanelLoading,
   PanelShell,
   PanelUnavailable,
-  PickerBar,
   Pill,
   reportUnavailable,
   Row,
@@ -55,6 +54,7 @@ import {
   TriggerLine,
 } from "./panelParts";
 import { ProjectDocs } from "./ProjectDocs";
+import { JobModelSummary } from "../../../settings/ui/AgentModelsSettings";
 import { ProxyChat } from "./ConsoleChat";
 import { clearError, reasonText, reportError } from "../../../notifications/model/errorNotices";
 
@@ -549,15 +549,9 @@ export function ProxyEditor({
 
       <section>
         <SectionTitle>Model</SectionTitle>
-        <div className="mt-3 rounded-md border border-content/10 pt-2">
-          <PickerBar
-            harness={draft.harness}
-            model={draft.model}
-            modelSettings={draft.modelSettings}
-            project={draft.project}
-            onChange={(harness, model) => patch({ harness, model })}
-            onSettingsChange={(modelSettings) => patch({ modelSettings })}
-          />
+        {/* Chosen in Settings only (the owner, 2026-11-20); this page shows the model name. */}
+        <div className="mt-3">
+          <JobModelSummary job="proxy" />
         </div>
       </section>
 

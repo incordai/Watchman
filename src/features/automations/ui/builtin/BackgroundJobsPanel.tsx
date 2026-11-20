@@ -21,11 +21,11 @@ import {
   engineAgent,
   engineModel,
   findBuiltinSetup,
-  JOBS_HARNESSES,
   jobsAutomaticChoice,
   jobsChoice,
   recordBuiltinSetup,
 } from "../../model/builtinSetups";
+import { JobModelSummary } from "../../../settings/ui/AgentModelsSettings";
 import {
   ACTION_FILLED,
   ACTION_OUTLINE,
@@ -33,7 +33,6 @@ import {
   PanelLoading,
   PanelShell,
   PanelUnavailable,
-  PickerBar,
   reportUnavailable,
   Row,
   SaveNote,
@@ -386,24 +385,10 @@ export function BackgroundJobsPanel({
     >
       <section>
         <h2 className="px-1 text-[12px] font-medium text-content/50">Model</h2>
-        <div className="mt-3 rounded-md border border-content/10 bg-content/3 pt-2">
-          <PickerBar
-            harness={draft.harness}
-            model={draft.model}
-            modelSettings={draft.modelSettings}
-            project=""
-            harnesses={JOBS_HARNESSES}
-            onChange={(harness, model) => patch({ harness, model })}
-            onSettingsChange={(modelSettings) => patch({ modelSettings })}
-          />
+        {/* Chosen in Settings only (the owner, 2026-11-20); this page shows the model name. */}
+        <div className="mt-3">
+          <JobModelSummary job="titles" />
         </div>
-        {jobsDefault ? (
-          <p className="mt-2 px-1 text-[12px] text-content/45">
-            {draft.harness === jobsDefault.harness && draft.model === jobsDefault.model
-              ? `This is the default: ${jobsDefault.label}.`
-              : `The default is ${jobsDefault.label}; Reset puts it back.`}
-          </p>
-        ) : null}
       </section>
 
       <JobsStatusRows status={status} runNow={runNowRow} />

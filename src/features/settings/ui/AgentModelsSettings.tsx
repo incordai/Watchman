@@ -139,16 +139,14 @@ function EngineJobRow({
   );
 }
 
-export function AgentModelsSettings() {
-  useSyncExternalStore(subscribeModels, getModelSnapshot, getModelSnapshot);
-  useSyncExternalStore(subscribeBackgroundModel, backgroundModelSnapshot, backgroundModelSnapshot);
-  const tabs = useInstalledClis();
-  const [tab, showTab] = useShownCli("job-models", tabs);
-  // Manthan's tab has no models until its API is added; every other tab is an agent.
-  const cli = tab && tab !== MANTHAN_TAB ? tab : null;
+/** Each CLI's engine job models, read once from the engine, and the save that keeps them there. */
+function useEngineAgentModels(): {
+  models: AgentModels | null;
+  problem: string | null;
+  saveEngine: (job: EngineJob, agent: string, next: ModelEffort) => void;
+} {
   const [models, setModels] = useState<AgentModels | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-
   useEffect(() => {
     let alive = true;
     engineJson(ENGINE_API.settings.agentModels).then(
@@ -159,10 +157,6 @@ export function AgentModelsSettings() {
       alive = false;
     };
   }, []);
-  useEffect(() => {
-    if (cli) void refreshHarnessCatalogs([cli]);
-  }, [cli]);
-
   const saveEngine = (job: EngineJob, agent: string, next: ModelEffort) => {
     const current = models ?? EMPTY;
     const sent: AgentModels = { ...current, [job]: { ...current[job], [agent]: next } };
@@ -172,6 +166,52 @@ export function AgentModelsSettings() {
       (error: unknown) => setProblem(error instanceof Error ? error.message : String(error)),
     );
   };
+  return { models, problem, saveEngine };
+}
+
+/**
+ * ONE ENGINE JOB'S MODELS, SHOWN, NOT CHOSEN (the owner, 2026-11-20: the model is set in Settings only; the job's own
+ * page in Automations just shows the model name). Each installed CLI with the model it runs this job on, and where to
+ * change it. Shown by the auditor, proxy and background jobs panels (`automations/ui/builtin`).
+ */
+export function JobModelSummary({ job }: { job: EngineJob }) {
+  useSyncExternalStore(subscribeModels, getModelSnapshot, getModelSnapshot);
+  const tabs = useInstalledClis();
+  const { models, problem } = useEngineAgentModels();
+  const installed = tabs.filter((tab): tab is HarnessId => tab !== MANTHAN_TAB && tab !== LOCAL_TAB && tabAvailable(tab));
+  const nameOf = (cli: HarnessId) => {
+    const chosen = models?.[job][engineAgent(cli)]?.model ?? "";
+    if (!chosen) return "default";
+    return modelsFor(cli).find((model) => cliId(model) === chosen)?.name ?? chosen;
+  };
+  const line = problem
+    ? problem
+    : !models
+      ? "Asking the memory engine…"
+      : installed.length === 0
+        ? "No agent CLI is installed."
+        : installed.map((cli) => `${HARNESS_TITLE[cli]}: ${nameOf(cli)}`).join(" · ");
+  return (
+    <div className="px-1 text-[12px]">
+      <p className="text-content/60">{line}</p>
+      <p className="mt-1 text-[11px] text-content/40">
+        It runs on the agent you work with. Each agent's model is set in Settings › Agents › Job models.
+      </p>
+    </div>
+  );
+}
+
+export function AgentModelsSettings() {
+  useSyncExternalStore(subscribeModels, getModelSnapshot, getModelSnapshot);
+  useSyncExternalStore(subscribeBackgroundModel, backgroundModelSnapshot, backgroundModelSnapshot);
+  const tabs = useInstalledClis();
+  const [tab, showTab] = useShownCli("job-models", tabs);
+  // Manthan's tab has no models until its API is added; every other tab is an agent.
+  const cli = tab && tab !== MANTHAN_TAB ? tab : null;
+  const { models, problem, saveEngine } = useEngineAgentModels();
+  useEffect(() => {
+    if (cli) void refreshHarnessCatalogs([cli]);
+  }, [cli]);
 
   const background = cli ? backgroundModelFor(cli) : undefined;
   const backgroundList = cli ? modelsFor(cli) : [];
