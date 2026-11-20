@@ -64,7 +64,18 @@ function cliModelId(model: { id: string; nativeId?: string }): string {
 }
 
 /** One role of `lead`'s setup: its agent (not for the planner, which is the lead's own), model and effort. */
-function RoleRow({ lead, role, installed }: { lead: HarnessId | null; role: OrchestratorRole; installed: HarnessId[] }) {
+function RoleRow({
+  lead,
+  role,
+  installed,
+  leads,
+}: {
+  lead: HarnessId | null;
+  role: OrchestratorRole;
+  installed: HarnessId[];
+  /** The agents that can lead: the planner's agent choices, since the planner is the lead. */
+  leads: HarnessId[];
+}) {
   const text = ROLE_TEXT[role];
   const choice = lead ? roleChoice(role, installed, lead) : null;
   if (!lead || !choice) {
@@ -74,7 +85,7 @@ function RoleRow({ lead, role, installed }: { lead: HarnessId | null; role: Orch
       </Row>
     );
   }
-  const agents = role === "planner" ? [lead] : roleAgents(role).filter((harness) => installed.includes(harness));
+  const agents = role === "planner" ? leads : roleAgents(role).filter((harness) => installed.includes(harness));
   const fallback = leadDefault(role, installed, lead);
   const save = (next: RoleChoice | null) => saveRoleChoice(lead, role, next);
   const models = modelsFor(choice.harness);
@@ -90,19 +101,23 @@ function RoleRow({ lead, role, installed }: { lead: HarnessId | null; role: Orch
       label={text.label}
       description={`${text.description} Now: ${HARNESS_TITLE[choice.harness]}, ${named}, ${effort}${isDefault ? " (the default)" : ""}.`}
     >
-      {role === "planner" ? null : (
-        <Select
-          label={`Agent for the ${text.label.toLowerCase()}`}
-          value={choice.harness}
-          options={agents.map((harness) => ({ value: harness, label: HARNESS_TITLE[harness] }))}
-          onChange={(value) => {
-            const harness = agents.find((agent) => agent === value);
-            if (!harness) return;
-            // Back to the default when it is the default agent; else that agent's default for this role.
-            save(harness === fallback?.harness ? null : roleDefaultFor(role, harness));
-          }}
-        />
-      )}
+      <Select
+        label={`Agent for the ${text.label.toLowerCase()}`}
+        value={choice.harness}
+        options={agents.map((harness) => ({ value: harness, label: HARNESS_TITLE[harness] }))}
+        onChange={(value) => {
+          const harness = agents.find((agent) => agent === value);
+          if (!harness) return;
+          // The planner IS the lead (the owner, 2026-11-19: every company side by side, never Claude forced):
+          // picking its agent switches to that lead's setup.
+          if (role === "planner") {
+            saveShownLead(harness);
+            return;
+          }
+          // Back to the default when it is the default agent; else that agent's default for this role.
+          save(harness === fallback?.harness ? null : roleDefaultFor(role, harness));
+        }}
+      />
       <Select
         label={`Model for the ${text.label.toLowerCase()}`}
         value={choice.model === roleModelDefault ? DEFAULT : choice.model || DEFAULT}
@@ -170,7 +185,7 @@ export function OrchestratorRoles() {
         ) : null}
       </Row>
       {ORCHESTRATOR_ROLES.map((role) => (
-        <RoleRow key={`${lead}-${role}`} lead={lead} role={role} installed={installed} />
+        <RoleRow key={`${lead}-${role}`} lead={lead} role={role} installed={installed} leads={leads} />
       ))}
     </>
   );

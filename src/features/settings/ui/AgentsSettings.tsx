@@ -42,6 +42,9 @@ import {
 } from "../model/subagentLimit";
 import { Group, Row, Segmented, Select, Toggle } from "./settingsControls";
 import { OrchestratorRoles } from "./OrchestratorRolesSettings";
+import { BackgroundModelSetting } from "./BackgroundModelSetting";
+import { SubagentSettings } from "./SubagentSettings";
+import { BtwSettings } from "./BtwSettings";
 import { TOOLS_NOT_REACHED } from "../../agent-app/model/agentTools";
 import { cacheLifetimeCoverage } from "../../sessions/model/cacheGuard";
 
@@ -64,6 +67,10 @@ export function AgentsPage() {
       <CacheSetting />
       <AgentFlowSettings />
       <OrchestratorSetting />
+      {/* Every model a job runs on, in one place beside the orchestrator's (the owner, 2026-11-19). */}
+      <BackgroundModelSetting />
+      <SubagentSettings />
+      <BtwSettings />
       <NewAgentSetting />
       <EveryAgentCoverage />
     </>
