@@ -11,7 +11,7 @@ import {
 } from "../../../integrations/harness/core/availability";
 import { refreshHarnessCatalogs } from "../../../integrations/harness/core/registry";
 import { validateOrchestrationSettings, type OrchestrationChoice } from "./orchestrationPlan";
-import { roleChoices, type RoleChoice } from "./orchestratorRoles";
+import { roleChoice, roleChoices, type RoleChoice } from "./orchestratorRoles";
 import { SUBAGENT_LIMIT_DEFAULT, fetchSubagentLimit } from "../../settings/model/subagentLimit";
 import type { HarnessId } from "../../sessions/model/session";
 
@@ -40,6 +40,48 @@ export function roleAsChoice(
     ...(role.effort ? { effort: role.effort } : {}),
     ...(setting ? { modelSettings: { [setting.id]: role.effort } } : {}),
   };
+}
+
+/**
+ * THE LEAD RUNS ON THE PLANNER ROLE'S MODEL, ALWAYS (the owner, 2026-11-21: the orchestrator ran on Sonnet; the planner
+ * role is Opus, high). Orchestrator is every session's default mode now (`submitMode.ts`), so the owner never turns it on
+ * and the composer's switch to the planner's model (`Composer.tsx`, `orchestratorRoles.ts` `leadSwitch`) never ran: the
+ * lead's planning turn and the card's author were whatever model the composer held. This is the role's model for a lead on
+ * `harness`, read where the message is sent (`useSubmitSession.ts`): the owner's own choice in Settings › Agents ›
+ * Orchestrator wins, else the shipped default (`memory-engine.json` `watchman.orchestrator_roles`). It keeps the lead's
+ * own agent (switching it would hand the conversation to another agent): each agent that can lead has its own planner row.
+ * Null for an agent with no planner model in the catalog, which then keeps the model it has. `installed` and `catalog`
+ * are the agents installed and each one's model list.
+ */
+export function leadModelFor(
+  harness: HarnessId,
+  installed: readonly HarnessId[],
+  catalog: (harness: HarnessId) => Pick<AgentModel, "id" | "nativeId" | "name" | "settings">[],
+): OrchestrationChoice | null {
+  const role = roleChoice("planner", installed, harness);
+  return role && role.harness === harness ? roleAsChoice(role, catalog) : null;
+}
+
+/**
+ * What a session on `harness` and `model` is switched to for an orchestration it leads: the planner role's model and
+ * effort on its own agent ([`leadModelFor`]), merged over the session's own model settings; null when it already runs
+ * on it, or no planner model applies. Read by `useSubmitSession.ts`.
+ */
+export function leadSwitchFor(
+  session: { harness: HarnessId; model: string; modelSettings?: Record<string, string> },
+  installed: readonly HarnessId[],
+  catalog: (harness: HarnessId) => Pick<AgentModel, "id" | "nativeId" | "name" | "settings">[],
+): { model: string; name: string; modelSettings: Record<string, string> } | null {
+  const lead = leadModelFor(session.harness, installed, catalog);
+  if (!lead) return null;
+  const modelSettings = { ...(session.modelSettings ?? {}), ...(lead.modelSettings ?? {}) };
+  const same = lead.model === session.model && Object.entries(modelSettings).every(([key, value]) => session.modelSettings?.[key] === value);
+  return same ? null : { model: lead.model, name: lead.name, modelSettings };
+}
+
+/** [`leadSwitchFor`] over the agents installed here and their live model lists. */
+export function leadSwitchHere(session: { harness: HarnessId; model: string; modelSettings?: Record<string, string> }) {
+  return leadSwitchFor(session, HARNESSES.filter(isHarnessAvailable), modelsFor);
 }
 
 /**

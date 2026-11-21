@@ -125,7 +125,7 @@ import {
   withOrchestrationProposal,
   type OrchestrationProposal,
 } from "../../features/orchestration/model/orchestrationPlan";
-import { discoverOrchestrationSettings } from "../../features/orchestration/model/orchestrationCatalog";
+import { discoverOrchestrationSettings, leadSwitchHere } from "../../features/orchestration/model/orchestrationCatalog";
 import { projectMemoryForPlan } from "../../features/orchestration/model/orchestrationMemory";
 import {
   completeEngineProposal,
@@ -175,6 +175,7 @@ import {
   currentWorkspace,
   lastAssistantTextInTurn,
   userTurnCards,
+  withHarnessChoice,
   withPlanBuildTarget,
   withPlanStatus,
 } from "../workspaceSessionModel";
@@ -361,8 +362,14 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
         inRun: ownRun?.status === "active" || ownRun?.status === "paused",
         replyAsked: pendingReplyQuestion(current) != null,
       });
-      const submitLog = submitLogLine(sessionId, submitMode, stage);
-      appLog(submitLog.event, submitLog.detail);
+      // Once per message: a message in a project whose folder is being checked goes through here twice, the second time
+      // from `submitAfterProjectSyncRef` below with `projectLocationReady` (the owner's Mac log, 2026-11-21: every
+      // `session.submit` line twice in the same millisecond).
+      const firstPass = !options?.projectLocationReady;
+      if (firstPass) {
+        const submitLog = submitLogLine(sessionId, submitMode, stage);
+        appLog(submitLog.event, submitLog.detail);
+      }
       const intent = submitMode.intent;
       if (intent === "orchestrate") {
         try {
@@ -378,6 +385,23 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
           });
           flushHarnessEvents();
           return false;
+        }
+        // THE LEAD RUNS ON THE PLANNER ROLE'S MODEL (the owner, 2026-11-21: the orchestrator ran on Sonnet): the
+        // composer's own model is not the lead's now that the Orchestrator is every session's default and is never
+        // turned on. The planning turn, the card's author and the session's picker all carry the role's model.
+        // "Default" is no model of its own here: in the Orchestrator it resolves to the planner role's (Opus, high, for Claude;
+        // the owner's choice in Settings wins), and the tab shows that model by name.
+        const lead = current.busy ? null : leadSwitchHere(current);
+        const was = current.model;
+        if (lead) {
+          current = withHarnessChoice(current, current.harness, lead.model, lead.modelSettings);
+          setSessions((prev) =>
+            prev.map((s) => (s.id === sessionId ? withHarnessChoice(s, s.harness, lead.model, lead.modelSettings) : s)),
+          );
+        }
+        // The model the lead's planning turn is spawned on, every time (the owner could not tell from the log).
+        if (firstPass) {
+          appLog("session.lead", `session=${sessionId} harness=${current.harness} model=${current.model} was=${was} effort=${current.modelSettings?.effort ?? "-"}`);
         }
       }
       const approvedPlan = options?.planBlockId

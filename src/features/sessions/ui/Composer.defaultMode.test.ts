@@ -128,6 +128,30 @@ describe("the Orchestrator pill", () => {
     expect(orchestratorPill()).not.toBeNull();
   });
 
+  // Fails if the model tab keeps the session's own model (Sonnet) while the Orchestrator is selected: the owner, 2026-11-21,
+  // saw Sonnet where the lead runs on the planner role's model (Opus). It switches once to the model the pane names, only
+  // while the Orchestrator is on, and not at all in a composer without the top bar or with the pill taken off.
+  it("switches the model tab to the planner's model while it is selected, once", async () => {
+    const changes: [string, string][] = [];
+    const render = (extra: Record<string, unknown>) =>
+      act(async () =>
+        root.render(createElement(Composer, { ...props(), ...extra, onModelChange: (h: string, m: string) => changes.push([h, m]) } as never)),
+      );
+    await render({ leadModel: "claude-opus" });
+    expect(changes).toEqual([["claude", "claude-opus"]]);
+    await render({ leadModel: "claude-opus" });
+    expect(changes, "not again for the same model").toHaveLength(1);
+    // The pane names nothing once the session is on it.
+    await render({ leadModel: null });
+    expect(changes).toHaveLength(1);
+
+    act(() => root.unmount());
+    root = createRoot(container);
+    changes.length = 0;
+    await render({ leadModel: "claude-opus", hideTopBar: true });
+    expect(changes, "no Orchestrator, no switch").toEqual([]);
+  });
+
   // Fails if a composer without the top bar (a chat, a side question, an Inbox ask) offers the Orchestrator.
   it("is not offered where the composer has no top bar", async () => {
     await show({ hideTopBar: true, initialDraft: "hello" });

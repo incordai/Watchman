@@ -10,7 +10,8 @@ export const OMP_SEED_MODELS: AgentModel[] = [
   {
     id: "omp:default",
     harness: "omp",
-    name: "Default",
+    // The model Oh My Pi is set to, until its catalog names it: never the word "Default" (the owner, 2026-11-21).
+    name: "Oh My Pi's current model",
     nativeId: "",
   },
 ];

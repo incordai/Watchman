@@ -10,7 +10,8 @@ export const PI_SEED_MODELS: AgentModel[] = [
   {
     id: "pi:default",
     harness: "pi",
-    name: "Default",
+    // The model Pi is set to, until its catalog names it: never the word "Default" (the owner, 2026-11-21).
+    name: "Pi's current model",
     nativeId: "",
   },
 ];

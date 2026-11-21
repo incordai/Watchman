@@ -206,6 +206,22 @@ describe("a message the default steps aside for", () => {
     expect(submitLines()).toEqual([`session=${session.id} mode=default reason=in-run`]);
   });
 
+  // Fails if a message that goes through the project-location check (it re-enters `submit` with `projectLocationReady`)
+  // writes its `session.submit` line a second time: the owner's Mac log had every line twice in one millisecond.
+  it("writes one session.submit line when the message re-enters after the project check", async () => {
+    const session = old();
+    const { submit } = await mountSend(session);
+    await act(async () => {
+      submit(session.id, "add a dark mode", [], { origin: "owner", intent: "orchestrate", modeDefault: true });
+    });
+    await settle();
+    await act(async () => {
+      submit(session.id, "add a dark mode", [], { origin: "owner", intent: "orchestrate", modeDefault: true, projectLocationReady: true });
+    });
+    await settle();
+    expect(submitLines()).toEqual([`session=${session.id} mode=orchestrate reason=default`]);
+  });
+
   // Fails if a worker session starts its own orchestration.
   it("stays a plain turn in a worker session", async () => {
     const session = { ...old(), orchestrationLeadId: "lead-1" } as Session;

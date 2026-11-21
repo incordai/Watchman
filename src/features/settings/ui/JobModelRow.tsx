@@ -10,6 +10,7 @@ import {
 } from "../../../integrations/harness/core/backgroundEffort";
 import { refreshHarnessCatalogs } from "../../../integrations/harness/core/registry";
 import { modelEffortSetting, modelsFor } from "../../sessions/model/models";
+import { resolvedEffortLabel } from "../model/resolvedDefaults";
 import { HARNESS_TITLE, type HarnessId } from "../../sessions/model/session";
 import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
 import { LOCAL_EFFORTS, LOCAL_TAB } from "./CliTabs";
@@ -33,7 +34,8 @@ export function jobEffortOptions(harness: HarnessId, model: string, saved: strin
   const found = modelsFor(harness).find((m) => m.id === model);
   const offered = (found ? modelEffortSetting(found)?.options : undefined) ?? [];
   return [
-    { value: DEFAULT, label: "Model default" },
+    // The model's own effort, by name ("Medium"), never the word "default" (`resolvedDefaults.ts`).
+    { value: DEFAULT, label: resolvedEffortLabel(found) },
     ...offered.map((choice) => ({ value: choice.value, label: choice.label })),
     ...(saved && !offered.some((choice) => choice.value === saved) ? [{ value: saved, label: saved }] : []),
   ];

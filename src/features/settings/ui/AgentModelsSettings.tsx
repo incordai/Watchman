@@ -30,6 +30,7 @@ import {
   useInstalledClis,
   useShownCli,
 } from "./CliTabs";
+import { resolvedModelName } from "../model/resolvedDefaults";
 import { BackgroundEffortSelect } from "./JobModelRow";
 import { Group, Row, Select } from "./settingsControls";
 
@@ -122,7 +123,8 @@ function EngineJobRow({
         value={chosen.model || DEFAULT}
         onOpen={() => void refreshHarnessCatalogs([cli], { force: true })}
         options={[
-          { value: DEFAULT, label: "Default for this job" },
+          // The model the job runs on when none is chosen, by name (`resolvedDefaults.ts`), never the word "default".
+          { value: DEFAULT, label: resolvedModelName(list, "", "this agent's own model") },
           ...list.map((model) => ({ value: cliId(model), label: model.name })),
           ...(chosen.model && !listed ? [{ value: chosen.model, label: chosen.model }] : []),
         ]}

@@ -262,6 +262,13 @@ type Props = {
   hideBranchPicker?: boolean;
   hideTopBar?: boolean;
   /**
+   * The planner role's model for this session's agent, when the Orchestrator would lead it and it is not on that model
+   * (`orchestrationCatalog.ts` `leadSwitchFor`; the session pane says). While the Orchestrator is selected the composer
+   * switches the model tab to it (the owner, 2026-11-21: it showed Sonnet while the lead was to be Opus), so the tab shows
+   * the model the lead runs on. Null or left out: nothing to switch to.
+   */
+  leadModel?: string | null;
+  /**
    * Replaces the + menu's contents, and shows the + even in a compact
    * composer. Given `close` so a choice can dismiss the menu.
    */
@@ -576,6 +583,7 @@ export function Composer({
   hideProjectPicker = false,
   hideBranchPicker = false,
   hideTopBar = false,
+  leadModel = null,
   plusMenu,
   plusLabel,
   plusChip,
@@ -889,6 +897,20 @@ export function Composer({
     !hideTopBar &&
     (leadingMode?.name === ORCHESTRATOR_COMMAND.name ||
       (!orchestrationOff && !planActive && !operatorActive && !draftActive));
+
+  // The Orchestrator is selected, so the model tab shows the model its lead runs on: the planner role's (Settings › Agents ›
+  // Orchestrator; Opus by default for Claude). Changes only when `leadModel` does, so a model the owner picks is not undone
+  // until the pane names the planner's model again.
+  const appliedLead = useRef<string | null>(null);
+  useEffect(() => {
+    if (!orchestrationActive || !leadModel) {
+      appliedLead.current = null;
+      return;
+    }
+    if (appliedLead.current === leadModel) return;
+    appliedLead.current = leadModel;
+    onModelChange(harness, leadModel);
+  }, [orchestrationActive, leadModel, harness, onModelChange]);
 
   /** Turning a mode off also drops its leading command from the text. */
   const clearLeadingMode = (name: string) => {

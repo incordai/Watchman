@@ -22,6 +22,8 @@ import {
   sameCheckout,
 } from "../../orchestration/model/orchestration";
 import { orchestrator } from "../../orchestration/model/orchestrator";
+import { leadSwitchHere } from "../../orchestration/model/orchestrationCatalog";
+import { useRoleChoicesVersion } from "../../orchestration/model/orchestratorRoles";
 import { DiscussionEmpty } from "./DiscussionEmpty";
 import { LinkedWorkItemUpdateNotice } from "../../inbox/ui/LinkedWorkItemUpdateNotice";
 import { SessionReview } from "./SessionReview";
@@ -301,6 +303,12 @@ export const SessionPane = memo(function SessionPane({
       (run.status === "active" || run.status === "paused") &&
       sameCheckout(orchestrationCheckoutCwd(run), sessionWorkCwd(session)),
   );
+  // The model the Orchestrator's lead would run on, when this session would be its lead and is not on it
+  // (`orchestrationCatalog.ts` `leadSwitchFor`): the composer's model tab shows it while the Orchestrator is selected.
+  // Re-read when the owner changes a role in Settings.
+  useRoleChoicesVersion();
+  const planner = !managed && !session.orchestrationLeadId && !session.inboxAsk && !session.busy ? leadSwitchHere(session) : null;
+  const leadModel = planner && planner.model !== session.model ? planner.model : null;
   const title = sessionDisplayTitle(session.title, session.harness);
   const isEmpty = session.blocks.length === 0;
   const recallLastTurnRef = useRef<(() => void) | null>(null);
@@ -549,6 +557,7 @@ export const SessionPane = memo(function SessionPane({
       }
       hideBranchPicker={!!session.inboxAsk || managed}
       hideTopBar={!!session.inboxAsk}
+      leadModel={leadModel}
       context={session.context}
       cache={cacheDot(session, cacheNow, resolveModel(session.harness, session.model).name, {
         setting: loadCacheExpiryAction(),

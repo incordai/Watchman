@@ -27,6 +27,7 @@ import {
   type AgentModel,
 } from "../../sessions/model/models";
 import { HARNESS_TITLE } from "../../sessions/model/session";
+import { resolvedEffortLabel, resolvedModelName } from "../model/resolvedDefaults";
 import {
   saveSubagentPref,
   SUBAGENT_PROVIDERS,
@@ -60,7 +61,8 @@ export function subagentEffortOptions(
     models[0];
   const offered = (model ? modelEffortSetting(model)?.options : undefined) ?? [];
   return [
-    { value: DEFAULT, label: "Model default" },
+    // The model's own effort, by name, never the word "default" (`resolvedDefaults.ts`).
+    { value: DEFAULT, label: resolvedEffortLabel(model) },
     ...offered.map((choice) => ({ value: choice.value, label: choice.label })),
     ...(savedEffort && !offered.some((choice) => choice.value === savedEffort)
       ? [{ value: savedEffort, label: savedEffort }]
@@ -75,8 +77,8 @@ function describe(provider: SubagentProvider, title: string, enabled: boolean, p
   if (!subagentModelChoice(provider)) {
     return `${title} may hand parts of a task to subagents. They use the session's own model and effort: ${title} has no separate setting for them. ${after}`;
   }
-  const model = pref.model ? "the model chosen here" : "its own default model";
-  const effort = pref.effort ? `at ${pref.effort} effort` : "at the model's default effort";
+  const model = pref.model ? "the model chosen here" : "its own usual model";
+  const effort = pref.effort ? `at ${pref.effort} effort` : "at the model's own effort";
   return `${title} may hand parts of a task to subagents, on ${model} ${effort}. ${after}`;
 }
 
@@ -114,7 +116,8 @@ function ProviderSubagents({ provider }: { provider: SubagentProvider }) {
             if (isHarnessAvailable(provider)) void refreshHarnessCatalogs([provider], { force: true });
           }}
           options={[
-            { value: DEFAULT, label: "Provider default" },
+            // The model the provider runs on when none is chosen, by name (`resolvedDefaults.ts`), never "default".
+            { value: DEFAULT, label: resolvedModelName(models, "", "this agent's own model") },
             ...models.map((model) => ({ value: cliModelId(model), label: model.name })),
             // A saved model the catalog no longer lists still shows as chosen.
             ...(pref.model && !models.some((model) => cliModelId(model) === pref.model)

@@ -27,6 +27,7 @@ import {
   type OrchestratorRole,
   type RoleChoice,
 } from "../../orchestration/model/orchestratorRoles";
+import { resolvedEffortLabel, resolvedModelName } from "../model/resolvedDefaults";
 import { Row, Select } from "./settingsControls";
 import { subagentEffortOptions } from "./SubagentSettings";
 
@@ -92,15 +93,16 @@ function RoleRow({
   const models = modelsFor(choice.harness);
   // The model this role runs on by default on the chosen agent (the config's row, `roleDefaultFor`).
   const roleModelDefault = roleDefaultFor(role, choice.harness)?.model ?? "";
-  const isDefault = fallback !== null && choice.harness === fallback.harness && choice.model === fallback.model && choice.effort === fallback.effort;
-  const named = models.find((model) => cliModelId(model) === choice.model)?.name ?? (choice.model || "the agent's own default");
-  const effort = choice.effort ? `${choice.effort} effort` : "the model's default effort";
+  const chosenModel = models.find((model) => cliModelId(model) === choice.model);
+  const named = chosenModel?.name ?? (choice.model || resolvedModelName(models, roleModelDefault, "the agent's own model"));
+  // The level by name, never the word "default" (`resolvedDefaults.ts`).
+  const effort = `${choice.effort || resolvedEffortLabel(chosenModel)} effort`;
   return (
     <Row
       // One lead's rows show at a time, so the role alone names the row (the settings search index's id).
       id={`orchestrator-${role}`}
       label={text.label}
-      description={`${text.description} Now: ${HARNESS_TITLE[choice.harness]}, ${named}, ${effort}${isDefault ? " (the default)" : ""}.`}
+      description={`${text.description} Now: ${HARNESS_TITLE[choice.harness]}, ${named}, ${effort}.`}
     >
       <Select
         label={`Agent for the ${text.label.toLowerCase()}`}
@@ -129,7 +131,8 @@ function RoleRow({
           save({ harness: choice.harness, model, effort: choice.effort });
         }}
         options={[
-          { value: DEFAULT, label: "Default for this role" },
+          // The model this role runs on when none is chosen, by name: "Opus" for Claude's planner (`resolvedDefaults.ts`).
+          { value: DEFAULT, label: resolvedModelName(models, roleModelDefault, "this agent's own model") },
           ...models.map((model) => ({ value: cliModelId(model), label: model.name })),
           // A saved model the catalog no longer lists still shows as chosen.
           ...(choice.model && choice.model !== roleModelDefault && !models.some((model) => cliModelId(model) === choice.model)
