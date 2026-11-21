@@ -11,7 +11,6 @@ import {
   installDownload,
   loadingText,
   percentReady,
-  terminalLines,
   type EngineProgress,
   type EngineReady,
   type EngineStage,
@@ -56,10 +55,9 @@ describe("the install's search model download", () => {
     expect(at(100)).toBeLessThan(100);
   });
 
-  it("says the megabytes and the percent on the start line and in the terminal", () => {
+  it("says the megabytes and the percent on the one start line, with the step it is on", () => {
     const e = engine("preparing", [BEGUN, pct(37)]);
-    expect(loadingText(down, e)).toMatch(/Downloading the search model, 256 MB of 692 MB \(37%\)$/);
-    const line = terminalLines(down, e, null, null).find((l) => l.name === "memory engine");
-    expect(line?.detail).toBe("downloading 256 MB / 692 MB · 37%");
+    // SPEC CHANGED (the owner, 2026-11-21): one line under the ring, no terminal box; "what… step/steps".
+    expect(loadingText(down, e)).toMatch(/: downloading the search model, 256 MB of 692 MB \(37%\)… \d+\/\d+$/);
   });
 });

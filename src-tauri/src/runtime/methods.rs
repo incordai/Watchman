@@ -7,10 +7,9 @@
 //! store the desktop app already uses, so the CLI sees what the window sees.
 
 use serde::{Deserialize, Serialize};
-use tauri::Emitter;
 
 use super::devices::{Access, DeviceInfo};
-use super::rpc::{method, write_method, ErrorCode, Host, Method, NoParams, RpcError, RuntimeInfo};
+use super::rpc::{method, ErrorCode, Host, Method, NoParams, RpcError, RuntimeInfo};
 use crate::notes::{self, Note};
 use crate::session_store::{self, validate_id, SessionRecord, SessionSummary};
 
@@ -54,36 +53,6 @@ pub fn all() -> Vec<Method> {
             sessions_list_linked,
         ),
         method(
-            "automations.list",
-            "Every automation with its schedule and last run, most recently changed first.",
-            automations_list,
-        ),
-        method(
-            "automations.runs",
-            "The latest runs of automation {automationId}, newest first.",
-            automations_runs,
-        ),
-        write_method(
-            "automations.upsert",
-            "Save an automation as the Automations page's Save does: {id, name, prompt, harness, model, cwd, ...}. Answers the saved automation.",
-            automations_upsert,
-        ),
-        write_method(
-            "automations.delete",
-            "Delete automation {id}.",
-            automations_delete,
-        ),
-        write_method(
-            "automations.runNow",
-            "Record a manual run of automation {automationId}; the desktop window launches it within seconds. Answers the pending run.",
-            automations_run_now,
-        ),
-        write_method(
-            "automations.updateRun",
-            "Record run {runId}'s {status} (pending|running|succeeded|failed|skipped|cancelled), with {sessionId?} and {error?}. Answers the run.",
-            automations_update_run,
-        ),
-        method(
             "devices.add",
             "Owner only: add a device {name, access: read|full}; its token is shown once, here.",
             devices_add,
@@ -100,7 +69,7 @@ pub fn all() -> Vec<Method> {
         ),
         method(
             "events.subscribe",
-            "WebSocket only: live events for {topics} (terminal, automations, reminders).",
+            "WebSocket only: live events for {topics} (terminal, reminders).",
             websocket_only,
         ),
         method(
@@ -279,124 +248,9 @@ fn sessions_get(host: &dyn Host, params: SessionId) -> Result<SessionRecord, Rpc
         })
 }
 
-/// What the window's Automations page lists (`automations_list`,
-/// `automations.rs`), for a phone (`app/mobile`) or the CLI.
-fn automations_list(
-    host: &dyn Host,
-    _: NoParams,
-) -> Result<Vec<crate::automations::Automation>, RpcError> {
-    let conn = host.session_store()?.lock_conn().map_err(store_error)?;
-    crate::automations::list(&conn).map_err(store_error)
-}
-
 fn sessions_list_linked(host: &dyn Host, _: NoParams) -> Result<Vec<SessionSummary>, RpcError> {
     let conn = host.session_store()?.lock_conn().map_err(store_error)?;
     session_store::list_linked(&conn).map_err(store_error)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct AutomationId {
-    automation_id: String,
-}
-
-fn automations_runs(
-    host: &dyn Host,
-    params: AutomationId,
-) -> Result<Vec<crate::automations::AutomationRun>, RpcError> {
-    validate_id(&params.automation_id, "automation")
-        .map_err(|e| RpcError::new(ErrorCode::InvalidParams, e))?;
-    let conn = host.session_store()?.lock_conn().map_err(store_error)?;
-    crate::automations::run_history(&conn, &params.automation_id).map_err(store_error)
-}
-
-// A phone's Save, Delete, Run now and the bookkeeping of a run it launched,
-// from the bridge (`src/platform/web/bridge.ts` ROUTES automations_upsert,
-// automations_delete, automation_run_now, automation_run_update). Each calls
-// what the window's command calls (`automations.rs` upsert, delete, run_now,
-// update_run), checked the same way, then announces the change as the window's
-// command does: the window reads it again and `mod.rs` forward_app_events
-// passes it to every phone on the automations topic. The desktop keeps the
-// scheduler: recovering and claiming due runs (automation_runs_recover,
-// automations_claim_due, automations_claim_event) are never a device's, as
-// `app/hooks/useAutomationRuns.ts` says for the web client.
-
-fn invalid(error: String) -> RpcError {
-    RpcError::new(ErrorCode::InvalidParams, error)
-}
-
-fn automations_changed(host: &dyn Host) {
-    if let Some(app) = host.app() {
-        let _ = app.emit(crate::automations::CHANGED, ());
-    }
-}
-
-/// Every message the save can fail with is about the automation sent, as
-/// the window shows it (`validate_upsert`).
-fn automations_upsert(
-    host: &dyn Host,
-    automation: crate::automations::AutomationUpsert,
-) -> Result<crate::automations::Automation, RpcError> {
-    let saved = crate::automations::upsert(host.session_store()?, automation).map_err(invalid)?;
-    automations_changed(host);
-    Ok(saved)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AutomationKey {
-    id: String,
-}
-
-fn automations_delete(host: &dyn Host, params: AutomationKey) -> Result<(), RpcError> {
-    validate_id(&params.id, "automation").map_err(invalid)?;
-    crate::automations::delete(host.session_store()?, &params.id).map_err(store_error)?;
-    automations_changed(host);
-    Ok(())
-}
-
-/// The run is stamped with this computer's clock, not the device's.
-fn automations_run_now(
-    host: &dyn Host,
-    params: AutomationId,
-) -> Result<crate::automations::AutomationRun, RpcError> {
-    validate_id(&params.automation_id, "automation").map_err(invalid)?;
-    let now = session_store::now_millis();
-    let run = crate::automations::run_now_for_device(host.session_store()?, &params.automation_id, now)
-        .map_err(store_error)?;
-    automations_changed(host);
-    Ok(run)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct RunUpdate {
-    run_id: String,
-    status: String,
-    #[serde(default)]
-    session_id: Option<String>,
-    #[serde(default)]
-    error: Option<String>,
-}
-
-/// Checked as the window's is (`update_run`: the ids and the status); stamped
-/// with this computer's clock.
-fn automations_update_run(
-    host: &dyn Host,
-    params: RunUpdate,
-) -> Result<crate::automations::AutomationRun, RpcError> {
-    let now = session_store::now_millis();
-    let run = crate::automations::update_run(
-        host.session_store()?,
-        params.run_id,
-        params.status,
-        params.session_id,
-        params.error,
-        now,
-    )
-    .map_err(invalid)?;
-    automations_changed(host);
-    Ok(run)
 }
 
 #[cfg(test)]
@@ -521,186 +375,23 @@ mod tests {
         );
     }
 
+    // Owner decision 2026-11-20: the user-made automations are gone, and so are their methods; a phone or the
+    // CLI that still calls one is told the method is unknown.
     #[test]
-    fn lists_automations_as_the_window_does_newest_first() {
+    fn the_automation_methods_are_gone() {
         let host = TestHost::new();
-        assert_eq!(
-            call(&host, "automations.list", json!({})).unwrap(),
-            json!([])
-        );
-        {
-            let conn = host.store.as_ref().unwrap().lock_conn().unwrap();
-            crate::automations::insert_sample(
-                &conn,
-                "a-old",
-                "Morning summary",
-                "/work/app",
-                1_000,
-            );
-            crate::automations::insert_sample(&conn, "a-new", "Nightly tests", "/work/app", 2_000);
-        }
-        let listed = call(&host, "automations.list", json!({})).unwrap();
-        let names: Vec<&str> = listed
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|a| a["name"].as_str().unwrap())
-            .collect();
-        assert_eq!(names, ["Nightly tests", "Morning summary"]);
-        assert_eq!(listed[0]["scheduleKind"], "daily");
-        assert_eq!(listed[0]["time"], "09:00");
-        assert_eq!(listed[0]["enabled"], true);
-        // Takes no parameters, like the other lists.
-        assert!(call(&host, "automations.list", json!({"cwd": "/work"})).is_err());
-
-        // Run history, as the Automations page shows it: none yet here.
-        assert_eq!(
-            call(&host, "automations.runs", json!({"automationId": "a-new"})).unwrap(),
-            json!([])
-        );
-        let bad = call(&host, "automations.runs", json!({"automationId": "../a"}));
-        assert_eq!(bad.unwrap_err().code, ErrorCode::InvalidParams);
         assert_eq!(call(&host, "sessions.listLinked", json!({})).unwrap(), json!([]));
-    }
-
-    fn automation(id: &str) -> Value {
-        json!({
-            "id": id, "name": "Nightly tests", "prompt": "Run the tests.",
-            "harness": "claude", "model": "claude:opus", "cwd": "/work/app",
-            "workspaceMode": "current", "runtimeMode": "supervised",
-            "scheduleKind": "daily", "minute": 0, "time": "09:00", "dayOfWeek": 1,
-            "missedRunGraceMinutes": 60, "enabled": true,
-            "nextRunAt": session_store::now_millis() + 86_400_000,
-        })
-    }
-
-    fn listed_ids(host: &TestHost) -> Vec<String> {
-        call(host, "automations.list", json!({}))
-            .unwrap()
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|a| a["id"].as_str().unwrap().to_string())
-            .collect()
-    }
-
-    #[test]
-    fn a_device_saves_and_deletes_an_automation_as_the_window_does() {
-        let host = TestHost::new();
-        let saved = call(&host, "automations.upsert", automation("a-phone")).unwrap();
-        assert_eq!(saved["id"], "a-phone");
-        assert_eq!(saved["name"], "Nightly tests");
-        assert_eq!(listed_ids(&host), ["a-phone"]);
-
-        // Saved again, it is changed in place: still one, with the new name.
-        let mut renamed = automation("a-phone");
-        renamed["name"] = json!("  Nightly suite  ");
-        let saved = call(&host, "automations.upsert", renamed).unwrap();
-        assert_eq!(saved["name"], "Nightly suite");
-        assert_eq!(listed_ids(&host), ["a-phone"]);
-
-        call(&host, "automations.delete", json!({"id": "a-phone"})).unwrap();
-        assert!(listed_ids(&host).is_empty());
-    }
-
-    #[test]
-    fn a_device_cannot_save_or_delete_what_the_window_would_refuse() {
-        let host = TestHost::new();
-        let bad = call(&host, "automations.upsert", automation("../a")).unwrap_err();
-        assert_eq!(bad.code, ErrorCode::InvalidParams);
-        let mut past = automation("a-1");
-        past["nextRunAt"] = json!(1_000);
-        let bad = call(&host, "automations.upsert", past).unwrap_err();
-        assert_eq!(bad.code, ErrorCode::InvalidParams);
-        let mut unknown_mode = automation("a-1");
-        unknown_mode["runtimeMode"] = json!("anything-goes");
-        let bad = call(&host, "automations.upsert", unknown_mode).unwrap_err();
-        assert_eq!(bad.code, ErrorCode::InvalidParams);
-        assert!(listed_ids(&host).is_empty());
-
-        let bad = call(&host, "automations.delete", json!({"id": "../a"})).unwrap_err();
-        assert_eq!(bad.code, ErrorCode::InvalidParams);
-        let bad = call(&host, "automations.delete", json!({"id": "a-1", "all": true})).unwrap_err();
-        assert_eq!(bad.code, ErrorCode::InvalidParams);
-    }
-
-    #[test]
-    fn a_device_runs_an_automation_now_and_keeps_its_run_up_to_date() {
-        let host = TestHost::new();
-        {
-            let conn = host.store.as_ref().unwrap().lock_conn().unwrap();
-            crate::automations::insert_sample(&conn, "a-1", "Morning summary", "/work/app", 1_000);
-        }
-        let run = call(&host, "automations.runNow", json!({"automationId": "a-1"})).unwrap();
-        assert_eq!(run["automationId"], "a-1");
-        assert_eq!(run["trigger"], "manual");
-        assert_eq!(run["status"], "pending");
-        let run_id = run["id"].as_str().unwrap().to_string();
-        let runs = call(&host, "automations.runs", json!({"automationId": "a-1"})).unwrap();
-        assert_eq!(runs[0]["id"], run_id.as_str());
-
-        let running = call(
-            &host,
+        for gone in [
+            "automations.list",
+            "automations.runs",
+            "automations.upsert",
+            "automations.delete",
+            "automations.runNow",
             "automations.updateRun",
-            json!({"runId": run_id, "status": "running", "sessionId": "s-1"}),
-        )
-        .unwrap();
-        assert_eq!(running["status"], "running");
-        assert_eq!(running["sessionId"], "s-1");
-        assert!(running["startedAt"].is_i64());
-        let done = call(
-            &host,
-            "automations.updateRun",
-            json!({"runId": run_id, "status": "succeeded", "sessionId": null, "error": null}),
-        )
-        .unwrap();
-        assert_eq!(done["status"], "succeeded");
-        assert_eq!(done["sessionId"], "s-1");
-        assert!(done["completedAt"].is_i64());
-        let listed = call(&host, "automations.list", json!({})).unwrap();
-        assert_eq!(listed[0]["lastRunStatus"], "succeeded");
-    }
-
-    #[test]
-    fn a_device_cannot_run_or_update_what_the_window_would_refuse() {
-        let host = TestHost::new();
-        {
-            let conn = host.store.as_ref().unwrap().lock_conn().unwrap();
-            crate::automations::insert_sample(&conn, "a-1", "Morning summary", "/work/app", 1_000);
-        }
-        let bad = call(&host, "automations.runNow", json!({"automationId": "../a"})).unwrap_err();
-        assert_eq!(bad.code, ErrorCode::InvalidParams);
-        assert!(call(&host, "automations.runNow", json!({"automationId": "a-missing"})).is_err());
-        // The device's clock is not taken.
-        let stamped = json!({"automationId": "a-1", "now": 1});
-        let bad = call(&host, "automations.runNow", stamped).unwrap_err();
-        assert_eq!(bad.code, ErrorCode::InvalidParams);
-
-        let run = call(&host, "automations.runNow", json!({"automationId": "a-1"})).unwrap();
-        let run_id = run["id"].as_str().unwrap();
-        for params in [
-            json!({"runId": "../r", "status": "running"}),
-            json!({"runId": run_id, "status": "exploded"}),
-            json!({"runId": run_id, "status": "running", "sessionId": "../s"}),
         ] {
-            let bad = call(&host, "automations.updateRun", params.clone()).unwrap_err();
-            assert_eq!(bad.code, ErrorCode::InvalidParams, "{params}");
+            assert!(call(&host, gone, json!({})).is_err(), "{gone} is still served");
+            assert!(all().iter().all(|m| m.name != gone), "{gone} is still listed");
         }
-        let runs = call(&host, "automations.runs", json!({"automationId": "a-1"})).unwrap();
-        assert_eq!(runs[0]["status"], "pending");
-    }
-
-    #[test]
-    fn changing_automations_needs_full_access() {
-        let writes: Vec<&str> = all()
-            .iter()
-            .filter(|m| m.writes && m.name.starts_with("automations."))
-            .map(|m| m.name)
-            .collect();
-        assert_eq!(
-            writes,
-            ["automations.upsert", "automations.delete", "automations.runNow", "automations.updateRun"]
-        );
     }
 
     #[test]

@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 //! Live events for WebSocket subscribers: what the app already emits to its
-//! window (terminal output, automation, reminder and session changes), passed
+//! window (terminal output, reminder and session changes), passed
 //! on to remote clients by topic.
 //!
 //! Each subscription has a bounded queue. A client that can't keep up is not
@@ -23,7 +23,6 @@ pub const QUEUE: usize = 1024;
 /// A topic and the app events it carries.
 pub const TOPICS: &[(&str, &[&str])] = &[
     ("terminal", &["pty-data", "pty-exit"]),
-    ("automations", &["watchman:automations-changed"]),
     ("reminders", &["watchman:reminders-changed"]),
     // The window saved, archived, pinned, moved or deleted a session
     // (`session_store.rs` CHANGED): a phone reads its list and open sessions
@@ -148,7 +147,7 @@ mod tests {
         let hub = Hub::default();
         let (id, rx) = hub.subscribe(vec!["terminal".into()]).unwrap();
         hub.publish("pty-data", json!({"id": "t1", "data": "aGk="}));
-        hub.publish("watchman:automations-changed", json!(null));
+        hub.publish("watchman:reminders-changed", json!(null));
         hub.publish("pty-exit", json!({"id": "t1", "code": 0}));
         hub.publish("not-a-known-event", json!(1));
         let got: Vec<Value> = rx.try_iter().collect();
@@ -198,9 +197,9 @@ mod tests {
     #[test]
     fn unsubscribe_stops_delivery() {
         let hub = Hub::default();
-        let (id, rx) = hub.subscribe(vec!["automations".into()]).unwrap();
+        let (id, rx) = hub.subscribe(vec!["reminders".into()]).unwrap();
         assert!(hub.unsubscribe(&id));
-        hub.publish("watchman:automations-changed", json!(null));
+        hub.publish("watchman:reminders-changed", json!(null));
         assert!(rx.try_recv().is_err());
         assert!(!hub.unsubscribe(&id));
     }

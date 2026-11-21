@@ -45,7 +45,6 @@ export const STALE_KEYS: readonly string[] = [
   "watchman.inboxSeen",
   "watchman.inboxSeenAt",
   "watchman.ciRepairs.v1",
-  "watchman.automation-inbox-retries.v1",
   "watchman:project-themes",
   "watchman:project-chat-backgrounds",
   "watchman:tab-group:colors",

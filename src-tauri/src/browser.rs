@@ -111,6 +111,7 @@ macro_rules! hardened {
 mod address;
 pub mod agent;
 pub mod auto;
+pub mod devices;
 pub mod look;
 pub mod page_tools;
 mod sheet;

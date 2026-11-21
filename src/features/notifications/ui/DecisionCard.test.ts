@@ -320,3 +320,47 @@ describe("a decision card's look choices", () => {
     expect(engine.calls.at(-1)).toEqual({ token: "tok", verb: "change", note: "Look: Sunset; Accent: Teal-ish", pin: "1234" });
   });
 });
+
+/**
+ * THE PROXY'S QUESTION IS A POPUP CARD (the owner, 2026-11-20): its choices are the options, picking one answers the
+ * proxy (the engine posts it back into the proxy chat), and a question with no choices takes the answer in words.
+ * Fails if the card shows the proxy's question as an approval, loses its choices, or cannot be answered in words.
+ */
+describe("the proxy's question card", () => {
+  const ask = { source: "proxy-ask", proxy_reviewed: false, proxy_note: "", severity: 3, title: "Who is it for first?", detail: "Who is it for first?" };
+
+  it("offers the proxy's choices and answers the proxy with the one picked", async () => {
+    const done = render({
+      ...ask,
+      questions: [
+        { question: "Who is it for first?", header: "Proxy", multi_select: false, options: [{ label: "Solo developers", description: "" }, { label: "Small teams", description: "" }] },
+      ],
+    });
+    expect(container.textContent).toContain("Proxy asks you");
+    expect(container.textContent).toContain("Your call");
+    expect(container.textContent).not.toContain("Proxy is on it");
+    expect(button("Approve")).toBeUndefined();
+    expect(button("Answer in the chat")).toBeDefined();
+    await click("Small teams");
+    expect(engine.calls).toEqual([{ token: "tok", verb: "change", note: "Small teams", pin: "" }]);
+    expect(done).toHaveBeenCalledOnce();
+  });
+
+  it("takes the owner's own words when the question has no choices", async () => {
+    const done = render({ ...ask, questions: [] });
+    expect(button("Approve")).toBeUndefined();
+    expect(button("Revise…")).toBeUndefined();
+    expect(button("Send answer")?.hasAttribute("disabled")).toBe(true);
+    type('input[aria-label="Your answer to the proxy"]', "  Solo devs, in Europe ");
+    await click("Send answer");
+    expect(engine.calls).toEqual([{ token: "tok", verb: "change", note: "Solo devs, in Europe", pin: "" }]);
+    expect(done).toHaveBeenCalledOnce();
+  });
+
+  it("leaves the question in the proxy chat when the card is closed without an answer", async () => {
+    const done = render({ ...ask, questions: [] });
+    await click("Answer in the chat");
+    expect(engine.calls).toEqual([{ token: "tok", verb: "dismiss", note: "", pin: "" }]);
+    expect(done).toHaveBeenCalledOnce();
+  });
+});

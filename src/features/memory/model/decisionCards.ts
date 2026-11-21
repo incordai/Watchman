@@ -24,10 +24,19 @@ const KINDS: Record<string, string> = {
   audit: "Auditor",
   agent: "Agent asks you",
   handoff: "Handoff",
+  "proxy-ask": "Proxy asks you",
 };
+
+/**
+ * The proxy's question to the owner (`guard/proxy_question.rs`, source `proxy-ask`): raised by the proxy itself, so it
+ * never reviews it, and answered with one of its choices or in the owner's own words, the answer going back to the
+ * proxy chat.
+ */
+export const PROXY_ASK = "proxy-ask";
 
 /** The card's kind; a continuation carrying options is the agent's question. */
 export function cardKind(card: Pick<OwnerCard, "source" | "questions">): string {
+  if (card.source === PROXY_ASK) return KINDS[PROXY_ASK];
   if (card.questions.length > 0) return "Agent asks";
   return KINDS[card.source] ?? (card.source ? card.source.replace(/[-_]/g, " ") : "Decision");
 }
@@ -49,7 +58,7 @@ type MoveFields = Pick<OwnerCard, "source" | "proxyReviewed" | "round">;
  * proxy chat (`automations/ui/builtin/ConsoleChat.tsx`).
  */
 export function cardMove(card: MoveFields, proxyWatching: boolean): CardMove {
-  if (!card.proxyReviewed && card.source !== "proxy" && proxyWatching) return "proxy";
+  if (!card.proxyReviewed && card.source !== "proxy" && card.source !== PROXY_ASK && proxyWatching) return "proxy";
   if (card.proxyReviewed && card.round > 0) return "exchange";
   return "owner";
 }

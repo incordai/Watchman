@@ -66,7 +66,9 @@ describe("a model in no state to come does not hold the screen", () => {
     expect(modelsWaiting(comingLater)).toBe(true);
     expect(allDone(apis(3), comingLater)).toBe(false);
     expect(percentReady(apis(3), null, comingLater)).toBeLessThan(100);
-    expect(loadingText(apis(3), null, 0, comingLater, false)).toBe("The local language model is not installed yet");
+    // SPEC CHANGED (the owner, 2026-11-21): "what… step/steps"; 2 stages + the engine + 3 APIs + 4 models = step 11 of 11
+    // (this file's 3 APIs and 5 models: 2 + 1 + 3 + 5).
+    expect(loadingText(apis(3), null, 0, comingLater, false)).toBe("the local language model is not installed yet… 11/11");
   });
 
   it("a machine under 10 GB, whose engine leaves out the Mini LLM, reaches 100 and opens with the rest in place", async () => {
@@ -147,7 +149,7 @@ describe("an engine step with parts of its own moves the ring with the parts don
 
   it("says how many parts are done in the engine's own words", () => {
     expect(loadingText(apis(0), starting, 0, null, false, search(3))).toBe(
-      "Starting the memory engine: Loading the search model, step 3 of 7, 3 of 6 parts",
+      "starting the memory engine: loading the search model, 3 of 6 parts… 5/17",
     );
   });
 

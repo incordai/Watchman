@@ -18,7 +18,9 @@ import {
 import { createPortal } from "react-dom";
 import { GlassBackdrop } from "../../app/shell/GlassBackdrop";
 import { LAYER } from "../lib/layers";
+import { nativeViewBoxes } from "../lib/nativeOverlay";
 import {
+  placeAvoiding,
   placePopover,
   type AnchorRect,
   type PopoverAlign,
@@ -54,6 +56,11 @@ type Props = Omit<ComponentPropsWithoutRef<"div">, "style"> & {
   layer?: number;
   /** Drops the glass frame and keeps only placement and the content animation. */
   bare?: boolean;
+  /**
+   * Keep clear of the native views shown (Watchman Browser's page), which sit above every HTML overlay: a tooltip laid
+   * over one is hidden behind the page, so it goes to a side that is clear (`placeAvoiding`).
+   */
+  avoidNative?: boolean;
   style?: CSSProperties;
   autoFocus?: boolean;
   /** Wiring this in hands Popover the outside-click and Escape handling. */
@@ -197,6 +204,7 @@ function NativePopover({
     constrainHeight: _constrainHeight,
     layer: _layer,
     bare: _bare,
+    avoidNative: _avoidNative,
     ...rest
   } = props;
   return createPortal(
@@ -228,6 +236,7 @@ function WebPopover({
   constrainHeight = true,
   layer = LAYER.popover,
   bare = false,
+  avoidNative = false,
   className,
   style,
   autoFocus = false,
@@ -251,16 +260,16 @@ function WebPopover({
     const el = frame.current;
     const rect = anchorRect(anchorRef.current);
     if (!el || !rect) return;
-    const next = placePopover(
-      rect,
-      { width: el.offsetWidth, height: el.offsetHeight },
-      { width: window.innerWidth, height: window.innerHeight },
-      { side, align, gap, padding, width, minHeight, maxHeight },
-    );
+    const size = { width: el.offsetWidth, height: el.offsetHeight };
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    const options = { side, align, gap, padding, width, minHeight, maxHeight };
+    const next = avoidNative
+      ? placeAvoiding(rect, size, viewport, options, nativeViewBoxes())
+      : placePopover(rect, size, viewport, options);
     setPosition((prev) => (samePosition(prev, next) ? prev : next));
     // `key` stands in for the anchor, which is read through a ref.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, side, align, gap, padding, width, minHeight, maxHeight]);
+  }, [key, side, align, gap, padding, width, minHeight, maxHeight, avoidNative]);
 
   useLayoutEffect(() => {
     place();

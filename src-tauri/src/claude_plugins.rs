@@ -33,7 +33,7 @@
 //! `installed_plugins.json`, and checked again (2026-10-28: "all should happen
 //! auto"). The run happens without the owner — `claude_plugins_auto_update`,
 //! due at launch and every `AUTO_EVERY`, asked on the app's background tick
-//! (`src/app/hooks/useAutomationRuns.ts`) — and from the page's "Check for
+//! (`src/app/hooks/useBackgroundTick.ts`) — and from the page's "Check for
 //! updates". Its state goes to the page as `HEALTH_EVENT` and
 //! `claude_plugins_health`.
 //!

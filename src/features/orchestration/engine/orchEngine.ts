@@ -263,6 +263,8 @@ export const orchEngine = {
       roles?: Partial<Record<"builder" | "reader", OrchestrationChoice>>;
     };
     checkout_cwd?: string;
+    /** The Drafting stage: a documents-only card (engine `plan.rs` DOCS_ONLY_RULE). */
+    docs_only?: boolean;
   }) => call<{ proposal_id: string; prompt: string; problems: string[] }>(ENGINE_API.orch.proposals, { body }),
 
   respond: (

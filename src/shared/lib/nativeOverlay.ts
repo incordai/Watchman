@@ -3,7 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 
 /**
  * Whether one of Watchman's own overlays covers a native view, which the app's
@@ -39,6 +39,48 @@ export const OVERLAY_SELECTOR = [
   "[data-popover-side]",
   "[data-notice-tone]",
 ].join(",");
+
+/**
+ * The native views drawn now, as the boxes they cover: what a tooltip keeps out of, since it cannot be drawn over one
+ * and, left on one, is hidden behind the page (the owner, 2026-11-20: "the terminal's tooltips render behind the
+ * browser"). A view registers while it is shown ([`registerNativeView`], `BrowserTabView.tsx`); `Popover.tsx` with
+ * `avoidNative` asks for the boxes ([`nativeViewBoxes`]) when it places a tooltip.
+ */
+const nativeViews = new Set<() => Box | null>();
+
+/** Registers a native view, `box` giving where it is now (null: nowhere); the returned function removes it. */
+export function registerNativeView(box: () => Box | null): () => void {
+  nativeViews.add(box);
+  return () => void nativeViews.delete(box);
+}
+
+/**
+ * Registers the native view that lies over `ref`'s element, less the `insets` it keeps clear of overlays, while `active`
+ * (shown). Called by `features/browser/ui/BrowserTabView.tsx`.
+ */
+export function useRegisteredNativeView(ref: RefObject<Element | null>, insets: Box | null, active: boolean): void {
+  const insetsNow = useRef(insets);
+  insetsNow.current = insets;
+  useEffect(() => {
+    if (!active) return;
+    return registerNativeView(() => {
+      const rect = ref.current?.getBoundingClientRect();
+      if (!rect) return null;
+      const inset = insetsNow.current ?? NO_INSETS;
+      return { left: rect.left + inset.left, top: rect.top + inset.top, right: rect.right - inset.right, bottom: rect.bottom - inset.bottom };
+    });
+  }, [ref, active]);
+}
+
+/** The boxes the native views shown now cover, in viewport coordinates. */
+export function nativeViewBoxes(): Box[] {
+  const boxes: Box[] = [];
+  for (const where of nativeViews) {
+    const box = where();
+    if (box && box.right > box.left && box.bottom > box.top) boxes.push(box);
+  }
+  return boxes;
+}
 
 /** What never hides the page, wherever it is drawn. */
 const NEVER_COVERS = '[role="tooltip"]';

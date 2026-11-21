@@ -9,7 +9,8 @@ import { ProjectNotFoundError } from "../../features/projects/model/projectLocat
 import { submitWithSettlement } from "./managedSubmission";
 import { submitAfterProjectSync } from "./submissionAcceptance";
 
-function automation() {
+/** A held session: the reservation the settlement must release. */
+function managedRun() {
   const reservations = new Set(["session"]);
   const updates: ControlOutcome[] = [];
   const onSettled = vi.fn((outcome: ControlOutcome) => {
@@ -19,8 +20,8 @@ function automation() {
   return { reservations, updates, onSettled };
 }
 
-it("settles a deferred false result and releases the automation reservation", async () => {
-  const { reservations, updates, onSettled } = automation();
+it("settles a deferred false result and releases the reservation", async () => {
+  const { reservations, updates, onSettled } = managedRun();
   let resolveAcceptance!: (accepted: boolean) => void;
   const deferred = new Promise<boolean>((resolve) => {
     resolveAcceptance = resolve;
@@ -66,7 +67,7 @@ it("calls the orchestration completion exactly once for a deferred false and a l
 it.each(["sync failure", "missing project"])(
   "does not double-settle when %s reports through both onSettled and acceptance",
   async (failure) => {
-    const { reservations, onSettled } = automation();
+    const { reservations, onSettled } = managedRun();
     const submit = vi.fn(() => true);
     const accepted = submitWithSettlement({
       submit: (settle) =>
@@ -122,7 +123,7 @@ it.each(["throw", "reject"])(
 );
 
 it("returns accepted without waiting for the agent, then settles only once when it finishes", async () => {
-  const { reservations, onSettled } = automation();
+  const { reservations, onSettled } = managedRun();
   let settle!: (outcome: ControlOutcome) => void;
   await expect(
     submitWithSettlement({

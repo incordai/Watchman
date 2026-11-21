@@ -357,7 +357,9 @@ describe("model picker tabs", () => {
   it("keeps Incord Mini's tab where the Chat window offers it, and nowhere else", () => {
     const chat = selectableHarnesses(CHAT_HARNESSES);
     const inChat = (id: HarnessId) => chat.includes(id);
-    expect(chat).toEqual(["claude", "codex", "antigravity", "local"]);
+    // SPEC CHANGED (owner 2026-11-20: the GitHub Copilot model must be in the chat's model choices as in sessions):
+    // Copilot sits between Codex and Antigravity in the session order (`selectableHarnesses` follows HARNESSES).
+    expect(chat).toEqual(["claude", "codex", "copilot", "antigravity", "local"]);
     expect(coerceModelPickerTab("local", inChat)).toBe("local");
     expect(stepModelPickerTab("antigravity", 1, inChat)).toBe("local");
     // A session's picker has no allow-list: every session provider, never the local model.

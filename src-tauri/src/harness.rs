@@ -2549,7 +2549,7 @@ fn resolve_grok() -> Option<PathBuf> {
 /// GitHub Copilot CLI. On Windows npm installs it as `copilot.cmd`, a wrapper that needs `node` on the child's PATH;
 /// the real program is the `copilot.exe` npm keeps inside the package (its ACP `initialize` names it as the login
 /// command, Copilot CLI 1.0.114), so that is taken first, as for Codex (`resolve_codex`).
-fn resolve_copilot() -> Option<PathBuf> {
+pub(crate) fn resolve_copilot() -> Option<PathBuf> {
     let home = dirs_home().map(PathBuf::from);
     let from_shell = which_via_login_shell("copilot");
     let mut candidates: Vec<PathBuf> = Vec::new();
@@ -2690,7 +2690,16 @@ fn resolve_agy_cli() -> Option<PathBuf> {
     }
     candidates.push(PathBuf::from("/opt/homebrew/bin/agy"));
     candidates.push(PathBuf::from("/usr/local/bin/agy"));
+    // Where the session's own Antigravity (the ACP server) is found, its CLI is found too: one install puts both in
+    // one folder. A chat finds agy wherever a session finds Antigravity (the owner, 2026-11-20: Codex and agy did not
+    // work on the Chat page, sessions did).
+    candidates.extend(agy_beside(resolve_antigravity()));
     first_binary(candidates)
+}
+
+/// The `agy` CLI in the folder of the ACP server `acp` (`resolve_antigravity`), for `resolve_agy_cli`.
+fn agy_beside(acp: Option<PathBuf>) -> Option<PathBuf> {
+    acp.as_deref().and_then(Path::parent).map(|dir| dir.join("agy"))
 }
 
 fn is_pi_coding_agent(path: &Path) -> bool {
@@ -2998,6 +3007,22 @@ mod windows_launcher_tests {
         assert_eq!(existing_binary(bare.clone()), None);
         std::fs::remove_file(bare).unwrap();
         std::fs::remove_dir(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod agy_resolution_tests {
+    use super::*;
+
+    // Fails if a chat cannot find agy where the session's Antigravity is: the CLI is looked for beside the ACP server.
+    #[test]
+    fn agy_is_looked_for_beside_the_acp_server() {
+        let acp = PathBuf::from("/home/me/.local/share/agy-acp/agy_acp_server.par");
+        assert_eq!(
+            agy_beside(Some(acp)),
+            Some(PathBuf::from("/home/me/.local/share/agy-acp/agy"))
+        );
+        assert_eq!(agy_beside(None), None);
     }
 }
 

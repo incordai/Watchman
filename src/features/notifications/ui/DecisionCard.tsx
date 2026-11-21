@@ -19,6 +19,7 @@ import {
   deadline,
   expiresIn,
   moveLabel,
+  PROXY_ASK,
   pastDeadline,
   splitCommand,
   timeLeftShare,
@@ -118,6 +119,8 @@ export function DecisionCard({
   const typing = own.some((text) => text !== undefined);
   const [revising, setRevising] = useState(false);
   const [note, setNote] = useState("");
+  // The proxy's question without choices: its answer is typed right on the card.
+  const [words, setWords] = useState("");
   const [pin, setPin] = useState("");
   const [needsPin, setNeedsPin] = useState(card.pinRequired);
   const [busy, setBusy] = useState(false);
@@ -136,6 +139,10 @@ export function DecisionCard({
   }, [expired]);
 
   const isQuestion = card.questions.length > 0;
+  // The proxy's own question (`guard/proxy_question.rs`): its choices are the options above; with none, the answer is
+  // typed here. Either way the answer goes back to the proxy chat, and closing the card leaves the question there.
+  const proxyAsk = card.source === PROXY_ASK;
+  const inWords = proxyAsk && !isQuestion;
   const { command, rest } = splitCommand(card.detail);
   const move = cardMove(card, proxyWatching);
   const expiry = expiresIn(card, nowSecs);
@@ -345,6 +352,21 @@ export function DecisionCard({
           </div>
         ))}
 
+        {inWords ? (
+          <input
+            autoFocus
+            aria-label="Your answer to the proxy"
+            placeholder="Type your answer…"
+            value={words}
+            disabled={busy || pinMissing}
+            onChange={(event) => setWords(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && words.trim() !== "") void answer("change", words.trim());
+            }}
+            className="h-7 rounded-md border border-content/15 bg-transparent px-2 text-[12px] text-content outline-none focus:border-content/35"
+          />
+        ) : null}
+
         {needsPin ? (
           <input
             type="password"
@@ -361,6 +383,27 @@ export function DecisionCard({
         {notice ? <span className="text-[11.5px] text-content/60">{notice}</span> : null}
       </div>
 
+      {inWords ? (
+        <div className="flex flex-wrap gap-1.5 border-t border-stroke px-3.5 py-2.5">
+          <button
+            type="button"
+            className={PRIMARY}
+            disabled={busy || pinMissing || words.trim() === ""}
+            onClick={() => void answer("change", words.trim())}
+          >
+            Send answer
+          </button>
+          <button
+            type="button"
+            className={SECONDARY}
+            disabled={busy || pinMissing}
+            title="Don't answer here — the question stays in the proxy chat"
+            onClick={() => void answer("dismiss")}
+          >
+            Answer in the chat
+          </button>
+        </div>
+      ) : (
       <div className="flex flex-wrap gap-1.5 border-t border-stroke px-3.5 py-2.5">
         {isQuestion ? (
           answersOnOneClick(card.questions) && !typing ? null : (
@@ -382,10 +425,16 @@ export function DecisionCard({
           type="button"
           className={SECONDARY}
           disabled={busy || pinMissing}
-          title={isQuestion ? "Don't answer here — the agent asks you in its terminal instead" : undefined}
+          title={
+            proxyAsk
+              ? "Don't answer here — the question stays in the proxy chat"
+              : isQuestion
+                ? "Don't answer here — the agent asks you in its terminal instead"
+                : undefined
+          }
           onClick={() => void answer("dismiss")}
         >
-          {isQuestion ? "Answer in terminal" : "Dismiss"}
+          {proxyAsk ? "Answer in the chat" : isQuestion ? "Answer in terminal" : "Dismiss"}
         </button>
         {isQuestion ? null : (
           <button type="button" className={SECONDARY} disabled={busy} onClick={() => void answer("info")}>
@@ -396,6 +445,7 @@ export function DecisionCard({
           {isQuestion ? "Other answer…" : "Revise…"}
         </button>
       </div>
+      )}
 
       {revising ? (
         <form

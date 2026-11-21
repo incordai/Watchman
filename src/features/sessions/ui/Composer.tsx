@@ -193,6 +193,14 @@ import {
 } from "../model/orchestratorCommand";
 import { consumeDraftCommand, DRAFT_COMMAND } from "../model/draftCommand";
 import {
+  draftingRequest,
+  STAGE_DESCRIPTION,
+  STAGE_JOBS,
+  STAGE_LABEL,
+  STAGE_PILL,
+  type StageJob,
+} from "../../orchestration/model/orchestrationStage";
+import {
   leadingModeCommand,
   MODE_COMMAND_INDENT,
   ModeCommandPill,
@@ -720,8 +728,14 @@ export function Composer({
   // puts it back (the effect below on `enabled`; a new composer starts selected). Plan, Operator and Draft are
   // picked for one message and the pill returns after it.
   const [orchestrationOff, setOrchestrationOff] = useState(false);
+  // The Orchestrator's stage for the NEXT message (`orchestrationStage.ts`): none is Full, the whole flow. One message
+  // only: the composer is Full again after the send, and when the session is shown again.
+  const [orchestrationStage, setOrchestrationStage] = useState<StageJob | null>(null);
   useEffect(() => {
-    if (!enabled) setOrchestrationOff(false);
+    if (!enabled) {
+      setOrchestrationOff(false);
+      setOrchestrationStage(null);
+    }
   }, [enabled]);
   const [draftSelected, setDraftSelected] = useState(false);
   // Research combines with the modes above: it runs before the turn is sent.
@@ -1723,16 +1737,18 @@ export function Composer({
     // No mode chosen for this message and the Orchestrator pill is on: the default applies. Whether the
     // session can take it (a run in progress, a pending answer) is `useSubmitSession.ts`'s to say. A raw
     // native command (`/review` on a CLI that runs them) and an Operator message are never planned.
-    const orchestrateByDefault =
+    const orchestrationFree =
       !hideTopBar &&
-      !orchestrationOff &&
-      !orchestratorCommand.matched &&
       !planSelected &&
       !command.planning &&
       !operatorSelected &&
       !resendEdited &&
       !consumeOperatorCommand(text).matched &&
       !isNativeCommandPrompt(text, harness);
+    // A stage the owner picked from the Orchestrator's menu: an explicit choice, so never the default (and never
+    // stepped aside for a pending answer or a busy agent: it is the owner's own job). Only while nothing else is chosen.
+    const stageJob = orchestrationFree ? orchestrationStage : null;
+    const orchestrateByDefault = orchestrationFree && !stageJob && !orchestrationOff && !orchestratorCommand.matched;
     // Clear the parent draft before onSubmit. The app can synchronously remount
     // the composer when the first message leaves an empty session (EmptySession →
     // docked layout). If draftRef still holds the sent text, the new instance
@@ -1748,10 +1764,13 @@ export function Composer({
       intent:
         planSelected || command.planning
           ? "plan"
-          : orchestratorCommand.matched || orchestrateByDefault
+          : orchestratorCommand.matched || orchestrateByDefault || stageJob
             ? "orchestrate"
             : "default",
       ...(orchestrateByDefault ? { modeDefault: true } : {}),
+      ...(stageJob ? { orchestrationStage: stageJob } : {}),
+      // Drafting asks the orchestrator for documents only, in words the engine also enforces (`draftingRequest`).
+      ...(stageJob === "drafting" ? { agentPrompt: draftingRequest(text) } : {}),
       ...(researchSelected && researchAvailable ? { research: true } : {}),
       ...(alternate ? { alternateFollowUp: true } : {}),
       ...(resendEdited
@@ -1787,6 +1806,7 @@ export function Composer({
     onEditingLastTurnChange?.(false);
     setPlanSelected(false);
     setOperatorSelected(false);
+    setOrchestrationStage(null);
     setResearchSelected(false);
     setSessionFolderSelected(false);
     setSessionFolderOpen(false);
@@ -2512,8 +2532,16 @@ export function Composer({
                       aria-pressed={orchestrationActive}
                       onMouseDown={(event) => event.preventDefault()}
                       onClick={() => {
+                        // A stage is picked: this row goes back to Full, the whole flow, and leaves the mode on.
+                        if (orchestrationActive && orchestrationStage) {
+                          setOrchestrationStage(null);
+                          setPlusOpen(false);
+                          ref.current?.focus();
+                          return;
+                        }
                         // On by default: this row takes it off, or puts it back (and leaves Plan, Operator, Draft).
                         setOrchestrationOff(orchestrationActive);
+                        setOrchestrationStage(null);
                         if (orchestrationActive) {
                           clearLeadingMode(ORCHESTRATOR_COMMAND.name);
                         } else {
@@ -2542,11 +2570,43 @@ export function Composer({
                           Plan and coordinate agent work
                         </span>
                       </span>
-                      {orchestrationActive && (
+                      {orchestrationActive && !orchestrationStage && (
                         <Check className="mt-0.5 size-3.5 shrink-0 text-fuchsia-300/80" />
                       )}
                     </button>
                   )}
+                  {/* The Orchestrator's stages, each a separate small job for one message (`orchestrationStage.ts`):
+                      the Orchestrator row above is Full, the whole flow; a stage does exactly its job and stops. */}
+                  {!hideTopBar &&
+                    STAGE_JOBS.map((job) => (
+                      <button
+                        key={job}
+                        type="button"
+                        aria-pressed={orchestrationStage === job && orchestrationActive}
+                        data-orchestration-stage={job}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => {
+                          setOrchestrationStage(orchestrationStage === job ? null : job);
+                          setOrchestrationOff(false);
+                          setPlanSelected(false);
+                          setOperatorSelected(false);
+                          setDraftSelected(false);
+                          setPlusOpen(false);
+                          ref.current?.focus();
+                        }}
+                        className="flex w-full items-start gap-2.5 rounded-lg py-1.5 pl-9 pr-2 text-left text-content hover:bg-content/10"
+                      >
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-[12px]">{STAGE_LABEL[job]}</span>
+                          <span className="block truncate whitespace-nowrap text-[11px] leading-4 text-content/45">
+                            {STAGE_DESCRIPTION[job]}
+                          </span>
+                        </span>
+                        {orchestrationStage === job && orchestrationActive ? (
+                          <Check className="mt-0.5 size-3.5 shrink-0 text-fuchsia-300/80" />
+                        ) : null}
+                      </button>
+                    ))}
                   {canSaveDraft && onSaveDraft ? (
                     <button
                       type="button"
@@ -2626,9 +2686,15 @@ export function Composer({
             {!compact && orchestrationActive ? (
               <ModeCommandPill
                 name={ORCHESTRATOR_COMMAND.name}
+                stage={orchestrationStage ? STAGE_PILL[orchestrationStage] : undefined}
                 onClear={() => {
-                  setOrchestrationOff(true);
-                  clearLeadingMode(ORCHESTRATOR_COMMAND.name);
+                  // With a stage picked the X goes back to Full; without one it turns the mode off.
+                  if (orchestrationStage) {
+                    setOrchestrationStage(null);
+                  } else {
+                    setOrchestrationOff(true);
+                    clearLeadingMode(ORCHESTRATOR_COMMAND.name);
+                  }
                   ref.current?.focus();
                 }}
               />

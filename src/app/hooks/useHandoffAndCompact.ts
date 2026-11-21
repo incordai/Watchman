@@ -53,6 +53,7 @@ import {
 } from "../../features/providers/model/providerAccounts";
 import { syncDockBadge } from "../../features/notifications/model/dockBadge";
 import { appLog } from "../../shared/appLog";
+import { cacheSavingUsd, guardStatement } from "../../features/sessions/model/cacheGuard";
 import type { useSessionLaunch } from "./useSessionLaunch";
 
 /*
@@ -230,8 +231,9 @@ export function useHandoffAndCompact(input: HandoffAndCompactInput) {
     /**
      * `handoffTried`: the caller already asked for the memory handoff and it
      * did not land (`onClearAtExpiry`), so it is not asked twice.
+     * `away`: the cache guard compacts it while the owner is away, so a statement follows.
      */
-    (sessionId: string, options?: { handoffTried?: boolean }) => {
+    (sessionId: string, options?: { handoffTried?: boolean; away?: boolean }) => {
       const current = sessionsRef.current.find(
         (session) => session.id === sessionId,
       );
@@ -330,6 +332,15 @@ export function useHandoffAndCompact(input: HandoffAndCompactInput) {
             type: "status",
             text: "Compacted context",
           });
+          // The guard compacted it while the owner was away: a statement of what it saves, in money when the
+          // price table gives it (`cacheGuard.ts` guardStatement), read from what is left after the compaction.
+          if (options?.away) {
+            flushHarnessEvents();
+            const after = sessionsRef.current.find((entry) => entry.id === sessionId)?.context?.used;
+            const before = current.context?.used ?? 0;
+            const saving = after != null && after < before ? cacheSavingUsd(current, before - after) : undefined;
+            enqueueHarnessEvent(sessionId, { type: "status", text: guardStatement("compact", saving) });
+          }
         } catch (error: unknown) {
           if (turnGen.current.get(sessionId) !== gen) return;
           appLog("session.compact_failed", `session=${sessionId} model=${current.model}: ${error instanceof Error ? error.message : String(error)}`);

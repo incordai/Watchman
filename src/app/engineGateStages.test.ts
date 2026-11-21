@@ -187,7 +187,8 @@ describe("a model mid-download", () => {
     expect(half).toBeLessThan(most);
     expect(most).toBeLessThan(100);
     expect(loadingText(apis(6), engine("ready"), 0, at(600_000_000), false)).toBe(
-      "Downloading the local language model, 600 MB of 1.2 GB",
+      // SPEC CHANGED (the owner, 2026-11-21): "what… step/steps", the ring's own steps: 13.5 done of 14 is step 14.
+      "downloading the local language model, 600 MB of 1.2 GB… 14/14",
     );
     expect(currentStep(apis(6), engine("ready"), at(600_000_000))).toBe("models");
     expect(allDone(apis(6), at(600_000_000))).toBe(false);
@@ -203,12 +204,12 @@ describe("a model mid-download", () => {
     ];
     const g = gate(looks);
     await flush();
-    expect(statusText()).toBe("Downloading the local language model, 0 B of 1.2 GB");
+    expect(statusText()).toBe("downloading the local language model, 0 B of 1.2 GB… 14/14");
     expect(g.isSettled(), "the model is not here").toBe(false);
     await g.next();
-    expect(statusText()).toBe("Downloading the local language model, 300 MB of 1.2 GB");
+    expect(statusText()).toBe("downloading the local language model, 300 MB of 1.2 GB… 14/14");
     await g.next();
-    expect(statusText()).toBe("Downloading the local language model, 900 MB of 1.2 GB");
+    expect(statusText()).toBe("downloading the local language model, 900 MB of 1.2 GB… 14/14");
     expect(g.isSettled()).toBe(false);
     await g.next();
     await g.done;
@@ -325,10 +326,11 @@ describe("the stages before the APIs", () => {
     const waiting = g.shown.slice(0, 3);
     expect(new Set(waiting.map((s) => s.percent)).size, "a slow stage holds the ring still").toBe(1);
     expect(waiting[0].percent, "the engine file and its set-up are behind it").toBe(Math.floor((2 / 14) * 100));
+    // SPEC CHANGED (the owner, 2026-11-21): one line, "what… step/steps (seconds)"; 2 stages done of 14 steps = step 3.
     expect(waiting.map((s) => s.text)).toEqual([
-      "Starting the memory engine and opening its stores",
-      "Starting the memory engine and opening its stores (5 s)",
-      "Starting the memory engine and opening its stores (13 s)",
+      "starting the memory engine and opening its stores… 3/14",
+      "starting the memory engine and opening its stores… 3/14 (5 s)",
+      "starting the memory engine and opening its stores… 3/14 (13 s)",
     ]);
   });
 
@@ -337,7 +339,7 @@ describe("the stages before the APIs", () => {
       "The memory engine could not be prepared: no disk space",
     );
     expect(loadingText(apis(0), engine("preparing", { output: ["model: 55%"] }))).toMatch(
-      /^Setting up the memory engine on this computer\. The first start also downloads its search model.*model: 55%$/,
+      /^setting up the memory engine on this computer, its first start also downloads the search model.*model: 55%… \d+\/\d+$/,
     );
   });
 

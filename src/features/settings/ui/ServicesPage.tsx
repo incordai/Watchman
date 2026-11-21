@@ -3,7 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Bot,
   Brain,
@@ -15,6 +15,8 @@ import {
   WandSparkles,
   type IconComponent,
 } from "../../../shared/ui/icons";
+import { openInSystemBrowser } from "../../browser/model/browserTabs";
+import { requestAgentTerminal } from "../../terminal/model/openAgentTerminal";
 import {
   checkServices,
   LIVE_CHECKS,
@@ -24,7 +26,17 @@ import {
   type ServiceId,
   type ServiceState,
 } from "../model/services";
+import { fanLines, type ServiceLine } from "../model/servicesLines";
+import {
+  fetchSoftware,
+  installAction,
+  installLabel,
+  softwareWords,
+  type InstallAction,
+  type SoftwareStatus,
+} from "../model/software";
 import { Group } from "./settingsControls";
+import { WatchmanFolder } from "./WatchmanFolder";
 
 /** How often the page asks again while it is open. */
 const RECHECK_MS = 30_000;
@@ -40,153 +52,246 @@ const ICONS: Record<ServiceId, IconComponent> = {
   manthan: Gauge,
 };
 
+/** What the Install button does: the terminal that runs the command, or the project's page. */
+function runInstall(action: InstallAction) {
+  if (action.kind === "terminal") requestAgentTerminal(action.agent);
+  else void openInSystemBrowser(action.url).catch(() => undefined);
+}
+
 /**
- * SETTINGS › SERVICES (the owner, 2026-11-15): Watchman on top, every Incord service a
- * folder linked to it, and data moving only along the links of the services Watchman is
- * really connected to; the rest say they are not connected and their links stay still.
- * The links: one spine down from Watchman, each folder joined to it (two columns from
- * `sm` up, one column below), drawn in CSS so the figure fits any width.
+ * SETTINGS › SERVICES (the owner, 2026-11-15, rebuilt 2026-11-20): Watchman on the LEFT, every other service on the RIGHT,
+ * each joined to Watchman by its OWN STRAIGHT LINE (`servicesLines.ts`): no curve, no line shared, no box inside a side
+ * box. Watchman is a folder whose cards rise on hover (`WatchmanFolder.tsx`). Data moves only along the lines of services
+ * Watchman is really connected to; the rest say they are not, and their lines stay still and dashed.
+ *
+ * The right side has two lists, both one box a row: the Incord services, and the software Watchman works with (Claude Code,
+ * Codex, GitHub Copilot, Git, Blender: `software.ts`), each installed or not with its version, and a missing one an Install
+ * button that runs the project's own command in a Watchman terminal.
  */
-export function ServicesPage({ checks = LIVE_CHECKS }: { checks?: ServiceChecks }) {
+export function ServicesPage({
+  checks = LIVE_CHECKS,
+  loadSoftware = fetchSoftware,
+  install = runInstall,
+}: {
+  checks?: ServiceChecks;
+  loadSoftware?: () => Promise<SoftwareStatus[]>;
+  install?: (action: InstallAction) => void;
+}) {
   const [states, setStates] = useState<Record<ServiceId, ServiceState> | null>(null);
+  const [software, setSoftware] = useState<SoftwareStatus[] | "unavailable" | null>(null);
+  const [lines, setLines] = useState<ServiceLine[]>([]);
+  const stage = useRef<HTMLDivElement>(null);
+  const folder = useRef<HTMLDivElement>(null);
+  const rows = useRef(new Map<string, HTMLElement>());
+  const rowRef = (id: string) => (element: HTMLElement | null) => {
+    if (element) rows.current.set(id, element);
+    else rows.current.delete(id);
+  };
+
   useEffect(() => {
     let live = true;
-    const run = () =>
+    const run = () => {
       void checkServices(checks).then((next) => {
         if (live) setStates(next);
       });
+      loadSoftware().then(
+        // An answer that is not a list (no program to ask, a stub) is no data: the page says so, never maps it.
+        (next) => live && setSoftware(Array.isArray(next) ? next : "unavailable"),
+        () => live && setSoftware("unavailable"),
+      );
+    };
     run();
     const id = window.setInterval(run, RECHECK_MS);
+    // Back from a terminal that installed something: look again at once.
+    window.addEventListener("focus", run);
     return () => {
       live = false;
       window.clearInterval(id);
+      window.removeEventListener("focus", run);
     };
-  }, [checks]);
+  }, [checks, loadSoftware]);
+
+  // Each line runs from Watchman's right edge, at its middle, to the middle of its box's left edge.
+  const measure = useCallback(() => {
+    const around = stage.current?.getBoundingClientRect();
+    const at = folder.current?.getBoundingClientRect();
+    if (!around || !at) return;
+    const from = { x: at.right - around.left, y: at.top - around.top + at.height / 2 };
+    const boxes = [...rows.current].map(([id, element]) => {
+      const box = element.getBoundingClientRect();
+      return { id, left: box.left - around.left, top: box.top - around.top, height: box.height };
+    });
+    setLines(fanLines(from, boxes));
+  }, []);
+  useLayoutEffect(measure, [measure, states, software]);
+  useEffect(() => {
+    const node = stage.current;
+    if (!node || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    for (const row of rows.current.values()) observer.observe(row);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [measure, states, software]);
+
   const connected = states ? SERVICES.filter((s) => states[s.id].connected).length : 0;
+  const here = Array.isArray(software) ? software.filter((s) => s.installed).length : 0;
+  const flowing = new Set<string>([
+    ...SERVICES.filter((s) => states?.[s.id].connected).map((s) => s.name),
+    ...(Array.isArray(software) ? software.filter((s) => s.installed).map((s) => s.name) : []),
+  ]);
+
   return (
     <Group
       title="Services"
-      description="Every Incord service and whether Watchman is connected to it on this machine. Data moves only along a connected link."
+      description="Watchman on the left, every other service on the right, each joined to it by its own line. A line is lit only while that service is connected or installed on this computer."
     >
-      <div className="flex flex-col items-start sm:items-center">
-        <Hub connected={connected} known={states != null} />
-        <span aria-hidden className="ml-3 h-5 w-px bg-content/20 sm:ml-0" />
-        <ul className="grid w-full grid-cols-1 gap-y-3 sm:grid-cols-2 sm:gap-x-16">
-          {SERVICES.map((service, index) => (
-            <ServiceCell
-              key={service.id}
-              service={service}
-              state={states?.[service.id] ?? null}
-              side={index % 2 === 0 ? "left" : "right"}
-              lastRow={index >= SERVICES.length - 2}
-              last={index === SERVICES.length - 1}
-            />
+      <div ref={stage} className="relative flex items-center gap-20">
+        <svg aria-hidden className="pointer-events-none absolute inset-0 size-full overflow-visible">
+          {lines.map((line) => {
+            const on = flowing.has(line.id);
+            return (
+              <line
+                key={line.id}
+                data-service-link={line.id}
+                data-flowing={on || undefined}
+                x1={line.x1}
+                y1={line.y1}
+                x2={line.x2}
+                y2={line.y2}
+                strokeWidth={on ? 1.5 : 1}
+                strokeLinecap="round"
+                className={on ? "services-line-flow stroke-accent/70" : "stroke-content/25"}
+                strokeDasharray={on ? undefined : "3 5"}
+              />
+            );
+          })}
+        </svg>
+
+        <div data-services-hub className="flex w-44 shrink-0 flex-col items-center gap-3 self-center pt-8 text-center">
+          <div ref={folder}>
+            <WatchmanFolder />
+          </div>
+          <div>
+            <div className="text-[14px] font-semibold text-content">Watchman</div>
+            <div className="mt-0.5 text-[11px] leading-snug text-content/55">
+              {states
+                ? `${connected} of ${SERVICES.length} Incord services connected`
+                : "Checking services…"}
+              {Array.isArray(software) ? ` · ${here} of ${software.length} programs installed` : ""}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex min-w-0 flex-1 flex-col gap-2">
+          <SideLabel>Incord services</SideLabel>
+          {SERVICES.map((service) => (
+            <ServiceRow key={service.id} service={service} state={states?.[service.id] ?? null} rowRef={rowRef(service.name)} />
           ))}
-        </ul>
+          <SideLabel>Programs Watchman works with</SideLabel>
+          {software === "unavailable" ? (
+            <p className="px-1 text-[12px] text-content/55">Watchman could not check what is installed on this computer.</p>
+          ) : software === null ? (
+            <p className="px-1 text-[12px] text-content/45">Checking what is installed…</p>
+          ) : (
+            software.map((item) => (
+              <SoftwareRow key={item.id} item={item} rowRef={rowRef(item.name)} onInstall={() => install(installAction(item))} />
+            ))
+          )}
+        </div>
       </div>
     </Group>
   );
 }
 
-function Hub({ connected, known }: { connected: number; known: boolean }) {
-  return (
-    <div
-      data-services-hub
-      className="flex items-center gap-3 rounded-xl border border-accent/40 bg-accent/10 px-4 py-2.5 shadow-[0_0_24px_color-mix(in_srgb,var(--color-accent)_20%,transparent)]"
-    >
-      <img src={`${import.meta.env.BASE_URL}watchman.png`} alt="" draggable={false} className="size-8 rounded-lg" />
-      <div className="min-w-0">
-        <div className="text-[14px] font-semibold text-content">Watchman</div>
-        <div className="text-[11px] text-content/55">
-          {known ? `${connected} of ${SERVICES.length} services connected` : "Checking services…"}
-        </div>
-      </div>
-    </div>
-  );
+function SideLabel({ children }: { children: string }) {
+  return <div className="px-1 pt-2 text-[10.5px] font-semibold uppercase tracking-wide text-content/40 first:pt-0">{children}</div>;
 }
 
-/**
- * One service: its folder, its link to the spine and the spine's piece beside it. From
- * `sm` up the spine runs down the middle of the 4rem gap between the columns: a left
- * folder draws that piece and both draw a link across their half of the gap. Below `sm`
- * the spine runs down the left, 0.75rem in, and every folder is joined to it.
- */
-function ServiceCell({
+/** One Incord service: a single box, joined to Watchman by the line drawn to its left edge. */
+function ServiceRow({
   service,
   state,
-  side,
-  lastRow,
-  last,
+  rowRef,
 }: {
   service: Service;
   state: ServiceState | null;
-  side: "left" | "right";
-  lastRow: boolean;
-  last: boolean;
+  rowRef: (element: HTMLElement | null) => void;
 }) {
   const connected = state?.connected === true;
   const Icon = ICONS[service.id];
-  const narrowSpine = last ? "bottom-1/2" : "-bottom-3";
-  const wideSpine = side === "left" ? (lastRow ? "sm:block sm:bottom-1/2" : "sm:block sm:-bottom-3") : "sm:hidden";
-  const wideLink = side === "left" ? "sm:left-auto sm:-right-8" : "sm:-left-8";
   return (
-    <li data-service={service.name} data-connected={String(connected)} className="relative pl-8 sm:pl-0">
-      {/* The spine beside it. */}
-      <span
-        aria-hidden
-        className={`absolute top-0 left-3 w-px bg-content/20 ${narrowSpine} sm:left-auto sm:-right-8 ${wideSpine}`}
-      />
-      {/* Its link to the spine; data moves along it only while connected. */}
-      <span
-        aria-hidden
-        data-service-link={service.name}
-        data-flowing={connected || undefined}
-        className={`absolute top-1/2 left-3 w-5 sm:w-8 ${wideLink} ${
-          connected ? "h-px bg-accent/70" : "border-t border-dashed border-content/25"
-        }`}
-      >
-        {connected ? <span className="service-packet" /> : null}
-      </span>
-      <FolderBox service={service} state={state} connected={connected} Icon={Icon} />
-    </li>
+    <div
+      ref={rowRef}
+      data-service={service.name}
+      data-connected={String(connected)}
+      className={`flex min-w-0 items-center gap-3 rounded-lg border px-3 py-2 ${
+        connected ? "border-accent/45 bg-content/[0.04]" : "border-content/12 bg-content/[0.03]"
+      }`}
+    >
+      <Icon className={`size-4 shrink-0 ${connected ? "text-accent" : "text-content/40"}`} strokeWidth={1.75} />
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[13px] font-semibold text-content">{service.name}</div>
+        <div className="truncate text-[11px] text-content/50">{service.tagline}</div>
+      </div>
+      <div title={state?.note} className={`flex shrink-0 items-center gap-1.5 text-[11px] ${connected ? "text-emerald-400" : "text-content/45"}`}>
+        <Dot on={connected} />
+        <span>{state == null ? "Checking…" : connected ? "Connected" : "Not connected"}</span>
+      </div>
+    </div>
   );
 }
 
-function FolderBox({
-  service,
-  state,
-  connected,
-  Icon,
+/** One program: whether it is here and its version, and for a missing one the button that installs it. */
+function SoftwareRow({
+  item,
+  rowRef,
+  onInstall,
 }: {
-  service: Service;
-  state: ServiceState | null;
-  connected: boolean;
-  Icon: IconComponent;
+  item: SoftwareStatus;
+  rowRef: (element: HTMLElement | null) => void;
+  onInstall: () => void;
 }) {
-  const edge = connected ? "border-accent/45" : "border-content/12";
+  const action = installAction(item);
   return (
-    <div className="relative pt-2">
-      {/* The folder's tab. */}
-      <span aria-hidden className={`absolute top-0 left-3 h-2.5 w-14 rounded-t-md border border-b-0 ${edge} bg-content/[0.06]`} />
-      <div className={`relative rounded-lg border ${edge} bg-content/[0.04] px-3 py-2.5`}>
-        <div className="flex min-w-0 items-center gap-2">
-          <Icon className={`size-4 shrink-0 ${connected ? "text-accent" : "text-content/40"}`} strokeWidth={1.75} />
-          <span className="min-w-0 truncate text-[13px] font-semibold text-content">{service.name}</span>
-        </div>
-        <div className="mt-0.5 truncate text-[11px] text-content/50">{service.tagline}</div>
-        <div
-          title={state?.note}
-          className={`mt-2 flex items-center gap-1.5 text-[11px] ${connected ? "text-emerald-400" : "text-content/45"}`}
-        >
-          <span
-            aria-hidden
-            className={`size-1.5 shrink-0 rounded-full ${
-              connected ? "bg-emerald-400 shadow-[0_0_6px_rgb(52_211_153)]" : "bg-content/30"
-            }`}
-          />
-          <span className="truncate">{state == null ? "Checking…" : connected ? "Connected" : "Not connected"}</span>
-        </div>
+    <div
+      ref={rowRef}
+      data-software={item.id}
+      data-installed={String(item.installed)}
+      className={`flex min-w-0 items-center gap-3 rounded-lg border px-3 py-2 ${
+        item.installed ? "border-accent/45 bg-content/[0.04]" : "border-content/12 bg-content/[0.03]"
+      }`}
+    >
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[13px] font-semibold text-content">{item.name}</div>
+        <div className="truncate text-[11px] text-content/50">{item.purpose}</div>
+        {!item.installed && action.kind === "terminal" ? (
+          <div data-software-command className="mt-1 truncate font-mono text-[10.5px] text-content/40" title={action.command}>
+            Runs in a Watchman terminal: {action.command}
+          </div>
+        ) : null}
       </div>
+      <div title={item.path ?? undefined} className={`flex shrink-0 items-center gap-1.5 text-[11px] ${item.installed ? "text-emerald-400" : "text-content/45"}`}>
+        <Dot on={item.installed} />
+        <span data-software-status>{softwareWords(item)}</span>
+      </div>
+      {item.installed ? null : (
+        <button type="button" data-software-install={item.id} className="btn btn-xs shrink-0" onClick={onInstall}>
+          {installLabel(action)}
+        </button>
+      )}
     </div>
+  );
+}
+
+function Dot({ on }: { on: boolean }) {
+  return (
+    <span
+      aria-hidden
+      className={`size-1.5 shrink-0 rounded-full ${on ? "bg-emerald-400 shadow-[0_0_6px_rgb(52_211_153)]" : "bg-content/30"}`}
+    />
   );
 }

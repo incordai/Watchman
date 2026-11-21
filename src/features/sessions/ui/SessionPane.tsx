@@ -153,7 +153,7 @@ type Props = {
   ) => boolean | void;
   onRemoveDraft: (sessionId: string, draftBlockId: string) => boolean | void;
   onStop: (sessionId: string) => void;
-  onCompactContext: (sessionId: string) => boolean;
+  onCompactContext: (sessionId: string, options?: { away?: boolean }) => boolean;
   onPlaceSessionInFolder: (
     sessionId: string,
     target: SessionFolderTarget,
@@ -524,7 +524,7 @@ export const SessionPane = memo(function SessionPane({
   // agent back to commit its own work, an orchestration's lead commits its workers', and pushing is asked for.
   const composer = (
     <>
-    <CacheNotice session={session} onCompact={() => onCompactContext(session.id)} />
+    <CacheNotice session={session} onCompact={() => onCompactContext(session.id, { away: true })} />
     {!session.inboxAsk && !session.orchestrationLeadId ? <RoadmapProgress cwd={workCwd} busy={session.busy === true} /> : null}
     <Composer
       key={session.id}

@@ -389,16 +389,28 @@ async function startLive(
 
   sessionRef.session = session;
 
+  // What Codex says on stderr, kept so a process that dies at once says why (it was dropped before: the owner saw
+  // "No reply" with nothing to act on, and the log had no line, 2026-11-20).
+  const stderr: string[] = [];
+  const exited = (code: number | null) => {
+    const said = stderr.slice(-3).join(" ").trim();
+    return new Error(`Codex exited (${code ?? "no code"}) before it answered${said ? `: ${said}` : "."}`);
+  };
   watchChild(
     TEXT_CHILD_ID,
     (line) => rpc.pushLine(line),
-    () => {
+    (code) => {
+      const failure = exited(code);
       session.closed = true;
       if (live === session) live = null;
-      session.turnFailed?.(new Error("Codex text generator exited"));
+      session.turnFailed?.(failure);
       session.turnDone = null;
       session.turnFailed = null;
-      rpc.close(new Error("Codex text generator exited"));
+      rpc.close(failure);
+    },
+    (line) => {
+      if (line.trim()) stderr.push(line.trim());
+      if (stderr.length > 20) stderr.shift();
     },
   );
 
@@ -406,7 +418,9 @@ async function startLive(
     await spawnChild(
       TEXT_CHILD_ID,
       path,
-      ["app-server", ...chatMcp.args],
+      // The overrides come before the subcommand, as a session's do (`codex.ts`: `[...codexSubagentArgs, "app-server"]`):
+      // a flag of the program itself is not for `app-server` to accept.
+      [...chatMcp.args, "app-server"],
       cwd,
       account,
       "codex",

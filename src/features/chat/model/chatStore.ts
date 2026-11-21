@@ -74,8 +74,14 @@ export type Workspace = { id: string; name: string; createdAt: number; memoryId?
  * harnesses built on these (Incord Code) belong to projects, not to chat.
  * `local` is Incord Mini on this PC, which answers chat and nothing else
  * (`sessions/model/session.ts` CHAT_ONLY_HARNESSES).
+ *
+ * Copilot is here as it is in a session (the owner, 2026-11-20: "the GitHub Copilot model is missing from the chat's
+ * model choices"; `copilotText.ts` has answered Chat replies since 2026-11-20). Which of these the picker shows, and
+ * which binary each runs, is the sessions' own: `isHarnessAvailable` (`harness/core/availability.ts`) and the
+ * `resolve*Binary` calls of `harness/core/child.ts`; Chat keeps no copy of either (the owner, 2026-11-20: "use the
+ * same path we have in sessions").
  */
-export const CHAT_HARNESSES = ["claude", "codex", "antigravity", "local"] as const;
+export const CHAT_HARNESSES = ["claude", "codex", "antigravity", "copilot", "local"] as const;
 export type ChatHarness = (typeof CHAT_HARNESSES)[number];
 
 export const isChatHarness = (value: unknown): value is ChatHarness =>

@@ -6,34 +6,14 @@
 import { useCallback, useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { flushSync } from "react-dom";
 import { restartPrompt, restartsCold } from "../../features/sessions/model/cacheGuard";
+import { loadCacheExpiryAction } from "../../features/settings/model/settings";
 import { packetSessionId, readSessionMemory } from "../../features/sessions/model/sessionPacket";
 import { reportError } from "../../features/notifications/model/errorNotices";
 import { acknowledgeSend } from "../../features/voice/model/readAloud";
 import { sessionAcknowledgement } from "../../features/voice/model/acknowledgements";
-import {
-  updateAutomationRun,
-  type Automation,
-  type AutomationRun,
-} from "../../features/automations/model/automations";
-import {
-  formatSessionTitle,
-  HARNESS_LABEL,
-  newSession,
-  sessionWorkCwd,
-  type Attachment,
-  type LinkedWorkItem,
-  type Session,
-} from "../../features/sessions/model/session";
-import { linkedWorkItemFromAutomationEvent } from "../../features/sessions/model/sessionWorkItem";
-import { pathKey } from "../../shared/lib/paths";
-import { leafIds, newTab, splitPane, type WorkspaceTab } from "../../features/workspace/model/layout";
-import { looksLikeProject, sameProjectPath } from "../../features/projects/model/recents";
-import {
-  loadSessionFolders,
-  placeSessionInFolder,
-  saveSessionFolders,
-} from "../../features/sessions/model/sessionFolders";
-import { submitWithSettlement } from "../model/managedSubmission";
+import type { Attachment, Session } from "../../features/sessions/model/session";
+import { leafIds, splitPane, type WorkspaceTab } from "../../features/workspace/model/layout";
+import { sameProjectPath } from "../../features/projects/model/recents";
 import type { QuickLaunch } from "../../features/quick-composer/model/quickComposer";
 import type { AppSessionPlacement } from "../../features/agent-app/model/agentApp";
 import { acceptQuickLaunch } from "../model/quickLaunchSession";
@@ -51,7 +31,7 @@ import type { SubmissionAcceptance } from "../model/submissionAcceptance";
 
 /*
  * Starting work in the workspace (`App.tsx` Workspace): the owner's message
- * (`onSubmit`, with the cold-cache restart), an automation's run, a quick
+ * (`onSubmit`, with the cold-cache restart), a quick
  * launch from the quick composer or the agent app, and the engine's late
  * approvals and reply asks that resume an agent. Each reaches the session
  * through `submitSession`, App.tsx's one send path.
@@ -128,7 +108,8 @@ function useOwnerSubmit(
       if (workspaceNavigation.isSwitching(args[0])) return false;
       const target = sessionsRef.current.find((session) => session.id === args[0]);
       const cold =
-        target && !target.busy && !coldRestarted.current.has(target.id)
+        // "Off" in Settings › Agents means the guard does nothing, a fresh restart included.
+        target && !target.busy && !coldRestarted.current.has(target.id) && loadCacheExpiryAction() !== "off"
           ? restartsCold(target, Date.now(), args[3])
           : null;
       if (target && cold) {
@@ -177,178 +158,6 @@ function useOwnerSubmit(
       return true;
     },
     [submitSession],
-  );
-}
-
-/** The session an automation reuses: its last one, idle, same agent and working copy, not already taken by a run. */
-function reusableAutomationSession(
-  automation: Automation,
-  sessions: Session[],
-  reserved: ReadonlySet<string>,
-): Session | undefined {
-  if (!automation.reuseSession || !automation.lastSessionId) return undefined;
-  return sessions.find(
-    (entry) =>
-      entry.id === automation.lastSessionId &&
-      entry.harness === automation.harness &&
-      !entry.busy &&
-      !entry.worktreeRemoved &&
-      !reserved.has(entry.id) &&
-      (automation.workspaceMode === "current"
-        ? entry.workspaceMode !== "worktree" &&
-          !entry.worktreeCwd &&
-          pathKey(entry.cwd) === pathKey(automation.cwd)
-        : automation.workspaceMode === "existing"
-          ? pathKey(sessionWorkCwd(entry)) ===
-            pathKey(automation.worktreeCwd ?? "")
-          : false),
-  );
-}
-
-/** A new session for an automation's run, in the working copy it asks for. */
-function automationSession(automation: Automation, eventRun: boolean, linkedWorkItem: LinkedWorkItem | null | undefined): Session {
-  return {
-    ...newSession(
-      automation.harness,
-      automation.cwd,
-      automation.model,
-      automation.runtimeMode,
-      automation.modelSettings,
-    ),
-    title: eventRun
-      ? HARNESS_LABEL[automation.harness]
-      : formatSessionTitle(automation.harness, automation.name),
-    automationId: automation.id,
-    ...(linkedWorkItem ? { linkedWorkItem } : {}),
-    ...(automation.workspaceMode === "worktree"
-      ? { workspaceMode: "worktree" as const, worktreeBase: "HEAD" }
-      : automation.workspaceMode === "existing" &&
-          automation.worktreeCwd
-        ? { worktreeCwd: automation.worktreeCwd }
-        : {}),
-  };
-}
-
-/** The run's status from how its turn ended. */
-function runStatus(outcome: { status: string }): "succeeded" | "cancelled" | "failed" {
-  if (outcome.status === "completed") return "succeeded";
-  return outcome.status === "cancelled" ? "cancelled" : "failed";
-}
-
-/**
- * Run an automation: in its reused session or a new one (shown when `reveal`),
- * placed in its folder, its run marked running and settled with the turn. A
- * session is held for one run at a time.
- */
-function useLaunchAutomation(input: SessionLaunchInput) {
-  const { appendTab, focusOpenSession, submitSession, sessionsRef, setSessions } = input;
-  const reservations = useRef(new Set<string>());
-  const latest = useRef(input);
-  latest.current = input;
-  return useCallback(
-    async (
-      automation: Automation,
-      run: AutomationRun,
-      reveal = false,
-      prompt = run.prompt ?? automation.prompt,
-      sourceWorkItem?: LinkedWorkItem,
-    ) => {
-      const { views, setSidebarTab, setActiveTabId, setComposerFocused } = latest.current;
-      let reservationId: string | undefined;
-      let releaseAfterSettle = false;
-      const releaseReservation = () => {
-        if (!reservationId) return;
-        reservations.current.delete(reservationId);
-        reservationId = undefined;
-      };
-      try {
-        const eventRun = run.trigger === "event";
-        const linkedWorkItem = sourceWorkItem ?? linkedWorkItemFromAutomationEvent(run);
-        let session = reusableAutomationSession(automation, sessionsRef.current, reservations.current);
-
-        if (!session) {
-          session = automationSession(automation, eventRun, linkedWorkItem);
-          const nextSessions = [...sessionsRef.current, session];
-          sessionsRef.current = nextSessions;
-          setSessions(nextSessions);
-          const tab = newTab(session.id);
-          appendTab(tab, automation.cwd);
-          if (reveal) {
-            setActiveTabId(tab.id);
-            setComposerFocused(false);
-          }
-        } else {
-          const stamped = {
-            ...session,
-            automationId: automation.id,
-            model: automation.model,
-            modelSettings: automation.modelSettings ?? {},
-            runtimeMode: automation.runtimeMode,
-            ...(linkedWorkItem ? { linkedWorkItem } : {}),
-          };
-          session = stamped;
-          const nextSessions = sessionsRef.current.map((entry) =>
-            entry.id === stamped.id ? stamped : entry,
-          );
-          sessionsRef.current = nextSessions;
-          setSessions(nextSessions);
-          if (reveal) {
-            focusOpenSession(session.id);
-          }
-        }
-
-        const runSession = session;
-        reservationId = runSession.id;
-        reservations.current.add(runSession.id);
-
-        if (automation.sessionFolderId && looksLikeProject(automation.cwd)) {
-          saveSessionFolders(
-            automation.cwd,
-            placeSessionInFolder(
-              loadSessionFolders(automation.cwd),
-              runSession.id,
-              { kind: "existing", folderId: automation.sessionFolderId },
-            ),
-          );
-        }
-
-        if (reveal) revealSessions(views, setSidebarTab, runSession.cwd);
-
-        await updateAutomationRun(run.id, "running", {
-          sessionId: runSession.id,
-        });
-        // From here the settlement callback owns reservation cleanup, including
-        // a rejected submission that never starts an agent turn.
-        releaseAfterSettle = true;
-        await submitWithSettlement({
-          submit: (onSettled) =>
-            submitSession(runSession.id, prompt, [], {
-              // A saved automation's prompt, run by Watchman, not typed now.
-              origin: "automated:automation",
-              refreshTitle: eventRun,
-              onSettled,
-            }),
-          rejectionMessage:
-            "The selected agent session could not start this run.",
-          onSettled: (outcome) => {
-            void updateAutomationRun(run.id, runStatus(outcome), {
-              sessionId: runSession.id,
-              ...(outcome.error ? { error: outcome.error } : {}),
-            })
-              .catch(() => undefined)
-              .finally(releaseReservation);
-          },
-        });
-      } catch (reason: unknown) {
-        await updateAutomationRun(run.id, "failed", {
-          error: reason instanceof Error ? reason.message : String(reason),
-        }).catch(() => undefined);
-        throw reason;
-      } finally {
-        if (!releaseAfterSettle) releaseReservation();
-      }
-    },
-    [appendTab, focusOpenSession, submitSession],
   );
 }
 
@@ -490,7 +299,7 @@ function useLatest<T>(value: T): MutableRefObject<T> {
 }
 
 /**
- * Starting work: the owner's message, automation runs, quick launches, and
+ * Starting work: the owner's message, quick launches, and
  * the engine's resumes. Returns what the rest of the workspace calls, and the
  * refs its once-made callbacks read.
  */
@@ -502,7 +311,6 @@ export function useSessionLaunch(input: SessionLaunchInput) {
   const saveDraftRef = useLatest(input.onSaveDraft);
   const ensureOpenSessionRef = useLatest(input.ensureOpenSession);
   const onSubmit = useOwnerSubmit(input, launchQuickSessionRef);
-  const launchAutomation = useLaunchAutomation(input);
   useEngineResumes(input.sessionsRef, submitSessionRef, ensureOpenSessionRef);
-  return { onSubmit, launchAutomation, launchQuickSessionRef, submitSessionRef, saveDraftRef, ensureOpenSessionRef };
+  return { onSubmit, launchQuickSessionRef, submitSessionRef, saveDraftRef, ensureOpenSessionRef };
 }

@@ -738,15 +738,15 @@ mod tests {
     fn pushes_subscribed_events_between_answers() {
         let (addr, hub) = start_with_events();
         let mut client = open(addr);
-        let reply = subscribe(&mut client, &["terminal", "automations"]);
+        let reply = subscribe(&mut client, &["terminal", "reminders"]);
         assert_eq!(reply["ok"], true, "{reply}");
         let id = reply["result"]["subscription"]
             .as_str()
             .unwrap()
             .to_string();
         hub.publish("pty-data", json!({"id": "t1", "data": "eA=="}));
-        hub.publish("watchman:reminders-changed", json!(null)); // not subscribed
-        hub.publish("watchman:automations-changed", json!(null));
+        hub.publish("watchman:session-changed-not-subscribed", json!(null)); // no topic carries it
+        hub.publish("watchman:reminders-changed", json!(null));
         let first = next_text(&mut client);
         assert_eq!(
             (first["event"].as_str(), first["seq"].as_u64()),
@@ -754,7 +754,7 @@ mod tests {
         );
         assert_eq!(first["subscription"], id.as_str());
         let second = next_text(&mut client);
-        assert_eq!(second["event"], "watchman:automations-changed");
+        assert_eq!(second["event"], "watchman:reminders-changed");
         // Requests still answer while subscribed.
         let reply = ask(
             &mut client,

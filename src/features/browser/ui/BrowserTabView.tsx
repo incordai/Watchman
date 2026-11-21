@@ -17,10 +17,11 @@ import {
   Tablet,
 } from "../../../shared/ui/icons";
 import { appLog } from "../../../shared/appLog";
-import { usePageRoom } from "../../../shared/lib/nativeOverlay";
+import { usePageRoom, useRegisteredNativeView } from "../../../shared/lib/nativeOverlay";
 import { SCHEME_CHANGE_EVENT } from "../../settings/model/appearance";
 import type { TerminalMetaPatch } from "../../terminal/model/terminalTab";
 import { isBoardLink } from "../model/boardLook";
+import { frozenLayout, useFrozenPicture } from "../model/frozenPage";
 import { rememberBoardLink } from "../../whiteboard/model/boardVoice";
 import {
   AGENT_BROWSER_VIEW_EVENT,
@@ -77,7 +78,12 @@ export function BrowserTabView({
   const [picker, setPicker] = useState<PickerState>({ minimised: false, picking: false });
   // The page keeps clear of what the app draws over it, hiding only when it can't.
   const insets = usePageRoom(box, visible && opened);
-  const shown = visible && insets !== null;
+  // The page that has to go under an overlay is drawn first and the box shows that picture, so it is never blank
+  // (`model/frozenPage.ts`); it stays shown while the picture is made.
+  const frozen = useFrozenPicture(visible && opened && insets === null, () => browserTab.picture(id));
+  const shown = visible && (insets !== null || frozen.pending);
+  // While the page is shown, tooltips keep out of its box: the native page sits above every HTML overlay.
+  useRegisteredNativeView(box, insets, shown && opened);
   const meta = useRef(onMetaChange);
   meta.current = onMetaChange;
 
@@ -316,6 +322,7 @@ export function BrowserTabView({
         </BarButton>
       </div>
       <div ref={box} className="relative min-h-0 flex-1">
+        {frozen.picture && visible ? <FrozenPage picture={frozen.picture} view={view} scale={scale} /> : null}
         {capability && !capability.tabs ? (
           <p className="p-6 text-[12px] text-content/55">{capability.note}</p>
         ) : !opened ? (
@@ -343,6 +350,31 @@ export function BrowserTabView({
           </div>
         ) : null}
       </div>
+    </div>
+  );
+}
+
+/**
+ * The page as it was drawn when an overlay took its place (`model/frozenPage.ts`): HTML, so the overlay draws over it,
+ * where the native page would hide it. It takes no pointer and is gone the moment the page is shown again.
+ */
+function FrozenPage({ picture, view, scale }: { picture: string; view: DeviceView; scale: number }) {
+  const [natural, setNatural] = useState<{ width: number; height: number } | null>(null);
+  const layout = natural ? frozenLayout(view, natural, scale) : null;
+  return (
+    <div
+      data-browser-frozen
+      aria-hidden
+      className={`pointer-events-none absolute inset-0 overflow-hidden ${layout?.centred ? "grid place-items-center" : ""}`}
+    >
+      <img
+        alt=""
+        src={picture}
+        draggable={false}
+        onLoad={(event) => setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
+        style={layout ? { width: layout.width, height: layout.height } : { visibility: "hidden" }}
+        className="max-w-none select-none"
+      />
     </div>
   );
 }

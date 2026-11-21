@@ -5,14 +5,16 @@
 
 import { useEffect, useState } from "react";
 import type { Session } from "../model/session";
-import { coldNotice, coldNoticeText, coldSend } from "../model/cacheGuard";
+import { appLog } from "../../../shared/appLog";
+import { canCompactHarnessContext } from "../../../integrations/harness/core/registry";
+import { loadCacheExpiryAction } from "../../settings/model/settings";
+import { cacheLog, coldCompactDue, coldNotice, coldNoticeText, coldSend } from "../model/cacheGuard";
 
 /*
- * Said above the composer before a message goes to a session whose cache has
- * expired on a large context (`cacheGuard.ts` coldSend): the next message
- * starts a fresh session (`App.tsx` onSubmit, `restartsCold`) rather than
- * re-read all of it at full price. "Compact first" shrinks it and keeps the
- * conversation here.
+ * Said above the composer for a session whose cache has expired on a large
+ * context (`cacheGuard.ts` coldSend). Not a question (the owner, 2026-11-21): the
+ * guard compacts it under the owner's setting and says so; where the agent
+ * cannot compact, the next message starts a fresh session (`restartsCold`).
  * Shown by `SessionPane.tsx`; its own minute clock, so it appears when the
  * cache runs out even while nothing else redraws the pane.
  */
@@ -62,29 +64,61 @@ function ColdNoticeBar({ session, now }: { session: Session; now: number }) {
   );
 }
 
-/** The warm or cold state itself is the composer's circle (`cacheGuard.ts` cacheDot); this is only the warning. */
-export function CacheNotice({ session, onCompact }: { session: Session; onCompact: () => void }) {
+/**
+ * The idle spells the guard has already compacted from here (`cacheGuard.ts` coldCompactDue), for this app's run:
+ * once each, however often the pane is drawn.
+ */
+const autoCompacted = new Set<string>();
+
+/**
+ * The cache guard's word above the composer (the owner, 2026-11-21: "it should say it is compacted, as it saves you
+ * money"): a STATEMENT, never a question. The cache expired on a large context while the owner was away, so under the
+ * owner's setting the guard compacts it now (`coldCompactDue`) and says so; the transcript then says what it saved
+ * (`guardStatement`). With the setting off nothing is done and the bar only says the cache is cold. The numbers are in
+ * the details, not in the sentence.
+ */
+export function CacheNotice({
+  session,
+  onCompact,
+  setting = loadCacheExpiryAction(),
+  canCompact = canCompactHarnessContext(session.harness),
+}: {
+  session: Session;
+  /** Compacts the session; the guard's own (`away`), so a statement follows when it is done. */
+  onCompact: () => void;
+  setting?: "handoff" | "compact" | "off";
+  canCompact?: boolean;
+}) {
   const now = useMinuteClock();
   const cold = coldSend(session, now);
+  const due = coldCompactDue(session, now, setting, canCompact, autoCompacted);
+  useEffect(() => {
+    // Once per idle spell, whatever redraws: the spell is marked before the compaction starts.
+    if (!due || autoCompacted.has(due.gap)) return;
+    autoCompacted.add(due.gap);
+    const line = cacheLog({ id: session.id, action: "compact", tokens: due.tokens, reason: due.reason, trigger: "idle" });
+    appLog(line.event, line.detail);
+    onCompact();
+  }, [due, session.id, onCompact]);
   if (!cold) return <ColdNoticeBar session={session} now={now} />;
-  const hours = cold.idleMinutes >= 120 ? `${Math.floor(cold.idleMinutes / 60)} hours` : `${cold.idleMinutes} minutes`;
+  const idle = cold.idleMinutes >= 120 ? `${Math.floor(cold.idleMinutes / 60)} hours` : `${cold.idleMinutes} minutes`;
+  const says =
+    setting === "off"
+      ? "This session's cache has gone cold, so your next message costs more. Automatic compaction is off (Settings, Agents)."
+      : canCompact
+        ? "Compacting while you were away, so your next message costs less."
+        : "This session's cache has gone cold, so your next message starts a fresh session that carries on from where this one left off.";
   return (
     <div
       role="status"
-      className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm"
+      data-cache-guard-statement={setting === "off" ? "off" : canCompact ? "compacting" : "fresh"}
+      className="mb-2 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-sm"
     >
-      <span className="min-w-0 flex-1 text-foreground">
-        Idle {hours}: this session's cache has expired. Going on here would re-read about{" "}
-        {Math.round(cold.tokens / 1000)}K tokens at full price, so your next message starts a fresh session
-        that carries on from where this one left off. Compact first to stay in this one.
-      </span>
-      <button
-        type="button"
-        className="rounded-md border border-border bg-background px-3 py-1 font-medium hover:bg-muted"
-        onClick={onCompact}
-      >
-        Compact first
-      </button>
+      <span className="text-foreground">{says}</span>
+      <details className="mt-1 text-xs text-content/70">
+        <summary className="cursor-pointer">Details</summary>
+        Idle {idle}; about {Math.round(cold.tokens / 1000)}K tokens of context would be read again at full price.
+      </details>
     </div>
   );
 }

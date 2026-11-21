@@ -150,24 +150,28 @@ export function ModeCommandText({
 export function ModeCommandPill({
   name,
   onClear,
+  stage,
 }: {
   name: string;
   onClear: () => void;
+  /** The Orchestrator stage picked for this message (`orchestrationStage.ts`): shown beside the name; the X then goes back to Full. */
+  stage?: string;
 }) {
   const style = MODE_COMMAND_STYLES[name];
   if (!style?.pill) return null;
   const { Icon, pill } = style;
+  const action = stage ? `Back to the full ${pill.title}` : `Turn off ${pill.title}`;
   return (
     <button
       type="button"
-      title={`Turn off ${pill.title}`}
-      aria-label={`Turn off ${pill.title}`}
+      title={action}
+      aria-label={action}
       onMouseDown={(event) => event.preventDefault()}
       onClick={onClear}
       className={`flex h-6.5 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] ${pill.className}`}
     >
       <Icon className="size-3.5" />
-      <span className="composer-mode-shimmer">{pill.label}</span>
+      <span className="composer-mode-shimmer">{stage ? `${pill.label} · ${stage}` : pill.label}</span>
       <X className="size-3" />
     </button>
   );

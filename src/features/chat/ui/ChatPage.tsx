@@ -9,10 +9,10 @@ import { START_TABS, closeTab, openBeside, showInTabs, withNewTab, type ChatTab 
 import { ChatTabs } from "./ChatTabs";
 import { ChatBrowserBar, ChatBrowserPage, ChatListHeaderActions, ChatTopBarActions, ChatTopBarSlot } from "./chatTopBar";
 import { WorkspaceTitleActions } from "../../../app/shell/TitleBarControls";
+import { isHarnessAvailable } from "../../../integrations/harness/core/availability";
 import { canRunHarnessTextPrompt } from "../../../integrations/harness/core/registry";
 import { findModel, preferredModelId } from "../../sessions/model/models";
 import { DEFAULT_RUNTIME_MODE, HARNESS_TITLE, type Attachment, type Block, type HarnessId } from "../../sessions/model/session";
-import { useChatHarnesses } from "./useChatHarnesses";
 import { modelText } from "../model/chatFiles";
 import { AgentTranscript } from "../../sessions/ui/AgentTranscript";
 import { Composer } from "../../sessions/ui/Composer";
@@ -26,6 +26,8 @@ import { WhiteboardChip, WhiteboardMenuItem } from "../../whiteboard/ui/Whiteboa
 import { pageChat, setShownPageChat, useWhiteboardMode, whiteboardMode } from "../../whiteboard/model/whiteboardMode";
 import { usageTotal } from "../model/chatUsage";
 import {
+  chatFailure,
+  logChatFailure,
   newReplyTurn,
   produceReply,
   readTurnFiles,
@@ -61,6 +63,7 @@ import { acknowledgeQuoteRequest, type QuoteRequest } from "../../sessions/model
 import { ProxyChat } from "../../automations/ui/builtin/ConsoleChat";
 import { TeamChat } from "./TeamChat";
 import { ProfileCard } from "../../profile/ui/ProfileForm";
+import { profileCardShown } from "../model/profileCardShown";
 import { useUserProfile } from "../../profile/ui/ProfilePage";
 import { clearError, reasonText, reportError, reportInfo } from "../../notifications/model/errorNotices";
 import { acknowledgeSend, readReplyAloud } from "../../voice/model/readAloud";
@@ -217,7 +220,9 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
   const harness = state.harness;
   const model = state.model || preferredModelId(harness);
 
-  const harnessAvailable = useChatHarnesses();
+  // Which providers the chat's picker shows as installed is the sessions' own answer: one probe for every
+  // page (`harness/core/availability.ts`, the sessions' own binary lookup), kept current by the picker itself.
+  const harnessAvailable = isHarnessAvailable;
   const pickModel = (next: HarnessId, nextModel: string) => {
     if (!isChatHarness(next)) return;
     reportStorage(commit((s) => ({ ...s, harness: next, model: nextModel })));
@@ -525,7 +530,11 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
           setReply(streamed ? `${streamed}\n\n${STOPPED_MARK}` : STOPPED_MARK);
         } else {
           setReply(streamed);
-          reportError(errorKey("reply"), "No reply", reasonText(reason));
+          // Never silent: the log line says which CLI failed and why (`chat.<cli> error=…`), and the card says it
+          // in plain words with what to check (`chatReply.ts` chatFailure).
+          const failure = chatFailure(harness, reason);
+          logChatFailure(harness, reason);
+          reportError(errorKey("reply"), failure.title, failure.detail);
         }
       } finally {
         abort.current = null;
@@ -826,9 +835,10 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
           )}
         </div>
 
-        {profile.status === "none" && !profileDismissed ? (
-          // Gives way before the message box does (the owner, 2026-11-04: in a short
-          // window it pushed the box out of view): it shrinks and scrolls inside.
+        {profileCardShown(profile.status, profileDismissed, activeChat?.messages.length ?? 0) ? (
+          // Only on a NEW chat, gone once the owner starts chatting (the owner, 2026-11-21: it stayed
+          // fixed in the chat window). Gives way before the message box does (the owner, 2026-11-04: in a
+          // short window it pushed the box out of view): it shrinks and scrolls inside.
           <div className="max-h-[70%] min-h-0 overflow-y-auto overscroll-contain px-3 pb-2" data-profile-card-slot>
             <ProfileCard onClose={() => setProfileDismissed(true)} onSaved={() => setProfileDismissed(false)} />
           </div>

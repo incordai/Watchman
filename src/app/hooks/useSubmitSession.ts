@@ -71,6 +71,7 @@ import type { PromptOrigin, PromptPart } from "../../integrations/harness/core/t
 import { appLog } from "../../shared/appLog";
 import { pendingReplyQuestion } from "../../features/sessions/model/replyQuestion";
 import { resolveSubmitMode, submitLogLine } from "../../features/sessions/model/submitMode";
+import { runStageJob } from "./stageJobs";
 import {
   createEditedResendAttempt,
   createEditedResendCoordinator,
@@ -113,7 +114,7 @@ import { CONTINUE_PROMPT } from "../../features/sessions/model/inFlight";
 import { isNativeCommandPrompt } from "../../features/skills/model/skills";
 import { composeNoteMessage } from "../../features/notes";
 import { inboxAskPrompt } from "../../features/inbox/model/inboxAsk";
-import { canResearch, researchForTurn } from "../../features/chat/model/research";
+import { proxyResearchForTurn } from "../../features/memory/model/proxyResearch";
 import { watchmanToolsInstructions } from "../../features/agent-app/model/agentTools";
 import { shellPath, type ControlOutcome } from "../../features/orchestration/model/orchestration";
 import { orchestrator } from "../../features/orchestration/model/orchestrator";
@@ -183,7 +184,7 @@ import type { useWorkspaceNavigation } from "./useWorkspaceNavigation";
 
 /*
  * THE ONE SEND PATH (`App.tsx` Workspace `submitSession`): a turn for a
- * session, from the composer, a queue, an automation, a quick launch or the
+ * session, from the composer, a queue, a quick launch or the
  * engine. It checks the session can take it, queues or steers a follow-up
  * while a turn runs, prepares the working copy, the memory and the prompt,
  * and starts the agent's turn, settling the session when it ends. Wrapped by
@@ -254,6 +255,19 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
         if (owned && !owned.inboxAsk && !owned.orchestrationLeadId) void roadmapOwnerMessage(sessionWorkCwd(owned), text);
         if (isStopMessage(text)) noteOwnerStop(sessionId);
         else noteOwnerSpoke(sessionId);
+      }
+      // AN ORCHESTRATOR STAGE THAT RUNS NO AGENT TURN (`orchestrationStage.ts`): Planning (the PRD, with the proxy) and
+      // Research (the proxy as the research agent) do exactly their job and stop. They return here, before anything
+      // that would open an orchestration card, queue a turn or start a worker: a stage never starts the full loop.
+      // Drafting, the orchestrator's own documents-only card, goes on below as an orchestrate turn.
+      const stage = options?.orchestrationStage;
+      if (stage === "planning" || stage === "research") {
+        const target = sessionsRef.current.find((entry) => entry.id === sessionId);
+        if (!target || target.worktreeRemoved || !text.trim()) return false;
+        const line = submitLogLine(sessionId, { intent: "orchestrate", reason: "chosen" }, stage);
+        appLog(line.event, line.detail);
+        void runStageJob(stage, { sessionId, project: target.cwd, text }, { setSessions });
+        return true;
       }
       const controlError = orchestrator.submissionError(
         sessionId,
@@ -347,7 +361,7 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
         inRun: ownRun?.status === "active" || ownRun?.status === "paused",
         replyAsked: pendingReplyQuestion(current) != null,
       });
-      const submitLog = submitLogLine(sessionId, submitMode);
+      const submitLog = submitLogLine(sessionId, submitMode, stage);
       appLog(submitLog.event, submitLog.detail);
       const intent = submitMode.intent;
       if (intent === "orchestrate") {
@@ -666,6 +680,8 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
             title: "Orchestration plan",
             summary: "",
             tasks: [],
+            // The Drafting stage (`orchestrationStage.ts`): the engine plans documents only and refuses a card with code.
+            ...(stage === "drafting" ? { docsOnly: true } : {}),
           }
         : undefined;
       const isFirstTurn = current.blocks.length === 0;
@@ -1549,7 +1565,7 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
             if (exe) {
               tails.push({ start: sendText.length, origin: "automated:watchman_instructions" });
               const cli = `${shellPath(exe)} app`;
-              sendText += `\n\n${watchmanToolsInstructions(cli)}`;
+              sendText += `\n\n${watchmanToolsInstructions(cli, { harness: current.harness })}`;
               toolsPrimed.current.mark(sessionId, current.harness);
             }
           }
@@ -1581,16 +1597,14 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
             tails.push({ start: sendText.length, origin: WHITEBOARD_MODE_ORIGIN });
             sendText += whiteboardBlock;
           }
-          // Research mode: small models of this provider look things up on
-          // the web first, outside the project; the findings ride along.
-          if (options?.research && !rawCommand && canResearch(current.harness)) {
+          // Research mode: the PROXY researches first, as the project's one research agent (`proxyResearch.ts`: pages
+          // read, sources ranked by quality, each kept with its quoted proof, filed in the project's memory); the
+          // findings ride along with the prompt.
+          if (options?.research && !rawCommand) {
             const researchStart = sendText.length;
-            sendText += await researchForTurn({
-              harness: current.harness,
-              pickedModel: current.model,
+            sendText += await proxyResearchForTurn({
+              project: current.cwd,
               question: harnessText,
-              projectCwd: current.cwd,
-              sessionId,
               onStatus: (text) => {
                 if (turnGen.current.get(sessionId) !== gen) return;
                 enqueueHarnessEvent(sessionId, { type: "status", text });

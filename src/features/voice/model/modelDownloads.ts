@@ -56,6 +56,30 @@ export interface EngineModel {
    * reads it to tell a speech model nobody chose from one that is coming.
    */
   choice?: string;
+  /**
+   * Whether it has answered a real call since the engine started (`models/warm.rs`): the loading screen waits on it. Absent
+   * from an engine too old to say, which is then not waited on (`engineGate.ts` `warmedUp`).
+   */
+  warm?: ModelWarm;
+}
+
+export type WarmState = "none" | "warming" | "warm" | "failed" | "exempt";
+
+export interface ModelWarm {
+  state: WarmState;
+  /** Why it could not warm, in words; "" otherwise. */
+  reason: string;
+}
+
+const WARM_STATES: readonly WarmState[] = ["none", "warming", "warm", "failed", "exempt"];
+
+/** The engine's `warm` object; undefined when the engine did not send a usable one. */
+export function parseWarm(body: unknown): ModelWarm | undefined {
+  if (typeof body !== "object" || body === null) return undefined;
+  const w = record(body);
+  const state = WARM_STATES.find((s) => s === w.state);
+  if (!state) return undefined;
+  return { state, reason: typeof w.reason === "string" ? w.reason : "" };
 }
 
 const count = (value: unknown) =>
@@ -84,10 +108,12 @@ export function parseModels(body: unknown): EngineModel[] {
     const m = record(item);
     const download = parseDownload(m.download);
     if (typeof m.id !== "string" || typeof m.label !== "string" || !download) continue;
+    const warm = parseWarm(m.warm);
     models.push({
       id: m.id,
       label: m.label,
       download,
+      ...(warm ? { warm } : {}),
       ...(typeof m.choice === "string" && m.choice.trim() ? { choice: m.choice.trim() } : {}),
     });
   }

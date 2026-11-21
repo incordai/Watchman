@@ -5,6 +5,7 @@
 
 import { HARNESS_TITLE, HARNESSES, type Session } from "./session";
 import { sessionPacketSection } from "./sessionPacket";
+import { MODEL_PRICES, priceOf } from "./turnPrice";
 
 /*
  * The cache guard, for every agent: its cache lives `CACHE_TTL_MS` after the
@@ -251,7 +252,7 @@ export function cacheDot(
  * (`compactDue`), under the owner's setting (Settings → General → Before the
  * cache expires): "clear" saves a handoff to memory and clears the context
  * (App.tsx `onClearAtExpiry`), "compact" compacts it. A session that must stay
- * where it is (an orchestration worker, an automation's session, an Inbox
+ * where it is (an orchestration worker, an Inbox
  * question; the same set `restartsCold` leaves alone) compacts instead of
  * clearing. Null when nothing is due; `spell` marks it done for this idle spell.
  */
@@ -264,7 +265,7 @@ export function expiryAction(
   if (setting === "off") return null;
   const spell = compactDue(session, now, done);
   if (spell == null) return null;
-  const stays = !!(session.orchestrationLeadId || session.automationId || session.inboxAsk);
+  const stays = !!(session.orchestrationLeadId || session.inboxAsk);
   return { spell, action: setting === "handoff" && !stays ? "clear" : "compact" };
 }
 
@@ -316,7 +317,7 @@ export function expiryPlan(
   if ((session.context?.used ?? 0) < LARGE_CONTEXT_TOKENS) {
     return `Left as is: under ${Math.round(LARGE_CONTEXT_TOKENS / 1000)}k tokens of context`;
   }
-  const stays = !!(session.orchestrationLeadId || session.automationId || session.inboxAsk);
+  const stays = !!(session.orchestrationLeadId || session.inboxAsk);
   const verb = setting === "handoff" && !stays && live ? "Hands off and clears" : "Compacts";
   return `${verb} at ${clock(times.lastUsedAt + times.ttlMs - COMPACT_BEFORE_MS)} if still idle`;
 }
@@ -333,8 +334,8 @@ export function coldSend(session: Session, now: number): { idleMinutes: number; 
  * (the owner, 2026-10-23: "compact, else restart"): its cache went cold on a
  * large context (`coldSend`), so going on there re-reads all of it at full
  * price. Never for a message Watchman sends on the session's behalf (an
- * approval, an answer, a managed turn), an orchestration worker or an
- * automation's session, which must stay where they are.
+ * approval, an answer, a managed turn) or an orchestration worker, which
+ * must stay where they are.
  */
 export function restartsCold(
   session: Session,
@@ -346,19 +347,27 @@ export function restartsCold(
   // marks a send that belongs where it is: an approval or answer Watchman
   // sends, a queued message, a plan build, a CI repair, a second opinion, a
   // managed turn, an edited resend or a promoted draft.
+  // The composer marks what the owner typed `origin: "owner"` AND always names its turn mode (`intent`), so that pair
+  // is the composer's own send. `origin` alone is not: the answer to an asked question (`useTurnControls`) also says
+  // "owner" and stays where it is, as does a queued message (it carries `queuedMessageId`). Without counting the pair
+  // the composer's own sends were never "typed", and the restart below never happened (found 2026-11-21).
+  const fromComposer = (sent as { origin?: unknown; intent?: unknown }).origin === "owner" &&
+    (sent as { intent?: unknown }).intent !== undefined;
   const typed = Object.entries(sent).every(
-    ([key, value]) => OWNER_TYPED_OPTIONS.has(key) || value === undefined || value === false,
+    ([key, value]) =>
+      OWNER_TYPED_OPTIONS.has(key) || value === undefined || value === false || (key === "origin" && fromComposer),
   );
-  if (!typed || session.orchestrationLeadId || session.automationId) return null;
+  if (!typed || session.orchestrationLeadId) return null;
   return coldSend(session, now);
 }
 
 /**
  * The submit options a message the owner typed may carry (`Composer.tsx`):
- * its turn mode, Research, and the alternate send (Ctrl/Cmd+Enter,
+ * its turn mode (`intent`, and `modeDefault` when Orchestrator applied as the
+ * default, `submitMode.ts`), Research, and the alternate send (Ctrl/Cmd+Enter,
  * `followUpSend.ts`), which only changes a mid-turn delivery.
  */
-const OWNER_TYPED_OPTIONS = new Set(["intent", "research", "alternateFollowUp"]);
+const OWNER_TYPED_OPTIONS = new Set(["intent", "modeDefault", "research", "alternateFollowUp"]);
 
 /**
  * The fresh session's first message: where it continues from, the old
@@ -492,6 +501,134 @@ export function smartSweep(
     out.push({ id: session.id, why: due.why });
   }
   return out;
+}
+
+/*
+ * WHAT THE GUARD DID, SAID AS A STATEMENT AND LOGGED (the owner, 2026-11-21: "it should say it is compacted, as it
+ * saves you money"). Before this the guard's work read as a question (the amber "Compact first" offer above the
+ * composer) or as progress ("Compacting…"), and nothing was logged, so none of it could be checked from the log.
+ */
+
+/** What the guard did with a session, or left alone. */
+export type GuardAction = "clear" | "compact" | "left";
+
+/** One decision of the guard's minute timer (`guardTick`), with why, for the log and the owner. */
+export type GuardStep = { id: string; action: GuardAction; tokens: number; reason: string; trigger: "expiry" | "smart" | "idle" };
+
+/**
+ * The log line of a step: `session.cache action=<clear|compact|left> session=<id> tokens=<n> reason=<...>`, as
+ * `appLog` takes it (event, then detail). Reason last: it is words.
+ */
+export function cacheLog(step: GuardStep): { event: string; detail: string } {
+  return { event: "session.cache", detail: `action=${step.action} session=${step.id} tokens=${step.tokens} reason=${step.reason}` };
+}
+
+/**
+ * What a cache that has to be read again costs less once `droppedTokens` of the context are gone, from the price table
+ * (`turnPrice.ts`, never a price written here): the dropped tokens at the model's input price. Undefined when the table
+ * does not price the model or nothing was dropped: no number is made up.
+ */
+export function cacheSavingUsd(
+  session: Pick<Session, "harness" | "model">,
+  droppedTokens: number,
+  at: Date = new Date(),
+): number | undefined {
+  if (!(droppedTokens > 0) || !session.model) return undefined;
+  const price = priceOf(MODEL_PRICES, session.harness, session.model, at);
+  return price ? (droppedTokens * price.input) / 1_000_000 : undefined;
+}
+
+/** A dollar amount as the owner reads it: cents under a dollar, whole cents above. */
+function dollars(usd: number): string {
+  return usd < 0.01 ? "under 1 cent" : `$${usd.toFixed(2)}`;
+}
+
+/**
+ * What the guard did, as a statement the owner reads in the session (never a question): compacted or cleared while the
+ * owner was away, and what that saves in money when the price table gives it (`cacheSavingUsd`).
+ */
+export function guardStatement(action: "clear" | "compact", savingUsd?: number): string {
+  const saves = savingUsd != null ? `, about ${dollars(savingUsd)} less` : "";
+  return action === "compact"
+    ? `Compacted while you were away. Your next message costs less${saves}.`
+    : `Saved to memory and cleared while you were away. Your next message costs less${saves}.`;
+}
+
+/**
+ * One tick of the cache guard's minute timer, as a list of steps (`useCacheGuard.ts` carries them out and logs each):
+ * the hand-off and clear and the compaction ahead of expiry (`expirySweep`), the smart compaction (`smartSweep`), and,
+ * once per idle spell, the sessions it LEFT ALONE near expiry and why (the setting is off, or too little context to be
+ * worth it), so a session that was not touched can be told from one that was missed.
+ */
+export function guardTick(
+  sessions: readonly Session[],
+  now: number,
+  done: Set<string>,
+  setting: "handoff" | "compact" | "off",
+  isLive: (harness: Session["harness"]) => boolean,
+  canCompact: (harness: Session["harness"]) => boolean,
+): GuardStep[] {
+  const tokensOf = (id: string) => sessions.find((s) => s.id === id)?.context?.used ?? 0;
+  const steps: GuardStep[] = [];
+  const left = (session: Session): GuardStep | null => {
+    if (session.busy || session.compacting || session.context?.compacted) return null;
+    const state = cacheState(session, now);
+    if (!state || now < state.expiresAt - COMPACT_BEFORE_MS) return null;
+    const spell = `${session.id}:left:${state.lastUsedAt}`;
+    if (done.has(spell)) return null;
+    const reason =
+      setting === "off"
+        ? "the setting is off"
+        : state.contextTokens < LARGE_CONTEXT_TOKENS
+          ? `under ${Math.round(LARGE_CONTEXT_TOKENS / 1000)}k tokens of context`
+          : null;
+    if (reason == null) return null;
+    done.add(spell);
+    return { id: session.id, action: "left", tokens: state.contextTokens, reason, trigger: "expiry" };
+  };
+  for (const session of sessions) {
+    const step = left(session);
+    if (step) steps.push(step);
+  }
+  const due = expirySweep(sessions, now, done, setting, isLive);
+  for (const id of due.clear) {
+    steps.push({ id, action: "clear", tokens: tokensOf(id), reason: "the cache is about to expire: handoff saved, context cleared", trigger: "expiry" });
+  }
+  for (const id of due.compact) {
+    steps.push({ id, action: "compact", tokens: tokensOf(id), reason: "the cache is about to expire: compacting", trigger: "expiry" });
+  }
+  for (const { id, why } of smartSweep(sessions, now, done, canCompact)) {
+    if (due.compact.includes(id) || due.clear.includes(id)) continue;
+    steps.push({ id, action: "compact", tokens: tokensOf(id), reason: why, trigger: "smart" });
+  }
+  return steps;
+}
+
+/**
+ * Whether the owner's coming back to `session` finds its cache expired on a large context and the guard is to compact it
+ * now instead of asking (`ui/CacheNotice.tsx`): under the owner's setting, for an agent that can compact. Null when the
+ * setting is off ("off" means nothing happens), nothing is due, or the agent cannot compact (then the next message
+ * starts fresh, `restartsCold`). The `gap` is the idle spell, so it is done once.
+ */
+export function coldCompactDue(
+  session: Session,
+  now: number,
+  setting: "handoff" | "compact" | "off",
+  canCompact: boolean,
+  done: ReadonlySet<string>,
+): { gap: string; tokens: number; idleMinutes: number; reason: string } | null {
+  if (setting === "off" || !canCompact) return null;
+  const cold = coldSend(session, now);
+  const times = cacheTimes(session);
+  if (!cold || !times) return null;
+  const gap = `${session.id}:cold:${times.lastUsedAt}`;
+  if (done.has(gap)) return null;
+  return {
+    gap,
+    tokens: cold.tokens,
+    idleMinutes: cold.idleMinutes,
+    reason: `idle ${cold.idleMinutes} minutes past the cache with a large context`,
+  };
 }
 
 /**

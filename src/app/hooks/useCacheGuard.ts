@@ -21,7 +21,8 @@ import {
   sessionChildHarnesses,
 } from "../../features/sessions/model/handoff";
 import { isWebClient } from "../../platform/web/mode";
-import { expirySweep, smartSweep } from "../../features/sessions/model/cacheGuard";
+import { appLog } from "../../shared/appLog";
+import { cacheLog, cacheSavingUsd, guardStatement, guardTick } from "../../features/sessions/model/cacheGuard";
 import { canCompactHarnessContext } from "../../integrations/harness/core/registry";
 import { loadCacheExpiryAction } from "../../features/settings/model/settings";
 import type { MemoryPriming } from "../../features/sessions/model/memoryPriming";
@@ -42,7 +43,8 @@ export type CacheGuardInput = {
   toolsPrimed: MutableRefObject<MemoryPriming>;
   enqueueHarnessEvent: (sessionId: string, event: HarnessEvent) => void;
   flushHarnessEvents: () => void;
-  onCompactContext: (sessionId: string, options?: { handoffTried?: boolean }) => unknown;
+  /** `away`: the guard compacts it while the owner is away, and says so as a statement when done (`guardStatement`). */
+  onCompactContext: (sessionId: string, options?: { handoffTried?: boolean; away?: boolean }) => unknown;
 };
 
 function setBusy(input: CacheGuardInput, sessionId: string, busy: boolean, patch: Partial<Session> = {}) {
@@ -139,7 +141,7 @@ function useClearAtExpiry(input: CacheGuardInput) {
             "The handoff did not reach memory, so this session is compacted instead and keeps its context.",
           );
           setBusy(guard, sessionId, false);
-          guard.onCompactContext(sessionId, { handoffTried: true });
+          guard.onCompactContext(sessionId, { handoffTried: true, away: true });
           return;
         }
         guard.memoryPrimed.current.forget(sessionId);
@@ -148,10 +150,11 @@ function useClearAtExpiry(input: CacheGuardInput) {
         // SessionEnd hook): the engine ends it and cleans the scratch files it
         // made, leaving what was used in the last two hours.
         void finishSessionScratch(current.providerSessionId);
+        // A statement, with what it saves in money when the price table gives it.
         sayStatus(
           guard,
           sessionId,
-          "Context cleared · handoff saved to memory. Your next message starts a fresh conversation from it.",
+          `${guardStatement("clear", cacheSavingUsd(current, current.context?.used ?? 0))} Your next message starts a fresh conversation from the handoff.`,
         );
         clearToFreshThread(guard, sessionId);
       })();
@@ -178,27 +181,27 @@ export function useCacheGuard(input: CacheGuardInput): (sessionId: string) => vo
     if (isWebClient()) return;
     const done = expirySpells.current;
     const timer = window.setInterval(() => {
-      // The decision is `expirySweep`'s, tested there; this only carries it out.
-      const due = expirySweep(sessionsRef.current, Date.now(), done, loadCacheExpiryAction(), isLiveHarness);
-      for (const sessionId of due.clear) onClearAtExpiry(sessionId);
-      // The smart rule (`smartSweep`, tested there): compacted between turns only while the cache
-      // is warm, and only when nearly full or mostly tool output a summary drops.
-      for (const { id: sessionId, why } of smartSweep(sessionsRef.current, Date.now(), done, canCompactHarnessContext)) {
-        if (due.compact.includes(sessionId) || due.clear.includes(sessionId)) continue;
-        enqueueHarnessEvent(sessionId, {
-          type: "status",
-          text: `Compacting in the background: ${why}, so each next turn re-reads less.`,
-        });
-        flushHarnessEvents();
-        onCompactContext(sessionId);
-      }
-      for (const sessionId of due.compact) {
-        enqueueHarnessEvent(sessionId, {
-          type: "status",
-          text: "Compacting before this session's cache expires, so your next message starts small.",
-        });
-        flushHarnessEvents();
-        onCompactContext(sessionId);
+      // The decisions are `guardTick`'s (the hand-off and clear, the compaction before expiry, the smart
+      // compaction, and the sessions left alone), tested there; this logs each and carries it out.
+      for (const step of guardTick(sessionsRef.current, Date.now(), done, loadCacheExpiryAction(), isLiveHarness, canCompactHarnessContext)) {
+        const line = cacheLog(step);
+        appLog(line.event, line.detail);
+        if (step.action === "left") continue;
+        if (step.action === "clear") {
+          onClearAtExpiry(step.id);
+          continue;
+        }
+        if (step.trigger === "smart") {
+          enqueueHarnessEvent(step.id, {
+            type: "status",
+            text: `Compacting in the background: ${step.reason}, so each next turn re-reads less.`,
+          });
+          flushHarnessEvents();
+          onCompactContext(step.id);
+          continue;
+        }
+        // Said as a statement when it is done (`away`), not asked.
+        onCompactContext(step.id, { away: true });
       }
     }, 60_000);
     return () => window.clearInterval(timer);

@@ -100,6 +100,7 @@ export function GlobalTooltip() {
       side="top"
       align="center"
       layer={LAYER.tooltip}
+      avoidNative
       className="pointer-events-none w-max max-w-[320px] px-2.5 py-1.5"
     >
       <div role="tooltip" className="whitespace-pre-line text-[12px] leading-4 text-content">

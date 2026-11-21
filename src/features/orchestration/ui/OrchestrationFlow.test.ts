@@ -134,6 +134,11 @@ const button = (text: string) =>
   [...document.querySelectorAll("button")].find((element) =>
     element.textContent?.includes(text),
   )!;
+/** A row of the open + menu (the mode pill below the box also says "Orchestrator", so `button` could find it first). */
+const menuRow = (text: string) =>
+  [...document.querySelectorAll("[data-composer-plus] button")].find((element) =>
+    element.textContent?.includes(text),
+  )!;
 /** The button whose whole text is `text` (the card's Go would also match inside other words). */
 const exactButton = (text: string) =>
   [...document.querySelectorAll("button")].find((element) => element.textContent?.trim() === text);
@@ -201,8 +206,22 @@ describe("orchestration composer and card", () => {
       )!,
     );
     expect(button("Plan mode")).toBeTruthy();
-    await click(button("Orchestrator"));
+    // SPEC CHANGED (owner 2026-11-20: Orchestrator is every session's default mode, always shown selected): the pill
+    // is on before anything is picked; the Orchestrator row now takes it off, and picking it again puts it back.
+    expect(
+      document.querySelector('[aria-label="Turn off Orchestrator mode"]'),
+    ).not.toBeNull();
+    await click(menuRow("Orchestrator"));
     expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(
+      document.querySelector('[aria-label="Turn off Orchestrator mode"]'),
+    ).toBeNull();
+    await click(
+      document.querySelector(
+        'button[aria-label="Add files or choose a mode"]',
+      )!,
+    );
+    await click(menuRow("Orchestrator"));
     expect(
       document.querySelector('[aria-label="Turn off Orchestrator mode"]'),
     ).not.toBeNull();
@@ -226,7 +245,7 @@ describe("orchestration composer and card", () => {
         'button[aria-label="Add files or choose a mode"]',
       )!,
     );
-    await click(button("Orchestrator"));
+    await click(menuRow("Orchestrator"));
     expect(document.querySelector('[title="Turn off Plan mode"]')).toBeNull();
     const textarea = container.querySelector("textarea")!;
     await act(async () =>
@@ -238,11 +257,13 @@ describe("orchestration composer and card", () => {
     // origin "owner" (593d8825, session log), so the submit options carry it.
     expect(submit).toHaveBeenCalledWith("Build settings", [], {
       intent: "orchestrate",
+      modeDefault: true,
       origin: "owner",
     });
+    // Always selected: after the send the Orchestrator is on again.
     expect(
       document.querySelector('[aria-label="Turn off Orchestrator mode"]'),
-    ).toBeNull();
+    ).not.toBeNull();
     expect(
       vi
         .mocked(invoke)
@@ -278,7 +299,12 @@ describe("orchestration composer and card", () => {
         'button[aria-label="Add files or choose a mode"]',
       )!,
     );
-    await click(button("Orchestrator"));
+    // The Orchestrator is the default mode and already selected (SPEC CHANGED, owner 2026-11-20): nothing to pick.
+    await click(
+      document.querySelector(
+        'button[aria-label="Add files or choose a mode"]',
+      )!,
+    );
     const textarea = container.querySelector("textarea")!;
     await press(textarea, "Enter");
 
@@ -778,11 +804,14 @@ describe("orchestration composer and card", () => {
     });
     // SPEC CHANGED 2026-11-13: the composer marks the owner's own words with
     // origin "owner" (593d8825, session log), so the submit options carry it.
+    // SPEC CHANGED (owner 2026-11-20: Orchestrator is every session's default mode): the composer sends the default
+    // Orchestrator's message as `orchestrate` + `modeDefault`; the lead's run is why it stays a plain turn, which
+    // `useSubmitSession.ts` decides (`submitMode.ts`, reason in-run). It was `intent: "default"`.
     expect(submit).toHaveBeenCalledWith(
       "lead",
       "Ask the UI worker to check keyboard navigation.",
       [],
-      { intent: "default", origin: "owner" },
+      { intent: "orchestrate", modeDefault: true, origin: "owner" },
     );
     for (const status of ["active", "paused", "finished", "stopped"] as const) {
       emptyRuns[0] = { ...emptyRuns[0], status };

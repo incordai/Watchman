@@ -1,0 +1,199 @@
+/*
+ * Copyright (c) 2026-2027 Incord Ai.
+ * https://incord.ai
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+ */
+
+/*
+ * WATCHMAN'S LOGO ON THE SERVICES PAGE: a folder whose cards rise when the pointer is over it and whose flap opens (the
+ * owner, 2026-11-20, after the folder in docs/box.md).
+ *
+ * The folder's design is "Folder" by junaid_3671 on Uiverse.io (https://uiverse.io), MIT licence, used here with its
+ * credit: its markup is `WatchmanFolder.tsx`, its styles are this file, renamed `wm-` so they cannot touch another class
+ * (`.card`, `.flap`, `.folder` are common names) and scaled by `--wm-scale`. The three cards carry what Watchman holds.
+ * docs/box.md, the file it came in, is the owner's and is not part of the repository.
+ */
+
+.wm-folder {
+  --back-fill: #000000;
+  --back-inset-shadow: inset 0 0 6px 2px rgba(255, 255, 255, 0.37);
+  --flap-fill: #292929;
+  --flap-fill-opacity: 0.25;
+  --flap-stroke: #979797;
+  --card-fill: #f1f1f1;
+  --card-stroke: #e0e0e0;
+  --wm-scale: 0.56;
+
+  position: relative;
+  display: block;
+  width: calc(321px * var(--wm-scale));
+  height: calc(270px * var(--wm-scale));
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+
+.wm-toggle {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.wm-folder:has(.wm-toggle:focus-visible) {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 4px;
+  border-radius: 14px;
+}
+
+.wm-stage {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 321px;
+  height: 270px;
+  transform: scale(var(--wm-scale));
+  transform-origin: top left;
+  perspective: 800px;
+}
+
+.wm-back {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 321px;
+  height: 270px;
+  border-radius: 25px;
+  background-color: var(--back-fill);
+  box-shadow: var(--back-inset-shadow);
+}
+
+.wm-cards {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 0;
+  height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.wm-card {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transition: transform 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.15);
+}
+
+.wm-card-1 {
+  transform: translate(-50%, -50%) translate(40px, -10px) rotate(10deg);
+}
+.wm-card-2 {
+  transform: translate(-50%, -50%) translate(3px, -20px) rotate(2deg);
+  transition-delay: 0.02s;
+}
+.wm-card-3 {
+  transform: translate(-50%, -50%) translate(-40px, -22px) rotate(-5deg);
+}
+
+.wm-folder:hover .wm-card-1 {
+  transform: translate(-50%, -50%) translate(40px, -30px) rotate(14deg);
+  transition-delay: 0.12s;
+}
+.wm-folder:hover .wm-card-2 {
+  transform: translate(-50%, -50%) translate(3px, -35px) rotate(-1deg);
+  transition-delay: 0.06s;
+}
+.wm-folder:hover .wm-card-3 {
+  transform: translate(-50%, -50%) translate(-40px, -44px) rotate(-9deg);
+  transition-delay: 0s;
+}
+
+.wm-toggle:checked ~ .wm-stage .wm-card-1 {
+  transform: translate(-50%, -50%) translate(70px, -160px) rotate(18deg);
+  transition-delay: 0.1s;
+}
+.wm-toggle:checked ~ .wm-stage .wm-card-2 {
+  transform: translate(-50%, -50%) translate(0px, -180px) rotate(-3deg);
+  transition-delay: 0.05s;
+}
+.wm-toggle:checked ~ .wm-stage .wm-card-3 {
+  transform: translate(-50%, -50%) translate(-65px, -170px) rotate(-14deg);
+  transition-delay: 0s;
+}
+
+.wm-flap {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  margin-top: 16px;
+  width: 321px;
+  height: 241px;
+  transform: translate(-50%, -50%) rotateX(-15deg);
+  transform-origin: bottom center;
+  transform-style: preserve-3d;
+  transition: transform 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.1);
+}
+
+.wm-folder:hover .wm-flap {
+  transform: translate(-50%, -50%) rotateX(-45deg);
+}
+
+.wm-toggle:checked ~ .wm-stage .wm-flap {
+  transform: translate(-50%, -50%) rotateX(-55deg);
+}
+
+.wm-flap-blur {
+  position: absolute;
+  inset: 0;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  clip-path: path(
+    "M0 25C0 11.1929 11.1929 0 25 0H136.084C143.044 0 149.689 2.90139 154.42 8.00608L178.08 33.5343C182.811 38.639 189.456 41.5404 196.416 41.5404H296C309.807 41.5404 321 52.7333 321 66.5404V216C321 229.807 309.807 241 296 241H25C11.1929 241 0 229.807 0 216V25Z"
+  );
+  -webkit-clip-path: path(
+    "M0 25C0 11.1929 11.1929 0 25 0H136.084C143.044 0 149.689 2.90139 154.42 8.00608L178.08 33.5343C182.811 38.639 189.456 41.5404 196.416 41.5404H296C309.807 41.5404 321 52.7333 321 66.5404V216C321 229.807 309.807 241 296 241H25C11.1929 241 0 229.807 0 216V25Z"
+  );
+  transform: translateZ(0);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.wm-flap svg {
+  position: absolute;
+  inset: 0;
+}
+
+/* The words on a card: its name, then what it holds. */
+.wm-card text {
+  font-family: inherit;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wm-card,
+  .wm-flap {
+    transition: none;
+  }
+}
+
+/* A connected service's line: its dashes run along it, from Watchman to the service. */
+.services-line-flow {
+  stroke-dasharray: 5 7;
+  animation: services-line-flow 1.1s linear infinite;
+}
+
+@keyframes services-line-flow {
+  to {
+    stroke-dashoffset: -12;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .services-line-flow {
+    animation: none;
+  }
+}

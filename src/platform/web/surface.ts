@@ -47,8 +47,7 @@ export const PHONE_ENTRIES = {
   "footer:inbox": { phone: true, reason: "GitHub work items, threads and PR checks are carried." },
   "footer:automations": {
     phone: true,
-    reason:
-      "automations.list / runs / upsert / delete / runNow / updateRun are carried: list, save, delete and Run now; the desktop keeps scheduling.",
+    reason: "The page lists the engine's built-ins (Background jobs, Proxy, Auditor), read through the desktop's memory engine.",
   },
   "footer:explorer": { phone: true, reason: "files.list / files.read are carried." },
   "footer:changes": { phone: true, reason: "git.diff* / git.history are carried (its write actions are listed below)." },

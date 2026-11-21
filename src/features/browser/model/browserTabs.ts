@@ -353,4 +353,9 @@ export const browserTab = {
   view: (id: string, view: DeviceView) => invoke<void>("browser_tab_view", { id, view }),
   go: (id: string, action: BrowserAction) => invoke<void>("browser_tab_go", { id, action }),
   close: (id: string) => invoke<void>("browser_tab_close", { id }),
+  /**
+   * The page as it is drawn now, a PNG's base64 (`snapshot.rs` frozen_picture): what the tab's box shows while an overlay
+   * the page cannot share the box with hides it, so the box is never blank (`BrowserTabView.tsx`).
+   */
+  picture: (id: string) => invoke<string>("browser_tab_picture", { id }),
 };

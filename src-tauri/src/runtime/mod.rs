@@ -209,7 +209,7 @@ fn web_assets(app: AppHandle) -> web::Assets {
     })
 }
 
-/// Passes what the app emits to its window (terminal output, automation and
+/// Passes what the app emits to its window (terminal output and
 /// reminder changes) on to WebSocket subscribers, unchanged.
 fn forward_app_events<R: tauri::Runtime>(app: &AppHandle<R>, hub: Arc<events::Hub>) {
     use tauri::Listener;
@@ -488,13 +488,6 @@ mod tests {
                 }))
                 .unwrap();
             crate::session_store::upsert_session(&conn, &session).unwrap();
-            crate::automations::insert_sample(
-                &conn,
-                "web-check-automation",
-                "Morning summary",
-                &project.to_string_lossy().replace('\\', "/"),
-                now_millis() as i64,
-            );
             crate::notes::upsert_note(
                 &conn,
                 &crate::notes::NoteUpsert {

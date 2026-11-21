@@ -78,6 +78,8 @@ export async function openEngineProposal(
       ...(draft.settings.roles ? { roles: draft.settings.roles } : {}),
     },
     ...(draft.checkoutCwd ? { checkout_cwd: draft.checkoutCwd } : {}),
+    // The Drafting stage: the engine plans documents only (`orchestrationStage.ts`).
+    ...(draft.docsOnly ? { docs_only: true } : {}),
   });
   return {
     proposal: { ...draft, engine: { proposalId: opened.proposal_id, project: draft.cwd } },

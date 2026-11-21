@@ -90,6 +90,47 @@ function crossAxisStart(
   return start + (end - start) / 2 - length / 2;
 }
 
+/** A box in viewport coordinates. */
+export type AvoidBox = { left: number; top: number; right: number; bottom: number };
+
+/** The box `position` puts a popover of `size` in. */
+export function positionBox(position: PopoverPosition, size: Size, viewport: ViewportSize): AvoidBox {
+  const height = Math.min(size.height, position.maxHeight);
+  const top = position.top ?? viewport.height - (position.bottom ?? 0) - height;
+  return { left: position.left, top, right: position.left + position.width, bottom: top + height };
+}
+
+const overlaps = (a: AvoidBox, b: AvoidBox) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
+/** The sides to try after `preferred` when it lands on something: the opposite one, then across. */
+function otherSides(preferred: PopoverSide): PopoverSide[] {
+  const across: PopoverSide[] = preferred === "top" || preferred === "bottom" ? ["left", "right"] : ["top", "bottom"];
+  return [OPPOSITE[preferred], ...across];
+}
+
+/**
+ * [`placePopover`] that keeps clear of `avoid`: the boxes of native views, which sit above every HTML overlay, so a
+ * tooltip laid over one is hidden behind the page (the owner, 2026-11-20: the terminal's tooltips went behind the
+ * browser). The preferred side when it is clear; else the first other side that is (opposite, then across); else the
+ * preferred one, as there is nowhere better. Callers: `Popover.tsx` with `avoidNative`.
+ */
+export function placeAvoiding(
+  anchor: AnchorRect,
+  popover: Size,
+  viewport: ViewportSize,
+  options: PopoverOptions,
+  avoid: readonly AvoidBox[],
+): PopoverPosition {
+  const first = placePopover(anchor, popover, viewport, options);
+  const clear = (position: PopoverPosition) => !avoid.some((box) => overlaps(positionBox(position, popover, viewport), box));
+  if (avoid.length === 0 || clear(first)) return first;
+  for (const side of otherSides(options.side ?? "bottom")) {
+    const next = placePopover(anchor, popover, viewport, { ...options, side });
+    if (clear(next)) return next;
+  }
+  return first;
+}
+
 export function placePopover(
   anchor: AnchorRect,
   popover: Size,

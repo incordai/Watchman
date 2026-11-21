@@ -64,7 +64,8 @@ describe("the app waits for memory (engineGate.ts)", () => {
   it("settles only when every API has answered, and shows the real count until then", async () => {
     const g = gate([state({}), state({ waiting: ["/v1/memory/b"] }), state({ ready: true, waiting: [] })]);
     await flush();
-    expect(statusText()).toBe("Checking a, 1 of 3 ready");
+    // SPEC CHANGED (the owner, 2026-11-21): one line like code running, what is happening and which step of how many.
+    expect(statusText()).toBe("checking a… 5/6");
     // Every step is an equal share: the 3 start stages (behind it, no health check is
     // waiting) and the 3 APIs = 6 steps; 4 are done. SPEC CHANGED 2026-11-10 (found
     // 2026-11-11, when this file first ran on the Mac): `plain` answers an engine that lists
@@ -75,7 +76,7 @@ describe("the app waits for memory (engineGate.ts)", () => {
     expect(g.isSettled(), "two APIs still waiting").toBe(false);
 
     await g.next();
-    expect(statusText()).toBe("Checking b, 2 of 3 ready");
+    expect(statusText()).toBe("checking b… 6/6");
     expect(percentShown(), "5 of 6 steps").toBe("83%");
     expect(g.isSettled(), "one API still waiting").toBe(false);
 

@@ -244,6 +244,54 @@ describe("the page over the tab", () => {
     expect(host.querySelector("button[data-open-in-system]")).toBeNull();
   });
 
+  // The owner, 2026-11-20: the page went blank whenever a notification appeared. A page an overlay hides is drawn first
+  // and the box shows that picture, which the overlay can draw over; it goes back to the page when the overlay is gone.
+  it("shows the page's picture, never a blank box, while a dialog hides it", async () => {
+    const rect = (left: number, top: number, width: number, height: number) =>
+      ({ left, top, right: left + width, bottom: top + height, width, height, x: left, y: top }) as DOMRect;
+    const original = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      if (this.hasAttribute("data-test-dialog")) return rect(0, 0, 1000, 700);
+      if (this.matches("[data-browser-tab] > .relative")) return rect(0, 40, 800, 600);
+      return rect(0, 0, 0, 0);
+    };
+    const implementation = mocks.invoke.getMockImplementation();
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === "browser_capability") return { tabs: true, note: null };
+      if (command === "browser_tab_picture") return "AAAA";
+      return undefined;
+    });
+    const settle = () =>
+      act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 60));
+      });
+    const lastPlace = () => calls("browser_tab_place").at(-1);
+    try {
+      await render();
+      await settle();
+      expect(lastPlace()).toMatchObject({ visible: true });
+      expect(host.querySelector("[data-browser-frozen]")).toBeNull();
+
+      const dialog = document.body.appendChild(document.createElement("div"));
+      dialog.setAttribute("role", "dialog");
+      dialog.setAttribute("aria-modal", "true");
+      dialog.setAttribute("data-test-dialog", "");
+      await settle();
+      expect(calls("browser_tab_picture")).toEqual([{ id: "tab-1" }]);
+      expect(host.querySelector("[data-browser-frozen] img")?.getAttribute("src")).toBe("data:image/png;base64,AAAA");
+      expect(lastPlace()).toMatchObject({ visible: false });
+
+      dialog.remove();
+      await settle();
+      expect(host.querySelector("[data-browser-frozen]")).toBeNull();
+      expect(lastPlace()).toMatchObject({ visible: true });
+    } finally {
+      Element.prototype.getBoundingClientRect = original;
+      if (implementation) mocks.invoke.mockImplementation(implementation);
+      document.body.querySelectorAll("[data-test-dialog]").forEach((node) => node.remove());
+    }
+  });
+
   it("runs the bar's buttons in the page", async () => {
     await render();
     await act(async () => button("Back").click());

@@ -260,3 +260,92 @@ describe("taking the Orchestrator off", () => {
     expect(orchestratorPill()).not.toBeNull();
   });
 });
+
+/*
+ * THE ORCHESTRATOR'S STAGES (the owner, 2026-11-21): inside Orchestrator mode the owner may pick ONE stage (Planning,
+ * Research, Drafting) for the next message; no pick is Full. The composer sends the stage with the message, and is Full
+ * again after it.
+ */
+async function pickStage(job: string) {
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('[aria-label="Add files or choose a mode"]')!.click(),
+  );
+  const row = document.querySelector<HTMLButtonElement>(`[data-composer-plus] [data-orchestration-stage="${job}"]`);
+  expect(row, `the ${job} stage row`).not.toBeNull();
+  await act(async () => row!.click());
+}
+
+describe("the Orchestrator's stages in the composer", () => {
+  // Fails if the three stages are not offered beside the Orchestrator, or Full is not what a plain message is.
+  it("offers Planning, Research and Drafting, and a plain message is still Full", async () => {
+    await show({ initialDraft: "x" });
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('[aria-label="Add files or choose a mode"]')!.click(),
+    );
+    const stages = [...document.querySelectorAll("[data-composer-plus] [data-orchestration-stage]")].map((row) =>
+      row.getAttribute("data-orchestration-stage"),
+    );
+    expect(stages).toEqual(["planning", "research", "drafting"]);
+    await act(async () => document.querySelector<HTMLButtonElement>("[data-composer-plus] [data-orchestration-stage]")!.click());
+    // Planning was just picked; the pill's X goes back to Full, so the plain message below is Full.
+    await act(async () => (container.querySelector('[aria-label="Back to the full Orchestrator mode"]') as HTMLButtonElement).click());
+    await send();
+    expect(sent[0]!.options).toEqual({ origin: "owner", intent: "orchestrate", modeDefault: true });
+  });
+
+  // Fails if Drafting does not send its stage and the documents-only request, or leaves the stage on after the send.
+  it("Drafting is sent with the documents-only request, for one message", async () => {
+    await show({ initialDraft: "the PRD and the architecture" });
+    await pickStage("drafting");
+    expect(container.textContent).toContain("Orchestrator · Drafting");
+    await send();
+    expect(sent[0]!.options).toMatchObject({ origin: "owner", intent: "orchestrate", orchestrationStage: "drafting" });
+    expect(sent[0]!.options?.modeDefault).toBeUndefined();
+    expect(sent[0]!.options?.agentPrompt).toContain("DOCUMENTS ONLY: the PRD and the architecture");
+    // Full again: the pill says so and the next message is the default Orchestrator's.
+    expect(container.textContent).not.toContain("Orchestrator · Drafting");
+    expect(orchestratorPill()).not.toBeNull();
+    await type("next");
+    await send();
+    expect(sent[1]!.options).toEqual({ origin: "owner", intent: "orchestrate", modeDefault: true });
+  });
+
+  // Fails if Planning or Research carry anything but their stage (the proxy's own words are built where they are sent).
+  it.each(["planning", "research"])("%s is sent as the stage alone", async (job) => {
+    await show({ initialDraft: "a question" });
+    await pickStage(job);
+    await send();
+    expect(sent[0]!.options).toEqual({ origin: "owner", intent: "orchestrate", orchestrationStage: job });
+  });
+
+  // Fails if the pill's X turns the Orchestrator off instead of going back to Full when a stage is picked.
+  it("the pill's X goes back to Full; a second X turns the mode off", async () => {
+    await show({ initialDraft: "x" });
+    await pickStage("research");
+    const back = container.querySelector<HTMLButtonElement>('[aria-label="Back to the full Orchestrator mode"]')!;
+    await act(async () => back.click());
+    expect(orchestratorPill()).not.toBeNull();
+    expect(container.textContent).not.toContain("Orchestrator · Research");
+    await act(async () => (orchestratorPill() as HTMLButtonElement).click());
+    expect(orchestratorPill()).toBeNull();
+  });
+
+  // Fails if a stage survives picking Plan: Plan is its own mode, for its own message.
+  it("is dropped when another mode is picked for the message", async () => {
+    await show({ initialDraft: "x" });
+    await pickStage("drafting");
+    await pickMode("Plan mode");
+    await send();
+    expect(sent[0]!.options).toEqual({ origin: "owner", intent: "plan" });
+  });
+
+  // Fails if the stage is kept when the session is shown again.
+  it("is Full again when the session is shown again", async () => {
+    await show({ sessionId: "s-1", enabled: true });
+    await pickStage("planning");
+    expect(container.textContent).toContain("Orchestrator · Planning");
+    await show({ sessionId: "s-1", enabled: false });
+    await show({ sessionId: "s-1", enabled: true });
+    expect(container.textContent).not.toContain("Orchestrator · Planning");
+  });
+});

@@ -67,10 +67,19 @@ async function promptOnce(input: CopilotTextInput): Promise<string> {
       void refuse(acp, id, method, params);
     },
   });
+  // What Copilot says on stderr, so a process that dies at once says why instead of "exited".
+  const stderr: string[] = [];
   watchChild(
     TEXT_CHILD_ID,
     (line) => acp.pushLine(line),
-    () => acp.close(new Error("GitHub Copilot's text prompt exited")),
+    (code) => {
+      const said = stderr.slice(-3).join(" ").trim();
+      acp.close(new Error(`GitHub Copilot exited (${code ?? "no code"}) before it answered${said ? `: ${said}` : "."}`));
+    },
+    (line) => {
+      if (line.trim()) stderr.push(line.trim());
+      if (stderr.length > 20) stderr.shift();
+    },
   );
   let sessionId = "";
   const abort = abortTextPromptRace(input.signal, () => acp.notify("session/cancel", { sessionId }));

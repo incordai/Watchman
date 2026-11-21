@@ -92,9 +92,10 @@ export function btwLogLine(sessionId: string): { event: string; detail: string }
 }
 
 /** The `session.submit` line `useSubmitSession.ts` writes once per submit (`shared/appLog.ts`). */
-export function submitLogLine(sessionId: string, mode: SubmitMode): { event: string; detail: string } {
+export function submitLogLine(sessionId: string, mode: SubmitMode, stage?: string): { event: string; detail: string } {
   return {
     event: "session.submit",
-    detail: `session=${sessionId} mode=${mode.intent} reason=${mode.reason}`,
+    // `stage=` only when the owner picked an Orchestrator stage for this message (`orchestrationStage.ts`).
+    detail: `session=${sessionId} mode=${mode.intent} reason=${mode.reason}${stage ? ` stage=${stage}` : ""}`,
   };
 }

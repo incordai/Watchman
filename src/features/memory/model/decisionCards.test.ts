@@ -112,6 +112,13 @@ describe("the card's kind and expiry", () => {
     expect(cardKind({ source: "continuation", questions: [question("Pick")] })).toBe("Agent asks");
   });
 
+  // The proxy's own question is never "the agent's question" and the proxy never reviews it first.
+  it("names the proxy's question, with or without choices, and leaves it to the owner", () => {
+    expect(cardKind({ source: "proxy-ask", questions: [] })).toBe("Proxy asks you");
+    expect(cardKind({ source: "proxy-ask", questions: [question("Who?")] })).toBe("Proxy asks you");
+    expect(cardMove({ source: "proxy-ask", proxyReviewed: false, round: 0 }, true)).toBe("owner");
+  });
+
   const times = (expiresAt: number, waitUntil: number | null = null, createdAt = 100) => ({
     createdAt,
     expiresAt,

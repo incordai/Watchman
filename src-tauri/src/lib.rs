@@ -11,7 +11,6 @@ mod app_log;
 mod agents_live;
 mod agents_live_codex;
 mod autostart;
-mod automations;
 mod azure_devops;
 mod background_work;
 mod browser;
@@ -93,6 +92,7 @@ mod shutdown_guard;
 pub mod single_app;
 mod chats_live;
 mod social_login;
+mod software;
 mod terminal_agents;
 mod terminal_history;
 #[cfg(test)]
@@ -552,16 +552,6 @@ pub fn run() {
             reminders::reminder_take_open,
             reminders::reminder_register_window,
             reminders::reminder_open,
-            automations::automations_list,
-            automations::automations_upsert,
-            automations::automations_delete,
-            automations::automation_runs_list,
-            automations::automation_runs_recover,
-            automations::automation_run_now,
-            automations::automation_runs_claim_device,
-            automations::automations_claim_due,
-            automations::automations_claim_event,
-            automations::automation_run_update,
             external_editor::list_external_editors,
             external_editor::open_in_external_editor,
             fs::resolve_project_location,
@@ -654,6 +644,8 @@ pub fn run() {
             browser::agent::browser_agent_navigate,
             browser::agent::browser_agent_pick,
             browser::snapshot::browser_agent_snapshot,
+            browser::snapshot::browser_tab_picture,
+            browser::devices::browser_devices,
             browser::snapshot::browser_agent_watch,
             browser::look::browser_agent_look,
             browser::page_tools::browser_agent_wait,
@@ -903,6 +895,7 @@ pub fn run() {
             chat_background::remove_project_chat_background,
             chat_workspace::chat_workspace_dir,
             terminal_agents::terminal_agents_list,
+            software::software_status,
             terminal_history::terminal_history_load,
             terminal_history::terminal_history_save,
             terminal_history::terminal_history_retain,

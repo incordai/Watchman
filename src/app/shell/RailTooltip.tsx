@@ -111,6 +111,7 @@ export function useRailTooltip(): {
       side="right"
       align="center"
       layer={LAYER.tooltip}
+      avoidNative
       gap={8}
       constrainHeight={false}
       role="tooltip"

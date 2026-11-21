@@ -14,7 +14,7 @@
  * `webTool.ts` searches, `integrations/harness/core/registry.ts`
  * runHarnessTextPrompt, `chatPrompt.ts` buildChatPrompt / plainChatTurns.
  * Sibling: a coding session's turn (`features/sessions`), which runs its own
- * research through `researchForTurn`.
+ * research through the proxy (`memory/model/proxyResearch.ts` proxyResearchForTurn).
  */
 import { runHarnessTextPrompt } from "../../../integrations/harness/core/registry";
 import type { HarnessEvent } from "../../../integrations/harness/core/types";
@@ -56,6 +56,32 @@ import { WEB_TOOL_RULES, mayBeSearchRequest, runSearches, searchRequests } from 
 import type { ExplainMeta } from "../../explain/model/explainTool";
 
 export const REPLY_TIMEOUT_MS = 180_000;
+
+/** One line of a failure, as the log keeps it: no line breaks, bounded. */
+const oneLine = (text: string, max = 400) => text.replace(/\s+/g, " ").trim().slice(0, max);
+
+/**
+ * What the owner reads when a chat reply fails, in plain words, never the bare error: which CLI, why, and what to
+ * check. A reply the CLI never answered (nothing in the log before, the owner, 2026-11-20: Codex and agy "do
+ * nothing" on the Chat page) is said as that. Called by `ChatPage.tsx` send.
+ */
+export function chatFailure(harness: ChatHarness, reason: unknown): { title: string; detail: string } {
+  const name = HARNESS_TITLE[harness];
+  const why = oneLine(reasonText(reason)) || "no reason was given";
+  const notFound = /not found|isn't available|is not connected|unavailable/i.test(why);
+  const timedOut = /timed out|did not answer/i.test(why);
+  const advice = notFound
+    ? `Install ${name} (Settings › Providers shows where), then try again.`
+    : timedOut
+      ? `${name} did not answer in time. Check that it is signed in (Settings › Providers), then try again.`
+      : `Check that ${name} is installed and signed in (Settings › Providers), then try again.`;
+  return { title: `${name} couldn't answer`, detail: `${why}\n${advice}` };
+}
+
+/** `chat.<cli> error=…` in watchman.log: a chat failure is never silent (the owner, 2026-11-20). */
+export function logChatFailure(harness: ChatHarness, reason: unknown): void {
+  appLog(`chat.${harness}`, `error=${oneLine(reasonText(reason))}`);
+}
 /** How much of the conversation the research planner sees. */
 const RESEARCH_CONTEXT_CHARS = 4_000;
 /** Recall is a nicety: a slow memory engine must not hold up the answer. */
@@ -233,6 +259,9 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
   const ask = async (prompt: string, holdSearch: boolean, messages = plainTurns): Promise<string> => {
     const meter = new MetricsMeter();
     turn.streamed = "";
+    const startedAt = Date.now();
+    // The reply's two ends in the log, so a CLI that starts and never answers shows as a start with no end.
+    appLog(`chat.${harness}`, `start model=${nativeModelId(model) || "default"}`);
     try {
       const answer = await runHarnessTextPrompt({
         harness,
@@ -264,6 +293,7 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
           }
         },
       });
+      appLog(`chat.${harness}`, `done ms=${Date.now() - startedAt} chars=${(answer.trim() ? answer : turn.streamed).length}`);
       return answer.trim() ? answer : turn.streamed;
     } finally {
       turn.answerMetrics = meter.total;
@@ -316,7 +346,7 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
 /**
  * Research's findings for `req`, as the prompt's block. A failed search costs
  * the findings, not the reply: answered without them, as a coding turn does
- * (research `researchForTurn`). A stop is passed on.
+ * (a session's Research does the same: `proxyResearchForTurn`). A stop is passed on.
  */
 async function researchFindings(
   req: ReplyRequest,

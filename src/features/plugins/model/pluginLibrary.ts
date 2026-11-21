@@ -144,7 +144,7 @@ export function reportPluginHealth(health: readonly PluginHealth[]): void {
 }
 
 /**
- * Asked on the app's background tick (`app/hooks/useAutomationRuns.ts`): the
+ * Asked on the app's background tick (`app/hooks/useBackgroundTick.ts`): the
  * backend updates, checks and repairs the plugins when a run is due (at launch,
  * then every six hours) and answers null at once otherwise. Failed updates stay
  * quiet, as the launch harness check does; a failed repair is a card.

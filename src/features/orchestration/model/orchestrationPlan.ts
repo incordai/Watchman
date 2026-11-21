@@ -99,6 +99,12 @@ export type OrchestrationProposal = {
    */
   explanation?: string;
   tasks: ProposedTask[];
+  /**
+   * A documents-only card (the Drafting stage, `orchestrationStage.ts`): every task writes a project document, none
+   * touches code, and the run ends after them without building a milestone. The engine plans it that way and refuses
+   * a card that does not follow it (`plan.rs` `docs_only_violation`).
+   */
+  docsOnly?: boolean;
   error?: string;
   /** The last of an invalid card's answer, shown with its error. */
   response?: string;

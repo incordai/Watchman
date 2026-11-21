@@ -73,7 +73,6 @@ export type SessionSummary = {
   pinned?: boolean;
   draft?: boolean;
   linkedWorkItem?: LinkedWorkItem;
-  automationId?: string;
 };
 
 type SessionRecord = {
@@ -94,7 +93,6 @@ type SessionRecord = {
   worktreeCwd?: string | null;
   worktreeRemoved?: boolean;
   linkedWorkItem?: LinkedWorkItem | null;
-  automationId?: string | null;
   memoryLink?: SessionMemoryLink | null;
   /** Sent to a device in part: how many older blocks were left out (`session_pages.rs`). */
   olderBlocks?: number;
@@ -119,7 +117,6 @@ type SessionUpsertPayload = {
   worktreeCwd?: string;
   worktreeRemoved?: boolean;
   linkedWorkItem?: LinkedWorkItem;
-  automationId?: string;
   memoryLink?: SessionMemoryLink;
   /** The device holds the session in part: the desktop puts these older blocks back on save. */
   olderBlocks?: number;
@@ -171,9 +168,6 @@ function persistableMeta(
     ...(session.worktreeCwd ? { worktreeCwd: session.worktreeCwd } : {}),
     ...(session.worktreeRemoved ? { worktreeRemoved: true } : {}),
     ...(linkedWorkItem ? { linkedWorkItem } : {}),
-    ...(session.automationId && isPersistableId(session.automationId)
-      ? { automationId: session.automationId }
-      : {}),
     ...(memoryLink ? { memoryLink } : {}),
     ...(session.olderBlocks ? { olderBlocks: session.olderBlocks } : {}),
   };
@@ -1307,10 +1301,6 @@ function normalizeSummary(summary: SessionSummary): SessionSummary {
     pinned: summary.pinned || undefined,
     draft: summary.draft || undefined,
     linkedWorkItem,
-    ...(typeof summary.automationId === "string" &&
-    isPersistableId(summary.automationId)
-      ? { automationId: summary.automationId }
-      : {}),
   };
 }
 
@@ -1354,9 +1344,6 @@ function recordToSession(record: SessionRecord): Session {
     ...(record.worktreeCwd ? { worktreeCwd: record.worktreeCwd } : {}),
     ...(record.worktreeRemoved ? { worktreeRemoved: true } : {}),
     ...(linkedWorkItem ? { linkedWorkItem } : {}),
-    ...(record.automationId && isPersistableId(record.automationId)
-      ? { automationId: record.automationId }
-      : {}),
     ...(memoryLink ? { memoryLink } : {}),
     ...(record.olderBlocks ? { olderBlocks: record.olderBlocks } : {}),
     ...(contextFromRecord(record) ?? {}),

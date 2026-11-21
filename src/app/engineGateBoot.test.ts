@@ -78,15 +78,16 @@ describe("the engine's own steps are steps of the ring", () => {
   });
 
   it("names the engine's step in the engine's words, with the seconds really spent in it", () => {
+    // SPEC CHANGED (the owner, 2026-11-21): one line, "what… step/steps"; 2 stages + 2 engine steps done = step 5 of 20.
     expect(loadingText(apis(0), starting, 0, null, false, boot(3, 7, "Loading the search model"))).toBe(
-      "Starting the memory engine: Loading the search model, step 3 of 7",
+      "starting the memory engine: loading the search model… 5/20",
     );
     expect(loadingText(apis(0), starting, 12, null, false, boot(3, 7, "Loading the search model"))).toBe(
-      "Starting the memory engine: Loading the search model, step 3 of 7 (12 s)",
+      "starting the memory engine: loading the search model… 5/20 (12 s)",
     );
     expect(currentStep(apis(0), starting, null, boot(3))).toBe("start");
-    // Without the engine's words it says what it always said.
-    expect(loadingText(apis(0), starting, 0, null, false, null)).toBe("Starting the memory engine and opening its stores");
+    // Without the engine's words it says what it always said: 2 stages done of 14 steps.
+    expect(loadingText(apis(0), starting, 0, null, false, null)).toBe("starting the memory engine and opening its stores… 3/14");
   });
 
   it("reads the engine's file, and nothing it can't use", () => {
@@ -152,11 +153,12 @@ describe("the ring moves with the engine's steps while nothing else answers", ()
     // 20 steps (2 + 7 + 6 + 5 models counted while unknown): step n of the engine is (2 + n - 1) shares.
     expect(percents).toEqual([10, 15, 20, 20, 25]);
     expect(g.shown.map((s) => s.text)).toEqual([
-      "Starting the memory engine: Claiming the engine's port, step 1 of 7",
-      "Starting the memory engine: Opening the global stores, step 2 of 7",
-      "Starting the memory engine: Loading the search model, step 3 of 7",
-      "Starting the memory engine: Loading the search model, step 3 of 7 (7 s)",
-      "Starting the memory engine: Setting up the speech, voice, text and language services, step 4 of 7",
+      // SPEC CHANGED (the owner, 2026-11-21): one line "what… step/steps"; engine step n is step n + 2 of 20.
+      "starting the memory engine: claiming the engine's port… 3/20",
+      "starting the memory engine: opening the global stores… 4/20",
+      "starting the memory engine: loading the search model… 5/20",
+      "starting the memory engine: loading the search model… 5/20 (7 s)",
+      "starting the memory engine: setting up the speech, voice, text and language services… 6/20",
     ]);
   });
 
@@ -180,7 +182,7 @@ describe("the ring moves with the engine's steps while nothing else answers", ()
       { ready: apis(6), boot: null, models: inPlace },
     ]);
     await flush();
-    expect(statusText()).toBe("Starting the memory engine and opening its stores");
+    expect(statusText()).toBe("starting the memory engine and opening its stores… 3/14");
     expect(percentShown()).toBe(Math.floor((2 / 14) * 100));
     await g.next();
     await g.done;

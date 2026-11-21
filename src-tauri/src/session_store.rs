@@ -178,6 +178,9 @@ pub struct SessionUpsert {
     pub worktree_removed: bool,
     #[serde(default)]
     pub linked_work_item: Option<Value>,
+    /// Legacy: the automation that started the session, written before the user-made automations were removed
+    /// (2026-11-20). The window no longer sends it; the column stays (it is part of the listing's covering
+    /// index) and an old row keeps the value until the session is saved again.
     #[serde(default)]
     pub automation_id: Option<String>,
     /// The session's link to Incord memory: its project and the topics it is
@@ -1082,10 +1085,90 @@ pub(crate) fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     )?;
     crate::notes::ensure_notes_table(conn)?;
     crate::reminders::ensure_table(conn)?;
-    crate::automations::ensure_tables(conn)?;
+    retire_automations(conn)?;
     crate::session_events::ensure_tables(conn)?;
     ensure_orchestration_history(conn)?;
     Ok(())
+}
+
+/// The table that keeps what the removed user-made automations held (owner decision, 2026-11-20: the
+/// Automations page keeps only the engine's built-ins). One row per automation, run and event claim:
+/// `kind` says which, `parent_id` is the automation a run or claim belonged to, `body` is the row's JSON as
+/// it was stored. Nothing reads it; it is there so no user data is lost, and can be dropped by hand.
+const REMOVED_AUTOMATIONS_BACKUP: &str = "removed_automations_backup";
+
+/// Retires the three tables the removed `automations.rs` kept (`automations`, `automation_runs`,
+/// `automation_event_claims`): copies every row into [`REMOVED_AUTOMATIONS_BACKUP`], then drops them, in one
+/// transaction, so a failed copy leaves the tables as they were. Runs on every open (called by `migrate`)
+/// and does nothing once the tables are gone, so a database that never had them stays as it is. Sessions an
+/// automation started keep their rows, and their `automation_id` column, as ordinary sessions.
+fn retire_automations(conn: &Connection) -> rusqlite::Result<()> {
+    let has_table = |name: &str| -> rusqlite::Result<bool> {
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+            params![name],
+            |row| row.get(0),
+        )
+    };
+    let (automations, runs, claims) = (
+        has_table("automations")?,
+        has_table("automation_runs")?,
+        has_table("automation_event_claims")?,
+    );
+    if !(automations || runs || claims) {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(&format!(
+        "CREATE TABLE IF NOT EXISTS {REMOVED_AUTOMATIONS_BACKUP} (
+           kind TEXT NOT NULL,
+           id TEXT NOT NULL,
+           parent_id TEXT NOT NULL DEFAULT '',
+           created_at INTEGER NOT NULL,
+           body TEXT NOT NULL,
+           copied_at INTEGER NOT NULL,
+           PRIMARY KEY (kind, id, parent_id)
+         );"
+    ))?;
+    let copied_at = now_millis();
+    if automations {
+        tx.execute(
+            &format!(
+                "INSERT OR IGNORE INTO {REMOVED_AUTOMATIONS_BACKUP}
+                   (kind, id, parent_id, created_at, body, copied_at)
+                 SELECT 'automation', id, '', updated_at, definition_json, ?1 FROM automations"
+            ),
+            params![copied_at],
+        )?;
+    }
+    if runs {
+        tx.execute(
+            &format!(
+                "INSERT OR IGNORE INTO {REMOVED_AUTOMATIONS_BACKUP}
+                   (kind, id, parent_id, created_at, body, copied_at)
+                 SELECT 'run', id, automation_id, created_at, run_json, ?1 FROM automation_runs"
+            ),
+            params![copied_at],
+        )?;
+    }
+    if claims {
+        tx.execute(
+            &format!(
+                "INSERT OR IGNORE INTO {REMOVED_AUTOMATIONS_BACKUP}
+                   (kind, id, parent_id, created_at, body, copied_at)
+                 SELECT 'event_claim', event_key, automation_id, created_at, '', ?1
+                 FROM automation_event_claims"
+            ),
+            params![copied_at],
+        )?;
+    }
+    // Children first: they reference `automations` with ON DELETE CASCADE.
+    tx.execute_batch(
+        "DROP TABLE IF EXISTS automation_event_claims;
+         DROP TABLE IF EXISTS automation_runs;
+         DROP TABLE IF EXISTS automations;",
+    )?;
+    tx.commit()
 }
 
 fn ensure_orchestration_history(conn: &Connection) -> rusqlite::Result<()> {
@@ -2639,6 +2722,83 @@ mod tests {
         assert_eq!(listed[0].automation_id.as_deref(), Some("automation-id"));
         let stored = get_session(&conn, "s1").unwrap().unwrap();
         assert_eq!(stored.automation_id.as_deref(), Some("automation-id"));
+    }
+
+    fn table_exists(conn: &Connection, name: &str) -> bool {
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+            params![name],
+            |row| row.get(0),
+        )
+        .unwrap()
+    }
+
+    // Fails if the removed automations' rows are dropped without a copy, if the copy loses a run or a claim,
+    // or if a second open (or a database that never had the tables) is touched.
+    #[test]
+    fn the_removed_automations_are_backed_up_before_their_tables_go() {
+        let store = SessionStore::open_in_memory().unwrap();
+        let conn = store.conn.lock().unwrap();
+        assert!(!table_exists(&conn, "automations"), "a new database never has them");
+        assert!(!table_exists(&conn, REMOVED_AUTOMATIONS_BACKUP), "and keeps no backup of nothing");
+
+        // The tables as the removed `automations.rs` created them, with a user's rows.
+        conn.execute_batch(
+            "CREATE TABLE automations (
+               id TEXT PRIMARY KEY, definition_json TEXT NOT NULL, enabled INTEGER NOT NULL,
+               next_run_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+             );
+             CREATE TABLE automation_runs (
+               id TEXT PRIMARY KEY,
+               automation_id TEXT NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
+               created_at INTEGER NOT NULL, run_json TEXT NOT NULL
+             );
+             CREATE TABLE automation_event_claims (
+               automation_id TEXT NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
+               event_key TEXT NOT NULL, created_at INTEGER NOT NULL,
+               PRIMARY KEY (automation_id, event_key)
+             );
+             INSERT INTO automations VALUES ('a-1', '{\"name\":\"Nightly tests\"}', 1, 5, 7);
+             INSERT INTO automations VALUES ('a-2', '{\"name\":\"Summary\"}', 0, 6, 8);
+             INSERT INTO automation_runs VALUES ('r-1', 'a-1', 10, '{\"status\":\"succeeded\"}');
+             INSERT INTO automation_runs VALUES ('r-2', 'a-1', 11, '{\"status\":\"failed\"}');
+             INSERT INTO automation_event_claims VALUES ('a-1', 'session-finished:s1', 12);",
+        )
+        .unwrap();
+
+        migrate(&conn).unwrap();
+
+        for gone in ["automations", "automation_runs", "automation_event_claims"] {
+            assert!(!table_exists(&conn, gone), "{gone} should be dropped");
+        }
+        let rows: Vec<(String, String, String, i64, String)> = conn
+            .prepare(&format!(
+                "SELECT kind, id, parent_id, created_at, body FROM {REMOVED_AUTOMATIONS_BACKUP}
+                 ORDER BY kind, id"
+            ))
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let text = |a: &str, b: &str, c: &str, d: i64, e: &str| (a.to_string(), b.to_string(), c.to_string(), d, e.to_string());
+        assert_eq!(
+            rows,
+            vec![
+                text("automation", "a-1", "", 7, r#"{"name":"Nightly tests"}"#),
+                text("automation", "a-2", "", 8, r#"{"name":"Summary"}"#),
+                text("event_claim", "session-finished:s1", "a-1", 12, ""),
+                text("run", "r-1", "a-1", 10, r#"{"status":"succeeded"}"#),
+                text("run", "r-2", "a-1", 11, r#"{"status":"failed"}"#),
+            ]
+        );
+
+        // Opened again: nothing to retire, and the backup is left as it is.
+        migrate(&conn).unwrap();
+        let kept: i64 = conn
+            .query_row(&format!("SELECT COUNT(*) FROM {REMOVED_AUTOMATIONS_BACKUP}"), [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(kept, 5);
     }
 
     #[test]

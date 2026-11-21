@@ -164,6 +164,11 @@ impl Program {
 /// which runs the agent on Unix so the agent gets the same environment
 /// (API keys exported in `.zshrc`, say) a shell tab would.
 pub fn launch(id: &str, shell: (String, Vec<String>)) -> Result<Program, String> {
+    // `install-<software>`: Settings › Services' Install button (`software.rs`). What runs is that software's own install
+    // command from a fixed table, in a shell that stays open; software that is already installed opens a plain shell.
+    if let Some(software) = id.strip_prefix(crate::software::INSTALL_PREFIX) {
+        return crate::software::launch_installer(software, shell);
+    }
     let agent = find(id).ok_or_else(|| format!("{id} is not an agent Watchman can start."))?;
     let binary = locate(agent).ok_or_else(|| {
         format!(

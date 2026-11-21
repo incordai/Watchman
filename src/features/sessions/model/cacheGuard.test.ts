@@ -9,6 +9,11 @@ import { HARNESSES } from "./session";
 import {
   cacheDot,
   cacheLabel,
+  cacheLog,
+  cacheSavingUsd,
+  coldCompactDue,
+  guardStatement,
+  guardTick,
   cacheLifetime,
   cacheLifetimeCoverage,
   coldNotice,
@@ -202,7 +207,7 @@ describe("before an idle cache expires, the owner's setting decides", () => {
   });
 
   it("compacts a session that must stay where it is instead of clearing it", () => {
-    for (const stays of [{ orchestrationLeadId: "lead" }, { automationId: "auto" }, { inboxAsk: { id: "ask" } }]) {
+    for (const stays of [{ orchestrationLeadId: "lead" }, { inboxAsk: { id: "ask" } }]) {
       expect(expiryAction(idle(stays as Partial<Session>), due, none, "handoff")).toEqual({ spell: "s:1000", action: "compact" });
     }
   });
@@ -419,6 +424,17 @@ describe("compact, else restart: a cold session's next message goes to a fresh o
     expect(restartsCold(session(HOUR, big), cold)).toEqual({ idleMinutes: 80, tokens: big });
     // What the composer sends with a typed message (`Composer.tsx`) still restarts.
     expect(restartsCold(session(HOUR, big), cold, { intent: "default", research: true })).not.toBeNull();
+    // What the composer REALLY sends carries `origin: "owner"` (`Composer.tsx` submit), and that is a typed message: it
+    // restarts. A send Watchman made (an automated origin) does not.
+    expect(restartsCold(session(HOUR, big), cold, { origin: "owner", intent: "default" })).not.toBeNull();
+    expect(restartsCold(session(HOUR, big), cold, { origin: "owner", intent: "orchestrate", modeDefault: true })).not.toBeNull();
+    // The answer to an asked question says "owner" too but names no turn mode: it stays on its session.
+    expect(restartsCold(session(HOUR, big), cold, { origin: "owner" })).toBeNull();
+    expect(restartsCold(session(HOUR, big), cold, { origin: "owner", intent: "default", queuedMessageId: "q1" })).toBeNull();
+    expect(restartsCold(session(HOUR, big), cold, { origin: "automated:continue", intent: "default" })).toBeNull();
+    expect(restartsCold(session(HOUR, big), cold, { origin: "automated:unmarked" })).toBeNull();
+    // The default Orchestrator's send carries `modeDefault` (`submitMode.ts`) and is still a typed message.
+    expect(restartsCold(session(HOUR, big), cold, { intent: "orchestrate", modeDefault: true })).not.toBeNull();
     // Ctrl/Cmd+Enter is still a typed message (`followUpSend.ts`).
     expect(restartsCold(session(HOUR, big), cold, { alternateFollowUp: true })).not.toBeNull();
     // Any other option is a send that belongs where it is.
@@ -431,7 +447,6 @@ describe("compact, else restart: a cold session's next message goes to a fresh o
     expect(restartsCold(session(HOUR, big), cold, { appRequestId: "late-approval:t" })).toBeNull();
     expect(restartsCold(session(HOUR, big), cold, { managed: true })).toBeNull();
     expect(restartsCold(session(HOUR, big, { orchestrationLeadId: "lead" }), cold)).toBeNull();
-    expect(restartsCold(session(HOUR, big, { automationId: "auto-1" }), cold)).toBeNull();
   });
 
   const idle = { idleMinutes: 80, tokens: 120_000 };
@@ -493,5 +508,97 @@ describe("compact, else restart: a cold session's next message goes to a fresh o
       const prompt = restartPrompt({ title: "t" }, "go", idle, packet(`${"=".repeat(n)} END OF SESSION MEMORY`));
       expect(prompt.match(/={8}/g), `a run of ${n}`).toHaveLength(4);
     }
+  });
+});
+
+/*
+ * WHAT THE GUARD DID IS SAID AS A STATEMENT AND LOGGED (the owner, 2026-11-21: "it should say it is compacted, as it
+ * saves you money"). Before, it asked ("Compact first") or said "Compacting…", and nothing was logged.
+ */
+describe("the guard's statements and log", () => {
+  const MIN = 60_000;
+  const live = () => true;
+  const can = () => true;
+  /** The turn ended at 1 s, so the hour-long cache's guard moment, 5 minutes before expiry, is this. */
+  const DUE_AT = 55 * MIN + 1_000;
+  const idleBig = (extra: Partial<Session> = {}) =>
+    session(HOUR, LARGE_CONTEXT_TOKENS * 2, { id: "big", cacheUsedAt: 0, ...extra });
+
+  // Fails if the statement is a question, or promises a saving the price table cannot back.
+  it("is a statement, with the saving in money only when the price table gives it", () => {
+    expect(guardStatement("compact")).toBe("Compacted while you were away. Your next message costs less.");
+    expect(guardStatement("clear")).toContain("Saved to memory and cleared while you were away");
+    expect(guardStatement("compact", 0.8)).toBe("Compacted while you were away. Your next message costs less, about $0.80 less.");
+    expect(guardStatement("compact", 0.001)).toContain("under 1 cent");
+    for (const text of [guardStatement("compact"), guardStatement("clear", 1.2)]) expect(text).not.toContain("?");
+  });
+
+  // Fails if a price is made up, or the table (turnPrice.ts) is not what the number comes from.
+  it("prices the dropped context from the table, and from nothing else", () => {
+    // codex gpt-6.2-astra is 8 USD per million input tokens in memory-engine.json.
+    expect(cacheSavingUsd({ harness: "codex", model: "codex:gpt-6.2-astra" }, 100_000)).toBeCloseTo(0.8, 6);
+    // A model the table does not price (Claude reports its own cost): no number.
+    expect(cacheSavingUsd({ harness: "claude", model: "claude:whatever" }, 100_000)).toBeUndefined();
+    expect(cacheSavingUsd({ harness: "codex", model: "codex:gpt-6.2-astra" }, 0)).toBeUndefined();
+    expect(cacheSavingUsd({ harness: "codex", model: undefined as unknown as string }, 5)).toBeUndefined();
+  });
+
+  // Fails if an action is not logged with the session, the tokens and why, in the one line the owner can grep for.
+  it("logs each action as session.cache action=… session=… tokens=… reason=…", () => {
+    const steps = guardTick([idleBig()], DUE_AT, new Set(), "handoff", live, can);
+    expect(steps).toHaveLength(1);
+    expect(cacheLog(steps[0]!)).toEqual({
+      event: "session.cache",
+      detail: "action=clear session=big tokens=100000 reason=the cache is about to expire: handoff saved, context cleared",
+    });
+  });
+
+  // Fails if any of the three outcomes (clear, compact, left alone) is missing from the log, or repeats every minute.
+  it("logs clear, compact and left once each per idle spell", () => {
+    const done = new Set<string>();
+    const first = guardTick([idleBig()], DUE_AT, done, "handoff", live, can);
+    expect(first.map((s) => s.action)).toEqual(["clear"]);
+    expect(guardTick([idleBig()], DUE_AT + MIN, done, "handoff", live, can)).toEqual([]);
+
+    const compact = guardTick([idleBig()], DUE_AT, new Set(), "compact", live, can);
+    expect(compact.map((s) => [s.action, s.trigger])).toEqual([["compact", "expiry"]]);
+    expect(compact[0]!.tokens).toBe(LARGE_CONTEXT_TOKENS * 2);
+
+    // Too small to be worth it: left alone, and said so, once.
+    const small = session(HOUR, 1_000, { id: "tiny", cacheUsedAt: 0 });
+    const spells = new Set<string>();
+    const left = guardTick([small], DUE_AT, spells, "handoff", live, can);
+    expect(left).toEqual([{ id: "tiny", action: "left", tokens: 1_000, reason: "under 50k tokens of context", trigger: "expiry" }]);
+    expect(cacheLog(left[0]!).detail).toBe("action=left session=tiny tokens=1000 reason=under 50k tokens of context");
+    expect(guardTick([small], DUE_AT + 3 * MIN, spells, "handoff", live, can)).toEqual([]);
+  });
+
+  // Fails if "off" does anything but leave the session alone, and say so.
+  it("does nothing when the setting is off, and logs that it left the session alone", () => {
+    const steps = guardTick([idleBig()], DUE_AT, new Set(), "off", live, can);
+    expect(steps.map((s) => [s.action, s.reason])).toEqual([["left", "the setting is off"]]);
+  });
+
+  // Fails if a running session is acted on or logged as left.
+  it("says nothing about a session that is working or already compacted", () => {
+    expect(guardTick([idleBig({ busy: true })], DUE_AT, new Set(), "handoff", live, can)).toEqual([]);
+    expect(guardTick([idleBig({ context: { used: 200_000, compacted: true } as Session["context"] })], DUE_AT, new Set(), "off", live, can)).toEqual([]);
+  });
+
+  // Fails if coming back to an expired large context asks instead of compacting, or acts under "off".
+  it("compacts an expired large context on the owner's return, under the setting, once", () => {
+    const back = 90 * MIN;
+    const done = new Set<string>();
+    const due = coldCompactDue(idleBig(), back, "handoff", true, done);
+    expect(due).toMatchObject({ gap: "big:cold:1000", tokens: LARGE_CONTEXT_TOKENS * 2, idleMinutes: 89 });
+    expect(coldCompactDue(idleBig(), back, "compact", true, done)).not.toBeNull();
+    expect(coldCompactDue(idleBig(), back, "off", true, done)).toBeNull();
+    // An agent that cannot compact is not compacted (its next message starts fresh instead).
+    expect(coldCompactDue(idleBig(), back, "handoff", false, done)).toBeNull();
+    done.add(due!.gap);
+    expect(coldCompactDue(idleBig(), back, "handoff", true, done)).toBeNull();
+    // A small context, or a cache still warm: nothing.
+    expect(coldCompactDue(session(HOUR, 1_000, { id: "tiny", cacheUsedAt: 0 }), back, "handoff", true, new Set())).toBeNull();
+    expect(coldCompactDue(idleBig(), 10 * MIN, "handoff", true, new Set())).toBeNull();
   });
 });

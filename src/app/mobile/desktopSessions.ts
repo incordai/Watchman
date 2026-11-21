@@ -22,8 +22,7 @@ import { sessionNeedsInput, type Session } from "../../features/sessions/model/s
  * `{resync: true}`: what changed while it was down is read again whole.
  *
  * Wired in `App.tsx` (the web client only, `isWebClient`), which supplies the
- * three re-reads below. Siblings that do the same for other desktop state:
- * `features/automations/model/automations.ts` (AUTOMATIONS_CHANGED) and
+ * three re-reads below. A sibling that does the same for other desktop state:
  * `features/notifications/hooks/useSessionReminders.ts` (REMINDERS_CHANGED).
  */
 

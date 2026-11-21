@@ -17,7 +17,6 @@ import {
   Pin,
   Share,
   X,
-  Zap,
 } from "../../shared/ui/icons";
 import {
   memo,
@@ -482,7 +481,7 @@ function useCloseVisible(props: SessionCardProps): boolean {
   return !!canClose && cold && saved;
 }
 
-/** The card's last line: branch, then archive, linked work, automation and orchestrator. */
+/** The card's last line: branch, then archive, linked work and orchestrator. */
 function CardFooter({ props, title }: { props: SessionCardProps; title: string }) {
   const { session, onArchive, onClose, closeStage } = props;
   const closable = useCloseVisible(props);
@@ -519,17 +518,6 @@ function CardFooter({ props, title }: { props: SessionCardProps; title: string }
         ) : null}
         {session.linkedWorkItem ? (
           <WorkItemBadge item={session.linkedWorkItem} sessionId={session.id} onOpen={props.onOpenWorkItem} />
-        ) : null}
-        {session.automationId ? (
-          <span
-            data-automation-icon
-            role="img"
-            title="Started by an automation"
-            aria-label="Started by an automation"
-            className="grid size-5 -mr-1 shrink-0 place-items-center text-amber-400"
-          >
-            <Zap className="size-3" strokeWidth={1.75} />
-          </span>
         ) : null}
         {session.orchestration ? <OrchestrationBadge props={props} orchestration={session.orchestration} /> : null}
         {onClose && closable && !closeStage ? (

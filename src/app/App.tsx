@@ -97,7 +97,7 @@ import { usePanePlacement } from "./hooks/usePanePlacement";
 import { useSessionTitles } from "./hooks/useSessionTitles";
 import { usePageNavigation } from "./hooks/usePageNavigation";
 import { useQueuedTurns } from "./hooks/useQueuedTurns";
-import { useAutomationRuns } from "./hooks/useAutomationRuns";
+import { useBackgroundTick } from "./hooks/useBackgroundTick";
 import { usePlanActions } from "./hooks/usePlanActions";
 import { useTurnControls } from "./hooks/useTurnControls";
 import { useHarnessPipeline } from "./hooks/useHarnessPipeline";
@@ -332,7 +332,6 @@ import {
 import { warmNativeSkills } from "../features/skills/model/skills";
 import { nativeSkillContextForSession } from "../features/sessions/model/sessionSkills";
 import { loadNotes } from "../features/notes";
-import { listAutomations } from "../features/automations/model/automations";
 
 import { PaneTree } from "../features/workspace/ui/PaneTree";
 import { SessionPane } from "../features/sessions/ui/SessionPane";
@@ -987,7 +986,6 @@ function Workspace({
       preloadNavigationWhenIdle([
         InboxView.preload,
         AutomationsView.preload,
-        listAutomations,
         ...(notesEnabled ? [NotesView.preload, loadNotes] : []),
       ]),
     [notesEnabled],
@@ -2817,11 +2815,10 @@ function Workspace({
   // Interactive callers use the immediate result to clear their composer. The
   // queued-launch receiver uses submitSession to await the actual acceptance.
   // STARTING WORK (`hooks/useSessionLaunch.ts`): the owner's message (with the
-  // cold-cache restart), automation runs, quick launches, and the engine's
+  // cold-cache restart), quick launches, and the engine's
   // late approvals and reply asks.
   const {
     onSubmit,
-    launchAutomation,
     launchQuickSessionRef,
     submitSessionRef,
     saveDraftRef,
@@ -2858,9 +2855,8 @@ function Workspace({
     new Map<string, { signature: string; promise: Promise<unknown> }>(),
   );
 
-  // RUNNING AUTOMATIONS (`hooks/useAutomationRuns.ts`): interrupted runs
-  // relaunched, due runs claimed, and runs an inbox item triggers.
-  const { onInboxAppeared } = useAutomationRuns({ launchAutomation });
+  // THE BACKGROUND TICK (`hooks/useBackgroundTick.ts`): plugin repair and MCP news checks.
+  useBackgroundTick();
 
   // A PLAN IN THE TRANSCRIPT (`hooks/usePlanActions.ts`): editing a ready plan
   // and building an approved one.
@@ -3101,9 +3097,7 @@ function Workspace({
     unseen: inboxUnseen,
     linkedSessionUpdateIds,
     linkedSessionUpdates,
-  } = useInboxActivity(recents, sidebarCwd, sidebarHistory, {
-    onAppeared: onInboxAppeared,
-  });
+  } = useInboxActivity(recents, sidebarCwd, sidebarHistory);
   linkedSessionUpdatesRef.current = linkedSessionUpdates;
   const inboxRelatedSessions = useMemo(() => {
     const byId = new Map<string, SessionSummary>();
@@ -3191,7 +3185,6 @@ function Workspace({
     onLeaveChat,
     onOpenSpace,
     onLeaveSpace,
-    onOpenAutomationSession,
     openSettings,
     onOpenSettings,
     onManageCompanies,
@@ -3212,8 +3205,6 @@ function Workspace({
     sidebarCwd,
     sidebarCwdRef,
     setSidebarTab,
-    setProjectCwd,
-    setRecents,
     ensureOpenSession,
     onSelectHistorySession,
     onSubmit,
@@ -3462,12 +3453,10 @@ function Workspace({
     onWorktreeChange: onComposerWorktreeChange,
     onWorkspaceModeChange,
     onWorktreeBaseChange,
-    // Agents the user starts; automations bring their own checkout choice.
     // Only a second agent gets a worktree: one working alone edits the
     // project folder directly.
     autoWorktreeFor: (session: Session) =>
       autoWorktree &&
-      !session.automationId &&
       !currentCheckoutChosen.current.has(session.id) &&
       mainCheckoutInUse(sessions, session),
     onManageWorktrees: () => openSettings("worktrees"),
@@ -4033,10 +4022,6 @@ function Workspace({
                   recents={recents}
                   onClose={onLeaveAutomations}
                   onToggleSidebar={onToggleSidebar}
-                  onLaunch={(automation, run) =>
-                    launchAutomation(automation, run, true)
-                  }
-                  onOpenSession={onOpenAutomationSession}
                 />
               ) : null}
               {memoryViewOpen ? (

@@ -118,6 +118,12 @@ export type ComposerTurnOptions = {
    * intent was chosen (a typed `/orchestrator`, Plan, a plain agent) or sent by Watchman, and stands as it is.
    */
   modeDefault?: boolean;
+  /**
+   * An Orchestrator stage the owner picked for this one message (`orchestration/model/orchestrationStage.ts`): Planning
+   * (the PRD with the proxy), Research (the proxy's research with proof) or Drafting (the orchestrator's documents-only
+   * card). Left out, the message is Full. A stage does exactly its job and stops (`useSubmitSession.ts`).
+   */
+  orchestrationStage?: "planning" | "research" | "drafting";
   /** Small models research the web first; their findings ride along with the prompt. */
   research?: boolean;
   resendEdited?: boolean;
@@ -686,8 +692,6 @@ export type Session = {
   inboxCard?: InboxComposerCard;
   /** GitHub issue or pull request shown on the persisted session card. */
   linkedWorkItem?: LinkedWorkItem;
-  /** Automation that created or last launched this session. */
-  automationId?: string;
   /** The session's project and topics in Incord memory, once memory was read for it. */
   memoryLink?: SessionMemoryLink;
   /** New linked-item activity shown above the composer. In-memory, one-shot. */

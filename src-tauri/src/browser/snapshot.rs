@@ -1088,6 +1088,39 @@ pub async fn browser_agent_watch(app: AppHandle, id: String, spec: WatchSpec, de
     .map_err(|e| e.to_string())?
 }
 
+/// How long the picture of a page that must go under an overlay gets. The page stays shown until it is made, so a slow
+/// answer costs a moment of overlay hidden behind the page, never a blank one.
+const FREEZE_WAIT: Duration = Duration::from_secs(2);
+
+/// The page as it is drawn now, a PNG's base64, for the tab to show in place of the page while a menu, dialog or notice
+/// covers the box (the owner, 2026-11-20: the page went BLANK whenever a notification appeared). The native view sits above
+/// every HTML overlay, so one that cannot share the box with it hides it (`src/shared/lib/nativeOverlay.ts`); this is what
+/// the box shows meanwhile. Windows through the page's own DevTools `Page.captureScreenshot`, macOS through `takeSnapshot`
+/// (`snapshot_mac.rs`), as every picture is; Linux has no tabs. No turn is taken and nothing is written: the picture goes to
+/// the window that asked and nowhere else.
+pub(crate) fn frozen_picture(app: &AppHandle, id: &str) -> Result<String, String> {
+    if !cfg!(any(windows, target_os = "macos")) {
+        return Err(NOT_ON_THIS_SYSTEM.to_string());
+    }
+    let webview = tabs::page(app, id).ok_or_else(|| tabs::missing_tab(id))?;
+    let answer = webview.command("Page.captureScreenshot", &capture_params(None), FREEZE_WAIT)?;
+    frozen_data(&answer)
+}
+
+/// The base64 of the PNG in `Page.captureScreenshot`'s answer; only a real PNG counts, as for every picture.
+fn frozen_data(answer: &str) -> Result<String, String> {
+    picture_of(answer).ok_or_else(|| "The page gave no picture.".to_string())?;
+    let said: Value = serde_json::from_str(answer).map_err(|e| e.to_string())?;
+    said.get("data").and_then(Value::as_str).map(str::to_string).ok_or_else(|| "The page gave no picture.".to_string())
+}
+
+/// `browser_tab_picture`: [`frozen_picture`] for the tab's own window. Called by `browserTabs.ts`.
+#[tauri::command]
+pub async fn browser_tab_picture(app: AppHandle, id: String) -> Result<String, String> {
+    tabs::valid_id(&id).then_some(()).ok_or_else(|| "A browser tab's id is letters, digits and dashes.".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || frozen_picture(&app, &id)).await.map_err(|e| e.to_string())?
+}
+
 /// Removes a closed tab's pictures. Called by `tabs::browser_tab_close`.
 pub(super) fn forget(app: &AppHandle, id: &str) {
     if let Ok(folder) = folder_of(app, id) {
@@ -1657,6 +1690,19 @@ mod tests {
         let bytes = png(390, 844);
         assert_eq!(picture_of(&screenshot_answer(&bytes)), Some(bytes));
         assert!(picture_of(&screenshot_answer(b"<html>")).is_none());
+    }
+
+    /// THE PAGE UNDER AN OVERLAY IS A PICTURE, NOT A BLANK BOX: what the tab shows in its place is the base64 of the PNG the
+    /// page drew, and only a real PNG counts.
+    #[test]
+    fn the_picture_a_hidden_page_leaves_is_the_pngs_base64_and_nothing_else() {
+        let bytes = png(390, 844);
+        let answer = screenshot_answer(&bytes);
+        let data = frozen_data(&answer).unwrap();
+        assert_eq!(base64::engine::general_purpose::STANDARD.decode(&data).unwrap(), bytes);
+        assert!(frozen_data(&screenshot_answer(b"<html>")).is_err(), "a page that drew something else gives no picture");
+        assert!(frozen_data("not json").is_err());
+        assert!(frozen_data("{}").is_err());
     }
 
     // One element or region.

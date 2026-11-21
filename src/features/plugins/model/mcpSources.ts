@@ -17,7 +17,7 @@ import { appLog } from "../../../shared/appLog";
  * plugins above them, which Incord Mini cannot use.
  *
  * The calls are the backend's (`src-tauri/src/mcp_sources.rs`). The refresh
- * rides the app's background tick (`app/hooks/useAutomationRuns.ts`,
+ * rides the app's background tick (`app/hooks/useBackgroundTick.ts`,
  * `refreshNewsWhenDue`); the headlines go to the Chat window's local model
  * (`chat/ui/ChatPage.tsx` → `chat/model/chatPrompt.ts` plainChatTurns).
  */
@@ -305,7 +305,7 @@ export async function refreshInterestNews(interests: readonly string[], now = Da
 
 let refreshing = false;
 
-/** The background tick's ask (`useAutomationRuns.ts`): refresh when an hour has passed. Never throws. */
+/** The background tick's ask (`useBackgroundTick.ts`): refresh when an hour has passed. Never throws. */
 export async function refreshNewsWhenDue(): Promise<void> {
   if (refreshing) return;
   refreshing = true;

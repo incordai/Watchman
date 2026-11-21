@@ -776,4 +776,48 @@ describe("agent tools", () => {
     expect(text).toContain("watchman app --help");
     expect(text).toContain("terminal you opened");
   });
+
+  // THE SHORT PART FIRST (the owner, 2026-11-20: agents waste rounds confused by the Watchman terminal and browser): how THIS
+  // agent calls the CLI without a quoting error, the five commands, the mistakes real runs made. Fails if it moves after the
+  // command list, loses a mistake, or gives PowerShell a JSON argument its quoting would break.
+  describe("the short part", () => {
+    const windowsCli = '"C:\\Program Files\\Watchman\\watchman.exe" app';
+
+    it("puts the call, the five commands and the mistakes before the full list", () => {
+      const text = watchmanToolsInstructions("watchman app", { harness: "claude", windows: false });
+      const quick = text.indexOf("HOW TO CALL IT");
+      expect(quick).toBeGreaterThan(-1);
+      expect(quick).toBeLessThan(text.indexOf("ALL THE COMMANDS"));
+      expect(text.indexOf("ALL THE COMMANDS")).toBeLessThan(text.indexOf("watchman app terminal.send"));
+      expect(text).toContain("THE FIVE YOU WILL USE");
+      expect(text).toContain("OPEN THAT FILE to see it");
+      // The mistakes a real run made: a tab for every reload, 2x2 px pictures, synthetic events through eval.
+      expect(text).toContain("makes a NEW tab each time");
+      expect(text).toContain("a few pixels across means the tab was not shown");
+      expect(text).toContain("never with events you dispatch through browser.eval");
+    });
+
+    it("gives macOS and Linux the one bash form, with the JSON on stdin and no PowerShell talk", () => {
+      const text = watchmanToolsInstructions('"/Applications/Watchman.app/watchman" app', { harness: "codex", windows: false });
+      expect(text).toContain(`echo '{"url":"http://localhost:5173"}' | "/Applications/Watchman.app/watchman" app browser.open --input -`);
+      expect(text).not.toContain("PowerShell");
+      expect(text).not.toContain("Never pass the JSON as an argument");
+    });
+
+    it("gives Windows PowerShell agents the call operator, PowerShell first, and says why not --json", () => {
+      for (const harness of ["codex", "copilot", "antigravity", "incode"]) {
+        const text = watchmanToolsInstructions(windowsCli, { harness, windows: true });
+        expect(text, harness).toContain(`In PowerShell: '{"url":"http://localhost:5173"}' | & ${windowsCli} browser.open --input -`);
+        expect(text.indexOf("In PowerShell"), harness).toBeLessThan(text.indexOf("In bash"));
+        expect(text, harness).toContain("they remove its double quotes");
+      }
+    });
+
+    it("gives Claude Code, which runs commands in bash, the bash form first", () => {
+      const text = watchmanToolsInstructions(windowsCli, { harness: "claude", windows: true });
+      expect(text.indexOf("In your bash shell")).toBeGreaterThan(-1);
+      expect(text.indexOf("In your bash shell")).toBeLessThan(text.indexOf("If your shell is PowerShell"));
+      expect(text).toContain(`| & ${windowsCli} browser.open --input -`);
+    });
+  });
 });

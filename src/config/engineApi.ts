@@ -359,6 +359,13 @@ export const ENGINE_API = {
   owner: {
     feed: "/v1/owner/feed",
     post: "/v1/owner/post",
+    /**
+     * The proxy as the ONE research agent (engine `guard/proxy_research.rs`): POST `{project, question}` → `{ok, markdown,
+     * report, filed}`. It reads real pages, compares the quality of its sources, keeps each with its address and the
+     * sentence quoted from it, and files them in the project's memory. Watchman's Research pill, Chat Research and
+     * agents' `runResearch` all reach it (`features/memory/model/proxyResearch.ts`).
+     */
+    research: "/v1/owner/research",
     pending: "/v1/owner/pending",
     enqueue: "/v1/owner/enqueue",
     decide: "/v1/owner/decide",

@@ -25,7 +25,6 @@ import { trackCiRepair } from "../../features/inbox/model/ciRepairTracking";
 import type { ConnectableInboxSource } from "../../features/inbox/model/inboxFilters";
 import {
   looksLikeProject,
-  rememberProject,
   sameProjectPath,
 } from "../../features/projects/model/recents";
 import {
@@ -54,7 +53,7 @@ import type { useWorkspaceNavigation } from "./useWorkspaceNavigation";
  * so only one is open; Settings, which remembers the page it was opened over
  * (`settingsReturnViewRef`) and returns to it; the phone footer's workspace
  * and drawers (`mobile/PhoneFooter.tsx`); and opening a session from a page
- * (a linked work item, an inbox session, a CI repair, an automation's run).
+ * (a linked work item, an inbox session, a CI repair).
  */
 
 type SetFlag = Dispatch<SetStateAction<boolean>>;
@@ -82,8 +81,6 @@ export type PageNavigationInput = {
   sidebarCwd: string;
   sidebarCwdRef: { readonly current: string };
   setSidebarTab: (tab: SidebarTabId, project?: string) => void;
-  setProjectCwd: Dispatch<SetStateAction<string>>;
-  setRecents: Dispatch<SetStateAction<ReturnType<typeof rememberProject>>>;
   ensureOpenSession: SessionOpening["ensureOpenSession"];
   onSelectHistorySession: SessionOpening["onSelectHistorySession"];
   onSubmit: ReturnType<typeof useSessionLaunch>["onSubmit"];
@@ -135,8 +132,6 @@ export function usePageNavigation(input: PageNavigationInput) {
     sidebarCwd,
     sidebarCwdRef,
     setSidebarTab,
-    setProjectCwd,
-    setRecents,
     ensureOpenSession,
     onSelectHistorySession,
     onSubmit,
@@ -514,29 +509,6 @@ export function usePageNavigation(input: PageNavigationInput) {
     setSpaceSelection(null);
   }, []);
 
-  const onOpenAutomationSession = useCallback(
-    async (sessionId: string) => {
-      const session = await ensureOpenSession(sessionId);
-      if (!session)
-        throw new Error("This conversation is no longer available.");
-      setAutomationsViewOpen(false);
-      setMemoryViewOpen(false);
-      setNetworkViewOpen(false);
-      setChatViewOpen(false);
-      setSpaceSelection(null);
-      setSearchViewOpen(false);
-      setInboxViewOpen(false);
-      setNotesViewOpen(false);
-      setSettingsOpen(false);
-      setFilePickerOpen(false);
-      setSidebarTab("sessions", session.cwd);
-      setProjectCwd(session.cwd);
-      setRecents(rememberProject(session.cwd));
-      await onSelectHistorySession(sessionId);
-    },
-    [ensureOpenSession, onSelectHistorySession],
-  );
-
   const openSettings = useCallback(
     (section?: SettingsSectionId, anchor?: SettingsAnchor) => {
       workspaceNavigation.cancel();
@@ -689,7 +661,6 @@ export function usePageNavigation(input: PageNavigationInput) {
     onLeaveChat,
     onOpenSpace,
     onLeaveSpace,
-    onOpenAutomationSession,
     openSettings,
     onOpenSettings,
     onManageCompanies,

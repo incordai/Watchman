@@ -329,7 +329,7 @@ function NewAgentSetting() {
       <Row
         id="auto-worktree"
         label="A second agent gets its own worktree"
-        description="An agent working alone edits the project folder directly. An agent you start while another is working (or waiting on you) in the project folder gets a worktree and branch of its own, made when you send its first message. Pick Current checkout in the composer to keep it in the project folder. Automations and the Orchestrator keep their own choice."
+        description="An agent working alone edits the project folder directly. An agent you start while another is working (or waiting on you) in the project folder gets a worktree and branch of its own, made when you send its first message. Pick Current checkout in the composer to keep it in the project folder. The Orchestrator keeps its own choice."
       >
         <Toggle label="A second agent gets its own worktree" on={on} onChange={saveAutoWorktree} />
       </Row>
