@@ -7,6 +7,7 @@ import { engineKnowsFolder } from "../../projects/model/engineProjects";
 import type { HarnessId } from "../../sessions/model/session";
 import type { OrchestrationProposal, ProposedTask } from "../model/orchestrationPlan";
 import { orchEngine, type EngineProposal, type OrchEngine } from "./orchEngine";
+import { logOrchestration, proposalLine } from "./orchLog";
 
 /*
  * Planning an orchestration with the engine. THE ONE ORCHESTRATOR IS THE ENGINE'S (the owner, 2026-11-18: "only one
@@ -81,6 +82,9 @@ export async function openEngineProposal(
     // The Drafting stage: the engine plans documents only (`orchestrationStage.ts`).
     ...(draft.docsOnly ? { docs_only: true } : {}),
   });
+  logOrchestration(
+    proposalLine({ leadId: draft.leadId, proposalId: opened.proposal_id, author: { harness: draft.author.harness, model: draft.author.model } }),
+  );
   return {
     proposal: { ...draft, engine: { proposalId: opened.proposal_id, project: draft.cwd } },
     prompt: opened.prompt,

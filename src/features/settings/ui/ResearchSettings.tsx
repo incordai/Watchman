@@ -60,7 +60,7 @@ const SOURCE_HELP: Record<SourceId, string> = {
   x: "Posts and replies, only through an X connector picked under Accounts.",
 };
 
-const DEPTH_LABELS: Record<Depth, string> = { quick: "Quick", default: "Default", deep: "Deep" };
+const DEPTH_LABELS: Record<Depth, string> = { quick: "Quick", default: "Standard", deep: "Deep" };
 
 function useResearchSettings(): [ResearchSettings, (next: ResearchSettings) => void] {
   const [settings, setSettings] = useState(loadResearchSettings);
@@ -117,13 +117,14 @@ export function ResearchSettingsPage() {
           <Row
             id="research-model"
             label={`${HARNESS_TITLE[provider]} research model`}
-            description={`Default runs on ${researchDefaultLabel(provider)}.${provider === LOCAL_TAB && models.length === 0 ? " No local model is installed on this machine yet." : ""}`}
+            description={`Research runs on ${researchDefaultLabel(provider)} unless another model is picked.${provider === LOCAL_TAB && models.length === 0 ? " No local model is installed on this machine yet." : ""}`}
           >
             <Select
               label={`${HARNESS_TITLE[provider]} research model`}
               value={settings.models[provider] ?? AUTO_MODEL}
               options={[
-                { value: AUTO_MODEL, label: `Default (${researchDefaultLabel(provider)})` },
+                // The model research runs on when none is picked, by name, never the word "default".
+                { value: AUTO_MODEL, label: researchDefaultLabel(provider) },
                 ...models.map((model) => ({ value: model.id, label: model.name })),
               ]}
               onChange={(value) => save({ ...settings, models: { ...settings.models, [provider]: value } })}

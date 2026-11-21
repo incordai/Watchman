@@ -62,6 +62,8 @@ describe("no picker's source spells the word Default as a model or effort", () =
     "../ui/OrchestratorRolesSettings.tsx",
     "../ui/SubagentSettings.tsx",
     "../ui/JobModelRow.tsx",
+    "../ui/BtwSettings.tsx",
+    "../ui/ResearchSettings.tsx",
     "../../../integrations/harness/providers/pi/piSeed.ts",
     "../../../integrations/harness/providers/omp/ompSeed.ts",
   ])("%s", (file) => {

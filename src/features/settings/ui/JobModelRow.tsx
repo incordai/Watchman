@@ -10,7 +10,7 @@ import {
 } from "../../../integrations/harness/core/backgroundEffort";
 import { refreshHarnessCatalogs } from "../../../integrations/harness/core/registry";
 import { modelEffortSetting, modelsFor } from "../../sessions/model/models";
-import { resolvedEffortLabel } from "../model/resolvedDefaults";
+import { resolvedEffortLabel, resolvedModelName } from "../model/resolvedDefaults";
 import { HARNESS_TITLE, type HarnessId } from "../../sessions/model/session";
 import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
 import { LOCAL_EFFORTS, LOCAL_TAB } from "./CliTabs";
@@ -134,7 +134,8 @@ export function JobModelRow({
         value={choice.model || DEFAULT}
         onOpen={() => void refreshHarnessCatalogs([choice.harness], { force: true })}
         options={[
-          { value: DEFAULT, label: "Agent's default" },
+          // The model the agent runs on when none is chosen, by name (`resolvedDefaults.ts`), never the word "default".
+          { value: DEFAULT, label: resolvedModelName(models, "", "this agent's own model") },
           ...models.map((model) => ({ value: model.id, label: model.name })),
           // A saved model the list no longer has still shows as chosen.
           ...(choice.model && !models.some((model) => model.id === choice.model) ? [{ value: choice.model, label: choice.model }] : []),

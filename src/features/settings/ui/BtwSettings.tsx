@@ -28,6 +28,7 @@ import {
   type BtwProvider,
 } from "../../sessions/model/btwPrefs";
 import { Group, Row, Select } from "./settingsControls";
+import { resolvedModelName } from "../model/resolvedDefaults";
 import { subagentEffortOptions } from "./SubagentSettings";
 
 const DEFAULT = "default";
@@ -54,8 +55,9 @@ function ProviderBtw({ provider }: { provider: BtwProvider }) {
         label={`Effort for ${title} side questions`}
         value={saved.effort || DEFAULT}
         onChange={(value) => saveBtwPref(provider, { ...saved, effort: value === DEFAULT ? "" : value })}
+        // What the effort is when none is picked, by name (`resolvedDefaults.ts`), never the word "default".
         options={subagentEffortOptions(models, model, model, saved.effort).map((option) =>
-          option.value === DEFAULT ? { ...option, label: `Default (${fallback.effort || "model default"})` } : option,
+          option.value === DEFAULT ? { ...option, label: fallback.effort || option.label } : option,
         )}
       />
       <Select
@@ -66,7 +68,7 @@ function ProviderBtw({ provider }: { provider: BtwProvider }) {
           if (isHarnessAvailable(provider)) void refreshHarnessCatalogs([provider], { force: true });
         }}
         options={[
-          { value: DEFAULT, label: `Default (${fallback.model || "the turn's model"})` },
+          { value: DEFAULT, label: resolvedModelName(models, fallback.model, "the session's own model") },
           ...models.map((m) => ({ value: cliModelId(m), label: m.name })),
           // A saved model the catalog no longer lists still shows as chosen.
           ...(saved.model && !models.some((m) => cliModelId(m) === saved.model) ? [{ value: saved.model, label: saved.model }] : []),

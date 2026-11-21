@@ -16,6 +16,7 @@ import {
   type OrchestrationHost,
 } from "../model/orchestration";
 import type { OrchestrationProposal } from "../model/orchestrationPlan";
+import { logOrchestration, runLine, workerLine } from "./orchLog";
 import {
   normalizeOrchestrationRun,
   orchestrationCheckoutCwd,
@@ -362,6 +363,16 @@ export class EngineOrchestrator {
       throw error;
     }
     await this.store.saveToken(started.run_id, started.run_token);
+    logOrchestration(
+      runLine({
+        leadId,
+        runId: started.run_id,
+        proposalId: planned.proposalId,
+        lead: { harness: lead.harness, model: lead.model, settings: lead.modelSettings },
+        tasks: proposal.tasks.length,
+        workers: proposal.settings.maxWorkers,
+      }),
+    );
     const at = started.lead_prompt.indexOf(ENVELOPE_TAG);
     const link: OrchestrationEngineLink = {
       runId: started.run_id,
@@ -680,6 +691,14 @@ export class EngineOrchestrator {
           workspace: p.retained_workspace ? fromEngineWorkspace(p.retained_workspace) : known?.workspace,
         };
         const prepared = await host.createWorker(run, task);
+        logOrchestration(
+          workerLine({
+            runId: run.engine?.runId ?? run.leadId,
+            taskId: p.task_id,
+            sessionId: p.session_id,
+            worker: { harness: p.harness, model: p.model, settings: p.model_settings },
+          }),
+        );
         // Kept for integration and cleanup: the engine's view has only the path.
         this.workspaces.set(p.task_id, prepared.workspace);
         return {

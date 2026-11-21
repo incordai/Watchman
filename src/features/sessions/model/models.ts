@@ -5,7 +5,7 @@
 
 import { watchman } from "../../../../src-tauri/memory-engine.json";
 import type { HarnessId } from "./session";
-import { CHAT_ONLY_HARNESSES, HARNESSES } from "./session";
+import { CHAT_ONLY_HARNESSES, HARNESSES, HARNESS_TITLE } from "./session";
 import { loadProjectProviderSettings } from "./projectProviders";
 import {
   hasProbedHarnessAvailability,
@@ -158,8 +158,17 @@ export function getModelSnapshot(): number {
   return catalogVersion;
 }
 
-export function setHarnessModels(harness: HarnessId, models: AgentModel[]) {
-  if (models.length === 0) return;
+/**
+ * A catalog entry a CLI names only "Default" ("Default (recommended)") is the model that CLI is set to, not a model's name,
+ * and no picker shows the word (the owner, 2026-11-21, binding): it is named for its agent until the CLI names the model.
+ */
+function withRealName(harness: HarnessId, model: AgentModel): AgentModel {
+  return /^default\b/i.test(model.name.trim()) ? { ...model, name: `${HARNESS_TITLE[harness]}'s current model` } : model;
+}
+
+export function setHarnessModels(harness: HarnessId, rows: AgentModel[]) {
+  if (rows.length === 0) return;
+  const models = rows.map((model) => withRealName(harness, model));
   overlays = { ...overlays, [harness]: models };
   overlayLoadedAt = { ...overlayLoadedAt, [harness]: Date.now() };
   overlayDefaults = {
