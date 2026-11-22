@@ -3,29 +3,60 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { noticeGroup, useNoticeLayer } from "../../../app/shell/noticeLayer";
 import { AlertCircle, Info, X } from "../../../shared/ui/icons";
 import {
+  clearError,
   dismissError,
   loadErrorNotices,
+  reportError,
+  reportInfo,
   subscribeErrorNotices,
   type ErrorNotice,
 } from "../model/errorNotices";
 
 /** More than this is noise; the rest wait until one is closed or clears. */
 const MAX_SHOWN = 4;
+/** Give a visible toast five seconds to be read. */
+const AUTO_DISMISS_MS = 5_000;
+
+/**
+ * Sends repeatable samples in the isolated Design build.
+ * Topic: watchman notices
+ */
+function showDesignSamples() {
+  for (const key of ["design:sample-ready", "design:sample-error", "design:sample-newest"]) clearError(key);
+  reportInfo("design:sample-ready", "Preview ready", "This is the oldest sample notice.");
+  reportError("design:sample-error", "Sample error", "Expand the stack to see older notices.");
+  reportInfo("design:sample-newest", "Newest sample notice", "Close this card to reveal the next one.");
+}
 
 /**
  * Every error the app's pages hit, as notification cards in the app's one
- * stack of notices, above the approvals and decision cards
- * (`app/shell/noticeLayer.ts`); the first of them lowest. A card goes by
- * itself once the failing thing works.
+ * shared stack. Cards enter in arrival order. A card goes by itself after
+ * five seconds uncovered or as soon as the failing thing works.
  */
 export function ErrorToasts() {
   const notices = useSyncExternalStore(subscribeErrorNotices, loadErrorNotices, loadErrorNotices);
   const layer = useNoticeLayer();
+  // Wait until the workspace stack mounts. Option-Shift-N can replay the sample.
+  useEffect(() => {
+    if (!import.meta.env.DEV || location.port !== "1423" || !layer) return;
+    const timer = window.setTimeout(showDesignSamples, 800);
+    const replay = (event: KeyboardEvent) => {
+      if (event.altKey && event.shiftKey && event.code === "KeyN" && !event.repeat) {
+        event.preventDefault();
+        showDesignSamples();
+      }
+    };
+    window.addEventListener("keydown", replay);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("keydown", replay);
+    };
+  }, [layer]);
   if (notices.length === 0 || !layer) return null;
 
   return createPortal(
@@ -38,15 +69,49 @@ export function ErrorToasts() {
   );
 }
 
+/**
+ * Displays a dismissible notice and pauses its timer while another card covers it.
+ * Topic: browser overlay layering
+ */
 function ErrorToast({ notice }: { notice: ErrorNotice }) {
+  const card = useRef<HTMLElement>(null);
+  // A repeat updates the card without extending the timer. Auto-dismiss uses
+  // the same suppression as Close, so a failing poll cannot bring it back.
+  const key = notice.key;
+  useEffect(() => {
+    const element = card.current;
+    if (!element) return;
+    // Each span of uncovered time counts against the same deadline.
+    let remaining = AUTO_DISMISS_MS;
+    let started = 0;
+    let timer: number | undefined;
+    const update = () => {
+      if (element.hidden && timer !== undefined) {
+        window.clearTimeout(timer);
+        remaining -= performance.now() - started;
+        timer = undefined;
+      } else if (!element.hidden && timer === undefined) {
+        started = performance.now();
+        timer = window.setTimeout(() => dismissError(key), remaining);
+      }
+    };
+    const observer = new MutationObserver(update);
+    observer.observe(element, { attributes: true, attributeFilter: ["hidden"] });
+    update();
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(timer);
+    };
+  }, [key]);
   const info = notice.tone === "info";
   return (
     <article
+      ref={card}
       data-notice
       data-notice-tone={info ? "info" : "error"}
       role={info ? "status" : "alert"}
-      className={`approval-toast pointer-events-auto overflow-hidden rounded-xl border bg-background-base/95 shadow-xl backdrop-blur-xl ${
-        info ? "border-content/15" : "border-red-400/25"
+      className={`approval-toast liquid-glass pointer-events-auto overflow-hidden rounded-xl${
+        info ? "" : " !border-red-400/25"
       }`}
     >
       <div className="flex items-start gap-2.5 px-3.5 py-3">

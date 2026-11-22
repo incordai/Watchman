@@ -637,6 +637,13 @@ pub fn run() {
             browser::tabs::browser_tab_view,
             browser::tabs::browser_tab_go,
             browser::tabs::browser_tab_close,
+            browser::tooltip::browser_tooltip,
+            #[cfg(target_os = "macos")]
+            browser::notices::browser_notices,
+            #[cfg(target_os = "macos")]
+            browser::notices::browser_notices_ready,
+            #[cfg(target_os = "macos")]
+            browser::notices::browser_notice_action,
             browser::agent::browser_agent_read,
             browser::agent::browser_agent_act,
             browser::agent::browser_agent_pointer,
@@ -645,6 +652,7 @@ pub fn run() {
             browser::agent::browser_agent_pick,
             browser::snapshot::browser_agent_snapshot,
             browser::snapshot::browser_tab_picture,
+            browser::snapshot::browser_tab_capture,
             browser::devices::browser_devices,
             browser::snapshot::browser_agent_watch,
             browser::look::browser_agent_look,

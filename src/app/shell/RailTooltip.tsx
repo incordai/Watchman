@@ -13,6 +13,7 @@ import {
 import { formatInteger } from "../../shared/lib/numbers";
 import { LAYER } from "../../shared/lib/layers";
 import { Popover } from "../../shared/ui/Popover";
+import { useNativeTooltip } from "../../shared/ui/useNativeTooltip";
 
 type Tip = {
   el: HTMLElement;
@@ -61,6 +62,7 @@ export function useRailTooltip(): {
   tooltip: ReactNode;
 } {
   const [tip, setTip] = useState<Tip | null>(null);
+  const { surface, nativeUnavailable } = useNativeTooltip(tip);
   const clicked = useRef<HTMLElement | null>(null);
 
   const show = (next: Tip | null) => {
@@ -111,7 +113,8 @@ export function useRailTooltip(): {
       side="right"
       align="center"
       layer={LAYER.tooltip}
-      avoidNative
+      avoidNative={nativeUnavailable}
+      ref={surface}
       gap={8}
       constrainHeight={false}
       role="tooltip"

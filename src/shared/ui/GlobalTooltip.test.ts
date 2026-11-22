@@ -37,6 +37,19 @@ const button = (title: string, text = "") => {
 };
 
 describe("the global tooltip", () => {
+  // A pointer can arrive from a child webview without a pointerover event.
+  it("shows on pointer movement from the Browser without restarting the delay", () => {
+    act(() => root.render(createElement(GlobalTooltip)));
+    const terminal = button("Terminal");
+    act(() => {
+      terminal.dispatchEvent(new PointerEvent("pointermove", { bubbles: true }));
+      vi.advanceTimersByTime(SHOW_AFTER_MS / 2);
+      terminal.dispatchEvent(new PointerEvent("pointermove", { bubbles: true }));
+      vi.advanceTimersByTime(SHOW_AFTER_MS / 2);
+    });
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe("Terminal");
+  });
+
   it("takes over a title: the browser's own tooltip never shows, the glass popup does", () => {
     act(() => root.render(createElement(GlobalTooltip)));
     const b = button("Context usage");

@@ -12,6 +12,9 @@ export type AddToChatRequest = {
   mode: AddToChatMode;
   /** Files to attach to the message beside the text (a picked element's picture). */
   imagePaths?: string[];
+  /** The Browser tab starts the route; a workspace then names its session. */
+  browserTabId?: string;
+  sessionId?: string;
 };
 
 export type QuoteRequest = {
@@ -25,13 +28,14 @@ export function requestAddToChat(
   text: string,
   mode: AddToChatMode = "quote",
   imagePaths: readonly string[] = [],
+  target: Pick<AddToChatRequest, "browserTabId" | "sessionId"> = {},
 ) {
   if (typeof window === "undefined") return;
   const value = text.replace(/\r\n?/g, "\n").trim();
-  if (!value) return;
+  if (!value && imagePaths.length === 0) return;
   window.dispatchEvent(
     new CustomEvent<AddToChatRequest>(ADD_TO_CHAT_EVENT, {
-      detail: { text: value, mode, ...(imagePaths.length ? { imagePaths: [...imagePaths] } : {}) },
+      detail: { text: value, mode, ...(imagePaths.length ? { imagePaths: [...imagePaths] } : {}), ...target },
     }),
   );
 }

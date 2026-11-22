@@ -21,6 +21,8 @@ vi.mock("@tauri-apps/api/core", () => ({
     if (command === "harness_latest_version") return "2.1.285";
     throw new Error(`unexpected ${command}`);
   }),
+  // Not a Tauri window: the notice renders in the page, not as a native notice (`useNativeNotices.ts`).
+  isTauri: () => false,
 }));
 vi.mock("../../../integrations/harness/core/availability", () => ({
   probeHarnessAvailability: vi.fn(async () => undefined),

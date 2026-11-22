@@ -21,25 +21,26 @@ export function useFrozenPicture(
   hidden: boolean,
   take: () => Promise<string>,
 ): { picture: string | null; pending: boolean } {
-  const [state, setState] = useState<{ picture: string | null; pending: boolean }>({ picture: null, pending: false });
+  // Undefined is an outstanding capture, null is a capture that failed.
+  // Derive pending during render so the first overlay frame keeps the page up.
+  const [picture, setPicture] = useState<string | null | undefined>(undefined);
   const taking = useRef(take);
   taking.current = take;
   useEffect(() => {
     if (!hidden) {
-      setState((now) => (now.picture === null && !now.pending ? now : { picture: null, pending: false }));
+      setPicture(undefined);
       return;
     }
     let live = true;
-    setState({ picture: null, pending: true });
     taking.current().then(
-      (base64) => live && setState({ picture: base64 ? `data:image/png;base64,${base64}` : null, pending: false }),
-      () => live && setState({ picture: null, pending: false }),
+      (base64) => live && setPicture(base64 ? `data:image/png;base64,${base64}` : null),
+      () => live && setPicture(null),
     );
     return () => {
       live = false;
     };
   }, [hidden]);
-  return state;
+  return { picture: hidden ? picture ?? null : null, pending: hidden && picture === undefined };
 }
 
 /** Where, and how big, the frozen picture is drawn in the tab's box. */

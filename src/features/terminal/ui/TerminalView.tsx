@@ -36,6 +36,7 @@ import {
   trackTerminalHistory,
 } from "../model/terminalHistory";
 import { isLightScheme, SCHEME_CHANGE_EVENT } from "../../settings/model/appearance";
+import { fontSizeMultiplier, watchFontSize } from "../../settings/model/fontScale";
 import {
   applyTerminalChrome,
   fitTerminal,
@@ -190,7 +191,8 @@ export function TerminalView({ id, cwd, active, agent, onMetaChange }: Props) {
       cursorBlink: true,
       cursorStyle: "bar",
       fontFamily: monoFont(),
-      fontSize: 13,
+      // xterm measures its own text using a numeric size, outside app CSS.
+      fontSize: 13 * fontSizeMultiplier(),
       lineHeight: 1,
       letterSpacing: 0,
       // About 12 bytes per cell, retained for every open terminal. Still
@@ -454,12 +456,18 @@ export function TerminalView({ id, cwd, active, agent, onMetaChange }: Props) {
     const frame = requestAnimationFrame(applySize);
     const observer = new ResizeObserver(schedule);
     observer.observe(host);
+    // Refit the grid and PTY when the changed font shifts cell dimensions.
+    const unwatchFont = watchFontSize((adjustment) => {
+      term.options.fontSize = 13 * fontSizeMultiplier(adjustment);
+      schedule();
+    });
 
     return () => {
       closed = true;
       cancelAnimationFrame(frame);
       if (raf) cancelAnimationFrame(raf);
       observer.disconnect();
+      unwatchFont();
       outer.classList.remove("watchman-terminal--alt-screen");
       applySizeRef.current = () => {};
       host.removeEventListener("copy", onCopy);

@@ -8,6 +8,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeft,
+  Camera,
   ChevronRight,
   CursorMagicSelection,
   Monitor,
@@ -17,15 +18,19 @@ import {
   Tablet,
 } from "../../../shared/ui/icons";
 import { appLog } from "../../../shared/appLog";
+import { IS_MAC } from "../../../platform/tauri/platform";
 import { usePageRoom, useRegisteredNativeView } from "../../../shared/lib/nativeOverlay";
 import { SCHEME_CHANGE_EVENT } from "../../settings/model/appearance";
+import { requestAddToChat } from "../../sessions/model/quoteDraft";
 import type { TerminalMetaPatch } from "../../terminal/model/terminalTab";
 import { isBoardLink } from "../model/boardLook";
+import { reportError } from "../../notifications/model/errorNotices";
 import { frozenLayout, useFrozenPicture } from "../model/frozenPage";
 import { rememberBoardLink } from "../../whiteboard/model/boardVoice";
 import {
   AGENT_BROWSER_VIEW_EVENT,
   BROWSER_PICKER_EVENT,
+  BROWSER_SCREENSHOT_SHORTCUT_EVENT,
   BROWSER_TAB_EVENT,
   FOCUS_BROWSER_ADDRESS_EVENT,
   linkPlace,
@@ -34,9 +39,11 @@ import {
   type PickerState,
   browserCapability,
   browserTab,
+  captureBrowserScreenshot,
   lastDeviceView,
   noteShownBrowserTab,
   rememberDeviceView,
+  shownBrowserTab,
   toLogical,
   turned,
   type AgentBrowserView,
@@ -73,6 +80,9 @@ export function BrowserTabView({
   const [view, setView] = useState<DeviceView>(lastDeviceView);
   const [capability, setCapability] = useState<BrowserCapability | null>(null);
   const [opened, setOpened] = useState(false);
+  // Disable repeat captures while this tab is waiting for its native picture.
+  const [capturing, setCapturing] = useState(false);
+  const capturePending = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [scale, setScale] = useState(1);
   const [picker, setPicker] = useState<PickerState>({ minimised: false, picking: false });
@@ -82,8 +92,13 @@ export function BrowserTabView({
   // (`model/frozenPage.ts`); it stays shown while the picture is made.
   const frozen = useFrozenPicture(visible && opened && insets === null, () => browserTab.picture(id));
   const shown = visible && (insets !== null || frozen.pending);
+  // Capture the page at its current size when an overlay needs to hide it.
+  // Re-expanding to the entire host during capture could cover another notice.
+  const lastInsets = useRef(insets);
+  if (insets) lastInsets.current = insets;
+  const liveInsets = lastInsets.current;
   // While the page is shown, tooltips keep out of its box: the native page sits above every HTML overlay.
-  useRegisteredNativeView(box, insets, shown && opened);
+  useRegisteredNativeView(box, liveInsets, shown && opened);
   const meta = useRef(onMetaChange);
   meta.current = onMetaChange;
 
@@ -101,7 +116,7 @@ export function BrowserTabView({
   const area = useCallback(() => {
     const rect = box.current?.getBoundingClientRect();
     if (!rect) return { x: 0, y: 0, width: 0, height: 0 };
-    const inset = insets ?? { left: 0, top: 0, right: 0, bottom: 0 };
+    const inset = liveInsets ?? { left: 0, top: 0, right: 0, bottom: 0 };
     return toLogical(
       {
         left: rect.left + inset.left,
@@ -111,7 +126,7 @@ export function BrowserTabView({
       },
       scale,
     );
-  }, [scale, insets]);
+  }, [scale, liveInsets]);
 
   // The address last asked for, so a page that would not open can be sent to the system browser.
   const attempted = useRef("");
@@ -241,6 +256,34 @@ export function BrowserTabView({
 
   const act = (action: BrowserAction) => void browserTab.go(id, action).catch((reason) => setError(String(reason)));
 
+  // The toolbar and the native page's shortcut share one capture action.
+  const canCapture = visible && opened && insets !== null && capability?.tabs === true;
+  const screenshot = useCallback(() => {
+    // A background workspace can stay mounted under the Chat page.
+    if (!canCapture || capturePending.current || box.current?.closest("[inert], [hidden]")) return;
+    capturePending.current = true;
+    setCapturing(true);
+    setError(null);
+    void captureBrowserScreenshot(id)
+      .then((path) => requestAddToChat("", "plain", [path], { browserTabId: id }))
+      .catch((reason) => reportError(`browser:screenshot:${id}`, "Could not attach the Browser screenshot", String(reason)))
+      .finally(() => {
+        capturePending.current = false;
+        setCapturing(false);
+      });
+  }, [canCapture, id]);
+
+  // A shortcut received from the native page applies only to its own tab.
+  useEffect(() => {
+    if (!canCapture) return;
+    const stop = listen<string | null>(BROWSER_SCREENSHOT_SHORTCUT_EVENT, ({ payload }) => {
+      // macOS's native menu addresses the window. Its last shown Browser
+      // tab is the target when the menu has no individual tab id.
+      if ((payload ?? shownBrowserTab()) === id) screenshot();
+    });
+    return () => { void stop.then((unlisten) => unlisten()); };
+  }, [canCapture, id, screenshot]);
+
   const chooseView = (next: DeviceView): Promise<void> => {
     const before = view;
     setView(next);
@@ -312,6 +355,16 @@ export function BrowserTabView({
             <Monitor className="size-3.5" />
           </BarButton>
         </div>
+        {/* A separate browser window has no embedded tab viewport to capture. */}
+        {capability?.tabs ? (
+          <BarButton
+            label={capturing ? "Capturing page…" : `Attach page screenshot (${IS_MAC ? "Option" : "Alt"}+Shift+S)`}
+            disabled={!canCapture || capturing}
+            onClick={screenshot}
+          >
+            <Camera className="size-3.5" />
+          </BarButton>
+        ) : null}
         <BarButton label={pickerButton.label} on={picker.picking} onClick={() => act(pickerButton.action)}>
           <span className="relative grid place-items-center">
             <CursorMagicSelection className="size-3.5" />
@@ -321,7 +374,7 @@ export function BrowserTabView({
           </span>
         </BarButton>
       </div>
-      <div ref={box} className="relative min-h-0 flex-1">
+      <div ref={box} data-native-browser-page={visible && opened && capability?.tabs ? "" : undefined} className="relative min-h-0 flex-1">
         {frozen.picture && visible ? <FrozenPage picture={frozen.picture} view={view} scale={scale} /> : null}
         {capability && !capability.tabs ? (
           <p className="p-6 text-[12px] text-content/55">{capability.note}</p>
@@ -379,14 +432,17 @@ function FrozenPage({ picture, view, scale }: { picture: string; view: DeviceVie
   );
 }
 
+/** One Browser toolbar action, optionally disabled while its operation runs. */
 function BarButton({
   label,
   on = false,
+  disabled = false,
   onClick,
   children,
 }: {
   label: string;
   on?: boolean;
+  disabled?: boolean;
   onClick: () => void;
   children: ReactNode;
 }) {
@@ -396,8 +452,9 @@ function BarButton({
       title={label}
       aria-label={label}
       aria-pressed={on}
+      disabled={disabled}
       onClick={onClick}
-      className={`grid size-6 shrink-0 place-items-center rounded-md ${
+      className={`grid size-6 shrink-0 place-items-center rounded-md disabled:opacity-40 ${
         on ? "bg-selection text-content" : "text-content/55 hover:bg-content/10 hover:text-content"
       }`}
     >

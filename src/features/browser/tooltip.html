@@ -1,0 +1,36 @@
+<!doctype html>
+<!-- Copyright (c) 2026-2027 Incord Ai. -->
+<!-- SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0 -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Watchman tooltip</title>
+  <style>
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; }
+    #tip { box-sizing: border-box; display: grid; align-content: center; height: 100%;
+      padding: 6px 10px; border: 1px solid; border-radius: 12px; white-space: pre-line; }
+  </style>
+</head>
+<body>
+  <div id="tip" aria-hidden="true"><div id="label"></div></div>
+  <script type="module">
+    // Draw only text and styles supplied by the workspace. Never interpret the
+    // label as HTML, including labels derived from a file or browser page.
+    const tip = document.getElementById("tip");
+    const label = document.getElementById("label");
+    window.addEventListener("watchman:tooltip", ({ detail }) => {
+      // Use inline text runs so shortcuts and colored counts stay legible.
+      label.replaceChildren(...detail.pieces.map(piece => {
+        const span = document.createElement("span");
+        span.textContent = piece.text;
+        Object.assign(span.style, { color: piece.color, fontWeight: piece.weight, marginLeft: piece.marginLeft });
+        return span;
+      }));
+      Object.assign(tip.style, {
+        fontSize: detail.fontSize, lineHeight: detail.lineHeight, fontFamily: detail.fontFamily,
+        background: detail.background, borderColor: detail.borderColor,
+      });
+    });
+  </script>
+</body>
+</html>

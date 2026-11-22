@@ -1,0 +1,39 @@
+<!doctype html>
+<!-- Copyright (c) 2026-2027 Incord Ai. -->
+<!-- SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0 -->
+<html lang="en" class="is-web-client">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Watchman Design · Settings</title>
+  </head>
+  <body>
+    <main id="root" class="h-dvh overflow-y-auto bg-background-base text-content"></main>
+    <script type="module">
+      // Serve the real General font control in Vite without native IPC.
+      import { createElement } from "react";
+      import { createRoot } from "react-dom/client";
+      import { applyFontSize } from "../src/features/settings/model/fontScale";
+      import { FontSizeSetting, PageHeader } from "../src/features/settings/ui/settingsControls";
+      import "../src/styles/index.css";
+
+      // Restore the local preview value before rendering the control.
+      applyFontSize();
+
+      /**
+       * Show the font control and a heading to check the live type sizes.
+       * Topic: watchman font sizing
+       */
+      function SettingsPreview() {
+        return createElement(
+          "div",
+          { className: "@container/settings mx-auto w-full max-w-5xl px-5 py-6" },
+          createElement(PageHeader, { title: "General", description: "Watchman font size preview" }),
+          createElement(FontSizeSetting),
+        );
+      }
+
+      createRoot(document.getElementById("root")).render(createElement(SettingsPreview));
+    </script>
+  </body>
+</html>

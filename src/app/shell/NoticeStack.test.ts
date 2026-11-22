@@ -9,7 +9,7 @@ import { createPortal } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NOTICE_GAP_PX, NOTICE_TOP_PX, NoticeStack, noticeStackBottom, noticeStackMaxHeight } from "./NoticeStack";
-import { NOTICE_ORDER, noticeGroup, useNoticeLayer, type NoticeKind } from "./noticeLayer";
+import { noticeGroup, useNoticeLayer, type NoticeKind } from "./noticeLayer";
 
 const box = (top: number, bottom: number, left = 0, right = 1000) => ({ top, bottom, left, right });
 // The stack's columns on a 1000px window: its right 408px.
@@ -69,45 +69,58 @@ describe("the stack", () => {
 
   it("takes the pointer only while it scrolls, so its slider can be dragged", async () => {
     act(() => root.render(createElement(NoticeStack)));
-    const stack = document.querySelector<HTMLElement>("[data-notice-stack]")!;
-    expect(stack.className).toContain("pointer-events-none");
+    const list = document.querySelector<HTMLElement>("[data-notice-list]")!;
+    expect(list.className).not.toContain("pointer-events-auto");
 
     const sized = async (scroll: number, client: number) => {
-      Object.defineProperty(stack, "scrollHeight", { configurable: true, value: scroll });
-      Object.defineProperty(stack, "clientHeight", { configurable: true, value: client });
+      Object.defineProperty(list, "scrollHeight", { configurable: true, value: scroll });
+      Object.defineProperty(list, "clientHeight", { configurable: true, value: client });
       await act(async () => {
         window.dispatchEvent(new Event("resize"));
         await new Promise((resolve) => setTimeout(resolve, 50));
       });
     };
     await sized(600, 300);
-    expect(stack.className).toContain("pointer-events-auto");
-    expect(stack.className).not.toContain("pointer-events-none");
+    expect(list.className).toContain("pointer-events-auto");
 
     await sized(300, 300);
-    expect(stack.className).toContain("pointer-events-none");
+    expect(list.className).not.toContain("pointer-events-auto");
   });
 
-  it("holds every kind of notice in one column, ordered by kind whatever mounted first", () => {
-    const kinds = Object.keys(NOTICE_ORDER) as NoticeKind[];
-    act(() =>
+  // A new error can cover an older decision. Opening the stack keeps both
+  // cards available, and removing the newer cards exposes the decision again.
+  it("stacks every notice kind by arrival and exposes older cards on demand", async () => {
+    const kinds: NoticeKind[] = ["decision", "approval", "unsupported", "update", "reminder", "error"];
+    const render = (present: NoticeKind[]) => act(async () => {
       root.render(
         createElement(
           Fragment,
           null,
           createElement(NoticeStack),
-          ...[...kinds].reverse().map((kind) => createElement(Notice, { key: kind, kind })),
+          ...present.map((kind) => createElement(Notice, { key: kind, kind })),
         ),
-      ),
-    );
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await render(kinds.slice(0, 1));
+    // Insert new sources before the existing decision in the React tree.
+    await render([...kinds.slice(1), kinds[0]!]);
     const stack = document.querySelector<HTMLElement>("[data-notice-stack]")!;
     expect(stack.parentElement).toBe(document.body);
-    const groups = [...stack.children] as HTMLElement[];
-    expect(groups).toHaveLength(kinds.length);
-    const shown = [...groups].sort((a, b) => Number(a.style.order) - Number(b.style.order));
-    expect(shown.map((g) => g.dataset.noticeGroup)).toEqual(kinds);
-    // The decision cards nearest the corner, the approvals just above.
-    expect(kinds.slice(-2)).toEqual(["approval", "decision"]);
+    const visible = () => [...stack.querySelectorAll<HTMLElement>("article:not([hidden])")]
+      .sort((a, b) => Number(a.style.order) - Number(b.style.order))
+      .map((card) => card.textContent);
+    expect(visible()).toEqual(["error"]);
+    const button = stack.querySelector("button")!;
+    expect(button.textContent).toBe("Show 5 older notices");
+    act(() => button.click());
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(visible()).toEqual(kinds);
+    act(() => button.click());
+    expect(visible()).toEqual(["error"]);
+    await render(["decision"]);
+    expect(visible()).toEqual(["decision"]);
+    expect(stack.querySelector("button")).toBeNull();
   });
 
   it("anchors at the bottom right, its box leaving the pointer to its cards", () => {
@@ -118,7 +131,7 @@ describe("the stack", () => {
     expect(stack.className).not.toMatch(/\b(top|left)-/);
     expect(stack.style.bottom).toBe(`${NOTICE_GAP_PX}px`);
     expect(stack.className).toContain("pointer-events-none");
-    const group = stack.firstElementChild as HTMLElement;
+    const group = stack.querySelector<HTMLElement>("[data-notice-group]")!;
     expect(group.className).toContain("pointer-events-none");
     expect(group.className).not.toMatch(/\bfixed\b/);
     expect(group.querySelector("article")!.className).toContain("pointer-events-auto");

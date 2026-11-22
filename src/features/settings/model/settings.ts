@@ -565,6 +565,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "about github x twitter linkedin youtube social follow news",
   },
   {
+    // Let Settings search reveal the font slider directly in General.
+    id: "font-size",
+    section: "general",
+    label: "Font size",
+    keywords: "text typography accessibility larger smaller",
+  },
+  {
     id: "sounds",
     section: "general",
     label: "Sounds",

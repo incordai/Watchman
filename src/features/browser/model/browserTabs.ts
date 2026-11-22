@@ -18,6 +18,8 @@ import { withBoardLook } from "./boardLook";
 
 /** Sent by the backend when a tab's page changes address or title. */
 export const BROWSER_TAB_EVENT = "browser-tab-state";
+/** The id of the native Browser tab where the owner pressed Alt–Shift–S. */
+export const BROWSER_SCREENSHOT_SHORTCUT_EVENT = "browser-screenshot-shortcut";
 /** Sent by `browser_open` (links, the agent's `browser.open`): open a tab. */
 export const OPEN_BROWSER_TAB_EVENT = "browser-open-tab";
 /** What that event carries (`browser.rs` OpenTab). */
@@ -359,3 +361,50 @@ export const browserTab = {
    */
   picture: (id: string) => invoke<string>("browser_tab_picture", { id }),
 };
+
+/** A native PNG and the pointer hotspot as fractions of the visible page. */
+type BrowserScreenshot = { data: string; pointer: { x: number; y: number } | null };
+
+/**
+ * Draws a standard mouse arrow at the hotspot. Native screenshots omit the
+ * hardware cursor, and normalized coordinates preserve its position at Retina scale.
+ * Topic: browser screenshots
+ */
+async function screenshotWithPointer({ data, pointer }: BrowserScreenshot): Promise<string> {
+  if (!pointer) return data;
+  const image = new Image();
+  image.src = `data:image/png;base64,${data}`;
+  await image.decode();
+  const canvas = document.createElement("canvas");
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("The screenshot pointer could not be drawn.");
+  context.drawImage(image, 0, 0);
+
+  const scale = Math.max(1, Math.min(2.5, image.naturalWidth / 820));
+  context.translate(pointer.x * canvas.width, pointer.y * canvas.height);
+  context.scale(scale, scale);
+  context.lineWidth = 1.5;
+  context.lineJoin = "round";
+  const theme = getComputedStyle(document.documentElement);
+  context.fillStyle = theme.getPropertyValue("--capture-pointer-fill").trim();
+  context.strokeStyle = theme.getPropertyValue("--capture-pointer-outline").trim();
+  const arrow = new Path2D("M0 0 L0 18 L4.5 13.5 L8 20 L10.5 18.5 L7 12.5 L13.5 12.5 Z");
+  context.fill(arrow);
+  context.stroke(arrow);
+  const encoded = canvas.toDataURL("image/png").split(",")[1];
+  if (!encoded) throw new Error("The screenshot could not be encoded.");
+  return encoded;
+}
+
+/**
+ * Stages the page picture like a pasted file, so its draft can survive
+ * closing the Browser tab and the next capture cannot overwrite it.
+ * Topic: browser screenshots
+ */
+export async function captureBrowserScreenshot(id: string): Promise<string> {
+  const screenshot = await invoke<BrowserScreenshot>("browser_tab_capture", { id });
+  const data = await screenshotWithPointer(screenshot);
+  return invoke<string>("write_attachment", { name: "Browser screenshot.png", data });
+}

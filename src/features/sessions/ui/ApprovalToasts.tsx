@@ -54,8 +54,8 @@ type Props = {
  * `notifications/model/approvalToast.ts` approvalNotices; `App.tsx` mounts it
  * with its `onApproval`, the one handler that answers a session's request (a
  * turn a phone only watches the desktop run is answered on the desktop,
- * `app/mobile/desktopApprovals.ts`). In the app's one stack of notices, with
- * the decision cards at the bottom (`app/shell/noticeLayer.ts`).
+ * `app/mobile/desktopApprovals.ts`). Approval cards share the floating stack
+ * with other notices (`app/shell/noticeLayer.ts`).
  */
 export function ApprovalToasts({
   notices,

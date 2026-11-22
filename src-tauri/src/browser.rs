@@ -47,6 +47,7 @@ const MACOS_DATA_STORE: [u8; 16] = *b"watchman-browser";
 const TAURI_HOSTS: [&str; 3] = ["tauri.localhost", "asset.localhost", "ipc.localhost"];
 const DESIGN_SCRIPT: &str = include_str!("browser/design.js");
 pub const CAPTURE_EVENT: &str = "browser-design-capture";
+pub(crate) const SCREENSHOT_SHORTCUT_EVENT: &str = "browser-screenshot-shortcut";
 /// How often an open browser is asked for a pick. One small eval; a pick shows
 /// up in the composer within this long of the click.
 const POLL: Duration = Duration::from_millis(300);
@@ -54,7 +55,7 @@ const POLL: Duration = Duration::from_millis(300);
 /// is always a string or null: a page can't hand the webview's serializer
 /// something it can't encode (NaN crashes WebKit's).
 const TAKE_SCRIPT: &str =
-    "(function(){try{var d=window.__watchmanDesign;return d?d.take():null}catch(e){return null}})()";
+    "(function(){try{var d=window.__watchmanDesign;return d?(d.take()||(d.takeScreenshotRequest()?'screenshot':null)):null}catch(e){return null}})()";
 /// A pick is a few KB; anything much bigger is not one.
 const MAX_PICK_BYTES: usize = 256 * 1024;
 
@@ -117,6 +118,9 @@ pub mod page_tools;
 mod sheet;
 pub mod snapshot;
 pub mod tabs;
+pub mod tooltip;
+#[cfg(target_os = "macos")]
+pub mod notices;
 mod turns;
 use tabs::DeviceView;
 
@@ -399,7 +403,17 @@ fn ensure_poller(app: AppHandle) {
             let handle = app.clone();
             let page = label.clone();
             let _ = webview.eval_with_callback(TAKE_SCRIPT, move |json| {
-                if json != "null" && !json.is_empty() {
+                // Route a trusted keypress to the toolbar of this exact tab.
+                if json == "\"screenshot\"" {
+                    // macOS uses the app menu accelerator across child webviews.
+                    if !cfg!(target_os = "macos") {
+                        if let (Some(id), Some(owner)) =
+                            (tabs::id_of_label(&page), tabs::owner_of(&page))
+                        {
+                            let _ = handle.emit_to(owner.as_str(), SCREENSHOT_SHORTCUT_EVENT, id);
+                        }
+                    }
+                } else if json != "null" && !json.is_empty() {
                     deliver(&handle, &page, json);
                 }
             });

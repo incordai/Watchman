@@ -51,6 +51,7 @@ export function applyAddToChatRequest({
   defaultRuntimeMode,
   text,
   mode = "quote",
+  hasAttachment = false,
 }: {
   sessions: readonly Session[];
   tabs: readonly WorkspaceTab[];
@@ -61,9 +62,11 @@ export function applyAddToChatRequest({
   defaultRuntimeMode?: Session["runtimeMode"];
   text: string;
   mode?: AddToChatMode;
+  /** An image-only request can open a session with an empty text draft. */
+  hasAttachment?: boolean;
 }): AddChatToWorkspaceResult | null {
   const composerSeed = composerSeedForAddToChat(text, mode);
-  if (!composerSeed) return null;
+  if (!composerSeed && !hasAttachment) return null;
 
   let currentSessions = sessions;
   let currentTabs = tabs;

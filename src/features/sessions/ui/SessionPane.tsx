@@ -510,15 +510,17 @@ export const SessionPane = memo(function SessionPane({
   );
 
   useEffect(() => {
-    if (!addToChatTarget) return;
     const onAdd = (event: Event) => {
       const detail = (event as CustomEvent<AddToChatRequest>).detail;
-      if (!detail?.text) return;
+      // A screenshot belongs to its source workspace even if focus changed.
+      if (!detail || detail.browserTabId) return;
+      if (detail.sessionId ? detail.sessionId !== session.id : !addToChatTarget) return;
+      if (!detail.text && !detail.imagePaths?.length) return;
       addSelectionToChat(detail.text, detail.mode, detail.imagePaths);
     };
     window.addEventListener(ADD_TO_CHAT_EVENT, onAdd);
     return () => window.removeEventListener(ADD_TO_CHAT_EVENT, onAdd);
-  }, [addSelectionToChat, addToChatTarget]);
+  }, [addSelectionToChat, addToChatTarget, session.id]);
   const workCwd = sessionWorkCwd(session);
   const showDeckProjectPicker = isEmpty && !looksLikeProject(session.cwd);
   // The composer sits docked at the bottom from the first frame, empty or
