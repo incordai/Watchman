@@ -7,6 +7,7 @@ import { useSyncExternalStore } from "react";
 import { watchman } from "../../../../src-tauri/memory-engine.json";
 import { cleanEffort, cleanModel, tierModel } from "../../providers/model/subagentPrefs";
 import type { HarnessId } from "../../sessions/model/session";
+import { activeCli } from "../../providers/model/activeCli";
 
 /*
  * The orchestrator's roles and the model each runs on (the owner, 2026-11-17, docs/Watchman Orchestrator design,
@@ -130,6 +131,9 @@ export function leadAgents(installed: readonly HarnessId[]): HarnessId[] {
  * the first preferred agent installed ([`defaultRoleChoice`]). With no lead, the preferred order alone.
  */
 export function leadDefault(role: OrchestratorRole, installed: readonly HarnessId[], lead: HarnessId | null = null): RoleChoice | null {
+  // With no lead given, the ACTIVE CLI (the last the owner picked in a composer) leads (the owner, 2026-11-22): the roles start
+  // from its own row of the config, as for any lead, rather than from the first agent of each role's `prefer` list.
+  lead ??= activeCli();
   if (lead && installed.includes(lead)) {
     const own = roleDefaultFor(role, lead);
     if (own) return own;

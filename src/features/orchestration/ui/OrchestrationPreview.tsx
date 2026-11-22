@@ -31,6 +31,7 @@ import {
 } from "../../sessions/model/models";
 import { LAYER } from "../../../shared/lib/layers";
 import { OrchestrationActions } from "./OrchestrationActions";
+import { ensureOnce, repositoryBlocker } from "../../projects/model/projectRepository";
 import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
 import { Popover } from "../../../shared/ui/Popover";
 import {
@@ -591,7 +592,14 @@ export function OrchestrationPreview({
               className="btn btn-primary btn-sm"
               disabled={!editable}
               onClick={() =>
-                void perform(() => actions!.confirm(proposal.leadId, block.id))
+                void perform(async () => {
+                  // NEVER A WORKER FAILING ON "no commit yet" (the owner, 2026-11-22): before Go the project is made a repository
+                  // with a first commit if it is not one (`projectRepository.ts`); a secret or a git failure stops Go, in plain words.
+                  const outcome = await ensureOnce(proposal.checkoutCwd ?? proposal.cwd);
+                  const blocker = repositoryBlocker(outcome);
+                  if (blocker) throw new Error(blocker);
+                  await actions!.confirm(proposal.leadId, block.id);
+                })
               }
             >
               <Play className="size-3" strokeWidth={1.75} />

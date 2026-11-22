@@ -334,7 +334,7 @@ export function ProxyEditor({
       clearError("proxy:save");
       onSaved(draft.project);
     } catch (reason) {
-      reportError("proxy:save", isNew ? "Couldn't create the proxy" : "Couldn't save the proxy", reasonText(reason));
+      reportError("proxy:save", isNew ? "Couldn't create the proxy" : "Couldn't save the proxy", { say: "Your proxy settings were not saved. Try again.", details: reasonText(reason) });
     } finally {
       setSaving(false);
     }
@@ -356,7 +356,7 @@ export function ProxyEditor({
       clearError("proxy:remove");
       onRemoved();
     } catch (reason) {
-      reportError("proxy:remove", "Couldn't remove the proxy from this project", reasonText(reason));
+      reportError("proxy:remove", "Couldn't remove the proxy from this project", { say: "The proxy is still on for this project. Try again.", details: reasonText(reason) });
       setSaving(false);
     }
   };

@@ -194,3 +194,30 @@ describe("one setup per lead (the owner, 2026-11-19)", () => {
     expect(shownLead([])).toBeNull();
   });
 });
+
+// THE ACTIVE CLI LEADS WHEN NONE IS GIVEN (the owner, 2026-11-22): the last CLI picked in any composer is the one every
+// background job uses; an orchestration with no lead named starts its roles from that CLI's own row of the config, not from
+// the first agent of each role's `prefer` list.
+describe("the active CLI as the default lead", () => {
+  const all = ["claude", "codex", "antigravity"] as const;
+
+  // Fails if the roles ignore the CLI the owner last picked and start from the first agent of the `prefer` list (Claude).
+  it("starts every role from the active CLI's own row when no lead is named", () => {
+    localStorage.setItem("watchman.activeCli", "codex");
+    expect(leadDefault("planner", [...all])).toEqual(roleDefaultFor("planner", "codex"));
+    expect(leadDefault("builder", [...all])).toEqual(roleDefaultFor("builder", "codex"));
+    expect(roleChoices([...all]).reader).toEqual(roleDefaultFor("reader", "codex"));
+    expect(roleChoices([...all]).planner?.harness).toBe("codex");
+  });
+
+  // Fails if a named lead is overridden by the active CLI, or none picked changes what it was.
+  it("never overrides a lead that is named, and changes nothing with none picked", () => {
+    localStorage.setItem("watchman.activeCli", "codex");
+    expect(leadDefault("planner", [...all], "claude")?.harness).toBe("claude");
+    localStorage.removeItem("watchman.activeCli");
+    expect(leadDefault("planner", [...all])).toEqual(defaultRoleChoice("planner", [...all]));
+    // An active CLI that is not installed is not taken.
+    localStorage.setItem("watchman.activeCli", "antigravity");
+    expect(leadDefault("planner", ["claude", "codex"])).toEqual(defaultRoleChoice("planner", ["claude", "codex"]));
+  });
+});

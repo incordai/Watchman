@@ -24,8 +24,9 @@ export function IncordMark({ className = "" }: { className?: string }) {
  * The wordmark's letters, I N C O R D, 100 units tall, as the owner's "INCORD
  * wordmark" design draws them: each letter with a piece cut off by a gap. The
  * gaps are 6 units, not the design's 3, so they still show at sidebar size.
+ * Also drawn in glass by the browser's search page (`features/browser/ui/IncordSearchHome.tsx`).
  */
-const LETTERS: ReadonlyArray<readonly [x: number, d: string]> = [
+export const LETTERS: ReadonlyArray<readonly [x: number, d: string]> = [
   [0, "M0,0 H29 V12 H0 Z M0,18 H29 V100 H0 Z"],
   [37, "M0,0 H86 A28,28 0 0 1 112.4,22 L123.6,78 H94.6 L86.2,36 A12,12 0 0 0 74,26 H27 V100 H0 Z M95.8,84 H124.8 L128,100 H99 Z"],
   [169, "M28,0 H68 V26 H40 A13,13 0 0 0 27,39 V74 H119 V100 H0 V28 A28,28 0 0 1 28,0 Z M74,0 H88 V26 H74 Z"],
@@ -35,7 +36,7 @@ const LETTERS: ReadonlyArray<readonly [x: number, d: string]> = [
 ];
 
 /** Each letter's gap, I to D, as the line a light runs along: x1, y1, x2, y2. */
-const CUTS: ReadonlyArray<readonly [number, number, number, number]> = [
+export const CUTS: ReadonlyArray<readonly [number, number, number, number]> = [
   [0, 15, 29, 15],
   [132.2, 81, 161.2, 81],
   [240, 0, 240, 26],

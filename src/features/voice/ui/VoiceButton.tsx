@@ -392,7 +392,10 @@ export function VoiceButton({
           cancelSend();
           setAuto(false);
           if (voiceModeRef.current) setVoiceError(message);
-          reportError("voice:dictation", "Dictation stopped", message);
+          reportError("voice:dictation", "Dictation stopped", {
+            say: "Dictation stopped, so your last words may not be written. Press the microphone to start again.",
+            details: message,
+          });
         },
         onLevel: (level) => {
           micLevel.current = level;
@@ -505,7 +508,10 @@ export function VoiceButton({
   const whenReady = (go: () => void) => {
     if (ready) return go();
     const explain = (now: VoiceStatus | null) =>
-      reportError("voice:unavailable", "Voice isn't available", unavailableText(now) ?? "");
+      reportError("voice:unavailable", "Voice isn't available", {
+        say: "Voice is not ready yet. Check that Incord is running and voice is installed, then try again.",
+        details: unavailableText(now) ?? "",
+      });
     if (!status?.unreachable) return explain(status);
     void recheckVoiceStatus().then((now) => (voiceReady(now) ? go() : explain(now)));
   };

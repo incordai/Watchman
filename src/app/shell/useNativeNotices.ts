@@ -7,6 +7,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect } from "react";
 import { boxesOverlap } from "../../shared/lib/nativeOverlay";
+import { subscribeNoticePlaces, windowInView } from "../../features/notifications/model/noticePlace";
 import { projectNotices } from "./nativeNoticeContent";
 
 let revision = 0;
@@ -42,7 +43,9 @@ export function useNativeNotices(stack: HTMLElement | null) {
       const rect = stack.getBoundingClientRect();
       const covered = rect.width > 0 && rect.height > 0 && [...document.querySelectorAll("[data-native-browser-page]")]
         .some((page) => !page.closest("[inert], [hidden]") && boxesOverlap(rect, page.getBoundingClientRect()));
-      if (!covered || !cards.length || cards.some((card) => !card.closest('[data-notice-group="error"]'))) {
+      // The overlay is the window's own presentation of its stack, so it shows only while the window is in view:
+      // out of view, a notice is the popup alone (`noticePlace.ts`), never this beside it.
+      if (!windowInView() || !covered || !cards.length || cards.some((card) => !card.closest('[data-notice-group="error"]'))) {
         last = "";
         hide();
         return;
@@ -104,6 +107,7 @@ export function useNativeNotices(stack: HTMLElement | null) {
       update();
     }).catch(() => undefined);
     window.addEventListener("resize", update);
+    const places = subscribeNoticePlaces(update);
     stack.addEventListener("focusin", update);
     stack.addEventListener("focusout", update);
     return () => {
@@ -113,6 +117,7 @@ export function useNativeNotices(stack: HTMLElement | null) {
       pages.disconnect();
       size.disconnect();
       window.removeEventListener("resize", update);
+      places();
       stack.removeEventListener("focusin", update);
       stack.removeEventListener("focusout", update);
       void ready.then((stop) => stop()).catch(() => undefined);

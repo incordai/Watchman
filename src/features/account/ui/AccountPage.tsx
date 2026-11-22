@@ -68,7 +68,10 @@ const load = <T,>(read: () => Promise<T>, set: (next: Loaded<T>) => void, key: s
     },
     (reason: unknown) => {
       const error = errorText(reason);
-      reportError(key, title, `From the memory engine at ${MEMORY_ENGINE_ORIGIN}: ${error}`);
+      reportError(key, title, {
+        say: "Watchman could not reach Incord on this computer. Make sure Incord is running, then try again.",
+        details: `From the memory engine at ${MEMORY_ENGINE_ORIGIN}: ${error}`,
+      });
       set({ value: null, error });
     },
   );
@@ -100,7 +103,10 @@ export function AccountPage() {
         setSync(next);
         const health = next?.value?.health;
         if (health?.state === "failing")
-          reportError("account:cloud-sync", "Cloud sync is failing", health.lastError || "Sync rounds are not completing.");
+          reportError("account:cloud-sync", "Cloud sync is failing", {
+            say: "Your changes are not reaching the cloud right now. Check your internet connection; it keeps trying.",
+            details: health.lastError || "Sync rounds are not completing.",
+          });
         else if (next?.value) clearError("account:cloud-sync");
       },
       "account:sync-status",
@@ -123,14 +129,22 @@ export function AccountPage() {
         reportError(
           "account:stop-sync",
           result.stopped ? "Couldn't revoke access tokens" : "Couldn't stop cloud sync",
-          summary.text,
+          {
+            say: result.stopped
+              ? "Syncing stopped, but this device's access to your cloud account was not removed. Try again from your account page."
+              : "Cloud sync is still on. Try stopping it again.",
+            details: summary.text,
+          },
         );
       }
     } catch (reason) {
       reportError(
         "account:stop-sync",
         "Couldn't stop cloud sync",
-        `The engine didn't answer, so this device may still be syncing. (${errorText(reason)})`,
+        {
+          say: "Incord did not answer, so this device may still be syncing. Try again in a moment.",
+          details: errorText(reason),
+        },
       );
     } finally {
       setStopping(false);
@@ -147,10 +161,16 @@ export function AccountPage() {
         clearError("account:start-sync");
         setNote(result.note || "Cloud sync is on.");
       } else {
-        reportError("account:start-sync", "Couldn't turn on cloud sync", result.error);
+        reportError("account:start-sync", "Couldn't turn on cloud sync", {
+          say: "Cloud sync did not start. Check that you are signed in to Incord, then try again.",
+          details: result.error,
+        });
       }
     } catch (reason) {
-      reportError("account:start-sync", "Couldn't turn on cloud sync", `From the memory engine at ${MEMORY_ENGINE_ORIGIN}: ${errorText(reason)}`);
+      reportError("account:start-sync", "Couldn't turn on cloud sync", {
+        say: "Watchman could not reach Incord on this computer. Make sure Incord is running, then try again.",
+        details: `From the memory engine at ${MEMORY_ENGINE_ORIGIN}: ${errorText(reason)}`,
+      });
     } finally {
       setStarting(false);
       refresh();
@@ -475,7 +495,10 @@ function EngineHostRows({ onSettled }: { onSettled: () => void }) {
       await repairEngineHost();
       clearError("account:engine-repair");
     } catch (reason) {
-      reportError("account:engine-repair", "Couldn't check the memory engine", errorText(reason));
+      reportError("account:engine-repair", "Couldn't check the memory engine", {
+        say: "Watchman could not check on Incord. Try again in a moment.",
+        details: errorText(reason),
+      });
     } finally {
       setAsking(false);
     }
@@ -571,7 +594,10 @@ function EmbeddingModel() {
           : "Embeddings API — metered. Applies to the next embed.",
       );
     } catch (reason) {
-      reportError("account:embed", "Couldn't save the embedding setting", errorText(reason));
+      reportError("account:embed", "Couldn't save the embedding setting", {
+        say: "Your choice was not saved. Pick it again.",
+        details: errorText(reason),
+      });
     } finally {
       setSaving(false);
     }
@@ -592,7 +618,10 @@ function EmbeddingModel() {
           : `Background embedding paced to ${pace} rows a minute.`,
       );
     } catch (reason) {
-      reportError("account:embed", "Couldn't save the embedding setting", errorText(reason));
+      reportError("account:embed", "Couldn't save the embedding setting", {
+        say: "Your choice was not saved. Pick it again.",
+        details: errorText(reason),
+      });
     } finally {
       setSaving(false);
     }

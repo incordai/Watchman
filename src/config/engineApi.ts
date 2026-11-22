@@ -271,6 +271,8 @@ export const ENGINE_API = {
      * (`settings/ui/AgentModelsSettings.tsx`); the job runs on the CLI the user works with and takes that CLI's.
      */
     agentModels: "/v1/memory/settings/agent-models",
+    /** GET → `{cli}`; POST `{cli}`: the CLI every background job follows, the last the owner picked in a composer (engine `settings_api.rs`). */
+    activeCli: "/v1/memory/settings/active-cli",
     audit: "/v1/memory/settings/audit",
     /** POST {folder}: run Insi on one project now (engine `guard/insi_runner.rs`). */
     insiRun: "/v1/memory/insi/run",
@@ -333,6 +335,8 @@ export const ENGINE_API = {
   /* The guard's per-check enforcement, autopilot and approve-everything flags. */
   guard: {
     enforcement: "/v1/memory/enforcement",
+    /** POST {cwd}: the secret scan of what is staged there → `{files: [..]}`; Watchman's first commit of a project asks it (engine `api/commit_scan_api.rs`). */
+    commitScan: "/v1/memory/guard/commit-scan",
   },
 
   /* The working rules delivered to every agent. */

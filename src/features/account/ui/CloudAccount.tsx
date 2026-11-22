@@ -69,7 +69,7 @@ export function useCloudOverview(): CloudOverview | null {
         setOverview(next);
       },
       (reason: unknown) => {
-        if (live) reportError("account:cloud-overview", "Couldn't read your Incord account", errorText(reason));
+        if (live) reportError("account:cloud-overview", "Couldn't read your Incord account", { say: "Your account details did not load. Check your internet connection and try again.", details: errorText(reason) });
       },
     );
     return () => {
@@ -102,7 +102,7 @@ export function CloudSignInRow({ syncOn, overview }: { syncOn: boolean; overview
       await signInCloud(controller.signal);
       clearError("account:cloud-sign-in");
     } catch (reason) {
-      if (!controller.signal.aborted) reportError("account:cloud-sign-in", "Couldn't sign in to Incord", errorText(reason));
+      if (!controller.signal.aborted) reportError("account:cloud-sign-in", "Couldn't sign in to Incord", { say: "You are not signed in. Try signing in again.", details: errorText(reason) });
     } finally {
       if (attempt.current === controller) attempt.current = null;
       setWaiting(false);
@@ -163,7 +163,7 @@ export function CloudSignInRow({ syncOn, overview }: { syncOn: boolean; overview
         onClick={() =>
           void signOutCloud().then(
             () => clearError("account:cloud-sign-out"),
-            (reason: unknown) => reportError("account:cloud-sign-out", "Couldn't sign out of Incord", errorText(reason)),
+            (reason: unknown) => reportError("account:cloud-sign-out", "Couldn't sign out of Incord", { say: "You are still signed in. Try signing out again.", details: errorText(reason) }),
           )
         }
       >
@@ -189,7 +189,7 @@ export function ApiKeysCard() {
         clearError("account:cloud-keys");
         setList(next);
       },
-      (reason: unknown) => reportError("account:cloud-keys", "Couldn't read your API keys", errorText(reason)),
+      (reason: unknown) => reportError("account:cloud-keys", "Couldn't read your API keys", { say: "Your keys did not load. Try again in a moment.", details: errorText(reason) }),
     );
   }, []);
 
@@ -211,7 +211,7 @@ export function ApiKeysCard() {
       setName("");
       refresh();
     } catch (reason) {
-      reportError("account:cloud-key-create", "Couldn't create the key", errorText(reason));
+      reportError("account:cloud-key-create", "Couldn't create the key", { say: "No key was created. Try again.", details: errorText(reason) });
     } finally {
       setBusy(false);
     }
@@ -222,7 +222,7 @@ export function ApiKeysCard() {
       await revokeCloudKey(id);
       clearError("account:cloud-key-revoke");
     } catch (reason) {
-      reportError("account:cloud-key-revoke", "Couldn't revoke the key", errorText(reason));
+      reportError("account:cloud-key-revoke", "Couldn't revoke the key", { say: "The key still works. Try revoking it again.", details: errorText(reason) });
     } finally {
       refresh();
     }

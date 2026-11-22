@@ -725,11 +725,18 @@ export function useHistorySessionActions(input: HistorySessionActionsInput) {
         );
         // Shown in the app's own notices, which a phone has too (the dialog
         // plugin's box has no route there).
-        if (outcome.kind === "blocked") reportError(closeNoticeKey(sessionId), "Could not remove this chat", outcome.reason);
+        if (outcome.kind === "blocked")
+          reportError(closeNoticeKey(sessionId), "Could not remove this chat", {
+            say: "This chat was not removed. Read why below, fix it, then try again.",
+            details: outcome.reason,
+          });
         else clearError(closeNoticeKey(sessionId));
         return outcome.kind === "closed";
       } catch (error) {
-        reportError(closeNoticeKey(sessionId), "Could not remove this chat", reasonText(error));
+        reportError(closeNoticeKey(sessionId), "Could not remove this chat", {
+          say: "This chat was not removed. Try again in a moment.",
+          details: reasonText(error),
+        });
         return false;
       } finally {
         closingSessions.current.delete(sessionId);

@@ -110,7 +110,10 @@ export function ConnectorDialog({ onClose, onAdded }: { onClose: () => void; onA
       onAdded();
       onClose();
     } catch (reason) {
-      reportError(ERROR_KEY, "Couldn't add the data source", reasonText(reason));
+      reportError(ERROR_KEY, "Couldn't add the data source", {
+        say: "The data source was not added. Try again in a moment.",
+        details: reasonText(reason),
+      });
     } finally {
       setBusy(false);
     }
@@ -383,7 +386,10 @@ function SessionForm({
       await openSocialLogin(site, value.profile);
       clearError(errorKey);
     } catch (reason) {
-      reportError(errorKey, `Couldn't open the ${label} log-in window`, reasonText(reason));
+      reportError(errorKey, `Couldn't open the ${label} log-in window`, {
+        say: `The ${label} log-in window did not open. Try again in a moment.`,
+        details: reasonText(reason),
+      });
     }
   };
 
@@ -396,10 +402,15 @@ function SessionForm({
         onChange({ ...value, signedIn: true });
         await closeSocialLogin(site, value.profile);
       } else {
-        reportError(errorKey, `Not logged in to ${label} yet`, `Finish logging in in the ${label} window, then check again.`);
+        reportError(errorKey, `Not logged in to ${label} yet`, {
+          say: `Finish logging in in the ${label} window, then check again.`,
+        });
       }
     } catch (reason) {
-      reportError(errorKey, `Couldn't check the ${label} log-in`, reasonText(reason));
+      reportError(errorKey, `Couldn't check the ${label} log-in`, {
+        say: `We could not tell whether you are logged in to ${label}. Try again in a moment.`,
+        details: reasonText(reason),
+      });
     } finally {
       setChecking(false);
     }

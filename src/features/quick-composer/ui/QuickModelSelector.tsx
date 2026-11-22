@@ -37,6 +37,7 @@ import {
   type RuntimeMode,
 } from "../../sessions/model/session";
 import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
+import { setActiveCli } from "../../providers/model/activeCli";
 import {
   filterQuickModels,
   QUICK_COMPOSER_CATALOG_REQUEST_EVENT,
@@ -170,7 +171,10 @@ export function QuickModelSelector({
     setActive(0);
   };
   const pick = (item: AgentModel) => {
-    if (enabled(item)) onChange(item);
+    if (!enabled(item)) return;
+    // The CLI picked in the quick composer is the one every background job follows now (`activeCli.ts`).
+    setActiveCli(item.harness);
+    onChange(item);
   };
 
   return (

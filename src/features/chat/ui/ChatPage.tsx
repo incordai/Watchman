@@ -10,6 +10,7 @@ import { ChatTabs } from "./ChatTabs";
 import { ChatBrowserBar, ChatBrowserPage, ChatListHeaderActions, ChatTopBarActions, ChatTopBarSlot } from "./chatTopBar";
 import { WorkspaceTitleActions } from "../../../app/shell/TitleBarControls";
 import { isHarnessAvailable } from "../../../integrations/harness/core/availability";
+import { setActiveCli } from "../../providers/model/activeCli";
 import { canRunHarnessTextPrompt } from "../../../integrations/harness/core/registry";
 import { findModel, preferredModelId } from "../../sessions/model/models";
 import { DEFAULT_RUNTIME_MODE, HARNESS_TITLE, type Attachment, type Block, type HarnessId } from "../../sessions/model/session";
@@ -242,6 +243,8 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
   const harnessAvailable = isHarnessAvailable;
   const pickModel = (next: HarnessId, nextModel: string) => {
     if (!isChatHarness(next)) return;
+    // The CLI picked here is the one every background job follows now (`activeCli.ts`; a chat's `local` model is no CLI).
+    setActiveCli(next);
     reportStorage(commit((s) => ({ ...s, harness: next, model: nextModel })));
   };
 
@@ -345,7 +348,7 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
       reportError(
         errorKey("local-copy"),
         "Couldn't keep a local copy of the chat",
-        `${failure}. The chat is still saved in memory.`,
+        { say: "This chat is still saved in memory. It is just not stored on this computer.", details: failure },
       );
     } else {
       clearError(errorKey("local-copy"));
@@ -373,7 +376,7 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
       clearError(errorKey("save-memory"));
     } catch (reason) {
       // The card offers the retry: the latest copy of the chat, so turns added since are saved too.
-      reportError(errorKey("save-memory"), "Couldn't save the chat to memory", reasonText(reason), {
+      reportError(errorKey("save-memory"), "Couldn't save the chat to memory", { say: "This chat is not saved to memory yet. Press Save again.", details: reasonText(reason) }, {
         label: "Save again",
         run: () => {
           const latest = store.load().chats.find((c) => c.id === chat.id);
@@ -390,7 +393,7 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
       reportError(
         errorKey("reply"),
         `${HARNESS_TITLE[harness]} isn't connected yet`,
-        "Sign in under Settings › Providers, then try again.",
+        { say: "Sign in under Settings, then Providers, then send your message again." },
       );
       return false;
     }
@@ -456,7 +459,10 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
         reportError(
           errorKey("files"),
           read.refused.length === 1 ? "A file wasn't sent with your message" : "Some files weren't sent with your message",
-          read.refused.map((r) => `${r.name}: ${r.why}`).join("\n"),
+          {
+            say: "Remove those files or use smaller or supported ones, then send your message again.",
+            details: read.refused.map((r) => `${r.name}: ${r.why}`).join("\n"),
+          },
         );
       } else {
         clearError(errorKey("files"));
@@ -499,7 +505,8 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
         },
         onProgress: setResearchProgress,
         notice: notify,
-        fail: (thing, title, detail) => reportError(errorKey(thing), title, detail),
+        fail: (thing, title, detail) =>
+          reportError(errorKey(thing), title, { say: "Your answer carried on without it. Try again later if you need it.", details: detail }),
         // Kept on the reply, so the card is in the chat's history (one per call, the latest words of it).
         onExplain: (id, explain) =>
           reportStorage(
@@ -551,7 +558,8 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
           // in plain words with what to check (`chatReply.ts` chatFailure).
           const failure = chatFailure(harness, reason);
           logChatFailure(harness, reason);
-          reportError(errorKey("reply"), failure.title, failure.detail);
+          // `chatFailure` writes the plain sentence and what to check; the raw reason is in the log line above.
+          reportError(errorKey("reply"), failure.title, { say: failure.detail });
         }
       } finally {
         abort.current = null;
@@ -595,7 +603,7 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
       setActiveChatId(id);
       clearError(errorKey("open"));
     } catch (reason) {
-      reportError(errorKey("open"), "Couldn't open that chat from memory", reasonText(reason));
+      reportError(errorKey("open"), "Couldn't open that chat from memory", { say: "The chat did not open. Try opening it again.", details: reasonText(reason) });
     }
   };
 
@@ -603,7 +611,7 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
   const tellOtherDevices = (sent: Promise<void>) =>
     sent.then(
       () => clearError(errorKey("sync")),
-      (reason: unknown) => reportError(errorKey("sync"), "Your other devices didn't get this change", reasonText(reason)),
+      (reason: unknown) => reportError(errorKey("sync"), "Your other devices didn't get this change", { say: "This change is saved here. Your other devices have not received it yet, because syncing between devices is not instant, so they may show the old version until they catch up.", details: reasonText(reason) }),
     );
 
   /** Chat `id` gone from this device: its list, its tab, and the page if it was shown. */
@@ -634,7 +642,7 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
         deleteMemoryChat(id, scope.save).then(
           () => clearError(errorKey("delete")),
           (reason: unknown) =>
-            reportError(errorKey("delete"), "Removed here, but memory still has it", reasonText(reason)),
+            reportError(errorKey("delete"), "Removed here, but memory still has it", { say: "The chat is gone from this list, but its copy in memory was not deleted. Try deleting it again.", details: reasonText(reason) }),
         );
       },
     });
@@ -654,7 +662,10 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
           reportError(
             errorKey("group-memory"),
             `Some chats' memory stayed with "${name}"`,
-            `${failed.join(", ")} moved to Personal, but their memory could not; it is still kept in "${name}"'s.`,
+            {
+              say: `Those chats moved to Personal, but their memory is still kept with "${name}". Nothing is lost.`,
+              details: failed.join(", "),
+            },
           );
         });
       },
@@ -733,7 +744,7 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
         const before = store.load();
         reportStorage(commit((s) => renameWorkspace(s, id, name)));
         renameGroupMemory(before, id, name).catch((reason: unknown) =>
-          reportError(errorKey("group-memory"), "Couldn't rename the group's memory", reasonText(reason)),
+          reportError(errorKey("group-memory"), "Couldn't rename the group's memory", { say: "The group has its new name, but its memory still has the old one. Try renaming it again.", details: reasonText(reason) }),
         );
       }}
       onRemove={removeWorkspaceConfirmed}

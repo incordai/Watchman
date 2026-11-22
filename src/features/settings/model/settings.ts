@@ -61,6 +61,7 @@ export type SettingsSectionId =
   | "rules"
   | "account"
   | "services"
+  | "project-sites"
   | "connectors"
   | "companies"
   | "team"
@@ -295,6 +296,17 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     keywords:
       "services service incord inmem memory incode inbrowse browser inagent insi inveda inlang manthan connected connection status",
     // The checks read this computer (its engine, its browser, its CLIs); a phone has its own.
+    phone: false,
+  },
+  {
+    id: "project-sites",
+    group: "workspace",
+    label: "Project sites",
+    description:
+      "Run a project's website from Watchman, open it by a link named after the project, and open it on your phone over the same Wi-Fi.",
+    keywords:
+      "project sites site website link run start dev server localhost phone wifi wi-fi qr code lan network preview",
+    // The sites run on this computer, in its terminals; a phone only sees the link.
     phone: false,
   },
   {

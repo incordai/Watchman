@@ -22,6 +22,7 @@ import {
   saveNotificationsEnabled,
   setWindowFocused,
 } from "../../../../features/notifications/model/notifications";
+import { resetNoticePlacesForTests } from "../../../../features/notifications/model/noticePlace";
 import { applyHarnessEvent } from "../../core/apply";
 import type { HarnessEvent } from "../../core/types";
 import type * as ChildModule from "../../core/child";
@@ -144,6 +145,8 @@ describe("Codex requests reach the chat and notifications", () => {
         );
       }
     });
+    // Each test reuses the same request ids, and an answered notice's id is retired (`noticePlace.ts`).
+    resetNoticePlacesForTests();
     saveNotificationsEnabled(true);
     setWindowFocused(false);
     await probeNotificationPermission();

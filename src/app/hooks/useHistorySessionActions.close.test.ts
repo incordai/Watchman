@@ -344,7 +344,7 @@ describe("pressing the X", () => {
     expect(await press.answer(true)).toBe(false);
     expect(mocks.remove).not.toHaveBeenCalled();
     expect(mocks.reportError).toHaveBeenCalledOnce();
-    expect(String(mocks.reportError.mock.calls[0]?.[2])).toContain("Tool records are being read again.");
+    expect(JSON.stringify(mocks.reportError.mock.calls[0]?.[2])).toContain("Tool records are being read again.");
     expect(input.onRemoveWorktree).not.toHaveBeenCalled();
   });
 
@@ -356,7 +356,7 @@ describe("pressing the X", () => {
     input.sessionsRef.current = [{ ...session, busy: true }];
     expect(await press.answer(true)).toBe(false);
     expect(mocks.remove).not.toHaveBeenCalled();
-    expect(String(mocks.reportError.mock.calls[0]?.[2])).toContain("not cold");
+    expect(JSON.stringify(mocks.reportError.mock.calls[0]?.[2])).toContain("not cold");
   });
 
   it("merges and clears an agent's worktree, naming the real target, then removes the chat", async () => {

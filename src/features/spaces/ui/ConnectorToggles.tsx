@@ -95,7 +95,10 @@ export function ConnectorToggles({
     } catch (reason) {
       setConnectors([]);
       setFailed(true);
-      reportError(listKey, `Couldn't load ${ownerName}'s connectors`, reasonText(reason));
+      reportError(listKey, `Couldn't load ${ownerName}'s connectors`, {
+        say: "The connectors could not be loaded. Check that Incord is running, then try again.",
+        details: reasonText(reason),
+      });
     }
   }, [ownerKind, ownerId, ownerName, listKey]);
 
@@ -109,7 +112,10 @@ export function ConnectorToggles({
       await work();
       clearError(`connector-uses:action:${key}`);
     } catch (reason) {
-      reportError(`connector-uses:action:${key}`, title, reasonText(reason));
+      reportError(`connector-uses:action:${key}`, title, {
+        say: "That change was not made. Try again in a moment.",
+        details: reasonText(reason),
+      });
     } finally {
       setBusy(null);
       void load();
@@ -279,7 +285,10 @@ export function useConnectedKinds(): { connectors: Connector[] | null; failed: b
         if (!live) return;
         setConnectors([]);
         setFailed(true);
-        reportError("connectors:list", "Couldn't load connectors", reasonText(reason));
+        reportError("connectors:list", "Couldn't load connectors", {
+          say: "Your connectors could not be loaded. Check that Incord is running, then try again.",
+          details: reasonText(reason),
+        });
       });
     return () => {
       live = false;
@@ -358,6 +367,9 @@ export async function applyConnectorPicks(
   );
   const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
   if (failed) {
-    reportError(`connector-uses:new:${owner.id}`, `Couldn't turn on connectors for ${ownerName}`, reasonText(failed.reason));
+    reportError(`connector-uses:new:${owner.id}`, `Couldn't turn on connectors for ${ownerName}`, {
+      say: "Some connectors were not turned on. Open the connectors list and try again.",
+      details: reasonText(failed.reason),
+    });
   }
 }

@@ -1,0 +1,35 @@
+<!doctype html>
+<!-- Copyright (c) 2026-2027 Incord Ai. -->
+<!-- SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0 -->
+<html lang="en" class="is-web-client">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Watchman Design · Incord X search</title>
+    <style>
+      /* The page itself is fully transparent (it sits on Watchman's window). In a plain browser tab there is no window
+       * behind it, so the preview stands in for one: the app's dark and light window colours. */
+      html, body { margin: 0; background: #17171a; }
+      html.theme-light, html.theme-light body { background: #f2f2f4; }
+    </style>
+  </head>
+  <body>
+    <main id="root" class="relative h-dvh overflow-hidden text-content"></main>
+    <script type="module">
+      // The Incord X search page a new browser tab shows (src/features/browser/ui/IncordSearchHome.tsx), served by Vite
+      // without native IPC so its look can be checked in both themes: ?theme=light for the light one.
+      import { createElement } from "react";
+      import { createRoot } from "react-dom/client";
+      import { IncordSearchHome } from "../src/features/browser/ui/IncordSearchHome";
+      import "../src/styles/index.css";
+
+      if (new URLSearchParams(location.search).get("theme") === "light") document.documentElement.classList.add("theme-light");
+      createRoot(document.getElementById("root")).render(
+        createElement(IncordSearchHome, {
+          onOpen: (target) => console.info("open", target),
+          onAsk: (words) => console.info("ask", words),
+        }),
+      );
+    </script>
+  </body>
+</html>

@@ -15,7 +15,7 @@ export function useUserProfile(): ProfileState {
   useEffect(() => {
     loadProfile(true).then(
       () => clearError("profile:read"),
-      (reason: unknown) => reportError("profile:read", "Couldn't read your profile", reasonText(reason)),
+      (reason: unknown) => reportError("profile:read", "Couldn't read your profile", { say: "Your profile did not load. Try again in a moment.", details: reasonText(reason) }),
     );
   }, []);
   return state;

@@ -3,37 +3,49 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useId } from "react";
+import { useId, type ElementType, type ReactNode } from "react";
 import "./watchmanFolder.css";
 
 /**
- * WATCHMAN'S LOGO: a folder whose cards rise on hover and whose flap opens, each card labelled with what Watchman holds
- * (the owner, 2026-11-20). The folder's design is "Folder" by junaid_3671 on Uiverse.io, MIT licence (the owner's
- * docs/box.md); its styles are `watchmanFolder.css`, renamed and scaled, and this is its markup with the cards' lines
- * replaced by words. The checkbox is the design's own: a click holds the folder open.
+ * THE FOLDER, FOR EVERY ITEM OF THE SERVICES PAGE (the owner, 2026-11-21): Watchman is this folder, big; every Incord
+ * service and every program Watchman works with is the SAME black folder, small, with its own icon, name and state on its
+ * front. One component, two sizes (`FolderBox`). The design is "Folder" by junaid_3671 on Uiverse.io, MIT licence (the
+ * owner's docs/box.md), credit kept in `watchmanFolder.css`; its markup is here, with the cards' lines replaced by words.
+ * The big folder's checkbox is the design's own: a click holds it open.
  */
 
-/** What each card says Watchman holds: its name and what is in it. */
+/** A folder's two sizes: Watchman's is `large`, every service and program is `small`. */
+export type FolderSize = "large" | "small";
+
+/** What each card of Watchman's folder says it holds: its name and what is in it. */
 export const FOLDER_CARDS: readonly { name: string; holds: readonly string[] }[] = [
   { name: "Memory", holds: ["Lessons and facts", "Topics", "The code index", "Records of work"] },
   { name: "Browser", holds: ["Pages in tabs", "Phone, iPad, desktop", "The element picker", "Pictures for agents"] },
   { name: "Terminal", holds: ["Shells", "Agent CLIs", "Worktrees", "Sessions"] },
 ];
 
+/** One paper a folder holds: its name and what is on it; `slot` is where it sits among the three (default: its place in the list). */
+export type FolderCardSpec = { name: string; holds: readonly string[]; slot?: number };
+
+/** The paper a small folder holds: one blank card peeking out, which says nothing (its front says it all). */
+const BLANK_CARD: FolderCardSpec = { name: "", holds: [], slot: 1 };
+
 /** The same shape for every card; `filter` is its own inner shadow, an id unique to the card. */
-function Card({ index, name, holds, filter }: { index: number; name: string; holds: readonly string[]; filter: string }) {
+function Card({ slot, name, holds, filter }: { slot: number; name: string; holds: readonly string[]; filter: string }) {
   return (
-    <div className={`wm-card wm-card-${index + 1}`} data-folder-card={name}>
+    <div className={`wm-card wm-card-${slot + 1}`} data-folder-card={name || undefined}>
       <svg width="164" height="214" viewBox="0 0 164 214" fill="none" xmlns="http://www.w3.org/2000/svg">
         <g filter={`url(#${filter})`}>
           <rect width="163.078" height="213.262" rx="20" fill="var(--card-fill)" />
         </g>
         <rect x="0.5" y="0.5" width="162.078" height="212.262" rx="19.5" stroke="var(--card-stroke)" />
-        <text x="16" y="44" fontSize="17" fontWeight="700" fill="#262626">
-          {name}
-        </text>
+        {name ? (
+          <text x="16" y="44" fontSize="17" fontWeight="700" fill="var(--card-ink)">
+            {name}
+          </text>
+        ) : null}
         {holds.map((line, row) => (
-          <text key={line} x="16" y={74 + row * 18} fontSize="11.5" fill="#6b6b6b">
+          <text key={line} x="16" y={74 + row * 18} fontSize="11.5" fill="var(--card-ink-muted)">
             {line}
           </text>
         ))}
@@ -60,16 +72,37 @@ const FLAP_PATH =
 const FLAP_EDGE =
   "M25 0.5H136.084C142.905 0.5 149.417 3.3431 154.054 8.3457L177.713 33.874C182.539 39.0808 189.317 42.04 196.416 42.04H296C309.531 42.04 320.5 53.0092 320.5 66.54V216C320.5 229.531 309.531 240.5 296 240.5H25C11.469 240.5 0.5 229.531 0.5 216V25C0.5 11.469 11.469 0.5 25 0.5Z";
 
-export function WatchmanFolder() {
+/**
+ * One folder, at `size`. `cards` are the papers it holds (Watchman's three; a small folder's one blank one), `children` what
+ * is written on its front (a small folder's icon, name and state). Extra props (`data-*`) land on the folder itself, so the
+ * page can find it. Only the large folder opens on a click.
+ */
+export function FolderBox({
+  size,
+  cards,
+  children,
+  folderRef,
+  ...rest
+}: {
+  size: FolderSize;
+  cards?: readonly FolderCardSpec[];
+  children?: ReactNode;
+  /** The folder's own element, for the page to measure where a connector meets it. */
+  folderRef?: (element: HTMLElement | null) => void;
+  [data: `data-${string}`]: string | undefined;
+}) {
   const uid = useId().replace(/:/g, "");
+  const papers: readonly FolderCardSpec[] = cards ?? (size === "large" ? FOLDER_CARDS : [BLANK_CARD]);
+  // The design's own click-to-hold-open is the big folder's; a small one carries buttons, which a label would swallow.
+  const Root: ElementType = size === "large" ? "label" : "div";
   return (
-    <label className="wm-folder" data-watchman-folder>
-      <input type="checkbox" className="wm-toggle" aria-label="Open the Watchman folder" />
+    <Root ref={folderRef} className={`wm-folder wm-size-${size}`} data-folder data-folder-size={size} {...rest}>
+      {size === "large" ? <input type="checkbox" className="wm-toggle" aria-label="Open the Watchman folder" /> : null}
       <div className="wm-stage">
         <div className="wm-back" />
         <div className="wm-cards">
-          {FOLDER_CARDS.map((card, index) => (
-            <Card key={card.name} index={index} name={card.name} holds={card.holds} filter={`wm-card-${uid}-${index}`} />
+          {papers.map((card, index) => (
+            <Card key={`${card.name}-${index}`} slot={card.slot ?? index} name={card.name} holds={card.holds} filter={`wm-card-${uid}-${index}`} />
           ))}
         </div>
         <div className="wm-flap">
@@ -94,6 +127,12 @@ export function WatchmanFolder() {
           </svg>
         </div>
       </div>
-    </label>
+      {children ? <div className="wm-front">{children}</div> : null}
+    </Root>
   );
+}
+
+/** WATCHMAN'S LOGO: the big folder, its cards labelled with what Watchman holds. */
+export function WatchmanFolder({ folderRef }: { folderRef?: (element: HTMLElement | null) => void }) {
+  return <FolderBox size="large" data-watchman-folder="" folderRef={folderRef} />;
 }

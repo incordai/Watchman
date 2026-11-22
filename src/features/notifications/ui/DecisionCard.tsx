@@ -30,6 +30,7 @@ import { clearError, reasonText, reportError } from "../model/errorNotices";
 import { Minus } from "../../../shared/ui/icons";
 import { hasVisual } from "../../sessions/model/questionVisuals";
 import { OptionTile } from "../../sessions/ui/OptionTile";
+import { NoticeDetails } from "../../../shared/ui/NoticeDetails";
 
 /*
  * One decision waiting on the owner, answered in place, as the Incord desktop's
@@ -170,7 +171,10 @@ export function DecisionCard({
         setNotice(pin.trim() ? "That PIN was not accepted." : "Enter your PIN to answer this card.");
         return false;
       }
-      reportError(errorKey, `Couldn't answer “${card.title}”`, reasonText(reason));
+      reportError(errorKey, `Couldn't answer “${card.title}”`, {
+        say: "Your answer did not go through. Try again in a moment.",
+        details: reasonText(reason),
+      });
       return false;
     } finally {
       setBusy(false);
@@ -199,6 +203,7 @@ export function DecisionCard({
   return (
     <article
       data-notice
+      data-notice-id={`card:${card.token}`}
       role="status"
       className={`liquid-glass relative shrink-0 overflow-hidden rounded-2xl ${className}`}
     >
@@ -258,11 +263,8 @@ export function DecisionCard({
           )}
         </h3>
 
-        {command ? (
-          <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md bg-black/30 px-2.5 py-2 font-mono text-[11.5px] leading-relaxed text-content/85 select-text">
-            {command}
-          </pre>
-        ) : null}
+        {/* The command the agent wants to run is code: behind "Show details", closed until clicked. */}
+        {command ? <NoticeDetails text={command} /> : null}
 
         {rest ? (
           <p className="max-h-48 overflow-auto whitespace-pre-wrap text-[12px] leading-relaxed text-content/70 select-text">

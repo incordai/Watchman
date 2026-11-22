@@ -77,7 +77,10 @@ export function PluginLibrary() {
       clearError(`plugins:${plugin.name}`);
       await load();
     } catch (reason) {
-      reportError(`plugins:${plugin.name}`, `Couldn't ${action} ${plugin.name}`, reasonText(reason));
+      reportError(`plugins:${plugin.name}`, `Couldn't ${action} ${plugin.name}`, {
+        say: "That did not work, so the plugin was not changed. Try again in a moment.",
+        details: reasonText(reason),
+      });
     } finally {
       setBusy(null);
     }
@@ -94,7 +97,10 @@ export function PluginLibrary() {
       reportPluginHealth(found);
       await load();
     } catch (reason) {
-      reportError("plugins:updates", "Couldn't check the plugins for updates", reasonText(reason));
+      reportError("plugins:updates", "Couldn't check the plugins for updates", {
+        say: "The plugins were not checked for updates. Try again in a moment.",
+        details: reasonText(reason),
+      });
     } finally {
       setBusy(null);
     }

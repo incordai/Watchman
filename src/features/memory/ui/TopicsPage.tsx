@@ -83,7 +83,10 @@ export function TopicsPage() {
         reportError(
           ERROR.projects,
           "Couldn't read the projects",
-          `Watchman reads memory from Incord at ${MEMORY_ENGINE_ORIGIN} — is Incord running? (${reasonText(reason)})`,
+          {
+            say: "The projects could not be loaded. Check that Incord is running, then try again.",
+            details: `Watchman reads memory from Incord at ${MEMORY_ENGINE_ORIGIN} — is Incord running? (${reasonText(reason)})`,
+          },
         );
       });
   }, []);
@@ -96,7 +99,10 @@ export function TopicsPage() {
       clearError(ERROR.list);
     } else {
       setTopics([]);
-      reportError(ERROR.list, "Couldn't read the topics", reasonText(listed.reason));
+      reportError(ERROR.list, "Couldn't read the topics", {
+        say: "The topics could not be loaded. Try again in a moment.",
+        details: reasonText(listed.reason),
+      });
     }
     // The merge log is extra: without it the list still stands.
     setMerges(merged.status === "fulfilled" ? merged.value : []);
@@ -129,7 +135,12 @@ export function TopicsPage() {
         // Only the topic still open takes the answer.
         if (openRef.current === id) setView(next);
       })
-      .catch((reason: unknown) => reportError(ERROR.topic, "Couldn't read the topic", reasonText(reason)));
+      .catch((reason: unknown) =>
+        reportError(ERROR.topic, "Couldn't read the topic", {
+          say: "This topic could not be opened. Try again in a moment.",
+          details: reasonText(reason),
+        }),
+      );
   };
 
   /** A change the owner made: applied by the engine, then the list read again as it now stands. */
@@ -141,7 +152,10 @@ export function TopicsPage() {
       await load();
       return true;
     } catch (reason) {
-      reportError(ERROR.change, what, reasonText(reason));
+      reportError(ERROR.change, what, {
+        say: "Your change was not made. Try again in a moment.",
+        details: reasonText(reason),
+      });
       return false;
     } finally {
       setBusy(false);

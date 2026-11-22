@@ -67,7 +67,9 @@ const click = (button: HTMLButtonElement | null) => act(() => button!.click());
 
 it("closes a load error with the X, and it stays closed while the same failure goes on", () => {
   render([], "offline");
-  expect(card()?.textContent).toContain("Couldn’t load reminders");
+  expect(card()?.textContent).toContain("Your reminders did not load.");
+  // The reason is behind "Show details", closed until clicked.
+  expect(card()?.textContent).not.toContain("offline");
   expect(close()?.tagName).toBe("BUTTON");
 
   click(close());
@@ -78,7 +80,7 @@ it("closes a load error with the X, and it stays closed while the same failure g
 
   // A different failure comes back.
   render([], "engine stopped");
-  expect(card()?.textContent).toContain("Couldn’t load reminders");
+  expect(card()?.textContent).toContain("Your reminders did not load.");
   click(close());
   expect(card()).toBeNull();
 

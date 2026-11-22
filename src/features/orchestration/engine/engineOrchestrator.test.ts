@@ -404,7 +404,10 @@ describe("the engine's Orchestrator, executed by Watchman", () => {
     expect(restarted.run("lead")?.status).toBe("paused");
     expect(f.saved.get("lead")?.status).toBe("paused");
     expect(f.store.disable).toHaveBeenCalledWith("lead");
-    expect(restarted.submissionError("lead")).toContain("Resume or stop");
+    // SPEC CHANGED (the owner, 2026-11-22): a paused run never blocks its lead's composer. It said "Resume or stop orchestration
+    // before sending the lead another turn" and the owner could send nothing; now the message goes, and the run's state is said
+    // above the composer with Resume and Stop run (`LeadRunNotice`).
+    expect(restarted.submissionError("lead")).toBeNull();
     // The old turn is not started again on the paused run; the stop is still done.
     await vi.waitFor(() => expect(f.fake.done.map((d) => d.intentId)).toEqual(expect.arrayContaining([oldTurn, oldStop])));
     expect(f.host.submit).not.toHaveBeenCalledWith("w1", "Old turn", expect.anything());

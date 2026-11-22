@@ -65,8 +65,10 @@ mod permissions;
 mod pi_usage;
 mod project_logo;
 mod project_places;
+mod project_repo;
 mod provider_keys;
 mod provider_session_transfer;
+mod lan;
 mod pty;
 #[cfg(target_os = "macos")]
 mod quick_composer;
@@ -713,9 +715,13 @@ pub fn run() {
             worktrees::git_worktrees,
             worktrees::git_worktree_create,
             worktrees::git_orchestration_worktree_create,
+            project_repo::project_repo_prepare,
+            project_repo::project_repo_commit,
+            project_repo::project_repo_unstage,
             worktree_setup::worktree_setup_config,
             worktree_setup::worktree_setup_approve,
             worktree_setup::worktree_setup_run,
+            worktree_setup::worktree_link_dependencies,
             worktrees::git_worktree_rename_branch,
             worktrees::git_worktree_check_remove,
             worktrees::git_worktree_remove,
@@ -794,6 +800,7 @@ pub fn run() {
             pi_usage::fetch_pi_usage,
             rate_limits::fetch_claude_usage,
             rate_limits::fetch_opencode_go_usage,
+            lan::lan_address,
             pty::pty_spawn,
             pty::pty_write,
             pty::pty_resize,

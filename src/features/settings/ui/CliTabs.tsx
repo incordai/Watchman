@@ -85,7 +85,12 @@ export const NOT_AVAILABLE_OPTIONS: { value: string; label: string }[] = [{ valu
  * The tab shown on the page `key`, kept on this machine; with none kept or it gone, the first installed CLI, else the
  * first tab.
  */
-export function useShownCli(key: string, tabs: readonly ModelTab[]): [ModelTab | null, (tab: ModelTab) => void] {
+export function useShownCli(
+  key: string,
+  tabs: readonly ModelTab[],
+  /** The tab to open on when the owner has opened none yet: the CLI every background job follows (`activeCli.ts`). */
+  preferred: ModelTab | null = null,
+): [ModelTab | null, (tab: ModelTab) => void] {
   const storageKey = `watchman.cliTab.${key}`;
   const [kept, setKept] = useState<string | null>(() => {
     try {
@@ -96,6 +101,7 @@ export function useShownCli(key: string, tabs: readonly ModelTab[]): [ModelTab |
   });
   const shown =
     tabs.find((tab) => tab === kept) ??
+    tabs.find((tab) => tab === preferred && tabAvailable(tab)) ??
     tabs.find((tab) => tab !== LOCAL_TAB && tab !== MANTHAN_TAB && tabAvailable(tab)) ??
     tabs[0] ??
     null;

@@ -193,8 +193,18 @@ describe("input notification delivery", () => {
       pendingQuestion: question(2, "Hidden session question"),
     };
     await render([session], "other");
+    // Each notification appears in one place (`noticePlace.ts`): the window is focused, so the question is
+    // its card in the window alone, whichever session is open, and no banner is raised beside it.
+    expect(banners()).toEqual([]);
+    // Out of view, the banner is the notification, and its card waits.
+    setWindowFocused(false);
+    session = {
+      ...session,
+      pendingQuestion: question(4, "Question while away"),
+    };
+    await render([session], "other");
     expect(banners()).toEqual([
-      { sessionId: "first", body: "Hidden session question" },
+      { sessionId: "first", body: "Question while away" },
     ]);
     saveNotificationsEnabled(false);
     await render(
@@ -203,6 +213,6 @@ describe("input notification delivery", () => {
     );
     expect(banners()).toHaveLength(1);
     // The session with a banner still makes Watchman's own sound (the owner, 2026-11-04).
-    expect(play).toHaveBeenCalledTimes(3);
+    expect(play).toHaveBeenCalledTimes(4);
   });
 });

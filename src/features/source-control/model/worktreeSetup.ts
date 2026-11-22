@@ -39,6 +39,17 @@ export const approveWorktreeSetup = (cwd: string, hash: string) =>
 export const runWorktreeSetup = (cwd: string, worktree: string) =>
   invoke<WorktreeSetupRun>("worktree_setup_run", { cwd, worktree });
 
+/** What linking a project's installed packages into a worktree did (`worktree_link_dependencies`). */
+export type DependencyLink = {
+  linked: string[];
+  /** Why the packages are not there, with the install to start with; `null` when they are, or none are needed. */
+  reason: string | null;
+};
+
+/** Link the main checkout's installed `node_modules` into `worktree` when the lockfile is the same; runs no code. */
+export const linkInstalledDependencies = (cwd: string, worktree: string) =>
+  invoke<DependencyLink>("worktree_link_dependencies", { cwd, worktree });
+
 /** Why a run failed, or `null` if it succeeded. */
 export function setupFailure(run: WorktreeSetupRun): string | null {
   if (run.exitCode === null || run.exitCode === 0) return null;
@@ -53,7 +64,12 @@ export function setupFailure(run: WorktreeSetupRun): string | null {
  */
 export async function setUpApprovedWorktree(cwd: string, worktree: string): Promise<string | null> {
   const config = await worktreeSetupConfig(worktree);
-  if (!config || (!config.setup && config.sharedDirectories.length === 0)) return null;
+  // NO SETUP FILE: the worker's checkout still gets the packages its project needs, linked from the main checkout when its
+  // lockfile is the same (`worktree_setup.rs` link_installed_dependencies, the owner's Mac, 2026-11-21: no node_modules, so the
+  // worker's tests could not run). What could not be linked comes back as words for the lead, with the install to start with.
+  if (!config || (!config.setup && config.sharedDirectories.length === 0)) {
+    return (await linkInstalledDependencies(cwd, worktree)).reason;
+  }
   if (!config.approved) {
     return "This repository's worktree setup (.watchman/worktree.json) isn't approved, so the worker's checkout was not set up. Approve it once when creating a worktree from the picker.";
   }

@@ -9,6 +9,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentMarkdown } from "./AgentMarkdown";
 import { saveOpenLinksInWatchman } from "../../settings/model/displayPrefs";
+import { loadErrorNotices, resetErrorNoticesForTests } from "../../notifications/model/errorNotices";
 
 const actions = vi.hoisted(() => ({
   copyText: vi.fn(async () => {}),
@@ -70,6 +71,7 @@ async function pick(label: string, link = container.querySelector("a")!) {
 }
 
 beforeEach(() => {
+  resetErrorNoticesForTests();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.clearAllMocks();
   props = {
@@ -229,8 +231,10 @@ describe("AgentMarkdown file link context menu", () => {
 
     await pick("Open in Default App");
 
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-      "No application can open this file",
-    );
+    // A notice card in the app's one stack (`reportFileActionError`), plain words with the reason behind details.
+    const [notice] = loadErrorNotices();
+    expect(notice?.title).toBe("The file did not open");
+    expect(notice?.say).toContain("could not open the file");
+    expect(notice?.detail).toContain("No application can open this file");
   });
 });

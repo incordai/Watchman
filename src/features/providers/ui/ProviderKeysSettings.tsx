@@ -57,7 +57,11 @@ export function ProviderKeysSettings() {
         }
       }),
     );
-    if (failures.length) reportError(ERROR_KEY, "Couldn't read saved API keys", failures.join("\n"));
+    if (failures.length)
+      reportError(ERROR_KEY, "Couldn't read saved API keys", {
+        say: "Your saved API keys could not be read. Try again in a moment.",
+        details: failures.join("\n"),
+      });
     else clearError(ERROR_KEY);
     setLoaded(next);
   }, []);
@@ -82,7 +86,10 @@ export function ProviderKeysSettings() {
       setEditing(null);
       await afterChange(provider);
     } catch (reason) {
-      reportError(ERROR_KEY, `Couldn't save ${editing.name}`, reasonText(reason));
+      reportError(ERROR_KEY, `Couldn't save ${editing.name}`, {
+        say: "Your key was not saved. Try again in a moment.",
+        details: reasonText(reason),
+      });
     } finally {
       setBusy(false);
     }
@@ -94,7 +101,10 @@ export function ProviderKeysSettings() {
       clearError(ERROR_KEY);
       await afterChange(provider);
     } catch (reason) {
-      reportError(ERROR_KEY, `Couldn't remove ${name}`, reasonText(reason));
+      reportError(ERROR_KEY, `Couldn't remove ${name}`, {
+        say: "Your key was not removed. Try again in a moment.",
+        details: reasonText(reason),
+      });
     }
   };
 

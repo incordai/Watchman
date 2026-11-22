@@ -14,6 +14,7 @@ import {
 } from "../../sessions/data/sessionCaptureSettings";
 import { AgentsPage } from "./AgentsSettings";
 import { ServicesPage } from "./ServicesPage";
+import { ProjectSitesPage } from "./ProjectSitesPage";
 import {
   ArrowDownCircle,
   ImagePlus,
@@ -506,6 +507,7 @@ export function SettingsView({
               ) : null}
               {section === "agents" ? <AgentsPage /> : null}
               {section === "services" ? <ServicesPage /> : null}
+              {section === "project-sites" ? <ProjectSitesPage /> : null}
               {section === "chat" ? <ChatPage /> : null}
               {section === "chat" ? (
                 <BrowserSnapshotSettings cwd={cwd} recents={recents} card={BrowserSnapshotCard} />

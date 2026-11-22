@@ -33,7 +33,10 @@ export function FolderPicker({ value, onChange }: { value: string; onChange: (pa
         },
         (reason: unknown) => {
           setFailed(true);
-          reportError("team:folders", "Couldn't read that folder", errorText(reason) || "cannot read that folder");
+          reportError("team:folders", "Couldn't read that folder", {
+            say: "That folder could not be opened. Pick another folder, or try again.",
+            details: errorText(reason) || "cannot read that folder",
+          });
         },
       )
       .finally(() => setLoading(false));

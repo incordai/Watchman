@@ -19,6 +19,7 @@ import {
 } from "../model/sessionReminders";
 import { ExplorerMenu } from "../../files/ui/ExplorerMenu";
 import { Clock, X } from "../../../shared/ui/icons";
+import { NoticeDetails } from "../../../shared/ui/NoticeDetails";
 import { sessionReminderPresets } from "./sessionReminderPresets";
 
 const NOTHING_CLOSED = { error: null, reminders: new Set<string>() };
@@ -125,7 +126,7 @@ export function ReminderNotices({
             </div>
             {showError ? (
               <div role="alert" className="px-3 py-2 text-[12px] text-content/70">
-                Couldn’t load reminders.{" "}
+                Your reminders did not load. Press Retry to try again.{" "}
                 <button
                   type="button"
                   className="underline"
@@ -136,6 +137,7 @@ export function ReminderNotices({
                 >
                   Retry
                 </button>
+                <NoticeDetails text={error ?? ""} />
               </div>
             ) : null}
             <div className="max-h-[min(320px,50vh)] overflow-y-auto overscroll-none divide-y divide-stroke">

@@ -309,7 +309,10 @@ export function useWorktreeRemoval(input: WorktreeRemovalInput) {
       } catch (error) {
         // Cancelled by the owner: nothing went wrong.
         if (error instanceof DOMException && error.name === "AbortError") return;
-        reportError(key, title, reasonText(error));
+        reportError(key, title, {
+          say: "That did not finish. Close anything using the folder, then try again.",
+          details: reasonText(error),
+        });
       }
     };
     // The conversations that worked in a worktree, open or saved (the store

@@ -105,7 +105,7 @@ describe("the chat box microphone", () => {
     expect(reported).toHaveBeenCalledWith(
       "voice:unavailable",
       "Voice isn't available",
-      "Couldn't reach the Incord engine for voice: Failed to fetch",
+      expect.objectContaining({ details: "Couldn't reach the Incord engine for voice: Failed to fetch" }),
     );
   });
 });

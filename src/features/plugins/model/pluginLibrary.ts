@@ -138,7 +138,10 @@ export function reportPluginHealth(health: readonly PluginHealth[]): void {
     }
   }
   for (const [id, entry] of failed) {
-    reportError(repairKey(id), `Couldn't repair the ${id} plugin`, failureText(entry));
+    reportError(repairKey(id), `Couldn't repair the ${id} plugin`, {
+      say: "This plugin is broken and could not be repaired automatically. Try again later, or reinstall it.",
+      details: failureText(entry),
+    });
     raised.add(id);
   }
 }

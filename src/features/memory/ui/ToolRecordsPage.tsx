@@ -67,7 +67,10 @@ export function ToolRecordsPage() {
         reportError(
           "memory:tool-records-projects",
           "Couldn't read the recorded projects",
-          `Watchman reads memory from Incord at ${MEMORY_ENGINE_ORIGIN} — is Incord running? (${reasonText(reason)})`,
+          {
+            say: "The recorded projects could not be loaded. Check that Incord is running, then try again.",
+            details: `Watchman reads memory from Incord at ${MEMORY_ENGINE_ORIGIN} — is Incord running? (${reasonText(reason)})`,
+          },
         );
       });
   }, []);
@@ -93,7 +96,10 @@ export function ToolRecordsPage() {
         reportError(
           "memory:tool-records-report",
           "Couldn't read the tool records report",
-          `For ${task}: ${reasonText(reason)}`,
+          {
+            say: "The tool records report could not be loaded. Try again in a moment.",
+            details: `For ${task}: ${reasonText(reason)}`,
+          },
         );
       });
     // A list that fails is not an empty list: the card says it failed, and the
@@ -107,7 +113,10 @@ export function ToolRecordsPage() {
       .catch((reason: unknown) => {
         if (controller.signal.aborted) return;
         setListsFailed((f) => ({ ...f, recent: true }));
-        reportError("memory:tool-records-recent", "Couldn't read recent tool activity", `For ${task}: ${reasonText(reason)}`);
+        reportError("memory:tool-records-recent", "Couldn't read recent tool activity", {
+          say: "Recent tool activity could not be loaded. Try again in a moment.",
+          details: `For ${task}: ${reasonText(reason)}`,
+        });
       });
     fetchSolvedCalls(task, controller.signal)
       .then((calls) => {
@@ -117,7 +126,10 @@ export function ToolRecordsPage() {
       .catch((reason: unknown) => {
         if (controller.signal.aborted) return;
         setListsFailed((f) => ({ ...f, solved: true }));
-        reportError("memory:tool-records-solved", "Couldn't read the solved tool calls", `For ${task}: ${reasonText(reason)}`);
+        reportError("memory:tool-records-solved", "Couldn't read the solved tool calls", {
+          say: "The solved tool calls could not be loaded. Try again in a moment.",
+          details: `For ${task}: ${reasonText(reason)}`,
+        });
       });
     return () => controller.abort();
   }, [task]);

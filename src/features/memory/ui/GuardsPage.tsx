@@ -62,7 +62,10 @@ export function GuardsPage({ header }: { header?: ReactNode }) {
           reportError(
             "memory:guards",
             "Couldn't read the guard checks",
-            `Watchman reads them from Incord at ${MEMORY_ENGINE_ORIGIN} — is Incord running? (${reasonText(reason)})`,
+            {
+              say: "The guard checks could not be loaded. Check that Incord is running, then try again.",
+              details: `Watchman reads them from Incord at ${MEMORY_ENGINE_ORIGIN} — is Incord running? (${reasonText(reason)})`,
+            },
           );
         }),
     [],
@@ -80,7 +83,10 @@ export function GuardsPage({ header }: { header?: ReactNode }) {
       await load();
       setMessage(done);
     } catch (reason) {
-      reportError("memory:guards-change", "Couldn't change the guard checks", reasonText(reason));
+      reportError("memory:guards-change", "Couldn't change the guard checks", {
+        say: "The guard checks were not changed. Try again in a moment.",
+        details: reasonText(reason),
+      });
     } finally {
       setBusy(false);
     }

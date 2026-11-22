@@ -16,6 +16,7 @@ import {
 import { knownNotificationProject } from "./notificationProjects";
 import { readNotificationAloud } from "../../voice/model/notificationSpeech";
 import { usesProxyReview } from "../../memory/model/proxyReview";
+import { placeNotice, setWindowFocus, setWindowOnBar, windowState } from "./noticePlace";
 
 const KEY = "watchman.notifications";
 
@@ -90,13 +91,9 @@ export function openNotificationSettings(): Promise<void> {
  * Tracked from Tauri's focus event rather than `document.hasFocus()`, which
  * WKWebView keeps reporting true after the window drops to the background.
  */
-let windowFocused =
-  typeof document !== "undefined" ? document.hasFocus() : true;
-
 export function setWindowFocused(focused: boolean) {
-  windowFocused = focused;
-  // Back in the window: the floating bar has closed.
-  if (focused) onFloatingBar = false;
+  // The window's state lives with the place decision (`noticePlace.ts`), which every notice shares.
+  setWindowFocus(focused);
 }
 
 /**
@@ -104,10 +101,13 @@ export function setWindowFocused(focused: boolean) {
  * which shows the approvals, questions, cards and replies in full: an OS
  * banner then only repeats it, so none is sent until the window is back.
  */
-let onFloatingBar = false;
-
 export function setOnFloatingBar(on: boolean) {
-  onFloatingBar = on;
+  setWindowOnBar(on);
+}
+
+/** Whether a popup can be raised at all: banners on, and the OS has not said no. */
+function popupAllowed(): boolean {
+  return loadNotificationsEnabled() && (permission === "granted" || permission === "prompt");
 }
 
 /**
@@ -342,7 +342,7 @@ async function announceSession(
   const played = playCue(finished ? "turnFinished" : "inputRequested", subject);
   log(played ? "cue_played" : "cue_refused");
   // On the floating bar the window's webview is hidden: whether its audio may run.
-  if (played && onFloatingBar && event !== "finished") logCueAudio(event, await cueAudioState());
+  if (played && windowState().onBar && event !== "finished") logCueAudio(event, await cueAudioState());
 }
 
 /** A decision about one request, made before it reaches announceSession (`hooks/useInputNotifications.ts`). */
@@ -360,9 +360,9 @@ function announceContext(session: Session, sessionVisible: boolean): AnnounceCon
   return {
     project: projectName(session.cwd),
     sessionVisible,
-    focused: windowFocused,
-    onBar: onFloatingBar,
-    hidden: typeof document !== "undefined" && document.visibilityState === "hidden",
+    focused: windowState().focused,
+    onBar: windowState().onBar,
+    hidden: windowState().hidden,
     banners: loadNotificationsEnabled(),
     sound: loadSoundsEnabled(),
     speak: loadVoicePreferences().notifySpeak,
@@ -430,14 +430,9 @@ export async function announceIncord(
   if (announcedIncord.has(id)) return;
   announcedIncord.add(id);
   if (subject && !allowsProjectNotification(subject)) return;
-  const banner = shouldNotify({
-    enabled: loadNotificationsEnabled(),
-    permission,
-    windowFocused,
-    // The card is on screen whenever the window is.
-    sessionVisible: true,
-    onBar: onFloatingBar,
-  });
+  // One place: the popup only while the window is out of view and a popup can be raised; otherwise the card
+  // in the window alone (`noticePlace.ts`). The card waits hidden while its notice is the popup.
+  const banner = placeNotice(id, { popupAllowed: popupAllowed() }) === "popup";
   if (banner) {
     try {
       await invoke("show_notification", {
@@ -461,14 +456,21 @@ async function notifyProjectSession(
   subject: NotificationSubject,
 ): Promise<boolean> {
   if (!allowsProjectNotification(subject)) return false;
-  const decision = shouldNotify({
-    enabled: loadNotificationsEnabled(),
-    permission,
-    windowFocused,
-    sessionVisible,
-    onBar: onFloatingBar,
-  });
-  if (!decision) return false;
+  if (event === "finished") {
+    // A finished turn has no card in the window: its banner stays for a session the owner is not looking at.
+    const decision = shouldNotify({
+      enabled: loadNotificationsEnabled(),
+      permission,
+      windowFocused: windowState().focused,
+      sessionVisible,
+      onBar: windowState().onBar,
+    });
+    if (!decision) return false;
+  } else if (placeNotice(`${session.id}:${event.kind}:${event.requestId}`, { popupAllowed: popupAllowed() }) !== "popup") {
+    // An approval or a question has its card in the window: one place, so a focused window shows the card
+    // alone, whichever session is open, and a banner comes only while the window is out of view.
+    return false;
+  }
   const { title, subtitle, body } = notificationText(session, event);
   try {
     await invoke("show_notification", {

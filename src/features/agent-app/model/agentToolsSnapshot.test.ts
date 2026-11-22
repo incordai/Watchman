@@ -105,7 +105,7 @@ describe("the picture that comes back on its own", () => {
   it("comes with browser.open, of the tab the page opened in", async () => {
     const { source, host, taken } = fixture(async (tab) => (tab === "new-tab" ? [shot("current")] : [shot("wrong")]));
     const answer = await handleAgentTool(source, "browser.open", { url: "http://localhost:3000" }, host);
-    expect(answer).toEqual({ opened: true, url: "http://localhost:3000", tab: "new-tab", snapshot: shot("current") });
+    expect(answer).toMatchObject({ opened: true, url: "http://localhost:3000", tab: "new-tab", snapshot: shot("current") });
     expect(taken).toHaveBeenCalledTimes(1);
     expect(taken).toHaveBeenCalledWith("new-tab", [], false, "opened");
   });
@@ -115,7 +115,9 @@ describe("the picture that comes back on its own", () => {
     const { source, host, taken } = fixture(async () => [shot("wrong")]);
     host.openBrowser = vi.fn(async () => null);
     const answer = await handleAgentTool(source, "browser.open", { url: "http://localhost:3000" }, host);
-    expect(answer).toEqual({ opened: true, url: "http://localhost:3000" });
+    expect(answer).toMatchObject({ opened: true, url: "http://localhost:3000" });
+    expect(answer).not.toHaveProperty("tab");
+    expect(answer).not.toHaveProperty("snapshot");
     expect(taken).not.toHaveBeenCalled();
   });
 
@@ -140,11 +142,9 @@ describe("the picture that comes back on its own", () => {
       throw new Error("Pictures of a page aren't available on this system yet");
     });
     await expect(handleAgentTool(source, "browser.click", { ref: 1 }, host)).resolves.toEqual({ tab: "shown-tab", result: "ok" });
-    await expect(handleAgentTool(source, "browser.open", { url: "http://localhost:3000" }, host)).resolves.toEqual({
-      opened: true,
-      url: "http://localhost:3000",
-      tab: "new-tab",
-    });
+    const opened = await handleAgentTool(source, "browser.open", { url: "http://localhost:3000" }, host);
+    expect(opened).toMatchObject({ opened: true, url: "http://localhost:3000", tab: "new-tab" });
+    expect(opened).not.toHaveProperty("snapshot");
   });
 });
 

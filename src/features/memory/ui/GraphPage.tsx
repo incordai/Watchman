@@ -95,7 +95,10 @@ export function GraphPage() {
           reportError(
             "memory:graph",
             "Couldn't read the memory graph",
-            `Watchman reads memory from Incord at ${MEMORY_ENGINE_ORIGIN} — is Incord running? (${reasonText(reason)})`,
+            {
+              say: "The memory graph could not be loaded. Check that Incord is running, then try again.",
+              details: `Watchman reads memory from Incord at ${MEMORY_ENGINE_ORIGIN} — is Incord running? (${reasonText(reason)})`,
+            },
           );
         });
     void load();
@@ -263,7 +266,10 @@ function DetailPanel({
       clearError(key);
       onMoved();
     } catch (reason) {
-      reportError(key, `Couldn't move the conversation to ${project}`, reasonText(reason));
+      reportError(key, `Couldn't move the conversation to ${project}`, {
+        say: "The conversation was not moved. Try again in a moment.",
+        details: reasonText(reason),
+      });
     } finally {
       setMoving(false);
     }

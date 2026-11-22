@@ -41,7 +41,10 @@ export function refreshIncodeCatalog(): Promise<void> {
         reportError(
           CATALOG_ERROR,
           "Incord Code offered no agents",
-          "incode answered, but listed no agent it can run. Check that Claude Code, Codex or agy is installed and signed in.",
+          {
+            say: "Incord Code has no agent it can run yet. Check that Claude Code or Codex is installed and signed in, then try again.",
+            details: "incode answered, but listed no agent it can run. Check that Claude Code, Codex or agy is installed and signed in.",
+          },
         );
         return;
       }
@@ -50,7 +53,10 @@ export function refreshIncodeCatalog(): Promise<void> {
     })
     .catch((error: unknown) => {
       // Nothing else would say why the picker stays empty.
-      reportError(CATALOG_ERROR, "Couldn't get Incord Code's agents", reasonText(error));
+      reportError(CATALOG_ERROR, "Couldn't get Incord Code's agents", {
+        say: "Incord Code's agent list could not be loaded. Try again in a moment.",
+        details: reasonText(error),
+      });
     })
     .finally(() => {
       inflight = null;

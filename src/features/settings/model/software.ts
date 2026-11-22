@@ -58,6 +58,13 @@ export function installLabel(action: InstallAction): string {
   return action.kind === "terminal" ? "Install" : "Open download page";
 }
 
+/** What a small folder's front says: the version when it is here ("v2.1.330"), else whether it is. Short, for a small front. */
+export function softwareShort(software: Pick<SoftwareStatus, "installed" | "version">): string {
+  if (!software.installed) return "Not installed";
+  const version = software.version?.trim().replace(/^v/i, "");
+  return version ? `v${version}` : "Installed";
+}
+
 /** One line for a row: whether it is here and its version, in plain words. */
 export function softwareWords(software: Pick<SoftwareStatus, "installed" | "version" | "note">): string {
   if (!software.installed) return "Not installed";

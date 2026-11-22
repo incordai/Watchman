@@ -91,7 +91,10 @@ function FeedbackForm({ onDone }: { onDone: () => void }) {
     } catch (reason) {
       const why = reasonText(reason);
       setError(why);
-      reportError(ERROR_KEY, "Couldn't send the report", why);
+      reportError(ERROR_KEY, "Couldn't send the report", {
+        say: "Your report was not sent. Check your internet connection, then try again.",
+        details: why,
+      });
     } finally {
       setSending(false);
     }

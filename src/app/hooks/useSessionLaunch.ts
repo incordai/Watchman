@@ -143,7 +143,10 @@ function useOwnerSubmit(
             reportError(
               "cold-restart",
               "Couldn't start a fresh session",
-              `${error instanceof Error ? error.message : String(error)}. Your message was not sent; send it again to continue in this session.`,
+              {
+                say: "Your message was not sent. Send it again to continue in this session.",
+                details: error instanceof Error ? error.message : String(error),
+              },
             ),
           );
         acknowledgeSend(sessionAcknowledgement(args[3]));
@@ -260,7 +263,10 @@ function useEngineResumes(
           ...mark,
         }),
       report: (problem) =>
-        reportError("late-approval", "Couldn't resume the agent", problem),
+        reportError("late-approval", "Couldn't resume the agent", {
+          say: "Your approval was received late and the agent did not restart. Send it a message to continue.",
+          details: problem,
+        }),
       nowSecs: () => Math.floor(Date.now() / 1000),
     });
     const timer = window.setInterval(() => {

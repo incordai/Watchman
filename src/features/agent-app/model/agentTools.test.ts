@@ -272,7 +272,7 @@ describe("agent tools", () => {
     );
     expect(host.openTerminal).toHaveBeenCalledWith("/tmp/project", "/tmp/project", "dev", "s1");
     expect(host.write).toHaveBeenCalledWith("t-new", POSIX_LINE("npm run dev"));
-    expect(result).toEqual({ id: "t-new", cwd: "/tmp/project", commandSent: true });
+    expect(result).toMatchObject({ id: "t-new", cwd: "/tmp/project", commandSent: true });
     await expect(
       handleAgentTool(source, "terminal.open", { cwd: "/etc" }, host),
     ).rejects.toThrow("inside this session's project");
@@ -788,13 +788,16 @@ describe("agent tools", () => {
       const quick = text.indexOf("HOW TO CALL IT");
       expect(quick).toBeGreaterThan(-1);
       expect(quick).toBeLessThan(text.indexOf("ALL THE COMMANDS"));
-      expect(text.indexOf("ALL THE COMMANDS")).toBeLessThan(text.indexOf("watchman app terminal.send"));
-      expect(text).toContain("THE FIVE YOU WILL USE");
+      expect(text.indexOf("ALL THE COMMANDS")).toBeLessThan(text.indexOf("- watchman app terminal.send"));
+      // The terminal first, in the order an agent does things, then the browser, then what not to do.
+      expect(text).toContain("YOUR TERMINAL");
+      expect(text.indexOf("YOUR TERMINAL")).toBeLessThan(text.indexOf("THE BROWSER"));
+      expect(text.indexOf("THE BROWSER")).toBeLessThan(text.indexOf("DO NOT:"));
       expect(text).toContain("OPEN THAT FILE to see it");
       // The mistakes a real run made: a tab for every reload, 2x2 px pictures, synthetic events through eval.
       expect(text).toContain("makes a NEW tab each time");
-      expect(text).toContain("a few pixels across means the tab was not shown");
-      expect(text).toContain("never with events you dispatch through browser.eval");
+      expect(text).toContain("a few pixels across for an empty page: it means the tab was not shown");
+      expect(text).toContain("events you dispatch through browser.eval");
     });
 
     it("gives macOS and Linux the one bash form, with the JSON on stdin and no PowerShell talk", () => {
@@ -819,5 +822,166 @@ describe("agent tools", () => {
       expect(text.indexOf("In your bash shell")).toBeLessThan(text.indexOf("If your shell is PowerShell"));
       expect(text).toContain(`| & ${windowsCli} browser.open --input -`);
     });
+  });
+});
+
+// THE OWNER'S RULE (2026-11-22): "the terminal opened by an agent gets confused; it must be more direct and easy for
+// every agent". One short how-to per agent (which terminal is its own, how to run a command and read the output, how to
+// wait for a long command, how to look at the browser, what not to do), one exact call each, in that agent's shell; and
+// every answer says what ran, where, the output and what to do next.
+describe("the terminal how-to every agent is told", () => {
+  const windowsCli = '"C:\\Program Files\\Watchman\\watchman.exe" app';
+  /** The terminal block: from its first line to the browser's. */
+  const terminalPart = (text: string) => text.slice(text.indexOf("YOUR TERMINAL"), text.indexOf("THE BROWSER"));
+
+  it("says first which terminal is the agent's own, and that its own shell is not a Watchman terminal", () => {
+    for (const harness of ["claude", "codex", "copilot", "antigravity", "incode"]) {
+      const part = terminalPart(watchmanToolsInstructions("watchman app", { harness, windows: false }));
+      expect(part, harness).toContain("your own shell, where you run ordinary commands, is NOT a Watchman terminal");
+      expect(part, harness).toContain("you have one only after you open it");
+    }
+  });
+
+  it("gives, for every agent, the four steps with one exact call each: open, run and read, wait, list", () => {
+    for (const harness of ["claude", "codex", "copilot", "antigravity", "incode"]) {
+      const part = terminalPart(watchmanToolsInstructions("watchman app", { harness, windows: false }));
+      expect(part, harness).toContain(`echo '{"command":"npm run dev"}' | watchman app terminal.open --input -`);
+      expect(part, harness).toContain(`echo '{"id":"<id>","text":"npm test","wait":20}' | watchman app terminal.send --input -`);
+      expect(part, harness).toContain(`echo '{"id":"<id>","lines":80,"wait":20}' | watchman app terminal.read --input -`);
+      expect(part, harness).toContain(`echo '{"id":"<id>","key":"ctrl_c"}' | watchman app terminal.key --input -`);
+      expect(part, harness).toContain("watchman app terminal.list");
+      expect(part, harness).toContain('"finished":false');
+    }
+  });
+
+  it("writes each example in the shell that agent runs: PowerShell on Windows for Codex, Copilot, Antigravity and Incode; bash for Claude", () => {
+    for (const harness of ["codex", "copilot", "antigravity", "incode"]) {
+      const part = terminalPart(watchmanToolsInstructions(windowsCli, { harness, windows: true }));
+      expect(part, harness).toContain(`'{"id":"<id>","text":"npm test","wait":20}' | & ${windowsCli} terminal.send --input -`);
+      expect(part, harness).not.toContain("echo '");
+    }
+    const claude = terminalPart(watchmanToolsInstructions(windowsCli, { harness: "claude", windows: true }));
+    expect(claude).toContain(`echo '{"id":"<id>","text":"npm test","wait":20}' | ${windowsCli} terminal.send --input -`);
+  });
+
+  it("says what not to do, in one place", () => {
+    const text = watchmanToolsInstructions("watchman app", { harness: "codex", windows: false });
+    const donts = text.slice(text.indexOf("DO NOT:"), text.indexOf("Every answer says"));
+    for (const phrase of [
+      "while a program runs in it",
+      "a terminal you did not open",
+      "heredoc",
+      "run it in your own shell",
+      "data",
+    ]) {
+      expect(donts, phrase).toContain(phrase);
+    }
+    expect(text).toContain('Every answer says what happened and what to do next ("next" or "note")');
+  });
+
+  it("is short before the full list: the how-to comes first and stays under a page", () => {
+    const text = watchmanToolsInstructions("watchman app", { harness: "codex", windows: false });
+    expect(text.indexOf("ALL THE COMMANDS")).toBeGreaterThan(text.indexOf("DO NOT:"));
+    expect(text.slice(0, text.indexOf("ALL THE COMMANDS")).split("\n").length).toBeLessThanOrEqual(16);
+  });
+});
+
+describe("the terminal answers explain themselves", () => {
+  it("terminal.open says what it opened, where, what it typed, and how to read it", async () => {
+    const { source, host } = fixture();
+    const answer = (await handleAgentTool(source, "terminal.open", { command: "npm run dev" }, host)) as {
+      what: string;
+      next: string;
+    };
+    expect(answer.what).toBe("Opened a terminal tab in /tmp/project and typed this command: npm run dev");
+    expect(answer.next).toContain('terminal.read {"id":"t-new","lines":80,"wait":20}');
+    expect(answer.next).toContain('terminal.key {"id":"t-new","key":"ctrl_c"}');
+    const empty = (await handleAgentTool(source, "terminal.open", {}, host)) as { what: string; next: string };
+    expect(empty.what).toContain("Opened an empty terminal tab in /tmp/project");
+    expect(empty.next).toContain('terminal.send {"id":"t-new"');
+  });
+
+  it("terminal.send with wait answers what ran, where, that it finished, and its output", async () => {
+    const { source, host } = fixture([mine]);
+    let screen = "$ ";
+    host.read = vi.fn(async () => screen);
+    host.write = vi.fn(async (_id: string, data: string) => {
+      if (data.includes("npm test")) screen = "$ npm test\r\n3 passed\r\n$ ";
+    });
+    const answer = (await handleAgentTool(source, "terminal.send", { id: "t-mine", text: "npm test", wait: 20 }, host)) as Record<string, unknown>;
+    expect(answer).toMatchObject({ id: "t-mine", sent: true, ran: "npm test", cwd: "/tmp/project", finished: true });
+    expect(String(answer.output)).toContain("3 passed");
+    expect(String(answer.output)).not.toContain("\r");
+    expect(answer.next).toBe("It finished and the terminal is at its prompt: send the next command line with terminal.send.");
+  });
+
+  it("terminal.send with wait says it is still running, and how to wait more or stop it, when time runs out", async () => {
+    const { source, host } = fixture([mine]);
+    // The first looks (before typing) are not busy; the program then keeps running.
+    host.shellState = vi.fn().mockResolvedValueOnce({ busy: false, cwd: null }).mockResolvedValueOnce({ busy: false, cwd: null }).mockResolvedValue({ busy: true, cwd: null });
+    const answer = (await handleAgentTool(source, "terminal.send", { id: "t-mine", text: "npm run build", wait: 1 }, host)) as Record<string, unknown>;
+    expect(answer).toMatchObject({ sent: true, ran: "npm run build", finished: false });
+    expect(String(answer.next)).toContain("still running after 1 seconds");
+    expect(String(answer.next)).toContain('terminal.read {"id":"t-mine","wait":20}');
+    expect(String(answer.next)).toContain('"key":"ctrl_c"');
+  });
+
+  it("terminal.send without wait says it was typed, is running, and how to see the result", async () => {
+    const { source, host } = fixture([mine]);
+    const answer = (await handleAgentTool(source, "terminal.send", { id: "t-mine", text: "ls" }, host)) as Record<string, unknown>;
+    expect(answer).toMatchObject({ id: "t-mine", sent: true, ran: "ls", cwd: "/tmp/project" });
+    expect(answer).not.toHaveProperty("finished");
+    expect(String(answer.next)).toContain('terminal.read {"id":"t-mine","wait":20}');
+  });
+
+  it("refuses a wait that is not 1 to 20 whole seconds, and a line typed into a running program, in plain words", async () => {
+    const { source, host } = fixture([mine]);
+    for (const wait of [0, 21, 1.5, "20"]) {
+      await expect(handleAgentTool(source, "terminal.send", { id: "t-mine", text: "ls", wait }, host), String(wait)).rejects.toThrow(
+        "wait must be a whole number of seconds from 1 to 20",
+      );
+    }
+    host.shellState = vi.fn(async () => ({ busy: true, cwd: null }));
+    await expect(handleAgentTool(source, "terminal.send", { id: "t-mine", text: "ls" }, host)).rejects.toThrow(
+      /A program is running in that terminal.*Nothing was typed.*terminal\.read .*"wait":20.*terminal\.key/s,
+    );
+  });
+
+  it("terminal.read says the terminal's state and what to do next, for a running program, a prompt and a closed terminal", async () => {
+    const { source, host } = fixture([mine]);
+    host.read = vi.fn(async () => "building...\r\n");
+    host.shellState = vi.fn(async () => ({ busy: true, cwd: null }));
+    const running = (await handleAgentTool(source, "terminal.read", { id: "t-mine" }, host)) as Record<string, unknown>;
+    expect(running).toMatchObject({ id: "t-mine", state: "running", output: "building..." });
+    expect(String(running.next)).toContain("still running");
+    host.shellState = vi.fn(async () => ({ busy: false, cwd: null }));
+    const idle = (await handleAgentTool(source, "terminal.read", { id: "t-mine" }, host)) as Record<string, unknown>;
+    expect(idle.state).toBe("at its prompt");
+    expect(String(idle.next)).toContain("terminal.send");
+    host.shellState = vi.fn(async () => {
+      throw new Error("gone");
+    });
+    const closed = (await handleAgentTool(source, "terminal.read", { id: "t-mine" }, host)) as Record<string, unknown>;
+    expect(closed.state).toBe("closed");
+    expect(String(closed.next)).toContain("terminal.open");
+  });
+
+  it("terminal.read with wait lets a running program finish first and says whether it did", async () => {
+    const { source, host } = fixture([mine]);
+    host.shellState = vi.fn().mockResolvedValueOnce({ busy: true, cwd: null }).mockResolvedValue({ busy: false, cwd: null });
+    const answer = (await handleAgentTool(source, "terminal.read", { id: "t-mine", wait: 5 }, host)) as Record<string, unknown>;
+    expect(answer).toMatchObject({ finished: true, state: "at its prompt" });
+  });
+
+  it("terminal.key says what was pressed and how to see the result; terminal.list says which are yours and what to do", async () => {
+    const { source, host } = fixture([mine, owners]);
+    const pressed = (await handleAgentTool(source, "terminal.key", { id: "t-mine", key: "ctrl_c" }, host)) as Record<string, unknown>;
+    expect(pressed).toMatchObject({ id: "t-mine", pressed: "ctrl_c" });
+    expect(String(pressed.next)).toContain('terminal.read {"id":"t-mine"}');
+    const listed = (await handleAgentTool(source, "terminal.list", {}, host)) as { note: string };
+    expect(listed.note).toContain("terminals you opened");
+    expect(listed.note).toContain("Your own shell is not a Watchman terminal");
+    const none = (await handleAgentTool(fixture().source, "terminal.list", {}, fixture().host)) as { note: string };
+    expect(none.note).toContain("You have no terminal open here. Open one with terminal.open");
   });
 });

@@ -62,6 +62,7 @@ import { BtwSheet, useBtwConversation } from "./BtwSheet";
 import { AgentTranscript } from "./AgentTranscript";
 import { OlderBlocks } from "./OlderBlocks";
 import { CacheNotice, useMinuteClock } from "./CacheNotice";
+import { LeadRunNotice } from "../../orchestration/ui/LeadRunNotice";
 import { cacheDot } from "../model/cacheGuard";
 import { sessionWaitStatus } from "../model/waitStatus";
 import { PooledTranscript, type TranscriptPool } from "./TranscriptPool";
@@ -534,6 +535,7 @@ export const SessionPane = memo(function SessionPane({
   // agent back to commit its own work, an orchestration's lead commits its workers', and pushing is asked for.
   const composer = (
     <>
+    {session.orchestrationLeadId === session.id ? <LeadRunNotice leadId={session.id} /> : null}
     <CacheNotice session={session} onCompact={() => onCompactContext(session.id, { away: true })} />
     {!session.inboxAsk && !session.orchestrationLeadId ? <RoadmapProgress cwd={workCwd} busy={session.busy === true} /> : null}
     <Composer
@@ -660,7 +662,7 @@ export const SessionPane = memo(function SessionPane({
           stopSubagent: stopHarnessTask,
         }).then(({ failed }) => {
           for (const { id, name, reason } of failed)
-            reportError(`stop-agent:${session.id}:${id}`, `Couldn't stop ${name} on its own`, reason);
+            reportError(`stop-agent:${session.id}:${id}`, `Couldn't stop ${name} on its own`, { say: `${name} is still running. Stop it from its own window.`, details: reason });
         });
       }}
       onCompactContext={() => onCompactContext(session.id)}

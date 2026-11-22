@@ -207,7 +207,10 @@ async function writeNote(note: Note) {
     reportError(
       ERROR_KEY,
       place.kind === "project" ? "Couldn't save a note to its project's memory" : "Couldn't save a note to chat memory",
-      `"${note.title || "Untitled"}": ${said(error)}. It is saved again the next time Notes opens.`,
+      {
+        say: `The note "${note.title || "Untitled"}" was not saved to memory. It is saved again the next time Notes opens.`,
+        details: `"${note.title || "Untitled"}": ${said(error)}. It is saved again the next time Notes opens.`,
+      },
     );
   }
 }
@@ -241,7 +244,10 @@ export function forgetNote(id: string): Promise<void> {
         delete synced[id];
       });
     } catch (error) {
-      reportError(ERROR_KEY, "Couldn't take a deleted note out of memory", said(error));
+      reportError(ERROR_KEY, "Couldn't take a deleted note out of memory", {
+        say: "The deleted note may still show up in memory. Try again in a moment.",
+        details: said(error),
+      });
     }
   });
 }

@@ -334,6 +334,66 @@ describe("waiting, the tab list, the console, a script and a view", () => {
   });
 });
 
+// THE OWNER'S RULE (2026-11-22): every answer says what happened, where, and what to do next, so an agent never guesses.
+describe("the browser answers explain themselves", () => {
+  it("browser.open in a new tab says which tab it is, and to reuse it rather than open another", async () => {
+    const { source, host } = fixture();
+    const answer = (await handleAgentTool(source, "browser.open", { url: "http://localhost:5173" }, host)) as Record<string, string>;
+    expect(answer.what).toBe('Opened http://localhost:5173 in a new Watchman Browser tab, "new-tab". The owner can see it.');
+    expect(answer.next).toContain('browser.look {"tab":"new-tab","views":"all"}');
+    expect(answer.next).toContain('browser.read {"tab":"new-tab"}');
+    expect(answer.next).toContain('opening an address without "tab" makes another tab');
+  });
+
+  it("browser.open that cannot name its tab says so and says to run browser.tabs", async () => {
+    const { source, host } = fixture();
+    vi.mocked(host.openBrowser).mockResolvedValueOnce(null);
+    const answer = (await handleAgentTool(source, "browser.open", { url: "http://localhost:5173" }, host)) as Record<string, string>;
+    expect(answer.what).toContain("could not tell which tab it is");
+    expect(answer.next).toContain("browser.tabs");
+  });
+
+  it("browser.look says whether it opened a tab or reused one, and which, and what to do next", async () => {
+    const opened = fixture();
+    const first = (await handleAgentTool(opened.source, "browser.look", { url: "http://localhost:5173" }, opened.host)) as Record<string, string>;
+    expect(first.what).toBe('Opened http://localhost:5173 in a new tab, "new-tab", and looked at it.');
+    expect(first.next).toContain('Open each picture\'s "path" file');
+    expect(first.next).toContain('browser.look {"tab":"new-tab","views":"all"}');
+    const reused = fixture([tab("t7", "http://localhost:5173/")]);
+    const again = (await handleAgentTool(reused.source, "browser.look", { url: "http://localhost:5173/" }, reused.host)) as Record<string, string>;
+    expect(again.what).toBe('http://localhost:5173/ was already open in tab "t7", so that tab was reused: no new tab was made. Looked at it.');
+    const named = (await handleAgentTool(reused.source, "browser.look", { tab: "t7" }, reused.host)) as Record<string, string>;
+    expect(named.what).toBe('Looked at the page in tab "t7".');
+  });
+
+  it("browser.tabs says how many are open and what to do, with some and with none", async () => {
+    const some = fixture([tab("a", "http://x/"), tab("b", "http://y/")]);
+    const listed = (await handleAgentTool(some.source, "browser.tabs", {}, some.host)) as Record<string, string>;
+    expect(listed.what).toBe("2 Watchman Browser tabs are open.");
+    expect(listed.next).toContain('Pass a tab\'s "id" as "tab"');
+    const one = fixture([tab("a", "http://x/")]);
+    expect(((await handleAgentTool(one.source, "browser.tabs", {}, one.host)) as Record<string, string>).what).toBe("1 Watchman Browser tab is open.");
+    const none = fixture();
+    const empty = (await handleAgentTool(none.source, "browser.tabs", {}, none.host)) as Record<string, string>;
+    expect(empty.what).toBe("No Watchman Browser tab is open.");
+    expect(empty.next).toContain("browser.look");
+  });
+
+  it("browser.view says what it showed the tab as and how to go back", async () => {
+    const { source, host } = fixture();
+    const answer = (await handleAgentTool(source, "browser.view", { view: "phone" }, host)) as Record<string, string>;
+    expect(answer.what).toBe('Showed tab "shown-tab" as a phone (the page reloads for a phone or iPad).');
+    expect(answer.next).toContain('browser.view {"view":"desktop"}');
+  });
+
+  it("browser.read says what was read and how to act on a control by its number", async () => {
+    const { source, host } = fixture();
+    const answer = (await handleAgentTool(source, "browser.read", {}, host)) as Record<string, string>;
+    expect(answer.what).toBe('Read the page in tab "shown-tab": its address, title, text and numbered controls.');
+    expect(answer.next).toContain('browser.click {"ref":N}');
+  });
+});
+
 describe("what agents are told", () => {
   it("lists the new commands and says to look in one call, not to use Playwright", () => {
     const text = watchmanToolsInstructions("watchman app");

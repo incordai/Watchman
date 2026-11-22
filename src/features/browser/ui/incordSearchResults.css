@@ -1,0 +1,448 @@
+/* Copyright (c) 2026-2027 Incord Ai.
+ * https://incord.ai
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+ *
+ * THE INCORD X RESULTS PAGE (IncordSearchResults.tsx) and its finance panel (MarketPanel.tsx): the home page's glass on the
+ * app's transparent background. Chart colours are the validated pair (colour-blind safe and >= 3:1 in light and dark):
+ * blue for the price, the MACD line and up, orange for the signal and down; text always in the ink colours. */
+
+/* The page and its slider: the page scrolls, the slider covers the shell, wherever the page is scrolled to. */
+.isr-shell {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  --isr-blue: #3987e5;
+  --isr-orange: #d95926;
+  --isr-line: color-mix(in srgb, var(--color-content) 10%, transparent);
+  --isr-muted: color-mix(in srgb, var(--color-content) 60%, transparent);
+  --isr-card: color-mix(in srgb, var(--color-content) 4%, transparent);
+  color: var(--color-content);
+}
+
+html.theme-light .isr-shell {
+  --isr-blue: #2a78d6;
+  --isr-orange: #eb6834;
+}
+
+.isr-page {
+  --isr-blue: #3987e5;
+  --isr-orange: #d95926;
+  --isr-neutral: color-mix(in srgb, var(--ixs-ink) 35%, transparent);
+  --isr-line: color-mix(in srgb, var(--ixs-ink) 10%, transparent);
+  --isr-muted: color-mix(in srgb, var(--ixs-ink) 60%, transparent);
+  --isr-card: color-mix(in srgb, var(--ixs-ink) 4%, transparent);
+  place-items: start center;
+  overflow-y: auto;
+}
+
+html.theme-light .isr-page {
+  --isr-blue: #2a78d6;
+  --isr-orange: #eb6834;
+}
+
+.isr-frame {
+  width: min(1120px, 94%);
+  padding: 22px 0 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+/* ---------- Top: the search bar, like a search engine's results page ---------- */
+
+/* The small INCORD X mark at the left, the glass search bar filling the middle, the Human / AI switch at the right. */
+.isr-top {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding-bottom: 6px;
+}
+
+/* THE PAGE NEVER MOVES (the owner, 2026-11-22: "when I click AI the page moves to the right"): the scrollbar's room is kept
+ * whether or not the page scrolls, and nothing inside can widen the frame (a long JSON line scrolls in its own box). */
+.isr-page { scrollbar-gutter: stable; }
+.isr-frame > * { min-width: 0; }
+.isr-json { min-width: 0; max-width: 100%; }
+
+/* THE MAIN CATEGORIES ON TOP, like a search engine's: words in one line under the bar, the chosen one underlined in its
+ * colour; no boxes. */
+.isr-categories {
+  display: flex;
+  gap: 26px;
+  margin: -4px 0 4px 128px;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.isr-category {
+  all: unset;
+  cursor: pointer;
+  position: relative;
+  padding: 6px 1px 9px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--isr-muted);
+  transition: color 200ms ease;
+}
+
+.isr-category:hover { color: color-mix(in srgb, var(--ixs-word-color) 65%, var(--color-content)); }
+.isr-category[aria-checked="true"] { color: var(--color-content); }
+.isr-category[aria-checked="true"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: var(--ixs-word-color);
+}
+.isr-category:focus-visible { outline: 2px solid color-mix(in srgb, var(--ixs-word-color) 70%, transparent); outline-offset: 2px; border-radius: 4px; }
+
+@media (max-width: 720px) {
+  .isr-categories { margin-left: 0; }
+}
+
+/* "Show more": the next 20 results. */
+/* "Show more": a round glass load icon, no words. */
+.isr-more-results { align-self: center; width: 2.75rem; height: 2.75rem; padding: 0; border-radius: 999px; }
+.isr-more-results svg { width: 20px; height: 20px; transition: transform 400ms ease; }
+.isr-more-results:hover svg { transform: rotate(-30deg); }
+
+.isr-mark { flex: none; width: 112px; color: var(--color-content); }
+/* The solid mark: the X's long stroke is cut at the letters' foot here, so it never crosses the small bar. */
+.isr-mark .ixs-mark { overflow: hidden; }
+.isr-mark .ixs-mark { width: 100%; }
+
+.isr-bar {
+  flex: 1;
+  min-width: 0;
+  max-width: 640px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.isr-bar .ixs-bar-wrap { flex: 1; min-width: 0; }
+
+/* THE HUMAN / AI SWITCH (the owner, 2026-11-22: "make the buttons better"): two of the app's glass buttons, the size of the
+ * search bar, each with its icon; the chosen one lit round its edge in the category's colour. */
+.isr-switch { flex: none; margin-left: auto; display: inline-flex; gap: 8px; }
+.isr-switch .isr-switch-btn {
+  height: 2.75rem;
+  min-width: 6rem;
+  padding: 0 1.1rem;
+  gap: 8px;
+  border-radius: 0.75rem;
+  font-size: 13.5px;
+}
+.isr-switch .isr-switch-btn svg { width: 17px; height: 17px; }
+.isr-switch .isr-switch-btn[aria-selected="true"] {
+  border-color: color-mix(in srgb, var(--ixs-reflect) 70%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--color-content) 16%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--ixs-reflect) 35%, transparent),
+    0 4px 14px color-mix(in srgb, var(--ixs-reflect) 22%, transparent);
+}
+
+@media (max-width: 760px) {
+  .isr-top { flex-wrap: wrap; row-gap: 12px; }
+  .isr-bar { order: 3; flex-basis: 100%; max-width: none; }
+  .isr-switch { margin-left: auto; }
+}
+
+.isr-demo,
+.isr-tag,
+.mkt-demo {
+  margin-left: 10px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  vertical-align: 2px;
+  color: var(--isr-muted);
+}
+
+/* NO BOXES (the owner, 2026-11-22: "no box on any component, everything on the global background"): tabs are words, the
+ * chosen one underlined in the category's colour. */
+.isr-tabs {
+  display: inline-flex;
+  gap: 18px;
+}
+
+.isr-tab {
+  all: unset;
+  cursor: pointer;
+  position: relative;
+  padding: 4px 0 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--isr-muted);
+  transition: color 200ms ease;
+}
+
+.isr-tab:hover { color: var(--ixs-ink); }
+.isr-tab[aria-selected="true"] { color: var(--ixs-ink); }
+
+.isr-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--ixs-reflect);
+}
+
+.isr-tab:disabled { opacity: 0.4; cursor: default; }
+.isr-tab:focus-visible { outline: 2px solid color-mix(in srgb, var(--ixs-reflect) 70%, transparent); outline-offset: 2px; }
+.isr-tabs-small { gap: 14px; }
+.isr-tabs-small .isr-tab { font-size: 12px; }
+
+/* ---------- AI: the answer as JSON ---------- */
+
+.isr-json { position: relative; }
+
+.isr-json pre {
+  margin: 0;
+  padding: 6px 0;
+  max-height: 70vh;
+  overflow: auto;
+  font: 12px/1.55 ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  color: var(--ixs-ink);
+}
+
+/* The app's glass button (`.btn`); only its place is set here. */
+.isr-copy {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 1;
+}
+
+.isr-json pre { padding-right: 96px; }
+
+/* The social sites as JSON in their own column, the same code text as the left one. */
+.isr-json-social {
+  margin: 0;
+  max-height: 70vh;
+  overflow: auto;
+  font: 12px/1.55 var(--font-mono);
+  color: var(--color-content);
+}
+
+/* ---------- Human: results left, social right ---------- */
+
+.isr-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 320px);
+  gap: 28px;
+  align-items: start;
+}
+
+@media (max-width: 860px) {
+  .isr-columns { grid-template-columns: minmax(0, 1fr); }
+}
+
+.isr-results { display: flex; flex-direction: column; gap: 30px; }
+.isr-socials { display: flex; flex-direction: column; gap: 24px; }
+
+/* No card: a result and a social site sit on the background, set apart by space alone. */
+.isr-result,
+.isr-social { padding: 0; }
+
+.isr-result-head { display: flex; gap: 12px; align-items: flex-start; }
+.isr-result-main { flex: 1; min-width: 0; }
+
+.isr-site { display: flex; align-items: center; gap: 10px; margin: 0 0 6px; font-size: 12px; }
+.isr-site > span:not(.isr-badge) { display: flex; flex-direction: column; min-width: 0; }
+.isr-site-name { color: var(--ixs-ink); font-weight: 500; }
+.isr-url { color: var(--isr-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The site's letter, plain: no tile behind it. */
+.isr-badge {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ixs-ink);
+}
+
+.isr-title {
+  display: inline-block;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  color: color-mix(in srgb, var(--isr-blue) 80%, var(--ixs-ink));
+  text-decoration: none;
+}
+
+.isr-title:hover { text-decoration: underline; text-underline-offset: 3px; }
+.isr-title-small { font-size: 14px; }
+.isr-snippet { margin: 4px 0 0; font-size: 13.5px; line-height: 1.5; color: color-mix(in srgb, var(--ixs-ink) 75%, transparent); }
+
+/* The expand and close controls are the app's glass buttons (`.btn btn-xs btn-icon`, the edge light on hover): only the arrow
+ * turns here. */
+.isr-expand,
+.isr-close { flex: none; }
+.isr-expand svg,
+.isr-close svg { width: 16px; height: 16px; transition: transform 250ms ease; }
+.isr-expand[aria-expanded="true"] svg { transform: rotate(180deg); }
+
+.isr-detail {
+  margin-top: 14px;
+  animation: isr-open 220ms ease-out;
+}
+
+@keyframes isr-open {
+  from { opacity: 0; transform: translateY(-4px); }
+}
+
+.isr-detail-body { margin-top: 10px; font-size: 13.5px; line-height: 1.6; color: color-mix(in srgb, var(--ixs-ink) 85%, transparent); }
+.isr-detail-body p { margin: 0; }
+
+.isr-comments { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.isr-comments li { font-size: 13px; }
+.isr-author { font-weight: 600; color: var(--ixs-ink); margin-right: 4px; }
+
+.isr-qa { margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.isr-qa dt { font-weight: 600; color: var(--ixs-ink); }
+.isr-qa dd { margin: 2px 0 0; }
+
+.isr-side-title { margin: 0; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--isr-muted); }
+
+/* "N posts with comments": the app's glass button, set apart from the text above by space. */
+.isr-posts { margin-top: 12px; }
+.isr-posts svg { width: 14px; height: 14px; }
+
+/* ---------- The social slider ---------- */
+
+.isr-slider-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  background: rgb(0 0 0 / 0.25);
+  animation: isr-fade 200ms ease-out;
+}
+
+@keyframes isr-fade { from { opacity: 0; } }
+
+/* The slider is the app's own liquid glass (`.liquid-glass`: the tint, the blur, the edge highlight, the drifting sheen); only
+ * its place and size are set here. */
+.isr-shell .isr-slider {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(420px, 92%);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+  overflow-y: auto;
+  box-sizing: border-box;
+  color: var(--ixs-ink);
+  border-radius: 18px 0 0 18px;
+  animation: isr-slide 260ms cubic-bezier(0.25, 1, 0.5, 1);
+}
+
+@keyframes isr-slide { from { transform: translateX(100%); } }
+
+.isr-slider-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.isr-post-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.isr-post { padding: 0; }
+.isr-post-meta { margin: 0; font-size: 12px; color: var(--isr-muted); }
+.isr-post-text { margin: 6px 0 10px; font-size: 14px; line-height: 1.5; }
+.isr-none { margin: 0; font-size: 12px; color: var(--isr-muted); }
+.isr-more { font-size: 13px; color: color-mix(in srgb, var(--isr-blue) 75%, var(--ixs-ink)); }
+
+/* ---------- The finance panel ---------- */
+
+/* The market panel on the background too: no frame round it. */
+.mkt { padding: 0 0 8px; }
+
+.mkt-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-bottom: 10px; }
+.mkt-name { margin: 0; font-size: 13px; color: var(--isr-muted); }
+.mkt-symbol { margin-left: 6px; font-weight: 600; color: var(--ixs-ink); }
+.mkt-price { margin: 2px 0 0; font-size: 28px; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.mkt-ccy { font-size: 13px; font-weight: 500; color: var(--isr-muted); margin-right: 10px; }
+.mkt-up,
+.mkt-down { font-size: 14px; font-weight: 600; color: var(--ixs-ink); }
+.mkt-up::first-letter { color: var(--isr-blue); }
+.mkt-down::first-letter { color: var(--isr-orange); }
+.mkt-reading { margin: 0; font-size: 12px; color: var(--isr-muted); font-variant-numeric: tabular-nums; }
+
+.mkt-body { display: grid; grid-template-columns: minmax(0, 1fr) 200px; gap: 18px; }
+
+@media (max-width: 760px) {
+  .mkt-body { grid-template-columns: minmax(0, 1fr); }
+}
+
+.mkt-charts { display: flex; flex-direction: column; min-width: 0; }
+
+/* A chart with its scale: quiet numbers at the right edge (the high and low price, RSI's 70 and 30), drawn in HTML so the
+ * stretched drawing never stretches the text. */
+.mkt-scaled { position: relative; padding-right: 48px; }
+.mkt-tick {
+  position: absolute;
+  right: 0;
+  transform: translateY(-50%);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--isr-muted);
+  pointer-events: none;
+}
+.mkt-tick-top { top: 6px; transform: none; }
+.mkt-tick-bottom { bottom: 6px; transform: none; }
+.mkt-chart { display: block; width: 100%; height: auto; cursor: crosshair; touch-action: none; }
+.mkt-chart-price { aspect-ratio: 640 / 170; }
+.mkt-chart:not(.mkt-chart-price) { aspect-ratio: 640 / 70; }
+
+.mkt-label { display: flex; align-items: center; justify-content: space-between; margin: 10px 0 2px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--isr-muted); }
+.mkt-legend { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; text-transform: none; letter-spacing: 0; }
+
+.mkt-grid { stroke: var(--isr-line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.mkt-ref { stroke: color-mix(in srgb, var(--ixs-ink) 22%, transparent); stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+.mkt-band { fill: color-mix(in srgb, var(--ixs-ink) 4%, transparent); }
+.mkt-cross { stroke: color-mix(in srgb, var(--ixs-ink) 45%, transparent); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.mkt-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.mkt-line-price,
+.mkt-line-macd { stroke: var(--isr-blue); }
+.mkt-line-rsi { stroke: color-mix(in srgb, var(--ixs-ink) 70%, transparent); }
+.mkt-line-signal { stroke: var(--isr-orange); }
+.mkt-fill-top { stop-color: var(--isr-blue); stop-opacity: 0.22; }
+.mkt-fill-bottom { stop-color: var(--isr-blue); stop-opacity: 0; }
+.mkt-bar-up { fill: var(--isr-blue); opacity: 0.45; }
+.mkt-bar-down { fill: var(--isr-orange); opacity: 0.45; }
+
+.mkt-key { display: inline-block; width: 10px; height: 3px; border-radius: 2px; }
+.mkt-key-macd,
+.mkt-key-bull { background: var(--isr-blue); }
+.mkt-key-signal,
+.mkt-key-bear { background: var(--isr-orange); }
+.mkt-key-neutral { background: var(--isr-neutral); }
+
+.mkt-sentiment { display: flex; flex-direction: column; gap: 6px; padding-left: 8px; }
+.mkt-score { margin: 0; font-size: 22px; font-weight: 600; }
+.mkt-score-n { margin: 0; font-size: 13px; font-variant-numeric: tabular-nums; }
+.mkt-score-n span { color: var(--isr-muted); }
+.mkt-split { display: flex; gap: 2px; height: 8px; margin-top: 4px; border-radius: 4px; overflow: hidden; }
+.mkt-split-bull { background: var(--isr-blue); }
+.mkt-split-neutral { background: var(--isr-neutral); }
+.mkt-split-bear { background: var(--isr-orange); }
+.mkt-split-keys { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--ixs-ink); }
+.mkt-split-keys li { display: flex; align-items: center; gap: 6px; }
+.mkt-basis { margin: 6px 0 0; font-size: 11px; color: var(--isr-muted); }
+
+@media (prefers-reduced-motion: reduce) {
+  .isr-detail,
+  .isr-slider,
+  .isr-slider-scrim { animation: none; }
+  .isr-expand { transition: none; }
+}

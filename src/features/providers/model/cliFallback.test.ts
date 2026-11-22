@@ -1,0 +1,171 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
+import { describe, expect, it } from "vitest";
+import {
+  accountWide,
+  allOutCard,
+  classifyFailure,
+  fallbackLine,
+  fallbackModels,
+  fallbackOrder,
+  markOut,
+  nextStep,
+  rotation,
+  type FallbackReason,
+  type Standing,
+} from "./cliFallback";
+import type { HarnessId } from "../../sessions/model/session";
+
+// Each CLI's own text for each reason (the engine's `cli_fallback_tests.rs` holds the same table): Claude's result for the owner's
+// Watchman session 80544781, Codex 0.171's strings, Copilot 1.0.114's log and its users' messages, Antigravity 1.5.13's live answer.
+const TEXTS: [HarnessId, string, FallbackReason, string?][] = [
+  ["claude", "authentication_failed: Failed to authenticate: this login reached its time limit and cannot be renewed", "token_expired"],
+  ["claude", "claude exited 1 with no answer — claude needs to be authenticated for the account this service runs as. Run `claude` once in a terminal and sign in, then retry.", "logged_out"],
+  ["claude", "claude exited 1 with no answer", "crashed"],
+  ["claude", "Invalid API key · Please run /login", "auth_failed"],
+  ["claude", "Claude AI usage limit reached|1795000000", "usage_limit"],
+  ["claude", "Opus limit reached for this week", "model_limit"],
+  ["claude", "claude CLI not found. It isn't on this service's PATH", "missing"],
+  ["codex", "You've hit your usage limit. Upgrade to Plus to continue using Codex (https://chatgpt.com/explore/plus), or try again at Nov 28th, 2026 3:12 PM.", "usage_limit", "Nov 28th, 2026 3:12 PM"],
+  ["codex", "You've hit your usage limit for gpt-5.6-sol. Try again in 3 hours", "model_limit", "3 hours"],
+  ["codex", "usage_limit_reached", "usage_limit"],
+  ["codex", "Your access token could not be refreshed because your refresh token has expired. Please log out and sign in again.", "token_expired"],
+  ["codex", "Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again.", "auth_failed"],
+  ["codex", "Your access token could not be refreshed because you have since logged out or signed in to another account. Please sign in again.", "logged_out"],
+  ["codex", "ChatGPT authentication required", "logged_out"],
+  ["copilot", "Request session.model.list failed with message: Not authenticated", "logged_out"],
+  ["copilot", "Sorry, you've hit a rate limit that restricts the number of Copilot model requests. (Request ID: 4F2A)", "model_limit"],
+  ["copilot", "You've reached your weekly rate limit. Please wait for your limit to reset on **April 19, 2026 at 9:00 PM** or switch to auto model to continue.", "model_limit", "April 19, 2026 at 9:00 PM"],
+  ["copilot", "You have exceeded your premium request allowance.", "model_limit"],
+  ["copilot", "Session was not created with authentication info or custom provider", "auth_failed"],
+  ["antigravity", 'AGY_ERROR: {"short_error":"PERMISSION_DENIED (code 403): This service has been disabled in this account for violation of Terms of Service.","status":"PERMISSION_DENIED"}', "auth_failed"],
+  ["antigravity", "RESOURCE_EXHAUSTED (code 429): Resource has been exhausted", "model_limit"],
+  ["antigravity", "You are not logged into Antigravity.", "logged_out"],
+];
+
+describe("classifyFailure", () => {
+  it.each(TEXTS)("%s: %s", (harness, text, reason, resets) => {
+    const failure = classifyFailure(harness, text);
+    expect(failure?.reason).toBe(reason);
+    if (resets) expect(failure?.resets).toBe(resets);
+  });
+
+  it("reads Claude's reset epoch as a time", () => {
+    expect(classifyFailure("claude", "Claude AI usage limit reached|1795000000")?.resets).toBeTruthy();
+  });
+
+  it("names no reason for a timeout, an empty answer or a bad prompt", () => {
+    for (const text of ["codex timed out after 300s with no answer", "claude answered nothing", "the prompt was too long for this model", "Error: invalid value for --effort"]) {
+      expect(classifyFailure("claude", text)).toBeNull();
+    }
+  });
+
+  it("calls only a model's limit tied to one model", () => {
+    expect(accountWide("model_limit")).toBe(false);
+    for (const reason of ["usage_limit", "logged_out", "token_expired", "auth_failed", "missing", "crashed"] as const) expect(accountWide(reason)).toBe(true);
+  });
+});
+
+describe("the settings file's order and model lists", () => {
+  it("takes over Claude, Codex, Copilot, Antigravity", () => {
+    expect(fallbackOrder()).toEqual(["claude", "codex", "copilot", "antigravity"]);
+  });
+
+  it("has a model list for each of the four", () => {
+    for (const harness of fallbackOrder()) expect(fallbackModels(harness).length, harness).toBeGreaterThan(0);
+  });
+});
+
+describe("rotation", () => {
+  it("wraps round to the agents before the one the session was on", () => {
+    const order = fallbackOrder();
+    expect(rotation(order, "antigravity")).toEqual(["antigravity", "claude", "codex", "copilot"]);
+    expect(rotation(order, "copilot")).toEqual(["copilot", "antigravity", "claude", "codex"]);
+    expect(rotation(order, "pi")).toEqual(["pi", "claude", "codex", "copilot", "antigravity"]);
+  });
+});
+
+const ALL = new Set<HarnessId>(["claude", "codex", "copilot", "antigravity"]);
+const step = (current: HarnessId, reason: FallbackReason, over: Partial<Parameters<typeof nextStep>[0]> = {}) =>
+  nextStep({
+    current,
+    failure: { reason },
+    installed: (id) => ALL.has(id),
+    standing: new Map() as Standing,
+    now: 1_000_000,
+    order: ["claude", "codex", "copilot", "antigravity"],
+    models: (id) => ({ claude: ["opus", "sonnet", "haiku"], codex: ["newest:sol", "newest:luna"], copilot: ["auto"], antigravity: ["top:pro"] })[id as string] ?? [],
+    ...over,
+  });
+
+describe("nextStep", () => {
+  it("goes to the agent's next model for a limit tied to one model, never back to the strongest", () => {
+    expect(step("claude", "model_limit")).toEqual({ harness: "claude", model: "opus", sameAgent: true });
+    expect(step("claude", "model_limit", { model: "opus" })).toEqual({ harness: "claude", model: "sonnet", sameAgent: true });
+    expect(step("claude", "model_limit", { model: "sonnet" })).toEqual({ harness: "claude", model: "haiku", sameAgent: true });
+  });
+
+  it("goes to the next agent when the models are used up, on that agent's first model", () => {
+    expect(step("claude", "model_limit", { model: "haiku" })).toEqual({ harness: "codex", model: "newest:sol", sameAgent: false });
+  });
+
+  it("goes straight to the next agent for an account-wide reason", () => {
+    for (const reason of ["usage_limit", "logged_out", "token_expired", "auth_failed", "missing", "crashed"] as const) {
+      expect(step("claude", reason, { model: "opus" }), reason).toEqual({ harness: "codex", model: "newest:sol", sameAgent: false });
+    }
+  });
+
+  it("wraps round: Antigravity goes to Claude", () => {
+    expect(step("antigravity", "auth_failed")).toEqual({ harness: "claude", model: "opus", sameAgent: false });
+    expect(step("copilot", "logged_out")).toEqual({ harness: "antigravity", model: "top:pro", sameAgent: false });
+  });
+
+  it("skips an agent that is not installed", () => {
+    expect(step("claude", "usage_limit", { installed: (id) => id === "antigravity" })).toEqual({ harness: "antigravity", model: "top:pro", sameAgent: false });
+  });
+
+  it("skips an agent that just failed while another can answer, and tries it again when none can", () => {
+    const standing: Standing = new Map();
+    markOut(standing, "codex", { reason: "usage_limit" }, 1_000_000);
+    expect(step("claude", "usage_limit", { standing })?.harness).toBe("copilot");
+    expect(step("claude", "usage_limit", { standing, installed: (id) => id === "codex" })?.harness, "the only one left is tried").toBe("codex");
+    expect(step("claude", "usage_limit", { standing, now: 1_000_000 + 11 * 60_000 })?.harness, "past its hold").toBe("codex");
+  });
+
+  it("ends when every agent has failed in the chain", () => {
+    expect(step("copilot", "usage_limit", { skip: new Set<HarnessId>(["claude", "codex", "antigravity"]) })).toBeNull();
+    expect(step("claude", "usage_limit", { installed: () => false })).toBeNull();
+  });
+
+  it("does not ask a model twice in a chain", () => {
+    expect(step("claude", "model_limit", { model: "opus", tried: new Set(["claude:sonnet"]) })).toEqual({ harness: "claude", model: "haiku", sameAgent: true });
+  });
+});
+
+describe("the owner's words", () => {
+  it("says in one plain line which agent took over and why", () => {
+    expect(fallbackLine("claude", "codex", "token_expired")).toBe("Claude cannot go on (its sign-in expired), so this session goes on with Codex, from the project's handoff.");
+    expect(fallbackLine("claude", "claude", "model_limit", "Sonnet")).toContain("goes on with Sonnet");
+    expect(fallbackLine("antigravity", "claude", "auth_failed")).toContain("Antigravity cannot go on (its sign-in was refused)");
+  });
+
+  it("makes one card for all four out, with each one's reason and when it comes back", () => {
+    const standing: Standing = new Map();
+    markOut(standing, "claude", { reason: "usage_limit", resets: "Sun 9:00 PM" }, 0);
+    markOut(standing, "codex", { reason: "token_expired" }, 0);
+    markOut(standing, "copilot", { reason: "logged_out" }, 0);
+    markOut(standing, "antigravity", { reason: "auth_failed" }, 0);
+    const card = allOutCard(standing);
+    expect(card.title).toBe("Every agent is out");
+    expect(card.details.split("\n")).toEqual([
+      "Claude: its usage limit is spent; it comes back Sun 9:00 PM",
+      "Codex: its sign-in expired",
+      "Copilot: it is signed out",
+      "Antigravity: its sign-in was refused",
+    ]);
+    expect(card.say).toContain("goes on by itself");
+  });
+});

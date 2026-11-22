@@ -76,6 +76,7 @@ import { loadQuestionPopups, subscribeAgentSettings } from "../features/settings
 import { useSessionLaunch } from "./hooks/useSessionLaunch";
 import { useSubmitSession } from "./hooks/useSubmitSession";
 import { useOrchestrationHost } from "./hooks/useOrchestrationHost";
+import { useProjectSiteHost } from "./hooks/useProjectSiteHost";
 import { useWorkspaceKeys } from "./hooks/useWorkspaceKeys";
 import { useBtwThreads } from "./hooks/useBtwThreads";
 import { useWorktreeRemoval } from "./hooks/useWorktreeRemoval";
@@ -85,6 +86,7 @@ import { useTabClosing } from "./hooks/useTabClosing";
 import { useSessionOpening } from "./hooks/useSessionOpening";
 import { useHandoffAndCompact } from "./hooks/useHandoffAndCompact";
 import { useUsageLimitResume } from "./hooks/useUsageLimitResume";
+import { useCliFallback } from "./hooks/useCliFallback";
 import { useOpenBeside } from "./hooks/useOpenBeside";
 import { useTerminalDock } from "./hooks/useTerminalDock";
 import { useTabNavigation } from "./hooks/useTabNavigation";
@@ -500,7 +502,10 @@ function Workspace({
               reportError(
                 "projects:engine-list",
                 "Couldn't read the engine's projects",
-                `The sidebar shows only projects opened here. (${reasonText(reason)})`,
+                {
+                  say: "The sidebar shows only the projects you opened in this window. Check that Incord is running.",
+                  details: reasonText(reason),
+                },
               ),
           );
         }),
@@ -523,7 +528,10 @@ function Workspace({
               reportError(
                 "projects:engine-list",
                 "Couldn't read the engine's projects",
-                `A new project may not show until Watchman restarts. (${reasonText(reason)})`,
+                {
+                  say: "A new project may not show in the sidebar until you restart Watchman.",
+                  details: reasonText(reason),
+                },
               ),
           );
         }),
@@ -550,7 +558,10 @@ function Workspace({
           reportError(
             "projects:desktop-list",
             "Couldn't read the desktop's projects",
-            reasonText(reason),
+            {
+              say: "The project list could not be loaded from your computer. Try again in a moment.",
+              details: reasonText(reason),
+            },
           ),
       ),
     [],
@@ -2945,6 +2956,11 @@ function Workspace({
   });
   usageLimitAccountChangeRef.current = onUsageLimitAccountChange;
 
+  // ANY REASON AN AGENT CANNOT GO ON (`hooks/useCliFallback.ts`; the owner, 2026-11-22, binding): a session that a limit, a
+  // sign-in, a missing or crashing CLI stopped goes on with the agent's next model or the next agent, through the project's
+  // handoff, with one plain line; when every agent is out, one card.
+  useCliFallback({ sessions, sessionsRef, setSessions, enqueueHarnessEvent, flushHarnessEvents, onSubmit });
+
   // OPENING BESIDE (`hooks/useOpenBeside.ts`): a session split beside its
   // source, and a second opinion opened that way.
   const { openSessionBeside, onSecondOpinion } = useOpenBeside({
@@ -3034,6 +3050,8 @@ function Workspace({
   // THE ORCHESTRATION HOST (`hooks/useOrchestrationHost.ts`): the host the
   // orchestrator runs workers through, the agents' app and admin requests,
   // and the worker panes and card actions the lead's pane shows.
+  // The project sites panel's terminal, files and browser (`hooks/useProjectSiteHost.ts`).
+  useProjectSiteHost({ setProjectTerminals, lastDockSideRef });
   const { orchestrationWorkers, orchestrationActions } = useOrchestrationHost({
     sessions,
     sessionsRef,

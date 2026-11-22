@@ -45,7 +45,10 @@ export function useGroupMemory(chatWindow: boolean, state: ChatState, page: Grou
           reportError(
             now.key,
             `Some chats stayed in Personal's memory`,
-            `${failed.join(", ")} could not move into "${group.name}"'s memory. They are still kept in Personal's.`,
+            {
+              say: `Some chats could not move into "${group.name}"'s memory. They are still kept in Personal's memory, so nothing is lost.`,
+              details: failed.join(", "),
+            },
           );
         } else {
           clearError(now.key);
@@ -55,7 +58,10 @@ export function useGroupMemory(chatWindow: boolean, state: ChatState, page: Grou
         reportError(
           now.key,
           `Couldn't give "${group.name}" a memory of its own`,
-          `${reasonText(reason)}. Its chats are not saved to memory until it has one; opening it again tries again.`,
+          {
+            say: "This group's chats are not saved to memory until it has a memory of its own. Open the group again to try again.",
+            details: reasonText(reason),
+          },
         ),
       )
       .finally(() => registering.delete(group.id));

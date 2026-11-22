@@ -54,7 +54,9 @@ export function CompaniesPage({ onOpenConnectors }: { onOpenConnectors?: () => v
     if (!renaming) return;
     const name = renaming.name.trim();
     if (name && companyNameTaken({ ...spaces, companies: spaces.companies.filter((c) => c.id !== renaming.id) }, name)) {
-      reportError("spaces:company-name", "That company already exists", `A company named "${name}" is already listed.`);
+      reportError("spaces:company-name", "That company already exists", {
+        say: `A company named "${name}" is already listed. Pick a different name.`,
+      });
       return;
     }
     clearError("spaces:company-name");
@@ -201,7 +203,9 @@ function CompanyDetail({
       clearError(errorKey);
       setDraft("");
     } else {
-      reportError(errorKey, "That department already exists", `"${name}" is already in ${company.name}.`);
+      reportError(errorKey, "That department already exists", {
+        say: `"${name}" is already in ${company.name}. Pick a different name.`,
+      });
     }
   };
 

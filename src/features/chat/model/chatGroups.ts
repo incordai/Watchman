@@ -130,7 +130,10 @@ export async function chatGroupMemory(id: string, store: ChatStore = chatStore()
     reportError(
       `chat:group-memory:${group.id}`,
       "Some chats stayed in Personal's memory",
-      `${failed.join(", ")} could not move into "${group.name}"'s memory. They are still kept in Personal's.`,
+      {
+        say: `Some chats could not move into "${group.name}"'s memory. They are still kept in Personal's memory, so nothing is lost.`,
+        details: failed.join(", "),
+      },
     );
   }
   return { space: memoryId };

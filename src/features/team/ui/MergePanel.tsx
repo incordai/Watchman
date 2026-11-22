@@ -57,7 +57,10 @@ export function MergePanel({ teamId, memberId }: { teamId: string; memberId: str
       (reason: unknown) => {
         setCandidates(null);
         setLoadFailed(true);
-        reportError(`team:merge:${teamId}`, "Couldn't read the team's code versions", errorText(reason));
+        reportError(`team:merge:${teamId}`, "Couldn't read the team's code versions", {
+          say: "The team's code versions could not be loaded. Try again in a moment.",
+          details: errorText(reason),
+        });
       },
     );
     fetchMergeState(teamId).then(setState, () => setState(null));
@@ -78,7 +81,10 @@ export function MergePanel({ teamId, memberId }: { teamId: string; memberId: str
         },
         (reason: unknown) => {
           setVersionFailed((m) => ({ ...m, [next]: true }));
-          reportError(`team:versions:${next}`, "Couldn't read the file's versions", errorText(reason));
+          reportError(`team:versions:${next}`, "Couldn't read the file's versions", {
+            say: "This file's versions could not be loaded. Try again in a moment.",
+            details: errorText(reason),
+          });
         },
       );
     }
@@ -93,7 +99,10 @@ export function MergePanel({ teamId, memberId }: { teamId: string; memberId: str
       load();
     } catch (reason) {
       setMsg("");
-      reportError(failKey, failTitle, errorText(reason));
+      reportError(failKey, failTitle, {
+        say: "That did not go through, so nothing was merged. Try again in a moment.",
+        details: errorText(reason),
+      });
     } finally {
       setBusy(false);
     }

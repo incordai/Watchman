@@ -49,7 +49,10 @@ export function refreshCodexCatalog(): Promise<void> {
     .catch((error: unknown) => {
       // Codex has no built-in list: without this card its picker (and every
       // model's Effort control) would just stay empty with no reason given.
-      reportError(CATALOG_ERROR, "Couldn't load Codex models", reasonText(error));
+      reportError(CATALOG_ERROR, "Couldn't load Codex models", {
+        say: "The Codex model list could not be loaded. Check that Codex is installed and signed in, then try again.",
+        details: reasonText(error),
+      });
     })
     .finally(() => {
       inflight = null;

@@ -95,7 +95,7 @@ function JobsStatusRows({ status, runNow }: { status: JobsStatus | null; runNow:
  */
 function noteFailing(status: JobsStatus | null) {
   if (status?.state === "failing") {
-    reportError("jobs:failing", "Background jobs are failing", status.lastError || "The model did not answer.");
+    reportError("jobs:failing", "Background jobs are failing", { say: "Titles, summaries and the auditor are paused because the AI model did not answer. They try again by themselves.", details: status.lastError || "The model did not answer." });
   } else {
     clearError("jobs:failing");
   }
@@ -271,7 +271,7 @@ export function BackgroundJobsPanel({
       reportError(
         "jobs:save",
         isNew ? "Couldn't create background jobs" : "Couldn't save background jobs",
-        reasonText(reason),
+        { say: "Your background job settings were not saved. Try again.", details: reasonText(reason) },
       );
     } finally {
       setSaving(false);
@@ -310,7 +310,7 @@ export function BackgroundJobsPanel({
               : "Ran.",
       );
     } catch (reason) {
-      reportError("jobs:run", "Couldn't run background jobs", reasonText(reason));
+      reportError("jobs:run", "Couldn't run background jobs", { say: "The jobs did not start. Try again in a moment.", details: reasonText(reason) });
     } finally {
       if (mounted.current) setRunning(false);
     }

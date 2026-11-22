@@ -217,20 +217,25 @@ Terminal and browser — every Watchman agent, during its turn:
                   owner like any other. cwd defaults to this session's folder.
                   command, if set, is typed in once the shell starts and first
                   passes the memory guard, like your own shell calls. Returns id.
-  terminal.send  {"id":"...","text":"npm test"}
+  terminal.send  {"id":"...","text":"npm test","wait":20}
                   Run one command line in a shell terminal you opened, while
                   its shell is at its prompt (not while a program runs there):
                   Ctrl-C, the line cleared, text typed and Enter pressed. One
                   complete line: no control characters, no heredoc, no
                   unclosed quote or bracket, no trailing \, |, && or ||. It
-                  passes the memory guard first; a refusal says why.
+                  passes the memory guard first; a refusal says why. "wait"
+                  (1-20 seconds, optional) holds the call until the command
+                  finishes and answers what ran, "finished" and its "output";
+                  without it the call returns at once.
   terminal.key   {"id":"...","key":"ctrl_c"}
                   Press one key in a terminal you opened: ctrl_c (also while
                   a program runs, to stop it), ctrl_d or escape (only at the
                   shell's prompt). Nothing else.
-  terminal.read  {"id":"...","lines":200}
+  terminal.read  {"id":"...","lines":200,"wait":20}
                   The last lines of a terminal you opened, colors removed
-                  (1-2000, default 200).
+                  (1-2000, default 200), and its "state": running, at its
+                  prompt or closed. "wait" (1-20 seconds, optional) first gives
+                  a running program that long to finish.
   terminal.list  {}  Terminals in this project: yours with id, cwd and
                   running; the owner's by title only.
   terminal.run_admin {"command":"...","reason":"why it needs admin","folder":"neutral"}
@@ -728,9 +733,9 @@ fn validate_tool(action: &str, input: &Value) -> Result<(), String> {
     let object = input.as_object().ok_or("Input must be a JSON object")?;
     let (required, optional): (&[&str], &[&str]) = match action {
         "terminal.open" => (&[], &["cwd", "command", "title"]),
-        "terminal.send" => (&["id", "text"], &[]),
+        "terminal.send" => (&["id", "text"], &["wait"]),
         "terminal.key" => (&["id", "key"], &[]),
-        "terminal.read" => (&["id"], &["lines"]),
+        "terminal.read" => (&["id"], &["lines", "wait"]),
         "terminal.list" => (&[], &[]),
         "terminal.run_admin" => (&["command", "reason"], &["cwd", "folder"]),
         "project.create" => (&["name"], &["summary"]),
@@ -798,6 +803,12 @@ fn validate_tool(action: &str, input: &Value) -> Result<(), String> {
             return Err(format!(
                 "{key} must be one line with no control characters; use terminal.key for ctrl_c, ctrl_d or escape"
             ));
+        }
+    }
+    // How long terminal.send or terminal.read waits for a command to finish (`agentTools.ts` TERMINAL_WAIT_MAX_S).
+    if let Some(wait) = object.get("wait") {
+        if !wait.as_u64().is_some_and(|seconds| (1..=20).contains(&seconds)) {
+            return Err("wait must be a whole number of seconds from 1 to 20".into());
         }
     }
     if let Some(key) = object.get("key") {
@@ -1368,6 +1379,30 @@ mod tests {
         assert!(tool("terminal.run_admin", &huge).is_err());
     }
 
+    /// The owner, 2026-11-22: a long command is waited for in the same call (`"wait":20`). Fails if
+    /// `terminal.send` or `terminal.read` refuse a wait of 1 to 20 whole seconds, take any other, or
+    /// the help stops telling agents about it.
+    #[test]
+    fn a_terminal_call_may_wait_for_the_command_to_finish() {
+        for wait in ["1", "20"] {
+            let send = format!(r#"{{"id":"t1","text":"npm test","wait":{wait}}}"#);
+            let read = format!(r#"{{"id":"t1","wait":{wait}}}"#);
+            assert!(matches!(tool("terminal.send", &send), Ok(Parsed::Call(_, _, _))), "send {wait}");
+            assert!(matches!(tool("terminal.read", &read), Ok(Parsed::Call(_, _, _))), "read {wait}");
+        }
+        for wait in ["0", "21", "1.5", "\"20\"", "-1"] {
+            let send = format!(r#"{{"id":"t1","text":"npm test","wait":{wait}}}"#);
+            let read = format!(r#"{{"id":"t1","wait":{wait}}}"#);
+            let said = tool("terminal.send", &send).err().unwrap_or_default();
+            assert!(said.contains("wait must be a whole number of seconds from 1 to 20"), "send {wait}: {said}");
+            assert!(tool("terminal.read", &read).is_err(), "read {wait}");
+        }
+        // The other terminal actions take no wait.
+        assert!(tool("terminal.key", r#"{"id":"t1","key":"ctrl_c","wait":5}"#).is_err());
+        assert!(app_help().contains(r#""wait":20"#));
+        assert!(app_help().contains("finished"));
+    }
+
     /// The owner, 2026-11-15: coding agents research through Watchman. Fails if
     /// `research` stops parsing for any source, or lets an unknown source, a
     /// blank, long or multi-line query, a limit out of 1-25 or another field through.
@@ -1559,7 +1594,8 @@ mod tests {
         use crate::agent_tools::{ADMIN_RUN_TIMEOUT, GUARD_TIMEOUT, OWNER_ASK_WAIT, TERMINAL_START_WAIT};
         use crate::control::reply_timeout;
         assert!(reply_timeout("app", "terminal.open") > GUARD_TIMEOUT + TERMINAL_START_WAIT);
-        assert!(reply_timeout("app", "terminal.send") > GUARD_TIMEOUT);
+        // The guard, then up to 20 s of `"wait"` for the command to finish.
+        assert!(reply_timeout("app", "terminal.send") > GUARD_TIMEOUT + std::time::Duration::from_secs(20));
         assert!(reply_timeout("app", "terminal.run_admin") > GUARD_TIMEOUT + OWNER_ASK_WAIT + ADMIN_RUN_TIMEOUT);
         // Finding 8: browser.open's four tries could take 42 s against 35. A
         // reply cut off after the tab opened reads as a retry, which opens another.

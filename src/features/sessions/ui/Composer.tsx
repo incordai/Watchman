@@ -230,6 +230,7 @@ import { useInterruptConfirm } from "./useInterruptConfirm";
 import { StopAgentsDialog } from "./StopAgentsDialog";
 import { needsStopChoice, type WorkingAgent } from "../model/workingAgents";
 import type { LastTurnRecall } from "../model/editLastTurn";
+import { setActiveCli } from "../../providers/model/activeCli";
 
 type Props = {
   enabled?: boolean;
@@ -2797,7 +2798,11 @@ export function Composer({
                   project={cwd}
                   hideSettings={controlsBeside}
                   hotkeys={hotkeys && enabled}
-                  onChange={onModelChange}
+                  onChange={(pickedHarness, pickedModel) => {
+                    // The CLI picked here is the one every background job follows now (`activeCli.ts`).
+                    setActiveCli(pickedHarness);
+                    onModelChange(pickedHarness, pickedModel);
+                  }}
                   onSettingsChange={(settings) =>
                     onModelSettingsChange?.(settings)
                   }

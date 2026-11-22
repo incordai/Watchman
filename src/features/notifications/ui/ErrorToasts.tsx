@@ -7,6 +7,7 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { noticeGroup, useNoticeLayer } from "../../../app/shell/noticeLayer";
 import { AlertCircle, Info, X } from "../../../shared/ui/icons";
+import { NoticeDetails } from "../../../shared/ui/NoticeDetails";
 import {
   clearError,
   dismissError,
@@ -29,7 +30,7 @@ const AUTO_DISMISS_MS = 5_000;
 function showDesignSamples() {
   for (const key of ["design:sample-ready", "design:sample-error", "design:sample-newest"]) clearError(key);
   reportInfo("design:sample-ready", "Preview ready", "This is the oldest sample notice.");
-  reportError("design:sample-error", "Sample error", "Expand the stack to see older notices.");
+  reportError("design:sample-error", "Sample error", { say: "Expand the stack to see older notices.", details: "sample: code 42" });
   reportInfo("design:sample-newest", "Newest sample notice", "Close this card to reveal the next one.");
 }
 
@@ -127,11 +128,10 @@ function ErrorToast({ notice }: { notice: ErrorNotice }) {
               <span className="ml-1.5 text-[11px] font-normal tabular-nums text-content/40">×{notice.count}</span>
             ) : null}
           </p>
-          {notice.detail ? (
-            <p className="mt-1 line-clamp-3 break-words text-[12px] leading-relaxed text-content/60 select-text">
-              {notice.detail}
-            </p>
+          {notice.say ? (
+            <p className="mt-1 break-words text-[12px] leading-relaxed text-content/60 select-text">{notice.say}</p>
           ) : null}
+          <NoticeDetails text={notice.detail} />
           {notice.action ? (
             <button
               type="button"

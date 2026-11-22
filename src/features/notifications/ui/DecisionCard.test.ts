@@ -122,7 +122,11 @@ const twoOptions = {
 describe("a decision card", () => {
   it("shows the command, the proxy's recommendation, whose move it is and when it expires", () => {
     render({});
-    expect(container.querySelector("pre")?.textContent).toBe("cargo test");
+    // The command is code: behind "Show details", closed until clicked (the owner, 2026-11-22).
+    expect(container.textContent).not.toContain("cargo test");
+    expect(container.querySelector("[data-notice-details-text]")).toBeNull();
+    act(() => container.querySelector<HTMLButtonElement>("[data-notice-details] button")!.click());
+    expect(container.querySelector("[data-notice-details-text]")?.textContent).toBe("cargo test");
     expect(container.textContent).toContain("Proxy: recommends approve — tests only");
     expect(container.textContent).toContain("Your call");
     expect(container.textContent).toContain("2 h 0 min left");

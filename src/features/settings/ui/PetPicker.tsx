@@ -96,7 +96,11 @@ function PetGallery({ installed, pickedId }: { installed: ReadonlySet<string>; p
         clearError("pets:gallery");
       })
       .catch((reason: unknown) => {
-        if (live) reportError("pets:gallery", "Couldn't load the pet gallery", reasonText(reason));
+        if (live)
+          reportError("pets:gallery", "Couldn't load the pet gallery", {
+            say: "The pet gallery could not be loaded. Check your internet connection, then try again.",
+            details: reasonText(reason),
+          });
       });
     return () => {
       live = false;
@@ -109,7 +113,10 @@ function PetGallery({ installed, pickedId }: { installed: ReadonlySet<string>; p
       await run();
       clearError(`pets:${id}`);
     } catch (reason) {
-      reportError(`pets:${id}`, failure, reasonText(reason));
+      reportError(`pets:${id}`, failure, {
+        say: "That did not work, so nothing was changed. Try again in a moment.",
+        details: reasonText(reason),
+      });
     } finally {
       setBusy(null);
     }

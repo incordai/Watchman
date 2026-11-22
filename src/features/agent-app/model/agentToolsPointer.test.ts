@@ -267,3 +267,41 @@ describe("what every agent is told", () => {
     expect(text).toContain("write down what works and what does not");
   });
 });
+
+// THE OWNER'S RULE (2026-11-22): every answer says what happened, where, and what to do next.
+describe("the pointer, watch and navigation answers explain themselves", () => {
+  it("browser.open into a tab says no new tab was made, and how to see the page", async () => {
+    const { source, host } = fixture();
+    const answer = (await handleAgentTool(source, "browser.open", { url: "http://localhost:5173/about", tab: "t3" }, host)) as Record<string, string>;
+    expect(answer.what).toBe('Went to http://localhost:5173/about in tab "t3", the tab you already had. No new tab was made.');
+    expect(answer.next).toContain('browser.look {"tab":"t3","views":"all"}');
+  });
+
+  it("browser.pointer says what it sent and, for a finished gesture, where the picture is", async () => {
+    const { source, host } = fixture();
+    const click = (await handleAgentTool(source, "browser.pointer", { type: "click", selector: "canvas" }, host)) as Record<string, string>;
+    expect(click.what).toBe('Sent a pointer "click" to the page in tab "shown-tab", as a user\'s mouse would.');
+    expect(click.next).toContain('The page after it is in "snapshot"');
+    const down = (await handleAgentTool(source, "browser.pointer", { type: "down", selector: "canvas" }, host)) as Record<string, string>;
+    expect(down.next).toContain('finish with {"type":"up"}');
+  });
+
+  it("browser.pointer with a watch points at the pictures under watched", async () => {
+    const { source, host, browser } = fixture();
+    browser.pointer.mockResolvedValueOnce({ result: "ok: drag", watched });
+    const answer = (await handleAgentTool(
+      source,
+      "browser.pointer",
+      { type: "drag", from: { x: 1, y: 2 }, to: { x: 30, y: 40 }, watch: { frames: 2, every: 200 } },
+      host,
+    )) as Record<string, string>;
+    expect(answer.next).toContain('pictures under "watched"');
+  });
+
+  it("browser.watch says what it took and what to do if nothing moved", async () => {
+    const { source, host } = fixture();
+    const answer = (await handleAgentTool(source, "browser.watch", { frames: 2, every: 200 }, host)) as Record<string, string>;
+    expect(answer.what).toBe('Took pictures of the page in tab "shown-tab" over time, to see motion.');
+    expect(answer.next).toContain("browser.console");
+  });
+});

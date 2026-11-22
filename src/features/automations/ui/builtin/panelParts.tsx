@@ -472,7 +472,10 @@ export function reportUnavailable(key: string, what: string, reason: unknown) {
   reportError(
     key,
     `Couldn't load ${what}`,
-    `Watchman reads this from the Incord engine on this computer at ${MEMORY_ENGINE_ORIGIN}. Make sure Incord is running. (${reasonText(reason)})`,
+    {
+      say: "Watchman could not reach Incord on this computer. Make sure Incord is running, then try again.",
+      details: `Watchman reads this from the Incord engine at ${MEMORY_ENGINE_ORIGIN}. ${reasonText(reason)}`,
+    },
   );
 }
 

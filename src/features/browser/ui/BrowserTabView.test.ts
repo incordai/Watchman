@@ -205,20 +205,21 @@ describe("the page over the tab", () => {
 
   // The title-bar icon makes a tab with no address: with nothing focused and
   // an empty box it looked as if the click had done nothing.
-  it("puts the cursor in the Address box of a tab made with no address, and says what to do", async () => {
+  // SPEC CHANGED (the owner, 2026-11-22): a new tab shows the Incord X search page, and its search box takes the cursor.
+  it("shows the Incord X search page in a tab made with no address, with the cursor in its search box", async () => {
     await render("");
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
-    const address = host.querySelector<HTMLInputElement>('input[aria-label="Address"]')!;
-    expect(document.activeElement).toBe(address);
-    expect(host.querySelector("[data-browser-empty]")?.textContent).toContain("Type an address in the box above");
+    const search = host.querySelector<HTMLInputElement>('input[aria-label="Search or enter an address"]')!;
+    expect(document.activeElement).toBe(search);
+    expect(host.querySelector("[data-browser-empty][data-search-home]")).not.toBeNull();
     expect(calls("browser_tab_open")).toEqual([]);
   });
 
-  it("brings the cursor back to the Address box when the icon is pressed again, for this tab only", async () => {
+  it("brings the cursor back to the search box when the icon is pressed again, for this tab only", async () => {
     await render("");
-    const address = host.querySelector<HTMLInputElement>('input[aria-label="Address"]')!;
+    const address = host.querySelector<HTMLInputElement>('input[aria-label="Search or enter an address"]')!;
     const wait = () =>
       act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 50));

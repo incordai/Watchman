@@ -903,7 +903,11 @@ export class EngineOrchestrator {
         sameCheckout(orchestrationCheckoutCwd(run), session.worktreeCwd ?? session.cwd),
     );
     if (other) return "This checkout has an active orchestrator. Stop that run before starting independent work.";
-    if (own?.status === "paused") return "Resume or stop orchestration before sending the lead another turn.";
+    // A LEAD WHOSE RUN IS PAUSED, STOPPED OR FAILED NEVER BLOCKS THE OWNER (the owner, 2026-11-22: a Codex lead on the Mac had
+    // a paused run and the composer refused every message, silently: no `session.submit` was even logged). This line used to
+    // say "Resume or stop orchestration before sending the lead another turn" and `useSubmitSession.ts` returned `false`, so
+    // the composer restored the draft and said nothing the owner could see. A typed message reaches the lead; the run's state
+    // is said in plain words above the composer, with Resume and Stop run (`LeadRunNotice.tsx`).
     if (own?.status === "active" && !sameCheckout(orchestrationCheckoutCwd(own), session.worktreeCwd ?? session.cwd))
       return "Return the lead to its original project or stop orchestration first.";
     return null;

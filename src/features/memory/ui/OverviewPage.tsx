@@ -50,7 +50,10 @@ function useMemoryGraph() {
           reportError(
             "memory:overview-graph",
             "Couldn't read the memory graph",
-            `Watchman reads memory from Incord at ${MEMORY_ENGINE_ORIGIN} — is Incord running? (${reasonText(reason)})`,
+            {
+              say: "The memory overview could not be loaded. Check that Incord is running, then try again.",
+              details: `Watchman reads memory from Incord at ${MEMORY_ENGINE_ORIGIN} — is Incord running? (${reasonText(reason)})`,
+            },
           );
         });
     };

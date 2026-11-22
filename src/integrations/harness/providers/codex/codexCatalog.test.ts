@@ -100,6 +100,6 @@ it("refuses every request the model-list probe is sent", async () => {
   expect(notices.reportError).toHaveBeenCalledWith(
     "codex:catalog",
     "Couldn't load Codex models",
-    "stop",
+    expect.objectContaining({ details: "stop" }),
   );
 });

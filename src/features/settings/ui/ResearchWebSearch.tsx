@@ -33,7 +33,11 @@ const SYNC_ERROR_KEY = "research:engine-sync";
 export function syncResearch(settings: ResearchSettings = loadResearchSettings()): void {
   syncResearchToEngine(settings).then(
     () => clearError(SYNC_ERROR_KEY),
-    (reason) => reportError(SYNC_ERROR_KEY, "Research's keys didn't reach the memory engine", reasonText(reason)),
+    (reason) =>
+      reportError(SYNC_ERROR_KEY, "Research's keys didn't reach the memory engine", {
+        say: "Your research keys were not passed on, so research may not work yet. Check that Incord is running, then try again.",
+        details: reasonText(reason),
+      }),
   );
 }
 const PERIOD: Record<"day" | "month" | "once", string> = { day: "today", month: "this month", once: "so far" };
@@ -65,7 +69,10 @@ export function KeyRows({ store, name, fields }: { store: string; name: string; 
       setStatus(await savedKeysStatus(store));
       clearError(ERROR_KEY);
     } catch (reason) {
-      reportError(ERROR_KEY, `Couldn't read ${name}'s saved key`, reasonText(reason));
+      reportError(ERROR_KEY, `Couldn't read ${name}'s saved key`, {
+        say: `The saved ${name} key could not be read. Try again in a moment.`,
+        details: reasonText(reason),
+      });
     }
   }, [store, name]);
 
@@ -83,7 +90,10 @@ export function KeyRows({ store, name, fields }: { store: string; name: string; 
       await load();
       syncResearch();
     } catch (reason) {
-      reportError(ERROR_KEY, `Couldn't save ${name}'s key`, reasonText(reason));
+      reportError(ERROR_KEY, `Couldn't save ${name}'s key`, {
+        say: `Your ${name} key was not saved. Try again in a moment.`,
+        details: reasonText(reason),
+      });
     } finally {
       setBusy(false);
     }
@@ -95,7 +105,10 @@ export function KeyRows({ store, name, fields }: { store: string; name: string; 
       await load();
       syncResearch();
     } catch (reason) {
-      reportError(ERROR_KEY, `Couldn't remove ${name}'s key`, reasonText(reason));
+      reportError(ERROR_KEY, `Couldn't remove ${name}'s key`, {
+        say: `Your ${name} key was not removed. Try again in a moment.`,
+        details: reasonText(reason),
+      });
     }
   };
 

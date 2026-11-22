@@ -21,6 +21,7 @@ import {
 import { refreshHarnessCatalogs } from "../../../integrations/harness/core/registry";
 import { noticeGroup, useNoticeLayer } from "../../../app/shell/noticeLayer";
 import { Check, Loader, X } from "../../../shared/ui/icons";
+import { NoticeDetails } from "../../../shared/ui/NoticeDetails";
 import { isPickerProviderVisible } from "../../sessions/model/models";
 import {
   HARNESS_TITLE,
@@ -170,9 +171,7 @@ export function HarnessUpdateNotice() {
         <div className="relative z-[1]">
           <div className="flex items-center gap-2 border-b border-stroke px-3 py-2">
             <span className="min-w-0 flex-1 truncate text-[12px] font-semibold">
-              {updates.length === 1
-                ? "Harness update available"
-                : "Harness updates available"}
+              {updates.length === 1 ? "A coding tool has an update" : "Some coding tools have updates"}
             </span>
             {pending.length > 1 ? (
               <button
@@ -262,13 +261,12 @@ function HarnessUpdateRow({
         )}
       </div>
       {state.status === "failed" ? (
-        <p
-          role="alert"
-          className="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-red-300/90"
-          title={state.error}
-        >
-          {state.error}
-        </p>
+        <div role="alert">
+          <p className="mt-1.5 text-[11px] leading-relaxed text-red-300/90">
+            The update did not finish. Press Retry to try again.
+          </p>
+          <NoticeDetails text={state.error} />
+        </div>
       ) : null}
     </article>
   );

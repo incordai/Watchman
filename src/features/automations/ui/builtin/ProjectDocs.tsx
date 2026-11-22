@@ -68,7 +68,7 @@ export function ProjectDocs({
       setNote({ ok: true, text: `Loaded ${picked.name}. Save to hand it to the proxy.` });
       clearError("proxy:docs-file");
     } catch (reason) {
-      reportError("proxy:docs-file", "Couldn't read that file", reasonText(reason));
+      reportError("proxy:docs-file", "Couldn't read that file", { say: "The file did not open. Check that it still exists, then try again.", details: reasonText(reason) });
     }
   };
 

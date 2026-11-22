@@ -4,8 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { describe, expect, it } from "vitest";
-import { fanLines, crossesAnother } from "./servicesLines";
-import { installAction, installLabel, installTerminalId, softwareWords } from "./software";
+import { installAction, installLabel, installTerminalId, softwareShort, softwareWords } from "./software";
 
 /**
  * THE INSTALL BUTTON (the owner, 2026-11-20): a missing program installs in a Watchman terminal with its project's own
@@ -44,26 +43,14 @@ describe("what a row says", () => {
   });
 });
 
-describe("the lines from Watchman", () => {
-  const rows = [10, 70, 130, 190].map((top, i) => ({ id: `s${i}`, left: 300, top, height: 50, width: 200 }));
-  const from = { x: 120, y: 125 };
-
-  it("run from one point on Watchman to the middle of each box's left edge, one line each", () => {
-    const lines = fanLines(from, rows);
-    expect(lines).toHaveLength(4);
-    expect(lines.map((line) => [line.x1, line.y1])).toEqual([[120, 125], [120, 125], [120, 125], [120, 125]]);
-    expect(lines.map((line) => [line.x2, line.y2])).toEqual([[300, 35], [300, 95], [300, 155], [300, 215]]);
-    expect(new Set(lines.map((line) => line.id)).size).toBe(4);
-  });
-
-  it("stay in the gap: no line crosses a box that is not its own", () => {
-    for (const line of fanLines(from, rows)) expect(crossesAnother(line, rows)).toBe(false);
-  });
-
-  it("is told when a line does cross another's box", () => {
-    // A box in the gap, on the way to the top row.
-    const inTheWay = [{ id: "block", left: 200, top: 40, height: 60, width: 60 }, ...rows];
-    const top = fanLines(from, rows)[0]!;
-    expect(crossesAnother(top, inTheWay)).toBe(true);
+// SPEC CHANGED (the owner, 2026-11-21): the connectors from Watchman are curves now (`curveLines`, tested with the page in
+// `ui/ServicesPage.test.ts`); the straight lines and their "no line through a box" check are gone with them.
+describe("what a small folder's front says", () => {
+  it("is short: the version when it is here, else whether it is", () => {
+    expect(softwareShort({ installed: true, version: "2.1.330" })).toBe("v2.1.330");
+    expect(softwareShort({ installed: true, version: "v0.167.0" })).toBe("v0.167.0");
+    expect(softwareShort({ installed: true, version: "  " })).toBe("Installed");
+    expect(softwareShort({ installed: true, version: null })).toBe("Installed");
+    expect(softwareShort({ installed: false, version: "9.9" })).toBe("Not installed");
   });
 });

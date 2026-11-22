@@ -62,7 +62,10 @@ function resumeDeadAgent(input: IdleWatchInput, sessionId: string, reason: strin
         reportError(
           `agent-died:${sessionId}`,
           "An agent keeps stopping mid-turn",
-          `It stopped again (${reason}) after ${verdict.attempts} resumes in 30 minutes, so Watchman left it stopped. Send a message to continue it.`,
+          {
+            say: `It stopped again after ${verdict.attempts} restarts in 30 minutes, so Watchman left it stopped. Send it a message to continue.`,
+            details: String(reason),
+          },
         );
         return;
       }

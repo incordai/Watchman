@@ -349,6 +349,16 @@
         "antigravity": ["top:pro", "top:flash"]
       }
     },
+    "agent_fallback": {
+      "$comment": "What every run does when its agent cannot go on (the owner, 2026-11-22, binding: a usage or weekly limit, a signed-out or expired login, a refused sign-in, a missing or crashing CLI: the work goes to the next model and the next agent and never stops). `order` is the agents in the order they take over, wrapping round to the ones before the one the run started on (the engine's `models::local_agent::cli_fallback`, and Watchman's session side, src/features/providers/model/cliFallback.ts); one that is not installed or just failed is skipped. `models` gives each agent's model specs in the order a limit tied to ONE model tries them before the agent is given up on: `opus`, `sonnet` and `haiku` are Claude's own aliases (its CLI picks the newest of each), `newest:<family>` the newest of that family in Codex's list, `top:<family>` agy's newest version of a family at its highest level, `auto` Copilot's own choice. A model the run asked for is followed by the entries AFTER it, so a limit on a small model never goes back to the strongest. Any other string is a model the owner pinned. When all four are out, one plain card says so and when each comes back.",
+      "order": ["claude", "codex", "copilot", "antigravity"],
+      "models": {
+        "claude": ["opus", "sonnet", "haiku"],
+        "codex": ["newest:sol", "newest:terra", "newest:luna"],
+        "copilot": ["auto"],
+        "antigravity": ["top:pro", "top:flash"]
+      }
+    },
     "github": {
       "$comment": "The GitHub App users sign in to with Connect GitHub (Settings > Auditor; the owner, 2026-11-18: a user who downloads the app only clicks Connect, no key and no secret anywhere). Both values are PUBLIC identifiers, not secrets: the app's client id (what GitHub's device sign-in asks for; no client secret is used) and the app's slug (for the install link). The engine reads them from the setup file (`providers::setup_sources::GithubDefaults`) as its last default: the auditor setting `github_client_id` and the engine config file's `[github]` block, when the owner sets them, win. The sign-in itself is kept only in the engine on the user's machine.",
       "client_id": "Iv23ctPiwthNs0xleqQC",
@@ -451,6 +461,17 @@
         "pi": "@incord/pi-coding-agent"
       },
       "install": ["npm", "install", "--global", "{package}@{version}"]
+    },
+    "browser_search": {
+      "$comment": "The Incord X search page every new browser tab opens on (src/features/browser/ui/IncordSearchHome.tsx, the owner, 2026-11-22). Typed text that is not an address is searched at `url` ({query} is the words, encoded); each category adds its own words to the query, and its `color` is the glass reflection the search box takes while the category is hovered or chosen (the owner's glass button, docs/glass-butun.md: General keeps its #B4F0E6). The owner changes the search service and the colours here, not in code.",
+      "url": "https://duckduckgo.com/?q={query}",
+      "categories": [
+        { "id": "general", "label": "General", "query": "{query}", "color": "#B4F0E6", "topics": ["People", "Politics", "Internet", "Weather"] },
+        { "id": "finance", "label": "Finance", "query": "{query} finance", "color": "#F2D27A", "topics": ["Budget", "Announcements", "Market analysis"] },
+        { "id": "business", "label": "Business", "query": "{query} business", "color": "#A9C7FF", "topics": ["Companies", "Startups", "Deals", "Leadership"] },
+        { "id": "research", "label": "Research", "query": "{query} research papers", "color": "#D3B4F5", "topics": ["Papers", "Science", "Studies", "Data"] },
+        { "id": "commerce", "label": "Commerce", "query": "{query} buy price", "color": "#F7B39A", "topics": ["Products", "Prices", "Offers", "Reviews"] }
+      ]
     },
     "software": {
       "claude": {

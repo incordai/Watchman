@@ -26,7 +26,10 @@ export async function reportPastCrashes(take: () => Promise<CrashRecord[]> = tak
   try {
     crashes = await take();
   } catch (reason) {
-    reportError("crash-log", "Couldn't read Watchman's crash log", reasonText(reason));
+    reportError("crash-log", "Couldn't read Watchman's crash log", {
+      say: "Watchman could not check whether it crashed last time. Nothing else is affected.",
+      details: reasonText(reason),
+    });
     return;
   }
   for (const crash of crashes) {
@@ -35,8 +38,12 @@ export async function reportPastCrashes(take: () => Promise<CrashRecord[]> = tak
     reportError(
       `crash-log:${crash.atMs}:${crash.thread}`,
       "Watchman hit an internal error",
-      `${crash.message}${where} (${when}, version ${crash.version}, thread ${crash.thread}). ` +
-        "The full report, with a backtrace, is in crash-log.json in Watchman's app data.",
+      {
+        say: "Watchman stopped unexpectedly last time and has started again. If it keeps happening, send the report from Show details.",
+        details:
+          `${crash.message}${where} (${when}, version ${crash.version}, thread ${crash.thread}). ` +
+          "The full report, with a backtrace, is in crash-log.json in Watchman's app data.",
+      },
     );
   }
 }

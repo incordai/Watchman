@@ -165,7 +165,10 @@ export function VoiceAvatar({
           onReady={() => setReadyFor(character)}
           onError={(cause) => {
             setFailed(character);
-            reportError("voice:avatar", "Couldn't show the VRoid character", avatarFailure(character, cause));
+            reportError("voice:avatar", "Couldn't show the VRoid character", {
+              say: "The character could not be shown, so voice mode shows the blob instead. Pick another character, or try again.",
+              details: avatarFailure(character, cause),
+            });
           }}
         />
       </Suspense>

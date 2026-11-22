@@ -5,6 +5,8 @@
 
 import { ENGINE_API } from "../../../config/engineApi";
 import { engineJson, fetchEngine, list, MEMORY_ENGINE_ORIGIN, record } from "../../memory/model/memoryEngine";
+// Every folder that becomes a project is made a repository with a first commit, by itself (`projectRepository.ts`).
+import "./projectRepository";
 import { refusedFolder } from "./refusedFolder";
 import {
   loadRecents,

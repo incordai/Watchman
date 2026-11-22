@@ -19,6 +19,8 @@ import {
   type Session,
 } from "../model/session";
 import { hasVisual } from "../model/questionVisuals";
+import { retireNotice } from "../../notifications/model/noticePlace";
+import { NoticeDetails } from "../../../shared/ui/NoticeDetails";
 import type { UserQuestionPrompt, UserQuestionReply } from "../model/userQuestion";
 import { LAYER } from "../../../shared/lib/layers";
 import { HarnessIcon } from "./HarnessIcon";
@@ -161,6 +163,7 @@ function ApprovalToastCard({
   return (
     <article
       data-notice
+      data-notice-id={`${session.id}:${notice.kind}:${requestId}`}
       className={`approval-toast liquid-glass pointer-events-auto shrink-0 overflow-hidden rounded-2xl ${
         asked ? "flex max-h-[min(70dvh,calc(100dvh-4rem))] flex-col" : ""
       }`}
@@ -191,12 +194,19 @@ function ApprovalToastCard({
         <span className="line-clamp-3 text-[12px] leading-relaxed text-content/70">
           {label}
         </span>
-        {detail && detail !== label ? (
-          <span className="block max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md bg-black/30 px-2.5 py-2 font-mono text-[11.5px] leading-relaxed text-content/85 select-text">
-            {detail}
+        {notice.kind === "approval" ? (
+          <span className="text-[12px] leading-relaxed text-content/60">
+            {harness} is waiting for you to allow this or not.
           </span>
         ) : null}
       </button>
+      {/* The file, command or search it is about is code: behind "Show details", closed until clicked.
+          Outside the card's button, so opening it never opens the chat. */}
+      {detail && detail !== label ? (
+        <div className="px-3.5 pb-2.5">
+          <NoticeDetails text={detail} />
+        </div>
+      ) : null}
       {notice.kind === "question" ? (
         // The question's own form, answered here as in the transcript: both read the session's
         // one parked question, so an answer from either closes the other.
@@ -215,14 +225,22 @@ function ApprovalToastCard({
           <button
             type="button"
             className={PRIMARY}
-            onClick={() => onApproval(session.id, requestId, "allow")}
+            onClick={() => {
+              retireNotice(`${session.id}:approval:${requestId}`);
+              onApproval(session.id, requestId, "allow");
+            }}
           >
             Allow
           </button>
           <button
             type="button"
             className={SECONDARY}
-            onClick={() => interrupt.ask("deny", () => onApproval(session.id, requestId, "deny"))}
+            onClick={() =>
+              interrupt.ask("deny", () => {
+                retireNotice(`${session.id}:approval:${requestId}`);
+                onApproval(session.id, requestId, "deny");
+              })
+            }
           >
             Deny
           </button>

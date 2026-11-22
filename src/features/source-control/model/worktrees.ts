@@ -76,7 +76,10 @@ export async function createWorktree(
     reportError(
       `worktree:include:${tree.path}`,
       "Worktree created without its local files",
-      `${tree.includeError}. Files listed in .worktreeinclude (like .env) were not copied into ${tree.path}.`,
+      {
+        say: "The worktree was created, but your local files (like .env) were not copied into it. Copy them over by hand if you need them.",
+        details: `${tree.includeError}. Files listed in .worktreeinclude (like .env) were not copied into ${tree.path}.`,
+      },
     );
   }
   return tree;

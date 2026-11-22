@@ -59,7 +59,10 @@ export function VoicePage() {
       })
       .catch((reason: unknown) => {
         setUnreachable(true);
-        reportError("voice:engine", "Couldn't reach the Incord engine", reasonText(reason));
+        reportError("voice:engine", "Couldn't reach the Incord engine", {
+          say: "Voice settings could not be loaded. Check that Incord is running, then try again.",
+          details: reasonText(reason),
+        });
       });
 
   useEffect(() => {

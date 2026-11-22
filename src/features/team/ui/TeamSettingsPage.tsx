@@ -38,7 +38,10 @@ export function TeamSettingsPage() {
         reportError(
           "team:owner-key",
           "Couldn't read the owner key",
-          `From the memory engine at ${MEMORY_ENGINE_ORIGIN}: ${errorText(reason)}`,
+          {
+            say: "The owner key could not be loaded. Check that Incord is running, then try again.",
+            details: `From the memory engine at ${MEMORY_ENGINE_ORIGIN}: ${errorText(reason)}`,
+          },
         );
       },
     );
@@ -56,7 +59,10 @@ export function TeamSettingsPage() {
         reportError(
           "team:device",
           "Device sync isn't answering",
-          `${errorText(reason)}. Start the memory service with MEMORY_P2P_ENABLED=1 to sync teams on this machine.`,
+          {
+            say: "Team sync is not running on this computer, so teams will not sync yet. Restart Incord, then try again.",
+            details: `${errorText(reason)}. Start the memory service with MEMORY_P2P_ENABLED=1 to sync teams on this machine.`,
+          },
         );
       },
     );
@@ -69,7 +75,10 @@ export function TeamSettingsPage() {
       setNote(await action());
       clearError("team:set-owner-key");
     } catch (reason) {
-      reportError("team:set-owner-key", "Couldn't set the owner key", errorText(reason));
+      reportError("team:set-owner-key", "Couldn't set the owner key", {
+        say: "The owner key was not changed. Try again in a moment.",
+        details: errorText(reason),
+      });
     } finally {
       setBusy(false);
     }

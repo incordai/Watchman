@@ -33,6 +33,8 @@ import {
 import { resolvedModelName } from "../model/resolvedDefaults";
 import { BackgroundEffortSelect } from "./JobModelRow";
 import { Group, Row, Select } from "./settingsControls";
+import { ActiveCliNote } from "./ActiveCliNote";
+import { useActiveCli } from "../../providers/model/activeCli";
 
 /*
  * SETTINGS › AGENTS › JOB MODELS (the owner, 2026-11-20: "every place we have a model needs all four the same way, as
@@ -69,6 +71,13 @@ const ENGINE_JOBS: { job: EngineJob; label: string; description: string }[] = [
   },
   { job: "proxy", label: "Proxy", description: "Reviews the cards the agents send you, and answers for you where you allowed it." },
 ];
+
+/** What each engine job is called in "<job> follows <CLI>" (`ActiveCliNote`). */
+const JOB_WORDS: Record<EngineJob, string> = {
+  titles: "The titles and the prompt reader",
+  auditor: "The auditor and Insi",
+  proxy: "The proxy, its research and its fact-checks",
+};
 
 /** A catalog entry's CLI id, as the engine stores it. */
 const cliId = (model: { id: string; nativeId?: string }) => model.nativeId ?? model.id;
@@ -215,7 +224,8 @@ export function JobModelSummary({ job }: { job: EngineJob }) {
   const installed = tabs.filter((tab): tab is HarnessId => tab !== MANTHAN_TAB && tab !== LOCAL_TAB && tabAvailable(tab));
   const nameOf = (cli: HarnessId) => {
     const chosen = models?.[job][engineAgent(cli)]?.model ?? "";
-    if (!chosen) return "default";
+    // The model by name, never the word "default" (`resolvedDefaults.ts`).
+    if (!chosen) return resolvedModelName(modelsFor(cli), "", "its own model");
     return modelsFor(cli).find((model) => cliId(model) === chosen)?.name ?? chosen;
   };
   const line = problem
@@ -228,9 +238,10 @@ export function JobModelSummary({ job }: { job: EngineJob }) {
   return (
     <div className="px-1 text-[12px]">
       <p className="text-content/60">{line}</p>
-      <p className="mt-1 text-[11px] text-content/40">
-        It runs on the agent you work with. Each agent's model is set in Settings › Agents › Job models.
-      </p>
+      <div className="mt-1 text-[11px] text-content/40">
+        <ActiveCliNote what={JOB_WORDS[job]} />
+        <p className="mt-1">Each agent's model is set in Settings › Agents › Job models.</p>
+      </div>
     </div>
   );
 }
@@ -239,7 +250,8 @@ export function AgentModelsSettings() {
   useSyncExternalStore(subscribeModels, getModelSnapshot, getModelSnapshot);
   useSyncExternalStore(subscribeBackgroundModel, backgroundModelSnapshot, backgroundModelSnapshot);
   const tabs = useInstalledClis();
-  const [tab, showTab] = useShownCli("job-models", tabs);
+  // The tab opens on the CLI every job follows (`activeCli.ts`) until the owner opens another.
+  const [tab, showTab] = useShownCli("job-models", tabs, useActiveCli());
   // Manthan's tab has no models until its API is added; every other tab is an agent.
   const cli = tab && tab !== MANTHAN_TAB ? tab : null;
   const { models, problem, saveEngine, replaceEngine } = useEngineAgentModels();
@@ -264,8 +276,11 @@ export function AgentModelsSettings() {
   return (
     <Group
       title="Job models"
-      description="Each agent CLI keeps its own model for each job. A job runs on the agent you work with and uses that agent's choice here."
+      description="Each agent CLI keeps its own model for each job. Every background job runs on the CLI you last picked in a conversation or chat, and uses that CLI's choice here."
     >
+      <div className="px-3 py-2.5">
+        <ActiveCliNote what="Every background job" />
+      </div>
       <CliTabsRow
         id="job-models-cli"
         label="Agent"

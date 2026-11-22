@@ -16,15 +16,18 @@ describe("engine notices shown as toasts", () => {
       body: "table-pool was added ... Turn them on in Automations",
     });
     expect(notice).toEqual({
-      id: "project-added:7:1",
+      // Its identity is the kind and the subject, never the engine's per-raise id or count.
+      id: "project-added:7",
       title: "table-pool: the auditor and the proxy are off",
       body: "table-pool was added ... Turn them on in Automations",
+      count: 1,
+      details: "",
       speak: false,
     });
   });
 
   it("keeps the proxy's reply read aloud and the documents notice silent, with their own titles when none is sent", () => {
-    expect(engineNotice({ kind: "proxy_reply", id: 1, count: 2 })).toMatchObject({ id: "proxy-reply:1:2", title: "Your proxy answered", speak: true });
+    expect(engineNotice({ kind: "proxy_reply", id: 1, count: 2 })).toMatchObject({ id: "proxy-reply:1", count: 2, title: "Your proxy answered", speak: true });
     expect(engineNotice({ kind: "project_docs", id: 3 })).toMatchObject({ title: "Project documents to write first", speak: false });
   });
 
@@ -36,18 +39,27 @@ describe("engine notices shown as toasts", () => {
       title: "Insi's run on table-pool failed",
       body: "failed (0s): needs a clean committed checkout\nCommit or stash the changes in table-pool, then run Insi again.",
     });
-    expect(notice).toMatchObject({ id: "insi-run:9:1", title: "Insi's run on table-pool failed", speak: false });
+    expect(notice).toMatchObject({ id: "insi-run:9", title: "Insi's run on table-pool failed", speak: false });
     expect(notice?.body).toContain("Commit or stash");
   });
 
   // The live test, 2026-11-18: titles fell back to an agent's model and a stopped job was only logged.
   it("shows a stopped background job and the local model's fallback, silently", () => {
     expect(engineNotice({ kind: "job_failure", id: 1, title: "Conversation titles paused" })).toMatchObject({
-      id: "job-failure:1:1",
+      id: "job-failure:1",
       title: "Conversation titles paused",
       speak: false,
     });
     expect(engineNotice({ kind: "local_model_fallback", id: 2 })).toMatchObject({ title: "Titles use an agent's model", speak: false });
+  });
+
+  // The owner, 2026-11-22: the same notification kept coming back. The engine's key names the thing, so a repeat
+  // (a new engine id after a restart, a higher count) is the same notice.
+  it("identifies a notice by its kind and the engine's key, not by the engine's id or count", () => {
+    const first = engineNotice({ kind: "local_model_fallback", id: 2, key: "local-model:this-machine", count: 1 });
+    const later = engineNotice({ kind: "local_model_fallback", id: 90, key: "local-model:this-machine", count: 4 });
+    expect(later!.id).toBe(first!.id);
+    expect(later!.count).toBe(4);
   });
 
   it("shows no other kind here", () => {

@@ -21,7 +21,9 @@ import { cardOrigin } from "../model/cardSession";
 import { announceIncord } from "../model/notifications";
 import type { Session } from "../../sessions/model/session";
 import { useDecisionFooterSlot } from "../model/decisionFooterSlot";
-import { engineNotice } from "../model/engineNotices";
+import { dismissEngineNotice, engineNotice, engineNoticeDismissed } from "../model/engineNotices";
+import { retireNotice } from "../model/noticePlace";
+import { NoticeDetails } from "../../../shared/ui/NoticeDetails";
 import { publishBarCards, setBarCardHandlers } from "../../minibar/model/barCards";
 import { DecisionCard, MinimizeButton, TimeoutBar } from "./DecisionCard";
 
@@ -46,7 +48,14 @@ interface ProxyReply {
   id: string;
   title: string;
   body: string;
+  /** How many times the engine raised it: one notice with a count, never a copy each time. */
+  count: number;
+  /** The technical text behind it, shown only under "Show details". */
+  details: string;
 }
+
+/** Notices this window has already read aloud: a repeat of one updates its card and says nothing. */
+const spoken = new Set<string>();
 
 /**
  * Incord's decision cards that no Watchman session is showing — guard
@@ -135,10 +144,24 @@ export function IncordCardToasts({
       }
       const notice = engineNotice(note);
       if (!notice) return;
-      const reply: ProxyReply = { id: notice.id, title: notice.title, body: notice.body };
-      setReplies((current) => [...current.filter((r) => r.id !== reply.id), reply].slice(-REPLIES_SHOWN));
+      // Closed by the owner in this app session: it stays closed whatever the engine does (the owner, 2026-11-22).
+      if (engineNoticeDismissed(notice.id)) return;
+      const reply: ProxyReply = {
+        id: notice.id,
+        title: notice.title,
+        body: notice.body,
+        count: notice.count,
+        details: notice.details,
+      };
+      // The same notice raised again while it is open updates in place (its count and words), keeping its rank.
+      setReplies((current) =>
+        current.some((r) => r.id === reply.id)
+          ? current.map((r) => (r.id === reply.id ? reply : r))
+          : [...current, reply].slice(-REPLIES_SHOWN),
+      );
       void announceIncord(reply.id, { title: "Watchman", subtitle: reply.title, body: reply.body }, null);
-      if (!notice.speak) return;
+      if (!notice.speak || spoken.has(reply.id)) return;
+      spoken.add(reply.id);
       // Its own title only; one without is "a proxy notification".
       void readNotificationAloud("proxy", typeof note.title === "string" ? note.title : "", reply.id).catch(
         () => undefined,
@@ -157,7 +180,11 @@ export function IncordCardToasts({
   }), [loadCards, loadProxy]);
 
   const nowSecs = Math.floor(Date.now() / 1000);
-  const hide = (token: string) => setHidden((prev) => new Set(prev).add(token));
+  const hide = (token: string) => {
+    // Answered or closed: gone from the window and from any popup (`noticePlace.ts`).
+    retireNotice(`card:${token}`);
+    setHidden((prev) => new Set(prev).add(token));
+  };
   const visible = cards
     .filter((card) => !raisedByWatchman(card.token) && !hidden.has(card.token) && !pastDeadline(card, nowSecs))
     .filter((card) => {
@@ -187,7 +214,11 @@ export function IncordCardToasts({
         hide(token);
         loadCards();
       },
-      onReplyDismissed: (id) => setReplies((current) => current.filter((r) => r.id !== id)),
+      onReplyDismissed: (id) => {
+        dismissEngineNotice(id);
+        retireNotice(id);
+        setReplies((current) => current.filter((r) => r.id !== id));
+      },
     });
     return () => {
       setBarCardHandlers(null);
@@ -270,21 +301,33 @@ export function IncordCardToasts({
                 <article
                   key={reply.id}
                   data-notice
+                  data-notice-id={reply.id}
                   role="status"
                   className="liquid-glass pointer-events-auto shrink-0 rounded-2xl px-3.5 py-3"
                 >
                   <div className="flex items-start gap-2">
                     <span className="min-w-0 flex-1">
-                      <span className="block text-[12.5px] font-semibold text-content">{reply.title}</span>
+                      <span className="block text-[12.5px] font-semibold text-content">
+                        {reply.title}
+                        {reply.count > 1 ? (
+                          <span className="ml-1.5 text-[11px] font-normal tabular-nums text-content/40">×{reply.count}</span>
+                        ) : null}
+                      </span>
                       <span className="mt-1 block whitespace-pre-wrap text-[12px] leading-relaxed text-content/70">
                         {reply.body}
                       </span>
+                      <NoticeDetails text={reply.details} />
                     </span>
                     <MinimizeButton onMinimize={() => tuck(reply.id)} />
                     <button
                       type="button"
                       className="shrink-0 rounded-md bg-content/10 px-2 py-0.5 text-[11px] text-content/70 hover:bg-content/20"
-                      onClick={() => setReplies((current) => current.filter((r) => r.id !== reply.id))}
+                      onClick={() => {
+                        // Closed for this app session: the engine raising it again does not bring it back.
+                        dismissEngineNotice(reply.id);
+                        retireNotice(reply.id);
+                        setReplies((current) => current.filter((r) => r.id !== reply.id));
+                      }}
                     >
                       Dismiss
                     </button>

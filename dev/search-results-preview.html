@@ -1,0 +1,32 @@
+<!doctype html>
+<!-- Copyright (c) 2026-2027 Incord Ai. -->
+<!-- SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0 -->
+<html lang="en" class="is-web-client">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Watchman Design · Incord X results</title>
+    <style>
+      /* The page is transparent (it sits on Watchman's window); this preview stands in for the window's colour. */
+      html, body { margin: 0; background: #17171a; }
+      html.theme-light, html.theme-light body { background: #f2f2f4; }
+    </style>
+  </head>
+  <body>
+    <main id="root" class="relative h-dvh overflow-hidden text-content"></main>
+    <script type="module">
+      // The Incord X results page (src/features/browser/ui/IncordSearchResults.tsx) with its demo answer:
+      // ?q=nvidia&category=finance for the market panel, &theme=light for the light theme.
+      import { createElement } from "react";
+      import { createRoot } from "react-dom/client";
+      import { demoResults } from "../src/features/browser/model/searchResults";
+      import { IncordSearchResults } from "../src/features/browser/ui/IncordSearchResults";
+      import "../src/styles/index.css";
+
+      const params = new URLSearchParams(location.search);
+      if (params.get("theme") === "light") document.documentElement.classList.add("theme-light");
+      const answer = demoResults(params.get("q") ?? "nvidia", params.get("category") ?? "finance");
+      createRoot(document.getElementById("root")).render(createElement(IncordSearchResults, { answer }));
+    </script>
+  </body>
+</html>

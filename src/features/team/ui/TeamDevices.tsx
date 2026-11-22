@@ -47,7 +47,10 @@ export function TeamDevices({ teamId }: { teamId: string }) {
       },
       (reason: unknown) => {
         setLoadFailed(true);
-        reportError(`team:devices:${teamId}`, "Couldn't read the team's devices", errorText(reason));
+        reportError(`team:devices:${teamId}`, "Couldn't read the team's devices", {
+          say: "The team's devices could not be loaded. Try again in a moment.",
+          details: errorText(reason),
+        });
       },
     );
   }, [teamId]);
@@ -67,14 +70,20 @@ export function TeamDevices({ teamId }: { teamId: string }) {
     try {
       const body = await setSyncPaused(teamId, nodeId, paused);
       if (typeof body.error === "string" && body.error)
-        reportError("team:device-sync", "Couldn't change the device's sync", body.error);
+        reportError("team:device-sync", "Couldn't change the device's sync", {
+          say: "The device's sync was not changed. Try again in a moment.",
+          details: body.error,
+        });
       else clearError("team:device-sync");
       load();
     } catch (reason) {
       reportError(
         "team:device-sync",
         "Couldn't change the device's sync",
-        `That didn't reach the server — nothing was changed. (${errorText(reason)})`,
+        {
+          say: "That did not go through, so the device's sync was not changed. Try again in a moment.",
+          details: `That didn't reach the server — nothing was changed. (${errorText(reason)})`,
+        },
       );
     } finally {
       setWorking(null);

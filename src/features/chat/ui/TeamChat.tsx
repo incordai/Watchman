@@ -64,12 +64,12 @@ export function TeamChat({
         setMessages(next);
         clearError("team:chat");
       },
-      (reason: unknown) => reportError("team:chat", "Couldn't read the team chat", reasonText(reason)),
+      (reason: unknown) => reportError("team:chat", "Couldn't read the team chat", { say: "The team's messages did not load. Check your connection; it tries again by itself.", details: reasonText(reason) }),
     );
   }, []);
   const loadTeam = useCallback(() => {
     fetchBindings().then(setBindings, (reason: unknown) =>
-      reportError("team:chat:team", "Couldn't read this machine's team", reasonText(reason)),
+      reportError("team:chat:team", "Couldn't read this machine's team", { say: "This computer's team did not load. Try again in a moment.", details: reasonText(reason) }),
     );
     // Names need the account's team list; without it teammates are named by machine.
     fetchTeamMemberEmails().then(setEmails, () => undefined);
@@ -102,7 +102,7 @@ export function TeamChat({
         clearError("team:send");
         loadThread();
       })
-      .catch((reason: unknown) => reportError("team:send", "Couldn't send that to the team", reasonText(reason)))
+      .catch((reason: unknown) => reportError("team:send", "Couldn't send that to the team", { say: "Your message was not sent. Send it again.", details: reasonText(reason) }))
       .finally(() => setSending(false));
     return true;
   };

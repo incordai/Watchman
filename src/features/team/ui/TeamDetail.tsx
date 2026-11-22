@@ -105,7 +105,10 @@ export function TeamDetail({
       },
       (reason: unknown) => {
         setMembersFailed(true);
-        reportError(`team:members:${team.id}`, "Couldn't read the members", errorText(reason));
+        reportError(`team:members:${team.id}`, "Couldn't read the members", {
+          say: "The team's members could not be loaded. Try again in a moment.",
+          details: errorText(reason),
+        });
       },
     );
   }, [team.id]);
@@ -125,7 +128,10 @@ export function TeamDetail({
       clearError(failKey);
       if (done) setMsg(done);
     } catch (reason) {
-      reportError(failKey, failTitle, `${errorText(reason)}${hintP2p && p2pOff ? P2P_HINT : ""}`);
+      reportError(failKey, failTitle, {
+        say: "That did not go through, so nothing was changed. Try again in a moment.",
+        details: `${errorText(reason)}${hintP2p && p2pOff ? P2P_HINT : ""}`,
+      });
     } finally {
       setBusy(false);
     }
@@ -246,7 +252,7 @@ export function TeamDetail({
         clearError("team:copy");
         setMsg("✓ Copied — send all three; they are useless apart.");
       },
-      () => reportError("team:copy", "Couldn't copy", "Select the text instead."),
+      () => reportError("team:copy", "Couldn't copy", { say: "The text was not copied. Select it and copy it by hand." }),
     );
 
   const rotate = () =>

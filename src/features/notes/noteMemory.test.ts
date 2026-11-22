@@ -36,7 +36,8 @@ vi.mock("../memory/model/memoryEngine", async (importOriginal) => {
   };
 });
 vi.mock("../notifications/model/errorNotices", () => ({
-  reportError: (key: string, title: string, detail: string) => engine.notices.push({ key, title, detail }),
+  reportError: (key: string, title: string, text: string | { say: string; details?: string }) =>
+    engine.notices.push({ key, title, detail: typeof text === "string" ? text : `${text.say} ${text.details ?? ""}` }),
   clearError: () => undefined,
 }));
 

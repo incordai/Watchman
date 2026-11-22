@@ -518,6 +518,24 @@ fn the_auditors_agent_order_and_models_reach_the_engine() {
     }
 }
 
+/// WHAT A RUN DOES WHEN ITS AGENT CANNOT GO ON REACHES THE ENGINE (the owner, 2026-11-22: any reason an agent cannot go on falls to
+/// the next model and the next agent, in the order Claude, Codex, Copilot, Antigravity, wrapping round). The engine reads
+/// `agent_fallback` as a top-level key of the setup file (`providers::setup_sources::AgentFallback`): `order`, and `models`, each
+/// agent's model specs in the order a limit tied to one model tries them. Fails if the block does not reach the engine as the
+/// file has it, the order is not those four, or an agent has no model entry or one that is not a plain string.
+#[test]
+fn the_agent_fallback_order_and_model_lists_reach_the_engine() {
+    let cfg = EngineConfig::load(None, &machine()).unwrap();
+    let block = &cfg.setup_sources["agent_fallback"];
+    assert_eq!(block, &cfg.watchman["agent_fallback"]);
+    let order: Vec<&str> = block["order"].as_array().expect("an order").iter().filter_map(|a| a.as_str()).collect();
+    assert_eq!(order, ["claude", "codex", "copilot", "antigravity"], "{block}");
+    for agent in order {
+        let specs = block["models"][agent].as_array().unwrap_or_else(|| panic!("{agent}: {block}"));
+        assert!(!specs.is_empty() && specs.iter().all(|s| s.as_str().is_some_and(|s| !s.is_empty())), "{agent}: {block}");
+    }
+}
+
 /// THE GITHUB APP'S PUBLIC IDS REACH THE ENGINE (the owner, 2026-11-18: a user who downloads the app only clicks
 /// Connect GitHub). The engine reads `github` as a top-level key of the setup file
 /// (`providers::setup_sources::GithubDefaults`): the app's client id and slug, as the file has them. Fails if the

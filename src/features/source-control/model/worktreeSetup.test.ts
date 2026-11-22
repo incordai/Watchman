@@ -30,10 +30,23 @@ describe("setupFailure", () => {
 });
 
 describe("setUpApprovedWorktree", () => {
-  it("does nothing when the repo has no setup", async () => {
-    invokeMock.mockResolvedValueOnce(null);
+  // SPEC CHANGED (the owner's Mac, 2026-11-21: a worker's worktree had no node_modules, so its tests could not run): with no
+  // setup file there is still the packages' link, which runs no code and needs no approval.
+  it("links the installed packages when the repo has no setup, and is silent when that worked", async () => {
+    invokeMock.mockResolvedValueOnce(null).mockResolvedValueOnce({ linked: ["node_modules"], reason: null });
     await expect(setUpApprovedWorktree("D:/repo", "D:/repo-worktrees/w")).resolves.toBeNull();
-    expect(invokeMock).toHaveBeenCalledTimes(1);
+    expect(invokeMock).toHaveBeenNthCalledWith(2, "worktree_link_dependencies", {
+      cwd: "D:/repo",
+      worktree: "D:/repo-worktrees/w",
+    });
+    expect(invokeMock).not.toHaveBeenCalledWith("worktree_setup_run", expect.anything());
+  });
+
+  // Fails if a worker with no packages is left to find out by failing: the lead is told, with the install to start with.
+  it("tells the lead why a worker's packages are not there, and the install to start with", async () => {
+    const reason = "The worker's checkout has no packages (package-lock.json differs from the main checkout's): its first step is `npm ci`.";
+    invokeMock.mockResolvedValueOnce({ setup: null, sharedDirectories: [], hash: "x", approved: false }).mockResolvedValueOnce({ linked: [], reason });
+    await expect(setUpApprovedWorktree("D:/repo", "D:/repo-worktrees/w")).resolves.toBe(reason);
   });
 
   it("never runs an unapproved setup for a worker, and says why", async () => {

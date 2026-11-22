@@ -51,6 +51,13 @@ vi.mock("../model/orchestrator", () => ({
   },
 }));
 
+// Before Go the project is made a repository with a first commit (`projectRepository.ts`): ready by default here.
+vi.mock("../../projects/model/projectRepository", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../projects/model/projectRepository")>()),
+  ensureOnce: vi.fn(async () => ({ state: "ready" })),
+}));
+
+import { ensureOnce } from "../../projects/model/projectRepository";
 import { Composer } from "../../sessions/ui/Composer";
 import { AgentTranscript } from "../../sessions/ui/AgentTranscript";
 import { SessionPane } from "../../sessions/ui/SessionPane";
@@ -574,6 +581,76 @@ describe("orchestration composer and card", () => {
     expect(confirm).not.toHaveBeenCalled();
     await click(exactButton("Go"));
     expect(confirm).toHaveBeenCalledTimes(1);
+  });
+
+  // THE OWNER, 2026-11-22: never a worker failing on "no commit yet" after Go. Before Go the project is made a repository with a
+  // first commit (`projectRepository.ts`); a secret in the folder or a git failure stops Go, in plain words on the card.
+  describe("before Go, the project is made ready", () => {
+    const card: OrchestrationProposal = {
+      version: 1,
+      leadId: "lead",
+      cwd: "/repo",
+      checkoutCwd: "/repo-checkout",
+      request: "Build",
+      author: { harness: "codex", model: "codex:one", name: "Lead" },
+      settings: { choices: [{ harness: "codex", model: "codex:one", name: "Worker One" }], maxWorkers: 2 },
+      status: "ready",
+      title: "Build settings",
+      summary: "Split UI and persistence",
+      tasks: [{ id: "ui", title: "Settings UI", prompt: "Build the form", harness: "codex", model: "codex:one", files: ["src/settings"], dependsOn: [] }],
+    };
+    const show = async (confirm: () => Promise<void>) =>
+      act(async () =>
+        root.render(
+          createElement(
+            OrchestrationActions.Provider,
+            { value: { update: () => {}, confirm, retry: () => {}, open: () => {} } },
+            createElement(AgentTranscript, { blocks: [{ id: "card", role: "plan", text: "", orchestration: card }] }),
+          ),
+        ),
+      );
+
+    // Fails if Go does not make the project ready first (the checkout the card inspected), or goes on to start the run without it.
+    it("makes the checkout a repository with a commit, then starts the run", async () => {
+      vi.mocked(ensureOnce).mockClear();
+      const confirm = vi.fn(async () => {});
+      await show(confirm);
+      await click(exactButton("Go"));
+      expect(ensureOnce).toHaveBeenCalledWith("/repo-checkout");
+      expect(confirm).toHaveBeenCalledTimes(1);
+    });
+
+    // Fails if a secret stops nothing, or the owner is not told which file in plain words, or the run starts anyway.
+    it("does not start the run when a secret stopped the first commit, and says which file", async () => {
+      const message = "The first commit of repo was not made: config.env looks like it holds a secret (a key, a password or a token).";
+      vi.mocked(ensureOnce).mockResolvedValueOnce({ state: "refused", files: ["config.env"], message });
+      const confirm = vi.fn(async () => {});
+      await show(confirm);
+      await click(exactButton("Go"));
+      expect(confirm).not.toHaveBeenCalled();
+      expect(container.textContent).toContain("config.env looks like it holds a secret");
+    });
+
+    // Fails if a git failure (no identity, no disk) lets the run start and a worker fail with git's words.
+    it("does not start the run when the first commit could not be made", async () => {
+      vi.mocked(ensureOnce).mockResolvedValueOnce({ state: "failed", message: "Git does not know who you are on this computer yet." });
+      const confirm = vi.fn(async () => {});
+      await show(confirm);
+      await click(exactButton("Go"));
+      expect(confirm).not.toHaveBeenCalled();
+      expect(container.textContent).toContain("Git does not know who you are");
+    });
+
+    // Fails if a project inside another repository (left to it) or one that already has a commit is stopped.
+    it("goes on for a project that is another repository's or already has a commit", async () => {
+      for (const outcome of [{ state: "ready" as const }, { state: "left-alone" as const, why: "inside-repo" as const }]) {
+        vi.mocked(ensureOnce).mockResolvedValueOnce(outcome);
+        const confirm = vi.fn(async () => {});
+        await show(confirm);
+        await click(exactButton("Go"));
+        expect(confirm, outcome.state).toHaveBeenCalledTimes(1);
+      }
+    });
   });
   it("opens worker panes from View agents instead of the sidebar", async () => {
     const open = vi.fn();

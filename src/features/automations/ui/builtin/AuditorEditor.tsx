@@ -272,7 +272,7 @@ export function AuditorEditor({
       clearError("auditor:save");
       onSaved(stored);
     } catch (reason) {
-      reportError("auditor:save", isNew ? "Couldn't create the auditor" : "Couldn't save the auditor", reasonText(reason));
+      reportError("auditor:save", isNew ? "Couldn't create the auditor" : "Couldn't save the auditor", { say: "Your auditor settings were not saved. Try again.", details: reasonText(reason) });
     } finally {
       setSaving(false);
     }
@@ -296,7 +296,7 @@ export function AuditorEditor({
       clearError("auditor:remove");
       onRemoved();
     } catch (reason) {
-      reportError("auditor:remove", "Couldn't stop auditing this project", reasonText(reason));
+      reportError("auditor:remove", "Couldn't stop auditing this project", { say: "The auditor is still on for this project. Try again.", details: reasonText(reason) });
       setSaving(false);
     }
   };

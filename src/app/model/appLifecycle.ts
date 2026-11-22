@@ -554,7 +554,10 @@ export async function keepSavedTerminalHistory(
     reportError(
       RETAIN_ERROR_KEY,
       "Closed terminals' history not removed",
-      `${reasonText(error)}. What closed terminals showed is still saved in Watchman's app data.`,
+      {
+        say: "What your closed terminals showed is still saved on this computer. It is not harmful; it will be tried again.",
+        details: reasonText(error),
+      },
     );
   }
 }

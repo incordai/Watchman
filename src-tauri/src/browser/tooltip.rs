@@ -125,9 +125,10 @@ async fn open_popup(owner: &Window, label: &str) -> Result<(), String> {
     .focused(false)
     .focusable(false)
     .visible(false)
-    .on_page_load(move |popup, event| {
-        // First-load events for the initial blank page cannot render a tip.
-        if event.event() != PageLoadEvent::Finished || !event.url().path().ends_with("/tooltip.html") { return; }
+    .on_page_load(move |popup, payload| {
+        // First-load events for the initial blank page cannot render a tip. `payload.url()` is the page-load event's own
+        // address (safe), not the webview's url() that panics (`address.rs`).
+        if payload.event() != PageLoadEvent::Finished || !payload.url().path().ends_with("/tooltip.html") { return; }
         if let Ok(mut windows) = TOOLTIP_WINDOWS.lock() {
             if let Some(state) = windows.get_mut(popup.label()) { state.ready = true; }
         }

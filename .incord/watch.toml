@@ -22,3 +22,10 @@ command = "node scripts/checks/voice-companion.mjs"
 every_minutes = 1440
 timeout_secs = 120
 paths = ["src/features/voice/ui/VoiceMode.tsx", "src/features/voice/model/companion.ts", "scripts/checks/voice-companion.mjs"]
+
+[[check]]
+name = "the search page's typing timers type, stop at the end and stop when left"
+command = "node scripts/checks/search-typing.mjs"
+every_minutes = 1440
+timeout_secs = 180
+paths = ["src/features/browser/ui/IncordSearchHome.tsx", "src/features/browser/ui/IncordSearchHome.test.ts", "scripts/checks/search-typing.mjs"]

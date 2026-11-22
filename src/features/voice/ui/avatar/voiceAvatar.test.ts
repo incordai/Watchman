@@ -37,7 +37,8 @@ vi.mock("../../../../platform/tauri/fs", () => ({
 // Tauri's resource path, as an installed app answers it.
 vi.mock("@tauri-apps/api/path", () => ({ resolveResource: (name: string) => Promise.resolve(`/app/resources/${name}`) }));
 vi.mock("../../../notifications/model/errorNotices", () => ({
-  reportError: (_key: string, title: string, detail: string) => made.notices.push({ title, detail }),
+  reportError: (_key: string, title: string, text: string | { say: string; details?: string }) =>
+    made.notices.push({ title, detail: typeof text === "string" ? text : `${text.say}\n${text.details ?? ""}` }),
 }));
 
 vi.mock("three", () => {

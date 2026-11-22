@@ -106,7 +106,10 @@ export async function watchEngineSetup(): Promise<void> {
     reportError(
       SETUP_ERROR_KEY,
       failed.length === 1 ? "An agent was not fully connected to Incord" : `${failed.length} agent setup steps failed`,
-      `${failed.map((s) => `${s.label || s.step}: ${s.detail}`).join(" · ")}. Settings › Account lists every step.`,
+      {
+        say: "Some of your coding agents are not set up to work with Incord yet. Open Settings, then Account, to see each step and fix it.",
+        details: failed.map((s) => `${s.label || s.step}: ${s.detail}`).join("\n"),
+      },
     );
   };
   void onEngineHostStatus(show).catch(() => undefined);

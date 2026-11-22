@@ -4,11 +4,20 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 // @vitest-environment happy-dom
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, createElement, Fragment } from "react";
 import { createPortal } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NOTICE_GAP_PX, NOTICE_TOP_PX, NoticeStack, noticeStackBottom, noticeStackMaxHeight } from "./NoticeStack";
+import {
+  NOTICE_GAP_PX,
+  NOTICE_TOP_PX,
+  NoticeStack,
+  noticeStackBottom,
+  noticeStackMaxHeight,
+  noticeStackPlacement,
+} from "./NoticeStack";
 import { noticeGroup, useNoticeLayer, type NoticeKind } from "./noticeLayer";
 
 const box = (top: number, bottom: number, left = 0, right = 1000) => ({ top, bottom, left, right });
@@ -37,6 +46,67 @@ describe("where the stack ends", () => {
   it("stops under the top bar, so the window's buttons and the phone's menu stay in reach", () => {
     expect(NOTICE_TOP_PX).toBeGreaterThanOrEqual(40);
     expect(noticeStackMaxHeight(100)).toBe(`calc(100dvh - ${100 + NOTICE_TOP_PX}px - env(safe-area-inset-top))`);
+  });
+});
+
+// THE OWNER'S RULE (2026-11-22, from a screenshot): the stack stands on the window's bottom edge, not on the message
+// box, and is as tall as the window allows, so a big notice shows all of its content.
+describe("one placement for every notice, on the window's bottom edge", () => {
+  it("stands on the window's bottom edge on the desktop, whatever the message box is", () => {
+    for (const width of [1800, 1400, 900, 480]) {
+      const viewport = { width, height: 820 };
+      // A message box and a footer along the bottom, as the app draws them: none moves the stack.
+      const floors = [box(700, 780, 12, width - 12), box(792, 820, 0, width)];
+      expect(noticeStackPlacement({ phone: false, floors, viewport }), `${width}px wide`).toEqual({ bottom: NOTICE_GAP_PX });
+    }
+  });
+
+  it("gives a tall notice the window's whole height, less the title bar and the margins", () => {
+    const { bottom } = noticeStackPlacement({ phone: false, floors: [], viewport: { width: 1400, height: 820 } });
+    expect(noticeStackMaxHeight(bottom)).toBe(`calc(100dvh - ${NOTICE_GAP_PX + NOTICE_TOP_PX}px - env(safe-area-inset-top))`);
+  });
+
+  it("still keeps a phone's stack above the phone's footer", () => {
+    const viewport = { width: 390, height: 780 };
+    expect(noticeStackPlacement({ phone: true, floors: [box(716, 780, 0, 390)], viewport })).toEqual({
+      bottom: 780 - 716 + NOTICE_GAP_PX,
+    });
+  });
+
+  it("the stack's element is fixed to the window's bottom edge, not to any message box", () => {
+    const source = readFileSync(join(process.cwd(), "src/app/shell/NoticeStack.tsx"), "utf8");
+    expect(source).not.toContain("[data-composer]");
+    expect(source).toContain("bottom: NOTICE_GAP_PX");
+  });
+});
+
+describe("no notice puts itself anywhere", () => {
+  /** Every source file that draws a notice card, found by its marker. */
+  function cardFiles(dir: string, found: string[] = []): string[] {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) cardFiles(path, found);
+      else if (/\.tsx$/.test(entry.name) && !/\.test\./.test(entry.name) && /\bdata-notice(\s|=|$)/m.test(readFileSync(path, "utf8")))
+        found.push(path.replace(/\\/g, "/"));
+    }
+    return found;
+  }
+
+  // Fails if a notice is drawn by a file that neither portals into the shared stack nor is one of its cards,
+  // which is how a notice ends up anchored to a message box or in a corner of its own.
+  it("every card is portalled into the one stack, so the one placement rule covers it", () => {
+    const files = cardFiles(join(process.cwd(), "src"));
+    // The floating bar is its own window with its own surface; DecisionCard and the chip are children of the
+    // decision group, mounted by IncordCardToasts.
+    const own = ["minibar/ui/BarPopups.tsx", "notifications/ui/DecisionCard.tsx", "app/shell/NoticeStack.tsx"];
+    for (const file of files) {
+      if (own.some((suffix) => file.endsWith(suffix))) continue;
+      const source = readFileSync(file, "utf8");
+      expect(source, file).toMatch(/noticeGroup\(/);
+      expect(source, file).toMatch(/useNoticeLayer\(/);
+      expect(source, file).not.toMatch(/\bfixed\b[^\n]*\b(bottom|right|top|left)-/);
+    }
+    expect(files.length).toBeGreaterThanOrEqual(7);
   });
 });
 

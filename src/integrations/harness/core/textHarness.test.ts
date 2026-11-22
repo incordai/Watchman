@@ -536,3 +536,32 @@ describe("background jobs' effort", () => {
     expect(seen[0]).toEqual({ job: "claude:commit", model: undefined, modelSettings: { effort: "medium" } });
   });
 });
+
+/*
+ * THE ACTIVE CLI WRITES THE BACKGROUND TEXT (the owner, 2026-11-22): the last CLI picked in any composer is the one every
+ * background job uses, before the session's own agent (`activeCli.ts`); with none picked it is the session's, as before.
+ */
+describe("the active CLI and the background text", () => {
+  const pick = (cli: string | null) => (cli ? localStorage.setItem("watchman.activeCli", cli) : localStorage.removeItem("watchman.activeCli"));
+
+  // Fails if the session's own agent still writes the text after the owner picked another CLI.
+  it("is asked first, before the session's own agent, and writes with that CLI's own model", () => {
+    pick("claude");
+    expect(pickBackgroundText("codex")).toMatchObject({ harness: "claude" });
+    pick("codex");
+    expect(pickBackgroundText("claude")).toMatchObject({ harness: "codex" });
+    saveBackgroundModelFor("codex", "codex-gpt-5-mini");
+    expect(pickBackgroundText("claude")).toMatchObject({ harness: "codex", model: "gpt-5-mini" });
+  });
+
+  // Fails if a CLI that is not installed, or that writes no text, or none at all changes who writes.
+  it("changes nothing when it is not installed, writes no text, or none was picked", () => {
+    pick("copilot");
+    expect(pickBackgroundText("codex")).toMatchObject({ harness: "codex" });
+    pick("incode");
+    expect(pickBackgroundText("codex")).toMatchObject({ harness: "codex" });
+    pick(null);
+    expect(pickBackgroundText("codex")).toMatchObject({ harness: "codex" });
+    expect(pickBackgroundText("claude")).toMatchObject({ harness: "claude" });
+  });
+});

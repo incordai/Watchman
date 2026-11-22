@@ -205,7 +205,10 @@ export function useTurnControls(input: TurnControlsInput) {
       sendApprovalToDesktop({ sessionId, requestId, decision }).then(
         () => clearError(errorKey),
         (reason: unknown) =>
-          reportError(errorKey, "Couldn't send your answer to the desktop", String(reason)),
+          reportError(errorKey, "Couldn't send your answer to the desktop", {
+            say: "Your answer did not reach your computer. Check that Watchman is running there, then answer again.",
+            details: String(reason),
+          }),
       );
     },
     [],

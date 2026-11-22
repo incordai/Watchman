@@ -131,7 +131,8 @@ describe("decision cards over the app", () => {
     ];
     await mount();
     expect(document.body.querySelector("article:not([hidden]) h3")?.textContent).toBe("Watched card");
-    const disclosure = document.querySelector<HTMLButtonElement>("button[aria-controls][aria-expanded]")!;
+    // The stack's own disclosure, not a card's "Show details".
+    const disclosure = document.querySelector<HTMLButtonElement>("[data-notice-stack] > button[aria-controls][aria-expanded]")!;
     expect(disclosure.textContent).toBe("Show 1 older notice");
     act(() => disclosure.click());
     expect([...document.querySelectorAll("article:not([hidden]) h3")].map((h) => h.textContent)).toEqual(["Owner card", "Watched card"]);

@@ -134,9 +134,15 @@ function useAgentConnections() {
         list?.map((p) => (p.id === "claude" ? { ...p, delivery: change.status.delivery } : p)) ?? null,
       );
       if (switchWorked(change)) clearError("providers:claude-delivery");
-      else reportError("providers:claude-delivery", "The switch did not fully apply", "See the lines under Claude Code in Settings › Providers.");
+      else
+        reportError("providers:claude-delivery", "The switch did not fully apply", {
+          say: "Some steps did not finish. See the lines under Claude Code in Settings › Providers.",
+        });
     } catch (reason) {
-      reportError("providers:claude-delivery", "Couldn't switch the Claude Code connection", reasonText(reason));
+      reportError("providers:claude-delivery", "Couldn't switch the Claude Code connection", {
+        say: "The Claude Code connection was not switched. Try again in a moment.",
+        details: reasonText(reason),
+      });
     } finally {
       setBusy(null);
     }
@@ -153,9 +159,15 @@ function useAgentConnections() {
       // Claude Code's mod goes and comes with it.
       if (provider.id === "claude") void readClaudeMod();
       if (switchWorked(change)) clearError(errorKey);
-      else reportError(errorKey, `${provider.label} did not fully switch`, `See the lines under ${provider.label} in Settings › Providers.`);
+      else
+        reportError(errorKey, `${provider.label} did not fully switch`, {
+          say: `Some steps did not finish. See the lines under ${provider.label} in Settings › Providers.`,
+        });
     } catch (reason) {
-      reportError(errorKey, `Couldn't turn ${provider.label} ${on ? "on" : "off"}`, reasonText(reason));
+      reportError(errorKey, `Couldn't turn ${provider.label} ${on ? "on" : "off"}`, {
+        say: `${provider.label} was not turned ${on ? "on" : "off"}. Try again in a moment.`,
+        details: reasonText(reason),
+      });
     } finally {
       setBusy(null);
     }

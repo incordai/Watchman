@@ -1,0 +1,234 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
+// @vitest-environment happy-dom
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const invoked = vi.hoisted(() => [] as Array<[string, unknown]>);
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(async (command: string, args: unknown) => {
+    invoked.push([command, args]);
+    if (command === "project_repo_prepare") return { state: "staged", initialised: true, gitignoreAdded: true, keptOut: [] };
+    if (command === "project_repo_commit") return "abc1234";
+    return undefined;
+  }),
+  isTauri: () => false,
+  convertFileSrc: (path: string) => path,
+}));
+vi.mock("../../memory/model/memoryEngine", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../memory/model/memoryEngine")>()),
+  engineJson: vi.fn(async () => ({ files: [] })),
+}));
+
+import {
+  announce,
+  ensureOnce,
+  ensureProjectRepository,
+  keptOutMessage,
+  repositoryBlocker,
+  secretMessage,
+  type Prepared,
+  type RepositoryDeps,
+} from "./projectRepository";
+import { rememberProject } from "./recents";
+
+/*
+ * EVERY PROJECT IS A GIT REPOSITORY WITH A FIRST COMMIT, MADE BY WATCHMAN (the owner, 2026-11-22). The git work itself is tested
+ * in `src-tauri/src/project_repo.rs` (no git, a git with no commit, a folder inside a repository, an existing .gitignore, large
+ * files) and the secret scan in the engine's `commit_secrets_tests.rs`; this tests what the page does between them.
+ */
+
+const staged = (over: Partial<Prepared> = {}): Prepared => ({ state: "staged", initialised: false, gitignoreAdded: false, keptOut: [], ...over });
+
+/** Deps that record what was done, answering as given. */
+function deps(over: Partial<RepositoryDeps> = {}) {
+  const calls: string[] = [];
+  const all: RepositoryDeps = {
+    prepare: async () => {
+      calls.push("prepare");
+      return staged({ initialised: true, gitignoreAdded: true });
+    },
+    scan: async () => {
+      calls.push("scan");
+      return [];
+    },
+    commit: async () => {
+      calls.push("commit");
+      return "abc1234";
+    },
+    unstage: async () => {
+      calls.push("unstage");
+    },
+    ...over,
+  };
+  return { all, calls };
+}
+
+describe("a folder that becomes a project is made a repository with a first commit", () => {
+  // Fails if a folder with no git is not initialised, scanned, and committed, in that order.
+  it("with no git: prepared (init, .gitignore), scanned for secrets, then committed", async () => {
+    const d = deps();
+    const outcome = await ensureProjectRepository("/work/app", d.all);
+    expect(outcome).toEqual({ state: "committed", id: "abc1234", initialised: true, gitignoreAdded: true, keptOut: [] });
+    expect(d.calls).toEqual(["prepare", "scan", "commit"]);
+  });
+
+  // Fails if a `.git` with no commit (the Mac's watchman folder) is not given its first commit, or is told it was initialised.
+  it("with a .git and no commit: the first commit, without a second init", async () => {
+    const d = deps({ prepare: async () => staged() });
+    const outcome = await ensureProjectRepository("/work/watchman", d.all);
+    expect(outcome).toMatchObject({ state: "committed", initialised: false });
+    expect(d.calls).toEqual(["scan", "commit"]);
+  });
+
+  // Fails if a folder inside another repository is committed or scanned: it is left to that repository.
+  it("inside another repository: left to it, nothing scanned or committed", async () => {
+    const d = deps({ prepare: async () => ({ state: "insideRepo", initialised: false, gitignoreAdded: false, keptOut: [] }) });
+    expect(await ensureProjectRepository("/work/mono/packages/app", d.all)).toEqual({ state: "left-alone", why: "inside-repo" });
+    expect(d.calls).toEqual([]);
+    expect(repositoryBlocker({ state: "left-alone", why: "inside-repo" }), "Go is not held for it").toBeNull();
+  });
+
+  // Fails if a folder that already has a commit is touched.
+  it("with a commit already: left exactly as it is", async () => {
+    const calls: string[] = [];
+    const outcome = await ensureProjectRepository("/work/app", {
+      prepare: async () => ({ state: "ready", initialised: false, gitignoreAdded: false, keptOut: [] }),
+      scan: async () => {
+        calls.push("scan");
+        return [];
+      },
+      commit: async () => {
+        calls.push("commit");
+        return "";
+      },
+      unstage: async () => {
+        calls.push("unstage");
+      },
+    });
+    expect(outcome).toEqual({ state: "ready" });
+    expect(calls).toEqual([]);
+  });
+
+  // Fails if a secret in the folder is committed, the staging is not undone, or the owner is not told which file in plain words.
+  it("a secret in the folder refuses the commit, undoes the staging and names the file", async () => {
+    const d = deps({ scan: async () => ["config.env", "keys/server.pem"] });
+    const outcome = await ensureProjectRepository("/work/app", d.all);
+    expect(outcome.state).toBe("refused");
+    expect(d.calls, "no commit, and the staging taken back").toEqual(["prepare", "unstage"]);
+    const message = (outcome as { message: string }).message;
+    expect(message).toContain("The first commit of app was not made");
+    expect(message).toContain("config.env, keys/server.pem");
+    expect(message).toContain("add the file to .gitignore");
+    expect(repositoryBlocker(outcome), "an orchestration's Go is held").toBe(message);
+  });
+
+  it("says one file with 'looks like it holds', and counts the rest past five", () => {
+    expect(secretMessage("/work/app", ["a.env"])).toContain("a.env looks like it holds a secret");
+    const many = secretMessage("/work/app", ["1", "2", "3", "4", "5", "6", "7"]);
+    expect(many).toContain("1, 2, 3, 4, 5 and 2 more");
+    expect(many).toContain("look like they hold");
+  });
+
+  // Fails if a scan that could not run lets the commit through: the engine being down must never mean an unchecked commit.
+  it("a check for secrets that could not run makes no commit and says why", async () => {
+    const d = deps({ scan: async () => Promise.reject(new Error("the memory engine is not answering")) });
+    const outcome = await ensureProjectRepository("/work/app", d.all);
+    expect(outcome).toMatchObject({ state: "failed" });
+    expect((outcome as { message: string }).message).toContain("the check for secrets could not run");
+    expect(d.calls).toEqual(["prepare", "unstage"]);
+  });
+
+  // Fails if a git that cannot commit (no identity) leaves the project staged, or hides what to do.
+  it("a commit git refuses leaves nothing staged and says what to do", async () => {
+    const why = "Git does not know who you are on this computer yet, so it cannot make the first commit. Set your name and email once.";
+    const d = deps({ commit: async () => Promise.reject(new Error(why)) });
+    const outcome = await ensureProjectRepository("/work/app", d.all);
+    expect(outcome).toEqual({ state: "failed", message: why });
+    expect(d.calls).toEqual(["prepare", "scan", "unstage"]);
+    expect(repositoryBlocker(outcome)).toBe(why);
+  });
+
+  it("a folder that could not be prepared, or an app that gave no answer, is a failure in words, never a crash", async () => {
+    const down = await ensureProjectRepository("/work/app", deps({ prepare: async () => Promise.reject(new Error("git is not installed")) }).all);
+    expect(down).toMatchObject({ state: "failed" });
+    expect((down as { message: string }).message).toContain("git is not installed");
+    const nothing = await ensureProjectRepository("/work/app", deps({ prepare: async () => undefined as unknown as Prepared }).all);
+    expect(nothing).toMatchObject({ state: "failed" });
+    expect((nothing as { message: string }).message).toContain("the app gave no answer");
+  });
+
+  // Fails if very large files left out are not passed on to be told to the owner.
+  it("passes on the large files that were left out", async () => {
+    const d = deps({ prepare: async () => staged({ keptOut: ["dataset.bin", "video.mov"] }) });
+    const outcome = await ensureProjectRepository("/work/app", d.all);
+    expect(outcome).toMatchObject({ state: "committed", keptOut: ["dataset.bin", "video.mov"] });
+    expect(keptOutMessage(["dataset.bin", "video.mov"])).toBe("Files of 10 MB or more are not put in a first commit: dataset.bin, video.mov. They stay in the folder, and are not in git.");
+  });
+
+  // Fails if two opens of one folder at once make the commit twice.
+  it("runs once per folder at a time", async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((go) => (release = go));
+    const committed: string[] = [];
+    const d = deps({
+      commit: async () => {
+        committed.push("commit");
+        await gate;
+        return "abc1234";
+      },
+    });
+    const first = ensureOnce("/work/once", d.all);
+    const second = ensureOnce("/work/once", d.all);
+    release();
+    expect(await first).toEqual(await second);
+    expect(committed).toHaveLength(1);
+  });
+});
+
+describe("what the owner is told", () => {
+  const say = () => ({ error: vi.fn(), info: vi.fn() });
+
+  // Fails if a secret or a failure is not an error card, said once, or a quiet success makes noise.
+  it("a secret and a failure are errors, said once; large files are information; a plain success is silent", () => {
+    const s = say();
+    const refused = { state: "refused" as const, files: ["a.env"], message: "The first commit of app was not made: a.env looks like it holds a secret." };
+    announce("/work/told", refused, s);
+    announce("/work/told", refused, s);
+    expect(s.error).toHaveBeenCalledTimes(1);
+    expect(s.error.mock.calls[0]![1]).toBe("A secret stopped the first commit");
+    announce("/work/told", { state: "failed", message: "Git is not installed." }, s);
+    expect(s.error).toHaveBeenCalledTimes(2);
+    announce("/work/told", { state: "committed", id: "x", initialised: true, gitignoreAdded: true, keptOut: ["a.bin"] }, s);
+    expect(s.info).toHaveBeenCalledTimes(1);
+    announce("/work/told", { state: "committed", id: "x", initialised: true, gitignoreAdded: true, keptOut: [] }, s);
+    announce("/work/told", { state: "ready" }, s);
+    announce("/work/told", { state: "left-alone", why: "inside-repo" }, s);
+    expect(s.error).toHaveBeenCalledTimes(2);
+    expect(s.info).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("every folder that becomes a project", () => {
+  beforeEach(() => {
+    invoked.length = 0;
+    localStorage.clear();
+  });
+
+  // Fails if adding or opening a project does not make it ready by itself.
+  it("is made ready by itself when it is remembered as a project", async () => {
+    rememberProject("/Users/me/Projects/new-app");
+    await vi.waitFor(() => expect(invoked.map(([command]) => command)).toEqual(["project_repo_prepare", "project_repo_commit"]));
+    expect(invoked[0]![1]).toEqual({ cwd: "/Users/me/Projects/new-app" });
+  });
+
+  // Fails if a place that is never a project (the home, `~`, the root) is made a repository.
+  it("is never asked of a place that is no project", async () => {
+    rememberProject("~");
+    rememberProject("/");
+    await new Promise((done) => setTimeout(done, 20));
+    expect(invoked).toEqual([]);
+  });
+});

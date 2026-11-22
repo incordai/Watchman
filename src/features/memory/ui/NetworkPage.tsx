@@ -78,7 +78,10 @@ export function NetworkPage() {
         reportError(
           "network:teams",
           "Couldn't read your teams",
-          `Watchman reads the team roster from Incord at ${MEMORY_ENGINE_ORIGIN} — is Incord running? (${errorText(reason)})`,
+          {
+            say: "Your teams could not be loaded. Check that Incord is running, then try again.",
+            details: `Watchman reads the team roster from Incord at ${MEMORY_ENGINE_ORIGIN} — is Incord running? (${errorText(reason)})`,
+          },
         );
       });
   }, []);
@@ -107,8 +110,14 @@ export function NetworkPage() {
           "network:peers",
           p2pOff ? "Device sync isn't running here" : "Couldn't read this team's machines",
           p2pOff
-            ? `This node hasn't met any of the team's machines. Start the memory service with MEMORY_P2P_ENABLED=1. (${message})`
-            : message,
+            ? {
+                say: "This computer is not syncing with the team's other computers. Turn on device sync, then try again.",
+                details: `This node hasn't met any of the team's machines. Start the memory service with MEMORY_P2P_ENABLED=1. (${message})`,
+              }
+            : {
+                say: "This team's computers could not be loaded. The last list is still showing. Try again in a moment.",
+                details: message,
+              },
         );
       });
   }, []);

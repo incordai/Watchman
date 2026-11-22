@@ -30,9 +30,18 @@ export function useOfferedCharacters(): CharacterStore {
       .then((problems) => {
         clearError("voice:characters");
         // A downloaded file that no longer matched Watchman's list was deleted: say so.
-        if (problems.length) reportError("voice:characters", "A downloaded character was deleted", problems.join("\n"));
+        if (problems.length)
+          reportError("voice:characters", "A downloaded character was deleted", {
+            say: "A downloaded character did not match its original and was deleted. Download it again.",
+            details: problems.join("\n"),
+          });
       })
-      .catch((reason: unknown) => reportError("voice:characters", "Couldn't read the downloaded characters", reasonText(reason)));
+      .catch((reason: unknown) =>
+        reportError("voice:characters", "Couldn't read the downloaded characters", {
+          say: "Your downloaded characters could not be loaded. Try again in a moment.",
+          details: reasonText(reason),
+        }),
+      );
   }, []);
   return store;
 }
@@ -82,7 +91,10 @@ export function VoiceCharacterDownloads({ Row, chosen, store }: { Row: Row; chos
       clearError(`voice:character:${character.id}`);
       updateAvatarPreferences((p) => ({ ...p, kind: "vroid", character: path }));
     } catch (reason) {
-      reportError(`voice:character:${character.id}`, `Couldn't download ${character.label}`, reasonText(reason));
+      reportError(`voice:character:${character.id}`, `Couldn't download ${character.label}`, {
+        say: `${character.label} was not downloaded. Check your internet connection, then try again.`,
+        details: reasonText(reason),
+      });
     }
   };
   const remove = async (character: OfferedCharacter) => {
@@ -92,7 +104,10 @@ export function VoiceCharacterDownloads({ Row, chosen, store }: { Row: Row; chos
       // It stood in voice mode: the built-in character stands instead.
       updateAvatarPreferences((p) => (p.character === character.path ? { ...p, character: "" } : p));
     } catch (reason) {
-      reportError(`voice:character:${character.id}`, `Couldn't remove ${character.label}`, reasonText(reason));
+      reportError(`voice:character:${character.id}`, `Couldn't remove ${character.label}`, {
+        say: `${character.label} was not removed. Try again in a moment.`,
+        details: reasonText(reason),
+      });
     }
   };
 

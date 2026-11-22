@@ -85,7 +85,10 @@ export function TeamPage() {
         reportError(
           "team:list",
           "Couldn't read your teams",
-          `From the memory engine at ${MEMORY_ENGINE_ORIGIN}: ${errorText(reason)}. Teams live on your Incord account, so this machine must be linked to one.`,
+          {
+            say: "Your teams could not be loaded. Check that Incord is running and this computer is signed in to your account, then try again.",
+            details: `From the memory engine at ${MEMORY_ENGINE_ORIGIN}: ${errorText(reason)}. Teams live on your Incord account, so this machine must be linked to one.`,
+          },
         );
       },
     );
@@ -117,7 +120,10 @@ export function TeamPage() {
           reportError(
             "team:device",
             "Device sync isn't answering",
-            `${errorText(reason)}. Start the memory service with MEMORY_P2P_ENABLED=1 to sync teams on this machine.`,
+            {
+              say: "Team sync is not running on this computer, so teams will not sync yet. Restart Incord, then try again.",
+              details: `${errorText(reason)}. Start the memory service with MEMORY_P2P_ENABLED=1 to sync teams on this machine.`,
+            },
           );
         },
       )
@@ -290,7 +296,10 @@ export function TeamPage() {
                                 setOrphanKey((m) => ({ ...m, [b.teamId]: key }));
                               },
                               (reason: unknown) =>
-                                reportError("team:reveal-key", "Couldn't reveal the team key", errorText(reason)),
+                                reportError("team:reveal-key", "Couldn't reveal the team key", {
+                                  say: "The team key could not be shown. Try again in a moment.",
+                                  details: errorText(reason),
+                                }),
                             )
                       }
                     >
@@ -313,7 +322,11 @@ export function TeamPage() {
                               say("Stopped syncing on this device.");
                               loadBindings();
                             },
-                            (reason: unknown) => reportError("team:unbind", "Couldn't stop syncing", errorText(reason)),
+                            (reason: unknown) =>
+                              reportError("team:unbind", "Couldn't stop syncing", {
+                                say: "Syncing was not stopped on this device. Try again in a moment.",
+                                details: errorText(reason),
+                              }),
                           ),
                       })
                     }
@@ -401,7 +414,10 @@ function CreateTeamDialog({ onClose, onDone }: { onClose: () => void; onDone: (t
       onDone("✓ Team created — you own it, and its key was generated here.");
       onClose();
     } catch (reason) {
-      reportError("team:create", "Couldn't create the team", errorText(reason));
+      reportError("team:create", "Couldn't create the team", {
+        say: "The team was not created. Try again in a moment.",
+        details: errorText(reason),
+      });
     } finally {
       setBusy(false);
     }
@@ -492,7 +508,10 @@ function JoinTeamDialog({
       );
       onClose();
     } catch (reason) {
-      reportError("team:join", "Couldn't join the team", `${errorText(reason)}${p2pOff ? P2P_HINT : ""}`);
+      reportError("team:join", "Couldn't join the team", {
+        say: "You did not join the team. Check the details you entered, then try again.",
+        details: `${errorText(reason)}${p2pOff ? P2P_HINT : ""}`,
+      });
     } finally {
       setBusy(false);
     }
@@ -530,7 +549,10 @@ function JoinTeamDialog({
             await setOwnerKey(bundle.ownerKey);
             clearError("team:set-owner-key");
           } catch (reason) {
-            reportError("team:set-owner-key", "Couldn't store the owner key here", errorText(reason));
+            reportError("team:set-owner-key", "Couldn't store the owner key here", {
+              say: "The owner key was not saved on this computer. Try again in a moment.",
+              details: errorText(reason),
+            });
           }
         }
         done.push(
@@ -543,7 +565,10 @@ function JoinTeamDialog({
       onDone(done.join(" "));
       onClose();
     } catch (reason) {
-      reportError("team:join-code", "Couldn't redeem the code", errorText(reason));
+      reportError("team:join-code", "Couldn't redeem the code", {
+        say: "The code was not accepted. Check that you pasted it in full, then try again.",
+        details: errorText(reason),
+      });
       if (done.length) onDone(done.join(" "));
     } finally {
       setBusy(false);

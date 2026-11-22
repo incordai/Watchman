@@ -105,7 +105,10 @@ export function CreateWorktreeDialog({
           const failure = setupFailure(await runWorktreeSetup(baseCwd, tree.path));
           if (failure) throw new Error(failure);
         } catch (reason) {
-          reportError(`worktree:setup:${tree.path}`, "Worktree created, but its setup failed", reasonText(reason));
+          reportError(`worktree:setup:${tree.path}`, "Worktree created, but its setup failed", {
+            say: "The worktree was created, but its setup steps did not finish. You can still open it and run the setup by hand.",
+            details: reasonText(reason),
+          });
         }
       }
       await onCreated(tree);

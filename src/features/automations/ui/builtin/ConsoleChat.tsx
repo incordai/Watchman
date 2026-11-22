@@ -94,7 +94,7 @@ export function ProxyChat({
         clearError(`proxy:chat:${project}`);
       })
       .catch((reason: unknown) =>
-        reportError(`proxy:chat:${project}`, "Couldn't read the proxy conversation", reasonText(reason)),
+        reportError(`proxy:chat:${project}`, "Couldn't read the proxy conversation", { say: "The conversation did not load. Try opening it again.", details: reasonText(reason) }),
       );
   }, [project]);
   useConsoleRefresh(load);
@@ -127,7 +127,7 @@ export function ProxyChat({
         load();
       })
       .catch((reason: unknown) =>
-        reportError(`proxy:send:${project}`, "Couldn't send that to the proxy", reasonText(reason)),
+        reportError(`proxy:send:${project}`, "Couldn't send that to the proxy", { say: "Your message was not sent. Send it again.", details: reasonText(reason) }),
       )
       .finally(() => setSending(false));
     return true;
@@ -256,7 +256,7 @@ export function AuditorChat({ folder, harness, model }: { folder: string; harnes
       })
       .catch((reason: unknown) => {
         setUnread(true);
-        reportError("auditor:findings", "Couldn't read the auditor's findings", reasonText(reason));
+        reportError("auditor:findings", "Couldn't read the auditor's findings", { say: "The findings did not load. Try again in a moment.", details: reasonText(reason) });
       });
   }, [folder]);
   useConsoleRefresh(load);
@@ -277,7 +277,7 @@ export function AuditorChat({ folder, harness, model }: { folder: string; harnes
         load();
       })
       .catch((reason: unknown) =>
-        reportError("auditor:clear", "Couldn't clear the solved findings", reasonText(reason)),
+        reportError("auditor:clear", "Couldn't clear the solved findings", { say: "The solved findings are still listed. Try clearing them again.", details: reasonText(reason) }),
       )
       .finally(() => {
         setClearing(false);
@@ -340,7 +340,7 @@ export function AuditorChat({ folder, harness, model }: { folder: string; harnes
                   load();
                 })
                 .catch((reason: unknown) =>
-                  reportError("auditor:decide", "Couldn't dismiss that finding", reasonText(reason)),
+                  reportError("auditor:decide", "Couldn't dismiss that finding", { say: "The finding is still listed. Try dismissing it again.", details: reasonText(reason) }),
                 );
             }}
           />

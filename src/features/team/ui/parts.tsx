@@ -95,7 +95,7 @@ export function SecretBox({ label, value, warning }: { label?: string; value: st
         setCopied("yes");
         window.setTimeout(() => setCopied(null), 1600);
       },
-      () => reportError("team:copy", "Couldn't copy", "Select the text instead."),
+      () => reportError("team:copy", "Couldn't copy", { say: "The text was not copied. Select it and copy it by hand." }),
     );
   return (
     <div className="space-y-1.5">

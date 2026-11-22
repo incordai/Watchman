@@ -35,7 +35,11 @@ export function NoteDictateButton({ onStart, onText }: { onStart: () => void; on
           if (text) handlers.current.onText(text);
         },
         onState: setState,
-        onError: (message) => reportError(ERROR_KEY, "Dictation stopped", message),
+        onError: (message) =>
+          reportError(ERROR_KEY, "Dictation stopped", {
+            say: "Dictation stopped, so your last words may not be written. Press the microphone to start again.",
+            details: message,
+          }),
       },
       () => languageCode(dictationLanguage()),
     );

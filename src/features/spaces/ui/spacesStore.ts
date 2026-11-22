@@ -21,7 +21,11 @@ export const useSpaces = () => useSyncExternalStore(subscribeSpaces, loadSpaces,
 /** Stores a change to the lists; a refused write is said in an error card. */
 export function commitSpaces(change: (state: SpacesState) => SpacesState): void {
   const failure = saveSpaces(change(loadSpaces()));
-  if (failure) reportError("spaces:save", "Couldn't save your agents and companies", failure);
+  if (failure)
+    reportError("spaces:save", "Couldn't save your agents and companies", {
+      say: "Your agents and companies were not saved. Try again in a moment.",
+      details: failure,
+    });
   else clearError("spaces:save");
 }
 
@@ -47,7 +51,10 @@ export function ensureSelectionMemory(selection: SpaceSelection): Promise<void> 
       reportError(
         errorKey,
         "Memory isn't saving here yet",
-        `${reasonText(reason)}. Chats here work, but aren't saved to memory until the engine has registered this agent or company.`,
+        {
+          say: "Chats here still work, but they are not being saved to memory yet. Check that Incord is running, then try again.",
+          details: `${reasonText(reason)}. Chats here work, but aren't saved to memory until the engine has registered this agent or company.`,
+        },
       );
     })
     .finally(() => registering.delete(key));

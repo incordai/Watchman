@@ -146,7 +146,14 @@ describe("the engine's launch setup, watched", () => {
 
     emit!(status("ready", [{ step: "hooks:codex", label: "Codex hooks", status: "ok", detail: "wired" }, modFailed]));
     expect(cards.reported).toEqual([
-      ["engine:setup", "An agent was not fully connected to Incord", "Claude mod (.claude): marketplace add: JSON Parse error. Settings › Account lists every step."],
+      [
+        "engine:setup",
+        "An agent was not fully connected to Incord",
+        {
+          say: "Some of your coding agents are not set up to work with Incord yet. Open Settings, then Account, to see each step and fix it.",
+          details: "Claude mod (.claude): marketplace add: JSON Parse error",
+        },
+      ],
     ]);
 
     emit!(status("ready", [{ step: "claude-plugin:.claude", label: "Claude mod (.claude)", status: "ok", detail: "installed" }]));

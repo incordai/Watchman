@@ -78,7 +78,8 @@ vi.mock("@tauri-apps/api/core", () => {
   };
 });
 vi.mock("../../notifications/model/errorNotices", () => ({
-  reportError: (key: string, title: string, detail: string) => rust.notices.push({ key, title, detail }),
+  reportError: (key: string, title: string, text: string | { say: string; details?: string }) =>
+    rust.notices.push({ key, title, detail: typeof text === "string" ? text : `${text.say}\n${text.details ?? ""}` }),
   clearError: () => undefined,
   reasonText: (reason: unknown) => String(reason),
 }));

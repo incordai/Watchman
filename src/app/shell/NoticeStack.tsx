@@ -3,7 +3,12 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useEffect, useId, useLayoutEffect, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import {
+  noticePlacesVersion,
+  shownInWindow,
+  subscribeNoticePlaces,
+} from "../../features/notifications/model/noticePlace";
 import { createPortal } from "react-dom";
 import { LAYER } from "../../shared/lib/layers";
 import { isPhoneMode } from "../mobile/phoneLayout";
@@ -11,15 +16,17 @@ import { setNoticeStack } from "./noticeLayer";
 import { useNativeNotices } from "./useNativeNotices";
 
 /**
- * What the stack keeps clear of: the message boxes (`sessions/ui/Composer.tsx`
- * `data-composer`, every pane's), the desktop's footer
- * (`app/shell/UsageFooter.tsx` `data-usage-footer`) and the phone's
- * (`app/mobile/PhoneFooter.tsx` `data-notice-floor`).
+ * What the stack keeps clear of: only the phone's footer (`app/mobile/PhoneFooter.tsx` `data-notice-floor`), which
+ * is the phone's navigation. On the desktop it keeps clear of nothing: the owner, 2026-11-22 (a screenshot), the
+ * stack started above the message box, so the room beside and under the box was wasted and a big notice could not
+ * show its content; it stands on the window's bottom edge and may run over the right end of the message box.
  */
-export const NOTICE_FLOOR_SELECTOR = "[data-composer], [data-usage-footer], [data-notice-floor]";
+export const NOTICE_FLOOR_SELECTOR = "[data-notice-floor]";
 
-/** Space between the stack and what it keeps clear of, and the window's edge. */
+/** Space between the stack and the window's edge (and the phone's footer). */
 export const NOTICE_GAP_PX = 12;
+/** The stack's width on a desktop window. */
+export const NOTICE_WIDTH_PX = 408;
 
 /**
  * What the stack leaves above itself: the top bar, 40px tall on the desktop and the
@@ -55,6 +62,28 @@ export function noticeStackBottom(
   return Math.round(bottom);
 }
 
+/**
+ * THE ONE PLACE every notice is put (the owner, 2026-11-22: every notice, card and toast at the app window's
+ * bottom right, growing upward through the whole right side). `NoticeStack` is the only element that positions
+ * a notice and this is the only rule for where: on the desktop, the window's bottom edge and a small margin,
+ * whatever is under it (a message box included); on a phone, above its footer. Its height is the window's
+ * (`noticeStackMaxHeight`: the window minus the title bar and margins), so a tall notice shows all of its
+ * content and scrolls inside only when it is taller than that.
+ */
+export function noticeStackPlacement({
+  phone,
+  floors,
+  viewport,
+}: {
+  phone: boolean;
+  /** The phone's footer boxes (`NOTICE_FLOOR_SELECTOR`); not read on the desktop. */
+  floors: readonly Box[];
+  viewport: { width: number; height: number };
+}): { bottom: number } {
+  if (!phone) return { bottom: NOTICE_GAP_PX };
+  return { bottom: noticeStackBottom(floors, { left: 0, right: viewport.width }, viewport.height) };
+}
+
 /** The desktop's column: the window's bottom right. */
 export const DESKTOP_SPAN = "right-3 w-[min(408px,calc(100vw-24px))]";
 /** A phone's or tablet's: the screen's width, inside its safe areas. */
@@ -64,8 +93,9 @@ export const PHONE_SPAN =
 /**
  * The app's one stack of floating notices (`noticeLayer.ts`): approvals,
  * decision and proxy cards, errors, reminders and update notices, in one
- * column above the message box and the footer: at the window's bottom right on
- * the desktop, across the bottom of the screen on a phone or tablet, over
+ * column: on the window's bottom edge at its right on the desktop (over the
+ * right end of a message box when it must, never above it), above the footer
+ * across the bottom of the screen on a phone or tablet, over
  * whatever page is open, with nothing to open first. Mounted once by App.tsx.
  * The newest card fronts the pile. Expanding it makes every card available
  * in a scrollable list, with the newest card nearest the corner.
@@ -113,18 +143,24 @@ export function NoticeStack() {
 
   // Keep an older card available while the owner is typing or choosing an answer.
   // Hidden cards keep their React state and leave the keyboard and accessibility order.
+  // A notice that is the popup while the window is out of view waits, hidden, and is not counted
+  // (`noticePlace.ts`: each notification appears in exactly one place).
+  const placed = useSyncExternalStore(subscribeNoticePlaces, noticePlacesVersion, noticePlacesVersion);
+  const waiting = (card: HTMLElement) => !shownInWindow(card.dataset.noticeId);
+  const inWindow = cards.filter((card) => !waiting(card));
   useLayoutEffect(() => {
-    const newest = cards[cards.length - 1];
-    const focused = cards.find((card) => card.contains(document.activeElement));
-    const keepOpen = cards.length > 1 && (expanded || (focused !== undefined && focused !== newest));
+    const newest = inWindow[inWindow.length - 1];
+    const focused = inWindow.find((card) => card.contains(document.activeElement));
+    const keepOpen = inWindow.length > 1 && (expanded || (focused !== undefined && focused !== newest));
     if (keepOpen !== expanded) setExpanded(keepOpen);
     cards.forEach((card, index) => {
       card.style.order = String(index);
-      const hidden = !keepOpen && card !== newest;
+      const hidden = waiting(card) || (!keepOpen && card !== newest);
       if (card.hidden !== hidden) card.hidden = hidden;
     });
     if (list && (!focused || focused === newest)) list.scrollTop = list.scrollHeight;
-  }, [cards, expanded, list]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cards, expanded, list, placed]);
 
   // The outer box clears the footer, and the inner list owns the scrollbar.
   useLayoutEffect(() => {
@@ -136,7 +172,7 @@ export function NoticeStack() {
     const sizes = new ResizeObserver(() => schedule());
     const measure = () => {
       frame = 0;
-      const floors = [...document.querySelectorAll(NOTICE_FLOOR_SELECTOR)];
+      const floors = isPhoneMode() ? [...document.querySelectorAll(NOTICE_FLOOR_SELECTOR)] : [];
       if (floors.length !== watching.length || floors.some((floor, i) => floor !== watching[i])) {
         sizes.disconnect();
         for (const floor of floors) sizes.observe(floor);
@@ -144,12 +180,11 @@ export function NoticeStack() {
         sizes.observe(element);
         watching = floors;
       }
-      const span = element.getBoundingClientRect();
-      const next = noticeStackBottom(
-        floors.map((floor) => floor.getBoundingClientRect()),
-        span,
-        window.innerHeight,
-      );
+      const { bottom: next } = noticeStackPlacement({
+        phone: isPhoneMode(),
+        floors: floors.map((floor) => floor.getBoundingClientRect()),
+        viewport: { width: window.innerWidth, height: window.innerHeight },
+      });
       if (next !== lastBottom) {
         // After React has drawn the new bottom edge.
         cancelAnimationFrame(settle);
@@ -180,7 +215,7 @@ export function NoticeStack() {
 
   const phone = isPhoneMode();
   useNativeNotices(phone ? null : element);
-  const older = cards.length - 1;
+  const older = inWindow.length - 1;
   const stack = (
     <div
       ref={setElement}

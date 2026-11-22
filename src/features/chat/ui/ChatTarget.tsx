@@ -45,7 +45,7 @@ export function ChatTargetMenu({
       },
       (reason: unknown) => {
         setUnread(true);
-        reportError("chat:proxy-projects", "Couldn't read the proxy's projects", reasonText(reason));
+        reportError("chat:proxy-projects", "Couldn't read the proxy's projects", { say: "The list of projects did not load. Try again in a moment.", details: reasonText(reason) });
       },
     );
   }, []);

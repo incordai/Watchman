@@ -193,7 +193,10 @@ export function trackTerminalHistory(
     try {
       data = snapshot();
     } catch (error) {
-      reportError(ERROR_KEY, "Terminal history not saved", reasonText(error));
+      reportError(ERROR_KEY, "Terminal history not saved", {
+        say: "This terminal's history was not saved. After a restart its latest output may be missing.",
+        details: reasonText(error),
+      });
       return saving;
     }
     if (data == null) return saving;
@@ -205,7 +208,10 @@ export function trackTerminalHistory(
           reportError(
             ERROR_KEY,
             "Terminal history not saved",
-            `${reasonText(error)}. A terminal restored after a restart will be missing its latest output.`,
+            {
+              say: "This terminal's history was not saved. After a restart its latest output will be missing.",
+              details: reasonText(error),
+            },
           ),
       ),
     );

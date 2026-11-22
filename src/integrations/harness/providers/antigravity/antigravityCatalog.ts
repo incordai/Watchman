@@ -31,7 +31,10 @@ export function refreshAntigravityCatalog(): Promise<void> {
     })
     .catch((error: unknown) => {
       // The last live catalog stays in place; the card says why it didn't refresh.
-      reportError(CATALOG_ERROR, "Couldn't load Antigravity models", reasonText(error));
+      reportError(CATALOG_ERROR, "Couldn't load Antigravity models", {
+        say: "The Antigravity model list could not be refreshed. The last list is still showing. Try again in a moment.",
+        details: reasonText(error),
+      });
     })
     .finally(() => {
       inflight = null;

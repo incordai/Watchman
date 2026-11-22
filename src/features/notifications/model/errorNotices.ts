@@ -17,12 +17,30 @@
  *   - a card goes away by itself once the thing it reports works.
  */
 
+/**
+ * A notice's words (the owner, 2026-11-22: every notification in plain words, what happened and what to do, one
+ * or two short sentences; anything technical, a code, a command, a log line, a path or a reason as the engine or
+ * the platform said it, is behind "Show details", closed until clicked):
+ *
+ *   - `reportError(key, title, reason)`: `reason` is the underlying text, as the engine or the platform said it.
+ *     It goes only to the details; the card says `DEFAULT_SAY`.
+ *   - `reportError(key, title, { say, details? })`: `say` is the plain sentence(s) the owner reads; `details`
+ *     is the underlying text. Every notice that has something to tell the owner uses this form.
+ *   - `reportInfo(key, title, say)`: an info card's words are plain by contract; `{ say, details }` adds details.
+ */
+export type NoticeText = string | { say: string; details?: string };
+
+/** What an error card says when its caller had only the underlying reason: true of every failure, never a code. */
+export const DEFAULT_SAY = "That did not work. Try again in a moment.";
+
 export interface ErrorNotice {
   /** Stable per failing thing, e.g. `memory:overview-graph`. */
   key: string;
   /** What could not be done, in a few words: "Couldn't read the memory graph". */
   title: string;
-  /** The underlying reason, as the engine or the platform said it. */
+  /** What happened and what to do, in plain words: one or two short sentences, no code, no path unless it is the point. */
+  say: string;
+  /** The underlying reason, as the engine or the platform said it: shown only behind "Show details". */
   detail: string;
   /** How many times it has failed since it was first reported. */
   count: number;
@@ -51,22 +69,30 @@ const emit = () => {
 };
 
 /** Says that something failed. Repeats of the same key update one card. */
-export function reportError(key: string, title: string, detail: string, action?: NoticeAction): void {
-  report(key, title, detail, undefined, action);
+export function reportError(key: string, title: string, text: NoticeText, action?: NoticeAction): void {
+  const words = typeof text === "string" ? { say: DEFAULT_SAY, detail: text } : { say: text.say, detail: text.details ?? "" };
+  report(key, title, words, undefined, action);
 }
 
 /**
  * Says something the owner should know that is not a failure, as a card of
  * its own. The page clears it with `clearError(key)` once it no longer applies.
  */
-export function reportInfo(key: string, title: string, detail = "", action?: NoticeAction): void {
-  report(key, title, detail, "info", action);
+export function reportInfo(key: string, title: string, text: NoticeText = "", action?: NoticeAction): void {
+  const words = typeof text === "string" ? { say: text, detail: "" } : { say: text.say, detail: text.details ?? "" };
+  report(key, title, words, "info", action);
 }
 
-function report(key: string, title: string, detail: string, tone: "info" | undefined, action?: NoticeAction): void {
+function report(
+  key: string,
+  title: string,
+  words: { say: string; detail: string },
+  tone: "info" | undefined,
+  action?: NoticeAction,
+): void {
   const at = Date.now();
   const existing = notices.some((n) => n.key === key);
-  const fields = { title, detail, at, ...(tone ? { tone } : {}), ...(action ? { action } : {}) };
+  const fields = { title, say: words.say, detail: words.detail, at, ...(tone ? { tone } : {}), ...(action ? { action } : {}) };
   // A repeat replaces the card's fields whole, so a tone or action it no longer has goes too.
   notices = existing
     ? notices.map((n) => (n.key === key ? { key, count: n.count + 1, ...fields } : n))

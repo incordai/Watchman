@@ -26,6 +26,8 @@ import type { TerminalMetaPatch } from "../../terminal/model/terminalTab";
 import { isBoardLink } from "../model/boardLook";
 import { reportError } from "../../notifications/model/errorNotices";
 import { frozenLayout, useFrozenPicture } from "../model/frozenPage";
+import { targetFor } from "../model/searchHome";
+import { IncordSearchHome } from "./IncordSearchHome";
 import { rememberBoardLink } from "../../whiteboard/model/boardVoice";
 import {
   AGENT_BROWSER_VIEW_EVENT,
@@ -76,6 +78,8 @@ export function BrowserTabView({
 }) {
   const box = useRef<HTMLDivElement>(null);
   const address = useRef<HTMLInputElement>(null);
+  // The Incord X search page's box, which takes the cursor in a new tab (`IncordSearchHome.tsx`).
+  const searchBox = useRef<HTMLInputElement>(null);
   const [text, setText] = useState(url);
   const [view, setView] = useState<DeviceView>(lastDeviceView);
   const [capability, setCapability] = useState<BrowserCapability | null>(null);
@@ -170,14 +174,14 @@ export function BrowserTabView({
   }, [id, opened, visible, insets]);
 
   // A tab made with no address (the title-bar icon) is waiting for one: the
-  // Address box takes the cursor, with what is in it selected, so the owner
-  // can type at once and sees where. Deferred a frame so the pane that
-  // activation focuses does not take it back.
+  // Incord X search box takes the cursor (the Address box where the page has
+  // none), with what is in it selected, so the owner can type at once and sees
+  // where. Deferred a frame so the pane that activation focuses does not take it back.
   useEffect(() => {
     if (!visible || url || opened) return;
     const takeCursor = () =>
       requestAnimationFrame(() => {
-        const box = address.current;
+        const box = searchBox.current ?? address.current;
         if (!box) return;
         box.focus();
         box.select();
@@ -266,7 +270,7 @@ export function BrowserTabView({
     setError(null);
     void captureBrowserScreenshot(id)
       .then((path) => requestAddToChat("", "plain", [path], { browserTabId: id }))
-      .catch((reason) => reportError(`browser:screenshot:${id}`, "Could not attach the Browser screenshot", String(reason)))
+      .catch((reason) => reportError(`browser:screenshot:${id}`, "Could not attach the Browser screenshot", { say: "The screenshot was not added to your message. Take it again.", details: String(reason) }))
       .finally(() => {
         capturePending.current = false;
         setCapturing(false);
@@ -335,7 +339,8 @@ export function BrowserTabView({
           placeholder="Enter an address, e.g. localhost:5173"
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter") go(text);
+            // Words, not an address, are searched (`model/searchHome.ts` targetFor).
+            if (event.key === "Enter") go(targetFor(text) ?? text);
           }}
           className="h-6 min-w-0 flex-1 rounded-md border border-content/10 bg-content/5 px-2 text-content outline-none focus:border-accent/60"
         />
@@ -378,10 +383,20 @@ export function BrowserTabView({
         {frozen.picture && visible ? <FrozenPage picture={frozen.picture} view={view} scale={scale} /> : null}
         {capability && !capability.tabs ? (
           <p className="p-6 text-[12px] text-content/55">{capability.note}</p>
+        ) : !opened && !url ? (
+          // A new tab with no address yet: the Incord X search page (the owner, 2026-11-22).
+          <IncordSearchHome
+            ref={searchBox}
+            onOpen={(target) => {
+              setText(target);
+              go(target);
+            }}
+            // The AI icon: the words go to the AI chat, started from this tab (`quoteDraft.ts` requestAddToChat).
+            onAsk={(words) => requestAddToChat(words, "plain", [], { browserTabId: id })}
+          />
         ) : !opened ? (
           <div role="status" data-browser-empty className="p-6 text-[13px] text-content/70">
-            <p className="font-medium text-content">New browser tab</p>
-            <p className="mt-1 text-content/55">Type an address in the box above and press Enter, for example localhost:5173.</p>
+            <p className="font-medium text-content">Opening the page…</p>
           </div>
         ) : null}
         {error ? (

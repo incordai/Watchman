@@ -395,6 +395,10 @@ fn resolve(raw: Raw, machine: &Machine) -> EngineConfig {
             // equal, the strongest available): `providers::setup_sources::AuditDefaults`. An empty object when
             // the file names none, which the engine reads as the first installed agent on its CLI's default.
             "audit_defaults": raw.watchman.get("audit_defaults").cloned().unwrap_or_else(|| serde_json::json!({})),
+            // What a run does when its agent cannot go on (the owner, 2026-11-22): the agents in the order they take
+            // over and each one's model list, `providers::setup_sources::AgentFallback`. An empty object when the
+            // file names none: the engine then takes the four agents in their default order, on their own models.
+            "agent_fallback": raw.watchman.get("agent_fallback").cloned().unwrap_or_else(|| serde_json::json!({})),
             // The GitHub App's public client id and slug (the owner, 2026-11-18: a user only clicks Connect
             // GitHub): `providers::setup_sources::GithubDefaults`, the engine's last default for the sign-in.
             // An empty object when the file names none, which leaves GitHub off until one is set.

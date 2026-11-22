@@ -14,11 +14,35 @@
 
 /** One toast from an engine notification: its id, title and body, and whether it is read aloud. */
 export interface EngineNotice {
+  /**
+   * The notice's identity: its kind and the engine's stable key (`guard/notify.rs` `Notification.key`), never the
+   * engine's per-raise id or its count. The same thing raised again is the same notice, which updates, and one
+   * the owner dismissed stays dismissed for the rest of this app session (`dismissedEngineNotices`) whatever
+   * the engine does: its coalescing window ends, or the engine restarts and numbers its notifications afresh.
+   */
   id: string;
   title: string;
   body: string;
+  /** How many times the engine has raised this one; a notice for many decisions says "x236", not 236 notices. */
+  count: number;
+  /** The technical text behind it (a reason as a program said it, a command, a path): only behind "Show details". */
+  details: string;
   /** The proxy's reply is read aloud; a notice about a project is not. */
   speak: boolean;
+}
+
+/** Notices the owner closed, for this app session only: a restart of Watchman shows them again if they still hold. */
+const dismissed = new Set<string>();
+
+export function dismissEngineNotice(id: string): void {
+  dismissed.add(id);
+}
+
+export const engineNoticeDismissed = (id: string): boolean => dismissed.has(id);
+
+/** For tests only: a new app session. */
+export function resetEngineNoticesForTests(): void {
+  dismissed.clear();
 }
 
 const SHOWN: Record<string, { prefix: string; title: string; speak: boolean }> = {
@@ -38,10 +62,14 @@ const SHOWN: Record<string, { prefix: string; title: string; speak: boolean }> =
 export function engineNotice(note: Record<string, unknown>): EngineNotice | null {
   const kind = typeof note.kind === "string" ? SHOWN[note.kind] : undefined;
   if (!kind) return null;
+  // An engine that does not send a key yet is told apart by its id: one notice each, as before.
+  const subject = typeof note.key === "string" && note.key ? note.key : String(note.id);
   return {
-    id: `${kind.prefix}:${String(note.id)}:${String(note.count ?? 1)}`,
+    id: `${kind.prefix}:${subject}`,
     title: typeof note.title === "string" ? note.title : kind.title,
     body: typeof note.body === "string" ? note.body : "",
+    count: typeof note.count === "number" && note.count > 1 ? note.count : 1,
+    details: typeof note.details === "string" ? note.details : "",
     speak: kind.speak,
   };
 }

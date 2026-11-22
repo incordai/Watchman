@@ -193,7 +193,7 @@ function AutomationsContent({ cwd, recents }: Pick<Props, "cwd" | "recents">) {
   const [query, setQuery] = useState("");
   const [loaded, setLoaded] = useState(false);
   // Failures are said in notification cards, not on this page.
-  const fail = (key: string, title: string, reason: unknown) => reportError(key, title, reasonText(reason));
+  const fail = (key: string, title: string, reason: unknown) => reportError(key, title, { say: "That did not go through. Try again in a moment.", details: reasonText(reason) });
   const [builtin, setBuiltinState] = useState<BuiltinSelection | null>(rememberedBuiltin);
   const setBuiltin = (next: BuiltinSelection | null) => {
     rememberedBuiltin = next;

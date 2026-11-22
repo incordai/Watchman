@@ -700,6 +700,9 @@ describe("settings navigation", () => {
       // SPEC CHANGED, 2026-11-15 (the owner): a Services page, every Incord service linked to
       // Watchman with only the connected ones live, listed before Connectors.
       "services",
+      // SPEC CHANGED, 2026-11-22 (the owner): Project sites, one panel per project to run its site, open
+      // it by a link named after the project, and open it on a phone over the same Wi-Fi.
+      "project-sites",
       "connectors",
       "companies",
       "team",

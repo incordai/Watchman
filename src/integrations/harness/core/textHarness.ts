@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import type { HarnessId } from "../../../features/sessions/model/session";
+import { activeCli } from "../../../features/providers/model/activeCli";
 import { modelsFor, nativeModelId } from "../../../features/sessions/model/models";
 import { cheapestLaunchId, newestFamilyOf, resolveSpecModel } from "./modelNewest";
 import { backgroundModelSettings } from "./backgroundEffort";
@@ -45,13 +46,17 @@ export const NO_TEXT_AGENT = "No agent that can write text is installed.";
  * parity row 5).
  */
 export function pickTextHarness(preferred?: HarnessId): HarnessId | null {
-  const writes = preferred !== undefined && TEXT_HARNESSES.includes(preferred);
+  // THE ACTIVE CLI FIRST (the owner, 2026-11-22): the last CLI picked in any composer is the one every background job uses
+  // (`activeCli.ts`), before the session's own agent; with none picked yet it is the session's, as before.
+  const active = activeCli();
+  const lead = active && TEXT_HARNESSES.includes(active) && isHarnessAvailable(active) ? active : preferred;
+  const writes = lead !== undefined && TEXT_HARNESSES.includes(lead);
   const ordered = writes
-    ? [preferred, ...TEXT_HARNESSES.filter((id) => id !== preferred)]
+    ? [lead, ...TEXT_HARNESSES.filter((id) => id !== lead)]
     : TEXT_HARNESSES;
   const installed = ordered.find((id) => isHarnessAvailable(id));
   if (installed) return installed;
-  return writes && !hasProbedHarnessAvailability() ? preferred : null;
+  return writes && !hasProbedHarnessAvailability() ? lead : null;
 }
 
 /**

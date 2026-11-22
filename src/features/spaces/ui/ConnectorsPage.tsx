@@ -28,7 +28,9 @@ export function reportExpired(connectors: readonly Connector[]) {
   for (const c of connectors) {
     const key = `connectors:expired:${c.id}`;
     if (c.status === "expired") {
-      reportError(key, `${c.label}: log in again`, "Its saved log-in ran out. Open Settings › Connectors and log in again.");
+      reportError(key, `${c.label}: log in again`, {
+        say: "Its saved log-in ran out. Open Settings › Connectors and log in again.",
+      });
     } else {
       clearError(key);
     }
@@ -58,7 +60,10 @@ export function ConnectorsPage() {
     } catch (reason) {
       setConnectors([]);
       setFailed(true);
-      reportError("connectors:list", "Couldn't load connectors", reasonText(reason));
+      reportError("connectors:list", "Couldn't load connectors", {
+        say: "Your connectors could not be loaded. Check that Incord is running, then try again.",
+        details: reasonText(reason),
+      });
     }
   }, []);
 
@@ -72,7 +77,10 @@ export function ConnectorsPage() {
       await run();
       clearError(`connectors:action:${c.id}`);
     } catch (reason) {
-      reportError(`connectors:action:${c.id}`, title, reasonText(reason));
+      reportError(`connectors:action:${c.id}`, title, {
+        say: "That change was not made. Try again in a moment.",
+        details: reasonText(reason),
+      });
     } finally {
       setBusy(null);
       void load();

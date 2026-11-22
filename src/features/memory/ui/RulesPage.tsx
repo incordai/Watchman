@@ -82,7 +82,10 @@ export function RulesPage({ header }: { header?: ReactNode }) {
           reportError(
             "memory:rules",
             "Couldn't read the rules",
-            `Watchman reads them from Incord at ${MEMORY_ENGINE_ORIGIN} — is Incord running? (${reasonText(reason)})`,
+            {
+              say: "The rules could not be loaded. Check that Incord is running, then try again.",
+              details: `Watchman reads them from Incord at ${MEMORY_ENGINE_ORIGIN} — is Incord running? (${reasonText(reason)})`,
+            },
           );
         }),
     [],
@@ -266,7 +269,10 @@ function RulePanel({
       clearError(key);
       onChanged("Rule removed.", true);
     } catch (reason) {
-      reportError(key, "Couldn't remove the rule", reasonText(reason));
+      reportError(key, "Couldn't remove the rule", {
+        say: "Your rule was not removed. Try again in a moment.",
+        details: reasonText(reason),
+      });
       setBusy(false);
     }
   };
@@ -361,7 +367,10 @@ function RuleForm({
       await onSubmit(withRuleTags(text, always, actions));
       clearError("memory:rule-save");
     } catch (reason) {
-      reportError("memory:rule-save", "Couldn't save the rule", reasonText(reason));
+      reportError("memory:rule-save", "Couldn't save the rule", {
+        say: "Your rule was not saved. Try again in a moment.",
+        details: reasonText(reason),
+      });
       setBusy(false);
     }
   };
@@ -462,7 +471,10 @@ function RuleTester({ total }: { total: number }) {
       setResult(await testRules(query.trim() || action, action));
       clearError("memory:rules-test");
     } catch (reason) {
-      reportError("memory:rules-test", "Couldn't test the rules", reasonText(reason));
+      reportError("memory:rules-test", "Couldn't test the rules", {
+        say: "The rules were not tested. Try again in a moment.",
+        details: reasonText(reason),
+      });
     } finally {
       setBusy(false);
     }

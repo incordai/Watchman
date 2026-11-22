@@ -279,7 +279,10 @@ export function useSessionOpening(input: SessionOpeningInput) {
         .catch((error: unknown) => {
           // A tap that opens nothing must say why: on the phone the read
           // crosses the link and can fail (issue 35).
-          reportError(`open-session:${sessionId}`, "Couldn't open this session", reasonText(error));
+          reportError(`open-session:${sessionId}`, "Couldn't open this session", {
+            say: "This session did not open. Check your connection and tap it again.",
+            details: reasonText(error),
+          });
           return null;
         });
       sessionLoads.current.set(sessionId, loading);

@@ -16,16 +16,24 @@
  */
 
 .wm-folder {
-  --back-fill: #000000;
-  --back-inset-shadow: inset 0 0 6px 2px rgba(255, 255, 255, 0.37);
-  --flap-fill: #292929;
-  --flap-fill-opacity: 0.25;
-  --flap-stroke: #979797;
-  --card-fill: #f1f1f1;
-  --card-stroke: #e0e0e0;
+  /*
+   * THE FOLDER'S COLOURS ARE THE APP'S OWN (the owner, 2026-11-21): every one is made from the theme's tokens
+   * (`--color-background-base`, the page; `--color-content`, the ink), so the folder is a dark one on the dark theme and a
+   * light one on the light theme, and follows the switch live. The design's black and white are a starting point, not a fill.
+   */
+  --back-fill: color-mix(in srgb, var(--color-content) 9%, var(--color-background-base));
+  --back-inset-shadow: inset 0 0 6px 2px color-mix(in srgb, var(--color-content) 28%, transparent);
+  --flap-fill: var(--color-content);
+  --flap-fill-opacity: 0.12;
+  --flap-stroke: color-mix(in srgb, var(--color-content) 45%, transparent);
+  --card-fill: color-mix(in srgb, var(--color-content) 14%, var(--color-background-base));
+  --card-stroke: color-mix(in srgb, var(--color-content) 22%, transparent);
+  --card-ink: var(--color-content);
+  --card-ink-muted: color-mix(in srgb, var(--color-content) 62%, transparent);
   --wm-scale: 0.56;
 
   position: relative;
+  flex: none;
   display: block;
   width: calc(321px * var(--wm-scale));
   height: calc(270px * var(--wm-scale));
@@ -168,6 +176,47 @@
   inset: 0;
 }
 
+/*
+ * THE TWO SIZES of the one folder (the owner, 2026-11-21): Watchman's is the big one, every service and program the same folder
+ * small. Same shape, same black, only the scale and what is written on the front differ.
+ */
+.wm-size-large {
+  --wm-scale: 0.56;
+}
+
+.wm-size-small {
+  --wm-scale: 0.33;
+  cursor: default;
+}
+
+/* A small folder is not opened by hovering it: its words are on the front, and nothing may cover them. */
+.wm-size-small:hover .wm-flap {
+  transform: translate(-50%, -50%) rotateX(-15deg);
+}
+.wm-size-small:hover .wm-card-2 {
+  transform: translate(-50%, -50%) translate(3px, -20px) rotate(2deg);
+}
+
+/* What is written on a folder's front: the theme's ink, on the folder the theme makes. */
+.wm-front {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 20% 6% 6%;
+  color: var(--color-content);
+  text-align: center;
+  pointer-events: none;
+}
+
+.wm-front button {
+  pointer-events: auto;
+}
+
 /* The words on a card: its name, then what it holds. */
 .wm-card text {
   font-family: inherit;
@@ -177,23 +226,5 @@
   .wm-card,
   .wm-flap {
     transition: none;
-  }
-}
-
-/* A connected service's line: its dashes run along it, from Watchman to the service. */
-.services-line-flow {
-  stroke-dasharray: 5 7;
-  animation: services-line-flow 1.1s linear infinite;
-}
-
-@keyframes services-line-flow {
-  to {
-    stroke-dashoffset: -12;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .services-line-flow {
-    animation: none;
   }
 }
