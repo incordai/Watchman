@@ -124,15 +124,17 @@ describe("decision cards over the app", () => {
     expect(announced).toEqual(["card:t-other"]);
   });
 
-  it("puts the owner's call in front of a card the proxy is still on, counts the rest, and announces only the owner's", async () => {
+  it("shows a newer proxy card first and still announces only the owner's call", async () => {
     engine.pending = [
-      card("t-chat", "D:/Projects/Chat", "Watched card"),
       card("t-other", "D:/Projects/ball-game", "Owner card"),
+      { ...card("t-chat", "D:/Projects/Chat", "Watched card"), created_at: Math.floor(Date.now() / 1000) + 1 },
     ];
     await mount();
-    const titles = [...document.body.querySelectorAll("h3")].map((h) => h.textContent);
-    expect(titles).toEqual(["Owner card"]);
-    expect(document.body.textContent).toContain("1 more waiting");
+    expect(document.body.querySelector("article:not([hidden]) h3")?.textContent).toBe("Watched card");
+    const disclosure = document.querySelector<HTMLButtonElement>("button[aria-controls][aria-expanded]")!;
+    expect(disclosure.textContent).toBe("Show 1 older notice");
+    act(() => disclosure.click());
+    expect([...document.querySelectorAll("article:not([hidden]) h3")].map((h) => h.textContent)).toEqual(["Owner card", "Watched card"]);
     expect(announced).toEqual(["card:t-other"]);
   });
 
@@ -161,16 +163,16 @@ describe("decision cards over the app", () => {
   it("never shows a card past its deadline, and brings the next one forward when the front one runs out", async () => {
     engine.pending = [
       card("t-old", "D:/Projects/ball-game", "Already expired", -5),
-      card("t-soon", "D:/Projects/ball-game", "About to expire", 2),
-      { ...card("t-next", "D:/Projects/ball-game", "Next in line"), created_at: Math.floor(Date.now() / 1000) + 1 },
+      card("t-next", "D:/Projects/ball-game", "Next in line"),
+      { ...card("t-soon", "D:/Projects/ball-game", "About to expire", 2), created_at: Math.floor(Date.now() / 1000) + 1 },
     ];
     await mount();
     expect(document.body.textContent).not.toContain("Already expired");
-    expect(document.body.querySelector("h3")?.textContent).toBe("About to expire");
-    expect(document.body.textContent).toContain("1 more waiting");
+    expect(document.body.querySelector("article:not([hidden]) h3")?.textContent).toBe("About to expire");
+    expect(document.body.textContent).toContain("Show 1 older notice");
     await act(async () => new Promise((resolve) => setTimeout(resolve, 2600)));
     expect(document.body.querySelector("h3")?.textContent).toBe("Next in line");
-    expect(document.body.textContent).not.toContain("more waiting");
+    expect(document.body.textContent).not.toContain("older notice");
   });
 
   it("takes a card down when the agent stops waiting, long before the engine's expiry", async () => {
@@ -182,7 +184,7 @@ describe("decision cards over the app", () => {
   });
 
   const minimizeFront = async () => {
-    const button = document.body.querySelector<HTMLButtonElement>('article button[aria-label="Minimize"]');
+    const button = document.body.querySelector<HTMLButtonElement>('article:not([hidden]) button[aria-label="Minimize"]');
     expect(button, "the front card's −").not.toBeNull();
     await act(async () => button!.click());
   };
@@ -198,10 +200,10 @@ describe("decision cards over the app", () => {
       ];
       await mount();
       await minimizeFront();
-      // Only that card left: the next one comes forward, and the first waits in the footer.
-      expect(document.body.querySelector("h3")?.textContent).toBe("Second card");
+      // The newest minimized card moves to the footer; the older one takes its place.
+      expect(document.body.querySelector("h3")?.textContent).toBe("First card");
       const chips = [...slot.querySelectorAll("button")];
-      expect(chips.map((chip) => chip.title)).toEqual(["First card"]);
+      expect(chips.map((chip) => chip.title)).toEqual(["Second card"]);
       expect(chips[0]!.textContent).toContain("Guard blocked");
       // A minimized card keeps its timeline: the chip drains as its time runs.
       expect(chips[0]!.querySelector('[role="progressbar"]')).not.toBeNull();

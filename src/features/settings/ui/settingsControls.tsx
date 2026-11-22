@@ -22,6 +22,15 @@ import {
 import { Popover } from "../../../shared/ui/Popover";
 import { IS_MAC, IS_WIN } from "../../../platform/tauri/platform";
 import { ACCENT_COLOR_DEFAULT } from "../model/appearance";
+// The font control uses the same values as the app's startup preference.
+import {
+  FONT_SIZE_MAX,
+  FONT_SIZE_MIN,
+  FONT_SIZE_STEP,
+  loadFontSize,
+  saveFontSize,
+  watchFontSize,
+} from "../model/fontScale";
 import { isSettingShown, loadAutosave, saveAutosave, subscribeAutosave } from "../model/settings";
 import { playCue } from "../model/sounds";
 import { openNotificationSettings } from "../../notifications/model/notifications";
@@ -205,6 +214,36 @@ export function Segmented<T extends string>({
   );
 }
 
+/**
+ * Shows the live font preference in General settings and in the dev preview.
+ * Topic: watchman font sizing
+ */
+export function FontSizeSetting() {
+  // Follow changes from this window and from other Watchman windows.
+  const [fontSize, setFontSize] = useState(loadFontSize);
+  useEffect(() => watchFontSize(setFontSize), []);
+
+  return (
+    <Group title="Text">
+      <Row
+        id="font-size"
+        label="Font size"
+        description="Adjust text throughout Watchman. 0% is the default."
+      >
+        <Slider
+          label="Font size"
+          value={fontSize}
+          display={`${fontSize > 0 ? "+" : ""}${fontSize}%`}
+          min={FONT_SIZE_MIN}
+          max={FONT_SIZE_MAX}
+          step={FONT_SIZE_STEP}
+          onChange={saveFontSize}
+        />
+      </Row>
+    </Group>
+  );
+}
+
 export function Slider({
   label,
   value,
@@ -242,7 +281,8 @@ export function Slider({
         className="sidebar-opacity-slider min-w-0 flex-1 disabled:cursor-not-allowed"
         onChange={(event) => onChange(Number(event.target.value))}
       />
-      <span className="w-10 shrink-0 text-right text-[12px] text-content tabular-nums">
+      {/* Allow the percentage to grow with the font so it clears the track. */}
+      <span className="w-10 min-w-[5ch] shrink-0 text-right text-[12px] text-content tabular-nums">
         {display}
       </span>
     </div>

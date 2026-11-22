@@ -6,6 +6,7 @@
 - what it is not: what people mistake it for
 - users: who it is for
 - scope: what is in the product now
+- success: how to verify the main workflows and font size setting
 - non-goals: what is deliberately not being built
 - must never: what the proxy must never approve here
 - governance: maintainer, setup, security reporting, license
@@ -48,6 +49,16 @@ Developers who run several AI coding agents, and new coders who have never used 
 - Computer use (step 7, planned, unverified).
 - Windows prebuilt installer (`Watchman_x64-setup.exe`, self-updating) is the only prebuilt package; macOS/Linux require building from source (`.deb`, AppImage, or `.rpm`), confirmed in README.
 - Fedora/Enterprise Linux 10 build path documented, requiring EPEL (and on Oracle Linux 10, `oracle-epel-release-el10` + the `ol10_developer_EPEL` repo) — native `.rpm` avoids a Wayland/Mesa EGL crash the Ubuntu-built AppImage can hit.
+
+## Success
+
+- A user can start a session with an installed provider and continue the conversation from the same tab.
+- A concurrent session can work in an isolated checkout, and a proposed merge goes through review.
+- At the default font setting, Watchman UI text is 20% larger than before.
+- In Settings → General, the Font size slider applies changes live in 10% steps from −50% to +50% relative to the new default. The setting returns to its saved value after restart.
+- Watchman notifications and tooltips remain visible over an open Browser tab. Tooltips float over the page in their usual position, with the Browser at the same size and its pointer input available.
+- Floating notices overlap across notice types, with the newest card fully visible. The user can expand the stack and act on older cards. Error and information notifications can be closed immediately and dismiss themselves after five seconds of display.
+- The Browser screenshot button and shortcut capture the visible page with the mouse pointer when available. The image appears as an unsent attachment in the Browser's session or Chat page composer.
 
 ## Non-goals
 - New provider adapters explicitly paused (CONTRIBUTING.md, also restated in README) until existing ten converge on shared session lifecycle, catalog probes, usage, approvals, and slash-command/skill wiring — a PR adding a new provider is closed on sight, even if the work is good; this section of CONTRIBUTING.md goes away once the pause lifts.

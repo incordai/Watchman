@@ -35,6 +35,23 @@ function newChat(result: NonNullable<ReturnType<typeof applyAddToChatRequest>>):
 }
 
 describe("applyAddToChatRequest: zero-tab fallback", () => {
+  // A Browser-only workspace opens a composer for a picture with no caption.
+  it("opens an empty composer beside a file pane for an attachment-only request", () => {
+    const tab = fileOnlyTab("browser-workspace", "/current/project");
+    const result = applyAddToChatRequest({
+      sessions: [],
+      tabs: [tab],
+      activeTabId: tab.id,
+      projectCwd: "/current/project",
+      text: "",
+      mode: "plain",
+      hasAttachment: true,
+    });
+    expect(result?.activeTabId).toBe(tab.id);
+    expect(result?.tabs[0]?.editorPanes).toEqual(tab.editorPanes);
+    expect(newChat(result!).composerSeed).toBe("");
+  });
+
   it("creates exactly one seeded session hosted by exactly one pane", () => {
     const donor = session("s1", "/other/project", {
       harness: "claude",

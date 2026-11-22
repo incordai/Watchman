@@ -1,0 +1,49 @@
+<!doctype html>
+<!-- Copyright (c) 2026-2027 Incord Ai. -->
+<!-- SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0 -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Watchman notices</title>
+  <style>
+    html, body { margin: 0; overflow: hidden; background: transparent !important; }
+    #notices > .notice-stack { inset: 0; width: auto; max-height: none; opacity: 1; }
+    /* The native popup sits over arbitrary page colors rather than app chrome. */
+    #notices .liquid-glass, #notices .liquid-glass-edge {
+      background-color: color-mix(in srgb, var(--glass-composite) 86%, transparent);
+    }
+    [data-notice-focus] { outline: 2px solid currentColor; }
+  </style>
+</head>
+<body>
+  <main id="notices"></main>
+  <script type="module">
+    import { invoke } from "@tauri-apps/api/core";
+    import { listen } from "@tauri-apps/api/event";
+    import { getCurrentWindow } from "@tauri-apps/api/window";
+    import { drawNotice } from "./nativeNoticeContent";
+    import "../../styles/index.css";
+
+    const root = document.getElementById("notices");
+    let revision = 0;
+    await listen("browser-notices-content", ({ payload: detail }) => {
+      revision = detail.revision;
+      document.documentElement.className = detail.theme;
+      document.documentElement.removeAttribute("style");
+      for (const [name, value] of detail.colors) document.documentElement.style.setProperty(name, value);
+      const previous = root.querySelector("[data-notice-list]");
+      const fromBottom = previous ? previous.scrollHeight - previous.clientHeight - previous.scrollTop : 0;
+      root.replaceChildren(drawNotice(JSON.parse(detail.markup)));
+      const list = root.querySelector("[data-notice-list]");
+      if (list) list.scrollTop = Math.max(0, list.scrollHeight - list.clientHeight - fromBottom);
+      void invoke("browser_notices_ready", { revision }).catch(console.error);
+    }, { target: getCurrentWindow().label });
+    root.addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-notice-action]");
+      if (!event.isTrusted || !button || button.disabled) return;
+      void invoke("browser_notice_action", { revision, index: Number(button.dataset.noticeAction) }).catch(console.error);
+    });
+    await invoke("browser_notices_ready", { revision: null });
+  </script>
+</body>
+</html>

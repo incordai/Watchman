@@ -1156,6 +1156,15 @@ function Workspace({
   }, [tabs]);
 
   const sessionDefaults = active ?? sessions[0];
+  // A Browser-only workspace has to mount its new composer before it can
+  // receive the screenshot attachment.
+  const pendingBrowserAttachments = useRef<Array<{ sessionId: string; paths: string[] }>>([]);
+  useEffect(() => {
+    const pending = pendingBrowserAttachments.current.splice(0);
+    for (const { sessionId, paths } of pending) {
+      requestAddToChat("", "plain", paths, { sessionId });
+    }
+  }, [sessions]);
 
   // An element picked in Watchman Browser goes to this window's chat, the way
   // "Add to chat" does (Open Browser… opens a tab: `openBrowserTab`).
@@ -1187,29 +1196,56 @@ function Workspace({
   useEffect(() => {
     const openSessionForAddToChat = (event: Event) => {
       const detail = (event as CustomEvent<AddToChatRequest>).detail;
-      if (!detail?.text) return;
+      if (!detail || detail.sessionId || (!detail.text && !detail.imagePaths?.length)) return;
+
+      // Match the originating Browser tab even if capture finished after a
+      // tab switch. The Chat page owns its own Browser tabs.
+      const sourceTab = detail.browserTabId
+        ? tabsRef.current.find((tab) => tab.editorPanes.some((pane) =>
+            pane.files.some((file) => file.id === detail.browserTabId && file.browser)))
+        : undefined;
+      if (detail.browserTabId && !sourceTab) return;
+      const paths = detail.imagePaths ?? [];
+      // The existing focused session in the source workspace takes the image.
+      if (sourceTab) {
+        const ids = leafIds(sourceTab.layout);
+        const recipient = sessionsRef.current.find((session) => session.id === sourceTab.focusedId)
+          ?? sessionsRef.current.find((session) => ids.includes(session.id));
+        if (recipient) {
+          requestAddToChat(detail.text, detail.mode, paths, { sessionId: recipient.id });
+          return;
+        }
+      }
 
       const result = applyAddToChatRequest({
         sessions: sessionsRef.current,
         tabs: tabsRef.current,
-        activeTabId: activeTabIdRef.current,
+        activeTabId: sourceTab?.id ?? activeTabIdRef.current,
         projectCwd: projectCwdRef.current,
         fallbackCwd: sessionDefaults?.cwd,
         defaultRuntimeMode: sessionDefaults?.runtimeMode,
-        // A chat that is open takes the picture as an attachment; this seeds a new
-        // one, which cannot have an attachment yet, so the picture's path goes in its text.
-        text: textWithImagePaths(detail.text, detail.imagePaths),
+        // Element picks retain their text fallback. A screenshot is queued
+        // as a file until the newly opened workspace composer mounts.
+        text: sourceTab ? detail.text : textWithImagePaths(detail.text, paths),
+        hasAttachment: !!sourceTab && paths.length > 0,
         mode: detail.mode,
       });
       if (!result) return;
 
+      // Deliver after the new session pane has mounted its add-to-chat listener.
+      if (sourceTab && paths.length > 0) {
+        pendingBrowserAttachments.current.push({ sessionId: result.sessionId, paths });
+      }
       sessionsRef.current = result.sessions;
       tabsRef.current = result.tabs;
       setSessions(result.sessions);
       setTabs(result.tabs);
-      setActiveTabId(result.activeTabId);
-      setProjectTerminalFocused(false);
-      setComposerFocused(true);
+      // Keep the current UI if the owner switched away while capturing.
+      if (!sourceTab || sourceTab.id === activeTabIdRef.current) {
+        setActiveTabId(result.activeTabId);
+        setProjectTerminalFocused(false);
+        setComposerFocused(true);
+      }
     };
 
     window.addEventListener(ADD_TO_CHAT_EVENT, openSessionForAddToChat);

@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState } from "react";
 import { LAYER } from "../lib/layers";
 import { Popover } from "./Popover";
+import { useNativeTooltip } from "./useNativeTooltip";
 
 /*
  * One tooltip for the whole app, in the same glass popup as the composer's
@@ -51,14 +52,21 @@ export function takeTitle(el: HTMLElement): string {
 
 export function GlobalTooltip() {
   const [tip, setTip] = useState<{ el: HTMLElement; text: string } | null>(null);
+  const { surface, nativeUnavailable } = useNativeTooltip(tip);
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => {
+    // Moving from a native child view may deliver a move before pointerover.
+    // Track the target so movement inside a control keeps the hover deadline.
+    let hovered: HTMLElement | null = null;
     const hide = () => {
+      hovered = null;
       window.clearTimeout(timer.current);
       setTip(null);
     };
     const show = (event: Event) => {
       const el = tooltipTarget(event.target);
+      if (event.type !== "focusin" && el === hovered) return;
+      hovered = el;
       window.clearTimeout(timer.current);
       if (!el) {
         setTip(null);
@@ -76,23 +84,30 @@ export function GlobalTooltip() {
       if (event.key === "Escape") hide();
     };
     document.addEventListener("pointerover", show, true);
+    document.addEventListener("pointermove", show, true);
     document.addEventListener("pointerout", leave, true);
     document.addEventListener("focusin", show, true);
     document.addEventListener("focusout", hide, true);
     document.addEventListener("pointerdown", hide, true);
     document.addEventListener("scroll", hide, true);
     document.addEventListener("keydown", escape, true);
+    window.addEventListener("blur", hide);
+    window.addEventListener("resize", hide);
     return () => {
       window.clearTimeout(timer.current);
       document.removeEventListener("pointerover", show, true);
+      document.removeEventListener("pointermove", show, true);
       document.removeEventListener("pointerout", leave, true);
       document.removeEventListener("focusin", show, true);
       document.removeEventListener("focusout", hide, true);
       document.removeEventListener("pointerdown", hide, true);
       document.removeEventListener("scroll", hide, true);
       document.removeEventListener("keydown", escape, true);
+      window.removeEventListener("blur", hide);
+      window.removeEventListener("resize", hide);
     };
   }, []);
+
   if (!tip || !tip.el.isConnected) return null;
   return (
     <Popover
@@ -100,7 +115,8 @@ export function GlobalTooltip() {
       side="top"
       align="center"
       layer={LAYER.tooltip}
-      avoidNative
+      avoidNative={nativeUnavailable}
+      ref={surface}
       className="pointer-events-none w-max max-w-[320px] px-2.5 py-1.5"
     >
       <div role="tooltip" className="whitespace-pre-line text-[12px] leading-4 text-content">

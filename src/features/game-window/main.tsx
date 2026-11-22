@@ -21,6 +21,7 @@ import {
   watchSystemColorScheme,
 } from "../settings/model/appearance";
 import { GameWindow } from "./ui/GameWindow";
+import { applyFontSize, watchFontSize } from "../settings/model/fontScale";
 import "../../styles/index.css";
 
 /**
@@ -44,6 +45,9 @@ function applyAppearance() {
 const THEME_KEYS = /^watchman\.(accentColor|colorScheme|theme(Hue|Saturation|DarkLightness))$/;
 
 applyAppearance();
+// Start window labels at the saved size and follow workspace changes.
+applyFontSize();
+watchFontSize();
 watchSystemColorScheme();
 installNativeContextMenuGuard();
 // A theme changed in a workspace window reaches this one through storage.

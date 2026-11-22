@@ -11,6 +11,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(async (command: string, _args?: Record<string, unknown>): Promise<unknown> => {
     if (command === "browser_capability") return { tabs: true, note: null };
+    if (command === "browser_tab_capture") return { data: "cG5n", pointer: null };
+    if (command === "write_attachment") return "/stage/Browser screenshot.png";
     return undefined;
   }),
 }));
@@ -28,6 +30,7 @@ vi.mock("@tauri-apps/api/window", () => ({
 
 import { deviceSize, focusBrowserAddress, lastDeviceView, turned } from "../model/browserTabs";
 import { BrowserTabView } from "./BrowserTabView";
+import { ADD_TO_CHAT_EVENT, type AddToChatRequest } from "../../sessions/model/quoteDraft";
 
 let root: Root;
 let host: HTMLDivElement;
@@ -120,6 +123,35 @@ describe("a view the page could not change to", () => {
 });
 
 describe("the page over the tab", () => {
+  // The camera and shortcut attach only this tab's picture, without draft text.
+  it("stages the visible screenshot when the camera or this tab's shortcut is used", async () => {
+    await render();
+    const heard: AddToChatRequest[] = [];
+    const attach = (event: Event) => heard.push((event as CustomEvent<AddToChatRequest>).detail);
+    window.addEventListener(ADD_TO_CHAT_EVENT, attach);
+    try {
+      await act(async () => button("Attach page screenshot").click());
+      const shortcut = events.get("browser-screenshot-shortcut")!;
+      await act(async () => shortcut({ payload: "other-tab" }));
+      expect(calls("browser_tab_capture")).toEqual([{ id: "tab-1" }]);
+      await act(async () => shortcut({ payload: "tab-1" }));
+      await act(async () => shortcut({ payload: null }));
+      // An inert workspace under another page must never capture.
+      host.setAttribute("inert", "");
+      await act(async () => shortcut({ payload: "tab-1" }));
+      expect(calls("write_attachment")).toEqual([
+        { name: "Browser screenshot.png", data: "cG5n" },
+        { name: "Browser screenshot.png", data: "cG5n" },
+        { name: "Browser screenshot.png", data: "cG5n" },
+      ]);
+      expect(heard).toEqual(Array.from({ length: 3 }, () => ({
+        text: "", mode: "plain", imagePaths: ["/stage/Browser screenshot.png"], browserTabId: "tab-1",
+      })));
+    } finally {
+      window.removeEventListener(ADD_TO_CHAT_EVENT, attach);
+    }
+  });
+
   it("is hidden while an overlay covers it, and closed with the tab", async () => {
     vi.stubGlobal("requestAnimationFrame", (run: () => void) => (run(), 1));
     await render();

@@ -10,6 +10,7 @@ import { IS_LINUX, IS_MAC } from "../../../platform/tauri/platform";
 import { isWebClient } from "../../../platform/web/mode";
 import { readFlag, writeFlag } from "./storageFlags";
 import { applyUiScale, loadUiScale } from "./uiScale";
+import { applyFontSize, watchFontSize } from "./fontScale";
 import {
   applyPreparedNewThreadBackground,
   clearPreparedNewThreadBackground,
@@ -308,6 +309,9 @@ export function applyThemeTint(hue: number, saturation: number) {
 }
 
 export function initAppearance() {
+  // Restore the saved text size before the workspace renders.
+  applyFontSize();
+  watchFontSize();
   document.documentElement.classList.toggle("is-mac", IS_MAC);
   applyAccentColor(loadAccentColor());
   applyThemeTint(loadThemeHue(), loadThemeSaturation());

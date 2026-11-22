@@ -3,11 +3,12 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { LAYER } from "../../shared/lib/layers";
 import { isPhoneMode } from "../mobile/phoneLayout";
 import { setNoticeStack } from "./noticeLayer";
+import { useNativeNotices } from "./useNativeNotices";
 
 /**
  * What the stack keeps clear of: the message boxes (`sessions/ui/Composer.tsx`
@@ -66,8 +67,8 @@ export const PHONE_SPAN =
  * column above the message box and the footer: at the window's bottom right on
  * the desktop, across the bottom of the screen on a phone or tablet, over
  * whatever page is open, with nothing to open first. Mounted once by App.tsx.
- * Its own box never takes the pointer, only the cards in it; it scrolls when
- * they outgrow the window.
+ * The newest card fronts the pile. Expanding it makes every card available
+ * in a scrollable list, with the newest card nearest the corner.
  *
  * Where it ends is measured (`noticeStackBottom`) whenever it holds a card:
  * from the floors' sizes (ResizeObserver), the window's, and the page
@@ -75,28 +76,62 @@ export const PHONE_SPAN =
  */
 export function NoticeStack() {
   const [element, setElement] = useState<HTMLDivElement | null>(null);
+  // Sources portal into one list. The outer box also holds the disclosure button.
+  const [list, setList] = useState<HTMLDivElement | null>(null);
+  const [cards, setCards] = useState<HTMLElement[]>([]);
+  const [expanded, setExpanded] = useState(false);
   const [bottom, setBottom] = useState(NOTICE_GAP_PX);
-  // Takes the pointer only while it scrolls, so its slider can be dragged and the
-  // wheel works in the gaps between cards; otherwise clicks pass through it.
   const [scrolls, setScrolls] = useState(false);
+  const listId = useId();
 
   useEffect(() => {
-    setNoticeStack(element);
+    setNoticeStack(list);
     return () => setNoticeStack(null);
-  }, [element]);
+  }, [list]);
 
+  // Track arrivals across all sources while preserving the rank of updated cards.
   useLayoutEffect(() => {
-    if (!element) return;
+    if (!list) return;
+    const collect = () => {
+      const mounted = new Set(list.querySelectorAll<HTMLElement>(":scope > [data-notice-group] > [data-notice]"));
+      setCards((previous) => {
+        const known = new Set(previous);
+        const current = [
+          ...previous.filter((card) => mounted.has(card)),
+          ...[...mounted].filter((card) => !known.has(card)),
+        ];
+        return current.length === previous.length && current.every((card, index) => card === previous[index])
+          ? previous
+          : current;
+      });
+    };
+    const observer = new MutationObserver(collect);
+    observer.observe(list, { childList: true, subtree: true });
+    collect();
+    return () => observer.disconnect();
+  }, [list]);
+
+  // Keep an older card available while the owner is typing or choosing an answer.
+  // Hidden cards keep their React state and leave the keyboard and accessibility order.
+  useLayoutEffect(() => {
+    const newest = cards[cards.length - 1];
+    const focused = cards.find((card) => card.contains(document.activeElement));
+    const keepOpen = cards.length > 1 && (expanded || (focused !== undefined && focused !== newest));
+    if (keepOpen !== expanded) setExpanded(keepOpen);
+    cards.forEach((card, index) => {
+      card.style.order = String(index);
+      const hidden = !keepOpen && card !== newest;
+      if (card.hidden !== hidden) card.hidden = hidden;
+    });
+    if (list && (!focused || focused === newest)) list.scrollTop = list.scrollHeight;
+  }, [cards, expanded, list]);
+
+  // The outer box clears the footer, and the inner list owns the scrollbar.
+  useLayoutEffect(() => {
+    if (!element || !list) return;
     let frame = 0;
     let settle = 0;
     let watching: Element[] = [];
-    // A card that arrived is shown whole, its answers included: when the stack
-    // holds more than the room above the message box, it scrolls to its end,
-    // nearest the corner, where the cards an agent waits on are
-    // (`noticeLayer.ts` NOTICE_ORDER). On a phone held upright the room is
-    // often one card, and its Allow and Approve sat out of view below. The
-    // same when the room changes (another page, a taller message box).
-    let toEnd = false;
     let lastBottom = -1;
     const sizes = new ResizeObserver(() => schedule());
     const measure = () => {
@@ -115,30 +150,23 @@ export function NoticeStack() {
         span,
         window.innerHeight,
       );
-      if (toEnd || next !== lastBottom) {
-        toEnd = false;
+      if (next !== lastBottom) {
         // After React has drawn the new bottom edge.
         cancelAnimationFrame(settle);
-        settle = requestAnimationFrame(() => element.scrollTo({ top: element.scrollHeight }));
+        settle = requestAnimationFrame(() => { list.scrollTop = list.scrollHeight; });
       }
       lastBottom = next;
       setBottom(next);
-      setScrolls(element.scrollHeight > element.clientHeight + 1);
+      setScrolls(list.scrollHeight > list.clientHeight + 1);
     };
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(measure);
     };
     // The page under the stack only matters while it holds a card.
     const page = new MutationObserver(() => {
-      if (element.childElementCount > 0) schedule();
-    });
-    const cards = new MutationObserver(() => {
-      toEnd = true;
-      schedule();
+      if (list.childElementCount > 0) schedule();
     });
     page.observe(document.body, { childList: true, subtree: true });
-    // A card added or taken away anywhere in it, not only a whole group.
-    cards.observe(element, { childList: true, subtree: true });
     window.addEventListener("resize", schedule);
     measure();
     return () => {
@@ -146,12 +174,13 @@ export function NoticeStack() {
       cancelAnimationFrame(settle);
       sizes.disconnect();
       page.disconnect();
-      cards.disconnect();
       window.removeEventListener("resize", schedule);
     };
-  }, [element]);
+  }, [element, list]);
 
   const phone = isPhoneMode();
+  useNativeNotices(phone ? null : element);
+  const older = cards.length - 1;
   const stack = (
     <div
       ref={setElement}
@@ -163,16 +192,38 @@ export function NoticeStack() {
         bottom,
         maxHeight: noticeStackMaxHeight(bottom),
       }}
-      // The empty ::before takes the room above the cards, so they sit at the
-      // bottom yet all of them scroll into view when they outgrow the window
-      // (justify-end would leave the top ones out of reach). p-1: room for the
-      // cards' shadow inside the scroller (`index.css` .liquid-glass).
-      className={`notice-stack ${
-        scrolls ? "pointer-events-auto" : "pointer-events-none"
-      } fixed flex flex-col gap-2 overflow-y-auto overscroll-contain p-1 empty:hidden before:mt-auto before:content-[''] ${
+      className={`notice-stack pointer-events-none fixed flex flex-col data-[native-notices=shown]:opacity-0 ${
         phone ? PHONE_SPAN : DESKTOP_SPAN
       }`}
-    />
+    >
+      <div
+        ref={setList}
+        id={listId}
+        data-notice-list
+        className={`flex min-h-0 flex-col overflow-y-auto overscroll-contain p-1 ${
+          expanded ? "gap-2" : ""
+        } ${scrolls ? "pointer-events-auto" : ""}`}
+      >
+        {/* Two glass edges show depth without drawing covered text or controls. */}
+        {!expanded && older > 1 ? <div aria-hidden className="liquid-glass-edge -order-2 mx-5 h-1.5 shrink-0 rounded-t-2xl border-b-0" /> : null}
+        {!expanded && older > 0 ? <div aria-hidden className="liquid-glass-edge -order-1 mx-2.5 h-1.5 shrink-0 rounded-t-2xl border-b-0" /> : null}
+      </div>
+      {older > 0 ? (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls={listId}
+          className="liquid-glass pointer-events-auto m-1 mt-0 shrink-0 self-end rounded-md px-2.5 py-1 text-xs text-content hover:bg-content/15"
+          onClick={(event) => {
+            // Safari does not focus buttons on click. Move focus before hiding a card.
+            event.currentTarget.focus();
+            setExpanded(!expanded);
+          }}
+        >
+          {expanded ? "Collapse notices" : `Show ${older} older ${older === 1 ? "notice" : "notices"}`}
+        </button>
+      ) : null}
+    </div>
   );
   // On a phone, in place, in the app shell's stacking context: over the page
   // and its footer, under what the owner opens over them (a footer menu,

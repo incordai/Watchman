@@ -1121,6 +1121,88 @@ pub async fn browser_tab_picture(app: AppHandle, id: String) -> Result<String, S
     tauri::async_runtime::spawn_blocking(move || frozen_picture(&app, &id)).await.map_err(|e| e.to_string())?
 }
 
+/// Mouse coordinates normalized to the page's viewport.
+/// Topic: browser screenshots
+#[derive(Deserialize, Serialize)]
+struct ScreenshotPointer {
+    x: f64,
+    y: f64,
+}
+
+/// The native PNG and optional pointer that the workspace adds to the image.
+/// Topic: browser screenshots
+#[derive(Serialize)]
+pub struct UserScreenshot {
+    data: String,
+    pointer: Option<ScreenshotPointer>,
+}
+
+/// Accepts only a point inside the viewport from the untrusted page.
+/// Topic: browser screenshots
+fn read_screenshot_pointer(answer: &str) -> Option<ScreenshotPointer> {
+    let result: Value = serde_json::from_str(answer).ok()?;
+    let point: ScreenshotPointer =
+        serde_json::from_value(result.pointer("/result/value")?.clone()).ok()?;
+    screenshot_pointer(point.x, point.y)
+}
+
+/// Keeps a valid hotspot inside the image for page and hardware coordinates.
+/// Topic: browser screenshots
+fn screenshot_pointer(x: f64, y: f64) -> Option<ScreenshotPointer> {
+    ((0.0..1.0).contains(&x) && (0.0..1.0).contains(&y)).then_some(ScreenshotPointer { x, y })
+}
+
+/// The shortcut can see the hardware cursor over any part of the webview,
+/// including embedded frames. A toolbar click falls back to the page's point.
+/// Topic: browser screenshots
+fn native_screenshot_pointer(window: &tauri::Window, page: &Webview) -> Option<ScreenshotPointer> {
+    // Window origin, child offset, and cursor all share physical coordinates.
+    let cursor = window.cursor_position().ok()?;
+    let origin = window.inner_position().ok()?;
+    let offset = page.position().ok()?;
+    let size = page.size().ok()?;
+    screenshot_pointer(
+        (cursor.x - f64::from(origin.x) - f64::from(offset.x)) / f64::from(size.width),
+        (cursor.y - f64::from(origin.y) - f64::from(offset.y)) / f64::from(size.height),
+    )
+}
+
+/// Captures the visible page for the owner window's draft, using the same
+/// native PNG capture as the tab's frozen view.
+/// Topic: browser screenshots
+#[tauri::command]
+pub async fn browser_tab_capture(window: tauri::Window, id: String) -> Result<UserScreenshot, String> {
+    if !tabs::TABS_SUPPORTED {
+        return Err(NOT_ON_THIS_SYSTEM.to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let app = window.app_handle();
+        let deadline = Instant::now() + PICK_BUDGET;
+        let _turn = tabs::turns().enter(&id, PICK_BUDGET).ok_or(BUSY)?;
+        let page = tabs::page(app, &id)
+            .filter(|page| page.window().label() == window.label())
+            .ok_or(NO_PAGE)?;
+        // The actual hotspot wins while inside the page. A click on the
+        // toolbar instead uses the last pointer position inside the page.
+        let pointer = native_screenshot_pointer(&window, &page).or_else(|| {
+            page.command(
+                "Runtime.evaluate",
+                &json!({
+                    "expression": "window.__watchmanDesign?.screenshotPointer() ?? null",
+                    "returnByValue": true
+                }),
+                FREEZE_WAIT.min(deadline.saturating_duration_since(Instant::now())),
+            )
+            .ok()
+            .and_then(|answer| read_screenshot_pointer(&answer))
+        });
+        let answer = ask(&page, "Page.captureScreenshot", &capture_params(None), deadline)?;
+        Ok(UserScreenshot { data: frozen_data(&answer)?, pointer })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 /// Removes a closed tab's pictures. Called by `tabs::browser_tab_close`.
 pub(super) fn forget(app: &AppHandle, id: &str) {
     if let Ok(folder) = folder_of(app, id) {
@@ -1156,6 +1238,16 @@ pub async fn browser_agent_snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only a finite, in-view mouse position can be painted on the screenshot.
+    /// Topic: tests
+    #[test]
+    fn screenshot_pointer_stays_inside_the_viewport() {
+        let point = read_screenshot_pointer(r#"{"result":{"value":{"x":0.25,"y":0.75}}}"#).unwrap();
+        assert_eq!((point.x, point.y), (0.25, 0.75));
+        assert!(read_screenshot_pointer(r#"{"result":{"value":null}}"#).is_none());
+        assert!(read_screenshot_pointer(r#"{"result":{"value":{"x":1.1,"y":0.75}}}"#).is_none());
+    }
     use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
 

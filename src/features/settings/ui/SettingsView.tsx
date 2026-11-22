@@ -43,6 +43,7 @@ import { BrowserSnapshotSettings, type BrowserCardProps } from "./BrowserSnapsho
 import {
   AccentColorPicker,
   AutosaveToggle,
+  FontSizeSetting,
   Group,
   NotificationsBlocked,
   PageHeader,
@@ -811,6 +812,7 @@ function GeneralPage({
 
   return (
     <>
+      <FontSizeSetting />
       <Group
         title="Alerts"
         description="How Watchman reaches you while you are looking somewhere else."

@@ -1205,7 +1205,11 @@ export function Composer({
       quoteRequest,
     );
     consumedQuoteId.current = result.consumedId;
-    if (images.length > 0) void attachmentsFromPaths(images).then(addAttachments);
+    // An image-only request also puts the cursor in the draft for a caption.
+    if (images.length > 0) {
+      void attachmentsFromPaths(images).then(addAttachments);
+      if (!result.changed) el.focus();
+    }
     if (result.changed) {
       el.value = result.draft;
       resizeComposer(el);

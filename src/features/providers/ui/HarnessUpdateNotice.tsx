@@ -124,7 +124,7 @@ export function HarnessUpdateNotice() {
   }, []);
 
   const visible = updates.length > 0;
-  // In the app's one stack of notices, at its top (`app/shell/noticeLayer.ts`).
+  // Updates share the floating stack with other notices.
   const layer = useNoticeLayer();
   if (!visible || !layer) return null;
 

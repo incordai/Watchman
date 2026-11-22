@@ -15,15 +15,13 @@ import { useEffect, useRef, useState, type RefObject } from "react";
  * One query finds every open overlay, by what each kind already carries:
  * `Modal.tsx` (`role="dialog"`, `aria-modal`), `Popover.tsx` frames
  * (`data-popover-side`), `ExplorerMenu.tsx` and other menus (`role="menu"`),
- * listboxes and toasts (`ErrorToasts.tsx` `role="alert"`/`"status"` with
- * `data-notice-tone`). An overlay counts only where it overlaps the view's
+ * listboxes and the shared `NoticeStack` that clips the notice cards.
+ * An overlay counts only where it overlaps the view's
  * box, and nothing inside the view's own host (its bar's status text, say)
  * counts.
  *
- * NOT TOOLTIPS (the owner, 2026-11-03, localtest89: "when I hover on another
- * tab the browser tab goes away"): `GlobalTooltip`'s hint under a hovered tab
- * reached into the page's box and hid the whole page for a hover. A tooltip
- * is left drawn behind the page instead.
+ * Global tooltips use a click-through native popup over a Browser tab, so a
+ * hover leaves its page at the same size.
  *
  * AND ANYTHING ELSE DRAWN OVER IT ([`drawnPanels`]): the chat panel and popups
  * that carry none of these marks went behind the page ("chat and popups go
@@ -37,6 +35,7 @@ export const OVERLAY_SELECTOR = [
   '[role="menu"]',
   '[role="listbox"]',
   "[data-popover-side]",
+  "[data-notice-stack]",
   "[data-notice-tone]",
 ].join(",");
 
@@ -82,8 +81,11 @@ export function nativeViewBoxes(): Box[] {
   return boxes;
 }
 
-/** What never hides the page, wherever it is drawn. */
+/** Tooltips never reserve space in a native Browser tab. */
 const NEVER_COVERS = '[role="tooltip"]';
+const NOTICE_STACK = "[data-notice-stack]";
+// Native notice popups share the Browser's window without taking room from its page.
+const NATIVE_NOTICES = "[data-native-notices]";
 
 /** Points across `box`, a 5 by 5 grid inset from its edges. */
 export function probePoints(box: Box): [number, number][] {
@@ -112,7 +114,7 @@ export function drawnPanels(doc: Document, host: Element, box: Box): Set<Element
   if (typeof doc.elementFromPoint !== "function") return panels;
   for (const [x, y] of probePoints(box)) {
     const top = doc.elementFromPoint(x, y);
-    if (!top || host.contains(top) || top.contains(host) || top.closest(NEVER_COVERS)) continue;
+    if (!top || host.contains(top) || top.contains(host) || top.closest(NEVER_COVERS) || top.closest(NATIVE_NOTICES)) continue;
     let panel = top;
     while (panel.parentElement && !panel.parentElement.contains(host)) panel = panel.parentElement;
     panels.add(panel);
@@ -130,15 +132,18 @@ export function boxesOverlap(a: Box, b: Box): boolean {
 /**
  * A tooltip, or what holds one: `Popover.tsx` puts `data-popover-side` on its
  * frame, with the tooltip's role on what is inside it (`GlobalTooltip.tsx`), so
- * the frame alone looked like an overlay and a hover hid the page (the owner,
- * 2026-11-04: a gray window on any hover).
+ * the frame alone looked like an overlay and a hover hid the page.
  */
 const isTooltip = (element: Element) => !!element.closest(NEVER_COVERS) || !!element.querySelector(NEVER_COVERS);
 
 /** The open overlays in `doc`, outside `host`, that overlap `box`. */
 export function coveringOverlays(doc: Document, host: Element, box: Box): Element[] {
   return [...doc.querySelectorAll(OVERLAY_SELECTOR)].filter((element) => {
-    if (host.contains(element) || isTooltip(element)) return false;
+    // Measure the whole visible stack once. Individual cards can be scrolled
+    // out of its clip or missed by the sampling grid.
+    const stack = element.closest(NOTICE_STACK);
+    if (host.contains(element) || element.closest(NATIVE_NOTICES) || (stack && stack !== element)) return false;
+    if (isTooltip(element)) return false;
     const rect = element.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0 && boxesOverlap(rect, box);
   });
@@ -156,7 +161,10 @@ const areaOf = (box: Box) => Math.max(0, box.right - box.left) * Math.max(0, box
  * up the side that costs it least. Null when too little is left to be of use.
  */
 export function roomBeside(box: Box, overlays: readonly Box[]): Box | null {
-  let room = box;
+  // A DOMRect exposes its edges through getters. Copy them explicitly so the
+  // first spread below preserves all four edges and can measure the free room.
+  const { left, top, right, bottom } = box;
+  let room = { left, top, right, bottom };
   for (const overlay of overlays) {
     if (!boxesOverlap(overlay, room)) continue;
     const choices: Box[] = [
@@ -231,37 +239,48 @@ export function usePageRoom(ref: RefObject<Element | null>, enabled = true): Box
       return;
     }
     let frame = 0;
+    let backup = 0;
     let waiting = false;
     // One look per frame, and a look already waiting stays: something writing a
     // style every frame must not keep pushing it back, or the page never moves.
     const check = () => {
       if (waiting) return;
       waiting = true;
-      frame = requestAnimationFrame(() => {
+      // WebKit pauses animation frames while its app layer is behind the
+      // native Browser view. A timer still lets that layer make room.
+      const measure = () => {
+        cancelAnimationFrame(frame);
+        window.clearTimeout(backup);
         waiting = false;
         const next = pageRoom(document, host, host.getBoundingClientRect());
         setInsets((current) => (sameInsets(current, next) ? current : next));
-      });
+      };
+      frame = requestAnimationFrame(measure);
+      backup = window.setTimeout(measure, 50);
     };
     const observer = new MutationObserver(check);
     observer.observe(document.body, {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["style", "class", "role", "aria-modal", "data-popover-side", "hidden"],
+      attributeFilter: ["style", "class", "role", "aria-modal", "data-popover-side", "data-notice-tone", "data-native-notices", "hidden"],
     });
     window.addEventListener("resize", check);
     // A panel that slides in changes no attribute once its move has begun:
     // look again when a move ends, where it then sits.
     document.addEventListener("transitionend", check, true);
     document.addEventListener("animationend", check, true);
+    // Scrolling can move a positioned overlay without changing the DOM.
+    document.addEventListener("scroll", check, true);
     check();
     return () => {
       cancelAnimationFrame(frame);
+      window.clearTimeout(backup);
       observer.disconnect();
       window.removeEventListener("resize", check);
       document.removeEventListener("transitionend", check, true);
       document.removeEventListener("animationend", check, true);
+      document.removeEventListener("scroll", check, true);
     };
   }, [ref, enabled]);
   return insets;

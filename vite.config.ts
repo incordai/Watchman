@@ -21,6 +21,25 @@ export default defineConfig(async ({ mode }) => {
   return {
     base: mode === "phone-link" ? phoneBase : "/",
     plugins: [react(), tailwindcss()],
+    // Scale app CSS without changing the units used by layouts.
+    css: {
+      postcss: {
+        plugins: [{
+          postcssPlugin: "watchman-font-size",
+          // Scale explicit sizes after Tailwind generates its utilities.
+          // Inherited, em and percentage sizes already follow the parent.
+          // Topic: watchman font sizing
+          Declaration: {
+            "font-size": (declaration) => {
+              const size = declaration.value;
+              if (/^(?:\d*\.)?\d+(?:px|rem)$|^var\(--text-[\w-]+\)$/.test(size)) {
+                declaration.value = `calc(${size} * var(--watchman-font-scale, 1.2))`;
+              }
+            },
+          },
+        }],
+      },
+    },
     clearScreen: false,
     build: {
       rollupOptions: {
@@ -32,6 +51,8 @@ export default defineConfig(async ({ mode }) => {
           quickComposer: "quick-composer.html",
           game: "game.html",
           minibar: "minibar.html",
+          browserTooltip: "src/features/browser/tooltip.html",
+          browserNotices: "src/app/shell/notices.html",
         },
       },
     },

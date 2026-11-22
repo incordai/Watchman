@@ -12,11 +12,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // Only the edges are stood in for: the computer's file dialog, the app's file
 // commands, and the model. The page, its composer and its prompt are real.
 const FILE = { path: "C:/notes/plan.txt", name: "plan.txt", size: 18, isDir: false };
+const SCREENSHOT = { path: "C:/stage/Browser screenshot.png", name: "Browser screenshot.png", size: 18, isDir: false };
 const FILE_TEXT = "Step one: ship it.";
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(async () => [FILE.path]) }));
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: vi.fn(async (command: string) => {
-    if (command === "inspect_paths") return [FILE];
+  invoke: vi.fn(async (command: string, args?: { paths: string[] }) => {
+    if (command === "inspect_paths") return args?.paths.includes(SCREENSHOT.path) ? [SCREENSHOT] : [FILE];
+    if (command === "read_file_base64") return "cG5n";
     if (command === "read_text_file") return FILE_TEXT;
     if (command === "chat_workspace_dir") return "C:/chat";
     return null;
@@ -38,6 +40,8 @@ vi.mock("../../../integrations/harness/core/registry", async (real) => ({
 const { ChatView } = await import("./ChatView");
 const { chatStore } = await import("../model/chatStore");
 const { runHarnessTextPrompt } = await import("../../../integrations/harness/core/registry");
+const { requestAddToChat } = await import("../../sessions/model/quoteDraft");
+const { newBrowserFile } = await import("../../workspace/model/layout");
 
 let host: HTMLDivElement;
 let root: Root;
@@ -67,6 +71,29 @@ const button = (label: string) =>
   );
 
 describe("files in the chat", () => {
+  // Page captures return from the right Browser tab to the standalone Chat draft.
+  it("attaches only a screenshot from this Chat page and leaves it unsent", async () => {
+    const onLeave = vi.fn();
+    const tab = newBrowserFile("https://example.test", "~");
+    const browserBar = {
+      active: tab.id,
+      tabs: [tab],
+      onSelect: vi.fn(),
+      onClose: vi.fn(),
+      onLeave,
+    };
+    await act(async () => root.render(createElement(ChatView, { besideRail: true, onClose: () => {}, browserBar })));
+    act(() => requestAddToChat("", "plain", [SCREENSHOT.path], { browserTabId: "session-browser" }));
+    await settle();
+    expect(onLeave).not.toHaveBeenCalled();
+    act(() => requestAddToChat("", "plain", [SCREENSHOT.path], { browserTabId: tab.id }));
+    await settle();
+    expect(onLeave).toHaveBeenCalledOnce();
+    expect(host.querySelector("[data-composer]")?.innerHTML).toContain(SCREENSHOT.name);
+    expect(chatStore().load().chats).toEqual([]);
+    expect(vi.mocked(runHarnessTextPrompt)).not.toHaveBeenCalled();
+  });
+
   it("adds a file from the +, and the model reads its text with the message", async () => {
     act(() => root.render(createElement(ChatView, { besideRail: true, onClose: () => {} })));
     await settle();

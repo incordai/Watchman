@@ -33,7 +33,8 @@ const invoke = vi.hoisted(() =>
     if (command === "notification_permission") return "granted";
   }),
 );
-vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+// Not a Tauri window: the toasts render in the page, not as native notices (`useNativeNotices.ts`).
+vi.mock("@tauri-apps/api/core", () => ({ invoke, isTauri: () => false }));
 vi.mock("../../core/child", async (importOriginal) => {
   const actual = await importOriginal<typeof ChildModule>();
   return {

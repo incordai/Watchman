@@ -78,7 +78,7 @@ export function ReminderNotices({
     (reminder) => !closed.reminders.has(reminderKey(reminder)),
   );
   const visible = showError || showReminders;
-  // In the app's one stack of notices, near its top (`app/shell/noticeLayer.ts`).
+  // Due reminders share the floating stack with other notices.
   const layer = useNoticeLayer();
   if (!visible || !layer) return null;
   const snoozing =
@@ -98,7 +98,7 @@ export function ReminderNotices({
           <section
             data-notice
             aria-label="Due reminders"
-            className="pointer-events-auto overflow-hidden rounded-xl border border-content/15 bg-background-base/95 text-content shadow-xl backdrop-blur-xl"
+            className="liquid-glass pointer-events-auto overflow-hidden rounded-xl text-content"
           >
             <div className="flex items-center gap-2 border-b border-stroke px-3 py-2.5">
               <Clock className="size-3.5 text-amber-400" strokeWidth={1.75} />

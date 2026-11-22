@@ -59,7 +59,7 @@ import {
   type ChatThread,
 } from "../model/chatStore";
 import { explainBlock } from "../../explain/model/explainTool";
-import { acknowledgeQuoteRequest, type QuoteRequest } from "../../sessions/model/quoteDraft";
+import { ADD_TO_CHAT_EVENT, acknowledgeQuoteRequest, type AddToChatRequest, type QuoteRequest } from "../../sessions/model/quoteDraft";
 import { ProxyChat } from "../../automations/ui/builtin/ConsoleChat";
 import { TeamChat } from "./TeamChat";
 import { ProfileCard } from "../../profile/ui/ProfileForm";
@@ -139,7 +139,8 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
   // A browser page open on the top bar takes the conversation's place, right of
   // the list; the list stays (`chatTopBar.ts` ChatBrowserPage).
   const browserPage = useContext(ChatBrowserPage);
-  const browsing = useContext(ChatBrowserBar)?.active != null;
+  const browserBar = useContext(ChatBrowserBar);
+  const browsing = browserBar?.active != null;
   const [memoryChats, setMemoryChats] = useState<MemoryChat[]>([]);
   const [busy, setBusy] = useState(false);
   // Every notice goes to a notification card, never into the chat window
@@ -158,6 +159,22 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
   };
   const abort = useRef<AbortController | null>(null);
   const [target, setTargetState] = useState<ChatTarget>(rememberedTarget);
+  // Screenshots from a Browser on this page go to this composer. Return to
+  // it so the owner can add a caption and decide when to send the image.
+  useEffect(() => {
+    if (!scope.chatWindow || !browserBar) return;
+    const attachScreenshot = (event: Event) => {
+      const request = (event as CustomEvent<AddToChatRequest>).detail;
+      if (!request?.imagePaths?.length || !browserBar.tabs.some((tab) => tab.id === request.browserTabId)) return;
+      if (browserBar.active === request.browserTabId) browserBar.onLeave();
+      rememberedTarget = null;
+      setTargetState(null);
+      quoteId.current += 1;
+      setQuoteRequest({ id: quoteId.current, text: request.text, mode: request.mode, imagePaths: request.imagePaths });
+    };
+    window.addEventListener(ADD_TO_CHAT_EVENT, attachScreenshot);
+    return () => window.removeEventListener(ADD_TO_CHAT_EVENT, attachScreenshot);
+  }, [browserBar, scope.chatWindow]);
   /** Shows `next` (null: the chat), leaving the tabs as they are. */
   const showTarget = (next: ChatTarget) => {
     rememberedTarget = next;

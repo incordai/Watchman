@@ -21,6 +21,7 @@ import {
 } from "../settings/model/appearance";
 import { QuickGitPopup } from "./ui/QuickGitPopup";
 import { QuickComposer } from "./ui/QuickComposer";
+import { applyFontSize, watchFontSize } from "../settings/model/fontScale";
 import "../../styles/index.css";
 
 /**
@@ -29,6 +30,8 @@ import "../../styles/index.css";
  * theme may have changed in a workspace window since.
  */
 function applyAppearance() {
+  // Re-read the preference whenever the quick composer shows.
+  applyFontSize();
   document.documentElement.classList.toggle("is-mac", IS_MAC);
   applyAccentColor(loadAccentColor());
   applyThemeTint(loadThemeHue(), loadThemeSaturation());
@@ -42,6 +45,7 @@ function applyAppearance() {
 }
 
 applyAppearance();
+watchFontSize();
 installNativeContextMenuGuard();
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(

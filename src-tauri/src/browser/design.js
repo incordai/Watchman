@@ -60,6 +60,27 @@
   var round = Math.round;
   var isFiniteNumber = Number.isFinite;
 
+  // A native webview picture leaves out the mouse. Keep its last trusted page
+  // position, and let a shortcut capture while the user points at the issue.
+  // Topic: browser screenshots
+  var screenshotPointer = null;
+  var screenshotRequested = false;
+  if (!SHOW_BAR) {
+    window.addEventListener("pointermove", function (event) {
+      if (event.isTrusted && event.pointerType === "mouse") {
+        screenshotPointer = { x: event.clientX, y: event.clientY };
+      }
+    }, { capture: true, passive: true });
+    window.addEventListener("keydown", function (event) {
+      if (event.isTrusted && event.altKey && event.shiftKey && !event.ctrlKey &&
+          !event.metaKey && event.code === "KeyS" && !event.repeat) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        screenshotRequested = true;
+      }
+    }, true);
+  }
+
   function whole(value) {
     var n = round(value);
     return isFiniteNumber(n) ? n : 0;
@@ -768,6 +789,20 @@
         var json = pending;
         pending = null;
         return json;
+      },
+      // The existing trusted pull path drains a real shortcut; page scripts
+      // can read this state but have no setter or IPC to request a capture.
+      takeScreenshotRequest: function () {
+        var requested = screenshotRequested;
+        screenshotRequested = false;
+        return requested;
+      },
+      screenshotPointer: function () {
+        if (!screenshotPointer || window.innerWidth <= 0 || window.innerHeight <= 0) return null;
+        return {
+          x: screenshotPointer.x / window.innerWidth,
+          y: screenshotPointer.y / window.innerHeight
+        };
       },
       // Only show or hide the picker and its overlay: a pick still needs a
       // trusted click, so page code calling these gains nothing.

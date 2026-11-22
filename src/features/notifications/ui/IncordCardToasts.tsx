@@ -30,10 +30,6 @@ const BACKSTOP_MS = 30_000;
 const CARD_BURST_MS = 400;
 /** The proxy's latest replies kept on screen; older ones drop off. */
 const REPLIES_SHOWN = 3;
-/** Cards waiting behind the front one that peek out above it; the rest are only counted. */
-const PEEK_LAYERS = 2;
-/** How much narrower each card further back is, on each side. */
-const PEEK_INSET_PX = 10;
 /** While a card is minimized, how often its chip counts down and re-checks its deadline. */
 const MINIMIZED_CLOCK_MS = 1000;
 /** Minimized notifications shown as their own chips in the footer; the rest share one "+N" chip. */
@@ -174,11 +170,9 @@ export function IncordCardToasts({
         Number(cardMove(a, watching(a)) === "proxy") - Number(cardMove(b, watching(b)) === "proxy") ||
         a.createdAt - b.createdAt,
     );
-  // One card in front, at full size; the ones waiting behind it peek out above it as edges.
-  // A minimized card leaves the pile for its own chip in the footer.
+  // A minimized card leaves the shared stack for its own chip in the footer.
   const onScreen = visible.filter((card) => !tucked.has(card.token));
-  const front = onScreen[0];
-  const behind = onScreen.slice(1, 1 + PEEK_LAYERS);
+  const spokenCard = onScreen[0];
   const tuckedCards = visible.filter((card) => tucked.has(card.token));
   const shownReplies = replies.filter((reply) => !tucked.has(reply.id));
   const tuckedReplies = replies.filter((reply) => tucked.has(reply.id));
@@ -215,7 +209,7 @@ export function IncordCardToasts({
         subjectFor(card.project),
       );
     }
-    if (front) void readCardAloud(front).catch(() => undefined);
+    if (spokenCard) void readCardAloud(spokenCard).catch(() => undefined);
   }, [ownerTokens]);
 
   // A minimized card is not on screen to notice its own deadline, so its chip keeps the time.
@@ -227,7 +221,7 @@ export function IncordCardToasts({
     return () => window.clearInterval(timer);
   }, [anyTucked]);
 
-  // In the app's one stack of notices, nearest the corner (`app/shell/noticeLayer.ts`).
+  // All pending decisions participate in the shared stack, alongside other notices.
   const layer = useNoticeLayer();
   if ((visible.length === 0 && replies.length === 0) || !layer) return null;
 
@@ -269,7 +263,7 @@ export function IncordCardToasts({
   return (
     <>
       {footerSlot && chipRow ? createPortal(chipRow, footerSlot) : null}
-      {front || shownReplies.length > 0 || (!footerSlot && chipRow)
+      {onScreen.length > 0 || shownReplies.length > 0 || (!footerSlot && chipRow)
         ? createPortal(
             <div {...noticeGroup("decision")}>
               {shownReplies.map((reply) => (
@@ -297,36 +291,23 @@ export function IncordCardToasts({
                   </div>
                 </article>
               ))}
-              {front ? (
-                <div className="flex shrink-0 flex-col">
-                  {behind.map((card, index) => (
-                    <div
-                      key={card.token}
-                      aria-hidden
-                      className="liquid-glass-edge h-1.5 shrink-0 rounded-t-2xl border-b-0"
-                      style={{ marginInline: (behind.length - index) * PEEK_INSET_PX }}
-                    />
-                  ))}
-                  <DecisionCard
-                    key={front.token}
-                    card={front}
-                    origin={originOf(front)}
-                    proxyWatching={watching(front)}
-                    className="pointer-events-auto"
-                    onDone={() => {
-                      hide(front.token);
-                      loadCards();
-                    }}
-                    onExpired={() => hide(front.token)}
-                    onMinimize={() => tuck(front.token)}
-                  />
-                </div>
-              ) : null}
-              {onScreen.length > 1 ? (
-                <span className="pointer-events-auto shrink-0 self-end rounded-md bg-content/10 px-2 py-1 text-[11px] text-content/60 backdrop-blur-xl">
-                  {onScreen.length - 1} more waiting
-                </span>
-              ) : null}
+              {/* When a fetch brings several decisions at once, the stack sees
+                  them oldest first, regardless of the proxy's speech priority. */}
+              {onScreen.sort((a, b) => a.createdAt - b.createdAt).map((card) => (
+                <DecisionCard
+                  key={card.token}
+                  card={card}
+                  origin={originOf(card)}
+                  proxyWatching={watching(card)}
+                  className="pointer-events-auto"
+                  onDone={() => {
+                    hide(card.token);
+                    loadCards();
+                  }}
+                  onExpired={() => hide(card.token)}
+                  onMinimize={() => tuck(card.token)}
+                />
+              ))}
               {/* No footer on this page: the minimized chips wait under the pile instead. */}
               {footerSlot ? null : chipRow}
             </div>,

@@ -6,6 +6,11 @@
    rebuild and pulls in classes the app no longer uses. */
 @source not "../../.claude";
 
+/* Text without an explicit size starts at the same scale as utilities. */
+body {
+  font-size: 1rem;
+}
+
 @custom-variant dark (&:where(html:not(.theme-light), html:not(.theme-light) *));
 
 /* The default `:is(:where(.group):focus-within *)` hides `.group` from the
@@ -240,6 +245,9 @@
 
 html {
   color-scheme: dark;
+  /* The screenshot cursor needs contrast against either light or dark pages. */
+  --capture-pointer-fill: #141414;
+  --capture-pointer-outline: #fff;
 }
 
 ::selection {
@@ -2602,6 +2610,21 @@ header[data-tauri-drag-region] button {
 
 .approval-toast {
   animation: approval-toast-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Reserve Browser room only while the stack has a card or a minimized chip. */
+.notice-stack:not(:has([data-notice-group])) {
+  display: none;
+}
+
+/* Each card keeps its full height when the list scrolls. Covered cards leave
+   the layout and accessibility tree while their contents stay mounted. */
+[data-notice-list] > [data-notice-group] > [data-notice] {
+  flex-shrink: 0;
+}
+
+[data-notice-list] > [data-notice-group] > [data-notice][hidden] {
+  display: none;
 }
 
 /* Liquid glass for popups and notifications (the owner's Liquid-Glass.md,

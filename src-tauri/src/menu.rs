@@ -141,6 +141,14 @@ pub fn dispatch(app: &AppHandle, id: &str) {
                 crate::minibar::minimize_requested(app, window.label());
             }
         }
+        // A screenshot belongs to the workspace in front. A minibar or
+        // another auxiliary window must never capture a hidden workspace.
+        crate::browser::SCREENSHOT_SHORTCUT_EVENT => {
+            let windows = crate::window::workspace_windows(app);
+            if let Some(window) = windows.iter().find(|window| window.is_focused().unwrap_or(false)) {
+                let _ = app.emit_to(window.label(), id, ());
+            }
+        }
         "new_tab" | "close_tab" | "close_other_tabs" | "next_tab" | "prev_tab" | "back_tab"
         | "forward_tab" | "split_right" | "split_down" | "focus_left" | "focus_right"
         | "focus_up" | "focus_down" | "sidebar_opacity" | "open_project" | "go_to_file"
@@ -449,11 +457,17 @@ fn build(
     )?;
 
     let open_browser = MenuItemBuilder::with_id("open_browser", "Open Browser…").build(app)?;
+    // Use the macOS menu accelerator even when a Browser child webview has focus.
+    let browser_screenshot =
+        MenuItemBuilder::with_id(crate::browser::SCREENSHOT_SHORTCUT_EVENT, "Attach Browser Screenshot")
+            .accelerator("Alt+Shift+S")
+            .build(app)?;
     let new_agent_terminal =
         MenuItemBuilder::with_id("new_agent_terminal", "New Agent Terminal…").build(app)?;
     let file = SubmenuBuilder::with_id(app, "file", "File")
         .item(&new_window)
         .item(&open_browser)
+        .item(&browser_screenshot)
         .item(&open_project)
         .item(&open_search)
         .item(&go_to_file)

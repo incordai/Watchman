@@ -70,6 +70,25 @@ describe("overlayCovers", () => {
     expect(overlayCovers(document, host, view)).toBe(false);
   });
 
+  it("keeps the Browser's full bounds while a toast has a native popup", () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const stack = document.body.appendChild(at(document.createElement("div"), 450, 400, 150, 100));
+    stack.setAttribute("data-notice-stack", "");
+    const toast = stack.appendChild(document.createElement("article"));
+    toast.setAttribute("data-notice-tone", "info");
+    document.elementFromPoint = (x, y) => x > 450 && y > 400 ? toast : host;
+
+    expect(pageRoom(document, host, view)?.bottom).toBeGreaterThan(0);
+    stack.setAttribute("data-native-notices", "pending");
+    expect(pageRoom(document, host, view)).toEqual({ left: 0, top: 0, right: 0, bottom: 0 });
+    stack.setAttribute("data-native-notices", "shown");
+    expect(pageRoom(document, host, view)).toEqual({ left: 0, top: 0, right: 0, bottom: 0 });
+
+    const modal = document.body.appendChild(at(document.createElement("div"), 125, 125, 200, 200));
+    modal.setAttribute("aria-modal", "true");
+    expect(pageRoom(document, host, view)).toBeNull();
+  });
+
   it("treats only shared area as overlap", () => {
     expect(boxesOverlap(view, { left: 0, top: 0, right: 101, bottom: 101 })).toBe(true);
     expect(boxesOverlap(view, { left: 0, top: 0, right: 100, bottom: 100 })).toBe(false);
@@ -139,6 +158,27 @@ describe("the page keeps clear of what is drawn over it", () => {
     const view2 = host();
     overlay("data-notice-tone", "error", 480, 580, 408, 110);
     expect(pageRoom(document, view2, view)).toEqual({ left: 0, top: 0, right: 0, bottom: 128 });
+  });
+
+  // BrowserTabView passes getBoundingClientRect(), whose edges are getters.
+  it("preserves the four edges of a real DOMRect when an overlay opens", () => {
+    const browser = host();
+    overlay("data-notice-stack", "", 480, 580, 408, 110);
+    expect(pageRoom(document, browser, new DOMRect(100, 100, 800, 600))).toEqual({
+      left: 0, top: 0, right: 0, bottom: 128,
+    });
+  });
+
+  // Use the clipped area occupied by the stack, including unmarked cards.
+  it("keeps the page clear of the visible notice stack and restores it on close", () => {
+    const browser = host();
+    const stack = overlay("data-notice-stack", "", 480, 580, 408, 110);
+    const clipped = document.createElement("div");
+    clipped.setAttribute("data-notice-tone", "error");
+    stack.append(at(clipped, 480, 400, 408, 80));
+    expect(pageRoom(document, browser, view)).toEqual({ left: 0, top: 0, right: 0, bottom: 128 });
+    stack.remove();
+    expect(pageRoom(document, browser, view)).toEqual({ left: 0, top: 0, right: 0, bottom: 0 });
   });
 
   it("narrows the page beside a tall stack, which costs it less", () => {
