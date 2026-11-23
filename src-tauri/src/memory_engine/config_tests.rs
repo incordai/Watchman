@@ -536,6 +536,47 @@ fn the_agent_fallback_order_and_model_lists_reach_the_engine() {
     }
 }
 
+/// THE ORCHESTRATOR'S MODEL TABLE REACHES THE ENGINE WHOLE (the owner, 2026-11-23: every task to the cheapest model that can do
+/// it). The engine reads `model_ratings` and `model_prices` as top-level keys of the setup file (`orchestration::model_table::
+/// Seed`). Fails if either block does not reach it as the file has it; the bars do not rise from simple to hard; the
+/// benchmark's service has no https address; a seeded model has no agent, spec, model, slug, index, effort, source or date;
+/// a tiered model has no price in `model_prices` (the table takes every price from there, never from its own rows); or a
+/// model of a tiered fallback list (`agent_fallback.models`) is not seeded, so the planner could not rate it.
+#[test]
+fn the_orchestrators_model_table_reaches_the_engine_whole() {
+    let cfg = EngineConfig::load(None, &machine()).unwrap();
+    let ratings = &cfg.setup_sources["model_ratings"];
+    let prices = &cfg.setup_sources["model_prices"];
+    assert_eq!(ratings, &cfg.watchman["model_ratings"]);
+    assert_eq!(prices, &cfg.watchman["model_prices"]);
+    let bar = |k: &str| ratings["bars"][k].as_f64().unwrap_or_else(|| panic!("bars.{k}"));
+    assert!(bar("simple") < bar("standard") && bar("standard") < bar("hard"), "{}", ratings["bars"]);
+    let service = ratings["benchmark"]["service"].as_str().expect("benchmark.service");
+    assert!(cfg.setup_sources["services"][service].as_str().is_some_and(|a| a.starts_with("https://")), "services.{service}");
+    assert!(ratings.get("refresh_days").and_then(|d| d.as_u64()).is_some_and(|d| d > 0));
+    let rows = ratings["models"].as_array().expect("models");
+    for row in rows {
+        for k in ["agent", "spec", "model", "slug", "effort", "source", "date"] {
+            assert!(row[k].as_str().is_some_and(|v| !v.is_empty()), "{k}: {row}");
+        }
+        assert!(row["index"].as_f64().is_some(), "{row}");
+        let tier = row["tier"].as_str().unwrap_or("");
+        assert!(["", "strong", "middle", "small"].contains(&tier), "{row}");
+        let (agent, model) = (row["agent"].as_str().unwrap(), row["model"].as_str().unwrap());
+        assert!(prices[agent]["models"][model].as_array().is_some_and(|p| !p.is_empty()), "no price for {agent} {model}");
+        assert!(prices[agent]["source"].as_str().is_some_and(|s| s.starts_with("https://")) && prices[agent]["read"].as_str().is_some(), "{agent}");
+    }
+    for (agent, specs) in cfg.watchman["agent_fallback"]["models"].as_object().unwrap() {
+        let specs = specs.as_array().unwrap();
+        if specs.len() != 3 {
+            continue; // not tiered: Copilot's one `auto`, its own choice, is unrated by design
+        }
+        for spec in specs.iter().filter_map(|s| s.as_str()) {
+            assert!(rows.iter().any(|r| r["agent"] == *agent && r["spec"] == spec), "{agent} {spec} is not seeded");
+        }
+    }
+}
+
 /// THE GITHUB APP'S PUBLIC IDS REACH THE ENGINE (the owner, 2026-11-18: a user who downloads the app only clicks
 /// Connect GitHub). The engine reads `github` as a top-level key of the setup file
 /// (`providers::setup_sources::GithubDefaults`): the app's client id and slug, as the file has them. Fails if the

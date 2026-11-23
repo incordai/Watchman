@@ -40,7 +40,7 @@
     "push_contact": "mailto:owner@incord.ai"
   },
   "services": {
-    "$comment": "The public services the engine reaches, by id, each a base address with no closing slash (the owner, 2026-11-05: no address is written into the engine's code; 2026-11-18: research and the GitHub client moved here). The engine reads them from the setup file (`providers::setup_sources::service`); only each service's own paths stay in its code, and a call whose address is missing here is refused naming it (research/services.rs lists every id). `github_api`: GitHub's REST API; `github`: its site (sign-in, git, the app's install page, links); `huggingface`, `semantic_scholar_api` / `semantic_scholar`, `openalex`, `arxiv`, `crates_io`, `npm_registry` / `npm`, `pypi`: the public APIs and links of research; `perplexity`, `exa`, `google_search`, `brave_search`, `tavily`, `serpapi`, `jina_search`: the paid web searches the owner may choose; `reddit`, `youtube`, `hacker_news_search` / `hacker_news`, `polymarket_api` / `polymarket`: the discussion and market sources; `duckduckgo`, `bing`: the free web search; `mail_tm`: the internet mailbox service an agent's email.new {\"via\":\"internet\"} uses by default, and `resend`: Resend's API, the one the owner may choose instead (Watchman reads both, src-tauri/src/agent_email; the engine does not).",
+    "$comment": "The public services the engine reaches, by id, each a base address with no closing slash (the owner, 2026-11-05: no address is written into the engine's code; 2026-11-18: research and the GitHub client moved here). The engine reads them from the setup file (`providers::setup_sources::service`); only each service's own paths stay in its code, and a call whose address is missing here is refused naming it (research/services.rs lists every id). `github_api`: GitHub's REST API; `github`: its site (sign-in, git, the app's install page, links); `huggingface`, `semantic_scholar_api` / `semantic_scholar`, `openalex`, `arxiv`, `crates_io`, `npm_registry` / `npm`, `pypi`: the public APIs and links of research; `perplexity`, `exa`, `google_search`, `brave_search`, `tavily`, `serpapi`, `jina_search`: the paid web searches the owner may choose; `reddit`, `youtube`, `hacker_news_search` / `hacker_news`, `polymarket_api` / `polymarket`: the discussion and market sources; `duckduckgo`, `bing`: the free web search; `mail_tm`: the internet mailbox service an agent's email.new {\"via\":\"internet\"} uses by default, and `resend`: Resend's API, the one the owner may choose instead (Watchman reads both, src-tauri/src/agent_email; the engine does not); `artificial_analysis`: the benchmark the orchestrator's model table is refreshed from (`watchman.model_ratings`, the engine's orchestration/model_table_job.rs).",
     "github_api": "https://api.github.com",
     "github": "https://github.com",
     "huggingface": "https://huggingface.co",
@@ -68,7 +68,8 @@
     "duckduckgo": "https://html.duckduckgo.com",
     "bing": "https://www.bing.com",
     "mail_tm": "https://api.mail.tm",
-    "resend": "https://api.resend.com"
+    "resend": "https://api.resend.com",
+    "artificial_analysis": "https://artificialanalysis.ai"
   },
   "model_base_url": "https://incord.ai/dl/models/",
   "models": [
@@ -385,8 +386,10 @@
       "app_slug": "incordai"
     },
     "model_prices": {
-      "$comment": "What a turn costs for an agent that reports tokens only (Codex, agy), at the provider's API list price per 1,000,000 tokens in USD (parity row 25, 2026-11-17: prices from this table, never in code; a turn whose model is not here shows no cost). Read by src/features/sessions/model/turnPrice.ts. A model is named by its id without the agent's prefix or agy's level suffix (-low, -high, ...). Each model has its prices as a list of periods, the first whose `until` (last day, UTC) has not passed applies, one with no `until` from then on. `input_counts_cache_reads`: the agent's input tokens include its cache reads (Codex), so they are taken out before the input price. `cache_write` is the price of writing to the cache where the provider charges for it (OpenAI's 30-minute write). Copied from the providers' own pages: Codex from https://developers.openai.com/api/docs/pricing (Standard tier, read 2026-11-17); agy from https://ai.google.dev/gemini-api/docs/pricing (Paid tier, read 2026-11-17; Gemini 3.1 Pro at its prompts-up-to-200k rate, Google names it gemini-3.1-pro-preview). Models those pages do not list (gpt-6.1-luna, gpt-6.2-luna on 2026-11-17) are left out until they do.",
+      "$comment": "What a turn costs for an agent that reports tokens only (Codex, agy), at the provider's API list price per 1,000,000 tokens in USD (parity row 25, 2026-11-17: prices from this table, never in code; a turn whose model is not here shows no cost). Read by src/features/sessions/model/turnPrice.ts. A model is named by its id without the agent's prefix or agy's level suffix (-low, -high, ...). Each model has its prices as a list of periods, the first whose `until` (last day, UTC) has not passed applies, one with no `until` from then on. `input_counts_cache_reads`: the agent's input tokens include its cache reads (Codex), so they are taken out before the input price. `cache_write` is the price of writing to the cache where the provider charges for it (OpenAI's 30-minute write). Copied from the providers' own pages: Codex from https://developers.openai.com/api/docs/pricing (Standard tier, read 2026-11-17); agy from https://ai.google.dev/gemini-api/docs/pricing (Paid tier, read 2026-11-17; Gemini 3.1 Pro at its prompts-up-to-200k rate, Google names it gemini-3.1-pro-preview). Models those pages do not list (gpt-6.1-luna, gpt-6.2-luna on 2026-11-17) are left out until they do. Claude's prices (2026-11-23) are from Anthropic's own model table (https://platform.claude.com/docs/en/about-claude/pricing): Claude reports each turn's cost itself, so they are here for the orchestrator's model table (`model_ratings`), which takes every price from this block and never writes one twice; Haiku 5.5's are for prompts up to 100K tokens ($0.50 / $2.50 beyond), and a cache price Anthropic's table does not state is left out. Gemini 4 Neon and Hydrogen were added 2026-11-23 from Google's page (Paid tier, Standard). Each agent's `source` and `read` say where and when its prices were read; the model table shows them with each price.",
       "codex": {
+        "source": "https://developers.openai.com/api/docs/pricing",
+        "read": "2026-11-17",
         "input_counts_cache_reads": true,
         "models": {
           "gpt-6.2-astra": [{ "input": 8, "cached_input": 0.4, "cache_write": 10, "output": 40 }],
@@ -402,8 +405,12 @@
         }
       },
       "antigravity": {
+        "source": "https://ai.google.dev/gemini-api/docs/pricing",
+        "read": "2026-11-23",
         "input_counts_cache_reads": false,
         "models": {
+          "gemini-4-neon": [{ "input": 3, "cached_input": 0.15, "output": 15 }],
+          "gemini-4-hydrogen": [{ "input": 1.5, "cached_input": 0.075, "output": 7.5 }],
           "gemini-3.8-flash": [
             { "until": "2026-12-31", "input": 0.75, "cached_input": 0.075, "output": 3.75 },
             { "input": 1.5, "cached_input": 0.15, "output": 7.5 }
@@ -411,7 +418,36 @@
           "gemini-3.5-flash-lite": [{ "input": 0.3, "cached_input": 0.03, "output": 2.5 }],
           "gemini-3.1-pro": [{ "input": 2, "cached_input": 0.2, "output": 12 }]
         }
+      },
+      "claude": {
+        "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+        "read": "2026-11-23",
+        "input_counts_cache_reads": false,
+        "models": {
+          "claude-opus-5-5": [{ "input": 4, "cached_input": 0.2, "output": 20 }],
+          "claude-sonnet-5-5": [{ "input": 2, "cached_input": 0.1, "output": 10 }],
+          "claude-haiku-5-5": [{ "input": 0.1, "output": 0.5 }]
+        }
       }
+    },
+    "model_ratings": {
+      "$comment": "THE ORCHESTRATOR'S MODEL TABLE, ITS SEED (the owner, 2026-11-23: the orchestrator picks, for every task it plans, the CHEAPEST model that can do it, mixing companies freely). The engine keeps the live table (`<incord home>/model-table.json`, orchestration/model_table.rs and model_table_job.rs), seeded from here, and keeps it current by itself: every `list_check_hours` it compares each CLI's live model list, adds a model the table lacks (unrated, judged by its family until rated), and reads the benchmark again when a list changed or the last reading is `refresh_days` old. `bars`: the benchmark index a model needs for a task the lead rates simple, standard or hard. `benchmark`: the Artificial Analysis Intelligence Index, read from `services.<service>` with the key saved as `key` in Settings > Research (never in this file). Each of `models` is one model: `agent`, `spec` as `agent_fallback` writes it, the `model` id it was rated as, its `tier` (strong, middle, small; empty where the owner's lists give it none), the benchmark's `slug`, its `index` at the `effort` it was measured (the best measured; a task needs that effort for the full index), and the `source` and `date` it was read. Prices are never here: each comes from `model_prices`. Values read 2026-11-23 from Artificial Analysis's own leaderboard data (Index v5); Gemini 3.8 Flash, which Artificial Analysis now lists as deprecated, from its model page. A value not found stays out and says so: none is guessed.",
+      "bars": { "simple": 40, "standard": 52, "hard": 58 },
+      "benchmark": { "service": "artificial_analysis", "name": "Artificial Analysis Intelligence Index", "key": "artificial_analysis" },
+      "refresh_days": 7,
+      "list_check_hours": 6,
+      "models": [
+        { "agent": "codex", "spec": "newest:astra", "model": "gpt-6.2-astra", "tier": "strong", "slug": "gpt-6-2-astra", "index": 62.1, "effort": "max", "source": "https://artificialanalysis.ai/leaderboards/models", "date": "2026-11-23" },
+        { "agent": "codex", "spec": "newest:sol", "model": "gpt-6.2-sol", "tier": "middle", "slug": "gpt-6-2-sol", "index": 57.3, "effort": "max", "source": "https://artificialanalysis.ai/leaderboards/models", "date": "2026-11-23" },
+        { "agent": "codex", "spec": "newest:terra", "model": "gpt-6.1-terra", "tier": "", "slug": "gpt-6-1-terra", "index": 51.3, "effort": "max", "source": "https://artificialanalysis.ai/leaderboards/models", "date": "2026-11-23" },
+        { "agent": "codex", "spec": "newest:luna", "model": "gpt-6-luna", "tier": "small", "slug": "gpt-6-luna", "index": 27.9, "effort": "max", "source": "https://artificialanalysis.ai/leaderboards/models", "date": "2026-11-23" },
+        { "agent": "antigravity", "spec": "top:neon", "model": "gemini-4-neon", "tier": "strong", "slug": "gemini-4-neon", "index": 61.4, "effort": "xhigh", "source": "https://artificialanalysis.ai/leaderboards/models", "date": "2026-11-23" },
+        { "agent": "antigravity", "spec": "top:hydrogen", "model": "gemini-4-hydrogen", "tier": "middle", "slug": "gemini-4-hydrogen", "index": 53.9, "effort": "xhigh", "source": "https://artificialanalysis.ai/leaderboards/models", "date": "2026-11-23" },
+        { "agent": "antigravity", "spec": "top:flash", "model": "gemini-3.8-flash", "tier": "small", "slug": "gemini-3-8-flash", "index": 31, "effort": "high", "source": "https://artificialanalysis.ai/models/gemini-3-8-flash", "date": "2026-11-23" },
+        { "agent": "claude", "spec": "opus", "model": "claude-opus-5-5", "tier": "strong", "slug": "claude-opus-5-5", "index": 59.1, "effort": "max", "source": "https://artificialanalysis.ai/leaderboards/models", "date": "2026-11-23" },
+        { "agent": "claude", "spec": "sonnet", "model": "claude-sonnet-5-5", "tier": "middle", "slug": "claude-sonnet-5-5", "index": 54.5, "effort": "max", "source": "https://artificialanalysis.ai/leaderboards/models", "date": "2026-11-23" },
+        { "agent": "claude", "spec": "haiku", "model": "claude-haiku-5-5", "tier": "small", "slug": "claude-haiku-5-5", "index": 36.5, "effort": "max", "source": "https://artificialanalysis.ai/leaderboards/models", "date": "2026-11-23" }
+      ]
     },
     "title_model_default": {
       "$comment": "What the session TITLE job runs on when the owner has chosen nothing (Settings > Providers > Background model, and a new Background jobs setup in Automations): the engine's own local model, on this machine (the owner, 2026-11-10: the title job only; commit messages, pull request text and worktree branch names stay on Automatic, each agent's own quick model). `harness` is the provider that serves it and `model` its catalogue id (src/features/sessions/model/models.ts). The owner's choice always wins. Every title tries this model first, however the last one went; where it is not downloaded, or cannot answer that one title, the title is written by the session's own agent on its model named in `fallback` (the owner, 2026-11-10: the cheapest of that agent) and the log line says so (src/integrations/harness/core/textHarness.ts). An agent `fallback` does not name runs its own quick model.",

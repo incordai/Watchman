@@ -403,6 +403,12 @@ fn resolve(raw: Raw, machine: &Machine) -> EngineConfig {
             // GitHub): `providers::setup_sources::GithubDefaults`, the engine's last default for the sign-in.
             // An empty object when the file names none, which leaves GitHub off until one is set.
             "github": raw.watchman.get("github").cloned().unwrap_or_else(|| serde_json::json!({})),
+            // The orchestrator's model table (the owner, 2026-11-23: every task to the cheapest model that can do it): its
+            // seed, bars and refresh schedule, and the list prices it takes every price from (the same table the turn
+            // prices read, never written twice); the engine's `orchestration::model_table::Seed`. Null when the file
+            // names none: then no task is priced.
+            "model_ratings": raw.watchman.get("model_ratings").cloned().unwrap_or(Value::Null),
+            "model_prices": raw.watchman.get("model_prices").cloned().unwrap_or(Value::Null),
         }),
         watchman: raw.watchman.clone(),
         env: raw

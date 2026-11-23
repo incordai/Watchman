@@ -370,11 +370,13 @@ mod tests {
     }
 
     /// Fails if the research keys Settings › Research saves (`research_engine.rs`)
-    /// stop being storable, or a source with no key, or another name, can be.
+    /// stop being storable, or a source with no key, or another name, can be. The
+    /// model benchmark's key (the orchestrator's model table) is kept the same way.
     #[test]
     fn research_sources_keep_their_two_keys_here() {
         assert_eq!(key_names("research-semantic-scholar").unwrap(), ["SEMANTIC_SCHOLAR_API_KEY"]);
         assert_eq!(key_names("research-openalex").unwrap(), ["OPENALEX_API_KEY"]);
+        assert_eq!(key_names("research-artificial-analysis").unwrap(), ["ARTIFICIAL_ANALYSIS_API_KEY"]);
         for keyless in ["research-arxiv", "research-npm", "research-github-repos", "research-nope"] {
             assert!(key_names(keyless).is_err(), "{keyless}");
         }

@@ -169,6 +169,63 @@ export type EngineProposal = {
   /** The engine's own task shape: read with `engineProposal.ts` `taskFromEngine`. */
   tasks?: unknown[];
   error?: string | null;
+  /** The settings the card was planned with: the catalog the engine rated, and the bars (`engineProposal.ts`). */
+  settings?: EngineRatedSettings;
+  /** The scores and prices that changed since the last plan, one line each. */
+  rating_changes?: string[];
+};
+
+/** The rated catalog and bars the engine gives a card (`model.rs` Settings): read by `engineProposal.ts` `ratedSettings`. */
+export type EngineRatedSettings = {
+  choices?: unknown[];
+  roles?: { builder?: unknown; reader?: unknown };
+  bars?: { simple?: number; standard?: number; hard?: number } | null;
+};
+
+/** One row of the engine's live model table (`model_table.rs` Row), as Settings › Orchestrator shows it. */
+export type EngineModelRow = {
+  agent: string;
+  spec: string;
+  model: string;
+  tier: string;
+  slug: string;
+  index: number | null;
+  effort: string | null;
+  index_source: string;
+  index_date: string;
+  price_in: number | null;
+  price_out: number | null;
+  price_source: string;
+  price_date: string;
+  origin: "seed" | "benchmark" | "listed";
+  owner: boolean;
+};
+
+/** The engine's live model table (`GET /v1/orch/models`, `model_table_job.rs` view). */
+export type EngineModelTable = {
+  bars: { simple: number; standard: number; hard: number } | null;
+  benchmark: string;
+  refresh_days: number;
+  key_saved: boolean;
+  key_hint: string | null;
+  refreshed_ms: number | null;
+  refresh_error: string | null;
+  refresh_note: string | null;
+  rows: EngineModelRow[];
+  changes: { at_ms: number; line: string }[];
+  problems: string[];
+};
+
+/** The owner's correction of one row (`model_table.rs` Correction): `null` clears a value, absent leaves it. */
+export type ModelCorrection = {
+  agent: string;
+  model: string;
+  index?: number | null;
+  effort?: string;
+  price_in?: number | null;
+  price_out?: number | null;
+  tier?: string;
+  clear?: boolean;
 };
 
 /** What the desktop tells the engine about itself when a run starts or resumes. */
@@ -267,7 +324,24 @@ export const orchEngine = {
     checkout_cwd?: string;
     /** The Drafting stage: a documents-only card (engine `plan.rs` DOCS_ONLY_RULE). */
     docs_only?: boolean;
-  }) => call<{ proposal_id: string; prompt: string; problems: string[] }>(ENGINE_API.orch.proposals, { body }),
+  }) =>
+    call<{ proposal_id: string; prompt: string; problems: string[]; settings?: EngineRatedSettings; rating_changes?: string[] }>(
+      ENGINE_API.orch.proposals,
+      { body },
+    ),
+
+  /** The live model table the planner prices tasks from (Settings › Orchestrator). */
+  modelTable: () => call<EngineModelTable>(ENGINE_API.orch.models),
+
+  /** The owner's correction of one row; the row after it. */
+  correctModel: (body: ModelCorrection) => call<{ row: EngineModelRow }>(ENGINE_API.orch.models, { body }),
+
+  /** Read the benchmark now; what came of it and the table after. */
+  refreshModels: () =>
+    call<{ outcome: { refreshed: boolean; why?: string; updated?: number; changed?: number }; table: EngineModelTable }>(
+      ENGINE_API.orch.modelsRefresh,
+      { method: "POST", timeoutMs: 120_000 },
+    ),
 
   respond: (
     proposalId: string,

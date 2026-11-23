@@ -5,8 +5,15 @@
 
 import { engineKnowsFolder } from "../../projects/model/engineProjects";
 import type { HarnessId } from "../../sessions/model/session";
-import type { OrchestrationProposal, ProposedTask } from "../model/orchestrationPlan";
-import { orchEngine, type EngineProposal, type OrchEngine } from "./orchEngine";
+import type {
+  Difficulty,
+  ModelRating,
+  OrchestrationChoice,
+  OrchestrationProposal,
+  OrchestrationSettings,
+  ProposedTask,
+} from "../model/orchestrationPlan";
+import { orchEngine, type EngineProposal, type EngineRatedSettings, type OrchEngine } from "./orchEngine";
 import { logOrchestration, proposalLine } from "./orchLog";
 
 /*
@@ -58,6 +65,60 @@ export function taskFromEngine(value: unknown): ProposedTask {
     dependsOn: list(t.depends_on ?? t.dependsOn),
     ...(typeof t.test === "string" && t.test ? { test: t.test } : {}),
     ...(typeof estimate === "number" && Number.isInteger(estimate) && estimate > 0 ? { estimate } : {}),
+    ...(DIFFICULTIES.includes(t.difficulty as Difficulty) ? { difficulty: t.difficulty as Difficulty } : {}),
+  };
+}
+
+const DIFFICULTIES: readonly Difficulty[] = ["simple", "standard", "hard"];
+
+/** A rating as the engine sends it (`model_table.rs` Rating, camel case), read field by field; undefined for none. */
+function ratingFrom(value: unknown): ModelRating | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const r = value as Record<string, unknown>;
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+  const text = (v: unknown) => (typeof v === "string" && v ? v : undefined);
+  const out: ModelRating = { basis: text(r.basis) ?? "unrated" };
+  for (const [key, value] of [
+    ["tier", text(r.tier)],
+    ["index", num(r.index)],
+    ["effort", text(r.effort)],
+    ["priceIn", num(r.priceIn)],
+    ["priceOut", num(r.priceOut)],
+    ["judgedFrom", text(r.judgedFrom)],
+    ["source", text(r.source)],
+    ["date", text(r.date)],
+  ] as const) {
+    if (value !== undefined) (out as Record<string, unknown>)[key] = value;
+  }
+  return out;
+}
+
+/**
+ * THE CARD'S CATALOG AS THE ENGINE RATED IT (the owner, 2026-11-23: every task to the cheapest model that can do it): each of
+ * `settings`' choices and roles takes the rating the engine gave the same harness and model, and the card takes the engine's
+ * bars. Watchman's own fields (names, roles' effort, the near-limit mark) stay as they were. A choice the engine rated not
+ * keeps none; with no engine settings (an older engine) the settings are returned as they were.
+ */
+export function ratedSettings(settings: OrchestrationSettings, engine: EngineRatedSettings | undefined): OrchestrationSettings {
+  if (!engine) return settings;
+  const rated = (engine.choices ?? []).filter((c): c is Record<string, unknown> => !!c && typeof c === "object");
+  const rate = (choice: OrchestrationChoice): OrchestrationChoice => {
+    const found = rated.find((c) => c.harness === choice.harness && c.model === choice.model);
+    const rating = ratingFrom(found?.rating);
+    const { rating: _old, ...rest } = choice;
+    return rating ? { ...rest, rating } : rest;
+  };
+  const bars = engine.bars;
+  const roles = settings.roles
+    ? Object.fromEntries(Object.entries(settings.roles).map(([role, choice]) => [role, choice ? rate(choice) : choice]))
+    : undefined;
+  return {
+    ...settings,
+    choices: settings.choices.map(rate),
+    ...(roles ? { roles } : {}),
+    ...(bars && typeof bars.simple === "number" && typeof bars.standard === "number" && typeof bars.hard === "number"
+      ? { bars: { simple: bars.simple, standard: bars.standard, hard: bars.hard } }
+      : {}),
   };
 }
 
@@ -85,8 +146,15 @@ export async function openEngineProposal(
   logOrchestration(
     proposalLine({ leadId: draft.leadId, proposalId: opened.proposal_id, author: { harness: draft.author.harness, model: draft.author.model } }),
   );
+  const changes = opened.rating_changes?.filter((line) => typeof line === "string" && line) ?? [];
   return {
-    proposal: { ...draft, engine: { proposalId: opened.proposal_id, project: draft.cwd } },
+    proposal: {
+      ...draft,
+      // The catalog as the engine rated it, and what changed in the model table since the last plan.
+      settings: ratedSettings(draft.settings, opened.settings),
+      ...(changes.length ? { ratingChanges: changes } : {}),
+      engine: { proposalId: opened.proposal_id, project: draft.cwd },
+    },
     prompt: opened.prompt,
     problems: opened.problems,
   };
@@ -97,6 +165,8 @@ export function proposalFromEngine(draft: OrchestrationProposal, card: EnginePro
   if (card.status === "ready")
     return {
       ...draft,
+      settings: ratedSettings(draft.settings, card.settings),
+      ...(card.rating_changes?.length ? { ratingChanges: card.rating_changes } : {}),
       title: card.title ?? draft.title,
       summary: card.summary ?? "",
       explanation: card.explanation || undefined,

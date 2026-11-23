@@ -24,7 +24,7 @@ export function ResearchKeys() {
   return (
     <Group
       title="Research keys"
-      description="Free keys for the paper sources coding agents search through Watchman. Each is kept in your system's credential store and sent only to its own service. GitHub repository search uses the GitHub connector picked under Accounts, for a higher limit."
+      description="Free keys for the paper sources coding agents search through Watchman, and for the model benchmark the orchestrator prices its tasks from. Each is kept in your system's credential store and sent only to its own service. GitHub repository search uses the GitHub connector picked under Accounts, for a higher limit."
     >
       {RESEARCH_KEY_SOURCES.map((source) => (
         <Fragment key={source.id}>

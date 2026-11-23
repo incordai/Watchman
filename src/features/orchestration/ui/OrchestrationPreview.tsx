@@ -15,8 +15,12 @@ import {
 import { HARNESS_TITLE, type Block } from "../../sessions/model/session";
 import {
   formatEstimate,
+  formatUsd,
   MAX_WORKERS,
+  planCost,
   planEstimate,
+  ratingLabel,
+  taskCost,
   type OrchestrationChoice,
   type ProposedTask,
 } from "../model/orchestrationPlan";
@@ -556,6 +560,21 @@ export function OrchestrationPreview({
                 </span>
               );
             })()}
+            {(() => {
+              // The plan's estimated cost (the owner, 2026-11-23): each module's estimate at its model's list price.
+              const { total, missing } = planCost(proposal.tasks, proposal.settings.choices);
+              if (!total) return null;
+              return (
+                <span
+                  className="shrink-0"
+                  data-orchestration-cost
+                  title="Estimated at each model's list price, three input tokens to one output; the real cost depends on the work"
+                >
+                  · about {formatUsd(total)}
+                  {missing ? ` + ${missing} not priced` : ""}
+                </span>
+              );
+            })()}
           </div>
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-0.5">
@@ -631,6 +650,17 @@ export function OrchestrationPreview({
           {proposal.explanation}
         </p>
       )}
+      {!planning && !!proposal.ratingChanges?.length && (
+        // The benchmark scores and prices that changed since the last plan (the owner, 2026-11-23: the card says which).
+        <div className="px-3 pb-2.5 text-[11.5px] leading-5 text-content/55" data-orchestration-rating-changes>
+          <span className="font-medium text-content/70">Changed since the last plan</span>
+          <ul className="list-disc pl-4">
+            {proposal.ratingChanges.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </div>
+      )}
       {proposal.status === "replaced" && (
         // Research more was pressed on it: the lead's newer card below took its place.
         <p className="px-3 pb-2.5 text-[12px] leading-5 text-content/50" data-orchestration-replaced>
@@ -658,6 +688,7 @@ export function OrchestrationPreview({
               taskModel?.harness === task.harness
                 ? modelEffortLabel(taskModel, task.modelSettings)
                 : undefined;
+            const cost = taskCost(task, proposal.settings.choices);
             return (
               <li key={task.id}>
                 <div className="flex min-h-9 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1 hover:bg-content/5">
@@ -683,6 +714,14 @@ export function OrchestrationPreview({
                       {task.title}
                     </span>
                   </button>
+                  {(task.difficulty || cost !== undefined) && (
+                    // How hard the lead rated it, and what it is estimated to cost (the owner, 2026-11-23).
+                    <span className="shrink-0 text-[11px] text-content/45" data-task-cost>
+                      {task.difficulty ?? ""}
+                      {task.difficulty && cost !== undefined ? " · " : ""}
+                      {cost !== undefined ? `~${formatUsd(cost)}` : ""}
+                    </span>
+                  )}
                   <div className="max-w-[60%] min-w-0">
                     {editable ? (
                       <AssignmentModel
@@ -749,6 +788,13 @@ export function OrchestrationPreview({
                       </p>
                     ) : null}
                     {task.estimate !== undefined ? <p>Estimate · about {formatEstimate(task.estimate)}</p> : null}
+                    {taskChoice?.rating ? (
+                      <p data-task-rating>
+                        Model · {ratingLabel(taskChoice.rating)}
+                        {taskChoice.rating.effort ? ` at ${taskChoice.rating.effort}` : ""}
+                        {taskChoice.nearLimit ? " · near its usage limit" : ""}
+                      </p>
+                    ) : null}
                     {!!task.dependsOn.length && (
                       <p>
                         After ·{" "}

@@ -17,7 +17,7 @@ vi.mock("../../settings/model/subagentLimit", async (importOriginal) => {
   return { ...real, fetchSubagentLimit: vi.fn(async () => real.SUBAGENT_LIMIT_DEFAULT) };
 });
 import { fetchSubagentLimit } from "../../settings/model/subagentLimit";
-import { discoverOrchestrationSettings } from "./orchestrationCatalog";
+import { discoverOrchestrationSettings, markNearLimit } from "./orchestrationCatalog";
 import {
   isHarnessAvailable,
   probeHarnessAvailability,
@@ -140,5 +140,24 @@ describe("the card carries the lead's own roles with their effort", () => {
     });
     expect(claudeLed.roles?.reader?.modelSettings).toEqual({ effort: "low" });
     localStorage.clear();
+  });
+});
+
+// The owner, 2026-11-23: never a provider near its usage limit. Fails if a model at the limit's edge is not marked (the
+// lead could give it a task), or one with room, or with no usage data, is marked and so never planned with.
+describe("a model near its usage limit is marked for the engine", () => {
+  it("marks a model with 1% or less left, and none with room or no reading", () => {
+    const left: Record<string, number | null> = { "codex:mid": 0.5, "claude:grand": 40, "antigravity:hydro": null, "codex:edge": 1 };
+    const marked = markNearLimit(
+      [
+        { harness: "codex" as const, model: "codex:mid", name: "Mid" },
+        { harness: "claude" as const, model: "claude:grand", name: "Grand" },
+        { harness: "antigravity" as const, model: "antigravity:hydro", name: "Hydro" },
+        { harness: "codex" as const, model: "codex:edge", name: "Edge" },
+      ],
+      (_harness, model) => left[model] ?? null,
+    );
+    expect(marked.map((c) => c.nearLimit === true)).toEqual([true, false, false, true]);
+    expect(marked[1]).toEqual({ harness: "claude", model: "claude:grand", name: "Grand" });
   });
 });

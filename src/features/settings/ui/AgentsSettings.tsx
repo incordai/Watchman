@@ -42,6 +42,7 @@ import {
 } from "../model/subagentLimit";
 import { Group, Row, Segmented, Select, Toggle } from "./settingsControls";
 import { OrchestratorRoles } from "./OrchestratorRolesSettings";
+import { ModelTableSettings } from "./ModelTableSettings";
 import { AgentModelsSettings } from "./AgentModelsSettings";
 import { SubagentSettings } from "./SubagentSettings";
 import { BtwSettings } from "./BtwSettings";
@@ -67,6 +68,7 @@ export function AgentsPage() {
       <CacheSetting />
       <AgentFlowSettings />
       <OrchestratorSetting />
+      <ModelTableSetting />
       {/* Every job's model, a tab per agent CLI as the orchestrator's (the owner, 2026-11-20). */}
       <AgentModelsSettings />
       <SubagentSettings />
@@ -314,6 +316,18 @@ function OrchestratorSetting() {
       description="The lead you pick plans the work with the memory engine, then hands each module to an agent of its own."
     >
       <OrchestratorRoles />
+    </Group>
+  );
+}
+
+/** The model table the orchestrator prices every task from (the owner, 2026-11-23), with the owner's corrections. */
+function ModelTableSetting() {
+  return (
+    <Group
+      title="Model prices and scores"
+      description="Every task goes to the cheapest model that can do it, from any company. The engine keeps this table current from the benchmark and the agents' own model lists."
+    >
+      <ModelTableSettings />
     </Group>
   );
 }
