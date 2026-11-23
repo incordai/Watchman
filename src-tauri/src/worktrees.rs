@@ -238,11 +238,17 @@ const WORKTREES_DIR: &str = ".incord/worktrees";
 /// once, so the worktrees inside the project are never a change git shows, a commit takes, or the engine's code index reads
 /// (it asks git what is ignored, `code_index/ignored.rs`). Called by `create` before the first worktree is added.
 fn keep_worktrees_out_of_git(main: &Path) -> Result<(), String> {
-    let common = git(main, &["rev-parse", "--git-common-dir"])?;
+    exclude_in_git(main, &format!("/{WORKTREES_DIR}/"), "Watchman's worktrees, inside the project (worktrees.rs)")
+}
+
+/// Adds `line` (a pattern, with `why` as its comment) to the repository's OWN exclude file (`.git/info/exclude` of the
+/// repository `dir` belongs to, shared by all its worktrees; never the project's `.gitignore`), once. Called by
+/// [`keep_worktrees_out_of_git`] and by `worktree_setup.rs` for a worker's `node_modules` link.
+pub(crate) fn exclude_in_git(dir: &Path, line: &str, why: &str) -> Result<(), String> {
+    let common = git(dir, &["rev-parse", "--git-common-dir"])?;
     let common = PathBuf::from(common.trim());
-    let common = if common.is_absolute() { common } else { main.join(common) };
+    let common = if common.is_absolute() { common } else { dir.join(common) };
     let exclude = common.join("info").join("exclude");
-    let line = format!("/{WORKTREES_DIR}/");
     let text = std::fs::read_to_string(&exclude).unwrap_or_default();
     if text.lines().any(|existing| existing.trim() == line) {
         return Ok(());
@@ -251,7 +257,7 @@ fn keep_worktrees_out_of_git(main: &Path) -> Result<(), String> {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let sep = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
-    std::fs::write(&exclude, format!("{text}{sep}# Watchman's worktrees, inside the project (worktrees.rs)\n{line}\n")).map_err(|e| e.to_string())
+    std::fs::write(&exclude, format!("{text}{sep}# {why}\n{line}\n")).map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]

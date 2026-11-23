@@ -439,9 +439,16 @@ fn link_installed_dependencies(root: &Path, worktree: &Path) -> Result<Dependenc
             return Ok(out);
         }
     }
-    // A `node_modules/` pattern matches a folder, and a symlink to one is not a folder to git: where the link shows as a change,
-    // it is taken out again rather than left for the worker to commit.
-    if !git(worktree, &["status", "--porcelain", "--", "node_modules"]).is_ok_and(|shown| shown.trim().is_empty()) {
+    // A `node_modules/` pattern matches a folder, and a symlink to one is not a folder to git (macOS and Linux; a Windows junction
+    // is one): the project already ignores the folder (checked above), so the link itself is added to the repository's own
+    // exclude file as `/node_modules`, which matches a link too (the owner's Mac, 2026-11-23: every worker checkout lost its
+    // packages on a project whose `.gitignore` says `node_modules/`). Only if it still shows as a change is it taken out again
+    // rather than left for the worker to commit.
+    let shown = |dir: &Path| git(dir, &["status", "--porcelain", "--", "node_modules"]).is_ok_and(|text| text.trim().is_empty());
+    if !shown(worktree) {
+        let _ = crate::worktrees::exclude_in_git(worktree, "/node_modules", "a worker's link to the main checkout's packages (worktree_setup.rs)");
+    }
+    if !shown(worktree) {
         let _ = std::fs::remove_dir(&target).or_else(|_| std::fs::remove_file(&target));
         out.linked.clear();
         out.reason = needs("git shows the link to node_modules as a change here");
