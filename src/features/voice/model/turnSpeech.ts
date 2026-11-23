@@ -3,7 +3,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import type { ApprovalDecision, HarnessEvent } from "../../../integrations/harness/core/types";
+import type { HarnessEvent } from "../../../integrations/harness/core/types";
+import { forgetApproval, resetVoiceDecisionsForTests } from "./voiceDecisions";
 import { announceWorkMoment, noteAgentEvent } from "./agentActivity";
 import { VERY_LONG_WORK_MS } from "./workGestures";
 import { isVoiceModeOpen, voiceModeSessionId } from "./notificationSpeech";
@@ -129,9 +130,10 @@ const isVoiceSession = (sessionId: string) => isVoiceModeOpen() && voiceModeSess
 
 /** An event of a session (useHarnessPipeline.ts). */
 export function observeTurnEvent(sessionId: string, event: HarnessEvent) {
+  // Any session's: a worker's approval read out in voice mode can be answered elsewhere too (a click, the proxy).
+  if (event.type === "approval.resolved") forgetApproval(sessionId, event.requestId);
   if (!isVoiceSession(sessionId)) return;
   noteAgentEvent(event);
-  if (event.type === "approval.resolved") forgetApproval(event.requestId);
   if (event.type === "message.delta") {
     feed(streamFor(sessionId), event.text);
     return;
@@ -369,33 +371,10 @@ export function failAside(threadId: string) {
 }
 
 /*
- * An approval said aloud can be answered aloud ("approve", "deny"): the newest
- * one offered, in voice mode's session. Only one the owner was told about: the
- * memory proxy may be deciding the rest.
+ * An approval said aloud can be answered aloud ("approve", "deny"): the newest decision offered, in any session or an
+ * Incord card (voiceDecisions.ts, where the offer is kept).
  */
-type Offer = { sessionId: string; requestId: number };
-let offered: Offer | null = null;
-let respond: ((sessionId: string, requestId: number, decision: ApprovalDecision) => void) | null = null;
-
-export function setApprovalResponder(next: typeof respond) {
-  respond = next;
-}
-export function offerApproval(sessionId: string, requestId: number) {
-  offered = { sessionId, requestId };
-}
-function forgetApproval(requestId: number) {
-  if (offered?.requestId === requestId) offered = null;
-}
-export const hasOfferedApproval = () => offered !== null;
-
-/** The spoken answer; false when there is nothing to answer, so the words are ordinary speech. */
-export function answerApprovalByVoice(decision: ApprovalDecision): boolean {
-  if (!offered || !respond) return false;
-  const { sessionId, requestId } = offered;
-  offered = null;
-  respond(sessionId, requestId, decision);
-  return true;
-}
+export { answerApprovalByVoice, hasOfferedApproval, offerApproval, setApprovalResponder } from "./voiceDecisions";
 
 export function resetTurnSpeechForTests() {
   streams.clear();
@@ -403,6 +382,5 @@ export function resetTurnSpeechForTests() {
   held = [];
   chatMode = false;
   chatSeen = "";
-  offered = null;
-  respond = null;
+  resetVoiceDecisionsForTests();
 }

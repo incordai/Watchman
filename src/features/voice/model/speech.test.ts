@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const synthesize = vi.fn<(text: string, voice: string, signal?: AbortSignal) => Promise<ArrayBuffer>>();
 /**
@@ -34,8 +34,18 @@ vi.mock("./engineSpeech", () => {
   };
 });
 
-import { isSpeaking, placeAfter, speak, speechChunks, stopSpeaking, subscribeSpeaking } from "./speech";
+const logged: string[] = [];
+vi.mock("../../../shared/appLog", () => ({ appLog: (event: string, detail: string) => logged.push(`${event} ${detail}`) }));
+
+import { isSpeaking, placeAfter, playPrepared, speak, speechChunks, stopSpeaking, subscribeSpeaking } from "./speech";
+import { subscribeSpeechOutcome, type SpeechOutcome } from "./speechOutcome";
 import { pcm16Samples } from "./pcm16";
+
+/**
+ * The audio output's clock and state, shared by every stand-in: speech.ts keeps the first output it made for the whole run.
+ * `resumes` says whether `resume()` gets it running.
+ */
+const clock = { now: 0, state: "running", resumes: true };
 
 /**
  * A WebAudio stand-in: records what was played; a sound ends when the test
@@ -45,13 +55,20 @@ import { pcm16Samples } from "./pcm16";
 const played: { bytes: number; end: () => void; at?: number; duration?: number; stopped?: boolean; source?: unknown }[] = [];
 function installAudio() {
   played.length = 0;
+  clock.now = 0;
+  clock.state = "running";
+  clock.resumes = true;
   class FakeContext {
-    state = "running";
+    get state() {
+      return clock.state;
+    }
     destination = {};
     createAnalyser() {
       return { fftSize: 512, connect: () => {}, getByteTimeDomainData: () => {} };
     }
-    currentTime = 0;
+    get currentTime() {
+      return clock.now;
+    }
     async decodeAudioData(wav: ArrayBuffer) {
       return { bytes: wav.byteLength };
     }
@@ -72,17 +89,23 @@ function installAudio() {
       };
       return source;
     }
-    async resume() {}
+    async resume() {
+      if (clock.resumes) clock.state = "running";
+    }
   }
   vi.stubGlobal("AudioContext", FakeContext);
   return played;
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+/** Waits (real time, at most a second) until `ready`: speech.ts looks at the audio clock every 20 ms or more. */
+async function waitFor(ready: () => boolean) {
+  for (let i = 0; i < 100 && !ready(); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+}
 
 class FakeUtterance {
   onend: (() => void) | null = null;
-  onerror: (() => void) | null = null;
+  onerror: ((event?: { error?: string }) => void) | null = null;
   voice: unknown = null;
   lang = "";
   constructor(public text: string) {}
@@ -118,6 +141,9 @@ describe("streamed speech", () => {
     const said = speak("One line here. Two line there.", { source: "engine", onPart: (part) => told.push(part) });
     await settle();
     await settle();
+    // SPEC CHANGED, 2026-11-23: the next line is made once the one before it starts playing (below).
+    clock.now = 0.05;
+    await waitFor(() => played.length === 3);
     expect(played.map((p) => p.at)).toEqual([0.05, 0.55, 0.8]);
     expect(played.map((p) => p.duration)).toEqual([0.5, 0.25, 1]);
     expect(told).toEqual(["One line here.", "Two line there."]);
@@ -239,5 +265,111 @@ describe("speak", () => {
     vi.stubGlobal("speechSynthesis", undefined);
     await expect(speak("Hello.")).resolves.toBeUndefined();
     expect(isSpeaking()).toBe(false);
+  });
+});
+
+/*
+ * THE NEXT SENTENCE ONLY WHEN THE LAST STARTS PLAYING (the owner's Mac, 2026-11-23: sentences piled up in the engine while
+ * an orchestration run shared the GPU, and a reply timed out after 30 s).
+ */
+describe("a reply of several sentences in the engine's voice", () => {
+  // Fails if the next sentence is asked of the engine before the one before it is heard.
+  it("asks for the next sentence only once the one before it has started playing", async () => {
+    installAudio();
+    streamed.mockReset().mockImplementation(() => [new Float32Array(24_000)]);
+    const said = speak("First sentence here. Second one there. Third and last.", { source: "engine" });
+    await settle();
+    await settle();
+    expect(streamed.mock.calls.map(([text]) => text)).toEqual(["First sentence here."]);
+    clock.now = 0.05;
+    await waitFor(() => streamed.mock.calls.length === 2);
+    expect(streamed.mock.calls.map(([text]) => text)).toEqual(["First sentence here.", "Second one there."]);
+    stopSpeaking();
+    await said;
+    streamed.mockReset().mockImplementation(() => null);
+  });
+});
+
+/*
+ * WHETHER AUDIO PLAYED (the owner's Mac, 2026-11-23: a greeting never heard, and nothing in watchman.log said whether it
+ * played). One `speech.audio` line per thing said: played, or the reason.
+ */
+describe("the log line for each thing said", () => {
+  const audioLines = () => logged.filter((line) => line.startsWith("speech.audio "));
+  const outcomes: SpeechOutcome[] = [];
+  const off = subscribeSpeechOutcome((outcome) => outcomes.push(outcome));
+  // Emptied before each: the tests above log their own lines.
+  beforeEach(() => {
+    logged.length = 0;
+    outcomes.length = 0;
+  });
+  afterAll(off);
+
+  it("says played when a line in the engine's voice played to its end", async () => {
+    installAudio();
+    streamed.mockReset().mockImplementation(() => [new Float32Array(2_400)]);
+    const said = speak("All done.", { source: "engine", what: "reply" });
+    await settle();
+    await settle();
+    clock.now = 1;
+    await said;
+    expect(audioLines()).toHaveLength(1);
+    expect(audioLines()[0]).toMatch(/^speech\.audio item=\d+ what=reply source=engine result=played chars=9$/);
+    expect(outcomes.map((o) => [o.what, o.result])).toEqual([["reply", "played"]]);
+    streamed.mockReset().mockImplementation(() => null);
+  });
+
+  // Fails if a suspended audio output swallows the words silently: they go to the system's voice, and the line says why.
+  it("names a suspended audio output, and the system's voice says the words instead", async () => {
+    installAudio();
+    const { spoken } = installSynth();
+    clock.state = "suspended";
+    clock.resumes = false;
+    streamed.mockReset().mockImplementation(() => [new Float32Array(2_400)]);
+    const said = speak("Hello there.", { source: "engine", what: "acknowledgement" });
+    await settle();
+    expect(streamed).not.toHaveBeenCalled();
+    expect(spoken.map((u) => u.text)).toEqual(["Hello there."]);
+    spoken[0]!.onend!();
+    await said;
+    expect(audioLines()).toHaveLength(1);
+    expect(audioLines()[0]).toMatch(/what=acknowledgement source=system result=played .*detail=engine: Error: the audio output is suspended/);
+    streamed.mockReset().mockImplementation(() => null);
+  });
+
+  it("names a system voice the system refused as blocked", async () => {
+    const { spoken } = installSynth();
+    const said = speak("Can you hear me?", { what: "reply" });
+    spoken[0]!.onerror!({ error: "not-allowed" });
+    await said;
+    expect(audioLines()[0]).toMatch(/what=reply source=system result=blocked .*detail=system voice: not-allowed/);
+    expect(outcomes.map((o) => o.result)).toEqual(["blocked"]);
+  });
+
+  it("names speech cut off by the owner as stopped, once", async () => {
+    const played = installAudio();
+    synthesize.mockReset().mockImplementation(async (text) => new ArrayBuffer(text.length));
+    const said = speak("A long reply. With more after it.", { source: "engine", what: "reply" });
+    await settle();
+    expect(played).toHaveLength(1);
+    stopSpeaking();
+    await said;
+    expect(audioLines()).toHaveLength(1);
+    expect(audioLines()[0]).toMatch(/result=stopped/);
+  });
+
+  it("names an engine failure with no other voice to say it", async () => {
+    installAudio();
+    synthesize.mockReset().mockRejectedValue(new Error("the memory engine didn't answer within 30 s"));
+    await speak("A notice.", { source: "engine", systemFallback: false, what: "approval" });
+    expect(audioLines()[0]).toMatch(/what=approval source=engine result=engine_failed .*30 s/);
+  });
+
+  it("names a prepared line the output would not play", async () => {
+    installAudio();
+    clock.state = "suspended";
+    clock.resumes = false;
+    await playPrepared({} as AudioBuffer, "acknowledgement");
+    expect(audioLines()[0]).toMatch(/what=acknowledgement source=engine result=suspended/);
   });
 });

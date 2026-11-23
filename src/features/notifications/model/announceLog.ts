@@ -42,7 +42,11 @@ export type AnnounceOutcome =
   /** Speech: the read-aloud setting for notifications is off. */
   | "speech_off"
   /** Speech: handed to the speaker (`readNotificationAloud`). */
-  | "spoke";
+  | "spoke"
+  /** Speech: hands-free voice mode is open, so it is said in voice mode's line whatever the switches say (2026-11-23). */
+  | "spoke_voice_mode"
+  /** Speech: it is voice mode's own session, which speaks for itself in voice mode's line. */
+  | "speech_voice_session";
 
 /** What the window and the settings were when it was decided. */
 export type AnnounceContext = {

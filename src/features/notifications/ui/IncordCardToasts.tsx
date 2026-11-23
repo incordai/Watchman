@@ -9,8 +9,10 @@ import { unlessServing } from "../../../platform/tauri/serving";
 import { noticeGroup, useNoticeLayer } from "../../../app/shell/noticeLayer";
 import { ENGINE_API } from "../../../config/engineApi";
 import { MEMORY_ENGINE_ORIGIN, record } from "../../memory/model/memoryEngine";
-import { fetchPendingCards, type OwnerCard } from "../../memory/model/ownerConsole";
-import { cardKind, cardMove, expiresIn, pastDeadline, timeLeftShare } from "../../memory/model/decisionCards";
+import { decideCard, fetchPendingCards, type OwnerCard } from "../../memory/model/ownerConsole";
+import { cardKind, cardMove, expiresIn, pastDeadline, PROXY_ASK, timeLeftShare } from "../../memory/model/decisionCards";
+import { clearError, reasonText, reportError } from "../model/errorNotices";
+import { forgetDecision } from "../../voice/model/voiceDecisions";
 import { fetchProxyConfig, proxyWatches, type ProxyConfig } from "../../memory/model/proxy";
 import { raisedByWatchman } from "../../memory/model/proxyReview";
 import { readCardAloud, readNotificationAloud } from "../../voice/model/notificationSpeech";
@@ -181,8 +183,9 @@ export function IncordCardToasts({
 
   const nowSecs = Math.floor(Date.now() / 1000);
   const hide = (token: string) => {
-    // Answered or closed: gone from the window and from any popup (`noticePlace.ts`).
+    // Answered or closed: gone from the window and from any popup (`noticePlace.ts`), and a spoken "approve" no longer reaches it.
     retireNotice(`card:${token}`);
+    forgetDecision(`card:${token}`);
     setHidden((prev) => new Set(prev).add(token));
   };
   const visible = cards
@@ -226,6 +229,34 @@ export function IncordCardToasts({
     };
   }, [loadCards]);
 
+  /**
+   * How a card is heard in hands-free voice mode (notificationSpeech.ts `readCardAloud`; the owner, 2026-11-23): one the
+   * proxy is still deciding gets the proxy's one line; a yes-or-no card that needs no PIN is answered by a spoken "approve"
+   * (approve) or "deny" (dismiss), as its buttons do. A choice card, the proxy's own question or a PIN card is answered on
+   * screen.
+   */
+  const cardVoice = (card: OwnerCard) => {
+    if (cardMove(card, watching(card)) === "proxy") return { proxyHandles: true };
+    if (card.questions.length > 0 || card.source === PROXY_ASK || card.pinRequired) return {};
+    return {
+      answer: (decision: "allow" | "deny") => {
+        decideCard(card.token, decision === "allow" ? "approve" : "dismiss").then(
+          () => {
+            clearError(`incord-card:decide:${card.token}`);
+            hide(card.token);
+            loadCards();
+          },
+          (reason: unknown) =>
+            reportError(`incord-card:decide:${card.token}`, `Couldn't answer “${card.title}”`, {
+              say: "Your spoken answer did not go through. Answer the card on screen.",
+              details: reasonText(reason),
+            }),
+        );
+        return true;
+      },
+    };
+  };
+
   // A card that becomes the owner's call is announced once, and read aloud once when that is on.
   const ownerTokens = visible
     .filter((card) => cardMove(card, watching(card)) !== "proxy")
@@ -240,7 +271,7 @@ export function IncordCardToasts({
         subjectFor(card.project),
       );
     }
-    if (spokenCard) void readCardAloud(spokenCard).catch(() => undefined);
+    if (spokenCard) void readCardAloud(spokenCard, cardVoice(spokenCard)).catch(() => undefined);
   }, [ownerTokens]);
 
   // A minimized card is not on screen to notice its own deadline, so its chip keeps the time.

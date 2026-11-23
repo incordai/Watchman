@@ -109,7 +109,9 @@ export function warmAcknowledgements(): void {
     if (prepared.has(key)) continue;
     const entry: { audio: AudioBuffer | null } = { audio: null };
     prepared.set(key, entry);
-    prepareSpeech(text, voice).then(
+    // Made AHEAD: one at a time, and after any sentence to be said now (engineSpeech.ts), so warming all of them as
+    // hands-free opens never holds a reply back (the owner, 2026-11-23).
+    prepareSpeech(text, voice, "ahead").then(
       (audio) => {
         entry.audio = audio;
       },

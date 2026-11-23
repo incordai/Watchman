@@ -37,6 +37,10 @@ vi.mock("../../voice/model/voicePreferences", () => ({
 }));
 vi.mock("../../voice/model/notificationSpeech", () => ({
   readNotificationAloud: vi.fn(async () => undefined),
+  readDecisionAloud: vi.fn(async () => undefined),
+  sayProxyHandling: vi.fn(async () => undefined),
+  isVoiceModeOpen: () => false,
+  voiceModeSessionId: () => null,
 }));
 vi.mock("../../memory/model/proxyReview", () => ({
   usesProxyReview: () => state.proxy,

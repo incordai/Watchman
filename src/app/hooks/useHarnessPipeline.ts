@@ -21,6 +21,7 @@ import { announceApprovalHandedBack } from "../../features/notifications/model/n
 import { readApprovalAloud } from "../../features/voice/model/readAloud";
 import { isVoiceModeOpen, voiceModeSessionId } from "../../features/voice/model/notificationSpeech";
 import { observeTurnEvent, offerApproval } from "../../features/voice/model/turnSpeech";
+import { setUnspokenReporter, showUnspokenNotice } from "../../features/voice/model/unspokenReplies";
 import { syncDockBadge } from "../../features/notifications/model/dockBadge";
 import { orchestrator } from "../../features/orchestration/model/orchestrator";
 import { leafIds, type WorkspaceTab } from "../../features/workspace/model/layout";
@@ -180,7 +181,9 @@ export function useHarnessPipeline(input: HarnessPipelineInput) {
         onOwnerDecides: (sessionId, event) => {
           const session = sessionsRef.current.find((s) => s.id === sessionId);
           if (!session) return;
-          const inVoiceMode = isVoiceModeOpen() && voiceModeSessionId() === sessionId;
+          // In hands-free voice mode any session's handed-back approval is read with how to answer, and answered by
+          // voice (the owner, 2026-11-23: a worker's approval during an orchestration run was never heard).
+          const inVoiceMode = isVoiceModeOpen();
           if (inVoiceMode) offerApproval(sessionId, event.requestId);
           void announceApprovalHandedBack(session, event.requestId, sessionId === getActiveSessionId());
           void readApprovalAloud(session.harness, event, true, inVoiceMode).catch(() => undefined);
@@ -201,7 +204,9 @@ export function useHarnessPipeline(input: HarnessPipelineInput) {
           // Said only when the owner is the one deciding: the proxy may have
           // answered before the sentence ends.
           const asking = sessionsRef.current.find((s) => s.id === sessionId);
-          const inVoiceMode = isVoiceModeOpen() && voiceModeSessionId() === sessionId;
+          // Voice mode's own session, or the one on screen while voice mode is open: read with how to answer by voice.
+          // Any other session's is said by notifications.ts `speakSession`, which offers it the same way.
+          const inVoiceMode = isVoiceModeOpen() && (voiceModeSessionId() === sessionId || sessionId === getActiveSessionId());
           if (
             asking &&
             (sessionId === getActiveSessionId() || inVoiceMode) &&
@@ -249,6 +254,27 @@ export function useHarnessPipeline(input: HarnessPipelineInput) {
     },
     [applyApprovalEvent, flushHarnessEvents, proxyReviewer],
   );
+
+  // A reply voice mode could not say is written in its session, once (unspokenReplies.ts; the owner, 2026-11-23: never
+  // drop a reply silently). Only between turns: a block put in the middle of a streaming turn would split the agent's
+  // message, so while it works, or on the Chat page, the line shows as a notice instead.
+  useEffect(() => {
+    setUnspokenReporter((note) => {
+      const session = note.sessionId ? sessionsRef.current.find((s) => s.id === note.sessionId) : undefined;
+      if (!session || session.busy) {
+        showUnspokenNotice(note);
+        return;
+      }
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.id === session.id
+            ? { ...s, blocks: [...s.blocks, { id: crypto.randomUUID(), role: "system", text: note.text, notice: "error" }] }
+            : s,
+        ),
+      );
+    });
+    return () => setUnspokenReporter(null);
+  }, []);
 
   useEffect(() => {
     if (resumed?.sessions.length) bindResumedSessions(resumed.sessions);

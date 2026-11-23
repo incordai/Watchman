@@ -64,11 +64,17 @@ describe("spoken notifications", () => {
     );
   });
 
-  it("stays quiet, leaving only the ping, while hands-free is open", async () => {
+  // SPEC CHANGED, 2026-11-23 (the owner's Mac: an orchestration run in hands-free voice mode, and only cues were heard):
+  // while hands-free is open, an approval and a card are said in voice mode's line, in the reply voice, whatever the
+  // notification switch says. They used to keep quiet there, leaving only the ping.
+  it("says an approval and a card in voice mode's line while hands-free is open, even with notifications off", async () => {
     setVoiceModeOpen(true);
+    prefs.notifySpeak = false;
     await readApprovalAloud("claude", { title: "Run `npm test`" }, true);
     await readCardAloud({ token: "hands-free", title: "Merge mc/fix" });
-    expect(speak).not.toHaveBeenCalled();
+    expect(speak.mock.calls.map(([text]) => text)).toEqual(["Claude Code is asking to: Run npm test.", "Merge mc/fix."]);
+    // In the reply voice (voice mode's own line), not the notifications' voice.
+    expect(speak).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ engineVoice: "af_heart" }));
   });
 
   it("never talks over something already being said", async () => {
