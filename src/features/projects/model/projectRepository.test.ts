@@ -61,6 +61,10 @@ function deps(over: Partial<RepositoryDeps> = {}) {
     unstage: async () => {
       calls.push("unstage");
     },
+    ask: async () => {
+      calls.push("ask");
+      return false;
+    },
     ...over,
   };
   return { all, calls };
@@ -107,22 +111,66 @@ describe("a folder that becomes a project is made a repository with a first comm
       unstage: async () => {
         calls.push("unstage");
       },
+      ask: async () => {
+        calls.push("ask");
+        return true;
+      },
     });
     expect(outcome).toEqual({ state: "ready" });
     expect(calls).toEqual([]);
   });
 
-  // Fails if a secret in the folder is committed, the staging is not undone, or the owner is not told which file in plain words.
-  it("a secret in the folder refuses the commit, undoes the staging and names the file", async () => {
-    const d = deps({ scan: async () => ["config.env", "keys/server.pem"] });
+  // Fails if a secret in the folder is committed without a yes, the proxy is not asked first, the staging is not undone, or the
+  // owner is not told which file in plain words.
+  it("a secret in the folder is put to the proxy first; refused, the commit is not made, the staging undone and the file named", async () => {
+    const asked: Array<[string, string[]]> = [];
+    const d = deps({
+      scan: async () => ["config.env", "keys/server.pem"],
+      ask: async (cwd, files) => {
+        asked.push([cwd, files]);
+        return false;
+      },
+    });
     const outcome = await ensureProjectRepository("/work/app", d.all);
     expect(outcome.state).toBe("refused");
+    expect(asked).toEqual([["/work/app", ["config.env", "keys/server.pem"]]]);
     expect(d.calls, "no commit, and the staging taken back").toEqual(["prepare", "unstage"]);
     const message = (outcome as { message: string }).message;
     expect(message).toContain("The first commit of app was not made");
     expect(message).toContain("config.env, keys/server.pem");
     expect(message).toContain("add the file to .gitignore");
     expect(repositoryBlocker(outcome), "an orchestration's Go is held").toBe(message);
+  });
+
+  // The owner, 2026-11-23: only a real secret stops the commit, and then the proxy decides first; the owner is asked on a card
+  // only when the proxy cannot. Fails if a yes on that card does not let the commit through.
+  it("a secret the proxy (or the owner) lets through is committed", async () => {
+    const d = deps({ scan: async () => ["fixtures/sample.env"], ask: async () => true });
+    const outcome = await ensureProjectRepository("/work/app", d.all);
+    expect(outcome).toMatchObject({ state: "committed", id: "abc1234" });
+    expect(d.calls).toEqual(["prepare", "commit"]);
+  });
+
+  // THE RUN'S BASELINE (the owner, 2026-11-23, binding: the owner is never asked for routine setup; an imported project left
+  // uncommitted made every worker's file an unexpected change and no task could be accepted). Fails if Go does not ask for the
+  // baseline, or the baseline is not committed as one with no one asked.
+  it("before Go, an imported project's uncommitted files are committed as the baseline, with no one asked", async () => {
+    const seen: Array<[string, boolean]> = [];
+    const d = deps({
+      prepare: async (_cwd, baseline) => {
+        seen.push(["prepare", baseline]);
+        return staged({ baseline: true });
+      },
+      commit: async (_cwd, baseline) => {
+        seen.push(["commit", baseline]);
+        return "def5678";
+      },
+    });
+    const outcome = await ensureProjectRepository("/work/site", d.all, true);
+    expect(outcome).toMatchObject({ state: "committed", id: "def5678" });
+    expect(seen).toEqual([["prepare", true], ["commit", true]]);
+    expect(d.calls).toEqual(["scan"]);
+    expect(repositoryBlocker(outcome), "Go goes on").toBeNull();
   });
 
   it("says one file with 'looks like it holds', and counts the rest past five", () => {
@@ -221,7 +269,7 @@ describe("every folder that becomes a project", () => {
   it("is made ready by itself when it is remembered as a project", async () => {
     rememberProject("/Users/me/Projects/new-app");
     await vi.waitFor(() => expect(invoked.map(([command]) => command)).toEqual(["project_repo_prepare", "project_repo_commit"]));
-    expect(invoked[0]![1]).toEqual({ cwd: "/Users/me/Projects/new-app" });
+    expect(invoked[0]![1]).toEqual({ cwd: "/Users/me/Projects/new-app", baseline: false });
   });
 
   // Fails if a place that is never a project (the home, `~`, the root) is made a repository.

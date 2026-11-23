@@ -133,6 +133,17 @@ export type EngineTaskView = {
   needsInput?: EngineNeedsInput | null;
 };
 
+/**
+ * The work that waits on a run's lead (engine `actions.rs` awaiting_lead_view): the key of that state, the engine's own
+ * prompt that tells the lead, and the tasks. Read by `EngineOrchestrator.awaitingLead` for the heartbeat and the idle
+ * watch (`sessions/model/agentWatch.ts` leadsToWake), which wake an idle lead with it once per key.
+ */
+export type EngineAwaitingLead = {
+  key: string;
+  prompt: string;
+  tasks: { taskId: string; title: string; status: TaskStatus }[];
+};
+
 export type EngineRunView = {
   runId: string;
   status: "active" | "paused" | "stopped" | "finished";
@@ -147,6 +158,8 @@ export type EngineRunView = {
   lastPauseReason?: string | null;
   recovery?: string | null;
   tasks: EngineTaskView[];
+  /** What waits on the lead now; null when nothing does, absent from an engine from before. */
+  awaitingLead?: EngineAwaitingLead | null;
 };
 
 /** One run in a project's list (`service.rs` `summary`). */

@@ -7,6 +7,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { ENGINE_API } from "../../../config/engineApi";
 import { isWebClient } from "../../../platform/web/mode";
 import { engineJson, list, record } from "../../memory/model/memoryEngine";
+import { awaitProxyVerdict, raiseCard } from "../../memory/model/proxyReview";
 import { reportError, reportInfo } from "../../notifications/model/errorNotices";
 import { looksLikeProject, onProjectRemembered } from "./recents";
 
@@ -19,9 +20,15 @@ import { looksLikeProject, onProjectRemembered } from "./recents";
  *   - a `.git` with no commit: the first commit;
  *   - a folder inside another repository: left to that repository, nothing is made;
  *   - a folder that already has a commit: left exactly as it is.
- * The first commit is SAFE: very large files are left out and named, and the engine's own secret scan (the one every agent's
- * commit meets) reads what is staged first; a secret refuses the commit, undoes the staging and tells the owner which file in
- * plain words. The git work is `src-tauri/src/project_repo.rs`; the scan is `POST /v1/memory/guard/commit-scan`.
+ * BEFORE GO, THE RUN MAKES ITS BASELINE ITSELF (the owner, 2026-11-23, binding: the owner is NEVER asked for routine setup; the
+ * Mac's incord-website was imported and left uncommitted, so every file in the workers' checkouts was an unexpected change and no
+ * finished task could be accepted): a repository that has a commit but holds files no commit holds commits them as the run's
+ * baseline (`baseline`), obeying its `.gitignore`, with no one asked.
+ * The commit is SAFE: very large files are left out and named, and the engine's own secret scan (the one every agent's commit
+ * meets, which reads secret VALUES, never names) reads what is staged first. A secret is put to the proxy first, on a card the
+ * owner sees only when the proxy cannot decide (`raiseCard`, source forward): a yes commits, anything else undoes the staging
+ * and tells the owner which file in plain words. No one is ever told to type a command. The git work is
+ * `src-tauri/src/project_repo.rs`; the scan is `POST /v1/memory/guard/commit-scan`.
  */
 
 /** What `project_repo_prepare` answers (`project_repo.rs` `Prepared`). */
@@ -30,6 +37,8 @@ export type Prepared = {
   initialised: boolean;
   gitignoreAdded: boolean;
   keptOut: string[];
+  /** What is staged is the run's baseline: a repository with a commit, and files no commit holds. */
+  baseline?: boolean;
 };
 
 export type RepositoryOutcome =
@@ -45,21 +54,54 @@ export type RepositoryOutcome =
 
 /** What the work is done with; tests give their own. */
 export type RepositoryDeps = {
-  prepare: (cwd: string) => Promise<Prepared>;
-  commit: (cwd: string) => Promise<string>;
+  /** Stages the first commit, or with `baseline` (before Go) the files a repository with a commit does not hold yet. */
+  prepare: (cwd: string, baseline: boolean) => Promise<Prepared>;
+  commit: (cwd: string, baseline: boolean) => Promise<string>;
   unstage: (cwd: string) => Promise<void>;
   /** The staged files that hold a secret, by the engine's scan. Rejects when the scan could not run. */
   scan: (cwd: string) => Promise<string[]>;
+  /** Puts the staged secret `files` to the proxy (the owner only if the proxy cannot decide): true for a yes. */
+  ask: (cwd: string, files: readonly string[]) => Promise<boolean>;
 };
 
+/** How long a card about a secret in the commit is waited on before the commit is left undone, to be tried at the next Go. */
+const SECRET_CARD_WAIT_MS = 30 * 60_000;
+
+/**
+ * The card for a secret in a project's first or baseline commit: raised for the proxy first (`raiseCard`, source forward; the
+ * owner sees it only when the proxy cannot decide) and waited on; true when it is approved. A card the engine declines, or no
+ * answer within SECRET_CARD_WAIT_MS, is no. Called by LIVE.ask for [`ensureProjectRepository`].
+ */
+async function askAboutSecret(cwd: string, files: readonly string[]): Promise<boolean> {
+  const raised = await raiseCard({
+    title: `A file of ${folderName(cwd)} looks like it holds a secret: commit it?`,
+    detail: [
+      `project: ${cwd}`,
+      `Watchman is committing the project's files as they are (its first commit, or the baseline before an orchestration run).`,
+      `The secret scan found what looks like a real key, password or token in: ${files.join(", ")}.`,
+      "Approve to commit these files as they are. Deny to leave the commit undone; the files stay as they are.",
+    ].join("\n"),
+    project: cwd,
+    own: false,
+  });
+  if (!("token" in raised)) return false;
+  const until = Date.now() + SECRET_CARD_WAIT_MS;
+  while (Date.now() < until) {
+    const verdict = await awaitProxyVerdict(raised.token).catch(() => null);
+    if (verdict) return verdict.verb === "approve";
+  }
+  return false;
+}
+
 const LIVE: RepositoryDeps = {
-  prepare: (cwd) => invoke<Prepared>("project_repo_prepare", { cwd }),
-  commit: (cwd) => invoke<string>("project_repo_commit", { cwd }),
+  prepare: (cwd, baseline) => invoke<Prepared>("project_repo_prepare", { cwd, baseline }),
+  commit: (cwd, baseline) => invoke<string>("project_repo_commit", { cwd, baseline }),
   unstage: (cwd) => invoke<void>("project_repo_unstage", { cwd }),
   scan: async (cwd) => {
     const body = record(await engineJson(ENGINE_API.guard.commitScan, { json: { cwd } }));
     return list(body.files).filter((file): file is string => typeof file === "string");
   },
+  ask: askAboutSecret,
 };
 
 /** The most files named in a message. */
@@ -87,13 +129,14 @@ export function keptOutMessage(files: readonly string[]): string {
 }
 
 /**
- * Makes `cwd` a repository with a commit, as the list above says, and answers what it did. Never throws: whatever goes wrong
- * is the answer (`failed`, `refused`).
+ * Makes `cwd` a repository with a commit, as the list above says, and answers what it did; with `baseline` (an orchestration's
+ * Go) the files a repository with a commit does not hold yet are committed as the run's baseline. Never throws: whatever goes
+ * wrong is the answer (`failed`, `refused`). Called by [`ensureOnce`].
  */
-export async function ensureProjectRepository(cwd: string, deps: RepositoryDeps = LIVE): Promise<RepositoryOutcome> {
+export async function ensureProjectRepository(cwd: string, deps: RepositoryDeps = LIVE, baseline = false): Promise<RepositoryOutcome> {
   let prepared: Prepared;
   try {
-    prepared = await deps.prepare(cwd);
+    prepared = await deps.prepare(cwd, baseline);
   } catch (reason) {
     return { state: "failed", message: `${folderName(cwd)} could not be made ready for its first commit: ${failure(reason)}` };
   }
@@ -117,12 +160,13 @@ export async function ensureProjectRepository(cwd: string, deps: RepositoryDeps 
       message: `The first commit of ${folderName(cwd)} was not made, because the check for secrets could not run (${failure(reason)}). It is tried again when the project is opened.`,
     };
   }
-  if (secrets.length > 0) {
+  // A real secret is put to the proxy first, the owner only when it cannot decide; only a yes commits it.
+  if (secrets.length > 0 && !(await deps.ask(cwd, secrets).catch(() => false))) {
     await deps.unstage(cwd).catch(() => undefined);
     return { state: "refused", files: secrets, message: secretMessage(cwd, secrets) };
   }
   try {
-    const id = await deps.commit(cwd);
+    const id = await deps.commit(cwd, !!prepared.baseline);
     return { state: "committed", id, initialised: prepared.initialised, gitignoreAdded: prepared.gitignoreAdded, keptOut: prepared.keptOut };
   } catch (reason) {
     await deps.unstage(cwd).catch(() => undefined);
@@ -138,14 +182,18 @@ export function repositoryBlocker(outcome: RepositoryOutcome): string | null {
 /** Runs one folder at a time and once: asked again while it is being made ready, the answer is the same one. */
 const inFlight = new Map<string, Promise<RepositoryOutcome>>();
 
-/** [`ensureProjectRepository`] for `cwd`, without two runs on one folder at once. */
-export function ensureOnce(cwd: string, deps: RepositoryDeps = LIVE): Promise<RepositoryOutcome> {
+/**
+ * [`ensureProjectRepository`] for `cwd`, without two runs on one folder at once; `baseline` for an orchestration's Go
+ * (`OrchestrationPreview.tsx`), none when a folder becomes a project (below).
+ */
+export function ensureOnce(cwd: string, deps: RepositoryDeps = LIVE, baseline = false): Promise<RepositoryOutcome> {
   // A phone or a browser has no git of its own: the desktop that runs the workers makes the project ready.
   if (isWebClient()) return Promise.resolve({ state: "ready" });
-  const running = inFlight.get(cwd);
+  const key = `${baseline ? "baseline" : "first"}\n${cwd}`;
+  const running = inFlight.get(key);
   if (running) return running;
-  const run = ensureProjectRepository(cwd, deps).finally(() => inFlight.delete(cwd));
-  inFlight.set(cwd, run);
+  const run = ensureProjectRepository(cwd, deps, baseline).finally(() => inFlight.delete(key));
+  inFlight.set(key, run);
   return run;
 }
 

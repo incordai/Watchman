@@ -31,6 +31,7 @@ import {
   orchEngine,
   ORCH_HOLD_S,
   OrchEngineError,
+  type EngineAwaitingLead,
   type EngineRunView,
   type EngineWorkspace,
   type Fact,
@@ -1000,6 +1001,22 @@ export class EngineOrchestrator {
 
   resumeLeadBusy(leadId: string): boolean {
     return !!this.host?.session(leadId)?.busy;
+  }
+
+  /**
+   * THE WORK THAT WAITS ON A LEAD NOW (the owner's Mac, 2026-11-23, run 01M84VSKTN6R1WG1X1TPNQ4KZ5: an idle lead with two
+   * unreviewed results and nothing to wake it): the run's `awaitingLead`, read fresh from the engine as `stopRun` reads
+   * the run (`GET /v1/orch/runs/<id>?cwd=`), not from the mirror the view loop may be behind on. Null for a session that
+   * leads no engine run, a run that is not active, and a run with nothing waiting. Called through `orchestrator.ts` by
+   * the heartbeat (`app/hooks/useHeartbeat.ts` liveBeatFacts) and the idle watch (`app/hooks/useIdleWatch.ts`).
+   * Siblings: `run`, `forSession`.
+   */
+  async awaitingLead(leadId: string): Promise<EngineAwaitingLead | null> {
+    const lead = this.run(leadId);
+    const link = lead?.status === "active" ? lead.engine : undefined;
+    if (!link) return null;
+    const { run } = await this.engine.run(link.runId, link.project);
+    return run.awaitingLead ?? null;
   }
 
   /** Stop following every run (tests, and a window that is closing). */

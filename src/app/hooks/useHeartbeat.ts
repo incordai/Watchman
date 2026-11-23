@@ -5,6 +5,7 @@
 
 import { useEffect, useRef, useSyncExternalStore, type MutableRefObject } from "react";
 import { fetchDecidedCards } from "../../features/memory/model/ownerConsole";
+import { orchestrator } from "../../features/orchestration/model/orchestrator";
 import { reportInfo } from "../../features/notifications/model/errorNotices";
 import {
   noteRoadmapContinue,
@@ -44,7 +45,11 @@ export type HeartbeatInput = {
   onSubmit: (...args: Parameters<Submit>) => unknown;
 };
 
-/** What a beat needs from the world, apart from the sessions: the engine's cards and roadmap answers. */
+/**
+ * What a beat needs from the world, apart from the sessions: the engine's cards, roadmap answers, and what waits on
+ * each orchestration lead (`orchestrator.awaitingLead`, null when the engine cannot be asked). Called by
+ * [`useHeartbeat`] once per beat; sibling: [`carryOut`].
+ */
 export function liveBeatFacts(minutes: number, openedAt: number, cards: BeatFacts["cards"]): BeatFacts {
   return {
     now: Date.now(),
@@ -55,6 +60,7 @@ export function liveBeatFacts(minutes: number, openedAt: number, cards: BeatFact
     roadmap: (session) =>
       roadmapTurnEnd(sessionWorkCwd(session), session.id, lastAssistantTextInTurn(session)).catch(() => null),
     continuedAt: roadmapContinuedAt,
+    awaitingLead: (session) => orchestrator.awaitingLead(session.id).catch(() => null),
   };
 }
 

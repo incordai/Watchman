@@ -613,8 +613,10 @@ export function OrchestrationPreview({
               onClick={() =>
                 void perform(async () => {
                   // NEVER A WORKER FAILING ON "no commit yet" (the owner, 2026-11-22): before Go the project is made a repository
-                  // with a first commit if it is not one (`projectRepository.ts`); a secret or a git failure stops Go, in plain words.
-                  const outcome = await ensureOnce(proposal.checkoutCwd ?? proposal.cwd);
+                  // with a first commit if it is not one, and files no commit holds become the run's baseline commit, with no one
+                  // asked (the owner, 2026-11-23: `projectRepository.ts`); a secret the proxy or the owner refused, or a git
+                  // failure, stops Go, in plain words.
+                  const outcome = await ensureOnce(proposal.checkoutCwd ?? proposal.cwd, undefined, true);
                   const blocker = repositoryBlocker(outcome);
                   if (blocker) throw new Error(blocker);
                   await actions!.confirm(proposal.leadId, block.id);

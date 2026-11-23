@@ -3,6 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
+import type { EngineAwaitingLead } from "../../orchestration/engine/orchEngine";
 import type { Session } from "./session";
 
 /*
@@ -17,11 +18,21 @@ import type { Session } from "./session";
  *    saying so in the chat each time and raising an error card once it stops
  *    trying;
  *  - says when a running turn has shown nothing new for SILENT_MS (longer when
- *    the agent is waiting on background work it started).
+ *    the agent is waiting on background work it started);
+ *  - wakes an idle orchestration lead whose run waits on it (the owner's Mac,
+ *    2026-11-23, run 01M84VSKTN6R1WG1X1TPNQ4KZ5: two results completed, the
+ *    lead's turn ended without reviewing them, and nothing woke it, so the run
+ *    waited forever): once it has sat idle LEAD_IDLE_MS with the same work
+ *    waiting (the engine's own reminder comes at once when its turn ends, and
+ *    is not doubled), with the engine's words (`awaitingLead` of the run), once
+ *    per state (`leadsToWake`). The heartbeat (`heartbeat.ts`) wakes such a lead
+ *    too, and the two share one wake per state (`leadOwedFor`, `noteLeadWoken`).
  *
- * Wired in `App.tsx` (onSubmit's failure path and a once-a-minute check).
- * Sibling: `inFlight.ts` canAutoContinue resumes turns cut off by a Watchman
- * restart, which needs no switch.
+ * Wired in `App.tsx` through `app/hooks/useIdleWatch.ts` (onSubmit's failure
+ * path and a once-a-minute check). Siblings: `heartbeat.ts`, which also reads
+ * `progressMark`, `canTakePrompt` and the lead wakes from here; `inFlight.ts`
+ * canAutoContinue resumes turns cut off by a Watchman restart, which needs no
+ * switch.
  */
 
 export const MAX_RESUMES = 2;
@@ -69,6 +80,101 @@ export function progressMark(session: Pick<Session, "blocks">): string {
   const last = session.blocks[session.blocks.length - 1];
   const text = last && "text" in last && typeof last.text === "string" ? last.text.length : 0;
   return `${session.blocks.length}:${last?.id ?? ""}:${text}`;
+}
+
+/**
+ * An idle session that can take a prompt now. One whose last turn hit a usage limit is left to the usage-limit resume
+ * (`useUsageLimitResume.ts`): a send would fail again and clear its limit. Called by `heartbeat.ts` heartbeatBeat and
+ * [`leadsToWake`]; siblings: [`progressMark`].
+ */
+export function canTakePrompt(session: Session): boolean {
+  return (
+    !session.busy &&
+    !session.usageLimit &&
+    !session.pendingQuestion &&
+    !session.pendingSwitch &&
+    !(session.queuedMessages?.length) &&
+    !session.blocks.some((block) => block.draft)
+  );
+}
+
+/** How long an orchestration lead sits idle with the same work waiting on it before Watchman wakes it. */
+export const LEAD_IDLE_MS = 2 * 60_000;
+
+/**
+ * Per lead: the state of the work waiting on it (`EngineAwaitingLead.key`), since when it has sat idle with it (null
+ * while it works), and whether Watchman woke it for that state.
+ */
+const leadStates = new Map<string, { key: string; since: number | null; woken: boolean }>();
+
+/**
+ * Note what waits on the idle lead `sessionId` at `now` (`owed`, null for nothing), and answer it once the lead has sat
+ * idle LEAD_IDLE_MS with the same key, saying whether Watchman already woke it for that state; null before then, and
+ * for nothing waiting (which forgets the lead). Shared by the heartbeat (`heartbeat.ts` heartbeatBeat) and the idle
+ * watch ([`leadsToWake`]), so one state is one wake. Siblings: [`noteLeadWoken`], [`leadAtWork`].
+ */
+export function leadOwedFor(
+  sessionId: string,
+  owed: EngineAwaitingLead | null,
+  now: number,
+): { owed: EngineAwaitingLead; woken: boolean } | null {
+  if (!owed) {
+    leadStates.delete(sessionId);
+    return null;
+  }
+  let seen = leadStates.get(sessionId);
+  if (!seen || seen.key !== owed.key) {
+    seen = { key: owed.key, since: now, woken: false };
+    leadStates.set(sessionId, seen);
+  }
+  seen.since ??= now;
+  return now - seen.since >= LEAD_IDLE_MS ? { owed, woken: seen.woken } : null;
+}
+
+/**
+ * The lead `sessionId` was sent the wake for the state `key` (by the heartbeat or the idle watch): no second one for
+ * that state, however often it works and sits idle again. Siblings: [`leadOwedFor`], [`leadAtWork`].
+ */
+export function noteLeadWoken(sessionId: string, key: string): void {
+  const seen = leadStates.get(sessionId);
+  if (seen?.key === key) seen.woken = true;
+  else leadStates.set(sessionId, { key, since: null, woken: true });
+}
+
+/**
+ * The lead `sessionId` is at work, or cannot take a prompt now: its idle count starts again when it next sits idle; a
+ * wake already sent for the state stands. Called by [`leadsToWake`] and `heartbeat.ts` heartbeatBeat; siblings:
+ * [`leadOwedFor`], [`noteLeadWoken`].
+ */
+export function leadAtWork(sessionId: string): void {
+  const seen = leadStates.get(sessionId);
+  if (seen) seen.since = null;
+}
+
+/**
+ * The idle watch's leads to wake now: each session that is no worker (`orchestrationLeadId`), has an agent conversation
+ * and can take a prompt, whose run's work (`awaiting`, the engine's `awaitingLead`; a failure counts as nothing) has
+ * waited on it LEAD_IDLE_MS with no wake yet ([`leadOwedFor`]). A session at work restarts its idle count
+ * ([`leadAtWork`]). The caller sends the prompt and notes it ([`noteLeadWoken`]). Called by `app/hooks/useIdleWatch.ts`
+ * once a minute.
+ */
+export async function leadsToWake(
+  sessions: readonly Session[],
+  awaiting: (session: Session) => Promise<EngineAwaitingLead | null>,
+  now: number,
+): Promise<{ session: Session; owed: EngineAwaitingLead }[]> {
+  const wake: { session: Session; owed: EngineAwaitingLead }[] = [];
+  for (const session of sessions) {
+    if (session.orchestrationLeadId || !session.providerSessionId) continue;
+    if (!canTakePrompt(session)) {
+      leadAtWork(session.id);
+      continue;
+    }
+    const owed = await awaiting(session).catch(() => null);
+    const due = leadOwedFor(session.id, owed, now);
+    if (due && !due.woken) wake.push({ session, owed: due.owed });
+  }
+  return wake;
 }
 
 /** When a session last showed something new, and whether it was already said to be silent. */

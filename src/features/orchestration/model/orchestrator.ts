@@ -15,7 +15,8 @@ import type { OrchestrationRun } from "./orchestrationState";
  * orchestrator any more, so every call goes to the engine's.
  *
  * Imported as `orchestrator` by App.tsx, SessionPane, OrchestrationPreview,
- * OrchestrationSidebarAgents and sessionRemoval.
+ * OrchestrationSidebarAgents, sessionRemoval, and the heartbeat and idle watch
+ * (`useHeartbeat.ts`, `useIdleWatch.ts`) for what waits on an idle lead.
  */
 export class OrchestratorRouter {
   constructor(readonly engine: EngineOrchestrator) {}
@@ -79,6 +80,10 @@ export class OrchestratorRouter {
   }
   observe(id: string, event: HarnessEvent) {
     this.engine.observe(id, event);
+  }
+  /** What waits on the lead `leadId` now (`EngineOrchestrator.awaitingLead`): for the heartbeat and the idle watch. */
+  awaitingLead(leadId: string) {
+    return this.engine.awaitingLead(leadId);
   }
 }
 

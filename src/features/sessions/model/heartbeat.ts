@@ -7,7 +7,8 @@ import { ENGINE_API } from "../../../config/engineApi";
 import { engineJson, record } from "../../memory/model/memoryEngine";
 import type { OwnerCard } from "../../memory/model/ownerConsole";
 import { engineContinues, type TurnEndAnswer } from "../../projects/model/roadmapFlow";
-import { progressMark } from "./agentWatch";
+import type { EngineAwaitingLead } from "../../orchestration/engine/orchEngine";
+import { canTakePrompt, leadAtWork, leadOwedFor, noteLeadWoken, progressMark } from "./agentWatch";
 import { HARNESS_TITLE, sessionDisplayTitle, type Block, type HarnessId, type Session } from "./session";
 
 /*
@@ -28,7 +29,13 @@ import { HARNESS_TITLE, sessionDisplayTitle, type Block, type HarnessId, type Se
  *     milestone mN ..."), from the same `turn_end` ask the turn end makes (`roadmapFlow.ts`), so the
  *     engine's loop guard counts it. Never for an agent the engine's Stop hook continues (Claude
  *     Code, Codex, Antigravity), never right behind a roadmap continue Watchman just sent, and never with roadmap
- *     continuation off.
+ *     continuation off;
+ *   - it is an orchestration lead and its run's work waits on it (the owner's Mac, 2026-11-23, run
+ *     01M84VSKTN6R1WG1X1TPNQ4KZ5: two results completed, the lead's turn ended without reviewing them, and nothing
+ *     woke it, so the run waited forever): the engine's own words (`awaitingLead` of the run, read fresh by
+ *     `EngineOrchestrator.awaitingLead`), for EVERY harness, the Stop-hook ones included, since the roadmap's reason is
+ *     never a lead's. Only once the lead has sat idle LEAD_IDLE_MS with the same work (the engine's own reminder comes
+ *     at once when its turn ends), and one wake per state shared with the idle watch (`agentWatch.ts` leadOwedFor).
  *
  * The nudge is written by Watchman (origin `automated:heartbeat`), never as the owner's words. Each
  * reason is nudged once. A session with work left that shows no progress over two beats raises ONE
@@ -71,7 +78,8 @@ export type Reason =
   | { kind: "job-finished"; key: string; title: string; failed: boolean }
   | { kind: "job-running"; key: string; title: string }
   | { kind: "card-answered"; key: string; title: string; answer: string; by: string }
-  | { kind: "roadmap"; key: string; prompt: string; milestone: string | null };
+  | { kind: "roadmap"; key: string; prompt: string; milestone: string | null }
+  | { kind: "lead"; key: string; prompt: string; tasks: string[] };
 
 const FINISHED = new Set(["completed", "success", "failed", "error"]);
 const FAILED = new Set(["failed", "error"]);
@@ -166,6 +174,15 @@ export function roadmapReason(answer: TurnEndAnswer | null, mark: string): Reaso
   return { kind: "roadmap", key: `roadmap:${answer.milestone ?? ""}:${mark}`, prompt: answer.reason.trim(), milestone: answer.milestone };
 }
 
+/**
+ * An orchestration lead's reason to go on: the work its run waits on it for (`owed`, the engine's `awaitingLead`), with
+ * the engine's own prompt, keyed to the engine's state so one state is nudged once. Called by [`heartbeatBeat`];
+ * siblings: [`roadmapReason`], [`backgroundJobReasons`].
+ */
+export function leadReason(owed: EngineAwaitingLead): Reason {
+  return { kind: "lead", key: `lead:${owed.key}`, prompt: owed.prompt.trim(), tasks: owed.tasks.map((task) => task.title) };
+}
+
 function reasonLine(reason: Reason): string {
   switch (reason.kind) {
     case "job-finished":
@@ -177,6 +194,7 @@ function reasonLine(reason: Reason): string {
       return `${who} answered your card "${reason.title}" after you stopped waiting: ${reason.answer}. Read the answer and continue.`;
     }
     case "roadmap":
+    case "lead":
       return reason.prompt;
   }
 }
@@ -196,6 +214,8 @@ function blockLine(reason: Reason): string {
       return `your answer to "${reason.title}" has not been acted on`;
     case "roadmap":
       return `the roadmap is not done${reason.milestone ? ` (next: ${reason.milestone})` : ""} and it has not moved`;
+    case "lead":
+      return `its orchestration run waits on it: ${reason.tasks.join(", ")}`;
   }
 }
 
@@ -284,21 +304,6 @@ function waitsOnACommand(session: Pick<Session, "blocks">): boolean {
   return !!last?.tool && RUNNING.has((last.tool.status ?? "").toLowerCase());
 }
 
-/**
- * An idle session that can take a prompt now. One whose last turn hit a usage limit is left to the
- * usage-limit resume (`useUsageLimitResume.ts`): a send would fail again and clear its limit.
- */
-function canTakePrompt(session: Session): boolean {
-  return (
-    !session.busy &&
-    !session.usageLimit &&
-    !session.pendingQuestion &&
-    !session.pendingSwitch &&
-    !(session.queuedMessages?.length) &&
-    !session.blocks.some((block) => block.draft)
-  );
-}
-
 /* ── One beat ───────────────────────────────────────────────────────────────────────────────── */
 
 /** What the heartbeat remembers between beats. */
@@ -325,6 +330,11 @@ export type BeatFacts = {
   roadmap: (session: Session) => Promise<TurnEndAnswer | null>;
   /** When Watchman last sent this session a roadmap continue (`roadmapFlow.ts` roadmapContinuedAt). */
   continuedAt: (sessionId: string) => number | undefined;
+  /**
+   * What waits on this session as an orchestration lead (`EngineOrchestrator.awaitingLead`); null for a session that
+   * leads no active run, a run with nothing waiting, or an engine that cannot be asked.
+   */
+  awaitingLead: (session: Session) => Promise<EngineAwaitingLead | null>;
 };
 
 export type BeatAction =
@@ -363,6 +373,8 @@ export async function heartbeatBeat(
     present.add(session.id);
     const mark = progressMark(session);
     if (session.busy) {
+      // A lead at work owes nothing yet: its idle count starts again when its turn ends.
+      leadAtWork(session.id);
       // Waiting on a command or on work it left running is quiet by design; a turn that shows
       // nothing with nothing running is not.
       if (session.backgroundTasks?.length || waitsOnACommand(session)) memory.stall.delete(session.id);
@@ -371,6 +383,7 @@ export async function heartbeatBeat(
       continue;
     }
     if (!canTakePrompt(session)) {
+      leadAtWork(session.id);
       memory.stall.delete(session.id);
       continue;
     }
@@ -382,13 +395,22 @@ export async function heartbeatBeat(
       const roadmap = roadmapReason(await facts.roadmap(session), mark);
       if (roadmap) reasons.push(roadmap);
     }
+    // An orchestration lead whose run waits on it, whatever its harness: one wake per state, shared with the idle watch.
+    const lead = leadOwedFor(session.id, await facts.awaitingLead(session), facts.now);
+    const leadWoken = !!lead?.woken;
+    if (lead) reasons.push(leadReason(lead.owed));
     if (!reasons.length) {
       memory.stall.delete(session.id);
       continue;
     }
-    const fresh = reasons.filter((reason) => !memory.nudged.has(`${session.id}|${reason.key}`));
+    const fresh = reasons.filter(
+      (reason) => !memory.nudged.has(`${session.id}|${reason.key}`) && !(reason.kind === "lead" && leadWoken),
+    );
     if (fresh.length) {
-      for (const reason of fresh) memory.nudged.add(`${session.id}|${reason.key}`);
+      for (const reason of fresh) {
+        memory.nudged.add(`${session.id}|${reason.key}`);
+        if (reason.kind === "lead" && lead) noteLeadWoken(session.id, lead.owed.key);
+      }
       actions.push({ kind: "nudge", sessionId: session.id, prompt: nudgePrompt(fresh), reasons: fresh });
     }
     if (stalled(memory, session.id, mark))

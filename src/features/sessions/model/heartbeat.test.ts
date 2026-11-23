@@ -6,6 +6,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { OwnerCard } from "../../memory/model/ownerConsole";
 import type { TurnEndAnswer } from "../../projects/model/roadmapFlow";
+import { noteLeadWoken } from "./agentWatch";
 import type { BeatAction, BeatFacts } from "./heartbeat";
 import { newSession, type Block, type Session } from "./session";
 
@@ -64,6 +65,7 @@ function facts(extra: Partial<BeatFacts> = {}): BeatFacts {
     continuation: true,
     roadmap: async () => null,
     continuedAt: () => undefined,
+    awaitingLead: async () => null,
     ...extra,
   };
 }
@@ -158,6 +160,57 @@ describe("an open roadmap", () => {
     expect(roadmap).not.toHaveBeenCalled();
     // A continue from a beat ago is no longer "just sent".
     expect(await heartbeatBeat(newBeatMemory(), [idle], facts({ roadmap, continuedAt: () => NOW - 11 * 60_000 }))).toHaveLength(1);
+  });
+});
+
+describe("an idle orchestration lead whose run waits on it", () => {
+  // The owner's Mac, 2026-11-23, run 01M84VSKTN6R1WG1X1TPNQ4KZ5: two results completed, the lead's turn ended without
+  // reviewing them, and nothing woke it, so the run waited forever. The engine's Stop hook continues Claude, Codex and
+  // Antigravity on the roadmap, so the roadmap reason is skipped for them; this one is not.
+  const owed = {
+    key: "t1:d1:completed:",
+    prompt: "WORK WAITS ON YOU in this orchestration run.\n- Organization audit (taskId t1) completed and waits for your review.",
+    tasks: [{ taskId: "t1", title: "Organization audit", status: "completed" as const }],
+  };
+  const beat = (memory: ReturnType<typeof newBeatMemory>, lead: Session, minutes: number) =>
+    heartbeatBeat(memory, [lead], facts({ now: NOW + minutes * 60_000, awaitingLead: async () => owed }));
+
+  // Fails if the lead is never nudged, nudged with anything but the engine's words, nudged twice for one state, nudged
+  // the moment its turn ended (the engine's own reminder is on its way), or never carded when it does not move.
+  it("is nudged once with the engine's words once it sat idle with the work, then carded if it does not move", async () => {
+    const lead = session([user(), said("a1", "Waiting for the workers.")], { id: "hb-lead-1", harness: "claude" });
+    const memory = newBeatMemory();
+    expect(await beat(memory, lead, 0)).toEqual([]);
+    const [nudge, ...rest] = await beat(memory, lead, 10);
+    expect(rest).toEqual([]);
+    expect(nudge).toMatchObject({ kind: "nudge", sessionId: lead.id });
+    if (nudge.kind !== "nudge") return;
+    expect(nudge.prompt).toContain(owed.prompt);
+    expect(nudge.reasons).toEqual([{ kind: "lead", key: `lead:${owed.key}`, prompt: owed.prompt, tasks: ["Organization audit"] }]);
+    expect(await beat(memory, lead, 20)).toEqual([]);
+    const [card] = await beat(memory, lead, 30);
+    expect(card).toMatchObject({ kind: "card", sessionId: lead.id });
+    if (card.kind !== "card") return;
+    expect(card.card.detail).toContain("its orchestration run waits on it: Organization audit");
+    expect(await beat(memory, lead, 40)).toEqual([]);
+  });
+
+  // Fails if a lead the idle watch already woke for this state is woken again by the heartbeat.
+  it("is not nudged for a state the idle watch already woke it for", async () => {
+    const lead = session([user(), said("a1", "Waiting.")], { id: "hb-lead-2", harness: "codex" });
+    const memory = newBeatMemory();
+    await beat(memory, lead, 0);
+    noteLeadWoken(lead.id, owed.key);
+    expect((await beat(memory, lead, 10)).filter((action) => action.kind === "nudge")).toEqual([]);
+  });
+
+  // Fails if a session that leads no run, or a lead at work, is asked about or nudged.
+  it("asks nothing for a lead at work, and nudges nobody whose run waits on nothing", async () => {
+    const awaitingLead = vi.fn(async () => null);
+    const plain = session([user(), said("a1", "Done.")], { id: "hb-plain", harness: "claude" });
+    const busy = session([user()], { id: "hb-lead-3", harness: "claude", busy: true });
+    expect(await heartbeatBeat(newBeatMemory(), [plain, busy], facts({ awaitingLead }))).toEqual([]);
+    expect(awaitingLead.mock.calls.map(([asked]) => asked.id)).toEqual(["hb-plain"]);
   });
 });
 
