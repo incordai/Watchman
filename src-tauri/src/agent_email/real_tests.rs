@@ -8,7 +8,7 @@
 //! the second needs `WATCHMAN_MAILPIT` to name the staged Mailpit (`src-tauri/binaries/mailpit-<triple>`, `npm run stage:mailpit`).
 //! The mail service answers at most about ten calls a minute (`mailbox_rate_limit.rs`), which these tests keep to like the app does.
 
-use super::http::{Clock, Http, SystemClock, UreqHttp};
+use super::http::{Clock, Http, Reply, Request, SystemClock, UreqHttp};
 use super::internet::Internet;
 use super::local::Local;
 use super::local_server::LocalServer;
@@ -17,6 +17,22 @@ use super::{wait_for_message, Filter, Mailbox};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
 use std::sync::{Arc, Mutex};
+
+/// The real service, with each call logged: method, path (never a token or password), status, the policy header and how long it took.
+struct Logged(UreqHttp);
+
+impl Http for Logged {
+    fn send(&self, request: &Request) -> Result<Reply, String> {
+        let started = std::time::Instant::now();
+        let path = request.url.split_once("://").and_then(|(_, rest)| rest.split_once('/')).map_or("", |(_, path)| path);
+        let reply = self.0.send(request);
+        match &reply {
+            Ok(reply) => println!("  {} /{path} -> {} policy={:?} in {} ms", request.method, reply.status, reply.rate_limit_policy, started.elapsed().as_millis()),
+            Err(error) => println!("  {} /{path} -> no answer: {error}", request.method),
+        }
+        reply
+    }
+}
 
 /// One plain message over SMTP, no TLS and no login, as an app under test sends it to the local server.
 fn send_by_smtp(smtp: &str, to: &str, subject: &str, body: &str) -> Result<(), String> {
@@ -56,11 +72,12 @@ fn send_by_smtp(smtp: &str, to: &str, subject: &str, body: &str) -> Result<(), S
 #[test]
 #[ignore = "reaches the internet mailbox service"]
 fn real_internet_inbox_is_made_waited_on_and_removed() {
-    let http: Arc<dyn Http> = Arc::new(UreqHttp);
+    let http: Arc<dyn Http> = Arc::new(Logged(UreqHttp));
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let limit = Arc::new(Mutex::new(MailboxRateLimit::default()));
+    let opening = clock.now_ms();
     let mut inbox = Internet::open(http, clock.clone(), limit).expect("a real inbox is made");
-    println!("made {}", inbox.address());
+    println!("made {} in {} ms", inbox.address(), clock.now_ms() - opening);
     assert!(inbox.address().starts_with("wm-") && inbox.address().contains('@'));
 
     let started = clock.now_ms();
@@ -70,9 +87,12 @@ fn real_internet_inbox_is_made_waited_on_and_removed() {
     assert!(got.is_none());
     assert!(took >= 4_000 && took <= 20_000, "paced looks inside the cap: {took} ms");
 
+    let deleting = clock.now_ms();
     inbox.delete(clock.now_ms() + 60_000).expect("the inbox is removed");
-    println!("removed");
+    println!("removed in {} ms", clock.now_ms() - deleting);
+    let checking = clock.now_ms();
     let after = inbox.look(&Filter::default(), clock.now_ms() + 60_000);
+    println!("checked in {} ms: {}", clock.now_ms() - checking, if after.is_err() { "gone" } else { "STILL THERE" });
     assert!(after.is_err(), "the removed account can no longer be read: {after:?}");
 }
 

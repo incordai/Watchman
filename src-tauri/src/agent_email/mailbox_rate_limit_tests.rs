@@ -71,10 +71,22 @@ fn adopts_the_quota_the_service_states_less_one_spare() {
         limit.called(n * MIN_GAP_MS);
     }
     assert!(limit.wait_for(29 * MIN_GAP_MS) > MIN_GAP_MS, "29 calls spend a quota of 30 less the spare");
-    let mut small = MailboxRateLimit::default();
-    small.learned(RateLimitPolicy { quota: 1, window_ms: 60_000 });
-    small.called(0);
-    assert_eq!(small.wait_for(MIN_GAP_MS), DEFAULT_WINDOW_MS - MIN_GAP_MS, "a quota of 1 still leaves one call per window");
+}
+
+/// The real service sent `1; w=60` on answered calls (2026-11-22, `/domains` and `/accounts`) while answering about ten a minute:
+/// believing it paced creating an inbox at 60 s a call. The header may raise the allowance, never lower it.
+#[test]
+fn a_policy_header_never_lowers_the_allowance_it_started_with() {
+    for stated in [RateLimitPolicy { quota: 1, window_ms: 60_000 }, RateLimitPolicy { quota: 10, window_ms: 60_000 }, RateLimitPolicy { quota: 100, window_ms: 1_000 }] {
+        let mut limit = MailboxRateLimit::default();
+        limit.learned(stated);
+        let mut now = 0;
+        for _ in 0..DEFAULT_QUOTA {
+            now += limit.wait_for(now);
+            limit.called(now);
+        }
+        assert_eq!(now, u64::from(DEFAULT_QUOTA - 1) * MIN_GAP_MS, "{stated:?}: only the gap held back the first {DEFAULT_QUOTA} calls");
+    }
 }
 
 #[test]

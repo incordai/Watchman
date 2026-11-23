@@ -93,8 +93,15 @@ impl MailboxRateLimit {
 
     /// The service answered a call it let through with `policy` in its header: the allowance is that, less one call kept back (an
     /// answer that refused says `1; w=60`, which is no allowance and is never read here).
+    ///
+    /// The header can only RAISE the allowance, never lower it. Measured against the real service on 2026-11-22: it sent
+    /// `1; w=60` on answered calls too (`GET /domains`, `POST /accounts`) while answering about ten calls a minute, so a `1` is
+    /// not a limit; believing it paced creating an inbox at one call a minute (60 s per call, past the creation budget).
     pub(crate) fn learned(&mut self, policy: RateLimitPolicy) {
-        self.policy = RateLimitPolicy { quota: policy.quota.saturating_sub(1).max(1), window_ms: policy.window_ms };
+        let stated = RateLimitPolicy { quota: policy.quota.saturating_sub(1), window_ms: policy.window_ms };
+        if stated.quota > self.policy.quota && stated.window_ms >= self.policy.window_ms {
+            self.policy = stated;
+        }
     }
 
     /// A call was let through: the refusals in a row end.
