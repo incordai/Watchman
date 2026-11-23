@@ -536,6 +536,74 @@ fn the_agent_fallback_order_and_model_lists_reach_the_engine() {
     }
 }
 
+/// THE ORCHESTRATOR'S MODEL TABLE REACHES THE ENGINE WHOLE (the owner, 2026-11-23: every task to the cheapest model that can do
+/// it, from free public sources only). The engine reads `model_ratings` and `model_prices` as top-level keys of the setup file
+/// (`orchestration::model_table::Seed`). Fails if either block does not reach it as the file has it; the bars are not the
+/// owner's 25 / 50 / 58; a public source (the benchmark, the price list) has no https address in `services`, or a key is
+/// asked for (none is used); a seeded model has no agent, spec, model or slug; a rated model has no measured effort,
+/// source or date, or no price in `model_prices` (the table takes the seed's prices from there, never from its rows); or a
+/// family of a tiered fallback list (`agent_fallback.models`) is not seeded, so the planner could not rate it.
+#[test]
+fn the_orchestrators_model_table_reaches_the_engine_whole() {
+    let cfg = EngineConfig::load(None, &machine()).unwrap();
+    let ratings = &cfg.setup_sources["model_ratings"];
+    let prices = &cfg.setup_sources["model_prices"];
+    assert_eq!(ratings, &cfg.watchman["model_ratings"]);
+    assert_eq!(prices, &cfg.watchman["model_prices"]);
+    let bar = |k: &str| ratings["bars"][k].as_f64().unwrap_or_else(|| panic!("bars.{k}"));
+    assert_eq!((bar("simple"), bar("standard"), bar("hard")), (25.0, 50.0, 58.0), "the owner's bars");
+    for source in ["benchmark", "prices"] {
+        let service = ratings[source]["service"].as_str().unwrap_or_else(|| panic!("{source}.service"));
+        assert!(cfg.setup_sources["services"][service].as_str().is_some_and(|a| a.starts_with("https://")), "services.{service}");
+        assert!(ratings[source].get("key").is_none(), "{source}: free public sources only, no key");
+    }
+    assert!(ratings.get("refresh_days").and_then(|d| d.as_u64()).is_some_and(|d| d > 0));
+    let rows = ratings["models"].as_array().expect("models");
+    for row in rows {
+        for k in ["agent", "spec", "model", "slug"] {
+            assert!(row[k].as_str().is_some_and(|v| !v.is_empty()), "{k}: {row}");
+        }
+        let tier = row["tier"].as_str().unwrap_or("");
+        assert!(["", "strong", "middle", "small"].contains(&tier), "{row}");
+        let Some(efforts) = row["efforts"].as_object() else { continue }; // unrated: no public source lists it yet
+        assert!(!efforts.is_empty() && efforts.values().all(|i| i.as_f64().is_some()), "{row}");
+        for k in ["source", "date"] {
+            assert!(row[k].as_str().is_some_and(|v| !v.is_empty()), "{k}: {row}");
+        }
+        let (agent, model) = (row["agent"].as_str().unwrap(), row["model"].as_str().unwrap());
+        assert!(prices[agent]["models"][model].as_array().is_some_and(|p| !p.is_empty()), "no price for {agent} {model}");
+        assert!(prices[agent]["source"].as_str().is_some_and(|s| s.starts_with("https://")) && prices[agent]["read"].as_str().is_some(), "{agent}");
+    }
+    for (agent, specs) in cfg.watchman["agent_fallback"]["models"].as_object().unwrap() {
+        for spec in specs.as_array().unwrap().iter().filter_map(|s| s.as_str()) {
+            // A family spec is seeded; a plain one (an agent's own automatic choice) is unrated by design.
+            let family = spec.starts_with("newest:") || spec.starts_with("top:") || cfg.watchman["model_aliases"][agent].as_array().is_some_and(|a| a.iter().any(|x| x == spec));
+            if family {
+                assert!(rows.iter().any(|r| r["agent"] == *agent && r["spec"] == spec), "{agent} {spec} is not seeded");
+            }
+        }
+    }
+}
+
+/// COPILOT'S OWN NAMED MODELS FIRST, ITS AUTO ONLY AS THE LAST RESORT (the owner, 2026-11-23): its fallback list and every
+/// orchestrator role name Copilot's own families (`newest:<family>`, resolved against the account's live list), the stronger
+/// first, with Auto last in the list and as each role's fallback. Fails if Auto is the first choice again, or a role has no
+/// fallback for a free account (which refuses a named model).
+#[test]
+fn copilots_named_models_come_first_and_auto_last() {
+    let cfg = EngineConfig::load(None, &machine()).unwrap();
+    let list: Vec<&str> = cfg.watchman["agent_fallback"]["models"]["copilot"].as_array().unwrap().iter().filter_map(|s| s.as_str()).collect();
+    assert_eq!(list.len(), 3, "{list:?}");
+    assert!(list[0].starts_with("newest:") && list[1].starts_with("newest:") && list[1].starts_with(list[0]), "the stronger family, then its lighter one: {list:?}");
+    assert_eq!(list[2], "auto", "Auto last: {list:?}");
+    for role in ["planner", "builder", "reader"] {
+        let row = &cfg.watchman["orchestrator_roles"]["copilot"][role];
+        assert!(row["model"].as_str().is_some_and(|m| m.starts_with("newest:")), "{role}: {row}");
+        assert_eq!(row["fallback"], "auto", "{role}: {row}");
+    }
+    assert_eq!(cfg.watchman["orchestrator_roles"]["copilot"]["planner"]["model"], list[0], "the stronger plans");
+}
+
 /// THE GITHUB APP'S PUBLIC IDS REACH THE ENGINE (the owner, 2026-11-18: a user who downloads the app only clicks
 /// Connect GitHub). The engine reads `github` as a top-level key of the setup file
 /// (`providers::setup_sources::GithubDefaults`): the app's client id and slug, as the file has them. Fails if the

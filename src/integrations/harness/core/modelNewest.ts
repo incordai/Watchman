@@ -11,6 +11,7 @@ import {
 } from "../providers/antigravity/antigravityNewest";
 import { newestClaudeModel } from "../providers/claude/claudeNewest";
 import { newestCodexModel } from "../providers/codex/codexNewest";
+import { newestCopilotModel } from "../providers/copilot/copilotNewest";
 
 /*
  * "The newest model of a family" as the settings say it (the owner, 2026-11-10: every default and
@@ -46,6 +47,8 @@ const NEWEST: Partial<Record<HarnessId, NewestOfFamily>> = {
   claude: newestClaudeModel,
   codex: newestCodexModel,
   antigravity: newestAntigravityModel,
+  // Copilot's own named models (a family of several words); none on a free account, which runs Copilot's Auto.
+  copilot: newestCopilotModel,
 };
 
 /** The newest model of `family` in `models`, by `harness`'s own version ordering; null when it lists none. */

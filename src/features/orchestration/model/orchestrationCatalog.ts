@@ -13,7 +13,21 @@ import { refreshHarnessCatalogs } from "../../../integrations/harness/core/regis
 import { validateOrchestrationSettings, type OrchestrationChoice } from "./orchestrationPlan";
 import { roleChoice, roleChoices, type RoleChoice } from "./orchestratorRoles";
 import { SUBAGENT_LIMIT_DEFAULT, fetchSubagentLimit } from "../../settings/model/subagentLimit";
+import { headroomOf, nearLimit } from "../../providers/model/cliFallback";
 import type { HarnessId } from "../../sessions/model/session";
+
+/**
+ * NEVER A PROVIDER NEAR ITS USAGE LIMIT (the owner, 2026-11-23): each catalog model whose provider has 1% or less left of
+ * its tightest usage window (`cliFallback.ts` `headroomOf`, `nearLimit`, the same live numbers the usage chips show) is
+ * marked `nearLimit`; the engine tells the lead never to give it a task while another model fits, and refuses a plan that
+ * does (Inmem `plan.rs` price_check). A model with no usage data is not marked. `headroom` is the reading, for tests.
+ */
+export function markNearLimit<T extends { harness: HarnessId; model: string }>(
+  choices: readonly T[],
+  headroom: (harness: HarnessId, model: string) => number | null = (harness, model) => headroomOf(harness, model),
+): (T & { nearLimit?: true })[] {
+  return choices.map((choice) => (nearLimit(headroom(choice.harness, choice.model)) ? { ...choice, nearLimit: true as const } : choice));
+}
 
 /**
  * A role's model as an entry of the catalog the lead picks from: the role keeps the id the agent's CLI takes (a
@@ -100,15 +114,17 @@ export async function discoverOrchestrationSettings(lead: HarnessId | null = nul
   return validateOrchestrationSettings({
     maxWorkers: limit,
     workerLimit: limit,
-    choices: installed
-      .filter(isHarnessAvailable)
-      .flatMap((harness) =>
-        modelsFor(harness).map(({ id, name }) => ({
-          harness,
-          model: id,
-          name,
-        })),
-      ),
+    choices: markNearLimit(
+      installed
+        .filter(isHarnessAvailable)
+        .flatMap((harness) =>
+          modelsFor(harness).map(({ id, name }) => ({
+            harness,
+            model: id,
+            name,
+          })),
+        ),
+    ),
     roles: {
       builder: roleAsChoice(roles.builder, modelsFor),
       reader: roleAsChoice(roles.reader, modelsFor),

@@ -131,6 +131,16 @@ describe("nextStep", () => {
     expect(tierOf(tiers("claude"), "gpt-oss-120b")).toBeNull();
   });
 
+  // The owner, 2026-11-23: Copilot's own stronger and lighter models are families of several words; the lighter must never be
+  // read as the stronger's tier, and Auto, last, is the small tier. Fails if a Copilot run that moves keeps the wrong tier.
+  it("reads a family of several words word for word", () => {
+    const copilot = ["newest:mai-code", "newest:mai-code-flash", "auto"];
+    expect(tierOf(copilot, "copilot:mai-code-2")).toBe(0);
+    expect(tierOf(copilot, "copilot:mai-code-2-flash")).toBe(1);
+    expect(tierOf(copilot, "copilot:auto")).toBe(2);
+    expect(tierOf(copilot, "copilot:gpt-6.2-sol")).toBeNull();
+  });
+
   it("goes straight to the next agent for an account-wide reason", () => {
     for (const reason of ["usage_limit", "logged_out", "token_expired", "auth_failed", "missing", "crashed"] as const) {
       expect(step("claude", reason, { model: "opus" }), reason).toEqual({ harness: "codex", model: "newest:sol", sameAgent: false });

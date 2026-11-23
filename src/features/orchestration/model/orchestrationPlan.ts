@@ -12,6 +12,48 @@ import { HARNESSES, type Block, type HarnessId, type Session } from "../../sessi
  * plan.rs`), reached through `engine/engineProposal.ts`. Watchman's own planner was removed that day.
  */
 
+/**
+ * What a catalog model is worth to the planner, as the engine rates it from its live model table (Inmem
+ * `orchestration/model_table.rs` Rating; the owner, 2026-11-23: every task to the cheapest model that can do it). Never set
+ * by Watchman: the engine drops any it is sent and gives its own.
+ */
+export type ModelRating = {
+  tier?: string;
+  /** The best measured benchmark index (Artificial Analysis Intelligence Index); absent for an unrated model. */
+  index?: number;
+  /** The effort the best index was measured at. */
+  effort?: string;
+  /** Every effort the benchmark measured, lowest index first. */
+  efforts?: { effort: string; index: number }[];
+  /** List price per 1,000,000 tokens, in and out, USD. */
+  priceIn?: number;
+  priceOut?: number;
+  /** `rated` (its own row), `family` (judged by its family's row, `judgedFrom`) or `unrated`. */
+  basis: string;
+  judgedFrom?: string;
+  /** The benchmark marks the model deprecated (it stays while its agent lists it). */
+  deprecated?: boolean;
+  source?: string;
+  date?: string;
+};
+
+export type Difficulty = "simple" | "standard" | "hard";
+
+/** The index each difficulty needs (`watchman.model_ratings.bars`), as the engine set them on the card. */
+export type DifficultyBars = Record<Difficulty, number>;
+
+/**
+ * THE LOWEST MEASURED EFFORT WHOSE INDEX MEETS `bar` (the owner, 2026-11-23: a higher effort spends more tokens), with that
+ * index; the best one when no list is known; undefined when the model does not meet the bar. The engine tells the lead the
+ * same (`model_table.rs` Rating::effort_for); the card shows it per task.
+ */
+export function effortFor(rating: ModelRating | undefined, bar: number): { effort?: string; index: number } | undefined {
+  if (!rating) return undefined;
+  const meeting = (rating.efforts ?? []).filter((m) => m.index >= bar).sort((a, b) => a.index - b.index)[0];
+  if (meeting) return { effort: meeting.effort, index: meeting.index };
+  return rating.index !== undefined && rating.index >= bar ? { effort: rating.effort, index: rating.index } : undefined;
+}
+
 export type OrchestrationChoice = {
   harness: HarnessId;
   model: string;
@@ -20,8 +62,17 @@ export type OrchestrationChoice = {
   effort?: string;
   /** A role's effort as its model's own setting (`{ reasoningEffort: "low" }`), which the engine gives its tasks. */
   modelSettings?: Record<string, string>;
+  /** The engine's rating of the model ([`ModelRating`]); absent on a card from before. */
+  rating?: ModelRating;
+  /**
+   * The model's provider is at the edge of its usage limit (`cliFallback.ts` `nearLimit`), as Watchman saw it when the
+   * card was asked for: the lead never gives it a task while another model fits (`orchestrationCatalog.ts`).
+   */
+  nearLimit?: boolean;
 };
 export type OrchestrationSettings = {
+  /** Each difficulty's bar, set by the engine with the choices' ratings; absent on a card from before. */
+  bars?: DifficultyBars;
   choices: OrchestrationChoice[];
   /**
    * The owner's orchestrator roles (Settings › Agents › Orchestrator, `orchestratorRoles.ts`), each an exact entry of
@@ -59,7 +110,73 @@ export type ProposedTask = {
   test?: string;
   /** The lead's estimate of the model use this module needs (question 7: shown in the plan before Go). */
   estimate?: number;
+  /** How hard the lead rated the module: its model meets that level's bar (the engine checks it). */
+  difficulty?: Difficulty;
 };
+
+/**
+ * The price of 1,000,000 tokens at three input tokens to one output (the benchmark's own blend, as the engine ranks models
+ * by it: `model_table.rs` Rating::blended); undefined without both prices.
+ */
+export function blendedPrice(rating: ModelRating | undefined): number | undefined {
+  if (rating?.priceIn === undefined || rating.priceOut === undefined) return undefined;
+  return (3 * rating.priceIn + rating.priceOut) / 4;
+}
+
+/**
+ * WHAT A MODULE IS ESTIMATED TO COST (the owner, 2026-11-23: the card shows the estimated cost per task and in total): its
+ * estimate of tokens at its model's blended list price, in USD; undefined when the module has no estimate or its model no
+ * price. An estimate, never a bill: the real split of input and output, and cache reads, change it.
+ */
+export function taskCost(task: ProposedTask, choices: readonly OrchestrationChoice[]): number | undefined {
+  if (task.estimate === undefined) return undefined;
+  const choice = choices.find((c) => c.harness === task.harness && c.model === task.model);
+  const price = blendedPrice(choice?.rating);
+  return price === undefined ? undefined : (task.estimate / 1_000_000) * price;
+}
+
+/** The card's estimated cost: the sum of the modules' costs, and how many have none (no estimate, or an unpriced model). */
+export function planCost(tasks: readonly ProposedTask[], choices: readonly OrchestrationChoice[]): { total: number; missing: number } {
+  return tasks.reduce(
+    (acc, task) => {
+      const cost = taskCost(task, choices);
+      return cost === undefined ? { ...acc, missing: acc.missing + 1 } : { ...acc, total: acc.total + cost };
+    },
+    { total: 0, missing: 0 },
+  );
+}
+
+/** A cost as the card shows it: `$0.42`, `$12.30`, `<$0.01`. */
+export function formatUsd(usd: number): string {
+  if (usd > 0 && usd < 0.01) return "<$0.01";
+  return `$${usd.toFixed(2)}`;
+}
+
+/** A model's rating in a few words for the card: `index 57.3 · $2/$10`, `unrated`. */
+export function ratingLabel(rating: ModelRating | undefined): string {
+  if (!rating) return "";
+  const index = rating.index === undefined ? "unrated" : `index ${rating.index}${rating.basis === "family" ? " (by family)" : ""}`;
+  const price = rating.priceIn === undefined || rating.priceOut === undefined ? "" : ` · $${rating.priceIn}/$${rating.priceOut}`;
+  return `${index}${price}${rating.deprecated ? " · deprecated" : ""}`;
+}
+
+/**
+ * The line a task's model shows on the card: its index at the lowest effort that meets the task's bar (the effort it runs
+ * at), its price, a deprecated mark, and when its provider is near its usage limit; `""` for a model with no rating.
+ */
+export function taskModelLine(task: ProposedTask, choice: OrchestrationChoice | undefined, bars: DifficultyBars | undefined): string {
+  const rating = choice?.rating;
+  if (!rating) return "";
+  const bar = task.difficulty && bars ? bars[task.difficulty] : undefined;
+  const at = bar === undefined ? undefined : effortFor(rating, bar);
+  const index = at
+    ? `index ${at.index}${at.effort ? ` at ${at.effort}` : ""}, the lowest effort over the ${task.difficulty} bar of ${bar}`
+    : rating.index === undefined
+      ? "unrated"
+      : `index ${rating.index}${rating.effort ? ` at ${rating.effort}` : ""}`;
+  const price = rating.priceIn === undefined || rating.priceOut === undefined ? "" : ` · $${rating.priceIn}/$${rating.priceOut}`;
+  return `${index}${price}${rating.deprecated ? " · deprecated" : ""}${choice?.nearLimit ? " · near its usage limit" : ""}`;
+}
 
 /**
  * The plan's estimate for the card's header (the owner's question 7: the estimates are shown before Go): the sum of
@@ -105,6 +222,11 @@ export type OrchestrationProposal = {
    * a card that does not follow it (`plan.rs` `docs_only_violation`).
    */
   docsOnly?: boolean;
+  /**
+   * The benchmark scores and prices that changed since the lead last planned, one plain line each (the engine's
+   * `rating_changes`): the card says which (the owner, 2026-11-23).
+   */
+  ratingChanges?: string[];
   error?: string;
   /** The last of an invalid card's answer, shown with its error. */
   response?: string;
@@ -139,10 +261,12 @@ export function validateOrchestrationSettings(value: unknown): OrchestrationSett
     const item = record(value);
     const harness = required(item.harness, "a harness", 32) as HarnessId;
     if (!HARNESSES.includes(harness)) throw new Error("Unknown worker harness");
+    // The desktop's own mark rides with the choice; a rating is the engine's alone and is never taken from here.
     return {
       harness,
       model: required(item.model, "a model", 256),
       name: required(item.name, "a model name", 256),
+      ...(item.nearLimit === true ? { nearLimit: true } : {}),
     };
   });
   const unique = choices.filter(

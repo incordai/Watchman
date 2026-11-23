@@ -542,6 +542,13 @@ export const ENGINE_API = {
       `/v1/orch/runs/${enc(id)}/intents?cwd=${enc(cwd)}&host_id=${enc(hostId)}&after=${after}&timeout_s=${timeoutS}`,
     done: (intentId: string) => `/v1/orch/intents/${enc(intentId)}/done`,
     facts: (id: string) => `/v1/orch/runs/${enc(id)}/facts`,
+    /**
+     * The live model table the planner prices tasks from (engine `orchestration/model_table_job.rs`): GET → the bars,
+     * every row with its sources and dates, the latest changes, the last reading and whether the benchmark's key is
+     * saved; POST ← one row's correction (owner only); `modelsRefresh` POST reads the benchmark now (owner only).
+     */
+    models: "/v1/orch/models",
+    modelsRefresh: "/v1/orch/models/refresh",
   },
 
   /*
