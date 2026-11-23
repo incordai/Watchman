@@ -16,6 +16,7 @@ import {
   jobsChoice,
   loadBuiltinSetups,
   mergeEngineSetups,
+  proxyWebLine,
   recordBuiltinSetup,
   updateBuiltinKind,
   type BuiltinSetup,
@@ -105,6 +106,36 @@ describe("the list from the engine", () => {
     projects: projects.map((project) => ({ ...engineProxy, project })),
   });
   const engineAuditor = { on: false, trigger: "Hourly audit", agent: "claude", model: "opus" };
+
+  // The owner, 2026-11-23: with Codex picked, the proxy reviews on Codex but its web research and fact-checks run on Claude, the
+  // only agent that can be kept from reading files. The row says what they run on, as the engine reports it; it says nothing
+  // when they run where the reviews do, or when an older engine did not say. Fails if the research's agent is lost, if a row
+  // claims a second agent that is not there, or if "no agent can run them" is not said.
+  it("says what the proxy's web research runs on when it is not where the reviews run", () => {
+    const rows = mergeEngineSetups([], {
+      proxy: {
+        projects: [
+          { ...engineProxy, project: "D:/moved", research: { agent: "claude", model: "claude-model-a" } },
+          { ...engineProxy, project: "D:/none", research: null },
+          { ...engineProxy, project: "D:/same", research: { agent: "codex", model: "gpt-5" } },
+          { ...engineProxy, project: "D:/older" },
+        ],
+      },
+      auditor: null,
+      jobs: null,
+    });
+    expect(rows.map((r) => [r.project, r.web])).toEqual([
+      ["D:/moved", { harness: "claude", model: "claude-model-a" }],
+      ["D:/none", null],
+      ["D:/same", { harness: "codex", model: "gpt-5" }],
+      ["D:/older", undefined],
+    ]);
+    const lines = rows.map((r) => proxyWebLine(r));
+    expect(lines[0]).toMatch(/^Web research and fact-checks run on Claude Code/);
+    expect(lines[1]).toBe("No installed agent can run the web research and fact-checks: only one that can be kept from reading files may.");
+    expect(lines[2]).toBeNull();
+    expect(lines[3]).toBeNull();
+  });
 
   it("gives each project's row its own switch, under the engine's master switch", () => {
     const rows = mergeEngineSetups([], {
