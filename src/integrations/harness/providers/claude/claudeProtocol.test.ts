@@ -154,6 +154,29 @@ describe("buildClaudeSpawnArgs", () => {
     }
   });
 
+  // The owner, 2026-11-22: Watchman's settings decide the effort, not Claude's own files. A `CLAUDE_CODE_EFFORT_LEVEL` in
+  // the user's settings forced every request (the session's and its sub-agents') to one level. Fails if any launch stops
+  // switching it off, or the sub-agent model and effort the caller set are lost beside it.
+  it("lets Watchman's effort choices apply over a level forced in the user's settings", () => {
+    for (const input of [{}, { isolated: true }, { settings: { fastMode: true } }]) {
+      const args = buildClaudeSpawnArgs(input);
+      const settings = JSON.parse(args[args.indexOf("--settings") + 1]);
+      // Empty is "not set". "unset" or "auto" would drop every effort, `--effort` included (measured, 2026-11-22).
+      expect(settings.env, JSON.stringify(input)).toEqual({ CLAUDE_CODE_EFFORT_LEVEL: "" });
+    }
+    const args = buildClaudeSpawnArgs({
+      effort: "medium",
+      settings: { env: { CLAUDE_CODE_SUBAGENT_MODEL: "claude-sonnet-5", CLAUDE_CODE_SUBAGENT_EFFORT: "low" } },
+    });
+    const settings = JSON.parse(args[args.indexOf("--settings") + 1]);
+    expect(settings.env).toEqual({
+      CLAUDE_CODE_SUBAGENT_MODEL: "claude-sonnet-5",
+      CLAUDE_CODE_SUBAGENT_EFFORT: "low",
+      CLAUDE_CODE_EFFORT_LEVEL: "",
+    });
+    expect(args).toEqual(expect.arrayContaining(["--effort", "medium"]));
+  });
+
   it("only disables hooks for interactive sessions when asked", () => {
     const args = buildClaudeSpawnArgs({ settings: { disableAllHooks: true } });
     const settings = args[args.indexOf("--settings") + 1];

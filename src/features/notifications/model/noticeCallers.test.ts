@@ -22,6 +22,8 @@ function sources(dir: string, found: string[] = []): string[] {
   return found;
 }
 
+// It reads every source file under src, so like the other whole-tree scans (`noHardcodedAddresses.test.ts`) it has a minute:
+// in the full parallel run the 5 s default is too short for the reads alone (two such scans failed that way, 2026-11-22).
 it("no caller passes a bare reason to reportError: each gives its own plain sentence", () => {
   const bare: string[] = [];
   for (const file of sources(join(process.cwd(), "src"))) {
@@ -33,4 +35,4 @@ it("no caller passes a bare reason to reportError: each gives its own plain sent
     });
   }
   expect(bare).toEqual([]);
-});
+}, 60_000);

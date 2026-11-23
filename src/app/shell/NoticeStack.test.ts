@@ -81,33 +81,36 @@ describe("one placement for every notice, on the window's bottom edge", () => {
 });
 
 describe("no notice puts itself anywhere", () => {
-  /** Every source file that draws a notice card, found by its marker. */
-  function cardFiles(dir: string, found: string[] = []): string[] {
+  /** Every source file that draws a notice card, found by its marker, with its text (each file is read once). */
+  function cardFiles(dir: string, found: { file: string; source: string }[] = []): { file: string; source: string }[] {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const path = join(dir, entry.name);
       if (entry.isDirectory()) cardFiles(path, found);
-      else if (/\.tsx$/.test(entry.name) && !/\.test\./.test(entry.name) && /\bdata-notice(\s|=|$)/m.test(readFileSync(path, "utf8")))
-        found.push(path.replace(/\\/g, "/"));
+      else if (/\.tsx$/.test(entry.name) && !/\.test\./.test(entry.name)) {
+        const source = readFileSync(path, "utf8");
+        if (/\bdata-notice(\s|=|$)/m.test(source)) found.push({ file: path.replace(/\\/g, "/"), source });
+      }
     }
     return found;
   }
 
   // Fails if a notice is drawn by a file that neither portals into the shared stack nor is one of its cards,
-  // which is how a notice ends up anchored to a message box or in a corner of its own.
+  // which is how a notice ends up anchored to a message box or in a corner of its own. It reads every .tsx under src, so
+  // like the other whole-tree scan (`noHardcodedAddresses.test.ts`) it has a minute: in the full parallel run the reads
+  // took 9.4 s against the 5 s default and failed with nothing wrong in the code (2026-11-22); alone it takes 0.3 s.
   it("every card is portalled into the one stack, so the one placement rule covers it", () => {
     const files = cardFiles(join(process.cwd(), "src"));
     // The floating bar is its own window with its own surface; DecisionCard and the chip are children of the
     // decision group, mounted by IncordCardToasts.
     const own = ["minibar/ui/BarPopups.tsx", "notifications/ui/DecisionCard.tsx", "app/shell/NoticeStack.tsx"];
-    for (const file of files) {
+    for (const { file, source } of files) {
       if (own.some((suffix) => file.endsWith(suffix))) continue;
-      const source = readFileSync(file, "utf8");
       expect(source, file).toMatch(/noticeGroup\(/);
       expect(source, file).toMatch(/useNoticeLayer\(/);
       expect(source, file).not.toMatch(/\bfixed\b[^\n]*\b(bottom|right|top|left)-/);
     }
     expect(files.length).toBeGreaterThanOrEqual(7);
-  });
+  }, 60_000);
 });
 
 describe("the stack", () => {

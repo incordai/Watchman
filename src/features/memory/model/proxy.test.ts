@@ -98,7 +98,8 @@ describe("proxy config", () => {
     expect(app.decision).toBeNull();
     // Never set: the safe start, not the root's "decide" or its rules.
     expect(briefDecision(app)).toEqual(SAFE_DECISION);
-    expect(SAFE_DECISION).toMatchObject({ mode: "off", autoMaxSeverity: 4, source: "cli", agent: "claude", model: "", effort: "", rules: [] });
+    // No agent: the proxy follows the active CLI (the owner, 2026-11-22). A `claude` here pinned every saved decision to Claude.
+    expect(SAFE_DECISION).toMatchObject({ mode: "off", autoMaxSeverity: 4, source: "cli", agent: "", model: "", effort: "", rules: [] });
   });
 
   it("reads a brief without the field, as from an older engine, as never set", () => {

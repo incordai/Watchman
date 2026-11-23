@@ -57,8 +57,9 @@ Thumbs.db
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Prepared {
-    /// `ready` (it already has a commit), `insideRepo` (another repository's folder: left to it), `staged` (a first commit is
-    /// staged and waits for the secret check, then [`commit`]) or `notAFolder`.
+    /// `ready` (it already has a commit), `insideRepo` (another repository's folder: left to it), `holdsRepositories` (a folder
+    /// of other checkouts, such as worker worktrees: no project, [`holds_checkouts`]), `staged` (a first commit is staged and
+    /// waits for the secret check, then [`commit`]) or `notAFolder`.
     pub state: String,
     /// A repository was made here.
     pub initialised: bool,
@@ -135,6 +136,18 @@ fn very_large_files(root: &Path) -> Vec<String> {
         .collect()
 }
 
+/// A FOLDER THAT HOLDS OTHER CHECKOUTS IS NO PROJECT (the owner's Mac, 2026-11-22): `incord-website-worktrees`, the folder of an
+/// orchestration's worker worktrees, was remembered as a project and given `git init` and a first commit holding the worker's
+/// checkout as a nested repository; it became a project of its own, its card was judged an old project and every Go was refused.
+/// Whether a folder with no repository of its own has a git checkout directly in it (a `.git` folder, or the `.git` file of a
+/// worktree): a worktrees folder, or a folder of projects. Such a folder is left alone (`holdsRepositories`). Read by
+/// [`prepare_in`].
+fn holds_checkouts(root: &Path) -> bool {
+    std::fs::read_dir(root)
+        .map(|entries| entries.flatten().any(|entry| entry.path().is_dir() && entry.path().join(".git").exists()))
+        .unwrap_or(false)
+}
+
 /// Makes `root` ready for its first commit and stages it, or says why it is left alone ([`Prepared`]).
 fn prepare_in(root: &Path) -> Result<Prepared, String> {
     if !root.is_dir() {
@@ -145,6 +158,7 @@ fn prepare_in(root: &Path) -> Result<Prepared, String> {
         Some(top) if !same_folder(&top, root) => return Ok(Prepared::of("insideRepo")),
         Some(_) if has_commit(root) => return Ok(Prepared::of("ready")),
         Some(_) => {}
+        None if holds_checkouts(root) => return Ok(Prepared::of("holdsRepositories")),
         None => {
             // `-b` needs git 2.28; an older git starts on its own default and is pointed at main.
             if git(root, &["init", "-q", "-b", "main"]).is_err() {
@@ -306,6 +320,33 @@ mod tests {
         assert_eq!((prepared.state.as_str(), prepared.initialised), ("staged", false));
         commit_in(dir.path()).unwrap();
         assert!(staged(dir.path()).contains(&"a.txt".to_string()));
+    }
+
+    /// THE OWNER'S MAC, 2026-11-22: `incord-website-worktrees` (the folder of a project's worker worktrees) was given `git init`
+    /// and a first commit holding the worker's checkout, became a project of its own, and every Go in it was refused. Fails if a
+    /// folder holding a worktree or another repository gets a `.git`, a `.gitignore` or any staging.
+    #[test]
+    fn a_folder_of_worktrees_or_of_projects_is_never_made_a_project() {
+        let main = Scratch::new();
+        git(main.path(), &["init", "-q", "-b", "main"]).unwrap();
+        identify(main.path());
+        std::fs::write(main.path().join("a.txt"), "one\n").unwrap();
+        git(main.path(), &["add", "-A"]).unwrap();
+        git(main.path(), &["commit", "-q", "-m", "first"]).unwrap();
+        let worktrees = Scratch::new();
+        let worker = worktrees.path().join("mc-orch-01");
+        git(main.path(), &["worktree", "add", "-q", "-b", "mc/orch-01", &worker.to_string_lossy()]).unwrap();
+        assert!(worker.join(".git").is_file(), "a linked worktree's .git is a file");
+        assert_eq!(prepare_in(worktrees.path()).unwrap().state, "holdsRepositories");
+        assert!(!worktrees.path().join(".git").exists() && !worktrees.path().join(".gitignore").exists(), "nothing made in it");
+        // A folder of projects is the same: it holds repositories, it is none.
+        let projects = Scratch::new();
+        let one = projects.path().join("one");
+        std::fs::create_dir_all(&one).unwrap();
+        git(&one, &["init", "-q", "-b", "main"]).unwrap();
+        assert_eq!(prepare_in(projects.path()).unwrap().state, "holdsRepositories");
+        assert!(!projects.path().join(".git").exists());
+        git(main.path(), &["worktree", "remove", "--force", &worker.to_string_lossy()]).unwrap();
     }
 
     /// Fails if a folder inside another repository gets a `.git` of its own, or any staging: it is left to that repository.

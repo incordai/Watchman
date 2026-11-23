@@ -25,7 +25,9 @@ const subagent_defaults = watchman.subagent_defaults;
  *   * effort (the owner, 2026-11-03: "add the mode high low medium as per the
  *     model"): Claude `CLAUDE_CODE_SUBAGENT_EFFORT`, Codex
  *     `-c agents.default_subagent_reasoning_effort=<effort>` (both read from
- *     the CLIs' own binaries: claude 2.1.317, codex-cli 0.165.0);
+ *     the CLIs' own binaries: claude 2.1.317, codex-cli 0.165.0). Claude's applies only because every launch also
+ *     clears a level forced in the user's own settings (`claudeProtocol.ts` WATCHMAN_DECIDES_EFFORT, 2026-11-22);
+ *     without that, a `CLAUDE_CODE_EFFORT_LEVEL` there wins over the sub-agents' effort;
  *   * Antigravity (agy 1.4.12) has subagents but no switch, model or effort of
  *     their own: they run on the session's model and effort, a
  *     `permissions.deny` rule does not stop them and `--settings` refuses

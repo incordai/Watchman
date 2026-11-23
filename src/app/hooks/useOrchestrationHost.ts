@@ -85,6 +85,7 @@ import {
   type OrchestrationHost,
 } from "../../features/orchestration/model/orchestration";
 import { orchestrator } from "../../features/orchestration/model/orchestrator";
+import { goRefusalReason, goRefusedPrompt } from "../../features/orchestration/model/goRefusal";
 import { replyToQuestion } from "../model/questionReply";
 import {
   TALK_MORE_PROMPT,
@@ -1281,6 +1282,13 @@ export function useOrchestrationHost(input: OrchestrationHostInput) {
               ...proposal,
               status: "ready",
             });
+          // A Go the engine refused with its reason goes to the lead, which fixes what it can or explains it, never an
+          // error card (the owner, 2026-11-22; `goRefusal.ts`). The card stays ready for the next Go.
+          const refused = goRefusalReason(error);
+          if (refused !== null) {
+            onSubmit(leadId, goRefusedPrompt(refused), [], { origin: "automated:orchestration" });
+            return;
+          }
           throw error;
         } finally {
           confirmingOrchestration.current.delete(leadId);

@@ -28,6 +28,31 @@ export type AddChatToWorkspaceResult = {
 };
 
 /**
+ * THE OPEN SESSION A PICK OR A SNAP GOES TO when the tab it came from shows no session (the owner, 2026-11-22: an element
+ * picked or a page snapped in a Browser tab of its own opened a new session window; it belongs in the session already open):
+ * the session the owner last worked in, while it is still open in some tab of this window. `null` when the target tab shows
+ * a session (its pane takes the request itself, `SessionPane.tsx` addToChatTarget) or no worked-in session is open, and then
+ * `applyAddToChatRequest` decides as before. Called by `App.tsx` openSessionForAddToChat.
+ */
+export function openSessionForBrowserItem({
+  targetTab,
+  tabs,
+  sessions,
+  lastWorkedSessionId,
+}: {
+  targetTab: WorkspaceTab | undefined;
+  tabs: readonly WorkspaceTab[];
+  sessions: readonly Session[];
+  lastWorkedSessionId: string | undefined;
+}): string | null {
+  const isSession = (id: string) => sessions.some((session) => session.id === id);
+  if (targetTab && leafIds(targetTab.layout).some(isSession)) return null;
+  if (!lastWorkedSessionId || !isSession(lastWorkedSessionId)) return null;
+  const open = tabs.some((tab) => leafIds(tab.layout).includes(lastWorkedSessionId));
+  return open ? lastWorkedSessionId : null;
+}
+
+/**
  * Handle an add-to-chat request end to end.
  *
  * Normal path: split the request into the active (or first) tab beside a

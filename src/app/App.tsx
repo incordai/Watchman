@@ -246,7 +246,7 @@ import {
   workspaceTabWorktree,
   focusedWorkspaceTabCwd,
 } from "../features/workspace/model/workspaceTabGroups";
-import { applyAddToChatRequest } from "../features/sessions/model/addChatToWorkspace";
+import { applyAddToChatRequest, openSessionForBrowserItem } from "../features/sessions/model/addChatToWorkspace";
 import {
   ADD_TO_CHAT_EVENT,
   requestAddToChat,
@@ -1143,6 +1143,10 @@ function Workspace({
       (session) => activeTab && leafIds(activeTab.layout).includes(session.id),
     );
   const activeTabSessionIds = activeTab ? leafIds(activeTab.layout) : [];
+  // The session the owner last worked in, in any tab of this window. An element picked or a page snapped in a Browser tab of
+  // its own goes there instead of opening a new session (the owner, 2026-11-22). Read by `openSessionForAddToChat` below.
+  const lastWorkedSessionIdRef = useRef<string | undefined>(undefined);
+  if (active?.id) lastWorkedSessionIdRef.current = active.id;
   // The memory of the sessions on screen, every few seconds while they are (`agentMemory.ts`).
   useAgentMemoryWatch("panes", activeTabSessionIds);
   const activeLinkedWorkItemPanel = activeTab
@@ -1226,6 +1230,20 @@ function Workspace({
           requestAddToChat(detail.text, detail.mode, paths, { sessionId: recipient.id });
           return;
         }
+      }
+      // No session in the tab it came from (a Browser tab of its own, or an element pick, which names no tab, made while
+      // such a tab is on screen): the session already open that the owner last worked in takes it, never a new session
+      // (the owner, 2026-11-22). Every tab stays mounted (hidden), so that session's pane hears it. A tab that shows a
+      // session is left alone: its pane takes the request itself (`SessionPane.tsx` addToChatTarget).
+      const openSession = openSessionForBrowserItem({
+        targetTab: sourceTab ?? tabsRef.current.find((tab) => tab.id === activeTabIdRef.current),
+        tabs: tabsRef.current,
+        sessions: sessionsRef.current,
+        lastWorkedSessionId: lastWorkedSessionIdRef.current,
+      });
+      if (openSession) {
+        requestAddToChat(detail.text, detail.mode, paths, { sessionId: openSession });
+        return;
       }
 
       const result = applyAddToChatRequest({

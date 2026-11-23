@@ -128,13 +128,17 @@ export const PROXY_MODES = [
 
 /**
  * Where a project whose decision was never set starts, as the engine applies
- * it: off, on the claude CLI's own default model, no rules.
+ * it (`owner_web.rs` ProxyDecision::safe_start): off, no rules, and NO agent, so
+ * the proxy follows the active CLI (`activeCli.ts`; the engine's
+ * `proxy::reviewer_agent`). It said `claude` until 2026-11-22, and every
+ * decision Watchman saved from it pinned Claude, so a switch to Codex in a
+ * composer left the proxy on Claude's models (the owner, on the Mac).
  */
 export const SAFE_DECISION: ProxyDecision = {
   mode: "off",
   autoMaxSeverity: DEFAULT_AUTO_MAX_SEVERITY,
   source: "cli",
-  agent: "claude",
+  agent: "",
   model: "",
   effort: "",
   rules: [],

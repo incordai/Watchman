@@ -191,6 +191,8 @@ export class OrchEngineError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** The engine's own words, without the status prefix (`goRefusal.ts` hands them to the lead). */
+    readonly reason: string = message,
   ) {
     super(message);
     this.name = "OrchEngineError";
@@ -223,7 +225,7 @@ async function call<T>(
       parsed && typeof parsed === "object" && typeof (parsed as { error?: unknown }).error === "string"
         ? (parsed as { error: string }).error
         : text.trim() || response.statusText;
-    throw new OrchEngineError(response.status, `The memory engine answered ${response.status}: ${reason}`);
+    throw new OrchEngineError(response.status, `The memory engine answered ${response.status}: ${reason}`, reason);
   }
   return parsed as T;
 }

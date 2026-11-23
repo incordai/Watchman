@@ -26,7 +26,7 @@ import { looksLikeProject, onProjectRemembered } from "./recents";
 
 /** What `project_repo_prepare` answers (`project_repo.rs` `Prepared`). */
 export type Prepared = {
-  state: "ready" | "insideRepo" | "staged" | "notAFolder";
+  state: "ready" | "insideRepo" | "holdsRepositories" | "staged" | "notAFolder";
   initialised: boolean;
   gitignoreAdded: boolean;
   keptOut: string[];
@@ -35,8 +35,9 @@ export type Prepared = {
 export type RepositoryOutcome =
   /** It already had a commit: nothing was touched. */
   | { state: "ready" }
-  /** Not Watchman's to make a repository in: it is inside another one, or is not a folder. */
-  | { state: "left-alone"; why: "inside-repo" | "not-a-folder" }
+  /** Not Watchman's to make a repository in: it is inside another one, holds other checkouts (a worktrees folder, a folder of
+   * projects: `project_repo.rs` holds_checkouts), or is not a folder. */
+  | { state: "left-alone"; why: "inside-repo" | "holds-repositories" | "not-a-folder" }
   | { state: "committed"; id: string; initialised: boolean; gitignoreAdded: boolean; keptOut: string[] }
   /** The engine's secret scan found a secret: no commit was made, the staging was undone. */
   | { state: "refused"; files: string[]; message: string }
@@ -102,6 +103,7 @@ export async function ensureProjectRepository(cwd: string, deps: RepositoryDeps 
   }
   if (prepared.state === "ready") return { state: "ready" };
   if (prepared.state === "insideRepo") return { state: "left-alone", why: "inside-repo" };
+  if (prepared.state === "holdsRepositories") return { state: "left-alone", why: "holds-repositories" };
   if (prepared.state === "notAFolder") return { state: "left-alone", why: "not-a-folder" };
 
   // Staged: the engine's secret scan reads it before anything is committed.

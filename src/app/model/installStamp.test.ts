@@ -172,11 +172,14 @@ describe("install stamp", () => {
       }
     }
 
+    // It reads every source file under src, so like the other whole-tree scans (`noHardcodedAddresses.test.ts`) it has a
+    // minute: in the full parallel run the reads took 16.5 s against the 5 s default and failed with nothing wrong in the
+    // code (2026-11-22); alone it takes 0.3 s.
     it("lists only keys the app really writes, so a typo cannot hide stale state", () => {
       const code = [...sources(new URL("../../", import.meta.url))].join("\n");
       for (const key of STALE_KEYS) expect(code, key).toContain(`"${key}"`);
       for (const prefix of STALE_PREFIXES) expect(code, prefix).toContain(prefix.slice(0, -1));
-    });
+    }, 60_000);
 
     it("keeps settings, taught voice phrases and chats out of it", () => {
       for (const kept of ["watchman.colorScheme", "watchman.voice.personalPhrases", "watchman.chat.v1", "watchman.sounds", "watchman.keybindingOverrides"]) {

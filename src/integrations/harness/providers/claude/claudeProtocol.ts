@@ -90,7 +90,7 @@ export type ClaudeCliSettings = {
   attribution?: { commit: string; pr: string };
   /** Tools denied for the session: `Agent` turns subagents off (`subagentPrefs.ts`). */
   permissions?: { deny: string[] };
-  /** Variables for the session: `CLAUDE_CODE_SUBAGENT_MODEL` (`subagentPrefs.ts`). */
+  /** Variables for the session: `CLAUDE_CODE_SUBAGENT_MODEL` (`subagentPrefs.ts`), `WATCHMAN_DECIDES_EFFORT`. */
   env?: Record<string, string>;
 };
 
@@ -104,6 +104,18 @@ export type ClaudeCliSettings = {
  * Claude's (`source-control/model/agentAttribution.ts` withoutAgentAttribution).
  */
 export const OWNER_ONLY_ATTRIBUTION = { commit: "", pr: "" } as const;
+
+/**
+ * WATCHMAN'S SETTINGS DECIDE THE EFFORT, NOT CLAUDE'S OWN FILES (the owner, 2026-11-22). A `CLAUDE_CODE_EFFORT_LEVEL` in a
+ * user's `~/.claude/settings.json` `env` forces every request to that level: the session's `--effort` and the sub-agents'
+ * `CLAUDE_CODE_SUBAGENT_EFFORT` (`subagentPrefs.ts` claudeSubagentSettings) and an agent file's own `effort` all lose
+ * to it. Measured with claude 2.1.330 through a local relay that read each request's `output_config.effort`: with
+ * `"high"` there, `--effort medium` and a sub-agent set to `low` both sent `high`. The empty string is "not set": the
+ * session then sent `medium` and its sub-agent `low`. NOT `"unset"` or `"auto"`: Claude Code reads those as "send no
+ * effort at all", which drops `--effort` and the sub-agent's level too (measured: every request without an effort).
+ * Passed on every launch by `buildClaudeSpawnArgs`, through `--settings`, which wins over the user's settings file.
+ */
+export const WATCHMAN_DECIDES_EFFORT = { CLAUDE_CODE_EFFORT_LEVEL: "" } as const;
 
 export function asRecord(value: unknown): Record<string, unknown> | null {
   if (value && typeof value === "object" && !Array.isArray(value)) {
@@ -324,6 +336,7 @@ export function buildClaudeSpawnArgs(input: {
   // whatever the caller decided so `~/.claude` hooks keep working.
   const settings: ClaudeCliSettings = {
     ...input.settings,
+    env: { ...input.settings?.env, ...WATCHMAN_DECIDES_EFFORT },
     attribution: { ...OWNER_ONLY_ATTRIBUTION },
     ...(input.isolated ? { disableAllHooks: true } : {}),
   };
