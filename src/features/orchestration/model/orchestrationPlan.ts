@@ -19,16 +19,20 @@ import { HARNESSES, type Block, type HarnessId, type Session } from "../../sessi
  */
 export type ModelRating = {
   tier?: string;
-  /** The benchmark index (Artificial Analysis Intelligence Index); absent for an unrated model. */
+  /** The best measured benchmark index (Artificial Analysis Intelligence Index); absent for an unrated model. */
   index?: number;
-  /** The effort the index was measured at. */
+  /** The effort the best index was measured at. */
   effort?: string;
+  /** Every effort the benchmark measured, lowest index first. */
+  efforts?: { effort: string; index: number }[];
   /** List price per 1,000,000 tokens, in and out, USD. */
   priceIn?: number;
   priceOut?: number;
   /** `rated` (its own row), `family` (judged by its family's row, `judgedFrom`) or `unrated`. */
   basis: string;
   judgedFrom?: string;
+  /** The benchmark marks the model deprecated (it stays while its agent lists it). */
+  deprecated?: boolean;
   source?: string;
   date?: string;
 };
@@ -37,6 +41,18 @@ export type Difficulty = "simple" | "standard" | "hard";
 
 /** The index each difficulty needs (`watchman.model_ratings.bars`), as the engine set them on the card. */
 export type DifficultyBars = Record<Difficulty, number>;
+
+/**
+ * THE LOWEST MEASURED EFFORT WHOSE INDEX MEETS `bar` (the owner, 2026-11-23: a higher effort spends more tokens), with that
+ * index; the best one when no list is known; undefined when the model does not meet the bar. The engine tells the lead the
+ * same (`model_table.rs` Rating::effort_for); the card shows it per task.
+ */
+export function effortFor(rating: ModelRating | undefined, bar: number): { effort?: string; index: number } | undefined {
+  if (!rating) return undefined;
+  const meeting = (rating.efforts ?? []).filter((m) => m.index >= bar).sort((a, b) => a.index - b.index)[0];
+  if (meeting) return { effort: meeting.effort, index: meeting.index };
+  return rating.index !== undefined && rating.index >= bar ? { effort: rating.effort, index: rating.index } : undefined;
+}
 
 export type OrchestrationChoice = {
   harness: HarnessId;
@@ -141,7 +157,25 @@ export function ratingLabel(rating: ModelRating | undefined): string {
   if (!rating) return "";
   const index = rating.index === undefined ? "unrated" : `index ${rating.index}${rating.basis === "family" ? " (by family)" : ""}`;
   const price = rating.priceIn === undefined || rating.priceOut === undefined ? "" : ` · $${rating.priceIn}/$${rating.priceOut}`;
-  return `${index}${price}`;
+  return `${index}${price}${rating.deprecated ? " · deprecated" : ""}`;
+}
+
+/**
+ * The line a task's model shows on the card: its index at the lowest effort that meets the task's bar (the effort it runs
+ * at), its price, a deprecated mark, and when its provider is near its usage limit; `""` for a model with no rating.
+ */
+export function taskModelLine(task: ProposedTask, choice: OrchestrationChoice | undefined, bars: DifficultyBars | undefined): string {
+  const rating = choice?.rating;
+  if (!rating) return "";
+  const bar = task.difficulty && bars ? bars[task.difficulty] : undefined;
+  const at = bar === undefined ? undefined : effortFor(rating, bar);
+  const index = at
+    ? `index ${at.index}${at.effort ? ` at ${at.effort}` : ""}, the lowest effort over the ${task.difficulty} bar of ${bar}`
+    : rating.index === undefined
+      ? "unrated"
+      : `index ${rating.index}${rating.effort ? ` at ${rating.effort}` : ""}`;
+  const price = rating.priceIn === undefined || rating.priceOut === undefined ? "" : ` · $${rating.priceIn}/$${rating.priceOut}`;
+  return `${index}${price}${rating.deprecated ? " · deprecated" : ""}${choice?.nearLimit ? " · near its usage limit" : ""}`;
 }
 
 /**

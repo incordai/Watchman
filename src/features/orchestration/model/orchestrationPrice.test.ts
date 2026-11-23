@@ -6,14 +6,55 @@
 import { describe, expect, it } from "vitest";
 import {
   blendedPrice,
+  effortFor,
   formatUsd,
   planCost,
   ratingLabel,
   taskCost,
+  taskModelLine,
   validateOrchestrationSettings,
   type OrchestrationChoice,
   type ProposedTask,
 } from "./orchestrationPlan";
+
+// The lowest effort that meets the bar (the owner, 2026-11-23: a higher effort spends more tokens). Fails if a task is shown
+// at a dearer effort than its bar needs, at one under its bar, or a deprecated model or a near-limit provider goes unsaid.
+describe("the effort a task runs at", () => {
+  const mid: OrchestrationChoice = {
+    harness: "codex",
+    model: "codex:mid",
+    name: "Mid",
+    rating: {
+      basis: "rated",
+      index: 57.3,
+      effort: "max",
+      efforts: [
+        { effort: "low", index: 40.6 },
+        { effort: "medium", index: 52.7 },
+        { effort: "max", index: 57.3 },
+      ],
+      priceIn: 2,
+      priceOut: 10,
+    },
+  };
+
+  it("is the lowest measured effort whose index meets the task's bar", () => {
+    expect(effortFor(mid.rating, 50)).toEqual({ effort: "medium", index: 52.7 });
+    expect(effortFor(mid.rating, 25)).toEqual({ effort: "low", index: 40.6 });
+    expect(effortFor(mid.rating, 58)).toBeUndefined();
+    expect(effortFor({ basis: "rated", index: 31, effort: "high" }, 25)).toEqual({ effort: "high", index: 31 });
+  });
+
+  it("is said on the card with its price and any mark", () => {
+    const bars = { simple: 25, standard: 50, hard: 58 };
+    const task: ProposedTask = { id: "t", title: "T", prompt: "Build", harness: "codex", model: "codex:mid", files: ["src"], dependsOn: [], difficulty: "standard" };
+    expect(taskModelLine(task, mid, bars)).toBe("index 52.7 at medium, the lowest effort over the standard bar of 50 · $2/$10");
+    const marked = { ...mid, nearLimit: true, rating: { ...mid.rating!, deprecated: true } };
+    expect(taskModelLine(task, marked, bars)).toBe("index 52.7 at medium, the lowest effort over the standard bar of 50 · $2/$10 · deprecated · near its usage limit");
+    expect(taskModelLine({ ...task, difficulty: undefined }, mid, bars)).toBe("index 57.3 at max · $2/$10");
+    expect(taskModelLine(task, undefined, bars)).toBe("");
+  });
+});
 
 /*
  * The card's prices (the owner, 2026-11-23: every task to the cheapest model that can do it; the card shows the estimated

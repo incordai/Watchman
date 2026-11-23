@@ -4,7 +4,9 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 // @vitest-environment happy-dom
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { resetHarnessModelOverlays, setHarnessModels } from "../../sessions/model/models";
+import { modelsFromCopilotIds } from "../../../integrations/harness/providers/copilot/copilotProtocol";
 import {
   defaultRoleChoice,
   leadAgents,
@@ -219,5 +221,26 @@ describe("the active CLI as the default lead", () => {
     // An active CLI that is not installed is not taken.
     localStorage.setItem("watchman.activeCli", "antigravity");
     expect(leadDefault("planner", ["claude", "codex"])).toEqual(defaultRoleChoice("planner", ["claude", "codex"]));
+  });
+});
+
+// The owner, 2026-11-23: Copilot's Auto is the default only because the owner's account is free; a paid account lists Copilot's
+// own models by name, the stronger for the planner and the lighter for the builder and reader, and Auto is used only when the
+// account lists none. Fails if a paid account's named model is passed over for Auto, the lighter is given to the planner, or a
+// free account (which refuses a named model) is given one.
+describe("Copilot's own named models first, its Auto only when the account lists none", () => {
+  afterEach(() => resetHarnessModelOverlays());
+
+  it("a list with the named models picks them per role", () => {
+    setHarnessModels("copilot", modelsFromCopilotIds(["mai-code-2-flash", "gpt-6.2-sol", "mai-code-2", "mai-code-1"]));
+    expect(roleDefaultFor("planner", "copilot")).toEqual({ harness: "copilot", model: "mai-code-2", effort: "high" });
+    expect(roleDefaultFor("builder", "copilot")).toEqual({ harness: "copilot", model: "mai-code-2-flash", effort: "high" });
+    expect(roleDefaultFor("reader", "copilot")).toEqual({ harness: "copilot", model: "mai-code-2-flash", effort: "low" });
+  });
+
+  it("a list with only Auto picks Auto, with no effort", () => {
+    setHarnessModels("copilot", modelsFromCopilotIds(["auto"]));
+    for (const role of ["planner", "builder", "reader"] as const)
+      expect(roleDefaultFor(role, "copilot")).toEqual({ harness: "copilot", model: "auto", effort: "" });
   });
 });

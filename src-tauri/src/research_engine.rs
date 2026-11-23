@@ -27,14 +27,7 @@ use crate::social_login::SessionCookie;
 
 /// Each research key the engine keeps: its name there, the `provider_keys.rs` store Settings saves it under, and
 /// the variable it is saved as. Paid web search stores are `search-<id>`, research sources' `research-<id>`.
-/// `artificial_analysis` is the benchmark the orchestrator's model table is refreshed from (the owner, 2026-11-23: saved
-/// exactly like these; Inmem `orchestration/model_table_job.rs` sends it to that API alone).
-pub(crate) const SAVED_KEYS: [(&str, &str, &str); 11] = [
-    (
-        "artificial_analysis",
-        "research-artificial-analysis",
-        "ARTIFICIAL_ANALYSIS_API_KEY",
-    ),
+pub(crate) const SAVED_KEYS: [(&str, &str, &str); 10] = [
     (
         "semantic_scholar",
         "research-semantic-scholar",

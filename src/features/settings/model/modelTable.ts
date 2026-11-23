@@ -7,8 +7,9 @@ import type { EngineModelRow, EngineModelTable, ModelCorrection } from "../../or
 
 /*
  * Settings › Agents › Orchestrator, the MODEL TABLE (the owner, 2026-11-23: the orchestrator picks the cheapest model that can
- * do each task; Settings shows the table, its scores, prices, sources and dates, and lets the owner correct a row). The table
- * is the engine's (Inmem `orchestration/model_table_job.rs`); this file only words it and checks a correction before it is
+ * do each task; Settings shows the table, its scores, prices, sources and the date each value was last confirmed, marks a
+ * model the benchmark calls deprecated, and lets the owner correct a row). The table is the engine's, kept from free public
+ * sources only (Inmem `orchestration/model_table_job.rs`); this file only words it and checks a correction before it is
  * sent. Rendered by `ui/ModelTableSettings.tsx`.
  */
 
@@ -20,11 +21,15 @@ export type RowView = {
   agent: string;
   model: string;
   tier: string;
+  /** The best index and its effort, and every effort measured. */
   index: string;
+  efforts: string;
   price: string;
+  /** Where each value came from and the day it was last confirmed. */
   source: string;
-  /** Whose values these are: the settings file's, the benchmark's, only listed by a CLI, or the owner's. */
+  /** Whose values these are: the settings file's, the sources', only listed by an agent, or the owner's. */
   origin: string;
+  deprecated: boolean;
 };
 
 const num = (n: number) => String(Number(n.toFixed(3)));
@@ -32,18 +37,21 @@ const num = (n: number) => String(Number(n.toFixed(3)));
 /** `row` worded for the table. */
 export function rowView(row: EngineModelRow): RowView {
   const index = row.index === null ? "unrated" : `${num(row.index)}${row.effort ? ` at ${row.effort}` : ""}`;
+  const efforts = (row.efforts ?? []).map((m) => `${m.effort || "?"} ${num(m.index)}`).join(", ");
   const price = row.price_in === null || row.price_out === null ? "not known" : `$${num(row.price_in)} / $${num(row.price_out)}`;
-  const said = (source: string, date: string) => (source ? `${source}${date ? `, ${date}` : ""}` : "");
-  const sources = [...new Set([said(row.index_source, row.index_date), said(row.price_source, row.price_date)].filter(Boolean))];
+  const said = (what: string, source: string, date: string) => (source ? `${what} from ${source}${date ? `, confirmed ${date}` : ""}` : "");
+  const sources = [said("index", row.index_source, row.index_date), said("price", row.price_source, row.price_date)].filter(Boolean);
   return {
     key: `${row.agent}/${row.model}`,
     agent: AGENT_TITLE[row.agent] ?? row.agent,
     model: row.spec ? `${row.model} (${row.spec})` : row.model,
     tier: row.tier || "no tier",
     index,
+    efforts,
     price,
-    source: sources.join(" · ") || "none yet",
-    origin: row.owner ? "your correction" : row.origin === "benchmark" ? "benchmark" : row.origin === "listed" ? "new, unrated" : "shipped",
+    source: sources.join("; ") || "none yet",
+    origin: row.owner ? "your correction" : row.origin === "benchmark" ? "read from the sources" : row.origin === "listed" ? "new, unrated" : "shipped",
+    deprecated: row.deprecated === true,
   };
 }
 
@@ -53,14 +61,23 @@ export function sortedRows(rows: readonly EngineModelRow[]): EngineModelRow[] {
   return [...rows].sort((a, b) => rank(a.tier) - rank(b.tier) || (b.index ?? -1) - (a.index ?? -1) || a.model.localeCompare(b.model));
 }
 
-/** The state of the benchmark's reading, in a sentence. */
+/**
+ * How the free public sources were last read, in a sentence: when, each source that was read and how many models it gave,
+ * and each that could not be read (its values stand, with the day they were last confirmed).
+ */
 export function readingLine(table: EngineModelTable, now = Date.now()): string {
-  if (!table.key_saved) return table.key_hint ?? "No benchmark key is saved, so the table keeps the values Watchman ships.";
-  if (table.refresh_error) return `The last reading failed: ${table.refresh_error}`;
-  if (table.refreshed_ms === null) return "The benchmark has not been read yet.";
+  if (table.refreshed_ms === null) return "The public sources have not been read yet, so the table holds the values Watchman ships.";
   const days = Math.floor((now - table.refreshed_ms) / 86_400_000);
   const when = days <= 0 ? "today" : days === 1 ? "yesterday" : `${days} days ago`;
-  return `Read ${when}${table.refresh_note ? `: ${table.refresh_note}` : ""}. Read again every ${table.refresh_days} days and when an agent lists a new model.`;
+  const read = table.sources.filter((s) => s.ok).map((s) => `${s.name} (${s.read})`);
+  const down = table.sources.filter((s) => !s.ok).map((s) => `${s.name}: ${s.error ?? "not read"}`);
+  return [
+    `Read ${when}${read.length ? ` from ${read.join(", ")}` : ""}.`,
+    down.length ? `Not read: ${down.join("; ")}; their values stand, with the day each was last confirmed.` : "",
+    `Read again every ${table.refresh_days} days and when an agent lists a new model.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 /** What the owner typed for one row: each field as text, empty for "no value". */

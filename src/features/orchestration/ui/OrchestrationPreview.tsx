@@ -19,8 +19,8 @@ import {
   MAX_WORKERS,
   planCost,
   planEstimate,
-  ratingLabel,
   taskCost,
+  taskModelLine,
   type OrchestrationChoice,
   type ProposedTask,
 } from "../model/orchestrationPlan";
@@ -789,11 +789,8 @@ export function OrchestrationPreview({
                     ) : null}
                     {task.estimate !== undefined ? <p>Estimate · about {formatEstimate(task.estimate)}</p> : null}
                     {taskChoice?.rating ? (
-                      <p data-task-rating>
-                        Model · {ratingLabel(taskChoice.rating)}
-                        {taskChoice.rating.effort ? ` at ${taskChoice.rating.effort}` : ""}
-                        {taskChoice.nearLimit ? " · near its usage limit" : ""}
-                      </p>
+                      // Its index at the lowest effort that meets the task's bar, its price, and any mark (the owner, 2026-11-23).
+                      <p data-task-rating>Model · {taskModelLine(task, taskChoice, proposal.settings.bars)}</p>
                     ) : null}
                     {!!task.dependsOn.length && (
                       <p>

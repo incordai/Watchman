@@ -90,6 +90,13 @@ function ratingFrom(value: unknown): ModelRating | undefined {
   ] as const) {
     if (value !== undefined) (out as Record<string, unknown>)[key] = value;
   }
+  // Every effort the benchmark measured, and its deprecated mark.
+  const efforts = (Array.isArray(r.efforts) ? r.efforts : [])
+    .map((m) => (m && typeof m === "object" ? (m as Record<string, unknown>) : {}))
+    .map((m) => ({ effort: typeof m.effort === "string" ? m.effort : "", index: num(m.index) }))
+    .filter((m): m is { effort: string; index: number } => m.index !== undefined);
+  if (efforts.length) out.efforts = efforts;
+  if (r.deprecated === true) out.deprecated = true;
   return out;
 }
 

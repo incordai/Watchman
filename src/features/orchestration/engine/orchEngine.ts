@@ -189,28 +189,36 @@ export type EngineModelRow = {
   model: string;
   tier: string;
   slug: string;
+  /** The best measured index, and its effort. */
   index: number | null;
   effort: string | null;
+  /** Every effort the benchmark measured, lowest index first. */
+  efforts: { effort: string; index: number }[];
+  /** The benchmark marks it deprecated (kept while its agent lists it). */
+  deprecated: boolean;
   index_source: string;
+  /** The day the index was last confirmed by its source. */
   index_date: string;
   price_in: number | null;
   price_out: number | null;
   price_source: string;
+  /** The day the price was last confirmed by its source. */
   price_date: string;
   origin: "seed" | "benchmark" | "listed";
   owner: boolean;
 };
 
+/** One free public source's status at the last reading (`model_table.rs` SourceStatus). */
+export type EngineSourceStatus = { name: string; url: string; ok: boolean; read: number; at_ms: number; error: string | null };
+
 /** The engine's live model table (`GET /v1/orch/models`, `model_table_job.rs` view). */
 export type EngineModelTable = {
   bars: { simple: number; standard: number; hard: number } | null;
   benchmark: string;
+  price_list: string;
   refresh_days: number;
-  key_saved: boolean;
-  key_hint: string | null;
   refreshed_ms: number | null;
-  refresh_error: string | null;
-  refresh_note: string | null;
+  sources: EngineSourceStatus[];
   rows: EngineModelRow[];
   changes: { at_ms: number; line: string }[];
   problems: string[];
@@ -336,9 +344,9 @@ export const orchEngine = {
   /** The owner's correction of one row; the row after it. */
   correctModel: (body: ModelCorrection) => call<{ row: EngineModelRow }>(ENGINE_API.orch.models, { body }),
 
-  /** Read the benchmark now; what came of it and the table after. */
+  /** Read the free public sources now; what came of it and the table after. */
   refreshModels: () =>
-    call<{ outcome: { refreshed: boolean; why?: string; updated?: number; changed?: number }; table: EngineModelTable }>(
+    call<{ outcome: { refreshed: boolean; why?: string; rated?: number; priced?: number }; table: EngineModelTable }>(
       ENGINE_API.orch.modelsRefresh,
       { method: "POST", timeoutMs: 120_000 },
     ),

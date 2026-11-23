@@ -11,9 +11,10 @@ import { Row } from "./settingsControls";
 
 /*
  * Settings › Agents › Orchestrator › Model table (the owner, 2026-11-23): the engine's live table the orchestrator prices
- * every task from: each model's tier, benchmark index, price, and where and when each was read, the bars each difficulty
- * needs, the last reading of the benchmark, and a correction per row (the owner's values hold until cleared). The words are
- * `model/modelTable.ts`'s; the table is the engine's (`orchEngine.ts` modelTable). Rendered by `AgentsSettings.tsx`.
+ * every task from: each model's tier, benchmark index at each effort measured, price, the deprecated mark, and where each
+ * value came from and when it was last confirmed; the bars each difficulty needs; how the free public sources were last
+ * read; and a correction per row (the owner's values hold until cleared). The words are `model/modelTable.ts`'s; the table
+ * is the engine's (`orchEngine.ts` modelTable). Rendered by `AgentsSettings.tsx`.
  */
 
 /** One row, with its correction form when open. */
@@ -37,8 +38,10 @@ function ModelRow({ row, onSaved }: { row: EngineModelRow; onSaved(): void }) {
   };
   return (
     <Row
-      label={`${view.agent} · ${view.model}`}
-      description={`${view.tier} · index ${view.index} · ${view.price} per 1M tokens in / out · ${view.origin}. From ${view.source}.${error ? ` ${error}` : ""}`}
+      label={`${view.agent} · ${view.model}${view.deprecated ? " · deprecated" : ""}`}
+      description={`${view.tier} · index ${view.index}${view.efforts ? ` (measured: ${view.efforts})` : ""} · ${view.price} per 1M tokens in / out · ${view.origin}${
+        view.deprecated ? " · the benchmark marks it deprecated; it stays while its agent lists it" : ""
+      }. ${view.source}.${error ? ` ${error}` : ""}`}
     >
       {draft ? (
         <form
@@ -81,7 +84,7 @@ function ModelRow({ row, onSaved }: { row: EngineModelRow; onSaved(): void }) {
           </button>
           {row.owner ? (
             <button type="button" className={SECONDARY_BUTTON} disabled={busy} onClick={() => void send({ agent: row.agent, model: row.model, clear: true })}>
-              Use the benchmark's
+              Use the sources'
             </button>
           ) : null}
         </>
@@ -115,12 +118,14 @@ export function ModelTableSettings() {
         label="Model table"
         description={`The orchestrator gives every task the cheapest model whose ${table.benchmark || "benchmark"} index meets its bar${
           bars ? ` (simple ${bars.simple}, standard ${bars.standard}, hard ${bars.hard})` : ""
-        }, from any company. ${readingLine(table)}${error ? ` ${error}` : ""}`}
+        }, from any company, at the lowest effort that meets it. Scores and prices come from free public sources (${[table.benchmark, table.price_list]
+          .filter(Boolean)
+          .join(", ")}), no key. ${readingLine(table)}${error ? ` ${error}` : ""}`}
       >
         <button
           type="button"
           className={SECONDARY_BUTTON}
-          disabled={busy || !table.key_saved}
+          disabled={busy}
           onClick={() => {
             setBusy(true);
             orchEngine

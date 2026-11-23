@@ -45,7 +45,12 @@ export type RoleChoice = { harness: HarnessId; model: string; effort: string };
 /** One lead's roles as the owner chose them; a role left out is the default. */
 type LeadRoles = Partial<Record<OrchestratorRole, RoleChoice>>;
 
-type ConfigRow = { model?: unknown; effort?: unknown };
+/**
+ * One role's row. `fallback` is the model to use when `model` (a `newest:<family>`) finds nothing in the agent's live list,
+ * with no effort (the owner, 2026-11-23: Copilot's own named models first, its Auto only when the account lists none, and
+ * Auto takes no effort).
+ */
+type ConfigRow = { model?: unknown; effort?: unknown; fallback?: unknown };
 type RolesConfig = {
   prefer: Record<OrchestratorRole, readonly string[]>;
 } & Partial<Record<string, Partial<Record<OrchestratorRole, ConfigRow>>>>;
@@ -75,7 +80,11 @@ export function roleAgents(role: OrchestratorRole): HarnessId[] {
 export function roleDefaultFor(role: OrchestratorRole, harness: HarnessId): RoleChoice | null {
   const row = config[harness]?.[role];
   if (!row) return null;
-  return { harness, model: tierModel(harness, row.model), effort: cleanEffort(row.effort) };
+  const model = tierModel(harness, row.model);
+  // The family is not in the live list (Copilot on a free account): the row's fallback, at no effort of its own.
+  const fallback = cleanModel(row.fallback);
+  if (!model && fallback) return { harness, model: fallback, effort: "" };
+  return { harness, model, effort: cleanEffort(row.effort) };
 }
 
 const KEY = "watchman.orchestratorRoles";

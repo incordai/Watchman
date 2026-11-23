@@ -8,6 +8,7 @@ import type { HarnessId } from "../../sessions/model/session";
 import { accountHeadroom } from "./accountUsage";
 import { rateLimitsForModel, type RateLimitProvider } from "./rateLimits";
 import { getCachedRateLimits } from "./rateLimitsCache";
+import { sameWords } from "../../../integrations/harness/providers/copilot/copilotNewest";
 
 /*
  * ANY REASON AN AGENT CANNOT GO ON FALLS TO THE NEXT, AND THE SESSION NEVER STOPS (the owner, 2026-11-22, binding). A usage or
@@ -250,6 +251,8 @@ export function tierOf(list: readonly string[], model: string): number | null {
   const words = wanted.split(/[-/:.[\]]/);
   const byFamily = list.findIndex((spec) => {
     const family = (spec.split(":").pop() ?? "").trim().toLowerCase();
+    // A family of several words (Copilot's own `a-code` and its lighter `a-code-flash`) is the model's words exactly.
+    if (family.includes("-")) return sameWords(wanted, family);
     return family !== "" && words.includes(family);
   });
   return byFamily >= 0 ? byFamily : null;

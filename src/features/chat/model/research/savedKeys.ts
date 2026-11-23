@@ -4,7 +4,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { invoke } from "@tauri-apps/api/core";
-import { services } from "../../../../../src-tauri/memory-engine.json";
 
 /*
  * Keys Settings › Research saves for research: a paid web search's
@@ -30,12 +29,8 @@ export const removeKey = (store: string, name: string) => invoke<void>("provider
 
 /** A research source (the engine's `research`, `watchman app research`) that reads a key of the owner's. */
 export type KeyedResearchSource = {
-  /**
-   * The source's id, as agentResearch.ts and the engine name it. `artificial-analysis` is no research source: it is the
-   * benchmark the orchestrator's model table is refreshed from (Inmem `orchestration/model_table_job.rs`), whose key is
-   * kept exactly as these are (the owner, 2026-11-23).
-   */
-  id: "semantic-scholar" | "openalex" | "artificial-analysis";
+  /** The source's id, as agentResearch.ts and the engine name it. */
+  id: "semantic-scholar" | "openalex";
   name: string;
   fields: KeyField[];
   /** Where the free key is made. */
@@ -58,14 +53,6 @@ export const RESEARCH_KEY_SOURCES: readonly KeyedResearchSource[] = [
     fields: [{ name: "OPENALEX_API_KEY", label: "API key" }],
     keysAt: "https://openalex.org/settings/api",
     note: "Free and optional: without one, OpenAlex shares a small daily budget with everyone on your network.",
-  },
-  {
-    id: "artificial-analysis",
-    name: "Artificial Analysis (model benchmark)",
-    fields: [{ name: "ARTIFICIAL_ANALYSIS_API_KEY", label: "API key" }],
-    // Its address is the settings file's (`services.artificial_analysis`), never written here.
-    keysAt: `${services.artificial_analysis}/api-key-management-redirect`,
-    note: "Free and optional: the orchestrator's model table reads each model's benchmark score and price from it once a week. Without a key the table keeps the values Watchman ships.",
   },
 ];
 

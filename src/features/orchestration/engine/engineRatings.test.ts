@@ -37,10 +37,29 @@ const draft: OrchestrationProposal = {
 /** The rated settings as the engine sends them (`model.rs` Settings, `model_table.rs` Rating). */
 const engineSettings = {
   choices: [
-    { harness: "codex", model: "codex:mid", name: "Mid", nearLimit: true, rating: { tier: "middle", index: 57.3, effort: "max", priceIn: 2, priceOut: 10, basis: "rated", source: "https://bench.test", date: "2026-11-23" } },
-    { harness: "claude", model: "claude:grand", name: "Grand", rating: { tier: "strong", index: 59.1, priceIn: 4, priceOut: 20, basis: "rated" } },
+    {
+      harness: "codex",
+      model: "codex:mid",
+      name: "Mid",
+      nearLimit: true,
+      rating: {
+        tier: "middle",
+        index: 57.3,
+        effort: "max",
+        efforts: [
+          { effort: "medium", index: 52.7 },
+          { effort: "max", index: 57.3 },
+        ],
+        priceIn: 2,
+        priceOut: 10,
+        basis: "rated",
+        source: "https://bench.test",
+        date: "2026-11-23",
+      },
+    },
+    { harness: "claude", model: "claude:grand", name: "Grand", rating: { tier: "strong", index: 59.1, priceIn: 4, priceOut: 20, basis: "rated", deprecated: true } },
   ],
-  bars: { simple: 40, standard: 52, hard: 58 },
+  bars: { simple: 25, standard: 50, hard: 58 },
 };
 
 describe("the engine's ratings on the card", () => {
@@ -48,8 +67,13 @@ describe("the engine's ratings on the card", () => {
   // rating the engine never gave.
   it("takes each choice's and role's rating and the bars, keeping Watchman's own fields", () => {
     const settings = ratedSettings(draft.settings, engineSettings);
-    expect(settings.bars).toEqual({ simple: 40, standard: 52, hard: 58 });
+    expect(settings.bars).toEqual({ simple: 25, standard: 50, hard: 58 });
     expect(settings.choices[0]).toMatchObject({ nearLimit: true, rating: { index: 57.3, effort: "max", priceIn: 2, basis: "rated", date: "2026-11-23" } });
+    expect(settings.choices[0].rating?.efforts).toEqual([
+      { effort: "medium", index: 52.7 },
+      { effort: "max", index: 57.3 },
+    ]);
+    expect(settings.choices[1].rating?.deprecated).toBe(true);
     expect(settings.roles?.builder).toMatchObject({ effort: "high", rating: { index: 59.1, tier: "strong" } });
     const unrated = ratedSettings(draft.settings, { choices: [], bars: null });
     expect(unrated.choices.every((c) => c.rating === undefined) && unrated.bars === undefined).toBe(true);
