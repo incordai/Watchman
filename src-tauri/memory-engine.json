@@ -40,7 +40,7 @@
     "push_contact": "mailto:owner@incord.ai"
   },
   "services": {
-    "$comment": "The public services the engine reaches, by id, each a base address with no closing slash (the owner, 2026-11-05: no address is written into the engine's code; 2026-11-18: research and the GitHub client moved here). The engine reads them from the setup file (`providers::setup_sources::service`); only each service's own paths stay in its code, and a call whose address is missing here is refused naming it (research/services.rs lists every id). `github_api`: GitHub's REST API; `github`: its site (sign-in, git, the app's install page, links); `huggingface`, `semantic_scholar_api` / `semantic_scholar`, `openalex`, `arxiv`, `crates_io`, `npm_registry` / `npm`, `pypi`: the public APIs and links of research; `perplexity`, `exa`, `google_search`, `brave_search`, `tavily`, `serpapi`, `jina_search`: the paid web searches the owner may choose; `reddit`, `youtube`, `hacker_news_search` / `hacker_news`, `polymarket_api` / `polymarket`: the discussion and market sources; `duckduckgo`, `bing`: the free web search.",
+    "$comment": "The public services the engine reaches, by id, each a base address with no closing slash (the owner, 2026-11-05: no address is written into the engine's code; 2026-11-18: research and the GitHub client moved here). The engine reads them from the setup file (`providers::setup_sources::service`); only each service's own paths stay in its code, and a call whose address is missing here is refused naming it (research/services.rs lists every id). `github_api`: GitHub's REST API; `github`: its site (sign-in, git, the app's install page, links); `huggingface`, `semantic_scholar_api` / `semantic_scholar`, `openalex`, `arxiv`, `crates_io`, `npm_registry` / `npm`, `pypi`: the public APIs and links of research; `perplexity`, `exa`, `google_search`, `brave_search`, `tavily`, `serpapi`, `jina_search`: the paid web searches the owner may choose; `reddit`, `youtube`, `hacker_news_search` / `hacker_news`, `polymarket_api` / `polymarket`: the discussion and market sources; `duckduckgo`, `bing`: the free web search; `mail_tm`: the internet mailbox service an agent's email.new {\"via\":\"internet\"} uses by default, and `resend`: Resend's API, the one the owner may choose instead (Watchman reads both, src-tauri/src/agent_email; the engine does not).",
     "github_api": "https://api.github.com",
     "github": "https://github.com",
     "huggingface": "https://huggingface.co",
@@ -66,7 +66,9 @@
     "polymarket_api": "https://gamma-api.polymarket.com",
     "polymarket": "https://polymarket.com",
     "duckduckgo": "https://html.duckduckgo.com",
-    "bing": "https://www.bing.com"
+    "bing": "https://www.bing.com",
+    "mail_tm": "https://api.mail.tm",
+    "resend": "https://api.resend.com"
   },
   "model_base_url": "https://incord.ai/dl/models/",
   "models": [
@@ -258,6 +260,18 @@
     }
   },
   "watchman": {
+    "mailpit": {
+      "$comment": "The mail server on this machine behind an agent's email.new {\"via\":\"local\"} (the owner, 2026-11-22; src-tauri/src/agent_email/local.rs). Mailpit takes every message sent to its SMTP port and keeps it; both doors are bound to 127.0.0.1 only, so nothing leaves the machine. `http_address`: its web API, `smtp_address`: where the app under test sends its mail (host:port, no TLS, no login), `domain`: the test domain an inbox's address is made on (a reserved one: no mail to it ever leaves). `release_url`: where scripts/stage-mailpit.mjs downloads the pinned release (the tag and each file's SHA-256 are recorded in scripts/stage-mailpit-lib.mjs); `binary`: the program's name beside Watchman, which agent_email/local_server.rs starts bound to the two addresses above.",
+      "http_address": "http://127.0.0.1:8025",
+      "smtp_address": "127.0.0.1:1025",
+      "domain": "agent-mail.example",
+      "release_url": "https://github.com/axllent/mailpit/releases/download",
+      "binary": "mailpit"
+    },
+    "agent_mail": {
+      "$comment": "The owner's email services for agents (Settings › Connectors › Email for agents; the owner, 2026-11-22; src-tauri/src/agent_email/provider.rs). Resend's API base is `services.resend`. `resend_test_sender`: Resend's own sender address, the only one a test can send from before the owner verifies a domain (it reaches only the account's own email).",
+      "resend_test_sender": "onboarding@resend.dev"
+    },
     "default_plugins": {
       "$comment": "The plugins installed and ON in every Claude profile of every machine, at every engine setup and fresh install (the owner, 2026-11-13: the important plugins on by default on every machine; the index and the loadout keep the per-task cost low; plugins that need an outside account stay off the list, and so do plugins that need a tool a clean machine lacks: hyperframes needs git-lfs and failed on the Mac's clean install, 2026-11-17; semgrep and context7 ask for a login to an outside service, so the owner removed them, 2026-11-17: every plugin left here runs on this machine only). `marketplaces` says where each marketplace comes from, for `claude plugin marketplace add`, so a machine that has never seen it can fetch it; `plugins` are `name@marketplace`. A plugin the owner removes stays removed, and one that fails to install is reported once and never stops the rest. The engine reads this as `providers::setup_sources::DefaultPlugins` and names no plugin of its own.",
       "marketplaces": { "claude-plugins-official": "anthropics/claude-plugins-official" },

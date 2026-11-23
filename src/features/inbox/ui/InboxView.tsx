@@ -28,6 +28,7 @@ import {
   MessageMultiple,
   PanelLeft,
   Plus,
+  Mail,
   RefreshCw,
   Search,
   type IconComponent,
@@ -46,6 +47,7 @@ import {
 } from "./InboxFiltersMenu";
 import { InboxConnectMenu } from "./InboxConnectMenu";
 import { InboxProviderMark } from "./InboxProviderMark";
+import { EmailAddressCounts, InboxEmailDetail } from "./InboxEmailDetail";
 import { InboxSourceTabs } from "./InboxSourceTabs";
 import { ProjectLogoIcon } from "../../projects/ui/ProjectLogoIcon";
 import { ProjectMascot } from "../../projects/ui/ProjectMascot";
@@ -566,6 +568,8 @@ export function InboxView({
             azuredevops.status === "fulfilled"
               ? azuredevops.value.connected
               : prev.azuredevops,
+          // Agents' test inboxes need no connection.
+          email: true,
         }));
       });
     };
@@ -984,7 +988,11 @@ export function InboxView({
           </div>
         ) : visibleItems.length === 0 ? (
           <p className="px-3 py-2 text-[12px] text-content/50">
-            {narrowedByUser
+            {source === "email"
+              ? narrowedByUser
+                ? "No email matches"
+                : "No email yet. Agents' test inboxes, and the addresses you list in Settings › Connectors › Email for agents, show here."
+              : narrowedByUser
               ? searchNarrowed
                 ? isTrackerSource(source)
                   ? `No matching ${INBOX_SOURCE_LABELS[source]} issues`
@@ -1012,6 +1020,11 @@ export function InboxView({
           </p>
         ) : (
           <ul className="flex flex-col gap-0.5 p-1.5">
+            {source === "email" ? (
+              <li>
+                <EmailAddressCounts items={visibleItems} />
+              </li>
+            ) : null}
             {shownItems.map((item) => {
               const key = inboxItemKey(item);
               const projectId = projectKey(item.projectPath);
@@ -1359,6 +1372,10 @@ function InboxDetailBody({
       </div>
     );
   }
+  // An email is shown as plain text only: no comments, no Markdown, no discussion that would put its words in a prompt.
+  if (item.provider === "email") {
+    return <InboxEmailDetail key={inboxItemKey(item)} item={item} />;
+  }
   return (
     <InboxDetail
       key={inboxItemKey(item)}
@@ -1387,6 +1404,9 @@ type InboxStatusMark = {
 export function inboxStatusMark(item: InboxItem): InboxStatusMark {
   const label = inboxItemStatus(item);
   const pr = item.kind === "pr";
+  if (item.provider === "email") {
+    return { Icon: Mail, className: "text-content/55", label };
+  }
   if (label === "Draft") {
     return {
       Icon: GitPullRequestDraft,

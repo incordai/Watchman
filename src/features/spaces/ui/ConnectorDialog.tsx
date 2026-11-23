@@ -43,6 +43,7 @@ import {
   type GithubDraft,
   type SessionDraft,
 } from "../model/connectors";
+import { DEFAULT_PORT, type AgentMailDraft, type ServerDraft } from "../model/agentMail";
 import {
   closeSocialLogin,
   forgetSocialLogin,
@@ -55,6 +56,7 @@ import {
 export const CONNECTOR_ICONS: Record<ConnectorKind, typeof Mail> = {
   database: Database,
   email: Mail,
+  agent_mail: Mail,
   github: Github,
   x: XLogo,
   linkedin: Linkedin,
@@ -160,6 +162,8 @@ export function ConnectorDialog({ onClose, onAdded }: { onClose: () => void; onA
               <DatabaseForm value={draft.value} onChange={(value) => setDraft({ kind: "database", value })} />
             ) : draft.kind === "email" ? (
               <EmailForm value={draft.value} onChange={(value) => setDraft({ kind: "email", value })} />
+            ) : draft.kind === "agent_mail" ? (
+              <AgentMailForm value={draft.value} onChange={(value) => setDraft({ kind: "agent_mail", value })} />
             ) : draft.kind === "github" ? (
               <GithubForm value={draft.value} onChange={(value) => setDraft({ kind: "github", value })} />
             ) : (
@@ -333,6 +337,120 @@ function EmailForm({ value, onChange }: { value: EmailDraft; onChange: (value: E
         Use an app password, not your normal one. {provider.appPasswordHelp} Outlook and Microsoft 365 need a Microsoft
         sign-in, which isn't here yet.
       </p>
+    </div>
+  );
+}
+
+/** Email for agents: the owner's mail server (SMTP to send, IMAP to read) or Resend. Its addresses are set on its row afterwards. */
+function AgentMailForm({ value, onChange }: { value: AgentMailDraft; onChange: (value: AgentMailDraft) => void }) {
+  const server = value.server;
+  const setServer = (next: Partial<ServerDraft>) => onChange({ ...value, server: { ...server, ...next } });
+  const side = (name: "smtp" | "imap", title: string) => {
+    const host = name === "smtp" ? ("smtpHost" as const) : ("imapHost" as const);
+    const port = name === "smtp" ? ("smtpPort" as const) : ("imapPort" as const);
+    const security = name === "smtp" ? ("smtpSecurity" as const) : ("imapSecurity" as const);
+    const user = name === "smtp" ? ("smtpUser" as const) : ("imapUser" as const);
+    const password = name === "smtp" ? ("smtpPassword" as const) : ("imapPassword" as const);
+    const text = (key: typeof host | typeof port | typeof user | typeof password, next: string) => setServer({ [key]: next } as Partial<ServerDraft>);
+    return (
+      <fieldset className="space-y-2.5 rounded-lg border border-content/10 p-3">
+        <legend className="px-1 text-[12px] font-medium text-content/70">{title}</legend>
+        <div className="grid grid-cols-[1fr_90px] gap-3">
+          <Field label="Server">
+            <input value={server[host]} onChange={(e) => text(host, e.target.value)} placeholder={`${name}.example.com`} spellCheck={false} className={INPUT} />
+          </Field>
+          <Field label="Port">
+            <input value={server[port]} onChange={(e) => text(port, e.target.value)} className={INPUT} />
+          </Field>
+        </div>
+        <div role="radiogroup" aria-label={`${title} security`} className="flex gap-1.5">
+          {(["tls", "starttls"] as const).map((option) => (
+            <button
+              key={option}
+              type="button"
+              role="radio"
+              aria-checked={server[security] === option}
+              onClick={() => setServer({ [security]: option, [port]: DEFAULT_PORT[name][option] } as Partial<ServerDraft>)}
+              className={server[security] === option ? PRIMARY_BUTTON : SECONDARY_BUTTON}
+            >
+              {option === "tls" ? "TLS" : "STARTTLS"}
+            </button>
+          ))}
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="User">
+            <input value={server[user]} onChange={(e) => text(user, e.target.value)} autoComplete="off" spellCheck={false} className={INPUT} />
+          </Field>
+          <Field label="Password">
+            <input type="password" value={server[password]} onChange={(e) => text(password, e.target.value)} autoComplete="new-password" className={INPUT} />
+          </Field>
+        </div>
+      </fieldset>
+    );
+  };
+  return (
+    <div className="space-y-3">
+      <div role="radiogroup" aria-label="Which mail service" className="flex gap-2">
+        {(["server", "resend"] as const).map((way) => (
+          <button key={way} type="button" role="radio" aria-checked={value.way === way} onClick={() => onChange({ ...value, way })} className={value.way === way ? PRIMARY_BUTTON : SECONDARY_BUTTON}>
+            {way === "server" ? "My mail server" : "Resend"}
+          </button>
+        ))}
+      </div>
+      {value.way === "server" ? (
+        <>
+          <Field label="Mailbox address">
+            <input value={server.address} onChange={(e) => setServer({ address: e.target.value })} placeholder="you@example.com" spellCheck={false} className={INPUT} />
+          </Field>
+          {side("smtp", "Sending (SMTP)")}
+          {side("imap", "Receiving (IMAP)")}
+          <Field label="Folder" hint="(optional, the inbox by default)">
+            <input value={server.folder} onChange={(e) => setServer({ folder: e.target.value })} placeholder="INBOX" className={INPUT} />
+          </Field>
+          <p className="text-[11.5px] leading-relaxed text-content/50">
+            Any provider: the details are in its mail app settings. Use an app password where your provider has one. Agents' test
+            inboxes are + addresses of this mailbox (you+tag@…), so the server must accept them.
+          </p>
+        </>
+      ) : (
+        <>
+          <Field label="API key">
+            <input
+              type="password"
+              value={value.resend.apiKey}
+              onChange={(e) => onChange({ ...value, resend: { ...value.resend, apiKey: e.target.value } })}
+              placeholder="re_…"
+              autoComplete="new-password"
+              spellCheck={false}
+              className={INPUT}
+            />
+          </Field>
+          <Field label="Receiving domain">
+            <input
+              value={value.resend.domain}
+              onChange={(e) => onChange({ ...value, resend: { ...value.resend, domain: e.target.value } })}
+              placeholder="abc123.resend.app"
+              spellCheck={false}
+              className={INPUT}
+            />
+          </Field>
+          <Field label="Your Resend account's email" hint="(optional, for the test message)">
+            <input
+              value={value.resend.accountEmail}
+              onChange={(e) => onChange({ ...value, resend: { ...value.resend, accountEmail: e.target.value } })}
+              placeholder="you@example.com"
+              spellCheck={false}
+              className={INPUT}
+            />
+          </Field>
+          <p className="text-[11.5px] leading-relaxed text-content/50">
+            Use a key with full access: a send-only key cannot read mail. The receiving domain is on Resend's Emails page under
+            Receiving. Until you verify a domain of your own, Resend sends only to your account's email. Resend keeps received
+            mail for 30 days.
+          </p>
+        </>
+      )}
+      <p className="text-[11.5px] leading-relaxed text-content/50">Kept in your system's credential store on this machine, never shown again.</p>
     </div>
   );
 }

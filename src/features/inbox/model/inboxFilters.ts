@@ -75,6 +75,7 @@ export const INBOX_SOURCE_LABELS: Record<InboxSource, string> = {
   jira: "Jira",
   gitlab: "GitLab",
   azuredevops: "ADO",
+  email: "Email",
 };
 
 export function visibleInboxSources(
@@ -86,6 +87,8 @@ export function visibleInboxSources(
   if (connections.jira !== false) sources.push("jira");
   if (connections.gitlab !== false) sources.push("gitlab");
   if (connections.azuredevops !== false) sources.push("azuredevops");
+  // Agents' test inboxes need no connection; the owner's addresses come from Settings › Connectors.
+  if (connections.email === true) sources.push("email");
   return sources;
 }
 
@@ -124,6 +127,7 @@ const UNKNOWN_CONNECTIONS: InboxSourceConnections = {
   jira: null,
   gitlab: null,
   azuredevops: null,
+  email: true,
 };
 
 export function loadInboxSource(): InboxSource {
@@ -132,7 +136,8 @@ export function loadInboxSource(): InboxSource {
     return raw === "linear" ||
       raw === "jira" ||
       raw === "gitlab" ||
-      raw === "azuredevops"
+      raw === "azuredevops" ||
+      raw === "email"
       ? raw
       : "github";
   } catch {
@@ -168,6 +173,8 @@ export function loadInboxConnections(): InboxSourceConnections {
       jira: connectFlag(record.jira),
       gitlab: connectFlag(record.gitlab),
       azuredevops: connectFlag(record.azuredevops),
+      // Always there: agents' test inboxes need no connection.
+      email: true,
     };
   } catch {
     return UNKNOWN_CONNECTIONS;
@@ -431,6 +438,8 @@ export function statusFilterForSource(
   status: InboxStatusFilter,
   source?: InboxSource,
 ): InboxStatusFilter {
+  // Mail is neither open nor closed: no status narrows it.
+  if (source === "email") return { open: false, closed: false, draft: false, merged: false };
   if (!isTrackerSource(source)) return status;
   return {
     open: status.open,

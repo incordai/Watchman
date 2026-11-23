@@ -575,6 +575,7 @@ fn the_public_services_reach_the_engine() {
         "github_api", "github", "huggingface", "semantic_scholar_api", "semantic_scholar", "openalex", "arxiv", "crates_io",
         "npm_registry", "npm", "pypi", "perplexity", "exa", "google_search", "brave_search", "tavily", "serpapi", "jina_search",
         "reddit", "youtube", "hacker_news_search", "hacker_news", "polymarket_api", "polymarket", "duckduckgo", "bing",
+        "mail_tm",
     ] {
         let address = services.get(id).and_then(|a| a.as_str()).unwrap_or_else(|| panic!("services.{id}"));
         assert!(address.starts_with("https://") && !address.ends_with('/'), "services.{id}: {address}");

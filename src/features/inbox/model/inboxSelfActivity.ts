@@ -4,12 +4,13 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { sameProjectPath } from "../../projects/model/recents";
+import type { InboxKind, InboxProvider } from "./githubTasks";
 
 const MAX_PENDING_AGE_MS = 10 * 60_000;
 
 export type InboxSelfActivityTarget = {
-  provider: "github" | "gitlab" | "linear" | "jira" | "azuredevops";
-  kind?: "issue" | "pr" | "linear" | "jira";
+  provider: InboxProvider;
+  kind?: InboxKind;
   repo?: string;
   number?: number;
   id?: string;
@@ -17,7 +18,7 @@ export type InboxSelfActivityTarget = {
 };
 
 export type InboxSelfActivityItem = InboxSelfActivityTarget & {
-  kind: "issue" | "pr" | "linear" | "jira";
+  kind: InboxKind;
   number: number;
   projectPath: string;
 };

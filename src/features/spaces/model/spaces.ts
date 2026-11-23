@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import type { MemoryScope } from "../../chat/model/chatMemory";
-import { CONNECTOR_KINDS, type ConnectorKind } from "./connectors";
+import { USABLE_KINDS, type ConnectorKind } from "./connectors";
 
 /*
  * Agents and companies, as the sidebar lists them under the projects.
@@ -45,7 +45,7 @@ export interface AgentBase {
   role: string;
 }
 
-export const AGENT_BASES: readonly AgentBase[] = CONNECTOR_KINDS.map((kind) => ({
+export const AGENT_BASES: readonly AgentBase[] = USABLE_KINDS.map((kind) => ({
   id: kind.id,
   label: kind.label,
   description: kind.description,

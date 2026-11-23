@@ -17,7 +17,8 @@ import { useSyncExternalStore } from "react";
  *
  * Used by every notice that floats: `ErrorToasts.tsx`, `IncordCardToasts.tsx`
  * (notifications), `ApprovalToasts.tsx`, `ReminderNotices.tsx` (sessions),
- * `HarnessUpdateNotice.tsx` (providers) and `app/web/WebUnsupportedNotice.tsx`.
+ * `HarnessUpdateNotice.tsx` (providers), `AgentMailDraftCards.tsx` (spaces: an
+ * agent's email reply waiting for the owner) and `app/web/WebUnsupportedNotice.tsx`.
  * Each portals one group into the stack (`noticeGroup`) and marks its direct
  * child cards with `data-notice`. The stack orders cards across all groups.
  */

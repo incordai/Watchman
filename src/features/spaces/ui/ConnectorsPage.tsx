@@ -19,6 +19,8 @@ import {
 } from "../../team/ui/parts";
 import { isSocialSite, listConnectors, removeConnector, testConnector, type Connector } from "../model/connectors";
 import { forgetSocialLogin, openSocialLogin } from "../model/socialLogin";
+import { chosenMailService } from "../model/agentMail";
+import { AgentMailCard, AgentMailRowActions, agentMailDescription } from "./AgentMailCard";
 import { CONNECTOR_ICONS, ConnectorDialog } from "./ConnectorDialog";
 
 const siteOf = (c: Connector) => (isSocialSite(c.kind) ? c.kind : null);
@@ -49,11 +51,15 @@ export function ConnectorsPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
+  /** The "Email for agents" service agents use: a connector's id, or "" for the built-in mail.tm. */
+  const [chosenMail, setChosenMail] = useState("");
 
   const load = useCallback(async () => {
     try {
       const list = await listConnectors();
       setConnectors(list);
+      if (list.some((c) => c.kind === "agent_mail")) setChosenMail(await chosenMailService().catch(() => ""));
+      else setChosenMail("");
       setFailed(false);
       clearError("connectors:list");
       reportExpired(list);
@@ -129,12 +135,15 @@ export function ConnectorsPage() {
                     <span className="text-amber-400">Log-in expired — log in again to keep it working</span>
                   ) : c.status === "error" ? (
                     <span className="text-amber-400">Not working{c.error ? `: ${c.error}` : ""}</span>
+                  ) : c.kind === "agent_mail" ? (
+                    agentMailDescription(c)
                   ) : (
                     "Connected"
                   )
                 }
               >
                 <div className="flex gap-2">
+                  {c.kind === "agent_mail" ? <AgentMailRowActions service={c} chosen={chosenMail} onChanged={() => void load()} /> : null}
                   {site && c.profile ? (
                     <button
                       type="button"
@@ -186,6 +195,8 @@ export function ConnectorsPage() {
           })
         )}
       </Card>
+
+      <AgentMailCard chosen={chosenMail} onChosen={() => void load()} />
 
       {adding ? <ConnectorDialog onClose={() => setAdding(false)} onAdded={() => void load()} /> : null}
       {confirm ? (

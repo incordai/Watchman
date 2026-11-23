@@ -3,7 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { Inbox } from "../../../shared/ui/icons";
+import { Inbox, Mail } from "../../../shared/ui/icons";
 import type { InboxProvider } from "../model/githubTasks";
 
 export function InboxProviderMark({
@@ -13,6 +13,9 @@ export function InboxProviderMark({
   provider: InboxProvider;
   className?: string;
 }) {
+  if (provider === "email") {
+    return <Mail className={className} strokeWidth={1.75} />;
+  }
   if (provider === "gitlab") {
     return (
       <svg viewBox="0 0 50 48" fill="none" aria-hidden className={className}>
