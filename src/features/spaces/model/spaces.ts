@@ -65,6 +65,12 @@ export interface Agent {
   /** Who the agent is and how it should answer; put ahead of every reply. */
   instructions: string;
   createdAt: number;
+  /**
+   * When the base and the instructions were last set (made or changed), for Settings › DNA's "when". Absent on an agent
+   * saved before they were kept: that date is not known, and the page says so rather than guess.
+   */
+  baseAt?: number;
+  instructionsAt?: number;
   /** The engine's id for the agent's memory, once registered. */
   memoryId?: string;
 }
@@ -185,27 +191,32 @@ export function addAgent(
     base: draft.base,
     instructions: (draft.instructions ?? "").trim(),
     createdAt: now,
+    baseAt: now,
+    instructionsAt: now,
   };
   return [{ ...state, agents: [...state.agents, agent] }, agent];
 }
 
+/** Each change stamps the time its own field was set; a patch that leaves a field as it was keeps its old time. */
 export function updateAgent(
   state: SpacesState,
   id: string,
   patch: Partial<Pick<Agent, "name" | "instructions"> & { base: AgentBaseId }>,
+  now = Date.now(),
 ): SpacesState {
   return {
     ...state,
-    agents: state.agents.map((a) =>
-      a.id === id
-        ? {
-            ...a,
-            ...(patch.name !== undefined && clean(patch.name) ? { name: clean(patch.name) } : {}),
-            ...(patch.base !== undefined && isAgentBaseId(patch.base) ? { base: patch.base } : {}),
-            ...(patch.instructions !== undefined ? { instructions: patch.instructions.trim() } : {}),
-          }
-        : a,
-    ),
+    agents: state.agents.map((a) => {
+      if (a.id !== id) return a;
+      const base = patch.base !== undefined && isAgentBaseId(patch.base) ? patch.base : a.base;
+      const instructions = patch.instructions !== undefined ? patch.instructions.trim() : a.instructions;
+      return {
+        ...a,
+        ...(patch.name !== undefined && clean(patch.name) ? { name: clean(patch.name) } : {}),
+        ...(base !== a.base ? { base, baseAt: now } : {}),
+        ...(instructions !== a.instructions ? { instructions, instructionsAt: now } : {}),
+      };
+    }),
   };
 }
 
@@ -290,17 +301,24 @@ export function normalizeSpaces(raw: unknown): SpacesState {
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
   const rows = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === "object") : []);
   const memory = (v: unknown) => (isMemoryId(v) ? { memoryId: v } : {});
+  const time = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null);
   return {
     agents: rows(r.agents)
       .filter((a) => str(a.id) && str(a.name))
-      .map((a) => ({
-        id: str(a.id),
-        name: str(a.name),
-        base: isAgentBaseId(a.base) ? a.base : null,
-        instructions: str(a.instructions),
-        createdAt: num(a.createdAt),
-        ...memory(a.memoryId),
-      })),
+      .map((a) => {
+        const baseAt = time(a.baseAt);
+        const instructionsAt = time(a.instructionsAt);
+        return {
+          id: str(a.id),
+          name: str(a.name),
+          base: isAgentBaseId(a.base) ? a.base : null,
+          instructions: str(a.instructions),
+          createdAt: num(a.createdAt),
+          ...(baseAt !== null ? { baseAt } : {}),
+          ...(instructionsAt !== null ? { instructionsAt } : {}),
+          ...memory(a.memoryId),
+        };
+      }),
     companies: rows(r.companies)
       .filter((c) => str(c.id) && str(c.name))
       .map((c) => ({

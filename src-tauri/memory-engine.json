@@ -538,6 +538,119 @@
         { "id": "commerce", "label": "Commerce", "query": "{query} buy price", "color": "#F7B39A", "topics": ["Products", "Prices", "Offers", "Reviews"] }
       ]
     },
+    "dna": {
+      "$comment": "The two DNA templates (the owner, 2026-11-23, .incord/plans/dna-page.md): the fixed fields a User DNA and an Agent DNA are made of, in the order Settings > DNA draws them as the helix's base pairs (src/features/dna/model/dna.ts). `user`: the owner's WHOLE LIFE, not only work (the owner, 2026-11-23: an agent should act like someone who knows them well), facts only and never instructions to an AI, in `groups` the page lists one by one (each collapsible, with its own count): the profile, people, communication, food and drink, travel, hobbies and gear, driving, places and nightlife, plans and goals, routines, work. `agent`: one agent's playbook, one plain list of `fields`. Each field has an `id` (unique in its template, kept when the label changes), a `label`, `entry` for a field that holds a list of records (a person: their `name`, how they `relation` to the owner, a short `note`, only what the owner said), and `from` only where something Watchman already keeps fills it today: `profile.<name|place|country|dob|job|interests>` the owner's saved profile (Settings > Profile, the engine's user profile), `agent.base` and `agent.instructions` the chosen agent's base and its own instructions (src/features/spaces). A field with no `from` stays \"not known yet\" until the engine's DNA store fills it (steps 3 to 5 of the plan); nothing is ever guessed. The engine is to read these same templates from here.",
+      "user": {
+        "groups": [
+          {
+            "id": "profile",
+            "label": "About you",
+            "fields": [
+              { "id": "name", "label": "Name", "from": "profile.name" },
+              { "id": "place", "label": "Where they live", "from": "profile.place" },
+              { "id": "country", "label": "Country", "from": "profile.country" },
+              { "id": "dob", "label": "Date of birth", "from": "profile.dob" },
+              { "id": "job", "label": "Job", "from": "profile.job" },
+              { "id": "interests", "label": "Interests", "from": "profile.interests" }
+            ]
+          },
+          {
+            "id": "people",
+            "label": "People",
+            "fields": [
+              { "id": "family", "label": "Family", "entry": ["name", "relation", "note"] },
+              { "id": "friends", "label": "Friends", "entry": ["name", "relation", "note"] }
+            ]
+          },
+          {
+            "id": "communication",
+            "label": "Communication",
+            "fields": [
+              { "id": "talk_style", "label": "How they talk" },
+              { "id": "answer_style", "label": "How they like answers" }
+            ]
+          },
+          {
+            "id": "food",
+            "label": "Food and drink",
+            "fields": [
+              { "id": "food_likes", "label": "Food they like" },
+              { "id": "drinks", "label": "Drinks they like" },
+              { "id": "food_avoid", "label": "Food they avoid" }
+            ]
+          },
+          {
+            "id": "travel",
+            "label": "Travel",
+            "fields": [
+              { "id": "travel_when", "label": "When they travel" },
+              { "id": "travel_how", "label": "How they travel" },
+              { "id": "travel_where", "label": "Where they like to go" }
+            ]
+          },
+          {
+            "id": "hobbies",
+            "label": "Hobbies and gear",
+            "fields": [
+              { "id": "hobbies", "label": "Hobbies" },
+              { "id": "gear_owned", "label": "Gear they own" },
+              { "id": "gear_missing", "label": "Gear they are missing" }
+            ]
+          },
+          {
+            "id": "driving",
+            "label": "Driving",
+            "fields": [
+              { "id": "vehicle", "label": "What they drive" },
+              { "id": "driving_habits", "label": "How they drive" }
+            ]
+          },
+          {
+            "id": "places",
+            "label": "Places and nightlife",
+            "fields": [
+              { "id": "places_liked", "label": "Places they like" },
+              { "id": "nightlife", "label": "Nightlife" }
+            ]
+          },
+          {
+            "id": "plans",
+            "label": "Plans and goals",
+            "fields": [
+              { "id": "goals", "label": "Goals" },
+              { "id": "plans", "label": "Plans" }
+            ]
+          },
+          {
+            "id": "routines",
+            "label": "Routines",
+            "fields": [
+              { "id": "daily_routine", "label": "Daily routine" },
+              { "id": "schedule", "label": "Schedule" }
+            ]
+          },
+          {
+            "id": "work",
+            "label": "Work",
+            "fields": [
+              { "id": "work_style", "label": "Work style" },
+              { "id": "skills", "label": "Skills" },
+              { "id": "tools", "label": "Tools and stack" }
+            ]
+          }
+        ]
+      },
+      "agent": {
+        "fields": [
+          { "id": "base", "label": "Base", "from": "agent.base" },
+          { "id": "instructions", "label": "Instructions", "from": "agent.instructions" },
+          { "id": "strengths", "label": "Strengths" },
+          { "id": "mistakes", "label": "Mistakes to avoid" },
+          { "id": "owner_rules", "label": "The owner's rules for it" },
+          { "id": "works_best", "label": "How it works best" }
+        ]
+      }
+    },
     "software": {
       "claude": {
         "page": { "default": "https://code.claude.com/docs/en/setup" },
