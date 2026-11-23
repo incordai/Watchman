@@ -18,6 +18,8 @@ import {
 } from "./githubTasks";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+// Email is its own source (agentMailInbox.test.ts): none here.
+vi.mock("./agentMailInbox", () => ({ listEmailItems: vi.fn(async () => []) }));
 
 beforeEach(() => {
   clearInboxCache();

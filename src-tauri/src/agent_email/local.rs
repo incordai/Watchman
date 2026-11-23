@@ -17,7 +17,7 @@
 
 use super::http::{Clock, Http, Request};
 use super::local_server::{Doors, LocalServer};
-use super::{Filter, Mailbox, Message};
+use super::{Filter, Listed, Mailbox, Message};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -103,7 +103,34 @@ impl Mailbox for Local {
             })
         });
         let Some(wanted) = wanted else { return Ok(None) };
-        let id = safe_id(wanted.get("ID").and_then(Value::as_str).unwrap_or_default())?;
+        let id = wanted.get("ID").and_then(Value::as_str).unwrap_or_default().to_string();
+        self.open(&id, 0)
+    }
+
+    fn list(&mut self, _deadline_ms: u64) -> Result<Option<Vec<Listed>>, String> {
+        let found = self.get(search_url(&self.http_address, "/api/v1/search", &self.address)?, "search the inbox")?;
+        let text = |m: &Value, key: &str| m.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+        let messages = found.get("messages").and_then(Value::as_array).cloned().unwrap_or_default();
+        Ok(Some(
+            messages
+                .iter()
+                .filter(|m| safe_id(&text(m, "ID")).is_ok())
+                .map(|m| {
+                    let sender = m.get("From").cloned().unwrap_or(Value::Null);
+                    let (name, address) = (text(&sender, "Name"), text(&sender, "Address"));
+                    Listed {
+                        id: text(m, "ID"),
+                        from: if name.is_empty() { address } else { format!("{name} <{address}>") },
+                        subject: text(m, "Subject"),
+                        at_ms: super::parse::time_ms(&text(m, "Created")),
+                    }
+                })
+                .collect(),
+        ))
+    }
+
+    fn open(&mut self, id: &str, _deadline_ms: u64) -> Result<Option<Message>, String> {
+        let id = safe_id(id)?;
         let full = self.get(format!("{}/api/v1/message/{id}", self.http_address), "read the message")?;
         let sender = full.get("From");
         let name = sender.and_then(|f| f.get("Name")).and_then(Value::as_str).unwrap_or_default();

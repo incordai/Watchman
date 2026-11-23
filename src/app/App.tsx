@@ -197,6 +197,7 @@ import {
 } from "../integrations/harness";
 import { supportsHarnessLogin } from "../integrations/harness/core/authSupport";
 import { IncordCardToasts } from "../features/notifications/ui/IncordCardToasts";
+import { AgentMailDraftCards } from "../features/spaces/ui/AgentMailDraftCards";
 import { ErrorToasts } from "../features/notifications/ui/ErrorToasts";
 import { GlobalTooltip } from "../shared/ui/GlobalTooltip";
 import { WebUnsupportedNotice } from "./web/WebUnsupportedNotice";
@@ -4389,6 +4390,7 @@ function Workspace({
             onQuestionInteraction={onQuestionInteraction}
           />
           <IncordCardToasts sessions={sessions} onOpenSession={onOpenApprovalSession} />
+          <AgentMailDraftCards />
           <ErrorToasts />
           <GlobalTooltip />
           <WebUnsupportedNotice />

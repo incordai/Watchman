@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { invoke } from "@tauri-apps/api/core";
-import type { AgentToolsHost, EmailInbox, EmailWaited } from "./agentTools";
+import type { AgentToolsHost, EmailInbox, EmailRead, EmailWaited } from "./agentTools";
 
 /**
  * The email inboxes an agent tests logins with, as the window reaches them: the native commands of
@@ -20,6 +20,9 @@ export const emailHost: AgentToolsHost["email"] = {
   wait: (sessionId, id, filter, seconds) =>
     invoke<EmailWaited>("agent_email_wait", { sessionId, id, from: filter.from ?? null, subject: filter.subject ?? null, wait: seconds }),
   remove: (sessionId, id) => invoke<void>("agent_email_delete", { sessionId, id }),
+  // The owner's addresses: the native side checks the role against the owner's switches (`agent_email/provider.rs`).
+  read: (role, address, id) => invoke<EmailRead>("agent_email_read", { role, address, id: id ?? null }),
+  draft: (sessionId, role, draft) => invoke<{ status: string; card: string }>("agent_email_draft", { sessionId, role, ...draft }),
 };
 
 /**

@@ -61,6 +61,8 @@ pub(crate) fn reply_timeout(namespace: &str, action: &str) -> Duration {
         "email.new" => crate::agent_email::NEW_WORST + TOOL_STEP_MARGIN,
         "email.wait" => crate::agent_email::WAIT_WORST + TOOL_STEP_MARGIN,
         "email.delete" => crate::agent_email::DELETE_WORST + TOOL_STEP_MARGIN,
+        // An owner address is read by one IMAP sign-in or two Resend calls; a draft is only kept.
+        "email.read" | "email.draft_reply" => crate::agent_email::DELETE_WORST + TOOL_STEP_MARGIN,
         // Pictures over time: the tab's turn, a drag with its hold (at most 5 s + 5 s), then the
         // watch (`browser/snapshot.rs` WATCH_WORST).
         "browser.watch" | "browser.pointer" => {

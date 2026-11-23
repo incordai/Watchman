@@ -208,6 +208,43 @@ fn a_message_that_tries_to_give_orders_stays_text() {
 }
 
 #[test]
+fn the_owner_sees_every_inbox_with_its_messages_and_opens_one_as_plain_text() {
+    struct Listing;
+    impl Mailbox for Listing {
+        fn address(&self) -> &str {
+            "wm-1@inbox.example"
+        }
+        fn look(&mut self, _: &Filter, _: u64) -> Result<Option<Message>, String> {
+            Ok(None)
+        }
+        fn list(&mut self, _: u64) -> Result<Option<Vec<Listed>>, String> {
+            Ok(Some(vec![Listed { id: "m1".into(), from: "App <a@app.example>".into(), subject: "Your code".into(), at_ms: 5 }]))
+        }
+        fn open(&mut self, id: &str, _: u64) -> Result<Option<Message>, String> {
+            Ok((id == "m1").then(|| Message { from: "App <a@app.example>".into(), subject: "Your code".into(), text: String::new(), html: "<p>Code <script>x()</script><b>1234</b></p>".into() }))
+        }
+        fn pause_ms(&self, _: u32) -> u64 {
+            1_000
+        }
+        fn delete(&mut self, _: u64) -> Result<(), String> {
+            Ok(())
+        }
+    }
+    let boxes = Inboxes::new(Box::new(|_| Ok(Box::new(Listing) as Box<dyn Mailbox>)), FakeClock::new());
+    let made = boxes.create("s1", Via::Internet).unwrap();
+    let views = boxes.overview();
+    assert_eq!(views.len(), 1);
+    assert_eq!((views[0].id.as_str(), views[0].service.as_str(), views[0].session.as_str()), (made.id.as_str(), "mail.tm", "s1"));
+    assert_eq!(views[0].messages[0].subject, "Your code");
+    let opened = boxes.open_for_owner(&made.id, "m1").unwrap();
+    assert_eq!(opened.text, "Code 1234", "plain text: the HTML and its script are gone");
+    assert!(boxes.open_for_owner(&made.id, "m2").is_err());
+    assert!(boxes.open_for_owner("inbox-gone", "m1").is_err());
+    let shown = serde_json::to_string(&views).unwrap().to_lowercase();
+    assert!(!shown.contains("password") && !shown.contains("token"));
+}
+
+#[test]
 fn via_is_local_or_internet_and_nothing_else() {
     assert_eq!(Via::parse("local"), Ok(Via::Local));
     assert_eq!(Via::parse("internet"), Ok(Via::Internet));

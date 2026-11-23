@@ -703,6 +703,7 @@ describe("inbox connection cache", () => {
       jira: true,
       gitlab: false,
       azuredevops: false,
+      email: true,
     });
     expect(loadInboxConnections()).toEqual({
       github: true,
@@ -710,9 +711,11 @@ describe("inbox connection cache", () => {
       jira: true,
       gitlab: false,
       azuredevops: false,
+      email: true,
     });
   });
 
+  // Email needs no connection: agents' test inboxes are always there to show.
   it("reads unknown when nothing is stored", () => {
     expect(loadInboxConnections()).toEqual({
       github: null,
@@ -720,6 +723,7 @@ describe("inbox connection cache", () => {
       jira: null,
       gitlab: null,
       azuredevops: null,
+      email: true,
     });
   });
 
@@ -731,6 +735,7 @@ describe("inbox connection cache", () => {
       jira: null,
       gitlab: null,
       azuredevops: null,
+      email: true,
     });
     localStorage.setItem(KEY, '{"linear":"yes"}');
     expect(loadInboxConnections()).toEqual({
@@ -739,6 +744,13 @@ describe("inbox connection cache", () => {
       jira: null,
       gitlab: null,
       azuredevops: null,
+      email: true,
     });
+  });
+
+  it("shows the Email tab whenever its flag is set, and never offers to connect it", () => {
+    const all = { github: false, linear: false, jira: false, gitlab: false, azuredevops: false, email: true } as const;
+    expect(visibleInboxSources(all)).toEqual(["email"]);
+    expect(connectableInboxSources(all)).not.toContain("email");
   });
 });

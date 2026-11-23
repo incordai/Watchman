@@ -10,13 +10,15 @@
 //! A connector's record (kind, label, how it signs in, the public parts of its
 //! settings, its log-in profile) is kept in `<app local data>/connectors.json`
 //! with who uses it. Its secrets (a GitHub token, Reddit's API client id and
-//! secret, an X bearer token, a mailbox app password, a database URL) are kept
-//! only in the OS credential store, through `provider_keys.rs` (`credential`,
-//! `save`, `locked`), under service "Watchman connectors" and user
-//! `<id>:<FIELD>`. They are written once from the connector dialog and never
-//! read back to the frontend: only `social_calls.rs` and `connector_test` read
-//! one, to make a request, and `research_engine.rs`, to copy the GitHub token
-//! and the X access research uses into the memory engine's research store.
+//! secret, an X bearer token, a mailbox app password, a database URL, an agent
+//! mail server's SMTP and IMAP passwords, a Resend API key) are kept only in the
+//! OS credential store, through `provider_keys.rs` (`credential`, `save`,
+//! `locked`), under service "Watchman connectors" and user `<id>:<FIELD>`. They
+//! are written once from the connector dialog and never read back to the
+//! frontend: only `social_calls.rs`, `agent_email/provider.rs` and
+//! `connector_test` read one, to make a request, and `research_engine.rs`, to
+//! copy the GitHub token and the X access research uses into the memory
+//! engine's research store.
 //! A "My account" connector keeps no secret here: its
 //! session is the log-in window's profile (`social_login.rs`).
 //!
@@ -41,11 +43,17 @@ const MAX_SECRET: usize = 8192;
 /// One read-modify-write of the file at a time.
 static FILE_LOCK: Mutex<()> = Mutex::new(());
 
+/// The kind of a mail service the owner gives agents for their inboxes (Settings › Connectors › Email for agents,
+/// `agent_email/provider.rs`): "server" is the owner's own mail server (SMTP and IMAP), "resend" is Resend. The built-in
+/// mail.tm keeps no record. They are listed, tested and removed like every connector; the choice of one is `Store.agent_mail`.
+pub(crate) const AGENT_MAIL: &str = "agent_mail";
+
 /// Kinds and the ways each may sign in.
 pub(crate) fn auth_allowed(kind: &str, auth: &str) -> bool {
     matches!(
         (kind, auth),
         ("database" | "email", "credentials")
+            | ("agent_mail", "server" | "resend")
             | ("github", "token")
             | ("reddit" | "x", "login-window" | "api")
             | (
@@ -62,6 +70,8 @@ pub(crate) fn secret_fields(kind: &str, auth: &str) -> &'static [&'static str] {
         ("reddit", "api") => &["REDDIT_CLIENT_ID", "REDDIT_CLIENT_SECRET"],
         ("x", "api") => &["X_BEARER_TOKEN"],
         ("email", "credentials") => &["EMAIL_APP_PASSWORD"],
+        ("agent_mail", "server") => &["SMTP_PASSWORD", "IMAP_PASSWORD"],
+        ("agent_mail", "resend") => &["RESEND_API_KEY"],
         ("database", "credentials") => &["DATABASE_URL"],
         _ => &[],
     }
@@ -110,6 +120,9 @@ pub(crate) struct Store {
     pub connectors: Vec<Record>,
     #[serde(default)]
     pub uses: Vec<UseRecord>,
+    /// The `agent_mail` connector agents' internet inboxes are made on; empty is the built-in mail.tm.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub agent_mail: String,
 }
 
 fn store_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -220,7 +233,54 @@ pub(crate) fn validate(
     if auth == "login-window" {
         crate::social_login::clean_profile(profile)?;
     }
+    if kind == AGENT_MAIL {
+        crate::agent_email::check_settings(auth, config)?;
+    }
     Ok(())
+}
+
+/// The agent mail service chosen (an `agent_mail` connector's id, empty for mail.tm) and every one saved. A choice whose
+/// connector is gone reads as mail.tm.
+pub(crate) fn agent_mail(app: &AppHandle) -> Result<(String, Vec<Record>), String> {
+    let path = store_path(app)?;
+    let _guard = FILE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let store = read_store(&path)?;
+    let saved: Vec<Record> = store.connectors.into_iter().filter(|c| c.kind == AGENT_MAIL).collect();
+    let chosen = if saved.iter().any(|c| c.id == store.agent_mail) { store.agent_mail } else { String::new() };
+    Ok((chosen, saved))
+}
+
+/// Replaces an `agent_mail` connector's public settings (its addresses and who may use them), checked as on creation. Its
+/// secrets are not touched.
+pub(crate) fn set_agent_mail_config(app: &AppHandle, id: &str, config: Map<String, Value>) -> Result<(), String> {
+    clean_id(id)?;
+    with_store(app, |store| {
+        let record = store
+            .connectors
+            .iter_mut()
+            .find(|c| c.id == id && c.kind == AGENT_MAIL)
+            .ok_or_else(|| "That mail service no longer exists.".to_string())?;
+        if let Some(field) = config.keys().find(|k| SECRET_WORDS.iter().any(|w| k.to_ascii_lowercase().contains(w))) {
+            return Err(format!("\"{field}\" is a secret and is kept apart from the settings."));
+        }
+        crate::agent_email::check_settings(&record.auth, &config)?;
+        record.config = config;
+        Ok(())
+    })
+}
+
+/// Chooses the agent mail service: an `agent_mail` connector's id, or empty for mail.tm.
+pub(crate) fn choose_agent_mail(app: &AppHandle, id: &str) -> Result<(), String> {
+    if !id.is_empty() {
+        clean_id(id)?;
+    }
+    with_store(app, |store| {
+        if !id.is_empty() && !store.connectors.iter().any(|c| c.id == id && c.kind == AGENT_MAIL) {
+            return Err("That mail service no longer exists.".into());
+        }
+        store.agent_mail = id.to_string();
+        Ok(())
+    })
 }
 
 fn entry(id: &str, field: &str) -> Result<keyring_core::Entry, String> {
@@ -249,7 +309,7 @@ fn forget_secrets(id: &str, kind: &str, auth: &str) {
 }
 
 /// What the frontend sees of a connector: never a secret.
-#[derive(Serialize)]
+#[derive(Serialize, Debug)]
 pub struct ConnectorView {
     id: String,
     kind: String,
@@ -344,6 +404,10 @@ pub async fn connector_remove(app: AppHandle, id: String) -> Result<(), String> 
     let removed = with_store(&app, |store| {
         let found = store.connectors.iter().position(|c| c.id == id);
         store.uses.retain(|u| u.connector_id != id);
+        // Agents go back to mail.tm when the service they used is removed.
+        if store.agent_mail == id {
+            store.agent_mail.clear();
+        }
         Ok(found.map(|i| store.connectors.remove(i)))
     })?;
     if let Some(record) = removed {
@@ -355,10 +419,20 @@ pub async fn connector_remove(app: AppHandle, id: String) -> Result<(), String> 
     Ok(())
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Debug, PartialEq, Eq)]
 pub struct TestResult {
     ok: bool,
     message: String,
+}
+
+impl TestResult {
+    /// A test's plain words: what worked, or why not. Also the agent mail built-ins' test (`agent_email/provider.rs`).
+    pub(crate) fn of(answer: Result<String, String>) -> Self {
+        match answer {
+            Ok(message) => TestResult { ok: true, message },
+            Err(message) => TestResult { ok: false, message },
+        }
+    }
 }
 
 /// Whether a connector still works, in words naming it; never a secret in them.
@@ -391,6 +465,10 @@ pub async fn connector_test(app: AppHandle, id: String) -> Result<TestResult, St
             "{}'s bearer token is saved; the first search checks it.",
             record.label
         )),
+        // One real call of the mail service: a message round trip, or Resend's key check (`agent_email/provider.rs`).
+        (AGENT_MAIL, _) => crate::agent_email::provider::test_saved(&app, &record)
+            .await
+            .map_or_else(bad, ok),
         _ => ok(format!("{} is saved on this machine.", record.label)),
     }
 }
@@ -600,6 +678,7 @@ mod tests {
                 created_at: 1,
             }],
             uses: vec![],
+            agent_mail: String::new(),
         };
         write_store(&path, &store).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();

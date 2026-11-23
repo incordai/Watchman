@@ -67,6 +67,7 @@ export class InboxNotificationTracker {
       "linear",
       "jira",
       "azuredevops",
+      "email",
     ] as const) {
       if (!failed.has(provider)) this.primed.add(provider);
     }

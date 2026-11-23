@@ -41,11 +41,16 @@ impl Clock for FakeClock {
 }
 
 pub(crate) fn reply(status: u16, body: Value) -> Result<Reply, String> {
-    Ok(Reply { status, rate_limit_policy: None, body: body.to_string() })
+    Ok(Reply { status, body: body.to_string(), ..Reply::default() })
 }
 
 pub(crate) fn reply_with_policy(status: u16, policy: &str, body: Value) -> Result<Reply, String> {
-    Ok(Reply { status, rate_limit_policy: Some(policy.to_string()), body: body.to_string() })
+    Ok(Reply { status, rate_limit_policy: Some(policy.to_string()), body: body.to_string(), ..Reply::default() })
+}
+
+/// A reply with Resend's headers.
+pub(crate) fn reply_with_headers(status: u16, retry_after: Option<&str>, daily_quota: Option<&str>, body: Value) -> Result<Reply, String> {
+    Ok(Reply { status, body: body.to_string(), retry_after: retry_after.map(str::to_string), daily_quota: daily_quota.map(str::to_string), ..Reply::default() })
 }
 
 /// A service that answers each call with the next scripted reply and records `METHOD url` plus the body and whether it was signed in.

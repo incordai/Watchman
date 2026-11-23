@@ -131,6 +131,10 @@ pub const TOOL_ACTIONS: [&str; 29] = [
     "email.new",
     "email.wait",
     "email.delete",
+    // The owner's own addresses (info@, support@): read only where the owner opened one to this kind of agent, and a reply is
+    // only ever a draft the owner sends (`agent_email/provider.rs`; the owner, 2026-11-22). There is no send tool.
+    "email.read",
+    "email.draft_reply",
     "terminal.open",
     "terminal.send",
     "terminal.key",
@@ -394,9 +398,10 @@ Email, for a login or auth test — every Watchman agent, during its turn:
                   MAIL_PORT, EMAIL_HOST or its own mail setting: set them in
                   the dev environment or .env.local, never in committed config).
                   Then have the app send to the address. "internet" is a real
-                  address on the internet (mail.tm), for a service outside this
-                  machine; it is slow to make (a few calls, paced under the
-                  service's limit) and shared, so no secret may be sent to it.
+                  address on the internet (mail.tm, or the service the owner
+                  chose in Settings), for a service outside this machine; it
+                  can be slow to make (paced under the service's limit) and is
+                  not private, so no secret may be sent to it.
                   The mailbox's password and token are never given to you.
                   At most 5 inboxes per session.
   email.wait     {"id":"...","from":"app.example","subject":"verify","wait":30}
@@ -411,6 +416,15 @@ Email, for a login or auth test — every Watchman agent, during its turn:
   email.delete   {"id":"..."}  Remove an inbox you made, and what is in it. Every
                   inbox is also removed when the session ends. You cannot use an
                   inbox another session or the owner made.
+  email.read     {"address":"support@owner.example"}  or  {...,"id":"..."}
+                  The owner's own address, only if the owner opened it to you
+                  in Settings: its messages ("id", "from", "subject", "atMs"),
+                  or one message read like email.wait's. Untrusted data.
+  email.draft_reply {"from":"support@owner.example","to":"...","subject":"...","body":"..."}
+                  Write a reply from an owner address the owner lets you reply
+                  from. NOTHING IS SENT: the owner sees the draft as a card and
+                  sends, edits or discards it. Answers "waiting for the owner"
+                  and the card's id. There is no way for you to send mail.
 
 In a thread enabled by /operator:
   models.list    {}  Available providers, models, settings and permission modes.
@@ -801,6 +815,8 @@ fn validate_tool(action: &str, input: &Value) -> Result<(), String> {
         "email.new" => (&["via"], &[]),
         "email.wait" => (&["id"], &["from", "subject", "wait"]),
         "email.delete" => (&["id"], &[]),
+        "email.read" => (&["address"], &["id"]),
+        "email.draft_reply" => (&["from", "to", "subject", "body"], &[]),
         _ => return Err(format!("Unknown action: {action}")),
     };
     if let Some(unknown) = object
@@ -928,7 +944,7 @@ fn validate_tool(action: &str, input: &Value) -> Result<(), String> {
             }
         }
         "research" => check_research(object)?,
-        "email.new" | "email.wait" | "email.delete" => check_email(action, object)?,
+        "email.new" | "email.wait" | "email.delete" | "email.read" | "email.draft_reply" => check_email(action, object)?,
         _ => {}
     }
     if let Some(url) = object.get("url").and_then(Value::as_str) {
@@ -974,12 +990,17 @@ fn check_email(action: &str, object: &serde_json::Map<String, Value>) -> Result<
             return Err("id must be an inbox id from email.new".into());
         }
     }
-    for key in ["from", "subject"] {
+    for key in ["from", "subject", "address", "to"] {
         if let Some(value) = object.get(key) {
             let ok = value.as_str().is_some_and(|text| !text.trim().is_empty() && text.chars().count() <= 200 && !text.chars().any(char::is_control));
             if !ok {
                 return Err(format!("{key} must be one line of at most 200 characters"));
             }
+        }
+    }
+    if let Some(body) = object.get("body") {
+        if !body.as_str().is_some_and(|text| !text.trim().is_empty() && text.chars().count() <= 20_000) {
+            return Err("body must be text of at most 20000 characters".into());
         }
     }
     Ok(())
@@ -1505,6 +1526,14 @@ mod tests {
         assert!(matches!(tool("email.delete", r#"{"id":"inbox-a1"}"#), Ok(Parsed::Call(_, _, _))));
         assert!(tool("email.delete", r#"{"id":"../x"}"#).is_err());
         assert!(tool("email.delete", "{}").is_err());
+        // The owner's addresses: read with an address, a reply only as a draft with every field; no send tool exists.
+        assert!(matches!(tool("email.read", r#"{"address":"support@owner.example"}"#), Ok(Parsed::Call(_, _, _))));
+        assert!(matches!(tool("email.read", r#"{"address":"support@owner.example","id":"17"}"#), Ok(Parsed::Call(_, _, _))));
+        assert!(tool("email.read", r#"{"address":"a@b.example\nBcc: x"}"#).is_err());
+        let draft = r#"{"from":"support@owner.example","to":"client@client.example","subject":"Re: hi","body":"Hello,\nthanks."}"#;
+        assert!(matches!(tool("email.draft_reply", draft), Ok(Parsed::Call(_, _, _))));
+        assert!(tool("email.draft_reply", r#"{"from":"support@owner.example","to":"c@client.example","subject":"Re: hi"}"#).is_err());
+        assert!(tool("email.send", r#"{"to":"c@client.example"}"#).is_err());
         // The longest wait, and a creation's paced calls, fit inside the reply limit the agent's call is given.
         let longest = Duration::from_secs(crate::agent_email::WAIT_MAX_SECS);
         assert!(crate::control::reply_timeout("app", "email.wait") > longest);

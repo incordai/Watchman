@@ -16,7 +16,7 @@
 
 use super::http::{Clock, Http, Request};
 use super::mailbox_rate_limit::{parse_rate_limit_policy, poll_pause, MailboxRateLimit};
-use super::{Filter, Mailbox, Message};
+use super::{Filter, Listed, Mailbox, Message};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
@@ -146,7 +146,34 @@ impl Mailbox for Internet {
             filter.matches(&format!("{name} {from}"), subject)
         });
         let Some(wanted) = wanted else { return Ok(None) };
-        let id = safe_id(wanted.get("id").and_then(Value::as_str).unwrap_or_default())?.to_string();
+        let id = wanted.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+        self.open(&id, deadline_ms)
+    }
+
+    /// The inbox's messages for the owner's Inbox. Never waits on the rate limit: with no room now, `Ok(None)` (shown as last seen).
+    fn list(&mut self, deadline_ms: u64) -> Result<Option<Vec<Listed>>, String> {
+        let Some(list) = self.call_within("GET", "/messages", None, true, deadline_ms, "list the inbox")? else { return Ok(None) };
+        let text = |m: &Value, key: &str| m.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+        Ok(Some(
+            members(&list)
+                .iter()
+                .filter(|m| safe_id(&text(m, "id")).is_ok())
+                .map(|m| {
+                    let sender = m.get("from").cloned().unwrap_or(Value::Null);
+                    let (name, address) = (text(&sender, "name"), text(&sender, "address"));
+                    Listed {
+                        id: text(m, "id"),
+                        from: if name.is_empty() { address } else { format!("{name} <{address}>") },
+                        subject: text(m, "subject"),
+                        at_ms: super::parse::time_ms(&text(m, "createdAt")),
+                    }
+                })
+                .collect(),
+        ))
+    }
+
+    fn open(&mut self, id: &str, deadline_ms: u64) -> Result<Option<Message>, String> {
+        let id = safe_id(id)?;
         let Some(full) = self.call_within("GET", &format!("/messages/{id}"), None, true, deadline_ms, "read the message")? else { return Ok(None) };
         let text_of = |key: &str| match full.get(key) {
             Some(Value::String(text)) => text.clone(),
@@ -166,6 +193,11 @@ impl Mailbox for Internet {
 
     fn pause_ms(&self, look: u32) -> u64 {
         poll_pause(look)
+    }
+
+    /// mail.tm allows about ten calls a minute for the whole machine: the owner's Inbox lists an inbox at most twice a minute.
+    fn refresh_ms(&self) -> u64 {
+        30_000
     }
 
     fn delete(&mut self, deadline_ms: u64) -> Result<(), String> {

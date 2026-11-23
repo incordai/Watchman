@@ -128,13 +128,17 @@ describe("agent tools", () => {
   // orchestration.delegate is new, so twenty-six (`control_cli.rs` lists it too).
   // SPEC CHANGED 2026-11-22 (the owner: an agent gets an email inbox for login tests): email.new, email.wait and
   // email.delete are new, so twenty-nine (`control_cli.rs` lists them too).
-  it("names the same twenty-nine actions as the CLI", () => {
+  // SPEC CHANGED 2026-11-22 (the owner: agents may read the owner's addresses where allowed, and reply only as a draft the
+  // owner sends): email.read and email.draft_reply are new, so thirty-one. There is no send tool.
+  it("names the same thirty-one actions as the CLI", () => {
     expect([...AGENT_TOOL_ACTIONS].sort()).toEqual(
       [
         "research",
         "email.new",
         "email.wait",
         "email.delete",
+        "email.read",
+        "email.draft_reply",
         "project.create",
         "project.open",
         "orchestration.propose",

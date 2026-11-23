@@ -11,6 +11,19 @@
 //! nothing. Sibling: `web_reader.rs` and `src/features/chat/model/research/text.ts` turn a page's markup into text for the
 //! chat's research; this one is for mail, with its links and codes kept apart.
 
+/// A message's time as milliseconds since 1970: a service's RFC 3339 time or a mail's RFC 2822 `Date`; 0 when it cannot be read.
+pub(crate) fn time_ms(text: &str) -> u64 {
+    use time::format_description::well_known::{Rfc2822, Rfc3339};
+    let text = text.trim();
+    // A `Date` may end in a comment: `+0000 (UTC)`.
+    let bare = text.split(" (").next().unwrap_or(text);
+    time::OffsetDateTime::parse(text, &Rfc3339)
+        .or_else(|_| time::OffsetDateTime::parse(bare, &Rfc2822))
+        .ok()
+        .and_then(|at| u64::try_from(at.unix_timestamp_nanos() / 1_000_000).ok())
+        .unwrap_or(0)
+}
+
 /// The longest text handed back, in characters: a message is read, not archived.
 pub(crate) const TEXT_MAX: usize = 8_000;
 /// The most links handed back.

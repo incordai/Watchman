@@ -5,6 +5,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type { ConnectorOwnerKind } from "../../../config/engineApi";
+import { agentMailLabel, agentMailProblem, agentMailRequest, blankAgentMail, type AgentMailDraft } from "./agentMail";
 
 /*
  * Connectors, and who uses them.
@@ -31,10 +32,10 @@ export const SOCIAL_SITES = ["x", "linkedin", "youtube", "instagram", "facebook"
 export type SocialSite = (typeof SOCIAL_SITES)[number];
 export const isSocialSite = (kind: string): kind is SocialSite => (SOCIAL_SITES as readonly string[]).includes(kind);
 
-export type ConnectorKind = "database" | "email" | "github" | SocialSite;
+export type ConnectorKind = "database" | "email" | "agent_mail" | "github" | SocialSite;
 
-/** How a connector signs in, as connectors.rs keeps it. */
-export type ConnectorAuth = "credentials" | "token" | "login-window" | "api";
+/** How a connector signs in, as connectors.rs keeps it. An agent mail service is a mail "server" or "resend". */
+export type ConnectorAuth = "credentials" | "token" | "login-window" | "api" | "server" | "resend";
 
 /** Live keeps pulling new data as it lands; once copies what is there now. */
 export type ConnectorMode = "live" | "once";
@@ -59,7 +60,7 @@ export interface ConnectorKindInfo {
   label: string;
   description: string;
   /** How the source signs in by default. */
-  auth: "credentials" | "token" | "login-window";
+  auth: "credentials" | "token" | "login-window" | "server";
   /** Its official API, where it has one Watchman can use. */
   api?: ApiWay;
 }
@@ -76,6 +77,12 @@ export const CONNECTOR_KINDS: readonly ConnectorKindInfo[] = [
     label: "Email",
     description: "Gmail, iCloud, Yahoo or any IMAP mailbox, with an app password.",
     auth: "credentials",
+  },
+  {
+    id: "agent_mail",
+    label: "Email for agents",
+    description: "Your mail server or Resend: agents' test inboxes, and your own addresses like info@ and support@.",
+    auth: "server",
   },
   {
     id: "github",
@@ -137,6 +144,13 @@ export const CONNECTOR_KINDS: readonly ConnectorKindInfo[] = [
     },
   },
 ];
+
+/**
+ * The kinds companies and agents put to use (memory, access) and build an agent on. "Email for agents" is not one of them: it
+ * is Watchman's own agents' mail, opened to them per address in its own switches (`agentMail.ts`).
+ */
+export const USABLE_KINDS: readonly ConnectorKindInfo[] = CONNECTOR_KINDS.filter((kind) => kind.id !== "agent_mail");
+export const isUsableConnector = (c: Pick<Connector, "kind">): boolean => c.kind !== "agent_mail";
 
 export const connectorKind = (id: ConnectorKind): ConnectorKindInfo =>
   CONNECTOR_KINDS.find((kind) => kind.id === id) ?? CONNECTOR_KINDS[0]!;
@@ -265,6 +279,7 @@ export const blankSession = (): SessionDraft => ({ way: "account", profile: "", 
 export type ConnectorDraft =
   | { kind: "database"; value: DatabaseDraft }
   | { kind: "email"; value: EmailDraft }
+  | { kind: "agent_mail"; value: AgentMailDraft }
   | { kind: "github"; value: GithubDraft }
   | { kind: SocialSite; value: SessionDraft };
 
@@ -274,6 +289,8 @@ export function blankDraft(kind: ConnectorKind): ConnectorDraft {
       return { kind, value: blankDatabase() };
     case "email":
       return { kind, value: blankEmail() };
+    case "agent_mail":
+      return { kind, value: blankAgentMail() };
     case "github":
       return { kind, value: blankGithub() };
     default:
@@ -302,6 +319,8 @@ export function draftProblem(draft: ConnectorDraft): string | null {
       }
       return null;
     }
+    case "agent_mail":
+      return agentMailProblem(draft.value);
     case "github": {
       const d = draft.value;
       if (!d.token.trim()) return "Paste a personal access token.";
@@ -335,6 +354,8 @@ export function draftLabel(draft: ConnectorDraft): string {
     }
     case "email":
       return draft.value.address.trim();
+    case "agent_mail":
+      return agentMailLabel(draft.value);
     case "github": {
       const repos = splitList(draft.value.repos);
       return repos.length ? `GitHub · ${repos.join(", ")}` : "GitHub · all repositories";
@@ -396,6 +417,8 @@ export function createRequest(draft: ConnectorDraft): CreateRequest {
         profile: "",
       };
     }
+    case "agent_mail":
+      return { ...agentMailRequest(draft.value), label };
     case "github":
       return {
         kind: "github",
@@ -459,6 +482,8 @@ export interface Connector {
   error: string;
   /** A log-in window connector's browser profile; empty for other ways. */
   profile: string;
+  /** Its public settings, never a secret (an agent mail service's addresses and who may use them). */
+  config: Record<string, unknown>;
 }
 
 /** How one use of a connector is doing. */
@@ -479,7 +504,7 @@ export interface ConnectorUse {
 }
 
 const KINDS = new Set<ConnectorKind>(CONNECTOR_KINDS.map((k) => k.id));
-const AUTHS = new Set<ConnectorAuth>(["credentials", "token", "login-window", "api"]);
+const AUTHS = new Set<ConnectorAuth>(["credentials", "token", "login-window", "api", "server", "resend"]);
 const str = (value: unknown) => (typeof value === "string" ? value : "");
 const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null);
 const rowsOf = (body: unknown, field: string): Record<string, unknown>[] => {
@@ -495,7 +520,8 @@ export function parseConnectors(body: unknown): Connector[] {
     if (!id || !KINDS.has(kind)) return [];
     const status = r.status === "expired" || r.status === "error" ? r.status : "ok";
     const auth = AUTHS.has(r.auth as ConnectorAuth) ? (r.auth as ConnectorAuth) : connectorKind(kind).auth;
-    return [{ id, kind, label: str(r.label) || connectorKind(kind).label, auth, status, error: str(r.error), profile: str(r.profile) }];
+    const config = r.config && typeof r.config === "object" && !Array.isArray(r.config) ? (r.config as Record<string, unknown>) : {};
+    return [{ id, kind, label: str(r.label) || connectorKind(kind).label, auth, status, error: str(r.error), profile: str(r.profile), config }];
   });
 }
 

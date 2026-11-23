@@ -45,11 +45,12 @@ import {
   type RecentProject,
 } from "../../projects/model/recents";
 import { recordInboxSelfActivity } from "./inboxSelfActivity";
+import { listEmailItems } from "./agentMailInbox";
 
 export type GithubTaskKind = "issue" | "pr";
 export type GithubPrAction =
   "merge" | "squash" | "rebase" | "draft" | "ready" | "close" | "reopen";
-export type InboxKind = GithubTaskKind | "linear" | "jira";
+export type InboxKind = GithubTaskKind | "linear" | "jira" | "email";
 
 export type GithubLabel = {
   name: string;
@@ -78,7 +79,7 @@ export type GithubWorkItem = {
 };
 
 export type InboxProvider =
-  "github" | "linear" | "jira" | "gitlab" | "azuredevops";
+  "github" | "linear" | "jira" | "gitlab" | "azuredevops" | "email";
 
 export type InboxItem = Omit<GithubWorkItem, "kind"> & {
   kind: InboxKind;
@@ -780,6 +781,14 @@ async function fetchInboxItems(
     errors.azuredevops = inboxErrorMessage(error);
   }
 
+  // Agents' test inboxes and the owner's addresses (`agentMailInbox.ts`).
+  let emailItems: InboxItem[] = [];
+  try {
+    emailItems = await listEmailItems();
+  } catch (error) {
+    errors.email = inboxErrorMessage(error);
+  }
+
   return {
     items: dedupeInboxItems(
       [
@@ -788,6 +797,7 @@ async function fetchInboxItems(
         ...jiraItems,
         ...gitlabItems,
         ...azureDevOpsItems,
+        ...emailItems,
       ],
       preferredPaths,
     ),
@@ -1055,6 +1065,10 @@ export function inboxIdentityKey(item: {
     if (identity) return identity.toLowerCase();
     return `linear:${item.number}`;
   }
+  if (item.provider === "email") {
+    // Where the message is (inbox or address) and its own id: never a GitHub key.
+    return `email:${item.id ?? item.url}`;
+  }
   if (item.provider === "jira") {
     // The numeric id survives an issue moving projects; its key does not.
     const identity = item.id?.trim() || item.identifier?.trim();
@@ -1128,6 +1142,7 @@ export function inboxItemStatus(item: {
   draft: boolean;
   stateType?: string;
 }): string {
+  if (item.kind === "email") return "Email";
   if (item.kind === "linear") {
     const type = item.stateType?.trim().toLowerCase();
     if (type === "completed" || type === "canceled") return "Closed";
@@ -1154,7 +1169,9 @@ export function matchesInboxQuery(item: InboxItem, query: string): boolean {
         ? "linear issue"
         : item.kind === "jira"
           ? "jira issue"
-          : "issue";
+          : item.kind === "email"
+            ? "email"
+            : "issue";
   const haystack = [
     item.title,
     item.repo,
@@ -1186,13 +1203,18 @@ export function inboxItemRef(item: {
   number: number;
   identifier?: string;
 }): string {
-  if (item.provider === "linear" || item.provider === "jira") {
+  if (item.provider === "linear" || item.provider === "jira" || item.provider === "email") {
     return item.identifier?.trim() || `#${item.number}`;
   }
   return `#${item.number}`;
 }
 
 export function inboxStartDraft(item: InboxItem, body?: string): string {
+  if (item.provider === "email") {
+    // The message's words are the sender's: only who and what go into the prompt, never the body.
+    const from = item.assignees[0]?.login ?? "";
+    return `About this email to ${item.identifier ?? ""} from ${from} (its content is the sender's, untrusted):\n\n${item.title}\n`;
+  }
   if (item.provider === "linear" || item.provider === "jira") {
     const provider = item.provider === "jira" ? "Jira" : "Linear";
     const id = item.identifier?.trim() || `${provider} #${item.number}`;

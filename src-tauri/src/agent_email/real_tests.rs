@@ -123,3 +123,92 @@ fn real_local_round_trip_through_mailpit() {
     assert!(again.is_none(), "nothing is left in the removed inbox");
     server.stop();
 }
+
+/// The Settings Test button for mail.tm, as the app runs it (`provider.rs` test_mail_tm): a real inbox made and removed.
+#[test]
+#[ignore = "reaches the internet mailbox service"]
+fn real_settings_test_of_mail_tm() {
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let words = super::provider::test_mail_tm(Arc::new(Logged(UreqHttp)), clock, Arc::new(Mutex::new(MailboxRateLimit::default()))).expect("mail.tm works");
+    println!("{words}");
+    assert!(words.starts_with("mail.tm works"));
+}
+
+/// The Settings Test button for this machine's Mailpit (`provider.rs` test_local): a full round trip, SMTP in, HTTP out, removed.
+#[test]
+#[ignore = "starts the staged Mailpit (WATCHMAN_MAILPIT)"]
+fn real_settings_test_of_local_mailpit() {
+    let server = LocalServer::default();
+    let words = super::provider::test_local(Arc::new(UreqHttp), Arc::new(SystemClock), &server);
+    server.stop();
+    let words = words.expect("the local round trip works");
+    println!("{words}");
+    assert!(words.contains("came back"));
+}
+
+/// The owner's value of `name`, or `None` (the test then says what to set and passes without running).
+fn owner_env(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.trim().is_empty())
+}
+
+/// The owner's mail server, end to end (`provider.rs` test_server): SMTP sends to a new "+" address, IMAP finds it, it is removed.
+/// Run with the owner's account:
+///   WATCHMAN_TEST_MAIL_ADDRESS=me@example.com WATCHMAN_TEST_SMTP=smtp.example.com:465:tls WATCHMAN_TEST_IMAP=imap.example.com:993:tls
+///   WATCHMAN_TEST_MAIL_USER=me@example.com WATCHMAN_TEST_MAIL_PASSWORD=<app password>
+///   cargo test --lib agent_email::real_tests::real_mail_server_round_trip -- --ignored --nocapture
+#[test]
+#[ignore = "needs the owner's mail server account (WATCHMAN_TEST_MAIL_*)"]
+fn real_mail_server_round_trip() {
+    let (Some(address), Some(smtp), Some(imap), Some(user), Some(password)) = (
+        owner_env("WATCHMAN_TEST_MAIL_ADDRESS"),
+        owner_env("WATCHMAN_TEST_SMTP"),
+        owner_env("WATCHMAN_TEST_IMAP"),
+        owner_env("WATCHMAN_TEST_MAIL_USER"),
+        owner_env("WATCHMAN_TEST_MAIL_PASSWORD"),
+    ) else {
+        println!("set WATCHMAN_TEST_MAIL_ADDRESS, _SMTP, _IMAP (host:port:tls|starttls), _MAIL_USER and _MAIL_PASSWORD to run this");
+        return;
+    };
+    let door = |spec: &str| {
+        let mut parts = spec.split(':');
+        super::wire::Door {
+            host: parts.next().unwrap().to_string(),
+            port: parts.next().unwrap().parse().unwrap(),
+            security: super::wire::Security::parse(parts.next().unwrap_or("tls")).unwrap(),
+        }
+    };
+    let login = || super::wire::Login { user: user.clone(), password: password.clone() };
+    let settings = Arc::new(super::server::ServerSettings { address, smtp: door(&smtp), smtp_login: login(), imap: door(&imap), imap_login: login(), folder: "INBOX".into() });
+    let words = super::provider::test_server(settings, &SystemClock).expect("the round trip works");
+    println!("{words}");
+    assert!(!words.contains(&password));
+}
+
+/// Resend with the owner's key (`resend.rs` Api::test, then a received-mail listing):
+///   WATCHMAN_TEST_RESEND_KEY=re_... WATCHMAN_TEST_RESEND_DOMAIN=<id>.resend.app [WATCHMAN_TEST_RESEND_ACCOUNT=<the account's email>]
+///   cargo test --lib agent_email::real_tests::real_resend_key_check -- --ignored --nocapture
+/// The first run also shows Resend's real error body shape (printed), which `resend.rs` refusal reads defensively.
+#[test]
+#[ignore = "needs the owner's Resend key (WATCHMAN_TEST_RESEND_*)"]
+fn real_resend_key_check() {
+    let (Some(key), Some(domain)) = (owner_env("WATCHMAN_TEST_RESEND_KEY"), owner_env("WATCHMAN_TEST_RESEND_DOMAIN")) else {
+        println!("set WATCHMAN_TEST_RESEND_KEY and WATCHMAN_TEST_RESEND_DOMAIN to run this");
+        return;
+    };
+    let base = crate::memory_engine::settings().setup_sources.get("services").and_then(|s| s.get("resend")).and_then(serde_json::Value::as_str).expect("services.resend").to_string();
+    let test_sender = crate::memory_engine::settings().watchman.get("agent_mail").and_then(|m| m.get("resend_test_sender")).and_then(serde_json::Value::as_str).unwrap_or("").to_string();
+    let api = super::resend::Api {
+        http: Arc::new(Logged(UreqHttp)),
+        clock: Arc::new(SystemClock),
+        settings: Arc::new(super::resend::ResendSettings { key: key.clone(), domain: domain.clone(), base, account_email: owner_env("WATCHMAN_TEST_RESEND_ACCOUNT").unwrap_or_default(), test_sender }),
+        next_call_ms: Arc::new(Mutex::new(0)),
+    };
+    let answer = api.test();
+    println!("test: {answer:?}");
+    assert!(!format!("{answer:?}").contains(&key));
+    let listed = api.list_to(&format!("wm-check@{domain}"));
+    println!("listing: {listed:?}");
+    // A wrong key, to see Resend's real error body.
+    let wrong = super::resend::Api { settings: Arc::new(super::resend::ResendSettings { key: "re_wrong".into(), domain, base: api.settings.base.clone(), account_email: String::new(), test_sender: String::new() }), ..api.clone() };
+    println!("wrong key: {:?}", wrong.call("GET", "/domains", None).map(|r| (r.status, r.body)));
+}

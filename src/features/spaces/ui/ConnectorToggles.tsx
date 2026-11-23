@@ -11,7 +11,8 @@ import { clearError, reasonText, reportError } from "../../notifications/model/e
 import { SECONDARY_BUTTON, Spinner } from "../../team/ui/parts";
 import {
   addUse,
-  CONNECTOR_KINDS,
+  isUsableConnector,
+  USABLE_KINDS,
   listConnectors,
   listUses,
   removeUse,
@@ -87,7 +88,7 @@ export function ConnectorToggles({
   const load = useCallback(async () => {
     try {
       const [all, mine] = await Promise.all([listConnectors(), listUses({ kind: ownerKind, id: ownerId })]);
-      setConnectors(all);
+      setConnectors(all.filter(isUsableConnector));
       setUses(mine);
       setFailed(false);
       clearError(listKey);
@@ -318,11 +319,11 @@ export function ConnectorSelect({
   return (
     <SearchableSelect
       label={label}
-      searchable={CONNECTOR_KINDS.length > 8}
+      searchable={USABLE_KINDS.length > 8}
       placeholder={connectors === null ? "Reading connectors…" : placeholder}
       disabled={connectors === null}
       value={value}
-      options={CONNECTOR_KINDS.map((kind) => {
+      options={USABLE_KINDS.map((kind) => {
         const count = (connectors ?? []).filter((c) => c.kind === kind.id).length;
         return {
           value: kind.id,
