@@ -15,7 +15,9 @@ import { compareVersions } from "../../core/versionOrder";
 export function parseAntigravityModelId(
   id: string,
 ): { family: string; version: number[]; level: string | null } | null {
-  const match = /^gemini-(\d+(?:\.\d+)*)-([a-z]+)(?:-(high|medium|low|max))?$/i.exec(id.trim());
+  // Gemini 4's families (neon, argon, hydrogen) and its xhigh level (`agy models`, 2026-11-23). The Orchestrator models
+  // (`gemini-pro-orchestrator-neon`) carry no version, so they are never a family's newest.
+  const match = /^gemini-(\d+(?:\.\d+)*)-([a-z]+)(?:-(xhigh|high|medium|low|max))?$/i.exec(id.trim());
   if (!match) return null;
   return {
     family: match[2]!.toLowerCase(),
@@ -53,7 +55,7 @@ export function cheapestAntigravityLaunchId(model: AgentModel): string {
   const id = model.nativeId ?? "";
   const parsed = parseAntigravityModelId(id);
   if (!parsed) return id;
-  if (parsed.level !== null) return id.replace(/-(high|medium|low|max)$/i, "-low");
+  if (parsed.level !== null) return id.replace(/-(xhigh|high|medium|low|max)$/i, "-low");
   const levels = model.settings?.find((setting) => setting.id === "effort")?.options.map((option) => option.value) ?? [];
   return levels.includes("low") ? `${id}-low` : id;
 }

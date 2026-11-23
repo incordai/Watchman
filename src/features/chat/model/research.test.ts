@@ -100,19 +100,32 @@ describe("workerModel", () => {
     expect(workerModel("local", "local:incord-mini", null, "high")).toMatchObject({ modelSettings: { effort: "high" } });
   });
 
-  // Spec change, the owner's decision of 2026-11-07: agy's sub-agents and search agents run on the
-  // session's own model and mode. This test used to pin agy research to its small model at the
-  // lowest effort, against that decision.
-  it("runs agy research on the session's own model unless Settings names one", () => {
-    catalog.antigravity.push({ id: "antigravity:gemini-3.8-pro", name: "Gemini 3.8 Pro", harness: "antigravity" });
-    expect(workerModel("antigravity", "antigravity:gemini-3.8-pro")).toEqual({
-      model: "antigravity:gemini-3.8-pro",
-      name: "Gemini 3.8 Pro",
+  // SPEC CHANGED (the owner, 2026-11-23: research on Gemini 3.8 Flash): agy research runs on the settings file's research tier
+  // (`subagent_defaults.read_only.antigravity`, the newest Flash) at the lowest effort. Only agy's own built-in helpers stay on
+  // the session's model; research workers are Watchman's runs, started with a model. With no Flash listed, the session's own
+  // model, as before; a model named in Settings › Research still wins.
+  it("runs agy research on the newest Gemini Flash from the settings file, else the session's own model", () => {
+    catalog.antigravity.push({ id: "antigravity:gemini-4-neon", nativeId: "gemini-4-neon", name: "Gemini 4 Neon", harness: "antigravity" });
+    expect(workerModel("antigravity", "antigravity:gemini-4-neon")).toEqual({
+      model: "antigravity:gemini-4-neon",
+      name: "Gemini 4 Neon",
       modelSettings: {},
       small: false,
     });
-    expect(workerModel("antigravity", "antigravity:gemini-3.8-pro", "antigravity:gemini-3.8-flash")).toMatchObject({
-      model: "antigravity:gemini-3.8-flash",
+    catalog.antigravity.push({
+      id: "antigravity:gemini-3.8-flash-listed",
+      nativeId: "gemini-3.8-flash",
+      name: "Gemini 3.8 Flash",
+      harness: "antigravity",
+      settings: [effort(["high", "medium", "low"])],
+    });
+    expect(workerModel("antigravity", "antigravity:gemini-4-neon")).toMatchObject({
+      model: "antigravity:gemini-3.8-flash-listed",
+      modelSettings: { effort: "low" },
+      small: true,
+    });
+    expect(workerModel("antigravity", "antigravity:gemini-4-neon", "antigravity:gemini-4-neon")).toMatchObject({
+      model: "antigravity:gemini-4-neon",
     });
   });
 
@@ -131,7 +144,10 @@ describe("workerModel", () => {
     catalog.codex.push({ id: "codex:gpt-6-luna", nativeId: "gpt-6-luna", name: "GPT-6 Luna", harness: "codex", settings: [effort(["high", "medium", "low"])] });
     expect(readOnlyDefault("codex").model).toBe("gpt-6-luna");
     expect(researchDefaultLabel("codex")).toBe("GPT-6 Luna, low");
+    // agy's tier is the newest Flash (the owner, 2026-11-23); with none listed by its native id, the session's own model.
     expect(researchDefaultLabel("antigravity")).toBe("the session's own model");
+    catalog.antigravity.push({ id: "antigravity:gemini-3.8-flash-n", nativeId: "gemini-3.8-flash", name: "Gemini 3.8 Flash", harness: "antigravity", settings: [effort(["high", "low"])] });
+    expect(researchDefaultLabel("antigravity")).toBe("Gemini 3.8 Flash, low");
   });
 
   it("takes the settings file's research model over a name match when the provider lists it", () => {

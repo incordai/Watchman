@@ -62,11 +62,14 @@ export function agyModelArg(model: string | undefined, modelSettings?: Record<st
   return MODEL_ID.test(variant) ? variant : undefined;
 }
 
-/** The effort levels agy names as model-id suffixes (`agy --help`: low|medium|high|max). */
-const EFFORT_SUFFIX = /^(.+)-(low|medium|high|max)$/;
-const EFFORT_NAME = /^(.+?)\s*\((low|medium|high|max)\)$/i;
+/**
+ * The effort levels agy names as model-id suffixes (`agy --help`: low|medium|high|max; `agy models` on 2026-11-23 also lists
+ * xhigh for Gemini 4 Neon and Hydrogen: `gemini-4-neon-xhigh` "Gemini 4 Neon (XHigh)").
+ */
+const EFFORT_SUFFIX = /^(.+)-(low|medium|high|xhigh|max)$/;
+const EFFORT_NAME = /^(.+?)\s*\((low|medium|high|xhigh|max)\)$/i;
 const AGY_EFFORT_SETTING = "effort";
-const levelLabel = (level: string) => level.charAt(0).toUpperCase() + level.slice(1);
+const levelLabel = (level: string) => (level === "xhigh" ? "XHigh" : level.charAt(0).toUpperCase() + level.slice(1));
 
 /**
  * Base model → the effort levels `agy models` listed for it, in its order.

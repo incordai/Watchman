@@ -3,7 +3,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { useEffect, useRef, useSyncExternalStore, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { getAllRateLimits, subscribeRateLimits } from "../../features/providers/model/rateLimitsCache";
 import { isHarnessAvailable } from "../../integrations/harness/core/availability";
 import { resolveSpecModel } from "../../integrations/harness/core/modelNewest";
 import type { HarnessEvent } from "../../integrations/harness";
@@ -12,7 +13,10 @@ import {
   allOutCard,
   classifyFailure,
   fallbackLine,
+  headroomOf,
   markOut,
+  nearLimit,
+  nearLimitPrompt,
   nextStep,
   type FallbackFailure,
   type FallbackStep,
@@ -109,9 +113,13 @@ export function useCliFallback(input: CliFallbackInput): void {
   const standing = useRef<Standing>(new Map());
   /** Per session, the chain of moves a failure started: when, the agents that failed in it and the `<agent>:<spec>` models tried. */
   const chains = useRef(new Map<string, { at: number; agents: Set<HarnessId>; tried: Set<string> }>());
+  /** Sessions asked for the handoff because their provider is at its limit's edge: how many blocks they had when asked. */
+  const handoffAsked = useRef(new Map<string, number>());
+  // The usage numbers change on their own: the check below runs again whenever they do.
+  const usage = useSyncExternalStore(subscribeRateLimits, getAllRateLimits);
   useEffect(() => {
     for (const session of sessions) {
-      const ended = endedOn(session);
+      const ended = endedOn(session) ?? edgeOfLimit(session);
       if (!ended) continue;
       const key = `${session.id}:${ended.id}`;
       if (handled.current.has(key)) continue;
@@ -130,6 +138,8 @@ export function useCliFallback(input: CliFallbackInput): void {
         now,
         tried: chain.tried,
         skip: chain.agents,
+        // The agent with the most usage room takes over, never one at its own edge while another has room.
+        headroom: (harness) => headroomOf(harness, undefined),
       });
       if (!step) {
         // Every agent has been tried, or none is installed: one card, said once however many sessions find it so.
@@ -156,5 +166,29 @@ export function useCliFallback(input: CliFallbackInput): void {
       flushHarnessEvents();
       onSubmit(session.id, prompt, [], { origin: "automated:cli_fallback" });
     }
-  }, [sessions]);
+  }, [sessions, usage]);
+
+  /**
+   * HANDOFF BEFORE THE LIMIT (the owner, 2026-11-23): a settled session whose provider has `NEAR_LIMIT_PERCENT` or less left is
+   * first asked for the handoff (one automated turn, `nearLimitPrompt`); once that turn has settled it is moved like a limited
+   * one, and the next model's start packet carries the handoff it just wrote. Null while there is room, or while it is writing.
+   */
+  function edgeOfLimit(session: Session): { id: string; failure: FallbackFailure } | null {
+    if (session.busy || session.worktreeRemoved) return null;
+    const headroom = headroomOf(session.harness, session.model, session.providerAccountId ?? "default");
+    const asked = handoffAsked.current.get(session.id);
+    if (!nearLimit(headroom)) {
+      // The window reset (or a new account): nothing is moved, and a later edge asks again.
+      handoffAsked.current.delete(session.id);
+      return null;
+    }
+    if (asked === undefined) {
+      handoffAsked.current.set(session.id, session.blocks.length);
+      onSubmit(session.id, nearLimitPrompt(session.harness, headroom ?? 0), [], { origin: "automated:near_limit_handoff" });
+      return null;
+    }
+    if (session.blocks.length <= asked) return null;
+    handoffAsked.current.delete(session.id);
+    return { id: `edge:${session.harness}:${asked}`, failure: { reason: "usage_limit" } };
+  }
 }

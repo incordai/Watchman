@@ -5,6 +5,9 @@
 
 import { watchman } from "../../../../src-tauri/memory-engine.json";
 import type { HarnessId } from "../../sessions/model/session";
+import { accountHeadroom } from "./accountUsage";
+import { rateLimitsForModel, type RateLimitProvider } from "./rateLimits";
+import { getCachedRateLimits } from "./rateLimitsCache";
 
 /*
  * ANY REASON AN AGENT CANNOT GO ON FALLS TO THE NEXT, AND THE SESSION NEVER STOPS (the owner, 2026-11-22, binding). A usage or
@@ -190,6 +193,12 @@ export function nextStep(input: {
   tried?: ReadonlySet<string>;
   /** Agents that already failed in this chain: none is asked again, so a chain that has been through every agent ends. */
   skip?: ReadonlySet<HarnessId>;
+  /**
+   * Percent left of each agent's tightest usage window (`headroomOf`; null with no data). When given, the next agent is the one
+   * with the MOST room (the owner, 2026-11-23: never Claude at 1% to GPT also at 1%), the order breaking ties: agents with room
+   * first by how much, then agents with no usage data, then agents at their own edge.
+   */
+  headroom?: (harness: HarnessId) => number | null;
 }): FallbackStep | null {
   const order = input.order ?? fallbackOrder();
   const models = input.models ?? fallbackModels;
@@ -203,11 +212,118 @@ export function nextStep(input: {
   }
   const others = rotation(order, input.current).filter((harness) => harness !== input.current && !skip.has(harness) && input.installed(harness));
   const live = (harness: HarnessId) => (input.standing.get(harness)?.until ?? 0) <= input.now;
-  const fresh = others.filter(live);
-  const pick = fresh[0] ?? others[0];
+  const fresh = roomiestFirst(others.filter(live), input.headroom);
+  const pick = fresh[0] ?? roomiestFirst(others, input.headroom)[0];
   if (!pick) return null;
-  const first = models(pick)[0];
-  return { harness: pick, ...(first ? { model: first } : {}), sameAgent: false };
+  // The next agent at the SAME tier as the model the session was on (the owner, 2026-11-23: Opus falls back to Neon, Sonnet to
+  // Sol or Hydrogen, Haiku to Flash), never at its strongest; the engine does the same (`cli_fallback.rs` `tier_of`).
+  const theirs = models(pick);
+  const tier = input.model ? (tierOf(models(input.current), input.model) ?? 0) : 0;
+  const entered = theirs[Math.min(tier, Math.max(theirs.length - 1, 0))];
+  return { harness: pick, ...(entered ? { model: entered } : {}), sameAgent: false };
+}
+
+/**
+ * `agents` with the most usage room first (the order kept among equals): room above the edge by how much, then no data, then
+ * at the edge. As they are when `headroom` is not given.
+ */
+function roomiestFirst(agents: readonly HarnessId[], headroom?: (harness: HarnessId) => number | null): HarnessId[] {
+  if (!headroom) return [...agents];
+  const score = (harness: HarnessId) => {
+    const left = headroom(harness);
+    if (left == null) return 50;
+    return nearLimit(left) ? -1 : 100 + left;
+  };
+  return agents.map((harness, at) => ({ harness, at, room: score(harness) })).sort((a, b) => b.room - a.room || a.at - b.at).map((x) => x.harness);
+}
+
+/**
+ * WHICH TIER `model` IS in `list`: every agent's fallback list is written strongest first in the same tiers (1 strong, 2
+ * middle, 3 small). The position of the spec it is, or of the spec whose family word its id carries (`sonnet` in
+ * `claude-sonnet-5-5`, `newest:sol` in `gpt-6.2-sol`, `top:hydrogen` in `gemini-4-hydrogen-high`); null for no listed family.
+ */
+export function tierOf(list: readonly string[], model: string): number | null {
+  const wanted = model.trim().toLowerCase();
+  if (!wanted) return null;
+  const exact = list.findIndex((spec) => spec.trim().toLowerCase() === wanted);
+  if (exact >= 0) return exact;
+  const words = wanted.split(/[-/:.[\]]/);
+  const byFamily = list.findIndex((spec) => {
+    const family = (spec.split(":").pop() ?? "").trim().toLowerCase();
+    return family !== "" && words.includes(family);
+  });
+  return byFamily >= 0 ? byFamily : null;
+}
+
+/**
+ * HANDOFF BEFORE THE LIMIT (the owner, 2026-11-23: "every model needs to know when it is reaching the limit, so it can write the
+ * handoff, and with 1% left it falls back"): at or under this share left in the provider's tightest window, a session's agent is
+ * asked for the handoff at the end of its turn, and then the session moves on to the next model at the same tier.
+ */
+export const NEAR_LIMIT_PERCENT = 1;
+
+/** Whether `headroom` (percent left of the tightest window, `accountHeadroom`; null with no usage data) is at the limit's edge. */
+export function nearLimit(headroom: number | null): boolean {
+  return headroom != null && headroom <= NEAR_LIMIT_PERCENT;
+}
+
+/** The agents whose usage windows Watchman reads (`rateLimits.ts`): the others report none, so they are never near a limit here. */
+const METERED: Partial<Record<HarnessId, RateLimitProvider>> = { claude: "claude", codex: "codex", antigravity: "antigravity" };
+
+/**
+ * Percent left of the tightest usage window `model` runs under on `harness` (the account's, or the model's own group on agy, which
+ * meters Gemini apart from Claude and GPT), from the same live numbers the usage chips show; null with no data. Read by the
+ * session's handoff-before-the-limit (`app/hooks/useCliFallback.ts`) and by every short job before it starts (`underLimit`).
+ */
+export function headroomOf(harness: HarnessId, model: string | undefined, accountId = "default", now = Date.now()): number | null {
+  const provider = METERED[harness];
+  if (!provider) return null;
+  return accountHeadroom(rateLimitsForModel(getCachedRateLimits(provider, accountId), model), now);
+}
+
+/**
+ * A SHORT JOB (a research worker, a title, a background reply) starts on a model whose provider is not at its limit's edge (the
+ * owner, 2026-11-23: research and sub-agents check the percent too): `harness`/`model` as they are while there is room, else the
+ * next agent at the same tier (`nextStep`, as a usage limit), whose own room is checked the same way. `headroom` is
+ * [`headroomOf`] in the app, a stand-in in tests.
+ */
+export function underLimit(
+  harness: HarnessId,
+  model: string,
+  installed: (harness: HarnessId) => boolean,
+  headroom: (harness: HarnessId, model: string) => number | null = (h, m) => headroomOf(h, m),
+): { harness: HarnessId; model: string; moved: boolean } {
+  const skip = new Set<HarnessId>();
+  let current = { harness, model };
+  for (let hops = 0; hops < fallbackOrder().length && nearLimit(headroom(current.harness, current.model)); hops++) {
+    skip.add(current.harness);
+    const step = nextStep({
+      current: current.harness,
+      model: current.model,
+      failure: { reason: "usage_limit" },
+      installed,
+      standing: new Map(),
+      now: Date.now(),
+      skip,
+      headroom: (h) => headroom(h, ""),
+    });
+    if (!step) break;
+    current = { harness: step.harness, model: step.model ?? "" };
+  }
+  return { ...current, moved: current.harness !== harness };
+}
+
+/**
+ * What the agent is asked before it is moved: the handoff, written now, while it can still answer, so the next model knows
+ * what it was doing mid-task. Saved as every handoff is (the Watchman skill's `POST /handoff`, kept in the project's
+ * `.incord/handoffs`), which the next agent's start packet carries.
+ */
+export function nearLimitPrompt(harness: HarnessId, headroom: number): string {
+  return [
+    `${named(harness)} has about ${Math.max(0, Math.round(headroom))}% of its usage limit left, so this session moves to the next model after this turn.`,
+    "Stop the task where it is and write the handoff now, while you still can: what you were doing, what is done and verified, what is half done, the exact next step, and the files and commands involved.",
+    "Save it as this session's handoff (`POST /handoff` with cwd, session_id and the text, as the Watchman skill says), then end your turn without starting anything new.",
+  ].join("\n");
 }
 
 export const AGENT_NAME: Record<string, string> = {

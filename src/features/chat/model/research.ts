@@ -6,7 +6,9 @@
 import { lowestEffort, backgroundEffortFor } from "../../../integrations/harness/core/backgroundEffort";
 import { resolveSpecModel } from "../../../integrations/harness/core/modelNewest";
 import { canRunHarnessTextPrompt, runHarnessTextPrompt } from "../../../integrations/harness/core/registry";
-import { modelEffortSetting, modelsFor, nativeModelId } from "../../sessions/model/models";
+import { modelEffortSetting, modelsFor, nativeModelId, preferredModelId } from "../../sessions/model/models";
+import { isHarnessAvailable } from "../../../integrations/harness/core/availability";
+import { underLimit } from "../../providers/model/cliFallback";
 import { settingsModelPattern } from "../../sessions/model/modelWords";
 import type { HarnessId } from "../../sessions/model/session";
 import {
@@ -123,7 +125,9 @@ export function workerModel(
   const models = modelsFor(harness);
   const tier = readOnlyDefault(harness);
   const named = chosenModel ? models.find((m) => m.id === chosenModel) : undefined;
-  if (!named && runsOnSessionModel(harness)) {
+  // A research tier in the settings file wins over agy's session-model rule (the owner, 2026-11-23: research on Gemini 3.8
+  // Flash): research workers are Watchman's own runs, started with a model, unlike agy's built-in helpers.
+  if (!named && !tier.model && runsOnSessionModel(harness)) {
     const own = models.find((m) => m.id === pickedModel);
     return { model: pickedModel, name: own?.name ?? pickedModel, modelSettings: {}, small: false };
   }
@@ -165,8 +169,8 @@ function runsOnSessionModel(harness: HarnessId): boolean {
  * `settings/ui/ResearchSettings.tsx`.
  */
 export function researchDefaultLabel(harness: HarnessId): string {
-  if (runsOnSessionModel(harness)) return "the session's own model";
   const tier = readOnlyDefault(harness);
+  if (!tier.model && runsOnSessionModel(harness)) return "the session's own model";
   if (!tier.model) return "the provider's small, fast model";
   const listed = resolveSpecModel(harness, tier.model, modelsFor(harness));
   // The effort research runs at by default is the lowest the model offers (`workerModel`; the owner, 2026-11-20).
@@ -288,9 +292,15 @@ export async function research(opts: {
   /** Hears the stage's paid web search refusing (bad key, no credits, rate limit), naming the provider. */
   onSourceNotice?: (message: string) => void;
 }): Promise<{ worker: WorkerModel; findings: Finding[]; known: string[]; usage: ResearchUsage }> {
-  const chosen = opts.community ? pickedResearchModel(opts.community.settings, opts.harness) : null;
-  const effort = opts.community ? pickedResearchEffort(opts.community.settings, opts.harness) : null;
-  const worker = workerModel(opts.harness, opts.pickedModel, chosen, effort);
+  // RESEARCH CHECKS ITS ROOM BEFORE IT STARTS (the owner, 2026-11-23): a provider at its limit's edge hands the research to the
+  // next agent at the same tier (`cliFallback.ts` `underLimit`), on that agent's own research model.
+  const first = workerModel(opts.harness, opts.pickedModel, null, null);
+  const room = underLimit(opts.harness, nativeModelId(first.model) || first.model, isHarnessAvailable);
+  const harness = room.moved ? room.harness : opts.harness;
+  const pickedModel = room.moved ? preferredModelId(harness) : opts.pickedModel;
+  const chosen = opts.community ? pickedResearchModel(opts.community.settings, harness) : null;
+  const effort = opts.community ? pickedResearchEffort(opts.community.settings, harness) : null;
+  const worker = workerModel(harness, pickedModel, chosen, effort);
   const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
   opts.onProgress({ stage: "remembering" });
@@ -322,7 +332,7 @@ export async function research(opts: {
   const run = (prompt: string, research: boolean) =>
     runHarnessTextPrompt({
       onEvent: (research ? reading : planning).onEvent,
-      harness: opts.harness,
+      harness,
       cwd: opts.cwd,
       model: nativeModelId(worker.model) || undefined,
       modelSettings: worker.modelSettings,
@@ -341,7 +351,7 @@ export async function research(opts: {
 
   let done = 0;
   // An agent with no web search of its own plans; this machine's reader searches and reads for it (`canResearch`).
-  reader = await readerFor(opts.harness, opts.reader);
+  reader = await readerFor(harness, opts.reader);
   const researcher = reader ? LOCAL_READER_NAME : worker.name;
   const stage = stageWanted(opts.community) ? opts.community : undefined;
   const labels = stage ? [...tasks, stageLabel(stage.settings)] : tasks;

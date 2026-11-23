@@ -13,7 +13,11 @@ import {
   fallbackOrder,
   markOut,
   nextStep,
+  nearLimit,
+  nearLimitPrompt,
   rotation,
+  tierOf,
+  underLimit,
   type FallbackReason,
   type Standing,
 } from "./cliFallback";
@@ -108,8 +112,23 @@ describe("nextStep", () => {
     expect(step("claude", "model_limit", { model: "sonnet" })).toEqual({ harness: "claude", model: "haiku", sameAgent: true });
   });
 
-  it("goes to the next agent when the models are used up, on that agent's first model", () => {
-    expect(step("claude", "model_limit", { model: "haiku" })).toEqual({ harness: "codex", model: "newest:sol", sameAgent: false });
+  // SPEC CHANGED (the owner, 2026-11-23: Opus falls back to Neon, Sonnet to Sol or Hydrogen, Haiku to Flash): the next agent is
+  // entered at the SAME tier as the model the session was on (its list's position, the last one where it has fewer), no longer
+  // at its first model. It said: Haiku used up goes to Codex on Sol.
+  it("goes to the next agent at the same tier when the models are used up", () => {
+    expect(step("claude", "model_limit", { model: "haiku" })).toEqual({ harness: "codex", model: "newest:luna", sameAgent: false });
+  });
+
+  it("keeps the tier across agents: Opus to Astra and Neon, Sonnet to Sol and Hydrogen, Haiku to Flash", () => {
+    const tiers = (id: HarnessId) =>
+      ({ claude: ["opus", "sonnet", "haiku"], codex: ["newest:astra", "newest:sol", "newest:luna"], copilot: ["auto"], antigravity: ["top:neon", "top:hydrogen", "top:flash"] })[id as string] ?? [];
+    expect(step("claude", "usage_limit", { model: "opus", models: tiers })).toMatchObject({ harness: "codex", model: "newest:astra" });
+    expect(step("claude", "usage_limit", { model: "claude-sonnet-5-5", models: tiers })).toMatchObject({ harness: "codex", model: "newest:sol" });
+    expect(step("copilot", "usage_limit", { model: "auto", models: tiers })).toMatchObject({ harness: "antigravity", model: "top:neon" });
+    expect(step("codex", "usage_limit", { model: "gpt-6.2-sol", models: tiers, skip: new Set<HarnessId>(["copilot"]) })).toMatchObject({ harness: "antigravity", model: "top:hydrogen" });
+    expect(step("claude", "usage_limit", { model: "haiku", models: tiers, skip: new Set<HarnessId>(["codex", "copilot"]) })).toMatchObject({ harness: "antigravity", model: "top:flash" });
+    expect(tierOf(tiers("antigravity"), "gemini-4-hydrogen-high")).toBe(1);
+    expect(tierOf(tiers("claude"), "gpt-oss-120b")).toBeNull();
   });
 
   it("goes straight to the next agent for an account-wide reason", () => {
@@ -167,5 +186,48 @@ describe("the owner's words", () => {
       "Antigravity: its sign-in was refused",
     ]);
     expect(card.say).toContain("goes on by itself");
+  });
+});
+
+// THE OWNER, 2026-11-23: every model checks the percent of its limit left; at 1% a session writes the handoff and moves, and a
+// short job (research, a title) starts on the next agent at the same tier. Fails if a session is moved with room left, a job
+// is moved while its provider has room, or a moved job loses its tier.
+describe("the limit's edge", () => {
+  it("is 1% or less of the tightest window left, never a provider with no usage data", () => {
+    expect(nearLimit(0.6)).toBe(true);
+    expect(nearLimit(1)).toBe(true);
+    expect(nearLimit(1.4)).toBe(false);
+    expect(nearLimit(null)).toBe(false);
+  });
+
+  it("asks the agent for the handoff in plain words, naming how much is left", () => {
+    const prompt = nearLimitPrompt("codex", 0.8);
+    expect(prompt).toContain("Codex has about 1% of its usage limit left");
+    expect(prompt).toContain("write the handoff now");
+    expect(prompt).toContain("POST /handoff");
+  });
+
+  it("starts a short job where its provider has room, and on the next agent at the same tier where it does not", () => {
+    const installed = (id: HarnessId) => ALL.has(id);
+    const room = (left: Partial<Record<HarnessId, number>>) => (harness: HarnessId) => left[harness] ?? 50;
+    expect(underLimit("codex", "gpt-6-luna", installed, room({ codex: 40 }))).toEqual({ harness: "codex", model: "gpt-6-luna", moved: false });
+    // Codex at its edge: the next agent in the order (Copilot), at the small tier its one-model list has.
+    const moved = underLimit("codex", "gpt-6-luna", installed, room({ codex: 0.5 }));
+    expect(moved.moved).toBe(true);
+    expect(moved.harness).toBe("copilot");
+    // Codex and Copilot both at their edge: on past them.
+    expect(underLimit("codex", "gpt-6-luna", installed, room({ codex: 0.5, copilot: 0 })).harness).toBe("antigravity");
+  });
+
+  // The owner's own case: Claude at 1%, GPT also at 1%: the session goes to the agent with room, never to GPT.
+  it("moves a session to the agent with the most room, never to one also at its edge", () => {
+    const left: Partial<Record<HarnessId, number | null>> = { claude: 1, codex: 0.7, copilot: null, antigravity: 62 };
+    const roomOf = (harness: HarnessId) => left[harness] ?? null;
+    expect(step("claude", "usage_limit", { model: "sonnet", headroom: roomOf })).toMatchObject({ harness: "antigravity" });
+    // With room everywhere, the most room wins over the order.
+    const plenty = (harness: HarnessId) => ({ claude: 30, codex: 20, copilot: null, antigravity: 70 })[harness as string] ?? null;
+    expect(step("claude", "usage_limit", { headroom: plenty })).toMatchObject({ harness: "antigravity" });
+    // No usage data anywhere: the order of the settings file, as before.
+    expect(step("claude", "usage_limit", { headroom: () => null })).toMatchObject({ harness: "codex" });
   });
 });

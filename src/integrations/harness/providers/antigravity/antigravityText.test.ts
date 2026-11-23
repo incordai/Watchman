@@ -118,4 +118,44 @@ describe("agy one-shot chat", () => {
     expect(agyModelArg("claude-sonnet-4-6", { effort: "high" })).toBe("claude-sonnet-4-6");
     expect(agyTextArgs("gemini-3.8-flash", { effort: "medium" })).toContain("gemini-3.8-flash-medium");
   });
+
+  // `agy models` exactly as it printed on the owner's PC on 2026-11-23, after the Gemini account update: Gemini 4 Neon, Argon
+  // and Hydrogen with a new xhigh level, and the two Orchestrator models with no level at all. Fails if xhigh is not one of a
+  // model's Effort choices, or if an Orchestrator is grouped, renamed or dropped.
+  it("reads Gemini 4 and its xhigh level, and lists the Orchestrator models as they are", () => {
+    const out = [
+      "Fetching available models...",
+      "gemini-4-neon-high\tGemini 4 Neon (High)",
+      "gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)",
+      "gemini-4-neon-medium\tGemini 4 Neon (Medium)",
+      "gemini-4-neon-low\tGemini 4 Neon (Low)",
+      "gemini-4-argon-medium\tGemini 4 Argon (Medium)",
+      "gemini-4-argon-high\tGemini 4 Argon (High)",
+      "gemini-4-argon-low\tGemini 4 Argon (Low)",
+      "gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)",
+      "gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)",
+      "gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)",
+      "gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)",
+      "gemini-pro-orchestrator-neon\tOrchestrator (Neon)",
+      "gemini-pro-orchestrator-g1-pro\tOrchestrator (Argon)",
+      "gemini-3.8-flash-high\tGemini 3.8 Flash (High)",
+      "gemini-3.8-flash-medium\tGemini 3.8 Flash (Medium)",
+      "gemini-3.8-flash-low\tGemini 3.8 Flash (Low)",
+    ].join("\n");
+    const models = parseAgyModels(out);
+    const levels = (id: string) => models.find((m) => m.id === id)?.settings?.[0]?.options.map((o) => o.value) ?? null;
+    expect(levels("antigravity:gemini-4-neon")).toEqual(["high", "xhigh", "medium", "low"]);
+    expect(levels("antigravity:gemini-4-hydrogen")).toEqual(["high", "xhigh", "medium", "low"]);
+    expect(levels("antigravity:gemini-4-argon")).toEqual(["medium", "high", "low"]);
+    expect(models.find((m) => m.id === "antigravity:gemini-4-neon")?.settings?.[0]?.options.find((o) => o.value === "xhigh")?.label).toBe("XHigh");
+    // No xhigh model is left over as a model of its own.
+    expect(models.some((m) => m.nativeId?.endsWith("-xhigh"))).toBe(false);
+    // The Orchestrators: listed once each, as agy names them, with no Effort choice.
+    for (const [id, name] of [["gemini-pro-orchestrator-neon", "Orchestrator (Neon)"], ["gemini-pro-orchestrator-g1-pro", "Orchestrator (Argon)"]]) {
+      const model = models.find((m) => m.nativeId === id);
+      expect(model?.name, id).toBe(name);
+      expect(model?.settings, id).toBeUndefined();
+    }
+    expect(agyModelArg("gemini-4-neon", { effort: "xhigh" })).toBe("gemini-4-neon-xhigh");
+  });
 });

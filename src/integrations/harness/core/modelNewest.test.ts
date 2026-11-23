@@ -110,6 +110,23 @@ describe("agy's model ids", () => {
     expect(newest("antigravity", "flash", listed("antigravity", "gemini-3.8-flash-low", "gemini-3.8-flash-high", "gemini-3.1-flash-high"))).toMatch(/^gemini-3\.8-flash-/);
   });
 
+  // The owner's Gemini account on 2026-11-23: Gemini 4 Neon, Argon and Hydrogen (with xhigh) and two Orchestrator models with
+  // no version. Fails if a Gemini 4 family is not found, xhigh is not read, or an Orchestrator is taken for a family's newest.
+  it("reads Gemini 4's families and xhigh, and never takes an Orchestrator for a family's newest", () => {
+    expect(parseAntigravityModelId("gemini-4-neon-xhigh")).toEqual({ family: "neon", version: [4], level: "xhigh" });
+    expect(parseAntigravityModelId("gemini-pro-orchestrator-neon")).toBeNull();
+    const models = listed(
+      "antigravity",
+      "gemini-4-neon-high", "gemini-4-neon-xhigh", "gemini-4-hydrogen-low", "gemini-4-argon-medium",
+      "gemini-pro-orchestrator-neon", "gemini-pro-orchestrator-g1-pro", "gemini-3.8-flash-high",
+    );
+    expect(newest("antigravity", "neon", models)).toMatch(/^gemini-4-neon-/);
+    expect(newest("antigravity", "hydrogen", models)).toBe("gemini-4-hydrogen-low");
+    expect(newest("antigravity", "flash", models)).toBe("gemini-3.8-flash-high");
+    expect(newest("antigravity", "pro", models), "no versioned pro model is left: the orchestrators are not one").toBeUndefined();
+    expect(cheapestLaunchId("antigravity", listed("antigravity", "gemini-4-neon-xhigh")[0]!)).toBe("gemini-4-neon-low");
+  });
+
   it("launches the cheapest level: the -low variant of a single level or of a grouped model", () => {
     const single = listed("antigravity", "gemini-3.8-flash-high")[0]!;
     expect(cheapestLaunchId("antigravity", single)).toBe("gemini-3.8-flash-low");

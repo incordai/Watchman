@@ -305,12 +305,14 @@
       "read_only": {
         "$comment": "Research and read-only workers (search, read, summarise for the lead): a fast, cheaper model at high effort (the owner, 2026-11-07). The owner's choice still wins. The newest of the family, written as above.",
         "claude": { "model": "haiku", "effort": "high" },
-        "codex": { "model": "newest:luna", "effort": "high" }
+        "codex": { "model": "newest:luna", "effort": "high" },
+        "antigravity": { "model": "newest:flash", "effort": "low" }
       },
       "text": {
         "$comment": "Short text jobs (a session title, a commit message, a side question) for an agent whose text runner takes a model and effort (src/integrations/harness/providers/codex/codexText.ts; Claude's titles and git helpers: claude/claudeText.ts textRunSettings): the newest Luna and Haiku at LOW effort (the owner, 2026-11-10: short jobs use low; 2026-11-11: titles never at medium or high; the research tier above stays high). The newest of the family, written as above.",
         "claude": { "model": "haiku", "effort": "low" },
-        "codex": { "model": "newest:luna", "effort": "low" }
+        "codex": { "model": "newest:luna", "effort": "low" },
+        "antigravity": { "model": "newest:flash", "effort": "low" }
       }
     },
     "orchestrator_roles": {
@@ -343,8 +345,9 @@
         "reader": { "model": "newest:luna", "effort": "low" }
       },
       "antigravity": {
-        "planner": { "model": "newest:pro", "effort": "high" },
-        "builder": { "model": "newest:flash", "effort": "high" },
+        "$comment": "Plain models only (the owner, 2026-11-23): Gemini 4 Neon, the strongest, plans; Gemini 4 Hydrogen, good on the benchmarks at half Neon's price, is the coding worker; Gemini 3.8 Flash reads and does the other jobs. The Orchestrator models agy lists (gemini-pro-orchestrator-neon, gemini-pro-orchestrator-g1-pro) are Gemini's own whole planning system, not a model for Watchman's orchestrator to plan with, so no role uses them.",
+        "planner": { "model": "newest:neon", "effort": "high" },
+        "builder": { "model": "newest:hydrogen", "effort": "high" },
         "reader": { "model": "newest:flash", "effort": "low" }
       }
     },
@@ -355,22 +358,25 @@
       "antigravity": { "model": "newest:flash", "effort": "low" }
     },
     "audit_defaults": {
-      "$comment": "What the code auditor runs on when the owner has chosen nothing (the owner, 2026-11-17: every agent equal, the strongest available, never a hard-coded claude/opus). `order` is the agents strongest first: the first one installed runs (the engine's `audit::auditor_choice`); an agent the owner chose runs while it is installed. `models` gives each agent's model specs strongest first, the first one the agent's live list resolves is used: `opus` is Claude's own alias (its CLI picks the newest Opus), `newest:sol` the newest Sol of Codex's list, `top:<family>` agy's newest version of a family at its highest level (agy names the level in the model id). None resolving: the CLI's own default. The engine reads this block from the setup file (`providers::setup_sources::AuditDefaults`).",
+      "$comment": "What the code auditor runs on when the owner has chosen nothing (the owner, 2026-11-17: every agent equal, the strongest available, never a hard-coded claude/opus). `order` is the agents strongest first: the first one installed runs (the engine's `audit::auditor_choice`); an agent the owner chose runs while it is installed. `models` gives each agent's model specs strongest first, the first one the agent's live list resolves is used: `opus` is Claude's own alias (its CLI picks the newest Opus), `newest:sol` the newest Sol of Codex's list, `top:<family>` agy's newest version of a family at its highest level (agy names the level in the model id). None resolving: the CLI's own default. `proxy_models`: the PROXY's own model specs per agent, written the same way, when the owner saved none (the owner, 2026-11-23: on Gemini the auditor runs Neon, the proxy Hydrogen); an agent not listed runs the proxy on its auditor model (the engine's `audit::proxy_model`). The engine reads this block from the setup file (`providers::setup_sources::AuditDefaults`).",
       "order": ["claude", "codex", "antigravity"],
       "models": {
         "claude": ["opus"],
         "codex": ["newest:sol"],
-        "antigravity": ["top:pro", "top:flash"]
+        "antigravity": ["top:neon", "top:hydrogen"]
+      },
+      "proxy_models": {
+        "antigravity": ["top:hydrogen", "top:flash"]
       }
     },
     "agent_fallback": {
-      "$comment": "What every run does when its agent cannot go on (the owner, 2026-11-22, binding: a usage or weekly limit, a signed-out or expired login, a refused sign-in, a missing or crashing CLI: the work goes to the next model and the next agent and never stops). `order` is the agents in the order they take over, wrapping round to the ones before the one the run started on (the engine's `models::local_agent::cli_fallback`, and Watchman's session side, src/features/providers/model/cliFallback.ts); one that is not installed or just failed is skipped. `models` gives each agent's model specs in the order a limit tied to ONE model tries them before the agent is given up on: `opus`, `sonnet` and `haiku` are Claude's own aliases (its CLI picks the newest of each), `newest:<family>` the newest of that family in Codex's list, `top:<family>` agy's newest version of a family at its highest level, `auto` Copilot's own choice. A model the run asked for is followed by the entries AFTER it, so a limit on a small model never goes back to the strongest. Any other string is a model the owner pinned. When all four are out, one plain card says so and when each comes back.",
+      "$comment": "What every run does when its agent cannot go on (the owner, 2026-11-22, binding: a usage or weekly limit, a signed-out or expired login, a refused sign-in, a missing or crashing CLI: the work goes to the next model and the next agent and never stops). `order` is the agents in the order they take over, wrapping round to the ones before the one the run started on (the engine's `models::local_agent::cli_fallback`, and Watchman's session side, src/features/providers/model/cliFallback.ts); one that is not installed or just failed is skipped. `models` gives each agent's model specs in the order a limit tied to ONE model tries them before the agent is given up on: `opus`, `sonnet` and `haiku` are Claude's own aliases (its CLI picks the newest of each), `newest:<family>` the newest of that family in Codex's list, `top:<family>` agy's newest version of a family at its highest level, `auto` Copilot's own choice. A model the run asked for is followed by the entries AFTER it, so a limit on a small model never goes back to the strongest. Any other string is a model the owner pinned. EVERY LIST IS WRITTEN IN THE SAME TIERS, strongest first: 1 strong (Opus, GPT Astra, Gemini Neon), 2 middle (Sonnet, GPT Sol, Gemini Hydrogen), 3 small (Haiku, GPT Luna, Gemini Flash); a run that moves to another agent enters it at the same tier, then cheaper, then stronger (the owner, 2026-11-23: Opus falls back to Neon, Sonnet to Sol or Hydrogen, Haiku to Flash; the engine's `cli_fallback::tier_of`, Watchman's `cliFallback.ts` `tierOf`). When all four are out, one plain card says so and when each comes back.",
       "order": ["claude", "codex", "copilot", "antigravity"],
       "models": {
         "claude": ["opus", "sonnet", "haiku"],
-        "codex": ["newest:sol", "newest:terra", "newest:luna"],
+        "codex": ["newest:astra", "newest:sol", "newest:luna"],
         "copilot": ["auto"],
-        "antigravity": ["top:pro", "top:flash"]
+        "antigravity": ["top:neon", "top:hydrogen", "top:flash"]
       }
     },
     "github": {

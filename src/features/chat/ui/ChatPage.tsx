@@ -10,7 +10,7 @@ import { ChatTabs } from "./ChatTabs";
 import { ChatBrowserBar, ChatBrowserPage, ChatListHeaderActions, ChatTopBarActions, ChatTopBarSlot } from "./chatTopBar";
 import { WorkspaceTitleActions } from "../../../app/shell/TitleBarControls";
 import { isHarnessAvailable } from "../../../integrations/harness/core/availability";
-import { setActiveCli } from "../../providers/model/activeCli";
+import { setActiveCli, useActiveCli } from "../../providers/model/activeCli";
 import { canRunHarnessTextPrompt } from "../../../integrations/harness/core/registry";
 import { findModel, preferredModelId } from "../../sessions/model/models";
 import { DEFAULT_RUNTIME_MODE, HARNESS_TITLE, type Attachment, type Block, type HarnessId } from "../../sessions/model/session";
@@ -21,7 +21,7 @@ import { ConfirmDialog, type PendingConfirm } from "../../team/ui/parts";
 import { deleteMemoryChat, fetchMemoryChat, listMemoryChats, saveTurns, type MemoryChat } from "../model/chatMemory";
 import { STOPPED_MARK } from "../model/chatPrompt";
 import { sessionTopicId } from "../../memory/model/topicMemory";
-import { researchStatus, type ResearchProgress } from "../model/research";
+import { researchStatus, workerModel, type ResearchProgress } from "../model/research";
 import { ResearchChip, ResearchMenuItem } from "./ChatResearch";
 import { WhiteboardChip, WhiteboardMenuItem } from "../../whiteboard/ui/WhiteboardModeSwitch";
 import { pageChat, setShownPageChat, useWhiteboardMode, whiteboardMode } from "../../whiteboard/model/whiteboardMode";
@@ -247,6 +247,18 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
     setActiveCli(next);
     reportStorage(commit((s) => ({ ...s, harness: next, model: nextModel })));
   };
+
+  // THE CHAT FOLLOWS THE ACTIVE PROVIDER TOO (the owner, 2026-11-23: "the chat model should also change to the same provider,
+  // like in a session"): a CLI picked in any session or composer moves the chat to that provider, on the model research uses
+  // there by default (`research.ts` `workerModel`: Gemini 3.8 Flash on agy, Haiku on Claude, Luna on Codex). A pick made
+  // here sets the active CLI itself, so it does not come back round.
+  const active = useActiveCli();
+  useEffect(() => {
+    if (!active || active === harness || !isChatHarness(active)) return;
+    const fallback = preferredModelId(active);
+    reportStorage(commit((s) => ({ ...s, harness: active, model: workerModel(active, fallback).model || fallback })));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- follows the active CLI only, never the chat's own pick
+  }, [active]);
 
   // Chats memory holds that this machine does not — after a reinstall, or trimmed from the local list.
   // Keyed by text: an agent's or company's scope is rebuilt on every render.
