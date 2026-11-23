@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "bundle": {
-    "externalBin": ["binaries/inmem", "binaries/web-reader", "binaries/insi"]
+    "externalBin": ["binaries/inmem", "binaries/web-reader", "binaries/insi", "binaries/mailpit"]
   }
 }

@@ -248,8 +248,11 @@ it("archives the flushed transcript after cancellation, with streaming stopped",
     text: "last buffered output",
   });
   expect(args.session.blocks.at(-1).streaming).toBeFalsy();
+  // SPEC CHANGED 2026-11-22 (the owner: an agent's email inboxes end with its session): the last call releases them.
   expect(mocks.invoke.mock.calls.map(([name]) => name)).toEqual([
     "session_upsert",
     "session_set_archived",
+    "agent_email_end",
   ]);
+  expect(mocks.invoke.mock.calls.at(-1)?.[1]).toEqual({ sessionId: f.closing.id });
 });

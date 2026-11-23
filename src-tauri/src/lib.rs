@@ -6,6 +6,7 @@
 use tauri::Manager;
 
 mod account_identity;
+mod agent_email;
 mod agent_tools;
 mod app_log;
 mod agents_live;
@@ -398,6 +399,7 @@ pub fn run() {
         )
         .manage(harness::HarnessHost::new())
         .manage(pty::PtyHost::new())
+        .manage(agent_email::AgentEmail::new())
         .manage(window_transfer::WindowTransferState::new())
         .setup(|app| {
             // First, so a panic anywhere after this is kept for the next launch.
@@ -515,6 +517,10 @@ pub fn run() {
             control::control_authorize_turn,
             control::control_turn_finished,
             control::app_cli_path,
+            agent_email::agent_email_new,
+            agent_email::agent_email_wait,
+            agent_email::agent_email_delete,
+            agent_email::agent_email_end,
             agent_tools::agent_guard,
             agent_tools::agent_run_admin,
             agent_tools::agent_command_digest,
@@ -997,6 +1003,9 @@ pub fn run() {
         }
         tauri::RunEvent::Exit => {
             app_log::line("app.exit", "");
+            if let Some(email) = handle.try_state::<agent_email::AgentEmail>() {
+                email.end_all();
+            }
             reap_harness_children(handle);
             runtime::stop(handle);
         }

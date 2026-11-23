@@ -3,6 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
+import { releaseSessionInboxes } from "../../agent-app/model/agentEmail";
 import { stopStreaming } from "../../../integrations/harness/core/apply";
 import { forgetHarnessSession } from "../../../integrations/harness/core/registry";
 import {
@@ -171,6 +172,9 @@ async function removeSession(
     }
     await setSessionArchived(sessionId, true);
   }
+  // The email inboxes its agent made (`agent_email`) end with the session, archived or deleted; after the record is kept or
+  // gone, so a failed save leaves the session, and its inboxes, as they were.
+  await releaseSessionInboxes(sessionId);
 
   const current = options.workspace.snapshot();
   const removedSession = current.sessions.find(

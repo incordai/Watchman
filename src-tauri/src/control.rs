@@ -57,6 +57,10 @@ pub(crate) fn reply_timeout(namespace: &str, action: &str) -> Duration {
         // A research call waits its source's turn, then reads (`agentResearch.ts`
         // RESEARCH_TIMEOUT_MS bounds both).
         "research" => RESEARCH_WORST + TOOL_STEP_MARGIN,
+        // An inbox is made, waited on or removed through paced calls of a mailbox service (`agent_email`).
+        "email.new" => crate::agent_email::NEW_WORST + TOOL_STEP_MARGIN,
+        "email.wait" => crate::agent_email::WAIT_WORST + TOOL_STEP_MARGIN,
+        "email.delete" => crate::agent_email::DELETE_WORST + TOOL_STEP_MARGIN,
         // Pictures over time: the tab's turn, a drag with its hold (at most 5 s + 5 s), then the
         // watch (`browser/snapshot.rs` WATCH_WORST).
         "browser.watch" | "browser.pointer" => {
@@ -535,6 +539,10 @@ pub fn window_closed(app: &AppHandle, label: &str) {
     };
     for id in &ids {
         let _ = crate::harness::harness_kill(app.state(), id.clone());
+        // The inboxes the session's agent made (`agent_email`) go with its window.
+        if let Some(email) = app.try_state::<crate::agent_email::AgentEmail>() {
+            email.end_session(id);
+        }
     }
     if let Ok(mut inner) = host.inner.lock() {
         inner.close_window(label);
