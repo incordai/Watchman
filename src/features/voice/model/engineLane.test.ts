@@ -21,7 +21,10 @@ vi.mock("../../memory/model/memoryEngine", () => ({
   engineJson: vi.fn(),
 }));
 
-import { resetEngineLaneForTests, synthesize, synthesizeStream } from "./engineSpeech";
+const logged: string[] = [];
+vi.mock("../../../shared/appLog", () => ({ appLog: (event: string, detail: string) => logged.push(`${event} ${detail}`) }));
+
+import { LANE_HOLD_MS, resetEngineLaneForTests, synthesize, synthesizeStream } from "./engineSpeech";
 
 const settle = async () => {
   for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
@@ -30,8 +33,74 @@ const texts = () => sent.map((held) => (JSON.parse(held.body) as { text: string 
 const wav = () => new Response(new ArrayBuffer(8), { status: 200 });
 
 afterEach(() => {
+  vi.useRealTimers();
   sent.length = 0;
+  logged.length = 0;
   resetEngineLaneForTests();
+});
+
+/*
+ * NO CALLER CAN HOLD THE LANE FOR GOOD (the review, 2026-11-23): a streamed sentence whose caller stops pulling, without
+ * ending it, would keep every later sentence waiting. A turn whose holder has not pulled for `LANE_HOLD_MS` is let go.
+ */
+describe("a turn its holder stopped pulling", () => {
+  // Fails if a stream started and then dropped (no return()) keeps the next sentence from being sent.
+  it("is let go within the limit, logged once, and the next sentence to say now is sent", async () => {
+    vi.useFakeTimers();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([0, 0, 0, 0]));
+        controller.enqueue(new Uint8Array([0, 0, 0, 0]));
+      },
+    });
+    const dropped = synthesizeStream("A line nobody finished.", "af_heart");
+    const first = dropped.next();
+    await vi.advanceTimersByTimeAsync(0);
+    sent[0]!.resolve(new Response(body, { status: 200 }));
+    expect((await first).value?.length).toBe(2);
+    // The caller drops the stream here: no next(), no return().
+    const next = synthesize("The next sentence.", "af_heart");
+    await vi.advanceTimersByTimeAsync(LANE_HOLD_MS - 1);
+    expect(texts()).toEqual(["A line nobody finished."]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(texts()).toEqual(["A line nobody finished.", "The next sentence."]);
+    expect(logged.filter((line) => line.startsWith("speech.engine_lane "))).toHaveLength(1);
+    sent[1]!.resolve(wav());
+    await next;
+  });
+
+  it("is kept while its holder goes on pulling, however long the whole sentence takes", async () => {
+    vi.useFakeTimers();
+    let push!: (bytes: Uint8Array) => void;
+    let close!: () => void;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        push = (bytes) => controller.enqueue(bytes);
+        close = () => controller.close();
+      },
+    });
+    const pieces: number[] = [];
+    const reading = (async () => {
+      for await (const samples of synthesizeStream("A long streamed line.", "af_heart")) pieces.push(samples.length);
+    })();
+    await vi.advanceTimersByTimeAsync(0);
+    sent[0]!.resolve(new Response(body, { status: 200 }));
+    const after = synthesize("After it.", "af_heart");
+    // A piece every 20 s, for a minute: past the limit in all, never past it between pulls.
+    for (let i = 0; i < 3; i++) {
+      push(new Uint8Array([0, 0]));
+      await vi.advanceTimersByTimeAsync(20_000);
+    }
+    expect(texts()).toEqual(["A long streamed line."]);
+    close();
+    await reading;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(pieces).toEqual([1, 1, 1]);
+    expect(texts()).toEqual(["A long streamed line.", "After it."]);
+    expect(logged).toEqual([]);
+    sent[1]!.resolve(wav());
+    await after;
+  });
 });
 
 describe("the engine's speech requests", () => {
