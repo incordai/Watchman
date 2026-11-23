@@ -16,6 +16,7 @@ import {
   type OrchestrationHost,
 } from "../model/orchestration";
 import type { OrchestrationProposal } from "../model/orchestrationPlan";
+import { resumesByItself, WATCHMAN_GONE_PAUSE } from "../model/leadRunNotice";
 import { logOrchestration, runLine, workerLine } from "./orchLog";
 import {
   normalizeOrchestrationRun,
@@ -110,6 +111,8 @@ const TEXT_TAIL = 20_000;
 const RETRY_MS = [1_000, 2_000, 5_000, 10_000, 15_000];
 /** How often a fact is tried before it is given up and logged. */
 const FACT_ATTEMPTS = 5;
+/** How often Watchman resumes, by itself, a run paused because it was not there, before the Resume button is the owner's. */
+const SELF_RESUME_TRIES = 3;
 const ENVELOPE_TAG = "\n\n<watchman_orchestration>";
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -248,6 +251,10 @@ export class EngineOrchestrator {
   private staleBefore = new Map<string, number>();
   /** Per run, each loop to start again once its current one ends (a resume while it drains). */
   private refollow = new Map<string, Partial<Record<LoopKind, number>>>();
+  /** Per lead, the times Watchman resumed its run by itself since the run was last active ([`resumeByItself`]). */
+  private selfResumes = new Map<string, number>();
+  /** Leads whose run Watchman is resuming by itself now. */
+  private selfResuming = new Set<string>();
   private readonly hostId: string;
 
   constructor(
@@ -404,6 +411,23 @@ export class EngineOrchestrator {
   }
 
   /**
+   * RESUME BY ITSELF a run paused only because Watchman was not there (`resumesByItself`; the owner, 2026-11-22: "in
+   * the first runs it always retried to resume"). The same `resume` as the sidebar's button, asked by `sync` once the
+   * lead is back and idle. At most {@link SELF_RESUME_TRIES} tries per pause, so an engine that keeps refusing (a lead
+   * moved to another checkout) leaves the run with its notice and Resume button instead of being asked for ever.
+   */
+  private resumeByItself(leadId: string, maxWorkers: number) {
+    const tries = this.selfResumes.get(leadId) ?? 0;
+    if (this.selfResuming.has(leadId) || tries >= SELF_RESUME_TRIES) return;
+    this.selfResuming.add(leadId);
+    this.selfResumes.set(leadId, tries + 1);
+    logOrchestration({ event: "orchestration.self_resume", detail: `lead=${leadId} try=${tries + 1} of ${SELF_RESUME_TRIES}` });
+    void this.resume(leadId, maxWorkers)
+      .catch((error: unknown) => console.error("Could not resume the orchestration run by itself", leadId, error))
+      .finally(() => this.selfResuming.delete(leadId));
+  }
+
+  /**
    * Load a saved engine run and catch up with the engine. A run the engine
    * still has active was left so by a Watchman that stopped (its lead and
    * workers went with it), so it is paused, as a local run is on restart.
@@ -433,7 +457,7 @@ export class EngineOrchestrator {
         await this.engine.pause(
           link.runId,
           link.project,
-          "Watchman stopped while the orchestration run was active. Worker checkouts were retained; Resume will continue them.",
+          `${WATCHMAN_GONE_PAUSE}. Worker checkouts were retained; Resume will continue them.`,
         );
         current = await this.engine.run(link.runId, link.project);
       }
@@ -441,6 +465,8 @@ export class EngineOrchestrator {
       await this.store.disable(id);
       // Whatever the pause asked for (stopping what is left) is still done.
       this.follow(id, current.rev);
+      // A run paused only because Watchman was gone resumes by itself once its lead is there (`resumeByItself`).
+      this.sync();
     })().finally(() => this.loading.delete(id));
     this.loading.set(id, job);
     return job;
@@ -811,6 +837,8 @@ export class EngineOrchestrator {
         this.leadTurns.delete(run.leadId);
         this.report(run.leadId, { fact: "turn_settled", session_id: run.leadId, status: "completed" });
       }
+      if (run.status === "active") this.selfResumes.delete(run.leadId);
+      if (lead && !lead.busy && resumesByItself(run)) this.resumeByItself(run.leadId, run.maxWorkers);
       if (run.status !== "active") continue;
       for (const task of run.tasks) {
         if (task.status !== "running") {

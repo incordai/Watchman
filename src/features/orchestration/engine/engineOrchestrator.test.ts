@@ -436,6 +436,64 @@ describe("the engine's Orchestrator, executed by Watchman", () => {
     expect(f.saved.get("lead")?.tasks[0]?.result).toBe("Settings done");
   });
 
+  // THE OWNER, 2026-11-22: "in the first runs it always retried to resume"; "agents never stop". A run the engine held
+  // because it lost sight of Watchman is resumed by Watchman itself, with no click, once its lead is there and idle.
+  it("resumes by itself a run held only because Watchman was gone", async () => {
+    const f = await started();
+    f.fake.engine.resume.mockImplementationOnce(async () => {
+      f.fake.show(runView({ status: "active", tasks: [taskView({ status: "running" })] }));
+      return { ok: true };
+    });
+    f.fake.show(
+      runView({
+        status: "paused",
+        lastPauseReason: "Watchman stopped while the orchestration run was active.",
+        tasks: [taskView({ status: "interrupted" })],
+      }),
+    );
+    await vi.waitFor(() => expect(f.fake.engine.resume).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(f.manager.run("lead")?.status).toBe("active"));
+  });
+
+  it("leaves a run paused for another reason to the owner", async () => {
+    const f = await started();
+    f.fake.show(runView({ status: "paused", lastPauseReason: "Provider unavailable", tasks: [taskView({ status: "interrupted" })] }));
+    await vi.waitFor(() => expect(f.manager.run("lead")?.status).toBe("paused"));
+    f.manager.sync();
+    expect(f.fake.engine.resume).not.toHaveBeenCalled();
+  });
+
+  it("stops resuming by itself after three refusals, leaving the Resume button to the owner", async () => {
+    const f = await started();
+    f.fake.engine.resume.mockRejectedValue(new Error("Return the lead to its original checkout before resuming orchestration"));
+    f.fake.show(
+      runView({
+        status: "paused",
+        lastPauseReason: "Watchman stopped while the orchestration run was active.",
+        tasks: [taskView({ status: "interrupted" })],
+      }),
+    );
+    await vi.waitFor(() => expect(f.fake.engine.resume).toHaveBeenCalledTimes(1));
+    // A sync once the refusal has settled tries again (one asked while a try is in flight does nothing), three in all.
+    for (const tries of [2, 3]) {
+      await vi.waitFor(() => {
+        f.manager.sync();
+        expect(f.fake.engine.resume).toHaveBeenCalledTimes(tries);
+      });
+    }
+    // No fourth: every later sync, after the third refusal has settled, leaves the run to the owner.
+    await expect(
+      vi.waitFor(
+        () => {
+          f.manager.sync();
+          expect(f.fake.engine.resume.mock.calls.length).toBeGreaterThan(3);
+        },
+        { timeout: 300 },
+      ),
+    ).rejects.toThrow();
+    expect(f.manager.run("lead")?.status).toBe("paused");
+  });
+
   // The owner's design, step 8: when everything matches, the sub-agents are cleared. Once, when the run turns finished.
   it("clears the workers once, when the engine reports the run finished", async () => {
     const f = await started();

@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { describe, expect, it } from "vitest";
-import { leadRunNotice } from "./leadRunNotice";
+import { leadRunNotice, resumesByItself, WATCHMAN_GONE_PAUSE } from "./leadRunNotice";
 import type { OrchestrationRun, OrchestrationTask } from "./orchestrationState";
 
 /*
@@ -86,5 +86,29 @@ describe("leadRunNotice", () => {
     const notice = leadRunNotice(run({ status: "paused", error: long }));
     expect(notice!.details[0]!.length).toBeLessThanOrEqual(220);
     expect(notice!.details[0]!.endsWith("…")).toBe(true);
+  });
+});
+
+/*
+ * A RUN PAUSED ONLY BECAUSE WATCHMAN WAS GONE RESUMES BY ITSELF (the owner, 2026-11-22: "in the first runs it always
+ * retried to resume"). Both pauses of that kind: the engine's recovery and Watchman's own at start. A run paused for any
+ * other reason, or not paused, waits for the owner.
+ */
+describe("resumesByItself", () => {
+  it("resumes a run the engine held while Watchman was gone", () => {
+    expect(resumesByItself(run({ status: "paused", lastPauseReason: "Watchman stopped while the orchestration run was active." }))).toBe(true);
+  });
+
+  it("resumes a run Watchman paused at start for having left it active", () => {
+    const reason = `${WATCHMAN_GONE_PAUSE}. Worker checkouts were retained; Resume will continue them.`;
+    expect(resumesByItself(run({ status: "paused", lastPauseReason: reason }))).toBe(true);
+  });
+
+  it("leaves a run paused for another reason to the owner, and never touches one that is not paused", () => {
+    expect(resumesByItself(run({ status: "paused", lastPauseReason: "Provider unavailable" }))).toBe(false);
+    expect(resumesByItself(run({ status: "paused" }))).toBe(false);
+    expect(resumesByItself(run({ status: "stopped", lastPauseReason: WATCHMAN_GONE_PAUSE }))).toBe(false);
+    expect(resumesByItself(run({ status: "active", lastPauseReason: WATCHMAN_GONE_PAUSE }))).toBe(false);
+    expect(resumesByItself(undefined)).toBe(false);
   });
 });

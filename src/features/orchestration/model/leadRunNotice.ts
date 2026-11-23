@@ -25,6 +25,22 @@ export type LeadRunNotice = {
   canStop: boolean;
 };
 
+/**
+ * The words every "Watchman was gone" pause starts with: the engine's own recovery (`machine.rs` `recover`, after the
+ * desktop's lease and its grace ran out) and Watchman's at start for a run it left active (`engineOrchestrator.ts`
+ * `hydrate`).
+ */
+export const WATCHMAN_GONE_PAUSE = "Watchman stopped while the orchestration run was active";
+
+/**
+ * Whether `run` is paused ONLY because Watchman was not there, so Watchman resumes it by itself once its lead is back
+ * (the owner, 2026-11-22: "in the first runs it always retried to resume"; "agents never stop"). A run the owner paused,
+ * or one paused for a failure, waits for the owner's Resume as before.
+ */
+export function resumesByItself(run: OrchestrationRun | undefined): boolean {
+  return run?.status === "paused" && (run.lastPauseReason ?? "").startsWith(WATCHMAN_GONE_PAUSE);
+}
+
 /** The first words of an error, so a long git message stays one readable line. */
 function oneLine(text: string, limit = 220): string {
   const line = text.replace(/\s+/g, " ").trim();
