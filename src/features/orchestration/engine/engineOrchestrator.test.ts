@@ -509,6 +509,31 @@ describe("the engine's Orchestrator, executed by Watchman", () => {
     expect(f.host.clearWorkers).toHaveBeenCalledTimes(1);
   });
 
+  // The owner's Mac, 2026-11-23, run 01M84VSKTN6R1WG1X1TPNQ4KZ5: an idle lead with two unreviewed results and nothing
+  // to wake it. Fails if the heartbeat and the idle watch cannot read, fresh from the engine, what waits on a lead, or
+  // read it for a session that leads no active engine run.
+  it("reads fresh from the engine the work that waits on a lead, and nothing for any other session", async () => {
+    const f = await started();
+    const awaiting = {
+      key: "t1:d1:completed:",
+      prompt: "WORK WAITS ON YOU in this orchestration run.",
+      tasks: [{ taskId: "t1", title: "Organization audit", status: "completed" as const }],
+    };
+    f.fake.show(runView({ tasks: [taskView({ status: "completed" })], awaitingLead: awaiting }));
+    f.fake.engine.run.mockClear();
+    expect(await f.manager.awaitingLead("lead")).toEqual(awaiting);
+    expect(f.fake.engine.run).toHaveBeenCalledWith("r1", "/repo");
+    f.fake.engine.run.mockClear();
+    expect(await f.manager.awaitingLead("w1")).toBeNull();
+    expect(f.fake.engine.run).not.toHaveBeenCalled();
+    f.fake.show(runView({ tasks: [taskView({ status: "completed", accepted: true })], awaitingLead: null }));
+    expect(await f.manager.awaitingLead("lead")).toBeNull();
+    await f.manager.stopRun("lead");
+    f.fake.engine.run.mockClear();
+    expect(await f.manager.awaitingLead("lead")).toBeNull();
+    expect(f.fake.engine.run).not.toHaveBeenCalled();
+  });
+
   it("lists each project's runs at startup, so the engine writes what a stop left unwritten", async () => {
     const f = setup();
     current = f.manager;

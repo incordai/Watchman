@@ -3,12 +3,15 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useEffect, type MutableRefObject } from "react";
+import { useEffect, useRef, type MutableRefObject } from "react";
 import type { HarnessEvent } from "../../integrations/harness";
 import { fetchProxyConfig, watchesAgent } from "../../features/memory/model/proxy";
+import { orchestrator } from "../../features/orchestration/model/orchestrator";
 import {
+  leadsToWake,
   MAX_RESUMES,
   newlySilent,
+  noteLeadWoken,
   RESUME_DELAY_MS,
   resumeVerdict,
   SILENT_MS,
@@ -25,7 +28,8 @@ import type { Submit } from "../workspaceSubmit";
 /*
  * THE IDLE WATCH (`agentWatch.ts`), for the workspace (`App.tsx` Workspace),
  * in projects whose proxy brief has it on; the switch is read when it is
- * needed, as the Proxy editor may change it.
+ * needed, as the Proxy editor may change it. Once a minute it also wakes an
+ * idle orchestration lead whose run waits on it (`wakeIdleLeads`).
  */
 
 export type IdleWatchInput = {
@@ -100,12 +104,42 @@ function reportSilent(silent: Session[]) {
 }
 
 /**
- * The idle watch: a dead agent resumed (`deadAgentResume`), and a running
+ * THE IDLE LEAD WOKEN (the owner's Mac, 2026-11-23, run 01M84VSKTN6R1WG1X1TPNQ4KZ5: two results completed, the lead's
+ * turn ended without reviewing them, and nothing woke it, so the run waited forever): each idle orchestration lead
+ * whose run's work has waited on it LEAD_IDLE_MS (`agentWatch.ts` leadsToWake, the engine's `awaitingLead`), in a
+ * project whose brief has the idle watch on, is told so in its chat and sent the engine's own words as Watchman's, once
+ * per state (shared with the heartbeat, `noteLeadWoken`). Called by the watch's minute timer in [`useIdleWatch`];
+ * siblings: [`resumeDeadAgent`], [`reportSilent`].
+ */
+async function wakeIdleLeads(input: IdleWatchInput) {
+  const due = await leadsToWake(input.sessionsRef.current, (session) => orchestrator.awaitingLead(session.id), Date.now());
+  if (!due.length) return;
+  const config = await fetchProxyConfig().catch(() => null);
+  if (!config) return;
+  for (const { session, owed } of due) {
+    if (!watchesAgent(config, [session.memoryLink?.project, session.cwd])) continue;
+    // The owner may have typed meanwhile; their turn wins.
+    if (!watched(input.sessionsRef.current.find((entry) => entry.id === session.id))) continue;
+    noteLeadWoken(session.id, owed.key);
+    input.enqueueHarnessEvent(session.id, {
+      type: "status",
+      text: `The orchestration run waits on this lead (${owed.tasks.map((task) => task.title).join(", ")}). Waking it with the run's own words.`,
+    });
+    input.flushHarnessEvents();
+    input.onSubmit(session.id, owed.prompt, [], { origin: "automated:idle-watch" });
+  }
+}
+
+/**
+ * The idle watch: a dead agent resumed (`deadAgentResume`), a running
  * turn that shows nothing new for too long said, once per silence, on the
- * desktop that runs it; the notice goes when it moves again.
+ * desktop that runs it (the notice goes when it moves again), and an idle
+ * orchestration lead whose run waits on it woken (`wakeIdleLeads`).
  */
 export function useIdleWatch(input: IdleWatchInput): void {
   input.deadAgentResume.current = (sessionId: string, reason: string) => resumeDeadAgent(input, sessionId, reason);
+  const inputRef = useRef(input);
+  inputRef.current = input;
   const { sessionsRef } = input;
   useEffect(() => {
     if (isWebClient()) return;
@@ -114,6 +148,7 @@ export function useIdleWatch(input: IdleWatchInput): void {
       const { silent, recovered } = newlySilent(progress, sessionsRef.current, Date.now());
       for (const id of recovered) clearError(`agent-silent:${id}`);
       if (silent.length) reportSilent(silent);
+      wakeIdleLeads(inputRef.current).catch((error: unknown) => console.error("The idle watch could not wake a lead", error));
     }, 60_000);
     return () => window.clearInterval(timer);
   }, []);

@@ -18,7 +18,10 @@
 //!  3. [`commit`]: the commit itself, as the owner's own git identity; when git has none the answer says how to set it.
 //!
 //! A FOLDER INSIDE ANOTHER REPOSITORY IS LEFT TO THAT REPOSITORY: nothing is made in it. A folder that already has a commit is
-//! left exactly as it is.
+//! left exactly as it is when it is opened; before an orchestration's Go, the files no commit holds become the run's
+//! BASELINE commit, made by Watchman with no one asked (the owner, 2026-11-23: an imported project left uncommitted stalled a
+//! run). Every commit here is made as the project's own git user, else git's own on this computer, else Watchman
+//! ([`pick_identity`]), so no commit ever asks the owner to type a command.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -67,11 +70,14 @@ pub struct Prepared {
     pub gitignore_added: bool,
     /// Files left out of the first commit for their size, relative to the folder.
     pub kept_out: Vec<String>,
+    /// What is staged is a BASELINE: a repository that has a commit, with files no commit holds, staged before an
+    /// orchestration's Go ([`prepare_in`]).
+    pub baseline: bool,
 }
 
 impl Prepared {
     fn of(state: &str) -> Self {
-        Self { state: state.to_string(), initialised: false, gitignore_added: false, kept_out: Vec::new() }
+        Self { state: state.to_string(), initialised: false, gitignore_added: false, kept_out: Vec::new(), baseline: false }
     }
 }
 
@@ -148,15 +154,31 @@ fn holds_checkouts(root: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Makes `root` ready for its first commit and stages it, or says why it is left alone ([`Prepared`]).
-fn prepare_in(root: &Path) -> Result<Prepared, String> {
+/// Whether `root` holds changes no commit holds: changed tracked files, or files git does not ignore that it does not track.
+fn has_uncommitted(root: &Path) -> bool {
+    git(root, &["status", "--porcelain"]).is_ok_and(|status| !status.trim().is_empty())
+}
+
+/// Makes `root` ready for its first commit and stages it, or says why it is left alone ([`Prepared`]). With `baseline`
+/// (before an orchestration's Go, `projectRepository.ts`), a repository that already has a commit but holds files no commit
+/// holds stages them too, as the run's BASELINE (the owner, 2026-11-23, binding: "the owner is NEVER asked for routine setup";
+/// an imported project left uncommitted made every file in the workers' checkouts an unexpected change). `git add -A` obeys
+/// the project's `.gitignore`, never forcing an ignored file such as `.env` in. Without `baseline` (a project being opened),
+/// a repository with a commit is left exactly as it is. Called by [`project_repo_prepare`]; siblings: [`commit_in`],
+/// [`unstage_in`].
+fn prepare_in(root: &Path, baseline: bool) -> Result<Prepared, String> {
     if !root.is_dir() {
         return Ok(Prepared::of("notAFolder"));
     }
     let mut out = Prepared::of("staged");
     match toplevel(root) {
         Some(top) if !same_folder(&top, root) => return Ok(Prepared::of("insideRepo")),
-        Some(_) if has_commit(root) => return Ok(Prepared::of("ready")),
+        Some(_) if has_commit(root) => {
+            if !baseline || !has_uncommitted(root) {
+                return Ok(Prepared::of("ready"));
+            }
+            out.baseline = true;
+        }
         Some(_) => {}
         None if holds_checkouts(root) => return Ok(Prepared::of("holdsRepositories")),
         None => {
@@ -195,24 +217,61 @@ fn prepare_in(root: &Path) -> Result<Prepared, String> {
     Ok(out)
 }
 
-/// What a person is told when git has no name and email to commit as.
-const NO_IDENTITY: &str = "Git does not know who you are on this computer yet, so it cannot make the first commit. Set your name and \
-    email once (git config --global user.name \"Your Name\" and git config --global user.email \"you@example.com\"), then open the project again.";
+/// Who a commit is made as when git on this computer knows no name or email: Watchman, so no one is ever told to run
+/// `git config` (the owner, 2026-11-23: the owner is never asked to type a command).
+const FALLBACK_NAME: &str = "Watchman";
+const FALLBACK_EMAIL: &str = "watchman@localhost";
 
-/// The first commit of `root` (what [`prepare_in`] staged): its short id, or what went wrong in words.
-fn commit_in(root: &Path) -> Result<String, String> {
+/// The message of the run's baseline commit ([`prepare_in`] with `baseline`).
+const BASELINE_MESSAGE: &str = "Baseline: the project's files before the orchestration run\n\nCommitted by Watchman before Go: \
+    the files no commit held, as they were, so the workers' changes are the only changes.";
+
+/// A git user: the name and email a commit is made as.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Identity {
+    name: String,
+    email: String,
+}
+
+/// The identity git holds at one `scope` (`--local`, `--global`, `--system`) of the repository at `root`; `None` unless it
+/// names both a name and an email. Called by [`identity_args`].
+fn identity_at(root: &Path, scope: &str) -> Option<Identity> {
+    let read = |key: &str| git(root, &["config", scope, key]).ok().map(|value| value.trim().to_string()).filter(|v| !v.is_empty());
+    Some(Identity { name: read("user.name")?, email: read("user.email")? })
+}
+
+/// WHO A COMMIT IS MADE AS, IN ORDER (the owner's standing rule: every commit is made as the project's own git user): the
+/// project's setting (`project`, the repository's own `user.name` and `user.email`), then git's own identity on this computer
+/// (`git_own`, global or system), and Watchman ([`FALLBACK_NAME`]) only when neither names both. An identity with an empty
+/// name or email is none. Called by [`identity_args`].
+fn pick_identity(project: Option<Identity>, git_own: Option<Identity>) -> Identity {
+    let whole = |who: &Identity| !who.name.trim().is_empty() && !who.email.trim().is_empty();
+    project
+        .filter(whole)
+        .or(git_own.filter(whole))
+        .unwrap_or_else(|| Identity { name: FALLBACK_NAME.into(), email: FALLBACK_EMAIL.into() })
+}
+
+/// Git's `-c` settings that make a commit in `root` as [`pick_identity`]'s choice: the repository's own git user, else git's
+/// own on this computer, else Watchman. Called by [`commit_in`].
+fn identity_args(root: &Path) -> Vec<String> {
+    let git_own = identity_at(root, "--global").or_else(|| identity_at(root, "--system"));
+    let who = pick_identity(identity_at(root, "--local"), git_own);
+    vec!["-c".to_string(), format!("user.name={}", who.name), "-c".to_string(), format!("user.email={}", who.email)]
+}
+
+/// The commit of what [`prepare_in`] staged in `root`: the first commit, or the run's baseline (`baseline`). Its short id,
+/// or what went wrong in words. Made as the project's git user, else git's own, else Watchman ([`identity_args`]).
+/// Called by [`project_repo_commit`]; siblings: [`prepare_in`], [`unstage_in`].
+fn commit_in(root: &Path, baseline: bool) -> Result<String, String> {
+    let mut args = identity_args(root);
     // `--allow-empty`: a folder with nothing in it still gets its commit, so a worker's worktree has something to start from.
-    match git(root, &["commit", "-q", "--allow-empty", "-m", "First commit"]) {
-        Ok(_) => Ok(git(root, &["rev-parse", "--short", "HEAD"])?.trim().to_string()),
-        Err(why) => {
-            let lower = why.to_lowercase();
-            if lower.contains("identity unknown") || lower.contains("unable to auto-detect email") || lower.contains("empty ident") {
-                Err(NO_IDENTITY.to_string())
-            } else {
-                Err(format!("The first commit could not be made: {why}"))
-            }
-        }
-    }
+    let message = if baseline { BASELINE_MESSAGE } else { "First commit" };
+    args.extend(["commit", "-q", "--allow-empty", "-m", message].map(str::to_string));
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let what = if baseline { "The baseline commit" } else { "The first commit" };
+    git(root, &args).map_err(|why| format!("{what} could not be made: {why}"))?;
+    Ok(git(root, &["rev-parse", "--short", "HEAD"])?.trim().to_string())
 }
 
 /// Takes the staging of [`prepare_in`] back, so a refused first commit leaves the project as it was (its repository and
@@ -224,18 +283,18 @@ fn unstage_in(root: &Path) -> Result<(), String> {
     git(root, &["rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", "."]).map(|_| ())
 }
 
-/// `project_repo_prepare`: see [`prepare_in`].
+/// `project_repo_prepare`: see [`prepare_in`]; `baseline` before an orchestration's Go.
 #[tauri::command(async)]
-pub async fn project_repo_prepare(cwd: String) -> Result<Prepared, String> {
-    tauri::async_runtime::spawn_blocking(move || prepare_in(&expand_home(&cwd)))
+pub async fn project_repo_prepare(cwd: String, baseline: Option<bool>) -> Result<Prepared, String> {
+    tauri::async_runtime::spawn_blocking(move || prepare_in(&expand_home(&cwd), baseline.unwrap_or(false)))
         .await
         .map_err(|error| error.to_string())?
 }
 
-/// `project_repo_commit`: see [`commit_in`].
+/// `project_repo_commit`: see [`commit_in`]; `baseline` when [`prepare_in`] staged a baseline.
 #[tauri::command(async)]
-pub async fn project_repo_commit(cwd: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || commit_in(&expand_home(&cwd)))
+pub async fn project_repo_commit(cwd: String, baseline: Option<bool>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || commit_in(&expand_home(&cwd), baseline.unwrap_or(false)))
         .await
         .map_err(|error| error.to_string())?
 }
@@ -292,12 +351,12 @@ mod tests {
         std::fs::write(dir.path().join(".DS_Store"), "x").unwrap();
         std::fs::write(dir.path().join(".env"), "A=1\n").unwrap();
 
-        let prepared = prepare_in(dir.path()).unwrap();
+        let prepared = prepare_in(dir.path(), false).unwrap();
         assert_eq!((prepared.state.as_str(), prepared.initialised, prepared.gitignore_added), ("staged", true, true));
         let branch = git(dir.path(), &["symbolic-ref", "--short", "HEAD"]).unwrap();
         assert_eq!(branch.trim(), "main");
         identify(dir.path());
-        let id = commit_in(dir.path()).unwrap();
+        let id = commit_in(dir.path(), false).unwrap();
         assert!(!id.is_empty());
         assert!(has_commit(dir.path()));
         let files = staged(dir.path());
@@ -306,7 +365,7 @@ mod tests {
             assert!(!files.iter().any(|f| f == left_out), "{left_out} is not committed: {files:?}");
         }
         // Once it has a commit, it is left exactly as it is.
-        assert_eq!(prepare_in(dir.path()).unwrap().state, "ready");
+        assert_eq!(prepare_in(dir.path(), false).unwrap().state, "ready");
     }
 
     /// Fails if a `.git` with no commit (the Mac's watchman folder) is not given its first commit, or is initialised again.
@@ -316,9 +375,9 @@ mod tests {
         git(dir.path(), &["init", "-q", "-b", "main"]).unwrap();
         identify(dir.path());
         std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
-        let prepared = prepare_in(dir.path()).unwrap();
+        let prepared = prepare_in(dir.path(), false).unwrap();
         assert_eq!((prepared.state.as_str(), prepared.initialised), ("staged", false));
-        commit_in(dir.path()).unwrap();
+        commit_in(dir.path(), false).unwrap();
         assert!(staged(dir.path()).contains(&"a.txt".to_string()));
     }
 
@@ -337,14 +396,14 @@ mod tests {
         let worker = worktrees.path().join("mc-orch-01");
         git(main.path(), &["worktree", "add", "-q", "-b", "mc/orch-01", &worker.to_string_lossy()]).unwrap();
         assert!(worker.join(".git").is_file(), "a linked worktree's .git is a file");
-        assert_eq!(prepare_in(worktrees.path()).unwrap().state, "holdsRepositories");
+        assert_eq!(prepare_in(worktrees.path(), true).unwrap().state, "holdsRepositories");
         assert!(!worktrees.path().join(".git").exists() && !worktrees.path().join(".gitignore").exists(), "nothing made in it");
         // A folder of projects is the same: it holds repositories, it is none.
         let projects = Scratch::new();
         let one = projects.path().join("one");
         std::fs::create_dir_all(&one).unwrap();
         git(&one, &["init", "-q", "-b", "main"]).unwrap();
-        assert_eq!(prepare_in(projects.path()).unwrap().state, "holdsRepositories");
+        assert_eq!(prepare_in(projects.path(), false).unwrap().state, "holdsRepositories");
         assert!(!projects.path().join(".git").exists());
         git(main.path(), &["worktree", "remove", "--force", &worker.to_string_lossy()]).unwrap();
     }
@@ -357,7 +416,7 @@ mod tests {
         let inner = outer.path().join("packages").join("app");
         std::fs::create_dir_all(&inner).unwrap();
         std::fs::write(inner.join("main.rs"), "fn main() {}\n").unwrap();
-        let prepared = prepare_in(&inner).unwrap();
+        let prepared = prepare_in(&inner, true).unwrap();
         assert_eq!(prepared.state, "insideRepo");
         assert!(!inner.join(".git").exists(), "no repository was made inside the other");
         assert!(!inner.join(".gitignore").exists(), "nothing was written in it");
@@ -371,7 +430,7 @@ mod tests {
         let mine = "secrets.txt\nmy-own-rule/\n";
         std::fs::write(dir.path().join(".gitignore"), mine).unwrap();
         std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
-        let prepared = prepare_in(dir.path()).unwrap();
+        let prepared = prepare_in(dir.path(), false).unwrap();
         assert_eq!((prepared.state.as_str(), prepared.gitignore_added), ("staged", false));
         assert_eq!(std::fs::read_to_string(dir.path().join(".gitignore")).unwrap(), mine);
     }
@@ -385,7 +444,7 @@ mod tests {
         let big = std::fs::File::create(dir.path().join("dataset.bin")).unwrap();
         big.set_len(MAX_FIRST_COMMIT_FILE_BYTES + 1).unwrap();
         drop(big);
-        let prepared = prepare_in(dir.path()).unwrap();
+        let prepared = prepare_in(dir.path(), false).unwrap();
         assert_eq!(prepared.kept_out, vec!["dataset.bin".to_string()]);
         let listed = staged(dir.path());
         assert!(listed.contains(&"a.txt".to_string()) && !listed.contains(&"dataset.bin".to_string()), "{listed:?}");
@@ -400,27 +459,102 @@ mod tests {
     fn unstaging_takes_a_refused_first_commit_back_and_leaves_the_repository() {
         let dir = Scratch::new();
         std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
-        prepare_in(dir.path()).unwrap();
+        prepare_in(dir.path(), false).unwrap();
         assert!(!staged(dir.path()).is_empty());
         unstage_in(dir.path()).unwrap();
         assert!(staged(dir.path()).is_empty(), "nothing is staged");
         assert!(dir.path().join(".git").is_dir() && !has_commit(dir.path()), "the repository stays, with no commit");
         // And a later try stages it again, the same way.
-        assert_eq!(prepare_in(dir.path()).unwrap().state, "staged");
+        assert_eq!(prepare_in(dir.path(), false).unwrap().state, "staged");
     }
 
     /// Fails if a path that is not a folder is treated as a project, or a name with git's pattern characters excludes more.
     #[test]
     fn a_missing_path_is_not_a_folder_and_an_exclude_line_names_exactly_one_file() {
-        assert_eq!(prepare_in(Path::new("/no/such/folder/for/watchman")).unwrap().state, "notAFolder");
+        assert_eq!(prepare_in(Path::new("/no/such/folder/for/watchman"), false).unwrap().state, "notAFolder");
         assert_eq!(exclude_line("a*b?.bin"), "/a\\*b\\?.bin");
         assert_eq!(exclude_line("#hash"), "/\\#hash");
         assert_eq!(exclude_line("dir/file.bin"), "/dir/file.bin");
     }
 
-    /// Fails if the missing-identity answer is not the plain words that say how to set it.
+    /// THE RUN MAKES THE BASELINE ITSELF (the owner, 2026-11-23, binding: "the owner is NEVER asked for routine setup"; the Mac's
+    /// incord-website was imported into a repository and never committed, so every file in the workers' checkouts counted as an
+    /// unexpected change and no finished task could be accepted). Before Go, a repository with a commit and files no commit holds
+    /// stages them as the baseline (the project's `.gitignore` obeyed: an ignored `.env` stays out) and commits them with a
+    /// message that says so; the tree is clean after it, so the workers' changes are the only changes. A clean repository, and
+    /// any repository outside a Go (a project being opened), is left as it is. Fails on any of those.
     #[test]
-    fn a_commit_with_no_git_identity_says_how_to_set_one() {
-        assert!(NO_IDENTITY.contains("git config --global user.name") && NO_IDENTITY.contains("user.email"));
+    fn before_go_an_imported_projects_files_become_the_baseline_commit_with_no_one_asked() {
+        let dir = Scratch::new();
+        git(dir.path(), &["init", "-q", "-b", "main"]).unwrap();
+        identify(dir.path());
+        std::fs::write(dir.path().join("README.md"), "site\n").unwrap();
+        std::fs::write(dir.path().join(".gitignore"), ".env\n").unwrap();
+        git(dir.path(), &["add", "-A"]).unwrap();
+        git(dir.path(), &["commit", "-q", "-m", "start"]).unwrap();
+        assert_eq!(prepare_in(dir.path(), true).unwrap().state, "ready", "a clean repository has nothing to commit");
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        std::fs::write(dir.path().join("src").join("site.ts"), "export function page() {}\n").unwrap();
+        std::fs::write(dir.path().join("README.md"), "site, imported\n").unwrap();
+        std::fs::write(dir.path().join(".env"), "A=1\n").unwrap();
+        assert_eq!(prepare_in(dir.path(), false).unwrap().state, "ready", "opening a project leaves its files as they are");
+        assert!(staged(dir.path()).iter().all(|f| f != "src/site.ts"), "nothing staged by an open");
+        let prepared = prepare_in(dir.path(), true).unwrap();
+        assert_eq!((prepared.state.as_str(), prepared.baseline), ("staged", true));
+        let id = commit_in(dir.path(), true).unwrap();
+        assert!(!id.is_empty());
+        let message = git(dir.path(), &["log", "-1", "--format=%s"]).unwrap();
+        assert!(message.starts_with("Baseline"), "{message}");
+        let files = staged(dir.path());
+        assert!(files.contains(&"src/site.ts".to_string()) && !files.contains(&".env".to_string()), "{files:?}");
+        let status = git(dir.path(), &["status", "--porcelain"]).unwrap();
+        assert!(status.trim().is_empty(), "the tree is clean for the workers: {status}");
+    }
+
+    /// WHO THE BASELINE IS COMMITTED AS, IN ORDER (the owner's standing rule: every commit is made as the project's own git
+    /// user): the project's setting (the repository's own `user.name` and `user.email`), then git's own identity on this computer
+    /// (global or system), and Watchman only when neither names both. Fails if a later one wins over an earlier one, or a half
+    /// identity (a name with no email) is taken.
+    #[test]
+    fn a_commit_is_made_as_the_projects_git_user_then_gits_own_then_watchman() {
+        let who = |name: &str, email: &str| Some(Identity { name: name.into(), email: email.into() });
+        let project = who("Project Owner", "owner@project.example");
+        let machine = who("Machine User", "me@machine.example");
+        assert_eq!(pick_identity(project.clone(), machine.clone()), project.clone().unwrap());
+        assert_eq!(pick_identity(None, machine.clone()), machine.clone().unwrap());
+        assert_eq!(pick_identity(who("Only A Name", ""), machine.clone()), machine.unwrap(), "half a project identity is none");
+        assert_eq!(pick_identity(None, None), Identity { name: FALLBACK_NAME.into(), email: FALLBACK_EMAIL.into() });
+
+        // And in a repository: the project's own git user is who the commit is made as.
+        let dir = Scratch::new();
+        git(dir.path(), &["init", "-q", "-b", "main"]).unwrap();
+        git(dir.path(), &["config", "user.name", "Project Owner"]).unwrap();
+        git(dir.path(), &["config", "user.email", "owner@project.example"]).unwrap();
+        git(dir.path(), &["config", "commit.gpgsign", "false"]).unwrap();
+        std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+        prepare_in(dir.path(), false).unwrap();
+        commit_in(dir.path(), false).unwrap();
+        let author = git(dir.path(), &["log", "-1", "--format=%an <%ae>"]).unwrap();
+        assert_eq!(author.trim(), "Project Owner <owner@project.example>");
+    }
+
+    /// NO ONE IS ASKED TO TYPE A COMMAND (the owner, 2026-11-23): a repository with no git user of its own (an empty one, and
+    /// `user.useConfigOnly`, so git would refuse) still gets its commit, as git's own identity on this computer when it has one,
+    /// else as Watchman, never with a message telling the owner to run `git config`. Fails if the commit needs the owner.
+    #[test]
+    fn a_commit_with_no_project_git_user_is_made_as_gits_own_or_watchman() {
+        let dir = Scratch::new();
+        git(dir.path(), &["init", "-q", "-b", "main"]).unwrap();
+        git(dir.path(), &["config", "user.useConfigOnly", "true"]).unwrap();
+        git(dir.path(), &["config", "user.name", ""]).unwrap();
+        git(dir.path(), &["config", "user.email", ""]).unwrap();
+        git(dir.path(), &["config", "commit.gpgsign", "false"]).unwrap();
+        std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+        prepare_in(dir.path(), false).unwrap();
+        commit_in(dir.path(), false).expect("committed with no git user of the project's");
+        let author = git(dir.path(), &["log", "-1", "--format=%an <%ae>"]).unwrap();
+        let machine = identity_at(dir.path(), "--global").or_else(|| identity_at(dir.path(), "--system"));
+        let expected = pick_identity(None, machine);
+        assert_eq!(author.trim(), format!("{} <{}>", expected.name, expected.email));
     }
 }
