@@ -14,7 +14,14 @@ import {
   type NotificationSubject,
 } from "./notificationPreferences";
 import { knownNotificationProject } from "./notificationProjects";
-import { readNotificationAloud } from "../../voice/model/notificationSpeech";
+import {
+  isVoiceModeOpen,
+  readDecisionAloud,
+  readNotificationAloud,
+  sayProxyHandling,
+  voiceModeSessionId,
+} from "../../voice/model/notificationSpeech";
+import { approvalDecision } from "../../voice/model/voiceDecisions";
 import { usesProxyReview } from "../../memory/model/proxyReview";
 import { placeNotice, setWindowFocus, setWindowOnBar, windowState } from "./noticePlace";
 
@@ -385,11 +392,19 @@ function speakSession(
 ): AnnounceOutcome {
   if (!allowsProjectNotification(subject)) return "speech_project_muted";
   if (sessionVisible && (event === "finished" || event.kind === "approval")) return "speech_on_screen";
-  if (event !== "finished" && event.kind === "approval" && usesProxyReview(session.harness, session.runtimeMode))
+  // Hands-free voice mode's own session speaks for itself in voice mode's line (turnSpeech.ts, readAloud.ts): said here
+  // too, it would be heard twice.
+  const voiceMode = isVoiceModeOpen();
+  if (voiceMode && voiceModeSessionId() === session.id) return "speech_voice_session";
+  if (event !== "finished" && event.kind === "approval" && usesProxyReview(session.harness, session.runtimeMode)) {
+    // In voice mode the owner hears that the proxy has it, in one short line (the owner, 2026-11-23).
+    if (voiceMode) void sayProxyHandling(`approval:${session.id}:${event.requestId}`);
     return "speech_proxy_review";
-  // Handed to the speaker either way, which refuses while read-aloud for
-  // notifications is off (`notificationSpeech.ts`); the log names which.
-  const spoken: AnnounceOutcome = loadVoicePreferences().notifySpeak ? "spoke" : "speech_off";
+  }
+  // Handed to the speaker either way, which refuses while read-aloud for notifications is off (`notificationSpeech.ts`),
+  // unless hands-free voice mode is open: then the run's notices are said whatever the switch says (the owner,
+  // 2026-11-23: an orchestration run in voice mode was logged `speech_off` and the owner heard nothing).
+  const spoken: AnnounceOutcome = voiceMode ? "spoke_voice_mode" : loadVoicePreferences().notifySpeak ? "spoke" : "speech_off";
   const name = sessionDisplayTitle(session.title, session.harness);
   if (event === "finished") {
     void readNotificationAloud("finished", `${name} is done`, `finished:${session.id}:${subject.occurredAt}`);
@@ -406,7 +421,8 @@ function speakSession(
     (block) => block.approval?.requestId === event.requestId && !block.approval.decided,
   );
   const what = pending?.tool?.title || pending?.text;
-  void readNotificationAloud("approval", what ? `${name} needs approval to: ${what}` : "", key);
+  // In voice mode it is read with how to answer, and a spoken "approve" or "deny" answers it (voiceDecisions.ts).
+  void readDecisionAloud("approval", what ? `${name} needs approval to: ${what}` : "", key, approvalDecision(session.id, event.requestId));
   return spoken;
 }
 

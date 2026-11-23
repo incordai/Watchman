@@ -82,7 +82,9 @@ describe("the lines made ahead", () => {
       "Let me plan that out for you, Ravi.",
     ]);
     expect(prepareSpeech).toHaveBeenCalledTimes(lines.length);
-    expect(prepareSpeech).toHaveBeenCalledWith(lines[0], "af_heart");
+    // SPEC CHANGED, 2026-11-23: made AHEAD, so the engine makes them one at a time after any sentence to be said now
+    // (engineSpeech.ts; engineLane.test.ts).
+    expect(prepareSpeech).toHaveBeenCalledWith(lines[0], "af_heart", "ahead");
     // Still being made: not waited for.
     expect(preparedAcknowledgement(lines[0]!)).toBeNull();
     finishers[0]!(audio);
@@ -97,11 +99,11 @@ describe("the lines made ahead", () => {
     prepareSpeech.mockImplementation(() => new Promise<AudioBuffer>(() => undefined));
     profile.state = saved("Ravi");
     warmAcknowledgements();
-    expect(prepareSpeech).toHaveBeenCalledWith("Okay Ravi, let me find that for you.", "af_heart");
+    expect(prepareSpeech).toHaveBeenCalledWith("Okay Ravi, let me find that for you.", "af_heart", "ahead");
     // The profile is saved with another name: the lines are made again with it.
     profile.state = saved("Asha Rao");
     for (const listener of profileListeners) listener();
-    expect(prepareSpeech).toHaveBeenCalledWith("Okay Asha, let me find that for you.", "af_heart");
+    expect(prepareSpeech).toHaveBeenCalledWith("Okay Asha, let me find that for you.", "af_heart", "ahead");
     expect(nextAcknowledgement("answer", firstName(profile.state as never))).toBe("Okay Asha, let me find that for you.");
   });
 

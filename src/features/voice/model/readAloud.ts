@@ -32,6 +32,8 @@ import {
   type SpeechRank,
 } from "./speechQueue";
 import { sentenceGesture } from "./clipSounds";
+// A reply that could not be heard is told in the chat, once (unspokenReplies.ts listens from loading).
+import "./unspokenReplies";
 
 /** The voice mode's flag lives with the notifications that keep quiet while it is open. */
 export { setVoiceModeOpen } from "./notificationSpeech";
@@ -146,6 +148,7 @@ function speakWithPreferences(words: string) {
     onPart: (part, index) => {
       if (index >= 1) tellSpokenPart(part);
     },
+    what: "reply",
   });
 }
 
@@ -203,7 +206,7 @@ export function acknowledgeSend(kind: AckKind): void {
   const line = nextAcknowledgement(kind, firstName(profileSnapshot()));
   const made = preparedAcknowledgement(line);
   if (made) {
-    setAcknowledging(playPrepared(made));
+    setAcknowledging(playPrepared(made, "acknowledgement"));
     return;
   }
   const prefs = loadVoicePreferences();
@@ -212,6 +215,7 @@ export function acknowledgeSend(kind: AckKind): void {
       source: "system",
       voiceName: prefs.speechVoice || undefined,
       lang: prefs.language || undefined,
+      what: "acknowledgement",
     }),
   );
 }

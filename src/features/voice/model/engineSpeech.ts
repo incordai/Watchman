@@ -41,6 +41,67 @@ export async function fetchEngineVoices(): Promise<EngineVoices> {
 /** The sample rate of the engine's voice, for its streamed pieces. */
 export const ENGINE_SAMPLE_RATE = 24_000;
 
+/**
+ * Which line a speech request waits in: `now` a sentence to say now (a reply, a notice, a gesture's sound), `ahead` a line
+ * made before it is needed (the hands-free acknowledgements, acknowledgements.ts `warmAcknowledgements`).
+ */
+export type EngineLane = "now" | "ahead";
+
+/*
+ * ONE SPEECH REQUEST AT A TIME (the owner's Mac, 2026-11-23: `speech.engine_failed ... didn't answer within 30 s` while an
+ * orchestration run shared the GPU). Hands-free opening made every acknowledgement line ahead at once, and a reply's first
+ * sentence waited behind them in the engine until its 30 s ran out. This window now sends the engine one request at a time,
+ * a `now` request before any `ahead` one, and a request's time limit starts only when it is sent. A streamed sentence holds
+ * its turn until its last piece has arrived, so the next sentence is made only once this one is playing.
+ */
+let laneBusy = false;
+const laneWaiting: { lane: EngineLane; start: () => void }[] = [];
+
+/** Resolves when it is this request's turn, with the release to call once its answer has fully arrived (or failed). */
+function takeTurn(lane: EngineLane): Promise<() => void> {
+  return new Promise((resolve) => {
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      laneBusy = false;
+      const next = laneWaiting.findIndex((entry) => entry.lane === "now");
+      const [entry] = laneWaiting.splice(next >= 0 ? next : 0, 1);
+      entry?.start();
+    };
+    const start = () => {
+      laneBusy = true;
+      resolve(release);
+    };
+    if (laneBusy) laneWaiting.push({ lane, start });
+    else start();
+  });
+}
+
+/** The next piece of a stream, or an error when none comes within `ms` (the stream is cancelled then). */
+async function readWithin(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  ms: number,
+): Promise<ReadableStreamReadResult<Uint8Array>> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stalled = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      void reader.cancel().catch(() => undefined);
+      reject(new Error(`the engine stopped sending speech for ${Math.round(ms / 1000)} s`));
+    }, ms);
+  });
+  try {
+    return await Promise.race([reader.read(), stalled]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function resetEngineLaneForTests() {
+  laneBusy = false;
+  laneWaiting.length = 0;
+}
+
 /** A refusal from the engine, with its status: 404 means an engine without the streaming route. */
 export class EngineSpeakError extends Error {
   constructor(
@@ -77,48 +138,64 @@ export async function* synthesizeStream(
   voice: string,
   signal?: AbortSignal,
   speed = paceFor(text),
+  lane: EngineLane = "now",
 ): AsyncGenerator<Float32Array> {
-  const response = await fetchEngine(ENGINE_API.voice.speakStream, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    // Contractions in full: the engine's voice runs "I'm" together (`speakable.ts` fullWords).
-    body: JSON.stringify({ text: fullWords(text), voice: voice || DEFAULT_ENGINE_VOICE, speed }),
-    signal,
-    timeoutMs: SPEAK_TIMEOUT_MS,
-  });
-  if (!response.ok || !response.body) {
-    const reason = await response.text().catch(() => "");
-    throw new EngineSpeakError(`the engine could not speak (${response.status})${reason ? `: ${reason.slice(0, 200)}` : ""}`, response.status);
-  }
-  const reader = response.body.getReader();
-  let rest: Uint8Array | null = null;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    const piece = pcm16Samples(value, rest);
-    rest = piece.rest;
-    if (piece.samples.length) yield piece.samples;
+  const release = await takeTurn(lane);
+  try {
+    // Stopped while it waited its turn: nothing is sent.
+    signal?.throwIfAborted();
+    const response = await fetchEngine(ENGINE_API.voice.speakStream, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      // Contractions in full: the engine's voice runs "I'm" together (`speakable.ts` fullWords).
+      body: JSON.stringify({ text: fullWords(text), voice: voice || DEFAULT_ENGINE_VOICE, speed }),
+      signal,
+      timeoutMs: SPEAK_TIMEOUT_MS,
+    });
+    if (!response.ok || !response.body) {
+      const reason = await response.text().catch(() => "");
+      throw new EngineSpeakError(`the engine could not speak (${response.status})${reason ? `: ${reason.slice(0, 200)}` : ""}`, response.status);
+    }
+    const reader = response.body.getReader();
+    let rest: Uint8Array | null = null;
+    for (;;) {
+      // A stream that stops sending would hold the turn, and every sentence after it, for good.
+      const { done, value } = await readWithin(reader, SPEAK_TIMEOUT_MS);
+      if (done) break;
+      const piece = pcm16Samples(value, rest);
+      rest = piece.rest;
+      if (piece.samples.length) yield piece.samples;
+    }
+  } finally {
+    release();
   }
 }
 
-/** One sentence as WAV bytes, in `voice`. Throws with the engine's reason on a refusal. */
+/** One sentence as WAV bytes, in `voice`, in its turn on `lane`. Throws with the engine's reason on a refusal. */
 export async function synthesize(
   text: string,
   voice: string,
   signal?: AbortSignal,
   speed = paceFor(text),
+  lane: EngineLane = "now",
 ): Promise<ArrayBuffer> {
-  const response = await fetchEngine(ENGINE_API.voice.speak, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    // Contractions in full, for every line and clip sound alike (`speakable.ts` fullWords).
-    body: JSON.stringify({ text: fullWords(text), voice: voice || DEFAULT_ENGINE_VOICE, speed }),
-    signal,
-    timeoutMs: SPEAK_TIMEOUT_MS,
-  });
-  if (!response.ok) {
-    const reason = await response.text().catch(() => "");
-    throw new Error(`the engine could not speak (${response.status})${reason ? `: ${reason.slice(0, 200)}` : ""}`);
+  const release = await takeTurn(lane);
+  try {
+    signal?.throwIfAborted();
+    const response = await fetchEngine(ENGINE_API.voice.speak, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      // Contractions in full, for every line and clip sound alike (`speakable.ts` fullWords).
+      body: JSON.stringify({ text: fullWords(text), voice: voice || DEFAULT_ENGINE_VOICE, speed }),
+      signal,
+      timeoutMs: SPEAK_TIMEOUT_MS,
+    });
+    if (!response.ok) {
+      const reason = await response.text().catch(() => "");
+      throw new Error(`the engine could not speak (${response.status})${reason ? `: ${reason.slice(0, 200)}` : ""}`);
+    }
+    return await response.arrayBuffer();
+  } finally {
+    release();
   }
-  return response.arrayBuffer();
 }

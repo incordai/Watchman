@@ -17,7 +17,8 @@
 
 import { appLog } from "../../../shared/appLog";
 import { sayableText, sentences } from "./speakable";
-import { ENGINE_SAMPLE_RATE, EngineSpeakError, synthesize, synthesizeStream } from "./engineSpeech";
+import { ENGINE_SAMPLE_RATE, EngineSpeakError, synthesize, synthesizeStream, type EngineLane } from "./engineSpeech";
+import { tellSpeechOutcome, type SpeechResult } from "./speechOutcome";
 import type { VoiceSource } from "./voicePreferences";
 
 const listeners = new Set<(speaking: boolean) => void>();
@@ -127,11 +128,46 @@ export type SpeakOptions = {
    * moves through its clips as it goes, not once at the start.
    */
   onPart?: (part: string, index: number) => void;
+  /** What is being said, for the log's line about whether it was heard (`speech.audio`): "reply", "approval", ... */
+  what?: string;
 };
 
 /**
+ * HOW EACH THING SAID ENDED (the owner's Mac, 2026-11-23: no line said whether audio played): every `speak` and
+ * `playPrepared` writes exactly one `speech.audio` line, `played` or why not (speechOutcome.ts lists the results), and
+ * tells speechOutcome.ts's listeners.
+ */
+/** One thing being said, from `speak` to its single `speech.audio` line. */
+type Item = {
+  readonly id: number;
+  source: "engine" | "system";
+  /** What went wrong on the way, kept for the line. */
+  note: (detail: string) => void;
+  /** The result, once; later calls do nothing. */
+  end: (result: SpeechResult) => void;
+};
+
+function startItem(id: number, what: string, chars: number, source: "engine" | "system"): Item {
+  const details: string[] = [];
+  let ended = false;
+  const item: Item = {
+    id,
+    source,
+    note: (detail) => details.push(detail.replace(/\s+/g, " ").slice(0, 160)),
+    end: (result) => {
+      if (ended) return;
+      ended = true;
+      const detail = details.join("; ");
+      appLog("speech.audio", `item=${id} what=${what} source=${item.source} result=${result} chars=${chars}${detail ? ` detail=${detail}` : ""}`);
+      tellSpeechOutcome({ item: id, what, source: item.source, result, chars, detail });
+    },
+  };
+  return item;
+}
+
+/**
  * Speaks `text`, replacing anything already being said. Resolves when it has
- * been said or was stopped; never rejects.
+ * been said or was stopped; never rejects. Logs how it ended (`speech.audio`).
  */
 export function speak(words: string, options: SpeakOptions = {}): Promise<void> {
   cut();
@@ -145,17 +181,35 @@ export function speak(words: string, options: SpeakOptions = {}): Promise<void> 
     let parts = 0;
     options = { ...options, onPart: (part) => told(part, parts++) };
   }
-  if (options.source === "engine" && typeof AudioContext !== "undefined") {
+  const engine = options.source === "engine" && typeof AudioContext !== "undefined";
+  const item = startItem(mine, options.what ?? "speech", text.length, engine ? "engine" : "system");
+  let said: Promise<void>;
+  if (engine) {
     const parts = sentences(text);
-    if (parts.length === 0) return Promise.resolve();
-    return streamWithEngine(parts, mine, options);
+    if (parts.length === 0) {
+      item.end("empty");
+      return Promise.resolve();
+    }
+    said = streamWithEngine(parts, mine, options, item);
+  } else {
+    said = speakWithSystem(speechChunks(text), mine, options, item);
   }
-  return speakWithSystem(speechChunks(text), mine, options);
+  // Whatever ended early without saying why was cut off: by the owner, or by newer speech.
+  return said.then(() => item.end("stopped"));
 }
 
-function speakWithSystem(chunks: string[], mine: number, options: SpeakOptions): Promise<void> {
+/** What a system voice's error means for the log: refused outright, cut off, or failed. */
+function systemResult(error: string | undefined): SpeechResult {
+  if (error === "not-allowed") return "blocked";
+  if (error === "interrupted" || error === "canceled") return "stopped";
+  return "system_error";
+}
+
+function speakWithSystem(chunks: string[], mine: number, options: SpeakOptions, item: Item): Promise<void> {
+  item.source = "system";
   const engine = synth();
   if (!engine || chunks.length === 0) {
+    item.end(engine ? "empty" : "no_voice");
     if (run === mine) setSpeaking(false);
     return Promise.resolve();
   }
@@ -165,8 +219,16 @@ function speakWithSystem(chunks: string[], mine: number, options: SpeakOptions):
   setSpeaking(true);
   return new Promise<void>((resolve) => {
     let left = chunks.length;
+    let failed: string | undefined;
+    let errored = false;
     const finish = () => {
-      if (run === mine) setSpeaking(false);
+      if (run === mine) {
+        if (errored) {
+          if (failed) item.note(`system voice: ${failed}`);
+          item.end(systemResult(failed));
+        } else item.end("played");
+        setSpeaking(false);
+      }
       resolve();
     };
     for (const chunk of chunks) {
@@ -181,7 +243,11 @@ function speakWithSystem(chunks: string[], mine: number, options: SpeakOptions):
         if (run === mine) options.onPart?.(chunk, 0);
       };
       utterance.onend = done;
-      utterance.onerror = done;
+      utterance.onerror = (event?: { error?: string }) => {
+        errored = true;
+        failed ??= event?.error;
+        done();
+      };
       engine.speak(utterance);
     }
   });
@@ -192,19 +258,54 @@ function speakWithSystem(chunks: string[], mine: number, options: SpeakOptions):
  * voice was otherwise unexplained, then the system's voice says it, or nothing
  * does when `systemFallback` is off.
  */
-function afterEngineFailed(rest: string[], mine: number, options: SpeakOptions, error: unknown): Promise<void> {
+function afterEngineFailed(rest: string[], mine: number, options: SpeakOptions, error: unknown, item: Item): Promise<void> {
   const fallBack = options.systemFallback !== false;
   appLog("speech.engine_failed", `fallback=${fallBack} left=${rest.length} error=${String(error).slice(0, 160)}`);
-  if (fallBack) return speakWithSystem(speechChunks(rest.join(" ")), mine, options);
+  item.note(`engine: ${String(error)}`);
+  if (fallBack) return speakWithSystem(speechChunks(rest.join(" ")), mine, options, item);
+  item.end(error instanceof AudioUnavailable ? error.result : "engine_failed");
   setSpeaking(false);
   return Promise.resolve();
+}
+
+/** The audio output could not play: suspended (it would not start) or a sound it could not decode. */
+class AudioUnavailable extends Error {
+  constructor(
+    message: string,
+    readonly result: "suspended" | "decode_error",
+  ) {
+    super(message);
+  }
+}
+
+/** How long the audio output is given to start before the words go to the system's voice. */
+export const AUDIO_WAKE_MS = 2000;
+
+/**
+ * Starts the audio output if it is suspended (a hidden window, a browser that waits for a tap), waiting at most
+ * `AUDIO_WAKE_MS`; throws `AudioUnavailable` when it is still not running, so the words go to the system's voice instead
+ * of to a timeline that never moves.
+ */
+async function wakeAudio(context: AudioContext): Promise<void> {
+  if (context.state === "running") return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([context.resume(), new Promise<void>((resolve) => (timer = setTimeout(resolve, AUDIO_WAKE_MS)))]);
+  } catch (error) {
+    throw new AudioUnavailable(`the audio output refused to start: ${String(error)}`, "suspended");
+  } finally {
+    clearTimeout(timer);
+  }
+  // Read again: `resume` changed it (TypeScript still holds the state read before it).
+  const now: AudioContextState = (context as { state: AudioContextState }).state;
+  if (now !== "running") throw new AudioUnavailable(`the audio output is ${now}`, "suspended");
 }
 
 /**
  * The engine's voice, one sentence at a time: sentence n+1 is being made while
  * sentence n plays. A sentence the engine cannot make goes to `afterEngineFailed`.
  */
-async function speakWithEngine(parts: string[], mine: number, options: SpeakOptions): Promise<void> {
+async function speakWithEngine(parts: string[], mine: number, options: SpeakOptions, item: Item): Promise<void> {
   const abort = new AbortController();
   engineAbort = abort;
   setSpeaking(true);
@@ -216,7 +317,7 @@ async function speakWithEngine(parts: string[], mine: number, options: SpeakOpti
       wav = await next;
     } catch (error) {
       if (run !== mine) return;
-      return afterEngineFailed(parts.slice(i), mine, options, error);
+      return afterEngineFailed(parts.slice(i), mine, options, error, item);
     }
     if (run !== mine) return;
     if (i + 1 < parts.length) {
@@ -228,11 +329,14 @@ async function speakWithEngine(parts: string[], mine: number, options: SpeakOpti
       await play(wav, mine);
     } catch (error) {
       if (run !== mine) return;
-      return afterEngineFailed(parts.slice(i), mine, options, error);
+      return afterEngineFailed(parts.slice(i), mine, options, error, item);
     }
     if (run !== mine) return;
   }
-  if (run === mine) setSpeaking(false);
+  if (run === mine) {
+    item.end("played");
+    setSpeaking(false);
+  }
 }
 
 /** How far ahead of now a first piece is placed, so it is never placed in the past. */
@@ -259,17 +363,33 @@ const streamSources = new Set<AudioBufferSourceNode>();
  * engine without the streaming route (404) gets the whole-sentence path (`speakWithEngine`); a
  * line the engine cannot make goes to `afterEngineFailed`.
  */
-async function streamWithEngine(parts: string[], mine: number, options: SpeakOptions): Promise<void> {
+async function streamWithEngine(parts: string[], mine: number, options: SpeakOptions, item: Item): Promise<void> {
   const abort = new AbortController();
   engineAbort = abort;
   setSpeaking(true);
   const voice = options.engineVoice ?? "";
   const { context, analyser } = audioOutput();
-  if (context.state === "suspended") await context.resume();
+  try {
+    await wakeAudio(context);
+  } catch (error) {
+    if (run !== mine) return;
+    return afterEngineFailed(parts, mine, options, error, item);
+  }
   let cursor = 0;
   let placed = 0;
+  /** Where the sentence before this one starts on the timeline: the next is made only once it is playing. */
+  let lastStart: number | null = null;
   for (let i = 0; i < parts.length; i++) {
     let first = true;
+    // THE NEXT SENTENCE ONLY WHEN THE LAST STARTS PLAYING (the owner, 2026-11-23): made sooner, sentences piled up in the
+    // engine while it shared the GPU with a run. A sentence made after the last one starts still lands before it ends.
+    if (lastStart !== null && !(await reached(context, lastStart, mine))) {
+      if (run !== mine) return;
+      item.note(`the audio output stopped at ${context.state}`);
+      item.end("suspended");
+      setSpeaking(false);
+      return;
+    }
     try {
       for await (const samples of synthesizeStream(parts[i]!, voice, abort.signal)) {
         if (run !== mine) return;
@@ -289,22 +409,39 @@ async function streamWithEngine(parts: string[], mine: number, options: SpeakOpt
           if (playing === source) playing = null;
         };
         if (first) {
+          lastStart = at.start;
           options.onPart?.(parts[i]!, i);
           first = false;
         }
       }
     } catch (error) {
       if (run !== mine) return;
-      if (placed === 0 && error instanceof EngineSpeakError && error.status === 404) return speakWithEngine(parts, mine, options);
-      return afterEngineFailed(parts.slice(i), mine, options, error);
+      if (placed === 0 && error instanceof EngineSpeakError && error.status === 404) return speakWithEngine(parts, mine, options, item);
+      return afterEngineFailed(parts.slice(i), mine, options, error, item);
     }
     if (run !== mine) return;
   }
   // Every piece is placed: wait for the timeline to play out.
-  while (run === mine && context.currentTime < cursor) {
-    await new Promise((resolve) => setTimeout(resolve, Math.min(250, Math.max(20, (cursor - context.currentTime) * 1000))));
+  const playedOut = await reached(context, cursor, mine);
+  if (run !== mine) return;
+  if (playedOut) item.end("played");
+  else {
+    item.note(`the audio output stopped at ${context.state}`);
+    item.end("suspended");
   }
-  if (run === mine) setSpeaking(false);
+  setSpeaking(false);
+}
+
+/**
+ * Waits until the audio timeline has reached `at` (seconds): true then, false when the output stops running before it
+ * (its clock would never get there) or this speech was cut off.
+ */
+async function reached(context: AudioContext, at: number, mine: number): Promise<boolean> {
+  while (run === mine && context.currentTime < at) {
+    if (context.state !== "running") return false;
+    await new Promise((resolve) => setTimeout(resolve, Math.min(250, Math.max(20, (at - context.currentTime) * 1000))));
+  }
+  return run === mine;
 }
 
 function audioOutput(): { context: AudioContext; analyser: AnalyserNode } {
@@ -318,11 +455,16 @@ function audioOutput(): { context: AudioContext; analyser: AnalyserNode } {
   return output;
 }
 
-/** Plays one WAV to the end, or until `stopSpeaking`. */
+/** Plays one WAV to the end, or until `stopSpeaking`. Throws `AudioUnavailable` when it cannot be played. */
 async function play(wav: ArrayBuffer, mine: number): Promise<void> {
   const { context } = audioOutput();
-  if (context.state === "suspended") await context.resume();
-  const buffer = await context.decodeAudioData(wav);
+  await wakeAudio(context);
+  let buffer: AudioBuffer;
+  try {
+    buffer = await context.decodeAudioData(wav);
+  } catch (error) {
+    throw new AudioUnavailable(`the sound could not be decoded: ${String(error)}`, "decode_error");
+  }
   if (run !== mine) return;
   await playBuffer(buffer, mine);
 }
@@ -330,7 +472,7 @@ async function play(wav: ArrayBuffer, mine: number): Promise<void> {
 /** Plays decoded audio to the end, or until `stopSpeaking`. */
 async function playBuffer(buffer: AudioBuffer, mine: number): Promise<void> {
   const { context, analyser } = audioOutput();
-  if (context.state === "suspended") await context.resume();
+  await wakeAudio(context);
   if (run !== mine) return;
   const source = context.createBufferSource();
   source.buffer = buffer;
@@ -349,10 +491,10 @@ async function playBuffer(buffer: AudioBuffer, mine: number): Promise<void> {
  * lines said when a hands-free message is sent. Rejects when the engine can't
  * speak or this view has no Web Audio.
  */
-export async function prepareSpeech(text: string, engineVoice: string): Promise<AudioBuffer> {
+export async function prepareSpeech(text: string, engineVoice: string, lane: EngineLane = "now"): Promise<AudioBuffer> {
   if (typeof AudioContext === "undefined") throw new Error("no Web Audio here");
   const { context } = audioOutput();
-  const wav = await synthesize(text, engineVoice);
+  const wav = await synthesize(text, engineVoice, undefined, undefined, lane);
   return context.decodeAudioData(wav);
 }
 
@@ -427,15 +569,20 @@ export function unlockSpeech(): void {
  * Says audio `prepareSpeech` made, replacing anything being said, as `speak`
  * does: the hands-free loop stops listening while it plays. Never rejects.
  */
-export async function playPrepared(buffer: AudioBuffer): Promise<void> {
+export async function playPrepared(buffer: AudioBuffer, what = "prepared"): Promise<void> {
   cut();
   const mine = ++run;
+  const item = startItem(mine, what, 0, "engine");
   setSpeaking(true);
   try {
     await playBuffer(buffer, mine);
-  } catch {
+    if (run === mine) item.end("played");
+  } catch (error) {
     // Nothing to play it on; the reply still comes.
+    item.note(String(error));
+    item.end(error instanceof AudioUnavailable ? error.result : "suspended");
   }
+  item.end("stopped");
   if (run === mine) setSpeaking(false);
 }
 

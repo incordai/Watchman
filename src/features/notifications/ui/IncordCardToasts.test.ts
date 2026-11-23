@@ -29,6 +29,10 @@ vi.mock("../model/notifications", async (importOriginal) => {
 vi.mock("../../voice/model/notificationSpeech", () => ({
   readCardAloud: vi.fn(async () => undefined),
   readNotificationAloud: vi.fn(async () => undefined),
+  readDecisionAloud: vi.fn(async () => undefined),
+  sayProxyHandling: vi.fn(async () => undefined),
+  isVoiceModeOpen: () => false,
+  voiceModeSessionId: () => null,
 }));
 
 import { engineJson } from "../../memory/model/memoryEngine";

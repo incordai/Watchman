@@ -136,6 +136,14 @@ export function tellSpokenPart(part: string) {
 /** The lines whose sentences the character gestures by: the reply, and the side thread's answer. */
 const GESTURED_RANKS: readonly SpeechRank[] = [SPEECH_RANK.main, SPEECH_RANK.btw];
 
+/** What each line is, for the log's line about whether it was heard (speech.ts `speech.audio`). */
+const RANK_WHAT: Record<SpeechRank, string> = {
+  [SPEECH_RANK.approval]: "voice-line",
+  [SPEECH_RANK.btw]: "aside",
+  [SPEECH_RANK.main]: "reply",
+  [SPEECH_RANK.progress]: "progress",
+};
+
 /** Words in the owner's chosen reply voice. Voice mode only: this line belongs to it. */
 async function sayInVoiceMode(words: string, rank: SpeechRank): Promise<void> {
   await acknowledging;
@@ -148,6 +156,7 @@ async function sayInVoiceMode(words: string, rank: SpeechRank): Promise<void> {
     source: prefs.voiceSource,
     engineVoice: prefs.engineVoice,
     onPart: gesture ? (part) => gesture(part) : undefined,
+    what: RANK_WHAT[rank],
   });
 }
 
