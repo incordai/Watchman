@@ -132,7 +132,14 @@ export function FolderBox({
   );
 }
 
-/** WATCHMAN'S LOGO: the big folder, its cards labelled with what Watchman holds. */
-export function WatchmanFolder({ folderRef }: { folderRef?: (element: HTMLElement | null) => void }) {
-  return <FolderBox size="large" data-watchman-folder="" folderRef={folderRef} />;
+/**
+ * WATCHMAN'S LOGO: the big folder, its cards labelled with what Watchman holds, and `children` written on its front (the
+ * Services page puts Watchman's name and what is connected there: the owner, 2026-11-22, "all the text in the box").
+ */
+export function WatchmanFolder({ folderRef, children }: { folderRef?: (element: HTMLElement | null) => void; children?: ReactNode }) {
+  return (
+    <FolderBox size="large" data-watchman-folder="" folderRef={folderRef}>
+      {children}
+    </FolderBox>
+  );
 }

@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { invoke } from "@tauri-apps/api/core";
+import { HARNESSES } from "../../sessions/model/session";
 import type { TerminalAgentChoice } from "../../workspace/model/layout";
 
 /*
@@ -30,6 +31,14 @@ export type SoftwareStatus = {
   /** The project's page for installing it. */
   installPage: string;
 };
+
+/**
+ * Whether a program is an AI PROVIDER: one of the agent programs Watchman runs sessions with (`HARNESSES`: Claude Code, Codex,
+ * GitHub Copilot, …), shown on the right of the Services page; anything else (Git, Blender) is plain software, on the left.
+ */
+export function isAiProvider(item: Pick<SoftwareStatus, "id">): boolean {
+  return (HARNESSES as readonly string[]).includes(item.id);
+}
 
 /** Every piece of software and whether it is here. */
 export function fetchSoftware(): Promise<SoftwareStatus[]> {

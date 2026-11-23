@@ -8,7 +8,6 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ServiceChecks } from "../model/services";
-import { curveLines } from "../model/servicesLines";
 import type { InstallAction, SoftwareStatus } from "../model/software";
 import { FOLDER_CARDS } from "./WatchmanFolder";
 import { ServicesPage } from "./ServicesPage";
@@ -89,11 +88,20 @@ describe("ServicesPage", () => {
     const cards = [...hub.querySelectorAll<HTMLElement>("[data-folder-card]")].map((card) => card.dataset.folderCard);
     expect(cards).toEqual(FOLDER_CARDS.map((card) => card.name));
     expect(cards).toEqual(["Memory", "Browser", "Terminal"]);
-    // The links layer first, then Watchman (the left side), then the groups (the right).
+    // The links layer first, then Watchman (at the top), then the three groups under it: software, services, AI providers.
     const stage = hub.parentElement!;
     expect(stage.children[0]?.tagName.toLowerCase()).toBe("svg");
     expect(stage.children[1]).toBe(hub);
-    expect(stage.children[2]?.querySelectorAll("[data-services-group]")).toHaveLength(2);
+    const groups = [...(stage.children[2]?.querySelectorAll<HTMLElement>("[data-services-group]") ?? [])].map((g) => g.dataset.servicesGroup);
+    expect(groups).toEqual(["software", "services", "providers"]);
+    // Watchman's name is on its folder's front and nothing is under it; the counts are on each group's title line, on the right
+    // (the owner, 2026-11-22: "all the text in the box"; "Services 8 · active 2 beside the title, not in the box").
+    expect(big.querySelector(".wm-front")?.textContent).toBe("Watchman");
+    expect(hub.textContent).toBe(big.textContent);
+    const count = (name: string) => container.querySelector(`[data-services-group="${name}"] h3 [data-group-count]`)?.textContent;
+    expect(count("software")).toBe("2 · 1 installed");
+    expect(count("services")).toBe("8 · 2 active");
+    expect(count("providers")).toBe("3 · 1 installed");
   });
 
   // Fails if any item is not the one black folder, or a second kind of box crept in: ONE component at TWO sizes.
@@ -124,19 +132,25 @@ describe("ServicesPage", () => {
     await render();
     const items = smalls();
     const names = items.map((folder) => folder.querySelector(".wm-front .truncate")?.textContent);
-    expect(names).toEqual([...SERVICE_NAMES, ...SOFTWARE.map((s) => s.name)]);
+    // Left to right: the software, the services, the AI providers.
+    expect(names).toEqual(["Git", "Blender", ...SERVICE_NAMES, "Claude Code", "Codex", "GitHub Copilot"]);
     expect(new Set(names).size).toBe(names.length);
     expect(container.querySelectorAll("[data-service]")).toHaveLength(SERVICE_NAMES.length);
     expect(container.querySelectorAll("[data-software]")).toHaveLength(SOFTWARE.length);
     for (const folder of items) expect(folder.querySelectorAll(".wm-front svg"), `the icon of ${folder.textContent}`).toHaveLength(1);
-    // Two groups, the services and the software, each holding only its own.
+    // Three groups, each holding only its own: the plain software, the services, and the AI providers (the agent programs).
     const group = (name: string) => container.querySelector<HTMLElement>(`[data-services-group="${name}"]`)!;
+    const ids = (name: string) => [...group(name).querySelectorAll<HTMLElement>("[data-software]")].map((f) => f.dataset.software);
     expect(group("services").querySelectorAll("[data-service]")).toHaveLength(SERVICE_NAMES.length);
     expect(group("services").querySelectorAll("[data-software]")).toHaveLength(0);
-    expect(group("software").querySelectorAll("[data-software]")).toHaveLength(SOFTWARE.length);
+    expect(ids("software")).toEqual(["git", "blender"]);
+    expect(ids("providers")).toEqual(["claude", "codex", "copilot"]);
     expect(group("software").querySelectorAll("[data-service]")).toHaveLength(0);
-    expect(group("services").querySelector("h3")?.textContent).toBe("Incord services");
-    expect(group("software").querySelector("h3")?.textContent).toBe("Software");
+    expect(group("providers").querySelectorAll("[data-service]")).toHaveLength(0);
+    // Each title line: the group's name, then its count (checked in the first test).
+    expect(group("services").querySelector("h3 > span")?.textContent).toBe("Incord services");
+    expect(group("software").querySelector("h3 > span")?.textContent).toBe("Software");
+    expect(group("providers").querySelector("h3 > span")?.textContent).toBe("AI providers");
   });
 
   // Fails if any group, the diagram or the page has a panel, a card, a border or a backdrop behind it (the owner, 2026-11-21:
@@ -237,7 +251,7 @@ describe("ServicesPage", () => {
     expect(by("Inmem").querySelector("[data-folder-state]")?.textContent).toBe("Connected");
     expect(by("Inbrowse").dataset.connected).toBe("false");
     expect(by("Inbrowse").querySelector("[data-folder-state]")?.textContent).toBe("Not connected");
-    expect(container.textContent).toContain("2 of 8 Incord services connected");
+    expect(container.querySelector('[data-services-group="services"] [data-group-count]')?.textContent).toBe("8 · 2 active");
   });
 
   it("says on each program's folder whether it is installed and its version, and in full in its tooltip", async () => {
@@ -254,7 +268,8 @@ describe("ServicesPage", () => {
     expect(folder("claude").querySelector("[data-software-install]")).toBeNull();
     expect(folder("git").querySelector("[data-software-install]")).toBeNull();
     expect(folder("codex").querySelector("[data-software-install]")).not.toBeNull();
-    expect(container.textContent).toContain("2 of 5 programs installed");
+    expect(container.querySelector('[data-services-group="software"] [data-group-count]')?.textContent).toBe("2 · 1 installed");
+    expect(container.querySelector('[data-services-group="providers"] [data-group-count]')?.textContent).toBe("3 · 1 installed");
   });
 
   it("opens a terminal that runs the official command when a missing program is installed, and the page when it gives no command", async () => {
@@ -292,42 +307,4 @@ describe("ServicesPage", () => {
     expect(container.querySelectorAll("[data-software]")).toHaveLength(0);
   });
 });
-
-describe("curveLines", () => {
-  const hub = { x: 100, y: 300, height: 150 };
-  const boxes = [0, 1, 2, 3].map((i) => ({ id: `item-${i}`, left: 400, top: i * 100, height: 80 }));
-  const numbers = (d: string) => d.match(/-?\d+(?:\.\d+)?/g)!.map(Number);
-
-  // Fails if a connector is not one cubic bezier from Watchman's edge to the middle of its folder's left edge.
-  it("draws one cubic bezier per folder, from Watchman's right edge to the middle of the folder's left edge", () => {
-    const curves = curveLines(hub, boxes);
-    expect(curves.map((curve) => curve.id)).toEqual(boxes.map((box) => box.id));
-    for (const [i, curve] of curves.entries()) {
-      const [x1, y1, c1x, c1y, c2x, c2y, x2, y2] = numbers(curve.d);
-      expect([x1, x2, y2]).toEqual([100, 400, boxes[i]!.top + 40]);
-      // Level at both ends: the control points sit horizontally out from the ends, so it leaves and enters flat and bends between.
-      expect([c1y, c2y]).toEqual([y1, y2]);
-      expect(c1x).toBeGreaterThan(x1!);
-      expect(c2x).toBeLessThan(x2!);
-      expect(curve.d).toMatch(/^M[\d.,-]+ C[\d.,\s-]+$/);
-    }
-  });
-
-  // Fails if the connectors all leave from one point, or from outside the middle of Watchman.
-  it("leaves Watchman at a different height for each, in the middle half of the folder", () => {
-    const starts = curveLines(hub, boxes).map((curve) => curve.y1);
-    expect(new Set(starts).size).toBe(boxes.length);
-    expect(Math.min(...starts)).toBeGreaterThanOrEqual(hub.y - hub.height / 4);
-    expect(Math.max(...starts)).toBeLessThanOrEqual(hub.y + hub.height / 4);
-    expect(starts).toEqual([...starts].sort((a, b) => a - b));
-    // One folder leaves from the middle.
-    expect(curveLines(hub, [boxes[0]!])[0]!.y1).toBe(hub.y);
-  });
-
-  it("still bends when the folder is close", () => {
-    const [curve] = curveLines(hub, [{ id: "near", left: 110, top: 0, height: 80 }]);
-    const [x1, , c1x, , c2x, , x2] = numbers(curve!.d);
-    expect(c1x! - x1!).toBeGreaterThanOrEqual(36);
-    expect(x2! - c2x!).toBeGreaterThanOrEqual(36);
-  });
-});
+// The connectors' own rules (which side each leaves, where it enters) are in `../model/servicesLines.test.ts`.

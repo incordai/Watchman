@@ -189,12 +189,16 @@
   cursor: default;
 }
 
-/* A small folder is not opened by hovering it: its words are on the front, and nothing may cover them. */
+/*
+ * A small folder moves on hover too, a little less than the big one (the owner, 2026-11-22: "why do the small folders have no
+ * animation?"): its flap tips open and its card lifts out. Its words stay readable: they are on the front (`.wm-front`,
+ * z-index 3), above the flap and the card.
+ */
 .wm-size-small:hover .wm-flap {
-  transform: translate(-50%, -50%) rotateX(-15deg);
+  transform: translate(-50%, -50%) rotateX(-32deg);
 }
 .wm-size-small:hover .wm-card-2 {
-  transform: translate(-50%, -50%) translate(3px, -20px) rotate(2deg);
+  transform: translate(-50%, -50%) translate(3px, -44px) rotate(-2deg);
 }
 
 /* What is written on a folder's front: the theme's ink, on the folder the theme makes. */

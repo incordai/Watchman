@@ -32,11 +32,12 @@ import {
   type ServiceId,
   type ServiceState,
 } from "../model/services";
-import { curveLines, type ServiceCurve } from "../model/servicesLines";
+import { curveLines, type HubSide, type ServiceCurve } from "../model/servicesLines";
 import {
   fetchSoftware,
   installAction,
   installLabel,
+  isAiProvider,
   softwareShort,
   softwareWords,
   type InstallAction,
@@ -108,9 +109,11 @@ function Packet({ pathId, begin, back }: { pathId: string; begin: string; back?:
 }
 
 /**
- * SETTINGS › SERVICES (the owner, 2026-11-15; rebuilt 2026-11-21, after the README's system diagram): Watchman's big folder on
- * the left, and on the right two groups, "Incord services" and "Software", each item the SAME black folder, small, with its own
- * icon, name and state on its front. A smooth curved connector (`servicesLines.ts`) joins Watchman to every item; on a
+ * SETTINGS › SERVICES (the owner, 2026-11-15; rebuilt 2026-11-21, after the README's system diagram; laid out from the owner's
+ * sketch 2026-11-22 so it fits on one page): Watchman's big folder at the TOP, in the middle, and below it three groups,
+ * "Software" on the left, "Incord services" in the centre (two columns) and "AI providers" on the right, each item the SAME
+ * black folder, small, with its own icon, name and state on its front. A smooth curved connector (`servicesLines.ts`) joins
+ * Watchman to every item, leaving Watchman's side nearest its group and entering the folder's outer side; on a
  * connected service or an installed program dashes flow along it and packets travel it, out and back; on any other it is a
  * quiet grey dashed line. EVERYTHING SITS DIRECTLY ON THE PAGE'S OWN BACKGROUND: no panel, no card around a group, no backdrop
  * shape; the group titles are plain text. A missing program's folder carries its Install button (the project's own command, in
@@ -133,9 +136,10 @@ export function ServicesPage({
   const uid = useId().replace(/:/g, "");
   const stage = useRef<HTMLDivElement>(null);
   const hub = useRef<HTMLElement | null>(null);
-  const folders = useRef(new Map<string, HTMLElement>());
-  const folderRef = (id: string) => (element: HTMLElement | null) => {
-    if (element) folders.current.set(id, element);
+  const folders = useRef(new Map<string, Joined>());
+  // Each folder with the side of Watchman its line leaves and the side of the folder it enters (`servicesLines.ts`).
+  const folderRef = (id: string, from: HubSide, enter: "left" | "right") => (element: HTMLElement | null) => {
+    if (element) folders.current.set(id, { element, from, enter });
     else folders.current.delete(id);
   };
 
@@ -162,17 +166,17 @@ export function ServicesPage({
     };
   }, [checks, loadSoftware]);
 
-  // Each connector runs from Watchman's right edge to the middle of its folder's left edge.
+  // Each connector runs from Watchman's side nearest its group to the middle of its folder's outer side.
   const measure = useCallback(() => {
     const around = stage.current?.getBoundingClientRect();
     const at = hub.current?.getBoundingClientRect();
     if (!around || !at) return;
-    const from = { x: at.right - around.left, y: at.top - around.top + at.height / 2, height: at.height };
-    const boxes = [...folders.current].map(([id, element]) => {
+    const from = { left: at.left - around.left, top: at.top - around.top, width: at.width, height: at.height };
+    const boxes = [...folders.current].map(([id, { element, from: side, enter }]) => {
       const box = element.getBoundingClientRect();
-      return { id, left: box.left - around.left, top: box.top - around.top, height: box.height };
+      return { id, from: side, enter, left: box.left - around.left, top: box.top - around.top, width: box.width, height: box.height };
     });
-    setOrigin({ x: from.x, y: from.y });
+    setOrigin({ x: from.left + from.width / 2, y: from.top + from.height });
     setCurves(curveLines(from, boxes));
   }, []);
   useLayoutEffect(measure, [measure, states, software]);
@@ -181,7 +185,7 @@ export function ServicesPage({
     if (!node || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(node);
-    for (const folder of folders.current.values()) observer.observe(folder);
+    for (const folder of folders.current.values()) observer.observe(folder.element);
     window.addEventListener("resize", measure);
     return () => {
       observer.disconnect();
@@ -189,24 +193,16 @@ export function ServicesPage({
     };
   }, [measure, states, software]);
 
-  const connected = states ? SERVICES.filter((s) => states[s.id].connected).length : 0;
-  const here = Array.isArray(software) ? software.filter((s) => s.installed).length : 0;
   const flowing = new Set<string>([
     ...SERVICES.filter((s) => states?.[s.id].connected).map((s) => s.name),
     ...(Array.isArray(software) ? software.filter((s) => s.installed).map((s) => s.name) : []),
   ]);
 
   return (
+    // No title of its own: the Settings section's header already says "Services" and what the page shows (the owner,
+    // 2026-11-22: the title was on the page twice).
     <div data-services-page className="flex flex-col gap-6">
-      <div>
-        <h2 className="text-[13px] font-semibold text-content">Services</h2>
-        <p className="mt-1 max-w-xl text-[12px] leading-relaxed text-content/45">
-          Watchman in the big folder, every service and program Watchman works with in a small one, each joined to it by its own
-          curve. Data moves along a curve only while that service is connected or that program is installed on this computer.
-        </p>
-      </div>
-
-      <div ref={stage} data-services-stage className="relative flex items-center gap-28 pb-2">
+      <div ref={stage} data-services-stage className="relative flex flex-col items-center gap-10 pb-2">
         <svg aria-hidden data-services-links className="pointer-events-none absolute inset-0 size-full overflow-visible">
           {origin && !reduced && flowing.size > 0 ? (
             <circle cx={origin.x} cy={origin.y} r={9} fill="none" strokeWidth={1.2} strokeDasharray="3 4" className="stroke-accent/60" data-services-hub-ring>
@@ -245,42 +241,95 @@ export function ServicesPage({
           })}
         </svg>
 
-        <div data-services-hub className="flex shrink-0 flex-col items-center gap-3 text-center">
-          <WatchmanFolder folderRef={(element) => void (hub.current = element)} />
-          <div>
-            <div className="text-[14px] font-semibold text-content">Watchman</div>
-            <div className="mt-0.5 max-w-44 text-[11px] leading-snug text-content/55">
-              {states ? `${connected} of ${SERVICES.length} Incord services connected` : "Checking services…"}
-              {Array.isArray(software) ? ` · ${here} of ${software.length} programs installed` : ""}
-            </div>
-          </div>
+        {/* Watchman's name is on its folder's front, none under it; each group's count is on its own title line (the owner, 2026-11-22). */}
+        <div data-services-hub className="flex shrink-0 flex-col items-center text-center">
+          <WatchmanFolder folderRef={(element) => void (hub.current = element)}>
+            <div className="text-[14px] font-semibold leading-tight">Watchman</div>
+          </WatchmanFolder>
         </div>
 
-        <div className="flex min-w-0 flex-col gap-7">
-          <section data-services-group="services">
-            <h3 className="text-[10.5px] font-semibold uppercase tracking-wide text-content/45">Incord services</h3>
-            <div className="mt-2 flex flex-col gap-2">
-              {SERVICES.map((service) => (
-                <ServiceFolder key={service.id} service={service} state={states?.[service.id] ?? null} folderRef={folderRef(service.name)} />
-              ))}
-            </div>
-          </section>
-          <section data-services-group="software">
-            <h3 className="text-[10.5px] font-semibold uppercase tracking-wide text-content/45">Software</h3>
-            {software === "unavailable" ? (
-              <p className="mt-2 text-[12px] text-content/55">Watchman could not check what is installed on this computer.</p>
-            ) : software === null ? (
-              <p className="mt-2 text-[12px] text-content/45">Checking what is installed…</p>
-            ) : (
-              <div className="mt-2 flex flex-col gap-2">
-                {software.map((item) => (
-                  <SoftwareFolder key={item.id} item={item} folderRef={folderRef(item.name)} onInstall={() => install(installAction(item))} />
-                ))}
-              </div>
-            )}
-          </section>
-        </div>
+        <Groups states={states} software={software} folderRef={folderRef} install={install} />
       </div>
+    </div>
+  );
+}
+
+/** A folder on the page, with the side of Watchman its line leaves and the side of the folder it enters. */
+type Joined = { element: HTMLElement; from: HubSide; enter: "left" | "right" };
+type FolderRefFor = (id: string, from: HubSide, enter: "left" | "right") => (element: HTMLElement | null) => void;
+
+/**
+ * A group's title line: its name on the left, and on the right how many it holds and how many of them are on (the owner,
+ * 2026-11-22: "Services 8 · active 2" beside the title, not in Watchman's box). `on` is null while it is still being checked.
+ */
+function GroupTitle({ title, total, on, word }: { title: string; total: number; on: number | null; word: string }) {
+  return (
+    <h3 className="flex items-baseline justify-between gap-4 text-[10.5px] font-semibold uppercase tracking-wide text-content/45">
+      <span>{title}</span>
+      <span data-group-count className="font-medium normal-case tracking-normal tabular-nums">
+        {on === null ? `${total}` : `${total} · ${on} ${word}`}
+      </span>
+    </h3>
+  );
+}
+
+/**
+ * The three groups under Watchman (the owner's sketch, 2026-11-22): Software on the left, its lines from Watchman's left
+ * side into each folder's left; the Incord services in the centre, two columns, their lines from Watchman's bottom into each
+ * folder's outer side; the AI providers on the right, from Watchman's right side into each folder's right. The gaps between
+ * the groups are where the lines run.
+ */
+function Groups({
+  states,
+  software,
+  folderRef,
+  install,
+}: {
+  states: Record<ServiceId, ServiceState> | null;
+  software: SoftwareStatus[] | "unavailable" | null;
+  folderRef: FolderRefFor;
+  install: (action: InstallAction) => void;
+}) {
+  const rows = Math.ceil(SERVICES.length / 2);
+  const inGroup = (group: "software" | "providers") =>
+    Array.isArray(software) ? software.filter((item) => isAiProvider(item) === (group === "providers")) : [];
+  const installed = (group: "software" | "providers") => (Array.isArray(software) ? inGroup(group).filter((item) => item.installed).length : null);
+  const connected = states ? SERVICES.filter((s) => states[s.id].connected).length : null;
+  const programs = (group: "software" | "providers") => {
+    if (software === "unavailable") return <p className="mt-2 max-w-40 text-center text-[12px] text-content/55">Watchman could not check what is installed on this computer.</p>;
+    if (software === null) return <p className="mt-2 text-center text-[12px] text-content/45">Checking what is installed…</p>;
+    const side = group === "software" ? "left" : "right";
+    return (
+      <div className="mt-2 flex flex-col items-center gap-2">
+        {inGroup(group).map((item) => (
+          <SoftwareFolder key={item.id} item={item} folderRef={folderRef(item.name, side, side)} onInstall={() => install(installAction(item))} />
+        ))}
+      </div>
+    );
+  };
+  return (
+    <div data-services-groups className="flex w-full items-start justify-center gap-24">
+      <section data-services-group="software">
+        <GroupTitle title="Software" total={inGroup("software").length} on={installed("software")} word="installed" />
+        {programs("software")}
+      </section>
+      <section data-services-group="services">
+        <GroupTitle title="Incord services" total={SERVICES.length} on={connected} word="active" />
+        <div className="mt-2 grid grid-flow-col gap-x-6 gap-y-2" style={{ gridTemplateRows: `repeat(${rows}, auto)` }}>
+          {SERVICES.map((service, index) => (
+            <ServiceFolder
+              key={service.id}
+              service={service}
+              state={states?.[service.id] ?? null}
+              folderRef={folderRef(service.name, "bottom", index < rows ? "left" : "right")}
+            />
+          ))}
+        </div>
+      </section>
+      <section data-services-group="providers">
+        <GroupTitle title="AI providers" total={inGroup("providers").length} on={installed("providers")} word="installed" />
+        {programs("providers")}
+      </section>
     </div>
   );
 }
