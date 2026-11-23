@@ -122,7 +122,7 @@ const APP_ACTIONS: [&str; 13] = [
 /// terminal or run as administrator first passes the memory engine's guard
 /// (`agent_tools.rs`). Every agent is told about them by that file's
 /// `watchmanToolsInstructions`, sent from `src/app/App.tsx` submitSession.
-pub const TOOL_ACTIONS: [&str; 29] = [
+pub const TOOL_ACTIONS: [&str; 31] = [
     // Research for a coding agent (`agentResearch.ts`, served by the memory
     // engine): library comparison, current versions and licences.
     "research",
