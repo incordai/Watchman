@@ -21,7 +21,7 @@ import {
   updateAgent,
   type SpacesState,
 } from "./spaces";
-import { CONNECTOR_KINDS } from "./connectors";
+import { CONNECTOR_KINDS, USABLE_KINDS } from "./connectors";
 import { withMintedIds } from "./spaceRegistry";
 
 const empty: SpacesState = { agents: [], companies: [] };
@@ -89,7 +89,10 @@ describe("agents", () => {
   });
 
   it("offers exactly the connector kinds as bases, so agents and companies share one list", () => {
-    expect(AGENT_BASES.map((b) => b.id)).toEqual(CONNECTOR_KINDS.map((k) => k.id));
+    // SPEC CHANGED (the owner, 2026-11-22, agent email): every connector kind but "Email for agents" is a base. That mail is
+    // Watchman's own agents', opened to them address by address in its own switches (`agentMail.ts`), never an agent's base.
+    expect(AGENT_BASES.map((b) => b.id)).toEqual(USABLE_KINDS.map((k) => k.id));
+    expect(CONNECTOR_KINDS.map((k) => k.id).filter((id) => !AGENT_BASES.some((b) => b.id === id))).toEqual(["agent_mail"]);
     // An agent saved on a base that is no longer a connector kind is asked for one again.
     expect(normalizeSpaces({ agents: [{ id: "agent-1", name: "Old", base: "trading" }] }).agents[0]!.base).toBeNull();
     expect(agentInstructions({ base: null, instructions: "" })).toBe("");
