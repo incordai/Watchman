@@ -131,6 +131,29 @@ fn exclude_line(path: &str) -> String {
     line
 }
 
+/// WATCHMAN'S SCRATCH IN A PROJECT, kept out of its git (the owner, 2026-11-23: `.incord/temp` showed as changes in `git
+/// status`): each pattern, with the comment it is written under, for the repository's OWN exclude file (`.git/info/exclude`,
+/// never the project's `.gitignore`, so nothing of Watchman's is committed into the project). Only the scratch:
+/// `.incord/plans`, `.incord/handoffs`, `watch.toml`, `PROJECT.md` and `generated/` are the project's to commit.
+///  - `.incord/temp/`: Watchman's and its agents' scratch files and the engine's edit backups (engine `project_temp.rs`,
+///    `pre_tool_decide.rs`), at the root or under a subfolder an agent ran in;
+///  - `ALLOW_ONCE`: a one-time approval the engine arms in a project's `.incord` and spends (engine `skills_api.rs`);
+///  - `.incord/worktrees/`: the worktrees inside the project (`worktrees.rs`, which writes the same line).
+pub(crate) const SCRATCH_IN_GIT: &[(&str, &str)] = &[
+    ("**/.incord/temp/", "Watchman's and its agents' scratch files (project_repo.rs)"),
+    ("**/.incord/ALLOW_ONCE", "a one-time approval the engine arms and spends (project_repo.rs)"),
+    ("/.incord/worktrees/", "Watchman's worktrees, inside the project (worktrees.rs)"),
+];
+
+/// Writes every [`SCRATCH_IN_GIT`] pattern to `root`'s repository exclude file, each once, through the one writer of that
+/// file (`worktrees.rs` `exclude_in_git`). Called by [`prepare_in`], each time a project is opened.
+pub(crate) fn keep_scratch_out_of_git(root: &Path) -> Result<(), String> {
+    for (line, why) in SCRATCH_IN_GIT {
+        crate::worktrees::exclude_in_git(root, line, why)?;
+    }
+    Ok(())
+}
+
 /// The untracked, not ignored files of `root` of [`MAX_FIRST_COMMIT_FILE_BYTES`] or more.
 fn very_large_files(root: &Path) -> Vec<String> {
     let listed = git(root, &["ls-files", "--others", "--exclude-standard", "-z"]).unwrap_or_default();
@@ -164,14 +187,22 @@ fn has_uncommitted(root: &Path) -> bool {
 /// holds stages them too, as the run's BASELINE (the owner, 2026-11-23, binding: "the owner is NEVER asked for routine setup";
 /// an imported project left uncommitted made every file in the workers' checkouts an unexpected change). `git add -A` obeys
 /// the project's `.gitignore`, never forcing an ignored file such as `.env` in. Without `baseline` (a project being opened),
-/// a repository with a commit is left exactly as it is. Called by [`project_repo_prepare`]; siblings: [`commit_in`],
+/// a repository with a commit is left exactly as it is, but for its own exclude file, which keeps Watchman's scratch out of
+/// git ([`keep_scratch_out_of_git`]). Called by [`project_repo_prepare`]; siblings: [`commit_in`],
 /// [`unstage_in`].
 fn prepare_in(root: &Path, baseline: bool) -> Result<Prepared, String> {
     if !root.is_dir() {
         return Ok(Prepared::of("notAFolder"));
     }
     let mut out = Prepared::of("staged");
-    match toplevel(root) {
+    let top = toplevel(root);
+    // Watchman's scratch is never a change git shows, nor in a first or baseline commit (the owner, 2026-11-23): written to
+    // the repository's own exclude file each time the project is opened, before anything is staged. Not in another
+    // repository's folder, which is left to that repository.
+    if top.as_deref().is_some_and(|top| same_folder(top, root)) {
+        let _ = keep_scratch_out_of_git(root);
+    }
+    match top {
         Some(top) if !same_folder(&top, root) => return Ok(Prepared::of("insideRepo")),
         Some(_) if has_commit(root) => {
             if !baseline || !has_uncommitted(root) {
@@ -188,6 +219,8 @@ fn prepare_in(root: &Path, baseline: bool) -> Result<Prepared, String> {
                 let _ = git(root, &["symbolic-ref", "HEAD", "refs/heads/main"]);
             }
             out.initialised = true;
+            // The new repository keeps the scratch out before its first commit is staged.
+            let _ = keep_scratch_out_of_git(root);
         }
     }
     let ignore = root.join(".gitignore");
@@ -366,6 +399,57 @@ mod tests {
         }
         // Once it has a commit, it is left exactly as it is.
         assert_eq!(prepare_in(dir.path(), false).unwrap().state, "ready");
+    }
+
+    /// SCRATCH STAYS OUT OF GIT, PLANS AND HANDOFFS DO NOT (the owner, 2026-11-23: in a project, `.incord/temp` showed as
+    /// changes in `git status`). Fails if Watchman's scratch (`.incord/temp`, at the root or in a subfolder, the one-shot
+    /// `ALLOW_ONCE`, the worktrees folder) shows as a change or is staged, if plans or handoffs are hidden, if the lines are
+    /// written twice, or if the project's own `.gitignore` is touched.
+    #[test]
+    fn opening_a_project_keeps_watchmans_scratch_out_of_git_and_plans_and_handoffs_committable() {
+        let dir = Scratch::new();
+        git(dir.path(), &["init", "-q", "-b", "main"]).unwrap();
+        identify(dir.path());
+        std::fs::write(dir.path().join(".gitignore"), "target/\n").unwrap();
+        std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+        git(dir.path(), &["add", "-A"]).unwrap();
+        git(dir.path(), &["commit", "-q", "-m", "first"]).unwrap();
+        let write = |rel: &str| {
+            let path = dir.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x\n").unwrap();
+        };
+        for rel in [
+            ".incord/temp/probe.mjs",
+            ".incord/temp/backups/src__a.txt.1.bak",
+            "web/.incord/temp/run.log",
+            ".incord/ALLOW_ONCE",
+            "web/.incord/ALLOW_ONCE",
+            ".incord/worktrees/mc-1/file.txt",
+            ".incord/plans/dna-page.md",
+            ".incord/handoffs/2026-11-23.md",
+        ] {
+            write(rel);
+        }
+
+        // Opened: the repository has a commit, so it is left as it is but for its own exclude file.
+        assert_eq!(prepare_in(dir.path(), false).unwrap().state, "ready");
+        let status = git(dir.path(), &["status", "--porcelain", "--untracked-files=all"]).unwrap();
+        let shown: Vec<&str> = status.lines().map(|line| line[3..].trim()).collect();
+        assert_eq!(shown, vec![".incord/handoffs/2026-11-23.md", ".incord/plans/dna-page.md"], "{status}");
+        assert_eq!(std::fs::read_to_string(dir.path().join(".gitignore")).unwrap(), "target/\n", "the project's .gitignore is never touched");
+
+        // Opened again: nothing is written twice.
+        prepare_in(dir.path(), false).unwrap();
+        let exclude = std::fs::read_to_string(dir.path().join(".git").join("info").join("exclude")).unwrap();
+        for (line, _) in SCRATCH_IN_GIT {
+            assert_eq!(exclude.lines().filter(|l| l.trim() == *line).count(), 1, "{line} once: {exclude}");
+        }
+
+        // An orchestration's baseline stages the plans and handoffs, never the scratch.
+        assert!(prepare_in(dir.path(), true).unwrap().baseline);
+        let staged = git(dir.path(), &["diff", "--cached", "--name-only"]).unwrap();
+        assert_eq!(staged.lines().collect::<Vec<_>>(), vec![".incord/handoffs/2026-11-23.md", ".incord/plans/dna-page.md"], "{staged}");
     }
 
     /// Fails if a `.git` with no commit (the Mac's watchman folder) is not given its first commit, or is initialised again.
