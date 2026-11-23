@@ -33,7 +33,7 @@ import {
   connectorKind,
   createConnector,
   draftProblem,
-  isSocialSite,
+  isSocialDraft,
   type ConnectorDraft,
   type ConnectorKind,
   type DatabaseDraft,
@@ -83,7 +83,7 @@ export function ConnectorDialog({ onClose, onAdded }: { onClose: () => void; onA
 
   const pick = (kind: ConnectorKind) => {
     const next = blankDraft(kind);
-    if (isSocialSite(next.kind)) {
+    if (isSocialDraft(next)) {
       const profile = socialProfileId("conn", next.kind, Math.random().toString(36).slice(2, 10));
       next.value = { ...next.value, profile };
       unsavedProfile.current = { site: next.kind, profile };
@@ -105,7 +105,7 @@ export function ConnectorDialog({ onClose, onAdded }: { onClose: () => void; onA
       clearError(ERROR_KEY);
       // An API connector keeps no log-in: a window opened before switching to it is removed.
       const leftover = unsavedProfile.current;
-      if (leftover && isSocialSite(draft.kind) && (draft.value as SessionDraft).way === "api") {
+      if (leftover && isSocialDraft(draft) && draft.value.way === "api") {
         void forgetSocialLogin(leftover.site, leftover.profile).catch(() => undefined);
       }
       unsavedProfile.current = null;

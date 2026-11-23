@@ -283,6 +283,12 @@ export type ConnectorDraft =
   | { kind: "github"; value: GithubDraft }
   | { kind: SocialSite; value: SessionDraft };
 
+/**
+ * Whether `draft` is a social site's sign-in draft, narrowing the WHOLE draft (its value is a `SessionDraft`). `isSocialSite` on
+ * the kind alone narrows only the kind: with the agent mail draft in the union, the dialog's `value.profile` no longer type-checked.
+ */
+export const isSocialDraft = (draft: ConnectorDraft): draft is { kind: SocialSite; value: SessionDraft } => isSocialSite(draft.kind);
+
 export function blankDraft(kind: ConnectorKind): ConnectorDraft {
   switch (kind) {
     case "database":
