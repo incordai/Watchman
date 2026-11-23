@@ -14,6 +14,7 @@ import {
 } from "../../sessions/data/sessionCaptureSettings";
 import { AgentsPage } from "./AgentsSettings";
 import { ServicesPage } from "./ServicesPage";
+import { DnaPage } from "../../dna/ui/DnaPage";
 import { ProjectSitesPage } from "./ProjectSitesPage";
 import {
   ArrowDownCircle,
@@ -488,10 +489,22 @@ export function SettingsView({
             className="@container/settings min-h-0 flex-1 overflow-y-auto overscroll-none"
           >
             <div className="mx-auto w-full max-w-5xl px-5 py-6 pb-16 @min-[560px]/settings:px-8 @min-[560px]/settings:py-8">
-              <PageHeader
-                title={settingsSectionLabel(section)}
-                description={settingsSectionDescription(section)}
-              />
+              {section === "dna" ? (
+                // DNA shows its own header, and none behind the Pro gate: locked, the page is the Pro message alone.
+                <DnaPage
+                  header={
+                    <PageHeader
+                      title={settingsSectionLabel(section)}
+                      description={settingsSectionDescription(section)}
+                    />
+                  }
+                />
+              ) : (
+                <PageHeader
+                  title={settingsSectionLabel(section)}
+                  description={settingsSectionDescription(section)}
+                />
+              )}
               {section === "general" ? (
                 <GeneralPage onOpenWhatsNew={onOpenWhatsNew} />
               ) : null}

@@ -41,10 +41,13 @@ describe("reading the profile", () => {
     fetchMock.mockImplementation(async () => json(saved));
     const state = await fetchUserProfile();
     expect(String(fetchMock.mock.calls[0][0])).toMatch(/\/v1\/memory\/user\/profile$/);
+    // SPEC CHANGED, 2026-11-23 (the owner's DNA page): the saved state carries the engine's save time, which Settings › DNA
+    // shows beside each field the profile fills.
     expect(state).toEqual({
       status: "saved",
       profile: { name: "Ravi", place: "Pune", country: "India", dob: "", interests: ["chess", "music"], job: "founder" },
       line: LINE,
+      savedAt: 1,
     });
   });
 
@@ -109,7 +112,7 @@ describe("the form", () => {
     expect(init.method).toBe("POST");
     expect(JSON.parse(String(init.body))).toEqual({ name: "Ravi", place: "Pune", interests: ["chess"] });
     expect(heard).toHaveBeenCalled();
-    expect(profileSnapshot()).toMatchObject({ status: "saved", line: LINE });
+    expect(profileSnapshot()).toMatchObject({ status: "saved", line: LINE, savedAt: 1 });
   });
 
   it("says the engine's reason when it refuses", async () => {

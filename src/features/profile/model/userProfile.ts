@@ -41,7 +41,8 @@ export interface UserProfile {
 export type ProfileState =
   | { status: "loading" }
   | { status: "none" }
-  | { status: "saved"; profile: UserProfile; line: string }
+  /** `savedAt`: when the engine last saved it (its `updated_at_ms`), where it says; Settings › DNA shows it beside each field. */
+  | { status: "saved"; profile: UserProfile; line: string; savedAt?: number }
   | { status: "unavailable" };
 
 /** The engine's limits (user_profile.rs), mirrored so the form says what's wrong before saving. */
@@ -63,6 +64,12 @@ function parseProfile(raw: unknown): UserProfile {
   };
 }
 
+/** The engine's save time of a profile it answered with, when it is a real time (an unsaved profile has 0). */
+function savedAt(raw: unknown): { savedAt?: number } {
+  const at = record(raw).updated_at_ms;
+  return typeof at === "number" && Number.isFinite(at) && at > 0 ? { savedAt: at } : {};
+}
+
 async function bodyOf(response: Response): Promise<Record<string, unknown> | null> {
   try {
     return record(JSON.parse(await response.text()));
@@ -82,7 +89,7 @@ export async function fetchUserProfile(): Promise<ProfileState> {
   if (!response.ok) throw new Error(body && typeof body.error === "string" ? body.error : `memory engine answered ${response.status}`);
   const profile = parseProfile(record(body).profile);
   const line = str(record(body).line).trim();
-  return profile.name ? { status: "saved", profile, line } : { status: "none" };
+  return profile.name ? { status: "saved", profile, line, ...savedAt(record(body).profile) } : { status: "none" };
 }
 
 /** Interests as the form takes them: comma-separated, blanks and repeats (any case) dropped. */
@@ -137,7 +144,12 @@ export async function saveUserProfile(p: UserProfile): Promise<ProfileState> {
   });
   const answer = await bodyOf(response);
   if (!response.ok) throw new Error(answer && typeof answer.error === "string" ? answer.error : `memory engine answered ${response.status}`);
-  return { status: "saved", profile: parseProfile(record(answer).profile), line: str(record(answer).line).trim() };
+  return {
+    status: "saved",
+    profile: parseProfile(record(answer).profile),
+    line: str(record(answer).line).trim(),
+    ...savedAt(record(answer).profile),
+  };
 }
 
 /**

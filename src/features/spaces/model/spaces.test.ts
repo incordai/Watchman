@@ -69,6 +69,21 @@ describe("agents", () => {
     expect(bad.agents[0]!.memoryId).toBeUndefined();
   });
 
+  // Settings › DNA shows when an agent's base and instructions were set (the owner, 2026-11-23); fails if a change is not
+  // stamped, an unchanged field is re-stamped, or a stored time is lost on a restart.
+  it("keeps when its base and its instructions were last set", () => {
+    const [s, a] = addAgent(empty, { name: "Inbox", base: "email", instructions: "Be brief." }, 100)!;
+    expect([a.baseAt, a.instructionsAt]).toEqual([100, 100]);
+    const edited = updateAgent(s, a.id, { instructions: "Be brief and kind.", base: "email" }, 200).agents[0]!;
+    expect([edited.baseAt, edited.instructionsAt]).toEqual([100, 200]);
+    const moved = updateAgent({ ...s, agents: [edited] }, a.id, { base: "github", instructions: " Be brief and kind. " }, 300).agents[0]!;
+    expect([moved.baseAt, moved.instructionsAt]).toEqual([300, 200]);
+    const stored = normalizeSpaces(JSON.parse(JSON.stringify({ agents: [moved] }))).agents[0]!;
+    expect([stored.baseAt, stored.instructionsAt]).toEqual([300, 200]);
+    // An agent saved before the times were kept has none: the date is unknown, not its creation.
+    expect(normalizeSpaces({ agents: [{ id: "agent-1", name: "Old", base: "email", createdAt: 5 }] }).agents[0]!.baseAt).toBeUndefined();
+  });
+
   it("ignores a blank rename", () => {
     const [s, a] = addAgent(empty, { name: "Keep", base: "github" })!;
     expect(updateAgent(s, a.id, { name: "   " }).agents[0]!.name).toBe("Keep");

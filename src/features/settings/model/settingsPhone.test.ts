@@ -27,6 +27,8 @@ import {
 // one list in `settings.ts`, read by the menu, search, and `Group`/`Row`.
 
 const DESKTOP_ONLY_SECTIONS = [
+  // Its Agent tab lists the agents kept in the computer window's own storage, which a phone does not share (2026-11-23).
+  "dna",
   "keybindings",
   "phones",
   "permissions",

@@ -45,6 +45,7 @@ export function settingsSurface(): SettingsSurface {
 export type SettingsSectionId =
   | "general"
   | "profile"
+  | "dna"
   | "appearance"
   | "keybindings"
   | "phones"
@@ -112,6 +113,19 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     keywords: "profile name about me you personal country city place birthday date of birth job work interests",
     // Kept by the memory engine, which the phone reaches through the desktop.
     phone: true,
+  },
+  {
+    id: "dna",
+    group: "app",
+    label: "DNA",
+    description:
+      "What Watchman knows about you and about each of your agents, field by field, with where each one came from and when. A lit base pair is a known field.",
+    // Not "skills" (a User DNA field): that word finds the Skills page alone.
+    keywords:
+      "dna user agent helix template traits profile playbook strengths mistakes rules people family friends communication food drink travel hobbies gear driving places nightlife plans goals routines schedule work style tools pro",
+    // The Agent tab lists Watchman's agents, which are kept in the computer window's own storage
+    // (spaces.ts `watchman.spaces.v1`); a phone's browser has its own storage and none of them.
+    phone: false,
   },
   {
     id: "appearance",

@@ -21,6 +21,8 @@ import {
   Wrench,
   type IconComponent,
 } from "../../../shared/ui/icons";
+// The connectors stay still when the person asked for less motion (SMIL does not read the CSS query).
+import { usePrefersReducedMotion } from "../../../shared/hooks/usePrefersReducedMotion";
 import { openInSystemBrowser } from "../../browser/model/browserTabs";
 import { requestAgentTerminal } from "../../terminal/model/openAgentTerminal";
 import {
@@ -73,27 +75,6 @@ const SOFTWARE_ICONS: Record<string, IconComponent> = {
 function runInstall(action: InstallAction) {
   if (action.kind === "terminal") requestAgentTerminal(action.agent);
   else void openInSystemBrowser(action.url).catch(() => undefined);
-}
-
-/** Whether the person asked their system for less motion: the connectors then stay still (SMIL does not read the CSS query). */
-function usePrefersReducedMotion(): boolean {
-  const query = () => {
-    try {
-      return typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
-    } catch {
-      return null;
-    }
-  };
-  const [reduced, setReduced] = useState(() => query()?.matches ?? false);
-  useEffect(() => {
-    const media = query();
-    if (!media) return;
-    const sync = () => setReduced(media.matches);
-    sync();
-    media.addEventListener?.("change", sync);
-    return () => media.removeEventListener?.("change", sync);
-  }, []);
-  return reduced;
 }
 
 /** One packet of data on a connector: it travels along the path once every nine seconds and is seen only on the way. */

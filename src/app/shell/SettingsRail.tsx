@@ -9,6 +9,7 @@ import {
   Bot,
   DashboardSquare,
   Database,
+  Dna,
   Inbox,
   FolderTree,
   Gauge,
@@ -41,6 +42,7 @@ import {
 const SECTION_ICONS: Record<SettingsSectionId, IconComponent> = {
   general: SlidersHorizontal,
   profile: User,
+  dna: Dna,
   appearance: Palette,
   keybindings: Keyboard,
   phones: Smartphone,

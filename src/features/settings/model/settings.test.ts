@@ -677,6 +677,9 @@ describe("settings navigation", () => {
     expect(groups.flatMap((group) => group.sections.map((s) => s.id))).toEqual([
       "general",
       "profile",
+      // SPEC CHANGED, 2026-11-23 (the owner, .incord/plans/dna-page.md): a DNA page, the User DNA and each agent's,
+      // listed after Profile, which fills the User DNA's first fields.
+      "dna",
       "appearance",
       "keybindings",
       "phones",
