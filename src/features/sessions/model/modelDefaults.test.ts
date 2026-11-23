@@ -14,6 +14,7 @@ import {
   type AgentModel,
 } from "./models";
 import { settingsModelPattern } from "./modelWords";
+import { modelsFromCopilotIds } from "../../../integrations/harness/providers/copilot/copilotProtocol";
 import { HARNESSES, type HarnessId } from "./session";
 
 /*
@@ -117,6 +118,24 @@ describe("the default model once the agent's live list is known", () => {
   it("is the live list's first model when the list holds neither a preferred nor the named model", () => {
     setHarnessModels("claude", listed("claude", ["first-model", "second-model"]));
     expect(defaultModelId("claude")).toBe("claude:first-model");
+  });
+});
+
+// The owner, 2026-11-23: Copilot's Auto only when the account lists no named model. A new Copilot session starts on the
+// stronger of Copilot's own named models when the account's live list has it, and on Auto when it has none. Fails if a paid
+// account's session starts on Auto, takes the lighter model, or a free account's session gets a model Copilot refuses.
+describe("a new Copilot session's default", () => {
+  it("is the stronger of Copilot's own named models when the account lists them", () => {
+    setHarnessModels("copilot", modelsFromCopilotIds(["mai-code-2-flash", "gpt-6.2-sol", "mai-code-2"]));
+    expect(defaultModelId("copilot")).toBe("copilot:mai-code-2");
+  });
+
+  it("is Auto when the account lists none of them, before and after its list is read", () => {
+    expect(defaultModelId("copilot")).toBe("copilot:auto");
+    setHarnessModels("copilot", modelsFromCopilotIds(["auto"]));
+    expect(defaultModelId("copilot")).toBe("copilot:auto");
+    setHarnessModels("copilot", modelsFromCopilotIds(["gpt-6.2-sol"]));
+    expect(defaultModelId("copilot")).toBe("copilot:auto");
   });
 });
 

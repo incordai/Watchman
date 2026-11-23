@@ -66,10 +66,12 @@ export const MODELS: AgentModel[] = SEED_MODELS;
  * nothing about it is written in code). An entry `"newest:<family>"` is the newest model of
  * that family in `models` (the provider's live list, or its seed list before that), by the
  * provider's own version ordering (`core/modelNewest.ts`), so a newer release is picked up
- * without an edit; any other entry is a catalogue id the owner pinned. "" for a provider the
- * file names none for, or a family `models` lists none of: its live catalog's first model is
- * the default then (`pickDefaultId`). Called by `defaultModelId`, `pickDefaultId` and
- * `automations/model/builtinSetups.ts` `engineChoice`.
+ * without an edit; when `models` lists none of the family, the provider's
+ * `watchman.default_model_fallbacks` entry (Copilot: its Auto, for an account that lists none of
+ * Copilot's own named models; the owner, 2026-11-23); any other entry is a catalogue id the owner
+ * pinned. "" for a provider the file names none for, or a family `models` lists none of with no
+ * fallback: its live catalog's first model is the default then (`pickDefaultId`). Called by
+ * `defaultModelId`, `pickDefaultId` and `automations/model/builtinSetups.ts` `engineChoice`.
  */
 export function settingsDefaultModelId(
   harness: HarnessId,
@@ -78,7 +80,12 @@ export function settingsDefaultModelId(
   const named: Record<string, unknown> = watchman.default_models;
   const id = named[harness];
   if (typeof id !== "string") return "";
-  return newestFamilyOf(id) === null ? id.trim() : (resolveSpecModel(harness, id, models)?.id ?? "");
+  if (newestFamilyOf(id) === null) return id.trim();
+  const resolved = resolveSpecModel(harness, id, models)?.id;
+  if (resolved) return resolved;
+  const fallbacks: Record<string, unknown> = watchman.default_model_fallbacks;
+  const fallback = fallbacks[harness];
+  return typeof fallback === "string" ? fallback.trim() : "";
 }
 
 /**

@@ -466,7 +466,7 @@
       }
     },
     "default_models": {
-      "$comment": "The catalogue id each agent starts a session on before its live model list says otherwise (src/features/sessions/model/models.ts settingsDefaultModelId; the catalogue ids are those of each provider's own seed list, src/integrations/harness/providers/<name>/<name>Seed.ts, and its live catalogue). The model a person picked still wins. An agent not named here (codex, incode, opencode: their models come only from the agent itself) starts on the first model of its live list. Claude: Sonnet 5.5, the owner's coding default, by its catalogue id because the picker needs one (claude-sonnet-5-5 answered a real call on 2026-11-07). An entry written `newest:<family>` would instead be the newest of that family in the agent's live list; any other string is a catalogue id pinned by the owner.",
+      "$comment": "The catalogue id each agent starts a session on before its live model list says otherwise (src/features/sessions/model/models.ts settingsDefaultModelId; the catalogue ids are those of each provider's own seed list, src/integrations/harness/providers/<name>/<name>Seed.ts, and its live catalogue). The model a person picked still wins. An agent not named here (codex, incode, opencode: their models come only from the agent itself) starts on the first model of its live list. Claude: Sonnet 5.5, the owner's coding default, by its catalogue id because the picker needs one (claude-sonnet-5-5 answered a real call on 2026-11-07). An entry written `newest:<family>` is instead the newest of that family in the agent's live list, and `default_model_fallbacks` names what the agent starts on when its list holds none of the family; any other string is a catalogue id pinned by the owner. Copilot: the stronger of Copilot's own named models (`newest:mai-code`, the owner, 2026-11-23: Auto only when the account lists no named model), else Auto.",
       "claude": "claude:sonnet-5-5",
       "cursor": "cursor:composer-2.5",
       "grok": "grok:grok-4.6",
@@ -474,9 +474,13 @@
       "omp": "omp:default",
       "fx": "fx:zai/glm-5.2-fast",
       "hermes": "hermes:default",
-      "copilot": "copilot:auto",
+      "copilot": "newest:mai-code",
       "antigravity": "antigravity:gemini-3.8-flash-high",
       "local": "local:incord-mini"
+    },
+    "default_model_fallbacks": {
+      "$comment": "The catalogue id an agent starts on when its `default_models` entry is `newest:<family>` and its live list (or its seed list before that) holds none of that family (src/features/sessions/model/models.ts settingsDefaultModelId). Copilot: Auto, for an account that lists none of Copilot's own named models (a free account refuses one by name; the owner, 2026-11-23).",
+      "copilot": "copilot:auto"
     },
     "preferred_models": {
       "$comment": "The native model ids an agent prefers for its default, best first: the first one its live model list holds wins over `default_models` (src/features/sessions/model/models.ts pickDefaultId).",
