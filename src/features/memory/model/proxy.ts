@@ -106,6 +106,13 @@ export const PRD_MAX_CHARS = 24000;
 export interface ProxyConfig {
   briefs: ProxyBrief[];
   /**
+   * What the proxy RUNS ON in each briefed project, by its brief's project, as the engine decides it (`proxy.rs` resolved_for:
+   * the CLI picked last first, that CLI's proxy model from Settings › Agents). Read-only: never sent back on save. Shown by the
+   * Automations list (`AutomationsView.tsx`), so the proxy's row names what runs, like the auditor's (the owner's Mac,
+   * 2026-11-22: it showed Sonnet, a record of that machine). Empty from an older engine.
+   */
+  resolved: Record<string, { agent: string; model: string }>;
+  /**
    * Every other field: the engine's old install-wide decision setup (`mode`,
    * `rules`, `agent`, …) among them. It decides nothing now — each brief
    * carries its own `decision` — and is returned untouched on save.
@@ -159,7 +166,7 @@ const BRIEF_FIELDS = [
   "decision",
 ];
 const DECISION_FIELDS = ["mode", "auto_max_severity", "source", "agent", "model", "effort", "rules"];
-const CONFIG_FIELDS = ["briefs"];
+const CONFIG_FIELDS = ["briefs", "resolved"];
 
 /** The files of the engine's `doc_reads` (one stamp per part, `docs/PRD.md#2`), each named once, in order. */
 export function docsReadOf(value: unknown): string[] {
@@ -239,6 +246,12 @@ export function parseProxyConfig(body: unknown): ProxyConfig {
         extra: rest(b, BRIEF_FIELDS),
       };
     }),
+    resolved: Object.fromEntries(
+      Object.entries(record(c.resolved)).map(([project, raw]) => {
+        const r = record(raw);
+        return [project, { agent: str(r.agent), model: str(r.model) }];
+      }),
+    ),
     extra: rest(c, CONFIG_FIELDS),
   };
 }

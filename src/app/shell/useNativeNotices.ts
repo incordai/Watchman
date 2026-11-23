@@ -13,10 +13,20 @@ import { projectNotices } from "./nativeNoticeContent";
 let revision = 0;
 let queue: Promise<void> = Promise.resolve();
 
+/** A control the overlay cannot type into: the stack stays in the workspace while one shows. */
+const FIELDS = "input:not([type=hidden]), textarea, select, [contenteditable=''], [contenteditable='true']";
+
+/** Whether a card of `stack` shows a field to type in, so the stack must stay where typing works. Exported for tests. */
+export function showsField(stack: ParentNode): boolean {
+  return [...stack.querySelectorAll<HTMLElement>(FIELDS)].some((field) => !field.closest("[hidden]") && !field.hidden);
+}
+
 /**
- * Present dismissible Watchman toasts above the native macOS Browser, keeping the
- * original stack responsible for its timers and actions. Rich decision cards
- * stay in the workspace where their text fields and keyboard flow already work.
+ * Present Watchman's notices above the native macOS Browser, keeping the original stack responsible for its timers and
+ * actions: EVERY card, the decision cards (yes, no, the proxy's cards) as well as the error toasts (the owner's Mac,
+ * 2026-11-22: a card moved the web page aside, every time; their buttons are relayed from the overlay like a toast's).
+ * Only while a card shows a field to type in (an answer in your own words, a PIN, a revision) does the stack stay in the
+ * workspace, where typing works, and the page moves aside for that time (`nativeOverlay.ts` pageRoom).
  * Topic: watchman notices
  */
 export function useNativeNotices(stack: HTMLElement | null) {
@@ -45,7 +55,7 @@ export function useNativeNotices(stack: HTMLElement | null) {
         .some((page) => !page.closest("[inert], [hidden]") && boxesOverlap(rect, page.getBoundingClientRect()));
       // The overlay is the window's own presentation of its stack, so it shows only while the window is in view:
       // out of view, a notice is the popup alone (`noticePlace.ts`), never this beside it.
-      if (!windowInView() || !covered || !cards.length || cards.some((card) => !card.closest('[data-notice-group="error"]'))) {
+      if (!windowInView() || !covered || !cards.length || showsField(stack)) {
         last = "";
         hide();
         return;

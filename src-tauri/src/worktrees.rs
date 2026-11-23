@@ -221,9 +221,37 @@ fn sessions_in(conn: &rusqlite::Connection, path: &Path) -> Result<Vec<(String, 
     Ok(found)
 }
 
+/// WHERE A PROJECT'S WORKTREES GO: INSIDE THE PROJECT, IN ITS `.incord` (the owner, 2026-11-22: "everything is in ./incord,
+/// nowhere else"). They were made beside the project as `<name>-worktrees`, outside every registered folder, so a worker's
+/// writes there belonged to no project: Watchman gave that folder git and a first commit and it became a project of its own
+/// (every Go in it was refused), and the engine registered the folder of projects above it. Inside the project, a worker's
+/// writes land in the project. Kept out of the project's git by [`keep_worktrees_out_of_git`]. Called by `git_worktrees`
+/// (the folder the screens name) and `create` (every worktree: the owner's and an orchestration's workers).
 fn default_root(main: &Path) -> PathBuf {
-    let name = main.file_name().unwrap_or_default().to_string_lossy();
-    main.with_file_name(format!("{name}-worktrees"))
+    main.join(WORKTREES_DIR)
+}
+
+/// The worktrees folder inside a project, relative to it, with `/` (as git's exclude file takes it).
+const WORKTREES_DIR: &str = ".incord/worktrees";
+
+/// Adds `/.incord/worktrees/` to the repository's own exclude file (`.git/info/exclude`, never the project's `.gitignore`),
+/// once, so the worktrees inside the project are never a change git shows, a commit takes, or the engine's code index reads
+/// (it asks git what is ignored, `code_index/ignored.rs`). Called by `create` before the first worktree is added.
+fn keep_worktrees_out_of_git(main: &Path) -> Result<(), String> {
+    let common = git(main, &["rev-parse", "--git-common-dir"])?;
+    let common = PathBuf::from(common.trim());
+    let common = if common.is_absolute() { common } else { main.join(common) };
+    let exclude = common.join("info").join("exclude");
+    let line = format!("/{WORKTREES_DIR}/");
+    let text = std::fs::read_to_string(&exclude).unwrap_or_default();
+    if text.lines().any(|existing| existing.trim() == line) {
+        return Ok(());
+    }
+    if let Some(parent) = exclude.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let sep = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
+    std::fs::write(&exclude, format!("{text}{sep}# Watchman's worktrees, inside the project (worktrees.rs)\n{line}\n")).map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]
@@ -234,14 +262,21 @@ pub fn git_worktrees(cwd: String, store: State<'_, SessionStore>) -> Result<Work
     let (main_path, main_head) = (PathBuf::from(&main.path), main.head.clone());
     {
         let conn = store.lock_conn()?;
-        for tree in &mut worktrees {
-            let found = sessions_in(&conn, Path::new(&tree.path))?;
-            tree.unarchived_session_ids = found
+        let found: Vec<Vec<(String, bool)>> =
+            worktrees.iter().map(|tree| sessions_in(&conn, Path::new(&tree.path))).collect::<Result<_, _>>()?;
+        let paths: Vec<PathBuf> = worktrees.iter().map(|tree| PathBuf::from(&tree.path)).collect();
+        for (i, tree) in worktrees.iter_mut().enumerate() {
+            // A session belongs to the deepest working copy holding it: the worktrees live inside the project
+            // (`default_root`), so the main copy holds a worker's folder too and must not count its sessions.
+            let inner: std::collections::HashSet<&String> = paths
                 .iter()
-                .filter(|(_, archived)| !archived)
-                .map(|(id, _)| id.clone())
+                .enumerate()
+                .filter(|(j, other)| *j != i && *other != &paths[i] && contains_working_dir(&paths[i], other))
+                .flat_map(|(j, _)| found[j].iter().map(|(id, _)| id))
                 .collect();
-            tree.session_ids = found.into_iter().map(|(id, _)| id).collect();
+            let own: Vec<&(String, bool)> = found[i].iter().filter(|(id, _)| !inner.contains(id)).collect();
+            tree.unarchived_session_ids = own.iter().filter(|(_, archived)| !archived).map(|(id, _)| id.clone()).collect();
+            tree.session_ids = own.into_iter().map(|(id, _)| id.clone()).collect();
         }
     }
     for tree in &mut worktrees {
@@ -374,6 +409,7 @@ fn create(root: &Path, branch: &str, base: &str, existing: bool) -> Result<Workt
             &format!("{source}^{{commit}}"),
         ],
     )?;
+    keep_worktrees_out_of_git(Path::new(&main.path))?;
     std::fs::create_dir_all(&parent).map_err(|e| e.to_string())?;
     let path_str = path_to_js(&path);
     if existing {
@@ -1326,6 +1362,22 @@ mod tests {
         )
         .unwrap();
         Repo(dir)
+    }
+
+    /// THE OWNER, 2026-11-22: "every worktree is in the project's ./incord, nowhere else". Fails if a worktree is made outside
+    /// the project, shows as a change in the project's own git, or its exclude line is written twice.
+    #[test]
+    fn a_worktree_is_made_inside_the_projects_incord_and_kept_out_of_its_git() {
+        let repo = repo();
+        let root = repo.0.join("repo");
+        let tree = create(&root, "mc/test", "main", false).unwrap();
+        let inside = root.join(".incord").join("worktrees");
+        assert!(contains_working_dir(&inside, Path::new(&tree.path)), "{} is not in {}", tree.path, inside.display());
+        assert!(!repo.0.join("repo-worktrees").exists(), "nothing beside the project");
+        assert_eq!(git(&root, &["status", "--porcelain", "--untracked-files=all"]).unwrap().trim(), "", "the project's git shows no change");
+        create(&root, "mc/second", "main", false).unwrap();
+        let exclude = std::fs::read_to_string(root.join(".git").join("info").join("exclude")).unwrap();
+        assert_eq!(exclude.lines().filter(|line| line.trim() == "/.incord/worktrees/").count(), 1, "{exclude}");
     }
 
     #[test]

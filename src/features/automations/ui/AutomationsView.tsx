@@ -216,12 +216,16 @@ function AutomationsContent({ cwd, recents }: Pick<Props, "cwd" | "recents">) {
           proxy: {
             projects: proxyProjects(config).map((project) => {
               const decision = decisionFor(config, project);
+              // What the proxy runs on, as the engine decides it (the CLI picked last first), like the auditor's row;
+              // the stored decision only from an older engine that does not say (`proxy.ts` ProxyConfig.resolved).
+              const runs = config.resolved[project];
               return {
                 project,
                 on: proxyOnFor(config, project),
                 trigger: proxyTriggerLabel(decision.mode, decision.autoMaxSeverity),
-                agent: decision.agent,
-                model: decision.model,
+                agent: runs?.agent ?? decision.agent,
+                model: runs?.model ?? decision.model,
+                resolved: runs !== undefined,
               };
             }),
           },

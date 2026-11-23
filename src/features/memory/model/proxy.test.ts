@@ -77,6 +77,15 @@ describe("proxy config", () => {
     expect(proxyConfigBody(parseProxyConfig(response))).toEqual(response);
   });
 
+  // The owner's Mac, 2026-11-22: the proxy's row said Sonnet after a switch to Codex. Fails if what the engine says the proxy
+  // runs on is not read, or is sent back on save as if it were a setting.
+  it("reads what the proxy runs on per project, and never saves it back", () => {
+    const config = parseProxyConfig({ ...response, resolved: { "D:/Projects/app": { agent: "codex", model: "gpt-6.2-sol" } } });
+    expect(config.resolved).toEqual({ "D:/Projects/app": { agent: "codex", model: "gpt-6.2-sol" } });
+    expect(proxyConfigBody(config)).not.toHaveProperty("resolved");
+    expect(parseProxyConfig(response).resolved).toEqual({});
+  });
+
   it("reads the owner-facing fields", () => {
     const config = parseProxyConfig(response);
     expect(config.briefs[0]).toMatchObject({ project: "incode", handoff: true, watchAgent: false });

@@ -223,6 +223,8 @@ export interface EngineProxyProject {
   trigger: string;
   agent: string;
   model: string;
+  /** `agent` and `model` are what the engine says the proxy RUNS ON (its `resolved`), shown over any record of this machine. */
+  resolved?: boolean;
 }
 
 /**
