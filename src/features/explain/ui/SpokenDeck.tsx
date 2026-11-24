@@ -144,7 +144,8 @@ export function SpokenDeck({
   const { starts } = cues[slide.id];
   const part = slide.parts[stage];
   const scene = scenes[slide.id][part.frame];
-  const heading = slide.parts.slice(0, stage + 1).findLast((p) => p.title)?.title ?? slide.title;
+  // The latest part so far that names a heading (ES2020 has no findLast).
+  const heading = slide.parts.slice(0, stage + 1).reduce<string | undefined>((last, p) => p.title || last, undefined) ?? slide.title;
 
   const startVoice = useCallback(() => {
     const a = audio.current;

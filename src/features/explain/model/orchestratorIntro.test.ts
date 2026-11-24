@@ -3,6 +3,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
+// @vitest-environment happy-dom
+
 import { afterEach, describe, expect, it } from "vitest";
 import deck from "../decks/orchestrator.deck.json";
 import cues from "../decks/orchestrator.cues.json";

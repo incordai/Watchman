@@ -48,7 +48,9 @@ export function OrchestratorIntro({ sessionId }: { sessionId: string | undefined
   return (
     <SpokenDeck
       name="watchman-orchestrator"
-      deck={deck as DeckFile}
+      // A JSON import types each drawing step as a loose array, not the [kind, ...args] tuple the player reads; the
+      // file is the website's own deck, copied as it is, so it is taken as a deck through unknown.
+      deck={deck as unknown as DeckFile}
       cues={cues as DeckCues}
       voiceDir={INTRO_VOICE_DIR}
       muted={muted}
