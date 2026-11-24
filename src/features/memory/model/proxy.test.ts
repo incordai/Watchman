@@ -86,6 +86,23 @@ describe("proxy config", () => {
     expect(parseProxyConfig(response).resolved).toEqual({});
   });
 
+  // The owner, 2026-11-23: with Codex picked, the proxy's web research and fact-checks run on Claude (the only agent that can
+  // be kept from reading files), and the row must say so. Fails if the engine's `research` is dropped, if "no agent can run
+  // them" (null) reads as absent, or if an older engine's answer grows a research entry it never sent.
+  it("reads what the proxy's web research runs on, and that no agent can run it", () => {
+    const config = parseProxyConfig({
+      ...response,
+      resolved: {
+        "D:/Projects/app": { agent: "codex", model: "gpt-6.2-sol", research: { agent: "claude", model: "claude-model-a" } },
+        "D:/Projects/solo": { agent: "codex", model: "gpt-6.2-sol", research: null },
+        "D:/Projects/old": { agent: "codex", model: "gpt-6.2-sol" },
+      },
+    });
+    expect(config.resolved["D:/Projects/app"]?.research).toEqual({ agent: "claude", model: "claude-model-a" });
+    expect(config.resolved["D:/Projects/solo"]?.research).toBeNull();
+    expect(config.resolved["D:/Projects/old"]).toEqual({ agent: "codex", model: "gpt-6.2-sol" });
+  });
+
   it("reads the owner-facing fields", () => {
     const config = parseProxyConfig(response);
     expect(config.briefs[0]).toMatchObject({ project: "incode", handoff: true, watchAgent: false });
