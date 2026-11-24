@@ -194,6 +194,21 @@ pub fn memory_engine_show_window(app: tauri::AppHandle) {
     show_main_window(&app);
 }
 
+/// THE OWNER APP'S KEY for the engine's owner-only routes (engine `api/baseline_api.rs`, the owner's import into the
+/// commit gates' starting point): the engine makes it at its start in its credentials folder, `<incord home>/auth/
+/// owner-app.key`, a file the engine's guard keeps every agent from reading. `Err` with why when it is not there yet (the
+/// engine has not started). Asked by `src/features/files/model/ownerImport.ts`.
+#[tauri::command]
+pub fn engine_owner_key() -> Result<String, String> {
+    let file = settings().incord_home.join("auth").join("owner-app.key");
+    let key = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let key = key.trim().to_string();
+    if key.len() < 32 {
+        return Err(format!("{} holds no key", file.display()));
+    }
+    Ok(key)
+}
+
 /// Whether the app may render: every start-up API has answered 200
 /// (`src/app/engineGate.ts`).
 #[tauri::command]

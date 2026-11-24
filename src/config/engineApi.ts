@@ -338,9 +338,10 @@ export const ENGINE_API = {
     /** POST {cwd}: the secret scan of what is staged there → `{files: [..]}`; Watchman's first commit of a project asks it (engine `api/commit_scan_api.rs`). */
     commitScan: "/v1/memory/guard/commit-scan",
     /**
-     * POST {items: [{path, from?}]} (absolute paths): files Watchman brought into a project for the owner mid-session join
-     * every session baseline there, so they never hold an agent's commit → `{sessions, files}`; the local owner's alone
-     * (engine `api/baseline_api.rs`). Asked by `features/files/model/ownerImport.ts`.
+     * POST {items: [{path, from?}]} (absolute paths), header `x-incord-owner-key` (the owner app's key, `engine_owner_key`):
+     * files Watchman brought into a project for the owner join the repository's starting point, so they never hold an
+     * agent's commit → `{files}`; 403 without the key (engine `api/baseline_api.rs`). Asked by
+     * `features/files/model/ownerImport.ts`.
      */
     baselineAdopt: "/v1/memory/guard/baseline/adopt",
   },

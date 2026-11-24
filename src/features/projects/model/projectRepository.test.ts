@@ -12,6 +12,7 @@ vi.mock("@tauri-apps/api/core", () => ({
     invoked.push([command, args]);
     if (command === "project_repo_prepare") return { state: "staged", initialised: true, gitignoreAdded: true, keptOut: [] };
     if (command === "project_repo_commit") return "abc1234";
+    if (command === "engine_owner_key") return "k".repeat(64);
     return undefined;
   }),
   isTauri: () => false,
@@ -20,6 +21,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 vi.mock("../../memory/model/memoryEngine", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../memory/model/memoryEngine")>()),
   engineJson: vi.fn(async () => ({ files: [] })),
+  fetchEngine: vi.fn(async () => new Response(JSON.stringify({ files: 1 }), { status: 200 })),
 }));
 
 import {
@@ -61,6 +63,9 @@ function deps(over: Partial<RepositoryDeps> = {}) {
     unstage: async () => {
       calls.push("unstage");
     },
+    adopt: async (_cwd, allowSecrets) => {
+      calls.push(allowSecrets.length > 0 ? `adopt ${allowSecrets.join(",")}` : "adopt");
+    },
     ask: async () => {
       calls.push("ask");
       return false;
@@ -76,7 +81,7 @@ describe("a folder that becomes a project is made a repository with a first comm
     const d = deps();
     const outcome = await ensureProjectRepository("/work/app", d.all);
     expect(outcome).toEqual({ state: "committed", id: "abc1234", initialised: true, gitignoreAdded: true, keptOut: [] });
-    expect(d.calls).toEqual(["prepare", "scan", "commit"]);
+    expect(d.calls, "what is staged becomes the owner's starting point before the commit").toEqual(["prepare", "scan", "adopt", "commit"]);
   });
 
   // Fails if a `.git` with no commit (the Mac's watchman folder) is not given its first commit, or is told it was initialised.
@@ -84,7 +89,7 @@ describe("a folder that becomes a project is made a repository with a first comm
     const d = deps({ prepare: async () => staged() });
     const outcome = await ensureProjectRepository("/work/watchman", d.all);
     expect(outcome).toMatchObject({ state: "committed", initialised: false });
-    expect(d.calls).toEqual(["scan", "commit"]);
+    expect(d.calls).toEqual(["scan", "adopt", "commit"]);
   });
 
   // Fails if a folder inside another repository is committed or scanned: it is left to that repository.
@@ -110,6 +115,9 @@ describe("a folder that becomes a project is made a repository with a first comm
       },
       unstage: async () => {
         calls.push("unstage");
+      },
+      adopt: async () => {
+        calls.push("adopt");
       },
       ask: async () => {
         calls.push("ask");
@@ -148,7 +156,17 @@ describe("a folder that becomes a project is made a repository with a first comm
     const d = deps({ scan: async () => ["fixtures/sample.env"], ask: async () => true });
     const outcome = await ensureProjectRepository("/work/app", d.all);
     expect(outcome).toMatchObject({ state: "committed", id: "abc1234" });
-    expect(d.calls).toEqual(["prepare", "commit"]);
+    expect(d.calls, "the approved secret file's staged content is let past the engine's hook, nothing else").toEqual(["prepare", "adopt fixtures/sample.env", "commit"]);
+  });
+
+  // The lead, 2026-11-24: the commit passes the engine's pre-commit hook on its merits, never by skipping it. Fails if a commit
+  // is made when the engine did not record what is staged as the owner's (the hook would refuse it), or the staging is left.
+  it("an engine that does not record the files as the owner's makes no commit and says why", async () => {
+    const d = deps({ adopt: async () => Promise.reject(new Error("the memory engine answered 403")) });
+    const outcome = await ensureProjectRepository("/work/app", d.all);
+    expect(outcome).toMatchObject({ state: "failed" });
+    expect((outcome as { message: string }).message).toContain("could not record the files as yours");
+    expect(d.calls).toEqual(["prepare", "scan", "unstage"]);
   });
 
   // THE RUN'S BASELINE (the owner, 2026-11-23, binding: the owner is never asked for routine setup; an imported project left
@@ -169,7 +187,7 @@ describe("a folder that becomes a project is made a repository with a first comm
     const outcome = await ensureProjectRepository("/work/site", d.all, true);
     expect(outcome).toMatchObject({ state: "committed", id: "def5678" });
     expect(seen).toEqual([["prepare", true], ["commit", true]]);
-    expect(d.calls).toEqual(["scan"]);
+    expect(d.calls).toEqual(["scan", "adopt"]);
     expect(repositoryBlocker(outcome), "Go goes on").toBeNull();
   });
 
@@ -195,7 +213,7 @@ describe("a folder that becomes a project is made a repository with a first comm
     const d = deps({ commit: async () => Promise.reject(new Error(why)) });
     const outcome = await ensureProjectRepository("/work/app", d.all);
     expect(outcome).toEqual({ state: "failed", message: why });
-    expect(d.calls).toEqual(["prepare", "scan", "unstage"]);
+    expect(d.calls).toEqual(["prepare", "scan", "adopt", "unstage"]);
     expect(repositoryBlocker(outcome)).toBe(why);
   });
 
@@ -268,7 +286,7 @@ describe("every folder that becomes a project", () => {
   // Fails if adding or opening a project does not make it ready by itself.
   it("is made ready by itself when it is remembered as a project", async () => {
     rememberProject("/Users/me/Projects/new-app");
-    await vi.waitFor(() => expect(invoked.map(([command]) => command)).toEqual(["project_repo_prepare", "project_repo_commit"]));
+    await vi.waitFor(() => expect(invoked.map(([command]) => command)).toEqual(["project_repo_prepare", "engine_owner_key", "project_repo_commit"]));
     expect(invoked[0]![1]).toEqual({ cwd: "/Users/me/Projects/new-app", baseline: false });
   });
 

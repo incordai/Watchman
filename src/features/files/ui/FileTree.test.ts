@@ -34,18 +34,19 @@ const { iconRender, directories, clipboardFiles, copied, adopted, dragDrop } =
     },
   }));
 
-// The engine call that adopts the owner's import into the session baselines (`ownerImport.ts`).
+// The engine call that adopts the owner's import into the repository's starting point (`ownerImport.ts`).
 vi.mock("../../memory/model/memoryEngine", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../memory/model/memoryEngine")>()),
-  engineJson: vi.fn(async (path: string, init?: { json?: { items?: { path: string; from?: string }[] } }) => {
+  fetchEngine: vi.fn(async (path: string, init?: RequestInit) => {
     if (path !== "/v1/memory/guard/baseline/adopt") throw new Error(`Unexpected engine call: ${path}`);
-    adopted.push(...(init?.json?.items ?? []));
-    return { sessions: 1, files: 1 };
+    adopted.push(...(JSON.parse(String(init?.body)) as { items: { path: string; from?: string }[] }).items);
+    return new Response(JSON.stringify({ files: 1 }), { status: 200 });
   }),
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async (command: string, args: Record<string, string>) => {
+    if (command === "engine_owner_key") return "k".repeat(64);
     if (command === "list_dir") return directories.get(args.path) ?? [];
     if (command === "clipboard_file_paths") return [...clipboardFiles];
     if (command === "copy_path") {

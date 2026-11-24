@@ -3,36 +3,75 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
+import { invoke } from "@tauri-apps/api/core";
 import { ENGINE_API } from "../../../config/engineApi";
 import { copyPath, movePath, renamePath } from "../../../platform/tauri/fs";
-import { engineJson } from "../../memory/model/memoryEngine";
+import { appLog } from "../../../shared/appLog";
+import { fetchEngine } from "../../memory/model/memoryEngine";
 
 /*
  * THE OWNER'S IMPORT IS NEVER AN AGENT'S WORK (the owner, 2026-11-23: code imported or copied in never holds a commit).
- * An agent's commit is judged on what changed since its session began (engine `cli/commit_baseline.rs`); a file Watchman
- * brings into a project for the owner while a session runs (files pasted or dropped from elsewhere, a cut and paste, a
- * duplicate or a rename in the file tree) would otherwise be new since that start. Each copy, move and rename Watchman
- * makes goes through here, and the engine is told (`POST /v1/memory/guard/baseline/adopt`), so every session baseline
- * there takes it as the owner left it. A copy or move inside the project keeps its source's start in the engine, so an
- * agent's change in the source stays judged in the copy. An engine that does not answer leaves the import judged, never
- * passed; the call is logged by `engineJson`, and the copy itself stands.
+ * An agent's commit is judged on what changed since the repository's starting point (engine `cli/commit_baseline.rs`); a
+ * file Watchman brings into a project for the owner (files pasted or dropped from elsewhere, a cut and paste, a duplicate
+ * or a rename in the file tree) would otherwise be new since then. Each copy, move and rename Watchman makes goes through
+ * here, and the engine is told (`POST /v1/memory/guard/baseline/adopt`), so the starting point takes it as the owner left
+ * it. A copy or move inside the project keeps its source's start in the engine, so an agent's change in the source stays
+ * judged in the copy. The call carries the owner app's key (`engine_owner_key`): the engine takes an adoption from
+ * Watchman alone, never from an agent's own call. An engine that refuses or does not answer leaves the import judged,
+ * never passed; it is logged, and the copy itself stands.
  */
 
 /** One file or folder brought in: where it is now, and where it came from. */
 export type Brought = { path: string; from?: string };
 
+/** The header the owner app's key travels in (engine `api/baseline_api.rs` OWNER_KEY_HEADER). */
+const OWNER_KEY_HEADER = "x-incord-owner-key";
+
 /**
- * Tells the engine the owner brought `items` in, so the session baselines there take them. Never throws: a refusal or
- * an engine that is down is logged by `engineJson` and the import stays judged. Called by `copyIn`, `moveIn` and
+ * The adopt call itself, with the owner app's key: resolves when the engine took it, rejects with why otherwise (logged).
+ * Called by `adoptIntoBaselines` and `adoptStaged`.
+ */
+async function postAdopt(body: { items: Array<Brought & { staged?: boolean }>; allow_secrets?: string[] }): Promise<void> {
+  const route = ENGINE_API.guard.baselineAdopt;
+  let response: Response;
+  try {
+    const key = await invoke<string>("engine_owner_key");
+    response = await fetchEngine(route, {
+      method: "POST",
+      headers: { "content-type": "application/json", [OWNER_KEY_HEADER]: key },
+      body: JSON.stringify(body),
+    });
+  } catch (error) {
+    const why = error instanceof Error ? error.message : String(error);
+    appLog("engine.unreachable", `POST ${route}: ${why}`);
+    throw new Error(`the memory engine could not be told (${why})`);
+  }
+  if (!response.ok) {
+    const said = (await response.text().catch(() => "")).slice(0, 300);
+    appLog("engine.refused", `POST ${route}: ${response.status} ${said}`);
+    throw new Error(`the memory engine answered ${response.status}${said ? `: ${said}` : ""}`);
+  }
+}
+
+/**
+ * Tells the engine the owner brought `items` in, so the repository's starting point takes them. Never throws: a missing
+ * key, a refusal or an engine that is down is logged and the import stays judged. Called by `copyIn`, `moveIn` and
  * `renameIn`.
  */
 export async function adoptIntoBaselines(items: Brought[]): Promise<void> {
   if (items.length === 0) return;
-  try {
-    await engineJson(ENGINE_API.guard.baselineAdopt, { json: { items } });
-  } catch {
-    // Logged by engineJson (`engine.refused` / `engine.unreachable`): the import stays judged at the next commit.
-  }
+  await postAdopt({ items }).catch(() => undefined);
+}
+
+/**
+ * THE OWNER'S OWN COMMIT PASSES THE ENGINE'S PRE-COMMIT HOOK ON ITS MERITS, never by skipping it: what Watchman staged in
+ * `cwd` (a project's first commit, Go's baseline) becomes the repository's starting point, and the files the owner's (or
+ * the proxy's) answer to the secret card approved (`allowSecrets`) are let past the secret scan with exactly their staged
+ * content (engine `commit_baseline.rs` adopt_index). Rejects with why when the engine did not take it; the commit is then
+ * not made. Called by `projects/model/projectRepository.ts` before its commit.
+ */
+export function adoptStaged(cwd: string, allowSecrets: readonly string[]): Promise<void> {
+  return postAdopt({ items: [{ path: cwd, staged: true }], allow_secrets: [...allowSecrets] });
 }
 
 /**

@@ -262,7 +262,9 @@ fn identity_args(root: &Path) -> Vec<String> {
 
 /// The commit of what [`prepare_in`] staged in `root`: the first commit, or the run's baseline (`baseline`). Its short id,
 /// or what went wrong in words. Made as the project's git user, else git's own, else Watchman ([`identity_args`]).
-/// Called by [`project_repo_commit`]; siblings: [`prepare_in`], [`unstage_in`].
+/// It runs the engine's pre-commit hook like every commit and passes it on its merits: the page made what is staged the
+/// owner's starting point first, with the secret files the card approved (`projectRepository.ts`, engine
+/// `cli/commit_baseline.rs` adopt_index). Called by [`project_repo_commit`]; siblings: [`prepare_in`], [`unstage_in`].
 fn commit_in(root: &Path, baseline: bool) -> Result<String, String> {
     let mut args = identity_args(root);
     // `--allow-empty`: a folder with nothing in it still gets its commit, so a worker's worktree has something to start from.

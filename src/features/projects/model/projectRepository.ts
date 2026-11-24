@@ -6,6 +6,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { ENGINE_API } from "../../../config/engineApi";
 import { isWebClient } from "../../../platform/web/mode";
+import { adoptStaged } from "../../files/model/ownerImport";
 import { engineJson, list, record } from "../../memory/model/memoryEngine";
 import { awaitProxyVerdict, raiseCard } from "../../memory/model/proxyReview";
 import { reportError, reportInfo } from "../../notifications/model/errorNotices";
@@ -58,6 +59,12 @@ export type RepositoryDeps = {
   prepare: (cwd: string, baseline: boolean) => Promise<Prepared>;
   commit: (cwd: string, baseline: boolean) => Promise<string>;
   unstage: (cwd: string) => Promise<void>;
+  /**
+   * What is staged becomes the repository's starting point, as the owner's, with the secret files the card approved: the
+   * engine's pre-commit hook then passes the commit on its merits (`ownerImport.ts` adoptStaged). Rejects when the engine
+   * did not take it.
+   */
+  adopt: (cwd: string, allowSecrets: readonly string[]) => Promise<void>;
   /** The staged files that hold a secret, by the engine's scan. Rejects when the scan could not run. */
   scan: (cwd: string) => Promise<string[]>;
   /** Puts the staged secret `files` to the proxy (the owner only if the proxy cannot decide): true for a yes. */
@@ -97,6 +104,7 @@ const LIVE: RepositoryDeps = {
   prepare: (cwd, baseline) => invoke<Prepared>("project_repo_prepare", { cwd, baseline }),
   commit: (cwd, baseline) => invoke<string>("project_repo_commit", { cwd, baseline }),
   unstage: (cwd) => invoke<void>("project_repo_unstage", { cwd }),
+  adopt: adoptStaged,
   scan: async (cwd) => {
     const body = record(await engineJson(ENGINE_API.guard.commitScan, { json: { cwd } }));
     return list(body.files).filter((file): file is string => typeof file === "string");
@@ -164,6 +172,17 @@ export async function ensureProjectRepository(cwd: string, deps: RepositoryDeps 
   if (secrets.length > 0 && !(await deps.ask(cwd, secrets).catch(() => false))) {
     await deps.unstage(cwd).catch(() => undefined);
     return { state: "refused", files: secrets, message: secretMessage(cwd, secrets) };
+  }
+  // THE COMMIT PASSES THE ENGINE'S PRE-COMMIT HOOK ON ITS MERITS, never by skipping it (the lead, 2026-11-24): what is staged
+  // becomes the owner's starting point, the approved secret files with exactly their staged content.
+  try {
+    await deps.adopt(cwd, secrets);
+  } catch (reason) {
+    await deps.unstage(cwd).catch(() => undefined);
+    return {
+      state: "failed",
+      message: `The first commit of ${folderName(cwd)} was not made, because the memory engine could not record the files as yours (${failure(reason)}). It is tried again when the project is opened.`,
+    };
   }
   try {
     const id = await deps.commit(cwd, !!prepared.baseline);
