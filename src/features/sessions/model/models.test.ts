@@ -29,6 +29,7 @@ import {
   preferredModelSettings,
   resetHarnessModelOverlays,
   resolveModel,
+  engineModelName,
   saveDefaultModel,
   saveLastModelChoice,
   saveLastModelSettings,
@@ -794,5 +795,28 @@ describe("every bundled model resolves to its own native id", () => {
       resetHarnessModelOverlays();
     }
     expect(wrong).toEqual([]);
+  });
+});
+
+/**
+ * A ROW NAMES THE MODEL THE ENGINE RUNS, NEVER ANOTHER (the owner's Mac, 2026-11-25: the proxy ran `gemini-4-hydrogen-high`
+ * and its Automations row said Gemini 4 Neon, the catalog's first model). Fails if an agy id with a level, an id the
+ * catalog lacks, or a Claude family alias is named as any other model.
+ */
+describe("the name of a model the engine runs", () => {
+  afterEach(() => resetHarnessModelOverlays());
+
+  it("is that model: agy's with its level, an unlisted one by its own id, Claude's alias as its family", () => {
+    setHarnessModels("antigravity", [
+      { id: "antigravity:gemini-4-neon", harness: "antigravity" as const, name: "Gemini 4 Neon", nativeId: "gemini-4-neon" },
+      { id: "antigravity:gemini-4-hydrogen", harness: "antigravity" as const, name: "Gemini 4 Hydrogen", nativeId: "gemini-4-hydrogen" },
+    ]);
+    expect(engineModelName("antigravity", "gemini-4-hydrogen-high")).toBe("Gemini 4 Hydrogen (High)");
+    expect(engineModelName("antigravity", "gemini-4-neon")).toBe("Gemini 4 Neon");
+    expect(engineModelName("antigravity", "gemini-5-argon-xhigh")).toBe("Gemini 5 Argon (XHigh)");
+    expect(engineModelName("antigravity", "some-other-model")).toBe("some-other-model");
+    expect(engineModelName("antigravity", "gemini-4-hydrogen-high")).not.toBe(resolveModel("antigravity").name);
+    setHarnessModels("claude", [{ id: "claude:sonnet", harness: "claude" as const, name: "Sonnet", nativeId: "sonnet" }]);
+    expect(engineModelName("claude", "sonnet")).toBe("Sonnet");
   });
 });

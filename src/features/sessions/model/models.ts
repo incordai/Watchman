@@ -20,6 +20,7 @@ import {
   unknownKeyNativeId,
 } from "../../../integrations/harness/core/modelIds";
 import { newestFamilyOf, resolveSpecModel } from "../../../integrations/harness/core/modelNewest";
+import { parseAntigravityModelId } from "../../../integrations/harness/providers/antigravity/antigravityNewest";
 import { SEED_MODELS } from "../../../integrations/harness/core/seedModels";
 
 export type ModelSettingChoice = {
@@ -260,6 +261,40 @@ const bundledById = new Map(MODELS.map((model) => [model.id, model]));
  */
 function lookupModel(id: string): AgentModel | undefined {
   return findModel(id) ?? bundledById.get(id);
+}
+
+/** `high` as `High`, `xhigh` as `XHigh`: a reasoning level as a name shows it. */
+function levelLabel(level: string): string {
+  return level === "xhigh" ? "XHigh" : level.charAt(0).toUpperCase() + level.slice(1);
+}
+
+/**
+ * THE NAME OF A MODEL THE ENGINE SAYS IT RUNS (`id`, its own id), for a row that only shows it: that model and never
+ * another (the owner's Mac, 2026-11-25: the proxy ran `gemini-4-hydrogen-high` and its row said Gemini 4 Neon, because
+ * [`resolveModel`] falls back to the catalog's first model when an id with a level is not listed whole). The listed model
+ * with that id; for agy, the listed model of the same family and version with the level after it; a family alias the
+ * catalog resolves (Claude's `sonnet`); else the id itself, made readable. Called by `AutomationsView.tsx` builtinRows.
+ */
+export function engineModelName(harness: HarnessId, id: string): string {
+  const wanted = id.trim();
+  if (!wanted) return resolveModel(harness).name;
+  const models = modelsFor(harness);
+  const listed = models.find((m) => m.id === wanted || (m.nativeId ?? nativeIdFrom(m.id)) === wanted);
+  if (listed) return listed.name;
+  const agy = harness === "antigravity" ? parseAntigravityModelId(wanted) : null;
+  if (agy) {
+    const same = models.find((m) => {
+      const p = parseAntigravityModelId(m.nativeId ?? nativeIdFrom(m.id));
+      return p !== null && p.level === null && p.family === agy.family && p.version.join(".") === agy.version.join(".");
+    });
+    const name = same?.name ?? `Gemini ${agy.version.join(".")} ${levelLabel(agy.family)}`;
+    return agy.level ? `${name} (${levelLabel(agy.level)})` : name;
+  }
+  const alias = aliasModelFor(harness, nativeIdFrom(wanted));
+  if (alias) return alias.name;
+  // An agent with no catalog yet (Codex before discovery): resolveModel keeps the requested id and names it readably.
+  if (models.length === 0) return resolveModel(harness, wanted).name;
+  return wanted;
 }
 
 export function resolveModel(harness: HarnessId, id?: string): AgentModel {

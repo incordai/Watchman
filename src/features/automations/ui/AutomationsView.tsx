@@ -12,7 +12,7 @@ import { OverlayNav } from "../../../app/shell/TitleBar";
 import { WindowControls } from "../../../app/shell/WindowControls";
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
 import { useTabGroupLogos } from "../../projects/hooks/useTabGroupLogos";
-import { defaultSessionChoice, firstEnabledHarness, modelsFor, preferredModelId, resolveModel } from "../../sessions/model/models";
+import { defaultSessionChoice, engineModelName, firstEnabledHarness, modelsFor, preferredModelId } from "../../sessions/model/models";
 import { projectKey, projectName } from "../../../shared/lib/paths";
 import { IS_MAC } from "../../../platform/tauri/platform";
 import { looksLikeProject, type RecentProject } from "../../projects/model/recents";
@@ -59,7 +59,6 @@ import {
   findBuiltinSetup,
   loadBuiltinSetups,
   mergeEngineSetups,
-  proxyWebLine,
   recordBuiltinSetup,
   setupKey,
   subscribeBuiltinSetups,
@@ -105,11 +104,6 @@ interface BuiltinRow {
   scope: string;
   model: string;
   harness: HarnessId;
-  /**
-   * The proxy only, where its web research and fact-checks do not run where its reviews do (`proxyWebLine`): the line that
-   * says so, and the agent they run on (`null`: no installed agent can run them).
-   */
-  web?: { line: string; harness: HarnessId | null };
 }
 
 /** What a card's switch turns on and off: the proxy or auditor for its own project, or the install-wide title job. */
@@ -124,7 +118,6 @@ const PER_PROJECT_UNSUPPORTED = (what: string) =>
 /** The list's rows for the built-ins created from Watchman, read locally. */
 function builtinRows(setups: readonly BuiltinSetup[]): BuiltinRow[] {
   return setups.map((setup) => {
-    const webLine = proxyWebLine(setup);
     return {
       key: setupKey(setup),
       selection:
@@ -139,9 +132,9 @@ function builtinRows(setups: readonly BuiltinSetup[]): BuiltinRow[] {
       trigger: setup.trigger,
       enabled: setup.enabled,
       scope: builtinScope(setup.kind, setup.project),
-      model: resolveModel(setup.harness, setup.model).name,
+      // The model it runs, by name, never the catalog's default in its place (`models.ts` engineModelName).
+      model: engineModelName(setup.harness, setup.model),
       harness: setup.harness,
-      ...(webLine ? { web: { line: webLine, harness: setup.web?.harness ?? null } } : {}),
     };
   });
 }
@@ -566,12 +559,6 @@ function BuiltinCard({
             <HarnessIcon harness={row.harness} className="size-3.5 shrink-0" />
             <span className="min-w-0 truncate">{row.model}</span>
           </span>
-          {row.web ? (
-            // The proxy's web research and fact-checks run elsewhere (or nowhere): said, with that agent's icon.
-            <span title={row.web.line} aria-label={row.web.line} className="flex shrink-0 items-center text-content/50">
-              {row.web.harness ? <HarnessIcon harness={row.web.harness} className="size-3.5 shrink-0" /> : <span aria-hidden="true">–</span>}
-            </span>
-          ) : null}
         </span>
       </button>
     </div>
