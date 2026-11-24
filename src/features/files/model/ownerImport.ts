@@ -3,11 +3,11 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { invoke } from "@tauri-apps/api/core";
 import { ENGINE_API } from "../../../config/engineApi";
 import { copyPath, movePath, renamePath } from "../../../platform/tauri/fs";
 import { appLog } from "../../../shared/appLog";
 import { fetchEngine } from "../../memory/model/memoryEngine";
+import { ownerAppKeyHeader } from "../../memory/model/ownerAppKey";
 
 /*
  * THE OWNER'S IMPORT IS NEVER AN AGENT'S WORK (the owner, 2026-11-23: code imported or copied in never holds a commit).
@@ -27,9 +27,6 @@ export type Brought = { path: string; from?: string };
 /** One file's exact content as the engine's secret scan read it (engine `api/commit_scan_api.rs`): its path and git blob. */
 export type Scanned = { path: string; blob: string };
 
-/** The header the owner app's key travels in (engine `api/baseline_api.rs` OWNER_KEY_HEADER). */
-const OWNER_KEY_HEADER = "x-incord-owner-key";
-
 /**
  * The adopt call itself, with the owner app's key: resolves with the engine's answer when it took it, rejects with why
  * otherwise (logged). Called by `adoptIntoBaselines` and `adoptStaged`.
@@ -41,10 +38,9 @@ async function postAdopt(body: {
   const route = ENGINE_API.guard.baselineAdopt;
   let response: Response;
   try {
-    const key = await invoke<string>("engine_owner_key");
     response = await fetchEngine(route, {
       method: "POST",
-      headers: { "content-type": "application/json", [OWNER_KEY_HEADER]: key },
+      headers: { "content-type": "application/json", ...(await ownerAppKeyHeader()) },
       body: JSON.stringify(body),
     });
   } catch (error) {
