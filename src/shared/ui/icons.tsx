@@ -90,6 +90,7 @@ import Menu01Icon from "@hugeicons/core-free-icons/Menu01Icon";
 import Notification01Icon from "@hugeicons/core-free-icons/Notification01Icon";
 import NotificationOff01Icon from "@hugeicons/core-free-icons/NotificationOff01Icon";
 import KeyboardIcon from "@hugeicons/core-free-icons/KeyboardIcon";
+import Key01Icon from "@hugeicons/core-free-icons/Key01Icon";
 import LayoutAlignRightIcon from "@hugeicons/core-free-icons/LayoutAlignRightIcon";
 import LayoutBottomIcon from "@hugeicons/core-free-icons/LayoutBottomIcon";
 import LayoutTopIcon from "@hugeicons/core-free-icons/LayoutTopIcon";
@@ -287,6 +288,8 @@ export const Camera = wrap(Camera01Icon, "Camera");
 export const Menu = wrap(Menu01Icon, "Menu");
 export const BellOff = wrap(NotificationOff01Icon, "BellOff");
 export const Keyboard = wrap(KeyboardIcon, "Keyboard");
+/** A project's secrets (Settings › Secrets). */
+export const Key = wrap(Key01Icon, "Key");
 export const ListBullet = wrap(LeftToRightListBulletIcon, "ListBullet");
 export const ListEnd = wrap(ListEndIcon, "ListEnd");
 export const ListFilter = wrap(FilterIcon, "ListFilter");

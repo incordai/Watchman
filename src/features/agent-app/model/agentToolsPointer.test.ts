@@ -41,7 +41,9 @@ function fixture() {
     tabOf: vi.fn((named: string | undefined) => named ?? "shown-tab"),
   };
   const openBrowser = vi.fn(async (): Promise<string | null> => "new-tab");
-  const host = { openBrowser, wait: vi.fn(async () => {}), browser } as unknown as AgentToolsHost;
+  // The project has no secrets here: every answer passes as it is (`agentTools.ts` reply).
+  const redact = async (_cwd: string, answer: unknown) => answer;
+  const host = { openBrowser, wait: vi.fn(async () => {}), browser, redact } as unknown as AgentToolsHost;
   return { source, host, browser, openBrowser };
 }
 

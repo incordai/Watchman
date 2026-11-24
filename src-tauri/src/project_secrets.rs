@@ -320,7 +320,9 @@ pub(crate) fn inject(store: &dyn Store, cmd: &mut std::process::Command, root: &
     found
 }
 
-/// [`inject`] for a terminal's command (`pty.rs`).
+/// [`inject`] for a Windows terminal's command (`pty.rs` spawn_windows, through portable-pty, a Windows-only dependency).
+/// A macOS or Linux terminal is a plain `std::process::Command` and goes through [`inject_project`] (`pty.rs` spawn_unix).
+#[cfg(windows)]
 fn inject_pty(store: &dyn Store, cmd: &mut portable_pty::CommandBuilder, root: &Path) -> Vec<(String, String)> {
     let found = values(store, root);
     for (name, value) in &found {
@@ -337,7 +339,8 @@ pub(crate) fn inject_project(cmd: &mut std::process::Command, root: &Path) {
     share_soon(root, found);
 }
 
-/// [`inject_project`] for a terminal's command (`pty.rs`).
+/// [`inject_project`] for a Windows terminal's command (`pty.rs` spawn_windows).
+#[cfg(windows)]
 pub(crate) fn inject_project_pty(cmd: &mut portable_pty::CommandBuilder, root: &Path) {
     let found = inject_pty(&Keychain, cmd, root);
     share_soon(root, found);
