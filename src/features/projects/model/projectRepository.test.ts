@@ -65,6 +65,17 @@ function deps(over: Partial<RepositoryDeps> = {}) {
       calls.push("ask");
       return false;
     },
+    scanFound: async () => {
+      calls.push("scanFound");
+      return [];
+    },
+    hideFound: async (_cwd, found) => {
+      calls.push("hideFound");
+      return found.map((f) => ({ ...f, name: null, left: "not hidden in this test" }));
+    },
+    unstageFiles: async () => {
+      calls.push("unstageFiles");
+    },
     ...over,
   };
   return { all, calls };
@@ -170,6 +181,46 @@ describe("a folder that becomes a project is made a repository with a first comm
     expect(outcome).toMatchObject({ state: "committed", id: "def5678" });
     expect(seen).toEqual([["prepare", true], ["commit", true]]);
     expect(d.calls).toEqual(["scan"]);
+    expect(repositoryBlocker(outcome), "Go goes on").toBeNull();
+  });
+
+  // The owner, 2026-11-23: a secret is a fix, never a block. Before Go, each secret line the scan found is moved into the
+  // project's secret store BEFORE the baseline commit (the code then reads it from the environment), so the key never
+  // enters git history; the files are staged again and scanned again, and nobody is asked. Fails if the baseline commits a
+  // key, asks anyone, or blocks Go.
+  it("before Go, a secret the scan finds is hidden before the baseline commit, with no one asked", async () => {
+    let scans = 0;
+    const d = deps({
+      prepare: async () => staged({ baseline: true }),
+      scan: async () => (scans++ === 0 ? ["src/config.js"] : []),
+      scanFound: async () => [{ file: "src/config.js", line: 1 }],
+      hideFound: async (_cwd, found) => found.map((f) => ({ ...f, name: "API_KEY", left: null })),
+    });
+    const outcome = await ensureProjectRepository("/work/site", d.all, true);
+    expect(outcome).toMatchObject({ state: "committed", hidden: ["src/config.js:1"] });
+    expect(d.calls).toEqual(["commit"]);
+    expect(scans, "scanned again after hiding").toBe(2);
+    expect(repositoryBlocker(outcome), "Go goes on").toBeNull();
+  });
+
+  // What cannot be hidden (a YAML config) is the one thing put to the proxy (the owner only if it cannot decide); a no
+  // leaves THOSE files out of the baseline, commits the rest, and Go goes on: the intake lists them for the run. Fails if a
+  // no blocks Go, or leaves out more than the files that hold the secret.
+  it("before Go, a secret that cannot be hidden is put to the proxy once; a no leaves only its file out and Go goes on", async () => {
+    const left: string[][] = [];
+    const d = deps({
+      prepare: async () => staged({ baseline: true }),
+      scan: async () => ["app.yaml"],
+      scanFound: async () => [{ file: "app.yaml", line: 1 }],
+      unstageFiles: async (_cwd, files) => {
+        left.push([...files]);
+      },
+    });
+    const outcome = await ensureProjectRepository("/work/site", d.all, true);
+    expect(outcome).toMatchObject({ state: "committed", secretsLeftOut: ["app.yaml"] });
+    expect(left).toEqual([["app.yaml"]]);
+    expect(d.calls.filter((c) => c === "ask")).toHaveLength(1);
+    expect(d.calls).not.toContain("unstage");
     expect(repositoryBlocker(outcome), "Go goes on").toBeNull();
   });
 

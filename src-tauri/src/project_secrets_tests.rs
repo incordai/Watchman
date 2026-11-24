@@ -1,0 +1,165 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
+//! A PROJECT'S SECRETS ARE USED, NEVER SEEN (the owner, 2026-11-23): a key hidden by the tool is gone from the code, which
+//! reads it from the environment; a command Watchman starts in the project gets it there; and no answer an agent can get
+//! holds the value. The store is an in-memory one; the project is a real git repository in a temporary folder.
+
+use super::*;
+
+const KEY: &str = "sk-live-4f9a8b7c6d5e4f3a2b1c9d8e";
+
+/// A fresh folder of its own under the OS temp dir, removed when dropped.
+struct Folder(std::path::PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("watchman-secrets-{name}-{}-{}", std::process::id(), uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn git(dir: &std::path::Path, args: &[&str]) {
+    let out = std::process::Command::new("git").arg("-C").arg(dir).args(["-c", "user.name=Test", "-c", "user.email=test@localhost"]).args(args).output().unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// An imported project with a key hard-coded in a committed config file.
+fn project() -> Folder {
+    let folder = Folder::new("project");
+    let root = &folder.0;
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("src/config.js"), format!("const API_KEY = \"{KEY}\";\nmodule.exports = {{ API_KEY }};\n")).unwrap();
+    git(root, &["init", "-q", "-b", "main"]);
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-q", "-m", "imported"]);
+    folder
+}
+
+/// Every text an agent can be handed about the project's secrets, joined: the tool's answer, the list, the index file, the
+/// code, the example file and the ignore file.
+fn everything(root: &std::path::Path, answers: &[String]) -> String {
+    let read = |p: &str| std::fs::read_to_string(root.join(p)).unwrap_or_default();
+    [answers.join("\n"), read("src/config.js"), read(".env.example"), read(".gitignore"), read(INDEX_FILE)].join("\n")
+}
+
+/// THE WHOLE TOOL ON AN IMPORTED PROJECT: `secret.hide` moves the key into the store, the code reads `process.env.API_KEY`,
+/// `.env.example` names it with no value, `.gitignore` holds the env files, the key is said to be in git history (rotate
+/// it); `secret.list` names it; and the value is in no answer, file or list. Fails if the value is left anywhere an agent
+/// reads, or the code does not read the environment.
+#[test]
+fn a_hidden_key_is_gone_from_the_code_and_in_no_answer() {
+    let folder = project();
+    let root = &folder.0;
+    let store = MemoryStore::default();
+    let hidden = hide(&store, root, "src/config.js", 1).expect("the key is hidden");
+    assert_eq!((hidden.name.as_str(), hidden.kind.as_str(), hidden.rotate), ("API_KEY", "api_key", true), "{hidden:?}");
+    let code = std::fs::read_to_string(root.join("src/config.js")).unwrap();
+    assert!(code.starts_with("const API_KEY = process.env.API_KEY;"), "{code}");
+    assert!(std::fs::read_to_string(root.join(".env.example")).unwrap().lines().any(|l| l == "API_KEY="));
+    let ignore = std::fs::read_to_string(root.join(".gitignore")).unwrap();
+    assert!(ignore.lines().any(|l| l == ".env") && ignore.lines().any(|l| l == ".env.local"), "{ignore}");
+    assert_eq!(store.get(root, "API_KEY").unwrap().as_deref(), Some(KEY), "the store holds the value");
+
+    let listed = list(root);
+    assert_eq!(listed.iter().map(|s| (s.name.as_str(), s.kind.as_str())).collect::<Vec<_>>(), [("API_KEY", "api_key")]);
+    let answers = [serde_json::to_string(&hidden).unwrap(), serde_json::to_string(&listed).unwrap()];
+    let all = everything(root, &answers);
+    assert!(!all.contains(KEY) && !all.contains("sk-live"), "the value is where an agent reads: {all}");
+
+    // Hiding again finds nothing to hide on that line, and says so.
+    assert!(hide(&store, root, "src/config.js", 1).unwrap_err().contains("no secret"), "the line holds no value now");
+}
+
+/// A COMMAND WATCHMAN STARTS IN THE PROJECT GETS THE SECRET IN ITS ENVIRONMENT, by name, and what it prints is redacted for
+/// the value before anyone sees it. Fails if the command does not get it, or the value reaches the output an agent reads.
+#[test]
+fn a_command_in_the_project_gets_the_secret_and_its_output_is_redacted() {
+    let folder = project();
+    let root = &folder.0;
+    let store = MemoryStore::default();
+    hide(&store, root, "src/config.js", 1).unwrap();
+    let mut cmd = if cfg!(windows) {
+        let mut c = std::process::Command::new("cmd");
+        c.args(["/C", "echo %API_KEY%"]);
+        c
+    } else {
+        let mut c = std::process::Command::new("sh");
+        c.args(["-c", "echo \"$API_KEY\""]);
+        c
+    };
+    cmd.current_dir(root);
+    inject(&store, &mut cmd, root);
+    let out = cmd.output().unwrap();
+    let printed = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(printed.contains(KEY), "the command got the secret in its environment: {printed}");
+    let seen = redact(&store, root, &printed);
+    assert!(!seen.contains(KEY) && seen.contains("[secret:API_KEY]"), "{seen}");
+}
+
+/// EACH STACK READS THE ENVIRONMENT ITS OWN WAY, and a file that cannot is refused, never half-rewritten: the line keeps its
+/// value and the owner decides. Fails if a stack's line is wrong, a refused line is changed, or a value is too short to hide.
+#[test]
+fn each_stack_reads_the_environment_its_own_way() {
+    let cases = [
+        ("app.ts", "export const apiKey = 'abc123def456';", "export const apiKey = process.env.API_KEY;", "API_KEY"),
+        ("client.ts", "const apiKey: string = \"abc123def456\";", "const apiKey: string = process.env.API_KEY;", "API_KEY"),
+        ("settings.py", "DB_PASSWORD = \"hunter2hunter2\"", "DB_PASSWORD = os.environ[\"DB_PASSWORD\"]", "DB_PASSWORD"),
+        ("config.rb", "API_TOKEN = 'tok_123456789'", "API_TOKEN = ENV[\"API_TOKEN\"]", "API_TOKEN"),
+        ("index.php", "$client_secret = \"cs_live_abcdef\";", "$client_secret = getenv('CLIENT_SECRET');", "CLIENT_SECRET"),
+        ("deploy.sh", "export DEPLOY_TOKEN=abc123def456", "export DEPLOY_TOKEN=\"${DEPLOY_TOKEN}\"", "DEPLOY_TOKEN"),
+    ];
+    for (file, line, want, name) in cases {
+        let got = rewrite(file, line).unwrap_or_else(|e| panic!("{file}: {e}"));
+        assert_eq!((got.line.as_str(), got.name.as_str()), (want, name), "{file}");
+        assert!(!got.line.contains(&got.value), "{file}: the value is left in the line");
+    }
+    assert!(rewrite("settings.yaml", "api_key: abc123def456").is_err(), "a file that cannot read the environment is refused");
+    assert!(rewrite("app.js", "const token = 'abc';").is_err(), "a value too short to be a secret is not one");
+    assert_eq!(rewrite(".env", "DB_PASSWORD=hunter2hunter2").unwrap().line, "", "an env file's line is moved out whole");
+    assert_eq!(secret_name("apiKey"), "API_KEY");
+    assert_eq!(secret_name("client_secret"), "CLIENT_SECRET");
+}
+
+/// THE BASELINE HIDES WHAT THE SCAN FOUND BEFORE IT COMMITS (the owner, 2026-11-23: a secret is a fix, never a block): two
+/// secrets of one Python file are both hidden, `import os` added once and every line still right; a line in a file that
+/// cannot read the environment is left, said, and unchanged. Fails if a line number goes stale, a value stays in the code,
+/// or a left line is touched.
+#[test]
+fn the_baseline_hides_every_found_line_and_leaves_what_it_cannot() {
+    let folder = Folder::new("baseline");
+    let root = &folder.0;
+    std::fs::write(root.join("settings.py"), "DEBUG = True\nDB_PASSWORD = \"hunter2hunter2\"\nNAME = \"shop\"\nAPI_TOKEN = 'tok_123456789'\n").unwrap();
+    std::fs::write(root.join("app.yaml"), "api_key: abc123def456\n").unwrap();
+    git(root, &["init", "-q", "-b", "main"]);
+    let found = [("settings.py", 2), ("settings.py", 4), ("app.yaml", 1)].map(|(file, line)| FoundLine { file: file.into(), line, name: None, left: None });
+    let store = MemoryStore::default();
+    let done = hide_found(&store, root, &found);
+    let named: Vec<(&str, usize, Option<&str>)> = done.iter().map(|f| (f.file.as_str(), f.line, f.name.as_deref())).collect();
+    assert_eq!(named, [("app.yaml", 1, None), ("settings.py", 4, Some("API_TOKEN")), ("settings.py", 2, Some("DB_PASSWORD"))]);
+    assert!(done[0].left.as_deref().is_some_and(|why| why.contains("cannot read the environment")), "{done:?}");
+    let py = std::fs::read_to_string(root.join("settings.py")).unwrap();
+    assert_eq!(py, "import os\nDEBUG = True\nDB_PASSWORD = os.environ[\"DB_PASSWORD\"]\nNAME = \"shop\"\nAPI_TOKEN = os.environ[\"API_TOKEN\"]\n");
+    assert_eq!(std::fs::read_to_string(root.join("app.yaml")).unwrap(), "api_key: abc123def456\n", "a left line is unchanged");
+    assert_eq!(store.get(root, "API_TOKEN").unwrap().as_deref(), Some("tok_123456789"));
+    assert_eq!(store.get(root, "DB_PASSWORD").unwrap().as_deref(), Some("hunter2hunter2"));
+}
+
+/// REDACTION KNOWS EXACTLY THE STORED VALUES: each is replaced by its name wherever it appears; text without one is left as
+/// it is. Fails if a value survives or other text is changed.
+#[test]
+fn redaction_replaces_each_stored_value_by_its_name() {
+    let values = vec![("API_KEY".to_string(), KEY.to_string()), ("DB_PASSWORD".to_string(), "hunter2hunter2".to_string())];
+    let text = format!("connecting with {KEY} and hunter2hunter2, twice: {KEY}");
+    assert_eq!(redact_values(&text, &values), "connecting with [secret:API_KEY] and [secret:DB_PASSWORD], twice: [secret:API_KEY]");
+    assert_eq!(redact_values("nothing secret here", &values), "nothing secret here");
+}

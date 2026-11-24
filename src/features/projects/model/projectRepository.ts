@@ -29,6 +29,10 @@ import { looksLikeProject, onProjectRemembered } from "./recents";
  * owner sees only when the proxy cannot decide (`raiseCard`, source forward): a yes commits, anything else undoes the staging
  * and tells the owner which file in plain words. No one is ever told to type a command. The git work is
  * `src-tauri/src/project_repo.rs`; the scan is `POST /v1/memory/guard/commit-scan`.
+ * BEFORE GO A SECRET IS A FIX, NEVER A BLOCK (the owner, 2026-11-23): each secret line the scan found is moved into the
+ * project's secret store first (`project_secrets.rs` hide_found: the code then reads it from the environment), so the key
+ * never enters git history; only one that cannot be moved is put to the proxy, and a no leaves just its files out of the
+ * baseline, where the run's intake lists them. Go goes on.
  */
 
 /** What `project_repo_prepare` answers (`project_repo.rs` `Prepared`). */
@@ -47,7 +51,8 @@ export type RepositoryOutcome =
   /** Not Watchman's to make a repository in: it is inside another one, holds other checkouts (a worktrees folder, a folder of
    * projects: `project_repo.rs` holds_checkouts), or is not a folder. */
   | { state: "left-alone"; why: "inside-repo" | "holds-repositories" | "not-a-folder" }
-  | { state: "committed"; id: string; initialised: boolean; gitignoreAdded: boolean; keptOut: string[] }
+  /** `hidden`: the `file:line` secrets moved into the store before a baseline; `secretsLeftOut`: the files left out of it. */
+  | { state: "committed"; id: string; initialised: boolean; gitignoreAdded: boolean; keptOut: string[]; hidden?: string[]; secretsLeftOut?: string[] }
   /** The engine's secret scan found a secret: no commit was made, the staging was undone. */
   | { state: "refused"; files: string[]; message: string }
   | { state: "failed"; message: string };
@@ -62,7 +67,18 @@ export type RepositoryDeps = {
   scan: (cwd: string) => Promise<string[]>;
   /** Puts the staged secret `files` to the proxy (the owner only if the proxy cannot decide): true for a yes. */
   ask: (cwd: string, files: readonly string[]) => Promise<boolean>;
+  /** The secret lines the engine's scan found in what is staged (its `found`); none when it names no line. */
+  scanFound: (cwd: string) => Promise<FoundSecret[]>;
+  /** Moves each found line's secret into the project's store (`project_secrets_hide_found`); each line's outcome. */
+  hideFound: (cwd: string, found: readonly FoundSecret[]) => Promise<HiddenFound[]>;
+  /** Unstages just these files, so they stay out of the commit. */
+  unstageFiles: (cwd: string, files: readonly string[]) => Promise<void>;
 };
+
+/** A secret line the scan found. */
+export type FoundSecret = { file: string; line: number };
+/** What became of one: its name in the store, or why it was left. */
+export type HiddenFound = FoundSecret & { name: string | null; left: string | null };
 
 /** How long a card about a secret in the commit is waited on before the commit is left undone, to be tried at the next Go. */
 const SECRET_CARD_WAIT_MS = 30 * 60_000;
@@ -79,7 +95,8 @@ async function askAboutSecret(cwd: string, files: readonly string[]): Promise<bo
       `project: ${cwd}`,
       `Watchman is committing the project's files as they are (its first commit, or the baseline before an orchestration run).`,
       `The secret scan found what looks like a real key, password or token in: ${files.join(", ")}.`,
-      "Approve to commit these files as they are. Deny to leave the commit undone; the files stay as they are.",
+      "These secrets could not be moved into the project's secret store by themselves (a file that cannot read the environment).",
+      "Approve to commit these files as they are. Deny to leave them out of the commit: before an orchestration run the rest is committed and the run goes on, with these files on its list of issues; a first commit is left undone. The files stay as they are.",
     ].join("\n"),
     project: cwd,
     own: false,
@@ -102,6 +119,15 @@ const LIVE: RepositoryDeps = {
     return list(body.files).filter((file): file is string => typeof file === "string");
   },
   ask: askAboutSecret,
+  scanFound: async (cwd) => {
+    const body = record(await engineJson(ENGINE_API.guard.commitScan, { json: { cwd } }));
+    return list(body.found)
+      .map((raw) => record(raw))
+      .filter((f) => typeof f.file === "string" && Number.isInteger(f.line))
+      .map((f) => ({ file: f.file as string, line: f.line as number }));
+  },
+  hideFound: (cwd, found) => invoke<HiddenFound[]>("project_secrets_hide_found", { cwd, found }),
+  unstageFiles: (cwd, files) => invoke<void>("project_repo_unstage_files", { cwd, files }),
 };
 
 /** The most files named in a message. */
@@ -160,14 +186,50 @@ export async function ensureProjectRepository(cwd: string, deps: RepositoryDeps 
       message: `The first commit of ${folderName(cwd)} was not made, because the check for secrets could not run (${failure(reason)}). It is tried again when the project is opened.`,
     };
   }
-  // A real secret is put to the proxy first, the owner only when it cannot decide; only a yes commits it.
+  // Before Go a secret is a fix, never a block: each line found is moved into the project's store first, then the files are
+  // staged and scanned again, so the baseline never holds the key.
+  const hidden: string[] = [];
+  if (secrets.length > 0 && baseline) {
+    const found = await deps.scanFound(cwd).catch(() => []);
+    const done = found.length > 0 ? await deps.hideFound(cwd, found).catch(() => []) : [];
+    hidden.push(...done.filter((f) => f.name).map((f) => `${f.file}:${f.line}`));
+    if (hidden.length > 0) {
+      try {
+        await deps.prepare(cwd, true);
+        secrets = await deps.scan(cwd);
+      } catch (reason) {
+        await deps.unstage(cwd).catch(() => undefined);
+        return { state: "failed", message: `The baseline of ${folderName(cwd)} was not made, because the check for secrets could not run again (${failure(reason)}). It is tried again at the next Go.` };
+      }
+    }
+  }
+  // A real secret is put to the proxy first, the owner only when it cannot decide; only a yes commits it. Before Go a no leaves
+  // just those files out of the baseline, and the run's intake lists them; for a first commit it leaves the commit undone.
+  let secretsLeftOut: string[] = [];
   if (secrets.length > 0 && !(await deps.ask(cwd, secrets).catch(() => false))) {
-    await deps.unstage(cwd).catch(() => undefined);
-    return { state: "refused", files: secrets, message: secretMessage(cwd, secrets) };
+    if (!baseline) {
+      await deps.unstage(cwd).catch(() => undefined);
+      return { state: "refused", files: secrets, message: secretMessage(cwd, secrets) };
+    }
+    try {
+      await deps.unstageFiles(cwd, secrets);
+    } catch (reason) {
+      await deps.unstage(cwd).catch(() => undefined);
+      return { state: "failed", message: `The baseline of ${folderName(cwd)} was not made: the files holding a secret could not be left out (${failure(reason)}).` };
+    }
+    secretsLeftOut = secrets;
   }
   try {
     const id = await deps.commit(cwd, !!prepared.baseline);
-    return { state: "committed", id, initialised: prepared.initialised, gitignoreAdded: prepared.gitignoreAdded, keptOut: prepared.keptOut };
+    return {
+      state: "committed",
+      id,
+      initialised: prepared.initialised,
+      gitignoreAdded: prepared.gitignoreAdded,
+      keptOut: prepared.keptOut,
+      ...(hidden.length > 0 ? { hidden } : {}),
+      ...(secretsLeftOut.length > 0 ? { secretsLeftOut } : {}),
+    };
   } catch (reason) {
     await deps.unstage(cwd).catch(() => undefined);
     return { state: "failed", message: failure(reason) };

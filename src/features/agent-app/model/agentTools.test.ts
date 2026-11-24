@@ -95,6 +95,14 @@ function fixture(terminals: AgentTerminal[] = []) {
       wait: vi.fn(async () => ({ found: false as const })),
       remove: vi.fn(async () => {}),
     },
+    secrets: {
+      hide: vi.fn(async () => {
+        throw new Error("no secret is assigned on that line");
+      }),
+      list: vi.fn(async () => []),
+    },
+    // The project has no secrets here: every answer passes as it is.
+    redact: vi.fn(async (_cwd: string, answer: unknown) => answer),
     // Typing pauses pass at once; the owner's 2-minute timeout never fires
     // unless a test says so.
     wait: vi.fn((ms: number) =>
@@ -130,10 +138,14 @@ describe("agent tools", () => {
   // email.delete are new, so twenty-nine (`control_cli.rs` lists them too).
   // SPEC CHANGED 2026-11-22 (the owner: agents may read the owner's addresses where allowed, and reply only as a draft the
   // owner sends): email.read and email.draft_reply are new, so thirty-one. There is no send tool.
-  it("names the same thirty-one actions as the CLI", () => {
+  // SPEC CHANGED 2026-11-23 (the owner: agents use a project's secrets but never see them): secret.hide and secret.list are
+  // new, so thirty-three (`control_cli.rs` lists them too). There is no tool that gives a value.
+  it("names the same thirty-three actions as the CLI", () => {
     expect([...AGENT_TOOL_ACTIONS].sort()).toEqual(
       [
         "research",
+        "secret.hide",
+        "secret.list",
         "email.new",
         "email.wait",
         "email.delete",
@@ -168,6 +180,38 @@ describe("agent tools", () => {
     );
     expect(isAgentToolAction("terminal.send")).toBe(true);
     expect(isAgentToolAction("sessions.start")).toBe(false);
+  });
+
+  // The owner, 2026-11-23: an agent USES a project's secrets but never SEES them. secret.hide moves one out of the code
+  // and answers its name and kind, and says to rotate a key in git history; secret.list answers names only. Fails if a
+  // tool's answer could carry a value, or the history case is not said.
+  it("hides a secret by its file and line and answers its name, never its value", async () => {
+    const { source, host } = fixture();
+    const hide = vi.fn(async () => ({ name: "API_KEY", kind: "api_key", file: "src/config.js", line: 1, rotate: true }));
+    const list = vi.fn(async () => [{ name: "API_KEY", kind: "api_key", file: "src/config.js", line: 1 }]);
+    host.secrets = { hide, list };
+    const hidden = (await handleAgentTool(source, "secret.hide", { file: "src/config.js", line: 1 }, host)) as Record<string, unknown>;
+    expect(hide).toHaveBeenCalledWith("/tmp/project", "src/config.js", 1);
+    expect(hidden).toMatchObject({ name: "API_KEY", kind: "api_key", rotate: true });
+    expect(String(hidden.next)).toContain("rotate this key");
+    expect(Object.keys(hidden)).not.toContain("value");
+    const listed = (await handleAgentTool(source, "secret.list", {}, host)) as { secrets: unknown[] };
+    expect(listed.secrets).toEqual([{ name: "API_KEY", kind: "api_key", file: "src/config.js", line: 1 }]);
+    await expect(handleAgentTool(source, "secret.hide", { file: "src/config.js", line: 0 }, host)).rejects.toThrow(/line/);
+  });
+
+  // Every answer an agent gets passes through the project's redaction (`project_secrets.rs` redact), so a value a program
+  // printed never reaches the agent. Fails if an answer skips it.
+  it("redacts every answer for the project's secrets before the agent gets it", async () => {
+    const { source, host } = fixture([mine]);
+    host.read = vi.fn(async () => "connecting with sk-live-4f9a8b7c6d5e4f3a2b1c9d8e\n$ ");
+    host.redact = vi.fn(async (cwd: string, answer: unknown) => {
+      expect(cwd).toBe("/tmp/project");
+      return JSON.parse(JSON.stringify(answer).split("sk-live-4f9a8b7c6d5e4f3a2b1c9d8e").join("[secret:API_KEY]"));
+    });
+    const read = (await handleAgentTool(source, "terminal.read", { id: "t-mine" }, host)) as { output: string };
+    expect(read.output).toContain("[secret:API_KEY]");
+    expect(read.output).not.toContain("sk-live");
   });
 
   // The live test, 2026-11-18: one agent built a milestone with several parts alone. The agent can now ask for

@@ -122,10 +122,14 @@ const APP_ACTIONS: [&str; 13] = [
 /// terminal or run as administrator first passes the memory engine's guard
 /// (`agent_tools.rs`). Every agent is told about them by that file's
 /// `watchmanToolsInstructions`, sent from `src/app/App.tsx` submitSession.
-pub const TOOL_ACTIONS: [&str; 31] = [
+pub const TOOL_ACTIONS: [&str; 33] = [
     // Research for a coding agent (`agentResearch.ts`, served by the memory
     // engine): library comparison, current versions and licences.
     "research",
+    // A project's secrets: moved out of the code into the OS credential store and named; used through the environment, never
+    // seen (`project_secrets.rs`; the owner, 2026-11-23). No tool gives a value.
+    "secret.hide",
+    "secret.list",
     // An email inbox for a login or auth test: a Mailpit on this machine for the owner's own app, or a
     // real internet address (`agent_email`, `agentTools.ts`; the owner, 2026-11-22).
     "email.new",
@@ -425,6 +429,26 @@ Email, for a login or auth test — every Watchman agent, during its turn:
                   from. NOTHING IS SENT: the owner sees the draft as a card and
                   sends, edits or discards it. Answers "waiting for the owner"
                   and the card's id. There is no way for you to send mail.
+
+A project's secrets (passwords, API keys, tokens) — you USE them, never SEE them:
+  secret.hide    {"file":"src/config.js","line":12}
+                  Move the secret on that line out of the code: its value goes
+                  into the project's secret store (the system's credential
+                  store), the line reads it from the environment the stack's
+                  own way (process.env.NAME, os.environ["NAME"], ENV["NAME"],
+                  getenv('NAME'), "${NAME}"; an env file's line is moved out
+                  whole), .env.example names it with no value and .gitignore
+                  holds .env and .env.local. Answers its "name", "kind" and
+                  "rotate": true when it is in git history (say "rotate this
+                  key" in your report; hiding it does not remove it there).
+                  A file that cannot read the environment (a YAML or JSON
+                  config) is refused and left as it is: report it.
+  secret.list    {}  The project's secrets: "name", "kind" and where each is
+                  read. Never a value: no tool gives one.
+                  Every command Watchman starts in the project (your terminal,
+                  a test, a build, a dev server) gets each secret in its
+                  environment by name. Never print one (echo, printenv, env,
+                  cat .env): what you see of a value is redacted.
 
 In a thread enabled by /operator:
   models.list    {}  Available providers, models, settings and permission modes.
@@ -817,8 +841,14 @@ fn validate_tool(action: &str, input: &Value) -> Result<(), String> {
         "email.delete" => (&["id"], &[]),
         "email.read" => (&["address"], &["id"]),
         "email.draft_reply" => (&["from", "to", "subject", "body"], &[]),
+        // `line` is a number, checked below.
+        "secret.hide" => (&["file"], &["line"]),
+        "secret.list" => (&[], &[]),
         _ => return Err(format!("Unknown action: {action}")),
     };
+    if action == "secret.hide" && !object.get("line").and_then(Value::as_u64).is_some_and(|n| n >= 1) {
+        return Err("secret.hide needs line, the line's number (1 for the first)".into());
+    }
     if let Some(unknown) = object
         .keys()
         .find(|key| !required.contains(&key.as_str()) && !optional.contains(&key.as_str()))

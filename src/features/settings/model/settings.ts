@@ -63,6 +63,7 @@ export type SettingsSectionId =
   | "account"
   | "services"
   | "project-sites"
+  | "project-secrets"
   | "connectors"
   | "companies"
   | "team"
@@ -321,6 +322,16 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     keywords:
       "project sites site website link run start dev server localhost phone wifi wi-fi qr code lan network preview",
     // The sites run on this computer, in its terminals; a phone only sees the link.
+    phone: false,
+  },
+  {
+    id: "project-secrets",
+    group: "workspace",
+    label: "Secrets",
+    description:
+      "Each project's passwords, API keys and tokens, kept in your system's credential store. Commands Watchman starts in the project get them as environment variables; agents use them and never see a value.",
+    keywords: "secrets secret password passwords api key keys token tokens env environment variable credential keychain vault hide",
+    // The values are in this computer's credential store.
     phone: false,
   },
   {

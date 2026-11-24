@@ -16,6 +16,7 @@ import { AgentsPage } from "./AgentsSettings";
 import { ServicesPage } from "./ServicesPage";
 import { DnaPage } from "../../dna/ui/DnaPage";
 import { ProjectSitesPage } from "./ProjectSitesPage";
+import { ProjectSecretsPage } from "./ProjectSecretsPage";
 import {
   ArrowDownCircle,
   ImagePlus,
@@ -521,6 +522,7 @@ export function SettingsView({
               {section === "agents" ? <AgentsPage /> : null}
               {section === "services" ? <ServicesPage /> : null}
               {section === "project-sites" ? <ProjectSitesPage /> : null}
+              {section === "project-secrets" ? <ProjectSecretsPage /> : null}
               {section === "chat" ? <ChatPage /> : null}
               {section === "chat" ? (
                 <BrowserSnapshotSettings cwd={cwd} recents={recents} card={BrowserSnapshotCard} />

@@ -186,16 +186,23 @@ async fn access(app: &AppHandle, github_id: Option<&str>, x_id: Option<&str>) ->
 
 /// Sends `body` to the engine; an error names the status or the kind of failure, never the body.
 fn post(body: &Map<String, Value>) -> Result<(), String> {
-    let url = format!("{}{KEYS_PATH}", crate::runtime::engine::default_origin());
+    post_secret_body(KEYS_PATH, &Value::Object(body.clone()), "research's keys")
+}
+
+/// Sends a body holding secrets to the engine at `path`, with the engine's key; an error names `what`, the status or the
+/// kind of failure, never the body. The one way Watchman hands the engine a secret: research's keys ([`post`]) and a
+/// project's secrets for the engine's redaction (`project_secrets.rs` sync_engine).
+pub(crate) fn post_secret_body(path: &str, body: &Value, what: &str) -> Result<(), String> {
+    let url = format!("{}{path}", crate::runtime::engine::default_origin());
     let request = ureq::post(&url)
         .timeout(POST_TIMEOUT)
         .set("content-type", "application/json");
     match crate::runtime::engine::with_key(request, crate::runtime::engine::engine_key())
-        .send_string(&Value::Object(body.clone()).to_string())
+        .send_string(&body.to_string())
     {
         Ok(_) => Ok(()),
         Err(ureq::Error::Status(status, _)) => Err(format!(
-            "the memory engine refused research's keys ({status})"
+            "the memory engine refused {what} ({status})"
         )),
         Err(ureq::Error::Transport(t)) => {
             Err(format!("couldn't reach the memory engine ({})", t.kind()))

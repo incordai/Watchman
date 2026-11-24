@@ -67,6 +67,7 @@ mod pi_usage;
 mod project_logo;
 mod project_places;
 mod project_repo;
+mod project_secrets;
 mod provider_keys;
 mod provider_session_transfer;
 mod lan;
@@ -726,6 +727,12 @@ pub fn run() {
             provider_keys::provider_keys_status,
             provider_keys::provider_key_set,
             provider_keys::provider_key_delete,
+            project_secrets::project_secret_hide,
+            project_secrets::project_secrets_list,
+            project_secrets::project_secrets_redact,
+            project_secrets::project_secrets_hide_found,
+            project_secrets::project_secret_set,
+            project_secrets::project_secret_delete,
             fs::git_branches,
             fs::git_checkout,
             fs::git_create_branch,
@@ -736,6 +743,7 @@ pub fn run() {
             project_repo::project_repo_prepare,
             project_repo::project_repo_commit,
             project_repo::project_repo_unstage,
+            project_repo::project_repo_unstage_files,
             worktree_setup::worktree_setup_config,
             worktree_setup::worktree_setup_approve,
             worktree_setup::worktree_setup_run,

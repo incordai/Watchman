@@ -560,6 +560,9 @@ fn spawn_windows(
     for (key, value) in &program.env {
         cmd.env(key, value);
     }
+    // The project's secrets, by name, for what runs in this terminal; what it prints is redacted before an agent reads it
+    // (`project_secrets.rs`, `terminal.read`).
+    crate::project_secrets::inject_project_pty(&mut cmd, &crate::project_secrets::project_root(&workdir));
 
     let mut child = crate::windows::spawn_pty(pair.slave.as_ref(), cmd)
         .map_err(|err| format!("Failed to start {shell}: {err}"))?;

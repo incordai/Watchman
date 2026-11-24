@@ -68,7 +68,7 @@ import {
   type AgentTerminal,
   type ShellState,
 } from "../../features/agent-app/model/agentTools";
-import type { BrowserRead, BrowserShot, BrowserTab, PointerAnswer, Watched } from "../../features/agent-app/model/agentTools";
+import type { BrowserRead, BrowserShot, BrowserTab, HiddenSecret, PointerAnswer, ProjectSecret, Watched } from "../../features/agent-app/model/agentTools";
 import { emailHost } from "../../features/agent-app/model/agentEmail";
 import { newProjectHost, type NewProjectAsk } from "../model/newProjectHost";
 import { defaultResearchDeps, runResearch } from "../../features/chat/model/research/agentResearch";
@@ -926,6 +926,16 @@ export function useOrchestrationHost(input: OrchestrationHostInput) {
               // This machine's reader and the settings as they are now; keys stay in Rust.
               research: async (request) => runResearch(request, await defaultResearchDeps()),
               email: emailHost,
+              // A project's secrets: values stay in Rust and the OS credential store (`project_secrets.rs`).
+              secrets: {
+                hide: (cwd, file, line) => invoke<HiddenSecret>("project_secret_hide", { cwd, file, line }),
+                list: (cwd) => invoke<ProjectSecret[]>("project_secrets_list", { cwd }),
+              },
+              // Redacted in Rust, which alone holds the values: the answer goes there as text and comes back without them.
+              redact: async (cwd, answer) =>
+                answer === undefined
+                  ? answer
+                  : JSON.parse(await invoke<string>("project_secrets_redact", { cwd, text: JSON.stringify(answer) })),
               wait: (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
             })
           : handleAgentApp(

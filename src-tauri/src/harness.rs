@@ -3301,6 +3301,11 @@ pub(crate) fn prepare_child(cmd: &mut Command, command: &str) {
     if let name @ ("incode" | "fx" | "grok") = command_basename(command) {
         crate::provider_keys::apply(cmd, name);
     }
+    // The project's secrets, by name, so its tests, builds and servers run; the agent never sees a value
+    // (`project_secrets.rs`). The project is the one the command runs in.
+    if let Some(dir) = cmd.get_current_dir().map(std::path::Path::to_path_buf) {
+        crate::project_secrets::inject_project(cmd, &crate::project_secrets::project_root(&dir));
+    }
     isolate_child(cmd);
 }
 
