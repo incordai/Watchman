@@ -163,3 +163,40 @@ fn redaction_replaces_each_stored_value_by_its_name() {
     assert_eq!(redact_values(&text, &values), "connecting with [secret:API_KEY] and [secret:DB_PASSWORD], twice: [secret:API_KEY]");
     assert_eq!(redact_values("nothing secret here", &values), "nothing secret here");
 }
+
+/// AN ENCODED VALUE IS REDACTED TOO: a command that prints a secret as base64 (alone, or inside a longer encoding such as an
+/// HTTP Basic header at each byte offset), URL-safe base64, hex in either case or percent-encoded shows only its name. Fails
+/// if any of those forms, or more than two characters of one, survives.
+#[test]
+fn an_encoded_value_is_redacted_too() {
+    use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+    use base64::Engine;
+    let value = "p@ss/w0rd+key?=xyz";
+    let values = vec![("DB_PASSWORD".to_string(), value.to_string())];
+    let hex: String = value.bytes().map(|b| format!("{b:02x}")).collect();
+    // Each printed text, and how many of its characters are a prefix's own (not the value's).
+    let mut printed = vec![(STANDARD.encode(value), 0), (URL_SAFE_NO_PAD.encode(value), 0), (hex.clone(), 0), (hex.to_ascii_uppercase(), 0), ("p%40ss%2Fw0rd%2Bkey%3F%3Dxyz".to_string(), 0)];
+    for prefix in ["u", "us", "user:"] {
+        printed.push((STANDARD.encode(format!("{prefix}{value}")), (prefix.len() * 8).div_ceil(6)));
+    }
+    for (text, own) in printed {
+        let seen = redact_values(&format!("Authorization: Basic {text}"), &values);
+        assert!(seen.contains("[secret:DB_PASSWORD]"), "{text} -> {seen}");
+        let left = seen.trim_start_matches("Authorization: Basic ").replace("[secret:DB_PASSWORD]", "");
+        // At most the character mixing the prefix's bits with the value's at each end, beyond the prefix's own.
+        assert!(left.trim_end_matches('=').len() <= own + 2, "more than the edges of {text} survives: {seen}");
+    }
+}
+
+/// NO PROJECT SECRET IN AN AGENT CLI'S ENVIRONMENT (the owner, 2026-11-23: used, never seen): the agent's own shell inherits
+/// it and prints straight to the model, past every redaction, so `harness.rs` prepare_child, which prepares every agent CLI,
+/// hands it none. Read from the source, since the OS credential store is not one a test may fill. Fails if prepare_child
+/// injects a project's secrets again.
+#[test]
+fn an_agent_cli_gets_no_project_secret() {
+    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/harness.rs")).unwrap();
+    let start = source.find("pub(crate) fn prepare_child(").expect("prepare_child is in harness.rs");
+    // Its body ends at the first closing brace in the first column (a checkout may end lines with CR LF).
+    let body = &source[start..start + source[start..].find("\n}").expect("its body ends")];
+    assert!(!body.contains("project_secrets::inject"), "prepare_child injects the project's secrets into an agent CLI:\n{body}");
+}

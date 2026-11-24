@@ -3301,11 +3301,9 @@ pub(crate) fn prepare_child(cmd: &mut Command, command: &str) {
     if let name @ ("incode" | "fx" | "grok") = command_basename(command) {
         crate::provider_keys::apply(cmd, name);
     }
-    // The project's secrets, by name, so its tests, builds and servers run; the agent never sees a value
-    // (`project_secrets.rs`). The project is the one the command runs in.
-    if let Some(dir) = cmd.get_current_dir().map(std::path::Path::to_path_buf) {
-        crate::project_secrets::inject_project(cmd, &crate::project_secrets::project_root(&dir));
-    }
+    // NO PROJECT SECRET IN AN AGENT CLI'S ENVIRONMENT (the owner, 2026-11-23: an agent uses a secret, never sees it): its
+    // own shell inherits this environment and prints straight to the model, past Watchman's redaction. Secrets reach only
+    // the Watchman terminal (`pty.rs`), whose output an agent reads redacted (`project_secrets.rs`).
     isolate_child(cmd);
 }
 

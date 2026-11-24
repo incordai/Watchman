@@ -445,10 +445,11 @@ A project's secrets (passwords, API keys, tokens) — you USE them, never SEE th
                   config) is refused and left as it is: report it.
   secret.list    {}  The project's secrets: "name", "kind" and where each is
                   read. Never a value: no tool gives one.
-                  Every command Watchman starts in the project (your terminal,
-                  a test, a build, a dev server) gets each secret in its
-                  environment by name. Never print one (echo, printenv, env,
-                  cat .env): what you see of a value is redacted.
+                  Your Watchman terminal in the project gets each secret in
+                  its environment by name; your own shell does not. Run what
+                  needs a secret (a test, a build, a dev server) in your
+                  Watchman terminal. Never print one (echo, printenv, env,
+                  cat .env): what you read of a value there is redacted.
 
 In a thread enabled by /operator:
   models.list    {}  Available providers, models, settings and permission modes.

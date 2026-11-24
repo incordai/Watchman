@@ -10,13 +10,14 @@
 //! way ([`rewrite`]); `.env.example` names it with no value, and `.gitignore` holds the env files.
 //!
 //! WHAT AN AGENT GETS: the name, the kind and where it is read ([`list`], `secret.list`), never a value. No tool answers
-//! one. A command Watchman starts in the project gets every secret in its environment by name, at that moment ([`inject`]:
-//! a session, a worker, a terminal), and what Watchman shows of its output is redacted for the exact values ([`redact`]).
+//! one. The Watchman terminal in the project gets every secret in its environment by name, at that moment ([`inject`],
+//! `pty.rs`), and what Watchman shows of its output is redacted for each value in every form a command prints it ([`redact`]).
+//! An agent CLI's own environment gets none (`harness.rs` prepare_child): its shell prints straight to the model.
 //! The owner sees and sets the values in Settings › Secrets ([`project_secret_set`]); the UI is told only whether one is set.
 //!
 //! The names live in the project's `.incord/secrets.json` ([`INDEX_FILE`]): no value, so it may be committed, and the
 //! engine's guard reads it to refuse a command that would print one. Called by `agentTools.ts` (`secret.hide`,
-//! `secret.list`), `harness.rs` prepare_child and `pty.rs` (the environment), Settings (`settingsSecrets.ts`).
+//! `secret.list`), `pty.rs` (the environment), Settings (`settingsSecrets.ts`).
 
 use std::path::{Path, PathBuf};
 
@@ -63,8 +64,19 @@ pub(crate) trait Store {
 
 /// The project's key in the store: a hash of its MAIN checkout's root as the file system names it, so a worker's git worktree
 /// and the main checkout share one project's secrets (git's common dir is the main checkout's `.git`); a folder that is no
-/// repository is its own project.
+/// repository is its own project. Worked out once per folder: every terminal and every redaction asks it.
 fn project_key(root: &Path) -> String {
+    static KEYS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<PathBuf, String>>> = std::sync::LazyLock::new(Default::default);
+    if let Some(key) = KEYS.lock().unwrap_or_else(|e| e.into_inner()).get(root) {
+        return key.clone();
+    }
+    let key = key_of(root);
+    KEYS.lock().unwrap_or_else(|e| e.into_inner()).insert(root.to_path_buf(), key.clone());
+    key
+}
+
+/// [`project_key`] worked out: git's common dir, canonical, lower-cased, hashed.
+fn key_of(root: &Path) -> String {
     use sha2::{Digest, Sha256};
     let common = std::process::Command::new("git").arg("-C").arg(root).args(["rev-parse", "--path-format=absolute", "--git-common-dir"]).output();
     let main = match common {
@@ -268,8 +280,9 @@ fn committed(root: &Path, file: &str, number: usize) -> bool {
 
 /// `secret.hide {file, line}`: the secret on line `number` (1-based) of `file` (relative to `root`) moved into `store`, the
 /// line rewritten to read it ([`rewrite`]; a Python file gets `import os` when it has none), the name in `.env.example` with no
-/// value, `.env` and `.env.local` in `.gitignore`, the name in the index. The store is written FIRST: a value is never lost
-/// from the code before it is kept. Answers no value. `Err` says why nothing changed.
+/// value, `.env` and `.env.local` in `.gitignore`, the name in the index. The store is written FIRST and the index next: a
+/// value is never lost from the code before it is kept, and the code never reads a name nothing injects. Answers no value.
+/// `Err` says why the code was not changed.
 pub(crate) fn hide(store: &dyn Store, root: &Path, file: &str, number: usize) -> Result<Hidden, String> {
     let rel = file.replace('\\', "/");
     if rel.split('/').any(|p| p == "..") || Path::new(&rel).is_absolute() {
@@ -284,9 +297,14 @@ pub(crate) fn hide(store: &dyn Store, root: &Path, file: &str, number: usize) ->
     let done = rewrite(&rel, raw.trim_end_matches(['\r', '\n']))?;
     let rotate = committed(root, &rel, number);
     store.set(root, &done.name, &done.value)?;
+    let needs_os = rel.ends_with(".py") && !text.lines().any(|l| l.trim() == "import os");
+    let line = if needs_os { number + 1 } else { number };
+    let mut index = list(root);
+    index.retain(|s| s.name != done.name);
+    index.push(Secret { name: done.name.clone(), kind: done.kind.clone(), file: rel.clone(), line });
+    write_index(root, &index)?;
     let mut out: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
     out[at] = if done.line.is_empty() { String::new() } else { format!("{}{ending}", done.line) };
-    let needs_os = rel.ends_with(".py") && !text.lines().any(|l| l.trim() == "import os");
     let mut new_text = out.concat();
     if needs_os {
         new_text = format!("import os\n{new_text}");
@@ -296,11 +314,6 @@ pub(crate) fn hide(store: &dyn Store, root: &Path, file: &str, number: usize) ->
     for ignored in [".env", ".env.local"] {
         ensure_line(&root.join(".gitignore"), ignored)?;
     }
-    let line = if needs_os { number + 1 } else { number };
-    let mut index = list(root);
-    index.retain(|s| s.name != done.name);
-    index.push(Secret { name: done.name.clone(), kind: done.kind.clone(), file: rel.clone(), line });
-    write_index(root, &index)?;
     Ok(Hidden { name: done.name, kind: done.kind, file: rel, line, rotate })
 }
 
@@ -310,39 +323,35 @@ fn values(store: &dyn Store, root: &Path) -> Vec<(String, String)> {
     list(root).into_iter().filter_map(|s| store.get(root, &s.name).ok().flatten().map(|v| (s.name, v))).collect()
 }
 
+/// Each of the project's secrets handed to `set` as (name, value), for a command's environment. Answers what it set, for
+/// [`share_soon`]. One loop for both kinds of command: a `std::process::Command` and a Windows terminal's portable-pty one.
+fn inject_with(store: &dyn Store, root: &Path, mut set: impl FnMut(&str, &str)) -> Vec<(String, String)> {
+    let found = values(store, root);
+    for (name, value) in &found {
+        set(name, value);
+    }
+    found
+}
+
 /// A command Watchman starts in the project at `root` gets each of its secrets as an environment variable, by name, set now.
-/// Answers what it set, for [`share_soon`].
 pub(crate) fn inject(store: &dyn Store, cmd: &mut std::process::Command, root: &Path) -> Vec<(String, String)> {
-    let found = values(store, root);
-    for (name, value) in &found {
+    inject_with(store, root, |name, value| {
         cmd.env(name, value);
-    }
-    found
+    })
 }
 
-/// [`inject`] for a Windows terminal's command (`pty.rs` spawn_windows, through portable-pty, a Windows-only dependency).
-/// A macOS or Linux terminal is a plain `std::process::Command` and goes through [`inject_project`] (`pty.rs` spawn_unix).
-#[cfg(windows)]
-fn inject_pty(store: &dyn Store, cmd: &mut portable_pty::CommandBuilder, root: &Path) -> Vec<(String, String)> {
-    let found = values(store, root);
-    for (name, value) in &found {
-        cmd.env(name, value);
-    }
-    found
-}
-
-/// The app's own: [`inject`] from the OS credential store, and the engine told the values (at most every [`RESYNC`], off
-/// this thread) so it redacts what that command's output puts in front of an agent or into memory. Called by `harness.rs`
-/// prepare_child.
+/// The app's own for a macOS or Linux terminal (`pty.rs` spawn_unix): [`inject`] from the OS credential store, and the engine
+/// told the values (at most every [`RESYNC`], off this thread) so it redacts what the terminal's output puts in front of an
+/// agent or into memory.
 pub(crate) fn inject_project(cmd: &mut std::process::Command, root: &Path) {
     let found = inject(&Keychain, cmd, root);
     share_soon(root, found);
 }
 
-/// [`inject_project`] for a Windows terminal's command (`pty.rs` spawn_windows).
+/// [`inject_project`] for a Windows terminal's command (`pty.rs` spawn_windows, through portable-pty, a Windows-only dependency).
 #[cfg(windows)]
 pub(crate) fn inject_project_pty(cmd: &mut portable_pty::CommandBuilder, root: &Path) {
-    let found = inject_pty(&Keychain, cmd, root);
+    let found = inject_with(&Keychain, root, |name, value| cmd.env(name, value));
     share_soon(root, found);
 }
 
@@ -394,12 +403,44 @@ fn share_now(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// `text` with each of `values` replaced by `[secret:<NAME>]`. Pure.
+/// EVERY FORM A COMMAND PRINTS A VALUE IN, so encoding it does not read it past [`redact`]: as it is; base64, standard and
+/// URL-safe, at each of the three byte offsets it can sit at inside a longer encoding (only the characters made of the
+/// value's own bits, never those mixed with a neighbour's); hex in both cases; percent-encoded. Longest first, so a form is
+/// replaced whole before a shorter one could cut it. Pure.
+fn printed_forms(value: &str) -> Vec<String> {
+    use base64::engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD};
+    use base64::Engine;
+    let bytes = value.as_bytes();
+    let mut forms = vec![value.to_string()];
+    for engine in [&STANDARD_NO_PAD, &URL_SAFE_NO_PAD] {
+        for offset in 0..3usize {
+            let mut shifted = vec![0u8; offset];
+            shifted.extend_from_slice(bytes);
+            let text = engine.encode(&shifted);
+            // Character i holds bits 6i..6i+6: its own only from the first past the offset's bits to the last whole one.
+            let (start, end) = ((offset * 8).div_ceil(6), shifted.len() * 8 / 6);
+            if end >= start + MIN_VALUE {
+                forms.push(text[start..end].to_string());
+            }
+        }
+    }
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    forms.push(hex.to_ascii_uppercase());
+    forms.push(hex);
+    forms.push(bytes.iter().map(|&b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect());
+    forms.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+    forms.dedup();
+    forms
+}
+
+/// `text` with each of `values`, in every form a command prints it ([`printed_forms`]), replaced by `[secret:<NAME>]`. Pure.
 pub(crate) fn redact_values(text: &str, values: &[(String, String)]) -> String {
     let mut out = text.to_string();
     for (name, value) in values.iter().filter(|(_, v)| v.len() >= MIN_VALUE) {
-        if out.contains(value.as_str()) {
-            out = out.replace(value.as_str(), &format!("[secret:{name}]"));
+        for form in printed_forms(value) {
+            if out.contains(form.as_str()) {
+                out = out.replace(form.as_str(), &format!("[secret:{name}]"));
+            }
         }
     }
     out
@@ -547,6 +588,8 @@ pub async fn project_secret_set(cwd: String, name: String, value: String) -> Res
 /// Settings › Secrets: the owner removes a secret, its value and its name.
 #[tauri::command]
 pub async fn project_secret_delete(cwd: String, name: String) -> Result<(), String> {
+    // The name as `project_secret_set` saved it, however it is written here.
+    let name = secret_name(&name);
     tauri::async_runtime::spawn_blocking(move || {
         let root = project_root(Path::new(&cwd));
         Keychain.delete(&root, &name)?;
