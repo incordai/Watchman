@@ -11,7 +11,7 @@ import { ENGINE_API } from "../../../config/engineApi";
 import { MEMORY_ENGINE_ORIGIN, record } from "../../memory/model/memoryEngine";
 import { fetchPendingCards, type OwnerCard } from "../../memory/model/ownerConsole";
 import { cardKind, cardMove, expiresIn, pastDeadline, timeLeftShare } from "../../memory/model/decisionCards";
-import { fetchProxyConfig, proxyDecides, proxyWatches, type ProxyConfig } from "../../memory/model/proxy";
+import { fetchProxyConfig, proxyWatches, type ProxyConfig } from "../../memory/model/proxy";
 import { raisedByWatchman } from "../../memory/model/proxyReview";
 import { readCardAloud, readNotificationAloud } from "../../voice/model/notificationSpeech";
 import { allowsProjectNotification, type NotificationSubject } from "../model/notificationPreferences";
@@ -110,9 +110,10 @@ export function IncordCardToasts({
       .catch(() => undefined);
   }, []);
   const watching = (card: OwnerCard) => proxyWatches(proxy, card.project);
-  // A card the proxy decides and has not handed over yet is the proxy's alone: the owner hears of it only once it is theirs
-  // (`proxy.ts` proxyDecides; the owner's Mac, 2026-11-23: the owner answered such cards before the proxy could).
-  const heldForProxy = (card: OwnerCard) => cardMove(card, watching(card)) === "proxy" && proxyDecides(proxy, card.project);
+  // A card the engine holds for the proxy is the proxy's alone until it hands it over: exactly the engine's held cards,
+  // never a guess from the proxy's settings here (`OwnerCard.held`; the owner's Mac, 2026-11-23: the owner answered such
+  // cards before the proxy could; the review of proxy-first, 2026-11-24: the guess hid cards the engine had announced).
+  const heldForProxy = (card: OwnerCard) => card.held;
   // Which Watchman session a card is from, when it is one: shown on it, and its title opens that chat.
   const originOf = (card: OwnerCard) => {
     const from = onOpenSession ? cardOrigin(card, sessions) : undefined;

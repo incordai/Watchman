@@ -140,17 +140,25 @@ describe("decision cards over the app", () => {
   });
 
   // The owner's Mac, 2026-11-23: a worker's guard cards were on the owner's screen while the proxy (deciding there) was still
-  // reviewing them, the owner answered first, and the proxy's verdict was recorded, not applied. Fails if a card the proxy
-  // will decide is put before the owner before it hands it over, or one it handed over (reviewed) is not shown as theirs.
-  it("keeps a card the proxy decides off the owner's screen until the proxy hands it over", async () => {
+  // reviewing them, the owner answered first, and the proxy's verdict was recorded, not applied. The review of proxy-first,
+  // 2026-11-24: guessed from the proxy's settings here, a card the engine had announced at once (above the project's
+  // ceiling, so the proxy could never decide it) was hidden too. EXACTLY the engine's held cards are hidden. Fails if a held
+  // card reaches the owner before the hand-over, a card the engine did not hold is hidden, or a handed-over one is not
+  // shown as theirs.
+  it("hides exactly the cards the engine holds for the proxy, until it hands them over", async () => {
     engine.proxy = { briefs: [{ project: "Chat", paused: false, decision: { mode: "decide" } }] };
-    engine.pending = [card("t-held", "D:/Projects/Chat", "Worker guard: npm install")];
+    engine.pending = [
+      { ...card("t-held", "D:/Projects/Chat", "Worker guard: npm install"), held: true },
+      { ...card("t-announced", "D:/Projects/Chat", "Worker guard: rm -r build"), severity: 5 },
+    ];
     await mount();
     expect(document.body.textContent).not.toContain("Worker guard: npm install");
-    expect(announced).toEqual([]);
+    expect(document.body.textContent).toContain("Worker guard: rm -r build");
+    expect(announced).not.toContain("card:t-held");
     act(() => root.unmount());
     root = createRoot(container);
-    engine.pending = [{ ...card("t-held", "D:/Projects/Chat", "Worker guard: npm install"), proxy_reviewed: true }];
+    announced.length = 0;
+    engine.pending = [{ ...card("t-held", "D:/Projects/Chat", "Worker guard: npm install"), held: false, proxy_reviewed: true }];
     await mount();
     expect(document.body.textContent).toContain("Worker guard: npm install");
     expect(document.body.textContent).toContain("Your call");
