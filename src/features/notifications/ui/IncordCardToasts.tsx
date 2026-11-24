@@ -112,6 +112,10 @@ export function IncordCardToasts({
       .catch(() => undefined);
   }, []);
   const watching = (card: OwnerCard) => proxyWatches(proxy, card.project);
+  // A card the engine holds for the proxy is the proxy's alone until it hands it over: exactly the engine's held cards,
+  // never a guess from the proxy's settings here (`OwnerCard.held`; the owner's Mac, 2026-11-23: the owner answered such
+  // cards before the proxy could; the review of proxy-first, 2026-11-24: the guess hid cards the engine had announced).
+  const heldForProxy = (card: OwnerCard) => card.held;
   // Which Watchman session a card is from, when it is one: shown on it, and its title opens that chat.
   const originOf = (card: OwnerCard) => {
     const from = onOpenSession ? cardOrigin(card, sessions) : undefined;
@@ -189,7 +193,7 @@ export function IncordCardToasts({
     setHidden((prev) => new Set(prev).add(token));
   };
   const visible = cards
-    .filter((card) => !raisedByWatchman(card.token) && !hidden.has(card.token) && !pastDeadline(card, nowSecs))
+    .filter((card) => !raisedByWatchman(card.token) && !hidden.has(card.token) && !pastDeadline(card, nowSecs) && !heldForProxy(card))
     .filter((card) => {
       const subject = subjectFor(card.project);
       return !subject || allowsProjectNotification(subject);

@@ -154,6 +154,11 @@ export interface OwnerCard {
    * "spent" or "remote". "" elsewhere.
    */
   delivery: string;
+  /**
+   * Held by the engine for the proxy's review: the owner has not been told of it yet, and is when the proxy hands it
+   * over (engine `owner_web.rs` StoredDecision::held). False from an engine that does not say.
+   */
+  held: boolean;
 }
 
 function parseQuestion(raw: unknown): CardQuestion {
@@ -201,6 +206,7 @@ export function parseCard(raw: unknown): OwnerCard {
     deliveredAt: num(c.delivered_at),
     deliveredBy: str(c.delivered_by),
     delivery: str(c.delivery),
+    held: c.held === true,
   };
 }
 
