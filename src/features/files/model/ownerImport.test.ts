@@ -6,7 +6,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ENGINE_API } from "../../../config/engineApi";
 import { fetchEngine } from "../../memory/model/memoryEngine";
-import { copyIn, moveIn, renameIn } from "./ownerImport";
+import { adoptStaged, copyIn, moveIn, renameIn } from "./ownerImport";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async (command: string, args: Record<string, string>) => {
@@ -47,6 +47,20 @@ describe("the owner's import joins the starting point (ownerImport.ts)", () => {
   it("adopts nothing when nothing moved", async () => {
     expect(await renameIn("/p/src/c.ts", "c.ts")).toBe("/p/src/c.ts");
     expect(adopts()).toEqual([]);
+  });
+
+  /**
+   * The owner's own commit names exactly the content the secret scan read (the engine's third review, 2026-11-24, FO-4), and
+   * the approved secret files by path; a refusal rejects, so no commit is made. Fails if the scanned content is not sent, or a
+   * refusal is swallowed.
+   */
+  it("sends the owner's commit with exactly the scanned content, and rejects a refusal", async () => {
+    const scanned = [{ path: "config.env", blob: "b".repeat(40) }];
+    await adoptStaged("/p", ["config.env"], scanned);
+    const [, init] = vi.mocked(fetchEngine).mock.calls[0];
+    expect(JSON.parse(String(init?.body))).toEqual({ items: [{ path: "/p", staged: true, expect: scanned }], allow_secrets: ["config.env"] });
+    vi.mocked(fetchEngine).mockResolvedValueOnce(new Response("the staged files changed", { status: 400 }));
+    await expect(adoptStaged("/p", [], scanned)).rejects.toThrow("the staged files changed");
   });
 
   /** An engine that refuses or is down leaves the import judged; the copy the owner asked for still stands. */

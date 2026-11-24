@@ -24,14 +24,20 @@ import { fetchEngine } from "../../memory/model/memoryEngine";
 /** One file or folder brought in: where it is now, and where it came from. */
 export type Brought = { path: string; from?: string };
 
+/** One file's exact content as the engine's secret scan read it (engine `api/commit_scan_api.rs`): its path and git blob. */
+export type Scanned = { path: string; blob: string };
+
 /** The header the owner app's key travels in (engine `api/baseline_api.rs` OWNER_KEY_HEADER). */
 const OWNER_KEY_HEADER = "x-incord-owner-key";
 
 /**
- * The adopt call itself, with the owner app's key: resolves when the engine took it, rejects with why otherwise (logged).
- * Called by `adoptIntoBaselines` and `adoptStaged`.
+ * The adopt call itself, with the owner app's key: resolves with the engine's answer when it took it, rejects with why
+ * otherwise (logged). Called by `adoptIntoBaselines` and `adoptStaged`.
  */
-async function postAdopt(body: { items: Array<Brought & { staged?: boolean }>; allow_secrets?: string[] }): Promise<void> {
+async function postAdopt(body: {
+  items: Array<Brought & { staged?: boolean; expect?: Scanned[] }>;
+  allow_secrets?: string[];
+}): Promise<Record<string, unknown>> {
   const route = ENGINE_API.guard.baselineAdopt;
   let response: Response;
   try {
@@ -51,6 +57,8 @@ async function postAdopt(body: { items: Array<Brought & { staged?: boolean }>; a
     appLog("engine.refused", `POST ${route}: ${response.status} ${said}`);
     throw new Error(`the memory engine answered ${response.status}${said ? `: ${said}` : ""}`);
   }
+  const answer: unknown = await response.json().catch(() => ({}));
+  return answer && typeof answer === "object" ? (answer as Record<string, unknown>) : {};
 }
 
 /**
@@ -60,22 +68,38 @@ async function postAdopt(body: { items: Array<Brought & { staged?: boolean }>; a
  */
 export async function adoptIntoBaselines(items: Brought[]): Promise<void> {
   if (items.length === 0) return;
-  await postAdopt({ items }).catch(() => undefined);
+  await postAdopt({ items }).then(
+    () => undefined,
+    () => undefined,
+  );
 }
 
 /**
  * THE OWNER'S OWN COMMIT PASSES THE ENGINE'S PRE-COMMIT HOOK ON ITS MERITS, never by skipping it: what Watchman staged in
  * `cwd` (a project's first commit, Go's baseline) becomes the repository's starting point, and the files the owner's (or
- * the proxy's) answer to the secret card approved (`allowSecrets`) are let past the secret scan with exactly their staged
- * content (engine `commit_baseline.rs` adopt_index). Rejects with why when the engine did not take it; the commit is then
- * not made. Called by `projects/model/projectRepository.ts` before its commit.
+ * the proxy's) answer to the secret card approved (`allowSecrets`) are let past the secret scan with exactly their content.
+ * BOUND TO WHAT WAS SCANNED (the engine's third review, 2026-11-24, FO-4): `scanned` is every file's content the scan read
+ * before the card was asked; the engine refuses when the staging changed while the card waited, and never adopts content an
+ * agent changed since a recorded start (engine `commit_baseline.rs` adopt_index). With no start recorded the engine adopts
+ * nothing and asks the owner ONE card instead: `asked` is then true and `card` its token, which Go waits on. `files` is how
+ * many files the starting point took. Rejects with why when the engine did not take it; the commit is then not made.
+ * Called by `projects/model/projectRepository.ts` before its commit.
  */
-export function adoptStaged(cwd: string, allowSecrets: readonly string[]): Promise<void> {
-  return postAdopt({ items: [{ path: cwd, staged: true }], allow_secrets: [...allowSecrets] });
+export async function adoptStaged(
+  cwd: string,
+  allowSecrets: readonly string[],
+  scanned: readonly Scanned[],
+): Promise<{ asked: boolean; card: string; files: number }> {
+  const answer = await postAdopt({ items: [{ path: cwd, staged: true, expect: [...scanned] }], allow_secrets: [...allowSecrets] });
+  return {
+    asked: answer.asked === true,
+    card: typeof answer.card === "string" ? answer.card : "",
+    files: typeof answer.files === "number" ? answer.files : 0,
+  };
 }
 
 /**
- * Copies `from` into `destParent` for the owner (`copyPath`) and adopts the copy into the session baselines. Returns the
+ * Copies `from` into `destParent` for the owner (`copyPath`) and adopts the copy into its repository's starting point. Returns the
  * new path. Called by `FileTree.tsx` for a paste, a drop of files from elsewhere and a duplicate; siblings: `moveIn`,
  * `renameIn`.
  */

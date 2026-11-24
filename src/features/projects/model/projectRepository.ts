@@ -6,7 +6,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { ENGINE_API } from "../../../config/engineApi";
 import { isWebClient } from "../../../platform/web/mode";
-import { adoptStaged } from "../../files/model/ownerImport";
+import { adoptStaged, type Scanned } from "../../files/model/ownerImport";
 import { engineJson, list, record } from "../../memory/model/memoryEngine";
 import { awaitProxyVerdict, raiseCard } from "../../memory/model/proxyReview";
 import { reportError, reportInfo } from "../../notifications/model/errorNotices";
@@ -61,12 +61,19 @@ export type RepositoryDeps = {
   unstage: (cwd: string) => Promise<void>;
   /**
    * What is staged becomes the repository's starting point, as the owner's, with the secret files the card approved: the
-   * engine's pre-commit hook then passes the commit on its merits (`ownerImport.ts` adoptStaged). Rejects when the engine
-   * did not take it.
+   * engine's pre-commit hook then passes the commit on its merits (`ownerImport.ts` adoptStaged). `asked` when no start is
+   * recorded and the engine put the files to the owner on a card instead. Rejects when the engine did not take it.
    */
-  adopt: (cwd: string, allowSecrets: readonly string[]) => Promise<void>;
-  /** The staged files that hold a secret, by the engine's scan. Rejects when the scan could not run. */
-  scan: (cwd: string) => Promise<string[]>;
+  adopt: (cwd: string, allowSecrets: readonly string[], scanned: readonly Scanned[]) => Promise<{ asked: boolean; card: string; files: number }>;
+  /** Waits for the answer on the owner card `token`: its verb, or null when none came within SECRET_CARD_WAIT_MS. */
+  awaitCard: (token: string) => Promise<string | null>;
+  /** Waits a moment before asking the engine again. */
+  pause: (ms: number) => Promise<void>;
+  /**
+   * The engine's scan of what is staged: the files that hold a secret, and every file's exact content it read (handed back
+   * to `adopt`, so only what the card was asked about is taken). Rejects when the scan could not run.
+   */
+  scan: (cwd: string) => Promise<{ files: string[]; staged: Scanned[] }>;
   /** Puts the staged secret `files` to the proxy (the owner only if the proxy cannot decide): true for a yes. */
   ask: (cwd: string, files: readonly string[]) => Promise<boolean>;
 };
@@ -92,12 +99,20 @@ async function askAboutSecret(cwd: string, files: readonly string[]): Promise<bo
     own: false,
   });
   if (!("token" in raised)) return false;
+  return (await awaitCardAnswer(raised.token)) === "approve";
+}
+
+/**
+ * The answer on the owner card `token` (a long-poll at a time, up to SECRET_CARD_WAIT_MS): its verb, or null when none came.
+ * Called by [`askAboutSecret`] and LIVE.awaitCard (Go's card about files no start records).
+ */
+async function awaitCardAnswer(token: string): Promise<string | null> {
   const until = Date.now() + SECRET_CARD_WAIT_MS;
   while (Date.now() < until) {
-    const verdict = await awaitProxyVerdict(raised.token).catch(() => null);
-    if (verdict) return verdict.verb === "approve";
+    const verdict = await awaitProxyVerdict(token).catch(() => null);
+    if (verdict) return verdict.verb;
   }
-  return false;
+  return null;
 }
 
 const LIVE: RepositoryDeps = {
@@ -107,10 +122,24 @@ const LIVE: RepositoryDeps = {
   adopt: adoptStaged,
   scan: async (cwd) => {
     const body = record(await engineJson(ENGINE_API.guard.commitScan, { json: { cwd } }));
-    return list(body.files).filter((file): file is string => typeof file === "string");
+    const files = list(body.files).filter((file): file is string => typeof file === "string");
+    const staged = list(body.staged)
+      .map(record)
+      .filter((s) => typeof s.path === "string" && typeof s.blob === "string")
+      .map((s) => ({ path: s.path as string, blob: s.blob as string }));
+    return { files, staged };
   },
   ask: askAboutSecret,
+  awaitCard: awaitCardAnswer,
+  pause: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 };
+
+/** What Go says while it waits for the owner's answer on the engine's card. */
+export const WAITING_ON_CARD = "Waiting for your answer on the card";
+
+/** How often, and how many times, Go asks the engine whether the owner's yes has been recorded before it commits. */
+const RECORDED_POLL_MS = 500;
+const RECORDED_POLLS = 20;
 
 /** The most files named in a message. */
 const NAMED = 5;
@@ -139,9 +168,15 @@ export function keptOutMessage(files: readonly string[]): string {
 /**
  * Makes `cwd` a repository with a commit, as the list above says, and answers what it did; with `baseline` (an orchestration's
  * Go) the files a repository with a commit does not hold yet are committed as the run's baseline. Never throws: whatever goes
- * wrong is the answer (`failed`, `refused`). Called by [`ensureOnce`].
+ * wrong is the answer (`failed`, `refused`). `onWaiting` is told [`WAITING_ON_CARD`] while it waits on the owner's card.
+ * Called by [`ensureOnce`].
  */
-export async function ensureProjectRepository(cwd: string, deps: RepositoryDeps = LIVE, baseline = false): Promise<RepositoryOutcome> {
+export async function ensureProjectRepository(
+  cwd: string,
+  deps: RepositoryDeps = LIVE,
+  baseline = false,
+  onWaiting?: (message: string) => void,
+): Promise<RepositoryOutcome> {
   let prepared: Prepared;
   try {
     prepared = await deps.prepare(cwd, baseline);
@@ -159,8 +194,9 @@ export async function ensureProjectRepository(cwd: string, deps: RepositoryDeps 
 
   // Staged: the engine's secret scan reads it before anything is committed.
   let secrets: string[];
+  let scanned: Scanned[];
   try {
-    secrets = await deps.scan(cwd);
+    ({ files: secrets, staged: scanned } = await deps.scan(cwd));
   } catch (reason) {
     await deps.unstage(cwd).catch(() => undefined);
     return {
@@ -174,22 +210,56 @@ export async function ensureProjectRepository(cwd: string, deps: RepositoryDeps 
     return { state: "refused", files: secrets, message: secretMessage(cwd, secrets) };
   }
   // THE COMMIT PASSES THE ENGINE'S PRE-COMMIT HOOK ON ITS MERITS, never by skipping it (the lead, 2026-11-24): what is staged
-  // becomes the owner's starting point, the approved secret files with exactly their staged content.
+  // becomes the owner's starting point, the approved secret files with exactly their scanned content; a staging that changed
+  // while the card waited is refused by the engine, and the commit is not made.
+  let adopted: { asked: boolean; card: string; files: number };
+  const notTaken = (reason: unknown): RepositoryOutcome => ({
+    state: "failed",
+    message: `The first commit of ${folderName(cwd)} was not made, because the memory engine could not record the files as yours (${failure(reason)}). It is tried again when the project is opened.`,
+  });
   try {
-    await deps.adopt(cwd, secrets);
+    adopted = await deps.adopt(cwd, secrets, scanned);
   } catch (reason) {
     await deps.unstage(cwd).catch(() => undefined);
-    return {
-      state: "failed",
-      message: `The first commit of ${folderName(cwd)} was not made, because the memory engine could not record the files as yours (${failure(reason)}). It is tried again when the project is opened.`,
-    };
+    return notTaken(reason);
+  }
+  // EVERY QUESTION TO THE OWNER IS A POPUP CARD (the owner, 2026-11-24): with no start recorded the engine put the files to
+  // the owner on its card (popup and phone). Go waits for the answer and goes on by itself (the lead, 2026-11-24): a yes has
+  // the engine take exactly those files as the owner's, a no leaves them judged; either way the commit is made next, and the
+  // hook judges what is not the owner's. Only the wait is said here, never the question.
+  if (adopted.asked) {
+    if (!adopted.card) {
+      await deps.unstage(cwd).catch(() => undefined);
+      return notTaken(new Error("the card asking whether the files are yours could not be raised"));
+    }
+    onWaiting?.(WAITING_ON_CARD);
+    const verb = await deps.awaitCard(adopted.card).catch(() => null);
+    if (verb === null) {
+      await deps.unstage(cwd).catch(() => undefined);
+      return { state: "failed", message: `No answer came on the card about ${folderName(cwd)}'s files, so nothing was committed. Go again to be asked again.` };
+    }
+    if (verb === "approve") {
+      // The engine records the owner's yes as it applies the answer; the commit waits until it shows (the same adoption
+      // asked again takes every file once the yes is recorded).
+      for (let poll = 0; poll < RECORDED_POLLS; poll++) {
+        try {
+          const again = await deps.adopt(cwd, secrets, scanned);
+          if (!again.asked && again.files >= scanned.length) break;
+        } catch (reason) {
+          await deps.unstage(cwd).catch(() => undefined);
+          return notTaken(reason);
+        }
+        await deps.pause(RECORDED_POLL_MS);
+      }
+    }
   }
   try {
     const id = await deps.commit(cwd, !!prepared.baseline);
     return { state: "committed", id, initialised: prepared.initialised, gitignoreAdded: prepared.gitignoreAdded, keptOut: prepared.keptOut };
   } catch (reason) {
     await deps.unstage(cwd).catch(() => undefined);
-    return { state: "failed", message: failure(reason) };
+    // The checks' own words are written for the agent that commits; the owner is told what happened, the reason after.
+    return { state: "failed", message: `The commit of ${folderName(cwd)} was not made: ${failure(reason)}` };
   }
 }
 
@@ -203,15 +273,21 @@ const inFlight = new Map<string, Promise<RepositoryOutcome>>();
 
 /**
  * [`ensureProjectRepository`] for `cwd`, without two runs on one folder at once; `baseline` for an orchestration's Go
- * (`OrchestrationPreview.tsx`), none when a folder becomes a project (below).
+ * (`OrchestrationPreview.tsx`, which shows `onWaiting`'s words while Go waits on the owner's card), none when a folder becomes
+ * a project (below).
  */
-export function ensureOnce(cwd: string, deps: RepositoryDeps = LIVE, baseline = false): Promise<RepositoryOutcome> {
+export function ensureOnce(
+  cwd: string,
+  deps: RepositoryDeps = LIVE,
+  baseline = false,
+  onWaiting?: (message: string) => void,
+): Promise<RepositoryOutcome> {
   // A phone or a browser has no git of its own: the desktop that runs the workers makes the project ready.
   if (isWebClient()) return Promise.resolve({ state: "ready" });
   const key = `${baseline ? "baseline" : "first"}\n${cwd}`;
   const running = inFlight.get(key);
   if (running) return running;
-  const run = ensureProjectRepository(cwd, deps, baseline).finally(() => inFlight.delete(key));
+  const run = ensureProjectRepository(cwd, deps, baseline, onWaiting).finally(() => inFlight.delete(key));
   inFlight.set(key, run);
   return run;
 }

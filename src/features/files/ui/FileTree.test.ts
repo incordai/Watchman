@@ -305,7 +305,7 @@ describe("FileTree accepts files from outside the tree", () => {
       { from: "/Users/me/Desktop/a.txt", destParent: `${cwd}/docs` },
       { from: "/Users/me/Desktop/b.txt", destParent: `${cwd}/docs` },
     ]);
-    // The owner's paste joins the session baselines, each file with where it came from.
+    // The owner's paste joins the repository's starting point in the engine, each file with where it came from.
     expect(adopted).toEqual([
       { path: `${cwd}/docs/a.txt`, from: "/Users/me/Desktop/a.txt" },
       { path: `${cwd}/docs/b.txt`, from: "/Users/me/Desktop/b.txt" },
