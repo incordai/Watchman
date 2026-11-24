@@ -611,12 +611,14 @@ describe("orchestration composer and card", () => {
       );
 
     // Fails if Go does not make the project ready first (the checkout the card inspected), or goes on to start the run without it.
+    // SPEC CHANGED (the owner, 2026-11-23: Watchman commits an imported project's uncommitted files itself at Go): Go asks
+    // for the baseline commit (`OrchestrationPreview.tsx` passes `baseline = true` with the live deps), not only a first commit.
     it("makes the checkout a repository with a commit, then starts the run", async () => {
       vi.mocked(ensureOnce).mockClear();
       const confirm = vi.fn(async () => {});
       await show(confirm);
       await click(exactButton("Go"));
-      expect(ensureOnce).toHaveBeenCalledWith("/repo-checkout");
+      expect(ensureOnce).toHaveBeenCalledWith("/repo-checkout", undefined, true);
       expect(confirm).toHaveBeenCalledTimes(1);
     });
 
