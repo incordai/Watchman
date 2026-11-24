@@ -337,6 +337,12 @@ export const ENGINE_API = {
     enforcement: "/v1/memory/enforcement",
     /** POST {cwd}: the secret scan of what is staged there → `{files: [..]}`; Watchman's first commit of a project asks it (engine `api/commit_scan_api.rs`). */
     commitScan: "/v1/memory/guard/commit-scan",
+    /**
+     * POST {items: [{path, from?}]} (absolute paths): files Watchman brought into a project for the owner mid-session join
+     * every session baseline there, so they never hold an agent's commit → `{sessions, files}`; the local owner's alone
+     * (engine `api/baseline_api.rs`). Asked by `features/files/model/ownerImport.ts`.
+     */
+    baselineAdopt: "/v1/memory/guard/baseline/adopt",
   },
 
   /* The working rules delivered to every agent. */
