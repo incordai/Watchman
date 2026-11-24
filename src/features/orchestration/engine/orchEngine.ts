@@ -29,6 +29,8 @@ export type EngineWorkspace = {
   checkout_cwd: string;
   kind: "main" | "worktree";
   branch?: string;
+  /** A worker's worktree: the commit it was made from, which the lead's review judges its whole change from. */
+  base?: string;
 };
 
 export type IntentBody =

@@ -289,10 +289,12 @@ export function useOrchestrationHost(input: OrchestrationHostInput) {
                     throw new Error(
                       "This worker's retained worktree is missing. Its saved changes cannot be retried automatically.",
                     );
+                  // A retained worktree keeps the base recorded when it was made.
                   return workspaceIdentity(
                     projectCwd,
                     tree.path,
                     tree.branch ?? task.workspace!.branch,
+                    task.workspace!.base,
                   );
                 })
               : await createOrchestrationWorktree(
@@ -306,10 +308,13 @@ export function useOrchestrationHost(input: OrchestrationHostInput) {
                     enqueueHarnessEvent(run.leadId, { type: "status", text: skipped });
                     flushHarnessEvents();
                   }
+                  // The commit it was made from, recorded in the run: the engine's review judges the worker's whole
+                  // change from it (engine `cli/commit_check.rs` worktree_refusal).
                   return workspaceIdentity(
                     projectCwd,
                     tree.path,
                     tree.branch ?? undefined,
+                    tree.head,
                   );
                 });
         const checkoutCwd = workspace.checkoutCwd;
