@@ -3,8 +3,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import type { HarnessId } from "../../sessions/model/session";
-import { modelsFor, nativeModelId, settingsDefaultModelId } from "../../sessions/model/models";
+import { HARNESS_TITLE, type HarnessId } from "../../sessions/model/session";
+import { modelsFor, nativeModelId, resolveModel, settingsDefaultModelId } from "../../sessions/model/models";
 import { sameProject } from "../../memory/model/proxy";
 import { titleModelDefault } from "../../settings/model/backgroundModel";
 import { resolveSpecModel } from "../../../integrations/harness/core/modelNewest";
@@ -31,6 +31,12 @@ export interface BuiltinSetup {
   enabled: boolean;
   /** The card's trigger line, as last saved. */
   trigger: string;
+  /**
+   * The proxy only: what its web research and fact-checks run on, as the engine reports it (`ProxyRunsOn.research`): another
+   * agent than the reviews' when the picked one cannot be kept from reading files. `null`: no installed agent can run them.
+   * Absent where the engine did not say. Never stored: it is read from the engine each time.
+   */
+  web?: { harness: HarnessId; model: string } | null;
 }
 
 const STORAGE_KEY = "watchman.automations.builtins.v1";
@@ -225,6 +231,8 @@ export interface EngineProxyProject {
   model: string;
   /** `agent` and `model` are what the engine says the proxy RUNS ON (its `resolved`), shown over any record of this machine. */
   resolved?: boolean;
+  /** What its web research and fact-checks start on (`ProxyRunsOn.research`); `null`: no agent can; absent: not said. */
+  research?: { agent: string; model: string } | null;
 }
 
 /**
@@ -272,6 +280,29 @@ export function engineAuditor(state: AuditState, trigger = ""): NonNullable<Engi
   };
 }
 
+/** A proxy row with what its web research runs on (`BuiltinSetup.web`), the engine's model in the picker's terms where the live list knows it. */
+function withWeb(row: BuiltinSetup, research: EngineProxyProject["research"]): BuiltinSetup {
+  if (research === undefined) return row;
+  if (research === null) return { ...row, web: null };
+  const harness = harnessForAgent(research.agent);
+  const model = (research.model ? resolveSpecModel(harness, research.model, modelsFor(harness))?.id : undefined) ?? research.model;
+  return { ...row, web: { harness, model } };
+}
+
+/**
+ * The proxy row's line for its web research and fact-checks, as the engine reports what they run on (the owner, 2026-11-23:
+ * with Codex picked they run on Claude, and the row must say so). Null where they run where the reviews do, or the engine did
+ * not say. Called by `ui/AutomationsView.tsx`.
+ */
+export function proxyWebLine(setup: Pick<BuiltinSetup, "harness" | "model" | "web">): string | null {
+  const web = setup.web;
+  if (web === undefined) return null;
+  if (web === null) return "No installed agent can run the web research and fact-checks: only one that can be kept from reading files may.";
+  if (web.harness === setup.harness && web.model === setup.model) return null;
+  const model = web.model ? resolveModel(web.harness, web.model).name : "its own model";
+  return `Web research and fact-checks run on ${HARNESS_TITLE[web.harness]}, ${model}.`;
+}
+
 /**
  * The list's built-ins: the engine's own proxy and auditor projects and its
  * title job — so one set up from the dashboard or another device, or running
@@ -310,7 +341,7 @@ export function mergeEngineSetups(local: readonly BuiltinSetup[], engine: Engine
 
   return [
     ...(engine.proxy
-      ? engine.proxy.projects.flatMap((p) => fromEngine("proxy", p, [p.project]))
+      ? engine.proxy.projects.flatMap((p) => fromEngine("proxy", p, [p.project]).map((row) => withWeb(row, p.research)))
       : local.filter((s) => s.kind === "proxy")),
     ...(engine.auditor
       ? fromEngine("auditor", engine.auditor, engine.auditor.folders)

@@ -103,6 +103,19 @@ export function nextRoadmapId(roadmap: readonly RoadmapItem[]): string {
 /** The product document's size limit, as on the Incord dashboard. */
 export const PRD_MAX_CHARS = 24000;
 
+/** What the proxy runs on in one project, as the engine says it (`proxy.rs` resolved_for). */
+export interface ProxyRunsOn {
+  /** The reviews' agent and model. */
+  agent: string;
+  model: string;
+  /**
+   * What its web research and fact-checks start on (`proxy.rs` research_runs_on): another agent than the reviews' when the
+   * picked one cannot be kept from reading files (with Codex picked, Claude; the owner, 2026-11-23). `null` when no installed
+   * agent can run them; absent from an older engine, which does not say.
+   */
+  research?: { agent: string; model: string } | null;
+}
+
 export interface ProxyConfig {
   briefs: ProxyBrief[];
   /**
@@ -111,7 +124,7 @@ export interface ProxyConfig {
    * Automations list (`AutomationsView.tsx`), so the proxy's row names what runs, like the auditor's (the owner's Mac,
    * 2026-11-22: it showed Sonnet, a record of that machine). Empty from an older engine.
    */
-  resolved: Record<string, { agent: string; model: string }>;
+  resolved: Record<string, ProxyRunsOn>;
   /**
    * Every other field: the engine's old install-wide decision setup (`mode`,
    * `rules`, `agent`, …) among them. It decides nothing now — each brief
@@ -249,7 +262,13 @@ export function parseProxyConfig(body: unknown): ProxyConfig {
     resolved: Object.fromEntries(
       Object.entries(record(c.resolved)).map(([project, raw]) => {
         const r = record(raw);
-        return [project, { agent: str(r.agent), model: str(r.model) }];
+        const runs: ProxyRunsOn = { agent: str(r.agent), model: str(r.model) };
+        // Only where the engine says: `null` is "no installed agent can run them", not "not said".
+        if ("research" in r) {
+          const research = r.research === null ? null : record(r.research);
+          runs.research = research === null ? null : { agent: str(research.agent), model: str(research.model) };
+        }
+        return [project, runs];
       }),
     ),
     extra: rest(c, CONFIG_FIELDS),
