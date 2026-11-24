@@ -5,6 +5,7 @@
 
 import { ENGINE_API } from "../../../config/engineApi";
 import { engineJson, list, record } from "./memoryEngine";
+import { ownerAppHeaders } from "./ownerAppKey";
 import { optionLook, type OptionVisual } from "../../sessions/model/questionVisuals";
 
 /*
@@ -257,10 +258,11 @@ export class CardRefused extends Error {
  */
 export async function decideCard(token: string, verb: CardVerb, note = "", pin = "") {
   const body = record(
-    await engineJson(ENGINE_API.owner.decide, { json: { token, verb, note, pin } }),
+    await engineJson(ENGINE_API.owner.decide, { json: { token, verb, note, pin }, headers: await ownerAppHeaders() }),
   );
   if (body.ok !== true) throw new CardRefused(str(body.result));
 }
+
 
 /* ── Auditor findings ─────────────────────────────────────────────────────── */
 

@@ -476,6 +476,8 @@ export function OrchestrationPreview({
       entry.leadId === proposal.leadId && entry.proposalId === block.id,
   );
   const [pending, setPending] = useState(false);
+  // What Go is waiting for while it waits on the owner's card (`projectRepository.ts` WAITING_ON_CARD); the card is the question.
+  const [waiting, setWaiting] = useState<string>();
   const [error, setError] = useState<string>();
   const [expanded, setExpanded] = useState<string[]>([]);
   const [showAll, setShowAll] = useState(false);
@@ -499,6 +501,7 @@ export function OrchestrationPreview({
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
       setPending(false);
+      setWaiting(undefined);
     }
   };
   const change = (id: string, patch: Partial<ProposedTask>) => {
@@ -616,7 +619,8 @@ export function OrchestrationPreview({
                   // with a first commit if it is not one, and files no commit holds become the run's baseline commit, with no one
                   // asked (the owner, 2026-11-23: `projectRepository.ts`); a secret the proxy or the owner refused, or a git
                   // failure, stops Go, in plain words.
-                  const outcome = await ensureOnce(proposal.checkoutCwd ?? proposal.cwd, undefined, true);
+                  // Files no start records are the owner's card (popup and phone); Go waits for the answer and goes on by itself.
+                  const outcome = await ensureOnce(proposal.checkoutCwd ?? proposal.cwd, undefined, true, setWaiting);
                   const blocker = repositoryBlocker(outcome);
                   if (blocker) throw new Error(blocker);
                   await actions!.confirm(proposal.leadId, block.id);
@@ -624,7 +628,7 @@ export function OrchestrationPreview({
               }
             >
               <Play className="size-3" strokeWidth={1.75} />
-              {starting ? "Starting…" : "Go"}
+              {starting ? (waiting ?? "Starting…") : "Go"}
             </button>
           )}
           {run && (

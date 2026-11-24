@@ -706,6 +706,9 @@ describe("settings navigation", () => {
       // SPEC CHANGED, 2026-11-22 (the owner): Project sites, one panel per project to run its site, open
       // it by a link named after the project, and open it on a phone over the same Wi-Fi.
       "project-sites",
+      // SPEC CHANGED, 2026-11-23 (the owner): Secrets, each project's passwords, keys and tokens, which agents use through the
+      // environment and never see; the owner keeps the values here.
+      "project-secrets",
       "connectors",
       "companies",
       "team",

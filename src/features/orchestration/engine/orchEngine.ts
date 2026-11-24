@@ -5,6 +5,7 @@
 
 import { ENGINE_API } from "../../../config/engineApi";
 import { fetchEngine } from "../../memory/model/memoryEngine";
+import { ownerAppHeaders } from "../../memory/model/ownerAppKey";
 import type { HarnessId } from "../../sessions/model/session";
 import type { OrchestrationChoice } from "../model/orchestrationPlan";
 import type { TaskStatus, WorkspacePolicy } from "../model/orchestrationState";
@@ -29,6 +30,8 @@ export type EngineWorkspace = {
   checkout_cwd: string;
   kind: "main" | "worktree";
   branch?: string;
+  /** A worker's worktree: the commit it was made from, which the lead's review judges its whole change from. */
+  base?: string;
 };
 
 export type IntentBody =
@@ -279,9 +282,17 @@ export class OrchEngineError extends Error {
 
 async function call<T>(
   path: string,
-  init: { method?: string; body?: unknown; token?: string; timeoutMs?: number; signal?: AbortSignal } = {},
+  init: {
+    method?: string;
+    body?: unknown;
+    token?: string;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    /** Headers of its own: the owner app's key on what only Watchman may report (`ownerAppKey.ts`). */
+    headers?: Record<string, string>;
+  } = {},
 ): Promise<T> {
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { ...init.headers };
   if (init.body !== undefined) headers["Content-Type"] = "application/json";
   if (init.token) headers.Authorization = `Bearer ${init.token}`;
   const response = await fetchEngine(path, {
@@ -373,8 +384,10 @@ export const orchEngine = {
   edit: (proposalId: string, body: { cwd: string; tasks: unknown[]; max_workers: number }) =>
     call<{ proposal: EngineProposal }>(ENGINE_API.orch.proposal(proposalId), { method: "PATCH", body }),
 
-  approve: (proposalId: string, body: HostBody) =>
-    call<{ run_id: string; run_token: string; lead_prompt: string }>(ENGINE_API.orch.approve(proposalId), { body }),
+  // The owner's Go: only the owner's app approves a plan, so it carries the owner app's key (engine `api/orch_api.rs`
+  // post_approve).
+  approve: async (proposalId: string, body: HostBody) =>
+    call<{ run_id: string; run_token: string; lead_prompt: string }>(ENGINE_API.orch.approve(proposalId), { body, headers: await ownerAppHeaders() }),
 
   /**
    * The project's newest runs (the engine's default, 20). Listing a run also
@@ -420,8 +433,10 @@ export const orchEngine = {
       signal,
     }),
 
-  done: (intentId: string, cwd: string, outcome: IntentOutcome) =>
-    call<{ ok: boolean }>(ENGINE_API.orch.done(intentId), { body: { cwd, ...outcome } }),
+  // Only Watchman reports what it did for a run, so the report carries the owner app's key (engine `api/orch_api.rs`
+  // post_intent_done): an agent's own report of a worker's start, with a base of its choosing, is refused.
+  done: async (intentId: string, cwd: string, outcome: IntentOutcome) =>
+    call<{ ok: boolean }>(ENGINE_API.orch.done(intentId), { body: { cwd, ...outcome }, headers: await ownerAppHeaders() }),
 
   fact: (runId: string, cwd: string, fact: Fact) =>
     call<{ ok: boolean }>(ENGINE_API.orch.facts(runId), { body: { cwd, fact } }),

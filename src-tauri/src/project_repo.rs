@@ -255,7 +255,9 @@ fn prepare_in(root: &Path, baseline: bool) -> Result<Prepared, String> {
 const FALLBACK_NAME: &str = "Watchman";
 const FALLBACK_EMAIL: &str = "watchman@localhost";
 
-/// The message of the run's baseline commit ([`prepare_in`] with `baseline`).
+/// The message of the run's baseline commit ([`prepare_in`] with `baseline`). Words for people only: the engine never
+/// takes a start from a commit's message, which an agent could write too (engine `cli/commit_check.rs`
+/// integration_refusal_at); Go's card to the owner names the start instead.
 const BASELINE_MESSAGE: &str = "Baseline: the project's files before the orchestration run\n\nCommitted by Watchman before Go: \
     the files no commit held, as they were, so the workers' changes are the only changes.";
 
@@ -295,7 +297,9 @@ fn identity_args(root: &Path) -> Vec<String> {
 
 /// The commit of what [`prepare_in`] staged in `root`: the first commit, or the run's baseline (`baseline`). Its short id,
 /// or what went wrong in words. Made as the project's git user, else git's own, else Watchman ([`identity_args`]).
-/// Called by [`project_repo_commit`]; siblings: [`prepare_in`], [`unstage_in`].
+/// It runs the engine's pre-commit hook like every commit and passes it on its merits: the page made what is staged the
+/// owner's starting point first, with the secret files the card approved (`projectRepository.ts`, engine
+/// `cli/commit_baseline.rs` adopt_index). Called by [`project_repo_commit`]; siblings: [`prepare_in`], [`unstage_in`].
 fn commit_in(root: &Path, baseline: bool) -> Result<String, String> {
     let mut args = identity_args(root);
     // `--allow-empty`: a folder with nothing in it still gets its commit, so a worker's worktree has something to start from.
@@ -314,6 +318,34 @@ fn unstage_in(root: &Path) -> Result<(), String> {
         return Ok(());
     }
     git(root, &["rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", "."]).map(|_| ())
+}
+
+/// Takes just `files` (relative to `root`) out of what [`prepare_in`] staged, so a baseline is committed without the files
+/// that hold a secret no one could move into the project's secret store (`projectRepository.ts`; the owner, 2026-11-23: a
+/// secret is a fix, never a block). The files stay as they are on disk. A path outside `root` is refused.
+fn unstage_files_in(root: &Path, files: &[String]) -> Result<(), String> {
+    if files.iter().any(|f| f.split(['/', '\\']).any(|p| p == "..") || Path::new(f).is_absolute()) {
+        return Err("Only the project's own files can be left out of its commit.".into());
+    }
+    if files.is_empty() {
+        return Ok(());
+    }
+    let mut args = vec!["reset", "-q", "--"];
+    args.extend(files.iter().map(String::as_str));
+    if has_commit(root) && git(root, &args).is_ok() {
+        return Ok(());
+    }
+    let mut args = vec!["rm", "-q", "--cached", "--ignore-unmatch", "--"];
+    args.extend(files.iter().map(String::as_str));
+    git(root, &args).map(|_| ())
+}
+
+/// `project_repo_unstage_files`: see [`unstage_files_in`].
+#[tauri::command(async)]
+pub async fn project_repo_unstage_files(cwd: String, files: Vec<String>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || unstage_files_in(&expand_home(&cwd), &files))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 /// `project_repo_prepare`: see [`prepare_in`]; `baseline` before an orchestration's Go.
@@ -371,6 +403,31 @@ mod tests {
 
     fn staged(root: &Path) -> Vec<String> {
         git(root, &["ls-files", "--cached"]).unwrap().lines().map(str::to_string).collect()
+    }
+
+    /// A BASELINE LEAVES OUT ONLY THE FILES HOLDING A SECRET NO ONE COULD MOVE (the owner, 2026-11-23: a secret is a fix, never
+    /// a block): with a commit and without, just those files are taken out of what is staged, the rest stays staged, the
+    /// files stay on disk, and a path outside the project is refused. Fails if more or less than those files is left out.
+    #[test]
+    fn only_the_named_files_are_left_out_of_the_commit() {
+        for committed_before in [false, true] {
+            let dir = Scratch::new();
+            if committed_before {
+                // A repository with a commit, then the imported files: the baseline stages them.
+                std::fs::write(dir.path().join("README.md"), "first\n").unwrap();
+                prepare_in(dir.path(), false).unwrap();
+                identify(dir.path());
+                commit_in(dir.path(), false).unwrap();
+            }
+            std::fs::write(dir.path().join("app.js"), "x\n").unwrap();
+            std::fs::write(dir.path().join("app.yaml"), "api_key: abc123def456\n").unwrap();
+            assert_eq!(prepare_in(dir.path(), committed_before).unwrap().state, "staged");
+            unstage_files_in(dir.path(), &["app.yaml".to_string()]).unwrap();
+            let staged_now = git(dir.path(), &["diff", "--cached", "--name-only"]).unwrap();
+            assert!(staged_now.lines().any(|f| f == "app.js") && !staged_now.lines().any(|f| f == "app.yaml"), "{committed_before}: {staged_now}");
+            assert!(dir.path().join("app.yaml").is_file(), "the file stays on disk");
+            assert!(unstage_files_in(dir.path(), &["../outside".to_string()]).is_err());
+        }
     }
 
     /// Fails if a folder with no `.git` does not become a repository on `main` with its first commit, a default `.gitignore`

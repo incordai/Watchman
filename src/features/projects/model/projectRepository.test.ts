@@ -12,6 +12,7 @@ vi.mock("@tauri-apps/api/core", () => ({
     invoked.push([command, args]);
     if (command === "project_repo_prepare") return { state: "staged", initialised: true, gitignoreAdded: true, keptOut: [] };
     if (command === "project_repo_commit") return "abc1234";
+    if (command === "engine_owner_key") return "k".repeat(64);
     return undefined;
   }),
   isTauri: () => false,
@@ -20,6 +21,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 vi.mock("../../memory/model/memoryEngine", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../memory/model/memoryEngine")>()),
   engineJson: vi.fn(async () => ({ files: [] })),
+  fetchEngine: vi.fn(async () => new Response(JSON.stringify({ files: 1 }), { status: 200 })),
 }));
 
 import {
@@ -31,6 +33,7 @@ import {
   secretMessage,
   type Prepared,
   type RepositoryDeps,
+  WAITING_ON_CARD,
 } from "./projectRepository";
 import { rememberProject } from "./recents";
 
@@ -42,6 +45,9 @@ import { rememberProject } from "./recents";
 
 const staged = (over: Partial<Prepared> = {}): Prepared => ({ state: "staged", initialised: false, gitignoreAdded: false, keptOut: [], ...over });
 
+/** What the engine's scan read: each staged file's exact content (engine `api/commit_scan_api.rs`). */
+const SCANNED = [{ path: "src/site.ts", blob: "a".repeat(40) }];
+
 /** Deps that record what was done, answering as given. */
 function deps(over: Partial<RepositoryDeps> = {}) {
   const calls: string[] = [];
@@ -52,7 +58,7 @@ function deps(over: Partial<RepositoryDeps> = {}) {
     },
     scan: async () => {
       calls.push("scan");
-      return [];
+      return { files: [], staged: SCANNED, found: [] };
     },
     commit: async () => {
       calls.push("commit");
@@ -61,10 +67,27 @@ function deps(over: Partial<RepositoryDeps> = {}) {
     unstage: async () => {
       calls.push("unstage");
     },
+    adopt: async (_cwd, allowSecrets, scanned) => {
+      expect(scanned, "exactly the content the scan read is handed to the engine").toEqual(SCANNED);
+      calls.push(allowSecrets.length > 0 ? `adopt ${allowSecrets.join(",")}` : "adopt");
+      return { asked: false, card: "", files: SCANNED.length };
+    },
     ask: async () => {
       calls.push("ask");
       return false;
     },
+    hideFound: async (_cwd, found) => {
+      calls.push("hideFound");
+      return found.map((f) => ({ ...f, name: null, left: "not hidden in this test" }));
+    },
+    unstageFiles: async () => {
+      calls.push("unstageFiles");
+    },
+    awaitCard: async (token) => {
+      calls.push(`wait ${token}`);
+      return "approve";
+    },
+    pause: async () => undefined,
     ...over,
   };
   return { all, calls };
@@ -76,7 +99,7 @@ describe("a folder that becomes a project is made a repository with a first comm
     const d = deps();
     const outcome = await ensureProjectRepository("/work/app", d.all);
     expect(outcome).toEqual({ state: "committed", id: "abc1234", initialised: true, gitignoreAdded: true, keptOut: [] });
-    expect(d.calls).toEqual(["prepare", "scan", "commit"]);
+    expect(d.calls, "what is staged becomes the owner's starting point before the commit").toEqual(["prepare", "scan", "adopt", "commit"]);
   });
 
   // Fails if a `.git` with no commit (the Mac's watchman folder) is not given its first commit, or is told it was initialised.
@@ -84,7 +107,7 @@ describe("a folder that becomes a project is made a repository with a first comm
     const d = deps({ prepare: async () => staged() });
     const outcome = await ensureProjectRepository("/work/watchman", d.all);
     expect(outcome).toMatchObject({ state: "committed", initialised: false });
-    expect(d.calls).toEqual(["scan", "commit"]);
+    expect(d.calls).toEqual(["scan", "adopt", "commit"]);
   });
 
   // Fails if a folder inside another repository is committed or scanned: it is left to that repository.
@@ -102,7 +125,7 @@ describe("a folder that becomes a project is made a repository with a first comm
       prepare: async () => ({ state: "ready", initialised: false, gitignoreAdded: false, keptOut: [] }),
       scan: async () => {
         calls.push("scan");
-        return [];
+        return { files: [], staged: [], found: [] };
       },
       commit: async () => {
         calls.push("commit");
@@ -111,10 +134,19 @@ describe("a folder that becomes a project is made a repository with a first comm
       unstage: async () => {
         calls.push("unstage");
       },
+      adopt: async () => {
+        calls.push("adopt");
+        return { asked: false, card: "", files: 0 };
+      },
       ask: async () => {
         calls.push("ask");
         return true;
       },
+      awaitCard: async () => {
+        calls.push("wait");
+        return null;
+      },
+      pause: async () => undefined,
     });
     expect(outcome).toEqual({ state: "ready" });
     expect(calls).toEqual([]);
@@ -125,7 +157,7 @@ describe("a folder that becomes a project is made a repository with a first comm
   it("a secret in the folder is put to the proxy first; refused, the commit is not made, the staging undone and the file named", async () => {
     const asked: Array<[string, string[]]> = [];
     const d = deps({
-      scan: async () => ["config.env", "keys/server.pem"],
+      scan: async () => ({ files: ["config.env", "keys/server.pem"], staged: SCANNED, found: [] }),
       ask: async (cwd, files) => {
         asked.push([cwd, files]);
         return false;
@@ -145,10 +177,20 @@ describe("a folder that becomes a project is made a repository with a first comm
   // The owner, 2026-11-23: only a real secret stops the commit, and then the proxy decides first; the owner is asked on a card
   // only when the proxy cannot. Fails if a yes on that card does not let the commit through.
   it("a secret the proxy (or the owner) lets through is committed", async () => {
-    const d = deps({ scan: async () => ["fixtures/sample.env"], ask: async () => true });
+    const d = deps({ scan: async () => ({ files: ["fixtures/sample.env"], staged: SCANNED, found: [] }), ask: async () => true });
     const outcome = await ensureProjectRepository("/work/app", d.all);
     expect(outcome).toMatchObject({ state: "committed", id: "abc1234" });
-    expect(d.calls).toEqual(["prepare", "commit"]);
+    expect(d.calls, "the approved secret file's staged content is let past the engine's hook, nothing else").toEqual(["prepare", "adopt fixtures/sample.env", "commit"]);
+  });
+
+  // The lead, 2026-11-24: the commit passes the engine's pre-commit hook on its merits, never by skipping it. Fails if a commit
+  // is made when the engine did not record what is staged as the owner's (the hook would refuse it), or the staging is left.
+  it("an engine that does not record the files as the owner's makes no commit and says why", async () => {
+    const d = deps({ adopt: async () => Promise.reject(new Error("the memory engine answered 403")) });
+    const outcome = await ensureProjectRepository("/work/app", d.all);
+    expect(outcome).toMatchObject({ state: "failed" });
+    expect((outcome as { message: string }).message).toContain("could not record the files as yours");
+    expect(d.calls).toEqual(["prepare", "scan", "unstage"]);
   });
 
   // THE RUN'S BASELINE (the owner, 2026-11-23, binding: the owner is never asked for routine setup; an imported project left
@@ -169,7 +211,53 @@ describe("a folder that becomes a project is made a repository with a first comm
     const outcome = await ensureProjectRepository("/work/site", d.all, true);
     expect(outcome).toMatchObject({ state: "committed", id: "def5678" });
     expect(seen).toEqual([["prepare", true], ["commit", true]]);
-    expect(d.calls).toEqual(["scan"]);
+    expect(d.calls).toEqual(["scan", "adopt"]);
+    expect(repositoryBlocker(outcome), "Go goes on").toBeNull();
+  });
+
+  // The owner, 2026-11-23: a secret is a fix, never a block. Before Go, each secret line the scan found is moved into the
+  // project's secret store BEFORE the baseline commit (the code then reads it from the environment), so the key never
+  // enters git history; the files are staged again and scanned again, and nobody is asked. What the engine adopts is the
+  // SECOND scan's content (the files with the key moved out), never the first's. Fails if the baseline commits a key, asks
+  // anyone, blocks Go, or adopts content from before the secret was hidden.
+  it("before Go, a secret the scan finds is hidden before the baseline commit, with no one asked", async () => {
+    let scans = 0;
+    const before = [{ path: "src/config.js", blob: "b".repeat(40) }];
+    const d = deps({
+      prepare: async () => staged({ baseline: true }),
+      scan: async () =>
+        scans++ === 0
+          ? { files: ["src/config.js"], staged: before, found: [{ file: "src/config.js", line: 1 }] }
+          : { files: [], staged: SCANNED, found: [] },
+      hideFound: async (_cwd, found) => found.map((f) => ({ ...f, name: "API_KEY", left: null })),
+    });
+    const outcome = await ensureProjectRepository("/work/site", d.all, true);
+    expect(outcome).toMatchObject({ state: "committed", hidden: ["src/config.js:1"] });
+    expect(d.calls).toEqual(["adopt", "commit"]);
+    expect(scans, "scanned again after hiding").toBe(2);
+    expect(repositoryBlocker(outcome), "Go goes on").toBeNull();
+  });
+
+  // What cannot be hidden (a YAML config) is the one thing put to the proxy (the owner only if it cannot decide); a no
+  // leaves THOSE files out of the baseline, commits the rest, and Go goes on: the intake lists them for the run. The file
+  // left out is neither adopted nor allowed as a secret. Fails if a no blocks Go, leaves out more than the files that hold
+  // the secret, or hands the engine the left-out file as the owner's or as an approved secret.
+  it("before Go, a secret that cannot be hidden is put to the proxy once; a no leaves only its file out and Go goes on", async () => {
+    const left: string[][] = [];
+    const d = deps({
+      prepare: async () => staged({ baseline: true }),
+      scan: async () => ({ files: ["app.yaml"], staged: [...SCANNED, { path: "app.yaml", blob: "c".repeat(40) }], found: [{ file: "app.yaml", line: 1 }] }),
+      unstageFiles: async (_cwd, files) => {
+        left.push([...files]);
+      },
+    });
+    const outcome = await ensureProjectRepository("/work/site", d.all, true);
+    expect(outcome).toMatchObject({ state: "committed", secretsLeftOut: ["app.yaml"] });
+    expect(left).toEqual([["app.yaml"]]);
+    expect(d.calls.filter((c) => c === "ask")).toHaveLength(1);
+    expect(d.calls, "adopted with no secret allowed").toContain("adopt");
+    expect(d.calls).not.toContain("adopt app.yaml");
+    expect(d.calls).not.toContain("unstage");
     expect(repositoryBlocker(outcome), "Go goes on").toBeNull();
   });
 
@@ -194,9 +282,55 @@ describe("a folder that becomes a project is made a repository with a first comm
     const why = "Git does not know who you are on this computer yet, so it cannot make the first commit. Set your name and email once.";
     const d = deps({ commit: async () => Promise.reject(new Error(why)) });
     const outcome = await ensureProjectRepository("/work/app", d.all);
-    expect(outcome).toEqual({ state: "failed", message: why });
-    expect(d.calls).toEqual(["prepare", "scan", "unstage"]);
-    expect(repositoryBlocker(outcome)).toBe(why);
+    expect(outcome).toEqual({ state: "failed", message: `The commit of app was not made: ${why}` });
+    expect(d.calls).toEqual(["prepare", "scan", "adopt", "unstage"]);
+    expect(repositoryBlocker(outcome)).toContain(why);
+  });
+
+  // EVERY QUESTION TO THE OWNER IS A POPUP CARD (the owner, 2026-11-24: the Go question showed only in the lead's chat), AND
+  // GO GOES ON BY ITSELF (the lead, 2026-11-24). With no recorded start the engine adopts nothing and asks the owner on its
+  // card; Go says only that it is waiting, waits for the answer on that card, and then commits: after a yes once the engine
+  // shows the files taken, after a no straight away (the hook judges them). Fails if the question is written anywhere but
+  // the card, Go commits before the answer, waits for nothing, or stops instead of going on.
+  it.each([
+    ["approve", ["prepare", "scan", "adopt", "wait card-1", "adopt", "adopt", "commit"]],
+    ["dismiss", ["prepare", "scan", "adopt", "wait card-1", "commit"]],
+  ])("files no start records are the owner's card; Go waits for the answer (%s) and goes on by itself", async (verb, expected) => {
+    let adopts = 0;
+    const d = deps({
+      adopt: async () => {
+        d.calls.push("adopt");
+        adopts += 1;
+        // The first call raises the card; after a yes the engine shows the files taken once it has recorded it.
+        if (adopts === 1) return { asked: true, card: "card-1", files: 0 };
+        return adopts === 2 ? { asked: false, card: "", files: 0 } : { asked: false, card: "", files: SCANNED.length };
+      },
+      awaitCard: async (token) => {
+        d.calls.push(`wait ${token}`);
+        return verb;
+      },
+    });
+    const told: string[] = [];
+    const outcome = await ensureProjectRepository("/work/site", d.all, true, (message) => told.push(message));
+    expect(outcome).toMatchObject({ state: "committed" });
+    expect(d.calls).toEqual(expected);
+    expect(told, "only the wait is said, never the question").toEqual([WAITING_ON_CARD]);
+    expect(WAITING_ON_CARD).toBe("Waiting for your answer on the card");
+  });
+
+  // Fails if no answer within the wait commits anything, or leaves the staging behind.
+  it("no answer on the card commits nothing and says so", async () => {
+    const d = deps({
+      adopt: async () => {
+        d.calls.push("adopt");
+        return { asked: true, card: "card-1", files: 0 };
+      },
+      awaitCard: async () => null,
+    });
+    const outcome = await ensureProjectRepository("/work/site", d.all, true);
+    expect(outcome).toMatchObject({ state: "failed" });
+    expect((outcome as { message: string }).message).toContain("No answer came on the card");
+    expect(d.calls).toEqual(["prepare", "scan", "adopt", "unstage"]);
   });
 
   it("a folder that could not be prepared, or an app that gave no answer, is a failure in words, never a crash", async () => {
@@ -268,7 +402,7 @@ describe("every folder that becomes a project", () => {
   // Fails if adding or opening a project does not make it ready by itself.
   it("is made ready by itself when it is remembered as a project", async () => {
     rememberProject("/Users/me/Projects/new-app");
-    await vi.waitFor(() => expect(invoked.map(([command]) => command)).toEqual(["project_repo_prepare", "project_repo_commit"]));
+    await vi.waitFor(() => expect(invoked.map(([command]) => command)).toEqual(["project_repo_prepare", "engine_owner_key", "project_repo_commit"]));
     expect(invoked[0]![1]).toEqual({ cwd: "/Users/me/Projects/new-app", baseline: false });
   });
 

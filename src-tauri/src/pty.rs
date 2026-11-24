@@ -417,6 +417,8 @@ fn spawn_unix(
     }
     cmd.env("PWD", &workdir);
     cmd.envs(program.env.iter().copied());
+    // The project's secrets reach the terminal's programs by name, as on Windows (`spawn_windows`).
+    crate::project_secrets::inject_project(&mut cmd, &crate::project_secrets::project_root(&workdir));
 
     // setsid() already creates a new session and process group. Calling
     // process_group(0) first makes the child a group leader, so setsid()
@@ -560,6 +562,9 @@ fn spawn_windows(
     for (key, value) in &program.env {
         cmd.env(key, value);
     }
+    // The project's secrets, by name, for what runs in this terminal; what it prints is redacted before an agent reads it
+    // (`project_secrets.rs`, `terminal.read`).
+    crate::project_secrets::inject_project_pty(&mut cmd, &crate::project_secrets::project_root(&workdir));
 
     let mut child = crate::windows::spawn_pty(pair.slave.as_ref(), cmd)
         .map_err(|err| format!("Failed to start {shell}: {err}"))?;

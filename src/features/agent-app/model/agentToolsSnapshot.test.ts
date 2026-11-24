@@ -17,6 +17,8 @@ const shot = (view: string): BrowserShot => ({ view, path: `/cache/${view}.png`,
 function fixture(snapshot: AgentToolsHost["browser"]["snapshot"]) {
   const source = newSession("codex", "/tmp/project", "codex:test");
   const host = {
+    // The project has no secrets here: every answer passes as it is (`agentTools.ts` reply).
+    redact: async (_cwd: string, answer: unknown) => answer,
     openBrowser: vi.fn(async (): Promise<string | null> => "new-tab"),
     wait: vi.fn(async () => {}),
     browser: {
