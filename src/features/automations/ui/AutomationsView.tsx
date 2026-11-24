@@ -59,6 +59,7 @@ import {
   findBuiltinSetup,
   loadBuiltinSetups,
   mergeEngineSetups,
+  proxyWebLine,
   recordBuiltinSetup,
   setupKey,
   subscribeBuiltinSetups,
@@ -104,6 +105,11 @@ interface BuiltinRow {
   scope: string;
   model: string;
   harness: HarnessId;
+  /**
+   * The proxy only, where its web research and fact-checks do not run where its reviews do (`proxyWebLine`): the line that
+   * says so, and the agent they run on (`null`: no installed agent can run them).
+   */
+  web?: { line: string; harness: HarnessId | null };
 }
 
 /** What a card's switch turns on and off: the proxy or auditor for its own project, or the install-wide title job. */
@@ -117,23 +123,27 @@ const PER_PROJECT_UNSUPPORTED = (what: string) =>
 
 /** The list's rows for the built-ins created from Watchman, read locally. */
 function builtinRows(setups: readonly BuiltinSetup[]): BuiltinRow[] {
-  return setups.map((setup) => ({
-    key: setupKey(setup),
-    selection:
-      setup.kind === "proxy"
-        ? { kind: "proxy", project: setup.project }
-        : setup.kind === "auditor"
-          ? { kind: "auditor", folder: setup.project }
-          : { kind: "jobs" },
-    id: setup.kind,
-    title: builtinById(setup.kind).name,
-    project: setup.project,
-    trigger: setup.trigger,
-    enabled: setup.enabled,
-    scope: builtinScope(setup.kind, setup.project),
-    model: resolveModel(setup.harness, setup.model).name,
-    harness: setup.harness,
-  }));
+  return setups.map((setup) => {
+    const webLine = proxyWebLine(setup);
+    return {
+      key: setupKey(setup),
+      selection:
+        setup.kind === "proxy"
+          ? { kind: "proxy", project: setup.project }
+          : setup.kind === "auditor"
+            ? { kind: "auditor", folder: setup.project }
+            : { kind: "jobs" },
+      id: setup.kind,
+      title: builtinById(setup.kind).name,
+      project: setup.project,
+      trigger: setup.trigger,
+      enabled: setup.enabled,
+      scope: builtinScope(setup.kind, setup.project),
+      model: resolveModel(setup.harness, setup.model).name,
+      harness: setup.harness,
+      ...(webLine ? { web: { line: webLine, harness: setup.web?.harness ?? null } } : {}),
+    };
+  });
 }
 
 const selectionKey = (s: BuiltinSelection) =>
@@ -226,6 +236,8 @@ function AutomationsContent({ cwd, recents }: Pick<Props, "cwd" | "recents">) {
                 agent: runs?.agent ?? decision.agent,
                 model: runs?.model ?? decision.model,
                 resolved: runs !== undefined,
+                // What its web research and fact-checks run on, where the engine says (`proxy.ts` ProxyRunsOn.research).
+                ...(runs && "research" in runs ? { research: runs.research } : {}),
               };
             }),
           },
@@ -554,6 +566,12 @@ function BuiltinCard({
             <HarnessIcon harness={row.harness} className="size-3.5 shrink-0" />
             <span className="min-w-0 truncate">{row.model}</span>
           </span>
+          {row.web ? (
+            // The proxy's web research and fact-checks run elsewhere (or nowhere): said, with that agent's icon.
+            <span title={row.web.line} aria-label={row.web.line} className="flex shrink-0 items-center text-content/50">
+              {row.web.harness ? <HarnessIcon harness={row.web.harness} className="size-3.5 shrink-0" /> : <span aria-hidden="true">–</span>}
+            </span>
+          ) : null}
         </span>
       </button>
     </div>
