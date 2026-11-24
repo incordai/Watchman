@@ -14,10 +14,31 @@ vi.mock("./memoryEngine", async (actual) => ({
   }),
 }));
 
-import { clearSolvedFindings, findingTab, parseCard, parseFeed, parseFindings, projectMatches } from "./ownerConsole";
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(async (command: string) => {
+    if (command === "engine_owner_key") return "k".repeat(64);
+    throw new Error(`Unexpected command: ${command}`);
+  }),
+}));
+
+import { clearSolvedFindings, decideCard, findingTab, parseCard, parseFeed, parseFindings, projectMatches } from "./ownerConsole";
 
 afterEach(() => {
   engine.calls = [];
+});
+
+/**
+ * THE OWNER'S ANSWER CARRIES THE OWNER APP'S KEY (the engine's fourth review, 2026-11-24, A): the engine takes a commit-gate
+ * card's answer only from the owner in person, and the desktop is that by its key. Fails if an answer goes out without it.
+ */
+describe("answering a card", () => {
+  it("sends the owner app's key with the answer", async () => {
+    engine.calls = [];
+    await decideCard("t1", "approve").catch(() => undefined);
+    const sent = engine.calls[0]?.init as { json?: unknown; headers?: Record<string, string> } | undefined;
+    expect(sent?.json).toEqual({ token: "t1", verb: "approve", note: "", pin: "" });
+    expect(sent?.headers?.["x-incord-owner-key"]).toBe("k".repeat(64));
+  });
 });
 
 describe("the Audit page's tabs", () => {

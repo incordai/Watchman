@@ -3,7 +3,9 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
+import { invoke } from "@tauri-apps/api/core";
 import { ENGINE_API } from "../../../config/engineApi";
+import { isWebClient } from "../../../platform/web/mode";
 import { engineJson, list, record } from "./memoryEngine";
 import { optionLook, type OptionVisual } from "../../sessions/model/questionVisuals";
 
@@ -257,9 +259,27 @@ export class CardRefused extends Error {
  */
 export async function decideCard(token: string, verb: CardVerb, note = "", pin = "") {
   const body = record(
-    await engineJson(ENGINE_API.owner.decide, { json: { token, verb, note, pin } }),
+    await engineJson(ENGINE_API.owner.decide, { json: { token, verb, note, pin }, headers: await ownerAppHeaders() }),
   );
   if (body.ok !== true) throw new CardRefused(str(body.result));
+}
+
+/** The header the owner app's key travels in (engine `api/baseline_api.rs` OWNER_KEY_HEADER). */
+const OWNER_KEY_HEADER = "x-incord-owner-key";
+
+/**
+ * THE OWNER IN PERSON (the engine's fourth review, 2026-11-24, A): the owner app's key on every answer the desktop sends, so
+ * the engine takes it as the owner's own; the commit gates' cards are answered by nobody else (engine `api/owner.rs`
+ * post_owner_decide). None where the app has no key to read (a browser, or the phone, which answers over its paired link).
+ * Called by [`decideCard`].
+ */
+async function ownerAppHeaders(): Promise<Record<string, string>> {
+  if (isWebClient()) return {};
+  try {
+    return { [OWNER_KEY_HEADER]: await invoke<string>("engine_owner_key") };
+  } catch {
+    return {};
+  }
 }
 
 /* ── Auditor findings ─────────────────────────────────────────────────────── */

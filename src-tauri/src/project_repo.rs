@@ -222,9 +222,9 @@ fn prepare_in(root: &Path, baseline: bool) -> Result<Prepared, String> {
 const FALLBACK_NAME: &str = "Watchman";
 const FALLBACK_EMAIL: &str = "watchman@localhost";
 
-/// The message of the run's baseline commit ([`prepare_in`] with `baseline`). Its first line is how the engine finds the
-/// run's Go baseline to judge from when no start is recorded (engine `cli/commit_check.rs` GO_BASELINE_SUBJECT, its
-/// sibling: change both together).
+/// The message of the run's baseline commit ([`prepare_in`] with `baseline`). Words for people only: the engine never
+/// takes a start from a commit's message, which an agent could write too (engine `cli/commit_check.rs`
+/// integration_refusal_at); Go's card to the owner names the start instead.
 const BASELINE_MESSAGE: &str = "Baseline: the project's files before the orchestration run\n\nCommitted by Watchman before Go: \
     the files no commit held, as they were, so the workers' changes are the only changes.";
 
