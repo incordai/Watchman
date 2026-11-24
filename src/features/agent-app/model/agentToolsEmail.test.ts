@@ -16,6 +16,9 @@ import {
   type EmailMessage,
 } from "./agentTools";
 
+/** The project has no secrets in these tests: every answer passes as it is (`agentTools.ts` reply). */
+const redact = async (_cwd: string, answer: unknown) => answer;
+
 const message: EmailMessage = {
   from: "App <no-reply@app.example>",
   subject: "Verify your email",
@@ -36,7 +39,7 @@ function fixture(waited: Awaited<ReturnType<AgentToolsHost["email"]["wait"]>> = 
     wait: vi.fn(async () => waited),
     remove: vi.fn(async () => {}),
   };
-  return { source, email, host: { email } as unknown as AgentToolsHost };
+  return { source, email, host: { email, redact } as unknown as AgentToolsHost };
 }
 
 describe("the email tools", () => {
@@ -137,7 +140,7 @@ describe("the owner's addresses", () => {
       id ? { found: true as const, message } : { address, messages: [{ id: "17", from: "c@client.example", subject: "Help", atMs: 1 }] },
     );
     const draft = vi.fn(async () => ({ status: "waiting for the owner", card: "draft-1" }));
-    const host = { email: { ...email, read, draft } } as unknown as AgentToolsHost;
+    const host = { email: { ...email, read, draft }, redact } as unknown as AgentToolsHost;
     return { source, read, draft, host };
   }
 
