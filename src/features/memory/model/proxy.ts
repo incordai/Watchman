@@ -343,6 +343,19 @@ export function proxyWatches(config: Pick<ProxyConfig, "briefs">, project: strin
 }
 
 /**
+ * Whether the proxy DECIDES this project's cards itself: it watches the project ([`proxyWatches`]) in its brief's `decide`
+ * mode, so a card it has not reviewed yet is held from the owner until it hands it over (the engine holds it the same way,
+ * `proxy.rs` held_for_review with will_answer_silently; the owner's Mac, 2026-11-23: a worker's guard cards were answered by
+ * the owner while the proxy was still reviewing them). In `recommend` the proxy can never answer, so its cards are the
+ * owner's at once. Called by `notifications/ui/IncordCardToasts.tsx`; sibling: [`proxyWatches`].
+ */
+export function proxyDecides(config: Pick<ProxyConfig, "briefs">, project: string): boolean {
+  if (!project.trim()) return false;
+  const brief = config.briefs.find((b) => sameProject(b.project, project));
+  return brief !== undefined && briefOn(brief) && briefDecision(brief).mode === "decide";
+}
+
+/**
  * Whether a project's brief has its idle watch on (`watchAgent`), named by its
  * engine project id or its folder (`agentWatch.ts`, wired in `App.tsx`).
  */

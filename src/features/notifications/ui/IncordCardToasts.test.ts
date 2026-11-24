@@ -139,6 +139,24 @@ describe("decision cards over the app", () => {
     expect(announced).toEqual(["card:t-other"]);
   });
 
+  // The owner's Mac, 2026-11-23: a worker's guard cards were on the owner's screen while the proxy (deciding there) was still
+  // reviewing them, the owner answered first, and the proxy's verdict was recorded, not applied. Fails if a card the proxy
+  // will decide is put before the owner before it hands it over, or one it handed over (reviewed) is not shown as theirs.
+  it("keeps a card the proxy decides off the owner's screen until the proxy hands it over", async () => {
+    engine.proxy = { briefs: [{ project: "Chat", paused: false, decision: { mode: "decide" } }] };
+    engine.pending = [card("t-held", "D:/Projects/Chat", "Worker guard: npm install")];
+    await mount();
+    expect(document.body.textContent).not.toContain("Worker guard: npm install");
+    expect(announced).toEqual([]);
+    act(() => root.unmount());
+    root = createRoot(container);
+    engine.pending = [{ ...card("t-held", "D:/Projects/Chat", "Worker guard: npm install"), proxy_reviewed: true }];
+    await mount();
+    expect(document.body.textContent).toContain("Worker guard: npm install");
+    expect(document.body.textContent).toContain("Your call");
+    expect(announced).toEqual(["card:t-held"]);
+  });
+
   it("says which Watchman session a card is from, and clicking its title opens that chat", async () => {
     engine.pending = [
       {

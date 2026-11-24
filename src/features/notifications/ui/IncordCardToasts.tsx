@@ -11,7 +11,7 @@ import { ENGINE_API } from "../../../config/engineApi";
 import { MEMORY_ENGINE_ORIGIN, record } from "../../memory/model/memoryEngine";
 import { fetchPendingCards, type OwnerCard } from "../../memory/model/ownerConsole";
 import { cardKind, cardMove, expiresIn, pastDeadline, timeLeftShare } from "../../memory/model/decisionCards";
-import { fetchProxyConfig, proxyWatches, type ProxyConfig } from "../../memory/model/proxy";
+import { fetchProxyConfig, proxyDecides, proxyWatches, type ProxyConfig } from "../../memory/model/proxy";
 import { raisedByWatchman } from "../../memory/model/proxyReview";
 import { readCardAloud, readNotificationAloud } from "../../voice/model/notificationSpeech";
 import { allowsProjectNotification, type NotificationSubject } from "../model/notificationPreferences";
@@ -110,6 +110,9 @@ export function IncordCardToasts({
       .catch(() => undefined);
   }, []);
   const watching = (card: OwnerCard) => proxyWatches(proxy, card.project);
+  // A card the proxy decides and has not handed over yet is the proxy's alone: the owner hears of it only once it is theirs
+  // (`proxy.ts` proxyDecides; the owner's Mac, 2026-11-23: the owner answered such cards before the proxy could).
+  const heldForProxy = (card: OwnerCard) => cardMove(card, watching(card)) === "proxy" && proxyDecides(proxy, card.project);
   // Which Watchman session a card is from, when it is one: shown on it, and its title opens that chat.
   const originOf = (card: OwnerCard) => {
     const from = onOpenSession ? cardOrigin(card, sessions) : undefined;
@@ -186,7 +189,7 @@ export function IncordCardToasts({
     setHidden((prev) => new Set(prev).add(token));
   };
   const visible = cards
-    .filter((card) => !raisedByWatchman(card.token) && !hidden.has(card.token) && !pastDeadline(card, nowSecs))
+    .filter((card) => !raisedByWatchman(card.token) && !hidden.has(card.token) && !pastDeadline(card, nowSecs) && !heldForProxy(card))
     .filter((card) => {
       const subject = subjectFor(card.project);
       return !subject || allowsProjectNotification(subject);
