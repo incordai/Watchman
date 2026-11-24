@@ -59,14 +59,12 @@ import { dragPointToClient } from "../../../shared/lib/dragPoint";
 import {
   basename,
   clipboardFilePaths,
-  copyPath,
   createPath,
   deletePath,
-  movePath,
-  renamePath,
   revealPath,
   type FsEntry,
 } from "../../../platform/tauri/fs";
+import { copyIn, moveIn, renameIn } from "../model/ownerImport";
 import { displayPath, parentPath, rebasePath } from "../../../shared/lib/paths";
 import { IS_MAC, IS_WIN, MOD, SHIFT } from "../../../platform/tauri/platform";
 import type { OpenFileFn } from "../../search/model/search";
@@ -537,7 +535,7 @@ export const FileTree = memo(function FileTree({
       setRenaming(null);
       return;
     }
-    const next = await renamePath(path, fileName);
+    const next = await renameIn(path, fileName);
     const wasDir = isDirAt(cwd, path);
     const parent = parentPath(path);
     await refreshTouched(
@@ -590,7 +588,7 @@ export const FileTree = memo(function FileTree({
   const copyExternalFiles = async (paths: string[], destParent: string) => {
     let created: string | null = null;
     try {
-      for (const from of paths) created = await copyPath(from, destParent);
+      for (const from of paths) created = await copyIn(from, destParent);
     } finally {
       if (created) {
         await refreshTouched([destParent]);
@@ -618,8 +616,8 @@ export const FileTree = memo(function FileTree({
     const isDir = clip.isDir;
     const created =
       mode === "cut"
-        ? await movePath(from, destParent)
-        : await copyPath(from, destParent);
+        ? await moveIn(from, destParent)
+        : await copyIn(from, destParent);
     if (mode === "cut") {
       await refreshTouched(
         dirsTouchedByMove(from, created),
@@ -639,7 +637,7 @@ export const FileTree = memo(function FileTree({
   const duplicateAt = async (path: string) => {
     if (path === cwd) return;
     const destParent = parentPath(path);
-    const created = await copyPath(path, destParent);
+    const created = await copyIn(path, destParent);
     await refreshTouched([destParent]);
     setSelectedPath(created);
     saveSelected(cwd, created);

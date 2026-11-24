@@ -22,19 +22,31 @@ import {
 } from "../../../shared/lib/drag";
 import { FileTree } from "./FileTree";
 
-const { iconRender, directories, clipboardFiles, copied, dragDrop } =
+const { iconRender, directories, clipboardFiles, copied, adopted, dragDrop } =
   vi.hoisted(() => ({
     iconRender: vi.fn(),
     directories: new Map<string, FsEntry[]>(),
     clipboardFiles: [] as string[],
     copied: [] as { from: string; destParent: string }[],
+    adopted: [] as { path: string; from?: string }[],
     dragDrop: {
       handler: null as null | ((event: { payload: unknown }) => void),
     },
   }));
 
+// The engine call that adopts the owner's import into the repository's starting point (`ownerImport.ts`).
+vi.mock("../../memory/model/memoryEngine", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../memory/model/memoryEngine")>()),
+  fetchEngine: vi.fn(async (path: string, init?: RequestInit) => {
+    if (path !== "/v1/memory/guard/baseline/adopt") throw new Error(`Unexpected engine call: ${path}`);
+    adopted.push(...(JSON.parse(String(init?.body)) as { items: { path: string; from?: string }[] }).items);
+    return new Response(JSON.stringify({ files: 1 }), { status: 200 });
+  }),
+}));
+
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async (command: string, args: Record<string, string>) => {
+    if (command === "engine_owner_key") return "k".repeat(64);
     if (command === "list_dir") return directories.get(args.path) ?? [];
     if (command === "clipboard_file_paths") return [...clipboardFiles];
     if (command === "copy_path") {
@@ -144,6 +156,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   clipboardFiles.length = 0;
   copied.length = 0;
+  adopted.length = 0;
 });
 
 describe("FileTree render isolation", () => {
@@ -292,6 +305,11 @@ describe("FileTree accepts files from outside the tree", () => {
       { from: "/Users/me/Desktop/a.txt", destParent: `${cwd}/docs` },
       { from: "/Users/me/Desktop/b.txt", destParent: `${cwd}/docs` },
     ]);
+    // The owner's paste joins the repository's starting point in the engine, each file with where it came from.
+    expect(adopted).toEqual([
+      { path: `${cwd}/docs/a.txt`, from: "/Users/me/Desktop/a.txt" },
+      { path: `${cwd}/docs/b.txt`, from: "/Users/me/Desktop/b.txt" },
+    ]);
   });
 
   it("pastes into the parent folder when a file is selected", async () => {
@@ -319,6 +337,7 @@ describe("FileTree accepts files from outside the tree", () => {
     await act(async () => render());
     await pressPaste(row("docs"));
     expect(copied).toEqual([]);
+    expect(adopted).toEqual([], "nothing brought in, nothing adopted");
   });
 
   it("does not read the clipboard when the context menu opens", async () => {
@@ -351,6 +370,7 @@ describe("FileTree accepts files from outside the tree", () => {
     expect(copied).toEqual([
       { from: "/Users/me/Desktop/a.txt", destParent: `${cwd}/docs` },
     ]);
+    expect(adopted).toEqual([{ path: `${cwd}/docs/a.txt`, from: "/Users/me/Desktop/a.txt" }]);
     expect(target.className).not.toContain("bg-selection");
   });
 

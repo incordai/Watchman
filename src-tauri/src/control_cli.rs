@@ -21,14 +21,19 @@ Actions, with the JSON object each one takes:
   delegate  {"title":"Short title","harness":"<id from list>",
              "model":"<id from list>","prompt":"Self-contained instructions",
              "files":["src/feature"],"dependsOn":["<taskId>"],
-             "test":"Exact commands and the result that proves it done"}
+             "test":"Exact commands and the result that proves it done",
+             "acceptance":["A statement a reviewer can check"],
+             "rules":["Files it may touch, code it must reuse, what stays"]}
             Queue a worker and return its taskId. "model" is optional and
             defaults to the first model list allows for that harness.
             "files" is the write scope: project-relative paths, where a
             directory covers its descendants and ["."] reserves the whole
             checkout. "dependsOn" holds taskIds that must be reviewed first.
             "test" makes the task a module: the worker runs it before it
-            finishes, and you accept it only when it passed.
+            finishes, and you accept it only when it passed. "acceptance" is
+            its checklist, handed to the worker numbered; review refuses a
+            report that leaves an item without "done" and its evidence.
+            "rules" are the task's own rules, handed to it beside them.
   get       {"taskId":"..."}
             One task, including its latest result.
   wait      {"timeoutSeconds":20}
@@ -53,11 +58,17 @@ Actions, with the JSON object each one takes:
             scopes. Use this only when the additional files are required.
   cancel    {"taskId":"..."}
             Cancel a task, whether it is running or still queued.
-  review    {"taskId":"..."}
+  review    {"taskId":"...","improvements":["..."]}
             Accept a completed task's result. A module (a task with "test")
-            only once its report shows that test passing.
-  finish    {}
-            End the run, once every task is accepted or cancelled.
+            only once its report shows that test passing. Refused while the
+            report's last "Remaining issues:" line is missing or lists an
+            issue, while the checks find one on the task's files, or while
+            "improvements" (each way you still see to make it better) is not
+            empty: send it back with message first.
+  finish    {"summary":"...\nRemaining issues: none"}
+            End the run, once every task is accepted or cancelled. Refused
+            while an accepted task's report, or your "summary", names an
+            open issue.
   budget    {"continue":true} or {"continue":true,"raiseTo":N}
             Answer a budget hold with the owner's decision. Use it only after
             list or wait shows "budgetHold" on the run, and after the owner

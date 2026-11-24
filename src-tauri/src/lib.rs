@@ -498,6 +498,7 @@ pub fn run() {
             control::control_save,
             control::control_load,
             control::control_unfinished,
+            memory_engine::engine_owner_key,
             memory_engine::memory_engine_status,
             memory_engine::memory_engine_repair,
             memory_engine::chat_board::chat_whiteboard_server,

@@ -212,6 +212,20 @@ async function started() {
   return f;
 }
 
+/**
+ * A WORKER'S BASE TRAVELS TO THE ENGINE AND BACK (the engine's fourth review, 2026-11-24, H): the commit a worker's worktree was
+ * made from is recorded in the run, and the engine's review judges the worker's whole change from it. Fails if it is lost on
+ * the way.
+ */
+describe("a worker's workspace", () => {
+  it("carries the commit its worktree was made from to the engine and back", async () => {
+    const { toEngineWorkspace, fromEngineWorkspace } = await import("./engineOrchestrator");
+    const workspace = workspaceIdentity("/repo", "/wt/t1", "mc/orch-t1", "a".repeat(40));
+    expect(toEngineWorkspace(workspace)).toMatchObject({ kind: "worktree", base: "a".repeat(40) });
+    expect(fromEngineWorkspace(toEngineWorkspace(workspace))).toEqual(workspace);
+  });
+});
+
 describe("the engine's Orchestrator, executed by Watchman", () => {
   it("starts an approved card on the engine with the user's edits and keeps the run's token out of the window", async () => {
     const f = await started();

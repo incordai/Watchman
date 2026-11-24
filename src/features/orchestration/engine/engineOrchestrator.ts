@@ -136,6 +136,7 @@ export function toEngineWorkspace(workspace: OrchestrationWorkspace): EngineWork
     checkout_cwd: workspace.checkoutCwd,
     kind: workspace.kind,
     ...(workspace.branch ? { branch: workspace.branch } : {}),
+    ...(workspace.base ? { base: workspace.base } : {}),
   };
 }
 
@@ -146,6 +147,7 @@ export function fromEngineWorkspace(workspace: EngineWorkspace): OrchestrationWo
     checkoutCwd: workspace.checkout_cwd,
     kind: workspace.kind,
     ...(workspace.branch ? { branch: workspace.branch } : {}),
+    ...(workspace.base ? { base: workspace.base } : {}),
   };
 }
 
