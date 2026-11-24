@@ -1,0 +1,342 @@
+{
+  "voice": "am_onyx",
+  "speed": 0.88,
+  "layout": "keynote",
+  "slides": [
+    {
+      "id": "the-problem",
+      "eyebrow": "The problem",
+      "title": "The problem",
+      "parts": [
+        { "frame": "one-agent", "text": "One AI agent can write code." },
+        { "frame": "whole-product", "text": "But hand it a whole product, and it loses track, cuts corners, and tells you it is done when it is not." }
+      ],
+      "scenes": {
+        "one-agent": {
+          "colors": { "hot": "#aac6f2", "dim": "#7188af" },
+          "draw": [["agentFace", 180, 210, 1.05, "awake"], ["noteCard", 340, 78, 230, 162, true], ["codeRows", 365, 140, 176, 5, 15, "DIM"]],
+          "labels": [["BUILD THE APP", 455, 105, "accent"], ["One agent", 180, 315]]
+        },
+        "whole-product": {
+          "colors": { "hot": "#e5484d", "dim": "#7188af" },
+          "draw": [["agentFace", 150, 215, 0.9, "busy"], ["noteCard", 290, 56, 278, 218, true], ["codeRows", 322, 128, 198, 7, 16, "DIM"], ["testList", 300, 285, 4, [0, 2]], ["crossMark", 542, 338, 1.25, "HOT"]],
+          "labels": [["WHOLE PRODUCT", 430, 86, "accent"], ["Done.", 542, 390, "accent"]]
+        }
+      }
+    },
+    {
+      "id": "the-answer",
+      "eyebrow": "The answer",
+      "title": "The answer",
+      "parts": [
+        { "frame": "opens", "text": "Watchman's Orchestrator turns that one agent into a team." },
+        { "frame": "team", "text": "One plans, a few build, every piece is tested, and nothing starts until you say go." }
+      ],
+      "scenes": {
+        "opens": {
+          "colors": { "hot": "#d97757", "dim": "#74839a" },
+          "draw": [["agentFace", 185, 215, 0.85, "awake"], ["line", [262, 215, 360, 215], 4, "DIM"], ["watchmanEye", 445, 205, 1.05]],
+          "labels": [["THE ORCHESTRATOR", 320, 340, "accent"]],
+          "pulses": [[262, 215, 360, 215]]
+        },
+        "team": {
+          "colors": { "hot": "#d97757", "dim": "#74839a" },
+          "draw": [["watchmanEye", 320, 205, 0.72], ["line", [275, 176, 150, 105], 3, "DIM"], ["line", [365, 176, 490, 105], 3, "DIM"], ["line", [275, 235, 150, 305], 3, "DIM"], ["line", [365, 235, 490, 305], 3, "DIM"], ["agentFace", 130, 88, 0.45, "awake"], ["agentFace", 510, 88, 0.45, "busy"], ["agentFace", 130, 322, 0.45, "busy"], ["agentFace", 510, 322, 0.45, "awake"]],
+          "labels": [["PLAN", 130, 172], ["BUILD", 510, 172], ["BUILD", 130, 405], ["CHECK", 510, 405]],
+          "pulses": [[320, 205, 150, 105], [320, 205, 490, 105], [320, 205, 150, 305], [320, 205, 490, 305]]
+        }
+      }
+    },
+    {
+      "id": "mix-your-team",
+      "eyebrow": "Setup",
+      "title": "Mix your team",
+      "parts": [
+        { "frame": "subscriptions", "text": "First, build your team from the subscriptions you already pay for." },
+        { "frame": "roles", "text": "Claude can plan, Codex can build, a cheaper model can read the code, and Copilot or Antigravity can take the jobs they do best." },
+        { "frame": "per-task", "text": "Every role, and even every task, can run on a different CLI and model." },
+        { "frame": "defaults", "text": "Watchman fills in sensible defaults from what you have installed." }
+      ],
+      "scenes": {
+        "subscriptions": {
+          "colors": { "hot": "#d97757", "dim": "#74839a" },
+          "draw": [["watchmanEye", 320, 180, 0.72], ["noteCard", 83, 65, 155, 165, true], ["noteCard", 402, 65, 155, 165, true], ["line", [238, 148, 278, 174], 3, "DIM"], ["line", [362, 174, 402, 148], 3, "DIM"]],
+          "labels": [["YOUR TOOLS", 320, 275, "accent"], ["PLAN", 160, 105], ["BUILD", 480, 105]]
+        },
+        "roles": {
+          "colors": { "hot": "#d97757", "dim": "#74839a" },
+          "draw": [["noteCard", 46, 55, 122, 245, true], ["noteCard", 182, 55, 122, 245, true], ["noteCard", 318, 55, 122, 245, true], ["noteCard", 454, 55, 140, 245, true], ["agentFace", 107, 206, 0.36, "awake"], ["agentFace", 243, 206, 0.36, "busy"], ["agentFace", 379, 206, 0.36, "awake"], ["agentFace", 524, 206, 0.36, "busy"]],
+          "labels": [["PLANNER", 107, 88], ["BUILDER", 243, 88], ["READER", 379, 88], ["OPTIONS", 524, 88], ["Claude", 107, 268], ["Codex", 243, 268], ["Lower cost", 379, 268], ["More tools", 524, 268]]
+        },
+        "per-task": {
+          "colors": { "hot": "#d97757", "dim": "#74839a" },
+          "draw": [["noteCard", 55, 110, 155, 130, true], ["noteCard", 242, 110, 155, 130, true], ["noteCard", 429, 110, 155, 130, true], ["line", [210, 175, 242, 175], 4, "DIM"], ["line", [397, 175, 429, 175], 4, "DIM"]],
+          "labels": [["TASK", 132, 143], ["CLI", 319, 143], ["MODEL", 506, 143], ["A different choice", 320, 285, "accent"]],
+          "pulses": [[210, 175, 242, 175], [397, 175, 429, 175]]
+        },
+        "defaults": {
+          "colors": { "hot": "#d97757", "dim": "#74839a" },
+          "draw": [["watchmanEye", 320, 184, 1.02], ["checkMark", 510, 262, 1.12, "HOT"], ["noteCard", 76, 108, 155, 112, true], ["line", [231, 165, 270, 184], 3, "DIM"]],
+          "labels": [["INSTALLED", 153, 143], ["SENSIBLE DEFAULTS", 320, 330, "accent"]]
+        }
+      }
+    },
+    {
+      "id": "start-from-an-idea",
+      "eyebrow": "Start",
+      "title": "Start from an idea",
+      "parts": [
+        { "frame": "idea", "text": "Start a new project with an idea." },
+        { "frame": "questions", "text": "The agent asks about the product: who it is for, what success looks like, and what it must never do." },
+        { "frame": "researches", "text": "Whatever you leave open, it researches, decides, and writes down why." },
+        { "frame": "documents", "text": "Then it writes the documents every step will be judged against, ending with a roadmap." }
+      ],
+      "scenes": {
+        "idea": {
+          "colors": { "hot": "#d97757", "dim": "#74839a" },
+          "draw": [["speechBubble", 58, 92, 258, 118], ["agentFace", 470, 215, 0.85, "awake"], ["soundWaves", 410, 208, 0.68, -1, "HOT"]],
+          "labels": [["I have an idea", 187, 145, "accent"], ["START", 470, 305, "accent"]]
+        },
+        "questions": {
+          "colors": { "hot": "#d97757", "dim": "#74839a" },
+          "draw": [["agentFace", 118, 205, 0.6, "awake"], ["speechBubble", 215, 50, 330, 82], ["speechBubble", 215, 160, 330, 82], ["speechBubble", 215, 270, 330, 82]],
+          "labels": [["Who is it for?", 380, 91], ["What does success mean?", 380, 201], ["What must it never do?", 380, 311]]
+        },
+        "researches": {
+          "colors": { "hot": "#d97757", "dim": "#74839a" },
+          "draw": [["magnifier", 160, 195, 1.12], ["line", [230, 195, 348, 195], 4, "DIM"], ["documentPage", 460, 160, 1.28], ["checkMark", 525, 285, 0.8, "HOT"]],
+          "labels": [["RESEARCH", 160, 285, "accent"], ["DECIDE", 320, 155], ["WRITE WHY", 475, 330, "accent"]],
+          "pulses": [[230, 195, 348, 195]]
+        },
+        "documents": {
+          "colors": { "hot": "#d97757", "dim": "#74839a" },
+          "draw": [["documentPage", 90, 110, 0.9], ["documentPage", 205, 110, 0.9], ["documentPage", 320, 110, 0.9], ["documentPage", 435, 110, 0.9], ["documentPage", 550, 110, 0.9], ["line", [105, 245, 535, 245], 3, "DIM"]],
+          "labels": [["ASSUMPTIONS", 90, 315], ["DESIGN", 205, 315], ["PRD", 320, 315], ["ARCHITECTURE", 435, 315], ["ROADMAP", 550, 315], ["THE PLAN TO JUDGE", 320, 70, "accent"]],
+          "pulses": [[105, 245, 535, 245]]
+        }
+      }
+    },
+    {
+      "id": "approve-the-layout",
+      "eyebrow": "Approval",
+      "title": "Approve the layout",
+      "parts": [
+        { "frame": "layout", "text": "It proposes the folder layout, and only you can approve it." },
+        { "frame": "first-commit", "text": "Then the project gets its first commit: a clean starting point for every builder." }
+      ],
+      "scenes": {
+        "layout": {
+          "colors": { "hot": "#d97757", "dim": "#74839a" },
+          "draw": [["noteCard", 68, 52, 270, 275, true], ["line", [118, 137, 168, 137, 168, 183, 218, 183], 4, "DIM"], ["line", [168, 137, 218, 137], 4, "DIM"], ["line", [168, 183, 168, 230, 218, 230], 4, "DIM"], ["checkMark", 478, 196, 1.48, "HOT"]],
+          "labels": [["PROPOSED LAYOUT", 203, 84], ["src", 118, 137], ["app", 218, 137], ["lib", 218, 183], ["tests", 218, 230], ["APPROVE", 478, 285, "accent"]]
+        },
+        "first-commit": {
+          "colors": { "hot": "#5fd38a", "dim": "#74839a" },
+          "draw": [["database", 190, 206, 1.2], ["line", [245, 206, 405, 206], 5, "DIM"], ["checkMark", 492, 206, 1.28, "HOT"], ["documentPage", 310, 120, 0.8]],
+          "labels": [["FIRST COMMIT", 320, 95, "accent"], ["CLEAN START", 320, 300, "accent"]],
+          "pulses": [[245, 206, 405, 206]]
+        }
+      }
+    },
+    {
+      "id": "the-plan-card",
+      "eyebrow": "Planning",
+      "title": "The plan card",
+      "parts": [
+        { "frame": "milestone", "text": "Each milestone on the roadmap becomes one run." },
+        { "frame": "modules", "text": "The planner splits it into modules, each with the files it owns, the test that proves it done, the agent best suited to build it, and what it should cost." },
+        { "frame": "one-card", "text": "It all fits on one card." },
+        { "frame": "choices", "text": "Press Go. Or Talk more to discuss it, or Research more to have the planner dig deeper first." }
+      ],
+      "scenes": {
+        "milestone": {
+          "colors": { "hot": "#d97757", "dim": "#74839a" },
+          "draw": [["line", [86, 220, 540, 220], 5, "DIM"], ["ring", 126, 220, 25, "HOT", 5], ["ring", 320, 220, 25, "DIM", 5], ["ring", 514, 220, 25, "DIM", 5]],
+          "labels": [["ROADMAP", 320, 165, "accent"], ["MILESTONE", 320, 275, "accent"]],
+          "pulses": [[126, 220, 320, 220]]
+        },
+        "modules": {
+          "colors": { "hot": "#d97757", "dim": "#74839a" },
+          "draw": [["noteCard", 57, 56, 526, 275, true], ["documentPage", 112, 166, 0.58], ["testList", 218, 137, 3], ["agentFace", 404, 175, 0.38, "busy"], ["barChart", 505, 180, 0.58]],
+          "labels": [["MODULE PLAN", 320, 84, "accent"], ["FILES", 132, 285], ["TEST", 290, 285], ["AGENT", 404, 285], ["COST", 505, 285]]
+        },
+        "one-card": {
+          "colors": { "hot": "#d97757", "dim": "#74839a" },
+          "draw": [["noteCard", 122, 52, 396, 276, true], ["line", [160, 142, 480, 142], 3, "DIM"], ["line", [160, 190, 480, 190], 3, "DIM"], ["line", [160, 238, 480, 238], 3, "DIM"]],
+          "labels": [["ONE RUN", 320, 84, "accent"], ["FILES · TEST · AGENT · COST", 320, 142], ["CLEAR BEFORE IT RUNS", 320, 375, "accent"]]
+        },
+        "choices": {
+          "colors": { "hot": "#d97757", "dim": "#74839a" },
+          "draw": [["noteCard", 46, 112, 160, 135, true], ["noteCard", 240, 112, 160, 135, true], ["noteCard", 434, 112, 160, 135, true], ["checkMark", 126, 190, 0.6, "HOT"], ["speechBubble", 270, 160, 100, 56], ["magnifier", 514, 185, 0.55]],
+          "labels": [["GO", 126, 143], ["TALK MORE", 320, 143], ["RESEARCH MORE", 514, 143], ["YOU DECIDE", 320, 305, "accent"]]
+        }
+      }
+    },
+    {
+      "id": "building-side-by-side",
+      "eyebrow": "Build",
+      "title": "Building side by side",
+      "parts": [
+        { "frame": "private-copies", "text": "Builders start side by side, each in its own private copy of the code, so no two ever touch the same file." },
+        { "frame": "waiting", "text": "Two run at once by default, and a task that depends on another waits its turn." }
+      ],
+      "scenes": {
+        "private-copies": {
+          "colors": { "hot": "#d97757", "dim": "#74839a" },
+          "draw": [["terminal", 48, 86, 220, 175], ["terminal", 372, 86, 220, 175], ["agentFace", 157, 319, 0.42, "busy"], ["agentFace", 483, 319, 0.42, "busy"]],
+          "labels": [["PRIVATE COPY", 158, 62, "accent"], ["PRIVATE COPY", 483, 62, "accent"], ["BUILDER ONE", 158, 385], ["BUILDER TWO", 483, 385]]
+        },
+        "waiting": {
+          "colors": { "hot": "#d97757", "dim": "#74839a" },
+          "draw": [["terminal", 42, 90, 175, 140], ["terminal", 248, 90, 175, 140], ["noteCard", 450, 110, 145, 115, true], ["line", [423, 160, 450, 160], 4, "DIM"], ["ring", 521, 168, 32, "DIM", 4]],
+          "labels": [["RUNNING", 130, 268], ["RUNNING", 336, 268], ["WAITING ON LOGIN", 522, 140], ["TWO AT A TIME", 320, 315, "accent"]],
+          "pulses": [[423, 160, 450, 160]]
+        }
+      }
+    },
+    {
+      "id": "tested-checked-joined",
+      "eyebrow": "Check",
+      "title": "Tested, checked, joined",
+      "parts": [
+        { "frame": "test-gate", "text": "A module is done only when its tests pass and the planner has checked it against the documents." },
+        { "frame": "joined", "text": "Passing work is joined back, one commit per module." },
+        { "frame": "learned", "text": "When the milestone is complete, the roadmap ticks it off, and what was learned is saved to the project's memory." }
+      ],
+      "scenes": {
+        "test-gate": {
+          "colors": { "hot": "#5fd38a", "dim": "#74839a" },
+          "draw": [["testList", 48, 102, 4], ["documentPage", 412, 106, 0.82], ["checkMark", 535, 202, 0.86, "HOT"], ["line", [342, 190, 382, 190], 4, "DIM"], ["line", [462, 190, 492, 190], 4, "DIM"]],
+          "labels": [["TEST GATE", 160, 64, "accent"], ["PLANNER CHECK", 412, 166, "accent"], ["DONE", 535, 246, "accent"]],
+          "pulses": [[342, 190, 382, 190], [462, 190, 492, 190]]
+        },
+        "joined": {
+          "colors": { "hot": "#5fd38a", "dim": "#74839a" },
+          "draw": [["documentPage", 126, 170, 0.92], ["line", [196, 210, 415, 210], 5, "DIM"], ["database", 495, 210, 0.92], ["checkMark", 320, 210, 0.72, "HOT"]],
+          "labels": [["MODULE", 126, 340], ["ONE COMMIT", 320, 130, "accent"], ["PROJECT", 495, 340]],
+          "pulses": [[196, 210, 415, 210]]
+        },
+        "learned": {
+          "colors": { "hot": "#5fd38a", "dim": "#74839a" },
+          "draw": [["line", [80, 166, 280, 166, 360, 166, 560, 166], 5, "DIM"], ["checkMark", 160, 166, 0.68, "HOT"], ["checkMark", 320, 166, 0.68, "HOT"], ["checkMark", 480, 166, 0.68, "HOT"], ["database", 320, 305, 0.95], ["line", [320, 205, 320, 260], 4, "DIM"]],
+          "labels": [["ROADMAP COMPLETE", 320, 115, "accent"], ["PROJECT MEMORY", 320, 390, "accent"]],
+          "pulses": [[320, 205, 320, 260]]
+        }
+      }
+    },
+    {
+      "id": "existing-code",
+      "eyebrow": "Existing projects",
+      "title": "Existing code",
+      "parts": [
+        { "frame": "branch", "text": "Bringing an existing codebase? Watchman works on its own branch, never on main." },
+        { "frame": "ask-first", "text": "It asks what you want fixed first." },
+        { "frame": "readers-map", "text": "Readers map the code cheaply, the planner writes the fix as documents for you to approve, and each fix runs like any milestone." },
+        { "frame": "draft-pr", "text": "At the end you get a draft pull request, and you decide when it merges." }
+      ],
+      "scenes": {
+        "branch": {
+          "colors": { "hot": "#d97757", "dim": "#74839a" },
+          "draw": [["line", [70, 135, 270, 135, 470, 135, 570, 135], 5, "DIM"], ["line", [270, 135, 390, 275, 570, 275], 5, "HOT"], ["ring", 180, 135, 15, "DIM", 3], ["ring", 470, 135, 15, "DIM", 3], ["ring", 470, 275, 15, "HOT", 3]],
+          "labels": [["MAIN", 320, 94, "accent"], ["WATCHMAN RUN", 330, 250, "accent"], ["OWN BRANCH", 480, 315, "accent"]],
+          "pulses": [[270, 135, 390, 275, 570, 275]]
+        },
+        "ask-first": {
+          "colors": { "hot": "#d97757", "dim": "#74839a" },
+          "draw": [["speechBubble", 75, 56, 490, 92], ["noteCard", 58, 204, 117, 112, true], ["noteCard", 193, 204, 117, 112, true], ["noteCard", 328, 204, 117, 112, true], ["noteCard", 463, 204, 117, 112, true]],
+          "labels": [["What should we fix first?", 320, 102, "accent"], ["STRUCTURE", 116, 238], ["DOCS", 251, 238], ["DEAD CODE", 386, 238], ["ORGANISE", 521, 238]]
+        },
+        "readers-map": {
+          "colors": { "hot": "#d97757", "dim": "#74839a" },
+          "draw": [["agentFace", 120, 152, 0.48, "awake"], ["agentFace", 120, 287, 0.48, "awake"], ["line", [182, 152, 288, 207], 3, "DIM"], ["line", [182, 287, 288, 232], 3, "DIM"], ["documentPage", 360, 145, 1.0], ["checkMark", 512, 208, 0.82, "HOT"]],
+          "labels": [["READERS", 120, 82, "accent"], ["SHORT REPORTS", 360, 315, "accent"], ["APPROVE FIX", 512, 290]],
+          "pulses": [[182, 152, 288, 207], [182, 287, 288, 232]]
+        },
+        "draft-pr": {
+          "colors": { "hot": "#d97757", "dim": "#74839a" },
+          "draw": [["noteCard", 145, 72, 350, 220, true], ["documentPage", 220, 165, 0.7], ["checkMark", 408, 175, 0.9, "HOT"]],
+          "labels": [["DRAFT PULL REQUEST", 320, 104, "accent"], ["YOU DECIDE WHEN TO MERGE", 320, 335, "accent"]]
+        }
+      }
+    },
+    {
+      "id": "one-task-another-agent",
+      "eyebrow": "One task",
+      "title": "One task, another agent",
+      "parts": [
+        { "frame": "different-model", "text": "Want a different model for one job?" },
+        { "frame": "handoff", "text": "Any agent can hand a single task to Codex, Copilot or Antigravity." },
+        { "frame": "returns", "text": "It appears on a card, runs, gets tested like the rest, and comes back to your chat." }
+      ],
+      "scenes": {
+        "different-model": {
+          "colors": { "hot": "#d97757", "dim": "#74839a" },
+          "draw": [["speechBubble", 72, 88, 230, 104], ["agentFace", 470, 206, 0.85, "awake"], ["soundWaves", 404, 206, 0.58, -1, "HOT"]],
+          "labels": [["This one job", 187, 140, "accent"], ["DIFFERENT MODEL?", 470, 310, "accent"]]
+        },
+        "handoff": {
+          "colors": { "hot": "#d97757", "dim": "#74839a" },
+          "draw": [["agentFace", 120, 208, 0.55, "awake"], ["line", [185, 208, 288, 208], 4, "DIM"], ["noteCard", 286, 132, 134, 152, true], ["line", [420, 208, 486, 208], 4, "DIM"], ["agentFace", 530, 208, 0.55, "busy"]],
+          "labels": [["ONE TASK", 353, 165], ["HAND OFF", 353, 315, "accent"]],
+          "pulses": [[185, 208, 288, 208], [420, 208, 486, 208]]
+        },
+        "returns": {
+          "colors": { "hot": "#5fd38a", "dim": "#74839a" },
+          "draw": [["noteCard", 72, 100, 165, 145, true], ["testList", 277, 120, 3], ["line", [236, 180, 267, 180], 4, "DIM"], ["line", [427, 180, 480, 180], 4, "DIM"], ["speechBubble", 465, 132, 118, 96], ["checkMark", 555, 276, 0.7, "HOT"]],
+          "labels": [["TASK", 155, 135], ["TESTED", 335, 265, "accent"], ["BACK TO CHAT", 524, 340, "accent"]],
+          "pulses": [[236, 180, 267, 180], [427, 180, 480, 180]]
+        }
+      }
+    },
+    {
+      "id": "you-stay-in-charge",
+      "eyebrow": "Control",
+      "title": "You stay in charge",
+      "parts": [
+        { "frame": "in-charge", "text": "And you stay in charge the whole time." },
+        { "frame": "budget", "text": "A card asks before any budget is passed." },
+        { "frame": "guards", "text": "Guards check every command, the auditor reviews code as it lands, and one Stop stops every agent at once." }
+      ],
+      "scenes": {
+        "in-charge": {
+          "colors": { "hot": "#d97757", "dim": "#74839a" },
+          "draw": [["personBust", 320, 190, 1.9], ["watchmanEye", 320, 295, 0.48]],
+          "labels": [["YOU STAY IN CHARGE", 320, 45, "accent"]]
+        },
+        "budget": {
+          "colors": { "hot": "#d97757", "dim": "#74839a" },
+          "draw": [["noteCard", 125, 48, 390, 280, true], ["barChart", 320, 175, 0.72], ["outline", 159, 256, 100, 38, 10, 3, "DIM"], ["outline", 270, 256, 100, 38, 10, 3, "DIM"], ["outline", 381, 256, 100, 38, 10, 3, "HOT"]],
+          "labels": [["BUDGET CHECK", 320, 81, "accent"], ["CONTINUE", 209, 275], ["RAISE", 320, 275], ["STOP", 431, 275]]
+        },
+        "guards": {
+          "colors": { "hot": "#d97757", "dim": "#74839a" },
+          "draw": [["shield", 115, 190, 1.15], ["line", [180, 190, 282, 190], 4, "DIM"], ["magnifier", 355, 190, 0.86], ["line", [420, 190, 465, 190], 4, "DIM"], ["stopSign", 535, 190, 58]],
+          "labels": [["GUARD", 115, 285, "accent"], ["AUDIT", 355, 285, "accent"], ["STOP ALL", 535, 285, "accent"]],
+          "pulses": [[180, 190, 282, 190], [420, 190, 465, 190]]
+        }
+      }
+    },
+    {
+      "id": "close",
+      "eyebrow": "Watchman by Incord",
+      "title": "Plan. Approve. Build and check.",
+      "parts": [
+        { "frame": "plan", "text": "Plan. Approve. Build and check." },
+        { "frame": "logo", "text": "A whole team of agents, from every subscription you have, and you are always the one who says go." }
+      ],
+      "scenes": {
+        "plan": {
+          "colors": { "hot": "#d97757", "dim": "#74839a" },
+          "draw": [["documentPage", 130, 155, 0.95], ["checkMark", 320, 194, 1.18, "HOT"], ["testList", 420, 128, 4], ["line", [200, 195, 270, 195], 4, "DIM"], ["line", [367, 195, 410, 195], 4, "DIM"]],
+          "labels": [["PLAN", 130, 295, "accent"], ["APPROVE", 320, 295, "accent"], ["BUILD AND CHECK", 500, 295]],
+          "pulses": [[200, 195, 270, 195], [367, 195, 410, 195]]
+        },
+        "logo": {
+          "colors": { "hot": "#d97757", "dim": "#74839a" },
+          "draw": [["watchmanEye", 320, 178, 1.35]],
+          "labels": [["WATCHMAN by Incord", 320, 340, "accent"]]
+        }
+      }
+    }
+  ]
+}

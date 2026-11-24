@@ -18,6 +18,7 @@ import {
 } from "../../settings/model/settings";
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
 import { TerminalGridBackground } from "../../terminal/ui/TerminalGridBackground";
+import { OrchestratorIntro } from "../../explain/ui/OrchestratorIntro";
 import {
   closeGameWindow,
   isGameWindowOpen,
@@ -104,9 +105,11 @@ export function EmptySession({ cwd, sessionId, hasChatBackground }: Props) {
         The greeting only: the composer is docked at the bottom of the pane
         (SessionPane.tsx), the same place as in a session with messages, so it
         never moves when the first one is sent. The greeting is centred in the
-        space above it, in the composer's column (max-w-4xl).
+        space above it, in the composer's column (max-w-4xl). Under it, until the
+        user starts the chat, the orchestrator intro plays on this same
+        background (explain/ui/OrchestratorIntro.tsx; the owner, 2026-11-23).
       */}
-      <div className="pointer-events-none relative z-10 mx-auto flex w-full max-w-4xl flex-1 flex-col items-stretch justify-center px-4 py-6">
+      <div className="pointer-events-none relative z-10 mx-auto flex w-full max-w-4xl flex-1 flex-col items-stretch justify-center gap-4 px-4 py-6">
         <h1
           data-empty-session-greeting
           className="pointer-events-auto truncate text-center text-lg text-content"
@@ -114,6 +117,7 @@ export function EmptySession({ cwd, sessionId, hasChatBackground }: Props) {
         >
           {title}
         </h1>
+        <OrchestratorIntro sessionId={sessionId} />
       </div>
     </div>
   );
