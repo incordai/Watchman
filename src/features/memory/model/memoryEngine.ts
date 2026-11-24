@@ -108,7 +108,12 @@ export async function engineJson(
         ? {}
         : {
             method,
-            headers: { "content-type": "application/json" },
+            // The caller's own headers kept (the owner app's key on a card's answer, `ownerConsole.ts` decideCard).
+            headers: (() => {
+              const merged = new Headers(rest.headers);
+              merged.set("content-type", "application/json");
+              return merged;
+            })(),
             body: JSON.stringify(json),
           }),
     });

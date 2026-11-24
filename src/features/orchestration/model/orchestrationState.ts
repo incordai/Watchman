@@ -29,6 +29,8 @@ export type OrchestrationWorkspace = {
   checkoutCwd: string;
   kind: "main" | "worktree";
   branch?: string;
+  /** A worker's worktree: the commit it was made from ([`workspaceIdentity`]). */
+  base?: string;
 };
 
 export type DispatchState =
@@ -141,10 +143,16 @@ export type OrchestrationEngineLink = {
   envelope: string;
 };
 
+/**
+ * A checkout's identity; `base` is the commit a worker's worktree was made from (`useOrchestrationHost.ts` createWorker,
+ * the worktree's own `head` when it was created), recorded in the run so the engine's review judges the worker's whole
+ * change from it (engine `cli/commit_check.rs` worktree_refusal), never from a commit that moved since.
+ */
 export function workspaceIdentity(
   projectCwd: string,
   checkoutCwd: string,
   branch?: string,
+  base?: string,
 ): OrchestrationWorkspace {
   return {
     id: `checkout:${pathKey(checkoutCwd)}`,
@@ -152,6 +160,7 @@ export function workspaceIdentity(
     checkoutCwd,
     kind: pathKey(projectCwd) === pathKey(checkoutCwd) ? "main" : "worktree",
     ...(branch ? { branch } : {}),
+    ...(base ? { base } : {}),
   };
 }
 

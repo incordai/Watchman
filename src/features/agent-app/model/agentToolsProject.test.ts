@@ -34,6 +34,8 @@ function fixture(
   source.title = "A new idea";
   const calls: string[] = [];
   const host = {
+    // The project has no secrets here: every answer passes as it is (`agentTools.ts` reply).
+    redact: async (_cwd: string, answer: unknown) => answer,
     resolveSubfolder: vi.fn(async (start: string, folder: string) => {
       calls.push("resolve");
       if (folder.includes("..")) throw new Error(`${folder} is not a folder inside ${start}`);

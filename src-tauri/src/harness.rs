@@ -3301,6 +3301,9 @@ pub(crate) fn prepare_child(cmd: &mut Command, command: &str) {
     if let name @ ("incode" | "fx" | "grok") = command_basename(command) {
         crate::provider_keys::apply(cmd, name);
     }
+    // NO PROJECT SECRET IN AN AGENT CLI'S ENVIRONMENT (the owner, 2026-11-23: an agent uses a secret, never sees it): its
+    // own shell inherits this environment and prints straight to the model, past Watchman's redaction. Secrets reach only
+    // the Watchman terminal (`pty.rs`), whose output an agent reads redacted (`project_secrets.rs`).
     isolate_child(cmd);
 }
 

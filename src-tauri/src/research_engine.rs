@@ -186,16 +186,31 @@ async fn access(app: &AppHandle, github_id: Option<&str>, x_id: Option<&str>) ->
 
 /// Sends `body` to the engine; an error names the status or the kind of failure, never the body.
 fn post(body: &Map<String, Value>) -> Result<(), String> {
-    let url = format!("{}{KEYS_PATH}", crate::runtime::engine::default_origin());
-    let request = ureq::post(&url)
+    post_secret_body(KEYS_PATH, &Value::Object(body.clone()), "research's keys")
+}
+
+/// The header the owner app's key travels in (engine `api/baseline_api.rs` OWNER_KEY_HEADER).
+const OWNER_KEY_HEADER: &str = "x-incord-owner-key";
+
+/// Sends a body holding secrets to the engine at `path`, with the engine's key and the owner app's (the engine sets a
+/// project's secrets for Watchman alone, never for an agent's own call: engine `api/secrets_api.rs`); an error names `what`,
+/// the status or the kind of failure, never the body. The one way Watchman hands the engine a secret: research's keys
+/// ([`post`]) and a project's secrets for the engine's redaction (`project_secrets.rs` share).
+pub(crate) fn post_secret_body(path: &str, body: &Value, what: &str) -> Result<(), String> {
+    let url = format!("{}{path}", crate::runtime::engine::default_origin());
+    let mut request = ureq::post(&url)
         .timeout(POST_TIMEOUT)
         .set("content-type", "application/json");
+    // An engine that has not written the key yet refuses the call, and the caller logs it.
+    if let Ok(key) = crate::memory_engine::engine_owner_key() {
+        request = request.set(OWNER_KEY_HEADER, &key);
+    }
     match crate::runtime::engine::with_key(request, crate::runtime::engine::engine_key())
-        .send_string(&Value::Object(body.clone()).to_string())
+        .send_string(&body.to_string())
     {
         Ok(_) => Ok(()),
         Err(ureq::Error::Status(status, _)) => Err(format!(
-            "the memory engine refused research's keys ({status})"
+            "the memory engine refused {what} ({status})"
         )),
         Err(ureq::Error::Transport(t)) => {
             Err(format!("couldn't reach the memory engine ({})", t.kind()))

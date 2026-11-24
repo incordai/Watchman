@@ -5,6 +5,7 @@
 
 import { ENGINE_API } from "../../../config/engineApi";
 import { engineJson, list, record } from "./memoryEngine";
+import { ownerAppHeaders } from "./ownerAppKey";
 import { optionLook, type OptionVisual } from "../../sessions/model/questionVisuals";
 
 /*
@@ -153,6 +154,11 @@ export interface OwnerCard {
    * "spent" or "remote". "" elsewhere.
    */
   delivery: string;
+  /**
+   * Held by the engine for the proxy's review: the owner has not been told of it yet, and is when the proxy hands it
+   * over (engine `owner_web.rs` StoredDecision::held). False from an engine that does not say.
+   */
+  held: boolean;
 }
 
 function parseQuestion(raw: unknown): CardQuestion {
@@ -200,6 +206,7 @@ export function parseCard(raw: unknown): OwnerCard {
     deliveredAt: num(c.delivered_at),
     deliveredBy: str(c.delivered_by),
     delivery: str(c.delivery),
+    held: c.held === true,
   };
 }
 
@@ -257,10 +264,11 @@ export class CardRefused extends Error {
  */
 export async function decideCard(token: string, verb: CardVerb, note = "", pin = "") {
   const body = record(
-    await engineJson(ENGINE_API.owner.decide, { json: { token, verb, note, pin } }),
+    await engineJson(ENGINE_API.owner.decide, { json: { token, verb, note, pin }, headers: await ownerAppHeaders() }),
   );
   if (body.ok !== true) throw new CardRefused(str(body.result));
 }
+
 
 /* ── Auditor findings ─────────────────────────────────────────────────────── */
 

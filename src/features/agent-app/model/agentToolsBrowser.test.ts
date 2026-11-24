@@ -48,7 +48,9 @@ function fixture(tabs: BrowserTab[] = []) {
     eval: vi.fn(async () => ({ value: "42" })),
     view: vi.fn(async () => {}),
   };
-  const host = { openBrowser: vi.fn(async (): Promise<string | null> => "new-tab"), wait: vi.fn(async () => {}), browser } as unknown as AgentToolsHost;
+  // The project has no secrets here: every answer passes as it is (`agentTools.ts` reply).
+  const redact = async (_cwd: string, answer: unknown) => answer;
+  const host = { openBrowser: vi.fn(async (): Promise<string | null> => "new-tab"), wait: vi.fn(async () => {}), browser, redact } as unknown as AgentToolsHost;
   return { source, host, browser };
 }
 
