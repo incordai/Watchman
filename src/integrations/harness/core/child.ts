@@ -326,8 +326,10 @@ export async function spawnChild(
   /**
    * Subagents off for an agent with no switch of its own (agy; `subagentPrefs.ts`). `chatHome`: a Chat page agy
    * reply runs in its own home, whose MCP config holds the chat's set alone (`chatServers.ts`, harness.rs).
+   * `sandboxed`: an orchestration worker's agy runs inside our sandbox's run pool; the program, folders and sign-in
+   * are decided by the Rust side (harness.rs `agent_command`), which refuses rather than start it unconfined.
    */
-  options?: { subagentsOff?: boolean; eventLog?: SpawnEventLog; chatHome?: boolean },
+  options?: { subagentsOff?: boolean; eventLog?: SpawnEventLog; chatHome?: boolean; sandboxed?: boolean },
 ): Promise<void> {
   livePid.delete(sessionId);
   pendingExit.delete(sessionId);
@@ -343,6 +345,7 @@ export async function spawnChild(
     binaryPath,
     ...(options?.subagentsOff ? { subagentsOff: true } : {}),
     ...(options?.chatHome ? { chatHome: true } : {}),
+    ...(options?.sandboxed ? { sandboxed: true } : {}),
     ...(options?.eventLog ? { eventLog: options.eventLog } : {}),
   });
   if (typeof pid !== "number" || pid <= 0) return;

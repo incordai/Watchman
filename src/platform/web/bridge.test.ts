@@ -232,6 +232,21 @@ it("asks the desktop where its agents are, and never hands it the tab's paths", 
   expect(socket.sent).toHaveLength(4);
 });
 
+// A sandboxed agy worker started from a phone must reach the desktop marked sandboxed, or it would start unconfined.
+it("carries a sandboxed spawn to the desktop, and leaves an ordinary one unmarked", async () => {
+  const socket = fakeSocket();
+  const { internals } = createBridge({ connect: () => socket, token: "t" });
+  await flush();
+  socket.open();
+  const base = { command: "C:/agy.exe", args: ["--mode", "accept-edits"], cwd: "/r", binaryProvider: "agy" };
+  void internals.invoke("harness_spawn", { ...base, sessionId: "worker", sandboxed: true });
+  void internals.invoke("harness_spawn", { ...base, sessionId: "owner" });
+  await flush();
+  const spawns = socket.sent.filter(({ method }) => method === "agents.spawn").map(({ params }) => params);
+  expect(spawns[0]).toMatchObject({ sessionId: "worker", agent: "agy", sandboxed: true });
+  expect(spawns[1]).not.toHaveProperty("sandboxed");
+});
+
 it("keeps a tab's helper agents apart from the window's, both ways", async () => {
   const socket = fakeSocket();
   const { internals } = createBridge({ connect: () => socket, token: "t" });

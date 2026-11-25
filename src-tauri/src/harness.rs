@@ -593,6 +593,12 @@ pub struct SpawnRequest {
     /// the same set). agy has no per-run MCP switch. Ignored for any other agent.
     #[serde(default)]
     pub(crate) chat_home: Option<bool>,
+    /// An orchestration worker's agy, whose CLI cannot ask before an edit: it runs inside our sandbox's run pool, written
+    /// only in its worktree and its own folders (`sandbox_pool.rs` `agy_launch`; the owner, 2026-11-25). Only the window's
+    /// wish is carried: the program, the writable folders and the sign-in are decided here, never by the window. Refused
+    /// for any other agent, and refused (never started unconfined) when the pool is not set up.
+    #[serde(default)]
+    pub(crate) sandboxed: Option<bool>,
 }
 
 /// Off the main thread: fork/exec, and `apply_gui_env` can wait on the first
@@ -615,6 +621,7 @@ pub fn harness_spawn(
         subagents_off,
         event_log,
         chat_home,
+        sandboxed,
     } = request.0;
     let workdir = expand_home(&cwd);
     if !workdir.is_dir() {
@@ -626,6 +633,14 @@ pub fn harness_spawn(
     if !is_resolved_harness_binary(&command, binary_provider.as_deref(), binary_path.as_deref()) {
         return Err("harness_spawn: not a resolved harness CLI".to_string());
     }
+    // Decided before anything starts: a sandboxed spawn that cannot be confined is not started at all.
+    let mut cmd = agent_command(
+        &command,
+        &args,
+        binary_provider.as_deref(),
+        sandboxed == Some(true),
+        &workdir,
+    )?;
 
     // FIRST, have the engine wire any agent installed since its last pass, and this
     // one even if it has never run (it is named), so its first session already has
@@ -639,12 +654,11 @@ pub fn harness_spawn(
         terminate(prev.pid);
     }
 
-    let mut cmd = Command::new(&command);
-    cmd.args(&args)
-        .current_dir(&workdir)
+    cmd.current_dir(&workdir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    // Keyed on the agent's own name, which a sandboxed start keeps.
     prepare_child(&mut cmd, &command);
     apply_provider_account(&app, &mut cmd, account.as_ref())?;
     if subagents_off == Some(true) {
@@ -1232,6 +1246,30 @@ fn exec_args_allowed(binary_provider: Option<&str>, args: &[String]) -> bool {
     let matches = |a: &&[&str]| a.len() == args.len() && a.iter().zip(args).all(|(x, y)| x == y);
     EXEC_ALLOWED_ARGS.iter().any(matches)
         || (binary_provider == Some("opencode") && OPENCODE_EXEC_ALLOWED_ARGS.iter().any(matches))
+}
+
+/// The agent's process for `harness_spawn`: the verified `command` itself, or, for a `sandboxed` agy worker, that
+/// command run by insbx inside the run pool (`sandbox_pool.rs` `agy_launch`), whose pipes are the agent's. A sandboxed
+/// spawn of any other agent, or one this machine cannot confine, is refused rather than started unconfined.
+fn agent_command(
+    command: &str,
+    args: &[String],
+    binary_provider: Option<&str>,
+    sandboxed: bool,
+    workdir: &Path,
+) -> Result<Command, String> {
+    if !sandboxed {
+        let mut cmd = Command::new(command);
+        cmd.args(args);
+        return Ok(cmd);
+    }
+    if binary_provider != Some("agy") {
+        return Err("harness_spawn: only an agy worker runs in the sandbox pool".to_string());
+    }
+    let launch = crate::sandbox_pool::agy_launch(&workdir.to_string_lossy())?;
+    let mut cmd = Command::new(&launch.program);
+    cmd.args(&launch.args).arg(command).args(args);
+    Ok(cmd)
 }
 
 /// Must be a path a resolver would hand back, not an arbitrary binary
@@ -3013,6 +3051,47 @@ mod windows_launcher_tests {
 #[cfg(test)]
 mod agy_resolution_tests {
     use super::*;
+
+    // Fails if a sandboxed spawn could start another agent, or if an ordinary spawn were changed: the window only asks
+    // `sandboxed`, and only an agy worker may be wrapped (`agent_command`).
+    #[test]
+    fn only_an_agy_worker_is_started_in_the_sandbox() {
+        let dir = std::env::temp_dir();
+        let plain = agent_command("/bin/agent", &["--x".to_string()], Some("claude"), false, &dir).unwrap();
+        assert_eq!(plain.get_program(), "/bin/agent");
+        assert_eq!(plain.get_args().collect::<Vec<_>>(), ["--x"]);
+        let refused = agent_command("/bin/agent", &[], Some("claude"), true, &dir);
+        assert!(refused.unwrap_err().contains("only an agy worker"));
+    }
+
+    // Fails if an agy worker could start unconfined: off Windows there is no run pool, so the sandboxed spawn is refused.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_sandboxed_agy_with_no_pool_is_not_started() {
+        let refused = agent_command("/bin/agy", &[], Some("agy"), true, &std::env::temp_dir());
+        assert!(refused.unwrap_err().contains("not set up"));
+    }
+
+    // Live, on a Windows machine whose run pool is set up: the agy worker's process is insbx, with the worker folder,
+    // agy's folders and its sign-in, then the agent command after `--`.
+    #[cfg(windows)]
+    #[test]
+    fn a_sandboxed_agy_runs_through_insbx_with_its_folders() {
+        if !crate::sandbox_pool::sandbox_pool_available() {
+            let refused = agent_command("C:/agy.exe", &[], Some("agy"), true, &std::env::temp_dir());
+            assert!(refused.unwrap_err().contains("not set up"));
+            return;
+        }
+        let dir = std::env::temp_dir();
+        let cmd = agent_command("C:/agy.exe", &["--mode".to_string()], Some("agy"), true, &dir).unwrap();
+        assert!(cmd.get_program().to_string_lossy().to_lowercase().ends_with("insbx.exe"));
+        let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        let dash = args.iter().position(|a| a == "--").expect("--");
+        assert_eq!(&args[dash + 1..], ["C:/agy.exe", "--mode"]);
+        assert_eq!(args[0], "run");
+        assert!(args.iter().any(|a| a.replace('\\', "/").ends_with(".gemini/antigravity-cli")), "{args:?}");
+        assert!(args.windows(2).any(|w| w == ["--pass-credential", "gemini:antigravity"]), "{args:?}");
+    }
 
     // Fails if a chat cannot find agy where the session's Antigravity is: the CLI is looked for beside the ACP server.
     #[test]

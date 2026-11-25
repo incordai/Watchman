@@ -269,6 +269,10 @@ struct Spawn {
     /// chat run from a phone is logged on the desktop, where its row is saved.
     #[serde(default)]
     event_log: Option<crate::session_events::EventLogRequest>,
+    /// An orchestration worker's agy in the sandbox run pool, as the window's `harness_spawn` takes it: wrapped there or
+    /// refused, never started unconfined.
+    #[serde(default)]
+    sandboxed: Option<bool>,
 }
 
 /// Answers the process id, as the window's `harness_spawn` does.
@@ -291,6 +295,7 @@ fn agents_spawn(host: &dyn Host, params: Spawn) -> Result<u32, RpcError> {
         event_log: params.event_log,
         // A device starts agents for sessions, never a Chat page reply.
         chat_home: None,
+        sandboxed: params.sandboxed,
     };
     let pid = harness::harness_spawn(app.clone(), app.state(), harness::Arguments(request)).map_err(failed)?;
     let mut servers = lock_servers();

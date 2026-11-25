@@ -12,6 +12,7 @@ import {
   writeChild,
 } from "../../core/child";
 import type { CompactContextInput, HarnessEvent, SendTurnInput } from "../../core/types";
+import { sandboxPoolAvailable } from "../../core/sandboxPool";
 import { antigravitySpawnOptions } from "./antigravity";
 import {
   AgyCliTranslator,
@@ -81,12 +82,15 @@ const cancelEpoch = new Map<string, number>();
 let childSeq = 0;
 
 export async function sendAgyCliTurn(input: SendTurnInput): Promise<void> {
-  // Before anything starts: agy would edit without asking in these modes.
+  // Before anything starts: agy would edit without asking in these modes. An orchestration worker, in its own
+  // worktree, works inside our sandbox's run pool instead when this machine has it (the owner, 2026-11-25); without
+  // it the turn stays refused.
   const refusal = agyCliRefusal(input.runtimeMode, input.intent === "plan");
-  if (refusal) throw new Error(refusal);
+  const sandboxed = refusal != null && input.orchestrationWorker === true && (await sandboxPoolAvailable());
+  if (refusal && !sandboxed) throw new Error(refusal);
   const text = agyCliPromptText(input.text, input.attachments);
   if (!text.trim()) return;
-  await runAgyCliLine(input, text);
+  await runAgyCliLine(input, text, sandboxed);
 }
 
 /** The one slash command Watchman sends agy itself (typed ones are refused, `agyCliPromptText`). */
@@ -100,6 +104,8 @@ const AGY_COMPACT = "/compact";
  * Called by `antigravityAdapter.ts` `compactContext` for a CLI-backed session.
  */
 export async function compactAgyCliContext(input: CompactContextInput): Promise<void> {
+  // On the process the session already has: a sandboxed worker's compaction stays in the sandbox.
+  const sandboxed = liveByThread.get(input.sessionId)?.config.sandboxed ?? false;
   await runAgyCliLine(
     {
       ...input,
@@ -108,15 +114,16 @@ export async function compactAgyCliContext(input: CompactContextInput): Promise<
       promptParts: [{ origin: "automated:compaction" }],
     },
     AGY_COMPACT,
+    sandboxed,
   );
   input.onEvent({ type: "context", compacted: true });
 }
 
-/** Write `text` as one turn on the session's agy process and wait for it to end. */
-async function runAgyCliLine(input: SendTurnInput, text: string): Promise<void> {
+/** Write `text` as one turn on the session's agy process (inside the run pool when `sandboxed`) and wait for it to end. */
+async function runAgyCliLine(input: SendTurnInput, text: string, sandboxed: boolean): Promise<void> {
   const epoch = cancelEpoch.get(input.sessionId) ?? 0;
   const cancelled = () => (cancelEpoch.get(input.sessionId) ?? 0) !== epoch;
-  const live = await ensureLive(input, cancelled);
+  const live = await ensureLive(input, cancelled, sandboxed);
   if (!live || cancelled()) return;
   if (live.turn) throw new Error("Antigravity is still running the previous turn.");
 
@@ -194,8 +201,9 @@ async function retire(live: CliLive): Promise<void> {
 async function ensureLive(
   input: SendTurnInput,
   cancelled: () => boolean,
+  sandboxed: boolean,
 ): Promise<CliLive | null> {
-  const config = agyCliConfig(input);
+  const config = agyCliConfig(input, sandboxed);
   const existing = liveByThread.get(input.sessionId);
   if (existing && !existing.closed && sameAgyCliConfig(existing.config, config)) {
     return existing;
@@ -291,7 +299,8 @@ async function startLive(
       input.cwd,
       undefined,
       "agy",
-      antigravitySpawnOptions(input.sessionId, resumedFrom),
+      // A sandboxed worker: harness.rs starts this same agy through insbx, or refuses.
+      { ...antigravitySpawnOptions(input.sessionId, resumedFrom), ...(config.sandboxed ? { sandboxed: true } : {}) },
     );
   } catch (error) {
     const retiredByUser = live.closed || cancelled();

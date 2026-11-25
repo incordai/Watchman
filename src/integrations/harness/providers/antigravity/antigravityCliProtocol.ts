@@ -39,6 +39,11 @@ export type AgyCliConfig = {
   modelArgs: string[];
   /** Permission and mode flags for the runtime mode and intent. */
   modeArgs: string[];
+  /**
+   * An orchestration worker's working turn in Supervised or Auto, run inside our sandbox's run pool, which confines its
+   * writes to its worktree and agy's own folders (`src-tauri/src/sandbox_pool.rs`; harness.rs `agent_command`).
+   */
+  sandboxed: boolean;
 };
 
 /**
@@ -70,24 +75,33 @@ export function agyCliModeArgs(runtimeMode: RuntimeMode, planning: boolean): str
   return [];
 }
 
-export function agyCliConfig(input: {
-  cwd: string;
-  model: string;
-  modelSettings?: Record<string, string>;
-  runtimeMode: RuntimeMode;
-  intent?: TurnIntent;
-}): AgyCliConfig {
+/**
+ * The launch config. `sandboxed`: a worker's working turn that `agyCliRefusal` would stop runs inside the run pool,
+ * where agy accepts its edits on its own and the sandbox, not agy, keeps them inside the worktree.
+ */
+export function agyCliConfig(
+  input: {
+    cwd: string;
+    model: string;
+    modelSettings?: Record<string, string>;
+    runtimeMode: RuntimeMode;
+    intent?: TurnIntent;
+  },
+  sandboxed = false,
+): AgyCliConfig {
   const model = agyModelArg(nativeModelId(input.model), input.modelSettings);
+  const planning = input.intent === "plan";
   return {
     cwd: input.cwd,
     modelArgs: model ? ["--model", model] : [],
-    modeArgs: agyCliModeArgs(input.runtimeMode, input.intent === "plan"),
+    modeArgs: sandboxed && !planning ? ["--mode", "accept-edits"] : agyCliModeArgs(input.runtimeMode, planning),
+    sandboxed: sandboxed && !planning,
   };
 }
 
 export function sameAgyCliConfig(a: AgyCliConfig, b: AgyCliConfig): boolean {
   const flags = (config: AgyCliConfig) => [...config.modelArgs, ...config.modeArgs].join("\n");
-  return a.cwd === b.cwd && flags(a) === flags(b);
+  return a.cwd === b.cwd && a.sandboxed === b.sandboxed && flags(a) === flags(b);
 }
 
 export function isAgyConversationId(id: string | undefined): id is string {

@@ -26,6 +26,7 @@ import type { RuntimeMode } from "../../../../features/sessions/model/session";
 import { runAntigravityTextPrompt, stopAntigravityTextPrompt } from "./antigravityText";
 import { resolveAgyCliBinary, resolveAntigravityBinary } from "../../core/child";
 import { registerHarness, type HarnessAdapter } from "../../core/registry";
+import { sandboxPoolAvailable } from "../../core/sandboxPool";
 import type { CompactContextInput, SendTurnInput } from "../../core/types";
 
 type Backend = "acp" | "cli";
@@ -92,11 +93,15 @@ async function compactContext(input: CompactContextInput): Promise<void> {
  * A working turn in `runtimeMode` is refused only on the `agy` CLI, which never asks before an edit (`agyCliRefusal`,
  * not planning); the ACP server raises approvals, so it runs every mode. Read by `registry.ts` `workRefusalOf` for the
  * orchestrator's worker list: in a Supervised session on the CLI, agy leads and plans but edits go to a provider that
- * asks (the owner, 2026-11-25; agy 1.5.16 in accept-edits with --sandbox was measured writing outside its folder).
+ * asks (the owner, 2026-11-25; agy 1.5.16 in accept-edits with --sandbox was measured writing outside its folder),
+ * unless this machine has our sandbox's run pool: then a worker's agy edits inside it, confined to its worktree
+ * (`antigravityCli.ts` `sendAgyCliTurn`, `core/sandboxPool.ts`).
  */
 async function workRefusal(runtimeMode: RuntimeMode): Promise<string | null> {
   const backend = await chooseBackend().catch(() => "cli" as const);
-  return backend === "cli" ? agyCliRefusal(runtimeMode, false) : null;
+  if (backend !== "cli") return null;
+  const refusal = agyCliRefusal(runtimeMode, false);
+  return refusal && !(await sandboxPoolAvailable()) ? refusal : null;
 }
 
 function bindSession(threadId: string, providerSessionId: string, cwd: string): void {

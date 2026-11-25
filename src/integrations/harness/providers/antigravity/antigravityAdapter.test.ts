@@ -6,7 +6,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SendTurnInput } from "../../core/types";
 
-const state = vi.hoisted(() => ({ acp: true, cli: true, sent: [] as string[] }));
+const state = vi.hoisted(() => ({ acp: true, cli: true, pool: false, sent: [] as string[] }));
+
+vi.mock("../../core/sandboxPool", () => ({ sandboxPoolAvailable: async () => state.pool }));
 
 vi.mock("../../core/child", () => ({
   resolveAntigravityBinary: async () => {
@@ -54,7 +56,24 @@ const input = (sessionId: string): SendTurnInput => ({
 beforeEach(() => {
   state.acp = true;
   state.cli = true;
+  state.pool = false;
   state.sent.length = 0;
+});
+
+// The orchestrator's worker list (`orchestrationCatalog.ts`): on the agy CLI, a Supervised or Auto session takes agy as
+// an editing worker only when our sandbox's run pool is here (the owner, 2026-11-25).
+describe("Antigravity as an editing worker", () => {
+  it("is refused on the CLI in supervised without the sandbox pool, and offered with it", async () => {
+    state.acp = false;
+    expect(await antigravityAdapter.workRefusal?.("supervised")).toMatch("cannot ask before it edits");
+    state.pool = true;
+    expect(await antigravityAdapter.workRefusal?.("supervised")).toBeNull();
+    expect(await antigravityAdapter.workRefusal?.("auto")).toBeNull();
+  });
+
+  it("is never refused on its ACP server, which asks before every edit", async () => {
+    expect(await antigravityAdapter.workRefusal?.("supervised")).toBeNull();
+  });
 });
 
 describe("Antigravity backend choice", () => {

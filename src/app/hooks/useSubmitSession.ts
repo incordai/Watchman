@@ -1547,6 +1547,8 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
                 operatorAccess ||
                 orchestrator.run(sessionId)?.status === "active",
               appAccess: operatorAccess,
+              // A worker works in its own worktree, where an agent that cannot ask before an edit may run sandboxed.
+              orchestrationWorker: !!current.orchestrationLeadId,
               text,
               attachments: turnAttachments,
               // Who wrote each part of the text, for the session event log; left out, the

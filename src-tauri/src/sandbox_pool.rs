@@ -10,18 +10,18 @@
 //! own folders), with the user's sign-in copied in for the run (`--pass-credential`). Elsewhere these answer "no
 //! sandbox": on macOS and Linux agy runs through its ACP server, which asks before every edit.
 //!
-//! Called by `src/integrations/harness/providers/antigravity/antigravityCli.ts` (the worker's launch) and
-//! `antigravityAdapter.ts` `workRefusal` (whether agy may take editing tasks). Siblings: `harness.rs` finds the agent
-//! CLIs the same way ([`crate::harness::which_via_login_shell`]); `worktrees.rs` makes the worktrees this confines.
+//! Called by `harness.rs` `harness_spawn` (a spawn asked `sandboxed`: the already verified agy command is wrapped here,
+//! so the window never names the program, the writable folders or the credentials) and, through
+//! [`sandbox_pool_available`], by `src/integrations/harness/core/sandboxPool.ts` (`antigravityCli.ts` before a
+//! worker's turn, `antigravityAdapter.ts` `workRefusal` for whether agy may take editing tasks). Siblings: `harness.rs`
+//! finds the agent CLIs the same way ([`crate::harness::which_via_login_shell`]); `worktrees.rs` makes the worktrees
+//! this confines.
 
 use std::path::PathBuf;
 
-use serde::Serialize;
-
 /// How to start a command inside the run pool: `program` (insbx) and the `args` that come before the command itself
 /// (`run`, the writable roots, the credentials to copy, `--`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SandboxLaunch {
     pub program: String,
     pub args: Vec<String>,
@@ -34,16 +34,27 @@ fn resolve_insbx() -> Option<PathBuf> {
         candidates.push(found);
     }
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        candidates.push(PathBuf::from(local).join("incode").join("bin").join("insbx.exe"));
+        candidates.push(
+            PathBuf::from(local)
+                .join("incode")
+                .join("bin")
+                .join("insbx.exe"),
+        );
     }
     if let Some(home) = crate::dirs_home() {
-        candidates.push(PathBuf::from(&home).join(".incode").join("bin").join("insbx.exe"));
+        candidates.push(
+            PathBuf::from(&home)
+                .join(".incode")
+                .join("bin")
+                .join("insbx.exe"),
+        );
     }
     candidates.into_iter().find(|p| p.is_file())
 }
 
-/// Whether this machine has insbx with its run pool set up: `insbx check` says a confined run with the network
-/// allowed is a run-pool account's. False off Windows, without insbx, or before `insbx setup-windows --pool`.
+/// Whether this machine has insbx with its run pool set up AND that pool confines writes: `insbx check` says a confined
+/// run with the network allowed is a run-pool account's, and does not say it may also write where Users or Everyone
+/// may. False off Windows, without insbx, before `insbx setup-windows --pool`, or while the pool leaves that opening.
 #[tauri::command]
 pub fn sandbox_pool_available() -> bool {
     if !cfg!(windows) {
@@ -62,36 +73,60 @@ pub fn sandbox_pool_available() -> bool {
         .unwrap_or(false)
 }
 
-/// Whether `insbx check`'s report names the run pool for the filesystem.
+/// Whether `insbx check`'s report names the run pool for the filesystem with nothing writable beyond the run's roots.
+/// MEASURED 2026-11-25: a pool run confined to one folder wrote into another project under `D:\Projects`, which grants
+/// Authenticated Users Modify (the usual ACL of a folder made at a drive root), exactly as insbx's report warns ("may
+/// write where Users or Everyone may"). A worker there is not confined to its worktree, so the pool is not used until
+/// insbx's report no longer says so.
 fn pool_line(report: &str) -> bool {
-    report.lines().any(|l| l.starts_with("filesystem:") && l.contains("run-pool account"))
+    report.lines().any(|l| {
+        l.starts_with("filesystem:")
+            && l.contains("run-pool account")
+            && !l.contains("Users or Everyone may")
+    })
+}
+
+/// The folders agy writes besides the worker's own (its conversations and settings), and the Credential Manager entry it
+/// signs in with (checked on Windows 2026-11-25: `cmdkey /list` names `gemini:antigravity`).
+const AGY_WRITE: &[&str] = &["~/.gemini/antigravity-cli", "~/.gemini/config"];
+const AGY_CREDENTIALS: &[&str] = &["gemini:antigravity"];
+
+/// How to start agy inside the run pool for the worker folder `cwd` (`harness_spawn`, a `sandboxed` spawn). An error,
+/// never an unconfined start, when the pool is not set up here.
+pub(crate) fn agy_launch(cwd: &str) -> Result<SandboxLaunch, String> {
+    let write: Vec<String> = AGY_WRITE.iter().map(|s| s.to_string()).collect();
+    let credentials: Vec<String> = AGY_CREDENTIALS.iter().map(|s| s.to_string()).collect();
+    launch(cwd, &write, &credentials)?.ok_or_else(|| {
+        "The sandbox run pool is not set up on this machine, or does not yet keep writes inside the worker's folders, \
+         so this worker's edits were not started."
+            .to_string()
+    })
 }
 
 /// The launch of a worker's command inside the run pool, for the worker folder `cwd`: writable roots `cwd`, the main
 /// repository's `.git` (a worktree's commits are written there) and the agent's own `extra_write` folders (`~/`
 /// expanded); `credentials` are the user's Credential Manager entries the agent signs in with. `None` when the pool
-/// is not available here ([`sandbox_pool_available`]), so the caller keeps refusing the edit.
-#[tauri::command]
-pub fn sandbox_pool_launch(
-    cwd: String,
-    extra_write: Vec<String>,
-    credentials: Vec<String>,
+/// is not available here ([`sandbox_pool_available`]).
+fn launch(
+    cwd: &str,
+    extra_write: &[String],
+    credentials: &[String],
 ) -> Result<Option<SandboxLaunch>, String> {
     if !sandbox_pool_available() {
         return Ok(None);
     }
     let insbx = resolve_insbx().ok_or("insbx was found a moment ago and is gone")?;
     let home = crate::dirs_home();
-    let mut roots = vec![cwd.clone()];
-    if let Some(common) = git_common_dir(&cwd) {
+    let mut roots = vec![cwd.to_string()];
+    if let Some(common) = git_common_dir(cwd) {
         roots.push(common);
     }
     for folder in extra_write {
-        roots.push(expand_home(&folder, home.as_deref()));
+        roots.push(expand_home(folder, home.as_deref()));
     }
     Ok(Some(SandboxLaunch {
         program: insbx.to_string_lossy().into_owned(),
-        args: launch_args(&roots, &credentials),
+        args: launch_args(&roots, credentials),
     }))
 }
 
@@ -112,8 +147,14 @@ fn launch_args(roots: &[String], credentials: &[String]) -> Vec<String> {
 
 /// `~/…` made absolute under `home`; anything else as it is.
 fn expand_home(path: &str, home: Option<&str>) -> String {
-    match (path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")), home) {
-        (Some(rest), Some(home)) => PathBuf::from(home).join(rest).to_string_lossy().into_owned(),
+    match (
+        path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")),
+        home,
+    ) {
+        (Some(rest), Some(home)) => PathBuf::from(home)
+            .join(rest)
+            .to_string_lossy()
+            .into_owned(),
         _ => path.to_string(),
     }
 }
@@ -121,7 +162,13 @@ fn expand_home(path: &str, home: Option<&str>) -> String {
 /// The repository's shared `.git` for a checkout (a worktree's main `.git`), absolute; `None` outside a repository.
 fn git_common_dir(cwd: &str) -> Option<String> {
     let out = std::process::Command::new("git")
-        .args(["-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .args([
+            "-C",
+            cwd,
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ])
         .output()
         .ok()?;
     if !out.status.success() {
@@ -143,19 +190,52 @@ mod tests {
         assert!(!pool_line("network: a run-pool account"));
     }
 
+    /// A pool that may still write where Users or Everyone may is not used: a worker would reach other projects.
+    #[test]
+    fn a_pool_that_writes_where_users_may_is_not_used() {
+        assert!(!pool_line(
+            "filesystem: enforced - a run-pool account of its own (4 accounts, insbx-run-N), with its normal token so \
+             Windows TLS works: writes only beneath the writable roots and the run's private temp directory, each \
+             granted to that account for this run alone and taken back after it; it also may write where Users or \
+             Everyone may (as any standard account), and reads what Users may"
+        ));
+    }
+
     /// The arguments put every root and credential before `--`, in order.
     #[test]
     fn the_launch_arguments_name_the_roots_then_the_credentials() {
-        let args = launch_args(&["C:/wt".into(), "C:/main/.git".into()], &["gemini:antigravity".into()]);
-        assert_eq!(args, ["run", "-w", "C:/wt", "-w", "C:/main/.git", "--pass-credential", "gemini:antigravity", "--"]);
+        let args = launch_args(
+            &["C:/wt".into(), "C:/main/.git".into()],
+            &["gemini:antigravity".into()],
+        );
+        assert_eq!(
+            args,
+            [
+                "run",
+                "-w",
+                "C:/wt",
+                "-w",
+                "C:/main/.git",
+                "--pass-credential",
+                "gemini:antigravity",
+                "--"
+            ]
+        );
     }
 
     /// `~/` is the home folder; an absolute path is left alone.
     #[test]
     fn home_is_expanded() {
-        let home = if cfg!(windows) { r"C:\Users\me" } else { "/home/me" };
+        let home = if cfg!(windows) {
+            r"C:\Users\me"
+        } else {
+            "/home/me"
+        };
         let expanded = expand_home("~/.gemini/config", Some(home));
-        assert!(expanded.starts_with(home) && expanded.ends_with("config"), "{expanded}");
+        assert!(
+            expanded.starts_with(home) && expanded.ends_with("config"),
+            "{expanded}"
+        );
         assert_eq!(expand_home("D:/x", Some(home)), "D:/x");
         assert_eq!(expand_home("~/.gemini", None), "~/.gemini");
     }

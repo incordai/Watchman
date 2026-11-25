@@ -220,6 +220,9 @@ export const ROUTES: Record<string, Route> = {
       // A chat's stream is logged on the desktop, where its row is saved
       // (`session_events.rs`); sent only when the tab asks for it.
       ...(args.eventLog ? { eventLog: args.eventLog } : {}),
+      // An orchestration worker's agy inside the sandbox run pool (harness.rs `agent_command`): carried, never
+      // dropped, so the desktop wraps it or refuses it and never starts it unconfined.
+      ...(args.sandboxed === true ? { sandboxed: true } : {}),
     }),
   },
   harness_write: { method: "agents.write", params: (args) => ({ sessionId: args.sessionId, line: args.line, ...(args.origin ? { origin: args.origin } : {}) }) },

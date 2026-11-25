@@ -7,7 +7,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { HarnessEvent, SendTurnInput } from "../../core/types";
 
 const child = vi.hoisted(() => ({
-  spawns: [] as { id: string; command: string; args: string[]; cwd: string; provider?: string }[],
+  spawns: [] as {
+    id: string;
+    command: string;
+    args: string[];
+    cwd: string;
+    provider?: string;
+    options?: { sandboxed?: boolean };
+  }[],
   writes: [] as { id: string; line: string }[],
   kills: [] as string[],
   lines: new Map<string, (line: string) => void>(),
@@ -24,8 +31,9 @@ vi.mock("../../core/child", () => ({
     cwd: string,
     _account: unknown,
     provider?: string,
+    options?: { sandboxed?: boolean },
   ) => {
-    child.spawns.push({ id, command, args, cwd, provider });
+    child.spawns.push({ id, command, args, cwd, provider, options });
   },
   writeChild: async (id: string, line: string) => {
     child.writes.push({ id, line });
@@ -50,6 +58,8 @@ vi.mock("../../core/child", () => ({
   },
 }));
 vi.mock("../../../../shared/appLog", () => ({ appLog: vi.fn() }));
+const pool = vi.hoisted(() => ({ available: false }));
+vi.mock("../../core/sandboxPool", () => ({ sandboxPoolAvailable: async () => pool.available }));
 
 const { bindAgyCliSession, cancelAgyCliTurn, compactAgyCliContext, forgetAgyCliSession, sendAgyCliTurn } =
   await import("./antigravityCli");
@@ -93,6 +103,69 @@ beforeEach(() => {
   child.spawns.length = 0;
   child.writes.length = 0;
   child.kills.length = 0;
+  pool.available = false;
+});
+
+// The owner, 2026-11-25: agy workers edit inside our sandbox. A worker's working turn in Supervised or Auto, which agy
+// cannot ask about, runs in the run pool (accept-edits, the spawn marked sandboxed so harness.rs wraps it in insbx);
+// without the pool, or for the owner's own session, it stays refused.
+describe("an orchestration worker's agy in the sandbox", () => {
+  it("runs a worker's supervised or auto turn sandboxed, in accept-edits, when the pool is here", async () => {
+    pool.available = true;
+    for (const runtimeMode of ["supervised", "auto"] as const) {
+      const { input } = session();
+      const turn = sendAgyCliTurn(input({ runtimeMode, orchestrationWorker: true }));
+      await settle();
+      expect(lastSpawn().options?.sandboxed).toBe(true);
+      expect(lastSpawn().command).toBe("C:\\agy\\agy.exe");
+      expect(lastSpawn().args).toEqual(expect.arrayContaining(["--mode", "accept-edits"]));
+      expect(lastSpawn().args).not.toContain("--dangerously-skip-permissions");
+      feed(INIT(), RESULT());
+      await turn;
+    }
+  });
+
+  it("still refuses a worker without the pool, and the owner's own session even with it", async () => {
+    const { input } = session();
+    await expect(sendAgyCliTurn(input({ runtimeMode: "supervised", orchestrationWorker: true }))).rejects.toThrow(
+      "cannot ask before it edits",
+    );
+    pool.available = true;
+    await expect(sendAgyCliTurn(input({ runtimeMode: "supervised" }))).rejects.toThrow("cannot ask before it edits");
+    expect(child.spawns).toHaveLength(0);
+  });
+
+  it("does not sandbox a worker whose mode needs no asking, or its plan turn", async () => {
+    pool.available = true;
+    const { input } = session();
+    const turn = sendAgyCliTurn(input({ runtimeMode: "auto-accept-edits", orchestrationWorker: true }));
+    await settle();
+    expect(lastSpawn().options?.sandboxed).toBeFalsy();
+    feed(INIT(), RESULT());
+    await turn;
+    const plan = session();
+    const planned = sendAgyCliTurn(plan.input({ runtimeMode: "supervised", intent: "plan", orchestrationWorker: true }));
+    await settle();
+    expect(lastSpawn().options?.sandboxed).toBeFalsy();
+    expect(lastSpawn().args).toEqual(expect.arrayContaining(["--mode", "plan", "--sandbox"]));
+    feed(INIT(), RESULT());
+    await planned;
+  });
+
+  it("compacts a sandboxed worker on its own sandboxed process, never respawning it outside", async () => {
+    pool.available = true;
+    const { input } = session();
+    const turn = sendAgyCliTurn(input({ runtimeMode: "supervised", orchestrationWorker: true }));
+    await settle();
+    feed(INIT(), RESULT());
+    await turn;
+    const compaction = compactAgyCliContext(input({ runtimeMode: "supervised" }));
+    await settle();
+    feed(RESULT());
+    await compaction;
+    expect(child.spawns).toHaveLength(1);
+    expect(child.kills).toHaveLength(0);
+  });
 });
 
 describe("compacting Antigravity through the agy CLI", () => {

@@ -198,6 +198,11 @@ export type HarnessSessionInput = {
   controlsAgents?: boolean;
   /** Grants this normal turn access to Watchman's scoped app CLI. */
   appAccess?: boolean;
+  /**
+   * This session is an orchestration worker, in its own worktree. An agent that cannot ask before an edit may then
+   * work inside our sandbox's run pool instead of being refused (agy on its CLI: `antigravityCli.ts`).
+   */
+  orchestrationWorker?: boolean;
   onEvent: (event: HarnessEvent) => void;
 };
 
