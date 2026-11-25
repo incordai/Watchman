@@ -16,6 +16,19 @@ import {
   saveSelected,
 } from "../model/fileTree";
 import type { FsEntry } from "../../../platform/tauri/fs";
+import { alwaysShownExcluded } from "./FileTree";
+
+// The owner, 2026-11-25: the worktrees Watchman excludes from git stay visible in the tree; nothing else excluded does.
+describe("excluded entries the tree always shows", () => {
+  it("shows .incord/worktrees and each worktree in it, on every OS's separators", () => {
+    expect(alwaysShownExcluded("/Users/me/site/.incord/worktrees")).toBe(true);
+    expect(alwaysShownExcluded("/Users/me/site/.incord/worktrees/mc-orch-01m888h500ab")).toBe(true);
+    expect(alwaysShownExcluded(String.raw`D:\Projects\site\.incord\worktrees\mc-orch-1`)).toBe(true);
+    expect(alwaysShownExcluded("/Users/me/site/.incord/worktrees/mc-orch-1/node_modules")).toBe(false);
+    expect(alwaysShownExcluded("/Users/me/site/node_modules")).toBe(false);
+    expect(alwaysShownExcluded("/Users/me/site/.incord/temp")).toBe(false);
+  });
+});
 import {
   EXPLORER_FILE_POINTER_DRAG_EVENT,
   type ExplorerFilePointerDragDetail,

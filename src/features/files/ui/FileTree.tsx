@@ -143,6 +143,17 @@ function useTree(): TreeCtxValue {
   return ctx;
 }
 
+/**
+ * An excluded entry the tree shows all the same (the owner, 2026-11-25: "I can't see the worktrees"): the project's
+ * `.incord/worktrees` folder and each worktree in it. Watchman excludes that folder from git itself
+ * (`src-tauri/src/worktrees.rs` adds `/.incord/worktrees/` to `.git/info/exclude`, so git does not list the worktrees as
+ * untracked), which hid them here too. Shown dimmed like any excluded entry; everything else excluded stays hidden
+ * unless "Show excluded files" is on.
+ */
+export function alwaysShownExcluded(path: string): boolean {
+  return /[\\/]\.incord[\\/]worktrees([\\/][^\\/]+)?[\\/]?$/.test(path);
+}
+
 function isDirAt(cwd: string, path: string): boolean {
   if (path === cwd) return true;
   return (
@@ -1071,7 +1082,7 @@ function TreeChildren({
     ) : null;
   const visible = ctx.showExcludedFiles
     ? entries
-    : entries?.filter((e) => !e.ignored);
+    : entries?.filter((e) => !e.ignored || alwaysShownExcluded(e.path));
   const folders = visible?.filter((e) => e.isDir) ?? [];
   const files = visible?.filter((e) => !e.isDir) ?? [];
   const pad = { paddingLeft: 28 + depth * 12 };
