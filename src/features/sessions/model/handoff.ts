@@ -313,11 +313,49 @@ export function hasSessionEdits(session: Session): boolean {
   );
 }
 
+/**
+ * Whether the outgoing agent writes its handoff before the next one takes over (an agent switch, an account switch,
+ * the Orchestrator closed). ALWAYS WHEN IT WORKED (the owner, 2026-11-25): a chat with at least one exchange (an owner
+ * message the agent answered), edits or not, since a chat that only discussed and decided things holds what the next
+ * agent must know too. Not when there is no live thread to ask, or the old account cannot answer (`skipOutgoingRecap`).
+ */
 export function shouldAskOutgoingAgent(session: Session): boolean {
   if (session.pendingSwitch?.skipOutgoingRecap) return false;
   const liveId =
     session.pendingSwitch?.fromProviderSessionId ?? session.providerSessionId;
-  return !!liveId && hasSessionEdits(session);
+  return !!liveId && hadExchange(session);
+}
+
+/**
+ * The Orchestrator closed in `session` (the owner, 2026-11-25: "now it is a normal agent, not the orchestrator"). A
+ * chat that ran as the Orchestrator holds the lead's whole setup (its rules, the plan, the workers), so the next
+ * message must not continue it as if it were a plain chat: like an account switch on the same agent, the next turn
+ * starts a fresh thread, after the lead has written its handoff (`shouldAskOutgoingAgent`, the lead can answer), and
+ * that first turn carries the packet (`useSubmitSession.ts`, `pendingSwitch`). A chat that never ran as the
+ * Orchestrator, or has no thread yet, is left as it is. Called by App.tsx when the composer closes the Orchestrator.
+ */
+export function withOrchestratorClosed(session: Session): Session {
+  const ranAsOrchestrator = session.blocks.some(
+    (block) => block.orchestration != null || (block.role === "user" && block.intent === "orchestrate"),
+  );
+  if (!ranAsOrchestrator || !session.providerSessionId || session.pendingSwitch) return session;
+  return {
+    ...session,
+    providerSessionId: undefined,
+    pendingSwitch: {
+      from: session.harness,
+      fromModel: session.model,
+      fromSettings: session.modelSettings,
+      fromProviderSessionId: session.providerSessionId,
+      ...(session.providerAccountId ? { fromProviderAccountId: session.providerAccountId } : {}),
+    },
+  };
+}
+
+/** An owner message the agent answered: a user block with an assistant block after it. */
+export function hadExchange(session: Pick<Session, "blocks">): boolean {
+  const firstUser = session.blocks.findIndex((block) => block.role === "user");
+  return firstUser >= 0 && session.blocks.slice(firstUser + 1).some((block) => block.role === "assistant");
 }
 
 function appendHandoffBlock(session: Session, handoff: HandoffMeta): Session {

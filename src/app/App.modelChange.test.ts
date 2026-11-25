@@ -25,7 +25,9 @@ it("calls the compact and handoff actions the refs hold at the moment of the cha
 
   runners.compact("s1");
   runners.handoff("s2");
-  expect(realCompact).toHaveBeenCalledWith("s1");
+  // A model change's compaction says so: the new model's next turn then carries the saved handoff (the owner,
+  // 2026-11-25: a compaction can drop what was done and what was not).
+  expect(realCompact).toHaveBeenCalledWith("s1", { modelChange: true });
   expect(realHandoff).toHaveBeenCalledWith("s2");
   expect(runners.log).toBe(appLog);
 });

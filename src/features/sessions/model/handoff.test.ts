@@ -19,6 +19,7 @@ import {
   sessionThroughTurn,
   shouldAskOutgoingAgent,
   userMessagesAfterHandoff,
+  withOrchestratorClosed,
 } from "./handoff";
 import { newSession, type Block, type Session } from "./session";
 
@@ -108,17 +109,49 @@ describe("asking the outgoing agent", () => {
       },
     ]);
     expect(hasSessionEdits(session)).toBe(false);
-    expect(
-      shouldAskOutgoingAgent({
-        ...session,
-        pendingSwitch: {
-          from: "cursor",
-          fromModel: session.model,
-          fromSettings: {},
-          fromProviderSessionId: "acp-1",
-        },
-      }),
-    ).toBe(false);
+    // SPEC CHANGED (the owner, 2026-11-25: a handoff whenever the agent worked, edits or not): an answered message is
+    // enough for the outgoing agent to write what the next one must know.
+    const switching = {
+      ...session,
+      pendingSwitch: {
+        from: "cursor" as const,
+        fromModel: session.model,
+        fromSettings: {},
+        fromProviderSessionId: "acp-1",
+      },
+    };
+    expect(shouldAskOutgoingAgent(switching)).toBe(true);
+    // Nothing answered yet: nothing to hand over.
+    expect(shouldAskOutgoingAgent({ ...switching, blocks: [{ id: "u1", role: "user", text: "hey" }] })).toBe(false);
+    // No live thread to ask.
+    expect(shouldAskOutgoingAgent({ ...switching, pendingSwitch: { ...switching.pendingSwitch, fromProviderSessionId: undefined } })).toBe(false);
+  });
+});
+
+// The owner, 2026-11-25: closing the Orchestrator makes the chat a normal agent's, so a chat that ran as the
+// Orchestrator hands off and starts fresh on the same agent; any other chat is left as it is.
+describe("closing the Orchestrator", () => {
+  const ran: Block[] = [
+    { id: "u1", role: "user", text: "build the site", intent: "orchestrate" },
+    { id: "a1", role: "assistant", text: "here is the plan" },
+  ];
+
+  it("arms a fresh thread on the same agent, after the lead writes its handoff", () => {
+    const session = sessionWith(ran, { providerSessionId: "lead-1", model: "cursor:composer-2" });
+    const closed = withOrchestratorClosed(session);
+    expect(closed.providerSessionId).toBeUndefined();
+    expect(closed.pendingSwitch).toMatchObject({ from: "cursor", fromModel: "cursor:composer-2", fromProviderSessionId: "lead-1" });
+    expect(closed.pendingSwitch?.skipOutgoingRecap).toBeUndefined();
+    expect(shouldAskOutgoingAgent(closed)).toBe(true);
+  });
+
+  it("leaves a chat that never ran as the Orchestrator, or has no thread, as it is", () => {
+    const plain = sessionWith([{ id: "u1", role: "user", text: "hi" }, { id: "a1", role: "assistant", text: "hello" }], {
+      providerSessionId: "t-1",
+    });
+    expect(withOrchestratorClosed(plain)).toBe(plain);
+    const noThread = sessionWith(ran);
+    expect(withOrchestratorClosed(noThread)).toBe(noThread);
   });
 });
 

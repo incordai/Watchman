@@ -88,11 +88,12 @@ export function userTurnCards(
  * of the change rather than when the runners are made.
  */
 export function modelChangeRunners(
-  compact: { current: (sessionId: string) => unknown },
+  compact: { current: (sessionId: string, options?: { modelChange?: boolean }) => unknown },
   handoff: { current: (sessionId: string) => unknown },
 ) {
   return {
-    compact: (sessionId: string) => compact.current(sessionId),
+    // A model change's compaction: the new model's next turn then carries the saved handoff (`useHandoffAndCompact.ts`).
+    compact: (sessionId: string) => compact.current(sessionId, { modelChange: true }),
     handoff: (sessionId: string) => handoff.current(sessionId),
     log: appLog,
   };

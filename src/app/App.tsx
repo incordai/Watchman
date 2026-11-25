@@ -16,6 +16,8 @@ import { NewProjectDialog, OpenProjectDialog, RefusedFolderDialog } from "../fea
 import type { NewProjectAsk } from "./model/newProjectHost";
 import { isBlankSession } from "../features/projects/model/projectReturn";
 import { useAgentMemoryWatch } from "../features/sessions/model/agentMemory";
+import { onOrchestratorClosed } from "../features/sessions/model/orchestratorClosed";
+import { withOrchestratorClosed } from "../features/sessions/model/handoff";
 import { ciRepairSessions } from "../features/inbox/model/ciRepairSessions";
 import { invoke } from "@tauri-apps/api/core";
 import { orchestrator } from "../features/orchestration/model/orchestrator";
@@ -832,6 +834,15 @@ function Workspace({
 
   const sessionsRef = useRef(sessions);
   sessionsRef.current = sessions;
+  // THE ORCHESTRATOR CLOSED (the owner, 2026-11-25): a chat that ran as it hands off and starts fresh on the same agent
+  // with its next message (`handoff.ts` withOrchestratorClosed), so the agent continues as a normal one with the packet.
+  useEffect(
+    () =>
+      onOrchestratorClosed((sessionId) =>
+        setSessions((prev) => prev.map((s) => (s.id === sessionId ? withOrchestratorClosed(s) : s))),
+      ),
+    [],
+  );
   const linkedSessionUpdatesRef = useRef<
     ReadonlyMap<string, LinkedSessionUpdate>
   >(new Map());

@@ -72,7 +72,10 @@ describe("withUsageLimitAccount", () => {
     const original = limited({
       providerSessionId: "thread-1",
       providerAccountId: "personal",
+      // An answered message (the handoff rule asks for an exchange: the owner, 2026-11-25), then the work.
       blocks: [
+        { id: "u1", role: "user", text: "fix the app" },
+        { id: "a1", role: "assistant", text: "on it" },
         {
           id: "edit",
           role: "tool",

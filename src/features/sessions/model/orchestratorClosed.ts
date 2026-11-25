@@ -16,6 +16,8 @@ const KEY = "watchman.orchestratorClosed";
 
 const closed = new Set<string>(load());
 const listeners = new Set<() => void>();
+/** Who is told WHICH session the owner just closed it in: App.tsx, which hands that chat off (`handoff.ts` withOrchestratorClosed). */
+const closers = new Set<(sessionId: string) => void>();
 
 function load(): string[] {
   try {
@@ -47,6 +49,13 @@ export function setOrchestratorClosed(sessionId: string, value: boolean): void {
   else closed.delete(sessionId);
   save();
   listeners.forEach((listener) => listener());
+  if (value) closers.forEach((closer) => closer(sessionId));
+}
+
+/** Hear each close as it happens, with its session; returns the unsubscribe. */
+export function onOrchestratorClosed(closer: (sessionId: string) => void): () => void {
+  closers.add(closer);
+  return () => closers.delete(closer);
 }
 
 /** Hear every change, for `useSyncExternalStore`; returns the unsubscribe. */

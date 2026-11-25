@@ -29,6 +29,7 @@ import {
 } from "../../features/sessions/model/session";
 import { mergeModelSettings, resolveModel } from "../../features/sessions/model/models";
 import {
+  appendReadyHandoff,
   buildHandoffComposerCard,
   HANDOFF_TITLE,
   isPreparingHandoff,
@@ -232,8 +233,11 @@ export function useHandoffAndCompact(input: HandoffAndCompactInput) {
      * `handoffTried`: the caller already asked for the memory handoff and it
      * did not land (`onClearAtExpiry`), so it is not asked twice.
      * `away`: the cache guard compacts it while the owner is away, so a statement follows.
+     * `modelChange`: a model change compacts it (`handoff.ts` carryChatAcrossModelChange): once compacted, the new
+     * model's next turn carries the handoff the old one just saved, as the memory packet, since a compaction can drop
+     * what was done and what was not (the owner, 2026-11-25).
      */
-    (sessionId: string, options?: { handoffTried?: boolean; away?: boolean }) => {
+    (sessionId: string, options?: { handoffTried?: boolean; away?: boolean; modelChange?: boolean }) => {
       const current = sessionsRef.current.find(
         (session) => session.id === sessionId,
       );
@@ -276,6 +280,8 @@ export function useHandoffAndCompact(input: HandoffAndCompactInput) {
           selectedProviderAccountId(current.harness, current.cwd))
         : undefined;
       void (async () => {
+        // Whether the old model's handoff reached memory, for the packet a model change's compaction is followed by.
+        let handoffSaved = false;
         try {
           // SAVE, THEN COMPACT (the owner, 2026-10-24: "ONE system"): the
           // agent writes its handoff into memory first (`memoryHandoff.ts`
@@ -305,6 +311,7 @@ export function useHandoffAndCompact(input: HandoffAndCompactInput) {
               current: () => turnGen.current.get(sessionId) === gen,
             });
             if (turnGen.current.get(sessionId) !== gen) return;
+            handoffSaved = written.saved;
             enqueueHarnessEvent(sessionId, {
               type: "status",
               text: written.saved
@@ -332,6 +339,18 @@ export function useHandoffAndCompact(input: HandoffAndCompactInput) {
             type: "status",
             text: "Compacted context",
           });
+          // A model change's compaction: the new model's next turn carries the saved handoff once (`pendingHandoff`),
+          // into the compacted chat (the thread is kept; only an agent switch starts a fresh one).
+          if (options?.modelChange && handoffSaved) {
+            flushHarnessEvents();
+            const marked = sessionsRef.current.map((session) =>
+              session.id === sessionId
+                ? appendReadyHandoff(session, current.harness, current.harness, "The model changed and the chat was compacted.")
+                : session,
+            );
+            sessionsRef.current = marked;
+            setSessions(marked);
+          }
           // The guard compacted it while the owner was away: a statement of what it saves, in money when the
           // price table gives it (`cacheGuard.ts` guardStatement), read from what is left after the compaction.
           if (options?.away) {
