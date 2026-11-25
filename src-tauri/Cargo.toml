@@ -60,9 +60,11 @@ tauri-winrt-notification = "0.8"
 # WinRT toast settings (Windows.UI.Notifications) to read the per-app block.
 windows = { version = "0.62", features = ["UI_Notifications"] }
 # A Watchman Browser page's pictures (browser/snapshot.rs): the WebView2 bindings
-# tauri's own webview is built on, at the versions it already pulls in.
-webview2-com = "0.38"
-webview2-windows-core = { package = "windows-core", version = "0.61" }
+# tauri's own webview is built on, at the versions it already pulls in (wry 0.57:
+# webview2-com 0.39 on windows-core 0.62). They must move with tauri, or the
+# handler and string types the two hand each other no longer match.
+webview2-com = "0.39"
+webview2-windows-core = { package = "windows-core", version = "0.62" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1.0.2", features = ["keychain"] }
