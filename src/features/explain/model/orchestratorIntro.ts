@@ -22,12 +22,27 @@ const MUTED_KEY = "watchman.orchestratorIntro.muted";
 /** Sessions whose intro was dismissed, finished or overtaken by the chat: it never plays there again. */
 const done = new Set<string>();
 
+/** Who is told when a session's intro ends: `ui/OrchestratorIntro.tsx`, so a skip or a close made elsewhere hides it. */
+const listeners = new Set<() => void>();
+
 /** Whether the intro has already ended in `sessionId`. */
 export const introDone = (sessionId: string): boolean => done.has(sessionId);
 
-/** The intro ended in `sessionId` (skipped, finished, or the user started the chat). */
+/**
+ * The intro ended in `sessionId`: skipped, finished, the user started the chat, or the user closed the orchestrator
+ * (the owner, 2026-11-25: closing it leaves the normal greeting; `sessions/ui/Composer.tsx` calls this when the
+ * orchestrator is taken off). Every listener hears it.
+ */
 export function markIntroDone(sessionId: string): void {
-  if (sessionId) done.add(sessionId);
+  if (!sessionId || done.has(sessionId)) return;
+  done.add(sessionId);
+  listeners.forEach((listener) => listener());
+}
+
+/** Hear every intro that ends, for `useSyncExternalStore`; returns the unsubscribe. */
+export function subscribeIntroDone(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
 }
 
 /** For tests: forget every session. */

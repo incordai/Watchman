@@ -231,6 +231,7 @@ import { StopAgentsDialog } from "./StopAgentsDialog";
 import { needsStopChoice, type WorkingAgent } from "../model/workingAgents";
 import type { LastTurnRecall } from "../model/editLastTurn";
 import { setActiveCli } from "../../providers/model/activeCli";
+import { markIntroDone } from "../../explain/model/orchestratorIntro";
 
 type Props = {
   enabled?: boolean;
@@ -2571,6 +2572,8 @@ export function Composer({
                         setOrchestrationStage(null);
                         if (orchestrationActive) {
                           clearLeadingMode(ORCHESTRATOR_COMMAND.name);
+                          // Closing the orchestrator leaves the normal greeting: its intro ends for this session.
+                          if (sessionId) markIntroDone(sessionId);
                         } else {
                           // The lead is the planner role of the agent picked here (Settings › Agents › Orchestrator: each
                           // agent that can lead keeps its own setup); the picker still shows it and the owner can change
@@ -2721,6 +2724,9 @@ export function Composer({
                   } else {
                     setOrchestrationOff(true);
                     clearLeadingMode(ORCHESTRATOR_COMMAND.name);
+                    // Closing the orchestrator leaves the normal greeting: its intro ends for this session
+                    // (the owner, 2026-11-25).
+                    if (sessionId) markIntroDone(sessionId);
                   }
                   ref.current?.focus();
                 }}

@@ -106,8 +106,10 @@ export function EmptySession({ cwd, sessionId, hasChatBackground }: Props) {
         (SessionPane.tsx), the same place as in a session with messages, so it
         never moves when the first one is sent. The greeting is centred in the
         space above it, in the composer's column (max-w-4xl). Under it, until the
-        user starts the chat, the orchestrator intro plays on this same
-        background (explain/ui/OrchestratorIntro.tsx; the owner, 2026-11-23).
+        user starts the chat, the orchestrator intro plays as a small card in
+        the bottom-right corner, above the message box, so it never covers the
+        games behind the greeting (explain/ui/OrchestratorIntro.tsx; the owner,
+        2026-11-23 and 2026-11-25).
       */}
       <div className="pointer-events-none relative z-10 mx-auto flex w-full max-w-4xl flex-1 flex-col items-stretch justify-center gap-4 px-4 py-6">
         <h1
@@ -117,8 +119,8 @@ export function EmptySession({ cwd, sessionId, hasChatBackground }: Props) {
         >
           {title}
         </h1>
-        <OrchestratorIntro sessionId={sessionId} />
       </div>
+      <OrchestratorIntro sessionId={sessionId} />
     </div>
   );
 }
