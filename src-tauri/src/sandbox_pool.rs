@@ -78,6 +78,143 @@ pub fn sandbox_pool_available() -> bool {
         .unwrap_or(false)
 }
 
+/// Whether this machine can be given the run pool: Windows, with insbx (the bundled one, or the user's). Asked by
+/// `src/integrations/harness/core/sandboxPool.ts` before Watchman offers [`sandbox_pool_setup`].
+#[tauri::command]
+pub fn sandbox_pool_can_set_up() -> bool {
+    cfg!(windows) && resolve_insbx().is_some()
+}
+
+/// How [`sandbox_pool_setup`] ended: `ready` (the pool is set up and confines writes), `declined` (the user said no to
+/// Windows' permission prompt), or `failed` with what went wrong, for the card to show.
+#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
+#[serde(tag = "outcome", rename_all = "lowercase")]
+pub enum SetupOutcome {
+    Ready,
+    Declined,
+    Failed { detail: String },
+}
+
+/// The run accounts the setup makes: enough for the orchestrator's workers at once.
+const POOL_SIZE: &str = "4";
+
+/// One setup at a time: a second click while Windows' prompt is open waits for nothing and says so.
+static SETTING_UP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Set up the run pool: `insbx setup-windows --pool 4`, run with administrator rights through Windows' own permission
+/// prompt (the owner, 2026-11-25: Watchman asks the first time an agy worker would edit, and Settings has a button),
+/// waited for, its output kept in a log in the temp folder. The answer is read back from `insbx check`, never assumed.
+/// Called from `sandboxPool.ts` `setUpSandboxPool` (the card in `SandboxSetupCard.tsx`, and Settings › Agents).
+#[tauri::command]
+pub async fn sandbox_pool_setup() -> SetupOutcome {
+    if SETTING_UP.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return SetupOutcome::Failed {
+            detail: "The sandbox is already being set up.".into(),
+        };
+    }
+    let outcome = tauri::async_runtime::spawn_blocking(setup_blocking)
+        .await
+        .unwrap_or_else(|e| SetupOutcome::Failed {
+            detail: format!("The setup stopped unexpectedly: {e}"),
+        });
+    SETTING_UP.store(false, std::sync::atomic::Ordering::SeqCst);
+    outcome
+}
+
+fn setup_blocking() -> SetupOutcome {
+    let Some(insbx) = resolve_insbx() else {
+        return SetupOutcome::Failed {
+            detail: "Watchman's sandbox (insbx) is missing from this install.".into(),
+        };
+    };
+    let log = std::env::temp_dir().join("watchman-sandbox-setup.log");
+    match run_elevated(&insbx, &log) {
+        Elevated::Declined => SetupOutcome::Declined,
+        Elevated::Failed(detail) => SetupOutcome::Failed { detail },
+        Elevated::Exited(code) => {
+            if sandbox_pool_available() {
+                SetupOutcome::Ready
+            } else {
+                let tail = std::fs::read_to_string(&log)
+                    .map(|text| last_lines(&text, 6))
+                    .unwrap_or_default();
+                SetupOutcome::Failed {
+                    detail: format!(
+                        "The setup ended (exit {code}) but the sandbox is not ready. {tail} (full log: {})",
+                        log.display()
+                    ),
+                }
+            }
+        }
+    }
+}
+
+fn last_lines(text: &str, n: usize) -> String {
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    lines[lines.len().saturating_sub(n)..].join(" | ")
+}
+
+enum Elevated {
+    Exited(u32),
+    Declined,
+    Failed(String),
+}
+
+/// The `cmd.exe /c` line that runs the setup with its output in `log`. cmd drops the outer quotes of a `/c` line
+/// that starts with one, so the quoted program and log path survive.
+fn setup_command_line(insbx: &std::path::Path, log: &std::path::Path) -> String {
+    format!(
+        "/c \"\"{}\" setup-windows --pool {POOL_SIZE} > \"{}\" 2>&1\"",
+        insbx.display(),
+        log.display()
+    )
+}
+
+/// Run the setup through Windows' permission prompt (ShellExecuteEx, verb `runas`, no window) and wait for it.
+#[cfg(windows)]
+fn run_elevated(insbx: &std::path::Path, log: &std::path::Path) -> Elevated {
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_CANCELLED};
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE};
+    use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
+    let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
+    let verb = wide("runas");
+    let cmd = std::env::var("ComSpec").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into());
+    let file = wide(&cmd);
+    let params = wide(&setup_command_line(insbx, log));
+    // SAFETY: every pointer is a NUL-terminated buffer alive for the call; the process handle is closed below.
+    unsafe {
+        let mut info: SHELLEXECUTEINFOW = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+        info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+        info.lpVerb = verb.as_ptr();
+        info.lpFile = file.as_ptr();
+        info.lpParameters = params.as_ptr();
+        info.nShow = SW_HIDE as i32;
+        if ShellExecuteExW(&mut info) == 0 {
+            let error = GetLastError();
+            return if error == ERROR_CANCELLED {
+                Elevated::Declined
+            } else {
+                Elevated::Failed(format!("Windows could not start the setup (error {error})."))
+            };
+        }
+        if info.hProcess.is_null() {
+            return Elevated::Failed("Windows started the setup but gave no way to wait for it.".into());
+        }
+        WaitForSingleObject(info.hProcess, INFINITE);
+        let mut code = 0u32;
+        GetExitCodeProcess(info.hProcess, &mut code);
+        CloseHandle(info.hProcess);
+        Elevated::Exited(code)
+    }
+}
+
+#[cfg(not(windows))]
+fn run_elevated(_insbx: &std::path::Path, _log: &std::path::Path) -> Elevated {
+    Elevated::Failed("The sandbox run pool is for Windows; on this system agy asks before its edits.".into())
+}
+
 /// Whether `insbx check`'s report names the run pool for the filesystem with nothing writable beyond the run's roots.
 /// MEASURED 2026-11-25: a pool run confined to one folder wrote into another project under `D:\Projects`, which grants
 /// Authenticated Users Modify (the usual ACL of a folder made at a drive root), exactly as insbx's report warns ("may
@@ -230,6 +367,53 @@ fn git_common_dir(cwd: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The elevated line keeps the program and the log quoted inside cmd's outer quotes, and asks for the pool.
+    #[test]
+    fn the_setup_line_quotes_the_program_and_the_log() {
+        let line = setup_command_line(
+            std::path::Path::new(r"C:\Program Files\Watchman\insbx.exe"),
+            std::path::Path::new(r"C:\Users\a b\AppData\Local\Temp\watchman-sandbox-setup.log"),
+        );
+        assert_eq!(
+            line,
+            r#"/c ""C:\Program Files\Watchman\insbx.exe" setup-windows --pool 4 > "C:\Users\a b\AppData\Local\Temp\watchman-sandbox-setup.log" 2>&1""#
+        );
+    }
+
+    /// The card shows the setup's last lines, blank ones dropped.
+    #[test]
+    fn the_failure_detail_is_the_logs_last_lines() {
+        assert_eq!(last_lines("a\n\nb\nc\n", 2), "b | c");
+        assert_eq!(last_lines("", 3), "");
+    }
+
+    /// Live, by hand on Windows (it shows Windows' permission prompt): `cargo test --lib -- --ignored
+    /// live_setup_through_windows_prompt --nocapture`. Yes there must end `Ready`; No must end `Declined`
+    /// (`INSBX_EXPECT_DECLINED=1`).
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "live: shows Windows' permission prompt"]
+    fn live_setup_through_windows_prompt() {
+        let outcome = setup_blocking();
+        eprintln!("setup outcome: {outcome:?}");
+        let want = if std::env::var_os("INSBX_EXPECT_DECLINED").is_some() {
+            SetupOutcome::Declined
+        } else {
+            SetupOutcome::Ready
+        };
+        assert_eq!(outcome, want);
+    }
+
+    /// The outcome reaches TypeScript as `{ outcome, detail? }`.
+    #[test]
+    fn the_outcome_serializes_with_its_tag() {
+        assert_eq!(serde_json::to_string(&SetupOutcome::Ready).unwrap(), r#"{"outcome":"ready"}"#);
+        assert_eq!(
+            serde_json::to_string(&SetupOutcome::Failed { detail: "x".into() }).unwrap(),
+            r#"{"outcome":"failed","detail":"x"}"#
+        );
+    }
 
     /// The pool is told by insbx's own filesystem line, never by another line naming it.
     #[test]

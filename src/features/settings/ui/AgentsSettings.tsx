@@ -48,6 +48,8 @@ import { SubagentSettings } from "./SubagentSettings";
 import { BtwSettings } from "./BtwSettings";
 import { TOOLS_NOT_REACHED } from "../../agent-app/model/agentTools";
 import { cacheLifetimeCoverage } from "../../sessions/model/cacheGuard";
+import { sandboxPoolAvailable, sandboxPoolCanSetUp } from "../../../integrations/harness/core/sandboxPool";
+import { setUpSandboxFromSettings } from "../../orchestration/model/sandboxSetup";
 
 /*
  * SETTINGS › AGENTS (the owner, 2026-11-15): every agent-related setting on one page, each with its one
@@ -68,6 +70,7 @@ export function AgentsPage() {
       <CacheSetting />
       <AgentFlowSettings />
       <OrchestratorSetting />
+      <SandboxSetting />
       <ModelTableSetting />
       {/* Every job's model, a tab per agent CLI as the orchestrator's (the owner, 2026-11-20). */}
       <AgentModelsSettings />
@@ -316,6 +319,58 @@ function OrchestratorSetting() {
       description="The lead you pick plans the work with the memory engine, then hands each module to an agent of its own."
     >
       <OrchestratorRoles />
+    </Group>
+  );
+}
+
+/**
+ * Our sandbox for Antigravity's workers (the owner, 2026-11-25: the first-use question has a Settings button too;
+ * `orchestration/model/sandboxSetup.ts`). Says whether it is ready and sets it up through Windows' permission prompt;
+ * where it cannot be set up (off Windows, or no insbx) the button is off and the row says why.
+ */
+function SandboxSetting() {
+  const [canSetUp, setCanSetUp] = useState<boolean | null>(null);
+  const [ready, setReady] = useState<boolean | null>(null);
+  const [working, setWorking] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void sandboxPoolCanSetUp().then((yes) => live && setCanSetUp(yes));
+    void sandboxPoolAvailable().then((yes) => live && setReady(yes));
+    return () => {
+      live = false;
+    };
+  }, []);
+  const setUp = async () => {
+    setWorking(true);
+    setNote(null);
+    const result = await setUpSandboxFromSettings();
+    setWorking(false);
+    if (result.outcome === "ready") setReady(true);
+    else if (result.outcome === "declined") setNote("Windows' permission was not given, so nothing changed.");
+    else setNote(`The setup did not finish: ${result.detail}`);
+  };
+  return (
+    <Group
+      title="Sandbox"
+      description="Antigravity's command line never asks before an edit; inside this sandbox its workers can change only their own worktree."
+    >
+      <Row
+        id="agy-sandbox"
+        label={ready ? "Sandbox is set up" : "Set up the sandbox"}
+        description={
+          note ??
+          (canSetUp === false
+            ? "Only on Windows: on this system Antigravity's workers already ask before their edits."
+            : ready
+              ? "Antigravity's workers edit in Supervised and Auto, each confined to its worktree."
+              : "Needs administrator rights once: Windows will ask. Until then Antigravity plans, and Codex or Claude make the edits.")
+        }
+      >
+        <button type="button" className="btn btn-ghost btn-sm" disabled={working || !canSetUp} onClick={() => void setUp()}>
+          {working ? "Setting up…" : ready ? "Set up again" : "Set up"}
+        </button>
+      </Row>
     </Group>
   );
 }

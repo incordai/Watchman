@@ -17,8 +17,10 @@ vi.mock("../../settings/model/subagentLimit", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../settings/model/subagentLimit")>();
   return { ...real, fetchSubagentLimit: vi.fn(async () => real.SUBAGENT_LIMIT_DEFAULT) };
 });
+vi.mock("./sandboxSetup", () => ({ offerSandboxSetup: vi.fn(async () => false) }));
 import { fetchSubagentLimit } from "../../settings/model/subagentLimit";
 import { discoverOrchestrationSettings, markNearLimit } from "./orchestrationCatalog";
+import { offerSandboxSetup } from "./sandboxSetup";
 import {
   isHarnessAvailable,
   probeHarnessAvailability,
@@ -40,6 +42,42 @@ describe("workers only on providers that run a working turn in the session's mod
     expect(supervised.choices.map((c) => c.harness)).toEqual(["codex"]);
     const full = await discoverOrchestrationSettings("antigravity", "full-access");
     expect(full.choices.map((c) => c.harness).sort()).toEqual(["antigravity", "codex"]);
+    vi.mocked(workRefusalOf).mockImplementation(async () => null);
+  });
+
+  // The owner, 2026-11-25: the first time agy is left out for want of the sandbox, Watchman offers to set it up; set
+  // up, agy works confined to its worktree; declined, it stays out of the workers.
+  it("offers the sandbox when agy is refused, and keeps agy as a worker once the sandbox is ready", async () => {
+    vi.mocked(isHarnessAvailable).mockImplementation((id) => id === "codex" || id === "antigravity");
+    setHarnessModels("antigravity", [{ id: "antigravity:neon", harness: "antigravity", name: "Neon" }]);
+    setHarnessModels("codex", [{ id: "codex:sol", harness: "codex", name: "Sol" }]);
+    let poolReady = false;
+    vi.mocked(workRefusalOf).mockImplementation(async (h, mode) =>
+      h === "antigravity" && mode === "supervised" && !poolReady ? "cannot ask before it edits" : null,
+    );
+    vi.mocked(offerSandboxSetup).mockImplementationOnce(async () => {
+      poolReady = true;
+      return true;
+    });
+    const ready = await discoverOrchestrationSettings("antigravity", "supervised");
+    expect(offerSandboxSetup).toHaveBeenCalledTimes(1);
+    expect(ready.choices.map((c) => c.harness).sort()).toEqual(["antigravity", "codex"]);
+    vi.mocked(workRefusalOf).mockImplementation(async () => null);
+  });
+
+  it("leaves agy out when the sandbox setup is declined, and never offers it when agy is not refused", async () => {
+    vi.mocked(isHarnessAvailable).mockImplementation((id) => id === "codex" || id === "antigravity");
+    setHarnessModels("antigravity", [{ id: "antigravity:neon", harness: "antigravity", name: "Neon" }]);
+    setHarnessModels("codex", [{ id: "codex:sol", harness: "codex", name: "Sol" }]);
+    vi.mocked(offerSandboxSetup).mockClear();
+    vi.mocked(workRefusalOf).mockImplementation(async (h, mode) =>
+      h === "antigravity" && mode === "supervised" ? "cannot ask before it edits" : null,
+    );
+    const declined = await discoverOrchestrationSettings("antigravity", "supervised");
+    expect(declined.choices.map((c) => c.harness)).toEqual(["codex"]);
+    expect(offerSandboxSetup).toHaveBeenCalledTimes(1);
+    await discoverOrchestrationSettings("antigravity", "full-access");
+    expect(offerSandboxSetup).toHaveBeenCalledTimes(1);
     vi.mocked(workRefusalOf).mockImplementation(async () => null);
   });
 });

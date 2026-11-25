@@ -578,6 +578,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "git worktree automatic isolate parallel agents same code current checkout new",
   },
   {
+    id: "agy-sandbox",
+    section: "agents",
+    label: "Set up the sandbox",
+    keywords: "sandbox antigravity agy insbx administrator admin permission confine worker edits supervised auto windows",
+  },
+  {
     id: "clean-finished-worktrees",
     section: "worktrees",
     label: "Remove finished worktrees",

@@ -743,6 +743,8 @@ pub fn run() {
             worktrees::git_worktree_create,
             worktrees::git_orchestration_worktree_create,
             sandbox_pool::sandbox_pool_available,
+            sandbox_pool::sandbox_pool_can_set_up,
+            sandbox_pool::sandbox_pool_setup,
             project_repo::project_repo_prepare,
             project_repo::project_repo_commit,
             project_repo::project_repo_unstage,

@@ -44,6 +44,7 @@ import { ApprovalToasts } from "../features/sessions/ui/ApprovalToasts";
 import { HarnessUpdateNotice } from "../features/providers/ui/HarnessUpdateNotice";
 import { WhatsNewDialog } from "./shell/WhatsNewDialog";
 import { ProviderSignInDialog } from "../features/sessions/ui/ProviderSignInDialog";
+import { SandboxSetupCard } from "../features/orchestration/ui/SandboxSetupCard";
 import { TitleBar, type Tab as TitleTab } from "./shell/TitleBar";
 import { isPhoneMode } from "./mobile/phoneLayout";
 import {
@@ -4429,6 +4430,7 @@ function Workspace({
               onClose={() => setProviderSignInRequest(null)}
             />
           ) : null}
+          <SandboxSetupCard />
         </div>
         <TranscriptPoolOutlet pool={transcriptPool} />
       </OrchestrationWorkers.Provider>

@@ -14,6 +14,7 @@ import { validateOrchestrationSettings, type OrchestrationChoice } from "./orche
 import { roleChoice, roleChoices, type RoleChoice } from "./orchestratorRoles";
 import { SUBAGENT_LIMIT_DEFAULT, fetchSubagentLimit } from "../../settings/model/subagentLimit";
 import { headroomOf, nearLimit } from "../../providers/model/cliFallback";
+import { offerSandboxSetup } from "./sandboxSetup";
 import type { HarnessId, RuntimeMode } from "../../sessions/model/session";
 
 /**
@@ -113,6 +114,11 @@ export async function discoverOrchestrationSettings(lead: HarnessId | null = nul
   const refused = runtimeMode
     ? new Set((await Promise.all(available.map(async (h) => ((await workRefusalOf(h, runtimeMode)) ? h : null)))).filter((h): h is HarnessId => h !== null))
     : new Set<HarnessId>();
+  // The first time agy is left out for want of our sandbox, Watchman offers to set it up (`sandboxSetup.ts`); once it
+  // is ready, agy is asked again and, confined to its worktree, takes its place among the workers.
+  if (runtimeMode && refused.has("antigravity") && (await offerSandboxSetup())) {
+    if (!(await workRefusalOf("antigravity", runtimeMode))) refused.delete("antigravity");
+  }
   const installed = available.filter((h) => !refused.has(h));
   // The owner's sub-agent limit, as the engine keeps it (gap 6 of orchestration-check.md): the card
   // starts there and offers no more. The engine's default when it cannot say.

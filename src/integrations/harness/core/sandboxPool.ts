@@ -25,6 +25,31 @@ export function sandboxPoolAvailable(now = Date.now()): Promise<boolean> {
   return answer;
 }
 
+/** How a setup ended (`sandbox_pool.rs` `SetupOutcome`). */
+export type SandboxSetupOutcome = { outcome: "ready" } | { outcome: "declined" } | { outcome: "failed"; detail: string };
+
+/** Whether this machine can be given the pool (Windows, with insbx): only then is the setup offered. */
+export function sandboxPoolCanSetUp(): Promise<boolean> {
+  return invoke<boolean>("sandbox_pool_can_set_up").then(
+    (yes) => yes === true,
+    () => false,
+  );
+}
+
+/**
+ * Set the pool up through Windows' permission prompt (`sandbox_pool.rs` `sandbox_pool_setup`), then forget the held
+ * answer so the next question asks insbx again. Called by `sandboxSetup.ts`.
+ */
+export async function setUpSandboxPool(): Promise<SandboxSetupOutcome> {
+  try {
+    return await invoke<SandboxSetupOutcome>("sandbox_pool_setup");
+  } catch (error) {
+    return { outcome: "failed", detail: error instanceof Error ? error.message : String(error) };
+  } finally {
+    held = null;
+  }
+}
+
 /** Tests only: forget the held answer. */
 export function forgetSandboxPoolAnswer(): void {
   held = null;
