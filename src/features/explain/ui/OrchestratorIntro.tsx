@@ -11,7 +11,6 @@ import {
   INTRO_VOICE_DIR,
   loadIntroMuted,
   markIntroDone,
-  saveIntroMuted,
   showsIntro,
   startsTheChat,
 } from "../model/orchestratorIntro";
@@ -26,7 +25,8 @@ import { SpokenDeck, type DeckCues, type DeckFile } from "./SpokenDeck";
 export function OrchestratorIntro({ sessionId }: { sessionId: string | undefined }) {
   const handsFree = useSyncExternalStore(subscribeVoiceMode, isVoiceModeOpen, isVoiceModeOpen);
   const [started, setStarted] = useState(false);
-  const [muted, setMuted] = useState(loadIntroMuted);
+  // The owner's last choice of sound, kept as it was saved (the deck has no mute button: the owner, 2026-11-25).
+  const [muted] = useState(loadIntroMuted);
   const shown = showsIntro(sessionId, { started, handsFree });
 
   // Typing in the message box (or any field) starts the chat: the intro steps aside.
@@ -54,10 +54,6 @@ export function OrchestratorIntro({ sessionId }: { sessionId: string | undefined
       cues={cues as DeckCues}
       voiceDir={INTRO_VOICE_DIR}
       muted={muted}
-      onMute={(next) => {
-        setMuted(next);
-        saveIntroMuted(next);
-      }}
       onFinish={() => {
         if (sessionId) markIntroDone(sessionId);
         setStarted(true);

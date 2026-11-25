@@ -36,6 +36,32 @@ type SceneFile = {
   pulses?: [number, number, number, number][];
 };
 type Part = { frame: string; text: string; title?: string };
+/** The play button's triangle, as dots: [columns of dots, each column's height] (the website's `voice-deck.tsx`). */
+const PLAY_DOT_COLUMNS = [7, 6, 5, 4, 3, 2, 1];
+
+/** The website's glass button over the figure, its play sign made of dots like the figure behind it. */
+function GlassPlay({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label="Play with sound"
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick();
+      }}
+      className="group absolute left-1/2 top-1/2 flex h-24 w-24 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-white/25 bg-white/[0.07] shadow-[inset_0_1px_0_rgba(255,255,255,0.25),0_12px_40px_rgba(0,0,0,0.45)] backdrop-blur-md transition-all duration-300 hover:scale-105 hover:border-white/40 hover:bg-white/[0.12] sm:h-28 sm:w-28"
+    >
+      <svg viewBox="0 0 64 64" aria-hidden className="ml-1.5 h-12 w-12 text-accent transition-colors group-hover:text-white sm:h-14 sm:w-14">
+        {PLAY_DOT_COLUMNS.flatMap((height, col) =>
+          Array.from({ length: height }, (_, row) => (
+            <circle key={`${col}/${row}`} cx={16 + col * 6.5} cy={32 - ((height - 1) * 6.5) / 2 + row * 6.5} r={2.2} fill="currentColor" />
+          )),
+        )}
+      </svg>
+    </button>
+  );
+}
+
 export type DeckSlide = { id: string; eyebrow: string; title: string; parts: Part[]; scenes: Record<string, SceneFile> };
 export type DeckFile = { slides: DeckSlide[] };
 export type DeckCues = Record<string, { starts: number[]; duration: number }>;
@@ -104,8 +130,6 @@ function Figure({ scene }: { scene: FieldScene }) {
   );
 }
 
-const control =
-  "rounded-full px-3 py-1 font-mono text-[11px] uppercase tracking-[0.08em] text-content/60 transition-colors hover:bg-content/10 hover:text-content disabled:opacity-30 disabled:hover:bg-transparent";
 
 export function SpokenDeck({
   name,
@@ -113,7 +137,6 @@ export function SpokenDeck({
   cues,
   voiceDir,
   muted,
-  onMute,
   onFinish,
 }: {
   /** Keys the figures' dot samples. */
@@ -123,8 +146,7 @@ export function SpokenDeck({
   /** The folder in Watchman's public/ holding <slide id>.mp3. */
   voiceDir: string;
   muted: boolean;
-  onMute: (muted: boolean) => void;
-  /** The deck was skipped or reached its end. */
+  /** The deck reached its end. */
   onFinish: () => void;
 }) {
   const slides = deck.slides;
@@ -144,8 +166,6 @@ export function SpokenDeck({
   const { starts } = cues[slide.id];
   const part = slide.parts[stage];
   const scene = scenes[slide.id][part.frame];
-  // The latest part so far that names a heading (ES2020 has no findLast).
-  const heading = slide.parts.slice(0, stage + 1).reduce<string | undefined>((last, p) => p.title || last, undefined) ?? slide.title;
 
   const startVoice = useCallback(() => {
     const a = audio.current;
@@ -218,17 +238,6 @@ export function SpokenDeck({
 
   useEffect(() => () => clearTimeout(gap.current), []);
 
-  const goTo = (wanted: number) => {
-    const next = Math.max(0, Math.min(LAST, wanted));
-    if (next === index) return;
-    clearTimeout(gap.current);
-    audio.current?.pause();
-    speakNext.current = true;
-    setStage(0);
-    setStatus("playing");
-    setIndex(next);
-  };
-
   const toggle = () => {
     clearTimeout(gap.current);
     heldByTab.current = false;
@@ -262,21 +271,6 @@ export function SpokenDeck({
 
   return (
     <div data-spoken-deck={name} className="pointer-events-auto mx-auto flex w-full max-w-3xl flex-col items-center gap-3 text-center">
-      <nav aria-label="Slides" className="flex w-full max-w-md gap-1">
-        {slides.map((s, i) => (
-          <button
-            key={s.id}
-            type="button"
-            onClick={() => goTo(i)}
-            aria-label={`Slide ${i + 1}: ${s.eyebrow}`}
-            aria-current={i === index ? "true" : undefined}
-            className="group flex h-4 min-w-0 flex-1 items-center"
-          >
-            <span className={`block h-1 w-full rounded-full transition-colors ${i === index ? "bg-accent" : i < index ? "bg-accent/40" : "bg-content/15 group-hover:bg-content/30"}`} />
-          </button>
-        ))}
-      </nav>
-      <h2 className="m-0 text-lg font-semibold text-content">{heading}</h2>
       <figure data-slide={slide.id} data-stage={part.frame} className="relative m-0 w-full" style={{ maxWidth: "calc((100vh - 22rem) * 1.4545)", minWidth: "min(100%, 300px)" }}>
         <Figure scene={scene.field} />
         {scene.labels.map((l, i) => (
@@ -288,36 +282,21 @@ export function SpokenDeck({
             {l.text}
           </span>
         ))}
-        {waiting ? (
-          <button
-            type="button"
-            aria-label="Play the introduction"
-            onClick={startVoice}
-            className="liquid-glass absolute left-1/2 top-1/2 grid size-14 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full text-accent transition-transform hover:scale-105"
-          >
-            ▶
-          </button>
-        ) : null}
+        {waiting || status === "paused" ? <GlassPlay onClick={waiting ? startVoice : toggle} /> : null}
       </figure>
-      <p aria-live="polite" className="m-0 min-h-[2.5em] max-w-xl text-[13px] leading-snug text-content/80">
-        {part.text}
-      </p>
-      <div className="flex flex-wrap items-center justify-center gap-1">
-        {waiting ? null : (
-          <button type="button" onClick={toggle} className={control}>
-            {status === "playing" ? "Pause" : "Play"}
-          </button>
-        )}
-        <button type="button" onClick={() => onMute(!muted)} aria-pressed={muted} className={control}>
-          {muted ? "Sound on" : "Mute"}
+      {status === "playing" ? (
+        // Below the figure, an icon only (the owner, 2026-11-25: no worded buttons): two columns of dots, like the play sign.
+        <button
+          type="button"
+          aria-label="Pause"
+          onClick={toggle}
+          className="grid size-9 place-items-center rounded-full border border-white/20 bg-white/[0.06] text-accent backdrop-blur-md transition-colors hover:text-white"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden className="size-5">
+            {[8, 16].flatMap((cx) => [6, 10, 14, 18].map((cy) => <circle key={`${cx}/${cy}`} cx={cx} cy={cy} r={1.6} fill="currentColor" />))}
+          </svg>
         </button>
-        <button type="button" onClick={() => goTo(index + 1)} disabled={index === LAST} aria-label="Next slide" className={control}>
-          Next
-        </button>
-        <button type="button" onClick={onFinish} className={control}>
-          Skip
-        </button>
-      </div>
+      ) : null}
       <audio ref={audio} src={`${voiceDir}/${slide.id}.mp3`} preload="auto" onEnded={onEnded} />
     </div>
   );
