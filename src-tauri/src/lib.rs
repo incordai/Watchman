@@ -78,6 +78,7 @@ mod rate_limits;
 mod reaper;
 mod reminders;
 pub mod runtime;
+mod sandbox_pool;
 mod screen_fit;
 mod search;
 mod session_capture;
@@ -741,6 +742,8 @@ pub fn run() {
             worktrees::git_worktrees,
             worktrees::git_worktree_create,
             worktrees::git_orchestration_worktree_create,
+            sandbox_pool::sandbox_pool_available,
+            sandbox_pool::sandbox_pool_launch,
             project_repo::project_repo_prepare,
             project_repo::project_repo_commit,
             project_repo::project_repo_unstage,
