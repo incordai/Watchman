@@ -3,30 +3,36 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-// Stage Insi (github.com/incordai/Insi) where Tauri bundles it beside Watchman and the engine.
+// Stage a tool Watchman builds from source where Tauri bundles it beside Watchman and the engine:
+// `node scripts/stage-built-tool.mjs <name>`, for Insi (github.com/incordai/Insi) and insbx (the sandbox, built from
+// Incode's source; the owner, 2026-11-26: every user gets the sandbox with Watchman).
 //
-// Every value comes from src-tauri/memory-engine.json `tools.insi`. Tauri resolves `externalBin:
-// ["binaries/insi"]` to `binaries/insi-<target triple><exe>`, so the triple is read from rustc. Insi comes from,
-// in order:
+// Every value comes from src-tauri/memory-engine.json `tools.<name>`. Tauri resolves `externalBin:
+// ["binaries/<binary>"]` to `binaries/<binary>-<target triple><exe>`, so the triple is read from rustc. The tool comes
+// from, in order:
 //   - the file named by `prebuilt_env` (a release pipeline's own build);
 //   - a cargo build of the package in `source` (or `source_env`), skipped when a stamp says the staged copy was
 //     built from the current sources.
-// Either way the file must be Insi (its marker string), checked before it is staged.
+// Either way the file must be the tool (its marker string), checked before it is staged.
 //
-// Insi publishes no release yet, so this builds from source like scripts/stage-engine.mjs. Run by
-// `npm run stage:insi`, which the bundle builds run first. Decisions live in stage-insi-lib.mjs (tested).
+// Neither publishes a release yet, so this builds from source like scripts/stage-engine.mjs. Run by
+// `npm run stage:insi` and `npm run stage:insbx`, which the bundle builds run first. Decisions live in
+// stage-built-tool-lib.mjs (tested).
 
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { insiSource, isCurrent, missingFromBundle, requireInsi, stagedPath } from './stage-insi-lib.mjs'
+import { isCurrent, missingFromBundle, requireTool, stagedPath, toolSource } from './stage-built-tool-lib.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const settings = JSON.parse(readFileSync(join(root, 'src-tauri', 'memory-engine.json'), 'utf8')).tools.insi
+const name = process.argv[2]
+const tools = JSON.parse(readFileSync(join(root, 'src-tauri', 'memory-engine.json'), 'utf8')).tools
+const settings = tools[name]
+if (!name || !settings?.package) throw new Error(`name a tool built from source: ${Object.keys(tools).filter((k) => tools[k]?.package).join(', ')}`)
 
-// Every bundle config must ship Insi, or the installed app looks for a file it never got.
+// Every bundle config must ship the tool, or the installed app looks for a file it never got.
 const confs = Object.fromEntries(
   ['tauri.engine.conf.json', 'tauri.engine.macos.conf.json', 'tauri.engine.windows.conf.json'].map((name) => [
     name,
@@ -72,14 +78,14 @@ function sourceFingerprint(source) {
 const prebuilt = process.env[settings.prebuilt_env]
 if (prebuilt) {
   if (!existsSync(prebuilt)) throw new Error(`${settings.prebuilt_env} names no file: ${prebuilt}`)
-  requireInsi(prebuilt, settings)
+  requireTool(prebuilt, settings)
   copyFileSync(prebuilt, staged)
   writeFileSync(stampPath, JSON.stringify({ prebuilt, binary: sha256File(staged) }))
-  console.log(`[insi] staged the prebuilt Insi ${prebuilt}`)
+  console.log(`[${name}] staged the prebuilt ${prebuilt}`)
 } else {
-  const source = insiSource(root, settings, process.env)
+  const source = toolSource(root, settings, process.env)
   if (!existsSync(join(source, 'Cargo.toml'))) {
-    throw new Error(`no Insi source at ${source}. Set ${settings.source_env} to the Insi repository, or ${settings.prebuilt_env} to a built insi.`)
+    throw new Error(`no ${name} source at ${source}. Set ${settings.source_env} to its repository, or ${settings.prebuilt_env} to a built ${settings.binary}.`)
   }
   const fingerprint = sourceFingerprint(source)
   let stamp = null
@@ -90,20 +96,20 @@ if (prebuilt) {
   }
   const exists = existsSync(staged)
   if (isCurrent({ exists, stamp, fingerprint, binaryHash: exists ? sha256File(staged) : '' }) && !process.env[settings.force_env]) {
-    console.log(`[insi] the staged Insi matches the sources (set ${settings.force_env}=1 to rebuild)`)
+    console.log(`[${name}] the staged copy matches the sources (set ${settings.force_env}=1 to rebuild)`)
   } else {
-    console.log(`[insi] building ${source}`)
+    console.log(`[${name}] building ${source}`)
     execFileSync('cargo', ['build', '--release', '-p', settings.package, '--manifest-path', join(source, 'Cargo.toml')], {
       stdio: 'inherit',
     })
     const targetDir = process.env.CARGO_TARGET_DIR ? resolve(process.env.CARGO_TARGET_DIR) : join(source, 'target')
     const built = join(targetDir, 'release', `${settings.binary}${process.platform === 'win32' ? '.exe' : ''}`)
-    requireInsi(built, settings)
+    requireTool(built, settings)
     copyFileSync(built, staged)
     writeFileSync(stampPath, JSON.stringify({ sources: fingerprint, binary: sha256File(staged) }))
   }
 }
 
 // The copy reused from an earlier run is checked too.
-requireInsi(staged, settings)
-console.log(`[insi] staged ${staged} (${(statSync(staged).size / (1024 * 1024)).toFixed(1)} MB)`)
+requireTool(staged, settings)
+console.log(`[${name}] staged ${staged} (${(statSync(staged).size / (1024 * 1024)).toFixed(1)} MB)`)

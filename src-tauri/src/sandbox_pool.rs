@@ -27,9 +27,14 @@ pub struct SandboxLaunch {
     pub args: Vec<String>,
 }
 
-/// The insbx binary: on the PATH as the user's shell finds it, or where incode's installer puts it.
+/// The insbx binary: the one Watchman ships beside itself first (every user has it: scripts/stage-built-tool.mjs insbx,
+/// the owner, 2026-11-26), then on the PATH as the user's shell finds it, or where incode's installer puts it.
 fn resolve_insbx() -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
+    let exe = format!("insbx{}", std::env::consts::EXE_SUFFIX);
+    if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)) {
+        candidates.push(dir.join(&exe));
+    }
     if let Some(found) = crate::harness::which_via_login_shell("insbx") {
         candidates.push(found);
     }

@@ -3,13 +3,14 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-// The decisions scripts/stage-insi.mjs makes, without cargo or a real build (node --test).
+// The decisions scripts/stage-built-tool.mjs makes, without cargo or a real build (node --test).
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
-import { insiSource, isCurrent, missingFromBundle, requireInsi, stagedPath } from './stage-insi-lib.mjs'
+import { fileURLToPath } from 'node:url'
+import { isCurrent, missingFromBundle, requireTool, stagedPath, toolSource } from './stage-built-tool-lib.mjs'
 
 const SETTINGS = {
   binary: 'insi',
@@ -25,9 +26,9 @@ test('the staged file is named the way Tauri looks for an externalBin', () => {
 })
 
 test('the source is the env folder when set, else the settings folder beside the checkout', () => {
-  assert.equal(insiSource('/w/watchman', SETTINGS, { INSI_SRC: '/src/insi' }), resolve('/src/insi'))
-  assert.equal(insiSource('/w/watchman', SETTINGS, {}), resolve('/w/watchman', '../insi'))
-  assert.equal(insiSource('/w/watchman', { ...SETTINGS, source: '/abs/insi' }, {}), '/abs/insi')
+  assert.equal(toolSource('/w/watchman', SETTINGS, { INSI_SRC: '/src/insi' }), resolve('/src/insi'))
+  assert.equal(toolSource('/w/watchman', SETTINGS, {}), resolve('/w/watchman', '../insi'))
+  assert.equal(toolSource('/w/watchman', { ...SETTINGS, source: '/abs/insi' }, {}), '/abs/insi')
 })
 
 test('a staged copy is reused only when both the sources and the file are unchanged', () => {
@@ -54,6 +55,23 @@ test('a file that is not Insi is refused before it is staged', () => {
   const bad = join(dir, 'bad')
   writeFileSync(good, `\0junk heartbeat requires configured test_cmd junk`)
   writeFileSync(bad, 'some other program')
-  assert.doesNotThrow(() => requireInsi(good, SETTINGS))
-  assert.throws(() => requireInsi(bad, SETTINGS), /Insi heartbeat/)
+  assert.doesNotThrow(() => requireTool(good, SETTINGS))
+  assert.throws(() => requireTool(bad, SETTINGS), /Insi heartbeat/)
+})
+
+// The owner, 2026-11-26: every user gets the sandbox with Watchman. Fails if insbx is not set up to be built and
+// bundled like Insi, in every bundle config.
+test('insbx is a tool built from source and shipped in every bundle config', () => {
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+  const insbx = JSON.parse(readFileSync(join(root, 'src-tauri', 'memory-engine.json'), 'utf8')).tools.insbx
+  assert.equal(insbx.binary, 'insbx')
+  assert.equal(insbx.package, 'incord-sandbox')
+  assert.equal(insbx.marker.text, '__insbx-enter')
+  const confs = Object.fromEntries(
+    ['tauri.engine.conf.json', 'tauri.engine.macos.conf.json', 'tauri.engine.windows.conf.json'].map((name) => [
+      name,
+      JSON.parse(readFileSync(join(root, 'src-tauri', name), 'utf8')).bundle.externalBin,
+    ]),
+  )
+  assert.deepEqual(missingFromBundle(confs, insbx), [])
 })

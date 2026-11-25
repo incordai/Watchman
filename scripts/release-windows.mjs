@@ -15,8 +15,9 @@
 // what the Tauri bundler reads. The engine to bundle comes as for any build
 // (INCORD_ENGINE_BIN, or a source build; see scripts/stage-engine.mjs), and
 // the web reader from WATCHMAN_WEB_READER_BIN, else the pinned release
-// downloaded for the target (scripts/stage-web-reader.mjs), and Insi from
-// INSI_BIN or a source build of INSI_SRC (scripts/stage-insi.mjs).
+// downloaded for the target (scripts/stage-web-reader.mjs), Insi from
+// INSI_BIN or a source build of INSI_SRC, and the sandbox insbx from INSBX_BIN
+// or a source build of INSBX_SRC (scripts/stage-built-tool.mjs).
 //
 // Run by `npm run release:windows`.
 
