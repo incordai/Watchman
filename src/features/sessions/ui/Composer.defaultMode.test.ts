@@ -7,6 +7,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetOrchestratorClosed } from "../model/orchestratorClosed";
 
 vi.mock("@tauri-apps/api/webview", () => ({
   getCurrentWebview: () => ({ onDragDropEvent: async () => () => {} }),
@@ -46,6 +47,7 @@ let sent: { text: string; options?: ComposerTurnOptions }[];
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   localStorage.clear();
+  resetOrchestratorClosed();
   sent = [];
   container = document.createElement("div");
   document.body.append(container);
@@ -213,11 +215,10 @@ describe("a message with no mode chosen", () => {
 });
 
 describe("a mode chosen for one message", () => {
-  // Fails if Plan does not replace the pill for its message, or the pill does not come back after it.
-  it.each([
-    ["Plan mode", "Plan mode", "plan"],
-    ["Operator", "Operator", "default"],
-  ])("%s: that message goes as chosen, the next as the orchestrator's", async (row, pillName, intent) => {
+  // Fails if Operator does not replace the pill for its message, or the pill does not come back after it. (SPEC
+  // CHANGED, the owner, 2026-11-25: with the Orchestrator on, the Plan row is its Planning stage; plain Plan mode, with
+  // the Orchestrator closed, is tested in "the Orchestrator's stages in the composer".)
+  it.each([["Operator", "Operator", "default"]])("%s: that message goes as chosen, the next as the orchestrator's", async (row, pillName, intent) => {
     await show({ initialDraft: "first message" });
     await pickMode(row);
     expect(pill(pillName)).not.toBeNull();
@@ -263,24 +264,34 @@ describe("taking the Orchestrator off", () => {
     expect(sent[2]!.options).toEqual({ origin: "owner", intent: "orchestrate", modeDefault: true });
   });
 
-  // Fails if a removal outlives the composer being hidden (a switch to another session and back).
-  it("is selected again when the session is shown again", async () => {
+  // SPEC CHANGED (the owner, 2026-11-25: "on by default, but when the user closes it, why does it keep the mode on"):
+  // a close holds for the session. Fails if a switch to another session and back turns it on again.
+  it("stays closed when the session is shown again", async () => {
     await show({ sessionId: "s-1", enabled: true });
     await act(async () => (orchestratorPill() as HTMLButtonElement).click());
     expect(orchestratorPill()).toBeNull();
     await show({ sessionId: "s-1", enabled: false });
     await show({ sessionId: "s-1", enabled: true });
-    expect(orchestratorPill()).not.toBeNull();
+    expect(orchestratorPill()).toBeNull();
+    await type("a plain message");
+    await send();
+    expect(sent[0]!.options).toEqual({ origin: "owner", intent: "default" });
   });
 
-  // Fails if a removal is saved: a reopened window must show it selected.
-  it("is selected again in a composer opened later", async () => {
+  // Fails if a close is lost when the composer is made again (the empty screen's composer giving way to the docked
+  // one, a reopened window), or if it reaches another session.
+  it("stays closed in a composer made later, for that session only, until it is picked again", async () => {
     await show({ sessionId: "s-1" });
     await act(async () => (orchestratorPill() as HTMLButtonElement).click());
     expect(orchestratorPill()).toBeNull();
     act(() => root.unmount());
     root = createRoot(container);
     await show({ sessionId: "s-1" });
+    expect(orchestratorPill()).toBeNull();
+    await show({ sessionId: "s-2" });
+    expect(orchestratorPill()).not.toBeNull();
+    await show({ sessionId: "s-1" });
+    await pickMode("Orchestrator");
     expect(orchestratorPill()).not.toBeNull();
   });
 });
@@ -309,7 +320,13 @@ describe("the Orchestrator's stages in the composer", () => {
     const stages = [...document.querySelectorAll("[data-composer-plus] [data-orchestration-stage]")].map((row) =>
       row.getAttribute("data-orchestration-stage"),
     );
-    expect(stages).toEqual(["planning", "research", "drafting"]);
+    // SPEC CHANGED (the owner, 2026-11-25: one row each): the stages are the menu's own Plan, Draft and Research
+    // rows while the Orchestrator is on, in the menu's order; no row of those names appears twice.
+    expect(stages).toEqual(["planning", "drafting", "research"]);
+    const names = [...document.querySelectorAll("[data-composer-plus] button")].map((b) => b.textContent ?? "");
+    for (const name of ["Plan mode", "Draft", "Research"]) {
+      expect(names.filter((n) => n.startsWith(name)).length, name).toBe(1);
+    }
     await act(async () => document.querySelector<HTMLButtonElement>("[data-composer-plus] [data-orchestration-stage]")!.click());
     // Planning was just picked; the pill's X goes back to Full, so the plain message below is Full.
     await act(async () => (container.querySelector('[aria-label="Back to the full Orchestrator mode"]') as HTMLButtonElement).click());
@@ -354,11 +371,28 @@ describe("the Orchestrator's stages in the composer", () => {
     expect(orchestratorPill()).toBeNull();
   });
 
-  // Fails if a stage survives picking Plan: Plan is its own mode, for its own message.
+  // Fails if a stage survives picking another mode: Operator is its own mode, for its own message. (SPEC CHANGED, the
+  // owner, 2026-11-25: Plan, with the Orchestrator on, is the Planning stage, so the other mode here is Operator.)
   it("is dropped when another mode is picked for the message", async () => {
     await show({ initialDraft: "x" });
     await pickStage("drafting");
-    await pickMode("Plan mode");
+    await pickMode("Operator");
+    await send();
+    expect(sent[0]!.options).toEqual({ origin: "owner", intent: "default" });
+  });
+
+  // With the Orchestrator closed, the same rows are the plain modes again.
+  it("with the Orchestrator closed, Plan, Draft and Research are the plain modes", async () => {
+    await show({ initialDraft: "x" });
+    await act(async () => (orchestratorPill() as HTMLButtonElement).click());
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('[aria-label="Add files or choose a mode"]')!.click(),
+    );
+    expect(document.querySelectorAll("[data-composer-plus] [data-orchestration-stage]").length).toBe(0);
+    const plan = [...document.querySelectorAll<HTMLButtonElement>("[data-composer-plus] button")].find((b) =>
+      b.textContent?.includes("Plan mode"),
+    );
+    await act(async () => plan!.click());
     await send();
     expect(sent[0]!.options).toEqual({ origin: "owner", intent: "plan" });
   });

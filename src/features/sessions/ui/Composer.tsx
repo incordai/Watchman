@@ -195,8 +195,6 @@ import { consumeDraftCommand, DRAFT_COMMAND } from "../model/draftCommand";
 import {
   draftingRequest,
   STAGE_DESCRIPTION,
-  STAGE_JOBS,
-  STAGE_LABEL,
   STAGE_PILL,
   type StageJob,
 } from "../../orchestration/model/orchestrationStage";
@@ -232,6 +230,11 @@ import { needsStopChoice, type WorkingAgent } from "../model/workingAgents";
 import type { LastTurnRecall } from "../model/editLastTurn";
 import { setActiveCli } from "../../providers/model/activeCli";
 import { markIntroDone } from "../../explain/model/orchestratorIntro";
+import {
+  isOrchestratorClosed,
+  setOrchestratorClosed,
+  subscribeOrchestratorClosed,
+} from "../model/orchestratorClosed";
 
 type Props = {
   enabled?: boolean;
@@ -732,20 +735,27 @@ export function Composer({
   const [plusOpen, setPlusOpen] = useState(false);
   const [planSelected, setPlanSelected] = useState(false);
   const [operatorSelected, setOperatorSelected] = useState(false);
-  // Orchestrator is every session's default mode (`../model/submitMode.ts`), so it starts selected here, in a
-  // new session and an old one alike, and nothing is saved. The owner can take it off; it then stays off in
-  // this open composer until they pick it again. Showing the session again (a tab switch, a reopened app)
-  // puts it back (the effect below on `enabled`; a new composer starts selected). Plan, Operator and Draft are
-  // picked for one message and the pill returns after it.
-  const [orchestrationOff, setOrchestrationOff] = useState(false);
+  // Orchestrator is every session's default mode (`../model/submitMode.ts`), so it starts selected here. CLOSED STAYS
+  // CLOSED (the owner, 2026-11-25): once the owner takes it off in a session, it stays off there, through tab
+  // switches, remounts and restarts, until they pick it again (`../model/orchestratorClosed.ts`). A composer with no
+  // session (a page's own chat) keeps it for itself. Plan, Operator and Draft are picked for one message and the pill
+  // returns after it.
+  const [localOrchestrationOff, setLocalOrchestrationOff] = useState(false);
+  const storedOrchestrationOff = useSyncExternalStore(
+    subscribeOrchestratorClosed,
+    () => (sessionId ? isOrchestratorClosed(sessionId) : false),
+    () => false,
+  );
+  const orchestrationOff = sessionId ? storedOrchestrationOff : localOrchestrationOff;
+  const setOrchestrationOff = (off: boolean) => {
+    if (sessionId) setOrchestratorClosed(sessionId, off);
+    else setLocalOrchestrationOff(off);
+  };
   // The Orchestrator's stage for the NEXT message (`orchestrationStage.ts`): none is Full, the whole flow. One message
   // only: the composer is Full again after the send, and when the session is shown again.
   const [orchestrationStage, setOrchestrationStage] = useState<StageJob | null>(null);
   useEffect(() => {
-    if (!enabled) {
-      setOrchestrationOff(false);
-      setOrchestrationStage(null);
-    }
+    if (!enabled) setOrchestrationStage(null);
   }, [enabled]);
   const [draftSelected, setDraftSelected] = useState(false);
   // Research combines with the modes above: it runs before the turn is sent.
@@ -899,6 +909,9 @@ export function Composer({
     !hideTopBar &&
     (leadingMode?.name === ORCHESTRATOR_COMMAND.name ||
       (!orchestrationOff && !planActive && !operatorActive && !draftActive));
+  // The + menu's Plan, Research and Draft rows run the Orchestrator's stage of that name while it is on (one row each:
+  // the owner, 2026-11-25); `pickStage` picks one, or puts the Orchestrator back to Full when it is picked again.
+  const stageRows = orchestrationActive;
 
   // The Orchestrator is selected, so the model tab shows the model its lead runs on: the planner role's (Settings › Agents ›
   // Orchestrator; Opus by default for Claude). Changes only when `leadModel` does, so a model the owner picks is not undone
@@ -925,6 +938,18 @@ export function Composer({
     setDraft(next);
     onDraftChange?.(next);
     syncHasValue(next, attachmentsRef.current);
+  };
+
+  /** A + menu row picked while the Orchestrator is on: that stage for the next message, or Full when picked again. */
+  const pickStage = (job: StageJob) => {
+    setOrchestrationStage(orchestrationStage === job ? null : job);
+    setOrchestrationOff(false);
+    setPlanSelected(false);
+    setOperatorSelected(false);
+    setDraftSelected(false);
+    setResearchSelected(false);
+    setPlusOpen(false);
+    ref.current?.focus();
   };
 
   useEffect(() => {
@@ -2502,11 +2527,19 @@ export function Composer({
                     Add to message
                   </p>
                   {uploadRow}
+                  {/* ONE ROW EACH (the owner, 2026-11-25): Plan, Research and Draft are the menu's only rows of those
+                      names. With the Orchestrator on they run its stage of that name (`orchestrationStage.ts`: PRD
+                      planning, sourced research, documents only), and say so; with it off they work as they always did. */}
                   <button
                     type="button"
-                    aria-pressed={planActive}
+                    aria-pressed={stageRows ? orchestrationStage === "planning" : planActive}
+                    data-orchestration-stage={stageRows ? "planning" : undefined}
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => {
+                      if (stageRows) {
+                        pickStage("planning");
+                        return;
+                      }
                       setPlanSelected(!planActive);
                       if (planActive) clearLeadingMode(PLAN_COMMAND.name);
                       setOperatorSelected(false);
@@ -2520,10 +2553,10 @@ export function Composer({
                     <span className="min-w-0 flex-1">
                       <span className="block text-[13px]">Plan mode</span>
                       <span className="block truncate whitespace-nowrap text-[11px] leading-4 text-content/45">
-                        Review a plan before building
+                        {stageRows ? STAGE_DESCRIPTION.planning : "Review a plan before building"}
                       </span>
                     </span>
-                    {planActive ? (
+                    {(stageRows ? orchestrationStage === "planning" : planActive) ? (
                       <Check className="mt-0.5 size-3.5 shrink-0 text-accent" />
                     ) : null}
                   </button>
@@ -2605,44 +2638,17 @@ export function Composer({
                       )}
                     </button>
                   )}
-                  {/* The Orchestrator's stages, each a separate small job for one message (`orchestrationStage.ts`):
-                      the Orchestrator row above is Full, the whole flow; a stage does exactly its job and stops. */}
-                  {!hideTopBar &&
-                    STAGE_JOBS.map((job) => (
-                      <button
-                        key={job}
-                        type="button"
-                        aria-pressed={orchestrationStage === job && orchestrationActive}
-                        data-orchestration-stage={job}
-                        onMouseDown={(event) => event.preventDefault()}
-                        onClick={() => {
-                          setOrchestrationStage(orchestrationStage === job ? null : job);
-                          setOrchestrationOff(false);
-                          setPlanSelected(false);
-                          setOperatorSelected(false);
-                          setDraftSelected(false);
-                          setPlusOpen(false);
-                          ref.current?.focus();
-                        }}
-                        className="flex w-full items-start gap-2.5 rounded-lg py-1.5 pl-9 pr-2 text-left text-content hover:bg-content/10"
-                      >
-                        <span className="min-w-0 flex-1">
-                          <span className="block text-[12px]">{STAGE_LABEL[job]}</span>
-                          <span className="block truncate whitespace-nowrap text-[11px] leading-4 text-content/45">
-                            {STAGE_DESCRIPTION[job]}
-                          </span>
-                        </span>
-                        {orchestrationStage === job && orchestrationActive ? (
-                          <Check className="mt-0.5 size-3.5 shrink-0 text-fuchsia-300/80" />
-                        ) : null}
-                      </button>
-                    ))}
-                  {canSaveDraft && onSaveDraft ? (
+                  {stageRows || (canSaveDraft && onSaveDraft) ? (
                     <button
                       type="button"
-                      aria-pressed={draftActive}
+                      aria-pressed={stageRows ? orchestrationStage === "drafting" : draftActive}
+                      data-orchestration-stage={stageRows ? "drafting" : undefined}
                       onMouseDown={(event) => event.preventDefault()}
                       onClick={() => {
+                        if (stageRows) {
+                          pickStage("drafting");
+                          return;
+                        }
                         setDraftSelected(!draftActive);
                         if (draftActive) clearLeadingMode(DRAFT_COMMAND.name);
                         setPlanSelected(false);
@@ -2656,20 +2662,25 @@ export function Composer({
                       <span className="min-w-0 flex-1">
                         <span className="block text-[13px]">Draft</span>
                         <span className="block truncate whitespace-nowrap text-[11px] leading-4 text-content/45">
-                          Save this message without starting the agent
+                          {stageRows ? STAGE_DESCRIPTION.drafting : "Save this message without starting the agent"}
                         </span>
                       </span>
-                      {draftActive ? (
+                      {(stageRows ? orchestrationStage === "drafting" : draftActive) ? (
                         <Check className="mt-0.5 size-3.5 shrink-0 text-accent" />
                       ) : null}
                     </button>
                   ) : null}
-                  {researchAvailable ? (
+                  {stageRows || researchAvailable ? (
                     <button
                       type="button"
-                      aria-pressed={researchSelected}
+                      aria-pressed={stageRows ? orchestrationStage === "research" : researchSelected}
+                      data-orchestration-stage={stageRows ? "research" : undefined}
                       onMouseDown={(event) => event.preventDefault()}
                       onClick={() => {
+                        if (stageRows) {
+                          pickStage("research");
+                          return;
+                        }
                         setResearchSelected((selected) => !selected);
                         setDraftSelected(false);
                         setPlusOpen(false);
@@ -2681,10 +2692,10 @@ export function Composer({
                       <span className="min-w-0 flex-1">
                         <span className="block text-[13px]">Research</span>
                         <span className="block truncate whitespace-nowrap text-[11px] leading-4 text-content/45">
-                          Small models search the web before the turn
+                          {stageRows ? STAGE_DESCRIPTION.research : "Small models search the web before the turn"}
                         </span>
                       </span>
-                      {researchSelected ? (
+                      {(stageRows ? orchestrationStage === "research" : researchSelected) ? (
                         <Check className="mt-0.5 size-3.5 shrink-0 text-accent/80" />
                       ) : null}
                     </button>

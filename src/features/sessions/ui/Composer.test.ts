@@ -1128,6 +1128,13 @@ describe("Composer question focus", () => {
       ),
     );
 
+    // SPEC CHANGED (the owner, 2026-11-25: one Draft row): while the Orchestrator is on (the default) the Draft row is
+    // its Drafting stage, so saving a plain draft closes the Orchestrator first.
+    await act(async () =>
+      container
+        .querySelector<HTMLButtonElement>('[aria-label="Turn off Orchestrator mode"]')!
+        .click(),
+    );
     await act(async () =>
       container
         .querySelector<HTMLButtonElement>(
