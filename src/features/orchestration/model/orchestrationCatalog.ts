@@ -9,12 +9,12 @@ import {
   isHarnessAvailable,
   probeHarnessAvailability,
 } from "../../../integrations/harness/core/availability";
-import { refreshHarnessCatalogs } from "../../../integrations/harness/core/registry";
+import { refreshHarnessCatalogs, workRefusalOf } from "../../../integrations/harness/core/registry";
 import { validateOrchestrationSettings, type OrchestrationChoice } from "./orchestrationPlan";
 import { roleChoice, roleChoices, type RoleChoice } from "./orchestratorRoles";
 import { SUBAGENT_LIMIT_DEFAULT, fetchSubagentLimit } from "../../settings/model/subagentLimit";
 import { headroomOf, nearLimit } from "../../providers/model/cliFallback";
-import type { HarnessId } from "../../sessions/model/session";
+import type { HarnessId, RuntimeMode } from "../../sessions/model/session";
 
 /**
  * NEVER A PROVIDER NEAR ITS USAGE LIMIT (the owner, 2026-11-23): each catalog model whose provider has 1% or less left of
@@ -102,10 +102,18 @@ export function leadSwitchHere(session: { harness: HarnessId; model: string; mod
  * Discover worker choices only when the user sends an orchestration request. `lead`: the agent the lead runs on,
  * whose own setup of the roles the card takes (the owner, 2026-11-19: each CLI keeps its own).
  */
-export async function discoverOrchestrationSettings(lead: HarnessId | null = null) {
+export async function discoverOrchestrationSettings(lead: HarnessId | null = null, runtimeMode: RuntimeMode | null = null) {
   await probeHarnessAvailability();
-  const installed = HARNESSES.filter(isHarnessAvailable);
-  await refreshHarnessCatalogs(installed);
+  const available = HARNESSES.filter(isHarnessAvailable);
+  await refreshHarnessCatalogs(available);
+  // WORKERS ONLY WHERE THEY CAN RUN IN THIS MODE (the owner, 2026-11-25): a provider that would refuse a working turn
+  // in the session's mode (`workRefusalOf`; agy on its CLI in Supervised or Auto, which never asks before an edit) is
+  // left out of the workers and the roles, so its editing tasks go to a provider that asks. The lead's own plan turn is
+  // not a working turn and still runs there.
+  const refused = runtimeMode
+    ? new Set((await Promise.all(available.map(async (h) => ((await workRefusalOf(h, runtimeMode)) ? h : null)))).filter((h): h is HarnessId => h !== null))
+    : new Set<HarnessId>();
+  const installed = available.filter((h) => !refused.has(h));
   // The owner's sub-agent limit, as the engine keeps it (gap 6 of orchestration-check.md): the card
   // starts there and offers no more. The engine's default when it cannot say.
   const limit = (await fetchSubagentLimit().catch(() => SUBAGENT_LIMIT_DEFAULT)).value;
@@ -126,8 +134,8 @@ export async function discoverOrchestrationSettings(lead: HarnessId | null = nul
         ),
     ),
     roles: {
-      builder: roleAsChoice(roles.builder, modelsFor),
-      reader: roleAsChoice(roles.reader, modelsFor),
+      builder: roles.builder && refused.has(roles.builder.harness) ? null : roleAsChoice(roles.builder, modelsFor),
+      reader: roles.reader && refused.has(roles.reader.harness) ? null : roleAsChoice(roles.reader, modelsFor),
     },
   });
 }

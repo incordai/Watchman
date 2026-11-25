@@ -1067,7 +1067,8 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
         if (turnGen.current.get(sessionId) !== gen) return;
         if (proposalDraft && proposalId) {
           // The roles of the agent this lead runs on (each lead keeps its own setup, Settings › Agents › Orchestrator).
-          const settings = await discoverOrchestrationSettings(current.harness);
+          // Workers only on providers that run a working turn in this session's mode (the owner, 2026-11-25).
+          const settings = await discoverOrchestrationSettings(current.harness, current.runtimeMode);
           if (turnGen.current.get(sessionId) !== gen) return;
           proposalDraft = { ...proposalDraft, settings };
           const discovering = proposalDraft;

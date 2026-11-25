@@ -11,6 +11,7 @@ vi.mock("../../../integrations/harness/core/availability", () => ({
 }));
 vi.mock("../../../integrations/harness/core/registry", () => ({
   refreshHarnessCatalogs: vi.fn(async () => {}),
+  workRefusalOf: vi.fn(async () => null),
 }));
 vi.mock("../../settings/model/subagentLimit", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../settings/model/subagentLimit")>();
@@ -22,8 +23,26 @@ import {
   isHarnessAvailable,
   probeHarnessAvailability,
 } from "../../../integrations/harness/core/availability";
-import { refreshHarnessCatalogs } from "../../../integrations/harness/core/registry";
+import { refreshHarnessCatalogs, workRefusalOf } from "../../../integrations/harness/core/registry";
 import { resetHarnessModelOverlays, setHarnessModels } from "../../sessions/model/models";
+
+// The owner, 2026-11-25: in a Supervised session agy (on its CLI) only leads and plans; its editing tasks go to a
+// provider that can ask. Any provider whose adapter refuses a working turn in the mode is left out of the workers.
+describe("workers only on providers that run a working turn in the session's mode", () => {
+  it("leaves a provider that refuses this mode out of the workers, and keeps it in a mode it runs", async () => {
+    vi.mocked(isHarnessAvailable).mockImplementation((id) => id === "codex" || id === "antigravity");
+    setHarnessModels("antigravity", [{ id: "antigravity:neon", harness: "antigravity", name: "Neon" }]);
+    setHarnessModels("codex", [{ id: "codex:sol", harness: "codex", name: "Sol" }]);
+    vi.mocked(workRefusalOf).mockImplementation(async (h, mode) =>
+      h === "antigravity" && mode === "supervised" ? "cannot ask before it edits" : null,
+    );
+    const supervised = await discoverOrchestrationSettings("antigravity", "supervised");
+    expect(supervised.choices.map((c) => c.harness)).toEqual(["codex"]);
+    const full = await discoverOrchestrationSettings("antigravity", "full-access");
+    expect(full.choices.map((c) => c.harness).sort()).toEqual(["antigravity", "codex"]);
+    vi.mocked(workRefusalOf).mockImplementation(async () => null);
+  });
+});
 
 afterEach(() => {
   resetHarnessModelOverlays();

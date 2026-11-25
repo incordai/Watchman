@@ -7,6 +7,7 @@ import type {
   Attachment,
   Block,
   HarnessId,
+  RuntimeMode,
   TaskListMeta,
   TurnIntent,
 } from "../../../features/sessions/model/session";
@@ -172,6 +173,12 @@ export type HarnessAdapter = {
    * Asked of every provider by `modelWelcomeKind`.
    */
   modelWelcome?(model: AgentModel): string | null;
+  /**
+   * Why this provider would refuse a WORKING turn (one that edits) in `runtimeMode`, or null when it runs it. Left out:
+   * it never refuses. Asked by `workRefusalOf` for the orchestrator's worker list (`orchestrationCatalog.ts`), so the lead
+   * never hands an editing task to a provider that cannot run it in the session's mode (the owner, 2026-11-25).
+   */
+  workRefusal?(runtimeMode: RuntimeMode): Promise<string | null>;
 };
 
 const adapters = new Map<HarnessId, HarnessAdapter>();
@@ -275,6 +282,14 @@ export function modelWelcomeKind(model: AgentModel): string | null {
     if (kind) return kind;
   }
   return null;
+}
+
+/**
+ * Why `id` would refuse a working turn in `runtimeMode`, as its adapter says (`HarnessAdapter.workRefusal`), or null.
+ * Read by `orchestrationCatalog.ts` `discoverOrchestrationSettings`; no provider is named here.
+ */
+export async function workRefusalOf(id: HarnessId, runtimeMode: RuntimeMode): Promise<string | null> {
+  return (await adapters.get(id)?.workRefusal?.(runtimeMode)) ?? null;
 }
 
 export function requireHarness(id: HarnessId): HarnessAdapter {

@@ -21,6 +21,8 @@ import {
   stopAgyCliSession,
 } from "./antigravityCli";
 import { refreshAntigravityCatalog } from "./antigravityCatalog";
+import { agyCliRefusal } from "./antigravityCliProtocol";
+import type { RuntimeMode } from "../../../../features/sessions/model/session";
 import { runAntigravityTextPrompt, stopAntigravityTextPrompt } from "./antigravityText";
 import { resolveAgyCliBinary, resolveAntigravityBinary } from "../../core/child";
 import { registerHarness, type HarnessAdapter } from "../../core/registry";
@@ -86,6 +88,17 @@ async function compactContext(input: CompactContextInput): Promise<void> {
   return compactAgyCliContext(input);
 }
 
+/**
+ * A working turn in `runtimeMode` is refused only on the `agy` CLI, which never asks before an edit (`agyCliRefusal`,
+ * not planning); the ACP server raises approvals, so it runs every mode. Read by `registry.ts` `workRefusalOf` for the
+ * orchestrator's worker list: in a Supervised session on the CLI, agy leads and plans but edits go to a provider that
+ * asks (the owner, 2026-11-25; agy 1.5.16 in accept-edits with --sandbox was measured writing outside its folder).
+ */
+async function workRefusal(runtimeMode: RuntimeMode): Promise<string | null> {
+  const backend = await chooseBackend().catch(() => "cli" as const);
+  return backend === "cli" ? agyCliRefusal(runtimeMode, false) : null;
+}
+
 function bindSession(threadId: string, providerSessionId: string, cwd: string): void {
   bindAntigravitySession(threadId, providerSessionId, cwd);
   bindAgyCliSession(threadId, providerSessionId);
@@ -108,6 +121,7 @@ export const antigravityAdapter: HarnessAdapter = {
   // Through the `agy` CLI, which exists on Windows too (the ACP server does not).
   runTextPrompt: runAntigravityTextPrompt,
   stopTextPrompt: stopAntigravityTextPrompt,
+  workRefusal,
 };
 
 let registered = false;
