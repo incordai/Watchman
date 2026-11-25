@@ -186,11 +186,11 @@ describe("Antigravity through the agy CLI", () => {
 
   });
 
-  it("refuses plan, supervised and auto before anything starts: agy would edit without asking", async () => {
+  // SPEC CHANGED (2026-11-25, the orchestrator stopped on agy): agy 1.5.16 asked in `--mode plan --sandbox` to create a
+  // file in an empty folder made none and wrote a plan instead (run live on Windows), so planning is no longer refused;
+  // Supervised and Auto, which promise to ask before an edit, still are.
+  it("refuses supervised and auto before anything starts: agy would edit without asking", async () => {
     const { input } = session();
-    await expect(
-      sendAgyCliTurn(input({ runtimeMode: "full-access", intent: "plan" })),
-    ).rejects.toThrow("edits files even when asked only to plan");
     for (const runtimeMode of ["supervised", "auto"] as const) {
       await expect(sendAgyCliTurn(input({ runtimeMode }))).rejects.toThrow(
         "cannot ask before it edits",

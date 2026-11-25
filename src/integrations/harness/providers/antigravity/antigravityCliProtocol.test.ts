@@ -83,14 +83,17 @@ describe("agy CLI launch", () => {
     expect(agyCliModeArgs("auto", false)).toEqual([]);
     expect(agyCliModeArgs("auto-accept-edits", false)).toEqual(["--mode", "accept-edits"]);
     expect(agyCliModeArgs("full-access", false)).toEqual(["--dangerously-skip-permissions"]);
-    expect(agyCliModeArgs("full-access", true)).toEqual(["--mode", "plan"]);
+    // Planning: agy's plan mode in its own sandbox (agy 1.5; the owner's Mac, 2026-11-25).
+    expect(agyCliModeArgs("full-access", true)).toEqual(["--mode", "plan", "--sandbox"]);
   });
 
-  it("refuses the modes that promise no unapproved edits", () => {
-    // Live, agy 1.2.13 wrote into the project folder with no flag and with --mode plan.
+  // SPEC CHANGED (the owner's Mac, 2026-11-25: the orchestrator stopped on agy): planning is no longer refused, it runs in
+  // plan mode inside agy's sandbox; Supervised and Auto, which promise to ask before an edit, still are.
+  it("refuses only the modes that promise to ask before an edit, and lets agy plan", () => {
     expect(agyCliRefusal("supervised", false)).toMatch("cannot ask before it edits");
     expect(agyCliRefusal("auto", false)).toMatch("cannot ask before it edits");
-    expect(agyCliRefusal("full-access", true)).toMatch("even when asked only to plan");
+    expect(agyCliRefusal("full-access", true)).toBeNull();
+    expect(agyCliRefusal("auto-accept-edits", true)).toBeNull();
     expect(agyCliRefusal("auto-accept-edits", false)).toBeNull();
     expect(agyCliRefusal("full-access", false)).toBeNull();
   });

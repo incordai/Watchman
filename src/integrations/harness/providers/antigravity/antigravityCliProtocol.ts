@@ -43,15 +43,14 @@ export type AgyCliConfig = {
 
 /**
  * Why a turn can't run in this mode through the CLI, or null when it can.
- * agy 1.2.13 in stream-json edits files in every mode — a live run wrote into
- * the `--add-dir` folder with no flag and with `--mode plan` alike — and never
- * asks first. So Plan, Supervised and Auto, which promise no unapproved edits,
- * are refused rather than silently broken.
+ * PLANNING RUNS (the owner's Mac, 2026-11-25: the orchestrator stopped on agy with
+ * "edits files even when asked only to plan"): that refusal was measured on agy
+ * 1.2.13; agy 1.5 plans with `--mode plan` inside its own `--sandbox` without
+ * changing files, as the owner checked in chat ([`agyCliModeArgs`]). Supervised
+ * and Auto still promise to ask before an edit, which agy never does, so they are
+ * refused rather than silently broken.
  */
-export function agyCliRefusal(runtimeMode: RuntimeMode, planning: boolean): string | null {
-  if (planning) {
-    return "Antigravity runs here through the agy CLI, which edits files even when asked only to plan. Turn Plan off, or plan with another provider.";
-  }
+export function agyCliRefusal(runtimeMode: RuntimeMode, _planning: boolean): string | null {
   if (runtimeMode === "supervised" || runtimeMode === "auto") {
     return "Antigravity runs here through the agy CLI, which cannot ask before it edits — in this mode it would change files without your approval. Choose Auto-accept edits or Full access to use Antigravity, or another provider for supervised work.";
   }
@@ -59,7 +58,8 @@ export function agyCliRefusal(runtimeMode: RuntimeMode, planning: boolean): stri
 }
 
 export function agyCliModeArgs(runtimeMode: RuntimeMode, planning: boolean): string[] {
-  if (planning) return ["--mode", "plan"];
+  // Planning: agy's plan mode inside its own sandbox (terminal restrictions on), so a plan changes nothing.
+  if (planning) return ["--mode", "plan", "--sandbox"];
   if (runtimeMode === "full-access") return ["--dangerously-skip-permissions"];
   if (runtimeMode === "auto-accept-edits") return ["--mode", "accept-edits"];
   // Supervised and Auto never get here: agyCliRefusal stops them first.
