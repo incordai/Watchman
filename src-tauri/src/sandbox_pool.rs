@@ -87,31 +87,30 @@ fn pool_line(report: &str) -> bool {
 }
 
 /// The folders agy writes besides the worker's own (its conversations and settings), and the Credential Manager entry it
-/// signs in with (checked on Windows 2026-11-25: `cmdkey /list` names `gemini:antigravity`).
-const AGY_WRITE: &[&str] = &["~/.gemini/antigravity-cli", "~/.gemini/config"];
+/// signs in with (checked on Windows 2026-11-25: `cmdkey /list` names `gemini:antigravity`). agy's own folders are
+/// KEPT writable roots (`insbx --keep-w`): granted and labelled once, not per run, since `antigravity-cli` holds agy's
+/// whole history (30,000 files: walking it cost 40 s at every worker start, measured 2026-11-25). Any sandboxed agy may
+/// write them, as every agy shares them anyway; the worker's own folders stay this run's alone.
+const AGY_KEEP_WRITE: &[&str] = &["~/.gemini/antigravity-cli", "~/.gemini/config"];
 const AGY_CREDENTIALS: &[&str] = &["gemini:antigravity"];
 
 /// How to start agy inside the run pool for the worker folder `cwd` (`harness_spawn`, a `sandboxed` spawn). An error,
 /// never an unconfined start, when the pool is not set up here.
 pub(crate) fn agy_launch(cwd: &str) -> Result<SandboxLaunch, String> {
-    let write: Vec<String> = AGY_WRITE.iter().map(|s| s.to_string()).collect();
+    let kept: Vec<String> = AGY_KEEP_WRITE.iter().map(|s| s.to_string()).collect();
     let credentials: Vec<String> = AGY_CREDENTIALS.iter().map(|s| s.to_string()).collect();
-    launch(cwd, &write, &credentials)?.ok_or_else(|| {
+    launch(cwd, &kept, &credentials)?.ok_or_else(|| {
         "The sandbox run pool is not set up on this machine, or does not yet keep writes inside the worker's folders, \
          so this worker's edits were not started."
             .to_string()
     })
 }
 
-/// The launch of a worker's command inside the run pool, for the worker folder `cwd`: writable roots `cwd`, the main
-/// repository's `.git` (a worktree's commits are written there) and the agent's own `extra_write` folders (`~/`
-/// expanded); `credentials` are the user's Credential Manager entries the agent signs in with. `None` when the pool
-/// is not available here ([`sandbox_pool_available`]).
-fn launch(
-    cwd: &str,
-    extra_write: &[String],
-    credentials: &[String],
-) -> Result<Option<SandboxLaunch>, String> {
+/// The launch of a worker's command inside the run pool, for the worker folder `cwd`: this run's writable roots `cwd`
+/// and the main repository's `.git` (a worktree's commits are written there), the agent's own `kept` folders (`~/`
+/// expanded) as kept roots; `credentials` are the user's Credential Manager entries the agent signs in with. `None`
+/// when the pool is not available here ([`sandbox_pool_available`]).
+fn launch(cwd: &str, kept: &[String], credentials: &[String]) -> Result<Option<SandboxLaunch>, String> {
     if !sandbox_pool_available() {
         return Ok(None);
     }
@@ -121,21 +120,23 @@ fn launch(
     if let Some(common) = git_common_dir(cwd) {
         roots.push(common);
     }
-    for folder in extra_write {
-        roots.push(expand_home(folder, home.as_deref()));
-    }
+    let kept: Vec<String> = kept.iter().map(|folder| expand_home(folder, home.as_deref())).collect();
     Ok(Some(SandboxLaunch {
         program: insbx.to_string_lossy().into_owned(),
-        args: launch_args(&roots, credentials),
+        args: launch_args(&roots, &kept, credentials),
     }))
 }
 
-/// `run -w <root>… --pass-credential <target>… --`, the arguments before the command.
-fn launch_args(roots: &[String], credentials: &[String]) -> Vec<String> {
+/// `run -w <root>… --keep-w <kept>… --pass-credential <target>… --`, the arguments before the command.
+fn launch_args(roots: &[String], kept: &[String], credentials: &[String]) -> Vec<String> {
     let mut args = vec!["run".to_string()];
     for root in roots {
         args.push("-w".into());
         args.push(root.clone());
+    }
+    for folder in kept {
+        args.push("--keep-w".into());
+        args.push(folder.clone());
     }
     for target in credentials {
         args.push("--pass-credential".into());
@@ -203,9 +204,10 @@ mod tests {
 
     /// The arguments put every root and credential before `--`, in order.
     #[test]
-    fn the_launch_arguments_name_the_roots_then_the_credentials() {
+    fn the_launch_arguments_name_the_roots_then_the_kept_folders_then_the_credentials() {
         let args = launch_args(
             &["C:/wt".into(), "C:/main/.git".into()],
+            &["C:/u/.gemini/antigravity-cli".into()],
             &["gemini:antigravity".into()],
         );
         assert_eq!(
@@ -216,6 +218,8 @@ mod tests {
                 "C:/wt",
                 "-w",
                 "C:/main/.git",
+                "--keep-w",
+                "C:/u/.gemini/antigravity-cli",
                 "--pass-credential",
                 "gemini:antigravity",
                 "--"

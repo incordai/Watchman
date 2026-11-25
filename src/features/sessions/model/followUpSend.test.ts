@@ -40,13 +40,22 @@ describe("followUpSend", () => {
     expect(followUpBehaviorFor({ requested: "steer", modeTurn: false, compacting: false })).toBe("steer");
   });
 
-  it("labels nothing while idle, and never Steer for an agent that cannot steer", () => {
+  // SPEC CHANGED (the owner, 2026-11-26): agy refused chat sent in the middle of its work ("cannot take a follow-up
+  // mid-turn"), which breaks orchestration. An agent that cannot be steered now has every mid-turn message queued and
+  // sent as its turn ends, and the button says Queue, not nothing.
+  it("labels nothing while idle, and Queue (never Steer) for an agent that cannot steer", () => {
     const base = { steerable: true, alternate: false, modeTurn: false, preference: "steer" as const };
     expect(composerFollowUp({ ...base, busy: false })).toBeNull();
     expect(composerFollowUp({ ...base, busy: true })).toBe("steer");
     expect(composerFollowUp({ ...base, busy: true, alternate: true })).toBe("queue");
-    expect(composerFollowUp({ ...base, busy: true, steerable: false })).toBeNull();
+    expect(composerFollowUp({ ...base, busy: true, steerable: false })).toBe("queue");
     expect(composerFollowUp({ ...base, busy: true, modeTurn: true, alternate: true })).toBe("queue");
+  });
+
+  it("queues every mid-turn message to an agent that cannot be steered, even with only background work left", () => {
+    expect(followUpBehaviorFor({ requested: "steer", modeTurn: false, steerable: false })).toBe("queue");
+    expect(followUpBehaviorFor({ requested: "steer", modeTurn: false, steerable: false, backgroundWork: true })).toBe("queue");
+    expect(followUpBehaviorFor({ requested: "steer", modeTurn: false, steerable: true })).toBe("steer");
   });
 
   it("Ctrl+Enter is the alternate send off macOS, Cmd+Enter on it", () => {

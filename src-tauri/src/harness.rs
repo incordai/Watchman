@@ -3093,6 +3093,68 @@ mod agy_resolution_tests {
         assert!(args.windows(2).any(|w| w == ["--pass-credential", "gemini:antigravity"]), "{args:?}");
     }
 
+    // Fails if an agent's PATH repeats the user's PATH: on Windows a PATH past 8,191 characters is empty to cmd.exe, and
+    // npm and the other `.cmd` shims stop starting (2026-11-25).
+    #[cfg(windows)]
+    #[test]
+    fn the_agent_path_lists_each_folder_once() {
+        let user = r"C:\Tools\bin;C:\Program Files\nodejs\;C:\Users\me\AppData\Roaming\npm";
+        let path = gui_search_path_from(
+            Some(user.into()),
+            Some(r"C:\Users\me".into()),
+            Some(format!(r"{user};c:\tools\BIN\;C:/Users/me/AppData/Roaming/npm")),
+        );
+        let parts: Vec<String> = std::env::split_paths(&path).map(|p| path_identity(&p)).collect();
+        let mut unique = parts.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(parts.len(), unique.len(), "{path}");
+        assert_eq!(parts[0], r"c:\tools\bin", "the first place is kept");
+        assert!(!path.contains("/usr/bin") && !path.contains("homebrew"), "{path}");
+    }
+
+    // Live, on a Windows machine whose run pool is set up: a sandboxed spawn started the way `harness_spawn` starts one
+    // (the command from `agent_command`, `prepare_child`, all three pipes) runs as a pool account and answers on its
+    // pipes, within a minute. Fails if Watchman's own launch hangs or loses the agent's output.
+    #[cfg(windows)]
+    #[test]
+    fn a_sandboxed_spawn_runs_and_answers_on_its_pipes() {
+        use std::io::Read as _;
+        if !crate::sandbox_pool::sandbox_pool_available() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("watchman-sandboxed-spawn-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cmd_exe = r"C:\Windows\System32\cmd.exe";
+        let args = ["/c".to_string(), "whoami".to_string()];
+        let mut cmd = agent_command(cmd_exe, &args, Some("agy"), true, &dir).unwrap();
+        cmd.current_dir(&dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        prepare_child(&mut cmd, cmd_exe);
+        let mut child = cmd.spawn().unwrap();
+        drop(child.stdin.take());
+        let started = std::time::Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if started.elapsed() > Duration::from_secs(60) {
+                let _ = child.kill();
+                panic!("the sandboxed spawn did not finish within a minute");
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        let mut out = String::new();
+        child.stdout.take().unwrap().read_to_string(&mut out).unwrap();
+        let mut err = String::new();
+        child.stderr.take().unwrap().read_to_string(&mut err).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(status.success(), "{status:?} out: {out} err: {err}");
+        assert!(out.to_lowercase().contains("insbx-run-"), "ran as {out:?}");
+    }
+
     // Fails if a chat cannot find agy where the session's Antigravity is: the CLI is looked for beside the ACP server.
     #[test]
     fn agy_is_looked_for_beside_the_acp_server() {
@@ -3304,20 +3366,42 @@ fn gui_search_path_from(
         parts.push(format!("{home}/AppData/Local/Yarn/bin").into());
         parts.push(format!("{home}/scoop/shims").into());
     }
-    parts.push("/opt/homebrew/bin".into());
-    parts.push("/usr/local/bin".into());
-    parts.push("/usr/bin".into());
-    parts.push("/bin".into());
-    parts.push("/snap/bin".into());
+    // Unix folders only where they mean something: on Windows `/usr/bin` is a folder of whatever drive is current.
+    #[cfg(not(windows))]
+    {
+        parts.push("/opt/homebrew/bin".into());
+        parts.push("/usr/local/bin".into());
+        parts.push("/usr/bin".into());
+        parts.push("/bin".into());
+        parts.push("/snap/bin".into());
+    }
     #[cfg(windows)]
     {
         parts.push(r"C:\Program Files\Git\cmd".into());
         parts.push(r"C:\Program Files\nodejs".into());
     }
+    // EACH FOLDER ONCE, in its first place: the login PATH and the inherited one are usually the same list, so the
+    // joined PATH was twice the user's. On Windows cmd.exe ignores a PATH longer than 8,191 characters outright
+    // (measured 2026-11-25: a 10,499-character PATH reads as empty in cmd), and every `.cmd` shim an agent runs (npm,
+    // yarn, pnpm) starts through cmd.exe, so it then failed to start at all.
+    let mut seen = std::collections::HashSet::new();
+    parts.retain(|part| seen.insert(path_identity(part)));
     std::env::join_paths(parts)
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned()
+}
+
+/// What makes two PATH entries the same folder: on Windows case and either slash do not matter; a trailing separator
+/// never does.
+fn path_identity(part: &Path) -> String {
+    let text = part.to_string_lossy();
+    let text = text.trim_end_matches(['/', '\\']);
+    if cfg!(windows) {
+        text.replace('/', "\\").to_lowercase()
+    } else {
+        text.to_string()
+    }
 }
 
 fn apply_gui_path(cmd: &mut Command) {

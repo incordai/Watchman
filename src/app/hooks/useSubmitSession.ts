@@ -518,6 +518,8 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
           worktreePreparing: Boolean(current.worktreePreparing),
           backgroundWork: Boolean(current.backgroundTasks?.length),
           compacting: Boolean(current.compacting),
+          // An agent that cannot take a message mid-turn (agy) gets it queued, sent as its turn ends.
+          steerable: isLiveHarness(current.harness) && canSteerHarness(current.harness),
         });
         if (followUpBehavior === "queue") {
           setSessions((prev) =>

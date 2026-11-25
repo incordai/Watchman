@@ -58,28 +58,36 @@ export type FollowUpTurn = {
    * the screen still says "Compacting" (the owner, 2026-11-11, on the Mac).
    */
   compacting?: boolean;
+  /**
+   * The agent can take a message mid-turn (`canSteerHarness`). One that cannot (agy, fx) gets every mid-turn message
+   * queued, sent by itself as its turn ends (the owner, 2026-11-26: agy refused chat in the middle of its work, which
+   * breaks orchestration; it used to be refused outright with "cannot take a follow-up mid-turn"). Left out: steerable.
+   */
+  steerable?: boolean;
 };
 
 /**
  * How a mid-turn message is delivered. Mode turns, a worktree still being
  * prepared and a compaction always queue (the message goes, in sight, once it
- * is done); once only background work is left the message goes in now, since
- * queuing would park it behind work that may never end; else the owner's
- * request stands. Called by `useSubmitSession.ts` (the send) and
- * `composerFollowUp` (the button's label); calls nothing.
+ * is done), and so does every message to an agent that cannot be steered; once
+ * only background work is left the message goes in now, since queuing would
+ * park it behind work that may never end; else the owner's request stands.
+ * Called by `useSubmitSession.ts` (the send) and `composerFollowUp` (the
+ * button's label); calls nothing.
  */
 export function followUpBehaviorFor(turn: FollowUpTurn): FollowUpBehavior {
   if (turn.worktreePreparing || turn.modeTurn || turn.compacting) return "queue";
+  if (turn.steerable === false) return "queue";
   if (turn.backgroundWork) return "steer";
   return turn.requested;
 }
 
 /**
  * What the composer's send button does while a turn runs, for its label:
- * "steer" or "queue", or null when the agent is idle (a plain send starts a
- * turn) or it cannot take a message mid-turn (the send path says so). Called
- * by `Composer.tsx` (`ComposerAction`'s `followUp`); calls `preferredFollowUp`
- * and `followUpBehaviorFor`.
+ * "steer" or "queue" ("queue" for an agent that cannot be steered), or null
+ * when the agent is idle (a plain send starts a turn). Called by `Composer.tsx`
+ * (`ComposerAction`'s `followUp`); calls `preferredFollowUp` and
+ * `followUpBehaviorFor`.
  */
 export function composerFollowUp(input: {
   busy: boolean;
@@ -89,11 +97,11 @@ export function composerFollowUp(input: {
   preference?: FollowUpBehavior;
 }): FollowUpBehavior | null {
   if (!input.busy) return null;
-  const behavior = followUpBehaviorFor({
+  return followUpBehaviorFor({
     requested: preferredFollowUp(input.alternate, input.preference),
     modeTurn: input.modeTurn,
+    steerable: input.steerable,
   });
-  return behavior === "steer" && !input.steerable ? null : behavior;
 }
 
 type ModifierEvent = {

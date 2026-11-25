@@ -117,10 +117,12 @@ describe("sending while the agent works", () => {
     expect(sendButton().getAttribute("aria-label")).toBe("Steer");
   });
 
-  it("an agent that cannot steer keeps the plain Send label when Settings says steer", async () => {
+  // SPEC CHANGED (the owner, 2026-11-26): a mid-turn message to an agent that cannot steer (agy) is queued and sent as
+  // its turn ends, instead of being refused, so the button says Queue even when Settings says steer.
+  it("an agent that cannot steer shows Queue when Settings says steer", async () => {
     saveFollowUpBehavior("steer");
     await renderBusy("hello", false);
-    expect(sendButton().getAttribute("aria-label")).toBe("Send");
+    expect(sendButton().getAttribute("aria-label")).toBe("Queue");
   });
 
   it("Enter sends as Settings says; Ctrl/Cmd+Enter marks the alternate send", async () => {
