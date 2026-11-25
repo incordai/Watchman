@@ -91,31 +91,74 @@ fn pool_line(report: &str) -> bool {
     })
 }
 
-/// The folders agy writes besides the worker's own (its conversations and settings), and the Credential Manager entry it
-/// signs in with (checked on Windows 2026-11-25: `cmdkey /list` names `gemini:antigravity`). agy's own folders are
+/// The folders agy writes besides the worker's own (its conversations, settings and, in file mode, its sign-in; see
+/// [`AGY_SIGNIN_FILE`]). agy's own folders are
 /// KEPT writable roots (`insbx --keep-w`): granted and labelled once, not per run, since `antigravity-cli` holds agy's
 /// whole history (30,000 files: walking it cost 40 s at every worker start, measured 2026-11-25). Any sandboxed agy may
 /// write them, as every agy shares them anyway; the worker's own folders stay this run's alone.
 const AGY_KEEP_WRITE: &[&str] = &["~/.gemini/antigravity-cli", "~/.gemini/config"];
-const AGY_CREDENTIALS: &[&str] = &["gemini:antigravity"];
 
-/// How to start agy inside the run pool for the worker folder `cwd` (`harness_spawn`, a `sandboxed` spawn). An error,
-/// never an unconfined start, when the pool is not set up here.
+/// agy's sign-in for a sandboxed run. Windows' Credential Manager refuses a restricted (sandboxed) process (measured
+/// 2026-11-26: error 5), so the sandboxed agy keeps its sign-in in a file instead (agy's own file mode), and Watchman,
+/// which runs as the user, writes the account the user is already signed in with into that file first (the owner,
+/// 2026-11-26: no second sign-in; Watchman already holds the accounts). The file and the Credential Manager entry have
+/// the same JSON shape (measured: token, auth_method, id_token_email).
+const AGY_SIGNIN_TARGET: &str = "gemini:antigravity";
+const AGY_SIGNIN_FILE: &str = "~/.gemini/antigravity-cli/antigravity-oauth-token";
+const AGY_FILE_MODE: (&str, &str) = ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1");
+
+/// How to start agy inside the run pool for the worker folder `cwd` (`harness_spawn`, a `sandboxed` spawn), after
+/// writing the user's agy sign-in where the sandboxed agy reads it ([`agy_signin_to_file`]). An error, never an
+/// unconfined start, when the pool is not set up here.
 pub(crate) fn agy_launch(cwd: &str) -> Result<SandboxLaunch, String> {
     let kept: Vec<String> = AGY_KEEP_WRITE.iter().map(|s| s.to_string()).collect();
-    let credentials: Vec<String> = AGY_CREDENTIALS.iter().map(|s| s.to_string()).collect();
-    launch(cwd, &kept, &credentials)?.ok_or_else(|| {
+    let launch = launch(cwd, &kept, &[AGY_FILE_MODE])?.ok_or_else(|| {
         "The sandbox run pool is not set up on this machine, or does not yet keep writes inside the worker's folders, \
          so this worker's edits were not started."
             .to_string()
-    })
+    })?;
+    agy_signin_to_file()?;
+    Ok(launch)
+}
+
+/// Write the user's agy sign-in (the Credential Manager entry agy itself keeps) into agy's sign-in file, replacing the
+/// file only through a temp file renamed over it. Nothing is written when the user has no agy sign-in yet: the
+/// sandboxed agy then asks for one, as agy does anywhere.
+#[cfg(windows)]
+fn agy_signin_to_file() -> Result<(), String> {
+    use windows_sys::Win32::Security::Credentials::{CredFree, CredReadW, CREDENTIALW, CRED_TYPE_GENERIC};
+    let target: Vec<u16> = AGY_SIGNIN_TARGET.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut cred: *mut CREDENTIALW = std::ptr::null_mut();
+    // SAFETY: a NUL-terminated target; on success `cred` is freed with CredFree below, after its blob is copied.
+    let blob = unsafe {
+        if CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut cred) == 0 || cred.is_null() {
+            return Ok(());
+        }
+        let c = &*cred;
+        let bytes = std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize).to_vec();
+        CredFree(cred.cast());
+        bytes
+    };
+    let home = crate::dirs_home().ok_or("no home folder to keep agy's sign-in in")?;
+    let file = PathBuf::from(expand_home(AGY_SIGNIN_FILE, Some(&home)));
+    if std::fs::read(&file).is_ok_and(|now| now == blob) {
+        return Ok(());
+    }
+    let staged = file.with_extension("watchman-new");
+    std::fs::write(&staged, &blob).map_err(|e| format!("{}: {e}", staged.display()))?;
+    std::fs::rename(&staged, &file).map_err(|e| format!("{}: {e}", file.display()))
+}
+
+#[cfg(not(windows))]
+fn agy_signin_to_file() -> Result<(), String> {
+    Ok(())
 }
 
 /// The launch of a worker's command inside the run pool, for the worker folder `cwd`: this run's writable roots `cwd`
 /// and the main repository's `.git` (a worktree's commits are written there), the agent's own `kept` folders (`~/`
-/// expanded) as kept roots; `credentials` are the user's Credential Manager entries the agent signs in with. `None`
-/// when the pool is not available here ([`sandbox_pool_available`]).
-fn launch(cwd: &str, kept: &[String], credentials: &[String]) -> Result<Option<SandboxLaunch>, String> {
+/// expanded) as kept roots, and `env` set for the command alone. `None` when the pool is not available here
+/// ([`sandbox_pool_available`]).
+fn launch(cwd: &str, kept: &[String], env: &[(&str, &str)]) -> Result<Option<SandboxLaunch>, String> {
     if !sandbox_pool_available() {
         return Ok(None);
     }
@@ -128,12 +171,12 @@ fn launch(cwd: &str, kept: &[String], credentials: &[String]) -> Result<Option<S
     let kept: Vec<String> = kept.iter().map(|folder| expand_home(folder, home.as_deref())).collect();
     Ok(Some(SandboxLaunch {
         program: insbx.to_string_lossy().into_owned(),
-        args: launch_args(&roots, &kept, credentials),
+        args: launch_args(&roots, &kept, env),
     }))
 }
 
-/// `run -w <root>… --keep-w <kept>… --pass-credential <target>… --`, the arguments before the command.
-fn launch_args(roots: &[String], kept: &[String], credentials: &[String]) -> Vec<String> {
+/// `run -w <root>… --keep-w <kept>… --set-env <K=V>… --`, the arguments before the command.
+fn launch_args(roots: &[String], kept: &[String], env: &[(&str, &str)]) -> Vec<String> {
     let mut args = vec!["run".to_string()];
     for root in roots {
         args.push("-w".into());
@@ -143,9 +186,9 @@ fn launch_args(roots: &[String], kept: &[String], credentials: &[String]) -> Vec
         args.push("--keep-w".into());
         args.push(folder.clone());
     }
-    for target in credentials {
-        args.push("--pass-credential".into());
-        args.push(target.clone());
+    for (key, value) in env {
+        args.push("--set-env".into());
+        args.push(format!("{key}={value}"));
     }
     args.push("--".into());
     args
@@ -207,13 +250,14 @@ mod tests {
         ));
     }
 
-    /// The arguments put every root and credential before `--`, in order.
+    /// The arguments put every root, kept folder and variable before `--`, in order; agy's sign-in goes by file mode,
+    /// never a Credential Manager pass-through (a sandboxed process may not read Credential Manager).
     #[test]
-    fn the_launch_arguments_name_the_roots_then_the_kept_folders_then_the_credentials() {
+    fn the_launch_arguments_name_the_roots_then_the_kept_folders_then_the_variables() {
         let args = launch_args(
             &["C:/wt".into(), "C:/main/.git".into()],
             &["C:/u/.gemini/antigravity-cli".into()],
-            &["gemini:antigravity".into()],
+            &[AGY_FILE_MODE],
         );
         assert_eq!(
             args,
@@ -225,11 +269,12 @@ mod tests {
                 "C:/main/.git",
                 "--keep-w",
                 "C:/u/.gemini/antigravity-cli",
-                "--pass-credential",
-                "gemini:antigravity",
+                "--set-env",
+                "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1",
                 "--"
             ]
         );
+        assert!(!args.iter().any(|a| a == "--pass-credential"));
     }
 
     /// `~/` is the home folder; an absolute path is left alone.

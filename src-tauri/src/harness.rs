@@ -660,6 +660,9 @@ pub fn harness_spawn(
         .stderr(Stdio::piped());
     // Keyed on the agent's own name, which a sandboxed start keeps.
     prepare_child(&mut cmd, &command);
+    if sandboxed == Some(true) {
+        prefer_git_bash(&mut cmd);
+    }
     apply_provider_account(&app, &mut cmd, account.as_ref())?;
     if subagents_off == Some(true) {
         // Settings › Providers › Subagents off, for an agent with no switch of
@@ -1246,6 +1249,38 @@ fn exec_args_allowed(binary_provider: Option<&str>, args: &[String]) -> bool {
     let matches = |a: &&[&str]| a.len() == args.len() && a.iter().zip(args).all(|(x, y)| x == y);
     EXEC_ALLOWED_ARGS.iter().any(matches)
         || (binary_provider == Some("opencode") && OPENCODE_EXEC_ALLOWED_ARGS.iter().any(matches))
+}
+
+/// A sandboxed agent's `bash` is Git Bash: Git for Windows' `bin` folder goes ahead of the rest of its PATH. On the PATH
+/// Windows gives, `bash` is `System32\bash.exe`, the WSL launcher, which a sandbox account may not use (measured
+/// 2026-11-26: a sandboxed agy's `bash -c` failed with "Access is denied", Bash/E_ACCESSDENIED, while Git Bash works in
+/// the sandbox). Git's root is found from `git.exe` on the agent's PATH (`<root>\cmd\git.exe`). Nothing changes when
+/// Git for Windows is not there. Called by `harness_spawn` after `prepare_child` set the PATH.
+fn prefer_git_bash(cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        let current: std::ffi::OsString = cmd
+            .get_envs()
+            .find(|(k, _)| k.eq_ignore_ascii_case("PATH"))
+            .and_then(|(_, v)| v.map(std::ffi::OsStr::to_os_string))
+            .unwrap_or_default();
+        let Some(git) = which_in_path(&current.to_string_lossy(), "git") else {
+            return;
+        };
+        let Some(bin) = git.parent().and_then(Path::parent).map(|root| root.join("bin")) else {
+            return;
+        };
+        if !bin.join("bash.exe").is_file() {
+            return;
+        }
+        let mut parts = vec![bin];
+        parts.extend(std::env::split_paths(&current));
+        if let Ok(joined) = std::env::join_paths(parts) {
+            cmd.env("PATH", joined);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = cmd;
 }
 
 /// The agent's process for `harness_spawn`: the verified `command` itself, or, for a `sandboxed` agy worker, that
@@ -3090,7 +3125,7 @@ mod agy_resolution_tests {
         assert_eq!(&args[dash + 1..], ["C:/agy.exe", "--mode"]);
         assert_eq!(args[0], "run");
         assert!(args.iter().any(|a| a.replace('\\', "/").ends_with(".gemini/antigravity-cli")), "{args:?}");
-        assert!(args.windows(2).any(|w| w == ["--pass-credential", "gemini:antigravity"]), "{args:?}");
+        assert!(args.windows(2).any(|w| w == ["--set-env", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1"]), "{args:?}");
     }
 
     // Fails if an agent's PATH repeats the user's PATH: on Windows a PATH past 8,191 characters is empty to cmd.exe, and
@@ -3111,6 +3146,44 @@ mod agy_resolution_tests {
         assert_eq!(parts.len(), unique.len(), "{path}");
         assert_eq!(parts[0], r"c:\tools\bin", "the first place is kept");
         assert!(!path.contains("/usr/bin") && !path.contains("homebrew"), "{path}");
+    }
+
+    // Live, on a Windows machine with Git for Windows and the run pool: a sandboxed agent's `bash` is Git Bash, not the
+    // WSL launcher a sandbox account may not use (2026-11-26: agy's `bash -c` failed with Access is denied).
+    #[cfg(windows)]
+    #[test]
+    fn a_sandboxed_agents_bash_is_git_bash() {
+        use std::io::Read as _;
+        if !crate::sandbox_pool::sandbox_pool_available() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("watchman-sandboxed-bash-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cmd_exe = r"C:\Windows\System32\cmd.exe";
+        // Single quotes: Rust escapes an inner `"` as `\"`, which cmd does not read.
+        let args = ["/c".to_string(), "bash -c 'echo git-bash-ok'".to_string()];
+        let mut cmd = agent_command(cmd_exe, &args, Some("agy"), true, &dir).unwrap();
+        cmd.current_dir(&dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        prepare_child(&mut cmd, cmd_exe);
+        prefer_git_bash(&mut cmd);
+        let mut child = cmd.spawn().unwrap();
+        let started = std::time::Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if started.elapsed() > Duration::from_secs(60) {
+                let _ = child.kill();
+                panic!("the sandboxed bash did not finish within a minute");
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        let mut out = String::new();
+        child.stdout.take().unwrap().read_to_string(&mut out).unwrap();
+        let mut err = String::new();
+        child.stderr.take().unwrap().read_to_string(&mut err).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(status.success() && out.contains("git-bash-ok"), "{status:?} out: {out} err: {err}");
     }
 
     // Live, on a Windows machine whose run pool is set up: a sandboxed spawn started the way `harness_spawn` starts one
