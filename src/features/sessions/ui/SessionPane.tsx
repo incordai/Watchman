@@ -91,7 +91,6 @@ import { getComposerDraft, setComposerDraft } from "../model/draftCache";
 import { resolveModel } from "../model/models";
 import { isAstraModel } from "../model/astraWelcome";
 import { AstraWelcome } from "./AstraWelcome";
-import { OpusWelcome } from "./OpusWelcome";
 import { projectKey } from "../../../shared/lib/paths";
 import { canEditLastTurn, lastTurnRecall } from "../model/editLastTurn";
 import {
@@ -726,8 +725,6 @@ export const SessionPane = memo(function SessionPane({
       {modelWelcome && visible ? (
         modelWelcome.kind === "astra" ? (
           <AstraWelcome key={modelWelcome.run} onDone={dismissModelWelcome} />
-        ) : modelWelcome.kind === "opus" ? (
-          <OpusWelcome key={modelWelcome.run} onDone={dismissModelWelcome} />
         ) : null
       ) : null}
       {inSplit ? (
