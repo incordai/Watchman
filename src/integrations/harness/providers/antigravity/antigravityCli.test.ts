@@ -200,6 +200,22 @@ describe("Antigravity through the agy CLI", () => {
     expect(child.writes).toHaveLength(0);
   });
 
+  // The owner's Mac, 2026-11-25: the orchestrator's lead in a Supervised session (sent as a plan by useSubmitSession)
+  // was still refused. A plan turn starts in every mode, in plan mode inside agy's sandbox, never with edit rights.
+  it("starts the orchestrator's plan turn in a supervised or auto session, in plan mode in the sandbox", async () => {
+    const { input } = session();
+    for (const runtimeMode of ["supervised", "auto"] as const) {
+      const turn = sendAgyCliTurn(input({ runtimeMode, intent: "plan" }));
+      await settle();
+      const args = lastSpawn().args;
+      expect(args).toEqual(expect.arrayContaining(["--mode", "plan", "--sandbox"]));
+      expect(args).not.toContain("--dangerously-skip-permissions");
+      expect(args).not.toContain("accept-edits");
+      feed(INIT(), RESULT());
+      await turn;
+    }
+  });
+
   it("resumes a restored session from its bound conversation id", async () => {
     const { sessionId, events, input } = session();
     bindAgyCliSession(sessionId, CONV);

@@ -96,6 +96,12 @@ describe("agy CLI launch", () => {
     expect(agyCliRefusal("auto-accept-edits", true)).toBeNull();
     expect(agyCliRefusal("auto-accept-edits", false)).toBeNull();
     expect(agyCliRefusal("full-access", false)).toBeNull();
+    // The orchestrator's lead in a Supervised or Auto session is a planning run (useSubmitSession sends
+    // "orchestrate" as "plan"): it starts, in plan mode inside the sandbox, the owner's Mac case of 2026-11-25.
+    expect(agyCliRefusal("supervised", true)).toBeNull();
+    expect(agyCliRefusal("auto", true)).toBeNull();
+    expect(agyCliModeArgs("supervised", true)).toEqual(["--mode", "plan", "--sandbox"]);
+    expect(agyCliModeArgs("auto", true)).toEqual(["--mode", "plan", "--sandbox"]);
   });
 
   it("passes only --model, never --effort, and drops a flag-shaped model", () => {

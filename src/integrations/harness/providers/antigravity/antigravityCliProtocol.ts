@@ -46,11 +46,15 @@ export type AgyCliConfig = {
  * PLANNING RUNS (the owner's Mac, 2026-11-25: the orchestrator stopped on agy with
  * "edits files even when asked only to plan"): that refusal was measured on agy
  * 1.2.13; agy 1.5 plans with `--mode plan` inside its own `--sandbox` without
- * changing files, as the owner checked in chat ([`agyCliModeArgs`]). Supervised
- * and Auto still promise to ask before an edit, which agy never does, so they are
- * refused rather than silently broken.
+ * changing files, as the owner checked in chat ([`agyCliModeArgs`]). A planning
+ * run therefore starts in EVERY mode (the owner's Mac, 2026-11-25: the orchestrator's
+ * lead, sent as a plan by `useSubmitSession.ts`, was still refused in Supervised):
+ * nothing in it can edit, so there is no edit to ask about. A working turn in
+ * Supervised or Auto still promises to ask before an edit, which agy never does,
+ * so it is refused rather than silently broken.
  */
-export function agyCliRefusal(runtimeMode: RuntimeMode, _planning: boolean): string | null {
+export function agyCliRefusal(runtimeMode: RuntimeMode, planning: boolean): string | null {
+  if (planning) return null;
   if (runtimeMode === "supervised" || runtimeMode === "auto") {
     return "Antigravity runs here through the agy CLI, which cannot ask before it edits — in this mode it would change files without your approval. Choose Auto-accept edits or Full access to use Antigravity, or another provider for supervised work.";
   }
