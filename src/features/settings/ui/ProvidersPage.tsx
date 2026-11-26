@@ -21,6 +21,7 @@ import {
   subscribeHarnessAvailability,
 } from "../../../integrations/harness/core/availability";
 import { ProviderKeysSettings } from "../../providers/ui/ProviderKeysSettings";
+import { ApiFallbackSettings } from "../../providers/ui/ApiFallbackSettings";
 import { refreshHarnessCatalogs } from "../../../integrations/harness/core/registry";
 import {
   getModelSnapshot,
@@ -161,6 +162,10 @@ export function ProvidersPage({
 
       <div className="pt-8">
         <ProviderKeysSettings />
+      </div>
+
+      <div className="space-y-6 pt-8">
+        <ApiFallbackSettings />
       </div>
 
       <ClaudeDeliverySetting />

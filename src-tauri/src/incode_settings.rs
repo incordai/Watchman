@@ -76,21 +76,133 @@ pub(crate) fn ensure_default_api_models() -> Result<(), String> {
     let Some(path) = admin_path() else {
         return Ok(());
     };
-    let existing = match std::fs::read_to_string(&path) {
-        Ok(text) => Some(serde_json::from_str::<Value>(&text).map_err(|e| format!("{} is not valid JSON: {e}", path.display()))?),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(format!("Couldn't read {}: {e}", path.display())),
-    };
-    let Some(next) = with_defaults(existing, &shipped())? else {
+    let Some(next) = with_defaults(read_settings(&path)?, &shipped())? else {
         return Ok(());
     };
+    write_settings(&path, &next)
+}
+
+/// Incode's settings as the file holds them, `None` when there is no file yet.
+fn read_settings(path: &std::path::Path) -> Result<Option<Value>, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(serde_json::from_str::<Value>(&text).map_err(|e| format!("{} is not valid JSON: {e}", path.display()))?)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("Couldn't read {}: {e}", path.display())),
+    }
+}
+
+/// Write `settings` over Incode's settings file through a temp file renamed over it.
+fn write_settings(path: &std::path::Path, settings: &Value) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("Couldn't make {}: {e}", dir.display()))?;
     }
-    let text = serde_json::to_string_pretty(&next).map_err(|e| e.to_string())?;
+    let text = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
     let staged = path.with_extension("json.watchman-new");
     std::fs::write(&staged, text).map_err(|e| format!("Couldn't write {}: {e}", staged.display()))?;
-    std::fs::rename(&staged, &path).map_err(|e| format!("Couldn't replace {}: {e}", path.display()))
+    std::fs::rename(&staged, path).map_err(|e| format!("Couldn't replace {}: {e}", path.display()))
+}
+
+/// The API route names Incode's settings list (`api_models[].name`).
+fn route_names(settings: &Value) -> Vec<String> {
+    settings["api_models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).map(str::to_string))
+        .collect()
+}
+
+/// `settings` with `api_fallback` set to `entries` (the owner, 2026-11-27: when an API fails, try another API or a chosen
+/// free model first; Incode reads it, `agent::models::api_standby`). Each entry is a route the file lists, or
+/// `<route>::<model>`; empty entries are dropped, and an entry naming an unknown route or holding a control character
+/// is refused. Pure.
+pub(crate) fn with_fallback(settings: Option<Value>, entries: &[String]) -> Result<Value, String> {
+    let mut settings = match settings {
+        None => Value::Object(Map::new()),
+        Some(v @ Value::Object(_)) => v,
+        Some(_) => return Err("Incode's settings file is not a JSON object".into()),
+    };
+    let routes = route_names(&settings);
+    let mut kept: Vec<Value> = Vec::new();
+    for entry in entries.iter().map(|e| e.trim()).filter(|e| !e.is_empty()) {
+        if entry.len() > 300 || entry.chars().any(char::is_control) {
+            return Err(format!("`{entry}` is not a fallback Incode can read"));
+        }
+        let route = entry.split_once("::").map_or(entry, |(r, _)| r.trim());
+        if !routes.iter().any(|r| r.eq_ignore_ascii_case(route)) {
+            return Err(format!("`{route}` is not one of Incode's API services"));
+        }
+        kept.push(Value::String(entry.to_string()));
+    }
+    settings["api_fallback"] = Value::Array(kept);
+    Ok(settings)
+}
+
+/// `settings` with one more API service (the owner, 2026-11-27: a Free API section to add more free services as the
+/// last fallback): its `name` (lower-case letters, digits, `-`, `_`), heading (`group`), `format` (`anthropic` or
+/// `openai`), `https` `url`, the NAME of the variable holding its key (`key_env`, upper-case, never a key) and its
+/// `model`. A name the file already has is refused. Pure.
+pub(crate) fn with_service(settings: Option<Value>, service: &Value) -> Result<Value, String> {
+    let mut settings = match settings {
+        None => Value::Object(Map::new()),
+        Some(v @ Value::Object(_)) => v,
+        Some(_) => return Err("Incode's settings file is not a JSON object".into()),
+    };
+    let field = |key: &str| service[key].as_str().map(str::trim).unwrap_or("").to_string();
+    let (name, group, format, url, key_env, model) =
+        (field("name"), field("group"), field("format"), field("url"), field("key_env"), field("model"));
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_') {
+        return Err("The service's name is lower-case letters, digits, - and _".into());
+    }
+    if group.is_empty() || group.len() > 60 || group.chars().any(char::is_control) {
+        return Err("The service needs a heading of up to 60 characters".into());
+    }
+    if format != "anthropic" && format != "openai" {
+        return Err("The format is anthropic or openai".into());
+    }
+    if !url.starts_with("https://") || url.len() > 300 || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("The address must be an https:// URL".into());
+    }
+    if key_env.is_empty() || !key_env.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') {
+        return Err("The key's variable name is upper-case letters, digits and _".into());
+    }
+    if model.is_empty() || model.len() > 200 || model.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("The service needs its model's id".into());
+    }
+    if route_names(&settings).iter().any(|r| r.eq_ignore_ascii_case(&name)) {
+        return Err(format!("Incode already has a service named `{name}`"));
+    }
+    let entry = serde_json::json!({ "name": name, "group": group, "format": format, "url": url, "key_env": key_env, "model": model });
+    match settings.get_mut("api_models").and_then(Value::as_array_mut) {
+        Some(models) => models.push(entry),
+        None => settings["api_models"] = Value::Array(vec![entry]),
+    }
+    Ok(settings)
+}
+
+/// The fallback order Incode's settings hold (`api_fallback`), for Settings.
+#[tauri::command]
+pub(crate) fn incode_api_fallback() -> Result<Vec<String>, String> {
+    let Some(path) = admin_path() else { return Ok(Vec::new()) };
+    Ok(read_settings(&path)?
+        .map(|s| s["api_fallback"].as_array().into_iter().flatten().filter_map(|e| e.as_str().map(str::to_string)).collect())
+        .unwrap_or_default())
+}
+
+/// Save the fallback order (`with_fallback`).
+#[tauri::command]
+pub(crate) fn incode_api_fallback_set(entries: Vec<String>) -> Result<(), String> {
+    let path = admin_path().ok_or("No home folder for Incode's settings")?;
+    let next = with_fallback(read_settings(&path)?, &entries)?;
+    write_settings(&path, &next)
+}
+
+/// Add an API service (`with_service`); its key field then shows in Settings › Providers.
+#[tauri::command]
+pub(crate) fn incode_api_service_add(service: Value) -> Result<(), String> {
+    let path = admin_path().ok_or("No home folder for Incode's settings")?;
+    let next = with_service(read_settings(&path)?, &service)?;
+    write_settings(&path, &next)
 }
 
 #[cfg(test)]
@@ -125,6 +237,33 @@ mod tests {
         assert_eq!(models.len(), 2);
         assert_eq!(models[0], json!({"name": "zai", "group": "My GLM", "key_env": "MY_ZAI", "model": "glm-9"}));
         assert_eq!(models[1]["name"], "openrouter");
+    }
+
+    /// The fallback order names only Incode's own services, a model pinned after `::`; everything else is kept.
+    #[test]
+    fn the_api_fallback_names_only_incodes_services_and_keeps_the_rest() {
+        let mine = json!({"agent": "codex", "api_models": [{"name": "router"}, {"name": "paid"}]});
+        let next = with_fallback(Some(mine.clone()), &[" router::free/m:free ".into(), "".into(), "paid".into()]).unwrap();
+        assert_eq!(next["api_fallback"], json!(["router::free/m:free", "paid"]));
+        assert_eq!(next["agent"], "codex");
+        assert!(with_fallback(Some(mine.clone()), &["nobody".into()]).is_err(), "an unknown service is refused");
+        assert!(with_fallback(Some(mine), &["router\n".into(), "paid\u{7}".into()]).is_err());
+    }
+
+    /// A free service is added with every field checked: no key, only the NAME of its variable; a name twice is refused.
+    #[test]
+    fn a_free_api_service_is_added_with_every_field_checked() {
+        let service = json!({"name": "free-nim", "group": "Free NIM", "format": "openai",
+            "url": "https://free.invalid/v1/chat/completions", "key_env": "FREE_NIM_KEY", "model": "vendor/model-1"});
+        let next = with_service(Some(json!({"api_models": [{"name": "router"}]})), &service).unwrap();
+        assert_eq!(next["api_models"][1]["name"], "free-nim");
+        assert_eq!(next["api_models"][1]["key_env"], "FREE_NIM_KEY");
+        assert!(with_service(Some(next.clone()), &service).is_err(), "the same name twice is refused");
+        for (key, bad) in [("url", "http://plain.invalid"), ("format", "soap"), ("key_env", "lower"), ("name", "Bad Name")] {
+            let mut wrong = service.clone();
+            wrong[key] = json!(bad);
+            assert!(with_service(None, &wrong).is_err(), "{key}={bad} is refused");
+        }
     }
 
     /// A field shipped after the user's entry was made (the cache settings) is added to it; theirs stay as they are.
