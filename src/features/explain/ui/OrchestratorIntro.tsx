@@ -3,7 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import deck from "../decks/orchestrator.deck.json";
 import cues from "../decks/orchestrator.cues.json";
 import { isVoiceModeOpen, subscribeVoiceMode } from "../../voice/model/notificationSpeech";
@@ -24,10 +24,23 @@ import { SpokenDeck, type DeckCues, type DeckFile } from "./SpokenDeck";
  * for that session, and the greeting is left as it always was. An empty session that gets its first message
  * unmounts it with the rest of `EmptySession.tsx`, which places it.
  *
- * A SMALL CARD IN THE BOTTOM CORNER (the owner, 2026-11-25): the games fill the empty session behind the greeting, so
- * the intro never covers them: it floats in the bottom-right corner, just above the message box, small, with an
- * icon-only skip. Everything outside the card is the game's, still visible and playable.
+ * IN THE PAGE, BETWEEN THE GAMES' SLIDER AND THE MESSAGE BOX (the owner, 2026-11-26, replacing the corner card of
+ * 2026-11-25: "below that slider and till the top of the text input box, so no scroll needed", "not one more box"):
+ * `EmptySession.tsx` places it under the greeting in a column that starts below the slider, so the slider stays
+ * playable while it plays. It takes the rest of that column, with no frame, background or shadow of its own, and is as
+ * wide as that space's height allows (the deck's shape and its controls row), so it never needs a scroll. The skip
+ * stays an icon on the video.
  */
+
+/** The deck's width to its height (`SpokenDeck.tsx` figure). */
+const DECK_RATIO = 1.4545;
+/** The controls row under the deck: the pause button and the gap above it (`SpokenDeck.tsx`). */
+const CONTROLS_PX = 48;
+
+/** The widest the deck may be in a space `width` by `height` so it fits whole, controls and all. Pure. */
+export function deckWidthFor(width: number, height: number): number {
+  return Math.max(0, Math.min(width, (height - CONTROLS_PX) * DECK_RATIO));
+}
 export function OrchestratorIntro({ sessionId }: { sessionId: string | undefined }) {
   const handsFree = useSyncExternalStore(subscribeVoiceMode, isVoiceModeOpen, isVoiceModeOpen);
   // A skip here, the end of the deck, or the orchestrator closed in the composer: each marks the session done.
@@ -40,6 +53,18 @@ export function OrchestratorIntro({ sessionId }: { sessionId: string | undefined
   // The owner's last choice of sound, kept as it was saved (the deck has no mute button: the owner, 2026-11-25).
   const [muted] = useState(loadIntroMuted);
   const shown = !ended && showsIntro(sessionId, { started, handsFree });
+  // The space it has below the slider, measured as the window and the pane resize, so the deck always fits whole.
+  const space = useRef<HTMLDivElement>(null);
+  const [deckWidth, setDeckWidth] = useState(0);
+  useEffect(() => {
+    const el = space.current;
+    if (!shown || !el || typeof ResizeObserver === "undefined") return;
+    const measure = () => setDeckWidth(deckWidthFor(el.clientWidth, el.clientHeight));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [shown]);
 
   // Typing in the message box (or any field) starts the chat: the intro steps aside.
   useEffect(() => {
@@ -62,10 +87,13 @@ export function OrchestratorIntro({ sessionId }: { sessionId: string | undefined
     setStarted(true);
   };
   return (
-    <div
-      data-orchestrator-intro
-      className="pointer-events-auto absolute bottom-3 right-3 z-20 w-[min(18rem,calc(100%-1.5rem))] overflow-hidden rounded-xl border border-content/10 bg-background-base/80 shadow-[0_12px_40px_rgba(0,0,0,0.45)] backdrop-blur-md"
-    >
+    // The rest of the column under the greeting; only the video itself takes clicks.
+    <div ref={space} data-orchestrator-intro-space className="pointer-events-none flex min-h-0 w-full flex-1 items-center justify-center">
+      <div
+        data-orchestrator-intro
+        className="pointer-events-auto relative"
+        style={{ width: deckWidth > 0 ? `${deckWidth}px` : "100%" }}
+      >
       <SpokenDeck
         name="watchman-orchestrator"
         // A JSON import types each drawing step as a loose array, not the [kind, ...args] tuple the player reads; the
@@ -87,6 +115,7 @@ export function OrchestratorIntro({ sessionId }: { sessionId: string | undefined
           <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
         </svg>
       </button>
+      </div>
     </div>
   );
 }

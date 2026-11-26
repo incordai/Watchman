@@ -7,7 +7,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { EmptySession } from "./EmptySession";
+import { belowGames, EmptySession } from "./EmptySession";
 
 describe("empty session background", () => {
   it("renders the arcade when no chat background is selected", () => {
@@ -57,6 +57,22 @@ describe("the empty session's game strip", () => {
       // The greeting is centred, about 28px tall; the input is outside this area.
       expect(stripHeight(area)).toBeLessThanOrEqual(area / 2 - 14);
     }
+  });
+});
+
+// The owner, 2026-11-26: the greeting and the intro fill the space from just below the games' slider down to the
+// message box, so the slider stays playable while the intro plays.
+describe("the greeting's column starts below the slider", () => {
+  it("starts where the strip ends, below the note when the game is out, and at the top with no games", () => {
+    const host = document.createElement("div");
+    host.innerHTML = renderToStaticMarkup(createElement(EmptySession, { cwd: "/work/demo" }));
+    const strip = host.querySelector("canvas")!.closest<HTMLElement>('[class*="absolute inset-x-0 top-0"]')!;
+    const height = /h-\[(clamp\([^\]]+\))\]/.exec(strip.className)![1];
+    const column = host.querySelector<HTMLElement>("[data-empty-session-column]")!;
+    expect(column.className).toContain(`top-[${height}]`);
+    expect(column.className).toContain("bottom-0");
+    expect(belowGames(true, true)).toBe("top-16");
+    expect(belowGames(false, false)).toBe("top-0");
   });
 });
 

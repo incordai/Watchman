@@ -14,7 +14,7 @@ vi.mock("./SpokenDeck", () => ({
 }));
 
 import { markIntroDone, resetIntroSessions } from "../model/orchestratorIntro";
-import { OrchestratorIntro } from "./OrchestratorIntro";
+import { deckWidthFor, OrchestratorIntro } from "./OrchestratorIntro";
 
 let container: HTMLDivElement;
 let root: Root;
@@ -33,17 +33,29 @@ afterEach(async () => {
 
 const card = () => container.querySelector("[data-orchestrator-intro]");
 
-// The owner, 2026-11-25: the intro never covers the games behind the greeting, it is a small card in the bottom
-// corner above the message box, with an icon-only skip; and closing the orchestrator (in the composer) makes it go
-// away for that session, leaving the normal greeting.
-describe("the orchestrator intro card", () => {
-  it("is a small card in the bottom-right corner, with an icon-only skip that ends it for the session", async () => {
+// The owner, 2026-11-26: "below that slider and till the top of the text input box, so no scroll needed".
+describe("the intro's size", () => {
+  it("is as wide as the space's height allows, controls and all, never wider than the space", () => {
+    // A tall space: the width limits it.
+    expect(deckWidthFor(400, 900)).toBe(400);
+    // A short space: the height does, so the whole deck and its controls fit with no scroll.
+    expect(deckWidthFor(1200, 348)).toBeCloseTo(300 * 1.4545, 1);
+    expect(deckWidthFor(1200, 20)).toBe(0);
+  });
+});
+
+// The owner, 2026-11-26 (replacing the corner card of 2026-11-25): the intro is part of the page, between the games'
+// slider and the message box, with no box of its own, sized to that space so nothing scrolls; an icon-only skip; and
+// closing the orchestrator (in the composer) makes it go away for that session, leaving the normal greeting.
+describe("the orchestrator intro", () => {
+  it("is part of the page, no box or corner of its own, with an icon-only skip that ends it for the session", async () => {
     await act(async () => root.render(createElement(OrchestratorIntro, { sessionId: "s1" })));
     const shown = card();
     expect(shown).not.toBeNull();
-    expect(shown?.className).toContain("absolute");
-    expect(shown?.className).toContain("bottom-3");
-    expect(shown?.className).toContain("right-3");
+    for (const boxed of ["absolute", "bottom-3", "right-3", "border", "shadow", "rounded-xl", "backdrop-blur"]) {
+      expect(shown?.className ?? "").not.toContain(boxed);
+    }
+    expect(container.querySelector("[data-orchestrator-intro-space]")?.className).toContain("flex-1");
     const skip = shown?.querySelector<HTMLButtonElement>("button[aria-label='Skip']");
     expect(skip?.textContent).toBe("");
     await act(async () => skip?.click());

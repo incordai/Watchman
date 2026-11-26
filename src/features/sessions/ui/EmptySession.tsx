@@ -60,6 +60,16 @@ function GameWindowNote() {
   );
 }
 
+/**
+ * Where the greeting's column starts: below the games' slider when it shows (its height is
+ * `TerminalGridBackground.tsx`'s strip, `h-[clamp(6rem,32%,24rem)]`, the same expression so the two never drift),
+ * below the "playing in its own window" note when the game is out, else at the top. Pure.
+ */
+export function belowGames(games: boolean, gameWindowOpen: boolean): string {
+  if (!games) return "top-0";
+  return gameWindowOpen ? "top-16" : "top-[clamp(6rem,32%,24rem)]";
+}
+
 export function EmptySession({ cwd, sessionId, hasChatBackground }: Props) {
   const lockOverscroll = useLockOverscroll<HTMLDivElement>();
   const arcadeEnabled = useSyncExternalStore(
@@ -102,16 +112,20 @@ export function EmptySession({ cwd, sessionId, hasChatBackground }: Props) {
         )
       ) : null}
       {/*
-        The greeting only: the composer is docked at the bottom of the pane
+        The greeting: the composer is docked at the bottom of the pane
         (SessionPane.tsx), the same place as in a session with messages, so it
-        never moves when the first one is sent. The greeting is centred in the
-        space above it, in the composer's column (max-w-4xl). Under it, until the
-        user starts the chat, the orchestrator intro plays as a small card in
-        the bottom-right corner, above the message box, so it never covers the
-        games behind the greeting (explain/ui/OrchestratorIntro.tsx; the owner,
-        2026-11-23 and 2026-11-25).
+        never moves when the first one is sent. The greeting and, until the user
+        starts the chat, the orchestrator intro under it fill the composer's
+        column (max-w-4xl) FROM JUST BELOW THE GAMES' SLIDER DOWN TO THE MESSAGE
+        BOX, never over the slider, so it stays playable while the intro plays,
+        and the intro is sized to that space, so nothing scrolls (the owner,
+        2026-11-26: "below that slider and till the top of the text input box,
+        so no scroll needed"; not a box of its own; explain/ui/OrchestratorIntro.tsx).
       */}
-      <div className="pointer-events-none relative z-10 mx-auto flex w-full max-w-4xl flex-1 flex-col items-stretch justify-center gap-4 px-4 py-6">
+      <div
+        data-empty-session-column
+        className={`pointer-events-none absolute inset-x-0 bottom-0 z-10 mx-auto flex w-full max-w-4xl flex-col items-stretch justify-center gap-3 px-4 py-3 ${belowGames(arcadeEnabled && !hasChatBackground, gameWindowOpen)}`}
+      >
         <h1
           data-empty-session-greeting
           className="pointer-events-auto truncate text-center text-lg text-content"
@@ -119,8 +133,8 @@ export function EmptySession({ cwd, sessionId, hasChatBackground }: Props) {
         >
           {title}
         </h1>
+        <OrchestratorIntro sessionId={sessionId} />
       </div>
-      <OrchestratorIntro sessionId={sessionId} />
     </div>
   );
 }
