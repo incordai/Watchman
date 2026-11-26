@@ -733,6 +733,15 @@ function usageFromUpdate(update: Record<string, unknown>): HarnessEvent[] {
       ...(window != null ? { window } : {}),
     });
   }
+  // INCODE SENDS THE TURN'S TOKENS BESIDE THE WINDOW (`_meta.incode.usage`, the owner, 2026-11-27: on an API model the
+  // prompt cache is Incode's to keep, and Watchman shows whether it held): the window above, the tokens and cache from here.
+  const incode = asRecord(asRecord(asRecord(update._meta)?.incode)?.usage);
+  return [...events, ...tokenMetrics(incode ?? usage)];
+}
+
+/** A turn's tokens and cache hits from a usage record, as one `turn.metrics`; nothing when it names none. */
+function tokenMetrics(usage: Record<string, unknown>): HarnessEvent[] {
+  const events: HarnessEvent[] = [];
   const inputTokens =
     numberField(usage, "inputTokens") ?? numberField(usage, "input_tokens");
   const outputTokens =

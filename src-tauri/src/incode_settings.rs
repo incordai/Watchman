@@ -33,8 +33,10 @@ fn shipped() -> Vec<Value> {
         .unwrap_or_default()
 }
 
-/// `existing` (the file's settings, or none) with each of `defaults` whose `name` it lacks added to `api_models`, or
-/// `None` when nothing is missing. Every other setting, and every entry already there, is kept as it is. Pure.
+/// `existing` (the file's settings, or none) with each of `defaults` whose `name` it lacks added to `api_models`, and
+/// each field a shipped entry has that the user's entry of the same name lacks added to it (the owner, 2026-11-27: the
+/// prompt-cache settings reach a setup made before they shipped), or `None` when nothing is missing. A field the
+/// user's entry has is never changed, and every other setting is kept as it is. Pure.
 pub(crate) fn with_defaults(existing: Option<Value>, defaults: &[Value]) -> Result<Option<Value>, String> {
     let mut settings = match existing {
         None => Map::new(),
@@ -49,9 +51,20 @@ pub(crate) fn with_defaults(existing: Option<Value>, defaults: &[Value]) -> Resu
     let mut added = false;
     for entry in defaults {
         let Some(name) = name_of(entry).filter(|n| !n.is_empty()) else { continue };
-        if !models.iter().any(|have| name_of(have).as_deref() == Some(name.as_str())) {
-            models.push(entry.clone());
-            added = true;
+        match models.iter_mut().find(|have| name_of(have).as_deref() == Some(name.as_str())) {
+            None => {
+                models.push(entry.clone());
+                added = true;
+            }
+            Some(Value::Object(have)) => {
+                for (key, value) in entry.as_object().into_iter().flatten() {
+                    if key != "$comment" && !have.contains_key(key) {
+                        have.insert(key.clone(), value.clone());
+                        added = true;
+                    }
+                }
+            }
+            Some(_) => {}
         }
     }
     Ok(added.then_some(Value::Object(settings)))
@@ -112,6 +125,28 @@ mod tests {
         assert_eq!(models.len(), 2);
         assert_eq!(models[0], json!({"name": "zai", "group": "My GLM", "key_env": "MY_ZAI", "model": "glm-9"}));
         assert_eq!(models[1]["name"], "openrouter");
+    }
+
+    /// A field shipped after the user's entry was made (the cache settings) is added to it; theirs stay as they are.
+    #[test]
+    fn a_newly_shipped_field_reaches_the_users_entry_without_changing_theirs() {
+        let mine = json!({"api_models": [
+            {"name": "openrouter", "group": "My Router", "key_env": "MY_KEY", "model": "m", "cache_ttl": "5m"},
+            {"name": "zai", "group": "Z.ai API", "key_env": "ZAI_API_KEY", "model": "glm-5.3"}
+        ]});
+        let shipped = vec![json!({
+            "name": "openrouter", "group": "OpenRouter API", "key_env": "OPENROUTER_API_KEY", "model": "x",
+            "cache_ttl": "1h", "cache_marks_for": ["vendor/"], "session_field": "session_id"
+        })];
+        let next = with_defaults(Some(mine), &shipped).unwrap().expect("fields were missing");
+        let router = &next["api_models"][0];
+        assert_eq!(router["group"], "My Router");
+        assert_eq!(router["key_env"], "MY_KEY");
+        assert_eq!(router["model"], "m");
+        assert_eq!(router["cache_ttl"], "5m", "the user's own lifetime is kept");
+        assert_eq!(router["cache_marks_for"], json!(["vendor/"]));
+        assert_eq!(router["session_field"], "session_id");
+        assert_eq!(with_defaults(Some(next), &shipped).unwrap(), None, "nothing more to add");
     }
 
     #[test]

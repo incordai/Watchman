@@ -238,6 +238,29 @@ describe("grok protocol", () => {
     ).toEqual([{ type: "context", used: 32768, window: 131072 }]);
   });
 
+  // The owner, 2026-11-27: on an API model the prompt cache is Incode's to keep; Incode sends the turn's tokens in
+  // `_meta.incode.usage` beside the window, and Watchman shows the cache hit from them.
+  it("reads Incode's turn tokens and cache beside the window", () => {
+    expect(
+      eventsFromAcpUpdate({
+        sessionUpdate: "usage_update",
+        used: 2_110,
+        size: 200_000,
+        _meta: { incode: { usage: { inputTokens: 150, outputTokens: 30, cacheReadTokens: 2_000, cacheWriteTokens: 50 } } },
+      }),
+    ).toEqual([
+      { type: "context", used: 2_110, window: 200_000 },
+      {
+        type: "turn.metrics",
+        inputTokens: 150,
+        outputTokens: 30,
+        cacheReadTokens: 2_000,
+        cacheWriteTokens: 50,
+        cacheHitPercent: (2_000 / 2_200) * 100,
+      },
+    ]);
+  });
+
   it("maps plan entries", () => {
     expect(
       eventsFromAcpUpdate({
