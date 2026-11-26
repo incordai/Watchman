@@ -1,721 +1,1804 @@
 {
  "voice": "af_heart",
  "speed": 0.92,
- "clips": {
-  "shared-offer": {
+ "shared": {
+  "offer": {
+   "say": "Want me to explain how this part works?",
    "file": "shared-offer.mp3",
    "seconds": 2.78,
    "hash": "6c5b01e2"
   },
-  "shared-hello": {
+  "hello": {
+   "say": "Hi, I'm your Watchman voice guide. Tap Explain this page for a quick tour, pick any control or setting below, or ask me what anything in Watchman does.",
    "file": "shared-hello.mp3",
    "seconds": 10.13,
    "hash": "f7c0d481"
   },
-  "shared-noMatch": {
+  "noMatch": {
+   "say": "I don't have a recording for that exact question yet. Here are the closest Watchman topics I can explain right now.",
    "file": "shared-noMatch.mp3",
    "seconds": 7.55,
    "hash": "005ef9dd"
-  },
-  "composer-summary": {
-   "file": "composer-summary.mp3",
-   "seconds": 45,
-   "hash": "11ae6f06"
-  },
-  "composer-message-types": {
-   "file": "composer-message-types.mp3",
-   "seconds": 42.53,
-   "hash": "6c1bdba0"
-  },
-  "composer-orchestrator": {
-   "file": "composer-orchestrator.mp3",
-   "seconds": 45.25,
-   "hash": "82de2da1"
-  },
-  "composer-orchestrator-stages": {
-   "file": "composer-orchestrator-stages.mp3",
-   "seconds": 43.03,
-   "hash": "f8fce153"
-  },
-  "composer-plan-mode": {
-   "file": "composer-plan-mode.mp3",
-   "seconds": 31.85,
-   "hash": "4c070129"
-  },
-  "composer-operator-mode": {
-   "file": "composer-operator-mode.mp3",
-   "seconds": 27.78,
-   "hash": "a35cd00f"
-  },
-  "composer-draft-mode": {
-   "file": "composer-draft-mode.mp3",
-   "seconds": 29.85,
-   "hash": "83b3f607"
-  },
-  "composer-research-mode": {
-   "file": "composer-research-mode.mp3",
-   "seconds": 34.63,
-   "hash": "8f030bf1"
-  },
-  "composer-whiteboard-mode": {
-   "file": "composer-whiteboard-mode.mp3",
-   "seconds": 32.48,
-   "hash": "ded0608b"
-  },
-  "composer-btw-command": {
-   "file": "composer-btw-command.mp3",
-   "seconds": 37.3,
-   "hash": "359ea775"
-  },
-  "composer-slash-and-mentions": {
-   "file": "composer-slash-and-mentions.mp3",
-   "seconds": 43.73,
-   "hash": "90924906"
-  },
-  "composer-top-project": {
-   "file": "composer-top-project.mp3",
-   "seconds": 22.13,
-   "hash": "d012fa0c"
-  },
-  "composer-top-workspace": {
-   "file": "composer-top-workspace.mp3",
-   "seconds": 34.67,
-   "hash": "508eddc0"
-  },
-  "composer-top-branch": {
-   "file": "composer-top-branch.mp3",
-   "seconds": 23.13,
-   "hash": "25e1d93e"
-  },
-  "composer-cache-dot": {
-   "file": "composer-cache-dot.mp3",
-   "seconds": 40.35,
-   "hash": "b8defbb8"
-  },
-  "composer-context-meter": {
-   "file": "composer-context-meter.mp3",
-   "seconds": 29.43,
-   "hash": "2a3b6329"
-  },
-  "composer-help-blob": {
-   "file": "composer-help-blob.mp3",
-   "seconds": 26.23,
-   "hash": "844820b3"
-  },
-  "composer-attachments": {
-   "file": "composer-attachments.mp3",
-   "seconds": 31.25,
-   "hash": "6cbde23b"
-  },
-  "composer-cards-and-limits": {
-   "file": "composer-cards-and-limits.mp3",
-   "seconds": 38.15,
-   "hash": "4aba767e"
-  },
-  "composer-steer-and-queue": {
-   "file": "composer-steer-and-queue.mp3",
-   "seconds": 37.1,
-   "hash": "340aa5fb"
-  },
-  "composer-model-picker": {
-   "file": "composer-model-picker.mp3",
-   "seconds": 37.2,
-   "hash": "152653b9"
-  },
-  "composer-access-picker": {
-   "file": "composer-access-picker.mp3",
-   "seconds": 39.17,
-   "hash": "44df2fae"
-  },
-  "composer-voice-controls": {
-   "file": "composer-voice-controls.mp3",
-   "seconds": 37.05,
-   "hash": "3dc8ce69"
-  },
-  "composer-stop-and-mascot": {
-   "file": "composer-stop-and-mascot.mp3",
-   "seconds": 35.28,
-   "hash": "49a01a15"
-  },
-  "shell-summary": {
-   "file": "shell-summary.mp3",
-   "seconds": 37.42,
-   "hash": "7660f79b"
-  },
-  "shell-project-rail": {
-   "file": "shell-project-rail.mp3",
-   "seconds": 29.08,
-   "hash": "81ca68c7"
-  },
-  "shell-titlebar-footer": {
-   "file": "shell-titlebar-footer.mp3",
-   "seconds": 30.65,
-   "hash": "ba59ffa5"
-  },
-  "sessions-summary": {
-   "file": "sessions-summary.mp3",
-   "seconds": 39.58,
-   "hash": "8b29252b"
-  },
-  "sessions-sidebar-folders": {
-   "file": "sessions-sidebar-folders.mp3",
-   "seconds": 28,
-   "hash": "9006e286"
-  },
-  "sessions-review-diffs": {
-   "file": "sessions-review-diffs.mp3",
-   "seconds": 28.08,
-   "hash": "fde6ccc1"
-  },
-  "sessions-second-opinion-handoff": {
-   "file": "sessions-second-opinion-handoff.mp3",
-   "seconds": 26.93,
-   "hash": "3bc6293f"
-  },
-  "sessions-outline-arcade": {
-   "file": "sessions-outline-arcade.mp3",
-   "seconds": 29.33,
-   "hash": "af3202c3"
-  },
-  "chat-summary": {
-   "file": "chat-summary.mp3",
-   "seconds": 39.05,
-   "hash": "fcd78696"
-  },
-  "chat-workspaces": {
-   "file": "chat-workspaces.mp3",
-   "seconds": 25.13,
-   "hash": "043e3665"
-  },
-  "chat-targets": {
-   "file": "chat-targets.mp3",
-   "seconds": 26.15,
-   "hash": "518dadc4"
-  },
-  "spaces-summary": {
-   "file": "spaces-summary.mp3",
-   "seconds": 30.48,
-   "hash": "49b338cd"
-  },
-  "inbox-summary": {
-   "file": "inbox-summary.mp3",
-   "seconds": 39.58,
-   "hash": "9fce814b"
-  },
-  "inbox-pr-and-ci": {
-   "file": "inbox-pr-and-ci.mp3",
-   "seconds": 25.28,
-   "hash": "b2de6013"
-  },
-  "automations-summary": {
-   "file": "automations-summary.mp3",
-   "seconds": 35.65,
-   "hash": "af63562f"
-  },
-  "automations-proxy": {
-   "file": "automations-proxy.mp3",
-   "seconds": 24.68,
-   "hash": "07be0616"
-  },
-  "automations-auditor": {
-   "file": "automations-auditor.mp3",
-   "seconds": 19.7,
-   "hash": "64b2097c"
-  },
-  "memory-summary": {
-   "file": "memory-summary.mp3",
-   "seconds": 39.83,
-   "hash": "b3c2bd94"
-  },
-  "memory-graph": {
-   "file": "memory-graph.mp3",
-   "seconds": 23.28,
-   "hash": "ce3ef141"
-  },
-  "memory-topics": {
-   "file": "memory-topics.mp3",
-   "seconds": 25.23,
-   "hash": "c7c446f1"
-  },
-  "memory-tool-records": {
-   "file": "memory-tool-records.mp3",
-   "seconds": 20.4,
-   "hash": "a350bd5d"
-  },
-  "network-summary": {
-   "file": "network-summary.mp3",
-   "seconds": 28.9,
-   "hash": "1af729bf"
-  },
-  "notes-summary": {
-   "file": "notes-summary.mp3",
-   "seconds": 33.78,
-   "hash": "31934b83"
-  },
-  "search-summary": {
-   "file": "search-summary.mp3",
-   "seconds": 39.73,
-   "hash": "4d4bfc77"
-  },
-  "workspace-tools-summary": {
-   "file": "workspace-tools-summary.mp3",
-   "seconds": 22.88,
-   "hash": "0cc8de1d"
-  },
-  "tool-files-editor": {
-   "file": "tool-files-editor.mp3",
-   "seconds": 30.1,
-   "hash": "ee93736a"
-  },
-  "tool-source-control": {
-   "file": "tool-source-control.mp3",
-   "seconds": 33.33,
-   "hash": "3c3ca1cd"
-  },
-  "tool-watchman-browser": {
-   "file": "tool-watchman-browser.mp3",
-   "seconds": 37.42,
-   "hash": "5ef29b13"
-  },
-  "tool-terminal": {
-   "file": "tool-terminal.mp3",
-   "seconds": 30.38,
-   "hash": "f21bc37e"
-  },
-  "tool-minibar-quickcomposer": {
-   "file": "tool-minibar-quickcomposer.mp3",
-   "seconds": 38.43,
-   "hash": "171199f9"
-  },
-  "settings-agents-summary": {
-   "file": "settings-agents-summary.mp3",
-   "seconds": 40.88,
-   "hash": "182c7e81"
-  },
-  "setting-agent-heartbeat": {
-   "file": "setting-agent-heartbeat.mp3",
-   "seconds": 23.1,
-   "hash": "592403fa"
-  },
-  "setting-agent-memory": {
-   "file": "setting-agent-memory.mp3",
-   "seconds": 15.4,
-   "hash": "37787247"
-  },
-  "setting-subagent-limit": {
-   "file": "setting-subagent-limit.mp3",
-   "seconds": 17.38,
-   "hash": "0338046e"
-  },
-  "setting-cache-expiry": {
-   "file": "setting-cache-expiry.mp3",
-   "seconds": 22.18,
-   "hash": "cd51835e"
-  },
-  "setting-roadmap-and-questions": {
-   "file": "setting-roadmap-and-questions.mp3",
-   "seconds": 28.2,
-   "hash": "f51cc19c"
-  },
-  "setting-orchestrator-roles": {
-   "file": "setting-orchestrator-roles.mp3",
-   "seconds": 32.67,
-   "hash": "c91e2a9d"
-  },
-  "setting-model-table": {
-   "file": "setting-model-table.mp3",
-   "seconds": 25.3,
-   "hash": "292e86f4"
-  },
-  "setting-job-models": {
-   "file": "setting-job-models.mp3",
-   "seconds": 28.1,
-   "hash": "7369202a"
-  },
-  "setting-subagents-and-btw": {
-   "file": "setting-subagents-and-btw.mp3",
-   "seconds": 28.4,
-   "hash": "4507edde"
-  },
-  "setting-auto-worktree-and-coverage": {
-   "file": "setting-auto-worktree-and-coverage.mp3",
-   "seconds": 27.55,
-   "hash": "3a4ce2ff"
-  },
-  "settings-chat-summary": {
-   "file": "settings-chat-summary.mp3",
-   "seconds": 36.28,
-   "hash": "7dc03c1d"
-  },
-  "setting-transcript-prefs": {
-   "file": "setting-transcript-prefs.mp3",
-   "seconds": 26.88,
-   "hash": "e94f7388"
-  },
-  "setting-attachments-and-links": {
-   "file": "setting-attachments-and-links.mp3",
-   "seconds": 28.7,
-   "hash": "0a7421ef"
-  },
-  "setting-chat-tools": {
-   "file": "setting-chat-tools.mp3",
-   "seconds": 24.63,
-   "hash": "b88a754f"
-  },
-  "setting-composer-prefs": {
-   "file": "setting-composer-prefs.mp3",
-   "seconds": 25.65,
-   "hash": "3034702b"
-  },
-  "setting-editor-and-diff": {
-   "file": "setting-editor-and-diff.mp3",
-   "seconds": 24.73,
-   "hash": "e68ef471"
-  },
-  "setting-chat-extras": {
-   "file": "setting-chat-extras.mp3",
-   "seconds": 30.13,
-   "hash": "d747b674"
-  },
-  "setting-browser-auto-snapshot": {
-   "file": "setting-browser-auto-snapshot.mp3",
-   "seconds": 35.17,
-   "hash": "2051ace2"
-  },
-  "setting-session-capture": {
-   "file": "setting-session-capture.mp3",
-   "seconds": 29.03,
-   "hash": "1d192a83"
-  },
-  "settings-research-summary": {
-   "file": "settings-research-summary.mp3",
-   "seconds": 34.05,
-   "hash": "8e854fa4"
-  },
-  "setting-research-model": {
-   "file": "setting-research-model.mp3",
-   "seconds": 18.93,
-   "hash": "fbcaff69"
-  },
-  "setting-research-sources-accounts": {
-   "file": "setting-research-sources-accounts.mp3",
-   "seconds": 25.68,
-   "hash": "cd84fc9e"
-  },
-  "setting-research-web-search-and-keys": {
-   "file": "setting-research-web-search-and-keys.mp3",
-   "seconds": 29.75,
-   "hash": "303c2acb"
-  },
-  "setting-research-reach": {
-   "file": "setting-research-reach.mp3",
-   "seconds": 23.93,
-   "hash": "661e7a1b"
-  },
-  "settings-voice-summary": {
-   "file": "settings-voice-summary.mp3",
-   "seconds": 38.53,
-   "hash": "2e4b00bd"
-  },
-  "setting-voice-dictation-and-teach": {
-   "file": "setting-voice-dictation-and-teach.mp3",
-   "seconds": 29.5,
-   "hash": "446f634a"
-  },
-  "setting-voice-replies": {
-   "file": "setting-voice-replies.mp3",
-   "seconds": 23.53,
-   "hash": "27479585"
-  },
-  "setting-voice-avatar": {
-   "file": "setting-voice-avatar.mp3",
-   "seconds": 29.15,
-   "hash": "19b25f73"
-  },
-  "settings-local-models-summary": {
-   "file": "settings-local-models-summary.mp3",
-   "seconds": 43.18,
-   "hash": "d904fa3d"
-  },
-  "settings-providers-summary": {
-   "file": "settings-providers-summary.mp3",
-   "seconds": 42.2,
-   "hash": "be26bf8e"
-  },
-  "setting-provider-accounts": {
-   "file": "setting-provider-accounts.mp3",
-   "seconds": 34.73,
-   "hash": "68703c8a"
-  },
-  "setting-agent-clis-and-keys": {
-   "file": "setting-agent-clis-and-keys.mp3",
-   "seconds": 37.78,
-   "hash": "b156e3fc"
-  },
-  "setting-claude-delivery-and-hooks": {
-   "file": "setting-claude-delivery-and-hooks.mp3",
-   "seconds": 36.1,
-   "hash": "a0c6cdb3"
-  },
-  "settings-skills-summary": {
-   "file": "settings-skills-summary.mp3",
-   "seconds": 41.5,
-   "hash": "70dee92e"
-  },
-  "settings-plugins-summary": {
-   "file": "settings-plugins-summary.mp3",
-   "seconds": 43.65,
-   "hash": "5a684b37"
-  },
-  "settings-guards-summary": {
-   "file": "settings-guards-summary.mp3",
-   "seconds": 37.9,
-   "hash": "a47fde06"
-  },
-  "settings-rules-summary": {
-   "file": "settings-rules-summary.mp3",
-   "seconds": 41.65,
-   "hash": "c531b350"
-  },
-  "settings-general-summary": {
-   "file": "settings-general-summary.mp3",
-   "seconds": 33,
-   "hash": "73aea815"
-  },
-  "setting-font-size": {
-   "file": "setting-font-size.mp3",
-   "seconds": 13.15,
-   "hash": "0c38ed17"
-  },
-  "setting-sounds": {
-   "file": "setting-sounds.mp3",
-   "seconds": 18.38,
-   "hash": "5311049f"
-  },
-  "setting-notifications": {
-   "file": "setting-notifications.mp3",
-   "seconds": 20.9,
-   "hash": "d035be72"
-  },
-  "setting-spoken-notifications": {
-   "file": "setting-spoken-notifications.mp3",
-   "seconds": 24.05,
-   "hash": "c997ab3f"
-  },
-  "setting-notification-voice": {
-   "file": "setting-notification-voice.mp3",
-   "seconds": 17.52,
-   "hash": "dd0cd03d"
-  },
-  "setting-file-tabs": {
-   "file": "setting-file-tabs.mp3",
-   "seconds": 17.93,
-   "hash": "dfc8f488"
-  },
-  "setting-tab-animations": {
-   "file": "setting-tab-animations.mp3",
-   "seconds": 11,
-   "hash": "72d28d45"
-  },
-  "setting-notes": {
-   "file": "setting-notes.mp3",
-   "seconds": 13.7,
-   "hash": "a06238f6"
-  },
-  "setting-autosave": {
-   "file": "setting-autosave.mp3",
-   "seconds": 9.73,
-   "hash": "7f5f2598"
-  },
-  "setting-quick-composer": {
-   "file": "setting-quick-composer.mp3",
-   "seconds": 20.45,
-   "hash": "52d15f00"
-  },
-  "setting-working-agents": {
-   "file": "setting-working-agents.mp3",
-   "seconds": 14.98,
-   "hash": "7120820b"
-  },
-  "setting-autostart": {
-   "file": "setting-autostart.mp3",
-   "seconds": 12.43,
-   "hash": "e486c073"
-  },
-  "setting-close-to-tray": {
-   "file": "setting-close-to-tray.mp3",
-   "seconds": 18.98,
-   "hash": "5b118074"
-  },
-  "setting-minimize-to-bar": {
-   "file": "setting-minimize-to-bar.mp3",
-   "seconds": 16.9,
-   "hash": "034e1dcc"
-  },
-  "setting-update-about": {
-   "file": "setting-update-about.mp3",
-   "seconds": 17.2,
-   "hash": "0e2c9412"
-  },
-  "settings-profile-summary": {
-   "file": "settings-profile-summary.mp3",
-   "seconds": 33.8,
-   "hash": "51341694"
-  },
-  "setting-profile-voice-fill": {
-   "file": "setting-profile-voice-fill.mp3",
-   "seconds": 15.18,
-   "hash": "4c60cd01"
-  },
-  "settings-dna-summary": {
-   "file": "settings-dna-summary.mp3",
-   "seconds": 28.68,
-   "hash": "574cb16a"
-  },
-  "setting-dna-user": {
-   "file": "setting-dna-user.mp3",
-   "seconds": 27.23,
-   "hash": "87ca6d9a"
-  },
-  "setting-dna-agent": {
-   "file": "setting-dna-agent.mp3",
-   "seconds": 19.18,
-   "hash": "3e7d6136"
-  },
-  "settings-appearance-summary": {
-   "file": "settings-appearance-summary.mp3",
-   "seconds": 41.1,
-   "hash": "5f03eb8e"
-  },
-  "setting-theme-accent-pet-dots": {
-   "file": "setting-theme-accent-pet-dots.mp3",
-   "seconds": 28.38,
-   "hash": "08d4f3ef"
-  },
-  "setting-color-tint": {
-   "file": "setting-color-tint.mp3",
-   "seconds": 21.95,
-   "hash": "70c6cd18"
-  },
-  "setting-translucency": {
-   "file": "setting-translucency.mp3",
-   "seconds": 25.58,
-   "hash": "8d3b40d1"
-  },
-  "setting-chat-background": {
-   "file": "setting-chat-background.mp3",
-   "seconds": 25.2,
-   "hash": "da132ab1"
-  },
-  "setting-appearance-layout": {
-   "file": "setting-appearance-layout.mp3",
-   "seconds": 26.38,
-   "hash": "000b4a12"
-  },
-  "settings-keybindings-summary": {
-   "file": "settings-keybindings-summary.mp3",
-   "seconds": 41.8,
-   "hash": "40d32265"
-  },
-  "settings-phones-summary": {
-   "file": "settings-phones-summary.mp3",
-   "seconds": 42.75,
-   "hash": "b572e5b2"
-  },
-  "setting-phones-away-and-cloud": {
-   "file": "setting-phones-away-and-cloud.mp3",
-   "seconds": 25.48,
-   "hash": "f9584bbb"
-  },
-  "setting-phones-lan": {
-   "file": "setting-phones-lan.mp3",
-   "seconds": 30.08,
-   "hash": "5fd12fe7"
-  },
-  "settings-permissions-summary": {
-   "file": "settings-permissions-summary.mp3",
-   "seconds": 41.25,
-   "hash": "d91a8250"
-  },
-  "settings-account-summary": {
-   "file": "settings-account-summary.mp3",
-   "seconds": 43.95,
-   "hash": "b51485a6"
-  },
-  "setting-account-cloud-and-keys": {
-   "file": "setting-account-cloud-and-keys.mp3",
-   "seconds": 30.15,
-   "hash": "68c47fca"
-  },
-  "setting-account-engine-and-embed": {
-   "file": "setting-account-engine-and-embed.mp3",
-   "seconds": 38.92,
-   "hash": "256226d6"
-  },
-  "settings-services-summary": {
-   "file": "settings-services-summary.mp3",
-   "seconds": 41.25,
-   "hash": "ad0fcd5a"
-  },
-  "settings-project-sites-summary": {
-   "file": "settings-project-sites-summary.mp3",
-   "seconds": 34.7,
-   "hash": "d476962e"
-  },
-  "settings-project-secrets-summary": {
-   "file": "settings-project-secrets-summary.mp3",
-   "seconds": 36.08,
-   "hash": "04b6830a"
-  },
-  "settings-connectors-summary": {
-   "file": "settings-connectors-summary.mp3",
-   "seconds": 47.45,
-   "hash": "a21b65b3"
-  },
-  "setting-connectors-agent-mail": {
-   "file": "setting-connectors-agent-mail.mp3",
-   "seconds": 29.85,
-   "hash": "738e7af0"
-  },
-  "settings-companies-summary": {
-   "file": "settings-companies-summary.mp3",
-   "seconds": 40.4,
-   "hash": "61dbb6cc"
-  },
-  "settings-team-summary": {
-   "file": "settings-team-summary.mp3",
-   "seconds": 46.9,
-   "hash": "294aaf2d"
-  },
-  "setting-team-detail-and-merge": {
-   "file": "setting-team-detail-and-merge.mp3",
-   "seconds": 44.55,
-   "hash": "3537ce7a"
-  },
-  "settings-inbox-summary": {
-   "file": "settings-inbox-summary.mp3",
-   "seconds": 46.3,
-   "hash": "ade2c435"
-  },
-  "setting-inbox-notifications": {
-   "file": "setting-inbox-notifications.mp3",
-   "seconds": 29.58,
-   "hash": "a2077ff8"
-  },
-  "setting-inbox-connections": {
-   "file": "setting-inbox-connections.mp3",
-   "seconds": 36.2,
-   "hash": "a8c1e76e"
-  },
-  "settings-worktrees-summary": {
-   "file": "settings-worktrees-summary.mp3",
-   "seconds": 42.78,
-   "hash": "f8cc893a"
-  },
-  "settings-archive-summary": {
-   "file": "settings-archive-summary.mp3",
-   "seconds": 35.05,
-   "hash": "c8d5d584"
   }
- }
+ },
+ "pages": [
+  {
+   "path": "composer",
+   "file": "pages/composer.json"
+  },
+  {
+   "path": "shell",
+   "file": "pages/shell.json"
+  },
+  {
+   "path": "sessions",
+   "file": "pages/sessions.json"
+  },
+  {
+   "path": "chat",
+   "file": "pages/chat.json"
+  },
+  {
+   "path": "spaces",
+   "file": "pages/spaces.json"
+  },
+  {
+   "path": "inbox",
+   "file": "pages/inbox.json"
+  },
+  {
+   "path": "automations",
+   "file": "pages/automations.json"
+  },
+  {
+   "path": "memory",
+   "file": "pages/memory.json"
+  },
+  {
+   "path": "network",
+   "file": "pages/network.json"
+  },
+  {
+   "path": "notes",
+   "file": "pages/notes.json"
+  },
+  {
+   "path": "search",
+   "file": "pages/search.json"
+  },
+  {
+   "path": "workspace-tools",
+   "file": "pages/workspace-tools.json"
+  },
+  {
+   "path": "settings/agents",
+   "file": "pages/settings-agents.json"
+  },
+  {
+   "path": "settings/chat",
+   "file": "pages/settings-chat.json"
+  },
+  {
+   "path": "settings/research",
+   "file": "pages/settings-research.json"
+  },
+  {
+   "path": "settings/voice",
+   "file": "pages/settings-voice.json"
+  },
+  {
+   "path": "settings/local-models",
+   "file": "pages/settings-local-models.json"
+  },
+  {
+   "path": "settings/providers",
+   "file": "pages/settings-providers.json"
+  },
+  {
+   "path": "settings/skills",
+   "file": "pages/settings-skills.json"
+  },
+  {
+   "path": "settings/plugins",
+   "file": "pages/settings-plugins.json"
+  },
+  {
+   "path": "settings/guards",
+   "file": "pages/settings-guards.json"
+  },
+  {
+   "path": "settings/rules",
+   "file": "pages/settings-rules.json"
+  },
+  {
+   "path": "settings/general",
+   "file": "pages/settings-general.json"
+  },
+  {
+   "path": "settings/profile",
+   "file": "pages/settings-profile.json"
+  },
+  {
+   "path": "settings/dna",
+   "file": "pages/settings-dna.json"
+  },
+  {
+   "path": "settings/appearance",
+   "file": "pages/settings-appearance.json"
+  },
+  {
+   "path": "settings/keybindings",
+   "file": "pages/settings-keybindings.json"
+  },
+  {
+   "path": "settings/phones",
+   "file": "pages/settings-phones.json"
+  },
+  {
+   "path": "settings/permissions",
+   "file": "pages/settings-permissions.json"
+  },
+  {
+   "path": "settings/account",
+   "file": "pages/settings-account.json"
+  },
+  {
+   "path": "settings/services",
+   "file": "pages/settings-services.json"
+  },
+  {
+   "path": "settings/project-sites",
+   "file": "pages/settings-project-sites.json"
+  },
+  {
+   "path": "settings/project-secrets",
+   "file": "pages/settings-project-secrets.json"
+  },
+  {
+   "path": "settings/connectors",
+   "file": "pages/settings-connectors.json"
+  },
+  {
+   "path": "settings/companies",
+   "file": "pages/settings-companies.json"
+  },
+  {
+   "path": "settings/team",
+   "file": "pages/settings-team.json"
+  },
+  {
+   "path": "settings/inbox",
+   "file": "pages/settings-inbox.json"
+  },
+  {
+   "path": "settings/worktrees",
+   "file": "pages/settings-worktrees.json"
+  },
+  {
+   "path": "settings/archive",
+   "file": "pages/settings-archive.json"
+  }
+ ],
+ "asks": [
+  {
+   "id": "composer-summary",
+   "path": "composer",
+   "title": "How the chat input box works",
+   "asks": [
+    "explain this page",
+    "how does the chat box work",
+    "explain the composer",
+    "what is in the chat input box",
+    "how do I send a message",
+    "composer tour"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "composer-message-types",
+   "path": "composer",
+   "title": "Message types and the plus menu",
+   "asks": [
+    "what are the message types",
+    "what does the plus button do",
+    "explain modes in the chat box",
+    "what is inside the plus menu",
+    "how do I pick a mode"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "composer-orchestrator",
+   "path": "composer",
+   "title": "Orchestrator mode and process",
+   "asks": [
+    "what is orchestrator mode",
+    "how does the orchestrator work",
+    "explain the orchestrator process",
+    "why is orchestrator on by default",
+    "how do I turn off orchestrator"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "composer-orchestrator-stages",
+   "path": "composer",
+   "title": "Orchestrator stages",
+   "asks": [
+    "what are orchestrator stages",
+    "orchestrator planning vs drafting vs research",
+    "what does plan do when orchestrator is on",
+    "orchestrator draft stage",
+    "orchestrator research stage"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "composer-plan-mode",
+   "path": "composer",
+   "title": "Plan mode",
+   "asks": [
+    "what is plan mode",
+    "how does slash plan work",
+    "review a plan before building",
+    "difference between plan and normal message"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "composer-operator-mode",
+   "path": "composer",
+   "title": "Operator mode",
+   "asks": [
+    "what is operator mode",
+    "how does slash operator work",
+    "give this thread access to watchman",
+    "what can operator do"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "composer-draft-mode",
+   "path": "composer",
+   "title": "Draft mode",
+   "asks": [
+    "what is draft mode",
+    "how does slash draft work",
+    "save message without sending",
+    "what does save draft do"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "composer-research-mode",
+   "path": "composer",
+   "title": "Research mode",
+   "asks": [
+    "what is research mode",
+    "how does web research work in chat",
+    "small models search the web before the turn"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "composer-whiteboard-mode",
+   "path": "composer",
+   "title": "Whiteboard mode",
+   "asks": [
+    "what is whiteboard mode",
+    "how does the whiteboard work",
+    "draw diagrams while explaining",
+    "whiteboard toggle"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "composer-btw-command",
+   "path": "composer",
+   "title": "Side questions (/btw)",
+   "asks": [
+    "what is slash btw",
+    "how do side questions work",
+    "ask a side question without interrupting",
+    "what is the btw sheet"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "composer-slash-and-mentions",
+   "path": "composer",
+   "title": "Slash commands, skills, and @ mentions",
+   "asks": [
+    "what does slash do",
+    "what does at do in chat",
+    "how do I mention a file or note",
+    "how do I edit my last message",
+    "what is slash compact",
+    "what is slash add to folder"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "composer-top-project",
+   "path": "composer",
+   "title": "Project folder picker",
+   "asks": [
+    "how do I change the project folder",
+    "what is the folder button on top of the chat box",
+    "cwd picker"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "composer-top-workspace",
+   "path": "composer",
+   "title": "Current checkout vs Worktree",
+   "asks": [
+    "what is current checkout vs new worktree",
+    "how do worktrees work in the chat box",
+    "toggle workspace shortcut",
+    "why did it pick a worktree"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "composer-top-branch",
+   "path": "composer",
+   "title": "Git branch picker",
+   "asks": [
+    "how do I switch branches in the chat box",
+    "create a new branch from composer",
+    "what happens if I have uncommitted changes when switching branches"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "composer-cache-dot",
+   "path": "composer",
+   "title": "Prompt cache dot (red / blue)",
+   "asks": [
+    "what is the red dot",
+    "what is the blue dot",
+    "what does the cache dot mean",
+    "cache warm vs cache cold",
+    "how does cache guard save money"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "composer-context-meter",
+   "path": "composer",
+   "title": "Context ring and Compact now",
+   "asks": [
+    "what is the circle icon next to the cache dot",
+    "what is the context meter",
+    "how do I compact context",
+    "why did the ring turn amber or red"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "composer-help-blob",
+   "path": "composer",
+   "title": "Voice help blob",
+   "asks": [
+    "what is this blob in the corner",
+    "how do I use the voice helper",
+    "how does the help blob work"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "composer-attachments",
+   "path": "composer",
+   "title": "Attachments and local reading",
+   "asks": [
+    "how do I attach files",
+    "can I paste screenshots",
+    "drag and drop files into chat",
+    "what does reading attachment mean"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "composer-cards-and-limits",
+   "path": "composer",
+   "title": "Context cards, questions, and rate limits",
+   "asks": [
+    "what are the cards above the chat box",
+    "how do agent questions work",
+    "what is the usage limit bar",
+    "how do I switch accounts on rate limit"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "composer-steer-and-queue",
+   "path": "composer",
+   "title": "Steer vs Queue while busy",
+   "asks": [
+    "what happens if I send while the agent is working",
+    "difference between steer and queue",
+    "how do I edit a queued message",
+    "what does ctrl enter do",
+    "queue paused"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "composer-model-picker",
+   "path": "composer",
+   "title": "Model picker and effort controls",
+   "asks": [
+    "how do I switch models",
+    "how do I change effort or thinking",
+    "what is right click on model picker",
+    "how do I favorite a model",
+    "switch model shortcut"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "composer-access-picker",
+   "path": "composer",
+   "title": "Access modes",
+   "asks": [
+    "what are the access modes",
+    "difference between supervised auto and full access",
+    "what does auto mode do",
+    "how do permissions work in chat"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "composer-voice-controls",
+   "path": "composer",
+   "title": "Microphone and hands-free voice",
+   "asks": [
+    "how does the microphone button work",
+    "what is the waves icon",
+    "how does hands-free voice mode work",
+    "what voice commands can I say",
+    "what is the green or red dot on the mic"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "composer-stop-and-mascot",
+   "path": "composer",
+   "title": "Stopping agents and mascot game",
+   "asks": [
+    "how do I stop an agent",
+    "how do I stop just one subagent",
+    "what is the little pet running on the chat box",
+    "how do I play the jump game"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "shell-summary",
+   "path": "shell",
+   "title": "Navigating Watchman",
+   "asks": [
+    "explain watchman layout",
+    "how is watchman organized",
+    "what are the sidebars",
+    "how do I get around watchman"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "shell-project-rail",
+   "path": "shell",
+   "title": "Project rail, sections, and groups",
+   "asks": [
+    "how does the left rail work",
+    "how do I reorder projects agents and companies",
+    "fold the menu",
+    "create a project group",
+    "open or start a project"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "shell-titlebar-footer",
+   "path": "shell",
+   "title": "Multi-pane tabs and usage footer",
+   "asks": [
+    "how do split panes work",
+    "what is the bottom bar",
+    "what are the provider usage chips",
+    "how do I switch accounts from the footer"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "sessions-summary",
+   "path": "sessions",
+   "title": "Project sessions and transcript",
+   "asks": [
+    "explain this page",
+    "how do project sessions work",
+    "explain the session view",
+    "what can I do in a coding session"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "sessions-sidebar-folders",
+   "path": "sessions",
+   "title": "Session list, folders, reminders, and worktrees",
+   "asks": [
+    "how do session folders work",
+    "how do I set a reminder on a session",
+    "what is the worktrees section in sidebar",
+    "filter sessions"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "sessions-review-diffs",
+   "path": "sessions",
+   "title": "Review card, Undo checkpoint, and Keep",
+   "asks": [
+    "what is the review card after a turn",
+    "how does undo work",
+    "what does keep do",
+    "how do I review changes"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "sessions-second-opinion-handoff",
+   "path": "sessions",
+   "title": "Second Opinion and Handoff",
+   "asks": [
+    "what is second opinion",
+    "how does handoff work",
+    "switch agent mid session",
+    "ask another model to review"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "sessions-outline-arcade",
+   "path": "sessions",
+   "title": "Prompt Outline and empty session games",
+   "asks": [
+    "what are the bars on the right side of the transcript",
+    "what are the games on an empty session",
+    "pop out game window"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "chat-summary",
+   "path": "chat",
+   "title": "Chat page overview",
+   "asks": [
+    "explain this page",
+    "how does the chat page work",
+    "what are chat workspaces",
+    "difference between chat page and project sessions"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "chat-workspaces",
+   "path": "chat",
+   "title": "Personal and Group chat workspaces",
+   "asks": [
+    "what is personal dropdown in chat",
+    "how do chat groups work",
+    "separate memory for office and family"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "chat-targets",
+   "path": "chat",
+   "title": "Talking to Assistant, Team, or Proxy",
+   "asks": [
+    "how does team chat work",
+    "how do I talk to a proxy",
+    "what is talk to in chat",
+    "crew chat"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "spaces-summary",
+   "path": "spaces",
+   "title": "Spaces: Agents and Companies",
+   "asks": [
+    "explain this page",
+    "what are agents and companies in the rail",
+    "how do spaces work",
+    "company departments memory"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "inbox-summary",
+   "path": "inbox",
+   "title": "Inbox overview",
+   "asks": [
+    "explain this page",
+    "how does inbox work",
+    "what sources does inbox support",
+    "how do I start a session from an issue"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "inbox-pr-and-ci",
+   "path": "inbox",
+   "title": "PR diffs, CI checks, and Check Repair",
+   "asks": [
+    "how do I fix failing ci checks from inbox",
+    "review pull request code in inbox",
+    "merge pull request in watchman"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "automations-summary",
+   "path": "automations",
+   "title": "Automations overview",
+   "asks": [
+    "explain this page",
+    "how do automations work",
+    "what is proxy auditor and background jobs",
+    "set up an automation"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "automations-proxy",
+   "path": "automations",
+   "title": "Proxy automation",
+   "asks": [
+    "what does proxy do in automations",
+    "how do I configure proxy",
+    "proxy brief and decision mode"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "automations-auditor",
+   "path": "automations",
+   "title": "Auditor automation",
+   "asks": [
+    "what does auditor do in automations",
+    "how does code auditing work",
+    "automatic code review"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "memory-summary",
+   "path": "memory",
+   "title": "Memory page overview",
+   "asks": [
+    "explain this page",
+    "how does the memory page work",
+    "what is in watchman memory",
+    "inspect agent memory"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "memory-graph",
+   "path": "memory",
+   "title": "Interactive Memory Graph",
+   "asks": [
+    "how does the memory graph work",
+    "what do the colors mean in memory graph",
+    "move a conversation to another space"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "memory-topics",
+   "path": "memory",
+   "title": "Topics and merge undo",
+   "asks": [
+    "how do topics work in memory",
+    "undo a topic merge",
+    "where are lessons and handoffs stored"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "memory-tool-records",
+   "path": "memory",
+   "title": "Tool records: Recent and Solved",
+   "asks": [
+    "what are tool records",
+    "what does solved mean in memory",
+    "deterministic tool calls"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "network-summary",
+   "path": "network",
+   "title": "Network: team topology",
+   "asks": [
+    "explain this page",
+    "what is the network page",
+    "how do I see team devices on the globe",
+    "p2p peers map"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "notes-summary",
+   "path": "notes",
+   "title": "Notes notebook",
+   "asks": [
+    "explain this page",
+    "how do notes work",
+    "how do I save a note and send it to chat",
+    "dictate into a note"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "search-summary",
+   "path": "search",
+   "title": "Global Search and Command Palette",
+   "asks": [
+    "explain this page",
+    "how does search work",
+    "how do I open command palette",
+    "search across conversations and files"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "workspace-tools-summary",
+   "path": "workspace-tools",
+   "title": "Integrated workspace tools",
+   "asks": [
+    "what workspace tools are built into watchman",
+    "explain explorer git browser terminal and whiteboard"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "tool-files-editor",
+   "path": "workspace-tools",
+   "title": "File Explorer and Code Editor",
+   "asks": [
+    "how does the file explorer work",
+    "drag files from explorer to chat",
+    "inline git diff in editor",
+    "add code selection to chat"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "tool-source-control",
+   "path": "workspace-tools",
+   "title": "Source Control and Git history",
+   "asks": [
+    "how does git source control work",
+    "generate commit message with ai",
+    "commit push and create pr",
+    "git history graph"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "tool-watchman-browser",
+   "path": "workspace-tools",
+   "title": "Watchman Browser and Pick element",
+   "asks": [
+    "how does watchman browser work",
+    "how do I screenshot a web page to chat",
+    "what is pick element",
+    "test mobile layout in browser"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "tool-terminal",
+   "path": "workspace-tools",
+   "title": "Dockable Terminal and Agent Terminal",
+   "asks": [
+    "how does the terminal dock work",
+    "move terminal to left right top bottom",
+    "what is new agent terminal"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "tool-minibar-quickcomposer",
+   "path": "workspace-tools",
+   "title": "Floating MiniBar and Quick Composer",
+   "asks": [
+    "what is the floating minibar",
+    "how does minimize to bar work",
+    "what is quick composer",
+    "approve agents without opening watchman"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "settings-agents-summary",
+   "path": "settings/agents",
+   "title": "Agents settings overview",
+   "asks": [
+    "explain this page",
+    "explain agents settings",
+    "what is in agents settings"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "setting-agent-heartbeat",
+   "path": "settings/agents",
+   "title": "Heartbeat",
+   "asks": [
+    "what is heartbeat in agents settings",
+    "how often does watchman nudge idle agents",
+    "turn off heartbeat"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-agent-memory",
+   "path": "settings/agents",
+   "title": "Agents running now and free memory",
+   "asks": [
+    "how much ram are my agents using",
+    "check machine free memory in settings"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-subagent-limit",
+   "path": "settings/agents",
+   "title": "Sub-agents at once",
+   "asks": [
+    "limit parallel subagents",
+    "how many subagents can run at once",
+    "subagent limit setting"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-cache-expiry",
+   "path": "settings/agents",
+   "title": "Before the cache expires",
+   "asks": [
+    "what is before the cache expires setting",
+    "handoff and clear vs compact vs off",
+    "prompt cache expiry action"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-roadmap-and-questions",
+   "path": "settings/agents",
+   "title": "Roadmap continuation and popup questions",
+   "asks": [
+    "what is roadmap continuation",
+    "what are agent questions as popup cards",
+    "keep agent questions inline"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-orchestrator-roles",
+   "path": "settings/agents",
+   "title": "Orchestrator roles",
+   "asks": [
+    "how do orchestrator roles work",
+    "set planner builder and code reader models",
+    "mix claude and codex in orchestrator"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-model-table",
+   "path": "settings/agents",
+   "title": "Model prices and scores",
+   "asks": [
+    "what is model prices and scores",
+    "how does orchestrator pick the cheapest model",
+    "override model price or score"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-job-models",
+   "path": "settings/agents",
+   "title": "Job models",
+   "asks": [
+    "what are job models",
+    "change model for commit messages and titles",
+    "change model for auditor insi and proxy"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-subagents-and-btw",
+   "path": "settings/agents",
+   "title": "Subagents and Side questions per CLI",
+   "asks": [
+    "turn off subagents on claude or codex",
+    "change subagent model and effort",
+    "change model for slash btw side questions"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-auto-worktree-and-coverage",
+   "path": "settings/agents",
+   "title": "Automatic worktrees and coverage",
+   "asks": [
+    "what does a second agent gets its own worktree do",
+    "what is every agent coverage section"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "settings-chat-summary",
+   "path": "settings/chat",
+   "title": "Chat settings overview",
+   "asks": [
+    "explain this page",
+    "explain chat settings",
+    "what is in chat settings"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "setting-transcript-prefs",
+   "path": "settings/chat",
+   "title": "Transcript layout, Anchor, and Smooth reveal",
+   "asks": [
+    "change transcript layout full width vs chat bubbles",
+    "what is anchor prompts to top",
+    "what is smooth text reveal"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-attachments-and-links",
+   "path": "settings/chat",
+   "title": "Read attachments locally and Open links",
+   "asks": [
+    "what does read attachments on this computer do",
+    "save tokens on pdf and screenshots",
+    "open links in watchman browser vs system browser"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-chat-tools",
+   "path": "settings/chat",
+   "title": "Chat tools",
+   "asks": [
+    "what does let the agent use its own tools do",
+    "what is use incord tools"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-composer-prefs",
+   "path": "settings/chat",
+   "title": "Follow-up behavior and Model controls",
+   "asks": [
+    "change follow up behavior queue vs steer",
+    "what is model controls menu vs beside"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-editor-and-diff",
+   "path": "settings/chat",
+   "title": "Format on save and Diff view",
+   "asks": [
+    "turn off prettier format on save",
+    "editor vs unified diff view"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-chat-extras",
+   "path": "settings/chat",
+   "title": "Mascot, MiniBar pet, and Arcade games",
+   "asks": [
+    "turn off composer mascot",
+    "hide pet on minimized bar",
+    "hide minibar eye button or drag handle",
+    "turn off pacman and snake games"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-browser-auto-snapshot",
+   "path": "settings/chat",
+   "title": "Browser auto snapshot after UI changes",
+   "asks": [
+    "what is auto snapshot after ui changes",
+    "ui file kinds setting",
+    "dev server address for browser eval"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-session-capture",
+   "path": "settings/chat",
+   "title": "Session log capture and retention",
+   "asks": [
+    "what is send the full session log to memory",
+    "keep the log in watchman for days",
+    "session capture retention"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "settings-research-summary",
+   "path": "settings/research",
+   "title": "Research settings overview",
+   "asks": [
+    "explain this page",
+    "explain research settings",
+    "how do I configure web and community research"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "setting-research-model",
+   "path": "settings/research",
+   "title": "Research model and effort",
+   "asks": [
+    "change research model",
+    "which model plans research searches"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-research-sources-accounts",
+   "path": "settings/research",
+   "title": "Community sources and Accounts",
+   "asks": [
+    "turn off reddit or youtube in research",
+    "enable x in research",
+    "research accounts connectors"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-research-web-search-and-keys",
+   "path": "settings/research",
+   "title": "Web search provider and Research keys",
+   "asks": [
+    "use perplexity exa brave tavily google search in research",
+    "allow paid use beyond free quota",
+    "semantic scholar and openalex api keys"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-research-reach",
+   "path": "settings/research",
+   "title": "Time window and Depth",
+   "asks": [
+    "change research time window days",
+    "quick vs standard vs deep research depth"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "settings-voice-summary",
+   "path": "settings/voice",
+   "title": "Voice settings overview",
+   "asks": [
+    "explain this page",
+    "explain voice settings",
+    "configure dictation read aloud and voice avatar"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "setting-voice-dictation-and-teach",
+   "path": "settings/voice",
+   "title": "Dictation, auto-send, and Teach your voice",
+   "asks": [
+    "change dictation language",
+    "turn off say send or go",
+    "auto send after pause seconds",
+    "teach watchman my accent"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-voice-replies",
+   "path": "settings/voice",
+   "title": "Read replies aloud, Speaker, and Voice",
+   "asks": [
+    "make watchman read replies aloud",
+    "change incord voice vs system voice",
+    "test reply voice"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-voice-avatar",
+   "path": "settings/voice",
+   "title": "Voice avatar: Blob vs VRoid and gallery",
+   "asks": [
+    "change voice avatar from vroid to blob",
+    "resize voice character",
+    "load custom vrm file",
+    "download more characters",
+    "sounds with animations"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "settings-local-models-summary",
+   "path": "settings/local-models",
+   "title": "Local models on this computer",
+   "asks": [
+    "explain this page",
+    "explain local models settings",
+    "speech to text fast vs small vs both",
+    "restart engine after model change"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "settings-providers-summary",
+   "path": "settings/providers",
+   "title": "Providers overview",
+   "asks": [
+    "explain this page",
+    "explain providers settings",
+    "add multiple claude or codex accounts",
+    "set default model per project",
+    "incord mod vs settings hooks"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "setting-provider-accounts",
+   "path": "settings/providers",
+   "title": "Provider accounts and Usage display",
+   "asks": [
+    "add a second claude or codex account",
+    "switch subscription vs api key account",
+    "show remaining usage",
+    "mask account emails"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-agent-clis-and-keys",
+   "path": "settings/providers",
+   "title": "Agent CLIs, binary paths, and API keys",
+   "asks": [
+    "change default provider or model",
+    "set different default model for one project",
+    "custom cli binary path",
+    "hide a provider from model picker",
+    "api keys for incode fx grok"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-claude-delivery-and-hooks",
+   "path": "settings/providers",
+   "title": "How agents reach Incord and Claude hooks",
+   "asks": [
+    "what is how agents reach incord",
+    "difference between incord mod and settings hooks",
+    "turn off claude code hooks"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "settings-skills-summary",
+   "path": "settings/skills",
+   "title": "Skills management",
+   "asks": [
+    "explain this page",
+    "explain skills settings",
+    "how do I create or edit a skill",
+    "what is this project's kinds of work"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "settings-plugins-summary",
+   "path": "settings/plugins",
+   "title": "Plugins, Sign-in, and MCP sources",
+   "asks": [
+    "explain this page",
+    "explain plugins settings",
+    "install claude code plugins",
+    "plugin sign in oauth or api key",
+    "what are mcp sources"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "settings-guards-summary",
+   "path": "settings/guards",
+   "title": "Guards: Autopilot and safety checks",
+   "asks": [
+    "explain this page",
+    "explain guards settings",
+    "what is autopilot in guards",
+    "strict vs allow always",
+    "what is allow next once"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "settings-rules-summary",
+   "path": "settings/rules",
+   "title": "Rules and Rule tester",
+   "asks": [
+    "explain this page",
+    "explain rules settings",
+    "add or edit a global rule",
+    "always vs pinned vs when relevant",
+    "test which rules fire"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "settings-general-summary",
+   "path": "settings/general",
+   "title": "General settings overview",
+   "asks": [
+    "explain this page",
+    "explain general settings",
+    "what is in general settings"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "setting-font-size",
+   "path": "settings/general",
+   "title": "Font size",
+   "asks": [
+    "how do I change font size",
+    "make text bigger or smaller",
+    "font size setting"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-sounds",
+   "path": "settings/general",
+   "title": "Sounds",
+   "asks": [
+    "what does sounds setting do",
+    "turn off chime sounds",
+    "mute watchman sounds"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-notifications",
+   "path": "settings/general",
+   "title": "Notifications",
+   "asks": [
+    "what does notifications setting do",
+    "desktop alerts when agent finishes",
+    "notifications blocked"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-spoken-notifications",
+   "path": "settings/general",
+   "title": "Spoken notifications",
+   "asks": [
+    "what are spoken notifications",
+    "read notifications aloud",
+    "voice alerts for approvals"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-notification-voice",
+   "path": "settings/general",
+   "title": "Notification voice",
+   "asks": [
+    "how do I change notification voice",
+    "incord voice vs computer voices for alerts",
+    "test notification voice"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-file-tabs",
+   "path": "settings/general",
+   "title": "File tabs",
+   "asks": [
+    "what is beside chat vs top bar for file tabs",
+    "where do opened files appear"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-tab-animations",
+   "path": "settings/general",
+   "title": "Tab animations",
+   "asks": [
+    "what does tab animations do",
+    "make tabs open faster",
+    "instant tab switching"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-notes",
+   "path": "settings/general",
+   "title": "Notes toggle",
+   "asks": [
+    "how do I hide or show notes",
+    "turn off watchman notes"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-autosave",
+   "path": "settings/general",
+   "title": "Autosave",
+   "asks": [
+    "does watchman autosave files",
+    "turn on autosave in editor"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-quick-composer",
+   "path": "settings/general",
+   "title": "Quick composer (macOS)",
+   "asks": [
+    "what is quick composer setting",
+    "global shortcut floating prompt on mac"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-working-agents",
+   "path": "settings/general",
+   "title": "Working agents card",
+   "asks": [
+    "what is working agents setting",
+    "card showing running sessions on rail"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-autostart",
+   "path": "settings/general",
+   "title": "Start with your computer",
+   "asks": [
+    "launch watchman at login",
+    "start watchman automatically on boot"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-close-to-tray",
+   "path": "settings/general",
+   "title": "Close to tray (Windows)",
+   "asks": [
+    "what does close to tray do",
+    "keep agents running when closing window on windows"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-minimize-to-bar",
+   "path": "settings/general",
+   "title": "Minimize to a floating bar",
+   "asks": [
+    "what does minimize to a floating bar do",
+    "floating widget when minimizing watchman"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-update-about",
+   "path": "settings/general",
+   "title": "Version, updates, and What's new",
+   "asks": [
+    "how do I update watchman",
+    "what version am I running",
+    "open what's new changelog"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "settings-profile-summary",
+   "path": "settings/profile",
+   "title": "Profile settings overview",
+   "asks": [
+    "explain this page",
+    "explain profile settings",
+    "what does profile do",
+    "why should I fill out my profile"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "setting-profile-voice-fill",
+   "path": "settings/profile",
+   "title": "Tell me about yourself voice fill",
+   "asks": [
+    "what does tell me about yourself button do",
+    "dictate my profile"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "settings-dna-summary",
+   "path": "settings/dna",
+   "title": "DNA: User and Agent helix",
+   "asks": [
+    "explain this page",
+    "what is dna in settings",
+    "explain user dna and agent dna",
+    "what is the 3d helix"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "setting-dna-user",
+   "path": "settings/dna",
+   "title": "User DNA groups and fields",
+   "asks": [
+    "what fields are in user dna",
+    "how does user dna get filled",
+    "29 fields in user dna"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-dna-agent",
+   "path": "settings/dna",
+   "title": "Agent DNA",
+   "asks": [
+    "what is agent dna",
+    "how do I view an agent's strengths and mistakes"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "settings-appearance-summary",
+   "path": "settings/appearance",
+   "title": "Appearance settings overview",
+   "asks": [
+    "explain this page",
+    "explain appearance settings",
+    "how do I customize watchman look and theme",
+    "restore default appearance"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "setting-theme-accent-pet-dots",
+   "path": "settings/appearance",
+   "title": "Theme, Accent color, Pet, and Background dots",
+   "asks": [
+    "change dark or light theme",
+    "change accent color",
+    "choose a pet mascot",
+    "what are background dots"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-color-tint",
+   "path": "settings/appearance",
+   "title": "Hue, Saturation, and Dark-mode lightness",
+   "asks": [
+    "what do hue and saturation do",
+    "make dark mode true black",
+    "dark mode lightness slider"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-translucency",
+   "path": "settings/appearance",
+   "title": "Translucency, blur, and Main pane glass",
+   "asks": [
+    "how does window glass work",
+    "change sidebar opacity",
+    "blur radius setting",
+    "what is main pane glass"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-chat-background",
+   "path": "settings/appearance",
+   "title": "Chat background wallpaper and visibility",
+   "asks": [
+    "how do I add a chat background image",
+    "background effect gradient blur",
+    "empty chat visibility vs session visibility"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-appearance-layout",
+   "path": "settings/appearance",
+   "title": "Collapsed rail, Interface scale, and excluded files",
+   "asks": [
+    "what is collapsed project rail icon rail vs hidden",
+    "zoom watchman interface scale",
+    "show gitignored files in explorer"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "settings-keybindings-summary",
+   "path": "settings/keybindings",
+   "title": "Keybindings and custom shortcuts",
+   "asks": [
+    "explain this page",
+    "how do I change keyboard shortcuts",
+    "disable a shortcut",
+    "reset keybindings",
+    "filter shortcuts"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "settings-phones-summary",
+   "path": "settings/phones",
+   "title": "Phones and devices overview",
+   "asks": [
+    "explain this page",
+    "how do I connect my phone to watchman",
+    "away from home vs wifi lan",
+    "what is cloud box",
+    "revoke a phone"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "setting-phones-away-and-cloud",
+   "path": "settings/phones",
+   "title": "Away from home relay and Cloud box",
+   "asks": [
+    "how does away from home work",
+    "pair phone with qr code",
+    "full access vs read only phone",
+    "create my cloud box"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-phones-lan",
+   "path": "settings/phones",
+   "title": "Local Wi-Fi Phone access and LAN Devices",
+   "asks": [
+    "connect phone on local wifi",
+    "change phone access port",
+    "add device token",
+    "revoke a device"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "settings-permissions-summary",
+   "path": "settings/permissions",
+   "title": "System Permissions",
+   "asks": [
+    "explain this page",
+    "what permissions does watchman need",
+    "enable microphone accessibility screen recording automation",
+    "why relaunch after screen recording"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "settings-account-summary",
+   "path": "settings/account",
+   "title": "Account, Cloud sync, and Memory engine",
+   "asks": [
+    "explain this page",
+    "explain account settings",
+    "turn on cloud sync",
+    "connect other ai apps mcp url",
+    "repair memory engine",
+    "embedding model local vs api"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "setting-account-cloud-and-keys",
+   "path": "settings/account",
+   "title": "Memory server, Cloud sync, and API keys",
+   "asks": [
+    "use my own memory server",
+    "stop cloud sync",
+    "create incord api key"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-account-engine-and-embed",
+   "path": "settings/account",
+   "title": "MCP URL, engine repair, and embeddings",
+   "asks": [
+    "how do I connect another app to incord memory",
+    "repair local memory engine",
+    "slow down background embedding pace"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "settings-services-summary",
+   "path": "settings/services",
+   "title": "Services live map",
+   "asks": [
+    "explain this page",
+    "explain services settings",
+    "what do the moving lines mean in services",
+    "install missing git or claude cli"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "settings-project-sites-summary",
+   "path": "settings/project-sites",
+   "title": "Project sites and phone preview",
+   "asks": [
+    "explain this page",
+    "explain project sites settings",
+    "open local website on my phone wifi qr code",
+    "restart it for my phone"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "settings-project-secrets-summary",
+   "path": "settings/project-secrets",
+   "title": "Project Secrets vault",
+   "asks": [
+    "explain this page",
+    "explain secrets settings",
+    "how do project secrets work",
+    "can agents see my api keys in secrets"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "settings-connectors-summary",
+   "path": "settings/connectors",
+   "title": "Connectors and Email for agents",
+   "asks": [
+    "explain this page",
+    "explain connectors settings",
+    "connect database email github x linkedin to watchman",
+    "email for agents mail tm and mailpit"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "setting-connectors-agent-mail",
+   "path": "settings/connectors",
+   "title": "Agent mail addresses and permissions",
+   "asks": [
+    "how does email for agents work",
+    "set agent mail addresses and permissions",
+    "can agents reply to my emails"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "settings-companies-summary",
+   "path": "settings/companies",
+   "title": "Companies and Departments",
+   "asks": [
+    "explain this page",
+    "explain companies settings",
+    "create a company and department",
+    "sync connectors to a department"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "settings-team-summary",
+   "path": "settings/team",
+   "title": "Team sharing and Owner key",
+   "asks": [
+    "explain this page",
+    "explain team settings",
+    "create or join a team",
+    "how does p2p team sync work",
+    "what is my owner key"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "setting-team-detail-and-merge",
+   "path": "settings/team",
+   "title": "Team invites, key scopes, and code merges",
+   "asks": [
+    "invite teammate to team",
+    "toggle team memory vs crew chat",
+    "merge approval just me vs all members",
+    "remove a team device"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "settings-inbox-summary",
+   "path": "settings/inbox",
+   "title": "Inbox settings overview",
+   "asks": [
+    "explain this page",
+    "explain inbox settings",
+    "mute notifications for a project",
+    "connect github gitlab ado jira linear"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "setting-inbox-notifications",
+   "path": "settings/inbox",
+   "title": "Project notifications and mute controls",
+   "asks": [
+    "mute one project notifications",
+    "choose which notifications a project plays",
+    "bulk mute projects"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "setting-inbox-connections",
+   "path": "settings/inbox",
+   "title": "GitHub, GitLab, ADO, Jira, and Linear",
+   "asks": [
+    "connect github cli",
+    "connect gitlab token",
+    "connect azure devops pat",
+    "connect jira cloud projects",
+    "connect linear teams"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "settings-worktrees-summary",
+   "path": "settings/worktrees",
+   "title": "Worktrees settings and cleanup",
+   "asks": [
+    "explain this page",
+    "explain worktrees settings",
+    "remove finished worktrees toggle",
+    "create or delete a worktree"
+   ],
+   "kind": "page"
+  },
+  {
+   "id": "settings-archive-summary",
+   "path": "settings/archive",
+   "title": "Archive: projects and conversations",
+   "asks": [
+    "explain this page",
+    "explain archive settings",
+    "restore an archived project",
+    "show archived in sidebar",
+    "unarchive or delete old chats"
+   ],
+   "kind": "page"
+  }
+ ]
 }

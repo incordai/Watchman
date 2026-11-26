@@ -1,0 +1,21 @@
+{
+ "path": "settings/companies",
+ "topics": [
+  {
+   "id": "settings-companies-summary",
+   "page": true,
+   "title": "Companies and Departments",
+   "say": "Companies lets you organize business memory by company and department. Click New company to enter a unique name, optional comma-separated departments like Sales, Engineering, and Support, and an optional starting connector. Each company gets its own detail card where you can rename or delete the company, add, rename, or delete departments, and attach signed-in connectors from Connectors settings. For each active connector, choose whether it saves to the Whole company or one specific department, pick Live continuous sync or One-time snapshot, trigger Sync now manually, or toggle Memory ingestion on and off.",
+   "asks": [
+    "explain this page",
+    "explain companies settings",
+    "create a company and department",
+    "sync connectors to a department"
+   ],
+   "path": "settings/companies",
+   "file": "settings-companies-summary.mp3",
+   "seconds": 40.4,
+   "hash": "61dbb6cc"
+  }
+ ]
+}

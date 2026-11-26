@@ -3,33 +3,65 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { speak, speechLevel, stopSpeaking } from "../../voice/model/speech";
-import { loadVoicePreferences } from "../../voice/model/voicePreferences";
-import { VOICE_HELP_SPEAKING_EVENT, VOICE_HELP_VOICE, sentenceAt } from "./voiceHelp";
+import { stopSpeaking } from "../../voice/model/speech";
+import {
+  VOICE_HELP_SPEAKING_EVENT,
+  sentenceAt,
+  type PublishedVoiceHelpIndex,
+  type PublishedVoiceHelpPage,
+} from "./voiceHelp";
 
 const CLIP_BASE = "/voice-help";
+const RESUME_TIMEOUT_MS = 80;
 
-type ClipMeta = { file: string; seconds: number; hash: string };
-type ClipIndex = { voice: string; speed: number; clips: Record<string, ClipMeta> };
+let indexPromise: Promise<PublishedVoiceHelpIndex | null> | null = null;
+const pagePromises = new Map<string, Promise<PublishedVoiceHelpPage | null>>();
 
-let clipIndexPromise: Promise<ClipIndex | null> | null = null;
-
-/** Fetches `public/voice-help/index.json` once; returns null cleanly if clips are not pre-generated. */
-export function loadVoiceHelpClipIndex(): Promise<ClipIndex | null> {
-  if (!clipIndexPromise) {
-    clipIndexPromise =
-      typeof fetch === "function"
-        ? fetch(`${CLIP_BASE}/index.json`)
-            .then((res) => (res.ok ? (res.json() as Promise<ClipIndex>) : null))
-            .catch(() => null)
-        : Promise.resolve(null);
+/** Fetches `public/voice-help/index.json` (same schema as incord-website); resets cache on failure so the next click can retry. */
+export function loadVoiceHelpIndex(): Promise<PublishedVoiceHelpIndex | null> {
+  if (!indexPromise) {
+    if (typeof fetch !== "function") return Promise.resolve(null);
+    indexPromise = fetch(`${CLIP_BASE}/index.json`)
+      .then((res) => {
+        if (!res.ok) {
+          indexPromise = null;
+          return null;
+        }
+        return res.json() as Promise<PublishedVoiceHelpIndex>;
+      })
+      .catch(() => {
+        indexPromise = null;
+        return null;
+      });
   }
-  return clipIndexPromise;
+  return indexPromise;
 }
 
-/** Resets cached index (used by unit tests). */
+/** Fetches one page's published JSON (`public/voice-help/pages/<slug>.json`); resets cache on failure. */
+export function loadVoiceHelpPublishedPage(file: string): Promise<PublishedVoiceHelpPage | null> {
+  const existing = pagePromises.get(file);
+  if (existing) return existing;
+  if (typeof fetch !== "function") return Promise.resolve(null);
+  const next = fetch(`${CLIP_BASE}/${file}`)
+    .then((res) => {
+      if (!res.ok) {
+        pagePromises.delete(file);
+        return null;
+      }
+      return res.json() as Promise<PublishedVoiceHelpPage>;
+    })
+    .catch(() => {
+      pagePromises.delete(file);
+      return null;
+    });
+  pagePromises.set(file, next);
+  return next;
+}
+
+/** Resets cached index and page files (used by unit tests). */
 export function resetVoiceHelpClipIndexCache(): void {
-  clipIndexPromise = null;
+  indexPromise = null;
+  pagePromises.clear();
 }
 
 /** Every other unmuted audio/video element currently playing on the page. */
@@ -47,16 +79,33 @@ export type VoiceHelpPlaybackCallbacks = {
   onEnded: () => void;
 };
 
+function isContextRunning(ctx: AudioContext): boolean {
+  return ctx.state === "running";
+}
+
+async function resumeAudioContext(ctx: AudioContext): Promise<boolean> {
+  if (isContextRunning(ctx)) return true;
+  try {
+    await Promise.race([
+      ctx.resume(),
+      new Promise<void>((resolve) => setTimeout(resolve, RESUME_TIMEOUT_MS)),
+    ]);
+  } catch {
+    return false;
+  }
+  return isContextRunning(ctx);
+}
+
 /**
- * Plays a voice-help script via pre-recorded MP3 when available, falling back
- * seamlessly to Watchman's local TTS engine (`speech.ts`), while driving live
- * audio level (`0..1`) and synced sentence captions.
+ * Plays a voice-help script exclusively from pre-recorded local MP3 clips
+ * (`public/voice-help/<id>.mp3`), never running live TTS on the fly, while
+ * driving live audio level (`0..1`) and synced sentence captions.
  */
 export class VoiceHelpPlayer {
   private audio: HTMLAudioElement | null = null;
   private meter: { ctx: AudioContext; analyser: AnalyserNode } | null = null;
   private raf = 0;
-  private mode: "idle" | "mp3" | "tts" = "idle";
+  private mode: "idle" | "mp3" = "idle";
   private paused = false;
   private activeSay = "";
   private activeRun = 0;
@@ -78,7 +127,7 @@ export class VoiceHelpPlayer {
     return this.mode !== "idle" && !this.paused;
   }
 
-  async play(id: string, say: string, gesture: boolean): Promise<void> {
+  async play(id: string, say: string, gesture: boolean, fileOverride?: string): Promise<void> {
     this.stopInternal(false);
     const runId = ++this.activeRun;
     this.activeSay = say;
@@ -92,20 +141,28 @@ export class VoiceHelpPlayer {
       );
     }
     for (const m of othersSounding(this.audio)) m.pause();
+    stopSpeaking();
     this.callbacks.onLine(sentenceAt(say, 0));
 
-    const index = await loadVoiceHelpClipIndex();
+    const index = fileOverride ? null : await loadVoiceHelpIndex();
     if (runId !== this.activeRun) return;
 
-    const clip = index?.clips?.[id];
     const audioEl = this.audio;
-    if (clip && audioEl) {
-      stopSpeaking();
-      const started = await this.playMp3(audioEl, `${CLIP_BASE}/${clip.file}`, runId, gesture);
-      if (started || runId !== this.activeRun) return;
+    if (!audioEl) {
+      this.stopInternal(true);
+      return;
     }
 
-    await this.playLiveTts(say, runId);
+    const sharedKey = id.startsWith("shared-") ? id.slice("shared-".length) : "";
+    const sharedFile =
+      sharedKey && index?.shared && sharedKey in index.shared
+        ? index.shared[sharedKey as keyof typeof index.shared]?.file
+        : undefined;
+    const file = fileOverride ?? sharedFile ?? `${id}.mp3`;
+    const started = await this.playMp3(audioEl, `${CLIP_BASE}/${file}`, runId, gesture);
+    if (!started && runId === this.activeRun) {
+      this.stopInternal(true);
+    }
   }
 
   private async playMp3(
@@ -115,19 +172,31 @@ export class VoiceHelpPlayer {
     gesture: boolean,
   ): Promise<boolean> {
     if (gesture && !this.meter && typeof AudioContext !== "undefined") {
+      let ctx: AudioContext | null = null;
       try {
-        const ctx = new AudioContext();
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 256;
-        ctx.createMediaElementSource(a).connect(analyser);
-        analyser.connect(ctx.destination);
-        this.meter = { ctx, analyser };
+        ctx = new AudioContext();
+        // Only attach createMediaElementSource if the context is actually running;
+        // otherwise it would route the <audio> element into a suspended graph (silent).
+        const running = await resumeAudioContext(ctx);
+        if (runId !== this.activeRun) {
+          void ctx.close().catch(() => undefined);
+          return true;
+        }
+        if (running) {
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 256;
+          ctx.createMediaElementSource(a).connect(analyser);
+          analyser.connect(ctx.destination);
+          this.meter = { ctx, analyser };
+        } else {
+          void ctx.close().catch(() => undefined);
+        }
       } catch {
-        // No analyser available; CSS morph/bob continues cleanly.
+        if (ctx) void ctx.close().catch(() => undefined);
       }
-    }
-    if (this.meter?.ctx.state === "suspended") {
-      void this.meter.ctx.resume().catch(() => undefined);
+    } else if (this.meter?.ctx.state === "suspended") {
+      await resumeAudioContext(this.meter.ctx);
+      if (runId !== this.activeRun) return true;
     }
 
     this.mode = "mp3";
@@ -148,39 +217,12 @@ export class VoiceHelpPlayer {
     return true;
   }
 
-  private async playLiveTts(say: string, runId: number): Promise<void> {
-    this.mode = "tts";
-    this.startLevelLoop();
-    const prefs = loadVoicePreferences();
-    await speak(say, {
-      source: prefs.voiceSource,
-      engineVoice: prefs.engineVoice || VOICE_HELP_VOICE.voice,
-      voiceName: prefs.speechVoice,
-      lang: prefs.language || undefined,
-      systemFallback: true,
-      what: "voice-help",
-      onPart: (part) => {
-        if (runId === this.activeRun) this.callbacks.onLine(part);
-      },
-    });
-    if (runId === this.activeRun && !this.paused) {
-      this.stopLevelLoop();
-      this.mode = "idle";
-      this.callbacks.onLevel(0);
-      this.callbacks.onEnded();
-    }
-  }
-
   pause(): void {
     if (this.mode === "idle" || this.paused) return;
     this.paused = true;
     this.stopLevelLoop();
     this.callbacks.onLevel(0);
-    if (this.mode === "mp3" && this.audio) {
-      this.audio.pause();
-    } else if (this.mode === "tts") {
-      stopSpeaking();
-    }
+    this.audio?.pause();
   }
 
   resume(): void {
@@ -194,15 +236,13 @@ export class VoiceHelpPlayer {
       );
     }
     for (const m of othersSounding(this.audio)) m.pause();
-    if (this.mode === "mp3" && this.audio) {
+    stopSpeaking();
+    if (this.audio) {
       if (this.meter?.ctx.state === "suspended") {
-        void this.meter.ctx.resume().catch(() => undefined);
+        void resumeAudioContext(this.meter.ctx);
       }
       this.startLevelLoop();
       void this.audio.play().catch(() => this.stop());
-    } else if (this.mode === "tts") {
-      const runId = ++this.activeRun;
-      void this.playLiveTts(this.activeSay, runId);
     }
   }
 
@@ -234,8 +274,6 @@ export class VoiceHelpPlayer {
       this.audio.pause();
       this.audio.removeAttribute("src");
       this.audio.load();
-    } else if (wasMode === "tts") {
-      stopSpeaking();
     }
     this.callbacks.onLevel(0);
     if (notifyEnded) this.callbacks.onEnded();
@@ -251,8 +289,6 @@ export class VoiceHelpPlayer {
         let peak = 0;
         for (const v of data) peak = Math.max(peak, Math.abs(v - 128));
         this.callbacks.onLevel(peak / 128);
-      } else if (this.mode === "tts") {
-        this.callbacks.onLevel(speechLevel());
       }
       this.raf = requestAnimationFrame(tick);
     };

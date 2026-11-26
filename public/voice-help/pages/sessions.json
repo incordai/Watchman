@@ -1,0 +1,84 @@
+{
+ "path": "sessions",
+ "topics": [
+  {
+   "id": "sessions-summary",
+   "page": true,
+   "title": "Project sessions and transcript",
+   "say": "A project session is where you collaborate with coding agents inside a repository. The Sessions sidebar on the left lets you filter chats, group them into colored folders, track active worktrees, link GitHub issues, and set reminders. In the main pane, the transcript streams replies, reasoning, tool diffs, subagent runs, plans, and explain decks. After an agent edits files, a review card lets you inspect diffs, undo to a checkpoint, or keep the changes. You can also ask another model for a Second Opinion, hand off the session to another agent with memory intact, or press Slash btw for a quick side question.",
+   "asks": [
+    "explain this page",
+    "how do project sessions work",
+    "explain the session view",
+    "what can I do in a coding session"
+   ],
+   "path": "sessions",
+   "file": "sessions-summary.mp3",
+   "seconds": 39.58,
+   "hash": "8b29252b"
+  },
+  {
+   "id": "sessions-sidebar-folders",
+   "anchor": "sessions-sidebar",
+   "title": "Session list, folders, reminders, and worktrees",
+   "say": "In the Sessions tab of the workspace sidebar, use the search bar and filter menu to narrow conversations by agent, status, or time. Active Git worktrees and running agents appear in the Worktrees section at the top. You can drag sessions into colored Session Folders, rename sessions with F2, pin important ones, link a GitHub issue or pull request, or right-click to set a reminder so Watchman notifies you when it is time to come back.",
+   "asks": [
+    "how do session folders work",
+    "how do I set a reminder on a session",
+    "what is the worktrees section in sidebar",
+    "filter sessions"
+   ],
+   "path": "sessions",
+   "file": "sessions-sidebar-folders.mp3",
+   "seconds": 28,
+   "hash": "9006e286"
+  },
+  {
+   "id": "sessions-review-diffs",
+   "anchor": "session-review",
+   "title": "Review card, Undo checkpoint, and Keep",
+   "say": "Whenever an agent finishes editing files, a Session Review card appears above the chat box showing how many files changed along with added and removed line counts. Click any file to inspect its diff, or click Review to open all changes together. Click Keep to accept the changes and clear the card, or click Undo to roll back the files to the checkpoint taken before the turn, as long as no other session or external editor has modified them since.",
+   "asks": [
+    "what is the review card after a turn",
+    "how does undo work",
+    "what does keep do",
+    "how do I review changes"
+   ],
+   "path": "sessions",
+   "file": "sessions-review-diffs.mp3",
+   "seconds": 28.08,
+   "hash": "fde6ccc1"
+  },
+  {
+   "id": "sessions-second-opinion-handoff",
+   "anchor": "session-handoff",
+   "title": "Second Opinion and Handoff",
+   "say": "Every completed turn offers two powerful transfer tools. Second Opinion sends the current context to a different provider, model, and effort level for an independent review without changing your main agent. Handoff transfers the entire conversation to another AI harness, packing a clean Incord memory summary so the new agent picks up right where the previous one stopped without re-reading the whole history.",
+   "asks": [
+    "what is second opinion",
+    "how does handoff work",
+    "switch agent mid session",
+    "ask another model to review"
+   ],
+   "path": "sessions",
+   "file": "sessions-second-opinion-handoff.mp3",
+   "seconds": 26.93,
+   "hash": "3bc6293f"
+  },
+  {
+   "id": "sessions-outline-arcade",
+   "anchor": "session-extras",
+   "title": "Prompt Outline and empty session games",
+   "say": "On wide panes with two or more prompts, a vertical Prompt Outline minimap appears along the right edge; hover any bar to preview that prompt and reply, or click to jump straight there. When a session is still empty, Watchman displays five interactive pixel-grid arcade games in the background — Pac-Man, Snake, Chess, Falling Blocks, and Code Puzzle — which you can take over to play, customize with color palettes, pop out into their own game window, or turn off anytime in Chat settings.",
+   "asks": [
+    "what are the bars on the right side of the transcript",
+    "what are the games on an empty session",
+    "pop out game window"
+   ],
+   "path": "sessions",
+   "file": "sessions-outline-arcade.mp3",
+   "seconds": 29.33,
+   "hash": "af3202c3"
+  }
+ ]
+}

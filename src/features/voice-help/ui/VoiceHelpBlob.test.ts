@@ -9,24 +9,26 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const speakMock = vi.fn(async (_text: string, opts?: { onPart?: (part: string, i: number) => void }) => {
-  opts?.onPart?.(_text, 0);
-  await new Promise<void>(() => undefined);
-});
+const speakMock = vi.fn(async () => undefined);
 const stopSpeakingMock = vi.fn();
 
 vi.mock("../../voice/model/speech", () => ({
-  speak: (...args: Parameters<typeof speakMock>) => speakMock(...args),
+  speak: (...args: unknown[]) => speakMock(...args),
   stopSpeaking: () => stopSpeakingMock(),
   speechLevel: () => 0.4,
 }));
 
 import { resetVoiceHelpClipIndexCache } from "../model/voiceHelpAudio";
+import { VOICE_HELP_ENTRIES, getVoiceHelpPageEntries } from "../model/voiceHelpCatalog";
 import { VoiceHelpBlob } from "./VoiceHelpBlob";
 
 describe("VoiceHelpBlob", () => {
   let host: HTMLDivElement;
   let root: Root;
+  let playSpy: ReturnType<typeof vi.spyOn>;
+  let pauseSpy: ReturnType<typeof vi.spyOn>;
+  let loadSpy: ReturnType<typeof vi.spyOn>;
+  let playedSrcs: string[];
 
   beforeEach(() => {
     host = document.createElement("div");
@@ -35,15 +37,55 @@ describe("VoiceHelpBlob", () => {
     resetVoiceHelpClipIndexCache();
     speakMock.mockClear();
     stopSpeakingMock.mockClear();
+    playedSrcs = [];
+    playSpy = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(function (
+      this: HTMLMediaElement,
+    ) {
+      playedSrcs.push(this.getAttribute("src") ?? this.src);
+      return Promise.resolve();
+    });
+    pauseSpy = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+    loadSpy = vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined);
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => ({ ok: false, status: 404 })),
+      vi.fn(async (input: string) => {
+        if (String(input).endsWith("/index.json")) {
+          return {
+            ok: true,
+            json: async () => ({
+              voice: "af_heart",
+              speed: 0.92,
+              shared: {
+                offer: { say: "Offer", file: "shared-offer.mp3", seconds: 2.7, hash: "1" },
+                hello: { say: "Hello", file: "shared-hello.mp3", seconds: 10.1, hash: "2" },
+                noMatch: { say: "No match", file: "shared-noMatch.mp3", seconds: 7.5, hash: "3" },
+              },
+              pages: [
+                { path: "composer", file: "pages/composer.json" },
+                { path: "settings/agents", file: "pages/settings-agents.json" },
+                { path: "settings/voice", file: "pages/settings-voice.json" },
+              ],
+              asks: VOICE_HELP_ENTRIES.map((e) => ({
+                id: e.id,
+                path: e.path,
+                title: e.title,
+                asks: e.asks,
+                kind: e.kind,
+              })),
+            }),
+          };
+        }
+        return { ok: false, status: 404 };
+      }),
     );
   });
 
   afterEach(() => {
     act(() => root.unmount());
     host.remove();
+    playSpy.mockRestore();
+    pauseSpy.mockRestore();
+    loadSpy.mockRestore();
     vi.unstubAllGlobals();
   });
 
@@ -60,7 +102,7 @@ describe("VoiceHelpBlob", () => {
     expect(orb?.querySelector(".vh-mouth")).not.toBeNull();
   });
 
-  it("opens help window on top of the blob and plays topics + choices menu", async () => {
+  it("shows every topic on the page silently, keeps the list visible while playing MP3, and never runs live TTS", async () => {
     act(() => {
       root.render(createElement(VoiceHelpBlob, { pageId: "composer", variant: "composer" }));
     });
@@ -84,12 +126,37 @@ describe("VoiceHelpBlob", () => {
       blobBtn!.click();
     });
 
+    // Opening the panel shows all topics without auto-speaking.
+    expect(playSpy).not.toHaveBeenCalled();
+    expect(speakMock).not.toHaveBeenCalled();
+
     const win = document.body.querySelector<HTMLElement>("[data-voice-help-window]");
     expect(win).not.toBeNull();
     expect(win?.getAttribute("data-popover-side")).toBe("top");
-    expect(win?.textContent).toContain("Explain this page");
-    expect(win?.textContent).toContain("Message types and the plus menu");
 
+    const pageTopics = getVoiceHelpPageEntries("composer");
+    const pageList = win!.querySelector('[data-voice-help-list="page"]');
+    expect(pageList).not.toBeNull();
+    for (const topic of pageTopics) {
+      expect(pageList?.textContent).toContain(topic.page ? "Explain this page" : topic.title);
+    }
+
+    // Clicking a normal topic plays its pre-recorded MP3 and keeps the full page list visible.
+    const cacheBtn = [...pageList!.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Prompt cache dot (red / blue)"),
+    );
+    expect(cacheBtn).toBeDefined();
+    await act(async () => {
+      cacheBtn!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(speakMock).not.toHaveBeenCalled();
+    expect(playedSrcs).toContain("/voice-help/composer-cache-dot.mp3");
+    expect(win?.querySelector('[data-voice-help-list="page"]')).not.toBeNull();
+
+    // Clicking a topic with choices opens its sub-list while playing its recorded MP3.
     const modeBtn = [...win!.querySelectorAll("button")].find((b) =>
       b.textContent?.includes("Message types and the plus menu"),
     );
@@ -97,15 +164,17 @@ describe("VoiceHelpBlob", () => {
     await act(async () => {
       modeBtn!.click();
       await Promise.resolve();
+      await Promise.resolve();
     });
 
-    expect(speakMock).toHaveBeenCalledTimes(1);
+    expect(speakMock).not.toHaveBeenCalled();
+    expect(playedSrcs).toContain("/voice-help/composer-message-types.mp3");
     expect(win?.textContent).toContain("Orchestrator mode and process");
     expect(win?.textContent).toContain("Plan mode");
     expect(win?.textContent).toContain("Operator mode");
   });
 
-  it("matches typed questions offline and navigates to settings when requested", async () => {
+  it("can switch to All topics list and navigate to settings from matched answers", async () => {
     const onNavigateSetting = vi.fn();
     act(() => {
       root.render(
@@ -122,6 +191,20 @@ describe("VoiceHelpBlob", () => {
     });
 
     const win = document.body.querySelector<HTMLElement>("[data-voice-help-window]")!;
+    const allTab = [...win.querySelectorAll('[role="tab"]')].find((b) =>
+      b.textContent?.includes(`All (${VOICE_HELP_ENTRIES.length})`),
+    ) as HTMLButtonElement | undefined;
+    expect(allTab).toBeDefined();
+    act(() => {
+      allTab!.click();
+    });
+
+    const allList = win.querySelector('[data-voice-help-list="all"]');
+    expect(allList).not.toBeNull();
+    expect(allList?.textContent).toContain("Chat Input Box");
+    expect(allList?.textContent).toContain("Settings: Agents");
+    expect(allList?.textContent).toContain("Heartbeat");
+
     const input = win.querySelector<HTMLInputElement>("input")!;
     const form = win.querySelector<HTMLFormElement>("form")!;
 
@@ -133,9 +216,11 @@ describe("VoiceHelpBlob", () => {
     await act(async () => {
       form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
       await Promise.resolve();
+      await Promise.resolve();
     });
 
-    expect(speakMock).toHaveBeenCalled();
+    expect(speakMock).not.toHaveBeenCalled();
+    expect(playedSrcs).toContain("/voice-help/setting-agent-heartbeat.mp3");
     expect(win.textContent).toContain("Heartbeat");
 
     const goBtn = [...win.querySelectorAll("button")].find((b) =>
@@ -148,7 +233,7 @@ describe("VoiceHelpBlob", () => {
     expect(onNavigateSetting).toHaveBeenCalledWith("agents", "agent-heartbeat");
   });
 
-  it("plays page summary when mouth button is clicked and toggles pause/resume", async () => {
+  it("plays pre-recorded page summary when mouth button is clicked and toggles pause/resume", async () => {
     act(() => {
       root.render(createElement(VoiceHelpBlob, { pageId: "settings/voice", variant: "floating" }));
     });
@@ -156,14 +241,16 @@ describe("VoiceHelpBlob", () => {
     await act(async () => {
       mouth.click();
       await Promise.resolve();
+      await Promise.resolve();
     });
     expect(mouth.getAttribute("aria-pressed")).toBe("true");
-    expect(speakMock).toHaveBeenCalledTimes(1);
+    expect(speakMock).not.toHaveBeenCalled();
+    expect(playedSrcs).toContain("/voice-help/settings-voice-summary.mp3");
 
     act(() => {
       mouth.click();
     });
     expect(mouth.getAttribute("aria-pressed")).toBe("false");
-    expect(stopSpeakingMock).toHaveBeenCalled();
+    expect(pauseSpy).toHaveBeenCalled();
   });
 });

@@ -1,0 +1,54 @@
+{
+ "path": "settings/phones",
+ "topics": [
+  {
+   "id": "settings-phones-summary",
+   "page": true,
+   "title": "Phones and devices overview",
+   "say": "Phones and devices lets you drive Watchman from your phone or tablet. Away from home pairs your phone over an end-to-end encrypted Incord relay so you can control this computer from anywhere; choose Full or Read only default access, click Pair a phone to scan a one-time QR code, and approve or remove paired phones below. Cloud box creates and pairs your own remote Incord cloud machine so your agents and memory stay online even when your laptop is off. Phone access and Devices below let phones on the same Wi-Fi connect directly over local HTTP using a custom port and one-time device tokens that you can revoke anytime.",
+   "asks": [
+    "explain this page",
+    "how do I connect my phone to watchman",
+    "away from home vs wifi lan",
+    "what is cloud box",
+    "revoke a phone"
+   ],
+   "path": "settings/phones",
+   "file": "settings-phones-summary.mp3",
+   "seconds": 42.75,
+   "hash": "b572e5b2"
+  },
+  {
+   "id": "setting-phones-away-and-cloud",
+   "anchor": "phones-away",
+   "title": "Away from home relay and Cloud box",
+   "say": "Sign in to Incord under Away from home to link this desktop through the encrypted relay. Pick whether newly paired phones start with Full access or Read only, then tap Pair a phone to display a timed QR code and copyable link. Under Cloud box, you can provision a dedicated cloud Watchman instance and pair phones directly to it so you can run tasks while your home computer is asleep.",
+   "asks": [
+    "how does away from home work",
+    "pair phone with qr code",
+    "full access vs read only phone",
+    "create my cloud box"
+   ],
+   "path": "settings/phones",
+   "file": "setting-phones-away-and-cloud.mp3",
+   "seconds": 25.48,
+   "hash": "f9584bbb"
+  },
+  {
+   "id": "setting-phones-lan",
+   "anchor": "phones-lan",
+   "title": "Local Wi-Fi Phone access and LAN Devices",
+   "say": "Toggle Let phones on this network connect to start a local network listener on your chosen port between 1024 and 65535, and copy the local address shown while listening. Note that local LAN links are unencrypted HTTP. Under Devices, type a name, choose Full access to edit notes and run terminals or Read only to view sessions, and click Add device to generate a one-time token. Click Revoke on any device to sign it out immediately.",
+   "asks": [
+    "connect phone on local wifi",
+    "change phone access port",
+    "add device token",
+    "revoke a device"
+   ],
+   "path": "settings/phones",
+   "file": "setting-phones-lan.mp3",
+   "seconds": 30.08,
+   "hash": "5fd12fe7"
+  }
+ ]
+}

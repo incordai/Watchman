@@ -62,3 +62,51 @@ export function settingsSectionFromPageId(pageId: string): string | null {
   const normalized = normalizePageId(pageId);
   return normalized.startsWith("settings/") ? normalized.slice("settings/".length) : null;
 }
+
+const PAGE_LABELS: Record<string, string> = {
+  composer: "Chat Input Box",
+  shell: "App Navigation",
+  sessions: "Project Sessions",
+  chat: "Chat Page",
+  spaces: "Agents & Companies",
+  inbox: "Inbox",
+  automations: "Automations",
+  memory: "Memory",
+  network: "Network",
+  notes: "Notes",
+  search: "Global Search",
+  "workspace-tools": "Workspace Tools",
+  "settings/general": "Settings: General",
+  "settings/profile": "Settings: Profile",
+  "settings/dna": "Settings: DNA",
+  "settings/appearance": "Settings: Appearance",
+  "settings/keybindings": "Settings: Keybindings",
+  "settings/phones": "Settings: Phones & Devices",
+  "settings/permissions": "Settings: Permissions",
+  "settings/agents": "Settings: Agents",
+  "settings/chat": "Settings: Chat",
+  "settings/research": "Settings: Research",
+  "settings/voice": "Settings: Voice",
+  "settings/local-models": "Settings: Local Models",
+  "settings/providers": "Settings: Providers",
+  "settings/skills": "Settings: Skills",
+  "settings/plugins": "Settings: Plugins",
+  "settings/guards": "Settings: Guards",
+  "settings/rules": "Settings: Rules",
+  "settings/account": "Settings: Account",
+  "settings/services": "Settings: Services",
+  "settings/project-sites": "Settings: Project Sites",
+  "settings/project-secrets": "Settings: Secrets",
+  "settings/connectors": "Settings: Connectors",
+  "settings/companies": "Settings: Companies",
+  "settings/team": "Settings: Team",
+  "settings/inbox": "Settings: Inbox",
+  "settings/archive": "Settings: Archive",
+  "settings/worktrees": "Settings: Worktrees",
+};
+
+/** Human-readable section heading for a voice-help page path. */
+export function formatVoiceHelpPageLabel(pageId: string): string {
+  const normalized = normalizePageId(pageId);
+  return PAGE_LABELS[normalized] ?? normalized;
+}

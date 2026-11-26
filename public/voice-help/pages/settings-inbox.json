@@ -1,0 +1,53 @@
+{
+ "path": "settings/inbox",
+ "topics": [
+  {
+   "id": "settings-inbox-summary",
+   "page": true,
+   "title": "Inbox settings overview",
+   "say": "Inbox settings has two jobs: controlling per-project notifications, and connecting your issue and pull request services. Under Project notifications, mute one or multiple projects for one, four, or eight hours, until resumed, or until a custom date and time, and expand any project to toggle its five notification categories: Pull requests, Issues and Linear tasks, Agent finished, Agent approvals and questions, and Reminders. Below that, connect GitHub through the GitHub CLI, GitLab or Azure DevOps with a URL and personal access token, Jira Cloud with your site, email, API token, and project checkboxes, and Linear with your API key and team checkboxes.",
+   "asks": [
+    "explain this page",
+    "explain inbox settings",
+    "mute notifications for a project",
+    "connect github gitlab ado jira linear"
+   ],
+   "path": "settings/inbox",
+   "file": "settings-inbox-summary.mp3",
+   "seconds": 46.3,
+   "hash": "ade2c435"
+  },
+  {
+   "id": "setting-inbox-notifications",
+   "anchor": "project-notifications",
+   "title": "Project notifications and mute controls",
+   "say": "Under Project notifications, click Select projects to bulk-mute or resume multiple projects at once, or use the Mute button on any single project to pause sounds, banners, and sidebar dots for one, four, or eight hours, indefinitely, or until a picked date and time without losing your category switches. Click a project row to expand its five category switches — Pull requests, Issues, Agent finished, Agent approvals and questions, and Reminders — all enabled by default.",
+   "asks": [
+    "mute one project notifications",
+    "choose which notifications a project plays",
+    "bulk mute projects"
+   ],
+   "path": "settings/inbox",
+   "file": "setting-inbox-notifications.mp3",
+   "seconds": 29.58,
+   "hash": "a2077ff8"
+  },
+  {
+   "id": "setting-inbox-connections",
+   "anchor": "github",
+   "title": "GitHub, GitLab, ADO, Jira, and Linear",
+   "say": "Each integration card stores tokens privately in your OS credential store and clears it on Disconnect. GitHub reads pull requests and issues through the local gh CLI and offers a Check again button and install guide. GitLab and Azure DevOps accept your instance or organization URL plus a personal access token. Jira takes your Jira Cloud site, Atlassian email, and API token, then lets you check or uncheck which Jira projects appear in Inbox. Linear takes a personal API key and lets you toggle which Linear teams show up in Inbox.",
+   "asks": [
+    "connect github cli",
+    "connect gitlab token",
+    "connect azure devops pat",
+    "connect jira cloud projects",
+    "connect linear teams"
+   ],
+   "path": "settings/inbox",
+   "file": "setting-inbox-connections.mp3",
+   "seconds": 36.2,
+   "hash": "a8c1e76e"
+  }
+ ]
+}

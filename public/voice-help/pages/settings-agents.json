@@ -1,0 +1,168 @@
+{
+ "path": "settings/agents",
+ "topics": [
+  {
+   "id": "settings-agents-summary",
+   "page": true,
+   "title": "Agents settings overview",
+   "say": "Agents settings controls how Watchman keeps your agents moving, protects your machine memory, and assigns models to every specialized job. Here you set the Heartbeat nudge interval, check live agent RAM usage, cap how many Sub-agents run at once, choose what happens before a prompt cache expires, toggle Roadmap continuation and popup question cards, configure Orchestrator roles for Planner, Builder, and Code reader, inspect the Model prices and scores table, assign models for Background jobs, Titles, Auditor, Proxy, Subagents, and Slash btw side questions, and toggle automatic worktrees for parallel agents.",
+   "asks": [
+    "explain this page",
+    "explain agents settings",
+    "what is in agents settings"
+   ],
+   "path": "settings/agents",
+   "file": "settings-agents-summary.mp3",
+   "seconds": 40.88,
+   "hash": "182c7e81"
+  },
+  {
+   "id": "setting-agent-heartbeat",
+   "anchor": "agent-heartbeat",
+   "title": "Heartbeat",
+   "say": "Heartbeat sets how often Watchman checks on idle agents — from five minutes up to one hour, defaulting to ten minutes, or Off. When an idle agent has a finished background job, an open roadmap step, or an answered decision card, Watchman nudges it once to keep going. If an agent stays stuck across two checks, Watchman raises a blocker card for you.",
+   "asks": [
+    "what is heartbeat in agents settings",
+    "how often does watchman nudge idle agents",
+    "turn off heartbeat"
+   ],
+   "path": "settings/agents",
+   "file": "setting-agent-heartbeat.mp3",
+   "seconds": 23.1,
+   "hash": "592403fa"
+  },
+  {
+   "id": "setting-agent-memory",
+   "anchor": "agent-memory",
+   "title": "Agents running now and free memory",
+   "say": "The Memory card updates live to show how many agents are running in this window, their combined memory including helpers and tool servers, and how much free RAM your computer currently has so you know before launching more parallel workers.",
+   "asks": [
+    "how much ram are my agents using",
+    "check machine free memory in settings"
+   ],
+   "path": "settings/agents",
+   "file": "setting-agent-memory.mp3",
+   "seconds": 15.4,
+   "hash": "37787247"
+  },
+  {
+   "id": "setting-subagent-limit",
+   "anchor": "subagent-limit",
+   "title": "Sub-agents at once",
+   "say": "Sub-agents at once caps how many parallel worker sub-agents a single lead agent may spawn simultaneously, defaulting to two. The local memory engine enforces this cap on every spawn so heavy parallel builds do not starve your computer's RAM.",
+   "asks": [
+    "limit parallel subagents",
+    "how many subagents can run at once",
+    "subagent limit setting"
+   ],
+   "path": "settings/agents",
+   "file": "setting-subagent-limit.mp3",
+   "seconds": 17.38,
+   "hash": "0338046e"
+  },
+  {
+   "id": "setting-cache-expiry",
+   "anchor": "cache-expiry",
+   "title": "Before the cache expires",
+   "say": "Five minutes before an idle session's provider prompt cache expires, Watchman runs the action you pick here. Handoff plus clear, the default, saves a crisp handoff packet to Incord memory and clears context so your next message starts light and cheap. Compact summarizes the conversation in place. Off leaves the session untouched.",
+   "asks": [
+    "what is before the cache expires setting",
+    "handoff and clear vs compact vs off",
+    "prompt cache expiry action"
+   ],
+   "path": "settings/agents",
+   "file": "setting-cache-expiry.mp3",
+   "seconds": 22.18,
+   "hash": "cd51835e"
+  },
+  {
+   "id": "setting-roadmap-and-questions",
+   "anchor": "roadmap-continuation",
+   "title": "Roadmap continuation and popup questions",
+   "say": "Roadmap continuation, on by default, automatically advances an agent in a project with a roadmap to the next milestone until the roadmap is finished; turning it off pauses automatic continuation in both Watchman and CLI stop hooks. Agent questions as popup cards, also on by default, floats multiple-choice agent questions as popup cards anywhere in Watchman; turn it off to keep questions inline inside the chat pane.",
+   "asks": [
+    "what is roadmap continuation",
+    "what are agent questions as popup cards",
+    "keep agent questions inline"
+   ],
+   "path": "settings/agents",
+   "file": "setting-roadmap-and-questions.mp3",
+   "seconds": 28.2,
+   "hash": "f51cc19c"
+  },
+  {
+   "id": "setting-orchestrator-roles",
+   "anchor": "orchestrator-lead",
+   "title": "Orchestrator roles",
+   "say": "Under Orchestrator, pick a Lead CLI tab — such as Claude Code, Codex, Antigravity, GitHub Copilot, or Incord Code — to configure the three roles for sessions led by that agent. Planner and checker writes project documents, splits roadmaps into modules, and checks finished work. Builder builds one module end to end before clearing. Code reader is a fast, low-cost agent that reads code for the planner and adds topic comments. You can even mix companies, like planning on one provider and building on another.",
+   "asks": [
+    "how do orchestrator roles work",
+    "set planner builder and code reader models",
+    "mix claude and codex in orchestrator"
+   ],
+   "path": "settings/agents",
+   "file": "setting-orchestrator-roles.mp3",
+   "seconds": 32.67,
+   "hash": "c91e2a9d"
+  },
+  {
+   "id": "setting-model-table",
+   "anchor": "model-table",
+   "title": "Model prices and scores",
+   "say": "Model prices and scores shows the live benchmark index and per-million-token pricing table the Orchestrator uses to route simple, standard, and hard tasks to the cheapest model proven to pass. Click Read now to refresh from the sources, click Correct on any model to override its benchmark score or input and output prices, or click Use the sources to clear your override.",
+   "asks": [
+    "what is model prices and scores",
+    "how does orchestrator pick the cheapest model",
+    "override model price or score"
+   ],
+   "path": "settings/agents",
+   "file": "setting-model-table.mp3",
+   "seconds": 25.3,
+   "hash": "292e86f4"
+  },
+  {
+   "id": "setting-job-models",
+   "anchor": "job-models-cli",
+   "title": "Job models",
+   "say": "Job models picks the model and effort level for Watchman's automatic background work on each CLI tab, following whichever CLI you last used in chat. Background jobs writes session titles, branch names, commit messages, and pull request descriptions. Titles and prompt reader reads each prompt's topic before the agent sees it. Auditor and Insi powers code auditing and issue loops. Proxy powers automatic card reviews and fact-checks.",
+   "asks": [
+    "what are job models",
+    "change model for commit messages and titles",
+    "change model for auditor insi and proxy"
+   ],
+   "path": "settings/agents",
+   "file": "setting-job-models.mp3",
+   "seconds": 28.1,
+   "hash": "7369202a"
+  },
+  {
+   "id": "setting-subagents-and-btw",
+   "anchor": "subagents-cli",
+   "title": "Subagents and Side questions per CLI",
+   "say": "Under Subagents, choose a CLI tab to toggle whether new sessions on Claude Code, Codex, or Antigravity may spawn sub-agents, and on Claude and Codex pick their exact model and effort level. Right below, Side questions configures the starting model and effort used whenever you open a Slash btw side sheet — defaulting to fast, low-effort models like Haiku, Luna, or Flash so quick side questions stay instant and inexpensive.",
+   "asks": [
+    "turn off subagents on claude or codex",
+    "change subagent model and effort",
+    "change model for slash btw side questions"
+   ],
+   "path": "settings/agents",
+   "file": "setting-subagents-and-btw.mp3",
+   "seconds": 28.4,
+   "hash": "4507edde"
+  },
+  {
+   "id": "setting-auto-worktree-and-coverage",
+   "anchor": "auto-worktree",
+   "title": "Automatic worktrees and coverage",
+   "say": "A second agent gets its own worktree, on by default, automatically puts a second agent into its own fresh Git worktree and branch whenever another agent is already active in your project folder so they never collide on files. Below it, the Every agent card transparently documents which installed providers support Watchman's terminal, browser, and research tools, per-agent RAM counting, and known prompt cache lifetimes.",
+   "asks": [
+    "what does a second agent gets its own worktree do",
+    "what is every agent coverage section"
+   ],
+   "path": "settings/agents",
+   "file": "setting-auto-worktree-and-coverage.mp3",
+   "seconds": 27.55,
+   "hash": "3a4ce2ff"
+  }
+ ]
+}

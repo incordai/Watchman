@@ -1,0 +1,138 @@
+{
+ "path": "settings/chat",
+ "topics": [
+  {
+   "id": "settings-chat-summary",
+   "page": true,
+   "title": "Chat settings overview",
+   "say": "Chat settings customizes how conversations read, how the composer sends follow-ups, how files save and diff, and how Watchman captures browser screenshots and session logs. You can tune Transcript layout, prompt anchoring, smooth streaming, local attachment reading, link opening, Chat agent tools, Steer versus Queue follow-up behavior, Model controls placement, Format on save, Editor versus Unified diff view, pet and arcade extras, automatic UI snapshots in Watchman Browser, and full session log retention in memory.",
+   "asks": [
+    "explain this page",
+    "explain chat settings",
+    "what is in chat settings"
+   ],
+   "path": "settings/chat",
+   "file": "settings-chat-summary.mp3",
+   "seconds": 36.28,
+   "hash": "7dc03c1d"
+  },
+  {
+   "id": "setting-transcript-prefs",
+   "anchor": "transcript-layout",
+   "title": "Transcript layout, Anchor, and Smooth reveal",
+   "say": "Transcript layout switches user prompts between Full width spanning cards and right-aligned Chat bubbles like a messaging app. Anchor prompts to top scrolls your newly sent prompt to the top of the pane so the reply grows cleanly into open space below; turn it off for the classic bottom-anchored chat flow. Smooth text reveal paces incoming text bursts smoothly on screen without changing how fast the model responds.",
+   "asks": [
+    "change transcript layout full width vs chat bubbles",
+    "what is anchor prompts to top",
+    "what is smooth text reveal"
+   ],
+   "path": "settings/chat",
+   "file": "setting-transcript-prefs.mp3",
+   "seconds": 26.88,
+   "hash": "e94f7388"
+  },
+  {
+   "id": "setting-attachments-and-links",
+   "anchor": "read-attachments",
+   "title": "Read attachments locally and Open links",
+   "say": "Read attachments on this computer, on by default, extracts text from attached PDFs, documents, screenshots, audio, and video locally before handing text to the AI, drastically cutting token costs while still sending textless pictures as images. Open links in decides whether links clicked in chats, sessions, and terminals open inside Watchman Browser or your default system browser — sign-in and email links always use your system browser.",
+   "asks": [
+    "what does read attachments on this computer do",
+    "save tokens on pdf and screenshots",
+    "open links in watchman browser vs system browser"
+   ],
+   "path": "settings/chat",
+   "file": "setting-attachments-and-links.mp3",
+   "seconds": 28.7,
+   "hash": "0a7421ef"
+  },
+  {
+   "id": "setting-chat-tools",
+   "anchor": "chat-agent-tools",
+   "title": "Chat tools",
+   "say": "Let the agent use its own tools, on by default, allows Claude, Codex, and Antigravity in the Chat window to run their built-in web search and page fetch tools directly. Turn it off if you want Watchman to search locally on your computer and pass the results to the agent instead. Use Incord tools is reserved for the upcoming Incord agent toolset and stays off for now.",
+   "asks": [
+    "what does let the agent use its own tools do",
+    "what is use incord tools"
+   ],
+   "path": "settings/chat",
+   "file": "setting-chat-tools.mp3",
+   "seconds": 24.63,
+   "hash": "b88a754f"
+  },
+  {
+   "id": "setting-composer-prefs",
+   "anchor": "follow-up",
+   "title": "Follow-up behavior and Model controls",
+   "say": "Follow-up behavior chooses what pressing Enter does while an agent is busy: Steer sends your note straight into the active turn, while Queue lines it up to run right after the turn finishes. You can always hold Control or Command with Enter to do the opposite once. Model controls chooses whether options like Effort and Fast sit neatly inside the model Menu or appear as standalone pills Beside the picker.",
+   "asks": [
+    "change follow up behavior queue vs steer",
+    "what is model controls menu vs beside"
+   ],
+   "path": "settings/chat",
+   "file": "setting-composer-prefs.mp3",
+   "seconds": 25.65,
+   "hash": "3034702b"
+  },
+  {
+   "id": "setting-editor-and-diff",
+   "anchor": "format-on-save",
+   "title": "Format on save and Diff view",
+   "say": "Format on save runs Prettier on supported files when you save in Watchman's editor; turn it off to preserve your exact formatting and quote style. Diff view chooses how working-tree changes open: Editor shows inline diffs right inside each file, while Unified stacks every changed file into one continuous review sheet with sticky file headers and collapsed unchanged lines.",
+   "asks": [
+    "turn off prettier format on save",
+    "editor vs unified diff view"
+   ],
+   "path": "settings/chat",
+   "file": "setting-editor-and-diff.mp3",
+   "seconds": 24.73,
+   "hash": "e68ef471"
+  },
+  {
+   "id": "setting-chat-extras",
+   "anchor": "composer-mascot",
+   "title": "Mascot, MiniBar pet, and Arcade games",
+   "say": "Under Extras, you control Watchman's playful idle touches independently. Composer mascot toggles the pet running along the chat box while a turn runs. Pet on the minimized bar toggles the pet sitting on top of the floating bar. Pet show-hide button and Drag handle show or hide those two small buttons on the minimized bar. Empty session games toggles the interactive Pac-Man, Snake, Chess, Falling Blocks, and Code Puzzle arcade on blank sessions. Turn them all off for a completely still workspace.",
+   "asks": [
+    "turn off composer mascot",
+    "hide pet on minimized bar",
+    "hide minibar eye button or drag handle",
+    "turn off pacman and snake games"
+   ],
+   "path": "settings/chat",
+   "file": "setting-chat-extras.mp3",
+   "seconds": 30.13,
+   "hash": "d747b674"
+  },
+  {
+   "id": "setting-browser-auto-snapshot",
+   "anchor": "browser-auto-snapshot",
+   "title": "Browser auto snapshot after UI changes",
+   "say": "Auto snapshot after UI changes, configured per project and on by default, watches for turns that edit UI files while a Watchman Browser tab is open on your dev server. It automatically captures desktop and mobile screenshots plus console errors and passes their paths and notes to the agent's next turn without wasting image tokens. Below it you can customize which file extensions count as UI file kinds and enter a custom non-localhost Dev server address such as Docker or a LAN box.",
+   "asks": [
+    "what is auto snapshot after ui changes",
+    "ui file kinds setting",
+    "dev server address for browser eval"
+   ],
+   "path": "settings/chat",
+   "file": "setting-browser-auto-snapshot.mp3",
+   "seconds": 35.17,
+   "hash": "2051ace2"
+  },
+  {
+   "id": "setting-session-capture",
+   "anchor": "session-capture",
+   "title": "Session log capture and retention",
+   "say": "Under Session log, Send the full session log to memory streams every conversation's complete log into the local memory engine as it grows so nothing is lost even if no window is open. Keep the log in Watchman for chooses how many days — from one to ninety, defaulting to seven — an idle chat's capture log stays in Watchman after memory has safely embedded it. Closing a chat removes its capture copy right away while leaving your readable transcript untouched.",
+   "asks": [
+    "what is send the full session log to memory",
+    "keep the log in watchman for days",
+    "session capture retention"
+   ],
+   "path": "settings/chat",
+   "file": "setting-session-capture.mp3",
+   "seconds": 29.03,
+   "hash": "1d192a83"
+  }
+ ]
+}

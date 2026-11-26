@@ -1,0 +1,237 @@
+{
+ "path": "settings/general",
+ "topics": [
+  {
+   "id": "settings-general-summary",
+   "page": true,
+   "title": "General settings overview",
+   "say": "General settings controls Watchman's core desktop behavior, alerts, and workspace defaults. At the top you can scale text font size. Under Alerts, choose sounds, desktop notifications, spoken voice notifications, and which voice speaks them. Under Workspace, decide where file tabs open, toggle tab animations, Notes, Autosave, Quick Composer on Mac, the Working agents card, starting with your computer, closing to the Windows tray, and minimizing to the floating bar. At the bottom, About checks for updates and opens What's new.",
+   "asks": [
+    "explain this page",
+    "explain general settings",
+    "what is in general settings"
+   ],
+   "path": "settings/general",
+   "file": "settings-general-summary.mp3",
+   "seconds": 33,
+   "hash": "73aea815"
+  },
+  {
+   "id": "setting-font-size",
+   "anchor": "font-size",
+   "title": "Font size",
+   "say": "Font size adjusts the text size across conversations, editors, and menus without resizing the entire window frame. Drag the slider or pick your preferred size for comfortable reading.",
+   "asks": [
+    "how do I change font size",
+    "make text bigger or smaller",
+    "font size setting"
+   ],
+   "path": "settings/general",
+   "file": "setting-font-size.mp3",
+   "seconds": 13.15,
+   "hash": "0c38ed17"
+  },
+  {
+   "id": "setting-sounds",
+   "anchor": "sounds",
+   "title": "Sounds",
+   "say": "Sounds plays short subtle audio cues when project activity arrives, an agent finishes a turn, an update is ready, or you flip a switch or copy a finished reply. Turn it off for a silent workspace, or choose per-project sound categories inside Inbox settings.",
+   "asks": [
+    "what does sounds setting do",
+    "turn off chime sounds",
+    "mute watchman sounds"
+   ],
+   "path": "settings/general",
+   "file": "setting-sounds.mp3",
+   "seconds": 18.38,
+   "hash": "5311049f"
+  },
+  {
+   "id": "setting-notifications",
+   "anchor": "notifications",
+   "title": "Notifications",
+   "say": "Notifications sends native desktop alerts when a reminder is due, or when an agent finishes or asks for input in another session or while Watchman is in the background. Clicking a notification jumps straight to that session. If your system blocked Watchman notifications, a warning appears right beside the switch.",
+   "asks": [
+    "what does notifications setting do",
+    "desktop alerts when agent finishes",
+    "notifications blocked"
+   ],
+   "path": "settings/general",
+   "file": "setting-notifications.mp3",
+   "seconds": 20.9,
+   "hash": "d035be72"
+  },
+  {
+   "id": "setting-spoken-notifications",
+   "anchor": "spoken-notifications",
+   "title": "Spoken notifications",
+   "say": "Spoken notifications reads the main line of important alerts out loud, including finished agents in other sessions, approval requests, decisions, proxy replies, inbox and pull request updates, reminders, and app updates. While hands-free voice mode or reply read-aloud is active, Watchman plays only a soft ping so voices never overlap.",
+   "asks": [
+    "what are spoken notifications",
+    "read notifications aloud",
+    "voice alerts for approvals"
+   ],
+   "path": "settings/general",
+   "file": "setting-spoken-notifications.mp3",
+   "seconds": 24.05,
+   "hash": "c997ab3f"
+  },
+  {
+   "id": "setting-notification-voice",
+   "anchor": "notification-voice",
+   "title": "Notification voice",
+   "say": "Notification voice chooses who speaks your alerts, separate from the voice that reads chat replies. Pick between the local Incord engine voice, defaulting to af heart, or your computer's built-in system voices, then click Try to hear a sample decision notification.",
+   "asks": [
+    "how do I change notification voice",
+    "incord voice vs computer voices for alerts",
+    "test notification voice"
+   ],
+   "path": "settings/general",
+   "file": "setting-notification-voice.mp3",
+   "seconds": 17.52,
+   "hash": "dd0cd03d"
+  },
+  {
+   "id": "setting-file-tabs",
+   "anchor": "file-tabs",
+   "title": "File tabs",
+   "say": "File tabs controls where code files open when you click them. Beside chat opens files in a split pane right next to your active conversation. Top bar gives each file its own tab in the main top tab strip, where you can still drag tabs to build custom split layouts.",
+   "asks": [
+    "what is beside chat vs top bar for file tabs",
+    "where do opened files appear"
+   ],
+   "path": "settings/general",
+   "file": "setting-file-tabs.mp3",
+   "seconds": 17.93,
+   "hash": "dfc8f488"
+  },
+  {
+   "id": "setting-tab-animations",
+   "anchor": "tab-animations",
+   "title": "Tab animations",
+   "say": "Tab animations adds smooth transitions as workspace tabs open, close, and resize. Turn it off if you prefer instant tab switches with zero motion.",
+   "asks": [
+    "what does tab animations do",
+    "make tabs open faster",
+    "instant tab switching"
+   ],
+   "path": "settings/general",
+   "file": "setting-tab-animations.mp3",
+   "seconds": 11,
+   "hash": "72d28d45"
+  },
+  {
+   "id": "setting-notes",
+   "anchor": "notes",
+   "title": "Notes toggle",
+   "say": "The Notes switch turns Watchman's built-in markdown notebook on or off across the workspace header and at-mention picker. When on, you can save finished turns to Notes and reference them anytime with at note.",
+   "asks": [
+    "how do I hide or show notes",
+    "turn off watchman notes"
+   ],
+   "path": "settings/general",
+   "file": "setting-notes.mp3",
+   "seconds": 13.7,
+   "hash": "a06238f6"
+  },
+  {
+   "id": "setting-autosave",
+   "anchor": "autosave",
+   "title": "Autosave",
+   "say": "Autosave automatically writes your file edits in the workspace code editor after a brief pause, so you never have to remember to press Save manually.",
+   "asks": [
+    "does watchman autosave files",
+    "turn on autosave in editor"
+   ],
+   "path": "settings/general",
+   "file": "setting-autosave.mp3",
+   "seconds": 9.73,
+   "hash": "7f5f2598"
+  },
+  {
+   "id": "setting-quick-composer",
+   "anchor": "quick-composer",
+   "title": "Quick composer (macOS)",
+   "say": "On macOS, Quick composer enables a global keyboard shortcut that floats a compact prompt box over any app so you can start a Watchman session without switching windows. Press Return to start it in the background, or Command Return to start and bring the session forward. You can customize the hotkey in Keybindings.",
+   "asks": [
+    "what is quick composer setting",
+    "global shortcut floating prompt on mac"
+   ],
+   "path": "settings/general",
+   "file": "setting-quick-composer.mp3",
+   "seconds": 20.45,
+   "hash": "52d15f00"
+  },
+  {
+   "id": "setting-working-agents",
+   "anchor": "working-agents",
+   "title": "Working agents card",
+   "say": "Working agents shows a live status card on the Project Rail whenever two or more chats are running at once, letting you jump between active projects in a click. Finished turns stay listed there until you open that session.",
+   "asks": [
+    "what is working agents setting",
+    "card showing running sessions on rail"
+   ],
+   "path": "settings/general",
+   "file": "setting-working-agents.mp3",
+   "seconds": 14.98,
+   "hash": "7120820b"
+  },
+  {
+   "id": "setting-autostart",
+   "anchor": "autostart",
+   "title": "Start with your computer",
+   "say": "Start with your computer launches Watchman quietly when you sign in to your machine, so your background agents, scheduled reminders, and phone link come online automatically after a restart.",
+   "asks": [
+    "launch watchman at login",
+    "start watchman automatically on boot"
+   ],
+   "path": "settings/general",
+   "file": "setting-autostart.mp3",
+   "seconds": 12.43,
+   "hash": "e486c073"
+  },
+  {
+   "id": "setting-close-to-tray",
+   "anchor": "close-to-tray",
+   "title": "Close to tray (Windows)",
+   "say": "On Windows, Close to tray hides Watchman to the system tray when you click the close button instead of quitting, so running agents keep working in the background. Reopen from the tray icon or choose Quit from its menu to exit completely. Turn this off if you want closing the window to quit Watchman.",
+   "asks": [
+    "what does close to tray do",
+    "keep agents running when closing window on windows"
+   ],
+   "path": "settings/general",
+   "file": "setting-close-to-tray.mp3",
+   "seconds": 18.98,
+   "hash": "5b118074"
+  },
+  {
+   "id": "setting-minimize-to-bar",
+   "anchor": "minimize-to-bar",
+   "title": "Minimize to a floating bar",
+   "say": "Minimize to a floating bar turns Watchman into a compact floating bar on your screen whenever you minimize the main window. It shows how many agents are busy, lights a dot when one needs your approval, and lets you click back in anytime or drag its grip to move it.",
+   "asks": [
+    "what does minimize to a floating bar do",
+    "floating widget when minimizing watchman"
+   ],
+   "path": "settings/general",
+   "file": "setting-minimize-to-bar.mp3",
+   "seconds": 16.9,
+   "hash": "034e1dcc"
+  },
+  {
+   "id": "setting-update-about",
+   "anchor": "update",
+   "title": "Version, updates, and What's new",
+   "say": "Under About, Version shows the exact Watchman build you are running. Click Check for updates to pull the latest release and download it in place, click What's new to read the release notes for your version, and use the Incord links below to follow news and updates from the team.",
+   "asks": [
+    "how do I update watchman",
+    "what version am I running",
+    "open what's new changelog"
+   ],
+   "path": "settings/general",
+   "file": "setting-update-about.mp3",
+   "seconds": 17.2,
+   "hash": "0e2c9412"
+  }
+ ]
+}

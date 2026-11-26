@@ -1,0 +1,21 @@
+{
+ "path": "settings/project-sites",
+ "topics": [
+  {
+   "id": "settings-project-sites-summary",
+   "page": true,
+   "title": "Project sites and phone preview",
+   "say": "Project sites lets you launch any recent project's local website straight from Watchman and preview it on both your computer and your phone over the same Wi-Fi. Watchman automatically detects the project's dev or start command. Customize Its link name and click Save name, then click Start the site. Once running, click Open in the Watchman Browser on your computer, or scan the QR code under On your phone to preview on mobile. If the dev server started on localhost only, click Restart it for my phone to rebind it to your Wi-Fi network automatically.",
+   "asks": [
+    "explain this page",
+    "explain project sites settings",
+    "open local website on my phone wifi qr code",
+    "restart it for my phone"
+   ],
+   "path": "settings/project-sites",
+   "file": "settings-project-sites-summary.mp3",
+   "seconds": 34.7,
+   "hash": "d476962e"
+  }
+ ]
+}

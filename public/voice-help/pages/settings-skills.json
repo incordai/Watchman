@@ -1,0 +1,21 @@
+{
+ "path": "settings/skills",
+ "topics": [
+  {
+   "id": "settings-skills-summary",
+   "page": true,
+   "title": "Skills management",
+   "say": "Skills discovers and manages reusable instruction files from your project, personal, and harness folders. Filter by name or path, rescan folders, or click Add skill to generate a starter SKILL markdown file in either your project or personal folder. When a project is open, toggle pills under This project's kinds of work tell Claude Code sessions which skill categories to load in full and which to list by name only, saving context tokens. On every skill row you can reassign its category, flip Use to show or hide it in the slash picker, preview or edit Incord-managed skills in the side drawer, copy its path, or reveal it on disk.",
+   "asks": [
+    "explain this page",
+    "explain skills settings",
+    "how do I create or edit a skill",
+    "what is this project's kinds of work"
+   ],
+   "path": "settings/skills",
+   "file": "settings-skills-summary.mp3",
+   "seconds": 41.5,
+   "hash": "70dee92e"
+  }
+ ]
+}

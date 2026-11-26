@@ -1,0 +1,21 @@
+{
+ "path": "spaces",
+ "topics": [
+  {
+   "id": "spaces-summary",
+   "page": true,
+   "title": "Spaces: Agents and Companies",
+   "say": "Agents and Companies in the left rail are dedicated Spaces with their own isolated Incord memory vaults. Custom Agents let you give an AI a specific role, custom instructions, and connected accounts from Connectors, while keeping its memory completely separate from other chats. Companies let you organize work by business and department: chatting inside a Department uses only that department's memory, while chatting at the Company root draws on the company and all of its departments combined.",
+   "asks": [
+    "explain this page",
+    "what are agents and companies in the rail",
+    "how do spaces work",
+    "company departments memory"
+   ],
+   "path": "spaces",
+   "file": "spaces-summary.mp3",
+   "seconds": 30.48,
+   "hash": "49b338cd"
+  }
+ ]
+}

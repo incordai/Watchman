@@ -1,0 +1,78 @@
+{
+ "path": "settings/research",
+ "topics": [
+  {
+   "id": "settings-research-summary",
+   "page": true,
+   "title": "Research settings overview",
+   "say": "Research settings controls how Watchman's Research mode gathers fresh evidence before your main model answers. Pick the Research model and effort per CLI tab, toggle which Recent community sources to search — Web, Reddit, Hacker News, YouTube, Polymarket, GitHub, and X — connect optional site accounts, choose between Built-in free web search or a paid search API with quota protection, add free academic paper keys for Semantic Scholar and OpenAlex, and set the Time window and search Depth.",
+   "asks": [
+    "explain this page",
+    "explain research settings",
+    "how do I configure web and community research"
+   ],
+   "path": "settings/research",
+   "file": "settings-research-summary.mp3",
+   "seconds": 34.05,
+   "hash": "8e854fa4"
+  },
+  {
+   "id": "setting-research-model",
+   "anchor": "research-model-cli",
+   "title": "Research model and effort",
+   "say": "Under Research model, select a CLI tab to pick which fast model and effort level splits your question into web searches and reads pages when Research mode is on. Leaving it on automatic uses each agent's quick default model, while your main chat model still writes the final reply.",
+   "asks": [
+    "change research model",
+    "which model plans research searches"
+   ],
+   "path": "settings/research",
+   "file": "setting-research-model.mp3",
+   "seconds": 18.93,
+   "hash": "fbcaff69"
+  },
+  {
+   "id": "setting-research-sources-accounts",
+   "anchor": "research-source-web",
+   "title": "Community sources and Accounts",
+   "say": "Recent community sources lets you turn individual sources on or off: Web, Reddit, Hacker News, YouTube captions, Polymarket odds, and GitHub issues and pull requests are on by default, while X starts off because it requires an X connector. Under Accounts, choose whether Reddit, X, and GitHub use public pages or a signed-in connector from Connectors settings for higher rate limits.",
+   "asks": [
+    "turn off reddit or youtube in research",
+    "enable x in research",
+    "research accounts connectors"
+   ],
+   "path": "settings/research",
+   "file": "setting-research-sources-accounts.mp3",
+   "seconds": 25.68,
+   "hash": "cd84fc9e"
+  },
+  {
+   "id": "setting-research-web-search-and-keys",
+   "anchor": "research-web-search",
+   "title": "Web search provider and Research keys",
+   "say": "Under Web search, choose Built-in for Watchman's free local search, or switch to Perplexity, Exa, Google Programmable Search, Brave Search, Tavily, SerpApi, or Jina by pasting your API key into your system's credential store. Allow paid use beyond the free quota starts off so Watchman stops calling a paid provider once its free tier runs out. Under Research keys, add free Semantic Scholar and OpenAlex keys so coding agents can look up academic papers.",
+   "asks": [
+    "use perplexity exa brave tavily google search in research",
+    "allow paid use beyond free quota",
+    "semantic scholar and openalex api keys"
+   ],
+   "path": "settings/research",
+   "file": "setting-research-web-search-and-keys.mp3",
+   "seconds": 29.75,
+   "hash": "303c2acb"
+  },
+  {
+   "id": "setting-research-reach",
+   "anchor": "research-window",
+   "title": "Time window and Depth",
+   "say": "Under Reach, Time window sets how far back Research looks for recent posts, videos, issues, and markets — seven, fourteen, thirty by default, or ninety days. Depth controls thoroughness: Quick runs one fast pass with fewer threads, Standard balances speed and coverage, and Deep runs follow-up searches while reading deeper into comments and transcripts.",
+   "asks": [
+    "change research time window days",
+    "quick vs standard vs deep research depth"
+   ],
+   "path": "settings/research",
+   "file": "setting-research-reach.mp3",
+   "seconds": 23.93,
+   "hash": "661e7a1b"
+  }
+ ]
+}

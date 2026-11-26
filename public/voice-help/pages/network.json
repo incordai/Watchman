@@ -1,0 +1,21 @@
+{
+ "path": "network",
+ "topics": [
+  {
+   "id": "network-summary",
+   "page": true,
+   "title": "Network: team topology",
+   "say": "The Network page visualizes your peer-to-peer Watchman team machines in real time. At the top, the vitals bar counts total machines, how many are live right now, how many countries they span, and how many connect via relay. Pick any team you belong to and switch between three interactive views: a three-D Globe, a flat world Map, and a peer-to-peer Topology graph. If you have not joined a team yet or peer-to-peer sync is turned off, this page guides you to Team settings.",
+   "asks": [
+    "explain this page",
+    "what is the network page",
+    "how do I see team devices on the globe",
+    "p2p peers map"
+   ],
+   "path": "network",
+   "file": "network-summary.mp3",
+   "seconds": 28.9,
+   "hash": "1af729bf"
+  }
+ ]
+}

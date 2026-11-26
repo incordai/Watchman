@@ -1,0 +1,70 @@
+{
+ "path": "settings/providers",
+ "topics": [
+  {
+   "id": "settings-providers-summary",
+   "page": true,
+   "title": "Providers overview",
+   "say": "Providers connects Watchman to your AI accounts and command-line agents. Under Accounts, add multiple Claude Code or Codex Subscription and API key profiles, monitor Antigravity sign-in and quotas, and refresh live usage. Under Usage and privacy, flip meters to show remaining quota or mask account emails for screenshots. Under Agent CLIs, set global or per-project default models, custom binary paths, and picker visibility across all twelve supported harnesses. Below that, store API keys for Incord Code, fx, and Grok Build, choose how each agent connects to Incord memory and guards, and toggle Claude Code hooks.",
+   "asks": [
+    "explain this page",
+    "explain providers settings",
+    "add multiple claude or codex accounts",
+    "set default model per project",
+    "incord mod vs settings hooks"
+   ],
+   "path": "settings/providers",
+   "file": "settings-providers-summary.mp3",
+   "seconds": 42.2,
+   "hash": "be26bf8e"
+  },
+  {
+   "id": "setting-provider-accounts",
+   "anchor": "provider-accounts",
+   "title": "Provider accounts and Usage display",
+   "say": "Under Accounts, click Add account on Claude Code or Codex to link multiple work or personal accounts using either a browser Subscription sign-in or an API key, rename them, or remove non-default accounts anytime. Antigravity shows its active login and five-hour and weekly model quotas. Under Usage and privacy, Show remaining usage flips quota bars to show how much you have left instead of used, and Mask account emails blurs email addresses until clicked so you can share screenshots safely.",
+   "asks": [
+    "add a second claude or codex account",
+    "switch subscription vs api key account",
+    "show remaining usage",
+    "mask account emails"
+   ],
+   "path": "settings/providers",
+   "file": "setting-provider-accounts.mp3",
+   "seconds": 34.73,
+   "hash": "68703c8a"
+  },
+  {
+   "id": "setting-agent-clis-and-keys",
+   "anchor": "agent-clis",
+   "title": "Agent CLIs, binary paths, and API keys",
+   "say": "Under Agent CLIs, switch the scope dropdown between Global and any specific project to customize defaults just for that repository. On each provider row, pick its Default model, click Use by default to make it the starting agent for new chats, toggle Show in picker to declutter the composer menu, or click the folder icon beside the name to inspect or override the CLI binary path. Below, API keys securely stores credentials in your OS keychain for Incord Code, fx, and Grok Build without interfering with Claude or Codex subscriptions.",
+   "asks": [
+    "change default provider or model",
+    "set different default model for one project",
+    "custom cli binary path",
+    "hide a provider from model picker",
+    "api keys for incode fx grok"
+   ],
+   "path": "settings/providers",
+   "file": "setting-agent-clis-and-keys.mp3",
+   "seconds": 37.78,
+   "hash": "b156e3fc"
+  },
+  {
+   "id": "setting-claude-delivery-and-hooks",
+   "anchor": "claude-delivery",
+   "title": "How agents reach Incord and Claude hooks",
+   "say": "How agents reach Incord toggles Watchman's memory, rules, and guard integration on or off for each agent's config files; turning an agent off asks to confirm because it disarms Incord guards for that CLI. For Claude Code, you can also choose between Incord mod, the default that passes full memory directly to the model, or Settings hooks, which works on enterprise-managed Claude setups. Under Advanced, Claude Code hooks lets you temporarily disable settings dot json hooks on the next turn if a custom hook ever misbehaves.",
+   "asks": [
+    "what is how agents reach incord",
+    "difference between incord mod and settings hooks",
+    "turn off claude code hooks"
+   ],
+   "path": "settings/providers",
+   "file": "setting-claude-delivery-and-hooks.mp3",
+   "seconds": 36.1,
+   "hash": "a0c6cdb3"
+  }
+ ]
+}

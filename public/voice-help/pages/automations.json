@@ -1,0 +1,51 @@
+{
+ "path": "automations",
+ "topics": [
+  {
+   "id": "automations-summary",
+   "page": true,
+   "title": "Automations overview",
+   "say": "The Automations page configures Watchman's three built-in autonomous helpers. Click the plus button to set one up, or flip any card's toggle to turn it on or off. Proxy acts as your stand-in on a project, reviewing escalated agent decisions, answering routine ones up to your chosen safety level, and forwarding the rest to you. Auditor periodically scans recently changed files on a project, checks them with a second model, and hands confirmed bugs to your coding agent to fix. Background jobs handles automatic session titling across Watchman between turns.",
+   "asks": [
+    "explain this page",
+    "how do automations work",
+    "what is proxy auditor and background jobs",
+    "set up an automation"
+   ],
+   "path": "automations",
+   "file": "automations-summary.mp3",
+   "seconds": 35.65,
+   "hash": "af63562f"
+  },
+  {
+   "id": "automations-proxy",
+   "anchor": "automation-proxy",
+   "title": "Proxy automation",
+   "say": "A project Proxy watches escalated agent approval requests and questions so your agents can keep moving hands-free. In the Proxy editor you write your standing brief, choose the decision mode and severity ceiling for automatic answers, and select the AI model and web research model the Proxy uses. Anything above your comfort line still comes straight to you as a decision card.",
+   "asks": [
+    "what does proxy do in automations",
+    "how do I configure proxy",
+    "proxy brief and decision mode"
+   ],
+   "path": "automations",
+   "file": "automations-proxy.mp3",
+   "seconds": 24.68,
+   "hash": "07be0616"
+  },
+  {
+   "id": "automations-auditor",
+   "anchor": "automation-auditor",
+   "title": "Auditor automation",
+   "say": "The Auditor runs on your chosen schedule to review files that changed recently in a project. It can run an AI review followed by a second-model verification pass to eliminate false alarms, then raise confirmed findings and hand them off to your coding agent or Insi to repair and test.",
+   "asks": [
+    "what does auditor do in automations",
+    "how does code auditing work",
+    "automatic code review"
+   ],
+   "path": "automations",
+   "file": "automations-auditor.mp3",
+   "seconds": 19.7,
+   "hash": "64b2097c"
+  }
+ ]
+}

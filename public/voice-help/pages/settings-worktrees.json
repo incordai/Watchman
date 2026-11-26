@@ -1,0 +1,21 @@
+{
+ "path": "settings/worktrees",
+ "topics": [
+  {
+   "id": "settings-worktrees-summary",
+   "page": true,
+   "title": "Worktrees settings and cleanup",
+   "say": "Worktrees manages extra Git working copies so multiple agents and branches can run in parallel without stepping on each other. At the top, Remove finished worktrees, on by default, automatically cleans up agent-created worktrees once their changes are merged into your main branch, clean, and closed — it never touches worktrees you created yourself. Below, pick any project to list its extra worktrees with branch, session count, dirty state, and unpushed commit counts, click Create worktree to spin up a new branch folder, click Refresh, reveal any folder in your file manager, or delete a worktree while choosing whether to keep or delete its sessions.",
+   "asks": [
+    "explain this page",
+    "explain worktrees settings",
+    "remove finished worktrees toggle",
+    "create or delete a worktree"
+   ],
+   "path": "settings/worktrees",
+   "file": "settings-worktrees-summary.mp3",
+   "seconds": 42.78,
+   "hash": "f8cc893a"
+  }
+ ]
+}
