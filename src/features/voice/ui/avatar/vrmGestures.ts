@@ -212,10 +212,11 @@ export function startIdleWatch(options: {
 export const TALK_CHECK_MS = 400;
 
 /**
- * The pause in the talking stance before the next talking gesture, ms, least and most: someone
- * talking moves their hands every few seconds, not without a break (the owner's pack, talk-controller.js).
+ * The pause in the talking stance before the next talking gesture, ms, least and most: keeps
+ * talking grounded in `talk_base` and mixes talking gestures in naturally rather than twitching
+ * every 1-3 seconds.
  */
-export const TALK_GAP_MS: readonly [number, number] = [1000, 3000];
+export const TALK_GAP_MS: readonly [number, number] = [6000, 10000];
 
 /** A talking gesture at random, never `previous` again (model/gestures.ts `TALK_GESTURES`). */
 export function nextTalkGesture(previous: string, random: () => number): string {

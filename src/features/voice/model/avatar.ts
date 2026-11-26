@@ -212,6 +212,18 @@ export const ROTATION_MS: Record<ClipRole, readonly [number, number]> = {
   thinking: [12000, 20000],
 };
 
+/**
+ * How long `talking` holds across brief silences between sentences before falling
+ * back to `thinking`, so sentence gaps do not thrash `talk_base` ↔ laptop clips.
+ */
+export const TALK_PAUSE_HOLD_MS = 1800;
+
+/**
+ * Least dwell on a phase-driven clip before `recheck()` switches for a new tool phase,
+ * stopping rapid Read → Edit → Test loops from swapping clips every second.
+ */
+export const THINKING_PHASE_HOLD_MS = 8000;
+
 export function rotationDelay(role: ClipRole, random: () => number = Math.random): number {
   const [least, most] = ROTATION_MS[role];
   return least + (most - least) * random();
@@ -226,6 +238,10 @@ export function rotationDelay(role: ClipRole, random: () => number = Math.random
  * When `idleClips` is supplied, every active clip alternates with a rotating
  * idle pose (`animation 1 -> idle pose 1 -> animation 2 -> idle pose 2`), and
  * both pools cycle through every clip without repeating until exhausted.
+ *
+ * `key` names what the pool depends on besides the pose (the agent's work phase, while it
+ * thinks); `recheck` picks again when it changed since the last pick, respecting `minHoldMs`
+ * so quick tool bursts wait in the current pose until a real dwell has passed.
  */
 export function clipRotation(options: {
   clips: () => readonly ScoredClip[];
@@ -233,14 +249,20 @@ export function clipRotation(options: {
   random?: () => number;
   key?: (role: ClipRole) => string;
   idleClips?: () => readonly ScoredClip[];
+  minHoldMs?: number;
+  now?: () => number;
 }) {
   const random = options.random ?? Math.random;
+  const now = options.now ?? (() => Date.now());
+  const minHoldMs = options.minHoldMs ?? 0;
   let role: ClipRole = "idle";
   let current = "";
   let running = false;
   let pickedFor = "";
   let onIdleTurn = false;
+  let lastChangedAt = -Infinity;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let holdTimer: ReturnType<typeof setTimeout> | undefined;
   const seen = new Set<string>();
   const idleSeen = new Set<string>();
 
@@ -267,7 +289,9 @@ export function clipRotation(options: {
 
   const next = () => {
     clearTimeout(timer);
+    clearTimeout(holdTimer);
     timer = undefined;
+    holdTimer = undefined;
     running = true;
     const nextKey = options.key?.(role) ?? "";
     const keyChanged = nextKey !== pickedFor;
@@ -279,7 +303,10 @@ export function clipRotation(options: {
       ? drawFrom(idles, idleSeen, false)
       : drawFrom(clips, seen, keyChanged);
     // The same clip again (one clip): it is looping already.
-    if (chosen !== current || !chosen) options.play(chosen);
+    if (chosen !== current || !chosen) {
+      options.play(chosen);
+      lastChangedAt = now();
+    }
     current = chosen;
     onIdleTurn = idles.length > 0 && role !== "talking" ? !useIdle : false;
     if (role !== "talking" && (clipPool(role, clips).length > 1 || idles.length > 1)) {
@@ -289,6 +316,20 @@ export function clipRotation(options: {
         : rotationDelay(role, random);
       timer = setTimeout(next, delay);
     }
+  };
+
+  const recheck = () => {
+    if (!running || (options.key?.(role) ?? "") === pickedFor) return;
+    if (minHoldMs > 0) {
+      const remaining = minHoldMs - (now() - lastChangedAt);
+      if (remaining > 0) {
+        clearTimeout(holdTimer);
+        holdTimer = setTimeout(recheck, remaining);
+        return;
+      }
+    }
+    onIdleTurn = false;
+    next();
   };
 
   return {
@@ -307,14 +348,12 @@ export function clipRotation(options: {
       next();
     },
     /** Picks again when what the pool depends on (`key`) changed since the last pick; a stopped rotation stays stopped. */
-    recheck() {
-      if (!running || (options.key?.(role) ?? "") === pickedFor) return;
-      onIdleTurn = false;
-      next();
-    },
+    recheck,
     stop() {
       clearTimeout(timer);
+      clearTimeout(holdTimer);
       timer = undefined;
+      holdTimer = undefined;
       running = false;
       onIdleTurn = false;
       current = "";

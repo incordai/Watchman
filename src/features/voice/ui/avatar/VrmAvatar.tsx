@@ -6,7 +6,15 @@
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { VRMUtils, type VRM } from "@pixiv/three-vrm";
-import { clipRole, clipRotation, keepsPlaying, type Bounds, type ClipRole } from "../../model/avatar";
+import {
+  clipRole,
+  clipRotation,
+  keepsPlaying,
+  TALK_PAUSE_HOLD_MS,
+  THINKING_PHASE_HOLD_MS,
+  type Bounds,
+  type ClipRole,
+} from "../../model/avatar";
 import type { WorkState } from "../blob/WorkBlob";
 import { agentPhaseHeld, subscribeAgentPhase } from "../../model/agentActivity";
 import { MOMENT_CLIPS, WALK_BACK_CLIP, WALK_OFF_CLIP, clipsByName, type Said, type Side } from "../../model/gestures";
@@ -551,6 +559,7 @@ function mountStage(
     idleClips: () => idlePosePool(pools),
     // The pool depends on the phase only while it thinks.
     key: (role) => (role === "thinking" ? (agentPhaseHeld() ?? "") : ""),
+    minHoldMs: THINKING_PHASE_HOLD_MS,
     play: (path) => {
       // Into or out of a laptop loop, she takes the laptop out or puts it away first (vrmProps.ts
       // `laptopBridge`); finish the bridged transition before rotating again.
@@ -728,9 +737,11 @@ export default function VrmAvatar(props: VrmAvatarProps) {
   const dancing = Boolean(props.dancing);
   const poseRef = useRef<{ role: ClipRole; dancing: boolean }>({ role, dancing });
   poseRef.current = { role, dancing };
+  const activeRole = useRef<ClipRole>(role);
 
   useEffect(() => {
     if (!canvas.current) return;
+    activeRole.current = poseRef.current.role;
     const mounted = mountStage(canvas.current, props.character, live, poseRef.current);
     stage.current = mounted;
     return () => {
@@ -740,6 +751,16 @@ export default function VrmAvatar(props: VrmAvatarProps) {
   }, [props.character]);
 
   useEffect(() => {
+    // Hold briefly when dropping from talking -> thinking so pauses between sentences don't
+    // snap in and out of laptop/work poses on every gap.
+    if (activeRole.current === "talking" && role === "thinking") {
+      const timer = window.setTimeout(() => {
+        activeRole.current = role;
+        stage.current?.pose(role);
+      }, TALK_PAUSE_HOLD_MS);
+      return () => window.clearTimeout(timer);
+    }
+    activeRole.current = role;
     stage.current?.pose(role);
   }, [role]);
 

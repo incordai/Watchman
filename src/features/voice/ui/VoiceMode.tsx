@@ -26,7 +26,12 @@ import { VoiceStage } from "./VoiceStage";
 import { scaleStage, stageFits, type StageSize } from "../model/avatar";
 import { subscribeWorkMoments } from "../model/agentActivity";
 import { createSaidLine, WALK_BACK_CLIP, WALK_OFF_CLIP, WALK_OFF_MS, type Said } from "../model/gestures";
-import { createWorkGestures } from "../model/workGestures";
+import {
+  createWorkGestures,
+  isUrgentWorkMoment,
+  PAUSE_GESTURE_DELAY_MS,
+  spokenClipAllowed,
+} from "../model/workGestures";
 
 /**
  * A mouse press on a voice button leaves focus where it was (the chat box), as
@@ -185,19 +190,51 @@ export function VoiceMode({
   useEffect(() => subscribeSpeaking(setSpeaking), []);
   useEffect(() => subscribePreparing(setPreparing), []);
   // Each reply as it starts to be said: the character gestures by its words
-  // (model/gestures.ts), here and on the floating bar.
+  // (model/gestures.ts), here and on the floating bar. During talking, non-talking
+  // task/explanation tone clips are suppressed so the talking animations stay in charge.
   const [said, setSaid] = useState<Said | null>(null);
   const [saidLine] = useState(() => createSaidLine(setSaid));
+  const speechStateRef = useRef({ speaking, busy, preparing });
+  speechStateRef.current = { speaking, busy, preparing };
+  const pendingPauseClip = useRef<string | null>(null);
+
   useEffect(() => saidLine.shown(said?.id), [said?.id, saidLine]);
-  useEffect(() => subscribeSpokenReply((text, clip) => saidLine.push(text, clip)), [saidLine]);
-  // What the agent's work comes to: tests passing, a tool failing, a question for the owner.
+  useEffect(
+    () =>
+      subscribeSpokenReply((text, clip) => {
+        if (spokenClipAllowed(clip, speechStateRef.current.busy)) {
+          saidLine.push(text, clip);
+        }
+      }),
+    [saidLine],
+  );
+  // What the agent's work comes to: urgent moments play immediately; ordinary work gestures
+  // mix in only during quiet pauses rather than cutting off active talking animations.
   useEffect(() => {
     const gestureFor = createWorkGestures();
     return subscribeWorkMoments((moment) => {
       const clip = gestureFor(moment);
-      if (clip) saidLine.push("", clip);
+      if (!clip) return;
+      if (isUrgentWorkMoment(moment) || (!speechStateRef.current.speaking && !speechStateRef.current.preparing)) {
+        pendingPauseClip.current = null;
+        saidLine.push("", clip);
+        return;
+      }
+      pendingPauseClip.current = clip;
     });
   }, [saidLine]);
+
+  // Flush a deferred work gesture once speech settles into a real pause.
+  useEffect(() => {
+    if (speaking || preparing || !pendingPauseClip.current) return;
+    const timer = window.setTimeout(() => {
+      const clip = pendingPauseClip.current;
+      if (!clip || speechStateRef.current.speaking || speechStateRef.current.preparing) return;
+      pendingPauseClip.current = null;
+      saidLine.push("", clip);
+    }, PAUSE_GESTURE_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [speaking, preparing, saidLine]);
 
   useEffect(() => {
     if (!interrupted) return;

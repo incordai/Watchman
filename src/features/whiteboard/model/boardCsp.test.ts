@@ -41,8 +41,13 @@ describe("the app's CSP lets Watchman's voice reach the board on this computer",
       const sources = directive(security[which], "connect-src");
       expect(sources.some((source) => source.includes("*"))).toBe(false);
       for (const source of sources.filter((s) => /127\.0\.0\.1|localhost/.test(s))) {
-        // The engine (9180), the board (47830), the dev server (1420, dev only), and Tauri's own ipc and asset hosts.
-        expect(source).toMatch(which === "csp" ? /:(9180|47830)$|^https?:\/\/(ipc|asset)\.localhost$/ : /:(9180|47830|1420)$|^https?:\/\/(ipc|asset)\.localhost$/);
+        // The engine (9180), Insi's local error list (9185, `insi_errors.rs`, the Runtime errors tab), the board (47830),
+        // the dev server (1420, dev only), and Tauri's own ipc and asset hosts.
+        expect(source).toMatch(
+          which === "csp"
+            ? /:(9180|9185|47830)$|^https?:\/\/(ipc|asset)\.localhost$/
+            : /:(9180|9185|47830|1420)$|^https?:\/\/(ipc|asset)\.localhost$/,
+        );
       }
     });
   }

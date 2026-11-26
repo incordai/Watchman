@@ -18,7 +18,15 @@ import {
   SILENT_GESTURES,
   TALK_LOOP,
 } from "./gestures";
-import { createWorkGestures, WORK_CLIPS, WORK_GESTURE_GAP_MS, WORK_LOOPS, WORK_MIX_CLIPS } from "./workGestures";
+import {
+  createWorkGestures,
+  isUrgentWorkMoment,
+  spokenClipAllowed,
+  WORK_CLIPS,
+  WORK_GESTURE_GAP_MS,
+  WORK_LOOPS,
+  WORK_MIX_CLIPS,
+} from "./workGestures";
 
 /** The clips Watchman ships, from the folder itself, so a new one can't be left out unnoticed. */
 const shipped = readdirSync("src-tauri/resources/voice/clips")
@@ -235,5 +243,33 @@ describe("the loop while a tool runs", () => {
     expect(WORK_LOOPS.testing).toBe("laptop_type_stand");
     expect(WORK_LOOPS.web).toBe("phone_scroll");
     expect(WORK_LOOPS.queued).toBe("floor_crosslegged");
+  });
+});
+
+describe("talking-vs-pause clip gating", () => {
+  it("keeps talking clips and suppresses routine non-talking clips during a task", () => {
+    expect(spokenClipAllowed("talk_explain", true)).toBe(true);
+    expect(spokenClipAllowed("talking_with_grace_pose", true)).toBe(true);
+    expect(spokenClipAllowed("laugh_big", true)).toBe(true);
+    expect(spokenClipAllowed("bow", true)).toBe(true);
+    // Routine narration / explanation clips must not cut off talking animations mid-task.
+    expect(spokenClipAllowed("finger_shot", true)).toBe(false);
+    expect(spokenClipAllowed("posing", true)).toBe(false);
+    expect(spokenClipAllowed("thinking", true)).toBe(false);
+    expect(spokenClipAllowed("nod_yes", true)).toBe(false);
+    expect(spokenClipAllowed("victory", true)).toBe(false);
+    // Even after a task finishes, routine explain/ponder thinking clips stay out of talking.
+    expect(spokenClipAllowed("thinking", false)).toBe(false);
+    expect(spokenClipAllowed("nod_yes", false)).toBe(false);
+    expect(spokenClipAllowed("victory", false)).toBe(true);
+  });
+
+  it("only lets urgent/terminal moments interrupt speech", () => {
+    expect(isUrgentWorkMoment("asks_owner")).toBe(true);
+    expect(isUrgentWorkMoment("long_work_done")).toBe(true);
+    expect(isUrgentWorkMoment("signing_off")).toBe(true);
+    expect(isUrgentWorkMoment("turn_failed")).toBe(true);
+    expect(isUrgentWorkMoment("edited")).toBe(false);
+    expect(isUrgentWorkMoment("tests_passed")).toBe(false);
   });
 });
