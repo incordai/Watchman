@@ -19,7 +19,9 @@ import {
 } from "../model/voiceHelp";
 import {
   VOICE_HELP_ENTRIES,
+  VOICE_HELP_PAGES,
   VOICE_HELP_SHARED,
+  formatVoiceHelpPageLabel,
   getVoiceHelpEntry,
   getVoiceHelpPageEntries,
   settingsSectionFromPageId,
@@ -49,6 +51,38 @@ type Props = {
   onNavigateSetting?: (section: SettingsSectionId, settingId: string | null) => void;
   className?: string;
 };
+
+type TopicRowProps = {
+  entry: VoiceHelpEntry;
+  active: boolean;
+  label?: string;
+  onPick: (entry: VoiceHelpEntry) => void;
+};
+
+function TopicRow({ entry, active, label, onPick }: TopicRowProps) {
+  return (
+    <button
+      type="button"
+      aria-current={active ? "true" : undefined}
+      onClick={() => onPick(entry)}
+      className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-[12px] leading-snug transition-colors hover:bg-content/8 hover:text-content ${
+        active ? "bg-content/8 font-medium text-accent" : "text-content/85"
+      }`}
+    >
+      <span className="min-w-0 flex-1 truncate">
+        <span aria-hidden className={active ? "mr-1.5 text-accent" : "mr-1.5 text-content/40"}>
+          ▶
+        </span>
+        {label ?? entry.title}
+      </span>
+      {entry.choices?.length ? (
+        <span className="shrink-0 rounded bg-content/10 px-1.5 py-0.2 text-[10px] text-content/60">
+          {entry.choices.length}
+        </span>
+      ) : null}
+    </button>
+  );
+}
 
 /** Scrolls smoothly to the matching setting row or anchored section on screen. */
 function scrollToAnchor(anchor: string): void {
@@ -86,10 +120,28 @@ export function VoiceHelpBlob({
   const [question, setQuestion] = useState("");
   const [suggest, setSuggest] = useState<VoiceHelpEntry[]>([]);
   const [menu, setMenu] = useState<{ title: string; items: VoiceHelpEntry[] } | null>(null);
+  const [listScope, setListScope] = useState<"page" | "all">("page");
 
   const pageEntries = useMemo(() => getVoiceHelpPageEntries(normalizedPage), [normalizedPage]);
   const summary = useMemo(() => pageEntries.find((t) => t.page) ?? null, [pageEntries]);
   const parts = useMemo(() => pageEntries.filter((t) => !t.page), [pageEntries]);
+  const groupedAllPages = useMemo(() => {
+    const q = question.trim().toLowerCase();
+    return VOICE_HELP_PAGES.map((page) => {
+      const label = formatVoiceHelpPageLabel(page.path);
+      const items = page.topics
+        .map((topic) => getVoiceHelpEntry(topic.id))
+        .filter((item): item is VoiceHelpEntry => item !== null)
+        .filter(
+          (item) =>
+            !q ||
+            item.title.toLowerCase().includes(q) ||
+            label.toLowerCase().includes(q) ||
+            item.asks.some((a) => a.toLowerCase().includes(q)),
+        );
+      return { path: page.path, label, items };
+    }).filter((group) => group.items.length > 0);
+  }, [question]);
 
   const playerRef = useRef<VoiceHelpPlayer | null>(null);
   if (!playerRef.current) {
@@ -123,10 +175,11 @@ export function VoiceHelpBlob({
     orbRef.current?.style.setProperty("--vg-l", "0");
   }, []);
 
-  // Reset open suggestions/menu when navigating to a different page, keeping playback controlled.
+  // Reset open suggestions/menu/scope when navigating to a different page, keeping playback controlled.
   useEffect(() => {
     setSuggest([]);
     setMenu(null);
+    setListScope("page");
   }, [normalizedPage]);
 
   // Stop if another voice help blob starts speaking, if another unmuted media plays, or if hands-free opens.
@@ -281,7 +334,6 @@ export function VoiceHelpBlob({
   }, [paused, pause, resume, speakEntry, speaking, summary, toggleOpen]);
 
   const showPopover = Boolean(open || speaking || menu);
-  const pickable = !speaking || speaking.id === "shared-noMatch";
 
   // If a matched topic belongs to a different Settings page, offer a jump link.
   const awaySettingSection = useMemo(() => {
@@ -367,8 +419,8 @@ export function VoiceHelpBlob({
           side="top"
           align="end"
           gap={10}
-          width={356}
-          maxHeight={420}
+          width={376}
+          maxHeight={480}
           layer={LAYER.popover}
           bare
           avoidNative
@@ -393,19 +445,61 @@ export function VoiceHelpBlob({
             <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-accent">
               Watchman Voice Help
             </span>
-            <button
-              type="button"
-              onClick={() => {
-                stop();
-                setOpen(false);
-                setMenu(null);
-                setSuggest([]);
-              }}
-              aria-label="Close voice help panel"
-              className="text-[11px] text-content/50 hover:text-content"
-            >
-              Close
-            </button>
+            <div className="flex items-center gap-2">
+              {open ? (
+                <div
+                  role="tablist"
+                  aria-label="Topic list scope"
+                  className="flex items-center rounded-md border border-content/12 bg-content/5 p-0.5 text-[10.5px]"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={listScope === "page"}
+                    onClick={() => {
+                      setMenu(null);
+                      setListScope("page");
+                    }}
+                    className={`rounded px-1.5 py-0.5 transition-colors ${
+                      listScope === "page"
+                        ? "bg-accent/20 font-medium text-accent"
+                        : "text-content/60 hover:text-content"
+                    }`}
+                  >
+                    This page ({pageEntries.length})
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={listScope === "all"}
+                    onClick={() => {
+                      setMenu(null);
+                      setListScope("all");
+                    }}
+                    className={`rounded px-1.5 py-0.5 transition-colors ${
+                      listScope === "all"
+                        ? "bg-accent/20 font-medium text-accent"
+                        : "text-content/60 hover:text-content"
+                    }`}
+                  >
+                    All ({VOICE_HELP_ENTRIES.length})
+                  </button>
+                </div>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => {
+                  stop();
+                  setOpen(false);
+                  setMenu(null);
+                  setSuggest([]);
+                }}
+                aria-label="Close voice help panel"
+                className="text-[11px] text-content/50 hover:text-content"
+              >
+                Close
+              </button>
+            </div>
           </div>
 
           <div aria-live="polite" className="relative">
@@ -472,34 +566,71 @@ export function VoiceHelpBlob({
             </div>
           ) : null}
 
-          {open && pickable && !menu && (summary || parts.length > 0) ? (
+          {open && !menu && listScope === "page" && (summary || parts.length > 0) ? (
             <div className={speaking ? "mt-3 border-t border-content/10 pt-2.5" : "mt-1.5"}>
-              {summary ? (
+              <div
+                data-voice-help-list="page"
+                className="max-h-60 space-y-0.5 overflow-y-auto pr-1"
+              >
+                {summary ? (
+                  <TopicRow
+                    entry={summary}
+                    active={speaking?.id === summary.id}
+                    label="Explain this page"
+                    onPick={speakEntry}
+                  />
+                ) : null}
+                {parts.map((topic) => (
+                  <TopicRow
+                    key={topic.id}
+                    entry={topic}
+                    active={speaking?.id === topic.id}
+                    onPick={speakEntry}
+                  />
+                ))}
+              </div>
+              {parts.length === 0 ? (
                 <button
                   type="button"
-                  onClick={() => speakEntry(summary)}
-                  className="flex items-center gap-2 text-[13px] font-medium text-content hover:text-accent"
+                  onClick={() => setListScope("all")}
+                  className="mt-1.5 text-[11.5px] text-content/60 hover:text-accent"
                 >
-                  <span aria-hidden className="text-accent">
-                    ▶
-                  </span>
-                  Explain this page
+                  Browse all {VOICE_HELP_ENTRIES.length} Watchman topics →
                 </button>
               ) : null}
-              {parts.length > 0 ? (
-                <div className="mt-2 flex max-h-36 flex-wrap gap-1.5 overflow-y-auto pr-0.5">
-                  {parts.map((topic) => (
-                    <button
-                      key={topic.id}
-                      type="button"
-                      onClick={() => speakEntry(topic)}
-                      className="rounded-md border border-content/10 bg-content/5 px-2 py-0.5 text-left text-[11px] text-content/75 hover:border-accent/50 hover:bg-content/10 hover:text-content"
-                    >
-                      {topic.title}
-                    </button>
-                  ))}
-                </div>
-              ) : null}
+            </div>
+          ) : null}
+
+          {open && !menu && listScope === "all" ? (
+            <div className={speaking ? "mt-3 border-t border-content/10 pt-2.5" : "mt-1.5"}>
+              <div
+                data-voice-help-list="all"
+                className="max-h-64 space-y-2.5 overflow-y-auto pr-1"
+              >
+                {groupedAllPages.length > 0 ? (
+                  groupedAllPages.map((group) => (
+                    <div key={group.path}>
+                      <div className="px-2 pb-0.5 text-[10px] font-semibold uppercase tracking-[0.1em] text-content/45">
+                        {group.label}
+                      </div>
+                      <div className="space-y-0.5">
+                        {group.items.map((topic) => (
+                          <TopicRow
+                            key={topic.id}
+                            entry={topic}
+                            active={speaking?.id === topic.id}
+                            onPick={speakEntry}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <p className="px-2 py-1 text-[12px] text-content/55">
+                    No matching topics. Press Ask for closest matches.
+                  </p>
+                )}
+              </div>
             </div>
           ) : null}
 
