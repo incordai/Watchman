@@ -44,6 +44,11 @@ export type AgyCliConfig = {
    * writes to its worktree and agy's own folders (`src-tauri/src/sandbox_pool.rs`; harness.rs `agent_command`).
    */
   sandboxed: boolean;
+  /**
+   * The owner's own session (a plain session, the orchestrator's lead) in a mode that supervises agents: never
+   * supervised itself, agy works as the owner tells it, its edits accepted, as in its own CLI (`sendAgyCliTurn`).
+   */
+  ownerDirected: boolean;
 };
 
 /**
@@ -88,20 +93,23 @@ export function agyCliConfig(
     intent?: TurnIntent;
   },
   sandboxed = false,
+  ownerDirected = false,
 ): AgyCliConfig {
   const model = agyModelArg(nativeModelId(input.model), input.modelSettings);
   const planning = input.intent === "plan";
+  const owners = ownerDirected && !planning && !sandboxed;
   return {
     cwd: input.cwd,
     modelArgs: model ? ["--model", model] : [],
-    modeArgs: sandboxed && !planning ? ["--mode", "accept-edits"] : agyCliModeArgs(input.runtimeMode, planning),
+    modeArgs: (sandboxed || owners) && !planning ? ["--mode", "accept-edits"] : agyCliModeArgs(input.runtimeMode, planning),
     sandboxed: sandboxed && !planning,
+    ownerDirected: owners,
   };
 }
 
 export function sameAgyCliConfig(a: AgyCliConfig, b: AgyCliConfig): boolean {
   const flags = (config: AgyCliConfig) => [...config.modelArgs, ...config.modeArgs].join("\n");
-  return a.cwd === b.cwd && a.sandboxed === b.sandboxed && flags(a) === flags(b);
+  return a.cwd === b.cwd && a.sandboxed === b.sandboxed && a.ownerDirected === b.ownerDirected && flags(a) === flags(b);
 }
 
 export function isAgyConversationId(id: string | undefined): id is string {

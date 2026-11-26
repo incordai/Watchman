@@ -125,13 +125,13 @@ describe("an orchestration worker's agy in the sandbox", () => {
     }
   });
 
-  it("still refuses a worker without the pool, and the owner's own session even with it", async () => {
+  // SPEC CHANGED 2026-11-27 (the owner: "supervised is for the agents, not for me"): a worker without the pool is still
+  // refused; the owner's own session never is (`never supervises the owner's own session` below).
+  it("still refuses a worker without the pool", async () => {
     const { input } = session();
     await expect(sendAgyCliTurn(input({ runtimeMode: "supervised", orchestrationWorker: true }))).rejects.toThrow(
       "cannot ask before it edits",
     );
-    pool.available = true;
-    await expect(sendAgyCliTurn(input({ runtimeMode: "supervised" }))).rejects.toThrow("cannot ask before it edits");
     expect(child.spawns).toHaveLength(0);
   });
 
@@ -259,18 +259,21 @@ describe("Antigravity through the agy CLI", () => {
 
   });
 
-  // SPEC CHANGED (2026-11-25, the orchestrator stopped on agy): agy 1.5.16 asked in `--mode plan --sandbox` to create a
-  // file in an empty folder made none and wrote a plan instead (run live on Windows), so planning is no longer refused;
-  // Supervised and Auto, which promise to ask before an edit, still are.
-  it("refuses supervised and auto before anything starts: agy would edit without asking", async () => {
-    const { input } = session();
+  // SPEC CHANGED 2026-11-27 (the owner: "hi" was refused on a chat and the whiteboard; "supervised is for the agents,
+  // not for me: it should always listen to me; with the orchestrator off it works the same as the CLI, I tell it what to
+  // do and it does it"). The owner's own session (a plain session, the orchestrator's lead) is never refused in any mode:
+  // agy runs as told, its edits accepted, outside the sandbox.
+  it("never supervises the owner's own session: it runs in every mode, its edits accepted", async () => {
+    pool.available = true;
     for (const runtimeMode of ["supervised", "auto"] as const) {
-      await expect(sendAgyCliTurn(input({ runtimeMode }))).rejects.toThrow(
-        "cannot ask before it edits",
-      );
+      const { input } = session();
+      const turn = sendAgyCliTurn(input({ runtimeMode, text: "hi" }));
+      await settle();
+      expect(lastSpawn().args).toEqual(expect.arrayContaining(["--mode", "accept-edits"]));
+      expect(lastSpawn().options?.sandboxed).toBeFalsy();
+      feed(INIT(), RESULT());
+      await turn;
     }
-    expect(child.spawns).toHaveLength(0);
-    expect(child.writes).toHaveLength(0);
   });
 
   // The owner's Mac, 2026-11-25: the orchestrator's lead in a Supervised session (sent as a plan by useSubmitSession)

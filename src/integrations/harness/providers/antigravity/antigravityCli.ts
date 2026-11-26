@@ -82,15 +82,23 @@ const cancelEpoch = new Map<string, number>();
 let childSeq = 0;
 
 export async function sendAgyCliTurn(input: SendTurnInput): Promise<void> {
-  // Before anything starts: agy would edit without asking in these modes. An orchestration worker, in its own
-  // worktree, works inside our sandbox's run pool instead when this machine has it (the owner, 2026-11-25); without
-  // it the turn stays refused.
+  // SUPERVISED IS FOR THE AGENTS, NOT FOR THE OWNER (the owner, 2026-11-27: "hi" was refused on a chat and on the
+  // whiteboard; "supervised is for the agents, not for me: I can test anything, so it should always listen to me, add
+  // new tasks to the roadmap and pass them to the subagents; the orchestrator is not supervised by anyone; with the
+  // orchestrator off it works the same as the CLI: I tell it what to do and it does it"). agy cannot ask before an
+  // edit (`agyCliRefusal`), so:
+  //  · an orchestration worker, which the mode does supervise, works inside our sandbox's run pool when this machine
+  //    has it, its edits kept inside its worktree (the owner, 2026-11-25), and is refused without it;
+  //  · the owner's own session (a plain session, the orchestrator's lead) is never refused: agy works as the owner
+  //    tells it, its edits accepted, as in its own CLI.
   const refusal = agyCliRefusal(input.runtimeMode, input.intent === "plan");
-  const sandboxed = refusal != null && input.orchestrationWorker === true && (await sandboxPoolAvailable());
-  if (refusal && !sandboxed) throw new Error(refusal);
+  const worker = input.orchestrationWorker === true;
+  const sandboxed = refusal != null && worker && (await sandboxPoolAvailable());
+  if (refusal && worker && !sandboxed) throw new Error(refusal);
+  const ownerDirected = refusal != null && !worker;
   const text = agyCliPromptText(input.text, input.attachments);
   if (!text.trim()) return;
-  await runAgyCliLine(input, text, sandboxed);
+  await runAgyCliLine(input, text, sandboxed, ownerDirected);
 }
 
 /** The one slash command Watchman sends agy itself (typed ones are refused, `agyCliPromptText`). */
@@ -104,8 +112,10 @@ const AGY_COMPACT = "/compact";
  * Called by `antigravityAdapter.ts` `compactContext` for a CLI-backed session.
  */
 export async function compactAgyCliContext(input: CompactContextInput): Promise<void> {
-  // On the process the session already has: a sandboxed worker's compaction stays in the sandbox.
-  const sandboxed = liveByThread.get(input.sessionId)?.config.sandboxed ?? false;
+  // On the process the session already has: a sandboxed worker's compaction stays in the sandbox, the owner's own there.
+  const live = liveByThread.get(input.sessionId)?.config;
+  const sandboxed = live?.sandboxed ?? false;
+  const ownerDirected = live?.ownerDirected ?? false;
   await runAgyCliLine(
     {
       ...input,
@@ -115,15 +125,19 @@ export async function compactAgyCliContext(input: CompactContextInput): Promise<
     },
     AGY_COMPACT,
     sandboxed,
+    ownerDirected,
   );
   input.onEvent({ type: "context", compacted: true });
 }
 
-/** Write `text` as one turn on the session's agy process (inside the run pool when `sandboxed`) and wait for it to end. */
-async function runAgyCliLine(input: SendTurnInput, text: string, sandboxed: boolean): Promise<void> {
+/**
+ * Write `text` as one turn on the session's agy process (inside the run pool when `sandboxed`; the owner's own session,
+ * `ownerDirected`, with its edits accepted) and wait for it to end.
+ */
+async function runAgyCliLine(input: SendTurnInput, text: string, sandboxed: boolean, ownerDirected = false): Promise<void> {
   const epoch = cancelEpoch.get(input.sessionId) ?? 0;
   const cancelled = () => (cancelEpoch.get(input.sessionId) ?? 0) !== epoch;
-  const live = await ensureLive(input, cancelled, sandboxed);
+  const live = await ensureLive(input, cancelled, sandboxed, ownerDirected);
   if (!live || cancelled()) return;
   if (live.turn) throw new Error("Antigravity is still running the previous turn.");
 
@@ -202,8 +216,9 @@ async function ensureLive(
   input: SendTurnInput,
   cancelled: () => boolean,
   sandboxed: boolean,
+  ownerDirected = false,
 ): Promise<CliLive | null> {
-  const config = agyCliConfig(input, sandboxed);
+  const config = agyCliConfig(input, sandboxed, ownerDirected);
   const existing = liveByThread.get(input.sessionId);
   if (existing && !existing.closed && sameAgyCliConfig(existing.config, config)) {
     return existing;
