@@ -79,6 +79,17 @@ afterEach(async () => {
 const row = (id: string) => container.querySelector<HTMLElement>(`[data-setting-id="${id}"]`)!;
 const toggle = (label: string) => container.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${label}"]`)!;
 
+async function clickTab(label: string) {
+  const tab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+    (node) => node.textContent?.trim() === label,
+  );
+  expect(tab, `tab "${label}"`).toBeDefined();
+  await act(async () => tab!.click());
+  await act(async () => undefined);
+}
+
+const tooltipOf = (node: HTMLElement) => node.querySelector<HTMLElement>("[title]")?.getAttribute("title") ?? "";
+
 async function pick(id: string, label: string) {
   await act(async () => row(id).querySelector<HTMLButtonElement>('[aria-haspopup="listbox"]')!.click());
   const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((node) => node.textContent?.trim() === label);
@@ -87,7 +98,7 @@ async function pick(id: string, label: string) {
 
 describe("the Agents page", () => {
   // Fails if a setting indexed for the page is missing, or a row has no one-line explanation.
-  it("holds every agent setting, each with its explanation", () => {
+  it("holds every agent setting, each with its explanation", async () => {
     const ids = SETTINGS_INDEX.filter((entry) => entry.section === "agents").map((entry) => entry.id);
     expect(ids).toEqual(
       expect.arrayContaining([
@@ -104,11 +115,23 @@ describe("the Agents page", () => {
         "coverage-cache",
       ]),
     );
-    for (const id of ids) {
-      expect(row(id), id).not.toBeNull();
-      expect(row(id).querySelector("p")?.textContent?.length ?? 0, id).toBeGreaterThan(20);
+    const seen = new Set<string>();
+    const tabLabels = [...container.querySelectorAll<HTMLButtonElement>('[role="tablist"] [role="tab"]')].map(
+      (node) => node.textContent?.trim() ?? "",
+    );
+    for (const label of tabLabels) {
+      await clickTab(label);
+      for (const el of container.querySelectorAll<HTMLElement>("[data-setting-id]")) {
+        const id = el.dataset.settingId!;
+        seen.add(id);
+        expect(tooltipOf(el).length, id).toBeGreaterThan(10);
+      }
     }
-    expect(row("subagent-limit").textContent).toContain(
+    for (const id of ids) {
+      expect(seen.has(id), id).toBe(true);
+    }
+    await clickTab("Sub-agents");
+    expect(tooltipOf(row("subagent-limit"))).toContain(
       "Each agent builds the same code in its own worktree, so more only makes everything slower.",
     );
   });
@@ -122,6 +145,7 @@ describe("the Agents page", () => {
 
   // Fails if the limit is not the engine's, or a pick is not saved there.
   it("reads the sub-agent limit from the engine and saves a pick there", async () => {
+    await clickTab("Sub-agents");
     expect(limit.fetch).toHaveBeenCalledTimes(1);
     expect(row("subagent-limit").textContent).toContain("2 (default)");
     await pick("subagent-limit", "3");
@@ -134,16 +158,18 @@ describe("the Agents page", () => {
     expect(core.invoke).toHaveBeenCalledWith("agent_memory", { sessionIds: null });
     expect(row("agent-memory").textContent).toContain("2 agents use 900 MB in all");
     expect(row("machine-memory").textContent).toContain("2.0 GB of 8.0 GB");
-    expect(row("subagent-limit").textContent).toContain("Each agent uses about 450 MB here; with 2.0 GB free, 2 at a time are safe.");
+    await clickTab("Sub-agents");
+    expect(tooltipOf(row("subagent-limit"))).toContain("Each agent uses about 450 MB here; with 2.0 GB free, 2 at a time are safe.");
   });
 
   // The owner, 2026-11-15: every item works for every agent, and a provider that cannot be covered is
   // named. Fails if a gap is not said or a provider is left out of the cache list.
-  it("names every provider a feature does not cover", () => {
-    expect(row("coverage-tools").textContent).toContain("OpenCode 2");
-    expect(row("coverage-memory").textContent).toContain("OpenCode 2");
-    expect(row("coverage-memory").textContent).toContain("terminal tab");
-    const cache = row("coverage-cache").textContent ?? "";
+  it("names every provider a feature does not cover", async () => {
+    await clickTab("Coverage");
+    expect(tooltipOf(row("coverage-tools"))).toContain("OpenCode 2");
+    expect(tooltipOf(row("coverage-memory"))).toContain("OpenCode 2");
+    expect(tooltipOf(row("coverage-memory"))).toContain("terminal tab");
+    const cache = tooltipOf(row("coverage-cache"));
     expect(cache).toContain("Claude Code: it reports the cache's lifetime each turn");
     expect(cache).toContain("Codex: 5 minutes, as its provider documents");
     for (const name of ["Cursor", "OpenCode", "Antigravity", "Grok Build", "Pi", "Hermes Agent"]) expect(cache, name).toContain(name);
@@ -151,7 +177,7 @@ describe("the Agents page", () => {
 
   // Fails if the cache guard's setting is not on this page, or a pick is not kept.
   it("holds the cache guard's setting", async () => {
-    expect(row("cache-expiry").textContent).toContain("prompt cache runs out");
+    expect(tooltipOf(row("cache-expiry"))).toContain("prompt cache runs out");
     await act(async () => [...row("cache-expiry").querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((b) => b.textContent === "Compact")!.click());
     expect(loadCacheExpiryAction()).toBe("compact");
   });
@@ -167,7 +193,7 @@ describe("the Agents page", () => {
   // leaves the page showing what the engine did not take.
   it("reads the roadmap's switch from the engine and saves a change there", async () => {
     expect(continuation.fetch).toHaveBeenCalledTimes(1);
-    expect(row("roadmap-continuation").textContent).toContain("The memory engine keeps this switch");
+    expect(tooltipOf(row("roadmap-continuation"))).toContain("The memory engine keeps this switch");
     await act(async () => toggle("Roadmap continuation").click());
     expect(continuation.save).toHaveBeenCalledWith(false);
     continuation.save.mockRejectedValueOnce(new Error("the memory engine did not answer"));

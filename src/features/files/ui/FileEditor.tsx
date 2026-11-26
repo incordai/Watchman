@@ -130,6 +130,11 @@ type SaveState =
   | { status: "idle" | "saving" | "saved" }
   | { status: "error"; message: string };
 
+type CodeMirrorEditorHandle = {
+  save: () => void;
+  cancel: () => void;
+};
+
 export function FileEditor({
   path,
   cwd,
@@ -142,8 +147,10 @@ export function FileEditor({
 }: Props) {
   const [loadState, setLoadState] = useState<LoadState>({ status: "loading" });
   const [saveState, setSaveState] = useState<SaveState>({ status: "idle" });
+  const [dirty, setDirty] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [draft, setDraft] = useState("");
+  const editorActionsRef = useRef<CodeMirrorEditorHandle | null>(null);
   const [gitBase, setGitBase] = useState<{
     path: string;
     original: string;
@@ -207,6 +214,7 @@ export function FileEditor({
         pendingDiskRef.current = false;
         if (force && dirtyRef.current) {
           dirtyRef.current = false;
+          setDirty(false);
           onDirtyChangeRef.current(path, false);
         }
         applyDiskContent(content);
@@ -228,6 +236,7 @@ export function FileEditor({
   useEffect(() => {
     dirtyRef.current = false;
     pendingDiskRef.current = false;
+    setDirty(false);
     let cancelled = false;
     setLoadState({ status: "loading" });
     setSaveState({ status: "idle" });
@@ -397,10 +406,11 @@ export function FileEditor({
   );
 
   const dirtyChange = useCallback(
-    (dirty: boolean) => {
-      dirtyRef.current = dirty;
-      onDirtyChange(path, dirty);
-      if (dirty) {
+    (nextDirty: boolean) => {
+      dirtyRef.current = nextDirty;
+      setDirty(nextDirty);
+      onDirtyChange(path, nextDirty);
+      if (nextDirty) {
         setSaveState((current) =>
           current.status === "saving" ? current : { status: "idle" },
         );
@@ -422,6 +432,31 @@ export function FileEditor({
   const relativePath = path.startsWith(`${cwd}/`)
     ? path.slice(cwd.length + 1)
     : path;
+  const canEdit = worksHere("files:edit");
+  const editActions =
+    dirty && canEdit ? (
+      <div className="flex items-center gap-1 rounded-md border border-content/10 bg-content/10 p-0.5 backdrop-blur-md">
+        <button
+          type="button"
+          disabled={saveState.status === "saving"}
+          onClick={() => {
+            setSaveState({ status: "idle" });
+            editorActionsRef.current?.cancel();
+          }}
+          className="btn btn-ghost btn-xs font-sans"
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          disabled={saveState.status === "saving"}
+          onClick={() => editorActionsRef.current?.save()}
+          className="btn btn-primary btn-xs font-sans"
+        >
+          {saveState.status === "saving" ? "Saving…" : "Save"}
+        </button>
+      </div>
+    ) : null;
 
   if (loadState.status === "loading") {
     return (
@@ -473,6 +508,7 @@ export function FileEditor({
             setMode(next);
             if (!showDiff) saveFileViewMode(next);
           }}
+          actions={editActions}
           preview={
             markdown ? (
               <FilePreviewSearch
@@ -512,28 +548,43 @@ export function FileEditor({
                     : undefined
                 }
                 onDocChange={setDraft}
+                actionsRef={editorActionsRef}
               />
             </div>
           }
         />
       ) : (
-        <CodeMirrorEditor
-          key={`${path}:${reloadKey}`}
-          path={path}
-          commentPath={relativePath}
-          value={loadState.content}
-          showDiff={showDiff}
-          gitOriginal={gitOriginal}
-          active={active}
-          navigation={navigation}
-          onDirtyChange={dirtyChange}
-          onErrorCountChange={errorCountChange}
-          onSave={save}
-          canAutosave={() => !pendingDiskRef.current}
-          onStageGit={
-            showDiff && gitDiff?.kind === "unstaged" ? stageGit : undefined
-          }
-        />
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+          {editActions ? (
+            <div
+              className={`pointer-events-none absolute right-2 z-20 ${
+                showDiff ? "top-10" : "top-2"
+              }`}
+            >
+              <div className="pointer-events-auto flex items-center gap-1.5">
+                {editActions}
+              </div>
+            </div>
+          ) : null}
+          <CodeMirrorEditor
+            key={`${path}:${reloadKey}`}
+            path={path}
+            commentPath={relativePath}
+            value={loadState.content}
+            showDiff={showDiff}
+            gitOriginal={gitOriginal}
+            active={active}
+            navigation={navigation}
+            onDirtyChange={dirtyChange}
+            onErrorCountChange={errorCountChange}
+            onSave={save}
+            canAutosave={() => !pendingDiskRef.current}
+            onStageGit={
+              showDiff && gitDiff?.kind === "unstaged" ? stageGit : undefined
+            }
+            actionsRef={editorActionsRef}
+          />
+        </div>
       )}
       <footer className="flex h-6 shrink-0 items-center border-t border-stroke px-2.5 font-mono text-[10.5px] text-content/40">
         <span className="min-w-0 flex-1 truncate" title={path}>
@@ -570,6 +621,7 @@ function CodeMirrorEditor({
   canAutosave,
   onStageGit,
   onDocChange,
+  actionsRef,
 }: {
   path: string;
   commentPath: string;
@@ -584,6 +636,7 @@ function CodeMirrorEditor({
   canAutosave: () => boolean;
   onStageGit?: (contents: string) => Promise<void>;
   onDocChange?: (content: string) => void;
+  actionsRef?: { current: CodeMirrorEditorHandle | null };
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -880,6 +933,28 @@ function CodeMirrorEditor({
     }
     if (activeRef.current) view.focus();
 
+    if (actionsRef) {
+      actionsRef.current = {
+        save: () => save(false),
+        cancel: () => {
+          window.clearTimeout(autosaveTimer);
+          autosaveTimer = 0;
+          ++saveGeneration;
+          const saved = savedDocumentRef.current?.toString() ?? valueRef.current;
+          replaceEditorDoc(view, saved, {
+            annotations: [
+              Transaction.addToHistory.of(false),
+              diskReload.of(true),
+            ],
+          });
+          savedDocumentRef.current = view.state.doc;
+          onDocChangeRef.current?.(saved);
+          markDirty();
+          if (activeRef.current) view.focus();
+        },
+      };
+    }
+
     void languageForPath(path).then((extension) => {
       if (!disposed && extension) {
         view.dispatch({ effects: language.reconfigure(extension) });
@@ -889,6 +964,7 @@ function CodeMirrorEditor({
     return () => {
       disposed = true;
       window.clearTimeout(autosaveTimer);
+      if (actionsRef) actionsRef.current = null;
       onErrorCountChangeRef.current(0);
       lockOverscroll(null);
       viewRef.current = null;
@@ -1017,7 +1093,7 @@ function CodeMirrorEditor({
             onNext={() => stepChunkNav(1)}
           />
         ) : null}
-        <div ref={hostRef} className="min-h-0 flex-1" />
+        <div ref={hostRef} className="h-full min-h-0 flex-1 overflow-hidden" />
       </div>
       {commentTarget ? (
         <DiffCommentComposer

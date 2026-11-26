@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { InfoTooltip } from "../../settings/ui/settingsControls";
 import { reasonText } from "../../notifications/model/errorNotices";
 import {
   keyState,
@@ -82,12 +83,11 @@ export function PluginSignIn() {
   const signOut = (entry: Entry) => run(entry.server, async () => replace(await signOutPlugin(entry.server)));
 
   return (
-    <section aria-label="Plugin sign-in" className="mt-6 flex flex-col gap-3 text-[12px]">
-      <h2 className="text-[13px] font-medium text-content">Plugin sign-in</h2>
-      <p className="text-content/70">
-        Agents reach these plugins' tools through the memory engine. Paste a plugin's key once, or sign in with
-        your browser; the engine keeps it on this computer and never shows it again.
-      </p>
+    <section aria-label="Plugin sign-in" className="flex flex-col gap-3 text-[12px]">
+      <div className="flex items-center gap-1.5">
+        <span className="text-[12px] text-content/50">Tool server credentials</span>
+        <InfoTooltip text="Agents reach these plugins' tools through the memory engine. Paste a plugin's key once, or sign in with your browser; the engine keeps it on this computer and never shows it again." />
+      </div>
       {loadError ? (
         <div className="flex items-center gap-2 text-content/70">
           <span className="min-w-0 flex-1">Couldn't read the plugin sign-ins: {loadError}</span>

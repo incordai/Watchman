@@ -3,9 +3,10 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { LoaderCircle } from "../../../shared/ui/icons";
 import { SearchableSelect } from "../../../shared/ui/SearchableSelect";
+import { InfoTooltip, InsideSettingsTab, SettingsTabs } from "../../settings/ui/settingsControls";
 import { Switch } from "../../memory/ui/Switch";
 import { speechUnavailableText } from "../model/modelDownloads";
 import { fetchVoiceStatus, type VoiceStatus } from "../model/voiceEngine";
@@ -74,160 +75,191 @@ export function VoicePage() {
   }, [status?.installed]);
 
   return (
-    <div className="space-y-8">
-      <Card
-        title="Models"
-        description="The Incord engine downloads its models by itself, one at a time, in the background. There is nothing to press: this shows where each one stands."
-      >
-        <SettingRow label="Microphone" description={modelDescription(status, unreachable)}>
-          {!status ? (
-            unreachable ? null : <LoaderCircle className="size-4 animate-spin text-content/45" />
-          ) : null}
-        </SettingRow>
-        <EngineModelRows Row={SettingRow} onSpeechReady={announceVoiceStatus} />
-      </Card>
+    <>
+    <SettingsTabs
+      label="Voice sections"
+      tabs={[
+        {
+          id: "models",
+          label: "Models",
+          description: "The Incord engine downloads its models by itself, one at a time, in the background. There is nothing to press: this shows where each one stands.",
+          content: (
+            <Card
+              title="Models"
+              description="The Incord engine downloads its models by itself, one at a time, in the background. There is nothing to press: this shows where each one stands."
+            >
+              <SettingRow label="Microphone" description={modelDescription(status, unreachable)}>
+                {!status ? (
+                  unreachable ? null : <LoaderCircle className="size-4 animate-spin text-content/45" />
+                ) : null}
+              </SettingRow>
+              <EngineModelRows Row={SettingRow} onSpeechReady={announceVoiceStatus} />
+            </Card>
+          ),
+        },
+        {
+          id: "dictation",
+          label: "Dictation & commands",
+          description: "How the microphone in the chat box behaves and short spoken commands.",
+          content: (
+            <div className="space-y-6">
+              <Card title="Dictation" description="How the microphone in the chat box behaves.">
+                <SettingRow label="Language" description="What you will speak. System uses this computer's language.">
+                  <SearchableSelect
+                    variant="pill"
+                    align="end"
+                    label="Dictation language"
+                    value={prefs.language}
+                    options={VOICE_LANGUAGES}
+                    onChange={saveVoiceLanguage}
+                  />
+                </SettingRow>
+                <SettingRow
+                  label="Say “send” or “go” to send"
+                  description="Saying “send”, “send it”, “go”, “go ahead” or “submit” on its own, after a short pause, sends the message. “Send” also works at the end of what you say. A sentence that just ends in “go”, such as “let's go”, is typed."
+                >
+                  <Switch label="Say send or go to send" on={prefs.spokenSend} onChange={saveSpokenSend} />
+                </SettingRow>
+                <SettingRow
+                  label="Hands-free: send after a pause"
+                  description="Off: hands-free sends only when you say “send” or “go”, or press send. On: it also sends once you have been quiet this long. It never sends while you are talking, while your words are still being written, or while the voice is speaking."
+                >
+                  <div className="flex items-center gap-2">
+                    {prefs.autoSend ? (
+                      <SearchableSelect
+                        variant="pill"
+                        align="end"
+                        label="Pause before sending"
+                        value={String(prefs.autoSendMs)}
+                        options={AUTO_SEND_CHOICES}
+                        onChange={saveAutoSendMs}
+                      />
+                    ) : null}
+                    <Switch label="Hands-free sends after a pause" on={prefs.autoSend} onChange={saveAutoSend} />
+                  </div>
+                </SettingRow>
+              </Card>
 
-      <Card title="Dictation" description="How the microphone in the chat box behaves.">
-        <SettingRow label="Language" description="What you will speak. System uses this computer's language.">
-          <SearchableSelect
-            variant="pill"
-            align="end"
-            label="Dictation language"
-            value={prefs.language}
-            options={VOICE_LANGUAGES}
-            onChange={saveVoiceLanguage}
-          />
-        </SettingRow>
-        <SettingRow
-          label="Say “send” or “go” to send"
-          description="Saying “send”, “send it”, “go”, “go ahead” or “submit” on its own, after a short pause, sends the message. “Send” also works at the end of what you say. A sentence that just ends in “go”, such as “let's go”, is typed."
-        >
-          <Switch label="Say send or go to send" on={prefs.spokenSend} onChange={saveSpokenSend} />
-        </SettingRow>
-        <SettingRow
-          label="Hands-free: send after a pause"
-          description="Off: hands-free sends only when you say “send” or “go”, or press send. On: it also sends once you have been quiet this long. It never sends while you are talking, while your words are still being written, or while the voice is speaking."
-        >
-          <div className="flex items-center gap-2">
-            {prefs.autoSend ? (
-              <SearchableSelect
-                variant="pill"
-                align="end"
-                label="Pause before sending"
-                value={String(prefs.autoSendMs)}
-                options={AUTO_SEND_CHOICES}
-                onChange={saveAutoSendMs}
-              />
-            ) : null}
-            <Switch label="Hands-free sends after a pause" on={prefs.autoSend} onChange={saveAutoSend} />
-          </div>
-        </SettingRow>
-      </Card>
-
-      <Card title="Voice commands" description="Short spoken commands such as “sleep” and “stop”.">
-        <SettingRow
-          label="Teach your voice"
-          description="If a command is not heard the way you say it, say it three times here. Watchman keeps the words it heard, on this device, as your own way to say it."
-        >
-          <button type="button" onClick={() => setTeaching(true)} className="btn btn-sm">
-            Teach…
-          </button>
-        </SettingRow>
-      </Card>
-
+              <Card title="Voice commands" description="Short spoken commands such as “sleep” and “stop”.">
+                <SettingRow
+                  label="Teach your voice"
+                  description="If a command is not heard the way you say it, say it three times here. Watchman keeps the words it heard, on this device, as your own way to say it."
+                >
+                  <button type="button" onClick={() => setTeaching(true)} className="btn btn-sm">
+                    Teach…
+                  </button>
+                </SettingRow>
+              </Card>
+            </div>
+          ),
+        },
+        {
+          id: "replies",
+          label: "Replies",
+          description: "Hear the open conversation's replies. Long replies are summarized; code and paths are left on screen. Approval requests and decisions have their own voice, under Settings › General › Spoken notifications.",
+          content: (
+            <Card
+              title="Replies"
+              description="Hear the open conversation's replies. Long replies are summarized; code and paths are left on screen. Approval requests and decisions have their own voice, under Settings › General › Spoken notifications."
+            >
+              <SettingRow
+                label="Read replies aloud"
+                description={
+                  speechAvailable()
+                    ? "Hands-free stops listening while a reply is read, then listens again. Press the microphone to interrupt."
+                    : "This computer offers no voices to Watchman."
+                }
+              >
+                <Switch label="Read replies aloud" on={prefs.readAloud} onChange={saveReadAloud} />
+              </SettingRow>
+              <SettingRow
+                label="Speaker"
+                description="The Incord engine's own voice, or this computer's. If the engine can't speak, this computer's voice takes over."
+              >
+                <SearchableSelect
+                  variant="pill"
+                  align="end"
+                  label="Who reads replies"
+                  value={prefs.voiceSource}
+                  options={[
+                    { value: "engine", label: "Incord voice" },
+                    { value: "system", label: "This computer's voices" },
+                  ]}
+                  onChange={(value) => saveVoiceSource(value === "system" ? "system" : "engine")}
+                />
+              </SettingRow>
+              <SettingRow
+                label="Voice"
+                description={
+                  prefs.voiceSource === "engine"
+                    ? engineVoices.length
+                      ? "Which Incord voice reads replies. American (a…) and British (b…) English; f and m for female and male."
+                      : "The Incord engine offers no voices yet."
+                    : "Which of this computer's voices reads replies."
+                }
+              >
+                <span className="flex items-center gap-2">
+                  {prefs.voiceSource === "engine" ? (
+                    <SearchableSelect
+                      variant="pill"
+                      align="end"
+                      label="Incord voice"
+                      value={prefs.engineVoice}
+                      options={[
+                        { value: "", label: `Default (${DEFAULT_ENGINE_VOICE})` },
+                        ...engineVoices.map((name) => ({ value: name, label: name })),
+                      ]}
+                      onChange={saveEngineVoice}
+                    />
+                  ) : (
+                    <SearchableSelect
+                      variant="pill"
+                      align="end"
+                      label="Reply voice"
+                      value={prefs.speechVoice}
+                      options={[
+                        { value: "", label: "System voice" },
+                        ...voices.map((name) => ({ value: name, label: name })),
+                      ]}
+                      onChange={saveSpeechVoice}
+                    />
+                  )}
+                  <button
+                    type="button"
+                    disabled={prefs.voiceSource === "system" && !speechAvailable()}
+                    onClick={() => {
+                      logSpeech("try", { what: "reply-voice", allowedBy: "settings-try" });
+                      void speak("This is how replies will sound. Do you want me to go on?", {
+                        voiceName: prefs.speechVoice || undefined,
+                        source: prefs.voiceSource,
+                        engineVoice: prefs.engineVoice,
+                      });
+                    }}
+                    className="h-7 rounded-md border border-content/15 px-3 text-[12px] text-content/80 hover:border-content/30 hover:bg-content/10 hover:text-content disabled:opacity-40"
+                  >
+                    Try
+                  </button>
+                </span>
+              </SettingRow>
+            </Card>
+          ),
+        },
+        {
+          id: "voice-mode",
+          label: "Voice mode",
+          description: "Who you talk to in hands-free voice mode.",
+          content: (
+            <Card title="Voice mode" description="Who you talk to in hands-free voice mode.">
+              <VoiceAvatarSetting Row={SettingRow} />
+            </Card>
+          ),
+        },
+      ]}
+    />
       {teaching ? (
         <TeachVoiceModal status={status} unreachable={unreachable} onClose={() => setTeaching(false)} />
       ) : null}
-
-      <Card
-        title="Replies"
-        description="Hear the open conversation's replies. Long replies are summarized; code and paths are left on screen. Approval requests and decisions have their own voice, under Settings › General › Spoken notifications."
-      >
-        <SettingRow
-          label="Read replies aloud"
-          description={
-            speechAvailable()
-              ? "Hands-free stops listening while a reply is read, then listens again. Press the microphone to interrupt."
-              : "This computer offers no voices to Watchman."
-          }
-        >
-          <Switch label="Read replies aloud" on={prefs.readAloud} onChange={saveReadAloud} />
-        </SettingRow>
-        <SettingRow
-          label="Speaker"
-          description="The Incord engine's own voice, or this computer's. If the engine can't speak, this computer's voice takes over."
-        >
-          <SearchableSelect
-            variant="pill"
-            align="end"
-            label="Who reads replies"
-            value={prefs.voiceSource}
-            options={[
-              { value: "engine", label: "Incord voice" },
-              { value: "system", label: "This computer's voices" },
-            ]}
-            onChange={(value) => saveVoiceSource(value === "system" ? "system" : "engine")}
-          />
-        </SettingRow>
-        <SettingRow
-          label="Voice"
-          description={
-            prefs.voiceSource === "engine"
-              ? engineVoices.length
-                ? "Which Incord voice reads replies. American (a…) and British (b…) English; f and m for female and male."
-                : "The Incord engine offers no voices yet."
-              : "Which of this computer's voices reads replies."
-          }
-        >
-          <span className="flex items-center gap-2">
-            {prefs.voiceSource === "engine" ? (
-              <SearchableSelect
-                variant="pill"
-                align="end"
-                label="Incord voice"
-                value={prefs.engineVoice}
-                options={[
-                  { value: "", label: `Default (${DEFAULT_ENGINE_VOICE})` },
-                  ...engineVoices.map((name) => ({ value: name, label: name })),
-                ]}
-                onChange={saveEngineVoice}
-              />
-            ) : (
-              <SearchableSelect
-                variant="pill"
-                align="end"
-                label="Reply voice"
-                value={prefs.speechVoice}
-                options={[
-                  { value: "", label: "System voice" },
-                  ...voices.map((name) => ({ value: name, label: name })),
-                ]}
-                onChange={saveSpeechVoice}
-              />
-            )}
-            <button
-              type="button"
-              disabled={prefs.voiceSource === "system" && !speechAvailable()}
-              onClick={() => {
-                logSpeech("try", { what: "reply-voice", allowedBy: "settings-try" });
-                void speak("This is how replies will sound. Do you want me to go on?", {
-                  voiceName: prefs.speechVoice || undefined,
-                  source: prefs.voiceSource,
-                  engineVoice: prefs.engineVoice,
-                });
-              }}
-              className="h-7 rounded-md border border-content/15 px-3 text-[12px] text-content/80 hover:border-content/30 hover:bg-content/10 hover:text-content disabled:opacity-40"
-            >
-              Try
-            </button>
-          </span>
-        </SettingRow>
-      </Card>
-
-      <Card title="Voice mode" description="Who you talk to in hands-free voice mode.">
-        <VoiceAvatarSetting Row={SettingRow} />
-      </Card>
-    </div>
+    </>
   );
 }
 
@@ -281,12 +313,15 @@ function modelDescription(status: VoiceStatus | null, unreachable: boolean): str
 }
 
 function Card({ title, description, children }: { title: string; description: string; children: ReactNode }) {
+  const insideTab = useContext(InsideSettingsTab);
   return (
     <section>
-      <div className="pb-2.5">
-        <h2 className="text-[13px] font-semibold text-content">{title}</h2>
-        <p className="mt-1 text-[12px] leading-relaxed text-content/45">{description}</p>
-      </div>
+      {!insideTab ? (
+        <div className="flex items-center gap-1.5 pb-2.5">
+          <h2 className="text-[13px] font-semibold text-content">{title}</h2>
+          <InfoTooltip text={description} />
+        </div>
+      ) : null}
       <div className="overflow-hidden rounded-xl border border-content/10 bg-content/3">{children}</div>
     </section>
   );
@@ -304,8 +339,10 @@ function SettingRow({
   return (
     <div className="flex items-start gap-6 border-b border-content/5 px-4 py-3.5 last:border-b-0">
       <div className="min-w-0 flex-1">
-        <div className="text-[13px] font-medium text-content">{label}</div>
-        <p className="mt-1 text-[12px] leading-relaxed text-content/45">{description}</p>
+        <div className="flex items-center gap-1.5 text-[13px] font-medium text-content">
+          <span className="min-w-0">{label}</span>
+          <InfoTooltip text={description} />
+        </div>
       </div>
       <div className="flex shrink-0 items-center gap-2">{children}</div>
     </div>

@@ -33,10 +33,11 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
 }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: () => Promise.resolve(null) }));
 
-const { newTerminalFile } = await import("../../features/workspace/model/layout");
+const { newTerminalFile, newTab, isTerminalTab } = await import("../../features/workspace/model/layout");
 const { addTerminalToDock, createProjectTerminal } = await import("../../features/projects/model/projectTerminal");
 const { useTerminalDock } = await import("./useTerminalDock");
 type Dock = import("../../features/projects/model/projectTerminal").ProjectTerminalDock;
+type WorkspaceTab = import("../../features/workspace/model/layout").WorkspaceTab;
 
 const PROJECT = "/repo";
 let host: HTMLDivElement;
@@ -59,20 +60,28 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** Mounts the hook over `docks`; resolves to its close action and the live dock list. */
-async function mount(docks: Dock[]) {
+/** Mounts the hook over `docks`; resolves to dock actions and live dock/tab state. */
+async function mount(docks: Dock[], initialTabs: WorkspaceTab[] = []) {
   const ref: MutableRefObject<Dock[]> = { current: docks };
+  const tabsRef: MutableRefObject<WorkspaceTab[]> = { current: initialTabs };
+  const activeTabIdRef = { current: initialTabs[0]?.id ?? "" };
   const focused = { current: true };
   const input = {
     sessionsRef: { current: [] },
     setSessions: () => undefined,
     lastPersisted: { current: new Map() },
-    tabsRef: { current: [] },
-    setTabs: () => undefined,
-    activeTab: undefined,
-    activeTabIdRef: { current: "" },
-    setActiveTabId: () => undefined,
-    appendTab: () => undefined,
+    tabsRef,
+    setTabs: (next: WorkspaceTab[] | ((prev: WorkspaceTab[]) => WorkspaceTab[])) => {
+      tabsRef.current = typeof next === "function" ? next(tabsRef.current) : next;
+    },
+    activeTab: initialTabs[0],
+    activeTabIdRef,
+    setActiveTabId: (id: string) => {
+      activeTabIdRef.current = id;
+    },
+    appendTab: (tab: WorkspaceTab) => {
+      tabsRef.current = [...tabsRef.current, tab];
+    },
     projectCwd: PROJECT,
     projectCwdRef: { current: PROJECT },
     sidebarCwd: PROJECT,
@@ -89,18 +98,29 @@ async function mount(docks: Dock[]) {
     setComposerFocused: () => undefined,
     setTerminalAgentDialogOpen: () => undefined,
   };
-  let close: ((fileId: string) => void) | null = null;
+  let hook!: ReturnType<typeof useTerminalDock>;
   function Driver() {
-    close = useTerminalDock(input as never).onCloseProjectTerminal;
+    hook = useTerminalDock(input as never);
     return null;
   }
   await act(async () => root.render(createElement(Driver)));
   return {
     close: async (fileId: string) => {
-      await act(async () => close!(fileId));
+      await act(async () => hook.onCloseProjectTerminal(fileId));
       for (let i = 0; i < 3; i++) await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
     },
+    openInTopBar: async (fileId?: string) => {
+      await act(async () => hook.onOpenTerminalInTopBar(fileId));
+    },
+    openBesideSession: async (fileId?: string) => {
+      await act(async () => hook.onOpenTerminalBesideSession(fileId));
+    },
+    newTerminalTab: async () => {
+      await act(async () => hook.onNewTerminalTab());
+    },
     docks: () => ref.current,
+    tabs: () => tabsRef.current,
+    activeTabId: () => activeTabIdRef.current,
     focused,
   };
 }
@@ -141,4 +161,29 @@ it("still closes a terminal when others are left, and a last one whose shell is 
   pty.gone = true;
   await panel.close(first.id);
   expect(panel.docks()).toEqual([]);
+});
+
+it("moves a dock terminal to a top bar tab keeping its id, and opens beside the active session", async () => {
+  const sessionTab = newTab("s-1");
+  const shell = newTerminalFile(PROJECT, "shell");
+  const panel = await mount([createProjectTerminal(PROJECT, shell, "bottom")], [sessionTab]);
+
+  await panel.openInTopBar(shell.id);
+  expect(panel.docks()).toEqual([]);
+  expect(panel.tabs()).toHaveLength(2);
+  const topTab = panel.tabs()[1]!;
+  expect(panel.activeTabId()).toBe(topTab.id);
+  expect(topTab.terminalPanes?.[0]?.files[0]?.id).toBe(shell.id);
+  expect(isTerminalTab(topTab.terminalPanes![0]!.files[0]!)).toBe(true);
+
+  await panel.openBesideSession();
+  const updated = panel.tabs().find((t) => t.id === sessionTab.id)!;
+  expect(updated.terminalPanes).toHaveLength(1);
+  expect(updated.layout.type).toBe("split");
+  if (updated.layout.type === "split") {
+    expect(updated.layout.dir).toBe("right");
+  }
+
+  await panel.newTerminalTab();
+  expect(panel.tabs()).toHaveLength(3);
 });

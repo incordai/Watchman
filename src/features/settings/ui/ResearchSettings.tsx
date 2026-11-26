@@ -35,7 +35,7 @@ import { BackgroundEffortSelect } from "./JobModelRow";
 import { ResearchConnectors } from "./ResearchConnectors";
 import { ResearchKeys } from "./ResearchKeys";
 import { ResearchWebSearch, syncResearch, webWindowNote } from "./ResearchWebSearch";
-import { Group, Row, Segmented, Select, Toggle } from "./settingsControls";
+import { Group, Row, Segmented, Select, SettingsTabs, Toggle } from "./settingsControls";
 
 /*
  * Settings › Research: what Chat's Research mode (chat/model/research.ts)
@@ -91,109 +91,144 @@ export function ResearchSettingsPage() {
   // The model picked, or none when research runs on its default (`AUTO_MODEL`), for the levels the effort picker offers.
   const pickedModel = provider && settings.models[provider] !== AUTO_MODEL ? (settings.models[provider] ?? "") : "";
   return (
-    <>
-      <Group
-        title="Research model"
-        description="The model that splits a question into web tasks and, for an agent that searches the web itself, reads the web for them; otherwise this machine's web reader does. The model you chat with still writes the answer."
-      >
-        <CliTabsRow
-          id="research-model-cli"
-          label="Agent"
-          description="Each agent keeps its own research model; research runs on the agent you chat with."
-          clis={tabs}
-          shown={tab}
-          onShow={showTab}
-        />
-        {tab === MANTHAN_TAB ? (
-          <Row id="research-model-manthan" label="Manthan" description={MANTHAN_PENDING}>
-            {null}
-          </Row>
-        ) : null}
-        {provider && !tabAvailable(provider) ? (
-          // A CLI that is not installed keeps its tab and says its models are not available (the owner, 2026-11-20).
-          <Row id="research-model" label={`${HARNESS_TITLE[provider]} research model`} description={notAvailable(provider)}>
-            <Select label={`${HARNESS_TITLE[provider]} research model`} value="default" options={NOT_AVAILABLE_OPTIONS} onChange={() => undefined} />
-          </Row>
-        ) : null}
-        {provider && tabAvailable(provider) ? (
-          <Row
-            id="research-model"
-            label={`${HARNESS_TITLE[provider]} research model`}
-            description={`Research runs on ${researchDefaultLabel(provider)} unless another model is picked.${provider === LOCAL_TAB && models.length === 0 ? " No local model is installed on this machine yet." : ""}`}
-          >
-            <Select
-              label={`${HARNESS_TITLE[provider]} research model`}
-              value={settings.models[provider] ?? AUTO_MODEL}
-              options={[
-                // The model research runs on when none is picked, by name, never the word "default".
-                { value: AUTO_MODEL, label: researchDefaultLabel(provider) },
-                ...models.map((model) => ({ value: model.id, label: model.name })),
-              ]}
-              onChange={(value) => save({ ...settings, models: { ...settings.models, [provider]: value } })}
-            />
-            <BackgroundEffortSelect
-              label={`${HARNESS_TITLE[provider]} research effort`}
-              harness={provider}
-              modelId={pickedModel}
-              saved={settings.efforts[provider] ?? ""}
-              onChange={(effort) => {
-                const next = { ...settings.efforts };
-                if (!effort) delete next[provider];
-                else next[provider] = effort;
-                save({ ...settings, efforts: next });
-              }}
-            />
-          </Row>
-        ) : null}
-      </Group>
-      <Group
-        title="Recent community sources"
-        description="Searched beside the planned tasks, on this machine's web reader, with no accounts or keys. A source that fails or is slow is skipped and named in the answer."
-      >
-        {SOURCE_IDS.map((source) => (
-          <Row key={source} id={`research-source-${source}`} label={SOURCE_NAMES[source]} description={SOURCE_HELP[source]}>
-            <Toggle
-              label={SOURCE_NAMES[source]}
-              on={settings.sources[source]}
-              onChange={(on) => save({ ...settings, sources: { ...settings.sources, [source]: on } })}
-            />
-          </Row>
-        ))}
-      </Group>
-      <ResearchConnectors settings={settings} save={save} />
-      <ResearchWebSearch settings={settings} save={save} />
-      <ResearchKeys />
-      <Group title="Reach" description="How far back evidence may be, and how much is searched for it.">
-        <Row
-          id="research-window"
-          label="Time window"
-          description={[
-            "Only posts, videos, issues and markets from this many days back count as evidence.",
-            webWindowNote(settings) ?? "",
-          ]
-            .filter(Boolean)
-            .join(" ")}
-        >
-          <Segmented
-            label="Time window"
-            value={String(settings.windowDays)}
-            options={WINDOW_CHOICES.map((days) => ({ value: String(days), label: `${days} days` }))}
-            onChange={(value) => save({ ...settings, windowDays: Number(value) })}
-          />
-        </Row>
-        <Row
-          id="research-depth"
-          label="Depth"
-          description="Quick asks each source once and reads fewer threads; Deep adds follow-up searches and reads more comments and captions. Deeper takes longer."
-        >
-          <Segmented
-            label="Depth"
-            value={settings.depth}
-            options={DEPTHS.map((depth) => ({ value: depth, label: DEPTH_LABELS[depth] }))}
-            onChange={(depth) => save({ ...settings, depth })}
-          />
-        </Row>
-      </Group>
-    </>
+    <SettingsTabs
+      label="Research sections"
+      tabs={[
+        {
+          id: "model",
+          label: "Model",
+          description: "The model that splits a question into web tasks and, for an agent that searches the web itself, reads the web for them; otherwise this machine's web reader does. The model you chat with still writes the answer.",
+          settingIds: ["research-model-cli", "research-model-manthan", "research-model"],
+          content: (
+            <Group
+              title="Research model"
+              description="The model that splits a question into web tasks and, for an agent that searches the web itself, reads the web for them; otherwise this machine's web reader does. The model you chat with still writes the answer."
+            >
+              <CliTabsRow
+                id="research-model-cli"
+                label="Agent"
+                description="Each agent keeps its own research model; research runs on the agent you chat with."
+                clis={tabs}
+                shown={tab}
+                onShow={showTab}
+              />
+              {tab === MANTHAN_TAB ? (
+                <Row id="research-model-manthan" label="Manthan" description={MANTHAN_PENDING}>
+                  {null}
+                </Row>
+              ) : null}
+              {provider && !tabAvailable(provider) ? (
+                // A CLI that is not installed keeps its tab and says its models are not available (the owner, 2026-11-20).
+                <Row id="research-model" label={`${HARNESS_TITLE[provider]} research model`} description={notAvailable(provider)}>
+                  <Select label={`${HARNESS_TITLE[provider]} research model`} value="default" options={NOT_AVAILABLE_OPTIONS} onChange={() => undefined} />
+                </Row>
+              ) : null}
+              {provider && tabAvailable(provider) ? (
+                <Row
+                  id="research-model"
+                  label={`${HARNESS_TITLE[provider]} research model`}
+                  description={`Research runs on ${researchDefaultLabel(provider)} unless another model is picked.${provider === LOCAL_TAB && models.length === 0 ? " No local model is installed on this machine yet." : ""}`}
+                >
+                  <Select
+                    label={`${HARNESS_TITLE[provider]} research model`}
+                    value={settings.models[provider] ?? AUTO_MODEL}
+                    options={[
+                      // The model research runs on when none is picked, by name, never the word "default".
+                      { value: AUTO_MODEL, label: researchDefaultLabel(provider) },
+                      ...models.map((model) => ({ value: model.id, label: model.name })),
+                    ]}
+                    onChange={(value) => save({ ...settings, models: { ...settings.models, [provider]: value } })}
+                  />
+                  <BackgroundEffortSelect
+                    label={`${HARNESS_TITLE[provider]} research effort`}
+                    harness={provider}
+                    modelId={pickedModel}
+                    saved={settings.efforts[provider] ?? ""}
+                    onChange={(effort) => {
+                      const next = { ...settings.efforts };
+                      if (!effort) delete next[provider];
+                      else next[provider] = effort;
+                      save({ ...settings, efforts: next });
+                    }}
+                  />
+                </Row>
+              ) : null}
+            </Group>
+          ),
+        },
+        {
+          id: "sources",
+          label: "Sources",
+          description: "Searched beside the planned tasks, on this machine's web reader, with no accounts or keys. A source that fails or is slow is skipped and named in the answer.",
+          settingIds: [
+            ...SOURCE_IDS.map((source) => `research-source-${source}`),
+            "research-connectors",
+            "research-web-search",
+          ],
+          content: (
+            <>
+              <Group
+                title="Recent community sources"
+                description="Searched beside the planned tasks, on this machine's web reader, with no accounts or keys. A source that fails or is slow is skipped and named in the answer."
+              >
+                {SOURCE_IDS.map((source) => (
+                  <Row key={source} id={`research-source-${source}`} label={SOURCE_NAMES[source]} description={SOURCE_HELP[source]}>
+                    <Toggle
+                      label={SOURCE_NAMES[source]}
+                      on={settings.sources[source]}
+                      onChange={(on) => save({ ...settings, sources: { ...settings.sources, [source]: on } })}
+                    />
+                  </Row>
+                ))}
+              </Group>
+              <ResearchConnectors settings={settings} save={save} />
+              <ResearchWebSearch settings={settings} save={save} />
+            </>
+          ),
+        },
+        {
+          id: "reach",
+          label: "Reach & keys",
+          description: "How far back evidence may be, how deep research searches, and search API keys.",
+          settingIds: ["research-window", "research-depth", "research-keys"],
+          content: (
+            <>
+              <ResearchKeys />
+              <Group title="Reach" description="How far back evidence may be, and how much is searched for it.">
+                <Row
+                  id="research-window"
+                  label="Time window"
+                  description={[
+                    "Only posts, videos, issues and markets from this many days back count as evidence.",
+                    webWindowNote(settings) ?? "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                >
+                  <Segmented
+                    label="Time window"
+                    value={String(settings.windowDays)}
+                    options={WINDOW_CHOICES.map((days) => ({ value: String(days), label: `${days} days` }))}
+                    onChange={(value) => save({ ...settings, windowDays: Number(value) })}
+                  />
+                </Row>
+                <Row
+                  id="research-depth"
+                  label="Depth"
+                  description="Quick asks each source once and reads fewer threads; Deep adds follow-up searches and reads more comments and captions. Deeper takes longer."
+                >
+                  <Segmented
+                    label="Depth"
+                    value={settings.depth}
+                    options={DEPTHS.map((depth) => ({ value: depth, label: DEPTH_LABELS[depth] }))}
+                    onChange={(depth) => save({ ...settings, depth })}
+                  />
+                </Row>
+              </Group>
+            </>
+          ),
+        },
+      ]}
+    />
   );
 }

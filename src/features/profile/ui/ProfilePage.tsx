@@ -8,6 +8,7 @@ import { LoaderCircle } from "../../../shared/ui/icons";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
 import { EMPTY_PROFILE, loadProfile, profileSnapshot, subscribeProfile, type ProfileState } from "../model/userProfile";
 import { ProfileForm } from "./ProfileForm";
+import { InfoTooltip } from "../../settings/ui/settingsControls";
 
 /** The shared profile (`userProfile.ts`), read again when a screen asking for it opens. */
 export function useUserProfile(): ProfileState {
@@ -30,12 +31,9 @@ export function ProfilePage() {
   const state = useUserProfile();
   return (
     <section>
-      <div className="pb-2.5">
+      <div className="flex items-center gap-1.5 pb-2.5">
         <h2 className="text-[13px] font-semibold text-content">About you</h2>
-        <p className="mt-1 text-[12px] leading-relaxed text-content/45">
-          Every chat, agent and voice reply knows who is asking: it calls you by your name and fits its answers to you.
-          Only your name is needed. It is kept in your memory and goes in front of each AI turn as one short line.
-        </p>
+        <InfoTooltip text="Every chat, agent and voice reply knows who is asking: it calls you by your name and fits its answers to you. Only your name is needed. It is kept in your memory and goes in front of each AI turn as one short line." />
       </div>
       <div className="rounded-xl border border-content/10 bg-content/3 p-4">
         {state.status === "loading" ? (

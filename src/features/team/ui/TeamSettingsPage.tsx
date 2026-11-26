@@ -10,6 +10,7 @@ import { clearError, reportError } from "../../notifications/model/errorNotices"
 import { errorText, fetchBindings, fetchOwnerKey, setOwnerKey, type Bindings, type OwnerKey } from "../model/teamEngine";
 import { Block, Card, INPUT, Notice, PRIMARY_BUTTON, Row, SECONDARY_BUTTON, SecretBox } from "./parts";
 import { TeamPage } from "./TeamPage";
+import { SettingsTabs } from "../../settings/ui/settingsControls";
 
 /**
  * Settings › Team: everything about teams in one place — create and join
@@ -100,94 +101,116 @@ export function TeamSettingsPage() {
     });
 
   return (
-    <div className="space-y-8">
-      <TeamPage />
-
+    <div className="space-y-5">
       {note ? <Notice tone="ok">{note}</Notice> : null}
 
-      <Card
-        title="Your owner key"
-        description="Seals what your agents ask you and what the proxy notes for you, so only your own devices can open it. Carry it to your other devices to approve from them too."
-      >
-        {!owner ? (
-          <Block>
-            {ownerFailed ? (
-              <span className="text-[12px] text-content/45">Not available</span>
-            ) : (
-              <span className="flex items-center gap-2 text-[12px] text-content/50">
-                <LoaderCircle className="size-3.5 animate-spin" />
-                Reading…
-              </span>
-            )}
-          </Block>
-        ) : owner.hasKey ? (
-          <>
-            <Row label="Owner key" description={owner.withheld || "Held on this device."}>
-              {!owner.withheld ? (
-                <button type="button" className={SECONDARY_BUTTON} onClick={() => setShowKey((v) => !v)}>
-                  {showKey ? "Hide key" : "Show key to pair another device"}
-                </button>
-              ) : null}
-            </Row>
-            {showKey && owner.key ? (
-              <Block>
-                <SecretBox
-                  value={owner.key}
-                  warning="Whoever holds this key can read and answer what your agents ask you. Only carry it to your own devices."
-                />
-              </Block>
-            ) : null}
-          </>
-        ) : (
-          <>
-            <Row
-              label="No owner key on this device"
-              description="Create one if this is your first device. If another device of yours already has one, paste it below instead."
-            >
-              <button type="button" className={PRIMARY_BUTTON} disabled={busy} onClick={() => void mint()}>
-                Create my owner key
-              </button>
-            </Row>
-            <Row label="Use the key from your other device">
-              <input
-                className={`${INPUT} w-64`}
-                placeholder="Paste your owner key"
-                value={paste}
-                onChange={(e) => setPaste(e.target.value)}
-              />
-              <button type="button" className={SECONDARY_BUTTON} disabled={busy || !paste.trim()} onClick={() => void adopt()}>
-                Use this key
-              </button>
-            </Row>
-          </>
-        )}
-      </Card>
-
-      <Card title="This device" description="How your teammates' machines know this one.">
-        {!device ? (
-          <Block>
-            {deviceFailed ? (
-              <span className="text-[12px] text-content/45">Not available</span>
-            ) : (
-              <span className="flex items-center gap-2 text-[12px] text-content/50">
-                <LoaderCircle className="size-3.5 animate-spin" />
-                Reading…
-              </span>
-            )}
-          </Block>
-        ) : (
-          <>
-            <Block>
-              <SecretBox label="Device id" value={device.nodeId || "—"} />
-            </Block>
-            {device.memberId ? (
-              <Block>
-                <SecretBox label="Member id" value={device.memberId} />
-              </Block>
-            ) : null}
-          </>
-        )}
-      </Card>
+      <SettingsTabs
+        label="Team sections"
+        tabs={[
+          {
+            id: "teams",
+            label: "Teams",
+            description: "Create and join teams, and manage the teams you own.",
+            content: <TeamPage />,
+          },
+          {
+            id: "owner-key",
+            label: "Owner key",
+            description: "Seals what your agents ask you and what the proxy notes for you, so only your own devices can open it. Carry it to your other devices to approve from them too.",
+            content: (
+              <Card
+                title="Your owner key"
+                description="Seals what your agents ask you and what the proxy notes for you, so only your own devices can open it. Carry it to your other devices to approve from them too."
+              >
+                {!owner ? (
+                  <Block>
+                    {ownerFailed ? (
+                      <span className="text-[12px] text-content/45">Not available</span>
+                    ) : (
+                      <span className="flex items-center gap-2 text-[12px] text-content/50">
+                        <LoaderCircle className="size-3.5 animate-spin" />
+                        Reading…
+                      </span>
+                    )}
+                  </Block>
+                ) : owner.hasKey ? (
+                  <>
+                    <Row label="Owner key" description={owner.withheld || "Held on this device."}>
+                      {!owner.withheld ? (
+                        <button type="button" className={SECONDARY_BUTTON} onClick={() => setShowKey((v) => !v)}>
+                          {showKey ? "Hide key" : "Show key to pair another device"}
+                        </button>
+                      ) : null}
+                    </Row>
+                    {showKey && owner.key ? (
+                      <Block>
+                        <SecretBox
+                          value={owner.key}
+                          warning="Whoever holds this key can read and answer what your agents ask you. Only carry it to your own devices."
+                        />
+                      </Block>
+                    ) : null}
+                  </>
+                ) : (
+                  <>
+                    <Row
+                      label="No owner key on this device"
+                      description="Create one if this is your first device. If another device of yours already has one, paste it below instead."
+                    >
+                      <button type="button" className={PRIMARY_BUTTON} disabled={busy} onClick={() => void mint()}>
+                        Create my owner key
+                      </button>
+                    </Row>
+                    <Row label="Use the key from your other device">
+                      <input
+                        className={`${INPUT} w-64`}
+                        placeholder="Paste your owner key"
+                        value={paste}
+                        onChange={(e) => setPaste(e.target.value)}
+                      />
+                      <button type="button" className={SECONDARY_BUTTON} disabled={busy || !paste.trim()} onClick={() => void adopt()}>
+                        Use this key
+                      </button>
+                    </Row>
+                  </>
+                )}
+              </Card>
+            ),
+          },
+          {
+            id: "device",
+            label: "This device",
+            description: "How your teammates' machines know this one.",
+            content: (
+              <Card title="This device" description="How your teammates' machines know this one.">
+                {!device ? (
+                  <Block>
+                    {deviceFailed ? (
+                      <span className="text-[12px] text-content/45">Not available</span>
+                    ) : (
+                      <span className="flex items-center gap-2 text-[12px] text-content/50">
+                        <LoaderCircle className="size-3.5 animate-spin" />
+                        Reading…
+                      </span>
+                    )}
+                  </Block>
+                ) : (
+                  <>
+                    <Block>
+                      <SecretBox label="Device id" value={device.nodeId || "—"} />
+                    </Block>
+                    {device.memberId ? (
+                      <Block>
+                        <SecretBox label="Member id" value={device.memberId} />
+                      </Block>
+                    ) : null}
+                  </>
+                )}
+              </Card>
+            ),
+          },
+        ]}
+      />
     </div>
   );
 }

@@ -52,6 +52,25 @@ async function renderInbox() {
   );
 }
 
+const TAB_LABELS: Record<string, string> = {
+  github: "GitHub",
+  gitlab: "GitLab",
+  azuredevops: "ADO",
+  jira: "Jira",
+  linear: "Linear",
+};
+
+async function openTab(id: string) {
+  const label = TAB_LABELS[id];
+  if (!label) return;
+  const tab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+    (node) => node.textContent?.trim() === label,
+  );
+  if (tab && tab.getAttribute("aria-selected") !== "true") {
+    await act(async () => tab.click());
+  }
+}
+
 /** The settings card for one inbox source, by its group id. */
 function card(id: string): HTMLElement {
   const node = container.querySelector<HTMLElement>(`[data-setting-id="${id}"]`);
@@ -93,6 +112,7 @@ describe("GitLab", () => {
       url,
     });
     await renderInbox();
+    await openTab("gitlab");
     const gitlab = card("gitlab");
     expect(field("GitLab URL").value).toBe("https://gitlab.com");
     expect(field("GitLab access token").placeholder).toBe("glpat-…");
@@ -121,6 +141,7 @@ describe("GitLab", () => {
       throw new Error("GitLab token rejected");
     };
     await renderInbox();
+    await openTab("gitlab");
     const gitlab = card("gitlab");
     await type("GitLab access token", "glpat-bad");
     await act(async () => buttonIn(gitlab, "Connect").click());
@@ -131,6 +152,7 @@ describe("GitLab", () => {
   it("connects with Enter in the token field", async () => {
     answers.gitlab_set_config = ({ url }) => ({ connected: true, url });
     await renderInbox();
+    await openTab("gitlab");
     await type("GitLab access token", "glpat-enter");
     await act(async () =>
       field("GitLab access token").dispatchEvent(
@@ -149,6 +171,7 @@ describe("GitLab", () => {
       throw new Error("credential store locked");
     };
     await renderInbox();
+    await openTab("gitlab");
     expect(card("gitlab").textContent).toContain("credential store locked");
   });
 });
@@ -158,6 +181,7 @@ describe("ADO", () => {
     answers.azure_devops_status = () => ({ connected: true, url: "" });
     answers.azure_devops_set_config = () => ({ connected: false, url: "" });
     await renderInbox();
+    await openTab("azuredevops");
     const ado = card("azuredevops");
     expect(ado.textContent).toContain("https://dev.azure.com/myorg");
 
@@ -179,6 +203,7 @@ describe("ADO", () => {
     });
     answers.azure_devops_set_config = ({ url }) => ({ connected: true, url });
     await renderInbox();
+    await openTab("azuredevops");
     const ado = card("azuredevops");
     expect(field("Azure DevOps organization URL").value).toBe(
       "https://dev.azure.com/acme",
@@ -204,6 +229,7 @@ describe("Linear", () => {
     answers.linear_list_teams = () => teams;
     answers.linear_set_token = () => ({ connected: false });
     await renderInbox();
+    await openTab("linear");
     const linear = card("linear");
     expect(linear.textContent).toContain("Unchecked teams stay out of the inbox.");
     const engineering = buttonIn(linear, "EngineeringENG");
@@ -226,6 +252,7 @@ describe("Linear", () => {
     answers.linear_set_token = () => ({ connected: true });
     answers.linear_list_teams = () => teams;
     await renderInbox();
+    await openTab("linear");
     const linear = card("linear");
     expect(linear.textContent).not.toContain("Teams");
     await type("Linear API key", "lin_api_secret");
@@ -242,6 +269,7 @@ describe("Linear", () => {
       throw new Error("offline");
     };
     await renderInbox();
+    await openTab("linear");
     const linear = card("linear");
     expect(linear.textContent).not.toContain("offline");
     expect(field("Linear API key").value).toBe("");

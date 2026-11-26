@@ -194,7 +194,8 @@ function ModelGroup({
         <Row
           key={part.label ?? "model"}
           label={part.label ?? "Status"}
-          description={partDescription(part)}
+          description="Installed version and offered archive sizes."
+          status={partDescription(part)}
         >
           <PartState part={part} name={part.label ? `${row.name} ${part.label}` : row.name} />
         </Row>

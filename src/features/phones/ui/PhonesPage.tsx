@@ -4,8 +4,9 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { ask } from "@tauri-apps/plugin-dialog";
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { copyText } from "../../../platform/tauri/clipboard";
+import { InfoTooltip, InsideSettingsTab, SettingsTabs } from "../../settings/ui/settingsControls";
 import { SecondaryButton } from "../../../shared/ui/SecondaryButton";
 import { Switch } from "../../memory/ui/Switch";
 import {
@@ -36,28 +37,55 @@ import { PhoneLinkCard } from "./PhoneLinkCard";
  */
 export function PhonesPage() {
   return (
-    <div className="flex flex-col gap-8">
-      {isWebClient() ? <ThisPhoneCard /> : null}
-      <PhoneLinkCard />
-      <CloudBoxCard />
-      <PhoneAccessCard />
-      <DevicesCard />
-    </div>
+    <SettingsTabs
+      label="Phone sections"
+      tabs={[
+        ...(isWebClient()
+          ? [
+              {
+                id: "this-phone",
+                label: "This phone",
+                description: "Notifications, the microphone and the camera, each allowed from its own button.",
+                content: <ThisPhoneCard />,
+              },
+            ]
+          : []),
+        {
+          id: "phone-link",
+          label: "Remote & Cloud box",
+          description: "Pair a phone away from home over the relay, or use a cloud box.",
+          content: (
+            <div className="space-y-6">
+              <PhoneLinkCard />
+              <CloudBoxCard />
+            </div>
+          ),
+        },
+        {
+          id: "local-access",
+          label: "Local network & devices",
+          description: "Open Watchman in your phone's browser on the same Wi-Fi network and manage device tokens.",
+          content: (
+            <div className="space-y-6">
+              <PhoneAccessCard />
+              <DevicesCard />
+            </div>
+          ),
+        },
+      ]}
+    />
   );
 }
 
 /** On the phone app: what this phone allows Watchman (`app/web/PhoneSetup.tsx`). */
 function ThisPhoneCard() {
   return (
-    <section>
-      <h2 className="text-[13px] font-semibold text-content">This phone</h2>
-      <p className="mt-1 text-[12px] leading-relaxed text-content/45">
-        Notifications, the microphone and the camera, each allowed from its own button.
-      </p>
-      <div className="mt-2.5 rounded-xl border border-content/10 bg-content/3 px-4">
-        <PhonePermissionRows />
-      </div>
-    </section>
+    <Card
+      title="This phone"
+      description="Notifications, the microphone and the camera, each allowed from its own button."
+    >
+      <PhonePermissionRows />
+    </Card>
   );
 }
 
@@ -338,12 +366,15 @@ function Card({
   description: string;
   children: ReactNode;
 }) {
+  const insideTab = useContext(InsideSettingsTab);
   return (
     <section>
-      <div className="pb-2.5">
-        <h2 className="text-[13px] font-semibold text-content">{title}</h2>
-        <p className="mt-1 text-[12px] leading-relaxed text-content/45">{description}</p>
-      </div>
+      {!insideTab ? (
+        <div className="flex items-center gap-1.5 pb-2.5">
+          <h2 className="text-[13px] font-semibold text-content">{title}</h2>
+          <InfoTooltip text={description} />
+        </div>
+      ) : null}
       <div className="overflow-hidden rounded-xl border border-content/10 bg-content/3">
         {children}
       </div>
@@ -363,8 +394,10 @@ function SettingRow({
   return (
     <div className="flex items-start gap-6 border-b border-content/5 px-4 py-3.5 last:border-b-0">
       <div className="min-w-0 flex-1">
-        <div className="text-[13px] font-medium text-content">{label}</div>
-        <p className="mt-1 text-[12px] leading-relaxed text-content/45">{description}</p>
+        <div className="flex items-center gap-1.5 text-[13px] font-medium text-content">
+          <span className="min-w-0">{label}</span>
+          <InfoTooltip text={description} />
+        </div>
       </div>
       <div className="flex shrink-0 items-center gap-2">{children}</div>
     </div>
