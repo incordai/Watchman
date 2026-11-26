@@ -5,7 +5,7 @@
 
 import { bundledVoice } from "../../model/bundledVoice";
 import { danceClipPaths, danceTracks, planDanceSet, shuffleDeck, trackDurationSec } from "../../model/danceMode";
-import { decodeSound, playEffect } from "../../model/speech";
+import { decodeSound, playMusic } from "../../model/speech";
 import { bytesOf } from "./vrmLoad";
 
 /**
@@ -83,7 +83,7 @@ export function createDanceController(options: {
     const cues = planDanceSet(trackDurationSec(trackPath, buffer.duration), clips, { avoidFirst: lastDance });
     if (cues.length) lastDance = cues[cues.length - 1]!.path;
 
-    const currentAudio = playEffect(buffer);
+    const currentAudio = playMusic(buffer);
     audio = currentAudio;
 
     let cueIndex = 0;

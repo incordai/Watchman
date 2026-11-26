@@ -27,7 +27,7 @@ import { markCharacterLeft } from "../model/characterPresence";
 import { setOwnerTalking, sayVoiceLine } from "../model/speechQueue";
 import { WALK_OFF_MS } from "../model/gestures";
 import { answerApprovalByVoice, setChatMode, setWakeCanBeHeard, subscribeWorkDone } from "../model/turnSpeech";
-import { isOwnEcho, personalApprovalEcho, voiceCommandGuide, type VoiceCommand } from "../model/voiceCommands";
+import { isOwnEcho, normalisePhrase, personalApprovalEcho, voiceCommandGuide, type VoiceCommand } from "../model/voiceCommands";
 import { loadPersonalPhrases } from "../model/personalPhrases";
 import { VoiceRouter } from "../model/voiceRouter";
 import { MicStoppedMark } from "./MicStoppedMark";
@@ -54,6 +54,7 @@ const COMMAND_LINES: Partial<Record<VoiceCommand, string>> = {
   work: "Work mode. Your words go to the agent again.",
 };
 const NO_ASIDE_LINE = "Chat mode needs a coding session with an agent.";
+const DANCE_STOPPED_LINE = "Okay, done dancing.";
 const GOODBYE_LINE = "Bye, take care.";
 const ASIDE_REFUSED_LINE = "I can't ask on the side right now. It needs a finished turn to ask beside, and an agent that takes side questions.";
 
@@ -687,7 +688,18 @@ export function VoiceButton({
       case "wake":
         wakeCharacter();
         break;
-      case "stop":
+      case "stop": {
+        const phrase = normalisePhrase(heard);
+        const stopDanceOnly =
+          dancing && !stopped && (phrase === "stop" || phrase === "pause" || phrase === "hold on");
+        if (stopDanceOnly) {
+          setDancing(false);
+          stopSpeaking();
+          cancelSend();
+          dictation.current?.setCommandsOnly(false);
+          void sayVoiceLine(DANCE_STOPPED_LINE);
+          return true;
+        }
         setDancing(false);
         stopSpeaking();
         cancelSend();
@@ -695,15 +707,22 @@ export function VoiceButton({
         setStopped(true);
         dictation.current?.setCommandsOnly(true);
         break;
+      }
       case "start":
         setDancing(false);
         clearStopped();
         break;
-      case "quiet":
+      case "quiet": {
+        const wasDancing = dancing;
         setDancing(false);
         stopSpeaking();
         if (!stopped) dictation.current?.setCommandsOnly(false);
+        if (wasDancing) {
+          void sayVoiceLine(DANCE_STOPPED_LINE);
+          return true;
+        }
         break;
+      }
       case "approve":
       case "deny": {
         const answered = answerApprovalByVoice(command === "approve" ? "allow" : "deny");

@@ -65,6 +65,8 @@ describe("isOwnEcho", () => {
     expect(matchVoiceCommand("dance entertainment")).toBe("dance");
     expect(matchVoiceCommand("Dance mode.")).toBe("dance");
     expect(matchVoiceCommand("dance")).toBe("dance");
+    expect(matchVoiceCommand("stop dancing")).toBe("quiet");
+    expect(matchVoiceCommand("stop music")).toBe("quiet");
     for (const row of guide) {
       expect(row.does).not.toBe("");
       expect(row.say.length).toBeGreaterThan(0);

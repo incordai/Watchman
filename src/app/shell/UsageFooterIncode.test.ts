@@ -25,6 +25,7 @@ import {
 import { usageProvidersFor } from "../../features/providers/model/usageProviders";
 import type { HarnessId } from "../../features/sessions/model/session";
 import { UsageFooter } from "./UsageFooter";
+import { refreshIncordCredits, resetIncordCreditsForTest } from "../../features/providers/model/incordCredits";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
 
@@ -60,15 +61,16 @@ afterEach(async () => {
   container.remove();
   localStorage.clear();
   clearCachedRateLimits();
+  resetIncordCreditsForTest();
   vi.unstubAllGlobals();
 });
 
-/** The footer as App renders it (`App.tsx` usageProviders → usageProvidersFor). */
+/** The footer as App renders it (`App.tsx` usageProviders → usageProvidersFor), with Claude installed. */
 async function renderFooter(harness: HarnessId, model: string) {
   await act(async () =>
     root.render(
       createElement(UsageFooter, {
-        providers: usageProvidersFor(harness, model),
+        providers: usageProvidersFor(harness, model, (cli) => cli === "claude"),
         project: PROJECT,
         session: { id: "s1", harness, model },
       }),
@@ -97,6 +99,20 @@ it("an Incord Code session on Claude shows the default account's Claude usage", 
 
   await act(async () => button.click());
   expect(document.body.textContent).toContain("Used by this Incord Code session");
+});
+
+// The owner, 2026-11-27: Incode's footer shows every CLI's limits together and the Incord API credits beside them.
+it("an Incord Code session shows the Incord credit balance beside the CLI limits", async () => {
+  setCachedRateLimits("claude", DEFAULT_PROVIDER_ACCOUNT_ID, claudeAt(12));
+  await refreshIncordCredits(async () => ({ has_key: true, balance_usd: 7.5 }));
+
+  await renderFooter("incode", "incode:openrouter::free/m:free");
+  const credits = container.querySelector("[data-incord-credits]");
+  expect(credits?.textContent).toContain("$7.50");
+  expect(chip("Claude Code usage details").textContent).toContain("12%");
+
+  await renderFooter("claude", "claude:opus");
+  expect(container.querySelector("[data-incord-credits]"), "only in an Incode session").toBeNull();
 });
 
 it("an Antigravity session shows its model's group, and the details list every group", async () => {

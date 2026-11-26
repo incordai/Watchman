@@ -183,12 +183,12 @@
   {
    "id": "composer-summary",
    "path": "composer",
-   "title": "How the chat input box works",
+   "title": "How the session input box works",
    "asks": [
     "explain this page",
-    "how does the chat box work",
+    "how does the session input box work",
     "explain the composer",
-    "what is in the chat input box",
+    "what is in the session input box",
     "how do I send a message",
     "composer tour"
    ],
@@ -607,6 +607,28 @@
    "kind": "part"
   },
   {
+   "id": "chat-input-box",
+   "path": "chat",
+   "title": "Chat message box, attachments, and voice",
+   "asks": [
+    "what options are in the chat page message box",
+    "why is orchestrator missing on chat page",
+    "how do I attach files or use voice in chat page"
+   ],
+   "kind": "part"
+  },
+  {
+   "id": "chat-browser-and-tools",
+   "path": "chat",
+   "title": "Research, Whiteboard, and Chat browser",
+   "asks": [
+    "can I use research or whiteboard in chat page",
+    "how does browser work on the chat page",
+    "are chat tools separate from sessions"
+   ],
+   "kind": "part"
+  },
+  {
    "id": "spaces-summary",
    "path": "spaces",
    "title": "Spaces: Agents and Companies",
@@ -617,6 +639,17 @@
     "company departments memory"
    ],
    "kind": "page"
+  },
+  {
+   "id": "spaces-composer",
+   "path": "spaces",
+   "title": "Space message box and controls",
+   "asks": [
+    "what controls are in a space composer",
+    "does spaces have orchestrator or branches",
+    "how does voice work inside agents and companies"
+   ],
+   "kind": "part"
   },
   {
    "id": "inbox-summary",

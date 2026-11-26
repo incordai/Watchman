@@ -52,25 +52,20 @@ export const TOUCH_BONES: readonly string[] = [
   "rightFoot",
 ];
 
-/** Bias weights matching lobe-vidol's bone-distance weighting (head > torso > limbs). */
+/**
+ * Bias weights for bone-distance fallback (`closestTouchArea`).
+ * Keep weights close to 1.0 so `head` only wins ties equidistant to the skull
+ * without stealing chest, shoulder, arm, or upper-leg taps.
+ */
 export function touchBoneWeight(boneName: string): number {
   switch (boneName) {
     case "head":
-    case "neck":
-    case "leftEye":
-    case "rightEye":
-    case "jaw":
-      return 2.0;
+      return 1.25;
     case "chest":
     case "upperChest":
     case "spine":
     case "hips":
-      return 1.5;
-    case "leftUpperLeg":
-    case "rightUpperLeg":
-    case "leftUpperArm":
-    case "rightUpperArm":
-      return 1.2;
+      return 1.05;
     default:
       return 1.0;
   }

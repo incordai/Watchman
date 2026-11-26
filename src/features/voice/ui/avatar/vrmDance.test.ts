@@ -7,10 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const sounds = vi.hoisted(() => ({ list: [] as string[] }));
 const decodeSound = vi.hoisted(() => vi.fn());
-const playEffect = vi.hoisted(() => vi.fn());
+const playMusic = vi.hoisted(() => vi.fn());
 
 vi.mock("../../model/bundledVoice", () => ({ bundledVoice: async () => ({ sounds: sounds.list }) }));
-vi.mock("../../model/speech", () => ({ decodeSound, playEffect }));
+vi.mock("../../model/speech", () => ({ decodeSound, playMusic }));
 vi.mock("./vrmLoad", () => ({ bytesOf: async () => new Uint8Array([1]) }));
 
 import { createDanceController } from "./vrmDance";
@@ -22,7 +22,7 @@ describe("dance mode's music and moves", () => {
   beforeEach(() => {
     sounds.list = [...TRACKS, "/s/click.mp3"];
     decodeSound.mockReset();
-    playEffect.mockReset();
+    playMusic.mockReset();
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
   });
 
@@ -33,14 +33,14 @@ describe("dance mode's music and moves", () => {
   it("plays a track and starts a dance with it, and stops the music when stopped", async () => {
     const stopAudio = vi.fn();
     decodeSound.mockResolvedValue({ duration: 50 });
-    playEffect.mockReturnValue({ done: new Promise(() => undefined), stop: stopAudio });
+    playMusic.mockReturnValue({ done: new Promise(() => undefined), stop: stopAudio });
     const playClip = vi.fn();
     const dance = createDanceController({ danceClips: () => [], playClip });
 
     dance.start();
     await settle();
     expect(dance.active()).toBe(true);
-    expect(playEffect).toHaveBeenCalledTimes(1);
+    expect(playMusic).toHaveBeenCalledTimes(1);
 
     dance.stop();
     expect(dance.active()).toBe(false);
@@ -69,18 +69,18 @@ describe("dance mode's music and moves", () => {
     expect(decodeSound).toHaveBeenCalledTimes(TRACKS.length);
     expect(onEmpty).toHaveBeenCalledTimes(1);
     expect(dance.active()).toBe(false);
-    expect(playEffect).not.toHaveBeenCalled();
+    expect(playMusic).not.toHaveBeenCalled();
   });
 
   it("plays the next track when one fails", async () => {
     decodeSound.mockRejectedValueOnce(new Error("bad file")).mockResolvedValue({ duration: 50 });
-    playEffect.mockReturnValue({ done: new Promise(() => undefined), stop: vi.fn() });
+    playMusic.mockReturnValue({ done: new Promise(() => undefined), stop: vi.fn() });
     const onEmpty = vi.fn();
     const dance = createDanceController({ danceClips: () => [], playClip: vi.fn() });
 
     dance.start(onEmpty);
     for (let i = 0; i < 10; i += 1) await settle();
-    expect(playEffect).toHaveBeenCalledTimes(1);
+    expect(playMusic).toHaveBeenCalledTimes(1);
     expect(onEmpty).not.toHaveBeenCalled();
     expect(dance.active()).toBe(true);
     dance.stop();

@@ -144,9 +144,13 @@ fn incode_key_envs() -> Result<Vec<String>, String> {
         .into_iter()
         .flatten()
     {
-        if let Some(name) = model.get("key_env").and_then(|v| v.as_str()).map(str::trim) {
-            if is_env_name(name) && !names.iter().any(|n| n == name) {
-                names.push(name.to_string());
+        // The key that runs the service, and the one that reads what was spent on it (`spend_key_env`, an admin key
+        // some services ask for that report: the owner, 2026-11-27).
+        for field in ["key_env", "spend_key_env"] {
+            if let Some(name) = model.get(field).and_then(|v| v.as_str()).map(str::trim) {
+                if is_env_name(name) && !names.iter().any(|n| n == name) {
+                    names.push(name.to_string());
+                }
             }
         }
     }

@@ -3,6 +3,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
+import { isHarnessAvailable } from "../../../integrations/harness/core/availabilityState";
+import { incodeAgentAndModel } from "../../../integrations/harness/providers/incode/incodeProtocol";
 import { nativeModelId } from "../../sessions/model/models";
 import type { HarnessId } from "../../sessions/model/session";
 import type { RateLimitProvider } from "./rateLimits";
@@ -26,15 +28,26 @@ const INCODE_AGENT_USAGE: Readonly<Record<string, RateLimitProvider>> = {
 export function usageProvidersFor(
   harness: HarnessId | undefined,
   model: string | undefined,
+  installed: (cli: HarnessId) => boolean = isHarnessAvailable,
 ): RateLimitProvider[] {
   if (harness === "claude" || harness === "codex" || harness === "opencode" || harness === "antigravity") {
     return [harness];
   }
-  if (harness === "incode" && model) {
-    const provider = INCODE_AGENT_USAGE[nativeModelId(model)];
-    return provider ? [provider] : [];
-  }
+  if (harness === "incode") return incodeUsageProviders(model, installed);
   return [];
+}
+
+/**
+ * AN INCODE SESSION'S USAGE, ALL TOGETHER (the owner, 2026-11-27: Incode falls back across the CLIs, so its footer
+ * shows every one's limits combined): each CLI Incode drives that is installed here, the one serving the session
+ * first. The entry's agent is the part of its id before `::` (`claude-code::claude-opus-5-5`); an API entry adds
+ * none of its own (the Incord credit balance is shown beside them, `incordCredits.ts`).
+ */
+function incodeUsageProviders(model: string | undefined, installed: (cli: HarnessId) => boolean): RateLimitProvider[] {
+  const agent = model ? incodeAgentAndModel(nativeModelId(model)).agent : "";
+  const serving = INCODE_AGENT_USAGE[agent];
+  const all = Object.values(INCODE_AGENT_USAGE).filter((cli) => installed(cli));
+  return serving && all.includes(serving) ? [serving, ...all.filter((cli) => cli !== serving)] : all;
 }
 
 /**

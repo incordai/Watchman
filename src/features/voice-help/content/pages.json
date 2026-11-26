@@ -142,6 +142,28 @@
           "what is talk to in chat",
           "crew chat"
         ]
+      },
+      {
+        "id": "chat-input-box",
+        "anchor": "chat-composer",
+        "title": "Chat message box, attachments, and voice",
+        "say": "The Chat page message box is built specifically for non-repository conversations, so it leaves out project session controls like Orchestrator, Git worktrees, branch pickers, draft cards, and side questions. Use the plus button to choose Assistant, Team, or Proxy or to attach files and screenshots, pick your AI model and effort level, or use the microphone and hands-free waves for voice.",
+        "asks": [
+          "what options are in the chat page message box",
+          "why is orchestrator missing on chat page",
+          "how do I attach files or use voice in chat page"
+        ]
+      },
+      {
+        "id": "chat-browser-and-tools",
+        "anchor": "chat-tools",
+        "title": "Research, Whiteboard, and Chat browser",
+        "say": "Inside Assistant chats on the Chat page, you can run Research to gather live web and community answers or toggle Whiteboard to inspect diagrams and step-by-step explanations visually. You can also open Watchman Browser tabs right beside the Chat sidebar, and every workspace keeps its own tabs and memory separate from your coding projects.",
+        "asks": [
+          "can I use research or whiteboard in chat page",
+          "how does browser work on the chat page",
+          "are chat tools separate from sessions"
+        ]
       }
     ]
   },
@@ -158,6 +180,17 @@
           "what are agents and companies in the rail",
           "how do spaces work",
           "company departments memory"
+        ]
+      },
+      {
+        "id": "spaces-composer",
+        "anchor": "spaces-composer",
+        "title": "Space message box and controls",
+        "say": "Inside an Agent or Company space, the message box gives you a focused chat composer without session-only controls like Orchestrator, project folders, worktrees, or branches. You can attach files and screenshots, switch your AI model and effort level, use the microphone or hands-free voice, and every turn automatically stays isolated inside that space's memory vault.",
+        "asks": [
+          "what controls are in a space composer",
+          "does spaces have orchestrator or branches",
+          "how does voice work inside agents and companies"
         ]
       }
     ]

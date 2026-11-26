@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Popover } from "../../../shared/ui/Popover";
+import { X } from "../../../shared/ui/icons";
 import { LAYER } from "../../../shared/lib/layers";
 import type { SettingsSectionId } from "../../settings/model/settings";
 import { isSettingsSectionId } from "../../settings/model/settings";
@@ -62,11 +63,12 @@ type Props = {
   className?: string;
 };
 
+const AUTO_CLOSE_MS = 5000;
+
 type TopicRowProps<T extends Askable> = {
   entry: T;
   active: boolean;
   label?: string;
-  choiceCount?: number;
   onPick: (entry: T) => void;
 };
 
@@ -74,7 +76,6 @@ function TopicRow<T extends Askable>({
   entry,
   active,
   label,
-  choiceCount,
   onPick,
 }: TopicRowProps<T>) {
   return (
@@ -92,11 +93,6 @@ function TopicRow<T extends Askable>({
         </span>
         {label ?? entry.title}
       </span>
-      {choiceCount ? (
-        <span className="shrink-0 rounded bg-content/10 px-1.5 py-0.2 text-[10px] text-content/60">
-          {choiceCount}
-        </span>
-      ) : null}
     </button>
   );
 }
@@ -140,6 +136,8 @@ export function VoiceHelpBlob({
   const [suggest, setSuggest] = useState<Askable[]>([]);
   const [menu, setMenu] = useState<{ title: string; items: PlayableEntry[] } | null>(null);
   const [listScope, setListScope] = useState<"page" | "all">("page");
+  const [activityTick, setActivityTick] = useState(0);
+  const bumpActivity = useCallback(() => setActivityTick((n) => n + 1), []);
 
   useEffect(() => {
     let active = true;
@@ -171,7 +169,6 @@ export function VoiceHelpBlob({
   }, [loadedPage, normalizedPage]);
   const summary = useMemo(() => pageEntries.find((t) => t.page) ?? null, [pageEntries]);
   const parts = useMemo(() => pageEntries.filter((t) => !t.page), [pageEntries]);
-  const totalTopicCount = index?.asks.length ?? VOICE_HELP_ENTRIES.length;
   const groupedAllPages = useMemo(() => {
     const q = question.trim().toLowerCase();
     const askPool = index?.asks;
@@ -407,15 +404,27 @@ export function VoiceHelpBlob({
     setOpen((prev) => {
       const next = !prev;
       if (next) {
+        bumpActivity();
         window.requestAnimationFrame(() => inputRef.current?.focus());
       } else {
         setSuggest([]);
       }
       return next;
     });
-  }, []);
+  }, [bumpActivity]);
 
   const isPlaying = Boolean(speaking && !paused);
+
+  // Auto-close the help window when left open idle for more than 5 seconds.
+  useEffect(() => {
+    if (!open || isPlaying) return;
+    const timer = window.setTimeout(() => {
+      setOpen(false);
+      setMenu(null);
+      setSuggest([]);
+    }, AUTO_CLOSE_MS);
+    return () => window.clearTimeout(timer);
+  }, [open, isPlaying, activityTick, listScope, menu, question, speaking]);
 
   const toggleMouth = useCallback(() => {
     if (speaking) {
@@ -536,6 +545,10 @@ export function VoiceHelpBlob({
             setSuggest([]);
             if (paused) stop();
           }}
+          onPointerDown={bumpActivity}
+          onKeyDown={bumpActivity}
+          onInput={bumpActivity}
+          onScrollCapture={bumpActivity}
           data-voice-help-window
           className="vh-bubble overflow-y-auto overscroll-contain text-[13px] text-content"
         >
@@ -564,7 +577,7 @@ export function VoiceHelpBlob({
                         : "text-content/60 hover:text-content"
                     }`}
                   >
-                    This page ({pageEntries.length})
+                    This page
                   </button>
                   <button
                     type="button"
@@ -580,7 +593,7 @@ export function VoiceHelpBlob({
                         : "text-content/60 hover:text-content"
                     }`}
                   >
-                    All ({totalTopicCount})
+                    All
                   </button>
                 </div>
               ) : null}
@@ -593,9 +606,10 @@ export function VoiceHelpBlob({
                   setSuggest([]);
                 }}
                 aria-label="Close voice help panel"
-                className="text-[11px] text-content/50 hover:text-content"
+                title="Close"
+                className="grid size-6 shrink-0 place-items-center rounded text-content/50 transition-colors hover:bg-content/8 hover:text-content"
               >
-                Close
+                <X className="size-3.5" />
               </button>
             </div>
           </div>
@@ -683,7 +697,6 @@ export function VoiceHelpBlob({
                     key={topic.id}
                     entry={topic}
                     active={speaking?.id === topic.id}
-                    choiceCount={topic.choices?.length}
                     onPick={speakEntry}
                   />
                 ))}
@@ -694,7 +707,7 @@ export function VoiceHelpBlob({
                   onClick={() => setListScope("all")}
                   className="mt-1.5 text-[11.5px] text-content/60 hover:text-accent"
                 >
-                  Browse all {totalTopicCount} Watchman topics →
+                  Browse all Watchman topics →
                 </button>
               ) : null}
             </div>

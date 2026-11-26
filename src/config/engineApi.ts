@@ -279,6 +279,18 @@ export const ENGINE_API = {
     agents: "/v1/memory/agents",
     /** GET → `{cli}`; POST `{cli}`: the CLI every background job follows, the last the owner picked in a composer (engine `settings_api.rs`). */
     activeCli: "/v1/memory/settings/active-cli",
+    /**
+     * GET → `{ url, has_key, balance_usd, selectable, source }`: the Incord service the linked account reaches and its
+     * prepaid balance in USD (`null` when it could not be read; the key itself is never returned). Engine `settings_api.rs`
+     * `get_llm_settings`. Read by `providers/model/incordCredits.ts` for the footer.
+     */
+    llm: "/v1/memory/settings/llm",
+    /**
+     * GET → `{ sources: [{ title, left, limited, error? }] }`: what each API service's key has left, for the services
+     * whose Incode entry names a balance (`balance_url`, `balance_field`); `limited` false when the key has no cap
+     * (engine `providers/incode/credits.rs`). Read by `providers/model/incordCredits.ts` for the footer.
+     */
+    apiCredits: "/v1/memory/agents/incode/credits",
     audit: "/v1/memory/settings/audit",
     /** POST {folder}: run Insi on one project now (engine `guard/insi_runner.rs`). */
     insiRun: "/v1/memory/insi/run",

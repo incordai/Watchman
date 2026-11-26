@@ -64,7 +64,7 @@ export function settingsSectionFromPageId(pageId: string): string | null {
 }
 
 const PAGE_LABELS: Record<string, string> = {
-  composer: "Chat Input Box",
+  composer: "Session Input Box",
   shell: "App Navigation",
   sessions: "Project Sessions",
   chat: "Chat Page",

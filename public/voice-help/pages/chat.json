@@ -47,6 +47,36 @@
    "file": "chat-targets.mp3",
    "seconds": 26.15,
    "hash": "518dadc4"
+  },
+  {
+   "id": "chat-input-box",
+   "anchor": "chat-composer",
+   "title": "Chat message box, attachments, and voice",
+   "say": "The Chat page message box is built specifically for non-repository conversations, so it leaves out project session controls like Orchestrator, Git worktrees, branch pickers, draft cards, and side questions. Use the plus button to choose Assistant, Team, or Proxy or to attach files and screenshots, pick your AI model and effort level, or use the microphone and hands-free waves for voice.",
+   "asks": [
+    "what options are in the chat page message box",
+    "why is orchestrator missing on chat page",
+    "how do I attach files or use voice in chat page"
+   ],
+   "path": "chat",
+   "file": "chat-input-box.mp3",
+   "seconds": 25.5,
+   "hash": "b59bca8a"
+  },
+  {
+   "id": "chat-browser-and-tools",
+   "anchor": "chat-tools",
+   "title": "Research, Whiteboard, and Chat browser",
+   "say": "Inside Assistant chats on the Chat page, you can run Research to gather live web and community answers or toggle Whiteboard to inspect diagrams and step-by-step explanations visually. You can also open Watchman Browser tabs right beside the Chat sidebar, and every workspace keeps its own tabs and memory separate from your coding projects.",
+   "asks": [
+    "can I use research or whiteboard in chat page",
+    "how does browser work on the chat page",
+    "are chat tools separate from sessions"
+   ],
+   "path": "chat",
+   "file": "chat-browser-and-tools.mp3",
+   "seconds": 22.93,
+   "hash": "5fd7d7fd"
   }
  ]
 }

@@ -529,8 +529,10 @@ fn the_agent_fallback_order_and_model_lists_reach_the_engine() {
     let block = &cfg.setup_sources["agent_fallback"];
     assert_eq!(block, &cfg.watchman["agent_fallback"]);
     let order: Vec<&str> = block["order"].as_array().expect("an order").iter().filter_map(|a| a.as_str()).collect();
-    assert_eq!(order, ["claude", "codex", "copilot", "antigravity"], "{block}");
-    for agent in order {
+    // Then Incode, and the API services run through it (`@apis`, the owner, 2026-11-26: after every CLI, the APIs with a
+    // key), which take their models from Incode's own settings, not from here.
+    assert_eq!(order, ["claude", "codex", "copilot", "antigravity", "incode", "@apis"], "{block}");
+    for agent in order.into_iter().filter(|a| !matches!(*a, "incode" | "@apis")) {
         let specs = block["models"][agent].as_array().unwrap_or_else(|| panic!("{agent}: {block}"));
         assert!(!specs.is_empty() && specs.iter().all(|s| s.as_str().is_some_and(|s| !s.is_empty())), "{agent}: {block}");
     }

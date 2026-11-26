@@ -41,6 +41,9 @@ import type { UsageFooterSession } from "./UsageFooter";
 
 const REMOVED_ACCOUNT = "This conversation uses a removed account";
 
+/** How often the footer reads every shown usage again by itself (the owner, 2026-11-27: every 10 minutes). */
+export const USAGE_AUTO_REFRESH_MS = 10 * 60_000;
+
 /** One account-scoped provider's usage, for the session's or the project's account. */
 export function useProviderUsage(
   provider: ProviderAccountProvider,
@@ -129,6 +132,13 @@ export function useUsageJobs(targets: UsageTarget[]) {
     inflight.current = run;
     return run;
   }, [settle, targets]);
+
+  // Read again by itself every few minutes (the owner, 2026-11-27: the meter never moved until refreshed by hand).
+  useEffect(() => {
+    if (targets.length === 0) return undefined;
+    const timer = setInterval(() => void refresh(), USAGE_AUTO_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [refresh, targets.length]);
 
   const exclusive = useCallback(
     async <T>(provider: RateLimitProvider, accountId: string, fallback: string, op: () => Promise<T>): Promise<T> => {

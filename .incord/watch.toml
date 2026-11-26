@@ -36,3 +36,10 @@ command = "node scripts/checks/board-speech.mjs"
 every_minutes = 1440
 timeout_secs = 120
 paths = ["src/features/whiteboard/model/voiceOnBoard.ts", "src/features/whiteboard/model/voiceOnBoard.test.ts", "scripts/checks/board-speech.mjs"]
+
+[[check]]
+name = "the footer reads the usage and the balances every 10 minutes, and stops when it is gone"
+command = "node scripts/checks/usage-auto-refresh.mjs"
+every_minutes = 1440
+timeout_secs = 120
+paths = ["src/app/shell/useUsageLimits.ts", "src/features/providers/model/incordCredits.ts", "src/app/shell/usageAutoRefresh.test.ts", "scripts/checks/usage-auto-refresh.mjs"]

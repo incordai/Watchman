@@ -614,9 +614,9 @@ function mountStage(
   const onPointerLeave = () => {
     state.lookAt.pointerActive = false;
   };
-  const onCanvasClick = (event: MouseEvent) => {
+  const triggerTouch = (clientX: number, clientY: number) => {
     if (live.current.speaking || state.pose.dancing || state.walk || !state.vrm) return;
-    const area = hitTestCharacter(canvas, event.clientX, event.clientY, view.camera, state.vrm, state.touch?.hitbox ?? null);
+    const area = hitTestCharacter(canvas, clientX, clientY, view.camera, state.vrm, state.touch);
     if (!area) return;
     const reaction = pickTouchReaction(area, state.lastTouchReaction);
     state.lastTouchReaction = reaction;
@@ -625,8 +625,29 @@ function mountStage(
     gestures.gesture(reaction.clips, "center", true);
     live.current.onTouchReact?.(area, reaction);
   };
+  let pointerDownAt: { x: number; y: number } | null = null;
+  let lastPointerTouchAt = 0;
+  const onPointerDown = (event: PointerEvent) => {
+    if (event.button > 0) return;
+    pointerDownAt = { x: event.clientX, y: event.clientY };
+  };
+  const onPointerUp = (event: PointerEvent) => {
+    if (!pointerDownAt) return;
+    const moved = Math.hypot(event.clientX - pointerDownAt.x, event.clientY - pointerDownAt.y);
+    pointerDownAt = null;
+    if (moved > 14) return;
+    lastPointerTouchAt = performance.now();
+    triggerTouch(event.clientX, event.clientY);
+  };
+  const onCanvasClick = (event: MouseEvent) => {
+    // Pointer taps already triggered on pointerup; keep click for keyboard/synthetic clicks.
+    if (performance.now() - lastPointerTouchAt < 300) return;
+    triggerTouch(event.clientX, event.clientY);
+  };
   canvas.addEventListener("pointermove", onPointerMove);
   canvas.addEventListener("pointerleave", onPointerLeave);
+  canvas.addEventListener("pointerdown", onPointerDown);
+  canvas.addEventListener("pointerup", onPointerUp);
   canvas.addEventListener("click", onCanvasClick);
 
   const parts: StageParts = { state, view, live, clips, pools, player, rotation, gestures, idle, talk, dance, applyPose, stopFrames };
@@ -684,6 +705,8 @@ function mountStage(
     dispose: () => {
       canvas.removeEventListener("pointermove", onPointerMove);
       canvas.removeEventListener("pointerleave", onPointerLeave);
+      canvas.removeEventListener("pointerdown", onPointerDown);
+      canvas.removeEventListener("pointerup", onPointerUp);
       canvas.removeEventListener("click", onCanvasClick);
       stopWatchingPhase();
       disposeStage(parts);

@@ -16,6 +16,21 @@
    "file": "spaces-summary.mp3",
    "seconds": 30.48,
    "hash": "49b338cd"
+  },
+  {
+   "id": "spaces-composer",
+   "anchor": "spaces-composer",
+   "title": "Space message box and controls",
+   "say": "Inside an Agent or Company space, the message box gives you a focused chat composer without session-only controls like Orchestrator, project folders, worktrees, or branches. You can attach files and screenshots, switch your AI model and effort level, use the microphone or hands-free voice, and every turn automatically stays isolated inside that space's memory vault.",
+   "asks": [
+    "what controls are in a space composer",
+    "does spaces have orchestrator or branches",
+    "how does voice work inside agents and companies"
+   ],
+   "path": "spaces",
+   "file": "spaces-composer.mp3",
+   "seconds": 24.93,
+   "hash": "f30b8a1e"
   }
  ]
 }

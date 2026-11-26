@@ -16,15 +16,19 @@ describe("usageProvidersFor", () => {
 
   // incode drives the same CLIs (incord-code `agent/registry.rs`): its agent
   // ids are `claude-code`, `codex` and `antigravity`.
-  it("shows the usage of the CLI an Incord Code session runs on", () => {
-    expect(usageProvidersFor("incode", "incode:claude-code")).toEqual(["claude"]);
-    expect(usageProvidersFor("incode", "incode:codex")).toEqual(["codex"]);
-    expect(usageProvidersFor("incode", "incode:antigravity")).toEqual(["antigravity"]);
+  // The owner, 2026-11-27: Incode falls back across the CLIs, so its footer shows every installed one's limits
+  // together, the serving one first; an entry names its agent before `::`.
+  it("shows every installed CLI an Incord Code session can use, the one it runs on first", () => {
+    const all = () => true;
+    expect(usageProvidersFor("incode", "incode:claude-code", all)).toEqual(["claude", "codex", "antigravity"]);
+    expect(usageProvidersFor("incode", "incode:codex::gpt-x", all)).toEqual(["codex", "claude", "antigravity"]);
+    expect(usageProvidersFor("incode", "incode:antigravity::gemini-x-high", all)).toEqual(["antigravity", "claude", "codex"]);
+    const noAgy = (cli: string) => cli !== "antigravity";
+    expect(usageProvidersFor("incode", "incode:openrouter::free/m:free", noAgy)).toEqual(["claude", "codex"]);
+    expect(usageProvidersFor("incode", undefined, () => false)).toEqual([]);
   });
 
   it("shows nothing for an agent with no subscription window", () => {
-    expect(usageProvidersFor("incode", "incode:my-api-model")).toEqual([]);
-    expect(usageProvidersFor("incode", undefined)).toEqual([]);
     expect(usageProvidersFor("local", "local:incord-mini")).toEqual([]);
     expect(usageProvidersFor("cursor", "cursor:auto")).toEqual([]);
   });

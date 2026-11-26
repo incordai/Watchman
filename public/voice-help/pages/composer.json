@@ -4,20 +4,20 @@
   {
    "id": "composer-summary",
    "page": true,
-   "title": "How the chat input box works",
-   "say": "This is the Watchman chat input box, where you steer every agent session. Along the top bar, you choose the project folder, whether to work in the current checkout or a separate Git worktree, and which branch to use. On the top right sit the prompt cache dot, the context fullness ring, and me, your voice guide. In the middle, you type your prompt, drop or paste files, use slash for commands and skills, or type at to mention project files and notes. Along the bottom, the plus button lets you pick your message type, including Orchestrator, Plan mode, Operator, Draft, Research, and Whiteboard. Beside it you choose your AI model, effort level, access permissions, microphone or hands-free voice, and the send, steer, queue, or stop button.",
+   "title": "How the session input box works",
+   "say": "This is the Watchman project session input box, where you steer every coding agent session. Along the top bar, you choose the project folder, whether to work in the current checkout or a separate Git worktree, and which branch to use. On the top right sit the prompt cache dot, the context fullness ring, and me, your voice guide. In the middle, you type your prompt, drop or paste files, use slash for commands and skills, or type at to mention project files and notes. Along the bottom, the plus button lets you pick your message type, including Orchestrator, Plan mode, Operator, Draft, Research, and Whiteboard. Beside it you choose your AI model, effort level, access permissions, microphone or hands-free voice, and the send, steer, queue, or stop button.",
    "asks": [
     "explain this page",
-    "how does the chat box work",
+    "how does the session input box work",
     "explain the composer",
-    "what is in the chat input box",
+    "what is in the session input box",
     "how do I send a message",
     "composer tour"
    ],
    "path": "composer",
    "file": "composer-summary.mp3",
-   "seconds": 45,
-   "hash": "11ae6f06"
+   "seconds": 45.78,
+   "hash": "c607b7f7"
   },
   {
    "id": "composer-message-types",

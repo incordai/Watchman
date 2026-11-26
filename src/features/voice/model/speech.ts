@@ -536,6 +536,35 @@ export function playEffect(buffer: AudioBuffer): { done: Promise<void>; stop: ()
 }
 
 /**
+ * Plays a longer background music track (vrmDance.ts): does NOT set `effectPlaying`
+ * (which deafens the hands-free microphone for short clip SFX) and connects directly
+ * to destination so music beats do not move the speech mouth analyser.
+ */
+export function playMusic(buffer: AudioBuffer): { done: Promise<void>; stop: () => void } {
+  const { context } = audioOutput();
+  const source = context.createBufferSource();
+  source.buffer = buffer;
+  source.connect(context.destination);
+  const done = new Promise<void>((resolve) => {
+    source.onended = () => resolve();
+  });
+  void (context.state === "suspended" ? context.resume() : Promise.resolve()).then(
+    () => source.start(),
+    () => source.onended?.(new Event("ended")),
+  );
+  return {
+    done,
+    stop: () => {
+      try {
+        source.stop();
+      } catch {
+        // Not started, or already ended.
+      }
+    },
+  };
+}
+
+/**
  * A short line in this computer's own voice, beside speech as `playEffect`
  * is: for the character's sounds when the owner chose the system's voice.
  */

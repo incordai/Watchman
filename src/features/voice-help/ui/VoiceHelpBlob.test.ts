@@ -191,17 +191,27 @@ describe("VoiceHelpBlob", () => {
     });
 
     const win = document.body.querySelector<HTMLElement>("[data-voice-help-window]")!;
-    const allTab = [...win.querySelectorAll('[role="tab"]')].find((b) =>
-      b.textContent?.includes(`All (${VOICE_HELP_ENTRIES.length})`),
-    ) as HTMLButtonElement | undefined;
+    const tabs = [...win.querySelectorAll('[role="tab"]')];
+    const pageTab = tabs.find((b) => b.textContent?.trim() === "This page");
+    const allTab = tabs.find((b) => b.textContent?.trim() === "All") as
+      | HTMLButtonElement
+      | undefined;
+    expect(pageTab).toBeDefined();
     expect(allTab).toBeDefined();
+
+    // Close button uses an X icon with no "Close" text label.
+    const closeBtn = win.querySelector<HTMLButtonElement>('button[aria-label="Close voice help panel"]')!;
+    expect(closeBtn).not.toBeNull();
+    expect(closeBtn.textContent?.trim()).toBe("");
+    expect(closeBtn.querySelector("svg")).not.toBeNull();
+
     act(() => {
       allTab!.click();
     });
 
     const allList = win.querySelector('[data-voice-help-list="all"]');
     expect(allList).not.toBeNull();
-    expect(allList?.textContent).toContain("Chat Input Box");
+    expect(allList?.textContent).toContain("Session Input Box");
     expect(allList?.textContent).toContain("Settings: Agents");
     expect(allList?.textContent).toContain("Heartbeat");
 
@@ -252,5 +262,30 @@ describe("VoiceHelpBlob", () => {
     });
     expect(mouth.getAttribute("aria-pressed")).toBe("false");
     expect(pauseSpy).toHaveBeenCalled();
+  });
+
+  it("auto-closes after 5 seconds when open and idle", () => {
+    vi.useFakeTimers();
+    try {
+      act(() => {
+        root.render(createElement(VoiceHelpBlob, { pageId: "composer", variant: "composer" }));
+      });
+      act(() => {
+        host.querySelector<HTMLButtonElement>(".vh-blob")!.click();
+      });
+      expect(document.body.querySelector("[data-voice-help-window]")).not.toBeNull();
+
+      act(() => {
+        vi.advanceTimersByTime(4900);
+      });
+      expect(document.body.querySelector("[data-voice-help-window]")).not.toBeNull();
+
+      act(() => {
+        vi.advanceTimersByTime(150);
+      });
+      expect(document.body.querySelector("[data-voice-help-window]")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

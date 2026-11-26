@@ -37,8 +37,19 @@ describe("touch reactions model", () => {
       { bone: "leftHand", pos: { x: -0.4, y: 0.95, z: 0 } },
       { bone: "leftLowerLeg", pos: { x: -0.1, y: 0.4, z: 0 } },
     ];
-    // Equidistant between head (1.5) and chest (1.25): head weight (2.0) beats chest (1.5).
+    // Equidistant between head (1.5) and chest (1.25): head weight beats chest.
     expect(closestTouchArea({ x: 0, y: 1.375, z: 0 }, bones)).toBe("head");
+    // Upper chest near neck must still resolve to chest, not head.
+    expect(closestTouchArea({ x: 0, y: 1.24, z: 0 }, [
+      { bone: "neck", pos: { x: 0, y: 1.32, z: 0 } },
+      { bone: "upperChest", pos: { x: 0, y: 1.23, z: 0 } },
+      { bone: "head", pos: { x: 0, y: 1.48, z: 0 } },
+    ])).toBe("chest");
+    // Thigh near hips must resolve to leg, not buttocks.
+    expect(closestTouchArea({ x: -0.09, y: 0.72, z: 0 }, [
+      { bone: "hips", pos: { x: 0, y: 0.85, z: 0 } },
+      { bone: "leftUpperLeg", pos: { x: -0.09, y: 0.76, z: 0 } },
+    ])).toBe("leg");
     expect(closestTouchArea({ x: 0, y: 1.06, z: 0 }, bones)).toBe("belly");
     expect(closestTouchArea({ x: -0.38, y: 0.96, z: 0 }, bones)).toBe("arm");
     expect(closestTouchArea({ x: -0.1, y: 0.42, z: 0 }, bones)).toBe("leg");
