@@ -1,0 +1,391 @@
+[
+  {
+    "path": "settings/general",
+    "topics": [
+      {
+        "id": "settings-general-summary",
+        "page": true,
+        "title": "General settings overview",
+        "say": "General settings controls Watchman's core desktop behavior, alerts, and workspace defaults. At the top you can scale text font size. Under Alerts, choose sounds, desktop notifications, spoken voice notifications, and which voice speaks them. Under Workspace, decide where file tabs open, toggle tab animations, Notes, Autosave, Quick Composer on Mac, the Working agents card, starting with your computer, closing to the Windows tray, and minimizing to the floating bar. At the bottom, About checks for updates and opens What's new.",
+        "asks": [
+          "explain this page",
+          "explain general settings",
+          "what is in general settings"
+        ]
+      },
+      {
+        "id": "setting-font-size",
+        "anchor": "font-size",
+        "title": "Font size",
+        "say": "Font size adjusts the text size across conversations, editors, and menus without resizing the entire window frame. Drag the slider or pick your preferred size for comfortable reading.",
+        "asks": [
+          "how do I change font size",
+          "make text bigger or smaller",
+          "font size setting"
+        ]
+      },
+      {
+        "id": "setting-sounds",
+        "anchor": "sounds",
+        "title": "Sounds",
+        "say": "Sounds plays short subtle audio cues when project activity arrives, an agent finishes a turn, an update is ready, or you flip a switch or copy a finished reply. Turn it off for a silent workspace, or choose per-project sound categories inside Inbox settings.",
+        "asks": [
+          "what does sounds setting do",
+          "turn off chime sounds",
+          "mute watchman sounds"
+        ]
+      },
+      {
+        "id": "setting-notifications",
+        "anchor": "notifications",
+        "title": "Notifications",
+        "say": "Notifications sends native desktop alerts when a reminder is due, or when an agent finishes or asks for input in another session or while Watchman is in the background. Clicking a notification jumps straight to that session. If your system blocked Watchman notifications, a warning appears right beside the switch.",
+        "asks": [
+          "what does notifications setting do",
+          "desktop alerts when agent finishes",
+          "notifications blocked"
+        ]
+      },
+      {
+        "id": "setting-spoken-notifications",
+        "anchor": "spoken-notifications",
+        "title": "Spoken notifications",
+        "say": "Spoken notifications reads the main line of important alerts out loud, including finished agents in other sessions, approval requests, decisions, proxy replies, inbox and pull request updates, reminders, and app updates. While hands-free voice mode or reply read-aloud is active, Watchman plays only a soft ping so voices never overlap.",
+        "asks": [
+          "what are spoken notifications",
+          "read notifications aloud",
+          "voice alerts for approvals"
+        ]
+      },
+      {
+        "id": "setting-notification-voice",
+        "anchor": "notification-voice",
+        "title": "Notification voice",
+        "say": "Notification voice chooses who speaks your alerts, separate from the voice that reads chat replies. Pick between the local Incord engine voice, defaulting to af heart, or your computer's built-in system voices, then click Try to hear a sample decision notification.",
+        "asks": [
+          "how do I change notification voice",
+          "incord voice vs computer voices for alerts",
+          "test notification voice"
+        ]
+      },
+      {
+        "id": "setting-file-tabs",
+        "anchor": "file-tabs",
+        "title": "File tabs",
+        "say": "File tabs controls where code files open when you click them. Beside chat opens files in a split pane right next to your active conversation. Top bar gives each file its own tab in the main top tab strip, where you can still drag tabs to build custom split layouts.",
+        "asks": [
+          "what is beside chat vs top bar for file tabs",
+          "where do opened files appear"
+        ]
+      },
+      {
+        "id": "setting-tab-animations",
+        "anchor": "tab-animations",
+        "title": "Tab animations",
+        "say": "Tab animations adds smooth transitions as workspace tabs open, close, and resize. Turn it off if you prefer instant tab switches with zero motion.",
+        "asks": [
+          "what does tab animations do",
+          "make tabs open faster",
+          "instant tab switching"
+        ]
+      },
+      {
+        "id": "setting-notes",
+        "anchor": "notes",
+        "title": "Notes toggle",
+        "say": "The Notes switch turns Watchman's built-in markdown notebook on or off across the workspace header and at-mention picker. When on, you can save finished turns to Notes and reference them anytime with at note.",
+        "asks": [
+          "how do I hide or show notes",
+          "turn off watchman notes"
+        ]
+      },
+      {
+        "id": "setting-autosave",
+        "anchor": "autosave",
+        "title": "Autosave",
+        "say": "Autosave automatically writes your file edits in the workspace code editor after a brief pause, so you never have to remember to press Save manually.",
+        "asks": [
+          "does watchman autosave files",
+          "turn on autosave in editor"
+        ]
+      },
+      {
+        "id": "setting-quick-composer",
+        "anchor": "quick-composer",
+        "title": "Quick composer (macOS)",
+        "say": "On macOS, Quick composer enables a global keyboard shortcut that floats a compact prompt box over any app so you can start a Watchman session without switching windows. Press Return to start it in the background, or Command Return to start and bring the session forward. You can customize the hotkey in Keybindings.",
+        "asks": [
+          "what is quick composer setting",
+          "global shortcut floating prompt on mac"
+        ]
+      },
+      {
+        "id": "setting-working-agents",
+        "anchor": "working-agents",
+        "title": "Working agents card",
+        "say": "Working agents shows a live status card on the Project Rail whenever two or more chats are running at once, letting you jump between active projects in a click. Finished turns stay listed there until you open that session.",
+        "asks": [
+          "what is working agents setting",
+          "card showing running sessions on rail"
+        ]
+      },
+      {
+        "id": "setting-autostart",
+        "anchor": "autostart",
+        "title": "Start with your computer",
+        "say": "Start with your computer launches Watchman quietly when you sign in to your machine, so your background agents, scheduled reminders, and phone link come online automatically after a restart.",
+        "asks": [
+          "launch watchman at login",
+          "start watchman automatically on boot"
+        ]
+      },
+      {
+        "id": "setting-close-to-tray",
+        "anchor": "close-to-tray",
+        "title": "Close to tray (Windows)",
+        "say": "On Windows, Close to tray hides Watchman to the system tray when you click the close button instead of quitting, so running agents keep working in the background. Reopen from the tray icon or choose Quit from its menu to exit completely. Turn this off if you want closing the window to quit Watchman.",
+        "asks": [
+          "what does close to tray do",
+          "keep agents running when closing window on windows"
+        ]
+      },
+      {
+        "id": "setting-minimize-to-bar",
+        "anchor": "minimize-to-bar",
+        "title": "Minimize to a floating bar",
+        "say": "Minimize to a floating bar turns Watchman into a compact floating bar on your screen whenever you minimize the main window. It shows how many agents are busy, lights a dot when one needs your approval, and lets you click back in anytime or drag its grip to move it.",
+        "asks": [
+          "what does minimize to a floating bar do",
+          "floating widget when minimizing watchman"
+        ]
+      },
+      {
+        "id": "setting-update-about",
+        "anchor": "update",
+        "title": "Version, updates, and What's new",
+        "say": "Under About, Version shows the exact Watchman build you are running. Click Check for updates to pull the latest release and download it in place, click What's new to read the release notes for your version, and use the Incord links below to follow news and updates from the team.",
+        "asks": [
+          "how do I update watchman",
+          "what version am I running",
+          "open what's new changelog"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "settings/profile",
+    "topics": [
+      {
+        "id": "settings-profile-summary",
+        "page": true,
+        "title": "Profile settings overview",
+        "say": "Your Profile tells every Watchman chat, coding agent, and voice turn who they are talking to. Saved in your local Incord memory engine, it injects a short one-line personal context before each turn so agents know your name, location, role, and interests without you repeating yourself. You can fill in your name, city, country, date of birth, work or role, and comma-separated interests manually, or click Tell me about yourself to speak your details and have Watchman fill the fields for you before you click Save.",
+        "asks": [
+          "explain this page",
+          "explain profile settings",
+          "what does profile do",
+          "why should I fill out my profile"
+        ]
+      },
+      {
+        "id": "setting-profile-voice-fill",
+        "anchor": "profile-voice-fill",
+        "title": "Tell me about yourself voice fill",
+        "say": "Clicking Tell me about yourself opens a quick voice dictation sheet where you simply introduce yourself out loud. Watchman transcribes what you said and pre-fills your profile fields automatically so you can review them and click Save.",
+        "asks": [
+          "what does tell me about yourself button do",
+          "dictate my profile"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "settings/dna",
+    "topics": [
+      {
+        "id": "settings-dna-summary",
+        "page": true,
+        "title": "DNA: User and Agent helix",
+        "say": "DNA is a visual map of everything Watchman knows about you and about each of your custom agents, field by field, along with where each fact came from and when it was recorded. Beside the field list spins a three-D double helix with one base pair per field — lit in your accent color when known, and dim when not yet learned. Hover any strand or field to highlight its match. Switch tabs at the top between User DNA and Agent DNA. DNA is a Pro feature on desktop.",
+        "asks": [
+          "explain this page",
+          "what is dna in settings",
+          "explain user dna and agent dna",
+          "what is the 3d helix"
+        ]
+      },
+      {
+        "id": "setting-dna-user",
+        "anchor": "dna-user-tab",
+        "title": "User DNA groups and fields",
+        "say": "User DNA organizes twenty nine personal fields into eleven collapsible groups: About you, People such as family and friends, Communication style, Food and drink, Travel, Hobbies and gear, Driving, Places and nightlife, Plans and goals, Routines and schedule, and Work style, skills, and tools. Each group shows how many fields are known so far and updates as Watchman learns from your Profile and conversations.",
+        "asks": [
+          "what fields are in user dna",
+          "how does user dna get filled",
+          "29 fields in user dna"
+        ]
+      },
+      {
+        "id": "setting-dna-agent",
+        "anchor": "dna-agent-tab",
+        "title": "Agent DNA",
+        "say": "Switch to the Agent DNA tab and pick any custom agent from the dropdown to inspect its six core traits: its Base type, Instructions, Strengths, Mistakes to avoid, Your rules for it, and How it works best. Lit base pairs on the helix show what Watchman has already learned about that agent.",
+        "asks": [
+          "what is agent dna",
+          "how do I view an agent's strengths and mistakes"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "settings/appearance",
+    "topics": [
+      {
+        "id": "settings-appearance-summary",
+        "page": true,
+        "title": "Appearance settings overview",
+        "say": "Appearance lets you style every surface of Watchman. Under Theme, pick System, Dark, or Light mode, choose an Accent color, select your companion Pet, and configure interactive Background dots. Under Color, tune Hue, Saturation, and Dark-mode lightness. Under Translucency, control desktop window glass opacity, blur radius, and main pane glass. Below that you can set a custom Chat background wallpaper and adjust Layout options like the collapsed project rail, interface zoom scale, and excluded files in Explorer. Click Restore defaults in the top bar anytime to reset everything back to factory settings.",
+        "asks": [
+          "explain this page",
+          "explain appearance settings",
+          "how do I customize watchman look and theme",
+          "restore default appearance"
+        ]
+      },
+      {
+        "id": "setting-theme-accent-pet-dots",
+        "anchor": "theme",
+        "title": "Theme, Accent color, Pet, and Background dots",
+        "say": "Theme switches between System, Dark, and Light appearance. Accent color sets the highlight tint used for the composer send button, message bubbles, and active accents. Pet chooses the animated companion that runs along the chat box while agents work, sits on the minimized bar, and joins you in breaks. Background dots adds a faint accent-colored dot grid over the window, which you can set to Off, Still, or Moving so dots spring away from your pointer.",
+        "asks": [
+          "change dark or light theme",
+          "change accent color",
+          "choose a pet mascot",
+          "what are background dots"
+        ]
+      },
+      {
+        "id": "setting-color-tint",
+        "anchor": "hue",
+        "title": "Hue, Saturation, and Dark-mode lightness",
+        "say": "Hue picks the base tint angle applied across both dark and light surfaces, while Saturation controls how strong that tint is — drag Saturation to zero for a pure neutral gray interface. Dark-mode lightness adjusts the base brightness of Dark theme only, letting you dial it all the way down to true black without changing Light mode.",
+        "asks": [
+          "what do hue and saturation do",
+          "make dark mode true black",
+          "dark mode lightness slider"
+        ]
+      },
+      {
+        "id": "setting-translucency",
+        "anchor": "translucency",
+        "title": "Translucency, blur, and Main pane glass",
+        "say": "Translucency controls how much of your desktop shows through Watchman's liquid-glass panes. Sidebar opacity sets how see-through the project rail and glass sidebars are. Blur radius adjusts the frostiness behind the window, noting that higher blur uses a bit more graphics power. Turn on Main pane glass to extend the translucent glass treatment behind sessions and editors as well.",
+        "asks": [
+          "how does window glass work",
+          "change sidebar opacity",
+          "blur radius setting",
+          "what is main pane glass"
+        ]
+      },
+      {
+        "id": "setting-chat-background",
+        "anchor": "chat-background",
+        "title": "Chat background wallpaper and visibility",
+        "say": "Chat background lets you pick a local image to sit behind your chat panes; the image stays private on your computer. Once chosen, you can pick a Background effect such as standard image or gradient blur, choose whether to Show on Empty sessions only or All sessions, and independently dial Empty chat visibility and Session visibility opacity sliders so text stays crisp while chatting.",
+        "asks": [
+          "how do I add a chat background image",
+          "background effect gradient blur",
+          "empty chat visibility vs session visibility"
+        ]
+      },
+      {
+        "id": "setting-appearance-layout",
+        "anchor": "collapsed-project-rail",
+        "title": "Collapsed rail, Interface scale, and excluded files",
+        "say": "Under Layout, Collapsed project rail decides whether collapsing the left rail shrinks it to a compact Icon rail or hides it completely. Interface scale zooms the entire Watchman user interface cleanly, matching Control or Command plus, minus, and zero. Show excluded files controls whether folders ignored by Git, such as dependencies and build output, appear in the File Explorer tree.",
+        "asks": [
+          "what is collapsed project rail icon rail vs hidden",
+          "zoom watchman interface scale",
+          "show gitignored files in explorer"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "settings/keybindings",
+    "topics": [
+      {
+        "id": "settings-keybindings-summary",
+        "page": true,
+        "title": "Keybindings and custom shortcuts",
+        "say": "Keybindings lists every keyboard shortcut Watchman handles across apps, tabs, panes, sessions, projects, the composer, terminals, and the editor, along with the When condition showing where each shortcut applies. Use the Filter box to search by command, key, or context. Click any editable shortcut to record a new key combination — Watchman checks for conflicts automatically so two commands never collide. Press Delete or Backspace while recording to disable a shortcut, press Escape to cancel, or click the reset arrow to restore its default. Fixed shortcuts like Escape to stop a running session are shown for reference.",
+        "asks": [
+          "explain this page",
+          "how do I change keyboard shortcuts",
+          "disable a shortcut",
+          "reset keybindings",
+          "filter shortcuts"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "settings/phones",
+    "topics": [
+      {
+        "id": "settings-phones-summary",
+        "page": true,
+        "title": "Phones and devices overview",
+        "say": "Phones and devices lets you drive Watchman from your phone or tablet. Away from home pairs your phone over an end-to-end encrypted Incord relay so you can control this computer from anywhere; choose Full or Read only default access, click Pair a phone to scan a one-time QR code, and approve or remove paired phones below. Cloud box creates and pairs your own remote Incord cloud machine so your agents and memory stay online even when your laptop is off. Phone access and Devices below let phones on the same Wi-Fi connect directly over local HTTP using a custom port and one-time device tokens that you can revoke anytime.",
+        "asks": [
+          "explain this page",
+          "how do I connect my phone to watchman",
+          "away from home vs wifi lan",
+          "what is cloud box",
+          "revoke a phone"
+        ]
+      },
+      {
+        "id": "setting-phones-away-and-cloud",
+        "anchor": "phones-away",
+        "title": "Away from home relay and Cloud box",
+        "say": "Sign in to Incord under Away from home to link this desktop through the encrypted relay. Pick whether newly paired phones start with Full access or Read only, then tap Pair a phone to display a timed QR code and copyable link. Under Cloud box, you can provision a dedicated cloud Watchman instance and pair phones directly to it so you can run tasks while your home computer is asleep.",
+        "asks": [
+          "how does away from home work",
+          "pair phone with qr code",
+          "full access vs read only phone",
+          "create my cloud box"
+        ]
+      },
+      {
+        "id": "setting-phones-lan",
+        "anchor": "phones-lan",
+        "title": "Local Wi-Fi Phone access and LAN Devices",
+        "say": "Toggle Let phones on this network connect to start a local network listener on your chosen port between 1024 and 65535, and copy the local address shown while listening. Note that local LAN links are unencrypted HTTP. Under Devices, type a name, choose Full access to edit notes and run terminals or Read only to view sessions, and click Add device to generate a one-time token. Click Revoke on any device to sign it out immediately.",
+        "asks": [
+          "connect phone on local wifi",
+          "change phone access port",
+          "add device token",
+          "revoke a device"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "settings/permissions",
+    "topics": [
+      {
+        "id": "settings-permissions-summary",
+        "page": true,
+        "title": "System Permissions",
+        "say": "Permissions checks the operating system privacy switches Watchman needs on this computer and updates live every second. Click Enable all at the top right to walk through every missing permission in order, or click Allow or Open Settings on any row. Watchman asks for four permissions: Microphone so you can dictate and talk by voice, Accessibility so agents can read and click controls in other apps, Screen Recording so agents can see what is on your screen, and Automation for System Events so agents can drive apps like Finder. After granting Screen Recording, click the Relaunch Watchman banner so it takes effect.",
+        "asks": [
+          "explain this page",
+          "what permissions does watchman need",
+          "enable microphone accessibility screen recording automation",
+          "why relaunch after screen recording"
+        ]
+      }
+    ]
+  }
+]

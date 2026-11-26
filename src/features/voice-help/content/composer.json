@@ -1,0 +1,310 @@
+{
+  "path": "composer",
+  "topics": [
+    {
+      "id": "composer-summary",
+      "page": true,
+      "title": "How the chat input box works",
+      "say": "This is the Watchman chat input box, where you steer every agent session. Along the top bar, you choose the project folder, whether to work in the current checkout or a separate Git worktree, and which branch to use. On the top right sit the prompt cache dot, the context fullness ring, and me, your voice guide. In the middle, you type your prompt, drop or paste files, use slash for commands and skills, or type at to mention project files and notes. Along the bottom, the plus button lets you pick your message type, including Orchestrator, Plan mode, Operator, Draft, Research, and Whiteboard. Beside it you choose your AI model, effort level, access permissions, microphone or hands-free voice, and the send, steer, queue, or stop button.",
+      "asks": [
+        "explain this page",
+        "how does the chat box work",
+        "explain the composer",
+        "what is in the chat input box",
+        "how do I send a message",
+        "composer tour"
+      ]
+    },
+    {
+      "id": "composer-message-types",
+      "anchor": "plus-menu",
+      "title": "Message types and the plus menu",
+      "say": "Click the plus button at the bottom left of the chat box to attach files or choose how Watchman runs your next message. By default, every coding session starts in Orchestrator mode, which plans, coordinates workers, and verifies the result. Inside the plus menu you can also pick Plan mode to review a plan before building, Operator to let the agent control Watchman itself, Draft to save a message without sending it, Research to search the web before answering, or Whiteboard to have the agent draw diagrams and charts while explaining them. Active modes appear as removable pills beside the plus button, or you can type their slash commands right at the start of your message.",
+      "asks": [
+        "what are the message types",
+        "what does the plus button do",
+        "explain modes in the chat box",
+        "what is inside the plus menu",
+        "how do I pick a mode"
+      ],
+      "choices": [
+        "composer-orchestrator",
+        "composer-orchestrator-stages",
+        "composer-plan-mode",
+        "composer-operator-mode",
+        "composer-draft-mode",
+        "composer-research-mode",
+        "composer-whiteboard-mode",
+        "composer-btw-command"
+      ]
+    },
+    {
+      "id": "composer-orchestrator",
+      "anchor": "mode-orchestrator",
+      "title": "Orchestrator mode and process",
+      "say": "Orchestrator is Watchman's default mode for coding sessions. Instead of one agent guessing and editing everything in a single cluttered chat, the Orchestrator runs a structured process. First, the planner model reads your project memory, investigates the code, and proposes a clear plan or roadmap. Nothing gets built until you review it and press Go. Then the Orchestrator assigns each module to a builder worker, often in its own sandbox or worktree, clears context between tasks, and checks the finished code and tests before handing it back. You can close the Orchestrator pill anytime to talk directly to a single agent, and it stays off for that session until you turn it back on.",
+      "asks": [
+        "what is orchestrator mode",
+        "how does the orchestrator work",
+        "explain the orchestrator process",
+        "why is orchestrator on by default",
+        "how do I turn off orchestrator"
+      ]
+    },
+    {
+      "id": "composer-orchestrator-stages",
+      "anchor": "mode-orchestrator-stages",
+      "title": "Orchestrator stages",
+      "say": "When Orchestrator is active, the Plan, Draft, and Research rows in the plus menu run one-message Orchestrator stages, then automatically return to Full Orchestrator afterward. Orchestrator Planning researches real sources with proof and builds a product requirements document with you one question at a time, then stops before writing code. Orchestrator Drafting creates or edits documents and markdown only, with no code changes, tests, or builds. Orchestrator Research compares sources by quality with proof and files the findings into memory, then stops. Clicking the X on a stage pill returns to Full Orchestrator, and clicking the X on Orchestrator turns it off.",
+      "asks": [
+        "what are orchestrator stages",
+        "orchestrator planning vs drafting vs research",
+        "what does plan do when orchestrator is on",
+        "orchestrator draft stage",
+        "orchestrator research stage"
+      ]
+    },
+    {
+      "id": "composer-plan-mode",
+      "anchor": "mode-plan",
+      "title": "Plan mode",
+      "say": "Plan mode lets an agent inspect your codebase and project memory in read-only mode without modifying any files. When you turn on Plan mode from the plus menu or type slash plan at the start of your message, the agent investigates the problem and writes a structured markdown plan card in the transcript. You can read it, edit any part of the plan inline, and only when you are happy with it, click Build to start implementing. Plan mode applies to one message and turns itself off automatically after you send.",
+      "asks": [
+        "what is plan mode",
+        "how does slash plan work",
+        "review a plan before building",
+        "difference between plan and normal message"
+      ]
+    },
+    {
+      "id": "composer-operator-mode",
+      "anchor": "mode-operator",
+      "title": "Operator mode",
+      "say": "Operator mode gives the current conversation direct access to Watchman's own controls. Turn it on from the plus menu or start your message with slash operator. Once enabled, the agent can manage Watchman sessions, organize session folders, create or read your Watchman notes, and drive Watchman app commands on your behalf. After you use Operator in a thread, Watchman remembers that access for follow-up turns in the same conversation.",
+      "asks": [
+        "what is operator mode",
+        "how does slash operator work",
+        "give this thread access to watchman",
+        "what can operator do"
+      ]
+    },
+    {
+      "id": "composer-draft-mode",
+      "anchor": "mode-draft",
+      "title": "Draft mode",
+      "say": "Draft mode saves your message and any attached files directly into the conversation transcript as an unsent draft card without waking up the agent or spending any tokens. Pick Draft from the plus menu or type slash draft when Orchestrator is off, and the Send button changes to Save draft. It is handy for jotting down follow-up ideas, staging prompts to send later, or capturing notes mid-thought. Each saved draft card has its own Send and Remove buttons whenever you are ready.",
+      "asks": [
+        "what is draft mode",
+        "how does slash draft work",
+        "save message without sending",
+        "what does save draft do"
+      ]
+    },
+    {
+      "id": "composer-research-mode",
+      "anchor": "mode-research",
+      "title": "Research mode",
+      "say": "Research mode runs a live web and community research pass before your main model writes its answer. Small, fast models split your question into targeted searches across the web and the community sources you enabled in Research settings, such as Reddit, Hacker News, YouTube, GitHub, and Polymarket. They gather fresh evidence and hand a clean brief to your chosen model so it can answer with up-to-date facts. Research can be combined with other modes, and you can tune its model, sources, time window, and depth in Settings under Research.",
+      "asks": [
+        "what is research mode",
+        "how does web research work in chat",
+        "small models search the web before the turn"
+      ]
+    },
+    {
+      "id": "composer-whiteboard-mode",
+      "anchor": "mode-whiteboard",
+      "title": "Whiteboard mode",
+      "say": "Whiteboard mode tells the agent to explain its answer visually on Watchman's interactive Whiteboard instead of dumping a long wall of text. When you toggle Whiteboard on in the plus menu, the agent opens a Whiteboard tab and draws charts, math steps, geometry, architecture diagrams, timelines, tables, circuits, or maps piece by piece, with voice narration for each part, while keeping the chat reply to a brief one to three sentence summary. Whiteboard stays on for that conversation until you clear its pill.",
+      "asks": [
+        "what is whiteboard mode",
+        "how does the whiteboard work",
+        "draw diagrams while explaining",
+        "whiteboard toggle"
+      ]
+    },
+    {
+      "id": "composer-btw-command",
+      "anchor": "command-btw",
+      "title": "Side questions (/btw)",
+      "say": "Slash btw opens a read-only side question sheet right above the chat box, anchored to the latest completed turn. Just type slash btw followed by a space and Watchman immediately opens the side sheet so you can ask a quick clarification, check how a function works, or explore a tangent without polluting the main session's context or interrupting a running agent. You can keep multiple side tabs per session, choose a faster cheap model for them in Settings under Agents, and even use hands-free voice chat mode to speak directly into a side thread.",
+      "asks": [
+        "what is slash btw",
+        "how do side questions work",
+        "ask a side question without interrupting",
+        "what is the btw sheet"
+      ]
+    },
+    {
+      "id": "composer-slash-and-mentions",
+      "anchor": "composer-input",
+      "title": "Slash commands, skills, and @ mentions",
+      "say": "Inside the text box, typing slash opens the command and skill picker. You can trigger built-in commands like slash plan, slash operator, slash orchestrator, slash draft, slash btw, slash compact to summarize and shrink conversation context right away, and slash add to folder to file the session into a sidebar folder. You can also run any project or personal skill, or create a brand new skill right from the picker. Typing at opens the mention picker to reference project files and Watchman Notes, boosting files you opened recently. And if the box is empty, pressing the Up arrow recalls your last sent message so you can edit and resend it.",
+      "asks": [
+        "what does slash do",
+        "what does at do in chat",
+        "how do I mention a file or note",
+        "how do I edit my last message",
+        "what is slash compact",
+        "what is slash add to folder"
+      ]
+    },
+    {
+      "id": "composer-top-project",
+      "anchor": "cwd-picker",
+      "title": "Project folder picker",
+      "say": "The folder picker at the top left of the chat box shows which project directory this session runs in. Click it to switch between your current project, recent projects, or open a new terminal straight in that folder. Once a session is scoped inside a project sidebar, Watchman hides this button automatically unless you are in a projectless session.",
+      "asks": [
+        "how do I change the project folder",
+        "what is the folder button on top of the chat box",
+        "cwd picker"
+      ]
+    },
+    {
+      "id": "composer-top-workspace",
+      "anchor": "workspace-picker",
+      "title": "Current checkout vs Worktree",
+      "say": "Beside the project folder, the workspace picker lets you decide where a new session edits files. Current checkout works directly in your main project folder. New worktree creates an isolated Git branch and separate folder from the base branch you choose, so two agents can edit code at the same time without overwriting each other. You can also attach to an existing worktree or press the Toggle Workspace shortcut to flip between them. If another agent is already active in your main folder, Watchman automatically selects a new worktree for your second agent.",
+      "asks": [
+        "what is current checkout vs new worktree",
+        "how do worktrees work in the chat box",
+        "toggle workspace shortcut",
+        "why did it pick a worktree"
+      ]
+    },
+    {
+      "id": "composer-top-branch",
+      "anchor": "branch-picker",
+      "title": "Git branch picker",
+      "say": "The branch picker shows the active Git branch for this session's folder. Click it to search and switch between local or remote branches, or type a brand new name to create and check out a new branch on the spot. If you have uncommitted edits that would block the switch, Watchman offers to either stash your changes and switch, or stage and commit everything before switching.",
+      "asks": [
+        "how do I switch branches in the chat box",
+        "create a new branch from composer",
+        "what happens if I have uncommitted changes when switching branches"
+      ]
+    },
+    {
+      "id": "composer-cache-dot",
+      "anchor": "cache-meter",
+      "title": "Prompt cache dot (red / blue)",
+      "say": "The small colored dot near the top right of the chat box is your prompt cache indicator. A red dot means the provider's prompt cache is warm, so sending your next message reuses cached tokens at a steep discount. A blue dot means the cache has gone cold and the next turn will pay full price to rebuild it. Hover over the dot to see how many minutes are left, which model is active, and what Watchman's cache guard plans to do before expiry. By default, if a large session sits idle and is about to expire, Watchman saves a handoff to memory and clears or compacts the context so your next message stays fast and cheap.",
+      "asks": [
+        "what is the red dot",
+        "what is the blue dot",
+        "what does the cache dot mean",
+        "cache warm vs cache cold",
+        "how does cache guard save money"
+      ]
+    },
+    {
+      "id": "composer-context-meter",
+      "anchor": "context-meter",
+      "title": "Context ring and Compact now",
+      "say": "Right beside the cache dot sits the circular context meter. It shows how full the model's context window is. The ring stays neutral below seventy five percent, turns amber at seventy five percent, and turns red at ninety percent. Hover over it to see exact token counts and percentage used. Whenever the active agent supports compaction and is not busy, click the ring and choose Compact now to summarize older conversation history and free up room.",
+      "asks": [
+        "what is the circle icon next to the cache dot",
+        "what is the context meter",
+        "how do I compact context",
+        "why did the ring turn amber or red"
+      ]
+    },
+    {
+      "id": "composer-help-blob",
+      "anchor": "voice-help-blob",
+      "title": "Voice help blob",
+      "say": "That's me, your Watchman voice guide! Click my mouth button anytime to play or pause an explanation of the page you are on. Click anywhere else on my glass body to open the help panel above me, where you can tap any feature or setting to hear what it does, or type a question in plain English. My eyes follow your cursor, I swell with my voice as I speak, and everything runs locally on your machine with no language model needed.",
+      "asks": [
+        "what is this blob in the corner",
+        "how do I use the voice helper",
+        "how does the help blob work"
+      ]
+    },
+    {
+      "id": "composer-attachments",
+      "anchor": "attachments",
+      "title": "Attachments and local reading",
+      "say": "You can attach files and images by clicking Upload file in the plus menu, pasting screenshots or copied files directly from your clipboard, or dragging files from your computer or from Watchman's File Explorer straight onto the chat box. When Read attachments on this computer is turned on in Chat settings, Watchman extracts text from documents, screenshots, audio, and video locally before sending, which saves huge amounts of model tokens. Pure images with no text still go through as pictures.",
+      "asks": [
+        "how do I attach files",
+        "can I paste screenshots",
+        "drag and drop files into chat",
+        "what does reading attachment mean"
+      ]
+    },
+    {
+      "id": "composer-cards-and-limits",
+      "anchor": "composer-cards",
+      "title": "Context cards, questions, and rate limits",
+      "say": "Special cards dock right above the chat box when needed. If you start a session from an Inbox issue, a Watchman Note, or a session Handoff, a dismissible mini-card attaches that context to your first message. When an agent needs input, a Question form rises above the box with numbered multiple choice options, visual previews, and an Other field so you can answer every question in one send. If a provider hits its rate limit, an amber Usage limit strip appears with a reset countdown, a toggle to auto-resume at reset, and a picker to switch to another account on the same provider.",
+      "asks": [
+        "what are the cards above the chat box",
+        "how do agent questions work",
+        "what is the usage limit bar",
+        "how do I switch accounts on rate limit"
+      ]
+    },
+    {
+      "id": "composer-steer-and-queue",
+      "anchor": "follow-up-queue",
+      "title": "Steer vs Queue while busy",
+      "say": "You do not have to wait for an agent to finish before typing your next thought. While a turn is running, Watchman either steers the active turn immediately so the agent reads your note mid-flight, or queues it to run as soon as the current turn ends, based on your Follow-up behavior setting. Hold Control on Windows and Linux, or Command on Mac, while pressing Enter or clicking send to do the opposite for one message. Queued messages sit in a tidy strip above the chat box where you can steer one immediately, edit it inline, remove it, or click Resume if you interrupted the turn and paused the queue.",
+      "asks": [
+        "what happens if I send while the agent is working",
+        "difference between steer and queue",
+        "how do I edit a queued message",
+        "what does ctrl enter do",
+        "queue paused"
+      ]
+    },
+    {
+      "id": "composer-model-picker",
+      "anchor": "model-picker",
+      "title": "Model picker and effort controls",
+      "say": "Click the model button along the bottom bar to switch AI providers, pick a model, and adjust model options like Effort, Reasoning, Thinking, or Fast mode. You can star your favorite models so they stay in the Favorites tab at the top of the provider rail, and picking a provider here also tells Watchman which CLI to use for background jobs. Right-click the model button, or press Command or Control with period, to jump straight to your six most recently used models. If you prefer Effort pills directly on the toolbar instead of inside the menu, change Model controls to Beside in Chat settings.",
+      "asks": [
+        "how do I switch models",
+        "how do I change effort or thinking",
+        "what is right click on model picker",
+        "how do I favorite a model",
+        "switch model shortcut"
+      ]
+    },
+    {
+      "id": "composer-access-picker",
+      "anchor": "access-picker",
+      "title": "Access modes",
+      "say": "The access picker next to the model controls how much autonomy the agent has in this session. Supervised asks your approval before running commands or editing files. Auto-accept edits lets the agent edit files freely while still asking before shell commands and other actions. Auto sends actions to the Incord Proxy AI reviewer, which automatically approves safe routine work and blocks or escalates risky ones. Full access allows commands, edits, and supported tool confirmations in non-plan turns without prompting. Note that Watchman's hard safety guards always stay active.",
+      "asks": [
+        "what are the access modes",
+        "difference between supervised auto and full access",
+        "what does auto mode do",
+        "how do permissions work in chat"
+      ]
+    },
+    {
+      "id": "composer-voice-controls",
+      "anchor": "voice-button",
+      "title": "Microphone and hands-free voice",
+      "say": "Beside the send button sit your voice controls. Click the microphone to dictate text straight into the chat box; you can say send or go to submit without touching the keyboard. Click the waves button to launch full hands-free voice mode, where Watchman listens continuously, speaks concise summaries of replies aloud, suppresses echo, and responds to spoken commands like stop, quiet, sleep, wake, approve, deny, chat for a quick side question, work to return to the main thread, and bye to end. Click the small arrow beside it to toggle auto-send after a silence pause and view the full list of voice commands.",
+      "asks": [
+        "how does the microphone button work",
+        "what is the waves icon",
+        "how does hands-free voice mode work",
+        "what voice commands can I say",
+        "what is the green or red dot on the mic"
+      ]
+    },
+    {
+      "id": "composer-stop-and-mascot",
+      "anchor": "composer-action",
+      "title": "Stopping agents and mascot game",
+      "say": "While an agent is working and your input box is empty, the Send arrow becomes a white Stop square, or you can press Escape. If only one agent is running, Watchman asks to confirm and stops it. If two or more agents or Orchestrator workers are running together, clicking Stop opens a checklist so you can stop specific workers while letting the others finish. Above the box, your project pet runs along the ledge while you wait; press Space in an empty chat box, or tap the pet on a phone, to jump over bugs and cacti for a high score.",
+      "asks": [
+        "how do I stop an agent",
+        "how do I stop just one subagent",
+        "what is the little pet running on the chat box",
+        "how do I play the jump game"
+      ]
+    }
+  ]
+}

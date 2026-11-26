@@ -1,0 +1,407 @@
+[
+  {
+    "path": "shell",
+    "topics": [
+      {
+        "id": "shell-summary",
+        "page": true,
+        "title": "Navigating Watchman",
+        "say": "Watchman is organized from left to right. On the far left is the Project Rail, holding the page menu for Search, Inbox, Automations, Memory, Network, and Chat, plus your draggable lists of Projects, Agents, and Companies, and Settings at the bottom. Next to it sits the Workspace Sidebar with tabs for Sessions, Explorer files, and Git Changes. Along the top runs the multi-project tab strip where you can drag tabs to split panes side by side. At the bottom sits the usage footer showing live provider rate limits, feedback, minimized decision cards, and your terminal dock toggle.",
+        "asks": [
+          "explain watchman layout",
+          "how is watchman organized",
+          "what are the sidebars",
+          "how do I get around watchman"
+        ]
+      },
+      {
+        "id": "shell-project-rail",
+        "anchor": "project-rail",
+        "title": "Project rail, sections, and groups",
+        "say": "The left Project Rail is your home base. At the top you can switch light and dark themes or fold the page menu into a compact icon strip. Below it sit three sections: Projects, Agents, and Companies. You can drag any section header up or down to reorder them, drag the bottom edge of a list to show more rows, pin favorite projects, organize projects into collapsible groups, and click New project to start building from scratch or the plus button to open an existing folder.",
+        "asks": [
+          "how does the left rail work",
+          "how do I reorder projects agents and companies",
+          "fold the menu",
+          "create a project group",
+          "open or start a project"
+        ]
+      },
+      {
+        "id": "shell-titlebar-footer",
+        "anchor": "titlebar-footer",
+        "title": "Multi-pane tabs and usage footer",
+        "say": "The top tab bar holds tabs across all your open projects. Drag any tab onto a pane edge to split the workspace horizontally or vertically with sessions, code editors, diffs, Watchman Browser, or terminals side by side. Along the bottom footer, live provider chips show your current rate-limit usage for Claude, Codex, OpenCode, Antigravity, and Pi; click a chip to refresh usage or switch provider accounts. You will also find minimized decision cards and the terminal dock toggle here.",
+        "asks": [
+          "how do split panes work",
+          "what is the bottom bar",
+          "what are the provider usage chips",
+          "how do I switch accounts from the footer"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "sessions",
+    "topics": [
+      {
+        "id": "sessions-summary",
+        "page": true,
+        "title": "Project sessions and transcript",
+        "say": "A project session is where you collaborate with coding agents inside a repository. The Sessions sidebar on the left lets you filter chats, group them into colored folders, track active worktrees, link GitHub issues, and set reminders. In the main pane, the transcript streams replies, reasoning, tool diffs, subagent runs, plans, and explain decks. After an agent edits files, a review card lets you inspect diffs, undo to a checkpoint, or keep the changes. You can also ask another model for a Second Opinion, hand off the session to another agent with memory intact, or press Slash btw for a quick side question.",
+        "asks": [
+          "explain this page",
+          "how do project sessions work",
+          "explain the session view",
+          "what can I do in a coding session"
+        ]
+      },
+      {
+        "id": "sessions-sidebar-folders",
+        "anchor": "sessions-sidebar",
+        "title": "Session list, folders, reminders, and worktrees",
+        "say": "In the Sessions tab of the workspace sidebar, use the search bar and filter menu to narrow conversations by agent, status, or time. Active Git worktrees and running agents appear in the Worktrees section at the top. You can drag sessions into colored Session Folders, rename sessions with F2, pin important ones, link a GitHub issue or pull request, or right-click to set a reminder so Watchman notifies you when it is time to come back.",
+        "asks": [
+          "how do session folders work",
+          "how do I set a reminder on a session",
+          "what is the worktrees section in sidebar",
+          "filter sessions"
+        ]
+      },
+      {
+        "id": "sessions-review-diffs",
+        "anchor": "session-review",
+        "title": "Review card, Undo checkpoint, and Keep",
+        "say": "Whenever an agent finishes editing files, a Session Review card appears above the chat box showing how many files changed along with added and removed line counts. Click any file to inspect its diff, or click Review to open all changes together. Click Keep to accept the changes and clear the card, or click Undo to roll back the files to the checkpoint taken before the turn, as long as no other session or external editor has modified them since.",
+        "asks": [
+          "what is the review card after a turn",
+          "how does undo work",
+          "what does keep do",
+          "how do I review changes"
+        ]
+      },
+      {
+        "id": "sessions-second-opinion-handoff",
+        "anchor": "session-handoff",
+        "title": "Second Opinion and Handoff",
+        "say": "Every completed turn offers two powerful transfer tools. Second Opinion sends the current context to a different provider, model, and effort level for an independent review without changing your main agent. Handoff transfers the entire conversation to another AI harness, packing a clean Incord memory summary so the new agent picks up right where the previous one stopped without re-reading the whole history.",
+        "asks": [
+          "what is second opinion",
+          "how does handoff work",
+          "switch agent mid session",
+          "ask another model to review"
+        ]
+      },
+      {
+        "id": "sessions-outline-arcade",
+        "anchor": "session-extras",
+        "title": "Prompt Outline and empty session games",
+        "say": "On wide panes with two or more prompts, a vertical Prompt Outline minimap appears along the right edge; hover any bar to preview that prompt and reply, or click to jump straight there. When a session is still empty, Watchman displays five interactive pixel-grid arcade games in the background — Pac-Man, Snake, Chess, Falling Blocks, and Code Puzzle — which you can take over to play, customize with color palettes, pop out into their own game window, or turn off anytime in Chat settings.",
+        "asks": [
+          "what are the bars on the right side of the transcript",
+          "what are the games on an empty session",
+          "pop out game window"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "chat",
+    "topics": [
+      {
+        "id": "chat-summary",
+        "page": true,
+        "title": "Chat page overview",
+        "say": "The Chat page is for conversations outside a single code repository, and it stays alive in the background while you visit other pages. At the top left, switch between Personal and custom Group workspaces like Office or Family — each keeps its own isolated Incord memory. Inside the plus menu, choose who to talk to: an AI Assistant, your peer-to-peer Team chat, or a project's Proxy agent. You can also toggle Research for live web answers, turn on Whiteboard mode, open Chat-scoped Watchman Browser tabs right beside your sidebar, and access past chats recovered from memory.",
+        "asks": [
+          "explain this page",
+          "how does the chat page work",
+          "what are chat workspaces",
+          "difference between chat page and project sessions"
+        ]
+      },
+      {
+        "id": "chat-workspaces",
+        "anchor": "chat-workspaces",
+        "title": "Personal and Group chat workspaces",
+        "say": "The workspace picker in the top left of the Chat page lets you create separate spaces such as Personal, Office, or Family. Each group keeps its own isolated Incord memory and chat list, so personal conversations never mix with company or client context. You can switch, rename, add, or remove custom workspaces anytime; Personal is always kept as your default space.",
+        "asks": [
+          "what is personal dropdown in chat",
+          "how do chat groups work",
+          "separate memory for office and family"
+        ]
+      },
+      {
+        "id": "chat-targets",
+        "anchor": "chat-target",
+        "title": "Talking to Assistant, Team, or Proxy",
+        "say": "Click the plus menu in the Chat composer and choose Talk to. Assistant opens a clean AI chat using your active model and the current workspace's memory. Team opens encrypted peer-to-peer crew chat with teammates connected over Watchman's machine-to-machine link. Proxy lets you pick any project that has a Proxy configured in Automations and chat directly with that project's stand-in decision maker.",
+        "asks": [
+          "how does team chat work",
+          "how do I talk to a proxy",
+          "what is talk to in chat",
+          "crew chat"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "spaces",
+    "topics": [
+      {
+        "id": "spaces-summary",
+        "page": true,
+        "title": "Spaces: Agents and Companies",
+        "say": "Agents and Companies in the left rail are dedicated Spaces with their own isolated Incord memory vaults. Custom Agents let you give an AI a specific role, custom instructions, and connected accounts from Connectors, while keeping its memory completely separate from other chats. Companies let you organize work by business and department: chatting inside a Department uses only that department's memory, while chatting at the Company root draws on the company and all of its departments combined.",
+        "asks": [
+          "explain this page",
+          "what are agents and companies in the rail",
+          "how do spaces work",
+          "company departments memory"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "inbox",
+    "topics": [
+      {
+        "id": "inbox-summary",
+        "page": true,
+        "title": "Inbox overview",
+        "say": "Watchman Inbox pulls your pull requests, merge requests, issues, tasks, and emails into one place across GitHub, Linear, Jira, GitLab, Azure DevOps, and connected Email. Use the tabs across the top to switch sources and the filter menu to narrow by assignee, status, project, or date. Select any item to read its summary and comments, inspect pull request diffs in the Code tab, or check CI results in the Checks tab. From any item, click Start session to launch a coding agent with that issue attached, click Ask to discuss it in a quick thread, or approve, merge, and comment right from Watchman.",
+        "asks": [
+          "explain this page",
+          "how does inbox work",
+          "what sources does inbox support",
+          "how do I start a session from an issue"
+        ]
+      },
+      {
+        "id": "inbox-pr-and-ci",
+        "anchor": "inbox-checks",
+        "title": "PR diffs, CI checks, and Check Repair",
+        "say": "On pull requests and merge requests, switch to the Code tab to inspect hunks or full file diffs, and use the action buttons to approve, convert to draft, close, reopen, or merge with your preferred merge method. On GitHub pull requests, open the Checks tab to view failing CI evidence and launch a Check Repair agent session that reads the failure logs and fixes the issue for you.",
+        "asks": [
+          "how do I fix failing ci checks from inbox",
+          "review pull request code in inbox",
+          "merge pull request in watchman"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "automations",
+    "topics": [
+      {
+        "id": "automations-summary",
+        "page": true,
+        "title": "Automations overview",
+        "say": "The Automations page configures Watchman's three built-in autonomous helpers. Click the plus button to set one up, or flip any card's toggle to turn it on or off. Proxy acts as your stand-in on a project, reviewing escalated agent decisions, answering routine ones up to your chosen safety level, and forwarding the rest to you. Auditor periodically scans recently changed files on a project, checks them with a second model, and hands confirmed bugs to your coding agent to fix. Background jobs handles automatic session titling across Watchman between turns.",
+        "asks": [
+          "explain this page",
+          "how do automations work",
+          "what is proxy auditor and background jobs",
+          "set up an automation"
+        ]
+      },
+      {
+        "id": "automations-proxy",
+        "anchor": "automation-proxy",
+        "title": "Proxy automation",
+        "say": "A project Proxy watches escalated agent approval requests and questions so your agents can keep moving hands-free. In the Proxy editor you write your standing brief, choose the decision mode and severity ceiling for automatic answers, and select the AI model and web research model the Proxy uses. Anything above your comfort line still comes straight to you as a decision card.",
+        "asks": [
+          "what does proxy do in automations",
+          "how do I configure proxy",
+          "proxy brief and decision mode"
+        ]
+      },
+      {
+        "id": "automations-auditor",
+        "anchor": "automation-auditor",
+        "title": "Auditor automation",
+        "say": "The Auditor runs on your chosen schedule to review files that changed recently in a project. It can run an AI review followed by a second-model verification pass to eliminate false alarms, then raise confirmed findings and hand them off to your coding agent or Insi to repair and test.",
+        "asks": [
+          "what does auditor do in automations",
+          "how does code auditing work",
+          "automatic code review"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "memory",
+    "topics": [
+      {
+        "id": "memory-summary",
+        "page": true,
+        "title": "Memory page overview",
+        "say": "The Memory page lets you see and manage everything stored inside your local Incord memory engine. Overview displays live health gauges, memory growth over time, a breakdown by memory kind, biggest spaces, and connection density. Graph opens an interactive visual map of projects, chats, files, topics, and conversations where you can click any node to inspect it or move conversations between spaces. Topics lets you search, browse, rename, and undo automatic topic merges per project. Tool records tracks recent tool runs alongside deterministic Solved calls that Watchman can reuse instead of re-running.",
+        "asks": [
+          "explain this page",
+          "how does the memory page work",
+          "what is in watchman memory",
+          "inspect agent memory"
+        ]
+      },
+      {
+        "id": "memory-graph",
+        "anchor": "memory-graph",
+        "title": "Interactive Memory Graph",
+        "say": "The Memory Graph plots up to five thousand memories and their links on an interactive canvas, color-coded by kind: Project, Chat, Company, User, Agent, Conversation, File, Folder, and Topic. Pick a space from the left selector to zoom into one vault, and click any node to inspect its saved messages or move a conversation to a different space.",
+        "asks": [
+          "how does the memory graph work",
+          "what do the colors mean in memory graph",
+          "move a conversation to another space"
+        ]
+      },
+      {
+        "id": "memory-topics",
+        "anchor": "memory-topics",
+        "title": "Topics and merge undo",
+        "say": "Topics organizes each project's knowledge by subject so agents recall only what matters. Filter by Subjects, Sessions, or All, toggle dormant topics, or run semantic search to rank the closest topics. Expand any topic to read its lessons, facts, handoffs, and run records, rename it inline, or click Undo on any recent automatic topic merge listed at the top.",
+        "asks": [
+          "how do topics work in memory",
+          "undo a topic merge",
+          "where are lessons and handoffs stored"
+        ]
+      },
+      {
+        "id": "memory-tool-records",
+        "anchor": "memory-tool-records",
+        "title": "Tool records: Recent and Solved",
+        "say": "Tool records shows how Watchman observes repeated tool executions in each project. The Recent tab lists the latest tool runs, while the Solved tab lists calls proven deterministic so Incord can serve their cached answers directly instead of spending time and tokens running the same command again.",
+        "asks": [
+          "what are tool records",
+          "what does solved mean in memory",
+          "deterministic tool calls"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "network",
+    "topics": [
+      {
+        "id": "network-summary",
+        "page": true,
+        "title": "Network: team topology",
+        "say": "The Network page visualizes your peer-to-peer Watchman team machines in real time. At the top, the vitals bar counts total machines, how many are live right now, how many countries they span, and how many connect via relay. Pick any team you belong to and switch between three interactive views: a three-D Globe, a flat world Map, and a peer-to-peer Topology graph. If you have not joined a team yet or peer-to-peer sync is turned off, this page guides you to Team settings.",
+        "asks": [
+          "explain this page",
+          "what is the network page",
+          "how do I see team devices on the globe",
+          "p2p peers map"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "notes",
+    "topics": [
+      {
+        "id": "notes-summary",
+        "page": true,
+        "title": "Notes notebook",
+        "say": "Watchman Notes is an auto-saving markdown notebook built right into the workspace and Chat headers. Create notes scoped to a specific project or chat workspace, move them anytime with the place picker, add tags, drop images straight into the body, or click the microphone to dictate directly into a note. When you want an agent to read a note, click Add to chat to attach it as a mini-card, or mention it anywhere in the chat box with at followed by the note name. You can also save any agent reply straight to Notes from the transcript selection menu.",
+        "asks": [
+          "explain this page",
+          "how do notes work",
+          "how do I save a note and send it to chat",
+          "dictate into a note"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "search",
+    "topics": [
+      {
+        "id": "search-summary",
+        "page": true,
+        "title": "Global Search and Command Palette",
+        "say": "Global Search, opened with Command or Control K, searches everything at once across four tabs: All, Conversations, Files, and Projects. It matches file names, text inside project files, live and archived conversation messages, and recent projects, and clicking a conversation hit jumps directly to that exact message in the transcript. For fast jumping, press Command or Control P for the fuzzy Go to File picker, or type a greater-than sign or press Command or Control Shift P for the Command Palette to reload Watchman, open the Browser, or launch a new Agent Terminal.",
+        "asks": [
+          "explain this page",
+          "how does search work",
+          "how do I open command palette",
+          "search across conversations and files"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "workspace-tools",
+    "topics": [
+      {
+        "id": "workspace-tools-summary",
+        "page": true,
+        "title": "Integrated workspace tools",
+        "say": "Watchman includes five built-in tools alongside your agent sessions: the File Explorer and Code Editor, Source Control for Git commits and pull requests, the native Watchman Browser, a dockable multi-tab Terminal with an Agent Terminal launcher, and the interactive Whiteboard. All of them open as tabs or split panes right next to your chats.",
+        "asks": [
+          "what workspace tools are built into watchman",
+          "explain explorer git browser terminal and whiteboard"
+        ]
+      },
+      {
+        "id": "tool-files-editor",
+        "anchor": "file-explorer",
+        "title": "File Explorer and Code Editor",
+        "say": "The Explorer tab shows your project file tree with Git status badges and dimmed worktree folders. You can create, rename, move, or search inside files, and drag any file straight from the tree into the chat box to attach it. Opening a file launches Watchman's Code Editor with syntax highlighting, autocomplete, Emmet, live linting, inline Git diff markers, inline review comments, markdown and SVG preview toggles, and a selection menu to send highlighted code straight to chat.",
+        "asks": [
+          "how does the file explorer work",
+          "drag files from explorer to chat",
+          "inline git diff in editor",
+          "add code selection to chat"
+        ]
+      },
+      {
+        "id": "tool-source-control",
+        "anchor": "source-control",
+        "title": "Source Control and Git history",
+        "say": "The Changes tab gives you full Git control without leaving Watchman. Stage, unstage, or discard individual files or all changes, switch between tree and list views, and click Open All Changes to review every diff together. In the commit box you can write your own message, click AI Generate to draft one from your diff, toggle Amend, or run Commit, Commit and Push, or Commit, Push, and Create Pull Request in one click. At the bottom, the resizable Git History Graph lets you click any past commit to inspect its diff.",
+        "asks": [
+          "how does git source control work",
+          "generate commit message with ai",
+          "commit push and create pr",
+          "git history graph"
+        ]
+      },
+      {
+        "id": "tool-watchman-browser",
+        "anchor": "watchman-browser",
+        "title": "Watchman Browser and Pick element",
+        "say": "Watchman Browser embeds a real native browser tab directly inside your workspace or Chat page, complete with the Incord X glass search home and voice search. Use the toolbar to switch between Desktop, iPad with rotation, and Phone viewports to test responsive designs. Click Attach page screenshot, or press Alt Shift S, to drop a screenshot straight into your active chat, or click Pick element to select any element on the page and send its details to your agent. Whenever Watchman opens a popup over the browser, the page freezes cleanly so dialogs are never hidden behind it.",
+        "asks": [
+          "how does watchman browser work",
+          "how do I screenshot a web page to chat",
+          "what is pick element",
+          "test mobile layout in browser"
+        ]
+      },
+      {
+        "id": "tool-terminal",
+        "anchor": "project-terminal",
+        "title": "Dockable Terminal and Agent Terminal",
+        "say": "Toggle the per-project Terminal dock anytime with Command or Control J, or open a new tab with Command or Control backtick. You can dock the terminal on the bottom, top, left, or right edge, drag its divider to resize, double-click to reset size, or open standalone terminal panes in split view. From the workspace header or Command Palette, New Agent Terminal detects your installed AI command-line tools and launches any of them directly inside a Watchman terminal tab.",
+        "asks": [
+          "how does the terminal dock work",
+          "move terminal to left right top bottom",
+          "what is new agent terminal"
+        ]
+      },
+      {
+        "id": "tool-minibar-quickcomposer",
+        "anchor": "minibar-quickcomposer",
+        "title": "Floating MiniBar and Quick Composer",
+        "say": "When Minimize to a floating bar is on, minimizing Watchman shrinks it into a sleek pill floating over your desktop. It shows how many Watchman and external Claude Code agents are working, runs your animated pet or hands-free voice blob on top, and pops up approval requests, agent questions, and proxy replies right above the pill so you can answer them without switching windows. On macOS, Quick Composer adds a Spotlight-style global hotkey so you can float a prompt over any app, pick a project, branch, worktree, model, and attachments, and start a session in the background or bring it straight forward.",
+        "asks": [
+          "what is the floating minibar",
+          "how does minimize to bar work",
+          "what is quick composer",
+          "approve agents without opening watchman"
+        ]
+      }
+    ]
+  }
+]

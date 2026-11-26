@@ -1,0 +1,245 @@
+[
+  {
+    "path": "settings/account",
+    "topics": [
+      {
+        "id": "settings-account-summary",
+        "page": true,
+        "title": "Account, Cloud sync, and Memory engine",
+        "say": "Account manages your Incord cloud connection and your local memory engine. Under Memory server, choose between Incord Cloud or My own self-hosted server. Under Incord account, sign in through your browser and turn Cloud sync on or off. Under API keys, create or revoke cloud keys scoped to Memory, LLM, Agents, or Brain. Connect other AI apps gives you the local OAuth MCP Connector URL so other tools can share Watchman's memory. Memory engine checks local engine health and offers one-click Repair. Embedding model switches between Local model and metered Embeddings API, and sets the background embedding pace in rows per minute.",
+        "asks": [
+          "explain this page",
+          "explain account settings",
+          "turn on cloud sync",
+          "connect other ai apps mcp url",
+          "repair memory engine",
+          "embedding model local vs api"
+        ]
+      },
+      {
+        "id": "setting-account-cloud-and-keys",
+        "anchor": "account-cloud",
+        "title": "Memory server, Cloud sync, and API keys",
+        "say": "Before turning on Cloud sync, choose either Incord Cloud or My own server with your custom HTTPS server address and optional website origin. Sign in to Incord to link your machine and toggle Cloud sync; if teams are bound when you stop cloud sync, Watchman warns you and writes a recovery copy of your team keys. Once signed in, use API keys to create named cloud keys for Memory, LLM, Agents, or Brain, copy each secret once, or revoke old keys anytime.",
+        "asks": [
+          "use my own memory server",
+          "stop cloud sync",
+          "create incord api key"
+        ]
+      },
+      {
+        "id": "setting-account-engine-and-embed",
+        "anchor": "account-engine",
+        "title": "MCP URL, engine repair, and embeddings",
+        "say": "Copy the Connector URL under Connect other AI apps to plug external MCP-compatible apps into your local Watchman memory. Under Memory engine, click Check again to verify connection and version, or click Repair on desktop to re-run Watchman's supervised engine setup and view live repair logs. Under Embedding model, choose Local model to embed privately on your machine or Embeddings API to use a metered API, and adjust Background embedding rows per minute — zero means no limit — so backlog indexing never slows down your machine.",
+        "asks": [
+          "how do I connect another app to incord memory",
+          "repair local memory engine",
+          "slow down background embedding pace"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "settings/services",
+    "topics": [
+      {
+        "id": "settings-services-summary",
+        "page": true,
+        "title": "Services live map",
+        "say": "Services is a live hub-and-spoke diagram of everything Watchman connects to on this machine, rechecking automatically every thirty seconds and whenever the window regains focus. Animated lines flow only when a service is connected or a program is installed. It groups everything into three columns: Software like Git and Blender, all eight Incord services — Inmem, Incode, Inbrowse, Inagent, Insi, Inveda, Inlang, and Manthan — and your installed AI provider CLIs. For any missing software or provider, click Install to run its installer right inside a Watchman terminal, or Open download page to grab it from the web.",
+        "asks": [
+          "explain this page",
+          "explain services settings",
+          "what do the moving lines mean in services",
+          "install missing git or claude cli"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "settings/project-sites",
+    "topics": [
+      {
+        "id": "settings-project-sites-summary",
+        "page": true,
+        "title": "Project sites and phone preview",
+        "say": "Project sites lets you launch any recent project's local website straight from Watchman and preview it on both your computer and your phone over the same Wi-Fi. Watchman automatically detects the project's dev or start command. Customize Its link name and click Save name, then click Start the site. Once running, click Open in the Watchman Browser on your computer, or scan the QR code under On your phone to preview on mobile. If the dev server started on localhost only, click Restart it for my phone to rebind it to your Wi-Fi network automatically.",
+        "asks": [
+          "explain this page",
+          "explain project sites settings",
+          "open local website on my phone wifi qr code",
+          "restart it for my phone"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "settings/project-secrets",
+    "topics": [
+      {
+        "id": "settings-project-secrets-summary",
+        "page": true,
+        "title": "Project Secrets vault",
+        "say": "Secrets keeps each project's passwords, API keys, and tokens safely inside your operating system's native credential store. Click Add under any recent project, enter the environment variable name and paste its secret value, and click Save. Whenever Watchman starts a command in that project, it injects those secrets as environment variables so agents and scripts can use them without an AI model ever seeing the raw secret values. Secrets are write-only — you can Replace or Remove them anytime, and they are never read back onto the screen.",
+        "asks": [
+          "explain this page",
+          "explain secrets settings",
+          "how do project secrets work",
+          "can agents see my api keys in secrets"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "settings/connectors",
+    "topics": [
+      {
+        "id": "settings-connectors-summary",
+        "page": true,
+        "title": "Connectors and Email for agents",
+        "say": "Connectors lets you sign in once to external accounts so Companies can ingest their memory and custom Agents can reach them. Click Add connector to connect any of eleven kinds: SQLite, Postgres, or MySQL databases; Gmail, iCloud, Yahoo, or IMAP email; Email for agents via your own SMTP and IMAP server or Resend; GitHub tokens; X and Reddit via browser login or paid API; or LinkedIn, YouTube, Instagram, Facebook, and TikTok via Watchman's login window. Every connector supports Test, Log in again, and Remove. Below, Email for agents includes built-in mail dot tm internet test inboxes and your local machine's Mailpit server with zero setup.",
+        "asks": [
+          "explain this page",
+          "explain connectors settings",
+          "connect database email github x linkedin to watchman",
+          "email for agents mail tm and mailpit"
+        ]
+      },
+      {
+        "id": "setting-connectors-agent-mail",
+        "anchor": "connectors-agent-mail",
+        "title": "Agent mail addresses and permissions",
+        "say": "On any custom Email for agents connector, click Use for agents to make it the default test inbox service, or click Addresses to configure up to twenty domain addresses such as info or support. For each address, a per-role permission grid lets you control Can read and Can reply as a draft — all starting off for safety — across five roles: Orchestrator, Session agents, Proxy, Auditor, and Insi. Agents can only save drafts when permitted, never send unapproved email silently.",
+        "asks": [
+          "how does email for agents work",
+          "set agent mail addresses and permissions",
+          "can agents reply to my emails"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "settings/companies",
+    "topics": [
+      {
+        "id": "settings-companies-summary",
+        "page": true,
+        "title": "Companies and Departments",
+        "say": "Companies lets you organize business memory by company and department. Click New company to enter a unique name, optional comma-separated departments like Sales, Engineering, and Support, and an optional starting connector. Each company gets its own detail card where you can rename or delete the company, add, rename, or delete departments, and attach signed-in connectors from Connectors settings. For each active connector, choose whether it saves to the Whole company or one specific department, pick Live continuous sync or One-time snapshot, trigger Sync now manually, or toggle Memory ingestion on and off.",
+        "asks": [
+          "explain this page",
+          "explain companies settings",
+          "create a company and department",
+          "sync connectors to a department"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "settings/team",
+    "topics": [
+      {
+        "id": "settings-team-summary",
+        "page": true,
+        "title": "Team sharing and Owner key",
+        "say": "Team manages encrypted peer-to-peer memory and code sharing across your teammates and your own devices. At the top, click Create team to bind a shared folder and generate a team key, or click Join a team with a Team ID, Team key, optional Owner key, or cloud invitation code. Device sync shows how many teams are actively syncing on this machine. Click any team under Your teams to invite members, pair your own devices, manage read-only or write roles, toggle Team memory and Crew chat, resolve code version merges, and remove peer devices. Below, Your owner key seals approval requests and proxy notes across your devices, and This device displays your copyable Device ID and Member ID.",
+        "asks": [
+          "explain this page",
+          "explain team settings",
+          "create or join a team",
+          "how does p2p team sync work",
+          "what is my owner key"
+        ]
+      },
+      {
+        "id": "setting-team-detail-and-merge",
+        "anchor": "team-detail",
+        "title": "Team invites, key scopes, and code merges",
+        "say": "Clicking a team opens its full control modal. Owners can create seven-day Invitation codes, one-hour owner device pairing codes, or add teammates by email, and switch members between write and read-only. Under Sync on this device, reveal the Team ID, Team key, and Owner key to share with a teammate, replace the team key, or stop syncing. Under What this key carries, independently toggle Team memory and Crew chat. Under Code versions and merge, choose whether Just me or All members must approve conflicting symbol merges, and review or approve pending proposals. Under Devices, remove or re-allow any peer machine, or delete the team by typing its exact name.",
+        "asks": [
+          "invite teammate to team",
+          "toggle team memory vs crew chat",
+          "merge approval just me vs all members",
+          "remove a team device"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "settings/inbox",
+    "topics": [
+      {
+        "id": "settings-inbox-summary",
+        "page": true,
+        "title": "Inbox settings overview",
+        "say": "Inbox settings has two jobs: controlling per-project notifications, and connecting your issue and pull request services. Under Project notifications, mute one or multiple projects for one, four, or eight hours, until resumed, or until a custom date and time, and expand any project to toggle its five notification categories: Pull requests, Issues and Linear tasks, Agent finished, Agent approvals and questions, and Reminders. Below that, connect GitHub through the GitHub CLI, GitLab or Azure DevOps with a URL and personal access token, Jira Cloud with your site, email, API token, and project checkboxes, and Linear with your API key and team checkboxes.",
+        "asks": [
+          "explain this page",
+          "explain inbox settings",
+          "mute notifications for a project",
+          "connect github gitlab ado jira linear"
+        ]
+      },
+      {
+        "id": "setting-inbox-notifications",
+        "anchor": "project-notifications",
+        "title": "Project notifications and mute controls",
+        "say": "Under Project notifications, click Select projects to bulk-mute or resume multiple projects at once, or use the Mute button on any single project to pause sounds, banners, and sidebar dots for one, four, or eight hours, indefinitely, or until a picked date and time without losing your category switches. Click a project row to expand its five category switches — Pull requests, Issues, Agent finished, Agent approvals and questions, and Reminders — all enabled by default.",
+        "asks": [
+          "mute one project notifications",
+          "choose which notifications a project plays",
+          "bulk mute projects"
+        ]
+      },
+      {
+        "id": "setting-inbox-connections",
+        "anchor": "github",
+        "title": "GitHub, GitLab, ADO, Jira, and Linear",
+        "say": "Each integration card stores tokens privately in your OS credential store and clears it on Disconnect. GitHub reads pull requests and issues through the local gh CLI and offers a Check again button and install guide. GitLab and Azure DevOps accept your instance or organization URL plus a personal access token. Jira takes your Jira Cloud site, Atlassian email, and API token, then lets you check or uncheck which Jira projects appear in Inbox. Linear takes a personal API key and lets you toggle which Linear teams show up in Inbox.",
+        "asks": [
+          "connect github cli",
+          "connect gitlab token",
+          "connect azure devops pat",
+          "connect jira cloud projects",
+          "connect linear teams"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "settings/worktrees",
+    "topics": [
+      {
+        "id": "settings-worktrees-summary",
+        "page": true,
+        "title": "Worktrees settings and cleanup",
+        "say": "Worktrees manages extra Git working copies so multiple agents and branches can run in parallel without stepping on each other. At the top, Remove finished worktrees, on by default, automatically cleans up agent-created worktrees once their changes are merged into your main branch, clean, and closed — it never touches worktrees you created yourself. Below, pick any project to list its extra worktrees with branch, session count, dirty state, and unpushed commit counts, click Create worktree to spin up a new branch folder, click Refresh, reveal any folder in your file manager, or delete a worktree while choosing whether to keep or delete its sessions.",
+        "asks": [
+          "explain this page",
+          "explain worktrees settings",
+          "remove finished worktrees toggle",
+          "create or delete a worktree"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "settings/archive",
+    "topics": [
+      {
+        "id": "settings-archive-summary",
+        "page": true,
+        "title": "Archive: projects and conversations",
+        "say": "Archive keeps projects and conversations you have tucked out of sight. Under Archived projects, click Restore to bring a project back to your Project Rail, or click Delete to permanently remove it after confirmation. Under Archived conversations, toggle Show archived in the sidebar if you want archived chats visible alongside active ones. For the open project, every archived session is listed newest first so you can click its title to read it, click Unarchive to make it active again, or click Delete to remove it permanently.",
+        "asks": [
+          "explain this page",
+          "explain archive settings",
+          "restore an archived project",
+          "show archived in sidebar",
+          "unarchive or delete old chats"
+        ]
+      }
+    ]
+  }
+]

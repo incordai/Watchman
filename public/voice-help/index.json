@@ -1,0 +1,721 @@
+{
+ "voice": "af_heart",
+ "speed": 0.92,
+ "clips": {
+  "shared-offer": {
+   "file": "shared-offer.mp3",
+   "seconds": 2.78,
+   "hash": "6c5b01e2"
+  },
+  "shared-hello": {
+   "file": "shared-hello.mp3",
+   "seconds": 10.13,
+   "hash": "f7c0d481"
+  },
+  "shared-noMatch": {
+   "file": "shared-noMatch.mp3",
+   "seconds": 7.55,
+   "hash": "005ef9dd"
+  },
+  "composer-summary": {
+   "file": "composer-summary.mp3",
+   "seconds": 45,
+   "hash": "11ae6f06"
+  },
+  "composer-message-types": {
+   "file": "composer-message-types.mp3",
+   "seconds": 42.53,
+   "hash": "6c1bdba0"
+  },
+  "composer-orchestrator": {
+   "file": "composer-orchestrator.mp3",
+   "seconds": 45.25,
+   "hash": "82de2da1"
+  },
+  "composer-orchestrator-stages": {
+   "file": "composer-orchestrator-stages.mp3",
+   "seconds": 43.03,
+   "hash": "f8fce153"
+  },
+  "composer-plan-mode": {
+   "file": "composer-plan-mode.mp3",
+   "seconds": 31.85,
+   "hash": "4c070129"
+  },
+  "composer-operator-mode": {
+   "file": "composer-operator-mode.mp3",
+   "seconds": 27.78,
+   "hash": "a35cd00f"
+  },
+  "composer-draft-mode": {
+   "file": "composer-draft-mode.mp3",
+   "seconds": 29.85,
+   "hash": "83b3f607"
+  },
+  "composer-research-mode": {
+   "file": "composer-research-mode.mp3",
+   "seconds": 34.63,
+   "hash": "8f030bf1"
+  },
+  "composer-whiteboard-mode": {
+   "file": "composer-whiteboard-mode.mp3",
+   "seconds": 32.48,
+   "hash": "ded0608b"
+  },
+  "composer-btw-command": {
+   "file": "composer-btw-command.mp3",
+   "seconds": 37.3,
+   "hash": "359ea775"
+  },
+  "composer-slash-and-mentions": {
+   "file": "composer-slash-and-mentions.mp3",
+   "seconds": 43.73,
+   "hash": "90924906"
+  },
+  "composer-top-project": {
+   "file": "composer-top-project.mp3",
+   "seconds": 22.13,
+   "hash": "d012fa0c"
+  },
+  "composer-top-workspace": {
+   "file": "composer-top-workspace.mp3",
+   "seconds": 34.67,
+   "hash": "508eddc0"
+  },
+  "composer-top-branch": {
+   "file": "composer-top-branch.mp3",
+   "seconds": 23.13,
+   "hash": "25e1d93e"
+  },
+  "composer-cache-dot": {
+   "file": "composer-cache-dot.mp3",
+   "seconds": 40.35,
+   "hash": "b8defbb8"
+  },
+  "composer-context-meter": {
+   "file": "composer-context-meter.mp3",
+   "seconds": 29.43,
+   "hash": "2a3b6329"
+  },
+  "composer-help-blob": {
+   "file": "composer-help-blob.mp3",
+   "seconds": 26.23,
+   "hash": "844820b3"
+  },
+  "composer-attachments": {
+   "file": "composer-attachments.mp3",
+   "seconds": 31.25,
+   "hash": "6cbde23b"
+  },
+  "composer-cards-and-limits": {
+   "file": "composer-cards-and-limits.mp3",
+   "seconds": 38.15,
+   "hash": "4aba767e"
+  },
+  "composer-steer-and-queue": {
+   "file": "composer-steer-and-queue.mp3",
+   "seconds": 37.1,
+   "hash": "340aa5fb"
+  },
+  "composer-model-picker": {
+   "file": "composer-model-picker.mp3",
+   "seconds": 37.2,
+   "hash": "152653b9"
+  },
+  "composer-access-picker": {
+   "file": "composer-access-picker.mp3",
+   "seconds": 39.17,
+   "hash": "44df2fae"
+  },
+  "composer-voice-controls": {
+   "file": "composer-voice-controls.mp3",
+   "seconds": 37.05,
+   "hash": "3dc8ce69"
+  },
+  "composer-stop-and-mascot": {
+   "file": "composer-stop-and-mascot.mp3",
+   "seconds": 35.28,
+   "hash": "49a01a15"
+  },
+  "shell-summary": {
+   "file": "shell-summary.mp3",
+   "seconds": 37.42,
+   "hash": "7660f79b"
+  },
+  "shell-project-rail": {
+   "file": "shell-project-rail.mp3",
+   "seconds": 29.08,
+   "hash": "81ca68c7"
+  },
+  "shell-titlebar-footer": {
+   "file": "shell-titlebar-footer.mp3",
+   "seconds": 30.65,
+   "hash": "ba59ffa5"
+  },
+  "sessions-summary": {
+   "file": "sessions-summary.mp3",
+   "seconds": 39.58,
+   "hash": "8b29252b"
+  },
+  "sessions-sidebar-folders": {
+   "file": "sessions-sidebar-folders.mp3",
+   "seconds": 28,
+   "hash": "9006e286"
+  },
+  "sessions-review-diffs": {
+   "file": "sessions-review-diffs.mp3",
+   "seconds": 28.08,
+   "hash": "fde6ccc1"
+  },
+  "sessions-second-opinion-handoff": {
+   "file": "sessions-second-opinion-handoff.mp3",
+   "seconds": 26.93,
+   "hash": "3bc6293f"
+  },
+  "sessions-outline-arcade": {
+   "file": "sessions-outline-arcade.mp3",
+   "seconds": 29.33,
+   "hash": "af3202c3"
+  },
+  "chat-summary": {
+   "file": "chat-summary.mp3",
+   "seconds": 39.05,
+   "hash": "fcd78696"
+  },
+  "chat-workspaces": {
+   "file": "chat-workspaces.mp3",
+   "seconds": 25.13,
+   "hash": "043e3665"
+  },
+  "chat-targets": {
+   "file": "chat-targets.mp3",
+   "seconds": 26.15,
+   "hash": "518dadc4"
+  },
+  "spaces-summary": {
+   "file": "spaces-summary.mp3",
+   "seconds": 30.48,
+   "hash": "49b338cd"
+  },
+  "inbox-summary": {
+   "file": "inbox-summary.mp3",
+   "seconds": 39.58,
+   "hash": "9fce814b"
+  },
+  "inbox-pr-and-ci": {
+   "file": "inbox-pr-and-ci.mp3",
+   "seconds": 25.28,
+   "hash": "b2de6013"
+  },
+  "automations-summary": {
+   "file": "automations-summary.mp3",
+   "seconds": 35.65,
+   "hash": "af63562f"
+  },
+  "automations-proxy": {
+   "file": "automations-proxy.mp3",
+   "seconds": 24.68,
+   "hash": "07be0616"
+  },
+  "automations-auditor": {
+   "file": "automations-auditor.mp3",
+   "seconds": 19.7,
+   "hash": "64b2097c"
+  },
+  "memory-summary": {
+   "file": "memory-summary.mp3",
+   "seconds": 39.83,
+   "hash": "b3c2bd94"
+  },
+  "memory-graph": {
+   "file": "memory-graph.mp3",
+   "seconds": 23.28,
+   "hash": "ce3ef141"
+  },
+  "memory-topics": {
+   "file": "memory-topics.mp3",
+   "seconds": 25.23,
+   "hash": "c7c446f1"
+  },
+  "memory-tool-records": {
+   "file": "memory-tool-records.mp3",
+   "seconds": 20.4,
+   "hash": "a350bd5d"
+  },
+  "network-summary": {
+   "file": "network-summary.mp3",
+   "seconds": 28.9,
+   "hash": "1af729bf"
+  },
+  "notes-summary": {
+   "file": "notes-summary.mp3",
+   "seconds": 33.78,
+   "hash": "31934b83"
+  },
+  "search-summary": {
+   "file": "search-summary.mp3",
+   "seconds": 39.73,
+   "hash": "4d4bfc77"
+  },
+  "workspace-tools-summary": {
+   "file": "workspace-tools-summary.mp3",
+   "seconds": 22.88,
+   "hash": "0cc8de1d"
+  },
+  "tool-files-editor": {
+   "file": "tool-files-editor.mp3",
+   "seconds": 30.1,
+   "hash": "ee93736a"
+  },
+  "tool-source-control": {
+   "file": "tool-source-control.mp3",
+   "seconds": 33.33,
+   "hash": "3c3ca1cd"
+  },
+  "tool-watchman-browser": {
+   "file": "tool-watchman-browser.mp3",
+   "seconds": 37.42,
+   "hash": "5ef29b13"
+  },
+  "tool-terminal": {
+   "file": "tool-terminal.mp3",
+   "seconds": 30.38,
+   "hash": "f21bc37e"
+  },
+  "tool-minibar-quickcomposer": {
+   "file": "tool-minibar-quickcomposer.mp3",
+   "seconds": 38.43,
+   "hash": "171199f9"
+  },
+  "settings-agents-summary": {
+   "file": "settings-agents-summary.mp3",
+   "seconds": 40.88,
+   "hash": "182c7e81"
+  },
+  "setting-agent-heartbeat": {
+   "file": "setting-agent-heartbeat.mp3",
+   "seconds": 23.1,
+   "hash": "592403fa"
+  },
+  "setting-agent-memory": {
+   "file": "setting-agent-memory.mp3",
+   "seconds": 15.4,
+   "hash": "37787247"
+  },
+  "setting-subagent-limit": {
+   "file": "setting-subagent-limit.mp3",
+   "seconds": 17.38,
+   "hash": "0338046e"
+  },
+  "setting-cache-expiry": {
+   "file": "setting-cache-expiry.mp3",
+   "seconds": 22.18,
+   "hash": "cd51835e"
+  },
+  "setting-roadmap-and-questions": {
+   "file": "setting-roadmap-and-questions.mp3",
+   "seconds": 28.2,
+   "hash": "f51cc19c"
+  },
+  "setting-orchestrator-roles": {
+   "file": "setting-orchestrator-roles.mp3",
+   "seconds": 32.67,
+   "hash": "c91e2a9d"
+  },
+  "setting-model-table": {
+   "file": "setting-model-table.mp3",
+   "seconds": 25.3,
+   "hash": "292e86f4"
+  },
+  "setting-job-models": {
+   "file": "setting-job-models.mp3",
+   "seconds": 28.1,
+   "hash": "7369202a"
+  },
+  "setting-subagents-and-btw": {
+   "file": "setting-subagents-and-btw.mp3",
+   "seconds": 28.4,
+   "hash": "4507edde"
+  },
+  "setting-auto-worktree-and-coverage": {
+   "file": "setting-auto-worktree-and-coverage.mp3",
+   "seconds": 27.55,
+   "hash": "3a4ce2ff"
+  },
+  "settings-chat-summary": {
+   "file": "settings-chat-summary.mp3",
+   "seconds": 36.28,
+   "hash": "7dc03c1d"
+  },
+  "setting-transcript-prefs": {
+   "file": "setting-transcript-prefs.mp3",
+   "seconds": 26.88,
+   "hash": "e94f7388"
+  },
+  "setting-attachments-and-links": {
+   "file": "setting-attachments-and-links.mp3",
+   "seconds": 28.7,
+   "hash": "0a7421ef"
+  },
+  "setting-chat-tools": {
+   "file": "setting-chat-tools.mp3",
+   "seconds": 24.63,
+   "hash": "b88a754f"
+  },
+  "setting-composer-prefs": {
+   "file": "setting-composer-prefs.mp3",
+   "seconds": 25.65,
+   "hash": "3034702b"
+  },
+  "setting-editor-and-diff": {
+   "file": "setting-editor-and-diff.mp3",
+   "seconds": 24.73,
+   "hash": "e68ef471"
+  },
+  "setting-chat-extras": {
+   "file": "setting-chat-extras.mp3",
+   "seconds": 30.13,
+   "hash": "d747b674"
+  },
+  "setting-browser-auto-snapshot": {
+   "file": "setting-browser-auto-snapshot.mp3",
+   "seconds": 35.17,
+   "hash": "2051ace2"
+  },
+  "setting-session-capture": {
+   "file": "setting-session-capture.mp3",
+   "seconds": 29.03,
+   "hash": "1d192a83"
+  },
+  "settings-research-summary": {
+   "file": "settings-research-summary.mp3",
+   "seconds": 34.05,
+   "hash": "8e854fa4"
+  },
+  "setting-research-model": {
+   "file": "setting-research-model.mp3",
+   "seconds": 18.93,
+   "hash": "fbcaff69"
+  },
+  "setting-research-sources-accounts": {
+   "file": "setting-research-sources-accounts.mp3",
+   "seconds": 25.68,
+   "hash": "cd84fc9e"
+  },
+  "setting-research-web-search-and-keys": {
+   "file": "setting-research-web-search-and-keys.mp3",
+   "seconds": 29.75,
+   "hash": "303c2acb"
+  },
+  "setting-research-reach": {
+   "file": "setting-research-reach.mp3",
+   "seconds": 23.93,
+   "hash": "661e7a1b"
+  },
+  "settings-voice-summary": {
+   "file": "settings-voice-summary.mp3",
+   "seconds": 38.53,
+   "hash": "2e4b00bd"
+  },
+  "setting-voice-dictation-and-teach": {
+   "file": "setting-voice-dictation-and-teach.mp3",
+   "seconds": 29.5,
+   "hash": "446f634a"
+  },
+  "setting-voice-replies": {
+   "file": "setting-voice-replies.mp3",
+   "seconds": 23.53,
+   "hash": "27479585"
+  },
+  "setting-voice-avatar": {
+   "file": "setting-voice-avatar.mp3",
+   "seconds": 29.15,
+   "hash": "19b25f73"
+  },
+  "settings-local-models-summary": {
+   "file": "settings-local-models-summary.mp3",
+   "seconds": 43.18,
+   "hash": "d904fa3d"
+  },
+  "settings-providers-summary": {
+   "file": "settings-providers-summary.mp3",
+   "seconds": 42.2,
+   "hash": "be26bf8e"
+  },
+  "setting-provider-accounts": {
+   "file": "setting-provider-accounts.mp3",
+   "seconds": 34.73,
+   "hash": "68703c8a"
+  },
+  "setting-agent-clis-and-keys": {
+   "file": "setting-agent-clis-and-keys.mp3",
+   "seconds": 37.78,
+   "hash": "b156e3fc"
+  },
+  "setting-claude-delivery-and-hooks": {
+   "file": "setting-claude-delivery-and-hooks.mp3",
+   "seconds": 36.1,
+   "hash": "a0c6cdb3"
+  },
+  "settings-skills-summary": {
+   "file": "settings-skills-summary.mp3",
+   "seconds": 41.5,
+   "hash": "70dee92e"
+  },
+  "settings-plugins-summary": {
+   "file": "settings-plugins-summary.mp3",
+   "seconds": 43.65,
+   "hash": "5a684b37"
+  },
+  "settings-guards-summary": {
+   "file": "settings-guards-summary.mp3",
+   "seconds": 37.9,
+   "hash": "a47fde06"
+  },
+  "settings-rules-summary": {
+   "file": "settings-rules-summary.mp3",
+   "seconds": 41.65,
+   "hash": "c531b350"
+  },
+  "settings-general-summary": {
+   "file": "settings-general-summary.mp3",
+   "seconds": 33,
+   "hash": "73aea815"
+  },
+  "setting-font-size": {
+   "file": "setting-font-size.mp3",
+   "seconds": 13.15,
+   "hash": "0c38ed17"
+  },
+  "setting-sounds": {
+   "file": "setting-sounds.mp3",
+   "seconds": 18.38,
+   "hash": "5311049f"
+  },
+  "setting-notifications": {
+   "file": "setting-notifications.mp3",
+   "seconds": 20.9,
+   "hash": "d035be72"
+  },
+  "setting-spoken-notifications": {
+   "file": "setting-spoken-notifications.mp3",
+   "seconds": 24.05,
+   "hash": "c997ab3f"
+  },
+  "setting-notification-voice": {
+   "file": "setting-notification-voice.mp3",
+   "seconds": 17.52,
+   "hash": "dd0cd03d"
+  },
+  "setting-file-tabs": {
+   "file": "setting-file-tabs.mp3",
+   "seconds": 17.93,
+   "hash": "dfc8f488"
+  },
+  "setting-tab-animations": {
+   "file": "setting-tab-animations.mp3",
+   "seconds": 11,
+   "hash": "72d28d45"
+  },
+  "setting-notes": {
+   "file": "setting-notes.mp3",
+   "seconds": 13.7,
+   "hash": "a06238f6"
+  },
+  "setting-autosave": {
+   "file": "setting-autosave.mp3",
+   "seconds": 9.73,
+   "hash": "7f5f2598"
+  },
+  "setting-quick-composer": {
+   "file": "setting-quick-composer.mp3",
+   "seconds": 20.45,
+   "hash": "52d15f00"
+  },
+  "setting-working-agents": {
+   "file": "setting-working-agents.mp3",
+   "seconds": 14.98,
+   "hash": "7120820b"
+  },
+  "setting-autostart": {
+   "file": "setting-autostart.mp3",
+   "seconds": 12.43,
+   "hash": "e486c073"
+  },
+  "setting-close-to-tray": {
+   "file": "setting-close-to-tray.mp3",
+   "seconds": 18.98,
+   "hash": "5b118074"
+  },
+  "setting-minimize-to-bar": {
+   "file": "setting-minimize-to-bar.mp3",
+   "seconds": 16.9,
+   "hash": "034e1dcc"
+  },
+  "setting-update-about": {
+   "file": "setting-update-about.mp3",
+   "seconds": 17.2,
+   "hash": "0e2c9412"
+  },
+  "settings-profile-summary": {
+   "file": "settings-profile-summary.mp3",
+   "seconds": 33.8,
+   "hash": "51341694"
+  },
+  "setting-profile-voice-fill": {
+   "file": "setting-profile-voice-fill.mp3",
+   "seconds": 15.18,
+   "hash": "4c60cd01"
+  },
+  "settings-dna-summary": {
+   "file": "settings-dna-summary.mp3",
+   "seconds": 28.68,
+   "hash": "574cb16a"
+  },
+  "setting-dna-user": {
+   "file": "setting-dna-user.mp3",
+   "seconds": 27.23,
+   "hash": "87ca6d9a"
+  },
+  "setting-dna-agent": {
+   "file": "setting-dna-agent.mp3",
+   "seconds": 19.18,
+   "hash": "3e7d6136"
+  },
+  "settings-appearance-summary": {
+   "file": "settings-appearance-summary.mp3",
+   "seconds": 41.1,
+   "hash": "5f03eb8e"
+  },
+  "setting-theme-accent-pet-dots": {
+   "file": "setting-theme-accent-pet-dots.mp3",
+   "seconds": 28.38,
+   "hash": "08d4f3ef"
+  },
+  "setting-color-tint": {
+   "file": "setting-color-tint.mp3",
+   "seconds": 21.95,
+   "hash": "70c6cd18"
+  },
+  "setting-translucency": {
+   "file": "setting-translucency.mp3",
+   "seconds": 25.58,
+   "hash": "8d3b40d1"
+  },
+  "setting-chat-background": {
+   "file": "setting-chat-background.mp3",
+   "seconds": 25.2,
+   "hash": "da132ab1"
+  },
+  "setting-appearance-layout": {
+   "file": "setting-appearance-layout.mp3",
+   "seconds": 26.38,
+   "hash": "000b4a12"
+  },
+  "settings-keybindings-summary": {
+   "file": "settings-keybindings-summary.mp3",
+   "seconds": 41.8,
+   "hash": "40d32265"
+  },
+  "settings-phones-summary": {
+   "file": "settings-phones-summary.mp3",
+   "seconds": 42.75,
+   "hash": "b572e5b2"
+  },
+  "setting-phones-away-and-cloud": {
+   "file": "setting-phones-away-and-cloud.mp3",
+   "seconds": 25.48,
+   "hash": "f9584bbb"
+  },
+  "setting-phones-lan": {
+   "file": "setting-phones-lan.mp3",
+   "seconds": 30.08,
+   "hash": "5fd12fe7"
+  },
+  "settings-permissions-summary": {
+   "file": "settings-permissions-summary.mp3",
+   "seconds": 41.25,
+   "hash": "d91a8250"
+  },
+  "settings-account-summary": {
+   "file": "settings-account-summary.mp3",
+   "seconds": 43.95,
+   "hash": "b51485a6"
+  },
+  "setting-account-cloud-and-keys": {
+   "file": "setting-account-cloud-and-keys.mp3",
+   "seconds": 30.15,
+   "hash": "68c47fca"
+  },
+  "setting-account-engine-and-embed": {
+   "file": "setting-account-engine-and-embed.mp3",
+   "seconds": 38.92,
+   "hash": "256226d6"
+  },
+  "settings-services-summary": {
+   "file": "settings-services-summary.mp3",
+   "seconds": 41.25,
+   "hash": "ad0fcd5a"
+  },
+  "settings-project-sites-summary": {
+   "file": "settings-project-sites-summary.mp3",
+   "seconds": 34.7,
+   "hash": "d476962e"
+  },
+  "settings-project-secrets-summary": {
+   "file": "settings-project-secrets-summary.mp3",
+   "seconds": 36.08,
+   "hash": "04b6830a"
+  },
+  "settings-connectors-summary": {
+   "file": "settings-connectors-summary.mp3",
+   "seconds": 47.45,
+   "hash": "a21b65b3"
+  },
+  "setting-connectors-agent-mail": {
+   "file": "setting-connectors-agent-mail.mp3",
+   "seconds": 29.85,
+   "hash": "738e7af0"
+  },
+  "settings-companies-summary": {
+   "file": "settings-companies-summary.mp3",
+   "seconds": 40.4,
+   "hash": "61dbb6cc"
+  },
+  "settings-team-summary": {
+   "file": "settings-team-summary.mp3",
+   "seconds": 46.9,
+   "hash": "294aaf2d"
+  },
+  "setting-team-detail-and-merge": {
+   "file": "setting-team-detail-and-merge.mp3",
+   "seconds": 44.55,
+   "hash": "3537ce7a"
+  },
+  "settings-inbox-summary": {
+   "file": "settings-inbox-summary.mp3",
+   "seconds": 46.3,
+   "hash": "ade2c435"
+  },
+  "setting-inbox-notifications": {
+   "file": "setting-inbox-notifications.mp3",
+   "seconds": 29.58,
+   "hash": "a2077ff8"
+  },
+  "setting-inbox-connections": {
+   "file": "setting-inbox-connections.mp3",
+   "seconds": 36.2,
+   "hash": "a8c1e76e"
+  },
+  "settings-worktrees-summary": {
+   "file": "settings-worktrees-summary.mp3",
+   "seconds": 42.78,
+   "hash": "f8cc893a"
+  },
+  "settings-archive-summary": {
+   "file": "settings-archive-summary.mp3",
+   "seconds": 35.05,
+   "hash": "c8d5d584"
+  }
+ }
+}

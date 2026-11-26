@@ -26,6 +26,7 @@
     "stage:insbx": "node scripts/stage-built-tool.mjs insbx",
     "stage:security-tools": "node scripts/stage-security-tools.mjs",
     "stage:whiteboard": "node scripts/stage-whiteboard.mjs",
+    "gen:voice-help": "node scripts/gen-voice-help.mjs",
     "test:whiteboard": "cd src-tauri/resources/whiteboard && node --test",
     "build:linux": "npm run stage:engine && npm run stage:insi && npm run stage:insbx && npm run stage:security-tools && npm run stage:whiteboard && tauri build --bundles deb,appimage --config src-tauri/tauri.engine.conf.json",
     "build:fedora": "npm run stage:engine && npm run stage:insi && npm run stage:insbx && npm run stage:security-tools && npm run stage:whiteboard && tauri build --bundles rpm --config src-tauri/tauri.engine.conf.json",
