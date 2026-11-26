@@ -14,7 +14,7 @@
 
 use std::fs::OpenOptions;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::thread;
@@ -187,6 +187,9 @@ fn exe_name() -> &'static str {
     }
 }
 
+/// The Insi to start: the one named by the override variable (a developer's own build), else the one Watchman ships
+/// beside itself (`externalBin` in `tauri.engine.conf.json`). Never a path relative to the working folder or a
+/// program found on `PATH`: either could start an `insi` nobody shipped.
 fn resolve_insi_binary() -> Option<PathBuf> {
     if let Ok(raw) = std::env::var(INSI_BIN_ENV) {
         let p = PathBuf::from(raw.trim());
@@ -194,33 +197,8 @@ fn resolve_insi_binary() -> Option<PathBuf> {
             return Some(p);
         }
     }
-    let name = exe_name();
-    if let Ok(cur) = std::env::current_exe() {
-        if let Some(dir) = cur.parent() {
-            let direct = dir.join(name);
-            if direct.is_file() {
-                return Some(direct);
-            }
-        }
-    }
-    for rel in [
-        "../insi/target/debug",
-        "../insi/target/release",
-        "../insi-worktrees/error-server/target/debug",
-    ] {
-        let candidate = Path::new(rel).join(name);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    which_on_path(name)
-}
-
-fn which_on_path(binary: &str) -> Option<PathBuf> {
-    let path_var = std::env::var_os("PATH")?;
-    std::env::split_paths(&path_var)
-        .map(|dir| dir.join(binary))
-        .find(|candidate| candidate.is_file())
+    let direct = std::env::current_exe().ok()?.parent()?.join(exe_name());
+    direct.is_file().then_some(direct)
 }
 
 /// Start `insi errors serve` in the background if nothing is listening yet.
