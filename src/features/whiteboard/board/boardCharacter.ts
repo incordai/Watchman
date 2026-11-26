@@ -10,7 +10,7 @@ import { MOMENT_CLIPS, type Side } from "../../voice/model/gestures";
 import { parseCharacter, parseClip, type LoadedClip } from "../../voice/ui/avatar/vrmParse";
 import { createStageView, frame, PLACEHOLDER, restBounds, restPose, reveal } from "../../voice/ui/avatar/vrmView";
 import { newFace, stepBlink, stepMouth } from "../../voice/ui/avatar/vrmFace";
-import { clipTravel, newClipPools, poolLoadedClip, rotationPool, walkOffset } from "../../voice/ui/avatar/vrmClips";
+import { clipTravel, idlePosePool, newClipPools, poolLoadedClip, rotationPool, walkOffset } from "../../voice/ui/avatar/vrmClips";
 import { createGestureQueue } from "../../voice/ui/avatar/vrmGestures";
 
 /*
@@ -166,12 +166,20 @@ export function mountBoardCharacter(
   };
 
   const role = (): ClipRole => (speaking ? "talking" : "idle");
-  const rotation = clipRotation({ clips: () => rotationPool(role(), pools), play: (key) => void play(key) });
+  const rotation = clipRotation({
+    clips: () => rotationPool(role(), pools),
+    idleClips: () => idlePosePool(pools),
+    play: (key) => void play(key),
+  });
   const gestures = createGestureQueue({
     play: (key, once) => play(key, once),
     current: () => current,
     stopRotation: () => rotation.stop(),
     applyPose: () => applyPose(),
+    onRestore: () => {
+      if (!vrm || !shown || gestures.busy()) return;
+      rotation.resumeAfterGesture();
+    },
     disposed: () => disposed,
   });
   // The talking (or idle) clips, unless a gesture plays; nothing while hidden.

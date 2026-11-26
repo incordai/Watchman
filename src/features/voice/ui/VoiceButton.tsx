@@ -105,9 +105,11 @@ import {
   loadVoicePreferences,
   saveAutoSend,
   saveAutoSendMs,
+  saveLiveWorkNarration,
   saveSpokenSend,
   subscribeVoicePreferences,
 } from "../model/voicePreferences";
+import { workNarrator } from "../model/workNarration";
 import { clearError, reportError } from "../../notifications/model/errorNotices";
 import { heardOverTheVoice, isVoiceEcho } from "../model/voiceEcho";
 import { greetedBefore, greetingLine } from "../model/voiceGreeting";
@@ -200,6 +202,7 @@ export function VoiceButton({
 
   const [stopped, setStopped] = useState(false);
   const [chat, setChat] = useState(false);
+  const [dancing, setDancing] = useState(false);
   const [asleep, setAsleep] = useState(false);
   // Real work ended and its closing line was said whole: the character walks off,
   // and the microphone stays open for "wake up" (turnSpeech.ts). A new turn brings
@@ -599,6 +602,7 @@ export function VoiceButton({
   const sayGoodbye = () => {
     const run = ++goodbyeRun.current;
     setWakeCanBeHeard(false);
+    setDancing(false);
     stopSpeaking();
     cancelSend();
     routerRef.current!.stop();
@@ -653,6 +657,7 @@ export function VoiceButton({
     routerRef.current!.setChat(false);
     setStopped(false);
     setChat(false);
+    setDancing(false);
     setAsleep(false);
     dictation.current?.setCommandsOnly(false);
     dictation.current?.stop();
@@ -676,12 +681,14 @@ export function VoiceButton({
     const router = routerRef.current!;
     switch (command) {
       case "sleep":
+        setDancing(false);
         sendCharacterAway();
         break;
       case "wake":
         wakeCharacter();
         break;
       case "stop":
+        setDancing(false);
         stopSpeaking();
         cancelSend();
         router.stop();
@@ -689,10 +696,13 @@ export function VoiceButton({
         dictation.current?.setCommandsOnly(true);
         break;
       case "start":
+        setDancing(false);
         clearStopped();
         break;
       case "quiet":
+        setDancing(false);
         stopSpeaking();
+        if (!stopped) dictation.current?.setCommandsOnly(false);
         break;
       case "approve":
       case "deny": {
@@ -707,17 +717,37 @@ export function VoiceButton({
           void sayVoiceLine(NO_ASIDE_LINE);
           return true;
         }
+        setDancing(false);
+        router.stopped = false;
+        setStopped(false);
+        dictation.current?.setCommandsOnly(false);
         cancelSend();
         router.setChat(true);
         setChat(true);
         setChatMode(true);
         break;
       case "work":
+        setDancing(false);
+        router.stopped = false;
+        setStopped(false);
+        dictation.current?.setCommandsOnly(false);
         cancelSend();
         router.setChat(false);
         setChat(false);
         setChatMode(false);
         break;
+      case "dance":
+        wakeCharacter();
+        stopSpeaking();
+        cancelSend();
+        router.stopped = false;
+        router.setChat(false);
+        setStopped(false);
+        setChat(false);
+        setChatMode(false);
+        setDancing(true);
+        dictation.current?.setCommandsOnly(true);
+        return true;
       case "end":
         endVoiceMode();
         return true;
@@ -869,6 +899,17 @@ export function VoiceButton({
             <span className="min-w-0 flex-1 text-[12.5px] text-content/75">Say “send” or “go” to send</span>
             <Switch label="Say send or go to send" on={prefs.spokenSend} onChange={saveSpokenSend} />
           </div>
+          <div className="flex items-center gap-3 px-2 py-1.5">
+            <span className="min-w-0 flex-1 text-[12.5px] text-content/75">Explain work live</span>
+            <Switch
+              label="Explain work live"
+              on={prefs.liveWorkNarration}
+              onChange={(on) => {
+                saveLiveWorkNarration(on);
+                if (!on) workNarrator.clearDisabled();
+              }}
+            />
+          </div>
           <div className="my-1 border-t border-stroke" />
           <div role="group" aria-label="What you can say" data-voice-command-guide="">
             <div className="px-2 pt-1 text-[11px] font-medium text-content/45">What you can say</div>
@@ -898,6 +939,7 @@ export function VoiceButton({
           onEnd={endVoiceMode}
           stopped={stopped}
           chat={chat}
+          dancing={dancing}
           asleep={asleep}
           onSleep={sendCharacterAway}
           onWake={wakeCharacter}

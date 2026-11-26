@@ -54,7 +54,6 @@ export const PROPS_FOR: Readonly<Record<string, readonly PropUse[]>> = {
   laptop_read_stand: LAPTOP_IN_HAND,
   laptop_think_stand: LAPTOP_IN_HAND,
   laptop_put_away: LAPTOP_IN_HAND,
-  floor_laptop: [{ prop: "laptop", mount: "laptopLap" }],
   phone_scroll: [{ prop: "phone", mount: "phoneHand" }],
 };
 

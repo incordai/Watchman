@@ -23,6 +23,8 @@ export type BoardVoiceTarget = { endpoint: string; token: string };
 export type CharacterFiles = { character: string; clips: string[] };
 export type BoardVoiceState = {
   speaking: boolean;
+  /** Keep the character standing on the board even between sentences while hands-free is active. */
+  present?: boolean;
   text: string;
   name: string;
   picture: string;
@@ -35,7 +37,7 @@ export type BoardVoiceState = {
 };
 
 /** The most clips the board takes (debug-board-server/scripts/lib/board-voice.js VOICE_FILE_LIMITS.clips). */
-export const BOARD_CLIPS_MAX = 80;
+export const BOARD_CLIPS_MAX = 120;
 
 /** The longest sentence sent; the board shows it as a subtitle. */
 export const VOICE_TEXT_MAX = 400;
@@ -90,6 +92,7 @@ export function createBoardVoice({ fetch }: { fetch: Fetch }) {
         text: state.text.trim().slice(0, VOICE_TEXT_MAX),
         name: state.name.slice(0, 40),
       };
+      if (state.present === true) body.present = true;
       const picture = PICTURE.test(state.picture) && state.picture.length <= PICTURE_MAX ? state.picture : "";
       const pictureKey = `${target.endpoint}|${picture}`;
       const files = state.files?.character ? { character: state.files.character, clips: state.files.clips.slice(0, BOARD_CLIPS_MAX) } : null;
@@ -118,7 +121,35 @@ export function createBoardVoice({ fetch }: { fetch: Fetch }) {
 
 /** The link of the board Watchman shows now, with its token; null before one is shown. */
 let boardLink: string | null = null;
+const visibleBoards = new Set<string>();
+const boardVisibilityListeners = new Set<() => void>();
+
 export function rememberBoardLink(url: string): void {
   if (boardVoiceTarget(url)) boardLink = url;
 }
-export const shownBoardLink = (): string | null => boardLink;
+
+/** Tracks whether a whiteboard tab showing `url` is currently open and visible on screen. */
+export function setBoardVisible(url: string, visible: boolean): void {
+  if (!boardVoiceTarget(url)) return;
+  const changed = visible ? !visibleBoards.has(url) : visibleBoards.has(url);
+  if (visible) {
+    boardLink = url;
+    visibleBoards.add(url);
+  } else {
+    visibleBoards.delete(url);
+  }
+  if (changed) for (const listener of boardVisibilityListeners) listener();
+}
+
+export const isBoardVisible = (): boolean => visibleBoards.size > 0;
+export function subscribeBoardVisible(listener: () => void): () => void {
+  boardVisibilityListeners.add(listener);
+  return () => {
+    boardVisibilityListeners.delete(listener);
+  };
+}
+
+export const shownBoardLink = (): string | null => {
+  for (const url of visibleBoards) return url;
+  return boardLink;
+};

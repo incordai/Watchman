@@ -24,7 +24,8 @@ import { sessionTopicId } from "../../memory/model/topicMemory";
 import { researchStatus, workerModel, type ResearchProgress } from "../model/research";
 import { ResearchChip, ResearchMenuItem } from "./ChatResearch";
 import { WhiteboardChip, WhiteboardMenuItem } from "../../whiteboard/ui/WhiteboardModeSwitch";
-import { pageChat, setShownPageChat, useWhiteboardMode, whiteboardMode } from "../../whiteboard/model/whiteboardMode";
+import { PageShownContext } from "../../../app/shell/KeptOpen";
+import { pageChat, setNewChatWhiteboardActive, setShownPageChat, useWhiteboardMode, whiteboardMode } from "../../whiteboard/model/whiteboardMode";
 import { usageTotal } from "../model/chatUsage";
 import {
   chatFailure,
@@ -203,11 +204,16 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
   const [newChatWhiteboard, setNewChatWhiteboard] = useState(false);
   const whiteboardOn = whiteboardKey ? storedWhiteboard : newChatWhiteboard;
   const setWhiteboard = (on: boolean) => (whiteboardKey ? whiteboardMode.set(whiteboardKey, on) : setNewChatWhiteboard(on));
+  const pageShown = useContext(PageShownContext);
   // The voice on the board speaks for the chat shown here (whiteboard/model/voiceOnBoard.ts).
   useEffect(() => {
-    setShownPageChat(whiteboardKey);
-    return () => setShownPageChat(null);
-  }, [whiteboardKey]);
+    setShownPageChat(pageShown ? whiteboardKey : null);
+    setNewChatWhiteboardActive(pageShown && !whiteboardKey && newChatWhiteboard);
+    return () => {
+      setShownPageChat(null);
+      setNewChatWhiteboardActive(false);
+    };
+  }, [pageShown, whiteboardKey, newChatWhiteboard]);
   const plusMenu = (close: () => void) => (
     <>
       <ChatTargetMenu target={target} onChange={setTarget} close={close} />
@@ -824,6 +830,7 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
             onModelSettingsChange={(settings) => reportStorage(commit((s) => ({ ...s, modelSettings: settings })))}
             plusMenu={plusMenu}
             plusChip={plusChip}
+            voiceHelpPageId={scope.chatWindow ? "chat" : "spaces"}
           />
         </section>
       ) : null}
@@ -838,6 +845,7 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
             onModelSettingsChange={(settings) => reportStorage(commit((s) => ({ ...s, modelSettings: settings })))}
             plusMenu={plusMenu}
             plusChip={plusChip}
+            voiceHelpPageId={scope.chatWindow ? "chat" : "spaces"}
           />
         </section>
       ) : null}
@@ -884,7 +892,7 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
           </div>
         ) : null}
 
-        <div className="shrink-0 p-1.5 pt-0">
+        <div data-chat-composer className="mx-auto w-full max-w-4xl shrink-0 p-1.5 pt-0">
           <Composer
             compact
             focused={false}
@@ -897,6 +905,7 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
             hideProjectPicker
             hideBranchPicker
             hideTopBar
+            voiceHelpPageId={scope.chatWindow ? "chat" : "spaces"}
             placeholder={activeChat ? "Reply…" : scope.placeholder}
             inputAriaLabel={scope.placeholder.replace(/…$/, "")}
             allowedModelHarnesses={CHAT_HARNESSES}

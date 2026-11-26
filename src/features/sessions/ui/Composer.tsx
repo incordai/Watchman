@@ -267,6 +267,8 @@ type Props = {
   hideProjectPicker?: boolean;
   hideBranchPicker?: boolean;
   hideTopBar?: boolean;
+  /** Override which Voice Help page the top-right orb opens; defaults to `"composer"` when the top bar is shown. */
+  voiceHelpPageId?: string | null;
   /**
    * The planner role's model for this session's agent, when the Orchestrator would lead it and it is not on that model
    * (`orchestrationCatalog.ts` `leadSwitchFor`; the session pane says). While the Orchestrator is selected the composer
@@ -589,6 +591,7 @@ export function Composer({
   hideProjectPicker = false,
   hideBranchPicker = false,
   hideTopBar = false,
+  voiceHelpPageId,
   leadModel = null,
   plusMenu,
   plusLabel,
@@ -659,6 +662,8 @@ export function Composer({
   onEditingLastTurnChange,
   children,
 }: Props) {
+  const resolvedVoiceHelpPageId =
+    voiceHelpPageId === undefined ? (hideTopBar ? null : "composer") : voiceHelpPageId;
   const ref = useRef<HTMLTextAreaElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const plusRef = useRef<HTMLDivElement>(null);
@@ -2311,9 +2316,9 @@ export function Composer({
               Drop files to attach
             </div>
           ) : null}
-          {hideTopBar ? null : (
+          {hideTopBar && !resolvedVoiceHelpPageId ? null : (
             <div className="flex min-w-0 items-center gap-2.5 overflow-hidden px-3 pt-2.5">
-              {hideProjectPicker ? null : (
+              {hideTopBar || hideProjectPicker ? null : (
                 <CwdPicker
                   cwd={cwd}
                   recents={recents}
@@ -2324,7 +2329,7 @@ export function Composer({
                   onClose={() => ref.current?.focus()}
                 />
               )}
-              {hideBranchPicker ? null : draftWorkspace &&
+              {hideTopBar || hideBranchPicker ? null : draftWorkspace &&
                 onWorkspaceModeChange &&
                 onWorktreeBaseChange ? (
                 <>
@@ -2377,17 +2382,23 @@ export function Composer({
                 </>
               )}
               <div className="ml-auto flex shrink-0 items-center gap-1.5">
-                {cache ? <CacheMeter cache={cache} /> : null}
-                <ContextMeter
-                  usage={context}
-                  onCompact={
-                    compactSupported && !worktreeRemoved
-                      ? onCompactContext
-                      : undefined
-                  }
-                  compactDisabled={busy}
-                />
-                <VoiceHelpBlob pageId="composer" variant="composer" />
+                {hideTopBar ? null : (
+                  <>
+                    {cache ? <CacheMeter cache={cache} /> : null}
+                    <ContextMeter
+                      usage={context}
+                      onCompact={
+                        compactSupported && !worktreeRemoved
+                          ? onCompactContext
+                          : undefined
+                      }
+                      compactDisabled={busy}
+                    />
+                  </>
+                )}
+                {resolvedVoiceHelpPageId ? (
+                  <VoiceHelpBlob pageId={resolvedVoiceHelpPageId} variant="composer" />
+                ) : null}
               </div>
             </div>
           )}

@@ -26,7 +26,7 @@ test("only Watchman's own origins may post the voice", () => {
   }
   assert.deepEqual(corsHeaders("tauri://localhost"), {
     "access-control-allow-origin": "tauri://localhost",
-    "access-control-allow-methods": "POST",
+    "access-control-allow-methods": "GET, POST",
     "access-control-allow-headers": "content-type, x-board-token",
     "access-control-max-age": "600",
     vary: "Origin",
@@ -159,4 +159,69 @@ test("the page draws the 3-D character when the board has one, else the picture"
   assert.equal(voiceView({ speaking: true, text: "Hi.", model: { id: "../x", clips: [] } }).model, null);
   assert.equal(voiceView({ speaking: true, text: "Hi.", model: { id: "0123456789abcdef", clips: "x" } }).model, null);
   assert.equal(voiceView({ speaking: false, model }).model, null);
+  assert.equal(checkVoice({ speaking: false, present: true }).present, true);
+  assert.deepEqual(voiceView({ speaking: false, present: true, text: "", name: "Rin", model }), {
+    shown: true, picture: null, name: "Rin", subtitle: "", label: "Rin is listening", model,
+  });
+});
+
+test("the hub records spoken lines and written board text for Watchman to read aloud", async () => {
+  const hub = createBoardHub({
+    elements: new Map(),
+    events: { emit() {} },
+    clock: { setTimeout, clearTimeout, now: Date.now },
+    jobTimeoutMs: 1000,
+    gapPx: 10,
+    onBoardChanged() {},
+    applyOperation: (job, reply) => ({ changed: reply.elements ?? [], result: { opId: job.opId, ids: [], count: 0 } }),
+  });
+  const leader = { got: [], send(type, data) { this.got.push({ type, data }); } };
+  hub.addPage("pageAAAAAAAA", leader.send.bind(leader), true);
+
+  const drawn = hub.queueOperation({
+    kind: "draw",
+    elements: [{ id: "t1", type: "text", text: "Equation one", x: 10, y: 10 }],
+    at: null,
+    boardTargets: [],
+  }, () => 1);
+  const drawJob = leader.got.filter((m) => m.type === "job").pop().data;
+  hub.finishJob("pageAAAAAAAA", {
+    jobId: drawJob.jobId,
+    ok: true,
+    elements: [{ id: "t1", type: "text", text: "Equation one", x: 10, y: 10 }],
+  });
+  await drawn.done;
+
+  const narrated = hub.queueOperation({
+    kind: "draw",
+    elements: [{ id: "t2", type: "text", text: "Hidden detail", x: 20, y: 40 }],
+    at: null,
+    boardTargets: [],
+    say: ["Look at step two."],
+  }, () => 2);
+  const narratedJob = leader.got.filter((m) => m.type === "job").pop().data;
+  hub.finishJob("pageAAAAAAAA", {
+    jobId: narratedJob.jobId,
+    ok: true,
+    elements: [{ id: "t2", type: "text", text: "Hidden detail", x: 20, y: 40 }],
+  });
+  await narrated.done;
+
+  const ans = hub.queueAnswer("Answer on board.", null);
+  const ansJob = leader.got.filter((m) => m.type === "job").pop().data;
+  hub.finishJob("pageAAAAAAAA", {
+    jobId: ansJob.jobId,
+    ok: true,
+    elements: [{ id: "a1", type: "text", text: "Answer on board.", customData: { grwbKind: "answer" } }],
+  });
+  await ans.done;
+
+  const batch = hub.boardSpeechSince(0);
+  assert.deepEqual(batch.items.map((item) => item.text), [
+    "Equation one",
+    "Look at step two.",
+    "Answer on board.",
+  ]);
+  assert.deepEqual(hub.boardSpeechSince(batch.seq).items, []);
+  hub.close();
 });

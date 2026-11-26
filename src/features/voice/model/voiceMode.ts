@@ -19,6 +19,8 @@ export type VoiceModeInputs = {
   stopped?: boolean;
   /** Said "chat mode": what is said goes to /btw (voiceRouter.ts). */
   chat?: boolean;
+  /** Said "dance entertainment": character dances to bundled music until stopped. */
+  dancing?: boolean;
   dictation: DictationState;
   /** A turn is running: the agent is working on what was said. */
   busy: boolean;
@@ -39,6 +41,7 @@ export function voiceModeView(input: VoiceModeInputs): VoiceModeView {
   if (input.error) return { state: "blocked", status: "Couldn't listen" };
   if (input.interrupted) return { state: "blocked", status: "Stopped" };
   if (input.speaking) return { state: "running", status: "Speaking — tap to interrupt" };
+  if (input.dancing) return { state: "running", status: DANCE_STATUS };
   if (input.preparing) return { state: "thinking", status: "Getting the answer ready" };
   if (input.dictation === "transcribing") return { state: "writing", status: "Writing what you said" };
   if (input.muted) return { state: input.busy ? "thinking" : "idle", status: input.busy ? "Thinking" : "Muted" };
@@ -50,6 +53,7 @@ export function voiceModeView(input: VoiceModeInputs): VoiceModeView {
 /** Where the owner's words are going, in words, for the panel and a screen reader. */
 export const STOPPED_STATUS = "Stopped: nothing is written. Say “start”";
 export const CHAT_STATUS = "Chat mode: your words go to /btw. Say “work mode” to return";
+export const DANCE_STATUS = "Dancing — say “stop” to finish";
 
 /**
  * The blob's colour IS the conversation's state, the owner's choice: green

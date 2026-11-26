@@ -12,7 +12,7 @@ import type { DictationState } from "../model/dictation";
 import { isPreparingReply, setReplyLeadIn, subscribePreparing, subscribeSpokenReply } from "../model/readAloud";
 import { replyLeadIn, setReplyPending } from "../model/clipSounds";
 import { isSpeaking, speechLevel, stopSpeaking, subscribeSpeaking } from "../model/speech";
-import { CHAT_STATUS, STOPPED_STATUS, voiceColours, voiceModeView } from "../model/voiceMode";
+import { CHAT_STATUS, DANCE_STATUS, STOPPED_STATUS, voiceColours, voiceModeView } from "../model/voiceMode";
 import { agentBusyFor, agentPhase, agentWaitsOnOwner, setAgentBusy } from "../model/agentActivity";
 import { COMPANION_TICK_MS, createCompanion } from "../model/companion";
 import { firstName } from "../model/acknowledgements";
@@ -144,6 +144,7 @@ export function VoiceMode({
   onEnd,
   stopped = false,
   chat = false,
+  dancing = false,
   asleep = false,
   onSleep,
   onWake,
@@ -168,6 +169,8 @@ export function VoiceMode({
   stopped?: boolean;
   /** Said "chat mode": what is said goes to /btw. */
   chat?: boolean;
+  /** Said "dance entertainment": character dances to bundled music until stopped. */
+  dancing?: boolean;
   /** The character has left: only its bar stands, and WebGL is freed. */
   asleep?: boolean;
   /** It leaves on its own, or the owner brings it back. */
@@ -293,7 +296,7 @@ export function VoiceMode({
     return () => window.clearInterval(timer);
   }, []);
 
-  const view = voiceModeView({ muted, stopped, chat, dictation, busy, preparing, speaking, interrupted, error });
+  const view = voiceModeView({ muted, stopped, chat, dancing, dictation, busy, preparing, speaking, interrupted, error });
   const interrupt = () => {
     if (!isSpeaking()) return;
     stopSpeaking();
@@ -355,6 +358,7 @@ export function VoiceMode({
         status={view.status}
         muted={muted}
         speaking={speaking}
+        dancing={dancing}
         level={speechLevel}
         colours={voiceColours(view.state, muted)}
         swell={swell}
@@ -407,6 +411,10 @@ export function VoiceMode({
       {!error && !muted && stopped ? (
         <p data-voice-where="stopped" className="mt-1.5 max-w-[240px] text-center text-[12px] text-red-400">
           {STOPPED_STATUS}
+        </p>
+      ) : !error && !muted && dancing ? (
+        <p data-voice-where="dance" className="mt-1.5 max-w-[240px] text-center text-[12px] text-accent">
+          {DANCE_STATUS}
         </p>
       ) : !error && !muted && chat ? (
         <p data-voice-where="chat" className="mt-1.5 max-w-[240px] text-center text-[12px] text-accent">

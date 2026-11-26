@@ -26,15 +26,14 @@ const OWNER_CLIPS = [
   "finger_shot", "idle_relaxed", "laugh_big", "laugh_small", "nod_yes", "posing", "shake_no", "shrug", "thinking",
   "thinking_left_hand", "victory", "waiting", "walk_in_from_left", "walk_in_from_right",
   "wave_hello", "wave_hello_left_hand",
-  // The owner's pack (2026-11-19, no furniture): resting on the floor is the last idle stage, and
-  // its wave and cheer join the greeting and the success.
-  "floor_hug_knees", "wave", "cheer",
+  // The owner's pack (2026-11-19, no furniture): its wave and cheer join greeting and success.
+  "wave", "cheer",
   // The owner's pack of 2026-11-20, mixed in with the older clips by what each means.
   "replying_with_ok", "thinking_casualty_pose", "thinking_deep_pose", "thinking_what_to_tell_pose", "wating_for_reply",
   "victory_with_both_hands", "victory_with_one_hand", "happy_pose", "ex_happy", "asking_for_forgiveness",
   "made_a_mistake_pose", "asking_you_your_decision", "relax_pose", "posing_cute", "posing_desperate_for_attention",
-  "posing_for_attention", "something_got_stuck_in_left_leg", "something_got_stuck_in_right_leg", "showing_affection",
-  "sitting_down_showing_affection", "sitting_down_showing_affection_legs_cross", "sitting_on_floor_looking_at_you",
+  "posing_for_attention", "something_got_stuck_in_right_leg", "showing_affection",
+  "sitting_down_showing_affection", "sitting_on_floor_looking_at_you",
 ];
 const owned = clipsByName(OWNER_CLIPS.map((name) => `C:/clips/${name}.vrma`));
 
@@ -145,16 +144,16 @@ describe("the idle stages", () => {
     expect(IDLE_STAGES[idleStage(60_000)!]!.clips).toEqual(["idle_relaxed", "relax_pose"]);
     expect(IDLE_STAGES[idleStage(100_000)!]!.clips[0]).toBe("bored");
     expect(IDLE_STAGES[idleStage(200_000)!]!.clips).toContain("dancing");
-    expect(IDLE_STAGES[idleStage(10 * 60_000)!]!.clips[0]).toBe("floor_hug_knees");
+    expect(IDLE_STAGES[idleStage(10 * 60_000)!]!.clips[0]).toBe("sitting_down_showing_affection");
   });
 
   it("mix the new fidgets, poses and sitting clips in with the old ones of their stage", () => {
     const stage = (quiet: number) => IDLE_STAGES[idleStage(quiet)!]!.clips;
-    for (const clip of ["something_got_stuck_in_left_leg", "something_got_stuck_in_right_leg", "posing_cute", "posing_for_attention", "posing_desperate_for_attention"]) {
+    for (const clip of ["something_got_stuck_in_right_leg", "posing_cute", "posing_for_attention", "posing_desperate_for_attention"]) {
       expect(stage(100_000), clip).toContain(clip);
     }
     expect(stage(200_000)).toContain("showing_affection");
-    for (const clip of ["sitting_down_showing_affection", "sitting_down_showing_affection_legs_cross", "sitting_on_floor_looking_at_you"]) {
+    for (const clip of ["sitting_down_showing_affection", "sitting_on_floor_looking_at_you"]) {
       expect(stage(10 * 60_000), clip).toContain(clip);
     }
   });
@@ -185,8 +184,8 @@ describe("every clip has its moment", () => {
 
   // SPEC CHANGED 2026-11-19 by the owner: his new pack drops desk_sleepy for floor_hug_knees and adds wave and cheer (25 → 27).
   // SPEC CHANGED 2026-11-20 by the owner: his pack of 22 more gesture clips is mixed in with the older ones (27 → 49).
-  it("all 49 of the owner's gesture clips are in the tables, and nothing else", () => {
-    expect(OWNER_CLIPS).toHaveLength(49);
+  it("all 46 of the owner's remaining gesture clips are in the tables, and nothing else", () => {
+    expect(OWNER_CLIPS).toHaveLength(46);
     expect([...GESTURE_CLIPS].sort()).toEqual([...OWNER_CLIPS].sort());
   });
 

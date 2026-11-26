@@ -20,7 +20,7 @@ import { pathsAsWords } from "./speakable";
 import { playPrepared, speak, speechInterrupts } from "./speech";
 import { spokenApproval, spokenReply } from "./spokenReply";
 import { loadVoicePreferences } from "./voicePreferences";
-import { isVoiceModeOpen, speakNotification, voiceModeSessionId } from "./notificationSpeech";
+import { isVoiceModeOpen, isWhiteboardSpeechOnly, speakNotification, voiceModeSessionId } from "./notificationSpeech";
 import { logSpeech } from "./speechLog";
 import {
   SPEECH_RANK,
@@ -201,7 +201,7 @@ export function sayInOrder(words: string, rank: SpeechRank, opening: boolean): P
  * onSubmit, after the composer has stopped any speech (Composer.tsx submit).
  */
 export function acknowledgeSend(kind: AckKind): void {
-  if (!isVoiceModeOpen()) return;
+  if (!isVoiceModeOpen() || isWhiteboardSpeechOnly()) return;
   logSpeech("acknowledge", { kind, voiceMode: true, voiceModeSession: voiceModeSessionId() });
   const line = nextAcknowledgement(kind, firstName(profileSnapshot()));
   const made = preparedAcknowledgement(line);
@@ -256,7 +256,7 @@ export async function readReplyAloud(input: {
   });
   const allowed = replyAllowedBy();
   logSpeech("reply", { ...state(), step: "finished", allowedBy: allowed });
-  if (!allowed) return;
+  if (!allowed || isWhiteboardSpeechOnly()) return;
   setPreparing(1);
   let words: string;
   // No installed agent writes text: the reply's own opening is said, unsummarised.

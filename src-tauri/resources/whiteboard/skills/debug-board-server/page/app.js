@@ -1744,8 +1744,8 @@ function VoiceCharacter({ voice }) {
   React.useEffect(() => {
     const next = voiceView(voice);
     if (next.model) void startFigure(next.model);
-    // The mouth moves only while the voice speaks; the character stays through the linger.
-    if (figure.stage) figure.stage.speaking(next.shown);
+    // The mouth moves only while the voice speaks; the character stays while present on the board.
+    if (figure.stage) figure.stage.speaking(Boolean(voice && voice.speaking === true));
     if (next.shown) {
       setView(next);
       return undefined;
@@ -1764,11 +1764,7 @@ function VoiceCharacter({ voice }) {
   const face = figureShown
     ? h("div", { className: "wbv-stand", ref: slot })
     : view.picture ? h("img", { className: "wbv-face", src: view.picture, alt: "" }) : h("div", { className: "wbv-face wbv-mark" });
-  return h("div", { className: "wbv", role: "status", "aria-live": "polite", "aria-label": view.label },
-    face,
-    h("div", { className: "wbv-words" },
-      view.name ? h("div", { className: "wbv-name" }, view.name) : null,
-      view.subtitle ? h("div", { className: "wbv-text" }, view.subtitle) : null));
+  return h("div", { className: "wbv", role: "status", "aria-live": "polite", "aria-label": view.label }, face);
 }
 
 // The palette (0.7.2, R-052 to R-058): one vertical column of glyph buttons at the right, under the Library

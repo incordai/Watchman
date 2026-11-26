@@ -51,8 +51,8 @@ describe("the clips the tones play are the ones that really ship", () => {
   // listening loops ship but are not gestures, so every gesture clip ships, not every clip is one.
   // SPEC CHANGED 2026-11-19 by the owner: his new pack (no furniture, talking, the laptop held), 35 → 50.
   // SPEC CHANGED 2026-11-20 by the owner: his second pack, 31 more clips mixed in (50 → 81).
-  it("are 81, every gesture clip is one of them, and every tone's clip too", () => {
-    expect(SHIPPED).toHaveLength(81);
+  it("are 85, every gesture clip is one of them, and every tone's clip too", () => {
+    expect(SHIPPED).toHaveLength(85);
     for (const clip of GESTURE_CLIPS) expect(SHIPPED, clip).toContain(clip);
     for (const [tone, clips] of Object.entries(TONE_CLIPS)) {
       expect(clips.length, tone).toBeGreaterThan(0);

@@ -67,7 +67,6 @@ export const CLIP_SOUNDS: Readonly<Record<string, ClipSound>> = {
   dancing: { say: "Feeling good today." },
   exiting_hello: { say: "See you soon." },
   finger_shot: { say: "Got it." },
-  floor_hug_knees: { say: "I'll rest here until you need me." },
   idle_relaxed: { say: "All quiet here." },
   laugh_big: { say: "That's really funny." },
   laugh_small: { say: "That's a good one." },
@@ -97,9 +96,7 @@ export const CLIP_SOUNDS: Readonly<Record<string, ClipSound>> = {
   replying_with_ok: { say: "Okay, got it." },
   showing_affection: { say: "I'm glad you're here." },
   sitting_down_showing_affection: { say: "Stay a while." },
-  sitting_down_showing_affection_legs_cross: { say: "Stay a while." },
   sitting_on_floor_looking_at_you: { say: "I'm right here." },
-  something_got_stuck_in_left_leg: { say: "Hold on, something is stuck." },
   something_got_stuck_in_right_leg: { say: "Hold on, something is stuck." },
   thinking_casualty_pose: { say: "Let me look at this." },
   thinking_deep_pose: { say: "This needs some thought." },
@@ -236,6 +233,19 @@ export async function playClipSound(clip: string): Promise<void> {
     await play(sound, quiet);
   } catch {
     // No voice or no Web Audio: the clip plays silent.
+  }
+}
+
+/**
+ * Speaks a short touch reaction line in the character's voice when sounds are
+ * enabled and nothing else is talking (never over a reply or while the owner talks).
+ */
+export async function playTouchSound(say: string): Promise<void> {
+  if (!say.trim() || !quiet() || isOwnerTalking()) return;
+  try {
+    await play({ say }, () => quiet() && !isOwnerTalking());
+  } catch {
+    // No voice or no Web Audio: the gesture and facial expression still play.
   }
 }
 

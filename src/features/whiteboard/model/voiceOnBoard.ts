@@ -6,21 +6,41 @@
 import { characterPictures, pictureId } from "../../voice/model/characterDownloads";
 import { avatarSnapshot, loadAvatarPreferences, scanAvatarFolder, voiceSources, withBundledClips } from "../../voice/model/avatar";
 import { bundledVoice } from "../../voice/model/bundledVoice";
-import { isVoiceModeOpen, voiceModeSessionId } from "../../voice/model/notificationSpeech";
-import { subscribeSpeaking, wordsBeingSaid } from "../../voice/model/speech";
+import {
+  isVoiceModeOpen,
+  setWhiteboardSpeechOnly,
+  subscribeVoiceMode,
+  voiceModeSessionId,
+} from "../../voice/model/notificationSpeech";
+import { sayInOrder } from "../../voice/model/readAloud";
+import { speakableText } from "../../voice/model/speakable";
+import { isSpeaking, subscribeSpeaking, wordsBeingSaid } from "../../voice/model/speech";
+import { SPEECH_RANK, speechQueue } from "../../voice/model/speechQueue";
+import { loadVoicePreferences } from "../../voice/model/voicePreferences";
 import { listDir } from "../../../platform/tauri/fs";
-import { characterName, createBoardVoice, mirrorWanted, shownBoardLink, type CharacterFiles } from "./boardVoice";
-import { voiceChat, whiteboardMode } from "./whiteboardMode";
+import {
+  boardVoiceTarget,
+  characterName,
+  createBoardVoice,
+  isBoardVisible,
+  mirrorWanted,
+  shownBoardLink,
+  subscribeBoardVisible,
+  type CharacterFiles,
+} from "./boardVoice";
+import { isNewChatWhiteboardActive, voiceChat, whiteboardMode } from "./whiteboardMode";
 
 /*
  * Hands-free's voice, mirrored to the whiteboard (boardVoice.ts): while the voice speaks for a chat in Whiteboard mode
  * and a board is shown, each sentence goes to the board as it is said (read every SENTENCE_POLL_MS; the same sentence
- * is sent once), and the stop goes once the voice has been quiet for STOP_AFTER_MS, so the character does not blink
- * out between two sentences. Started once by App.tsx.
+ * is sent once), and the stop goes once the voice has been quiet for STOP_AFTER_MS, so the character stays present
+ * while voice mode is active on the board. Also polls `/api/voice/speech` so words written onto the board are spoken
+ * while chat/coding speech stays silent (`setWhiteboardSpeechOnly`). Started once by App.tsx.
  */
 
 const SENTENCE_POLL_MS = 250;
 const STOP_AFTER_MS = 500;
+const BOARD_SPEECH_POLL_MS = 350;
 
 export type BoardVoiceDeps = {
   subscribeSpeaking: (listener: (speaking: boolean) => void) => () => void;
@@ -30,6 +50,13 @@ export type BoardVoiceDeps = {
   boardLink: () => string | null;
   character: () => Promise<{ name: string; picture: string; files?: CharacterFiles | null }>;
   fetch: (url: string, init: RequestInit) => Promise<Response>;
+  /** Optional runtime hooks used in the desktop app (`appDeps`) for presence & reading written board items. */
+  isSpeakingNow?: () => boolean;
+  boardVisible?: () => boolean;
+  readAloud?: () => boolean;
+  subscribeContext?: (listener: () => void) => () => void;
+  speakBoardText?: (text: string) => void;
+  setSpeechOnly?: (on: boolean) => void;
 };
 
 /**
@@ -59,9 +86,29 @@ const appDeps = (): BoardVoiceDeps => ({
   voiceOpen: isVoiceModeOpen,
   whiteboardOn: () => {
     const key = voiceChat(voiceModeSessionId());
-    return key !== null && whiteboardMode.isOn(key);
+    return (key !== null && whiteboardMode.isOn(key)) || isNewChatWhiteboardActive();
   },
+  boardVisible: isBoardVisible,
+  readAloud: () => loadVoicePreferences().readAloud,
+  isSpeakingNow: isSpeaking,
   boardLink: shownBoardLink,
+  subscribeContext: (listener) => {
+    const offVoice = subscribeVoiceMode(listener);
+    const offBoard = subscribeBoardVisible(listener);
+    const offMode = whiteboardMode.subscribe(listener);
+    return () => {
+      offVoice();
+      offBoard();
+      offMode();
+    };
+  },
+  speakBoardText: (raw) => {
+    const spoken = speakableText(raw) || raw.trim();
+    if (!spoken) return;
+    if (isVoiceModeOpen()) void sayInOrder(spoken, SPEECH_RANK.main, true);
+    else void speechQueue.say(SPEECH_RANK.main, spoken);
+  },
+  setSpeechOnly: setWhiteboardSpeechOnly,
   character: async () => {
     const preferences = loadAvatarPreferences();
     const pictures = preferences.kind === "blob" ? {} : await characterPictures();
@@ -75,22 +122,85 @@ export function startBoardVoice(deps: BoardVoiceDeps = appDeps()): () => void {
   const voice = createBoardVoice({ fetch: deps.fetch });
   let poll: ReturnType<typeof setInterval> | null = null;
   let quiet: ReturnType<typeof setTimeout> | null = null;
+  let boardPoll: ReturnType<typeof setInterval> | null = null;
+  let speechTarget = "";
+  let speechSince: number | null = null;
   // Sent to the board this run: a stop goes only after something was said there.
   let saidOnBoard = false;
+
+  const isBoardActive = () => Boolean(deps.boardVisible?.() || deps.whiteboardOn());
+  const presentWanted = () =>
+    Boolean(
+      deps.voiceOpen() &&
+      deps.boardLink() &&
+      (deps.boardVisible?.() || deps.whiteboardOn()),
+    );
+
   const send = async (speaking: boolean) => {
     const board = deps.boardLink();
-    if (!mirrorWanted({ voiceOpen: deps.voiceOpen(), whiteboard: deps.whiteboardOn(), board })) return;
-    if (!speaking && !saidOnBoard) return;
+    const present = presentWanted();
+    const whiteboard = deps.whiteboardOn() || Boolean(deps.boardVisible?.());
+    if (!mirrorWanted({ voiceOpen: deps.voiceOpen(), whiteboard, board })) {
+      if (saidOnBoard && board) {
+        const who = await deps.character();
+        if (await voice.update(board, { speaking: false, text: "", ...who })) saidOnBoard = false;
+      }
+      return;
+    }
+    if (!speaking && !present && !saidOnBoard) return;
     const text = speaking ? deps.wordsBeingSaid() : "";
     if (speaking && !text.trim()) return;
     const who = await deps.character();
-    if (await voice.update(board!, { speaking, text, ...who })) saidOnBoard = speaking;
+    if (await voice.update(board!, { speaking, ...(present ? { present: true } : {}), text, ...who })) {
+      saidOnBoard = speaking || present;
+    }
   };
+
+  const pollBoardSpeech = async () => {
+    const board = deps.boardLink();
+    const canSpeak = deps.voiceOpen() || Boolean(deps.readAloud?.());
+    if (!board || !canSpeak || !isBoardActive() || !deps.speakBoardText) return;
+    const target = boardVoiceTarget(board);
+    if (!target) return;
+    if (speechTarget !== target.endpoint) {
+      speechTarget = target.endpoint;
+      speechSince = null;
+    }
+    try {
+      const url = speechSince === null ? `${target.endpoint}/speech` : `${target.endpoint}/speech?since=${speechSince}`;
+      const reply = await deps.fetch(url, { headers: { "x-board-token": target.token } });
+      if (!reply.ok) return;
+      const body = (await reply.json()) as { seq?: number; items?: Array<{ seq?: number; text?: string }> };
+      if (typeof body.seq === "number") speechSince = body.seq;
+      if (Array.isArray(body.items)) {
+        for (const item of body.items) {
+          if (typeof item.text === "string" && item.text.trim()) deps.speakBoardText(item.text);
+        }
+      }
+    } catch {
+      // Board closed or restarting: try next tick.
+    }
+  };
+
+  const syncContext = () => {
+    const active = isBoardActive();
+    deps.setSpeechOnly?.(active);
+    const shouldPollBoard = Boolean(deps.speakBoardText && deps.boardLink() && active && (deps.voiceOpen() || deps.readAloud?.()));
+    if (shouldPollBoard && boardPoll === null) {
+      void pollBoardSpeech();
+      boardPoll = setInterval(() => void pollBoardSpeech(), BOARD_SPEECH_POLL_MS);
+    } else if (!shouldPollBoard && boardPoll !== null) {
+      clearInterval(boardPoll);
+      boardPoll = null;
+    }
+    if (deps.subscribeContext) void send(Boolean(deps.isSpeakingNow?.()));
+  };
+
   const stopPolling = () => {
     if (poll !== null) clearInterval(poll);
     poll = null;
   };
-  const off = deps.subscribeSpeaking((speaking) => {
+  const offSpeaking = deps.subscribeSpeaking((speaking) => {
     if (speaking) {
       if (quiet !== null) clearTimeout(quiet);
       quiet = null;
@@ -105,9 +215,15 @@ export function startBoardVoice(deps: BoardVoiceDeps = appDeps()): () => void {
       void send(false);
     }, STOP_AFTER_MS);
   });
+  const offContext = deps.subscribeContext?.(syncContext);
+  if (deps.subscribeContext) syncContext();
+
   return () => {
-    off();
+    offSpeaking();
+    offContext?.();
     stopPolling();
+    if (boardPoll !== null) clearInterval(boardPoll);
     if (quiet !== null) clearTimeout(quiet);
+    deps.setSpeechOnly?.(false);
   };
 }

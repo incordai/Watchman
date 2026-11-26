@@ -29,3 +29,10 @@ command = "node scripts/checks/search-typing.mjs"
 every_minutes = 1440
 timeout_secs = 180
 paths = ["src/features/browser/ui/IncordSearchHome.tsx", "src/features/browser/ui/IncordSearchHome.test.ts", "scripts/checks/search-typing.mjs"]
+
+[[check]]
+name = "the board's speech is polled while the board is shown, spoken once, and no longer polled once left"
+command = "node scripts/checks/board-speech.mjs"
+every_minutes = 1440
+timeout_secs = 120
+paths = ["src/features/whiteboard/model/voiceOnBoard.ts", "src/features/whiteboard/model/voiceOnBoard.test.ts", "scripts/checks/board-speech.mjs"]

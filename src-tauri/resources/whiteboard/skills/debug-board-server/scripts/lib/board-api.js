@@ -261,6 +261,20 @@ function createBoardApi({
       hub.setVoice(voice);
       return sendJson(res, 200, {});
     }
+    // Watchman Whiteboard: spoken lines & written text queued when the agent writes onto the board, polled by Watchman.
+    if (url.pathname === "/api/voice/speech") {
+      const allowed = voiceOrigin(req.headers.origin);
+      if (allowed) for (const [name, value] of Object.entries(corsHeaders(allowed))) res.setHeader(name, value);
+      if (req.method === "OPTIONS") {
+        res.writeHead(allowed ? 204 : 403);
+        return res.end();
+      }
+      if (req.method !== "GET" || (!allowed && !isSameOrigin(req))) throw new AppError("BadOrigin", 403, "request from another site");
+      if (!sameSecret(req.headers["x-board-token"], token)) throw new AppError("BadToken", 403, "wrong or missing token");
+      const rawSince = url.searchParams.get("since");
+      const since = rawSince === null ? null : Number(rawSince);
+      return sendJson(res, 200, hub.boardSpeechSince(Number.isFinite(since) ? since : null));
+    }
     if (!isSameOrigin(req)) throw new AppError("BadOrigin", 403, "request from another site");
     // Watchman Whiteboard: the voice character's .vrm and clips Watchman named (board-voice.js voiceFile), for a page
     // of this board with the Token; the page draws them (app.js startFigure).

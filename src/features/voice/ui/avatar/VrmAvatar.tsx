@@ -12,12 +12,17 @@ import { agentPhaseHeld, subscribeAgentPhase } from "../../model/agentActivity";
 import { MOMENT_CLIPS, WALK_BACK_CLIP, WALK_OFF_CLIP, clipsByName, type Said, type Side } from "../../model/gestures";
 import { createClipCache, findClips, loadCharacter, type ClipCache } from "./vrmLoad";
 import { createStageView, frame, PLACEHOLDER, restBounds, restPose, reveal, type StageView } from "./vrmView";
-import { newFace, stepBlink, stepMouth, type FaceState } from "./vrmFace";
+import { newFace, setExpression, stepBlink, stepExpressions, stepMouth, EMOTION_EXPRESSIONS, expressionForClip, expressionForReply, type FaceState } from "./vrmFace";
+import { applyLookAtFrame, newLookAt, type LookAtState } from "./vrmLookAt";
+import { canvasPointerNdc, createHeadHitbox, hitTestCharacter, type TouchTarget } from "./vrmTouch";
+import { pickTouchReaction, type TouchArea, type TouchReaction } from "../../model/touchReactions";
 import {
   clearClipPools,
   clipSoundDue,
   clipTravel,
+  dancePool,
   idleAllowed,
+  idlePosePool,
   newClipPools,
   poolLoadedClip,
   rotationPool,
@@ -26,6 +31,7 @@ import {
   type ClipTravel,
 } from "./vrmClips";
 import { createGestureQueue, startIdleWatch, startTalkGestures, type GestureQueue } from "./vrmGestures";
+import { createDanceController } from "./vrmDance";
 import { createPropStage, laptopBridge, measureCharacter, propsForClip, type CharacterSize, type PropStage } from "./vrmProps";
 import { logClipStart, logLoadFailed } from "./clipLog";
 import { characterPresent, markCharacterArrived, markCharacterLeft } from "../../model/characterPresence";
@@ -67,12 +73,16 @@ export interface VrmAvatarProps {
   muted: boolean;
   /** A reply is being spoken. */
   speaking: boolean;
+  /** Dance entertainment mode: cycle dance clips synced with bundled music tracks. */
+  dancing?: boolean;
   /** The reply's voice level, 0..1, read every frame. */
   level: () => number;
   /** The reply last spoken (readAloud.ts), by a new id each time: its words call a gesture (model/gestures.ts). */
   said?: Said | null;
   /** A clip started on its own (not a reply's gesture, whose sound readAloud.ts plays): its sound, model/clipSounds.ts. */
   onClipStart?: (clip: string) => void;
+  /** The character was tapped in a body zone while idle/listening/thinking. */
+  onTouchReact?: (area: TouchArea, reaction: TouchReaction) => void;
   /** Where the figure stands, so it walks in from that side. */
   side?: Side;
   /** The character is showing, its first pose on: VoiceAvatar.tsx takes its loading circle away. */
@@ -91,12 +101,14 @@ type Stage = {
   pose: (role: ClipRole) => void;
   /** A reply is being said: the gesture its words call for. */
   say: (text: string, clip?: string | null) => void;
+  /** Starts or stops dance mode with music. */
+  dance: (active: boolean) => void;
   dispose: () => void;
 };
 
 type Live = Pick<
   VrmAvatarProps,
-  "speaking" | "level" | "onError" | "onReady" | "folders" | "files" | "bundledClips" | "side" | "onClipStart"
+  "speaking" | "level" | "onError" | "onReady" | "folders" | "files" | "bundledClips" | "side" | "onClipStart" | "onTouchReact"
 >;
 
 /** What the stage's parts share, changed as the character loads and goes. */
@@ -104,7 +116,7 @@ type StageState = {
   disposed: boolean;
   vrm: VRM | null;
   mixer: THREE.AnimationMixer | null;
-  pose: { role: ClipRole };
+  pose: { role: ClipRole; dancing?: boolean };
   bounds: Bounds;
   /** What she measures standing at rest, read once when she is placed: the props are sized to it (vrmProps.ts). */
   size: CharacterSize | null;
@@ -112,6 +124,11 @@ type StageState = {
   walk: { action: THREE.AnimationAction; travel: ClipTravel } | null;
   /** The pack's props (vrmProps.ts), once loaded, and the clip on screen whose props show. */
   props: PropStage | null;
+  /** Head hitbox for touch raycasting (`vrmTouch.ts`). */
+  touch: TouchTarget | null;
+  lastTouchReaction: TouchReaction | null;
+  face: FaceState;
+  lookAt: LookAtState;
   shown: string | null;
   /**
    * Her clips are still loading: with nothing yet to play for her pose she stays hidden behind the
@@ -247,21 +264,34 @@ type StageParts = {
   gestures: GestureQueue;
   idle: ReturnType<typeof startIdleWatch>;
   talk: ReturnType<typeof startTalkGestures>;
+  dance: ReturnType<typeof createDanceController>;
   applyPose: () => void;
   stopFrames: () => void;
 };
 
 /**
- * One frame of the character: the mouth with the voice, the blink, then the
- * clips and the model moved on by `delta` seconds.
- * Called by `startFrameLoop`; calls `stepMouth`, `stepBlink`.
+ * One frame of the character: facial expressions, mouth with the voice, blink,
+ * clips, smooth gaze/head LookAt, and the model moved on by `delta` seconds.
+ * Called by `startFrameLoop`; calls `stepExpressions`, `stepMouth`, `stepBlink`, `applyLookAtFrame`.
  */
-function animateModel(model: VRM, mixer: THREE.AnimationMixer | null, face: FaceState, live: Live, delta: number) {
-  const mouth = stepMouth(face, live.speaking, () => live.level(), performance.now());
+function animateModel(
+  model: VRM,
+  mixer: THREE.AnimationMixer | null,
+  face: FaceState,
+  lookAt: LookAtState,
+  live: Live,
+  delta: number,
+  lookAtEnabled: boolean,
+) {
+  const now = performance.now();
+  const weights = stepExpressions(face, now);
+  for (const preset of EMOTION_EXPRESSIONS) model.expressionManager?.setValue(preset, weights[preset]);
+  const mouth = stepMouth(face, live.speaking, () => live.level(), now);
   model.expressionManager?.setValue("aa", mouth);
   const closed = stepBlink(face, delta);
   if (closed !== null) model.expressionManager?.setValue("blink", closed);
   mixer?.update(delta);
+  applyLookAtFrame(lookAt, model, delta, lookAtEnabled);
   model.update(delta);
 }
 
@@ -274,11 +304,12 @@ function animateModel(model: VRM, mixer: THREE.AnimationMixer | null, face: Face
  */
 export function startFrameLoop(
   view: Pick<StageView, "renderer" | "scene" | "camera">,
-  state: Pick<StageState, "vrm" | "mixer" | "walk">,
+  state: Pick<StageState, "vrm" | "mixer" | "walk"> & Partial<Pick<StageState, "face" | "lookAt" | "pose">>,
   live: { current: Live },
   afterMove: () => void = () => undefined,
 ) {
-  const face = newFace();
+  const face = state.face ?? newFace();
+  const lookAt = state.lookAt ?? newLookAt();
   const clock = new THREE.Clock();
   let raf = 0;
   let announced = false;
@@ -286,7 +317,8 @@ export function startFrameLoop(
     raf = requestAnimationFrame(tick);
     const delta = Math.min(clock.getDelta(), 0.1);
     const model = state.vrm;
-    if (model) animateModel(model, state.mixer, face, live.current, delta);
+    const lookAtEnabled = !state.pose?.dancing && !state.walk;
+    if (model) animateModel(model, state.mixer, face, lookAt, live.current, delta, lookAtEnabled);
     if (model) afterMove();
     if (model && state.walk) {
       const at = walkOffset(state.walk.travel, model.scene.rotation.y, state.walk.action.getEffectiveWeight());
@@ -306,12 +338,13 @@ export function startFrameLoop(
 /**
  * Puts the loaded character on the stage, hidden until its first pose, with
  * its mixer (a finished gesture moves the queue on) and the camera framed on it.
- * Called by `loadStage`; calls `restBounds`, `frame`.
+ * Called by `loadStage`; calls `restBounds`, `frame`, `createHeadHitbox`.
  */
 function placeModel({ state, view, gestures }: StageParts, model: VRM) {
   model.scene.visible = false;
   view.scene.add(model.scene);
   state.vrm = model;
+  state.touch = createHeadHitbox(model);
   const mixer = new THREE.AnimationMixer(model.scene);
   state.mixer = mixer;
   // A gesture ran to its end: the next one, or back to the automatic animations.
@@ -328,7 +361,7 @@ function placeModel({ state, view, gestures }: StageParts, model: VRM) {
  * rotation as they load.
  * Called by `loadStage`; calls `clips.at`, `poolLoadedClip`, `applyPose`.
  */
-async function loadClips({ state, clips, pools, gestures, rotation, applyPose }: StageParts, model: VRM, paths: string[]) {
+async function loadClips({ state, clips, pools, gestures, rotation, dance, applyPose }: StageParts, model: VRM, paths: string[]) {
   let started = gestures.busy();
   for (const path of paths) {
     const got = await clips.at(path, model);
@@ -337,16 +370,20 @@ async function loadClips({ state, clips, pools, gestures, rotation, applyPose }:
     poolLoadedClip(pools, path, got.motion);
     // Her pose starts with its first clip, not with the first clip of any kind: a gesture loaded
     // first gave the pose nothing to play, and she stood in her rest pose until the pose changed.
-    if (!started && rotationPool(state.pose.role, pools, agentPhaseHeld()).length > 0) {
+    if (!started && !state.pose.dancing && rotationPool(state.pose.role, pools, agentPhaseHeld()).length > 0) {
       started = true;
       applyPose();
     }
   }
   state.loading = false;
+  if (state.pose.dancing && !dance.active()) {
+    dance.start();
+    return;
+  }
   if (!started) applyPose();
   // Every clip is in: a pose that began on the first of its clips picks again from them all, and
   // one left standing while they loaded is shown now. A gesture playing moves on by itself.
-  else if (!gestures.busy()) rotation.refresh();
+  else if (!gestures.busy() && !dance.active()) rotation.refresh();
 }
 
 /**
@@ -420,6 +457,7 @@ function disposeStage(parts: StageParts) {
   state.disposed = true;
   parts.idle.stop();
   parts.talk.stop();
+  parts.dance.stop();
   parts.gestures.clear();
   parts.rotation.stop();
   parts.stopFrames();
@@ -430,6 +468,8 @@ function disposeStage(parts: StageParts) {
   }
   state.mixer = null;
   parts.player.forget();
+  state.touch?.dispose();
+  state.touch = null;
   state.props?.dispose();
   state.props = null;
   if (state.vrm) {
@@ -456,7 +496,7 @@ function mountStage(
   canvas: HTMLCanvasElement,
   character: string,
   live: { current: Live },
-  initial: { role: ClipRole },
+  initial: { role: ClipRole; dancing?: boolean },
 ): Stage {
   const state: StageState = {
     disposed: false,
@@ -467,6 +507,10 @@ function mountStage(
     size: null,
     walk: null,
     props: null,
+    touch: null,
+    lastTouchReaction: null,
+    face: newFace(),
+    lookAt: newLookAt(),
     shown: null,
     loading: true,
   };
@@ -480,6 +524,10 @@ function mountStage(
     (path) => {
       state.shown = path;
       state.props?.show(path);
+      if (path && !state.pose.dancing && state.face.expression === "neutral") {
+        const expr = expressionForClip(path);
+        if (expr !== "neutral") setExpression(state.face, expr);
+      }
       logClipStart({
         path,
         role: state.pose.role,
@@ -489,45 +537,102 @@ function mountStage(
       });
     },
   );
+  let pendingBridgeTarget: string | null = null;
+  const dance = createDanceController({
+    danceClips: () => [...new Set([...dancePool(pools).map((c) => c.path), ...live.current.bundledClips, ...live.current.files])],
+    playClip: (path) => {
+      pendingBridgeTarget = null;
+      void player.play(path, false, false);
+    },
+  });
   const rotation = clipRotation({
     // The phase the agent worked in last, kept between two tools (agentActivity.ts `agentPhaseHeld`).
     clips: () => rotationPool(state.pose.role, pools, agentPhaseHeld()),
+    idleClips: () => idlePosePool(pools),
     // The pool depends on the phase only while it thinks.
     key: (role) => (role === "thinking" ? (agentPhaseHeld() ?? "") : ""),
     play: (path) => {
       // Into or out of a laptop loop, she takes the laptop out or puts it away first (vrmProps.ts
-      // `laptopBridge`); the rotation picks again once that has played.
+      // `laptopBridge`); finish the bridged transition before rotating again.
       const bridge = laptopBridge(clipName(state.shown), clipName(path));
-      if (bridge && gestures.gesture([bridge], "center", true)) return;
+      if (bridge) {
+        pendingBridgeTarget = path;
+        if (gestures.gesture([bridge], "center", true)) return;
+      }
+      pendingBridgeTarget = null;
       void player.play(path);
     },
   });
+  const applyPose = () => {
+    if (!state.vrm || gestures.busy() || dance.active()) return;
+    if (pendingBridgeTarget) {
+      const target = pendingBridgeTarget;
+      pendingBridgeTarget = null;
+      void player.play(target);
+      return;
+    }
+    rotation.setRole(state.pose.role);
+  };
   const gestures = createGestureQueue({
     play: player.play,
     current: player.current,
     stopRotation: () => rotation.stop(),
-    applyPose: () => applyPose(),
+    applyPose,
+    onRestore: () => {
+      if (!state.vrm || gestures.busy() || dance.active()) return;
+      if (pendingBridgeTarget) {
+        const target = pendingBridgeTarget;
+        pendingBridgeTarget = null;
+        void player.play(target);
+        return;
+      }
+      rotation.resumeAfterGesture();
+    },
     disposed: () => state.disposed,
   });
   const idle = startIdleWatch({
-    canIdle: () => idleAllowed(state.vrm !== null, gestures.busy(), state.pose.role),
+    canIdle: () => !dance.active() && idleAllowed(state.vrm !== null, gestures.busy(), state.pose.role),
     gesture: (names) => gestures.gesture(names),
   });
-  // While she speaks: a talking gesture every few seconds over the talking stance, silent.
+  // While she speaks: alternate talking gestures with rotating idle poses.
   const talk = startTalkGestures({
-    canTalk: () => state.vrm !== null && !gestures.busy() && state.pose.role === "talking",
+    canTalk: () => !dance.active() && state.vrm !== null && !gestures.busy() && state.pose.role === "talking",
     gesture: (name) => gestures.gesture([name], "center", true),
   });
-  const applyPose = () => {
-    if (!state.vrm || gestures.busy()) return;
-    rotation.setRole(state.pose.role);
+  // The laptop's lid, hand and head hitbox follow the clip's time (`vrmProps.ts`, `vrmTouch.ts`).
+  const stopFrames = startFrameLoop(view, state, live, () => {
+    state.props?.update(player.current()?.time ?? 0);
+    state.touch?.update();
+  });
+  const onPointerMove = (event: PointerEvent) => {
+    const ndc = canvasPointerNdc(canvas, event.clientX, event.clientY);
+    if (!ndc) return;
+    state.lookAt.pointerX = ndc.x;
+    state.lookAt.pointerY = ndc.y;
+    state.lookAt.pointerActive = true;
   };
-  // The laptop's lid and hand follow the clip's time (vrmProps.ts `update`).
-  const stopFrames = startFrameLoop(view, state, live, () => state.props?.update(player.current()?.time ?? 0));
-  const parts: StageParts = { state, view, live, clips, pools, player, rotation, gestures, idle, talk, applyPose, stopFrames };
+  const onPointerLeave = () => {
+    state.lookAt.pointerActive = false;
+  };
+  const onCanvasClick = (event: MouseEvent) => {
+    if (live.current.speaking || state.pose.dancing || state.walk || !state.vrm) return;
+    const area = hitTestCharacter(canvas, event.clientX, event.clientY, view.camera, state.vrm, state.touch?.hitbox ?? null);
+    if (!area) return;
+    const reaction = pickTouchReaction(area, state.lastTouchReaction);
+    state.lastTouchReaction = reaction;
+    setExpression(state.face, reaction.expression);
+    idle.activity();
+    gestures.gesture(reaction.clips, "center", true);
+    live.current.onTouchReact?.(area, reaction);
+  };
+  canvas.addEventListener("pointermove", onPointerMove);
+  canvas.addEventListener("pointerleave", onPointerLeave);
+  canvas.addEventListener("click", onCanvasClick);
+
+  const parts: StageParts = { state, view, live, clips, pools, player, rotation, gestures, idle, talk, dance, applyPose, stopFrames };
   // A new work phase picks a new clip now, not at the next rotation (a gesture playing keeps the stage).
   const stopWatchingPhase = subscribeAgentPhase(() => {
-    if (state.vrm && !gestures.busy()) rotation.recheck();
+    if (state.vrm && !gestures.busy() && !dance.active()) rotation.recheck();
   });
   void loadStage(parts, character);
 
@@ -537,26 +642,49 @@ function mountStage(
         idle.activity();
         player.soundDue();
       }
-      state.pose = { role };
+      state.pose = { ...state.pose, role };
       applyPose();
     },
     say: (text, clip) => {
       idle.activity();
       if (clip === WALK_OFF_CLIP) {
+        dance.stop();
+        setExpression(state.face, "neutral");
         markCharacterLeft();
         gestures.walkOff(clip);
         return;
       }
       if (clip === WALK_BACK_CLIP) {
         if (!gestures.comeBack()) return;
+        setExpression(state.face, "happy");
         player.restart();
         walkIn(gestures, live.current.side);
         if (!gestures.busy()) applyPose();
         return;
       }
+      if (dance.active()) return;
+      const expr = expressionForReply(text, clip);
+      if (expr !== "neutral") setExpression(state.face, expr);
       gestures.say(text, clip);
     },
+    dance: (active) => {
+      state.pose = { ...state.pose, dancing: active };
+      if (active) {
+        idle.activity();
+        gestures.clear();
+        rotation.stop();
+        setExpression(state.face, "happy", 0);
+        if (state.vrm) dance.start();
+      } else {
+        dance.stop();
+        setExpression(state.face, "neutral");
+        applyPose();
+      }
+    },
     dispose: () => {
+      canvas.removeEventListener("pointermove", onPointerMove);
+      canvas.removeEventListener("pointerleave", onPointerLeave);
+      canvas.removeEventListener("click", onCanvasClick);
       stopWatchingPhase();
       disposeStage(parts);
     },
@@ -574,8 +702,9 @@ export default function VrmAvatar(props: VrmAvatarProps) {
   const live = useRef<Live>(props);
   live.current = props;
   const role = clipRole(props.state, props.muted);
-  const poseRef = useRef({ role });
-  poseRef.current = { role };
+  const dancing = Boolean(props.dancing);
+  const poseRef = useRef<{ role: ClipRole; dancing: boolean }>({ role, dancing });
+  poseRef.current = { role, dancing };
 
   useEffect(() => {
     if (!canvas.current) return;
@@ -590,6 +719,10 @@ export default function VrmAvatar(props: VrmAvatarProps) {
   useEffect(() => {
     stage.current?.pose(role);
   }, [role]);
+
+  useEffect(() => {
+    stage.current?.dance(dancing);
+  }, [dancing]);
 
   useEffect(() => {
     if (props.said) stage.current?.say(props.said.text, props.said.clip);

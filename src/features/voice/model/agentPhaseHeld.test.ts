@@ -89,7 +89,7 @@ describe("the phase the character works by", () => {
 describe("the rotation moves on when the phase does", () => {
   const clips: ScoredClip[] = [
     { path: "/c/desk_typing.vrma", motion: 1 },
-    { path: "/c/floor_laptop.vrma", motion: 1 },
+    { path: "/c/laptop_read_stand.vrma", motion: 1 },
   ];
 
   /** A rotation whose pool is the one clip the phase names: one clip, so no timer runs. */
@@ -98,7 +98,7 @@ describe("the rotation moves on when the phase does", () => {
     const rotation = clipRotation({
       clips: () => {
         const phase = agentPhaseHeld();
-        const wanted = phase === "testing" ? "floor_laptop" : phase === "editing" ? "desk_typing" : "";
+        const wanted = phase === "testing" ? "laptop_read_stand" : phase === "editing" ? "desk_typing" : "";
         return clips.filter((clip) => clip.path.includes(wanted) && wanted);
       },
       key: (role) => (role === "thinking" ? (agentPhaseHeld() ?? "") : ""),
@@ -122,7 +122,7 @@ describe("the rotation moves on when the phase does", () => {
     expect(played).toHaveLength(1);
     start("c2", "npm test", "shell");
     rotation.recheck();
-    expect(played).toEqual(["/c/desk_typing.vrma", "/c/floor_laptop.vrma"]);
+    expect(played).toEqual(["/c/desk_typing.vrma", "/c/laptop_read_stand.vrma"]);
     rotation.stop();
   });
 

@@ -108,4 +108,19 @@ describe("the chat box microphone", () => {
       expect.objectContaining({ details: "Couldn't reach the Incord engine for voice: Failed to fetch" }),
     );
   });
+
+  it("offers an Explain work live on/off switch inside the chatbox hands-free menu", async () => {
+    localStorage.clear();
+    engine.up = true;
+    await act(async () => root.render(createElement(VoiceButton, { onText: () => undefined })));
+    const menuBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Hands-free options"]')!;
+    await act(async () => menuBtn.click());
+    const toggle = () => document.body.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Explain work live"]')!;
+    expect(toggle()).not.toBeNull();
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+    await act(async () => toggle().click());
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    expect(localStorage.getItem("watchman.voice.liveNarration")).toBe("false");
+    localStorage.clear();
+  });
 });

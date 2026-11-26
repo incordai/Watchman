@@ -4206,9 +4206,7 @@ function Workspace({
                 notesViewOpen ||
                 automationsViewOpen ||
                 memoryViewOpen ||
-                networkViewOpen ||
-                chatViewOpen ||
-                spaceViewOpen) ? (
+                networkViewOpen) ? (
                 <VoiceHelpBlob
                   pageId={
                     searchViewOpen
@@ -4221,11 +4219,7 @@ function Workspace({
                             ? "automations"
                             : memoryViewOpen
                               ? "memory"
-                              : networkViewOpen
-                                ? "network"
-                                : chatViewOpen
-                                  ? "chat"
-                                  : "spaces"
+                              : "network"
                   }
                   variant="floating"
                 />

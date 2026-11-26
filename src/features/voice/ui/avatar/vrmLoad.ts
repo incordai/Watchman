@@ -12,7 +12,7 @@ import { parseCharacter, parseClip, type LoadedClip } from "./vrmParse";
 export type { LoadedClip } from "./vrmParse";
 
 /** A file's bytes as one whole ArrayBuffer, copied only when the read gave a view into a larger one. */
-async function bytesOf(path: string): Promise<ArrayBuffer> {
+export async function bytesOf(path: string): Promise<ArrayBuffer> {
   const bytes = await readBinaryFile(path);
   return bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
     ? (bytes.buffer as ArrayBuffer)

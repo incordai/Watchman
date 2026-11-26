@@ -27,22 +27,21 @@ import {
 } from "./vrmProps";
 
 describe("the pack's props", () => {
-  it("puts the laptop in her left hand for the standing laptop clips, on her lap on the floor, and the phone in her right hand", () => {
+  it("puts the laptop in her left hand for the standing laptop clips and the phone in her right hand", () => {
     for (const clip of ["laptop_take_out", "laptop_type_stand", "laptop_read_stand", "laptop_think_stand", "laptop_put_away"]) {
       expect(propsForClip(`/r/voice/clips/${clip}.vrma`), clip).toEqual([{ prop: "laptop", mount: "laptopHand" }]);
     }
-    expect(propsForClip("C:\\r\\voice\\clips\\Floor_Laptop.vrma")).toEqual([{ prop: "laptop", mount: "laptopLap" }]);
     expect(propsForClip("/r/phone_scroll.vrma")).toEqual([{ prop: "phone", mount: "phoneHand" }]);
   });
 
   it("shows nothing for a standing clip, a floor clip without the laptop, or with none playing", () => {
-    for (const clip of ["wave_hello", "talk_explain", "floor_hug_knees", "floor_crosslegged"]) expect(propsForClip(`/r/${clip}.vrma`)).toEqual([]);
+    for (const clip of ["wave_hello", "talk_explain", "floor_crosslegged"]) expect(propsForClip(`/r/${clip}.vrma`)).toEqual([]);
     expect(propsForClip(null)).toEqual([]);
   });
 
   it("names only the pack's own clips, and every work loop that holds something has its prop", () => {
     for (const clip of Object.keys(PROPS_FOR)) expect(SCENE_CLIPS.has(clip), clip).toBe(true);
-    for (const clip of ["laptop_type_stand", "laptop_read_stand", "laptop_think_stand", "floor_laptop", "phone_scroll"]) {
+    for (const clip of ["laptop_type_stand", "laptop_read_stand", "laptop_think_stand", "phone_scroll"]) {
       expect(Object.values(WORK_LOOPS)).toContain(clip);
       expect(PROPS_FOR[clip]?.length, clip).toBeGreaterThan(0);
     }
@@ -76,10 +75,10 @@ describe("the laptop coming out and going away", () => {
     expect(laptopBridge("laptop_type_stand", "laptop_put_away")).toBeNull();
   });
 
-  it("counts the floor laptop as on her lap, not in her hand", () => {
-    expect(holdsLaptop("floor_laptop")).toBe(false);
+  it("counts the floor crosslegged pose as holding no laptop in her hand", () => {
+    expect(holdsLaptop("floor_crosslegged")).toBe(false);
     expect(holdsLaptop("laptop_type_stand")).toBe(true);
-    expect(laptopBridge("floor_laptop", "laptop_type_stand")).toBe("laptop_take_out");
+    expect(laptopBridge("floor_crosslegged", "laptop_type_stand")).toBe("laptop_take_out");
   });
 
   it("shows the laptop only once it is out of her back, opening the lid, and hides it once it is behind her again", () => {

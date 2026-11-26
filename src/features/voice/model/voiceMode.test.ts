@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { describe, expect, it } from "vitest";
-import { VOICE_COLOURS, voiceColours, voiceModeView, type VoiceModeInputs } from "./voiceMode";
+import { DANCE_STATUS, VOICE_COLOURS, voiceColours, voiceModeView, type VoiceModeInputs } from "./voiceMode";
 
 const calm: VoiceModeInputs = {
   muted: false,
@@ -29,7 +29,7 @@ describe("voiceModeView", () => {
     expect(voiceModeView({ ...calm, busy: true, speaking: true }).state).toBe("running");
   });
 
-  it("puts a failure and an interruption above everything else", () => {
+  it("puts a failure and an interruption above everything else, and shows dance mode when active", () => {
     expect(voiceModeView({ ...calm, speaking: true, error: "No microphone" })).toEqual({
       state: "blocked",
       status: "Couldn't listen",
@@ -37,6 +37,10 @@ describe("voiceModeView", () => {
     expect(voiceModeView({ ...calm, speaking: true, interrupted: true })).toEqual({
       state: "blocked",
       status: "Stopped",
+    });
+    expect(voiceModeView({ ...calm, dancing: true })).toEqual({
+      state: "running",
+      status: DANCE_STATUS,
     });
   });
 });

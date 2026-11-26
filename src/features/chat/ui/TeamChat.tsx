@@ -44,6 +44,7 @@ export function TeamChat({
   onModelSettingsChange,
   plusMenu,
   plusChip,
+  voiceHelpPageId,
 }: {
   harness: HarnessId;
   model: string;
@@ -52,6 +53,7 @@ export function TeamChat({
   onModelSettingsChange: (settings: Record<string, string>) => void;
   plusMenu?: (close: () => void) => ReactNode;
   plusChip?: ReactNode;
+  voiceHelpPageId?: string | null;
 }) {
   const [messages, setMessages] = useState<TeamMessage[]>([]);
   const [bindings, setBindings] = useState<Bindings | null>(null);
@@ -134,7 +136,7 @@ export function TeamChat({
       {reach && reach !== "team" ? (
         <p className="shrink-0 px-5 pb-1 text-[11.5px] leading-snug text-content/45">{REACH_NOTE[reach]}</p>
       ) : null}
-      <div className="shrink-0 p-1.5 pt-0">
+      <div data-chat-composer className="mx-auto w-full max-w-4xl shrink-0 p-1.5 pt-0">
         <Composer
           compact
           focused={false}
@@ -147,6 +149,7 @@ export function TeamChat({
           hideProjectPicker
           hideBranchPicker
           hideTopBar
+          voiceHelpPageId={voiceHelpPageId}
           placeholder="Message your team…"
           inputAriaLabel="Message your team"
           plusMenu={plusMenu}

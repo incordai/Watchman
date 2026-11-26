@@ -51,6 +51,7 @@ const {
   FILLER_MIN_GAP_MS,
   fillerAllowed,
   playClipSound: playAtItsTime,
+  playTouchSound,
   replyLeadIn,
   resetClipSoundTurns,
   setReplyPending,
@@ -160,7 +161,7 @@ describe("the clip → sound table", () => {
     // floor_hug_knees, and wave and cheer joined the greeting and the success, 25 → 27. The talking
     // gestures and the laptop's one-shots are silent (gestures.ts `SILENT_GESTURES`): no sentence.
     // SPEC CHANGED 2026-11-20 by the owner: his second pack's 22 gesture clips joined the table (27 → 49).
-    expect(Object.keys(CLIP_SOUNDS)).toHaveLength(49);
+    expect(Object.keys(CLIP_SOUNDS)).toHaveLength(46);
     // The owner, 2026-11-07: plain sentences, never a drawn-out sound or a laugh the speech model can't say.
     for (const [clip, sound] of Object.entries(CLIP_SOUNDS)) {
       expect(sound.say.trim(), clip).not.toBe("");
@@ -271,5 +272,31 @@ describe("a reply's gesture sound (the lead-in readAloud.ts waits for)", () => {
     expect(lead?.clip).toBe("nod_yes");
     await lead!.done;
     expect(synthesize).not.toHaveBeenCalled();
+  });
+});
+
+describe("touch reaction sounds", () => {
+  it("speaks a touch reaction when quiet and sounds are on, and stays silent when blocked", async () => {
+    resetAgentActivityForTests();
+    const playing = playTouchSound("Hey, that feels nice.");
+    await settle();
+    expect(h.effects).toHaveLength(1);
+    expect(synthesize).toHaveBeenCalledWith("Hey, that feels nice.", "af_bella");
+    h.effects[0]!.end();
+    await playing;
+
+    h.prefs.clipSounds = false;
+    await playTouchSound("Careful with my hair!");
+    expect(h.effects).toHaveLength(1);
+
+    h.prefs.clipSounds = true;
+    h.speaking = true;
+    await playTouchSound("Careful with my hair!");
+    expect(h.effects).toHaveLength(1);
+
+    h.speaking = false;
+    setOwnerTalking(true);
+    await playTouchSound("Careful with my hair!");
+    expect(h.effects).toHaveLength(1);
   });
 });

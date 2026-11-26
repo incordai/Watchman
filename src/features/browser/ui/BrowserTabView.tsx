@@ -28,7 +28,7 @@ import { reportError } from "../../notifications/model/errorNotices";
 import { frozenLayout, useFrozenPicture } from "../model/frozenPage";
 import { targetFor } from "../model/searchHome";
 import { IncordSearchHome } from "./IncordSearchHome";
-import { rememberBoardLink } from "../../whiteboard/model/boardVoice";
+import { rememberBoardLink, setBoardVisible } from "../../whiteboard/model/boardVoice";
 import {
   AGENT_BROWSER_VIEW_EVENT,
   BROWSER_PICKER_EVENT,
@@ -116,6 +116,11 @@ export function BrowserTabView({
   // A board's tab: its link (with the board's token) is where hands-free's voice goes in Whiteboard mode
   // (whiteboard/model/boardVoice.ts). Any other link is left alone.
   useEffect(() => rememberBoardLink(url), [url]);
+  useEffect(() => {
+    if (!visible || !isBoardLink(url)) return;
+    setBoardVisible(url, true);
+    return () => setBoardVisible(url, false);
+  }, [url, visible]);
 
   const area = useCallback(() => {
     const rect = box.current?.getBoundingClientRect();

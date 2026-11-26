@@ -66,6 +66,7 @@ export function ProxyChat({
   onModelSettingsChange,
   plusMenu,
   plusChip,
+  voiceHelpPageId,
 }: {
   project: string;
   harness: HarnessId;
@@ -76,6 +77,7 @@ export function ProxyChat({
   /** The host's + menu and its chip, when the chat can be switched from its own box. */
   plusMenu?: (close: () => void) => ReactNode;
   plusChip?: ReactNode;
+  voiceHelpPageId?: string | null;
 }) {
   const [posts, setPosts] = useState<FeedPost[]>([]);
   const [cards, setCards] = useState<OwnerCard[]>([]);
@@ -180,7 +182,7 @@ export function ProxyChat({
           ))
         )}
       </div>
-      <div className="shrink-0 p-1.5 pt-0">
+      <div data-chat-composer className="mx-auto w-full max-w-4xl shrink-0 p-1.5 pt-0">
         <Composer
           compact
           focused={false}
@@ -193,6 +195,7 @@ export function ProxyChat({
           hideProjectPicker
           hideBranchPicker
           hideTopBar
+          voiceHelpPageId={voiceHelpPageId}
           placeholder={
             question
               ? "Answer the proxy's question…"

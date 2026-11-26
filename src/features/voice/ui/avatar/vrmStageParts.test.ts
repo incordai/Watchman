@@ -4,7 +4,17 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { describe, expect, it } from "vitest";
-import { newFace, stepBlink, stepMouth } from "./vrmFace";
+import {
+  expressionForClip,
+  expressionForReply,
+  newFace,
+  setExpression,
+  stepBlink,
+  stepExpressions,
+  stepMouth,
+} from "./vrmFace";
+import { newLookAt, stepLookAtValues, targetAngles } from "./vrmLookAt";
+import { canvasPointerNdc } from "./vrmTouch";
 import {
   clearClipPools,
   clipSoundDue,
@@ -30,18 +40,17 @@ describe("the thinking loop by the agent's work", () => {
     scene: [
       { path: "/c/laptop_read_stand.vrma", motion: 1 },
       { path: "/c/laptop_type_stand.vrma", motion: 1 },
-      { path: "/c/floor_laptop.vrma", motion: 1 },
       { path: "/c/phone_scroll.vrma", motion: 1 },
     ],
   };
   const names = (phase: Parameters<typeof rotationPool>[2]) => rotationPool("thinking", pools, phase).map((c) => c.path);
 
-  // SPEC CHANGED 2026-11-19 by the owner (no desk): the laptop is held standing.
-  it("plays the pack loop that fits what is running", () => {
-    expect(names("reading")).toEqual(["/c/laptop_read_stand.vrma"]);
-    expect(names("editing")).toEqual(["/c/laptop_type_stand.vrma"]);
-    expect(names("testing")).toEqual(["/c/floor_laptop.vrma"]);
-    expect(names("web")).toEqual(["/c/phone_scroll.vrma"]);
+  it("puts the fitting loop first and mixes in the working pool", () => {
+    expect(names("reading")[0]).toBe("/c/laptop_read_stand.vrma");
+    expect(names("reading")).toHaveLength(4);
+    expect(names("editing")[0]).toBe("/c/laptop_type_stand.vrma");
+    expect(names("testing")[0]).toBe("/c/laptop_type_stand.vrma");
+    expect(names("web")[0]).toBe("/c/phone_scroll.vrma");
   });
 
   it("keeps the standing thinking clips in turn with no tool out", () => {
@@ -153,13 +162,13 @@ describe("the VRoid clip pools", () => {
   it("keeps the pack's laptop, floor, listening and talking clips out of the general rotation", () => {
     const pools = newClipPools();
     poolLoadedClip(pools, "/c/laptop_type_stand.vrma", 1);
-    poolLoadedClip(pools, "/c/floor_hug_knees.vrma", 1);
+    poolLoadedClip(pools, "/c/floor_crosslegged.vrma", 1);
     poolLoadedClip(pools, "/c/idle_breathe.vrma", 1);
     poolLoadedClip(pools, "/c/stretch_yawn.vrma", 1);
     poolLoadedClip(pools, "/c/talk_base.vrma", 1);
     poolLoadedClip(pools, "/c/talk_explain.vrma", 1);
     poolLoadedClip(pools, "/c/laptop_take_out.vrma", 1);
-    expect(pools.scene.map((c) => c.path)).toEqual(["/c/laptop_type_stand.vrma", "/c/floor_hug_knees.vrma", "/c/laptop_take_out.vrma"]);
+    expect(pools.scene.map((c) => c.path)).toEqual(["/c/laptop_type_stand.vrma", "/c/floor_crosslegged.vrma", "/c/laptop_take_out.vrma"]);
     expect(pools.listen.map((c) => c.path)).toEqual(["/c/idle_breathe.vrma"]);
     // The talking stance loops while she speaks; its gestures play over it, one at a time (vrmGestures.ts).
     expect(pools.talk.map((c) => c.path)).toEqual(["/c/talk_base.vrma"]);
@@ -168,15 +177,25 @@ describe("the VRoid clip pools", () => {
     expect(pools.general).toEqual([]);
   });
 
-  it("with only the shipped clips, the general rotation is empty, so idle and talking play the calm loops", () => {
+  it("with only the shipped clips, the general rotation is empty, so idle and talking rotate mixed idle poses", () => {
     const pools = newClipPools();
     for (const name of ["stretch_yawn", "cheer_jump", "victory", "idle_relaxed", "waiting", "idle_breathe", "laptop_type_stand"]) {
       poolLoadedClip(pools, `/c/${name}.vrma`, 1);
     }
     expect(pools.general).toEqual([]);
-    expect(rotationPool("idle", pools).map((c) => c.path)).toEqual(["/c/idle_relaxed.vrma", "/c/waiting.vrma"]);
-    // Without the talking stance (a character with clips of its own only), talking plays the calm loops.
-    expect(rotationPool("talking", pools).map((c) => c.path)).toEqual(["/c/idle_relaxed.vrma", "/c/waiting.vrma"]);
+    expect(rotationPool("idle", pools).map((c) => c.path)).toEqual([
+      "/c/stretch_yawn.vrma",
+      "/c/idle_relaxed.vrma",
+      "/c/waiting.vrma",
+      "/c/idle_breathe.vrma",
+    ]);
+    // Without the talking stance (a character with clips of its own only), talking mixes idle poses too.
+    expect(rotationPool("talking", pools).map((c) => c.path)).toEqual([
+      "/c/stretch_yawn.vrma",
+      "/c/idle_relaxed.vrma",
+      "/c/waiting.vrma",
+      "/c/idle_breathe.vrma",
+    ]);
   });
 
   it("stands in the talking stance while she speaks, when it has the clip", () => {
@@ -196,7 +215,7 @@ describe("the VRoid clip pools", () => {
     expect(rotationPool("thinking", pools)).toBe(pools.working);
     expect(rotationPool("talking", pools)).toBe(pools.general);
     clearClipPools(pools);
-    expect(pools).toEqual({ general: [], working: [], fallback: [], scene: [], listen: [], talk: [] });
+    expect(pools).toEqual({ general: [], working: [], fallback: [], scene: [], listen: [], talk: [], idle: [], dance: [] });
   });
 
   it("sounds a gesture always, a loop only when due, and never when silenced", () => {
@@ -212,5 +231,85 @@ describe("the VRoid clip pools", () => {
     expect(idleAllowed(true, false, "talking")).toBe(false);
     expect(idleAllowed(true, true, "idle")).toBe(false);
     expect(idleAllowed(false, false, "idle")).toBe(false);
+  });
+});
+
+describe("facial expressions and blink coordination", () => {
+  it("fades expressions in, decays back to neutral after their hold time, and pauses blinks", () => {
+    const face = newFace(() => 0);
+    setExpression(face, "happy", 1000, 100);
+    expect(face.expression).toBe("happy");
+    // Auto-blink pauses while a non-neutral expression is active.
+    expect(stepBlink(face, 5)).toBeNull();
+    expect(face.blinkPhase).toBe(-1);
+
+    const w1 = { ...stepExpressions(face, 200) };
+    expect(w1.happy).toBeGreaterThan(0);
+    expect(w1.angry).toBe(0);
+
+    // After duration expires, expression returns to neutral and weights ease down.
+    const w2 = stepExpressions(face, 1200);
+    expect(face.expression).toBe("neutral");
+    expect(w2.happy).toBeLessThan(w1.happy);
+  });
+
+  it("defers a new expression while mid-blink until the eyes reopen", () => {
+    const face = newFace(() => 0);
+    // Trigger blink closure.
+    stepBlink(face, 2);
+    expect(face.blinkPhase).toBe(0);
+    setExpression(face, "surprised", 2000, 500);
+    expect(face.expression).toBe("neutral");
+    expect(face.pendingExpression?.preset).toBe("surprised");
+
+    // Finish the blink.
+    stepBlink(face, 0.25);
+    expect(face.blinkPhase).toBe(-1);
+    expect(face.expression).toBe("surprised");
+    expect(face.pendingExpression).toBeNull();
+  });
+
+  it("scales mouth opening slightly while an emotion expression is active", () => {
+    const neutral = newFace(() => 0);
+    const happy = newFace(() => 0);
+    setExpression(happy, "happy", 2000, 1000);
+    const mNeutral = stepMouth(neutral, true, () => 1, 1000);
+    const mHappy = stepMouth(happy, true, () => 1, 1000);
+    expect(mHappy).toBeCloseTo(mNeutral * 0.55);
+  });
+
+  it("maps clips and reply words to matching VRM facial expressions", () => {
+    expect(expressionForClip("/clips/happy_pose.vrma")).toBe("happy");
+    expect(expressionForClip("shake_no")).toBe("angry");
+    expect(expressionForClip("asking_for_forgiveness")).toBe("sad");
+    expect(expressionForClip("relax_pose")).toBe("relaxed");
+    expect(expressionForReply("Done, all tests pass!")).toBe("happy");
+    expect(expressionForReply("Sorry, I made a mistake.")).toBe("sad");
+    expect(expressionForReply("Whoa, that is astonishing!")).toBe("surprised");
+  });
+});
+
+describe("smooth LookAt and touch NDC helpers", () => {
+  it("tracks pointer offsets smoothly within bounds and resets when disabled", () => {
+    const lookAt = newLookAt();
+    lookAt.pointerActive = true;
+    lookAt.pointerX = 2; // clamped to 1
+    lookAt.pointerY = -0.5;
+    expect(targetAngles(lookAt)).toEqual({ yaw: 22, pitch: -7 });
+
+    const step1 = stepLookAtValues(lookAt, 0.05, true, () => 0.5);
+    expect(step1.eyeYawDeg).toBeGreaterThan(0);
+    expect(step1.headYawRad).toBeGreaterThan(0);
+
+    const disabled = stepLookAtValues(lookAt, 0.5, false, () => 0.5);
+    expect(Math.abs(disabled.eyeYawDeg)).toBeLessThan(Math.abs(step1.eyeYawDeg));
+  });
+
+  it("converts canvas client coordinates to Three.js normalized device coordinates", () => {
+    const canvas = { getBoundingClientRect: () => ({ left: 100, top: 50, width: 200, height: 400 }) };
+    expect(canvasPointerNdc(canvas, 200, 250)).toEqual({ x: 0, y: 0 });
+    expect(canvasPointerNdc(canvas, 100, 50)).toEqual({ x: -1, y: 1 });
+    expect(canvasPointerNdc(canvas, 300, 450)).toEqual({ x: 1, y: -1 });
+    expect(canvasPointerNdc({ getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0 }) }, 0, 0)).toBeNull();
   });
 });

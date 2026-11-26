@@ -50,12 +50,58 @@ export const WORK_LOOPS: Partial<Record<WorkPhase, string>> = {
   editing: "laptop_type_stand",
   helper: "floor_crosslegged",
   shipping: "laptop_type_stand",
-  testing: "floor_laptop",
-  command: "floor_laptop",
-  queued: "floor_hug_knees",
-  background: "floor_lying_kick",
-  compacting: "floor_side_sit",
+  testing: "laptop_type_stand",
+  command: "laptop_think_stand",
+  queued: "floor_crosslegged",
+  background: "laptop_think_stand",
+  compacting: "laptop_read_stand",
 };
+
+/**
+ * Large mixed pool played while the agent works/codes so she uses dozens of
+ * varied work, thinking, prop and standing poses instead of repeating 2-3 clips.
+ */
+export const WORK_MIX_CLIPS: readonly string[] = [
+  "laptop_type_stand",
+  "laptop_read_stand",
+  "laptop_think_stand",
+  "phone_scroll",
+  "floor_crosslegged",
+  "thinking",
+  "thinking_left_hand",
+  "thinking_casualty_pose",
+  "thinking_deep_pose",
+  "thinking_what_to_tell_pose",
+  "asking_you_your_decision",
+  "bored",
+  "bragging",
+  "cheer",
+  "clap",
+  "finger_shot",
+  "happy_pose",
+  "nod_yes",
+  "posing",
+  "posing_cute",
+  "posing_for_attention",
+  "relax_pose",
+  "replying_with_ok",
+  "showing_affection",
+  "shrug",
+  "sitting_down_showing_affection",
+  "sitting_on_floor_looking_at_you",
+  "stretch_yawn",
+  "talk_count",
+  "talk_explain",
+  "talk_open_palms",
+  "talk_pace",
+  "talk_point",
+  "talk_shrug",
+  "talk_think",
+  "victory_with_one_hand",
+  "waiting",
+  "wating_for_reply",
+];
+export const WORK_MIX_SET: ReadonlySet<string> = new Set(WORK_MIX_CLIPS);
 
 /** The least time between two gestures of ordinary work. */
 export const WORK_GESTURE_GAP_MS = 25_000;

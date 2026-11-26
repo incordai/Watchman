@@ -6,8 +6,10 @@
 import type { ClipRole, ScoredClip } from "../../model/avatar";
 import type { WorkPhase } from "../../model/agentActivity";
 import {
+  DANCE_CLIP_SET,
   FALLBACK_LOOPS,
   GESTURE_CLIPS,
+  IDLE_POSE_SET,
   LISTEN_CLIP,
   MOMENT_CLIPS,
   SCENE_CLIPS,
@@ -15,7 +17,7 @@ import {
   TALK_LOOP,
   clipsByName,
 } from "../../model/gestures";
-import { WORK_CLIPS, WORK_LOOPS } from "../../model/workGestures";
+import { WORK_CLIPS, WORK_LOOPS, WORK_MIX_SET } from "../../model/workGestures";
 
 /**
  * Clips a moment of the agent's work plays once (workGestures.ts `WORK_CLIPS`: the cheer, the
@@ -41,6 +43,10 @@ export type ClipPools = {
   listen: ScoredClip[];
   /** The loop while she speaks (gestures.ts `TALK_LOOP`), the talking gestures played over it. */
   talk: ScoredClip[];
+  /** Calm, relaxed, waiting and posing stances rotated between animations. */
+  idle: ScoredClip[];
+  /** Shipped and custom dance routines used during dance mode. */
+  dance: ScoredClip[];
 };
 
 /**
@@ -48,7 +54,7 @@ export type ClipPools = {
  * Called by `mountStage` (VrmAvatar.tsx); calls nothing.
  */
 export function newClipPools(): ClipPools {
-  return { general: [], working: [], fallback: [], scene: [], listen: [], talk: [] };
+  return { general: [], working: [], fallback: [], scene: [], listen: [], talk: [], idle: [], dance: [] };
 }
 
 /**
@@ -59,7 +65,11 @@ export function newClipPools(): ClipPools {
 export function poolLoadedClip(pools: ClipPools, path: string, motion: number) {
   const name = clipsByName([path]).keys().next().value ?? "";
   const clip = { path, motion };
-  if (MOMENT_CLIPS.working.includes(name)) pools.working.push(clip);
+  if ((WORK_MIX_SET.has(name) || MOMENT_CLIPS.working.includes(name)) && !pools.working.some((c) => c.path === path)) {
+    pools.working.push(clip);
+  }
+  if (IDLE_POSE_SET.has(name) && !pools.idle.some((c) => c.path === path)) pools.idle.push(clip);
+  if (DANCE_CLIP_SET.has(name) && !pools.dance.some((c) => c.path === path)) pools.dance.push(clip);
   if (FALLBACK_LOOPS.includes(name)) pools.fallback.push(clip);
   if (SCENE_CLIPS.has(name)) pools.scene.push(clip);
   if (name === LISTEN_CLIP) pools.listen.push(clip);
@@ -68,30 +78,48 @@ export function poolLoadedClip(pools: ClipPools, path: string, motion: number) {
     GESTURE_CLIPS.has(name) ||
     SILENT_GESTURES.has(name) ||
     SCENE_CLIPS.has(name) ||
+    DANCE_CLIP_SET.has(name) ||
+    IDLE_POSE_SET.has(name) ||
     name === LISTEN_CLIP ||
     name === TALK_LOOP ||
-    WORK_MOMENT_CLIPS.has(name);
+    WORK_MOMENT_CLIPS.has(name) ||
+    WORK_MIX_SET.has(name);
   if (!hasItsOwnTime) pools.general.push(clip);
 }
 
 /**
- * What the rotation plays from now. While it works: the pack loop that fits what
- * the agent is doing (workGestures.ts `WORK_LOOPS`: at the desk typing while it
- * edits, the laptop on the floor while tests run, the phone on the web), else the
- * standing thinking clips. While the owner speaks: the listening loop. Otherwise
- * the owner's general clips, else the calm fallbacks.
- * Called by the rotation in `mountStage` (VrmAvatar.tsx); calls nothing.
+ * What the rotation plays from now. While it works: the full mixed coding pool
+ * (putting any matching work-phase clip first so a tool transition still fits,
+ * while rotating across dozens of animations rather than 1-3).
  */
 export function rotationPool(role: ClipRole, pools: ClipPools, phase: WorkPhase | null = null): ScoredClip[] {
   if (role === "thinking") {
     const fits = phase ? WORK_LOOPS[phase] : undefined;
-    const fitting = fits ? pools.scene.filter((clip) => clipsByName([clip.path]).has(fits)) : [];
-    if (fitting.length) return fitting;
-    if (pools.working.length) return pools.working;
+    const preferred = fits
+      ? [...pools.scene, ...pools.working].filter(
+          (clip, idx, arr) =>
+            clipsByName([clip.path]).has(fits) && arr.findIndex((c) => c.path === clip.path) === idx,
+        )
+      : [];
+    if (!preferred.length && pools.working.length) return pools.working;
+    const rest = pools.working.filter((clip) => !preferred.some((p) => p.path === clip.path));
+    const combined = [...preferred, ...rest];
+    if (combined.length) return combined;
   }
   if (role === "listening" && pools.listen.length) return pools.listen;
   if (role === "talking" && pools.talk.length) return pools.talk;
-  return pools.general.length ? pools.general : pools.fallback;
+  if (pools.general.length) return pools.general;
+  return pools.idle.length ? pools.idle : pools.fallback;
+}
+
+/** All relaxed, waiting and posing clips available to alternate between animations. */
+export function idlePosePool(pools: ClipPools): ScoredClip[] {
+  return pools.idle.length ? pools.idle : pools.fallback;
+}
+
+/** Dance animations available for dance mode. */
+export function dancePool(pools: ClipPools): ScoredClip[] {
+  return pools.dance;
 }
 
 /**

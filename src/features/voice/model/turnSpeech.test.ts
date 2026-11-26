@@ -31,7 +31,8 @@ vi.mock("./voicePreferences", () => ({
   loadVoicePreferences: () => ({ readAloud: false, speechVoice: "", language: "", voiceSource: "engine", engineVoice: "" }),
 }));
 
-const { readApprovalAloud, setReplyLeadIn, setVoiceModeOpen } = await import("./readAloud");
+const { readApprovalAloud, readReplyAloud, setReplyLeadIn, setVoiceModeOpen } = await import("./readAloud");
+const { setWhiteboardSpeechOnly } = await import("./notificationSpeech");
 const { replyLeadIn } = await import("./clipSounds");
 const { afterClip } = await import("./gestures");
 const {
@@ -67,6 +68,7 @@ beforeEach(() => {
   beginTurnSpeech("s1");
 });
 afterEach(() => {
+  setWhiteboardSpeechOnly(false);
   setVoiceModeOpen(false);
 });
 
@@ -282,5 +284,22 @@ describe("approvals by voice", () => {
     observeTurnEvent("s1", { type: "approval.resolved", requestId: 7, decision: "allow" });
     expect(answerApprovalByVoice("allow")).toBe(false);
     expect(respond).not.toHaveBeenCalled();
+  });
+});
+
+describe("whiteboard speech-only mode", () => {
+  it("keeps chat and coding replies silent while active and resumes once cleared", async () => {
+    setWhiteboardSpeechOnly(true);
+    observeTurnEvent("s1", delta("Coding update one. Coding update two. "));
+    expect(finishTurnSpeech("s1", "Coding update one. Coding update two. Done.")).toBe(true);
+    await readReplyAloud({ reply: "Whole reply that should stay quiet on the board.", harness: "claude", cwd: "/tmp", sessionId: "s1" });
+    await settle();
+    expect(spoken).toEqual([]);
+
+    setWhiteboardSpeechOnly(false);
+    beginTurnSpeech("s1");
+    observeTurnEvent("s1", delta("Back to normal chat. "));
+    await settle();
+    expect(spoken).toEqual(["Back to normal chat."]);
   });
 });

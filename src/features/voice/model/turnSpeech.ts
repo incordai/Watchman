@@ -7,12 +7,13 @@ import type { HarnessEvent } from "../../../integrations/harness/core/types";
 import { forgetApproval, resetVoiceDecisionsForTests } from "./voiceDecisions";
 import { announceWorkMoment, noteAgentEvent } from "./agentActivity";
 import { VERY_LONG_WORK_MS } from "./workGestures";
-import { isVoiceModeOpen, voiceModeSessionId } from "./notificationSpeech";
+import { isVoiceModeOpen, isWhiteboardSpeechOnly, voiceModeSessionId } from "./notificationSpeech";
 import { sayInOrder } from "./readAloud";
 import { SentenceStream } from "./sentenceStream";
 import { speechInterrupts, stopSpeaking } from "./speech";
 import { SPEECH_RANK, speechQueue } from "./speechQueue";
 import { speakableText, sentences } from "./speakable";
+import { workNarrator, type NarrationTurnContext } from "./workNarration";
 
 /*
  * Voice mode says the agent's prose as it is written (the owner: "any complete
@@ -85,7 +86,10 @@ export function setChatMode(on: boolean) {
   if (on === chatMode) return;
   chatMode = on;
   for (const stream of streams.values()) stream.interrupts = speechInterrupts();
-  if (!on) {
+  if (on) {
+    const active = voiceModeSessionId();
+    if (active) workNarrator.endTurn(active);
+  } else {
     const waiting = held;
     held = [];
     for (const words of waiting) void speechQueue.say(SPEECH_RANK.main, words);
@@ -94,6 +98,7 @@ export function setChatMode(on: boolean) {
 }
 
 function deliver(stream: TurnStream, words: string[]) {
+  if (isWhiteboardSpeechOnly()) return;
   for (const sentence of words) {
     if (chatMode) {
       held.push(sentence);
@@ -134,6 +139,7 @@ export function observeTurnEvent(sessionId: string, event: HarnessEvent) {
   if (event.type === "approval.resolved") forgetApproval(sessionId, event.requestId);
   if (!isVoiceSession(sessionId)) return;
   noteAgentEvent(event);
+  if (!chatMode) workNarrator.observeEvent(sessionId, event);
   if (event.type === "message.delta") {
     feed(streamFor(sessionId), event.text);
     return;
@@ -154,12 +160,13 @@ export type TurnClock = { at: number };
  * closing line gives way too, waiting or being said: "the work is done" is no
  * longer true, and its end would send the character away from this turn.
  */
-export function beginTurnSpeech(sessionId: string): TurnClock {
+export function beginTurnSpeech(sessionId: string, context?: NarrationTurnContext): TurnClock {
   if (closing?.sessionId === sessionId) {
     closing = null;
     stopSpeaking();
   }
   streams.delete(sessionId);
+  workNarrator.beginTurn(sessionId, context);
   const clock = { at: Date.now() };
   turnStarted.set(sessionId, clock);
   return clock;
@@ -240,7 +247,7 @@ export function sayWorkDone(
   if (started === undefined || !isVoiceSession(sessionId)) return;
   if (!ok) announceWorkMoment("turn_failed");
   const turnMs = now - started.at;
-  if (!wakeCanBeHeard || !workDoneDue({ ok, turnMs, chat: chatMode, reply, waitsOnOwner })) return;
+  if (!wakeCanBeHeard || isWhiteboardSpeechOnly() || !workDoneDue({ ok, turnMs, chat: chatMode, reply, waitsOnOwner })) return;
   announceWorkMoment(turnMs >= VERY_LONG_WORK_MS ? "very_long_work_done" : "long_work_done");
   announceWorkMoment("signing_off");
   const interrupts = speechInterrupts();
@@ -258,6 +265,7 @@ export function sayWorkDone(
 export function cancelTurnSpeech(sessionId: string) {
   streams.delete(sessionId);
   turnStarted.delete(sessionId);
+  workNarrator.endTurn(sessionId);
   if (isVoiceSession(sessionId)) stopSpeaking();
 }
 
@@ -272,7 +280,9 @@ export const AGENT_FINISHED_LINE = "The agent has finished its turn. Say work mo
 export function finishTurnSpeech(sessionId: string, reply: string): boolean {
   const stream = streams.get(sessionId);
   streams.delete(sessionId);
+  workNarrator.endTurn(sessionId);
   if (!isVoiceSession(sessionId)) return false;
+  if (isWhiteboardSpeechOnly()) return true;
   if (chatMode) {
     if (stream?.heard) endMessage(stream);
     else held.push(...sentences(speakableText(reply)));
@@ -309,6 +319,7 @@ export function finishChatSpeech(): boolean {
   const stream = streams.get(CHAT_PAGE);
   streams.delete(CHAT_PAGE);
   chatSeen = "";
+  if (isWhiteboardSpeechOnly()) return onChatPage() || Boolean(stream);
   if (!onChatPage() || !stream?.heard) return false;
   endMessage(stream);
   return true;
@@ -382,5 +393,6 @@ export function resetTurnSpeechForTests() {
   held = [];
   chatMode = false;
   chatSeen = "";
+  workNarrator.resetForTests();
   resetVoiceDecisionsForTests();
 }

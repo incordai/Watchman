@@ -96,4 +96,66 @@ describe("hands-free's voice on the board", () => {
     await vi.advanceTimersByTimeAsync(800);
     expect(fake.posted).toEqual([]);
   });
+
+  it("keeps the character present on a visible board, silences chat speech, and speaks written board items", async () => {
+    let contextChange = () => {};
+    let open = false;
+    let visible = false;
+    let wbOn = false;
+    const speechOnlyCalls: boolean[] = [];
+    const boardSpoken: string[] = [];
+    const posted: Record<string, unknown>[] = [];
+    const fake = fakeDeps({
+      voiceOpen: () => open,
+      whiteboardOn: () => wbOn,
+      boardVisible: () => visible,
+      readAloud: () => true,
+      subscribeContext: (listener) => {
+        contextChange = listener;
+        return () => {
+          contextChange = () => {};
+        };
+      },
+      setSpeechOnly: (on) => speechOnlyCalls.push(on),
+      speakBoardText: (text) => boardSpoken.push(text),
+      fetch: vi.fn(async (url: string, init: RequestInit) => {
+        if ((init.method ?? "GET").toUpperCase() === "POST") {
+          posted.push(JSON.parse(String(init.body)));
+          return new Response("{}", { status: 200 });
+        }
+        if (!url.includes("since=")) {
+          return new Response(JSON.stringify({ seq: 0, items: [] }), { status: 200 });
+        }
+        if (url.includes("since=0")) {
+          return new Response(JSON.stringify({ seq: 1, items: [{ seq: 1, text: "Pythagorean theorem" }] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ seq: 1, items: [] }), { status: 200 });
+      }),
+    });
+
+    const stop = startBoardVoice(fake.deps);
+    open = true;
+    visible = true;
+    wbOn = true;
+    contextChange();
+    await vi.advanceTimersByTimeAsync(400);
+
+    expect(speechOnlyCalls.at(-1)).toBe(true);
+    expect(posted.some((body) => body.speaking === false && body.present === true)).toBe(true);
+    expect(boardSpoken).toEqual(["Pythagorean theorem"]);
+
+    open = false;
+    visible = false;
+    wbOn = false;
+    contextChange();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(speechOnlyCalls.at(-1)).toBe(false);
+    // The board's speech is no longer asked for once the board is left: no read of /speech after that.
+    const speechReads = () =>
+      vi.mocked(fake.deps.fetch).mock.calls.filter(([url, init]) => String(url).includes("/speech") && (init?.method ?? "GET") === "GET").length;
+    const readsWhenLeft = speechReads();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(speechReads()).toBe(readsWhenLeft);
+    stop();
+  });
 });

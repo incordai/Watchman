@@ -96,9 +96,14 @@ export function useWhiteboardMode(key: ChatKey | null): boolean {
  * session: voice/model/notificationSpeech.ts). Set by chat/ui/ChatPage.tsx.
  */
 let shownPageChat: ChatKey | null = null;
+let newChatWhiteboardActive = false;
 export function setShownPageChat(key: ChatKey | null): void {
   shownPageChat = key;
 }
+export function setNewChatWhiteboardActive(on: boolean): void {
+  newChatWhiteboardActive = on;
+}
+export const isNewChatWhiteboardActive = (): boolean => newChatWhiteboardActive;
 
 /** The chat voice mode speaks for: the session it was opened from, else the Chat page's chat shown. */
 export function voiceChat(voiceSession: string | null): ChatKey | null {

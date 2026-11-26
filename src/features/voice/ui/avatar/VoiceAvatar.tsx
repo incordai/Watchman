@@ -19,7 +19,7 @@ import {
   type VoiceSources,
 } from "../../model/avatar";
 import { useBundledVoice, useBundledVoiceLookup } from "../../model/bundledVoice";
-import { playClipSound, stopClipSound } from "../../model/clipSounds";
+import { playClipSound, playTouchSound, stopClipSound } from "../../model/clipSounds";
 import type { WorkState } from "../blob/WorkBlob";
 import type { Said, Side } from "../../model/gestures";
 
@@ -110,6 +110,7 @@ export function VoiceAvatar({
   state,
   muted,
   speaking,
+  dancing = false,
   level,
   said,
   side,
@@ -125,6 +126,8 @@ export function VoiceAvatar({
   state: WorkState;
   muted: boolean;
   speaking: boolean;
+  /** Dance entertainment mode: cycle dance clips synced with music. */
+  dancing?: boolean;
   /** The reply's voice level, 0..1, for the mouth. */
   level: () => number;
   /** The reply last spoken, by id: the character gestures by its words (model/gestures.ts). */
@@ -158,10 +161,12 @@ export function VoiceAvatar({
           state={state}
           muted={muted}
           speaking={speaking}
+          dancing={dancing}
           level={level}
           said={said}
           side={side}
           onClipStart={sounds ? (clip) => void playClipSound(clip) : undefined}
+          onTouchReact={sounds ? (_area, reaction) => void playTouchSound(reaction.say) : undefined}
           onReady={() => setReadyFor(character)}
           onError={(cause) => {
             setFailed(character);

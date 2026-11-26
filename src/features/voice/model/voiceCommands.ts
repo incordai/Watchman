@@ -9,7 +9,7 @@
  * Add a phrase here and `VoiceButton.tsx` acts on it.
  */
 
-export type VoiceCommand = "sleep" | "wake" | "stop" | "start" | "quiet" | "approve" | "deny" | "chat" | "work" | "end" | "bye";
+export type VoiceCommand = "sleep" | "wake" | "stop" | "start" | "quiet" | "approve" | "deny" | "chat" | "work" | "dance" | "end" | "bye";
 
 // Short words first, several per action (the owner, 2026-11-11: "turn off, turn on, that is
 // sufficient" and "add more words per action, not one"). Approve and deny stay few and exact:
@@ -24,6 +24,7 @@ const PHRASES: Record<VoiceCommand, readonly string[]> = {
   deny: ["deny", "deny it", "reject", "reject it", "dismiss", "dont allow", "do not allow"],
   chat: ["chat mode", "personal mode", "talk mode", "side chat"],
   work: ["work mode", "back to work", "code mode", "coding mode"],
+  dance: ["dance entertainment", "start dance entertainment", "dance mode", "start dancing", "lets dance", "let's dance", "dance for me", "dance"],
   end: ["turn off", "end voice mode", "turn off voice mode", "voice off", "exit voice", "close voice"],
   bye: ["bye", "bye bye", "goodbye", "good bye", "bye for now", "see you", "see you later"],
 };
@@ -41,6 +42,7 @@ const WHAT_IT_DOES: Record<VoiceCommand, string> = {
   wake: "Brings the character back.",
   chat: "Your words go to the /btw side thread while the agent keeps working.",
   work: "Your words go to the agent again.",
+  dance: "Starts dancing with music (say “stop” to finish).",
   approve: "Allows what the agent is asking approval for.",
   deny: "Refuses it.",
   bye: "The character walks off and the mic closes. Tap the mic to come back.",
@@ -220,4 +222,4 @@ export function commandKeepWords(personal: PersonalPhrases = {}): string[] {
 }
 
 /** The word hint for a command-only phrase (`prompt` on the engine's transcribe route, as dictation.ts `SEND_PROMPT`). */
-export const COMMAND_PROMPT = "Start. Stop. Sleep. Wake. Quiet. Goodbye.";
+export const COMMAND_PROMPT = "Start. Stop. Sleep. Wake. Quiet. Dance. Goodbye.";

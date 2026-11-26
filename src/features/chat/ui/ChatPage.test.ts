@@ -322,4 +322,17 @@ describe("the chat page in its window", () => {
     expect(tabs.at(-1)?.textContent).toBe("New chat");
     expect(tabs.at(-1)?.getAttribute("aria-selected")).toBe("true");
   });
+
+  it("embeds the voice help blob inside the chat input box sized to match the session composer", async () => {
+    act(() => root.render(createElement(ChatView, { besideRail: true, onClose: () => {} })));
+    await settle();
+    const dock = host.querySelector<HTMLElement>("[data-chat-composer]")!;
+    expect(dock).not.toBeNull();
+    expect(dock.className).toContain("max-w-4xl");
+    const box = dock.querySelector<HTMLElement>("[data-composer-box]")!;
+    expect(box).not.toBeNull();
+    const orb = box.querySelector<HTMLElement>('[data-voice-help-blob="composer"][data-voice-help-page="chat"]');
+    expect(orb).not.toBeNull();
+    expect(orb?.classList.contains("vh-orb-composer")).toBe(true);
+  });
 });

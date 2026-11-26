@@ -29,7 +29,17 @@ test("a row missing its licence or source does not count", () => {
 test("every sound the app ships has its LICENSES row, and a resources glob that bundles it", () => {
   const shipped = readdirSync(join(VOICE, "sounds"));
   assert.deepEqual(judgeSounds(shipped, LICENCES).refused, []);
-  assert.deepEqual(shipped.sort(), ["giggle-female.mp3", "laugh-girl.mp3", "laugh-sweet.mp3"]);
+  assert.deepEqual(shipped.sort(), [
+    "Watchman-full-1.mp3",
+    "Watchman-full-2.mp3",
+    "Watchman-full-3.mp3",
+    "Watchman-full-4.mp3",
+    "Watchman-short-2.mp3",
+    "Watchman-short.mp3",
+    "giggle-female.mp3",
+    "laugh-girl.mp3",
+    "laugh-sweet.mp3",
+  ]);
   const conf = JSON.parse(readFileSync(fileURLToPath(new URL("../src-tauri/tauri.conf.json", import.meta.url)), "utf8"));
   for (const name of shipped) {
     const ext = name.split(".").pop();

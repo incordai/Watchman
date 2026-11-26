@@ -101,7 +101,7 @@ describe("what the board is sent", () => {
   it("names at most the clips the board takes", async () => {
     const fetch = vi.fn(async () => new Response("{}", { status: 200 }));
     const voice = createBoardVoice({ fetch });
-    const clips = Array.from({ length: 120 }, (_, i) => `/c/${i}.vrma`);
+    const clips = Array.from({ length: BOARD_CLIPS_MAX + 5 }, (_, i) => `/c/${i}.vrma`);
     await voice.update(BOARD, { speaking: true, text: "Hi.", name: "Rin", picture: "", files: { character: "/c/rin.vrm", clips } });
     const body = JSON.parse(String((fetch.mock.calls[0] as unknown as [string, RequestInit])[1].body));
     expect(body.clips).toHaveLength(BOARD_CLIPS_MAX);

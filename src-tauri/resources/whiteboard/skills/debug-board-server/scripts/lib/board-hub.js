@@ -77,6 +77,36 @@ function createBoardHub({
   // Watchman Whiteboard: what Watchman's voice is saying (setVoice, lib/board-voice.js); the picture is kept for the
   // sentences that come without it.
   let voice = Object.freeze({ speaking: false, text: "", name: "", picture: null, model: null });
+  // Watchman Whiteboard: lines written onto the board (job.say or text elements), polled by Watchman.
+  const MAX_BOARD_SPEECH = 50;
+  let nextSpeechSeq = 1;
+  const boardSpeech = [];
+  function recordBoardSpeech(lines) {
+    for (const raw of lines) {
+      if (typeof raw !== "string") continue;
+      const text = raw.trim();
+      if (!text) continue;
+      boardSpeech.push({ seq: nextSpeechSeq++, text });
+      if (boardSpeech.length > MAX_BOARD_SPEECH) boardSpeech.shift();
+    }
+  }
+  function extractWrittenText(changed) {
+    const out = [];
+    const seen = new Set();
+    for (const element of changed || []) {
+      if (!element || element.isDeleted || element.type !== "text" || typeof element.text !== "string") continue;
+      const text = element.text.trim();
+      if (!text || seen.has(text)) continue;
+      seen.add(text);
+      out.push(text);
+    }
+    return out;
+  }
+  function boardSpeechSince(since) {
+    const seq = nextSpeechSeq - 1;
+    if (since === null || since === undefined) return { seq, items: [] };
+    return { seq, items: boardSpeech.filter((item) => item.seq > since) };
+  }
   // What the Send button shows on every page (FR-071, FR-074).
   let inbox = Object.freeze({ unsent: 0, autoSend: false });
 
@@ -174,6 +204,10 @@ function createBoardHub({
     current.pageId = pageId;
     current.tried.add(pageId);
     const payload = jobPayload(current);
+    if (Array.isArray(current.say) && current.say.length > 0) {
+      recordBoardSpeech(current.say);
+      current.speechRecorded = true;
+    }
     const timeoutMs = timeoutOf(current);
     current.timer = clock.setTimeout(() => timeOut(payload.jobId), timeoutMs);
     sendTo(pageId, "job", payload);
@@ -389,6 +423,7 @@ function createBoardHub({
     if (applied.changed.length > 0) {
       broadcast("elements", { elements: applied.changed }, pageId);
       onBoardChanged(applied.changed);
+      if (!job.speechRecorded) recordBoardSpeech(extractWrittenText(applied.changed));
     }
     if (IMAGE_KINDS.includes(job.kind) && Array.isArray(reply.files) && reply.files.length > 0) receiveFiles(pageId, reply.files);
     if (applied.result.opId !== null) {
@@ -438,6 +473,7 @@ function createBoardHub({
       onBoardChanged(changed);
     }
     onAnswerWritten(written);
+    recordBoardSpeech(Array.isArray(current.say) && current.say.length > 0 ? current.say : [current.text]);
     const result = { jobId: current.id, ids: written.map((element) => element.id), x: current.point.x, y: current.point.y };
     // The Agent asked for a place that an Item covers, so the Answer went lower (FR-120).
     if (current.at) {
@@ -494,10 +530,12 @@ function createBoardHub({
   // @purity non-pure
   function setVoice(next) {
     // The character's model ({ id, clips }, board-voice.js voiceModel) is kept for the next sentences, as the picture.
-    voice = Object.freeze({
+    const updated = {
       speaking: next.speaking, text: next.text, name: next.name, picture: next.picture !== undefined ? next.picture : voice.picture,
       model: next.model !== undefined ? next.model : voice.model,
-    });
+    };
+    if (next.present === true) updated.present = true;
+    voice = Object.freeze(updated);
     broadcast("voice", voice);
   }
 
@@ -527,6 +565,7 @@ function createBoardHub({
     finishJob,
     setSignal,
     setVoice,
+    boardSpeechSince,
     setIdleWarning,
     setLibrary,
     boardCleared,

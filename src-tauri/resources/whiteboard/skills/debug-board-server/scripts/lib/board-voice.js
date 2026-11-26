@@ -25,9 +25,9 @@ const VOICE_ORIGINS = Object.freeze(["tauri://localhost", "http://tauri.localhos
 const VOICE_LIMITS = Object.freeze({ text: 400, name: 40, pictureChars: 700000 });
 const NAME_PATTERN = /^[\p{L}\p{N} ._'-]*$/u;
 const PICTURE_PATTERN = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
-// The character's files: how many clips at most (voice mode's own 40 and the 35 Watchman ships), the longest path,
+// The character's files: how many clips at most (voice mode's own 40 and the 85 Watchman ships), the longest path,
 // and the largest file served, in bytes (the shipped character is 13 MB; downloaded ones run to about 30 MB).
-const VOICE_FILE_LIMITS = Object.freeze({ clips: 80, pathChars: 4096, character: 256 * 1024 * 1024, clip: 32 * 1024 * 1024 });
+const VOICE_FILE_LIMITS = Object.freeze({ clips: 120, pathChars: 4096, character: 256 * 1024 * 1024, clip: 32 * 1024 * 1024 });
 
 // `value` when it is an absolute path on this computer ending in `extension`, else null.
 // @purity pure
@@ -48,14 +48,14 @@ function voiceOrigin(origin) {
 function corsHeaders(origin) {
   return {
     "access-control-allow-origin": origin,
-    "access-control-allow-methods": "POST",
+    "access-control-allow-methods": "GET, POST",
     "access-control-allow-headers": "content-type, x-board-token",
     "access-control-max-age": "600",
     vary: "Origin",
   };
 }
 
-// The voice as the page draws it: { speaking, text, name, picture? }. Throws InvalidVoice (400).
+// The voice as the page draws it: { speaking, text, name, picture?, present? }. Throws InvalidVoice (400).
 // @purity pure
 function checkVoice(body) {
   const invalid = (message) => new AppError("InvalidVoice", 400, message);
@@ -64,6 +64,7 @@ function checkVoice(body) {
   const name = body.name === undefined ? "" : body.name;
   if (typeof name !== "string" || name.length > VOICE_LIMITS.name || !NAME_PATTERN.test(name)) throw invalid("name must be a short plain name");
   const voice = { speaking: body.speaking, text, name };
+  if (body.present === true) voice.present = true;
   if (body.picture !== undefined) {
     const picture = body.picture;
     if (typeof picture !== "string" || picture.length > VOICE_LIMITS.pictureChars || !PICTURE_PATTERN.test(picture)) {

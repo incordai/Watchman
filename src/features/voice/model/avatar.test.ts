@@ -413,3 +413,63 @@ function dir(path: string): FsEntry {
 function file(path: string): FsEntry {
   return { name: path.split("/").pop()!, path, isDir: false, ignored: false };
 }
+
+describe("alternating idle poses and full pool mixing", () => {
+  it("alternates every work animation with a different idle pose and visits all clips before repeating", () => {
+    vi.useFakeTimers();
+    const works: ScoredClip[] = [
+      { path: "/c/w1.vrma", motion: 1 },
+      { path: "/c/w2.vrma", motion: 1 },
+      { path: "/c/w3.vrma", motion: 1 },
+      { path: "/c/w4.vrma", motion: 1 },
+    ];
+    const idles: ScoredClip[] = [
+      { path: "/c/idle1.vrma", motion: 0.2 },
+      { path: "/c/idle2.vrma", motion: 0.2 },
+      { path: "/c/idle3.vrma", motion: 0.2 },
+    ];
+    const played: string[] = [];
+    const rotation = clipRotation({
+      clips: () => works,
+      idleClips: () => idles,
+      play: (path) => played.push(path),
+      random: () => 0.1,
+    });
+    rotation.setRole("thinking");
+    for (let i = 0; i < 7; i++) vi.advanceTimersByTime(25_000);
+    // Strictly alternates work -> idle -> work -> idle -> ...
+    for (let i = 0; i < played.length; i++) {
+      const expectWork = i % 2 === 0;
+      expect(played[i]!.includes("/w")).toBe(expectWork);
+    }
+    const workPicks = played.filter((_, i) => i % 2 === 0);
+    const idlePicks = played.filter((_, i) => i % 2 === 1);
+    expect(new Set(workPicks).size).toBe(4);
+    expect(new Set(idlePicks).size).toBe(3);
+    for (let i = 1; i < idlePicks.length; i++) expect(idlePicks[i]).not.toBe(idlePicks[i - 1]);
+    rotation.stop();
+  });
+
+  it("rotates across distinct idle poses after talking gestures finish", () => {
+    const idles: ScoredClip[] = [
+      { path: "/c/idle1.vrma", motion: 0.2 },
+      { path: "/c/idle2.vrma", motion: 0.2 },
+      { path: "/c/idle3.vrma", motion: 0.2 },
+    ];
+    const played: string[] = [];
+    const rotation = clipRotation({
+      clips: () => [{ path: "/c/talk_base.vrma", motion: 1 }],
+      idleClips: () => idles,
+      play: (path) => played.push(path),
+      random: () => 0.1,
+    });
+    rotation.setRole("talking");
+    expect(played).toEqual(["/c/talk_base.vrma"]);
+    rotation.resumeAfterGesture();
+    rotation.resumeAfterGesture();
+    rotation.resumeAfterGesture();
+    const restored = played.slice(1);
+    expect(new Set(restored).size).toBe(3);
+    rotation.stop();
+  });
+});

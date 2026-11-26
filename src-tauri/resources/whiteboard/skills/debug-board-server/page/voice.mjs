@@ -19,16 +19,20 @@ function modelOf(model) {
   return model;
 }
 
-// What the page shows for `voice` ({ speaking, text, name, picture, model } from the board, or null).
+// What the page shows for `voice` ({ speaking, present, text, name, picture, model } from the board, or null).
 export function voiceView(voice) {
-  if (!voice || voice.speaking !== true) return HIDDEN;
+  const speaking = voice && voice.speaking === true;
+  if (!voice || (!speaking && voice.present !== true)) return HIDDEN;
   const name = typeof voice.name === "string" ? voice.name : "";
+  const label = speaking
+    ? (name ? `${name} is speaking` : "Speaking")
+    : (name ? `${name} is listening` : "Listening");
   return {
     shown: true,
     picture: typeof voice.picture === "string" && voice.picture.startsWith("data:image/") ? voice.picture : null,
     name,
     subtitle: typeof voice.text === "string" ? voice.text : "",
-    label: name ? `${name} is speaking` : "Speaking",
+    label,
     model: modelOf(voice.model),
   };
 }

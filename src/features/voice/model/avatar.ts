@@ -223,35 +223,72 @@ export function rotationDelay(role: ClipRole, random: () => number = Math.random
  * plays "" (the character stands). `clips` is read at each change, so clips
  * still loading join as they arrive.
  *
- * `key` names what the pool depends on besides the pose (the agent's work phase, while it
- * thinks); `recheck` picks again at once when it changed since the last pick. A pool of one clip
- * has no timer, and a timer is 12 to 20 s while thinking, so without this a change of phase never
- * moved the character off the clip it was on (the owner watched, 2026-11-12).
+ * When `idleClips` is supplied, every active clip alternates with a rotating
+ * idle pose (`animation 1 -> idle pose 1 -> animation 2 -> idle pose 2`), and
+ * both pools cycle through every clip without repeating until exhausted.
  */
 export function clipRotation(options: {
   clips: () => readonly ScoredClip[];
   play: (path: string) => void;
   random?: () => number;
   key?: (role: ClipRole) => string;
+  idleClips?: () => readonly ScoredClip[];
 }) {
   const random = options.random ?? Math.random;
   let role: ClipRole = "idle";
   let current = "";
   let running = false;
   let pickedFor = "";
+  let onIdleTurn = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const seen = new Set<string>();
+  const idleSeen = new Set<string>();
+
+  const drawFrom = (pool: readonly ScoredClip[], bag: Set<string>, preferFirst = false) => {
+    const allowed = options.idleClips ? [...pool] : clipPool(role, pool);
+    if (!allowed.length) return "";
+    if (preferFirst && allowed[0] && allowed[0].path !== current && !bag.has(allowed[0].path)) {
+      bag.add(allowed[0].path);
+      return allowed[0].path;
+    }
+    let fresh = allowed.filter((clip) => clip.path !== current && !bag.has(clip.path));
+    if (!fresh.length) {
+      bag.clear();
+      fresh = allowed.filter((clip) => clip.path !== current);
+    }
+    const candidates = fresh.length ? fresh : allowed;
+    // Choose uniformly across `candidates` when `idleClips` is active so every clip in the pool visits before repeating.
+    const chosen = options.idleClips
+      ? candidates[Math.min(candidates.length - 1, Math.floor(random() * candidates.length))]!.path
+      : pickClip(role, candidates, current, random);
+    if (chosen) bag.add(chosen);
+    return chosen;
+  };
 
   const next = () => {
     clearTimeout(timer);
     timer = undefined;
     running = true;
-    pickedFor = options.key?.(role) ?? "";
+    const nextKey = options.key?.(role) ?? "";
+    const keyChanged = nextKey !== pickedFor;
+    pickedFor = nextKey;
     const clips = options.clips();
-    const chosen = pickClip(role, clips, current, random);
+    const idles = options.idleClips?.() ?? [];
+    const useIdle = onIdleTurn && idles.length > 0;
+    const chosen = useIdle
+      ? drawFrom(idles, idleSeen, false)
+      : drawFrom(clips, seen, keyChanged);
     // The same clip again (one clip): it is looping already.
     if (chosen !== current || !chosen) options.play(chosen);
     current = chosen;
-    if (clipPool(role, clips).length > 1) timer = setTimeout(next, rotationDelay(role, random));
+    onIdleTurn = idles.length > 0 && role !== "talking" ? !useIdle : false;
+    if (role !== "talking" && (clipPool(role, clips).length > 1 || idles.length > 1)) {
+      // Idle beats between coding clips are brisk so she does not linger motionless.
+      const delay = !onIdleTurn && idles.length > 0 && role === "thinking"
+        ? Math.min(rotationDelay(role, random), 9000)
+        : rotationDelay(role, random);
+      timer = setTimeout(next, delay);
+    }
   };
 
   return {
@@ -259,19 +296,27 @@ export function clipRotation(options: {
     setRole(nextRole: ClipRole) {
       if (running && nextRole === role) return;
       role = nextRole;
+      onIdleTurn = false;
       next();
     },
     /** Picks again now, as when the clips first arrive. */
     refresh: () => next(),
+    /** After a finished gesture: moves straight to the next idle pose when configured. */
+    resumeAfterGesture() {
+      onIdleTurn = Boolean(options.idleClips?.().length);
+      next();
+    },
     /** Picks again when what the pool depends on (`key`) changed since the last pick; a stopped rotation stays stopped. */
     recheck() {
       if (!running || (options.key?.(role) ?? "") === pickedFor) return;
+      onIdleTurn = false;
       next();
     },
     stop() {
       clearTimeout(timer);
       timer = undefined;
       running = false;
+      onIdleTurn = false;
       current = "";
     },
   };

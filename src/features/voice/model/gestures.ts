@@ -174,7 +174,6 @@ export const IDLE_STAGES: readonly { after: number; clips: readonly string[] }[]
     after: 90_000,
     clips: [
       "bored",
-      "something_got_stuck_in_left_leg",
       "something_got_stuck_in_right_leg",
       "posing_for_attention",
       "posing_cute",
@@ -186,9 +185,7 @@ export const IDLE_STAGES: readonly { after: number; clips: readonly string[] }[]
   {
     after: 240_000,
     clips: [
-      "floor_hug_knees",
       "sitting_down_showing_affection",
-      "sitting_down_showing_affection_legs_cross",
       "sitting_on_floor_looking_at_you",
     ],
   },
@@ -207,12 +204,51 @@ export const SCENE_CLIPS: ReadonlySet<string> = new Set([
   "laptop_take_out",
   "laptop_put_away",
   "floor_crosslegged",
-  "floor_laptop",
-  "floor_hug_knees",
-  "floor_side_sit",
-  "floor_lying_kick",
   "phone_scroll",
 ]);
+
+/**
+ * All relaxed, waiting, posing and sitting poses rotated in between animations
+ * (`animation 1 -> idle pose 1 -> animation 2 -> idle pose 2`) so the character
+ * never settles into a single repeated idle stance.
+ */
+export const IDLE_POSES: readonly string[] = [
+  "idle_breathe",
+  "idle_relaxed",
+  "relax_pose",
+  "waiting",
+  "wating_for_reply",
+  "bored",
+  "posing",
+  "posing_cute",
+  "posing_for_attention",
+  "posing_desperate_for_attention",
+  "showing_affection",
+  "sitting_down_showing_affection",
+  "sitting_on_floor_looking_at_you",
+  "something_got_stuck_in_right_leg",
+  "stretch_yawn",
+];
+export const IDLE_POSE_SET: ReadonlySet<string> = new Set(IDLE_POSES);
+
+/** Natural clip length in seconds for each shipped dance animation. */
+export const DANCE_DURATIONS: Readonly<Record<string, number>> = {
+  buriki_no_dance: 23.33,
+  catch_catch_floor: 180.0,
+  catch_catch_stand: 180.0,
+  dance_groove: 8.0,
+  dancing: 1.1,
+  ex_happy: 16.67,
+  garakuta_road: 39.3,
+  go_wild: 17.37,
+  hack: 16.57,
+  koi_hajimemashita: 27.9,
+  machiapu_princess: 15.17,
+  maji_magic_peach: 32.33,
+  obf: 20.07,
+};
+export const DANCE_CLIPS: readonly string[] = Object.keys(DANCE_DURATIONS);
+export const DANCE_CLIP_SET: ReadonlySet<string> = new Set(DANCE_CLIPS);
 
 /**
  * The loop while the owner speaks to it (the `listening` pose): standing, breathing, attentive

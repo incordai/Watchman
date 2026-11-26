@@ -27,6 +27,7 @@ export function VoiceStage({
   status,
   muted,
   speaking,
+  dancing = false,
   level,
   colours,
   swell,
@@ -51,6 +52,8 @@ export function VoiceStage({
   status: string;
   muted: boolean;
   speaking: boolean;
+  /** Dance entertainment mode: character dances with bundled music. */
+  dancing?: boolean;
   /** The reply's voice level, 0..1, read every frame: the character's mouth. */
   level: () => number;
   colours: BlobColours;
@@ -77,6 +80,7 @@ export function VoiceStage({
           state={state}
           muted={muted}
           speaking={speaking}
+          dancing={dancing}
           level={level}
           said={said}
           side={side}

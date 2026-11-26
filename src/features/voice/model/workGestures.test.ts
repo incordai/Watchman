@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { momentOfFinishedTool, noteAgentEvent, phaseOfTool, subscribeWorkMoments, type WorkMoment } from "./agentActivity";
 import { CLIP_SOUNDS } from "./clipSounds";
 import {
+  DANCE_CLIP_SET,
   FALLBACK_LOOPS,
   GESTURE_CLIPS,
   IDLE_STAGES,
@@ -17,7 +18,7 @@ import {
   SILENT_GESTURES,
   TALK_LOOP,
 } from "./gestures";
-import { createWorkGestures, WORK_CLIPS, WORK_GESTURE_GAP_MS, WORK_LOOPS } from "./workGestures";
+import { createWorkGestures, WORK_CLIPS, WORK_GESTURE_GAP_MS, WORK_LOOPS, WORK_MIX_CLIPS } from "./workGestures";
 
 /** The clips Watchman ships, from the folder itself, so a new one can't be left out unnoticed. */
 const shipped = readdirSync("src-tauri/resources/voice/clips")
@@ -37,37 +38,45 @@ describe("every clip Watchman ships", () => {
   // SPEC CHANGED 2026-11-20 by the owner: his second pack adds 31 clips (50 → 81), mixed in with the older
   // ones by what each means (gestures.ts, gestureTone.ts, here). Its in-place WalkLoop is not shipped, as
   // the first pack's was not.
-  it("is the 81 the owner counted", () => {
-    expect(shipped).toHaveLength(81);
+  it("ships 85 clips and mixes dozens into coding", () => {
+    expect(shipped).toHaveLength(85);
+    expect(WORK_MIX_CLIPS.length).toBeGreaterThanOrEqual(30);
+    for (const clip of WORK_MIX_CLIPS) expect(shipped).toContain(clip);
   });
 
   it.each(shipped)("%s has a moment to play in, and a sound when it plays as a gesture", (clip) => {
-    const played = followsWork.has(clip) || byMoment.has(clip) || byIdle.has(clip) || clip === LISTEN_CLIP;
+    const played = followsWork.has(clip) || byMoment.has(clip) || byIdle.has(clip) || DANCE_CLIP_SET.has(clip) || clip === LISTEN_CLIP;
     expect(played || clip === TALK_LOOP || SILENT_GESTURES.has(clip)).toBe(true);
     if (GESTURE_CLIPS.has(clip)) expect(CLIP_SOUNDS[clip]).toBeDefined();
   });
 
-  it("leaves only those with no part in an agent's work out of following it", () => {
-    // Coming and going, laughing at a joke, standing about, listening, talking and the laptop's
-    // coming out and going away: moments of their own.
+  it("leaves only non-work clips out of followsWork", () => {
+    // Coming and going, laughing, standing about, listening, talking, laptop transitions and dedicated dances.
     expect(shipped.filter((clip) => !followsWork.has(clip)).sort()).toEqual([
       "bored",
+      "buriki_no_dance",
+      "catch_catch_floor",
+      "catch_catch_stand",
+      "garakuta_road",
+      "go_wild",
+      "hack",
       "idle_breathe",
       "idle_relaxed",
+      "koi_hajimemashita",
       "laptop_put_away",
       "laptop_take_out",
       "laugh_big",
       "laugh_small",
-      // The 2026-11-20 pack's idle poses and fidgets, its thinking poses and its talking poses.
+      "machiapu_princess",
+      "maji_magic_peach",
+      "obf",
       "posing_cute",
       "posing_desperate_for_attention",
       "posing_for_attention",
       "relax_pose",
       "showing_affection",
       "sitting_down_showing_affection",
-      "sitting_down_showing_affection_legs_cross",
       "sitting_on_floor_looking_at_you",
-      "something_got_stuck_in_left_leg",
       "something_got_stuck_in_right_leg",
       "talk_base",
       "talk_beat",
@@ -89,8 +98,6 @@ describe("every clip Watchman ships", () => {
       "talking_playing_with_hairs_pose",
       "talking_shy_pose",
       "talking_with_grace_pose",
-      // The standing thinking clips: no longer the loop of a kind of work (the pack's are), still
-      // the thinking loop when no kind of work has its own (vrmClips.ts `rotationPool`).
       "thinking",
       "thinking_casualty_pose",
       "thinking_deep_pose",
@@ -225,8 +232,8 @@ describe("the loop while a tool runs", () => {
     expect(WORK_LOOPS.reading).toBe("laptop_read_stand");
     expect(WORK_LOOPS.searching).toBe("laptop_think_stand");
     expect(WORK_LOOPS.editing).toBe("laptop_type_stand");
-    expect(WORK_LOOPS.testing).toBe("floor_laptop");
+    expect(WORK_LOOPS.testing).toBe("laptop_type_stand");
     expect(WORK_LOOPS.web).toBe("phone_scroll");
-    expect(WORK_LOOPS.queued).toBe("floor_hug_knees");
+    expect(WORK_LOOPS.queued).toBe("floor_crosslegged");
   });
 });

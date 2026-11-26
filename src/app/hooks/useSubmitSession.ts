@@ -167,6 +167,7 @@ import { noteOwnerSpoke, noteOwnerStop } from "../../features/sessions/model/hea
 import { questionCardText } from "../../features/sessions/model/userQuestion";
 import { readReplyAloud, speaksSessionReply } from "../../features/voice/model/readAloud";
 import { beginTurnSpeech, finishTurnSpeech, sayWorkDone } from "../../features/voice/model/turnSpeech";
+import { LIVE_NARRATION_ORIGIN, liveNarrationTurnBlock } from "../../features/voice/model/workNarration";
 import { nudgeWatchedFiles } from "../../features/files/model/fileWatch";
 import { notifyGitChanged } from "../../platform/tauri/fs";
 import { isEqualOrInside, pathKey } from "../../shared/lib/paths";
@@ -686,7 +687,10 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
 
       const gen = (turnGen.current.get(sessionId) ?? 0) + 1;
       turnGen.current.set(sessionId, gen);
-      const turnClock = beginTurnSpeech(sessionId);
+      const turnClock = beginTurnSpeech(sessionId, {
+        harness: current.harness,
+        cwd: sessionWorkCwd(current),
+      });
       const proposalId =
         intent === "orchestrate" ? crypto.randomUUID() : undefined;
       let proposalDraft: OrchestrationProposal | undefined = proposalId
@@ -1625,6 +1629,19 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
           if (whiteboardBlock) {
             tails.push({ start: sendText.length, origin: WHITEBOARD_MODE_ORIGIN });
             sendText += whiteboardBlock;
+          }
+          const narrationBlock = liveNarrationTurnBlock(sessionId, {
+            rawCommand: Boolean(rawCommand),
+            whiteboardActive:
+              Boolean(whiteboardBlock) ||
+              Boolean(proposalDraft) ||
+              Boolean(current.inboxAsk) ||
+              Boolean(current.orchestrationLeadId) ||
+              Boolean(orchestrator.run(sessionId)),
+          });
+          if (narrationBlock) {
+            tails.push({ start: sendText.length, origin: LIVE_NARRATION_ORIGIN });
+            sendText += narrationBlock;
           }
           // Research mode: the PROXY researches first, as the project's one research agent (`proxyResearch.ts`: pages
           // read, sources ranked by quality, each kept with its quoted proof, filed in the project's memory); the

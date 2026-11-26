@@ -48,6 +48,16 @@ export function subscribeVoiceMode(listener: () => void) {
 }
 export const voiceModeSessionId = () => voiceModeSession;
 
+/**
+ * While Whiteboard is open or active, Watchman reads ONLY what is written on the
+ * whiteboard and suppresses chat/coding replies (`turnSpeech.ts`, `readAloud.ts`).
+ */
+let whiteboardSpeechOnly = false;
+export function setWhiteboardSpeechOnly(on: boolean) {
+  whiteboardSpeechOnly = on;
+}
+export const isWhiteboardSpeechOnly = () => whiteboardSpeechOnly;
+
 /** What a notice is, for the log and for voice mode's line. */
 type NoticeKind = SpokenNotificationKind | "card";
 

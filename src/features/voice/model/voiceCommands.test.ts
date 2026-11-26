@@ -60,8 +60,11 @@ describe("isOwnEcho", () => {
   it("lists every command in the popup's guide, with phrases that really work", () => {
     const guide = voiceCommandGuide();
     expect(guide.map((row) => row.command).sort()).toEqual(
-      ["approve", "bye", "chat", "deny", "end", "quiet", "sleep", "start", "stop", "wake", "work"].sort(),
+      ["approve", "bye", "chat", "dance", "deny", "end", "quiet", "sleep", "start", "stop", "wake", "work"].sort(),
     );
+    expect(matchVoiceCommand("dance entertainment")).toBe("dance");
+    expect(matchVoiceCommand("Dance mode.")).toBe("dance");
+    expect(matchVoiceCommand("dance")).toBe("dance");
     for (const row of guide) {
       expect(row.does).not.toBe("");
       expect(row.say.length).toBeGreaterThan(0);

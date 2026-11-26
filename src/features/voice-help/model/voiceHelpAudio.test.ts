@@ -60,6 +60,19 @@ describe("VoiceHelpPlayer", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  // Another file served at index.json crashed the help blob in the chat composer (`index.asks.length` of undefined).
+  it("takes no index from a reply without its pages and asks, and asks again next time", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ articles: [] }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ pages: [], asks: [] }) });
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await loadVoiceHelpIndex()).toBeNull();
+    expect((await loadVoiceHelpIndex())?.asks).toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("plays pre-recorded MP3 directly without ever falling back to live TTS", async () => {
     vi.stubGlobal(
       "fetch",

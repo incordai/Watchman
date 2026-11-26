@@ -17,6 +17,13 @@ const RESUME_TIMEOUT_MS = 80;
 let indexPromise: Promise<PublishedVoiceHelpIndex | null> | null = null;
 const pagePromises = new Map<string, Promise<PublishedVoiceHelpPage | null>>();
 
+/** True when `body` has the lists the help blob reads from the published index: its pages and its asks. */
+export function isVoiceHelpIndex(body: unknown): body is PublishedVoiceHelpIndex {
+  if (typeof body !== "object" || body === null) return false;
+  const { pages, asks } = body as Partial<Record<keyof PublishedVoiceHelpIndex, unknown>>;
+  return Array.isArray(pages) && Array.isArray(asks);
+}
+
 /** Fetches `public/voice-help/index.json` (same schema as incord-website); resets cache on failure so the next click can retry. */
 export function loadVoiceHelpIndex(): Promise<PublishedVoiceHelpIndex | null> {
   if (!indexPromise) {
@@ -27,7 +34,13 @@ export function loadVoiceHelpIndex(): Promise<PublishedVoiceHelpIndex | null> {
           indexPromise = null;
           return null;
         }
-        return res.json() as Promise<PublishedVoiceHelpIndex>;
+        return res.json() as Promise<unknown>;
+      })
+      .then((body) => {
+        if (body === null || isVoiceHelpIndex(body)) return body;
+        // Not the help index (a page served in its place, a file of another shape): the blob keeps its built-in topics.
+        indexPromise = null;
+        return null;
       })
       .catch(() => {
         indexPromise = null;

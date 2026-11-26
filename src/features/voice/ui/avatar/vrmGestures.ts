@@ -32,6 +32,8 @@ type GestureQueueOptions = {
   stopRotation: () => void;
   /** Back to the automatic animations for the pose. */
   applyPose: () => void;
+  /** Called when a one-shot gesture finishes and nothing else is queued; defaults to `applyPose`. */
+  onRestore?: () => void;
   disposed: () => boolean;
 };
 
@@ -62,7 +64,7 @@ export function createGestureQueue(options: GestureQueueOptions) {
     if (!next) {
       busy = false;
       gesturing = null;
-      options.applyPose();
+      (options.onRestore ?? options.applyPose)();
       return;
     }
     busy = true;
@@ -222,9 +224,8 @@ export function nextTalkGesture(previous: string, random: () => number): string 
 }
 
 /**
- * While she speaks: a talking gesture after each pause of `TALK_GAP_MS`, over the talking stance.
- * The pause starts again whenever she cannot gesture (not speaking, or another gesture playing), so
- * a reply's own gesture or one talking gesture is never followed at once by the next.
+ * While she speaks: a talking gesture after each pause of `TALK_GAP_MS`, rotating
+ * through all talking gestures before repeating while idle poses fill each gap.
  * Called by `mountStage` (VrmAvatar.tsx); calls `canTalk`, `gesture`, `nextTalkGesture`.
  */
 export function startTalkGestures(options: {
@@ -238,6 +239,7 @@ export function startTalkGestures(options: {
   const now = options.now ?? (() => performance.now());
   const gap = () => TALK_GAP_MS[0] + (TALK_GAP_MS[1] - TALK_GAP_MS[0]) * random();
   let last = "";
+  const seen = new Set<string>();
   let dueAt: number | null = null;
   const timer = window.setInterval(() => {
     if (!options.canTalk()) {
@@ -250,8 +252,18 @@ export function startTalkGestures(options: {
       return;
     }
     if (at < dueAt) return;
-    const name = nextTalkGesture(last, random);
-    if (options.gesture(name)) last = name;
+    let pool = TALK_GESTURES.filter((name) => name !== last && !seen.has(name));
+    if (!pool.length) {
+      seen.clear();
+      pool = TALK_GESTURES.filter((name) => name !== last);
+    }
+    const name = pool.length
+      ? pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))]!
+      : nextTalkGesture(last, random);
+    if (options.gesture(name)) {
+      last = name;
+      seen.add(name);
+    }
     dueAt = at + gap();
   }, TALK_CHECK_MS);
   return {
