@@ -10,7 +10,10 @@ import { modelEffortSetting, modelsFor, nativeModelId, preferredModelId } from "
 import { isHarnessAvailable } from "../../../integrations/harness/core/availability";
 import { underLimit } from "../../providers/model/cliFallback";
 import { settingsModelPattern } from "../../sessions/model/modelWords";
-import type { HarnessId } from "../../sessions/model/session";
+import { HARNESS_TITLE, type HarnessId } from "../../sessions/model/session";
+import type { AgentModel } from "../../sessions/model/models";
+import { activeCli } from "../../providers/model/activeCli";
+import { incodeFollows, incodeModelValue } from "../../providers/model/incodeFollow";
 import {
   recallKnown,
   saveFinding,
@@ -127,11 +130,17 @@ export function workerModel(
   const named = chosenModel ? models.find((m) => m.id === chosenModel) : undefined;
   // A research tier in the settings file wins over agy's session-model rule (the owner, 2026-11-23: research on Gemini 3.8
   // Flash): research workers are Watchman's own runs, started with a model, unlike agy's built-in helpers.
-  if (!named && !tier.model && runsOnSessionModel(harness)) {
+  if (!named && !tier.model && harness !== "incode" && runsOnSessionModel(harness)) {
     const own = models.find((m) => m.id === pickedModel);
     return { model: pickedModel, name: own?.name ?? pickedModel, modelSettings: {}, small: false };
   }
-  const preset = tier.model ? (resolveSpecModel(harness, tier.model, models) ?? undefined) : undefined;
+  // Incode with nothing chosen: the CLI it follows, on that CLI's research model (`incodeResearch`).
+  const preset =
+    harness === "incode"
+      ? incodeResearch(models).model
+      : tier.model
+        ? (resolveSpecModel(harness, tier.model, models) ?? undefined)
+        : undefined;
   const small = named ?? preset ?? models.find((m) => SMALL_MODEL.test(`${m.name} ${m.nativeId ?? ""} ${m.id}`));
   const chosen = small ?? models.find((m) => m.id === pickedModel);
   // Local has no levels on its model: its effort (high thinks more, low not at all) goes as its own setting, low unless picked.
@@ -168,7 +177,26 @@ function runsOnSessionModel(harness: HarnessId): boolean {
  * session's own model for agy. The same choice [`workerModel`] makes. Shown by
  * `settings/ui/ResearchSettings.tsx`.
  */
+/**
+ * RESEARCH ON INCODE FOLLOWS THE CLI THE OWNER WORKS WITH (the owner, 2026-11-27: Research's Incode tab said "Opus", with
+ * no default of its own): the CLI Incode follows (`providers/model/incodeFollow.ts`), on that CLI's research tier, as the
+ * Incode model `<agent>::<model>` from `models` (Incode's own list); `model` is unset while Incode's list does not name it.
+ */
+function incodeResearch(models: readonly AgentModel[]): { cli: HarnessId | null; name: string; model?: AgentModel } {
+  const cli = incodeFollows(activeCli(), isHarnessAvailable);
+  if (!cli) return { cli: null, name: "" };
+  const tier = readOnlyDefault(cli);
+  const listed = tier.model ? resolveSpecModel(cli, tier.model, modelsFor(cli)) : null;
+  const value = listed ? incodeModelValue(cli, nativeModelId(listed)) : null;
+  return { cli, name: listed?.name ?? "", model: value ? models.find((m) => m.nativeId === value) : undefined };
+}
+
 export function researchDefaultLabel(harness: HarnessId): string {
+  if (harness === "incode") {
+    const follow = incodeResearch(modelsFor("incode"));
+    if (!follow.cli) return "no agent CLI Incode can run is installed";
+    return `Same as ${HARNESS_TITLE[follow.cli]}: ${follow.name || "its research model"}`;
+  }
   const tier = readOnlyDefault(harness);
   if (!tier.model && runsOnSessionModel(harness)) return "the session's own model";
   if (!tier.model) return "the provider's small, fast model";

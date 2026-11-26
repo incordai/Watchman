@@ -43,6 +43,7 @@ import { BackgroundEffortSelect } from "./JobModelRow";
 import { Group, Row, Select } from "./settingsControls";
 import { ActiveCliNote } from "./ActiveCliNote";
 import { useActiveCli } from "../../providers/model/activeCli";
+import { incodeFollows } from "../../providers/model/incodeFollow";
 
 /*
  * SETTINGS › AGENTS › JOB MODELS (the owner, 2026-11-20: "every place we have a model needs all four the same way, as
@@ -103,6 +104,17 @@ function readModels(value: unknown): AgentModels {
   return out;
 }
 
+/**
+ * What an Incode job row with nothing chosen runs on, by name: "Same as Codex: GPT-6.2-Sol" (the CLI Incode follows,
+ * `providers/model/incodeFollow.ts`, on its own choice for the job).
+ */
+function incodeDefaultLabel(job: EngineJob, models: AgentModels, active: HarnessId | null): string {
+  const cli = incodeFollows(active, tabAvailable);
+  if (!cli) return "No agent CLI Incode can run is installed";
+  const chosen = models[job][engineAgent(cli)]?.model ?? "";
+  return `Same as ${HARNESS_TITLE[cli]}: ${resolvedModelName(modelsFor(cli), chosen, "its own model")}`;
+}
+
 /** One engine job's model and effort on `cli`. */
 function EngineJobRow({
   cli,
@@ -122,6 +134,7 @@ function EngineJobRow({
   const agent = engineAgent(cli);
   const chosen = models[job][agent] ?? { model: "", effort: "" };
   const list = modelsFor(cli);
+  const active = useActiveCli();
   const listed = list.find((model) => cliId(model) === chosen.model);
   const note = cli === LOCAL_TAB && list.length === 0 ? " No local model is installed on this machine yet." : "";
   // A CLI that is not installed keeps its tab and says its models are not available (the owner, 2026-11-20).
@@ -140,8 +153,9 @@ function EngineJobRow({
         value={chosen.model || DEFAULT}
         onOpen={() => void refreshHarnessCatalogs([cli], { force: true })}
         options={[
-          // The model the job runs on when none is chosen, by name (`resolvedDefaults.ts`), never the word "default".
-          { value: DEFAULT, label: resolvedModelName(list, "", "this agent's own model") },
+          // The model the job runs on when none is chosen, by name (`resolvedDefaults.ts`), never the word "default"; on
+          // Incode, the CLI it follows and that CLI's choice for the job.
+          { value: DEFAULT, label: cli === "incode" ? incodeDefaultLabel(job, models, active) : resolvedModelName(list, "", "this agent's own model") },
           ...list.map((model) => ({ value: cliId(model), label: model.name })),
           ...(chosen.model && !listed ? [{ value: chosen.model, label: chosen.model }] : []),
         ]}
@@ -270,8 +284,11 @@ export function JobModelSummary({ job }: { job: EngineJob }) {
   const tabs = useInstalledClis();
   const { models, problem } = useEngineAgentModels();
   const installed = tabs.filter((tab): tab is HarnessId => tab !== MANTHAN_TAB && tab !== LOCAL_TAB && tabAvailable(tab));
+  const active = useActiveCli();
   const nameOf = (cli: HarnessId) => {
     const chosen = models?.[job][engineAgent(cli)]?.model ?? "";
+    // Incode with nothing chosen follows the CLI the owner works with (`incodeDefaultLabel`).
+    if (!chosen && cli === "incode" && models) return incodeDefaultLabel(job, models, active);
     // The model by name, never the word "default" (`resolvedDefaults.ts`).
     if (!chosen) return resolvedModelName(modelsFor(cli), "", "its own model");
     return modelsFor(cli).find((model) => cliId(model) === chosen)?.name ?? chosen;
