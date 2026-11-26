@@ -121,10 +121,12 @@ fn key_names(provider: &str) -> Result<Vec<String>, String> {
 /// `key_env` names from Incord Code's `admin.json` (`INCODE_DIR`, else
 /// `~/.incode`). No file means no API models configured, so no keys to ask for.
 fn incode_key_envs() -> Result<Vec<String>, String> {
-    let dir = std::env::var_os("INCODE_DIR")
-        .map(std::path::PathBuf::from)
-        .or_else(|| crate::dirs_home().map(|home| std::path::PathBuf::from(home).join(".incode")));
-    let Some(path) = dir.map(|dir| dir.join("admin.json")) else {
+    // The services Watchman ships are in the file first, so a fresh install lists their key fields too
+    // (`incode_settings.rs`); a file that cannot be updated is read as it is.
+    if let Err(e) = crate::incode_settings::ensure_default_api_models() {
+        eprintln!("[watchman] Incode's API services could not be added to its settings: {e}");
+    }
+    let Some(path) = crate::incode_settings::admin_path() else {
         return Ok(Vec::new());
     };
     let text = match std::fs::read_to_string(&path) {

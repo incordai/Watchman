@@ -55,6 +55,7 @@ mod oauth_loopback;
 mod attachment_read;
 mod claude_plugins;
 mod inbrowse_plugin;
+mod incode_settings;
 mod mcp_sources;
 mod downloads;
 mod pets;
@@ -407,6 +408,11 @@ pub fn run() {
             // First, so a panic anywhere after this is kept for the next launch.
             crash_log::install(app.path().app_data_dir()?);
             app_log::install(app.path().app_data_dir()?);
+            // Incode's API services (the Anthropic API, Z.ai, OpenRouter, Manthan) in its settings from the first start,
+            // so their key fields show in Settings › Providers (`incode_settings.rs`).
+            if let Err(e) = incode_settings::ensure_default_api_models() {
+                eprintln!("[watchman] Incode's API services could not be added to its settings: {e}");
+            }
             app_log::line(
                 "app.start",
                 &format!("version={} os={}", app.package_info().version, std::env::consts::OS),
