@@ -237,7 +237,9 @@ pub(crate) fn clean_key(value: &str) -> Result<&str, String> {
 pub fn provider_key_set(provider: String, name: String, value: String) -> Result<(), String> {
     allowed(&provider, &name)?;
     let value = clean_key(&value)?;
-    save(&entry(&provider, &name)?, value)
+    save(&entry(&provider, &name)?, value)?;
+    share_after_change(&provider);
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -245,9 +247,63 @@ pub fn provider_key_delete(provider: String, name: String) -> Result<(), String>
     allowed(&provider, &name)?;
     let entry = entry(&provider, &name)?;
     match locked(|| entry.delete_credential()) {
-        Ok(()) | Err(Error::NoEntry) => Ok(()),
-        Err(e) => Err(format!("Couldn't remove the key: {e}")),
+        Ok(()) | Err(Error::NoEntry) => {}
+        Err(e) => return Err(format!("Couldn't remove the key: {e}")),
     }
+    share_after_change(&provider);
+    Ok(())
+}
+
+/// The engine's route for Incode's API keys (Inmem `agents/providers/incode/keys.rs`).
+const ENGINE_INCODE_KEYS: &str = "/v1/memory/agents/incode/keys";
+
+/// INCODE'S KEYS ARE THE ENGINE'S TOO (the owner, 2026-11-26: every job, the proxy, the auditor, Insi, research and the
+/// background jobs, runs on Z.ai, OpenRouter, the Anthropic API or Manthan through Incode, and a job runs with
+/// Watchman closed). The body for the engine: every variable Incode's settings name for a key, with the saved key or
+/// null to remove the engine's copy, read by `saved` (a variable to its saved key; `Err` leaves that one out, so the
+/// engine keeps what it had). Pure; [`share_incode_keys`] sends it.
+fn incode_keys_body(names: &[String], saved: &dyn Fn(&str) -> Result<Option<String>, String>) -> serde_json::Value {
+    let mut body = serde_json::Map::new();
+    for name in names {
+        match saved(name) {
+            Ok(Some(key)) => {
+                body.insert(name.clone(), serde_json::Value::String(key));
+            }
+            Ok(None) => {
+                body.insert(name.clone(), serde_json::Value::Null);
+            }
+            Err(e) => eprintln!("[watchman] {name} for Incode could not be read, so the engine keeps its copy: {e}"),
+        }
+    }
+    serde_json::Value::Object(body)
+}
+
+/// Copy Incode's saved keys into the engine (`research_engine::post_secret_body`, the one way Watchman hands the
+/// engine a secret). Called after a key is saved or removed, and once at start ([`incode_keys_engine_sync`]).
+fn share_incode_keys() -> Result<(), String> {
+    let names = key_names("incode")?;
+    if names.is_empty() {
+        return Ok(());
+    }
+    let body = incode_keys_body(&names, &|name| stored("incode", name));
+    crate::research_engine::post_secret_body(ENGINE_INCODE_KEYS, &body, "Incode's API keys")
+}
+
+/// After a key of `provider` changed: Incode's go to the engine as well; a failure is logged (the key is saved here
+/// either way, and Watchman sends them again at its next start).
+fn share_after_change(provider: &str) {
+    if provider == "incode" {
+        if let Err(e) = share_incode_keys() {
+            eprintln!("[watchman] Incode's keys could not be copied to the memory engine: {e}");
+        }
+    }
+}
+
+/// Copies Incode's API keys into the engine: Watchman calls it once at start, so a key saved while the engine was
+/// away reaches it. Sends values only from the store to the engine, never to the window.
+#[tauri::command(async)]
+pub fn incode_keys_engine_sync() -> Result<(), String> {
+    share_incode_keys()
 }
 
 /// The store entry for one account's API key. Only Claude accounts keep one
@@ -331,6 +387,20 @@ pub(crate) fn apply(cmd: &mut Command, provider: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Incode's keys go to the engine by name: a saved one with its value, a removed one as null so the engine drops
+    /// its copy, and one that cannot be read now not at all, so the engine keeps what it had.
+    #[test]
+    fn incodes_keys_reach_the_engine_saved_removed_or_left_as_they_were() {
+        let names = vec!["ZAI_API_KEY".to_string(), "OPENROUTER_API_KEY".to_string(), "INCORD_KEY".to_string()];
+        let saved = |name: &str| match name {
+            "ZAI_API_KEY" => Ok(Some("zk".to_string())),
+            "OPENROUTER_API_KEY" => Ok(None),
+            _ => Err("locked".to_string()),
+        };
+        let body = incode_keys_body(&names, &saved);
+        assert_eq!(body, serde_json::json!({"ZAI_API_KEY": "zk", "OPENROUTER_API_KEY": null}));
+    }
 
     #[test]
     fn only_real_env_names_pass() {

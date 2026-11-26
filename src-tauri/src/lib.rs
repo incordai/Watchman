@@ -729,6 +729,7 @@ pub fn run() {
             provider_keys::provider_keys_status,
             provider_keys::provider_key_set,
             provider_keys::provider_key_delete,
+            provider_keys::incode_keys_engine_sync,
             project_secrets::project_secret_hide,
             project_secrets::project_secrets_list,
             project_secrets::project_secrets_redact,

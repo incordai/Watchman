@@ -24,12 +24,20 @@ import {
   LOCAL_TAB,
   MANTHAN_PENDING,
   MANTHAN_TAB,
+  MODEL_CLIS,
   NOT_AVAILABLE_OPTIONS,
   notAvailable,
   tabAvailable,
   useInstalledClis,
   useShownCli,
 } from "./CliTabs";
+import {
+  apiSourcesSnapshot,
+  isApiSource,
+  refreshApiSources,
+  subscribeApiSources,
+  type ApiSource,
+} from "../model/apiSources";
 import { resolvedModelName } from "../model/resolvedDefaults";
 import { BackgroundEffortSelect } from "./JobModelRow";
 import { Group, Row, Select } from "./settingsControls";
@@ -155,6 +163,46 @@ function EngineJobRow({
   );
 }
 
+/**
+ * One engine job's model on an API source run through Incode (the owner, 2026-11-26: Z.ai, OpenRouter, the Anthropic
+ * API and Manthan keep their own model for every job). Saved under the source's engine name (`api:<heading>`); the
+ * engine starts a run there on it when the fallback takes the job to that source (Inmem `cli_fallback::model_steps`).
+ */
+function ApiJobRow({
+  source,
+  job,
+  label,
+  description,
+  models,
+  onSave,
+}: {
+  source: ApiSource;
+  job: EngineJob;
+  label: string;
+  description: string;
+  models: AgentModels;
+  onSave: (job: EngineJob, agent: string, next: ModelEffort) => void;
+}) {
+  const chosen = models[job][source.key]?.model ?? "";
+  const listed = source.models.some((m) => m.value === chosen);
+  return (
+    <Row id={`job-model-${job}`} label={label} description={description}>
+      <Select
+        label={`${label} model on ${source.title}`}
+        value={chosen || DEFAULT}
+        onOpen={() => void refreshApiSources()}
+        options={[
+          // With none chosen the source starts at the job's tier of its own models, strongest first.
+          { value: DEFAULT, label: source.models[0] ? `${source.models[0].label} (its strongest)` : "Its own model" },
+          ...source.models.map((m) => ({ value: m.value, label: m.label })),
+          ...(chosen && !listed ? [{ value: chosen, label: chosen }] : []),
+        ]}
+        onChange={(value) => onSave(job, source.key, { model: value === DEFAULT ? "" : value, effort: "" })}
+      />
+    </Row>
+  );
+}
+
 /** Each CLI's engine job models, read once from the engine, and the save that keeps them there. */
 function useEngineAgentModels(): {
   models: AgentModels | null;
@@ -249,18 +297,21 @@ export function JobModelSummary({ job }: { job: EngineJob }) {
 export function AgentModelsSettings() {
   useSyncExternalStore(subscribeModels, getModelSnapshot, getModelSnapshot);
   useSyncExternalStore(subscribeBackgroundModel, backgroundModelSnapshot, backgroundModelSnapshot);
-  const tabs = useInstalledClis();
+  // The agent CLIs, then the API sources run through Incode (the owner, 2026-11-26).
+  const tabs = useInstalledClis(MODEL_CLIS, true);
+  const apiSources = useSyncExternalStore(subscribeApiSources, apiSourcesSnapshot, apiSourcesSnapshot);
   // The tab opens on the CLI every job follows (`activeCli.ts`) until the owner opens another.
   const [tab, showTab] = useShownCli("job-models", tabs, useActiveCli());
-  // Manthan's tab has no models until its API is added; every other tab is an agent.
-  const cli = tab && tab !== MANTHAN_TAB ? tab : null;
+  // Manthan's tab has no models until its API is added; an API source's tab lists its models; every other tab is an agent.
+  const apiSource = tab && isApiSource(tab) ? (apiSources.find((s) => s.key === tab) ?? null) : null;
+  const cli = tab && tab !== MANTHAN_TAB && !isApiSource(tab) ? tab : null;
   const { models, problem, saveEngine, replaceEngine } = useEngineAgentModels();
   useEffect(() => {
     if (cli) void refreshHarnessCatalogs([cli]);
   }, [cli]);
   // Every installed CLI's engine job runs at the lowest effort unless one is kept: written once, as the catalogs arrive.
   const catalogs = useSyncExternalStore(subscribeModels, getModelSnapshot, getModelSnapshot);
-  const installedClis = tabs.filter((entry): entry is HarnessId => entry !== MANTHAN_TAB && tabAvailable(entry));
+  const installedClis = tabs.filter((entry): entry is HarnessId => entry !== MANTHAN_TAB && !isApiSource(entry) && tabAvailable(entry));
   const installedKey = installedClis.join(",");
   useEffect(() => {
     if (!models) return;
@@ -293,6 +344,22 @@ export function AgentModelsSettings() {
         <Row id="job-model-manthan" label="Manthan" description={MANTHAN_PENDING}>
           {null}
         </Row>
+      ) : null}
+      {apiSource ? (
+        <>
+          <Row
+            id="job-model-api"
+            label={apiSource.title}
+            description="Run through Incode with its own tools and guards. A job comes here when every agent CLI is out, and goes back to the CLIs when this is out too. Watchman's own background jobs stay on the agent CLIs."
+          >
+            {null}
+          </Row>
+          {models
+            ? ENGINE_JOBS.map((row) => (
+                <ApiJobRow key={`${apiSource.key}-${row.job}`} source={apiSource} job={row.job} label={row.label} description={row.description} models={models} onSave={saveEngine} />
+              ))
+            : null}
+        </>
       ) : null}
       {cli ? (
         <>

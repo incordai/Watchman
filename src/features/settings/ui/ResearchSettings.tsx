@@ -30,6 +30,7 @@ import {
   useInstalledClis,
   useShownCli,
 } from "./CliTabs";
+import { isApiSource } from "../model/apiSources";
 import { BackgroundEffortSelect } from "./JobModelRow";
 import { ResearchConnectors } from "./ResearchConnectors";
 import { ResearchKeys } from "./ResearchKeys";
@@ -82,8 +83,9 @@ export function ResearchSettingsPage() {
   const [settings, save] = useResearchSettings();
   const tabs = useInstalledClis(PROVIDERS);
   const [tab, showTab] = useShownCli("research", tabs);
-  // Manthan's tab has no models until its API is added; every other tab is an agent.
-  const provider = tab && tab !== MANTHAN_TAB ? tab : null;
+  // Manthan's tab has no models until its API is added; every other tab here is an agent (this page asks for no API
+  // source tabs, `useInstalledClis`).
+  const provider = tab && tab !== MANTHAN_TAB && !isApiSource(tab) ? tab : null;
   // A provider whose models aren't listed yet offers its default only; the local tab is empty with no local model.
   const models = provider ? modelsFor(provider) : [];
   // The model picked, or none when research runs on its default (`AUTO_MODEL`), for the levels the effort picker offers.

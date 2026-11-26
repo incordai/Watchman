@@ -271,6 +271,12 @@ export const ENGINE_API = {
      * (`settings/ui/AgentModelsSettings.tsx`); the job runs on the CLI the user works with and takes that CLI's.
      */
     agentModels: "/v1/memory/settings/agent-models",
+    /**
+     * GET → `{ agents: [{ name, label, installed, api?, models: [{ value, label }] }] }`: the agent CLIs and, run through
+     * Incode, each API source with a key (`api:<heading>`: Z.ai, OpenRouter, the Anthropic API, Manthan), with its models
+     * (engine `settings_api.rs` `get_agents`). Read by `settings/model/apiSources.ts` for the job models' tabs.
+     */
+    agents: "/v1/memory/agents",
     /** GET → `{cli}`; POST `{cli}`: the CLI every background job follows, the last the owner picked in a composer (engine `settings_api.rs`). */
     activeCli: "/v1/memory/settings/active-cli",
     audit: "/v1/memory/settings/audit",

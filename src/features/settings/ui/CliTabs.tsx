@@ -10,6 +10,14 @@ import {
   subscribeHarnessAvailability,
 } from "../../../integrations/harness/core/availability";
 import { HARNESS_TITLE, type HarnessId } from "../../sessions/model/session";
+import {
+  apiSourcesSnapshot,
+  apiSourceTitle,
+  isApiSource,
+  subscribeApiSources,
+  type ApiSource,
+  type ApiSourceTab,
+} from "../model/apiSources";
 import { Row } from "./settingsControls";
 
 /*
@@ -32,12 +40,14 @@ export const LOCAL_TAB: HarnessId = "local";
 /** Manthan, our own model API router: always a tab, empty until its API is added (`services.ts` `manthan`). */
 export const MANTHAN_TAB = "manthan" as const;
 
-/** One tab: an agent (a CLI or the local model) or Manthan. */
-export type ModelTab = HarnessId | typeof MANTHAN_TAB;
+/** One tab: an agent (a CLI or the local model), Manthan, or an API source run through Incode (`model/apiSources.ts`). */
+export type ModelTab = HarnessId | typeof MANTHAN_TAB | ApiSourceTab;
 
-/** The tab's name. */
+/** The tab's name: an API source by its heading (`Z.ai API`). */
 export function tabTitle(tab: ModelTab): string {
-  return tab === MANTHAN_TAB ? "Manthan" : HARNESS_TITLE[tab];
+  if (tab === MANTHAN_TAB) return "Manthan";
+  if (isApiSource(tab)) return apiSourceTitle(tab);
+  return HARNESS_TITLE[tab];
 }
 
 /** What Manthan's tab says until its API is added. */
@@ -57,9 +67,23 @@ export const LOCAL_EFFORTS: { value: string; label: string }[] = [
  * The tabs: EVERY CLI of `among`, installed or not (the owner, 2026-11-20: "if a CLI is not installed it shows not
  * available in every CLI's model dropdown"), then Local and Manthan. Re-renders when a CLI is installed or removed.
  */
-export function useInstalledClis(among: readonly HarnessId[] = MODEL_CLIS): ModelTab[] {
+export function useInstalledClis(among: readonly HarnessId[] = MODEL_CLIS, withApis = false): ModelTab[] {
   useSyncExternalStore(subscribeHarnessAvailability, getHarnessAvailabilitySnapshot, getHarnessAvailabilitySnapshot);
-  return [...among, LOCAL_TAB, MANTHAN_TAB];
+  const apis = useSyncExternalStore(withApis ? subscribeApiSources : noSubscribe, apiSourcesSnapshot, apiSourcesSnapshot);
+  return withApiTabs([...among, LOCAL_TAB], withApis ? apis : []);
+}
+
+const noSubscribe = () => () => undefined;
+
+/**
+ * The tabs with the API sources after the agents (the owner, 2026-11-26: Z.ai, OpenRouter, the Anthropic API beside the
+ * CLIs, run through Incode), then Manthan: the API source titled Manthan stands in its place once its key is saved, else
+ * the waiting Manthan tab. Pure.
+ */
+export function withApiTabs(agents: ModelTab[], apis: readonly ApiSource[]): ModelTab[] {
+  const manthan = apis.find((s) => s.title.trim().toLowerCase() === MANTHAN_TAB);
+  const others = apis.filter((s) => s !== manthan).map((s) => s.key);
+  return [...agents, ...others, manthan ? manthan.key : MANTHAN_TAB];
 }
 
 /**
@@ -69,6 +93,8 @@ export function useInstalledClis(among: readonly HarnessId[] = MODEL_CLIS): Mode
  */
 export function tabAvailable(tab: ModelTab): boolean {
   if (tab === MANTHAN_TAB) return false;
+  // An API source is listed only once its key is saved and Incode can run it.
+  if (isApiSource(tab)) return true;
   return isHarnessAvailable(tab);
 }
 

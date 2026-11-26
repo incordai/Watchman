@@ -114,6 +114,7 @@ import {
 import type { Submit } from "./workspaceSubmit";
 import { registerAllAccountFolders } from "../features/providers/model/accountFolders";
 import { syncResearchAtStart } from "../features/chat/model/research/researchEngineSync";
+import { syncIncodeKeysAtStart } from "../features/providers/model/providerKeys";
 import { loadResearchSettings } from "../features/chat/model/research/researchSettings";
 import {
   OLDER_BLOCKS_LOADED,
@@ -596,6 +597,8 @@ function Workspace({
     // (`researchEngineSync.ts`, `research_engine.rs`). Desktop only: the keys are this machine's.
     if (isWebClient()) return;
     syncResearchAtStart(loadResearchSettings);
+    // Incode's API keys too, so the jobs run on Z.ai, OpenRouter, the Anthropic API or Manthan through Incode have them.
+    syncIncodeKeysAtStart();
   }, []);
   const sidebarProjects = useMemo(
     () => mergeEngineProjects(recents, [...engineFolders, ...desktopFolders], archivedPaths),
