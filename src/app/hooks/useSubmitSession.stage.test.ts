@@ -107,6 +107,11 @@ vi.mock("../../features/sessions/model/sessionMemory", async (importOriginal) =>
   saveSessionTurn: () => Promise.resolve(true),
 }));
 vi.mock("../../platform/web/mode", () => ({ isWebClient: () => false }));
+// A project folder is where it was (the desktop app checks it on disk before a send).
+vi.mock("../../features/projects/model/projectLocation", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  synchronizeProjectLocation: async (path: string) => ({ path, identity: "test", moved: false }),
+}));
 
 const { newSession } = await import("../../features/sessions/model/session");
 const { applyHarnessEvents } = await import("../../integrations/harness");
@@ -163,7 +168,7 @@ async function mountSend(session: Session) {
     removingWorktreePaths: { current: new Set<string>() },
     switchingWorktrees: { current: new Map() },
     workspacePins: { current: new Map() },
-    submitAfterProjectSyncRef: { current: () => false },
+    submitAfterProjectSyncRef: { current: (() => false) as unknown },
     workspaceNavigation: { isSwitching: () => false },
     enqueueHarnessEvent: (id: string, event: HarnessEvent) => {
       const list = queued.get(id) ?? [];
@@ -185,6 +190,8 @@ async function mountSend(session: Session) {
   let submit: ReturnType<typeof useSubmitSession> | null = null;
   function Driver() {
     submit = useSubmitSession(input as never);
+    // As App.tsx wires it: a turn in a project folder is sent again by the same submit once the folder is checked.
+    input.submitAfterProjectSyncRef.current = submit as never;
     return null;
   }
   await act(async () => root.render(createElement(Driver)));
@@ -193,6 +200,9 @@ async function mountSend(session: Session) {
 
 // "~" is the folder the other send-path tests use: a real folder would be synced with the app first.
 const fresh = () => ({ ...newSession("claude", "~"), title: "Work" }) as Session;
+// A card is planned only in a project folder: with none ("~", no project yet) the turn is a chat that makes the project.
+// It works in the folder itself, as a worktree would be made through the desktop app first.
+const inProject = () => ({ ...newSession("claude", "/work/app"), title: "Work", workspaceMode: "local" }) as Session;
 const owner = { origin: "owner" as const, intent: "orchestrate" as const };
 
 describe("a selected stage never starts the full loop", () => {
@@ -248,7 +258,7 @@ describe("a selected stage never starts the full loop", () => {
 describe("Drafting is the orchestrator's own documents-only card", () => {
   // Fails if Drafting plans without the documents-only flag, or its request is not the documents-only one.
   it("opens a card with docs_only, planned from the documents-only request", async () => {
-    const session = fresh();
+    const session = inProject();
     const { submit } = await mountSend(session);
     await act(async () => {
       submit(session.id, "the PRD and architecture", [], { ...owner, orchestrationStage: "drafting", agentPrompt: draftingRequest("the PRD and architecture") });
@@ -264,13 +274,29 @@ describe("Drafting is the orchestrator's own documents-only card", () => {
   });
 });
 
+// The owner's Mac, 2026-11-27: an orchestrator chat with no project sent cwd "" and the engine answered 400. With no
+// folder there is nothing for memory: the turn is a chat that may make the project, and nothing goes to the engine.
+describe("the orchestrator with no project folder", () => {
+  it("sends the agent a chat turn, with no card and no call to the engine", async () => {
+    const session = fresh();
+    const { submit, sessionsRef } = await mountSend(session);
+    await act(async () => {
+      submit(session.id, "build me an invoicing app", [], { ...owner, modeDefault: true });
+    });
+    await settle();
+    expect(calls.propose, "no card is planned").toEqual([]);
+    expect(calls.turns, "the agent gets the turn").toHaveLength(1);
+    expect(sessionsRef.current[0]!.blocks.some((b) => b.orchestration)).toBe(false);
+  });
+});
+
 describe("Full still runs the whole flow", () => {
   // Fails if Full lost its card or gained the documents-only flag.
   it("opens an ordinary card, with no documents-only flag, and no stage job runs", async () => {
-    const session = fresh();
+    const session = inProject();
     const { submit } = await mountSend(session);
     await act(async () => {
-      submit(session.id, "add a dark mode", [], { ...owner, modeDefault: true });
+      await submit(session.id, "add a dark mode", [], { ...owner, modeDefault: true });
     });
     await settle();
     expect(calls.propose).toHaveLength(1);

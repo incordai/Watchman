@@ -691,8 +691,12 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
         harness: current.harness,
         cwd: sessionWorkCwd(current),
       });
+      // No folder yet (a chat with no project: "" or the home placeholder "~"): the turn runs as a chat, with no card and
+      // no call to the engine. The agent makes the project (project.create, the owner picks the folder in the popup), and
+      // the orchestrator plans once the session is in that folder (the owner, 2026-11-27: the engine answered 400 for "").
+      const noProjectFolder = !current.cwd.trim() || current.cwd.trim() === "~";
       const proposalId =
-        intent === "orchestrate" ? crypto.randomUUID() : undefined;
+        intent === "orchestrate" && !noProjectFolder ? crypto.randomUUID() : undefined;
       let proposalDraft: OrchestrationProposal | undefined = proposalId
         ? {
             version: 1,
@@ -1546,7 +1550,8 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
               modelSettings: current.modelSettings,
               providerAccountId,
               runtimeMode: current.runtimeMode,
-              intent: intent === "orchestrate" ? "plan" : intent,
+              // A lead plans read-only; with no project folder yet it is a chat turn that may make the project.
+              intent: intent === "orchestrate" ? (noProjectFolder ? "default" : "plan") : intent,
               // A /operator user turn enables app access for this thread;
               // orchestration leads retain their separate control access.
               controlsAgents:
