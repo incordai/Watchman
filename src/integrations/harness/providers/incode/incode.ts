@@ -384,6 +384,7 @@ async function applyConfigSelection(
     agent,
     model,
     role: input.modelSettings?.role,
+    effort: input.modelSettings?.effort,
   });
   for (const { configId, value } of changes) {
     const result = await live.acp.request<unknown>(

@@ -38,6 +38,42 @@ export const INCODE_ROLE_OPTION = "role";
  */
 export const INCODE_MODEL_OPTION = "model";
 export const INCODE_DEFAULT_MODEL = "default";
+/**
+ * The effort picker's id (incode `acp_agent/config.rs` `EFFORT`): low to max, each agent's tool given it its own way;
+ * `default` is the agent's own. The same id as every CLI's effort setting, so the composer's effort control shows it.
+ */
+export const INCODE_EFFORT_OPTION = "effort";
+export const INCODE_DEFAULT_EFFORT = "default";
+
+/** One of incode's selects as a model setting, its value the current one when offered, else the first. */
+function selectSetting(option: IncodeConfigOption, label: string, description: string): ModelSetting {
+  return {
+    id: option.id,
+    label,
+    kind: "select",
+    value: option.values.some((v) => v.value === option.currentValue) ? option.currentValue : option.values[0].value,
+    options: option.values,
+    description,
+  };
+}
+
+/**
+ * The settings incode's pickers give a model entry: the Role on an agent's one-line entry (its model routed by the
+ * role), and the Effort on every entry (the owner, 2026-11-27: Incode's models had no high/low while every CLI's had).
+ */
+function incodeSettings(options: IncodeConfigOption[]): { routed: ModelSetting[]; pinned: ModelSetting[] } {
+  const role = options.find((option) => option.id === INCODE_ROLE_OPTION);
+  const effort = options.find((option) => option.id === INCODE_EFFORT_OPTION);
+  const effortSetting =
+    effort && effort.values.length > 0
+      ? [selectSetting(effort, "Effort", "How hard the model thinks; incode passes it the way the agent takes it.")]
+      : [];
+  const roleSetting =
+    role && role.values.length > 0
+      ? [selectSetting(role, "Role", "Which kind of work the turn is; incode routes the model by it.")]
+      : [];
+  return { routed: [...roleSetting, ...effortSetting], pinned: effortSetting };
+}
 
 /**
  * incode's catalogue ids for the agent CLIs Watchman also runs on their own, and which of Watchman's harnesses
@@ -160,22 +196,7 @@ export function modelsFromIncodeSession(
   const agent = options.find((option) => option.id === INCODE_AGENT_OPTION);
   if (!agent || agent.values.length === 0) return [];
   const pins = options.some((option) => option.id === INCODE_MODEL_OPTION);
-  const role = options.find((option) => option.id === INCODE_ROLE_OPTION);
-  const settings: ModelSetting[] =
-    role && role.values.length > 0
-      ? [
-          {
-            id: INCODE_ROLE_OPTION,
-            label: "Role",
-            kind: "select",
-            value: role.values.some((v) => v.value === role.currentValue)
-              ? role.currentValue
-              : role.values[0].value,
-            options: role.values,
-            description: "Which kind of work the turn is; incode routes the model by it.",
-          },
-        ]
-      : [];
+  const { routed: settings, pinned: pinnedSettings } = incodeSettings(options);
 
   const seen = new Set<string>();
   const models: AgentModel[] = [];
@@ -216,6 +237,7 @@ export function modelsFromIncodeSession(
         nativeId,
         ...(under ? { provider: under } : {}),
         ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
+        ...(pinnedSettings.length > 0 ? { settings: pinnedSettings } : {}),
       });
     }
   }
@@ -263,7 +285,7 @@ export function servedEntry(
  */
 export function incodeConfigChanges(
   options: IncodeConfigOption[],
-  wanted: { agent?: string; role?: string; model?: string },
+  wanted: { agent?: string; role?: string; model?: string; effort?: string },
 ): { configId: string; value: string }[] {
   const changes: { configId: string; value: string }[] = [];
   const pairs: [string, string | undefined][] = [
@@ -282,6 +304,14 @@ export function incodeConfigChanges(
   if (model) {
     const value = wanted.model?.trim() || INCODE_DEFAULT_MODEL;
     if (model.currentValue !== value) changes.push({ configId: INCODE_MODEL_OPTION, value });
+  }
+  // The effort, back to incode's `default` when none is picked, as the model goes back to the role's.
+  const effort = options.find((item) => item.id === INCODE_EFFORT_OPTION);
+  if (effort) {
+    const value = wanted.effort?.trim().toLowerCase() || INCODE_DEFAULT_EFFORT;
+    if (effort.currentValue !== value && effort.values.some((choice) => choice.value === value)) {
+      changes.push({ configId: INCODE_EFFORT_OPTION, value });
+    }
   }
   return changes;
 }

@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { describe, expect, it } from "vitest";
+import { modelEffortSetting } from "../../../../features/sessions/model/models";
 import {
   expandIncodeCwd,
   incodeAgentAndModel,
@@ -217,6 +218,35 @@ describe("incode ACP protocol", () => {
     expect(incodeConfigChanges(readIncodeConfigOptions(SESSION_NEW.configOptions), { agent: "codex", model: "x" })).toEqual([
       { configId: "agent", value: "codex" },
     ]);
+  });
+
+  // The owner, 2026-11-27: Incode's models had no high/low while every CLI's and API's had one.
+  it("gives every Incode model the Effort incode offers, and sends the picked level, or default", () => {
+    const effort = {
+      id: "effort",
+      type: "select",
+      currentValue: "default",
+      options: ["default", "low", "medium", "high", "xhigh", "max"].map((value) => ({ value, name: value })),
+    };
+    const result = {
+      configOptions: [
+        ...SESSION_NEW.configOptions,
+        { id: "model", type: "select", currentValue: "default", options: [{ value: "default", name: "The role's model" }] },
+        effort,
+      ],
+    };
+    const catalog = modelsFromIncodeSession(result, (h) => (h === "claude" ? [{ name: "Opus 5.5", launchId: "claude-opus-5-5" }] : []));
+    const opus = catalog.find((m) => m.nativeId === "claude-code::claude-opus-5-5");
+    expect(opus?.settings?.map((s) => s.id)).toEqual(["effort"]);
+    expect(opus && modelEffortSetting(opus)?.value).toBe("default");
+    const routed = catalog.find((m) => m.nativeId === "codex");
+    expect(routed?.settings?.map((s) => s.id)).toEqual(["role", "effort"]);
+
+    const options = readIncodeConfigOptions(result.configOptions);
+    expect(incodeConfigChanges(options, { agent: "claude-code", effort: "High" })).toContainEqual({ configId: "effort", value: "high" });
+    expect(incodeConfigChanges(options, { agent: "claude-code", effort: "turbo" }).some((c) => c.configId === "effort")).toBe(false);
+    const high = options.map((o) => (o.id === "effort" ? { ...o, currentValue: "high" } : o));
+    expect(incodeConfigChanges(high, { agent: "claude-code" })).toContainEqual({ configId: "effort", value: "default" });
   });
 
   // The owner, 2026-11-27: after a fallback the chat box kept the model that failed; it shows the one that answered.
