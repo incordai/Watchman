@@ -625,9 +625,9 @@ it("uses the shared project picker without leaking late worktree responses", asy
   )!;
   expect(refresh.textContent).toBe("Refresh");
   expect(refresh.className).toContain("bg-content/8");
-  expect(refresh.parentElement?.textContent).toContain(
-    "Deleting one keeps its sessions by default",
-  );
+  // The explanation is the info icon's tooltip beside the worktree count, no longer a paragraph.
+  const info = refresh.parentElement?.querySelector<HTMLButtonElement>("button[title]");
+  expect(info?.getAttribute("title")).toContain("Deleting one keeps its sessions by default");
   await act(async () => picker.click());
   expect(
     document.querySelector('input[placeholder="Search projects..."]'),

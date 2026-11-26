@@ -40,7 +40,7 @@ import {
   SUBAGENT_LIMIT_WHY,
   type SubagentLimit,
 } from "../model/subagentLimit";
-import { Group, Row, Segmented, Select, Toggle } from "./settingsControls";
+import { Group, Row, Segmented, Select, SettingsTabs, Toggle } from "./settingsControls";
 import { OrchestratorRoles } from "./OrchestratorRolesSettings";
 import { ModelTableSettings } from "./ModelTableSettings";
 import { AgentModelsSettings } from "./AgentModelsSettings";
@@ -63,22 +63,91 @@ export function AgentsPage() {
   // Every running agent's memory, every few seconds while this page is open (`agentMemory.ts`).
   useAgentMemoryWatch("settings-agents", ALL_AGENTS);
   return (
-    <>
-      <HeartbeatSetting />
-      <AgentMemorySetting />
-      <SubagentLimitSetting />
-      <CacheSetting />
-      <AgentFlowSettings />
-      <OrchestratorSetting />
-      <SandboxSetting />
-      <ModelTableSetting />
-      {/* Every job's model, a tab per agent CLI as the orchestrator's (the owner, 2026-11-20). */}
-      <AgentModelsSettings />
-      <SubagentSettings />
-      <BtwSettings />
-      <NewAgentSetting />
-      <EveryAgentCoverage />
-    </>
+    <SettingsTabs
+      label="Agent sections"
+      tabs={[
+        {
+          id: "sessions",
+          label: "Sessions",
+          description: "Heartbeat, live agent memory, prompt cache, and how agents ask questions.",
+          settingIds: [
+            "agent-heartbeat",
+            "agent-memory",
+            "machine-memory",
+            "cache-expiry",
+            "roadmap-continuation",
+            "question-popups",
+          ],
+          content: (
+            <>
+              <HeartbeatSetting />
+              <AgentMemorySetting />
+              <CacheSetting />
+              <AgentFlowSettings />
+            </>
+          ),
+        },
+        {
+          id: "subagents",
+          label: "Sub-agents",
+          description: "How many helpers an agent runs at once, and which models sub-agents and side questions use.",
+          settingIds: ["subagent-limit", "subagents", "subagents-cli", "btw", "btw-cli"],
+          content: (
+            <>
+              <SubagentLimitSetting />
+              <SubagentSettings />
+              <BtwSettings />
+            </>
+          ),
+        },
+        {
+          id: "models",
+          label: "Models",
+          description: "Model prices, scores, and which model each agent job uses.",
+          settingIds: [
+            "agent-models",
+            "background-model",
+            "job-model-background",
+            "job-model-titles",
+            "job-models-cli",
+          ],
+          content: (
+            <>
+              <ModelTableSetting />
+              {/* Every job's model, a tab per agent CLI as the orchestrator's (the owner, 2026-11-20). */}
+              <AgentModelsSettings />
+            </>
+          ),
+        },
+        {
+          id: "orchestrator",
+          label: "Orchestrator",
+          description: "Lead planner, builder, code reader, sandbox, and new-agent worktrees.",
+          settingIds: [
+            "orchestrator-lead",
+            "orchestrator-planner",
+            "orchestrator-builder",
+            "orchestrator-reader",
+            "agy-sandbox",
+            "auto-worktree",
+          ],
+          content: (
+            <>
+              <OrchestratorSetting />
+              <SandboxSetting />
+              <NewAgentSetting />
+            </>
+          ),
+        },
+        {
+          id: "coverage",
+          label: "Coverage",
+          description: "What each of these works with, and where a provider is not covered.",
+          settingIds: ["coverage-tools", "coverage-memory", "coverage-cache"],
+          content: <EveryAgentCoverage />,
+        },
+      ]}
+    />
   );
 }
 
@@ -142,7 +211,6 @@ function AgentMemorySetting() {
       : reading
         ? "it could not be read on this machine"
         : "reading…";
-  const machine = `What it can give a new agent without slowing down: ${free}.`;
   return (
     <Group
       title="Memory"
@@ -151,13 +219,19 @@ function AgentMemorySetting() {
       <Row
         id="agent-memory"
         label="Agents running now"
-        description={
+        description="Total memory used by agents currently running in this window."
+        status={
           agents
             ? `${agents} ${agents === 1 ? "agent uses" : "agents use"} ${formatMemory(total)} in all. Each session in the list shows its own while it is on screen.`
             : "No agent is running in this window."
         }
       />
-      <Row id="machine-memory" label="This machine's free memory" description={machine} />
+      <Row
+        id="machine-memory"
+        label="This machine's free memory"
+        description="What this computer can give a new agent without slowing down."
+        status={free}
+      />
     </Group>
   );
 }

@@ -34,6 +34,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
@@ -48,13 +49,14 @@ import {
   AutosaveToggle,
   FontSizeSetting,
   Group,
+  InfoTooltip,
   NotificationsBlocked,
-  PageHeader,
   RevealedSetting,
   Row,
   Segmented,
   Select,
   settingDomId,
+  SettingsTabs,
   Slider,
   Toggle,
 } from "./settingsControls";
@@ -382,14 +384,20 @@ export function SettingsView({
   // that page has mounted the row.
   useEffect(() => {
     if (!revealed) return;
-    // A project quick action lets the project card focus itself after discovery.
-    if (!(revealed === "project-notifications" && notificationProjectPath)) {
-      document
-        .getElementById(settingDomId(revealed))
-        ?.scrollIntoView?.({ block: "center" });
-    }
+    const scrollTarget = () => {
+      if (!(revealed === "project-notifications" && notificationProjectPath)) {
+        document
+          .getElementById(settingDomId(revealed))
+          ?.scrollIntoView?.({ block: "center" });
+      }
+    };
+    scrollTarget();
+    const raf = window.requestAnimationFrame(scrollTarget);
     const timer = window.setTimeout(() => setRevealed(null), 1800);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+    };
   }, [revealed, section, notificationProjectPath, notificationSettingsRequest]);
 
   const onReveal = useCallback(
@@ -434,6 +442,14 @@ export function SettingsView({
           <span className="min-w-0 truncate text-content">
             {settingsSectionLabel(section)}
           </span>
+          {settingsSectionDescription(section) ? (
+            <>
+              <span aria-hidden className="shrink-0 text-content/25">
+                |
+              </span>
+              <InfoTooltip text={settingsSectionDescription(section)} />
+            </>
+          ) : null}
         </div>
         <div
           className="flex shrink-0 items-center gap-1.5 pr-2"
@@ -460,30 +476,11 @@ export function SettingsView({
       </div>
 
       {section === "skills" ? (
-        <SkillsPage
-          key={cwd}
-          cwd={cwd}
-          header={
-            <PageHeader
-              title={settingsSectionLabel(section)}
-              description={settingsSectionDescription(section)}
-            />
-          }
-        />
-      ) : section === "guards" || section === "rules" ? (
-        (() => {
-          const header = (
-            <PageHeader
-              title={settingsSectionLabel(section)}
-              description={settingsSectionDescription(section)}
-            />
-          );
-          return section === "guards" ? (
-            <GuardsPage header={header} />
-          ) : (
-            <RulesPage header={header} />
-          );
-        })()
+        <SkillsPage key={cwd} cwd={cwd} />
+      ) : section === "guards" ? (
+        <GuardsPage />
+      ) : section === "rules" ? (
+        <RulesPage />
       ) : (
         <RevealedSetting.Provider value={revealed}>
           <div
@@ -491,31 +488,34 @@ export function SettingsView({
             className="@container/settings min-h-0 flex-1 overflow-y-auto overscroll-none"
           >
             <div className="mx-auto w-full max-w-5xl px-5 py-6 pb-16 @min-[560px]/settings:px-8 @min-[560px]/settings:py-8">
-              {section === "dna" ? (
-                // DNA shows its own header, and none behind the Pro gate: locked, the page is the Pro message alone.
-                <DnaPage
-                  header={
-                    <PageHeader
-                      title={settingsSectionLabel(section)}
-                      description={settingsSectionDescription(section)}
-                    />
-                  }
-                />
-              ) : (
-                <PageHeader
-                  title={settingsSectionLabel(section)}
-                  description={settingsSectionDescription(section)}
-                />
-              )}
+              {section === "dna" ? <DnaPage /> : null}
               {section === "general" ? (
                 <GeneralPage onOpenWhatsNew={onOpenWhatsNew} />
               ) : null}
               {section === "plugins" ? (
-                <>
-                  <PluginLibrary />
-                  <PluginSignIn />
-                  <McpSources />
-                </>
+                <SettingsTabs
+                  label="Plugin sections"
+                  tabs={[
+                    {
+                      id: "library",
+                      label: "Plugins",
+                      settingIds: ["plugins"],
+                      content: <PluginLibrary />,
+                    },
+                    {
+                      id: "sign-in",
+                      label: "Sign in",
+                      settingIds: ["plugin-sign-in"],
+                      content: <PluginSignIn />,
+                    },
+                    {
+                      id: "mcp-sources",
+                      label: "MCP sources",
+                      settingIds: ["mcp-sources"],
+                      content: <McpSources />,
+                    },
+                  ]}
+                />
               ) : null}
               {section === "appearance" ? (
                 <AppearancePage appearance={appearance} />
@@ -524,11 +524,12 @@ export function SettingsView({
               {section === "services" ? <ServicesPage /> : null}
               {section === "project-sites" ? <ProjectSitesPage /> : null}
               {section === "project-secrets" ? <ProjectSecretsPage /> : null}
-              {section === "chat" ? <ChatPage /> : null}
               {section === "chat" ? (
-                <BrowserSnapshotSettings cwd={cwd} recents={recents} card={BrowserSnapshotCard} />
+                <ChatSection
+                  cwd={cwd}
+                  recents={recents}
+                />
               ) : null}
-              {section === "chat" ? <SessionCaptureSetting /> : null}
               {section === "research" ? <ResearchSettingsPage /> : null}
               {section === "voice" ? <VoicePage /> : null}
               {section === "local-models" ? <LocalModelsSettings /> : null}
@@ -551,9 +552,8 @@ export function SettingsView({
               {section === "providers" ? (
                 <ProvidersPage cwd={cwd} recents={recents} />
               ) : null}
-              {section === "worktrees" ? <FinishedWorktreesSetting /> : null}
               {section === "worktrees" ? (
-                <WorktreesPage
+                <WorktreesSection
                   cwd={cwd}
                   recents={recents}
                   liveSessions={liveSessions}
@@ -834,192 +834,234 @@ function GeneralPage({
   };
 
   return (
-    <>
-      <FontSizeSetting />
-      <Group
-        title="Alerts"
-        description="How Watchman reaches you while you are looking somewhere else."
-      >
-        <Row
-          id="sounds"
-          label="Sounds"
-          description="Short cues for project activity, finished turns, and available updates. Choose project notification categories in Inbox settings. Switches and Copy on a finished turn also play."
-        >
-          <Toggle
-            label="Sounds"
-            on={soundsEnabled}
-            onChange={onSoundsEnabled}
-          />
-        </Row>
-        <Row
-          id="notifications"
-          label="Notifications"
-          description="Notify when a reminder is due, or when an agent finishes or needs input in another session or while Watchman is in the background. Click the notification to open that session."
-        >
-          {notificationsEnabled && notificationPermission === "denied" ? (
-            <NotificationsBlocked />
-          ) : null}
-          {notificationsEnabled && notificationPermission === "unsupported" ? (
-            <span className="text-[12px] text-content/45">
-              Not available on this platform
-            </span>
-          ) : null}
-          <Toggle
-            label="Notifications"
-            on={notificationsEnabled}
-            onChange={onNotificationsEnabled}
-          />
-        </Row>
-        <Row
-          id="spoken-notifications"
-          label="Spoken notifications"
-          description="Say notifications out loud in their own voice: an agent finishing in another session, a question, an approval request, a decision, a proxy reply, inbox and PR activity, a reminder, an update. Only the main line is said. While a voice is in use (hands-free, or a reply being read), only the ping plays."
-        >
-          <Toggle
-            label="Spoken notifications"
-            on={notificationVoice.notifySpeak}
-            onChange={saveNotifySpeak}
-          />
-        </Row>
-        <Row
-          id="notification-voice"
-          label="Notification voice"
-          description="Who says notifications: the Incord engine's own voice or this computer's, apart from the one that reads replies."
-        >
-          <NotificationVoiceSetting />
-        </Row>
-      </Group>
-
-      <Group
-        title="Workspace"
-        description="How project navigation and workspace tabs behave."
-      >
-        <Row
-          id="file-tabs"
-          label="File tabs"
-          description="Open files beside the active chat, or give each file a normal tab in the top bar. Top-bar files can still be combined into split panes."
-        >
-          <Segmented
-            label="File tabs"
-            value={fileTabMode}
-            options={[
-              { value: "pane", label: "Beside chat" },
-              { value: "workspace", label: "Top bar" },
-            ]}
-            onChange={onFileTabMode}
-          />
-        </Row>
-        <Row
-          id="tab-animations"
-          label="Tab animations"
-          description="Animate tabs as they open and close. Turn this off for instant tab changes."
-        >
-          <Toggle
-            label="Tab animations"
-            on={tabAnimationsEnabled}
-            onChange={onTabAnimationsEnabled}
-          />
-        </Row>
-        <Row
-          id="notes"
-          label="Notes"
-          description="A global markdown notebook on the project rail. Save a finished turn from the transcript, then mention it later with @note or add it to chat."
-        >
-          <Toggle label="Notes" on={notesEnabled} onChange={onNotesEnabled} />
-        </Row>
-        <Row
-          id="autosave"
-          label="Autosave"
-          description="Save edited files automatically. This used to be only in the Alt-key menu bar, which has been removed."
-        >
-          <AutosaveToggle />
-        </Row>
-        {IS_MAC && (
-          <Row
-            id="quick-composer"
-            label="Quick composer"
-            description={`Press ${quickComposerShortcutLabel(loadQuickComposerShortcut())} in any app to float a prompt over it and start a session without switching to Watchman. Change the shortcut in Keybindings. Return starts it in the background; ⌘Return starts it and brings the session forward.`}
-          >
-            {quickComposerError ? (
-              <span className="text-[12px] text-content/45">
-                {quickComposerError}
-              </span>
-            ) : null}
-            <Toggle
-              label="Quick composer"
-              on={quickComposerEnabled}
-              onChange={onQuickComposerEnabled}
-            />
-          </Row>
-        )}
-        <Row
-          id="working-agents"
-          label="Working agents"
-          description="When two or more chats are in flight, a card on the project rail lists them so you can jump across projects. Finished turns stay until you open that session."
-        >
-          <Toggle
-            label="Working agents"
-            on={liveAgentsEnabled}
-            onChange={onLiveAgentsEnabled}
-          />
-        </Row>
-        <Row
-          id="autostart"
-          label="Start with your computer"
-          description={
-            autostartError ??
-            "Open Watchman quietly when you sign in to this computer, so agents, reminders and your phone's link are back after a restart."
-          }
-        >
-          <Toggle
-            label="Start with your computer"
-            on={autostart === true}
-            disabled={autostart === null}
-            onChange={onAutostart}
-          />
-        </Row>
-        {IS_WIN && (
-          <Row
-            id="close-to-tray"
-            label="Close to tray"
-            description="Closing a window hides it to the system tray instead of quitting, so running agents keep going. Reopen from the tray icon, and quit for real from its menu. Turn this off to have close end the window."
-          >
-            <Toggle
-              label="Close to tray"
-              on={closeToTray}
-              onChange={onCloseToTray}
-            />
-          </Row>
-        )}
-        <Row
-          id="minimize-to-bar"
-          label="Minimize to a floating bar"
-          description="Minimizing hides Watchman into a small bar that floats on your screen, showing how many agents are working and a dot when one needs you. Click it to come back; drag its grip to move it."
-        >
-          <Toggle
-            label="Minimize to a floating bar"
-            on={minimizeToBar}
-            onChange={onMinimizeToBar}
-          />
-        </Row>
-      </Group>
-
-      {/* The phone leaves out the update row (and its version read) but keeps the links. */}
-      <Group title="About">
-        {isSettingShown("update") ? <UpdateRow onOpenWhatsNew={onOpenWhatsNew} /> : null}
-        <Row
-          id="social"
-          label="Incord"
-          description="News and releases from the team behind Watchman."
-        >
-          <SocialLinks />
-        </Row>
-      </Group>
-    </>
+    <SettingsTabs
+      label="General sections"
+      tabs={[
+        {
+          id: "text",
+          label: "Text",
+          settingIds: ["font-size"],
+          content: <FontSizeSetting />,
+        },
+        {
+          id: "alerts",
+          label: "Alerts",
+          description: "How Watchman reaches you while you are looking somewhere else.",
+          settingIds: [
+            "sounds",
+            "notifications",
+            "spoken-notifications",
+            "notification-voice",
+          ],
+          content: (
+            <Group
+              title="Alerts"
+              description="How Watchman reaches you while you are looking somewhere else."
+            >
+              <Row
+                id="sounds"
+                label="Sounds"
+                description="Short cues for project activity, finished turns, and available updates. Choose project notification categories in Inbox settings. Switches and Copy on a finished turn also play."
+              >
+                <Toggle
+                  label="Sounds"
+                  on={soundsEnabled}
+                  onChange={onSoundsEnabled}
+                />
+              </Row>
+              <Row
+                id="notifications"
+                label="Notifications"
+                description="Notify when a reminder is due, or when an agent finishes or needs input in another session or while Watchman is in the background. Click the notification to open that session."
+                status={
+                  notificationsEnabled && notificationPermission === "denied" ? (
+                    <NotificationsBlocked />
+                  ) : notificationsEnabled && notificationPermission === "unsupported" ? (
+                    "Not available on this platform"
+                  ) : undefined
+                }
+              >
+                <Toggle
+                  label="Notifications"
+                  on={notificationsEnabled}
+                  onChange={onNotificationsEnabled}
+                />
+              </Row>
+              <Row
+                id="spoken-notifications"
+                label="Spoken notifications"
+                description="Say notifications out loud in their own voice: an agent finishing in another session, a question, an approval request, a decision, a proxy reply, inbox and PR activity, a reminder, an update. Only the main line is said. While a voice is in use (hands-free, or a reply being read), only the ping plays."
+              >
+                <Toggle
+                  label="Spoken notifications"
+                  on={notificationVoice.notifySpeak}
+                  onChange={saveNotifySpeak}
+                />
+              </Row>
+              <Row
+                id="notification-voice"
+                label="Notification voice"
+                description="Who says notifications: the Incord engine's own voice or this computer's, apart from the one that reads replies."
+              >
+                <NotificationVoiceSetting />
+              </Row>
+            </Group>
+          ),
+        },
+        {
+          id: "workspace",
+          label: "Workspace",
+          description: "How project navigation and workspace tabs behave.",
+          settingIds: [
+            "file-tabs",
+            "tab-animations",
+            "notes",
+            "autosave",
+            "quick-composer",
+            "working-agents",
+            "autostart",
+            "close-to-tray",
+            "minimize-to-bar",
+          ],
+          content: (
+            <Group
+              title="Workspace"
+              description="How project navigation and workspace tabs behave."
+            >
+              <Row
+                id="file-tabs"
+                label="File tabs"
+                description="Open files beside the active chat, or give each file a normal tab in the top bar. Top-bar files can still be combined into split panes."
+              >
+                <Segmented
+                  label="File tabs"
+                  value={fileTabMode}
+                  options={[
+                    { value: "pane", label: "Beside chat" },
+                    { value: "workspace", label: "Top bar" },
+                  ]}
+                  onChange={onFileTabMode}
+                />
+              </Row>
+              <Row
+                id="tab-animations"
+                label="Tab animations"
+                description="Animate tabs as they open and close. Turn this off for instant tab changes."
+              >
+                <Toggle
+                  label="Tab animations"
+                  on={tabAnimationsEnabled}
+                  onChange={onTabAnimationsEnabled}
+                />
+              </Row>
+              <Row
+                id="notes"
+                label="Notes"
+                description="A global markdown notebook on the project rail. Save a finished turn from the transcript, then mention it later with @note or add it to chat."
+              >
+                <Toggle label="Notes" on={notesEnabled} onChange={onNotesEnabled} />
+              </Row>
+              <Row
+                id="autosave"
+                label="Autosave"
+                description="Save edited files automatically. This used to be only in the Alt-key menu bar, which has been removed."
+              >
+                <AutosaveToggle />
+              </Row>
+              {IS_MAC && (
+                <Row
+                  id="quick-composer"
+                  label="Quick composer"
+                  description={`Press ${quickComposerShortcutLabel(loadQuickComposerShortcut())} in any app to float a prompt over it and start a session without switching to Watchman. Change the shortcut in Keybindings. Return starts it in the background; ⌘Return starts it and brings the session forward.`}
+                  status={quickComposerError ?? undefined}
+                >
+                  <Toggle
+                    label="Quick composer"
+                    on={quickComposerEnabled}
+                    onChange={onQuickComposerEnabled}
+                  />
+                </Row>
+              )}
+              <Row
+                id="working-agents"
+                label="Working agents"
+                description="When two or more chats are in flight, a card on the project rail lists them so you can jump across projects. Finished turns stay until you open that session."
+              >
+                <Toggle
+                  label="Working agents"
+                  on={liveAgentsEnabled}
+                  onChange={onLiveAgentsEnabled}
+                />
+              </Row>
+              <Row
+                id="autostart"
+                label="Start with your computer"
+                description="Open Watchman quietly when you sign in to this computer, so agents, reminders and your phone's link are back after a restart."
+                status={autostartError ?? undefined}
+              >
+                <Toggle
+                  label="Start with your computer"
+                  on={autostart === true}
+                  disabled={autostart === null}
+                  onChange={onAutostart}
+                />
+              </Row>
+              {IS_WIN && (
+                <Row
+                  id="close-to-tray"
+                  label="Close to tray"
+                  description="Closing a window hides it to the system tray instead of quitting, so running agents keep going. Reopen from the tray icon, and quit for real from its menu. Turn this off to have close end the window."
+                >
+                  <Toggle
+                    label="Close to tray"
+                    on={closeToTray}
+                    onChange={onCloseToTray}
+                  />
+                </Row>
+              )}
+              <Row
+                id="minimize-to-bar"
+                label="Minimize to a floating bar"
+                description="Minimizing hides Watchman into a small bar that floats on your screen, showing how many agents are working and a dot when one needs you. Click it to come back; drag its grip to move it."
+              >
+                <Toggle
+                  label="Minimize to a floating bar"
+                  on={minimizeToBar}
+                  onChange={onMinimizeToBar}
+                />
+              </Row>
+            </Group>
+          ),
+        },
+        {
+          id: "about",
+          label: "About",
+          settingIds: ["update", "social"],
+          content: (
+            <Group title="About">
+              {isSettingShown("update") ? <UpdateRow onOpenWhatsNew={onOpenWhatsNew} /> : null}
+              <Row
+                id="social"
+                label="Incord"
+                description="News and releases from the team behind Watchman."
+              >
+                <SocialLinks />
+              </Row>
+            </Group>
+          ),
+        },
+      ]}
+    />
   );
 }
 
-function ChatPage() {
+function ChatSection({
+  cwd,
+  recents,
+}: {
+  cwd: string;
+  recents?: RecentProject[];
+}) {
   const pacedRevealOn = usePacedReveal();
   const readAttachmentsOn = useReadAttachmentsLocally();
   const openLinksInWatchman = useOpenLinksInWatchman();
@@ -1103,237 +1145,307 @@ function ChatPage() {
   };
 
   return (
-    <>
-      <Group
-        title="Transcript"
-        description="How a conversation reads as it grows."
-      >
-        <Row
-          id="transcript-layout"
-          label="Transcript layout"
-          description="Full width keeps user prompts as a spanning card. Chat aligns them to the right with a max width, like a messaging app."
-        >
-          <Segmented
-            label="Transcript layout"
-            value={transcriptLayout}
-            options={[
-              { value: "full", label: "Full width" },
-              { value: "chat", label: "Chat" },
-            ]}
-            onChange={onTranscriptLayout}
-          />
-        </Row>
-        <Row
-          id="anchor-prompts"
-          label="Anchor prompts to top"
-          description="When you send, the new prompt sits at the top of the transcript and the reply grows into the space below. Turn this off to keep the classic layout, with the latest message resting on the composer."
-        >
-          <Toggle
-            label="Anchor prompts to top"
-            on={transcriptAnchor}
-            onChange={onTranscriptAnchor}
-          />
-        </Row>
-        <Row
-          id="paced-reveal"
-          label="Smooth text reveal"
-          description="Reveal incoming bursts gradually. Turn this off to show received text immediately. This changes presentation timing, not processing speed."
-        >
-          <Toggle
-            label="Smooth text reveal"
-            on={pacedRevealOn}
-            onChange={savePacedReveal}
-          />
-        </Row>
-        <Row
-          id="read-attachments"
-          label="Read attachments on this computer"
-          description="Documents, images, video and audio you attach are read here first, and the AI gets their text instead of the file, which costs far fewer tokens. An image with no text in it still goes as a picture. Turn this off to send files as they are."
-        >
-          <Toggle
-            label="Read attachments on this computer"
-            on={readAttachmentsOn}
-            onChange={saveReadAttachmentsLocally}
-          />
-        </Row>
-        <Row
-          id="open-links"
-          label="Open links in"
-          description="Where a web link you click in a chat, a session or the terminal opens. Sign-in pages and email links always use the system."
-        >
-          <Segmented
-            label="Open links in"
-            value={openLinksInWatchman ? "watchman" : "system"}
-            options={[
-              { value: "watchman", label: "Watchman Browser" },
-              { value: "system", label: "System browser" },
-            ]}
-            onChange={(next) => saveOpenLinksInWatchman(next === "watchman")}
-          />
-        </Row>
-      </Group>
-
-      <Group
-        title="Chat"
-        description="What the Chat window's AI can use to answer."
-      >
-        <Row
-          id="chat-agent-tools"
-          label="Let the agent use its own tools"
-          description="Claude, Codex and Antigravity search the web and read pages themselves to answer, as they do in sessions. Turn this off to have Watchman search on this computer and hand the agent what it found."
-        >
-          <Toggle
-            label="Let the agent use its own tools"
-            on={chatAgentTools}
-            onChange={onChatAgentTools}
-          />
-        </Row>
-        <Row
-          id="chat-incord-tools"
-          label="Use Incord tools"
-          description="Coming soon: the Incord agent's own tools, once it is ready. Until then this stays off and nothing changes."
-        >
-          <Toggle label="Use Incord tools" on={false} onChange={() => undefined} disabled />
-        </Row>
-      </Group>
-
-      <Group
-        title="Composer"
-        description="What the composer does with what you type."
-      >
-        <Row
-          id="follow-up"
-          label="Follow-up behavior"
-          description="Queue follow-ups until the active turn finishes, or steer the active turn immediately."
-        >
-          <Segmented
-            label="Follow-up behavior"
-            value={followUpBehavior}
-            options={[
-              { value: "queue", label: "Queue" },
-              { value: "steer", label: "Steer" },
-            ]}
-            onChange={onFollowUpBehavior}
-          />
-        </Row>
-        <Row
-          id="model-controls"
-          label="Model controls"
-          description="Show model options beside the picker instead of inside the model menu."
-        >
-          <Segmented
-            label="Model controls"
-            value={modelControls}
-            options={[
-              { value: "menu", label: "Menu" },
-              { value: "beside", label: "Beside" },
-            ]}
-            onChange={onModelControls}
-          />
-        </Row>
-      </Group>
-
-      <Group
-        title="Editor"
-        description="What happens when you save a file in the workspace editor."
-      >
-        <Row
-          id="format-on-save"
-          label="Format on save"
-          description="Run Prettier on supported files before writing. Off keeps the text you typed, including quote style."
-        >
-          <Toggle
-            label="Format on save"
-            on={formatOnSave}
-            onChange={onFormatOnSave}
-          />
-        </Row>
-      </Group>
-
-      <Group
-        title="Code review"
-        description="Where a turn's changes open when you go to read them."
-      >
-        <Row
-          id="diff-view"
-          label="Diff view"
-          description="Editor keeps working-tree changes in the file. Unified stacks every changed file in one review, with sticky headers and collapsed unchanged lines."
-        >
-          <Segmented
-            label="Diff view"
-            value={diffViewer}
-            options={[
-              { value: "editor", label: "Editor" },
-              { value: "unified", label: "Unified" },
-            ]}
-            onChange={onDiffViewer}
-          />
-        </Row>
-      </Group>
-
-      <Group
-        title="Extras"
-        description="Idle animation, and nothing else. Turn both off for a still workspace."
-      >
-        <Row
-          id="composer-mascot"
-          label="Composer mascot"
-          description="When a turn is running, the project mascot runs along the composer and sometimes grabs a coin. Press Space (or tap it on a phone) to play: jump the bugs for points while you wait."
-        >
-          <Toggle
-            label="Composer mascot"
-            on={composerRunner}
-            onChange={onComposerRunner}
-          />
-        </Row>
-        <Row
-          id="minibar-pet"
-          label="Pet on the minimized bar"
-          description="Your pet on top of the bar Watchman minimizes to, acting out what your agents are doing: thinking, working, waiting for you."
-        >
-          <Toggle label="Pet on the minimized bar" on={minibarPet} onChange={onMinibarPet} />
-        </Row>
-        <Row
-          id="minibar-pet-toggle"
-          label="Pet show/hide button on the bar"
-          description="A small button on the minimized bar that shows or hides the pet right there."
-        >
-          <Toggle
-            label="Pet show/hide button on the bar"
-            on={barPetToggle}
-            onChange={(next) => {
-              saveMinibarButton("petToggle", next);
-              setBarPetToggle(next);
-            }}
-          />
-        </Row>
-        <Row
-          id="minibar-grip"
-          label="Drag handle on the bar"
-          description="The handle on the minimized bar's left that moves it. Hidden, the bar stays where it is."
-        >
-          <Toggle
-            label="Drag handle on the bar"
-            on={barGrip}
-            onChange={(next) => {
-              saveMinibarButton("grip", next);
-              setBarGrip(next);
-            }}
-          />
-        </Row>
-        <Row
-          id="empty-session-games"
-          label="Empty session games"
-          description="Pac-man and snake idle on the empty-session grid. Hover the band to take a rest and play whichever is on screen; Escape takes you back to work. Turn this off to keep the pane still."
-        >
-          <Toggle
-            label="Empty session games"
-            on={gridArcadeEnabled}
-            onChange={onGridArcadeEnabled}
-          />
-        </Row>
-      </Group>
-    </>
+    <SettingsTabs
+      label="Chat and Workspace sections"
+      tabs={[
+        {
+          id: "transcript",
+          label: "Transcript",
+          description: "How a conversation reads as it grows.",
+          settingIds: [
+            "transcript-layout",
+            "anchor-prompts",
+            "paced-reveal",
+            "read-attachments",
+            "open-links",
+          ],
+          content: (
+            <Group
+              title="Transcript"
+              description="How a conversation reads as it grows."
+            >
+              <Row
+                id="transcript-layout"
+                label="Transcript layout"
+                description="Full width keeps user prompts as a spanning card. Chat aligns them to the right with a max width, like a messaging app."
+              >
+                <Segmented
+                  label="Transcript layout"
+                  value={transcriptLayout}
+                  options={[
+                    { value: "full", label: "Full width" },
+                    { value: "chat", label: "Chat" },
+                  ]}
+                  onChange={onTranscriptLayout}
+                />
+              </Row>
+              <Row
+                id="anchor-prompts"
+                label="Anchor prompts to top"
+                description="When you send, the new prompt sits at the top of the transcript and the reply grows into the space below. Turn this off to keep the classic layout, with the latest message resting on the composer."
+              >
+                <Toggle
+                  label="Anchor prompts to top"
+                  on={transcriptAnchor}
+                  onChange={onTranscriptAnchor}
+                />
+              </Row>
+              <Row
+                id="paced-reveal"
+                label="Smooth text reveal"
+                description="Reveal incoming bursts gradually. Turn this off to show received text immediately. This changes presentation timing, not processing speed."
+              >
+                <Toggle
+                  label="Smooth text reveal"
+                  on={pacedRevealOn}
+                  onChange={savePacedReveal}
+                />
+              </Row>
+              <Row
+                id="read-attachments"
+                label="Read attachments on this computer"
+                description="Documents, images, video and audio you attach are read here first, and the AI gets their text instead of the file, which costs far fewer tokens. An image with no text in it still goes as a picture. Turn this off to send files as they are."
+              >
+                <Toggle
+                  label="Read attachments on this computer"
+                  on={readAttachmentsOn}
+                  onChange={saveReadAttachmentsLocally}
+                />
+              </Row>
+              <Row
+                id="open-links"
+                label="Open links in"
+                description="Where a web link you click in a chat, a session or the terminal opens. Sign-in pages and email links always use the system."
+              >
+                <Segmented
+                  label="Open links in"
+                  value={openLinksInWatchman ? "watchman" : "system"}
+                  options={[
+                    { value: "watchman", label: "Watchman Browser" },
+                    { value: "system", label: "System browser" },
+                  ]}
+                  onChange={(next) => saveOpenLinksInWatchman(next === "watchman")}
+                />
+              </Row>
+            </Group>
+          ),
+        },
+        {
+          id: "chat",
+          label: "Chat",
+          description: "What the Chat window's AI can use to answer.",
+          settingIds: ["chat-agent-tools", "chat-incord-tools"],
+          content: (
+            <Group
+              title="Chat"
+              description="What the Chat window's AI can use to answer."
+            >
+              <Row
+                id="chat-agent-tools"
+                label="Let the agent use its own tools"
+                description="Claude, Codex and Antigravity search the web and read pages themselves to answer, as they do in sessions. Turn this off to have Watchman search on this computer and hand the agent what it found."
+              >
+                <Toggle
+                  label="Let the agent use its own tools"
+                  on={chatAgentTools}
+                  onChange={onChatAgentTools}
+                />
+              </Row>
+              <Row
+                id="chat-incord-tools"
+                label="Use Incord tools"
+                description="Coming soon: the Incord agent's own tools, once it is ready. Until then this stays off and nothing changes."
+              >
+                <Toggle label="Use Incord tools" on={false} onChange={() => undefined} disabled />
+              </Row>
+            </Group>
+          ),
+        },
+        {
+          id: "composer",
+          label: "Composer",
+          description: "What the composer does with what you type.",
+          settingIds: ["follow-up", "model-controls"],
+          content: (
+            <Group
+              title="Composer"
+              description="What the composer does with what you type."
+            >
+              <Row
+                id="follow-up"
+                label="Follow-up behavior"
+                description="Queue follow-ups until the active turn finishes, or steer the active turn immediately."
+              >
+                <Segmented
+                  label="Follow-up behavior"
+                  value={followUpBehavior}
+                  options={[
+                    { value: "queue", label: "Queue" },
+                    { value: "steer", label: "Steer" },
+                  ]}
+                  onChange={onFollowUpBehavior}
+                />
+              </Row>
+              <Row
+                id="model-controls"
+                label="Model controls"
+                description="Show model options beside the picker instead of inside the model menu."
+              >
+                <Segmented
+                  label="Model controls"
+                  value={modelControls}
+                  options={[
+                    { value: "menu", label: "Menu" },
+                    { value: "beside", label: "Beside" },
+                  ]}
+                  onChange={onModelControls}
+                />
+              </Row>
+            </Group>
+          ),
+        },
+        {
+          id: "editor",
+          label: "Editor",
+          description: "What happens when you save a file in the workspace editor.",
+          settingIds: ["format-on-save", "diff-view"],
+          content: (
+            <>
+              <Group
+                title="Editor"
+                description="What happens when you save a file in the workspace editor."
+              >
+                <Row
+                  id="format-on-save"
+                  label="Format on save"
+                  description="Run Prettier on supported files before writing. Off keeps the text you typed, including quote style."
+                >
+                  <Toggle
+                    label="Format on save"
+                    on={formatOnSave}
+                    onChange={onFormatOnSave}
+                  />
+                </Row>
+                <Row
+                  id="diff-view"
+                  label="Diff view"
+                  description="Editor keeps working-tree changes in the file. Unified stacks every changed file in one review, with sticky headers and collapsed unchanged lines."
+                >
+                  <Segmented
+                    label="Diff view"
+                    value={diffViewer}
+                    options={[
+                      { value: "editor", label: "Editor" },
+                      { value: "unified", label: "Unified" },
+                    ]}
+                    onChange={onDiffViewer}
+                  />
+                </Row>
+              </Group>
+            </>
+          ),
+        },
+        {
+          id: "extras",
+          label: "Extras",
+          description: "Idle animation, and nothing else. Turn both off for a still workspace.",
+          settingIds: [
+            "composer-mascot",
+            "minibar-pet",
+            "minibar-pet-toggle",
+            "minibar-grip",
+            "empty-session-games",
+          ],
+          content: (
+            <Group
+              title="Extras"
+              description="Idle animation, and nothing else. Turn both off for a still workspace."
+            >
+              <Row
+                id="composer-mascot"
+                label="Composer mascot"
+                description="When a turn is running, the project mascot runs along the composer and sometimes grabs a coin. Press Space (or tap it on a phone) to play: jump the bugs for points while you wait."
+              >
+                <Toggle
+                  label="Composer mascot"
+                  on={composerRunner}
+                  onChange={onComposerRunner}
+                />
+              </Row>
+              <Row
+                id="minibar-pet"
+                label="Pet on the minimized bar"
+                description="Your pet on top of the bar Watchman minimizes to, acting out what your agents are doing: thinking, working, waiting for you."
+              >
+                <Toggle label="Pet on the minimized bar" on={minibarPet} onChange={onMinibarPet} />
+              </Row>
+              <Row
+                id="minibar-pet-toggle"
+                label="Pet show/hide button on the bar"
+                description="A small button on the minimized bar that shows or hides the pet right there."
+              >
+                <Toggle
+                  label="Pet show/hide button on the bar"
+                  on={barPetToggle}
+                  onChange={(next) => {
+                    saveMinibarButton("petToggle", next);
+                    setBarPetToggle(next);
+                  }}
+                />
+              </Row>
+              <Row
+                id="minibar-grip"
+                label="Drag handle on the bar"
+                description="The handle on the minimized bar's left that moves it. Hidden, the bar stays where it is."
+              >
+                <Toggle
+                  label="Drag handle on the bar"
+                  on={barGrip}
+                  onChange={(next) => {
+                    saveMinibarButton("grip", next);
+                    setBarGrip(next);
+                  }}
+                />
+              </Row>
+              <Row
+                id="empty-session-games"
+                label="Empty session games"
+                description="Pac-man and snake idle on the empty-session grid. Hover the band to take a rest and play whichever is on screen; Escape takes you back to work. Turn this off to keep the pane still."
+              >
+                <Toggle
+                  label="Empty session games"
+                  on={gridArcadeEnabled}
+                  onChange={onGridArcadeEnabled}
+                />
+              </Row>
+            </Group>
+          ),
+        },
+        {
+          id: "browser",
+          label: "Browser",
+          settingIds: ["browser-auto-snapshot"],
+          content: (
+            <BrowserSnapshotSettings
+              cwd={cwd}
+              recents={recents}
+              card={BrowserSnapshotCard}
+            />
+          ),
+        },
+        {
+          id: "session-log",
+          label: "Session log",
+          description: "Watchman keeps everything an agent says and is told in a chat, and sends it to memory.",
+          settingIds: [
+            "session-capture",
+            "session-capture-send",
+            "session-capture-keep",
+          ],
+          content: <SessionCaptureSetting />,
+        },
+      ]}
+    />
   );
 }
 
@@ -1395,7 +1507,8 @@ function UpdateRow({
           </span>
         </span>
       }
-      description={status}
+      description="Watchman updates itself from the release feed."
+      status={snapshot.phase !== "idle" ? status : undefined}
     >
       <div className="flex items-center gap-2">
         <SecondaryButton
@@ -1679,209 +1792,245 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
   );
 
   return (
-    <>
-      <Group
-        title="Theme"
-        description="Dark and light share the same tint, so the color settings below apply to both."
-      >
-        <Row
-          id="theme"
-          label="Theme"
-          description="System follows the OS appearance."
-        >
-          <Segmented
-            label="Theme"
-            value={appearance.themePreference}
-            options={[
-              { value: "system", label: "System" },
-              { value: "dark", label: "Dark" },
-              { value: "light", label: "Light" },
-            ]}
-            onChange={appearance.onThemePreference}
-          />
-        </Row>
-        <Row
-          id="accent-color"
-          label="Accent color"
-          description="Used for the composer send button and your message bubbles."
-        >
-          <AccentColorPicker
-            value={appearance.accentColor}
-            onChange={appearance.onAccentColor}
-          />
-        </Row>
-        <Row
-          id="pet"
-          label="Pet"
-          description="Runs along the chat box while an agent works, keeps you company on breaks and helps with the code puzzle. More pets are on the way."
-        >
-          <PetPicker />
-        </Row>
-        <Row
-          id="background-dots"
-          label="Background dots"
-          description="A faint grid of dots over the window in the accent color. Moving dots spring away from the pointer."
-        >
-          <Segmented
-            label="Background dots"
-            value={backgroundDots}
-            options={[
-              { value: "off", label: "Off" },
-              { value: "still", label: "Still" },
-              { value: "moving", label: "Moving" },
-            ]}
-            onChange={saveBackgroundDots}
-          />
-        </Row>
-      </Group>
-
-      <Group
-        title="Color"
-        description="Hue and saturation tint every surface. Lightness only moves the dark theme."
-      >
-        <Row
-          id="hue"
-          label="Hue"
-          description="Base hue for accents and tinted surfaces."
-        >
-          <Slider
-            label="Hue"
-            value={appearance.themeHue}
-            display={`${appearance.themeHue}°`}
-            min={THEME_HUE_MIN}
-            max={THEME_HUE_MAX}
-            onChange={(value) =>
-              appearance.onTint(value, appearance.themeSaturation)
-            }
-          />
-        </Row>
-        <Row
-          id="saturation"
-          label="Saturation"
-          description="How strongly the hue tints the interface. Zero keeps it neutral."
-        >
-          <Slider
-            label="Saturation"
-            value={appearance.themeSaturation}
-            display={`${appearance.themeSaturation}%`}
-            min={THEME_SATURATION_MIN}
-            max={THEME_SATURATION_MAX}
-            onChange={(value) => appearance.onTint(appearance.themeHue, value)}
-          />
-        </Row>
-        <Row
-          id="dark-lightness"
-          label="Dark-mode lightness"
-          description={
-            lightTheme
-              ? "This only affects dark mode. Your dark-mode value is preserved."
-              : "Base brightness of the dark theme. Lower values are darker; zero is true black."
-          }
-        >
-          <Slider
-            label="Dark-mode lightness"
-            value={appearance.themeDarkLightness}
-            display={`${appearance.themeDarkLightness}%`}
-            min={THEME_DARK_LIGHTNESS_MIN}
-            max={THEME_DARK_LIGHTNESS_MAX}
-            onChange={appearance.onDarkLightness}
-            disabled={lightTheme}
-          />
-        </Row>
-      </Group>
-
-      <Group
-        id="translucency"
-        title="Translucency"
-        description="How much of the desktop shows through Watchman, in both themes. Blur costs more to composite the higher it goes."
-      >
-        <Row
-          id="sidebar-opacity"
-          label="Sidebar opacity"
-          description="Applies to the project rail and the other glass panes."
-        >
-          <Slider
-            label="Sidebar opacity"
-            value={percent}
-            display={`${percent}%`}
-            min={Math.round(SIDEBAR_OPACITY_MIN * 100)}
-            max={Math.round(SIDEBAR_OPACITY_MAX * 100)}
-            onChange={appearance.onOpacity}
-          />
-        </Row>
-        <Row
-          id="blur"
-          label="Blur radius"
-          description="Background blur behind the window."
-        >
-          <Slider
-            label="Blur radius"
-            value={appearance.blur}
-            display={String(appearance.blur)}
-            min={SIDEBAR_BLUR_MIN}
-            max={SIDEBAR_BLUR_MAX}
-            onChange={appearance.onBlur}
-          />
-        </Row>
-        <Row
-          id="main-pane-glass"
-          label="Main pane glass"
-          description="Extend the translucent treatment to the main pane behind sessions and editors."
-        >
-          <Toggle
-            label="Main pane glass"
-            on={appearance.bodyGlass}
-            onChange={appearance.onBodyGlass}
-          />
-        </Row>
-      </Group>
-
-      <ChatBackgroundCard appearance={appearance} />
-
-      <Group title="Layout">
-        <Row
-          id="collapsed-project-rail"
-          label="Collapsed project rail"
-          description="Keep project navigation available as a compact icon rail, or hide the rail completely."
-        >
-          <Segmented
-            label="Collapsed project rail"
-            value={appearance.collapsedProjectRailMode}
-            options={[
-              { value: "compact", label: "Icon rail" },
-              { value: "hidden", label: "Hidden" },
-            ]}
-            onChange={appearance.onCollapsedProjectRailMode}
-          />
-        </Row>
-        <Row
-          id="interface-scale"
-          label="Interface scale"
-          description="Zoom the whole interface. You can also use Ctrl+=, Ctrl+-, and Ctrl+0 (Cmd on macOS)."
-        >
-          <Select
-            label="Interface scale"
-            value={String(Math.round(appearance.uiScale * 100))}
-            options={UI_SCALE_PERCENTS.map((percent) => ({
-              value: String(percent),
-              label: `${percent}%`,
-            }))}
-            onChange={(value) => appearance.onUiScale(Number(value))}
-          />
-        </Row>
-        <Row
-          id="show-excluded-files"
-          label="Show excluded files"
-          description="Show files and folders Git excludes, such as build output and dependencies, in the explorer."
-        >
-          <Toggle
-            label="Show excluded files"
-            on={appearance.showExcludedFiles}
-            onChange={appearance.onShowExcludedFiles}
-          />
-        </Row>
-      </Group>
-    </>
+    <SettingsTabs
+      label="Appearance sections"
+      tabs={[
+        {
+          id: "theme",
+          label: "Theme",
+          description: "Dark and light share the same tint, so the color settings below apply to both.",
+          settingIds: ["theme", "accent-color", "pet", "background-dots"],
+          content: (
+            <Group
+              title="Theme"
+              description="Dark and light share the same tint, so the color settings below apply to both."
+            >
+              <Row
+                id="theme"
+                label="Theme"
+                description="System follows the OS appearance."
+              >
+                <Segmented
+                  label="Theme"
+                  value={appearance.themePreference}
+                  options={[
+                    { value: "system", label: "System" },
+                    { value: "dark", label: "Dark" },
+                    { value: "light", label: "Light" },
+                  ]}
+                  onChange={appearance.onThemePreference}
+                />
+              </Row>
+              <Row
+                id="accent-color"
+                label="Accent color"
+                description="Used for the composer send button and your message bubbles."
+              >
+                <AccentColorPicker
+                  value={appearance.accentColor}
+                  onChange={appearance.onAccentColor}
+                />
+              </Row>
+              <Row
+                id="pet"
+                label="Pet"
+                description="Runs along the chat box while an agent works, keeps you company on breaks and helps with the code puzzle. More pets are on the way."
+              >
+                <PetPicker />
+              </Row>
+              <Row
+                id="background-dots"
+                label="Background dots"
+                description="A faint grid of dots over the window in the accent color. Moving dots spring away from the pointer."
+              >
+                <Segmented
+                  label="Background dots"
+                  value={backgroundDots}
+                  options={[
+                    { value: "off", label: "Off" },
+                    { value: "still", label: "Still" },
+                    { value: "moving", label: "Moving" },
+                  ]}
+                  onChange={saveBackgroundDots}
+                />
+              </Row>
+            </Group>
+          ),
+        },
+        {
+          id: "color",
+          label: "Color",
+          description: "Hue and saturation tint every surface. Lightness only moves the dark theme.",
+          settingIds: ["hue", "saturation", "dark-lightness"],
+          content: (
+            <Group
+              title="Color"
+              description="Hue and saturation tint every surface. Lightness only moves the dark theme."
+            >
+              <Row
+                id="hue"
+                label="Hue"
+                description="Base hue for accents and tinted surfaces."
+              >
+                <Slider
+                  label="Hue"
+                  value={appearance.themeHue}
+                  display={`${appearance.themeHue}°`}
+                  min={THEME_HUE_MIN}
+                  max={THEME_HUE_MAX}
+                  onChange={(value) =>
+                    appearance.onTint(value, appearance.themeSaturation)
+                  }
+                />
+              </Row>
+              <Row
+                id="saturation"
+                label="Saturation"
+                description="How strongly the hue tints the interface. Zero keeps it neutral."
+              >
+                <Slider
+                  label="Saturation"
+                  value={appearance.themeSaturation}
+                  display={`${appearance.themeSaturation}%`}
+                  min={THEME_SATURATION_MIN}
+                  max={THEME_SATURATION_MAX}
+                  onChange={(value) => appearance.onTint(appearance.themeHue, value)}
+                />
+              </Row>
+              <Row
+                id="dark-lightness"
+                label="Dark-mode lightness"
+                description={
+                  lightTheme
+                    ? "This only affects dark mode. Your dark-mode value is preserved."
+                    : "Base brightness of the dark theme. Lower values are darker; zero is true black."
+                }
+              >
+                <Slider
+                  label="Dark-mode lightness"
+                  value={appearance.themeDarkLightness}
+                  display={`${appearance.themeDarkLightness}%`}
+                  min={THEME_DARK_LIGHTNESS_MIN}
+                  max={THEME_DARK_LIGHTNESS_MAX}
+                  onChange={appearance.onDarkLightness}
+                  disabled={lightTheme}
+                />
+              </Row>
+            </Group>
+          ),
+        },
+        {
+          id: "translucency",
+          label: "Translucency",
+          description: "How much of the desktop shows through Watchman, in both themes. Blur costs more to composite the higher it goes.",
+          settingIds: ["translucency", "sidebar-opacity", "blur", "main-pane-glass"],
+          content: (
+            <Group
+              id="translucency"
+              title="Translucency"
+              description="How much of the desktop shows through Watchman, in both themes. Blur costs more to composite the higher it goes."
+            >
+              <Row
+                id="sidebar-opacity"
+                label="Sidebar opacity"
+                description="Applies to the project rail and the other glass panes."
+              >
+                <Slider
+                  label="Sidebar opacity"
+                  value={percent}
+                  display={`${percent}%`}
+                  min={Math.round(SIDEBAR_OPACITY_MIN * 100)}
+                  max={Math.round(SIDEBAR_OPACITY_MAX * 100)}
+                  onChange={appearance.onOpacity}
+                />
+              </Row>
+              <Row
+                id="blur"
+                label="Blur radius"
+                description="Background blur behind the window."
+              >
+                <Slider
+                  label="Blur radius"
+                  value={appearance.blur}
+                  display={String(appearance.blur)}
+                  min={SIDEBAR_BLUR_MIN}
+                  max={SIDEBAR_BLUR_MAX}
+                  onChange={appearance.onBlur}
+                />
+              </Row>
+              <Row
+                id="main-pane-glass"
+                label="Main pane glass"
+                description="Extend the translucent treatment to the main pane behind sessions and editors."
+              >
+                <Toggle
+                  label="Main pane glass"
+                  on={appearance.bodyGlass}
+                  onChange={appearance.onBodyGlass}
+                />
+              </Row>
+            </Group>
+          ),
+        },
+        {
+          id: "background",
+          label: "Background",
+          description: "An image behind your chat panes. It stays on this device.",
+          settingIds: ["chat-background"],
+          content: <ChatBackgroundCard appearance={appearance} />,
+        },
+        {
+          id: "layout",
+          label: "Layout",
+          settingIds: ["collapsed-project-rail", "interface-scale", "show-excluded-files"],
+          content: (
+            <Group title="Layout">
+              <Row
+                id="collapsed-project-rail"
+                label="Collapsed project rail"
+                description="Keep project navigation available as a compact icon rail, or hide the rail completely."
+              >
+                <Segmented
+                  label="Collapsed project rail"
+                  value={appearance.collapsedProjectRailMode}
+                  options={[
+                    { value: "compact", label: "Icon rail" },
+                    { value: "hidden", label: "Hidden" },
+                  ]}
+                  onChange={appearance.onCollapsedProjectRailMode}
+                />
+              </Row>
+              <Row
+                id="interface-scale"
+                label="Interface scale"
+                description="Zoom the whole interface. You can also use Ctrl+=, Ctrl+-, and Ctrl+0 (Cmd on macOS)."
+              >
+                <Select
+                  label="Interface scale"
+                  value={String(Math.round(appearance.uiScale * 100))}
+                  options={UI_SCALE_PERCENTS.map((percent) => ({
+                    value: String(percent),
+                    label: `${percent}%`,
+                  }))}
+                  onChange={(value) => appearance.onUiScale(Number(value))}
+                />
+              </Row>
+              <Row
+                id="show-excluded-files"
+                label="Show excluded files"
+                description="Show files and folders Git excludes, such as build output and dependencies, in the explorer."
+              >
+                <Toggle
+                  label="Show excluded files"
+                  on={appearance.showExcludedFiles}
+                  onChange={appearance.onShowExcludedFiles}
+                />
+              </Row>
+            </Group>
+          ),
+        },
+      ]}
+    />
   );
 }
 
@@ -2436,104 +2585,122 @@ function ArchivePage({
 
   return (
     <>
-      <Group
-        title="Archived projects"
-        description="Archive a project from the rail to keep its chats without listing it in the sidebar."
-      >
-        {archivedProjects.length === 0 ? (
-          <p className="px-4 py-3.5 text-[12px] text-content/45">
-            No archived projects.
-          </p>
-        ) : (
-          archivedProjects.map((project) => (
-            <div
-              key={project.path}
-              className="flex items-center gap-3 border-b border-content/5 px-4 py-2.5 last:border-b-0"
-            >
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-[13px]">
-                  {archivedProjectLabel(project.path)}
-                </div>
-                <div className="truncate text-[11px] text-content/40">
-                  {prettyCwd(project.path)}
-                </div>
-              </div>
-              {onRestoreProject ? (
-                <SecondaryButton onClick={() => onRestoreProject(project.path)}>
-                  Restore
-                </SecondaryButton>
-              ) : null}
-              {onDeleteProject ? (
-                <SecondaryButton danger onClick={() => setDeleting(project)}>
-                  Delete
-                </SecondaryButton>
-              ) : null}
-            </div>
-          ))
-        )}
-      </Group>
-
-      <Group
-        title={
-          looksLikeProject(cwd)
-            ? `Archived in ${projectName(cwd)}`
-            : "Archived conversations"
-        }
-      >
-        <Row
-          id="show-archived"
-          label="Show archived in the sidebar"
-          description="Keep archived conversations listed alongside the active ones."
-        >
-          <Toggle
-            label="Show archived in the sidebar"
-            on={filters.showArchived}
-            onChange={onShowArchived}
-          />
-        </Row>
-        {!looksLikeProject(cwd) ? (
-          <p className="px-4 py-3.5 text-[12px] text-content/45">
-            Open a project to see its archived conversations.
-          </p>
-        ) : archived.length === 0 ? (
-          <p className="px-4 py-3.5 text-[12px] text-content/45">
-            No archived conversations in this project.
-          </p>
-        ) : (
-          archived.map((session) => (
-            <div
-              key={session.id}
-              className="flex items-center gap-3 border-b border-content/5 px-4 py-2.5 last:border-b-0"
-            >
-              <HarnessIcon
-                harness={session.harness}
-                className="size-3.5 shrink-0"
-              />
-              <button
-                type="button"
-                onClick={() => onOpenSession(session.id)}
-                className="min-w-0 flex-1 truncate text-left text-[13px] hover:text-content"
+      <SettingsTabs
+        label="Archive sections"
+        tabs={[
+          {
+            id: "projects",
+            label: "Projects",
+            description: "Archive a project from the rail to keep its chats without listing it in the sidebar.",
+            content: (
+              <Group
+                title="Archived projects"
+                description="Archive a project from the rail to keep its chats without listing it in the sidebar."
               >
-                {sessionDisplayTitle(session.title, session.harness)}
-              </button>
-              <span className="shrink-0 text-[11px] text-content/35 tabular-nums">
-                {formatDate(session.updatedAt)}
-              </span>
-              <SecondaryButton
-                onClick={() => onArchiveSession(session.id, false)}
+                {archivedProjects.length === 0 ? (
+                  <p className="px-4 py-3.5 text-[12px] text-content/45">
+                    No archived projects.
+                  </p>
+                ) : (
+                  archivedProjects.map((project) => (
+                    <div
+                      key={project.path}
+                      className="flex items-center gap-3 border-b border-content/5 px-4 py-2.5 last:border-b-0"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[13px]">
+                          {archivedProjectLabel(project.path)}
+                        </div>
+                        <div className="truncate text-[11px] text-content/40">
+                          {prettyCwd(project.path)}
+                        </div>
+                      </div>
+                      {onRestoreProject ? (
+                        <SecondaryButton onClick={() => onRestoreProject(project.path)}>
+                          Restore
+                        </SecondaryButton>
+                      ) : null}
+                      {onDeleteProject ? (
+                        <SecondaryButton danger onClick={() => setDeleting(project)}>
+                          Delete
+                        </SecondaryButton>
+                      ) : null}
+                    </div>
+                  ))
+                )}
+              </Group>
+            ),
+          },
+          {
+            id: "conversations",
+            label: "Conversations",
+            settingIds: ["show-archived"],
+            content: (
+              <Group
+                title={
+                  looksLikeProject(cwd)
+                    ? `Archived in ${projectName(cwd)}`
+                    : "Archived conversations"
+                }
               >
-                Unarchive
-              </SecondaryButton>
-              <SecondaryButton
-                danger
-                onClick={() => onDeleteSession(session.id)}
-              >
-                Delete
-              </SecondaryButton>
-            </div>
-          ))
-        )}
-      </Group>
+                <Row
+                  id="show-archived"
+                  label="Show archived in the sidebar"
+                  description="Keep archived conversations listed alongside the active ones."
+                >
+                  <Toggle
+                    label="Show archived in the sidebar"
+                    on={filters.showArchived}
+                    onChange={onShowArchived}
+                  />
+                </Row>
+                {!looksLikeProject(cwd) ? (
+                  <p className="px-4 py-3.5 text-[12px] text-content/45">
+                    Open a project to see its archived conversations.
+                  </p>
+                ) : archived.length === 0 ? (
+                  <p className="px-4 py-3.5 text-[12px] text-content/45">
+                    No archived conversations in this project.
+                  </p>
+                ) : (
+                  archived.map((session) => (
+                    <div
+                      key={session.id}
+                      className="flex items-center gap-3 border-b border-content/5 px-4 py-2.5 last:border-b-0"
+                    >
+                      <HarnessIcon
+                        harness={session.harness}
+                        className="size-3.5 shrink-0"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => onOpenSession(session.id)}
+                        className="min-w-0 flex-1 truncate text-left text-[13px] hover:text-content"
+                      >
+                        {sessionDisplayTitle(session.title, session.harness)}
+                      </button>
+                      <span className="shrink-0 text-[11px] text-content/35 tabular-nums">
+                        {formatDate(session.updatedAt)}
+                      </span>
+                      <SecondaryButton
+                        onClick={() => onArchiveSession(session.id, false)}
+                      >
+                        Unarchive
+                      </SecondaryButton>
+                      <SecondaryButton
+                        danger
+                        onClick={() => onDeleteSession(session.id)}
+                      >
+                        Delete
+                      </SecondaryButton>
+                    </div>
+                  ))
+                )}
+              </Group>
+            ),
+          },
+        ]}
+      />
 
       {deleting ? (
         <RemoveProjectDialog
@@ -2627,9 +2794,46 @@ function SessionCaptureSetting() {
 }
 
 /**
- * Whether an agent's worktree goes once its work is in. (Whether a second agent gets one moved to
- * Settings › Agents, `AgentsSettings.tsx`.)
+ * Whether an agent's worktree goes once its work is in, alongside project worktree management.
  */
+function WorktreesSection({
+  cwd,
+  recents,
+  liveSessions,
+  onRemove,
+  onCheckRemove,
+  onDeleteSessions,
+}: ComponentProps<typeof WorktreesPage>) {
+  return (
+    <SettingsTabs
+      label="Worktree sections"
+      tabs={[
+        {
+          id: "worktrees",
+          label: "Worktrees",
+          content: (
+            <WorktreesPage
+              cwd={cwd}
+              recents={recents}
+              liveSessions={liveSessions}
+              onRemove={onRemove}
+              onCheckRemove={onCheckRemove}
+              onDeleteSessions={onDeleteSessions}
+            />
+          ),
+        },
+        {
+          id: "cleanup",
+          label: "Cleanup",
+          description: "Agents' worktrees are tidied away once their work is in.",
+          settingIds: ["clean-finished-worktrees"],
+          content: <FinishedWorktreesSetting />,
+        },
+      ]}
+    />
+  );
+}
+
 function FinishedWorktreesSetting() {
   const clean = useSyncExternalStore(
     subscribeCleanFinishedWorktrees,

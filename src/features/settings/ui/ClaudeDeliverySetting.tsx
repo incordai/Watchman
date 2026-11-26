@@ -264,7 +264,17 @@ export function ClaudeDeliverySetting() {
       {providers ? (
         providers.map((provider) => (
           <Fragment key={provider.id}>
-            <Row label={provider.label} description={providerDescription(provider)}>
+            <Row
+              label={provider.label}
+              description={provider.on && provider.installed
+                ? "Incord's memory, rules and guard run in this agent."
+                : providerDescription(provider)}
+              status={
+                !provider.installed || !provider.on || provider.wired.length > 0
+                  ? providerDescription(provider)
+                  : undefined
+              }
+            >
               <Toggle
                 label={provider.label}
                 on={provider.on}

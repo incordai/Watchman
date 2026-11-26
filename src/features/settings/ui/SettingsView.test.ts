@@ -115,6 +115,29 @@ function renderedSettingIds(): string[] {
   );
 }
 
+async function clickTab(label: string) {
+  const tab = Array.from(
+    container.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
+  ).find((node) => node.textContent?.trim() === label);
+  expect(tab, `expected tab "${label}"`).toBeDefined();
+  await act(async () => tab!.click());
+}
+
+async function collectAllTabSettingIds(): Promise<string[]> {
+  const ids = new Set(renderedSettingIds());
+  const firstList = container.querySelector('[role="tablist"]');
+  if (!firstList) return [...ids];
+  const labels = Array.from(
+    firstList.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
+    (tab) => tab.textContent?.trim() ?? "",
+  ).filter(Boolean);
+  for (const label of labels) {
+    await clickTab(label);
+    for (const id of renderedSettingIds()) ids.add(id);
+  }
+  return [...ids];
+}
+
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   mockLocalStorage();
@@ -262,6 +285,7 @@ describe("settings pages", () => {
       "/app-data/backgrounds/chat-background.png",
     );
     await render("appearance");
+    await clickTab("Background");
 
     const effect = container.querySelector(
       "#new-thread-background-effect-dither",
@@ -285,7 +309,7 @@ describe("settings pages", () => {
       "dither",
     );
     expect(effect.getAttribute("aria-checked")).toBe("true");
-    expect(container.textContent).toContain(
+    expect(effectRow.querySelector("[title]")?.getAttribute("title")).toContain(
       "Rebuilds the artwork with a dithered color palette.",
     );
   });
@@ -294,6 +318,7 @@ describe("settings pages", () => {
     localStorage.setItem("watchman.chatBackgroundPath", "/background.png");
     localStorage.setItem("watchman.chatBackgroundEmptyOpacity", "0.4");
     await render("appearance");
+    await clickTab("Background");
 
     const option = container.querySelector<HTMLButtonElement>(
       "#new-thread-background-effect-gradient-blur",
@@ -313,6 +338,7 @@ describe("settings pages", () => {
 
     await render("providers");
     await render("appearance");
+    await clickTab("Background");
     expect(
       container
         .querySelector("#new-thread-background-effect-gradient-blur")
@@ -493,6 +519,7 @@ describe("settings pages", () => {
       return undefined;
     });
     await render("providers");
+    await clickTab("Agent CLIs");
 
     const details = container.querySelector<HTMLButtonElement>(
       '[aria-label="Show Codex CLI details"]',
@@ -611,6 +638,7 @@ describe("settings pages", () => {
       return undefined;
     });
     await render("providers");
+    await clickTab("Agent CLIs");
     await act(async () =>
       container
         .querySelector<HTMLButtonElement>(
@@ -725,6 +753,7 @@ describe("settings pages", () => {
 
   it("lets files open as normal top-bar tabs", async () => {
     await render("general");
+    await clickTab("Workspace");
     const control = container.querySelector<HTMLElement>(
       '[role="radiogroup"][aria-label="File tabs"]',
     )!;
@@ -743,6 +772,7 @@ describe("settings pages", () => {
 
   it("offers tab animations as an opt-in", async () => {
     await render("general");
+    await clickTab("Workspace");
     const control = container.querySelector<HTMLButtonElement>(
       '[role="switch"][aria-label="Tab animations"]',
     )!;
@@ -755,6 +785,7 @@ describe("settings pages", () => {
 
   it("defaults to the icon rail and lets users hide it", async () => {
     await render("appearance");
+    await clickTab("Layout");
     let control = container.querySelector<HTMLElement>(
       '[role="radiogroup"][aria-label="Collapsed project rail"]',
     )!;
@@ -775,6 +806,7 @@ describe("settings pages", () => {
     await act(async () => root.unmount());
     root = createRoot(container);
     await render("appearance");
+    await clickTab("Layout");
 
     control = container.querySelector<HTMLElement>(
       '[role="radiogroup"][aria-label="Collapsed project rail"]',
@@ -788,6 +820,7 @@ describe("settings pages", () => {
 
   it("sets interface scale from a menu instead of a live slider", async () => {
     await render("appearance");
+    await clickTab("Layout");
     const row = container.querySelector('[data-setting-id="interface-scale"]')!;
     expect(row.querySelector('input[type="range"]')).toBeNull();
     const trigger = row.querySelector<HTMLButtonElement>(
@@ -813,6 +846,7 @@ describe("settings pages", () => {
       collapsedProjectRailMode: "compact",
       onCollapsedProjectRailModeChange,
     });
+    await clickTab("Layout");
     const control = container.querySelector<HTMLElement>(
       '[role="radiogroup"][aria-label="Collapsed project rail"]',
     )!;
@@ -836,12 +870,14 @@ describe("settings pages", () => {
       const expected = SETTINGS_INDEX.filter(
         (entry) => entry.section === section,
       ).map((entry) => entry.id);
-      expect(renderedSettingIds().sort()).toEqual(expected.sort());
+      const found = await collectAllTabSettingIds();
+      expect(found.sort()).toEqual(expected.sort());
     },
   );
 
   it("shows path details for every Agent CLI", async () => {
     await render("providers");
+    await clickTab("Agent CLIs");
     expect(
       vi.mocked(invoke).mock.calls.some(([command]) => command === "harness_exec"),
     ).toBe(false);
@@ -856,6 +892,7 @@ describe("settings pages", () => {
 
   it("returns focus to the CLI trigger when the details popover closes", async () => {
     await render("providers");
+    await clickTab("Agent CLIs");
     const trigger = container.querySelector<HTMLButtonElement>(
       '[aria-label="Show Codex CLI details"]',
     )!;
@@ -877,6 +914,8 @@ describe("settings pages", () => {
       return undefined;
     });
     await render("providers");
+    await clickTab("Agent CLIs");
+    await clickTab("Agent CLIs");
     await act(async () =>
       container
         .querySelector<HTMLButtonElement>(
@@ -945,6 +984,7 @@ describe("how agents reach Incord", () => {
       steps: [{ id: "unwire", label: "Hooks removed", status: "ok", detail: "backed up" }],
     });
     await render("providers");
+    await clickTab("Hooks & delivery");
 
     expect(rowOf("Codex hooks")?.textContent).toContain("C:/h/.codex/hooks.json");
     expect(rowOf("Windsurf hooks")?.textContent).toContain("Not on this computer");
@@ -971,6 +1011,7 @@ describe("how agents reach Incord", () => {
       steps: [],
     });
     await render("providers");
+    await clickTab("Hooks & delivery");
 
     expect(deliveryButtons()).toHaveLength(2);
     expect(deliveryButtons().every((button) => button.disabled)).toBe(true);
@@ -1258,6 +1299,20 @@ describe("settings search", () => {
     const row = container.querySelector('[data-setting-id="sounds"]')!;
     expect(row.className).toContain("bg-accent/10");
   });
+
+  it("moves page title and explanation into the header tooltip and renders tabbed sections without section headings", async () => {
+    await render("general");
+    expect(container.querySelector("h1")).toBeNull();
+    const breadcrumb = container.querySelector('[data-app-settings] > div')!;
+    expect(breadcrumb.textContent).toContain("Settings/General|");
+    const pageTooltip = breadcrumb.querySelector("[title]");
+    expect(pageTooltip?.getAttribute("title")).toBeTruthy();
+
+    expect(container.querySelector("h2")).toBeNull();
+    const fontRow = container.querySelector('[data-setting-id="font-size"]')!;
+    expect(fontRow.querySelector("p")).toBeNull();
+    expect(fontRow.querySelector("[title]")?.getAttribute("title")).toContain("0%");
+  });
 });
 
 describe("providers scope inheritance", () => {
@@ -1283,6 +1338,7 @@ describe("providers scope inheritance", () => {
       JSON.stringify(["cursor"]),
     );
     await render("providers");
+    await clickTab("Agent CLIs");
 
     await selectScope("repo");
 

@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import {
+  AppWindow,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -53,6 +54,8 @@ type Props = {
   onCloseTerminal: (fileId: string) => void;
   onCloseOtherTerminals: (fileId: string) => void;
   onReorderTerminals: (ids: string[]) => void;
+  onOpenInTopBar?: (fileId?: string) => void;
+  onOpenBesideSession?: (fileId?: string) => void;
   onTerminalMetaChange?: (fileId: string, patch: TerminalMetaPatch) => void;
 };
 
@@ -90,6 +93,8 @@ export function ProjectTerminalDock({
   onCloseTerminal,
   onCloseOtherTerminals,
   onReorderTerminals,
+  onOpenInTopBar,
+  onOpenBesideSession,
   onTerminalMetaChange,
 }: Props) {
   const vertical = isVerticalDock(dock.side);
@@ -229,6 +234,14 @@ export function ProjectTerminalDock({
             >
               <Plus className="size-3.5" strokeWidth={1.75} />
             </IconButton>
+            {onOpenInTopBar ? (
+              <IconButton
+                label="Open in Top Bar Tab"
+                onClick={() => onOpenInTopBar(dock.pane.activeFileId)}
+              >
+                <AppWindow className="size-3.5" strokeWidth={1.75} />
+              </IconButton>
+            ) : null}
             <div ref={sideButton}>
             <IconButton
               label="Move Terminal"
@@ -276,15 +289,42 @@ export function ProjectTerminalDock({
           x={menu.x}
           y={menu.y}
           ariaLabel="Move terminal"
-          items={SIDE_ITEMS.map((item) => ({
-            kind: "item" as const,
-            id: item.id,
-            label: item.label,
-            checked: item.id === dock.side,
-          }))}
+          items={[
+            ...SIDE_ITEMS.map((item) => ({
+              kind: "item" as const,
+              id: item.id,
+              label: item.label,
+              checked: item.id === dock.side,
+            })),
+            ...(onOpenBesideSession || onOpenInTopBar
+              ? [{ kind: "sep" as const }]
+              : []),
+            ...(onOpenBesideSession
+              ? [
+                  {
+                    kind: "item" as const,
+                    id: "beside-session",
+                    label: "Open Beside Session",
+                  },
+                ]
+              : []),
+            ...(onOpenInTopBar
+              ? [
+                  {
+                    kind: "item" as const,
+                    id: "top-bar-tab",
+                    label: "Open in Top Bar Tab",
+                  },
+                ]
+              : []),
+          ]}
           onPick={(id) => {
             if (id === "top" || id === "bottom" || id === "left" || id === "right") {
               onSideChange(id);
+            } else if (id === "beside-session") {
+              onOpenBesideSession?.(dock.pane.activeFileId);
+            } else if (id === "top-bar-tab") {
+              onOpenInTopBar?.(dock.pane.activeFileId);
             }
             setMenu(null);
           }}

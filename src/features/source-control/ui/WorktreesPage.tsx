@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useMemo, useState } from "react";
+import { InfoTooltip } from "../../settings/ui/settingsControls";
 import { CreateWorktreeDialog } from "./CreateWorktreeDialog";
 import { DeleteWorktreeDialog } from "./DeleteWorktreeDialog";
 import { SearchableProjectPicker } from "../../projects/ui/SearchableProjectPicker";
@@ -98,11 +99,10 @@ export function WorktreesPage({
         </button>
       </div>
       <div className="flex items-center justify-between gap-3">
-        <p className="min-w-0 flex-1 text-[12px] text-content/50">
-          Sessions can share a worktree. Deleting one keeps its sessions by
-          default and discards uncommitted changes. Its branch and commits are
-          kept.
-        </p>
+        <div className="flex items-center gap-1.5 text-[12px] text-content/50">
+          <span>{worktrees.length ? `${worktrees.length} worktree${worktrees.length === 1 ? "" : "s"}` : "Project worktrees"}</span>
+          <InfoTooltip text="Sessions can share a worktree. Deleting one keeps its sessions by default and discards uncommitted changes. Its branch and commits are kept." />
+        </div>
         <button
           type="button"
           title={

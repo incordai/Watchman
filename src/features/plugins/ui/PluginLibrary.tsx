@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
-import { Select } from "../../settings/ui/settingsControls";
+import { InfoTooltip, Select } from "../../settings/ui/settingsControls";
 import {
   filterPlugins,
   healthBadge,
@@ -112,11 +112,10 @@ export function PluginLibrary() {
 
   return (
     <section aria-label="Claude Code plugins" className="flex flex-col gap-3 text-[12px]">
-      <p className="text-content/70">
-        Plugins from Anthropic's official Claude Code marketplace. They add commands, skills and tools to Claude
-        sessions; Watchman installs them through Claude Code itself. Partner plugins come from the partner's own
-        repository, shown on each.
-      </p>
+      <div className="flex items-center gap-1.5 text-[12px] text-content/50">
+        <span>Claude Code marketplace</span>
+        <InfoTooltip text="Plugins from Anthropic's official Claude Code marketplace. They add commands, skills and tools to Claude sessions; Watchman installs them through Claude Code itself. Partner plugins come from the partner's own repository, shown on each." />
+      </div>
       <PluginToolbar
         query={query}
         onQuery={setQuery}

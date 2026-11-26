@@ -3,6 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
+import { InfoTooltip } from "../../settings/ui/settingsControls";
 import { useEffect, useState } from "react";
 import {
   loadInterestNews,
@@ -65,12 +66,11 @@ export function McpSources() {
   };
 
   return (
-    <section aria-label="MCP sources" className="mt-6 flex flex-col gap-3 text-[12px]">
-      <h3 className="text-[13px] font-medium text-content">MCP sources</h3>
-      <p className="text-content/70">
-        News servers Watchman asks every hour for headlines about the interests in your profile. Incord Mini brings
-        one up in Chat when it fits.
-      </p>
+    <section aria-label="MCP sources" className="flex flex-col gap-3 text-[12px]">
+      <div className="flex items-center gap-1.5">
+        <span className="text-[12px] text-content/50">Headline feeds</span>
+        <InfoTooltip text="News servers Watchman asks every hour for headlines about the interests in your profile. Incord Mini brings one up in Chat when it fits." />
+      </div>
       {news ? (
         <p data-mcp-news-status className="text-content/45">
           Last fetched {new Date(news.at).toLocaleTimeString()}: {news.items.length} headlines

@@ -23,7 +23,7 @@ import {
 } from "../../inbox/model/azureDevOps";
 import { JiraSettings } from "./JiraSettings";
 import { LinearSettings } from "./LinearSettings";
-import { Group, RevealedSetting, Row, settingDomId } from "./settingsControls";
+import { Group, RevealedSetting, Row, settingDomId, SettingsTabs } from "./settingsControls";
 import { TokenUrlConnection } from "./TokenConnectionSettings";
 import {
   useTokenConnection,
@@ -51,87 +51,110 @@ export function InboxPage({
 }) {
   const revealed = useContext(RevealedSetting);
   return (
-    <>
-      <div
-        id={settingDomId("project-notifications")}
-        data-setting-id="project-notifications"
-      >
-        <ProjectNotificationSettings
-          cwd={cwd}
-          recents={recents}
-          notificationProjectPath={notificationProjectPath}
-          notificationSettingsRequest={notificationSettingsRequest}
-          highlighted={revealed === "project-notifications"}
-        />
-      </div>
-      <Group
-        id="github"
-        title={
-          <span className="flex items-center gap-2">
-            <InboxProviderMark provider="github" className="size-4 shrink-0" />
-            GitHub
-          </span>
-        }
-        description="Pull requests, reviews, and issues, read through the GitHub CLI."
-      >
-        <GithubSettings />
-      </Group>
-
-      <Group
-        id="gitlab"
-        title={
-          <span className="flex items-center gap-2">
-            <InboxProviderMark provider="gitlab" className="size-4 shrink-0" />
-            GitLab
-          </span>
-        }
-        description="Merge requests from GitLab.com or a self-managed instance."
-      >
-        <GitlabSettings />
-      </Group>
-
-      <Group
-        id="azuredevops"
-        title={
-          <span className="flex items-center gap-2">
-            <InboxProviderMark
-              provider="azuredevops"
-              className="size-4 shrink-0"
-            />
-            ADO
-          </span>
-        }
-        description="Pull requests and Boards work items from your ADO organization."
-      >
-        <AzureDevOpsSettings />
-      </Group>
-
-      <Group
-        id="jira"
-        title={
-          <span className="flex items-center gap-2">
-            <InboxProviderMark provider="jira" className="size-4 shrink-0" />
-            Jira
-          </span>
-        }
-        description="Jira Cloud issues from the projects you pick."
-      >
-        <JiraSettings />
-      </Group>
-
-      <Group
-        id="linear"
-        title={
-          <span className="flex items-center gap-2">
-            <InboxProviderMark provider="linear" className="size-4 shrink-0" />
-            Linear
-          </span>
-        }
-        description="Issues assigned to you, from the teams you pick."
-      >
-        <LinearSettings />
-      </Group>
-    </>
+    <SettingsTabs
+      label="Inbox sections"
+      tabs={[
+        {
+          id: "notifications",
+          label: "Notifications",
+          settingIds: ["project-notifications"],
+          content: (
+            <div
+              id={settingDomId("project-notifications")}
+              data-setting-id="project-notifications"
+            >
+              <ProjectNotificationSettings
+                cwd={cwd}
+                recents={recents}
+                notificationProjectPath={notificationProjectPath}
+                notificationSettingsRequest={notificationSettingsRequest}
+                highlighted={revealed === "project-notifications"}
+              />
+            </div>
+          ),
+        },
+        {
+          id: "github",
+          label: "GitHub",
+          icon: <InboxProviderMark provider="github" className="size-3.5 shrink-0" />,
+          description: "Pull requests, reviews, and issues, read through the GitHub CLI.",
+          settingIds: ["github"],
+          content: (
+            <Group
+              id="github"
+              title="GitHub"
+              description="Pull requests, reviews, and issues, read through the GitHub CLI."
+            >
+              <GithubSettings />
+            </Group>
+          ),
+        },
+        {
+          id: "gitlab",
+          label: "GitLab",
+          icon: <InboxProviderMark provider="gitlab" className="size-3.5 shrink-0" />,
+          description: "Merge requests from GitLab.com or a self-managed instance.",
+          settingIds: ["gitlab"],
+          content: (
+            <Group
+              id="gitlab"
+              title="GitLab"
+              description="Merge requests from GitLab.com or a self-managed instance."
+            >
+              <GitlabSettings />
+            </Group>
+          ),
+        },
+        {
+          id: "azuredevops",
+          label: "ADO",
+          icon: <InboxProviderMark provider="azuredevops" className="size-3.5 shrink-0" />,
+          description: "Pull requests and Boards work items from your ADO organization.",
+          settingIds: ["azuredevops"],
+          content: (
+            <Group
+              id="azuredevops"
+              title="ADO"
+              description="Pull requests and Boards work items from your ADO organization."
+            >
+              <AzureDevOpsSettings />
+            </Group>
+          ),
+        },
+        {
+          id: "jira",
+          label: "Jira",
+          icon: <InboxProviderMark provider="jira" className="size-3.5 shrink-0" />,
+          description: "Jira Cloud issues from the projects you pick.",
+          settingIds: ["jira"],
+          content: (
+            <Group
+              id="jira"
+              title="Jira"
+              description="Jira Cloud issues from the projects you pick."
+            >
+              <JiraSettings />
+            </Group>
+          ),
+        },
+        {
+          id: "linear",
+          label: "Linear",
+          icon: <InboxProviderMark provider="linear" className="size-3.5 shrink-0" />,
+          description: "Issues assigned to you, from the teams you pick.",
+          settingIds: ["linear"],
+          content: (
+            <Group
+              id="linear"
+              title="Linear"
+              description="Issues assigned to you, from the teams you pick."
+            >
+              <LinearSettings />
+            </Group>
+          ),
+        },
+      ]}
+    />
   );
 }
 

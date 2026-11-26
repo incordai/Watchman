@@ -5,7 +5,8 @@
 
 import { ask } from "@tauri-apps/plugin-dialog";
 import { hosts } from "../../../../src-tauri/memory-engine.json";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { InfoTooltip, InsideSettingsTab } from "../../settings/ui/settingsControls";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { copyText } from "../../../platform/tauri/clipboard";
 import { QrCode } from "../../../shared/ui/QrCode";
 import { SecondaryButton } from "../../../shared/ui/SecondaryButton";
@@ -201,18 +202,18 @@ export function PhoneLinkCard() {
     }
   };
 
+  const insideTab = useContext(InsideSettingsTab);
   const expired = pairing ? secondsLeft(pairing, now) === 0 : false;
   const linked = status?.connected === true;
 
   return (
     <section>
-      <div className="pb-2.5">
-        <h2 className="text-[13px] font-semibold text-content">Away from home</h2>
-        <p className="mt-1 text-[12px] leading-relaxed text-content/45">
-          Reach this computer from your phone on any network. The connection is encrypted end to end: the relay in
-          between can't read it.
-        </p>
-      </div>
+      {!insideTab ? (
+        <div className="flex items-center gap-1.5 pb-2.5">
+          <h2 className="text-[13px] font-semibold text-content">Away from home</h2>
+          <InfoTooltip text="Reach this computer from your phone on any network. The connection is encrypted end to end: the relay in between can't read it." />
+        </div>
+      ) : null}
       <div className="overflow-hidden rounded-xl border border-content/10 bg-content/3">
         <div className="border-b border-content/5 px-4 py-3.5 text-[12px] leading-relaxed">
           <span className={linked ? "text-emerald-400" : "text-content/55"}>

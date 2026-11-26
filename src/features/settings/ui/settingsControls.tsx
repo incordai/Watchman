@@ -15,7 +15,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
-import { Check, ChevronDown } from "../../../shared/ui/icons";
+import { Check, ChevronDown, Info } from "../../../shared/ui/icons";
 import {
   ColorPickerPopover,
   ColorSwatchRow,
@@ -51,6 +51,121 @@ export const settingDomId = (id: string) => `setting-${id}`;
 /** The row or group Settings just jumped to, so it can flash where you landed. */
 export const RevealedSetting = createContext<string | null>(null);
 
+/** True inside `SettingsTabs`, so section `Group` cards omit redundant `<h2>` headings. */
+export const InsideSettingsTab = createContext(false);
+
+/** Small info icon whose `title` renders via Watchman's glass `GlobalTooltip`. */
+export function InfoTooltip({
+  text,
+  className = "",
+}: {
+  text?: string | null;
+  className?: string;
+}) {
+  if (!text) return null;
+  return (
+    <button
+      type="button"
+      title={text}
+      aria-label={text}
+      data-tauri-drag-region="false"
+      className={`inline-flex shrink-0 items-center justify-center rounded p-0.5 text-content/40 outline-none hover:text-content/75 focus-visible:text-content/80 ${className}`}
+    >
+      <Info className="size-3.5" strokeWidth={1.75} aria-hidden />
+    </button>
+  );
+}
+
+export type SettingsTabItem = {
+  id: string;
+  label: string;
+  icon?: ReactNode;
+  description?: string;
+  settingIds?: readonly string[];
+  shown?: boolean;
+  content: ReactNode;
+};
+
+/**
+ * Tab bar dividing a Settings page into focused sections (`Text`, `Alerts`, ...).
+ * Automatically switches tabs when `RevealedSetting` jumps from Settings search.
+ */
+export function SettingsTabs({
+  label,
+  tabs,
+  defaultTab,
+}: {
+  label: string;
+  tabs: SettingsTabItem[];
+  defaultTab?: string;
+}) {
+  const revealed = useContext(RevealedSetting);
+  const visibleTabs = tabs.filter(
+    (tab) =>
+      tab.shown !== false &&
+      (!tab.settingIds?.length || tab.settingIds.some((id) => isSettingShown(id))),
+  );
+  const [selectedId, setSelectedId] = useState(
+    () => defaultTab ?? visibleTabs[0]?.id ?? "",
+  );
+
+  useEffect(() => {
+    if (!revealed) return;
+    const match = visibleTabs.find((tab) =>
+      tab.settingIds?.includes(revealed),
+    );
+    if (match && match.id !== selectedId) {
+      setSelectedId(match.id);
+    }
+  }, [revealed, visibleTabs, selectedId]);
+
+  const currentTab =
+    visibleTabs.find((tab) => tab.id === selectedId) ?? visibleTabs[0];
+  if (!currentTab) return null;
+
+  return (
+    <div>
+      {visibleTabs.length > 1 ? (
+        <div className="mb-5 flex flex-wrap items-center gap-2">
+          <div
+            role="tablist"
+            aria-label={label}
+            className="inline-flex max-w-full flex-wrap gap-0.5 rounded-md border border-content/10 p-0.5 text-[12px]"
+          >
+            {visibleTabs.map((tab) => {
+              const selected = tab.id === currentTab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  title={tab.description}
+                  onClick={() => setSelectedId(tab.id)}
+                  className={`flex min-w-0 items-center gap-1.5 rounded-[5px] px-2.5 py-1 transition-colors ${
+                    selected
+                      ? "bg-selection text-content"
+                      : "text-content/50 hover:text-content"
+                  }`}
+                >
+                  {tab.icon}
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+          {currentTab.description ? (
+            <InfoTooltip text={currentTab.description} />
+          ) : null}
+        </div>
+      ) : null}
+      <InsideSettingsTab.Provider value={true}>
+        <div>{currentTab.content}</div>
+      </InsideSettingsTab.Provider>
+    </div>
+  );
+}
+
 export function PageHeader({
   title,
   description,
@@ -60,14 +175,12 @@ export function PageHeader({
 }) {
   return (
     <header className="pb-4">
-      <h1 className="text-[20px] font-semibold leading-tight text-content">
-        {title}
-      </h1>
-      {description ? (
-        <p className="mt-1.5 max-w-xl text-[13px] leading-relaxed text-content/45">
-          {description}
-        </p>
-      ) : null}
+      <div className="flex items-center gap-2">
+        <h1 className="text-[20px] font-semibold leading-tight text-content">
+          {title}
+        </h1>
+        {description ? <InfoTooltip text={description} /> : null}
+      </div>
     </header>
   );
 }
@@ -75,12 +188,15 @@ export function PageHeader({
 /**
  * A titled card of related settings. Everything on a page lives in one, so a
  * page reads as a handful of topics instead of one long list of switches.
+ * Inside `SettingsTabs`, its redundant section heading is hidden and its
+ * explanation lives in an info tooltip.
  */
 export function Group({
   id,
   title,
   description,
   action,
+  hideTitle = false,
   children,
 }: {
   /** Matches a `SETTINGS_INDEX` id when the whole card is the search target. */
@@ -88,30 +204,37 @@ export function Group({
   title: ReactNode;
   description?: string;
   action?: ReactNode;
+  hideTitle?: boolean;
   children: ReactNode;
 }) {
   const revealed = useContext(RevealedSetting);
+  const insideTab = useContext(InsideSettingsTab);
   const flash = id != null && revealed === id;
   // A card the phone leaves out (`settings.ts` PHONE_HIDDEN_SETTINGS).
   if (id != null && !isSettingShown(id)) return null;
+  const omitHeading = insideTab || hideTitle;
 
   return (
     <section
       id={id ? settingDomId(id) : undefined}
       data-setting-id={id}
-      className="pt-8 first:pt-0"
+      className={insideTab ? "pt-6 first:pt-0" : "pt-8 first:pt-0"}
     >
-      <div className="flex items-end gap-4 pb-2.5">
-        <div className="min-w-0 flex-1">
-          <h2 className="text-[13px] font-semibold text-content">{title}</h2>
-          {description ? (
-            <p className="mt-1 text-[12px] leading-relaxed text-content/45">
-              {description}
-            </p>
-          ) : null}
+      {!omitHeading || action ? (
+        <div className="flex items-center justify-between gap-4 pb-2.5">
+          {!omitHeading ? (
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+              <h2 className="text-[13px] font-semibold text-content">{title}</h2>
+              {description ? <InfoTooltip text={description} /> : null}
+            </div>
+          ) : (
+            <div className="flex min-w-0 items-center">
+              {description ? <InfoTooltip text={description} /> : null}
+            </div>
+          )}
+          {action ? <div className="shrink-0">{action}</div> : null}
         </div>
-        {action ? <div className="shrink-0 pb-0.5">{action}</div> : null}
-      </div>
+      ) : null}
       <div
         className={`overflow-hidden rounded-xl border bg-content/3 transition-colors ${
           flash ? "border-accent/60" : "border-content/10"
@@ -127,12 +250,15 @@ export function Row({
   id,
   label,
   description,
+  status,
   children,
 }: {
   /** Matches a `SETTINGS_INDEX` id so search can scroll here. */
   id?: string;
   label: ReactNode;
   description?: string;
+  /** Live runtime status or error (not explanatory help prose). */
+  status?: ReactNode;
   children?: ReactNode;
 }) {
   const revealed = useContext(RevealedSetting);
@@ -149,11 +275,14 @@ export function Row({
       }`}
     >
       <div className="min-w-0 flex-1">
-        <div className="text-[13px] font-medium text-content">{label}</div>
-        {description ? (
-          <p className="mt-1 text-[12px] leading-relaxed text-content/45">
-            {description}
-          </p>
+        <div className="flex items-center gap-1.5 text-[13px] font-medium text-content">
+          <span className="min-w-0">{label}</span>
+          {description ? <InfoTooltip text={description} /> : null}
+        </div>
+        {status ? (
+          <div className="mt-1 text-[12px] leading-relaxed text-content/45">
+            {status}
+          </div>
         ) : null}
       </div>
       <div className="settings-row-control flex min-w-0 max-w-[60%] shrink-0 flex-wrap items-center justify-end gap-2">

@@ -861,6 +861,7 @@ export function openTerminalTab(
   tab: WorkspaceTab,
   file: FilePaneTab,
   occupyPaneId?: string,
+  splitDir: SplitDir = "down",
 ): WorkspaceTab {
   tab = isolateTerminalPanes(tab);
   const occupying =
@@ -902,7 +903,7 @@ export function openTerminalTab(
   const pane = newEditorPane(file);
   return {
     ...tab,
-    layout: splitPane(tab.layout, tab.focusedId, "down", pane.id),
+    layout: splitPane(tab.layout, tab.focusedId, splitDir, pane.id),
     focusedId: pane.id,
     diffFocused: false,
     terminalPanes: [pane],

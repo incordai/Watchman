@@ -53,7 +53,8 @@ afterEach(async () => {
 
 describe("Settings › Research › Research model", () => {
   it("has the same tabs as every model setting, and an effort on the installed CLI's tab, low by default", () => {
-    const tabs = [...container.querySelectorAll("[role=tab]")].map((tab) => tab.textContent);
+    const agentTabs = container.querySelector('[role=tablist][aria-label="Agent"]')!;
+    const tabs = [...agentTabs.querySelectorAll("[role=tab]")].map((tab) => tab.textContent);
     expect(tabs).toEqual([
       "Claude Code",
       "Codex (not available)",

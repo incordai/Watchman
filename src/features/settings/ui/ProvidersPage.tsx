@@ -56,7 +56,7 @@ import {
   ProviderAccountsSettings,
   UsageDisplaySettings,
 } from "./ProviderAccountsSettings";
-import { Group, Row, Select, Toggle } from "./settingsControls";
+import { Group, Row, Select, SettingsTabs, Toggle } from "./settingsControls";
 import {
   effectiveDefaultHarness,
   providerRowState,
@@ -148,30 +148,71 @@ export function ProvidersPage({
   }, [scope, scopeOptions]);
 
   return (
-    <>
-      <ProviderAccountsSettings />
-
-      <UsageDisplaySettings />
-
-      <AgentClisGroup
-        project={scope === GLOBAL_PROVIDER_SCOPE ? null : scope}
-        scope={scope}
-        scopeOptions={scopeOptions}
-        onScope={setScope}
-      />
-
-      <div className="pt-8">
-        <ProviderKeysSettings />
-      </div>
-
-      <div className="space-y-6 pt-8">
-        <ApiFallbackSettings />
-      </div>
-
-      <ClaudeDeliverySetting />
-
-      <ClaudeHooksSetting />
-    </>
+    <SettingsTabs
+      label="Provider sections"
+      tabs={[
+        {
+          id: "accounts",
+          label: "Accounts",
+          description: "Connected provider accounts, usage display, and email masking.",
+          settingIds: [
+            "provider-accounts",
+            "antigravity-account",
+            "show-remaining-usage",
+            "mask-emails",
+          ],
+          content: (
+            <>
+              <ProviderAccountsSettings />
+              <UsageDisplaySettings />
+            </>
+          ),
+        },
+        {
+          id: "clis",
+          label: "Agent CLIs",
+          description:
+            scope === GLOBAL_PROVIDER_SCOPE
+              ? "Default model and picker visibility for each installed agent CLI."
+              : `Default models and picker visibility for ${projectName(scope)}.`,
+          settingIds: ["agent-clis"],
+          content: (
+            <AgentClisGroup
+              project={scope === GLOBAL_PROVIDER_SCOPE ? null : scope}
+              scope={scope}
+              scopeOptions={scopeOptions}
+              onScope={setScope}
+            />
+          ),
+        },
+        {
+          id: "keys",
+          label: "API keys",
+          description: "API keys stored in the system credential store and fallback routing.",
+          settingIds: ["provider-keys", "api-fallback"],
+          content: (
+            <>
+              <ProviderKeysSettings />
+              <div className="pt-6">
+                <ApiFallbackSettings />
+              </div>
+            </>
+          ),
+        },
+        {
+          id: "hooks",
+          label: "Hooks & delivery",
+          description: "How each agent connects to Incord's memory, rules, and guard.",
+          settingIds: ["claude-delivery", "claude-hooks"],
+          content: (
+            <>
+              <ClaudeDeliverySetting />
+              <ClaudeHooksSetting />
+            </>
+          ),
+        },
+      ]}
+    />
   );
 }
 

@@ -22,6 +22,7 @@ import { forgetSocialLogin, openSocialLogin } from "../model/socialLogin";
 import { chosenMailService } from "../model/agentMail";
 import { AgentMailCard, AgentMailRowActions, agentMailDescription } from "./AgentMailCard";
 import { CONNECTOR_ICONS, ConnectorDialog } from "./ConnectorDialog";
+import { SettingsTabs } from "../../settings/ui/settingsControls";
 
 const siteOf = (c: Connector) => (isSocialSite(c.kind) ? c.kind : null);
 
@@ -94,109 +95,124 @@ export function ConnectorsPage() {
   };
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-5">
       {note ? <Notice tone="ok">{note}</Notice> : null}
-      <Card
-        title="Connectors"
-        description="Sign in to a database, mailbox, GitHub, X, Reddit or LinkedIn once. Companies and agents then use a connector, and Research can read through the ones Settings › Research picks. Secrets stay in your system's credential store and sessions in their log-in windows, on this machine."
-        action={
-          <button type="button" className={PRIMARY_BUTTON} onClick={() => setAdding(true)}>
-            Add connector
-          </button>
-        }
-      >
-        {connectors === null ? (
-          <Block>
-            <Spinner label="Reading connectors…" />
-          </Block>
-        ) : failed ? (
-          <Block>
-            <span className="text-[12px] text-content/45">Not available</span>
-          </Block>
-        ) : connectors.length === 0 ? (
-          <Block>
-            <span className="text-[12px] text-content/45">No connectors yet.</span>
-          </Block>
-        ) : (
-          connectors.map((c) => {
-            const Icon = CONNECTOR_ICONS[c.kind];
-            const site = siteOf(c);
-            return (
-              <Row
-                key={c.id}
-                label={
-                  <span className="inline-flex items-center gap-2">
-                    <Icon className="size-3.5 text-content/60" strokeWidth={1.75} />
-                    {c.label}
-                  </span>
-                }
-                description={
-                  c.status === "expired" ? (
-                    <span className="text-amber-400">Log-in expired — log in again to keep it working</span>
-                  ) : c.status === "error" ? (
-                    <span className="text-amber-400">Not working{c.error ? `: ${c.error}` : ""}</span>
-                  ) : c.kind === "agent_mail" ? (
-                    agentMailDescription(c)
-                  ) : (
-                    "Connected"
-                  )
+      <SettingsTabs
+        label="Connector sections"
+        tabs={[
+          {
+            id: "connectors",
+            label: "Connectors",
+            description: "Sign in to a database, mailbox, GitHub, X, Reddit or LinkedIn once. Companies and agents then use a connector, and Research can read through the ones Settings › Research picks. Secrets stay in your system's credential store and sessions in their log-in windows, on this machine.",
+            content: (
+              <Card
+                title="Connectors"
+                description="Sign in to a database, mailbox, GitHub, X, Reddit or LinkedIn once. Companies and agents then use a connector, and Research can read through the ones Settings › Research picks. Secrets stay in your system's credential store and sessions in their log-in windows, on this machine."
+                action={
+                  <button type="button" className={PRIMARY_BUTTON} onClick={() => setAdding(true)}>
+                    Add connector
+                  </button>
                 }
               >
-                <div className="flex gap-2">
-                  {c.kind === "agent_mail" ? <AgentMailRowActions service={c} chosen={chosenMail} onChanged={() => void load()} /> : null}
-                  {site && c.profile ? (
-                    <button
-                      type="button"
-                      className={SECONDARY_BUTTON}
-                      disabled={busy === c.id}
-                      onClick={() => void act(c, `Couldn't open the log-in window`, () => openSocialLogin(site, c.profile))}
-                    >
-                      {c.status === "expired" ? "Log in again" : "Open log-in"}
-                    </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    className={SECONDARY_BUTTON}
-                    disabled={busy === c.id}
-                    onClick={() =>
-                      void act(c, `Couldn't test ${c.label}`, async () => {
-                        const result = await testConnector(c.id);
-                        if (!result.ok) throw new Error(result.message || "It could not be reached.");
-                        setNote(result.message || `${c.label} works.`);
-                      })
-                    }
-                  >
-                    {busy === c.id ? "Working…" : "Test"}
-                  </button>
-                  <button
-                    type="button"
-                    className={DANGER_BUTTON}
-                    disabled={busy === c.id}
-                    onClick={() =>
-                      setConfirm({
-                        title: `Remove "${c.label}"?`,
-                        body: "Every company and agent using it stops, and its saved sign-in is deleted from this machine. What it already added to memory stays.",
-                        confirmLabel: "Remove",
-                        danger: true,
-                        run: () =>
-                          void act(c, `Couldn't remove ${c.label}`, async () => {
-                            await removeConnector(c.id);
-                            clearError(`connectors:expired:${c.id}`);
-                            if (site && c.profile) await forgetSocialLogin(site, c.profile);
-                          }),
-                      })
-                    }
-                  >
-                    Remove
-                  </button>
-                </div>
-              </Row>
-            );
-          })
-        )}
-      </Card>
-
-      <AgentMailCard chosen={chosenMail} onChosen={() => void load()} />
+                {connectors === null ? (
+                  <Block>
+                    <Spinner label="Reading connectors…" />
+                  </Block>
+                ) : failed ? (
+                  <Block>
+                    <span className="text-[12px] text-content/45">Not available</span>
+                  </Block>
+                ) : connectors.length === 0 ? (
+                  <Block>
+                    <span className="text-[12px] text-content/45">No connectors yet.</span>
+                  </Block>
+                ) : (
+                  connectors.map((c) => {
+                    const Icon = CONNECTOR_ICONS[c.kind];
+                    const site = siteOf(c);
+                    return (
+                      <Row
+                        key={c.id}
+                        label={
+                          <span className="inline-flex items-center gap-2">
+                            <Icon className="size-3.5 text-content/60" strokeWidth={1.75} />
+                            {c.label}
+                          </span>
+                        }
+                        description={
+                          c.status === "expired" ? (
+                            <span className="text-amber-400">Log-in expired — log in again to keep it working</span>
+                          ) : c.status === "error" ? (
+                            <span className="text-amber-400">Not working{c.error ? `: ${c.error}` : ""}</span>
+                          ) : c.kind === "agent_mail" ? (
+                            agentMailDescription(c)
+                          ) : (
+                            "Connected"
+                          )
+                        }
+                      >
+                        <div className="flex gap-2">
+                          {c.kind === "agent_mail" ? <AgentMailRowActions service={c} chosen={chosenMail} onChanged={() => void load()} /> : null}
+                          {site && c.profile ? (
+                            <button
+                              type="button"
+                              className={SECONDARY_BUTTON}
+                              disabled={busy === c.id}
+                              onClick={() => void act(c, `Couldn't open the log-in window`, () => openSocialLogin(site, c.profile))}
+                            >
+                              {c.status === "expired" ? "Log in again" : "Open log-in"}
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            className={SECONDARY_BUTTON}
+                            disabled={busy === c.id}
+                            onClick={() =>
+                              void act(c, `Couldn't test ${c.label}`, async () => {
+                                const result = await testConnector(c.id);
+                                if (!result.ok) throw new Error(result.message || "It could not be reached.");
+                                setNote(result.message || `${c.label} works.`);
+                              })
+                            }
+                          >
+                            {busy === c.id ? "Working…" : "Test"}
+                          </button>
+                          <button
+                            type="button"
+                            className={DANGER_BUTTON}
+                            disabled={busy === c.id}
+                            onClick={() =>
+                              setConfirm({
+                                title: `Remove "${c.label}"?`,
+                                body: "Every company and agent using it stops, and its saved sign-in is deleted from this machine. What it already added to memory stays.",
+                                confirmLabel: "Remove",
+                                danger: true,
+                                run: () =>
+                                  void act(c, `Couldn't remove ${c.label}`, async () => {
+                                    await removeConnector(c.id);
+                                    clearError(`connectors:expired:${c.id}`);
+                                    if (site && c.profile) await forgetSocialLogin(site, c.profile);
+                                  }),
+                              })
+                            }
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      </Row>
+                    );
+                  })
+                )}
+              </Card>
+            ),
+          },
+          {
+            id: "agent-mail",
+            label: "Email for agents",
+            content: <AgentMailCard chosen={chosenMail} onChosen={() => void load()} />,
+          },
+        ]}
+      />
 
       {adding ? <ConnectorDialog onClose={() => setAdding(false)} onAdded={() => void load()} /> : null}
       {confirm ? (

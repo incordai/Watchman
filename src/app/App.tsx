@@ -2355,6 +2355,8 @@ function Workspace({
     onTerminalMetaChange,
     onToggleRunningTerminal,
     onNewTerminalTab,
+    onOpenTerminalInTopBar,
+    onOpenTerminalBesideSession,
   } = useTerminalDock({
     sessionsRef,
     setSessions,
@@ -3926,6 +3928,8 @@ function Workspace({
                             onCloseTerminal={onCloseProjectTerminal}
                             onCloseOtherTerminals={onCloseOtherProjectTerminals}
                             onReorderTerminals={onReorderProjectTerminals}
+                            onOpenInTopBar={onOpenTerminalInTopBar}
+                            onOpenBesideSession={onOpenTerminalBesideSession}
                             onTerminalMetaChange={onTerminalMetaChange}
                           />
                         </div>

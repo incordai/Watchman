@@ -5,7 +5,8 @@
 
 import { ask } from "@tauri-apps/plugin-dialog";
 import { hosts } from "../../../../src-tauri/memory-engine.json";
-import { useCallback, useEffect, useState } from "react";
+import { InfoTooltip, InsideSettingsTab } from "../../settings/ui/settingsControls";
+import { useCallback, useContext, useEffect, useState } from "react";
 import { copyText } from "../../../platform/tauri/clipboard";
 import { QrCode } from "../../../shared/ui/QrCode";
 import { SecondaryButton } from "../../../shared/ui/SecondaryButton";
@@ -158,16 +159,17 @@ export function CloudBoxCard() {
     }
   };
 
+  const insideTab = useContext(InsideSettingsTab);
   const expired = pairing ? secondsLeft(pairing, now) === 0 : false;
 
   return (
     <section>
-      <div className="pb-2.5">
-        <h2 className="text-[13px] font-semibold text-content">Cloud box</h2>
-        <p className="mt-1 text-[12px] leading-relaxed text-content/45">
-          Your own server with Watchman and your memory on it. Pair your phone with it like with this computer.
-        </p>
-      </div>
+      {!insideTab ? (
+        <div className="flex items-center gap-1.5 pb-2.5">
+          <h2 className="text-[13px] font-semibold text-content">Cloud box</h2>
+          <InfoTooltip text="Your own server with Watchman and your memory on it. Pair your phone with it like with this computer." />
+        </div>
+      ) : null}
       <div className="overflow-hidden rounded-xl border border-content/10 bg-content/3">
         <div className="flex flex-wrap items-center gap-2 border-b border-content/5 px-4 py-3.5 text-[12px] leading-relaxed">
           <span className={`min-w-0 flex-1 ${box?.state === "ready" ? "text-emerald-400" : "text-content/55"}`}>

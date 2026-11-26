@@ -3,11 +3,12 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useState, type ReactNode } from "react";
+import { useContext, useState, type ReactNode } from "react";
 import { copyText } from "../../../platform/tauri/clipboard";
 import { Check, Copy, LoaderCircle } from "../../../shared/ui/icons";
 import { Modal } from "../../../shared/ui/Modal";
 import { clearError, reportError } from "../../notifications/model/errorNotices";
+import { InfoTooltip, InsideSettingsTab } from "../../settings/ui/settingsControls";
 
 /* Settings › Team's small building blocks, in the Settings pages' visual family. */
 
@@ -19,7 +20,7 @@ export const SECONDARY_BUTTON = "btn btn-sm";
 export const PRIMARY_BUTTON = "btn btn-primary btn-sm";
 export const DANGER_BUTTON = "btn btn-danger btn-sm";
 
-/** A titled group: a heading, a sentence, then its rows in one bordered card. */
+/** A titled group: a heading with tooltip explanation, then its rows in one bordered card. */
 export function Card({
   title,
   description,
@@ -31,38 +32,54 @@ export function Card({
   action?: ReactNode;
   children: ReactNode;
 }) {
+  const insideTab = useContext(InsideSettingsTab);
+  const tooltip = typeof description === "string" ? description : undefined;
   return (
     <section>
-      <div className="flex items-end gap-3 pb-2.5">
-        <div className="min-w-0 flex-1">
-          <h2 className="text-[13px] font-semibold text-content">{title}</h2>
-          {description ? (
-            <p className="mt-1 text-[12px] leading-relaxed text-content/45">{description}</p>
-          ) : null}
+      {!insideTab || action ? (
+        <div className="flex items-center justify-between gap-3 pb-2.5">
+          {!insideTab ? (
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+              <h2 className="text-[13px] font-semibold text-content">{title}</h2>
+              {tooltip ? <InfoTooltip text={tooltip} /> : null}
+            </div>
+          ) : (
+            <div className="flex min-w-0 items-center">
+              {tooltip ? <InfoTooltip text={tooltip} /> : null}
+            </div>
+          )}
+          {action}
         </div>
-        {action}
-      </div>
+      ) : null}
       <div className="overflow-hidden rounded-xl border border-content/10 bg-content/3">{children}</div>
     </section>
   );
 }
 
-/** One row: what it is on the left, its control on the right. */
+/** One row: what it is on the left (explanation in tooltip when string), its control on the right. */
 export function Row({
   label,
   description,
+  status,
   children,
 }: {
   label: ReactNode;
   description?: ReactNode;
+  status?: ReactNode;
   children?: ReactNode;
 }) {
+  const tooltip = typeof description === "string" ? description : undefined;
+  const fallbackStatus = !status && description && typeof description !== "string" ? description : undefined;
+  const shownStatus = status ?? fallbackStatus;
   return (
     <div className="flex items-start gap-6 border-b border-content/5 px-4 py-3.5 last:border-b-0">
       <div className="min-w-0 flex-1">
-        <div className="text-[13px] font-medium text-content">{label}</div>
-        {description ? (
-          <div className="mt-1 text-[12px] leading-relaxed text-content/45">{description}</div>
+        <div className="flex items-center gap-1.5 text-[13px] font-medium text-content">
+          <span className="min-w-0">{label}</span>
+          {tooltip ? <InfoTooltip text={tooltip} /> : null}
+        </div>
+        {shownStatus ? (
+          <div className="mt-1 text-[12px] leading-relaxed text-content/45">{shownStatus}</div>
         ) : null}
       </div>
       {children ? <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">{children}</div> : null}

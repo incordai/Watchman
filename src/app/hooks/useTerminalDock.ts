@@ -155,7 +155,9 @@ export function useTerminalDock(input: TerminalDockInput) {
       agent?: TerminalAgentChoice,
     ) => {
       const workdir = cwd || gitCwd;
-      if (openProjectTerminal(workdir, agent)) return;
+      if (!asWorkspaceTab && !occupySessionId && openProjectTerminal(workdir, agent)) {
+        return;
+      }
 
       if (asWorkspaceTab || !activeTab) {
         const file = newTerminalFile(workdir, undefined, sidebarCwd, agent);
@@ -432,9 +434,85 @@ export function useTerminalDock(input: TerminalDockInput) {
     [focusProjectTerminal],
   );
 
+  const takeDockTerminal = useCallback(
+    (fileId?: string) => {
+      const projectPath = projectCwdRef.current;
+      const dock = findProjectTerminal(projectTerminalsRef.current, projectPath);
+      if (!dock) return null;
+      const targetId = fileId ?? dock.pane.activeFileId;
+      const file = dock.pane.files.find((entry) => entry.id === targetId);
+      if (!file) return null;
+      setProjectTerminals((prev) =>
+        mapProjectTerminal(prev, projectPath, (entry) =>
+          closeTerminalInDock(entry, file.id),
+        ),
+      );
+      setProjectTerminalFocused(false);
+      return file;
+    },
+    [],
+  );
+
   const onNewTerminalTab = useCallback(() => {
     onOpenTerminal(gitCwd, true);
   }, [gitCwd, onOpenTerminal]);
+
+  const onOpenTerminalInTopBar = useCallback(
+    (fileId?: string) => {
+      const existing = takeDockTerminal(fileId);
+      if (!existing) {
+        onOpenTerminal(gitCwd, true);
+        return;
+      }
+      const tab = newTerminalWorkspaceTab(existing);
+      appendTab(tab, sidebarCwd);
+      setActiveTabId(tab.id);
+      setComposerFocused(false);
+    },
+    [appendTab, gitCwd, onOpenTerminal, sidebarCwd, takeDockTerminal],
+  );
+
+  const onOpenTerminalBesideSession = useCallback(
+    (fileId?: string) => {
+      const existing = takeDockTerminal(fileId);
+      if (!activeTab) {
+        if (existing) {
+          const tab = newTerminalWorkspaceTab(existing);
+          appendTab(tab, sidebarCwd);
+          setActiveTabId(tab.id);
+          setComposerFocused(false);
+          return;
+        }
+        onOpenTerminal(gitCwd, true);
+        return;
+      }
+      const workdir = existing?.cwd || gitCwd;
+      const file =
+        existing ??
+        newTerminalFile(
+          workdir,
+          nextTerminalTitle(activeTab, workdir),
+          sidebarCwd,
+        );
+      setTabs((prev) =>
+        prev.map((tab) =>
+          tab.id === activeTab.id
+            ? openTerminalTab(tab, file, undefined, "right")
+            : tab,
+        ),
+      );
+      setProjectTerminalFocused(false);
+      setComposerFocused(false);
+    },
+    [
+      activeTab,
+      appendTab,
+      gitCwd,
+      onOpenTerminal,
+      sidebarCwd,
+      takeDockTerminal,
+    ],
+  );
 
   return {
     focusProjectTerminal,
@@ -453,5 +531,7 @@ export function useTerminalDock(input: TerminalDockInput) {
     onTerminalMetaChange,
     onToggleRunningTerminal,
     onNewTerminalTab,
+    onOpenTerminalInTopBar,
+    onOpenTerminalBesideSession,
   };
 }

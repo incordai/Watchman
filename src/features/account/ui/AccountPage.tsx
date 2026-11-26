@@ -53,6 +53,7 @@ import {
 import { hasMemoryPlan } from "../model/cloudAuth";
 import { chooseMemoryServer, INCORD_CLOUD, type MemoryServerKind } from "../model/memoryServer";
 import { ApiKeysCard, CloudSignInRow, useCloudOverview, useCloudSignedIn, useMemoryServer } from "./CloudAccount";
+import { SettingsTabs } from "../../settings/ui/settingsControls";
 
 /** Where Incord Cloud's memory plans are chosen. */
 const PRICING_URL = `${INCORD_CLOUD.web}${CLOUD_WEB.pricing}`;
@@ -204,119 +205,148 @@ export function AccountPage() {
   const failing = status?.health?.state === "failing";
 
   return (
-    <div className="space-y-8">
-      {note ? <Notice tone="ok">{note}</Notice> : null}
+    <>
+      {note ? <div className="mb-5"><Notice tone="ok">{note}</Notice></div> : null}
 
-      <MemoryServerCard syncOn={status?.linked === true} />
+      <SettingsTabs
+        label="Account sections"
+        tabs={[
+          {
+            id: "sync",
+            label: "Incord account",
+            description: "Cloud sync puts this machine's memory under your Incord account id, so every device reads the same memory.",
+            content: (
+              <div className="space-y-6">
+                <Card
+                  title="Incord account"
+                  description="Cloud sync puts this machine's memory under your Incord account id, so every device reads the same memory. Until it is on, everything stays on this machine."
+                >
+                  <CloudSignInRow syncOn={status?.linked === true} overview={overview} />
+                  {sync === null ? (
+                    <Spinner label="Reading sync status…" />
+                  ) : sync.error !== null ? (
+                    <Block>
+                      <span className="text-[12px] text-content/45">Not available</span>
+                    </Block>
+                  ) : status?.linked ? (
+                    <>
+                      <Row
+                        label={
+                          <span className="inline-flex items-center gap-2">
+                            <Dot tone={failing ? "warn" : "ok"} />
+                            {failing ? "Cloud sync failing" : "Cloud sync on"}
+                          </span>
+                        }
+                        description={
+                          failing
+                            ? "Sync rounds are not completing."
+                            : status.account
+                              ? `Syncing under account ${status.account}. Rotating the sync key doesn't move your data.`
+                              : "This machine's memory syncs to your account."
+                        }
+                      >
+                        <button
+                          type="button"
+                          className={DANGER_BUTTON}
+                          disabled={stopping}
+                          onClick={() => void askStop()}
+                        >
+                          {stopping ? "Stopping…" : "Stop cloud sync"}
+                        </button>
+                      </Row>
+                    </>
+                  ) : (
+                    <Row
+                      label={
+                        <span className="inline-flex items-center gap-2">
+                          <Dot tone="off" />
+                          Cloud sync off
+                        </span>
+                      }
+                      description={
+                        !signedIn
+                          ? "This machine's memory stays local. Sign in above to turn sync on."
+                          : needsPlan
+                            ? "Cloud sync on Incord Cloud needs a memory plan, and this account has none. Memory stays on this machine meanwhile."
+                            : "This machine's memory stays local until you turn sync on."
+                      }
+                    >
+                      {!signedIn ? null : needsPlan ? (
+                        <button type="button" className={PRIMARY_BUTTON} onClick={() => void openUrl(PRICING_URL)}>
+                          See memory plans
+                        </button>
+                      ) : (
+                        <button type="button" className={PRIMARY_BUTTON} disabled={starting} onClick={() => void start()}>
+                          {starting ? "Turning on…" : "Turn on cloud sync"}
+                        </button>
+                      )}
+                    </Row>
+                  )}
+                </Card>
+                <MemoryServerCard syncOn={status?.linked === true} />
+              </div>
+            ),
+          },
+          {
+            id: "apps",
+            label: "API keys & apps",
+            description: "API keys and OAuth MCP connection for external AI apps on this computer.",
+            content: (
+              <div className="space-y-6">
+                <ApiKeysCard />
+                <Card
+                  title="Connect other AI apps"
+                  description="Add your memory to another app as an MCP connector. It signs in over OAuth, so any app that supports it can read and write your memory — no key to paste."
+                >
+                  <Block>
+                    <SecretBox label="Connector URL" value={MCP_URL} />
+                  </Block>
+                  <Block>
+                    <p className="text-[12px] leading-relaxed text-content/55">
+                      This address only resolves on <b className="font-medium text-content/75">this machine</b>, so apps
+                      running here (the CLI, a desktop client) can use it. A hosted app, like a browser-based assistant, cannot
+                      reach 127.0.0.1.
+                    </p>
+                    <ol className="mt-2 list-decimal space-y-0.5 pl-4 text-[12px] leading-relaxed text-content/55">
+                      <li>In the other app, open its connector settings and add a custom connector.</li>
+                      <li>Paste the URL above and continue.</li>
+                      <li>Approve on the Incord consent screen.</li>
+                    </ol>
+                  </Block>
+                </Card>
+              </div>
+            ),
+          },
+          {
+            id: "engine",
+            label: "Memory engine",
+            description: "The Incord engine on this computer that Watchman reads and writes, plus embedding configuration.",
+            content: (
+              <div className="space-y-6">
+                <Card title="Memory engine" description="The Incord engine on this computer that Watchman reads and writes.">
+                  <Row
+                    label={
+                      <span className="inline-flex items-center gap-2">
+                        <Dot tone={engine === null ? "off" : engine.value?.ok ? "ok" : "bad"} />
+                        {engine === null ? "Checking…" : engine.value?.ok ? "Connected" : "Unreachable"}
+                      </span>
+                    }
+                    description="Memory engine address and status."
+                    status={`${MEMORY_ENGINE_ORIGIN}${engine?.value?.version ? ` · version ${engine.value.version}` : ""}`}
+                  >
+                    <button type="button" className={SECONDARY_BUTTON} onClick={refresh}>
+                      Check again
+                    </button>
+                  </Row>
+                  <EngineHostRows onSettled={refresh} />
+                </Card>
 
-      <Card
-        title="Incord account"
-        description="Cloud sync puts this machine's memory under your Incord account id, so every device reads the same memory. Until it is on, everything stays on this machine."
-      >
-        <CloudSignInRow syncOn={status?.linked === true} overview={overview} />
-        {sync === null ? (
-          <Spinner label="Reading sync status…" />
-        ) : sync.error !== null ? (
-          <Block>
-            <span className="text-[12px] text-content/45">Not available</span>
-          </Block>
-        ) : status?.linked ? (
-          <>
-            <Row
-              label={
-                <span className="inline-flex items-center gap-2">
-                  <Dot tone={failing ? "warn" : "ok"} />
-                  {failing ? "Cloud sync failing" : "Cloud sync on"}
-                </span>
-              }
-              description={
-                failing
-                  ? "Sync rounds are not completing."
-                  : status.account
-                    ? `Syncing under account ${status.account}. Rotating the sync key doesn't move your data.`
-                    : "This machine's memory syncs to your account."
-              }
-            >
-              <button
-                type="button"
-                className={DANGER_BUTTON}
-                disabled={stopping}
-                onClick={() => void askStop()}
-              >
-                {stopping ? "Stopping…" : "Stop cloud sync"}
-              </button>
-            </Row>
-          </>
-        ) : (
-          <Row
-            label={
-              <span className="inline-flex items-center gap-2">
-                <Dot tone="off" />
-                Cloud sync off
-              </span>
-            }
-            description={
-              !signedIn
-                ? "This machine's memory stays local. Sign in above to turn sync on."
-                : needsPlan
-                  ? "Cloud sync on Incord Cloud needs a memory plan, and this account has none. Memory stays on this machine meanwhile."
-                  : "This machine's memory stays local until you turn sync on."
-            }
-          >
-            {!signedIn ? null : needsPlan ? (
-              <button type="button" className={PRIMARY_BUTTON} onClick={() => void openUrl(PRICING_URL)}>
-                See memory plans
-              </button>
-            ) : (
-              <button type="button" className={PRIMARY_BUTTON} disabled={starting} onClick={() => void start()}>
-                {starting ? "Turning on…" : "Turn on cloud sync"}
-              </button>
-            )}
-          </Row>
-        )}
-      </Card>
-
-      <ApiKeysCard />
-
-      <Card
-        title="Connect other AI apps"
-        description="Add your memory to another app as an MCP connector. It signs in over OAuth, so any app that supports it can read and write your memory — no key to paste."
-      >
-        <Block>
-          <SecretBox label="Connector URL" value={MCP_URL} />
-        </Block>
-        <Block>
-          <p className="text-[12px] leading-relaxed text-content/55">
-            This address only resolves on <b className="font-medium text-content/75">this machine</b>, so apps
-            running here (the CLI, a desktop client) can use it. A hosted app, like a browser-based assistant, cannot
-            reach 127.0.0.1.
-          </p>
-          <ol className="mt-2 list-decimal space-y-0.5 pl-4 text-[12px] leading-relaxed text-content/55">
-            <li>In the other app, open its connector settings and add a custom connector.</li>
-            <li>Paste the URL above and continue.</li>
-            <li>Approve on the Incord consent screen.</li>
-          </ol>
-        </Block>
-      </Card>
-
-      <Card title="Memory engine" description="The Incord engine on this computer that Watchman reads and writes.">
-        <Row
-          label={
-            <span className="inline-flex items-center gap-2">
-              <Dot tone={engine === null ? "off" : engine.value?.ok ? "ok" : "bad"} />
-              {engine === null ? "Checking…" : engine.value?.ok ? "Connected" : "Unreachable"}
-            </span>
-          }
-          description={`${MEMORY_ENGINE_ORIGIN}${engine?.value?.version ? ` · version ${engine.value.version}` : ""}`}
-        >
-          <button type="button" className={SECONDARY_BUTTON} onClick={refresh}>
-            Check again
-          </button>
-        </Row>
-        <EngineHostRows onSettled={refresh} />
-      </Card>
-
-      <EmbeddingModel />
+                <EmbeddingModel />
+              </div>
+            ),
+          },
+        ]}
+      />
 
       {confirm ? (
         <ConfirmDialog
@@ -331,7 +361,7 @@ export function AccountPage() {
           }}
         />
       ) : null}
-    </div>
+    </>
   );
 }
 

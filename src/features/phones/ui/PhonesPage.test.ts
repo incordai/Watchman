@@ -95,10 +95,18 @@ function type(selector: string, value: string) {
   });
 }
 
+async function openLocalTab() {
+  await act(async () => {
+    button("Local network & devices").click();
+  });
+  await settle();
+}
+
 describe("Phones & devices", () => {
   it("turns phone access on and shows where a phone opens Watchman", async () => {
     act(() => root.render(createElement(PhonesPage)));
     await settle();
+    await openLocalTab();
     const toggle = button("Let phones on this network connect");
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     expect(container.textContent).not.toContain("http://");
@@ -114,6 +122,7 @@ describe("Phones & devices", () => {
   it("refuses a port out of range before asking for it", async () => {
     act(() => root.render(createElement(PhonesPage)));
     await settle();
+    await openLocalTab();
     type('input[aria-label="Port"]', "80");
     expect(button("Apply").disabled).toBe(true);
     type('input[aria-label="Port"]', "7000");
@@ -123,6 +132,7 @@ describe("Phones & devices", () => {
   it("says why phone access couldn't be turned on", async () => {
     act(() => root.render(createElement(PhonesPage)));
     await settle();
+    await openLocalTab();
     vi.mocked(invoke).mockRejectedValueOnce("Couldn't open port 6768: in use");
     act(() => button("Let phones on this network connect").click());
     await settle();
@@ -133,6 +143,7 @@ describe("Phones & devices", () => {
   it("adds a device, shows its token once, and revokes it after asking", async () => {
     act(() => root.render(createElement(PhonesPage)));
     await settle();
+    await openLocalTab();
     expect(container.textContent).toContain("No devices yet.");
 
     type('input[aria-label="Device name"]', "  My phone ");

@@ -30,6 +30,10 @@ async function render(settings: ResearchSettings) {
   });
   return {
     text: () => container.textContent ?? "",
+    tooltips: () =>
+      [...container.querySelectorAll<HTMLElement>("[title]")]
+        .map((el) => el.getAttribute("title") ?? "")
+        .join("\n"),
     saved,
     done: () => {
       act(() => root.unmount());
@@ -51,8 +55,8 @@ describe("research's accounts", () => {
     connectors.mockResolvedValue(list);
     const view = await render({ ...DEFAULT_RESEARCH_SETTINGS, connectors: { reddit: "c1", x: "c2" } });
     try {
-      expect(view.text()).toContain(ACCOUNT_RISK_NOTE);
-      expect(view.text()).toContain("recent search covers the last 7 days");
+      expect(view.tooltips()).toContain(ACCOUNT_RISK_NOTE);
+      expect(view.tooltips()).toContain("recent search covers the last 7 days");
       // Only Reddit, X and GitHub rows: LinkedIn is not offered to research.
       expect(view.text()).not.toContain("LinkedIn");
     } finally {
@@ -64,7 +68,7 @@ describe("research's accounts", () => {
     connectors.mockResolvedValue(list);
     const view = await render(DEFAULT_RESEARCH_SETTINGS);
     try {
-      expect(view.text()).not.toContain(ACCOUNT_RISK_NOTE);
+      expect(view.tooltips()).not.toContain(ACCOUNT_RISK_NOTE);
       expect(view.text()).toContain("None: Reddit's public pages");
     } finally {
       view.done();
