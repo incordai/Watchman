@@ -8,7 +8,7 @@ import { modelsFor, nativeModelId } from "../../../../features/sessions/model/mo
 import type { RuntimeMode } from "../../../../features/sessions/model/session";
 import { AcpClient, type AcpHandlers } from "../../core/acp";
 import { homeDir } from "../../../../platform/tauri/fs";
-import { expandHomeCwd } from "../../../../shared/lib/paths";
+import { expandHomeCwd, needsHomeDir } from "../../../../shared/lib/paths";
 import { AcpSubagents } from "../../core/acpSubagents";
 import {
   killChild,
@@ -267,7 +267,8 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
   const planning = input.intent === "plan";
   // INCODE TAKES AN ABSOLUTE FOLDER (the owner's Mac, 2026-11-27: every Incode model picked in a chat failed "Invalid
   // params": "`cwd` must be an absolute path, got `~`"). A chat with no project works in the home folder, written `~`.
-  const cwd = expandHomeCwd(input.cwd, await homeDir());
+  // The home folder is asked for only when the folder is written from it: a project's own path is used as it is.
+  const cwd = needsHomeDir(input.cwd) ? expandHomeCwd(input.cwd, await homeDir()) : input.cwd.trim();
   await spawnChild(
     input.sessionId,
     path,

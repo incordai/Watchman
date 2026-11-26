@@ -151,6 +151,12 @@ export function resolveDocumentImage(
  * harness that also names the folder inside a request must expand it itself.
  * Callers: `opencode.ts` openCodeDirectory, `incodeProtocol.ts` expandIncodeCwd.
  */
+/** Whether `cwd` needs the home folder to be written out ([`expandHomeCwd`]): empty, `~`, or `~/…`. Pure. */
+export function needsHomeDir(cwd: string): boolean {
+  const trimmed = cwd.trim();
+  return !trimmed || trimmed === "~" || trimmed.startsWith("~/") || trimmed.startsWith("~\\");
+}
+
 export function expandHomeCwd(cwd: string, home: string): string {
   const trimmed = cwd.trim();
   if (!trimmed || trimmed === "~") return home;

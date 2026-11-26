@@ -6,7 +6,9 @@
 import { describe, expect, it } from "vitest";
 import {
   displayPath,
+  expandHomeCwd,
   isEqualOrInside,
+  needsHomeDir,
   joinPath,
   parentPath,
   prettyCwd,
@@ -169,6 +171,16 @@ describe("workspace file references", () => {
     expect(
       resolveWorkspacePath("~/.codex/skills/zuse/SKILL.md", "/data/project"),
     ).toBeUndefined();
+  });
+});
+
+// A folder written from home needs the home folder; a project's own path is used as it is, with no question to the
+// desktop app (an Incode chat in a project asked for it at every start).
+describe("needsHomeDir", () => {
+  it("is true for the home folder and paths written from it, and only for those", () => {
+    for (const cwd of ["", "  ", "~", "~/notes", "~\\notes"]) expect(needsHomeDir(cwd), cwd).toBe(true);
+    for (const cwd of ["/repo/a", "C:\\repo", "D:/Projects/x", "~notes"]) expect(needsHomeDir(cwd), cwd).toBe(false);
+    for (const cwd of ["/repo/a", "C:\\repo", "~notes"]) expect(expandHomeCwd(cwd, "/home/me")).toBe(cwd.trim());
   });
 });
 
