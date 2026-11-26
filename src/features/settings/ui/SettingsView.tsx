@@ -256,6 +256,7 @@ import { loadSoundsEnabled, saveSoundsEnabled } from "../model/sounds";
 import { GuardsPage } from "../../memory/ui/GuardsPage";
 import { RulesPage } from "../../memory/ui/RulesPage";
 import { VoicePage } from "../../voice/ui/VoicePage";
+import { VoiceHelpBlob } from "../../voice-help/ui/VoiceHelpBlob";
 import { NotificationVoiceSetting, useNotificationVoice } from "../../voice/ui/NotificationVoiceSetting";
 import { PetPicker } from "./PetPicker";
 import { loadMinimizeToBar, saveMinimizeToBar } from "../../minibar/model/minibar";
@@ -584,6 +585,11 @@ export function SettingsView({
           </div>
         </RevealedSetting.Provider>
       )}
+      <VoiceHelpBlob
+        pageId={`settings/${section}`}
+        variant="floating"
+        onNavigateSetting={onReveal}
+      />
     </div>
   );
 }

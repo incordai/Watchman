@@ -134,6 +134,7 @@ import { AccessPicker } from "./AccessPicker";
 import { ComposerRunner } from "./ComposerRunner";
 import { ContextMeter } from "./ContextMeter";
 import { CacheMeter } from "./CacheMeter";
+import { VoiceHelpBlob } from "../../voice-help/ui/VoiceHelpBlob";
 import { AttachmentChip } from "./AttachmentChip";
 import { BranchPicker } from "../../source-control/ui/BranchPicker";
 import { WorktreePicker } from "../../source-control/ui/WorktreePicker";
@@ -2375,7 +2376,7 @@ export function Composer({
                   />
                 </>
               )}
-              <div className="ml-auto flex shrink-0 items-center">
+              <div className="ml-auto flex shrink-0 items-center gap-1.5">
                 {cache ? <CacheMeter cache={cache} /> : null}
                 <ContextMeter
                   usage={context}
@@ -2386,6 +2387,7 @@ export function Composer({
                   }
                   compactDisabled={busy}
                 />
+                <VoiceHelpBlob pageId="composer" variant="composer" />
               </div>
             </div>
           )}

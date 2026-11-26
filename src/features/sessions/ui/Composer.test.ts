@@ -1526,4 +1526,42 @@ describe("Composer question focus", () => {
     expect(document.activeElement).toBe(searchInput);
     portaledPicker.remove();
   });
+
+  it("places CacheMeter and ContextMeter before the voice help blob in the top-right corner", async () => {
+    await act(async () =>
+      root.render(
+        createElement(Composer, {
+          focused: true,
+          harness: "claude",
+          model: "claude-sonnet",
+          runtimeMode: "supervised",
+          executionCwd: "/repo",
+          hideProjectPicker: true,
+          hideBranchPicker: true,
+          cache: { warm: true, label: "Cache warm", detail: "Claude" },
+          context: { used: 40000, window: 200000 },
+          compactSupported: true,
+          onCompactContext: () => true,
+          onFocus: () => {},
+          onCwdChange: () => {},
+          onModelChange: () => {},
+          onRuntimeModeChange: () => {},
+          onSubmit: () => {},
+        }),
+      ),
+    );
+
+    const cacheDot = container.querySelector('[data-cache="warm"]');
+    const contextBtn = container.querySelector('button[title="Context usage"]');
+    const helpBlob = container.querySelector('[data-voice-help-blob="composer"]');
+    expect(cacheDot).not.toBeNull();
+    expect(contextBtn).not.toBeNull();
+    expect(helpBlob).not.toBeNull();
+    expect(
+      cacheDot!.compareDocumentPosition(contextBtn!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      contextBtn!.compareDocumentPosition(helpBlob!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
 });

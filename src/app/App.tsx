@@ -355,6 +355,7 @@ import { ChatView } from "../features/chat/ui/ChatView";
 import { KeptOpen } from "./shell/KeptOpen";
 import { MemoryPriming } from "../features/sessions/model/memoryPriming";
 import { SpacesView } from "../features/spaces/ui/SpacesView";
+import { VoiceHelpBlob } from "../features/voice-help/ui/VoiceHelpBlob";
 import type { SpaceSelection } from "../features/spaces/model/spaces";
 import type { LinkedSessionUpdate } from "../features/inbox/model/linkedSessionUpdates";
 import { markLinkedSessionUpdateSeen } from "../features/inbox/model/linkedSessionSeen";
@@ -4197,6 +4198,36 @@ function Workspace({
                   onOpenWhatsNew={onOpenWhatsNew}
                   collapsedProjectRailMode={collapsedProjectRailMode}
                   onCollapsedProjectRailModeChange={setCollapsedProjectRailMode}
+                />
+              ) : null}
+              {!settingsOpen &&
+              (searchViewOpen ||
+                inboxViewOpen ||
+                notesViewOpen ||
+                automationsViewOpen ||
+                memoryViewOpen ||
+                networkViewOpen ||
+                chatViewOpen ||
+                spaceViewOpen) ? (
+                <VoiceHelpBlob
+                  pageId={
+                    searchViewOpen
+                      ? "search"
+                      : inboxViewOpen
+                        ? "inbox"
+                        : notesViewOpen
+                          ? "notes"
+                          : automationsViewOpen
+                            ? "automations"
+                            : memoryViewOpen
+                              ? "memory"
+                              : networkViewOpen
+                                ? "network"
+                                : chatViewOpen
+                                  ? "chat"
+                                  : "spaces"
+                  }
+                  variant="floating"
                 />
               ) : null}
             </div>

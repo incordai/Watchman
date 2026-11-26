@@ -1,0 +1,480 @@
+[
+  {
+    "path": "settings/agents",
+    "topics": [
+      {
+        "id": "settings-agents-summary",
+        "page": true,
+        "title": "Agents settings overview",
+        "say": "Agents settings controls how Watchman keeps your agents moving, protects your machine memory, and assigns models to every specialized job. Here you set the Heartbeat nudge interval, check live agent RAM usage, cap how many Sub-agents run at once, choose what happens before a prompt cache expires, toggle Roadmap continuation and popup question cards, configure Orchestrator roles for Planner, Builder, and Code reader, inspect the Model prices and scores table, assign models for Background jobs, Titles, Auditor, Proxy, Subagents, and Slash btw side questions, and toggle automatic worktrees for parallel agents.",
+        "asks": [
+          "explain this page",
+          "explain agents settings",
+          "what is in agents settings"
+        ]
+      },
+      {
+        "id": "setting-agent-heartbeat",
+        "anchor": "agent-heartbeat",
+        "title": "Heartbeat",
+        "say": "Heartbeat sets how often Watchman checks on idle agents — from five minutes up to one hour, defaulting to ten minutes, or Off. When an idle agent has a finished background job, an open roadmap step, or an answered decision card, Watchman nudges it once to keep going. If an agent stays stuck across two checks, Watchman raises a blocker card for you.",
+        "asks": [
+          "what is heartbeat in agents settings",
+          "how often does watchman nudge idle agents",
+          "turn off heartbeat"
+        ]
+      },
+      {
+        "id": "setting-agent-memory",
+        "anchor": "agent-memory",
+        "title": "Agents running now and free memory",
+        "say": "The Memory card updates live to show how many agents are running in this window, their combined memory including helpers and tool servers, and how much free RAM your computer currently has so you know before launching more parallel workers.",
+        "asks": [
+          "how much ram are my agents using",
+          "check machine free memory in settings"
+        ]
+      },
+      {
+        "id": "setting-subagent-limit",
+        "anchor": "subagent-limit",
+        "title": "Sub-agents at once",
+        "say": "Sub-agents at once caps how many parallel worker sub-agents a single lead agent may spawn simultaneously, defaulting to two. The local memory engine enforces this cap on every spawn so heavy parallel builds do not starve your computer's RAM.",
+        "asks": [
+          "limit parallel subagents",
+          "how many subagents can run at once",
+          "subagent limit setting"
+        ]
+      },
+      {
+        "id": "setting-cache-expiry",
+        "anchor": "cache-expiry",
+        "title": "Before the cache expires",
+        "say": "Five minutes before an idle session's provider prompt cache expires, Watchman runs the action you pick here. Handoff plus clear, the default, saves a crisp handoff packet to Incord memory and clears context so your next message starts light and cheap. Compact summarizes the conversation in place. Off leaves the session untouched.",
+        "asks": [
+          "what is before the cache expires setting",
+          "handoff and clear vs compact vs off",
+          "prompt cache expiry action"
+        ]
+      },
+      {
+        "id": "setting-roadmap-and-questions",
+        "anchor": "roadmap-continuation",
+        "title": "Roadmap continuation and popup questions",
+        "say": "Roadmap continuation, on by default, automatically advances an agent in a project with a roadmap to the next milestone until the roadmap is finished; turning it off pauses automatic continuation in both Watchman and CLI stop hooks. Agent questions as popup cards, also on by default, floats multiple-choice agent questions as popup cards anywhere in Watchman; turn it off to keep questions inline inside the chat pane.",
+        "asks": [
+          "what is roadmap continuation",
+          "what are agent questions as popup cards",
+          "keep agent questions inline"
+        ]
+      },
+      {
+        "id": "setting-orchestrator-roles",
+        "anchor": "orchestrator-lead",
+        "title": "Orchestrator roles",
+        "say": "Under Orchestrator, pick a Lead CLI tab — such as Claude Code, Codex, Antigravity, GitHub Copilot, or Incord Code — to configure the three roles for sessions led by that agent. Planner and checker writes project documents, splits roadmaps into modules, and checks finished work. Builder builds one module end to end before clearing. Code reader is a fast, low-cost agent that reads code for the planner and adds topic comments. You can even mix companies, like planning on one provider and building on another.",
+        "asks": [
+          "how do orchestrator roles work",
+          "set planner builder and code reader models",
+          "mix claude and codex in orchestrator"
+        ]
+      },
+      {
+        "id": "setting-model-table",
+        "anchor": "model-table",
+        "title": "Model prices and scores",
+        "say": "Model prices and scores shows the live benchmark index and per-million-token pricing table the Orchestrator uses to route simple, standard, and hard tasks to the cheapest model proven to pass. Click Read now to refresh from the sources, click Correct on any model to override its benchmark score or input and output prices, or click Use the sources to clear your override.",
+        "asks": [
+          "what is model prices and scores",
+          "how does orchestrator pick the cheapest model",
+          "override model price or score"
+        ]
+      },
+      {
+        "id": "setting-job-models",
+        "anchor": "job-models-cli",
+        "title": "Job models",
+        "say": "Job models picks the model and effort level for Watchman's automatic background work on each CLI tab, following whichever CLI you last used in chat. Background jobs writes session titles, branch names, commit messages, and pull request descriptions. Titles and prompt reader reads each prompt's topic before the agent sees it. Auditor and Insi powers code auditing and issue loops. Proxy powers automatic card reviews and fact-checks.",
+        "asks": [
+          "what are job models",
+          "change model for commit messages and titles",
+          "change model for auditor insi and proxy"
+        ]
+      },
+      {
+        "id": "setting-subagents-and-btw",
+        "anchor": "subagents-cli",
+        "title": "Subagents and Side questions per CLI",
+        "say": "Under Subagents, choose a CLI tab to toggle whether new sessions on Claude Code, Codex, or Antigravity may spawn sub-agents, and on Claude and Codex pick their exact model and effort level. Right below, Side questions configures the starting model and effort used whenever you open a Slash btw side sheet — defaulting to fast, low-effort models like Haiku, Luna, or Flash so quick side questions stay instant and inexpensive.",
+        "asks": [
+          "turn off subagents on claude or codex",
+          "change subagent model and effort",
+          "change model for slash btw side questions"
+        ]
+      },
+      {
+        "id": "setting-auto-worktree-and-coverage",
+        "anchor": "auto-worktree",
+        "title": "Automatic worktrees and coverage",
+        "say": "A second agent gets its own worktree, on by default, automatically puts a second agent into its own fresh Git worktree and branch whenever another agent is already active in your project folder so they never collide on files. Below it, the Every agent card transparently documents which installed providers support Watchman's terminal, browser, and research tools, per-agent RAM counting, and known prompt cache lifetimes.",
+        "asks": [
+          "what does a second agent gets its own worktree do",
+          "what is every agent coverage section"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "settings/chat",
+    "topics": [
+      {
+        "id": "settings-chat-summary",
+        "page": true,
+        "title": "Chat settings overview",
+        "say": "Chat settings customizes how conversations read, how the composer sends follow-ups, how files save and diff, and how Watchman captures browser screenshots and session logs. You can tune Transcript layout, prompt anchoring, smooth streaming, local attachment reading, link opening, Chat agent tools, Steer versus Queue follow-up behavior, Model controls placement, Format on save, Editor versus Unified diff view, pet and arcade extras, automatic UI snapshots in Watchman Browser, and full session log retention in memory.",
+        "asks": [
+          "explain this page",
+          "explain chat settings",
+          "what is in chat settings"
+        ]
+      },
+      {
+        "id": "setting-transcript-prefs",
+        "anchor": "transcript-layout",
+        "title": "Transcript layout, Anchor, and Smooth reveal",
+        "say": "Transcript layout switches user prompts between Full width spanning cards and right-aligned Chat bubbles like a messaging app. Anchor prompts to top scrolls your newly sent prompt to the top of the pane so the reply grows cleanly into open space below; turn it off for the classic bottom-anchored chat flow. Smooth text reveal paces incoming text bursts smoothly on screen without changing how fast the model responds.",
+        "asks": [
+          "change transcript layout full width vs chat bubbles",
+          "what is anchor prompts to top",
+          "what is smooth text reveal"
+        ]
+      },
+      {
+        "id": "setting-attachments-and-links",
+        "anchor": "read-attachments",
+        "title": "Read attachments locally and Open links",
+        "say": "Read attachments on this computer, on by default, extracts text from attached PDFs, documents, screenshots, audio, and video locally before handing text to the AI, drastically cutting token costs while still sending textless pictures as images. Open links in decides whether links clicked in chats, sessions, and terminals open inside Watchman Browser or your default system browser — sign-in and email links always use your system browser.",
+        "asks": [
+          "what does read attachments on this computer do",
+          "save tokens on pdf and screenshots",
+          "open links in watchman browser vs system browser"
+        ]
+      },
+      {
+        "id": "setting-chat-tools",
+        "anchor": "chat-agent-tools",
+        "title": "Chat tools",
+        "say": "Let the agent use its own tools, on by default, allows Claude, Codex, and Antigravity in the Chat window to run their built-in web search and page fetch tools directly. Turn it off if you want Watchman to search locally on your computer and pass the results to the agent instead. Use Incord tools is reserved for the upcoming Incord agent toolset and stays off for now.",
+        "asks": [
+          "what does let the agent use its own tools do",
+          "what is use incord tools"
+        ]
+      },
+      {
+        "id": "setting-composer-prefs",
+        "anchor": "follow-up",
+        "title": "Follow-up behavior and Model controls",
+        "say": "Follow-up behavior chooses what pressing Enter does while an agent is busy: Steer sends your note straight into the active turn, while Queue lines it up to run right after the turn finishes. You can always hold Control or Command with Enter to do the opposite once. Model controls chooses whether options like Effort and Fast sit neatly inside the model Menu or appear as standalone pills Beside the picker.",
+        "asks": [
+          "change follow up behavior queue vs steer",
+          "what is model controls menu vs beside"
+        ]
+      },
+      {
+        "id": "setting-editor-and-diff",
+        "anchor": "format-on-save",
+        "title": "Format on save and Diff view",
+        "say": "Format on save runs Prettier on supported files when you save in Watchman's editor; turn it off to preserve your exact formatting and quote style. Diff view chooses how working-tree changes open: Editor shows inline diffs right inside each file, while Unified stacks every changed file into one continuous review sheet with sticky file headers and collapsed unchanged lines.",
+        "asks": [
+          "turn off prettier format on save",
+          "editor vs unified diff view"
+        ]
+      },
+      {
+        "id": "setting-chat-extras",
+        "anchor": "composer-mascot",
+        "title": "Mascot, MiniBar pet, and Arcade games",
+        "say": "Under Extras, you control Watchman's playful idle touches independently. Composer mascot toggles the pet running along the chat box while a turn runs. Pet on the minimized bar toggles the pet sitting on top of the floating bar. Pet show-hide button and Drag handle show or hide those two small buttons on the minimized bar. Empty session games toggles the interactive Pac-Man, Snake, Chess, Falling Blocks, and Code Puzzle arcade on blank sessions. Turn them all off for a completely still workspace.",
+        "asks": [
+          "turn off composer mascot",
+          "hide pet on minimized bar",
+          "hide minibar eye button or drag handle",
+          "turn off pacman and snake games"
+        ]
+      },
+      {
+        "id": "setting-browser-auto-snapshot",
+        "anchor": "browser-auto-snapshot",
+        "title": "Browser auto snapshot after UI changes",
+        "say": "Auto snapshot after UI changes, configured per project and on by default, watches for turns that edit UI files while a Watchman Browser tab is open on your dev server. It automatically captures desktop and mobile screenshots plus console errors and passes their paths and notes to the agent's next turn without wasting image tokens. Below it you can customize which file extensions count as UI file kinds and enter a custom non-localhost Dev server address such as Docker or a LAN box.",
+        "asks": [
+          "what is auto snapshot after ui changes",
+          "ui file kinds setting",
+          "dev server address for browser eval"
+        ]
+      },
+      {
+        "id": "setting-session-capture",
+        "anchor": "session-capture",
+        "title": "Session log capture and retention",
+        "say": "Under Session log, Send the full session log to memory streams every conversation's complete log into the local memory engine as it grows so nothing is lost even if no window is open. Keep the log in Watchman for chooses how many days — from one to ninety, defaulting to seven — an idle chat's capture log stays in Watchman after memory has safely embedded it. Closing a chat removes its capture copy right away while leaving your readable transcript untouched.",
+        "asks": [
+          "what is send the full session log to memory",
+          "keep the log in watchman for days",
+          "session capture retention"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "settings/research",
+    "topics": [
+      {
+        "id": "settings-research-summary",
+        "page": true,
+        "title": "Research settings overview",
+        "say": "Research settings controls how Watchman's Research mode gathers fresh evidence before your main model answers. Pick the Research model and effort per CLI tab, toggle which Recent community sources to search — Web, Reddit, Hacker News, YouTube, Polymarket, GitHub, and X — connect optional site accounts, choose between Built-in free web search or a paid search API with quota protection, add free academic paper keys for Semantic Scholar and OpenAlex, and set the Time window and search Depth.",
+        "asks": [
+          "explain this page",
+          "explain research settings",
+          "how do I configure web and community research"
+        ]
+      },
+      {
+        "id": "setting-research-model",
+        "anchor": "research-model-cli",
+        "title": "Research model and effort",
+        "say": "Under Research model, select a CLI tab to pick which fast model and effort level splits your question into web searches and reads pages when Research mode is on. Leaving it on automatic uses each agent's quick default model, while your main chat model still writes the final reply.",
+        "asks": [
+          "change research model",
+          "which model plans research searches"
+        ]
+      },
+      {
+        "id": "setting-research-sources-accounts",
+        "anchor": "research-source-web",
+        "title": "Community sources and Accounts",
+        "say": "Recent community sources lets you turn individual sources on or off: Web, Reddit, Hacker News, YouTube captions, Polymarket odds, and GitHub issues and pull requests are on by default, while X starts off because it requires an X connector. Under Accounts, choose whether Reddit, X, and GitHub use public pages or a signed-in connector from Connectors settings for higher rate limits.",
+        "asks": [
+          "turn off reddit or youtube in research",
+          "enable x in research",
+          "research accounts connectors"
+        ]
+      },
+      {
+        "id": "setting-research-web-search-and-keys",
+        "anchor": "research-web-search",
+        "title": "Web search provider and Research keys",
+        "say": "Under Web search, choose Built-in for Watchman's free local search, or switch to Perplexity, Exa, Google Programmable Search, Brave Search, Tavily, SerpApi, or Jina by pasting your API key into your system's credential store. Allow paid use beyond the free quota starts off so Watchman stops calling a paid provider once its free tier runs out. Under Research keys, add free Semantic Scholar and OpenAlex keys so coding agents can look up academic papers.",
+        "asks": [
+          "use perplexity exa brave tavily google search in research",
+          "allow paid use beyond free quota",
+          "semantic scholar and openalex api keys"
+        ]
+      },
+      {
+        "id": "setting-research-reach",
+        "anchor": "research-window",
+        "title": "Time window and Depth",
+        "say": "Under Reach, Time window sets how far back Research looks for recent posts, videos, issues, and markets — seven, fourteen, thirty by default, or ninety days. Depth controls thoroughness: Quick runs one fast pass with fewer threads, Standard balances speed and coverage, and Deep runs follow-up searches while reading deeper into comments and transcripts.",
+        "asks": [
+          "change research time window days",
+          "quick vs standard vs deep research depth"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "settings/voice",
+    "topics": [
+      {
+        "id": "settings-voice-summary",
+        "page": true,
+        "title": "Voice settings overview",
+        "say": "Voice settings manages everything related to speaking and listening in Watchman. Models shows live download and readiness status for your local microphone and engine speech models. Dictation sets your spoken language, saying send or go to submit, and hands-free auto-send after silence. Voice commands lets you teach Watchman your accent. Replies toggles reading answers aloud and picks your speaker and voice. Voice mode chooses between an animated VRoid character or the abstract Blob, its size, custom VRM files, downloadable gallery characters, and animation sounds.",
+        "asks": [
+          "explain this page",
+          "explain voice settings",
+          "configure dictation read aloud and voice avatar"
+        ]
+      },
+      {
+        "id": "setting-voice-dictation-and-teach",
+        "anchor": "voice-dictation",
+        "title": "Dictation, auto-send, and Teach your voice",
+        "say": "Under Dictation, pick your spoken Language or leave it on System language. Say send or go to send, on by default, lets you finish dictating by saying send, go, go ahead, or submit. Hands-free send after a pause automatically submits after one, two, three, or five seconds of silence whenever you are not talking or listening. Under Voice commands, click Teach to record three quick samples of any command like sleep or stop so Watchman recognizes your accent locally.",
+        "asks": [
+          "change dictation language",
+          "turn off say send or go",
+          "auto send after pause seconds",
+          "teach watchman my accent"
+        ]
+      },
+      {
+        "id": "setting-voice-replies",
+        "anchor": "voice-replies",
+        "title": "Read replies aloud, Speaker, and Voice",
+        "say": "Under Replies, turn on Read replies aloud to hear concise spoken summaries of answers in the open conversation while code and file paths stay neatly on screen. Under Speaker, choose between Incord's local voice engine or your computer's system voices, pick your favorite voice from the list — defaulting to af heart — and press Try to preview how it sounds.",
+        "asks": [
+          "make watchman read replies aloud",
+          "change incord voice vs system voice",
+          "test reply voice"
+        ]
+      },
+      {
+        "id": "setting-voice-avatar",
+        "anchor": "voice-mode-avatar",
+        "title": "Voice avatar: Blob vs VRoid and gallery",
+        "say": "Under Voice mode, pick whether hands-free voice displays a three-D VRoid character or the abstract Blob, and pick its display Size from Small to Extra large for both the voice panel and the floating bar. In VRoid mode, you can add your own local VRM characters or VRMA animation folders, pick your active character, download hash-verified characters from the built-in gallery, and toggle Sounds with animations for short expressive character cues.",
+        "asks": [
+          "change voice avatar from vroid to blob",
+          "resize voice character",
+          "load custom vrm file",
+          "download more characters",
+          "sounds with animations"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "settings/local-models",
+    "topics": [
+      {
+        "id": "settings-local-models-summary",
+        "page": true,
+        "title": "Local models on this computer",
+        "say": "Local models shows every AI model running privately on your computer inside Watchman's engine, with disk sizes and live download progress. It tracks five models: Memory embedder and reranker for local semantic search, Mini LLM for small offline jobs on machines with at least ten gigabytes of RAM, Speech to text for dictation, Voice text-to-speech for reading aloud, and Text recognition OCR for reading text out of screenshots and images. Under Speech to text, you can switch between Fast, Small which benefits from your open project's vocabulary, or Both. If a switched model needs a restart, a Restart the engine button appears right at the top.",
+        "asks": [
+          "explain this page",
+          "explain local models settings",
+          "speech to text fast vs small vs both",
+          "restart engine after model change"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "settings/providers",
+    "topics": [
+      {
+        "id": "settings-providers-summary",
+        "page": true,
+        "title": "Providers overview",
+        "say": "Providers connects Watchman to your AI accounts and command-line agents. Under Accounts, add multiple Claude Code or Codex Subscription and API key profiles, monitor Antigravity sign-in and quotas, and refresh live usage. Under Usage and privacy, flip meters to show remaining quota or mask account emails for screenshots. Under Agent CLIs, set global or per-project default models, custom binary paths, and picker visibility across all twelve supported harnesses. Below that, store API keys for Incord Code, fx, and Grok Build, choose how each agent connects to Incord memory and guards, and toggle Claude Code hooks.",
+        "asks": [
+          "explain this page",
+          "explain providers settings",
+          "add multiple claude or codex accounts",
+          "set default model per project",
+          "incord mod vs settings hooks"
+        ]
+      },
+      {
+        "id": "setting-provider-accounts",
+        "anchor": "provider-accounts",
+        "title": "Provider accounts and Usage display",
+        "say": "Under Accounts, click Add account on Claude Code or Codex to link multiple work or personal accounts using either a browser Subscription sign-in or an API key, rename them, or remove non-default accounts anytime. Antigravity shows its active login and five-hour and weekly model quotas. Under Usage and privacy, Show remaining usage flips quota bars to show how much you have left instead of used, and Mask account emails blurs email addresses until clicked so you can share screenshots safely.",
+        "asks": [
+          "add a second claude or codex account",
+          "switch subscription vs api key account",
+          "show remaining usage",
+          "mask account emails"
+        ]
+      },
+      {
+        "id": "setting-agent-clis-and-keys",
+        "anchor": "agent-clis",
+        "title": "Agent CLIs, binary paths, and API keys",
+        "say": "Under Agent CLIs, switch the scope dropdown between Global and any specific project to customize defaults just for that repository. On each provider row, pick its Default model, click Use by default to make it the starting agent for new chats, toggle Show in picker to declutter the composer menu, or click the folder icon beside the name to inspect or override the CLI binary path. Below, API keys securely stores credentials in your OS keychain for Incord Code, fx, and Grok Build without interfering with Claude or Codex subscriptions.",
+        "asks": [
+          "change default provider or model",
+          "set different default model for one project",
+          "custom cli binary path",
+          "hide a provider from model picker",
+          "api keys for incode fx grok"
+        ]
+      },
+      {
+        "id": "setting-claude-delivery-and-hooks",
+        "anchor": "claude-delivery",
+        "title": "How agents reach Incord and Claude hooks",
+        "say": "How agents reach Incord toggles Watchman's memory, rules, and guard integration on or off for each agent's config files; turning an agent off asks to confirm because it disarms Incord guards for that CLI. For Claude Code, you can also choose between Incord mod, the default that passes full memory directly to the model, or Settings hooks, which works on enterprise-managed Claude setups. Under Advanced, Claude Code hooks lets you temporarily disable settings dot json hooks on the next turn if a custom hook ever misbehaves.",
+        "asks": [
+          "what is how agents reach incord",
+          "difference between incord mod and settings hooks",
+          "turn off claude code hooks"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "settings/skills",
+    "topics": [
+      {
+        "id": "settings-skills-summary",
+        "page": true,
+        "title": "Skills management",
+        "say": "Skills discovers and manages reusable instruction files from your project, personal, and harness folders. Filter by name or path, rescan folders, or click Add skill to generate a starter SKILL markdown file in either your project or personal folder. When a project is open, toggle pills under This project's kinds of work tell Claude Code sessions which skill categories to load in full and which to list by name only, saving context tokens. On every skill row you can reassign its category, flip Use to show or hide it in the slash picker, preview or edit Incord-managed skills in the side drawer, copy its path, or reveal it on disk.",
+        "asks": [
+          "explain this page",
+          "explain skills settings",
+          "how do I create or edit a skill",
+          "what is this project's kinds of work"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "settings/plugins",
+    "topics": [
+      {
+        "id": "settings-plugins-summary",
+        "page": true,
+        "title": "Plugins, Sign-in, and MCP sources",
+        "say": "Plugins has three sections. First, Claude Code plugins lets you search and filter Anthropic's official marketplace by category, install, enable, disable, or uninstall plugins, and check installed plugins for updates and file integrity. Second, Plugin sign-in manages API keys and browser OAuth sign-ins for any installed plugin that exposes an MCP tool server, storing keys write-only in your engine. Third, MCP sources configures hourly news MCP servers — like TrendKia news by default — that feed fresh headlines to Incord Mini in Chat, with Test, Turn on or off, Remove, and Add controls.",
+        "asks": [
+          "explain this page",
+          "explain plugins settings",
+          "install claude code plugins",
+          "plugin sign in oauth or api key",
+          "what are mcp sources"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "settings/guards",
+    "topics": [
+      {
+        "id": "settings-guards-summary",
+        "page": true,
+        "title": "Guards: Autopilot and safety checks",
+        "say": "Guards inspects every risky action an agent attempts before it runs. Hard safety blocks — like wiping critical folders, leaking secrets, or piping curl into bash — are always blocked and can never be turned off. For confirmable checks, flip Autopilot on at the top to let checked-safe routine calls run without terminal prompts while risky ones still go to your phone or Owner Console. Below, filter checks, switch any check between Strict and Allow always, click a check to inspect what it guards, or use Strict all, Allow all, and Allow next once for a single one-time bypass.",
+        "asks": [
+          "explain this page",
+          "explain guards settings",
+          "what is autopilot in guards",
+          "strict vs allow always",
+          "what is allow next once"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "settings/rules",
+    "topics": [
+      {
+        "id": "settings-rules-summary",
+        "page": true,
+        "title": "Rules and Rule tester",
+        "say": "Rules holds the working rules Incord delivers to every agent across all harnesses, taking effect on the very next turn with no restart. Filter existing rules, click any rule to view, edit, or remove it, or click Add rule to write a new one. For each rule you choose when it applies: check Always to send it on every turn, pin it to any of sixteen specific guard actions like Git commit, Git push, Delete files, Deploy, or Run tests, or leave both blank to deliver it automatically whenever relevant. At the bottom, Test which rules fire lets you type a sample task and action to verify exactly which rules will trigger.",
+        "asks": [
+          "explain this page",
+          "explain rules settings",
+          "add or edit a global rule",
+          "always vs pinned vs when relevant",
+          "test which rules fire"
+        ]
+      }
+    ]
+  }
+]

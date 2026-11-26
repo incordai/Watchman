@@ -1,0 +1,297 @@
+/* Copyright (c) 2026-2027 Incord Ai.
+ * https://incord.ai
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+ */
+
+/* Watchman Voice Help Blob: ported from incord-website/src/app/globals.css
+   (.vg-orb / .vg-blob / .vg-face / .vg-eyes / .vg-mouth / .vg-bubble).
+   A floating drop of liquid glass with cursor-tracking eyes and an interactive
+   play/pause mouth. Adapts to Watchman's --color-accent in both dark and light
+   themes, with a compact variant for the chat input box's top-right corner and
+   a full-size floating variant for Settings and main pages. */
+
+.vh-orb {
+  --vg-l: 0;
+  --vg-ex: 0px;
+  --vg-ey: 0px;
+  --vh-size: 56px;
+  --vh-blob: 52px;
+  --vh-eye-w: 10px;
+  --vh-eye-h: 11px;
+  --vh-eye-gap: 6px;
+  --vh-pupil: 5px;
+  --vh-mouth-w: 22px;
+  --vh-mouth-h: 14px;
+  --vh-face-gap: 4px;
+  --vh-bob: -5px;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--vh-size);
+  height: var(--vh-size);
+  animation: vh-bob 3.6s ease-in-out infinite;
+}
+
+/* Compact variant for the chat input box top-right corner (beside CacheMeter & ContextMeter). */
+.vh-orb-composer {
+  --vh-size: 28px;
+  --vh-blob: 26px;
+  --vh-eye-w: 5.5px;
+  --vh-eye-h: 6px;
+  --vh-eye-gap: 3px;
+  --vh-pupil: 2.8px;
+  --vh-mouth-w: 12px;
+  --vh-mouth-h: 8px;
+  --vh-face-gap: 2px;
+  --vh-bob: -2px;
+}
+
+.vh-blob {
+  position: relative;
+  width: var(--vh-blob);
+  height: var(--vh-blob);
+  padding: 0;
+  cursor: pointer;
+  border-radius: 42% 58% 55% 45% / 48% 42% 58% 52%;
+  background: radial-gradient(
+    120% 120% at 30% 22%,
+    rgb(255 255 255 / 0.3),
+    rgb(255 255 255 / 0.05) 45%,
+    color-mix(in srgb, var(--color-accent) 24%, transparent) 100%
+  );
+  -webkit-backdrop-filter: blur(10px) saturate(180%);
+  backdrop-filter: blur(10px) saturate(180%);
+  border: 1px solid rgb(255 255 255 / 0.24);
+  box-shadow:
+    inset 0 1px 1px rgb(255 255 255 / 0.55),
+    inset 0 -6px 12px color-mix(in srgb, var(--color-accent) 32%, transparent),
+    0 8px 20px -8px rgb(0 0 0 / 0.65),
+    0 0 18px -5px color-mix(in srgb, var(--color-accent) 60%, transparent);
+  transform: scale(calc(1 + var(--vg-l) * 0.28));
+  transition: transform 80ms linear, border-color 140ms ease;
+  animation: vh-morph 7s ease-in-out infinite;
+}
+
+.vh-orb-composer .vh-blob {
+  box-shadow:
+    inset 0 1px 1px rgb(255 255 255 / 0.55),
+    inset 0 -3px 7px color-mix(in srgb, var(--color-accent) 34%, transparent),
+    0 3px 10px -4px rgb(0 0 0 / 0.55),
+    0 0 10px -3px color-mix(in srgb, var(--color-accent) 55%, transparent);
+}
+
+.vh-blob:hover {
+  border-color: color-mix(in srgb, var(--color-accent) 70%, white);
+}
+
+/* Specular light sheen caught on the top-left of the liquid-glass drop. */
+.vh-blob::before {
+  content: "";
+  position: absolute;
+  left: 18%;
+  top: 14%;
+  width: 34%;
+  height: 22%;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.55);
+  filter: blur(2px);
+  transform: rotate(-28deg);
+  pointer-events: none;
+}
+
+.vh-orb-composer .vh-blob::before {
+  filter: blur(1px);
+}
+
+/* Inner accent glow that brightens with the live voice level (--vg-l). */
+.vh-blob::after {
+  content: "";
+  position: absolute;
+  inset: 28%;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--color-accent) 92%, transparent),
+    transparent 70%
+  );
+  opacity: calc(0.45 + var(--vg-l) * 1.4);
+  filter: blur(3px);
+  pointer-events: none;
+}
+
+/* Face overlay: cursor-tracking eyes and interactive Play/Pause mouth button (sibling, not nested). */
+.vh-face {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--vh-face-gap);
+  pointer-events: none;
+  transform: scale(calc(1 + var(--vg-l) * 0.14));
+  transition: transform 80ms linear;
+}
+
+.vh-eyes {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--vh-eye-gap);
+  margin-top: 1px;
+}
+
+.vh-eye {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--vh-eye-w);
+  height: var(--vh-eye-h);
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.94);
+  box-shadow:
+    inset 0 1px 2px rgb(0 0 0 / 0.28),
+    0 1px 2px rgb(0 0 0 / 0.32);
+  overflow: hidden;
+}
+
+.vh-pupil {
+  position: relative;
+  width: var(--vh-pupil);
+  height: var(--vh-pupil);
+  border-radius: 50%;
+  background: #121212;
+  transform: translate(var(--vg-ex, 0px), var(--vg-ey, 0px));
+  transition: transform 60ms linear;
+}
+
+.vh-pupil::after {
+  content: "";
+  position: absolute;
+  top: 0.6px;
+  left: 0.8px;
+  width: 35%;
+  height: 35%;
+  border-radius: 50%;
+  background: #ffffff;
+}
+
+.vh-mouth {
+  pointer-events: auto;
+  display: grid;
+  place-items: center;
+  width: var(--vh-mouth-w);
+  height: var(--vh-mouth-h);
+  padding: 0;
+  cursor: pointer;
+  border-radius: 5px 5px 10px 10px;
+  border: 1px solid rgb(255 255 255 / 0.28);
+  background: rgb(14 14 14 / 0.58);
+  color: #ffffff;
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.35);
+  transition:
+    transform 140ms ease,
+    border-color 140ms ease,
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.vh-orb-composer .vh-mouth {
+  border-radius: 3px 3px 6px 6px;
+}
+
+.vh-mouth:hover {
+  transform: scale(1.1);
+  border-color: var(--color-accent);
+  background: rgb(14 14 14 / 0.82);
+  color: var(--color-accent);
+}
+
+.vh-speaking .vh-blob {
+  animation-duration: 1.8s;
+}
+
+.vh-speaking .vh-mouth {
+  border-color: color-mix(in srgb, var(--color-accent) 90%, transparent);
+  background: color-mix(in srgb, var(--color-accent) 36%, rgb(14 14 14 / 0.55));
+}
+
+/* Frosted liquid-glass speech bubble that leans toward the drop below it. */
+.vh-bubble {
+  padding: 0.8rem 0.95rem 0.85rem;
+  border-radius: 18px 18px 6px 18px;
+  background:
+    radial-gradient(140% 160% at 0% 0%, rgb(255 255 255 / 0.1), transparent 55%),
+    color-mix(in srgb, var(--color-background-base) 82%, transparent);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid color-mix(in srgb, var(--color-content) 14%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.16),
+    0 18px 40px -16px rgb(0 0 0 / 0.72),
+    0 0 26px -14px color-mix(in srgb, var(--color-accent) 55%, transparent);
+}
+
+/* Light theme readability adjustments. */
+html.theme-light .vh-blob {
+  background: radial-gradient(
+    120% 120% at 30% 22%,
+    rgb(255 255 255 / 0.78),
+    rgb(255 255 255 / 0.35) 48%,
+    color-mix(in srgb, var(--color-accent) 30%, transparent) 100%
+  );
+  border-color: color-mix(in srgb, var(--color-accent) 35%, rgb(0 0 0 / 0.14));
+  box-shadow:
+    inset 0 1px 1px rgb(255 255 255 / 0.9),
+    inset 0 -5px 10px color-mix(in srgb, var(--color-accent) 28%, transparent),
+    0 8px 20px -10px rgb(0 0 0 / 0.25),
+    0 0 16px -5px color-mix(in srgb, var(--color-accent) 45%, transparent);
+}
+
+html.theme-light .vh-bubble {
+  background:
+    radial-gradient(140% 160% at 0% 0%, rgb(255 255 255 / 0.65), transparent 55%),
+    color-mix(in srgb, var(--color-background-base) 90%, transparent);
+  border-color: rgb(0 0 0 / 0.12);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.8),
+    0 14px 32px -14px rgb(0 0 0 / 0.22),
+    0 0 22px -12px color-mix(in srgb, var(--color-accent) 40%, transparent);
+}
+
+@keyframes vh-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(var(--vh-bob));
+  }
+}
+
+@keyframes vh-morph {
+  0%,
+  100% {
+    border-radius: 42% 58% 55% 45% / 48% 42% 58% 52%;
+  }
+  33% {
+    border-radius: 58% 42% 40% 60% / 55% 60% 40% 45%;
+  }
+  66% {
+    border-radius: 45% 55% 60% 40% / 40% 52% 48% 60%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vh-orb,
+  .vh-blob {
+    animation: none;
+  }
+  .vh-blob,
+  .vh-face,
+  .vh-pupil,
+  .vh-mouth {
+    transition: none;
+  }
+}
