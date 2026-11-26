@@ -1,0 +1,22 @@
+{
+ "path": "settings/archive",
+ "topics": [
+  {
+   "id": "settings-archive-summary",
+   "page": true,
+   "title": "Archive: projects and conversations",
+   "say": "Archive keeps projects and conversations you have tucked out of sight. Under Archived projects, click Restore to bring a project back to your Project Rail, or click Delete to permanently remove it after confirmation. Under Archived conversations, toggle Show archived in the sidebar if you want archived chats visible alongside active ones. For the open project, every archived session is listed newest first so you can click its title to read it, click Unarchive to make it active again, or click Delete to remove it permanently.",
+   "asks": [
+    "explain this page",
+    "explain archive settings",
+    "restore an archived project",
+    "show archived in sidebar",
+    "unarchive or delete old chats"
+   ],
+   "path": "settings/archive",
+   "file": "settings-archive-summary.mp3",
+   "seconds": 35.05,
+   "hash": "c8d5d584"
+  }
+ ]
+}

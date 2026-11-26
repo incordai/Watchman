@@ -1,0 +1,21 @@
+{
+ "path": "search",
+ "topics": [
+  {
+   "id": "search-summary",
+   "page": true,
+   "title": "Global Search and Command Palette",
+   "say": "Global Search, opened with Command or Control K, searches everything at once across four tabs: All, Conversations, Files, and Projects. It matches file names, text inside project files, live and archived conversation messages, and recent projects, and clicking a conversation hit jumps directly to that exact message in the transcript. For fast jumping, press Command or Control P for the fuzzy Go to File picker, or type a greater-than sign or press Command or Control Shift P for the Command Palette to reload Watchman, open the Browser, or launch a new Agent Terminal.",
+   "asks": [
+    "explain this page",
+    "how does search work",
+    "how do I open command palette",
+    "search across conversations and files"
+   ],
+   "path": "search",
+   "file": "search-summary.mp3",
+   "seconds": 39.73,
+   "hash": "4d4bfc77"
+  }
+ ]
+}

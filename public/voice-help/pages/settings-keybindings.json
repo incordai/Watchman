@@ -1,0 +1,22 @@
+{
+ "path": "settings/keybindings",
+ "topics": [
+  {
+   "id": "settings-keybindings-summary",
+   "page": true,
+   "title": "Keybindings and custom shortcuts",
+   "say": "Keybindings lists every keyboard shortcut Watchman handles across apps, tabs, panes, sessions, projects, the composer, terminals, and the editor, along with the When condition showing where each shortcut applies. Use the Filter box to search by command, key, or context. Click any editable shortcut to record a new key combination — Watchman checks for conflicts automatically so two commands never collide. Press Delete or Backspace while recording to disable a shortcut, press Escape to cancel, or click the reset arrow to restore its default. Fixed shortcuts like Escape to stop a running session are shown for reference.",
+   "asks": [
+    "explain this page",
+    "how do I change keyboard shortcuts",
+    "disable a shortcut",
+    "reset keybindings",
+    "filter shortcuts"
+   ],
+   "path": "settings/keybindings",
+   "file": "settings-keybindings-summary.mp3",
+   "seconds": 41.8,
+   "hash": "40d32265"
+  }
+ ]
+}

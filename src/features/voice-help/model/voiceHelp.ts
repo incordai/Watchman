@@ -69,6 +69,37 @@ export type Askable = Pick<VoiceHelpTopic, "id" | "title" | "asks"> & {
   kind?: TopicKind;
 };
 
+/** A published recording entry in `public/voice-help/index.json` / `pages/<slug>.json`. */
+export interface PublishedVoiceHelpClip {
+  say: string;
+  file: string;
+  seconds: number;
+  hash: string;
+}
+
+/** A topic as published in `public/voice-help/pages/<slug>.json`. */
+export interface PublishedVoiceHelpTopic extends VoiceHelpTopic {
+  path: string;
+  file: string;
+  seconds: number;
+  hash: string;
+}
+
+/** `public/voice-help/index.json`: matches incord-website's published index shape. */
+export interface PublishedVoiceHelpIndex {
+  voice: string;
+  speed: number;
+  shared: Record<keyof VoiceHelpSharedLines, PublishedVoiceHelpClip>;
+  pages: { path: string; file: string }[];
+  asks: Askable[];
+}
+
+/** `public/voice-help/pages/<slug>.json`: one page's published topics with their recordings. */
+export interface PublishedVoiceHelpPage {
+  path: string;
+  topics: PublishedVoiceHelpTopic[];
+}
+
 /** Dispatched on window before the help blob speaks so other audio pauses cleanly. */
 export const VOICE_HELP_SPEAKING_EVENT = "voice-help:speaking";
 
@@ -84,6 +115,11 @@ export const MATCH_FLOOR = 0.34;
 /** Normalized page key: trimmed, no leading or trailing slashes. */
 export function normalizePageId(path: string): string {
   return path.trim().replace(/^\/+|\/+$/g, "") || "composer";
+}
+
+/** File slug for a page's published JSON in `public/voice-help/pages/<slug>.json`. */
+export function pageSlug(path: string): string {
+  return normalizePageId(path).replace(/\//g, "-");
 }
 
 /**

@@ -1,0 +1,21 @@
+{
+ "path": "settings/permissions",
+ "topics": [
+  {
+   "id": "settings-permissions-summary",
+   "page": true,
+   "title": "System Permissions",
+   "say": "Permissions checks the operating system privacy switches Watchman needs on this computer and updates live every second. Click Enable all at the top right to walk through every missing permission in order, or click Allow or Open Settings on any row. Watchman asks for four permissions: Microphone so you can dictate and talk by voice, Accessibility so agents can read and click controls in other apps, Screen Recording so agents can see what is on your screen, and Automation for System Events so agents can drive apps like Finder. After granting Screen Recording, click the Relaunch Watchman banner so it takes effect.",
+   "asks": [
+    "explain this page",
+    "what permissions does watchman need",
+    "enable microphone accessibility screen recording automation",
+    "why relaunch after screen recording"
+   ],
+   "path": "settings/permissions",
+   "file": "settings-permissions-summary.mp3",
+   "seconds": 41.25,
+   "hash": "d91a8250"
+  }
+ ]
+}

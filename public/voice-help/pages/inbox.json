@@ -1,0 +1,36 @@
+{
+ "path": "inbox",
+ "topics": [
+  {
+   "id": "inbox-summary",
+   "page": true,
+   "title": "Inbox overview",
+   "say": "Watchman Inbox pulls your pull requests, merge requests, issues, tasks, and emails into one place across GitHub, Linear, Jira, GitLab, Azure DevOps, and connected Email. Use the tabs across the top to switch sources and the filter menu to narrow by assignee, status, project, or date. Select any item to read its summary and comments, inspect pull request diffs in the Code tab, or check CI results in the Checks tab. From any item, click Start session to launch a coding agent with that issue attached, click Ask to discuss it in a quick thread, or approve, merge, and comment right from Watchman.",
+   "asks": [
+    "explain this page",
+    "how does inbox work",
+    "what sources does inbox support",
+    "how do I start a session from an issue"
+   ],
+   "path": "inbox",
+   "file": "inbox-summary.mp3",
+   "seconds": 39.58,
+   "hash": "9fce814b"
+  },
+  {
+   "id": "inbox-pr-and-ci",
+   "anchor": "inbox-checks",
+   "title": "PR diffs, CI checks, and Check Repair",
+   "say": "On pull requests and merge requests, switch to the Code tab to inspect hunks or full file diffs, and use the action buttons to approve, convert to draft, close, reopen, or merge with your preferred merge method. On GitHub pull requests, open the Checks tab to view failing CI evidence and launch a Check Repair agent session that reads the failure logs and fixes the issue for you.",
+   "asks": [
+    "how do I fix failing ci checks from inbox",
+    "review pull request code in inbox",
+    "merge pull request in watchman"
+   ],
+   "path": "inbox",
+   "file": "inbox-pr-and-ci.mp3",
+   "seconds": 25.28,
+   "hash": "b2de6013"
+  }
+ ]
+}

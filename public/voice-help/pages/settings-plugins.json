@@ -1,0 +1,22 @@
+{
+ "path": "settings/plugins",
+ "topics": [
+  {
+   "id": "settings-plugins-summary",
+   "page": true,
+   "title": "Plugins, Sign-in, and MCP sources",
+   "say": "Plugins has three sections. First, Claude Code plugins lets you search and filter Anthropic's official marketplace by category, install, enable, disable, or uninstall plugins, and check installed plugins for updates and file integrity. Second, Plugin sign-in manages API keys and browser OAuth sign-ins for any installed plugin that exposes an MCP tool server, storing keys write-only in your engine. Third, MCP sources configures hourly news MCP servers — like TrendKia news by default — that feed fresh headlines to Incord Mini in Chat, with Test, Turn on or off, Remove, and Add controls.",
+   "asks": [
+    "explain this page",
+    "explain plugins settings",
+    "install claude code plugins",
+    "plugin sign in oauth or api key",
+    "what are mcp sources"
+   ],
+   "path": "settings/plugins",
+   "file": "settings-plugins-summary.mp3",
+   "seconds": 43.65,
+   "hash": "5a684b37"
+  }
+ ]
+}

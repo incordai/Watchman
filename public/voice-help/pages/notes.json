@@ -1,0 +1,21 @@
+{
+ "path": "notes",
+ "topics": [
+  {
+   "id": "notes-summary",
+   "page": true,
+   "title": "Notes notebook",
+   "say": "Watchman Notes is an auto-saving markdown notebook built right into the workspace and Chat headers. Create notes scoped to a specific project or chat workspace, move them anytime with the place picker, add tags, drop images straight into the body, or click the microphone to dictate directly into a note. When you want an agent to read a note, click Add to chat to attach it as a mini-card, or mention it anywhere in the chat box with at followed by the note name. You can also save any agent reply straight to Notes from the transcript selection menu.",
+   "asks": [
+    "explain this page",
+    "how do notes work",
+    "how do I save a note and send it to chat",
+    "dictate into a note"
+   ],
+   "path": "notes",
+   "file": "notes-summary.mp3",
+   "seconds": 33.78,
+   "hash": "31934b83"
+  }
+ ]
+}

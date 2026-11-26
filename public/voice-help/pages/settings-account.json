@@ -1,0 +1,53 @@
+{
+ "path": "settings/account",
+ "topics": [
+  {
+   "id": "settings-account-summary",
+   "page": true,
+   "title": "Account, Cloud sync, and Memory engine",
+   "say": "Account manages your Incord cloud connection and your local memory engine. Under Memory server, choose between Incord Cloud or My own self-hosted server. Under Incord account, sign in through your browser and turn Cloud sync on or off. Under API keys, create or revoke cloud keys scoped to Memory, LLM, Agents, or Brain. Connect other AI apps gives you the local OAuth MCP Connector URL so other tools can share Watchman's memory. Memory engine checks local engine health and offers one-click Repair. Embedding model switches between Local model and metered Embeddings API, and sets the background embedding pace in rows per minute.",
+   "asks": [
+    "explain this page",
+    "explain account settings",
+    "turn on cloud sync",
+    "connect other ai apps mcp url",
+    "repair memory engine",
+    "embedding model local vs api"
+   ],
+   "path": "settings/account",
+   "file": "settings-account-summary.mp3",
+   "seconds": 43.95,
+   "hash": "b51485a6"
+  },
+  {
+   "id": "setting-account-cloud-and-keys",
+   "anchor": "account-cloud",
+   "title": "Memory server, Cloud sync, and API keys",
+   "say": "Before turning on Cloud sync, choose either Incord Cloud or My own server with your custom HTTPS server address and optional website origin. Sign in to Incord to link your machine and toggle Cloud sync; if teams are bound when you stop cloud sync, Watchman warns you and writes a recovery copy of your team keys. Once signed in, use API keys to create named cloud keys for Memory, LLM, Agents, or Brain, copy each secret once, or revoke old keys anytime.",
+   "asks": [
+    "use my own memory server",
+    "stop cloud sync",
+    "create incord api key"
+   ],
+   "path": "settings/account",
+   "file": "setting-account-cloud-and-keys.mp3",
+   "seconds": 30.15,
+   "hash": "68c47fca"
+  },
+  {
+   "id": "setting-account-engine-and-embed",
+   "anchor": "account-engine",
+   "title": "MCP URL, engine repair, and embeddings",
+   "say": "Copy the Connector URL under Connect other AI apps to plug external MCP-compatible apps into your local Watchman memory. Under Memory engine, click Check again to verify connection and version, or click Repair on desktop to re-run Watchman's supervised engine setup and view live repair logs. Under Embedding model, choose Local model to embed privately on your machine or Embeddings API to use a metered API, and adjust Background embedding rows per minute — zero means no limit — so backlog indexing never slows down your machine.",
+   "asks": [
+    "how do I connect another app to incord memory",
+    "repair local memory engine",
+    "slow down background embedding pace"
+   ],
+   "path": "settings/account",
+   "file": "setting-account-engine-and-embed.mp3",
+   "seconds": 38.92,
+   "hash": "256226d6"
+  }
+ ]
+}

@@ -1,0 +1,52 @@
+{
+ "path": "chat",
+ "topics": [
+  {
+   "id": "chat-summary",
+   "page": true,
+   "title": "Chat page overview",
+   "say": "The Chat page is for conversations outside a single code repository, and it stays alive in the background while you visit other pages. At the top left, switch between Personal and custom Group workspaces like Office or Family — each keeps its own isolated Incord memory. Inside the plus menu, choose who to talk to: an AI Assistant, your peer-to-peer Team chat, or a project's Proxy agent. You can also toggle Research for live web answers, turn on Whiteboard mode, open Chat-scoped Watchman Browser tabs right beside your sidebar, and access past chats recovered from memory.",
+   "asks": [
+    "explain this page",
+    "how does the chat page work",
+    "what are chat workspaces",
+    "difference between chat page and project sessions"
+   ],
+   "path": "chat",
+   "file": "chat-summary.mp3",
+   "seconds": 39.05,
+   "hash": "fcd78696"
+  },
+  {
+   "id": "chat-workspaces",
+   "anchor": "chat-workspaces",
+   "title": "Personal and Group chat workspaces",
+   "say": "The workspace picker in the top left of the Chat page lets you create separate spaces such as Personal, Office, or Family. Each group keeps its own isolated Incord memory and chat list, so personal conversations never mix with company or client context. You can switch, rename, add, or remove custom workspaces anytime; Personal is always kept as your default space.",
+   "asks": [
+    "what is personal dropdown in chat",
+    "how do chat groups work",
+    "separate memory for office and family"
+   ],
+   "path": "chat",
+   "file": "chat-workspaces.mp3",
+   "seconds": 25.13,
+   "hash": "043e3665"
+  },
+  {
+   "id": "chat-targets",
+   "anchor": "chat-target",
+   "title": "Talking to Assistant, Team, or Proxy",
+   "say": "Click the plus menu in the Chat composer and choose Talk to. Assistant opens a clean AI chat using your active model and the current workspace's memory. Team opens encrypted peer-to-peer crew chat with teammates connected over Watchman's machine-to-machine link. Proxy lets you pick any project that has a Proxy configured in Automations and chat directly with that project's stand-in decision maker.",
+   "asks": [
+    "how does team chat work",
+    "how do I talk to a proxy",
+    "what is talk to in chat",
+    "crew chat"
+   ],
+   "path": "chat",
+   "file": "chat-targets.mp3",
+   "seconds": 26.15,
+   "hash": "518dadc4"
+  }
+ ]
+}

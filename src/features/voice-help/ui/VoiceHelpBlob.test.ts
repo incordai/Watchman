@@ -48,35 +48,35 @@ describe("VoiceHelpBlob", () => {
     loadSpy = vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined);
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => ({
-        ok: true,
-        json: async () => ({
-          voice: "af_heart",
-          speed: 0.92,
-          clips: {
-            "composer-message-types": {
-              file: "composer-message-types.mp3",
-              seconds: 42.5,
-              hash: "6c1bdba0",
-            },
-            "composer-cache-dot": {
-              file: "composer-cache-dot.mp3",
-              seconds: 40.3,
-              hash: "b8defbb8",
-            },
-            "setting-agent-heartbeat": {
-              file: "setting-agent-heartbeat.mp3",
-              seconds: 15.0,
-              hash: "abcd1234",
-            },
-            "settings-voice-summary": {
-              file: "settings-voice-summary.mp3",
-              seconds: 25.0,
-              hash: "efgh5678",
-            },
-          },
-        }),
-      })),
+      vi.fn(async (input: string) => {
+        if (String(input).endsWith("/index.json")) {
+          return {
+            ok: true,
+            json: async () => ({
+              voice: "af_heart",
+              speed: 0.92,
+              shared: {
+                offer: { say: "Offer", file: "shared-offer.mp3", seconds: 2.7, hash: "1" },
+                hello: { say: "Hello", file: "shared-hello.mp3", seconds: 10.1, hash: "2" },
+                noMatch: { say: "No match", file: "shared-noMatch.mp3", seconds: 7.5, hash: "3" },
+              },
+              pages: [
+                { path: "composer", file: "pages/composer.json" },
+                { path: "settings/agents", file: "pages/settings-agents.json" },
+                { path: "settings/voice", file: "pages/settings-voice.json" },
+              ],
+              asks: VOICE_HELP_ENTRIES.map((e) => ({
+                id: e.id,
+                path: e.path,
+                title: e.title,
+                asks: e.asks,
+                kind: e.kind,
+              })),
+            }),
+          };
+        }
+        return { ok: false, status: 404 };
+      }),
     );
   });
 

@@ -1,0 +1,50 @@
+{
+ "path": "settings/dna",
+ "topics": [
+  {
+   "id": "settings-dna-summary",
+   "page": true,
+   "title": "DNA: User and Agent helix",
+   "say": "DNA is a visual map of everything Watchman knows about you and about each of your custom agents, field by field, along with where each fact came from and when it was recorded. Beside the field list spins a three-D double helix with one base pair per field — lit in your accent color when known, and dim when not yet learned. Hover any strand or field to highlight its match. Switch tabs at the top between User DNA and Agent DNA. DNA is a Pro feature on desktop.",
+   "asks": [
+    "explain this page",
+    "what is dna in settings",
+    "explain user dna and agent dna",
+    "what is the 3d helix"
+   ],
+   "path": "settings/dna",
+   "file": "settings-dna-summary.mp3",
+   "seconds": 28.68,
+   "hash": "574cb16a"
+  },
+  {
+   "id": "setting-dna-user",
+   "anchor": "dna-user-tab",
+   "title": "User DNA groups and fields",
+   "say": "User DNA organizes twenty nine personal fields into eleven collapsible groups: About you, People such as family and friends, Communication style, Food and drink, Travel, Hobbies and gear, Driving, Places and nightlife, Plans and goals, Routines and schedule, and Work style, skills, and tools. Each group shows how many fields are known so far and updates as Watchman learns from your Profile and conversations.",
+   "asks": [
+    "what fields are in user dna",
+    "how does user dna get filled",
+    "29 fields in user dna"
+   ],
+   "path": "settings/dna",
+   "file": "setting-dna-user.mp3",
+   "seconds": 27.23,
+   "hash": "87ca6d9a"
+  },
+  {
+   "id": "setting-dna-agent",
+   "anchor": "dna-agent-tab",
+   "title": "Agent DNA",
+   "say": "Switch to the Agent DNA tab and pick any custom agent from the dropdown to inspect its six core traits: its Base type, Instructions, Strengths, Mistakes to avoid, Your rules for it, and How it works best. Lit base pairs on the helix show what Watchman has already learned about that agent.",
+   "asks": [
+    "what is agent dna",
+    "how do I view an agent's strengths and mistakes"
+   ],
+   "path": "settings/dna",
+   "file": "setting-dna-agent.mp3",
+   "seconds": 19.18,
+   "hash": "3e7d6136"
+  }
+ ]
+}

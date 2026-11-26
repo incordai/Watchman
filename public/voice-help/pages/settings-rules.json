@@ -1,0 +1,22 @@
+{
+ "path": "settings/rules",
+ "topics": [
+  {
+   "id": "settings-rules-summary",
+   "page": true,
+   "title": "Rules and Rule tester",
+   "say": "Rules holds the working rules Incord delivers to every agent across all harnesses, taking effect on the very next turn with no restart. Filter existing rules, click any rule to view, edit, or remove it, or click Add rule to write a new one. For each rule you choose when it applies: check Always to send it on every turn, pin it to any of sixteen specific guard actions like Git commit, Git push, Delete files, Deploy, or Run tests, or leave both blank to deliver it automatically whenever relevant. At the bottom, Test which rules fire lets you type a sample task and action to verify exactly which rules will trigger.",
+   "asks": [
+    "explain this page",
+    "explain rules settings",
+    "add or edit a global rule",
+    "always vs pinned vs when relevant",
+    "test which rules fire"
+   ],
+   "path": "settings/rules",
+   "file": "settings-rules-summary.mp3",
+   "seconds": 41.65,
+   "hash": "c531b350"
+  }
+ ]
+}

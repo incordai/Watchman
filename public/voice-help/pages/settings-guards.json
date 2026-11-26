@@ -1,0 +1,22 @@
+{
+ "path": "settings/guards",
+ "topics": [
+  {
+   "id": "settings-guards-summary",
+   "page": true,
+   "title": "Guards: Autopilot and safety checks",
+   "say": "Guards inspects every risky action an agent attempts before it runs. Hard safety blocks — like wiping critical folders, leaking secrets, or piping curl into bash — are always blocked and can never be turned off. For confirmable checks, flip Autopilot on at the top to let checked-safe routine calls run without terminal prompts while risky ones still go to your phone or Owner Console. Below, filter checks, switch any check between Strict and Allow always, click a check to inspect what it guards, or use Strict all, Allow all, and Allow next once for a single one-time bypass.",
+   "asks": [
+    "explain this page",
+    "explain guards settings",
+    "what is autopilot in guards",
+    "strict vs allow always",
+    "what is allow next once"
+   ],
+   "path": "settings/guards",
+   "file": "settings-guards-summary.mp3",
+   "seconds": 37.9,
+   "hash": "a47fde06"
+  }
+ ]
+}

@@ -16,7 +16,7 @@ vi.mock("../../voice/model/speech", () => ({
 
 import {
   VoiceHelpPlayer,
-  loadVoiceHelpClipIndex,
+  loadVoiceHelpIndex,
   resetVoiceHelpClipIndexCache,
 } from "./voiceHelpAudio";
 
@@ -40,22 +40,23 @@ describe("VoiceHelpPlayer", () => {
         json: async () => ({
           voice: "af_heart",
           speed: 0.92,
-          clips: {
-            "composer-summary": {
-              file: "composer-summary.mp3",
-              seconds: 45,
-              hash: "11ae6f06",
-            },
+          shared: {
+            offer: { say: "Offer", file: "shared-offer.mp3", seconds: 2, hash: "11111111" },
+            hello: { say: "Hello", file: "shared-hello.mp3", seconds: 5, hash: "22222222" },
+            noMatch: { say: "No match", file: "shared-noMatch.mp3", seconds: 4, hash: "33333333" },
           },
+          pages: [{ path: "composer", file: "pages/composer.json" }],
+          asks: [{ id: "composer-summary", path: "composer", title: "Composer", asks: ["composer"] }],
         }),
       });
     vi.stubGlobal("fetch", fetchMock);
 
-    const first = await loadVoiceHelpClipIndex();
+    const first = await loadVoiceHelpIndex();
     expect(first).toBeNull();
 
-    const second = await loadVoiceHelpClipIndex();
-    expect(second?.clips["composer-summary"]?.file).toBe("composer-summary.mp3");
+    const second = await loadVoiceHelpIndex();
+    expect(second?.pages[0]?.file).toBe("pages/composer.json");
+    expect(second?.asks[0]?.id).toBe("composer-summary");
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 

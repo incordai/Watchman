@@ -1,0 +1,54 @@
+{
+ "path": "shell",
+ "topics": [
+  {
+   "id": "shell-summary",
+   "page": true,
+   "title": "Navigating Watchman",
+   "say": "Watchman is organized from left to right. On the far left is the Project Rail, holding the page menu for Search, Inbox, Automations, Memory, Network, and Chat, plus your draggable lists of Projects, Agents, and Companies, and Settings at the bottom. Next to it sits the Workspace Sidebar with tabs for Sessions, Explorer files, and Git Changes. Along the top runs the multi-project tab strip where you can drag tabs to split panes side by side. At the bottom sits the usage footer showing live provider rate limits, feedback, minimized decision cards, and your terminal dock toggle.",
+   "asks": [
+    "explain watchman layout",
+    "how is watchman organized",
+    "what are the sidebars",
+    "how do I get around watchman"
+   ],
+   "path": "shell",
+   "file": "shell-summary.mp3",
+   "seconds": 37.42,
+   "hash": "7660f79b"
+  },
+  {
+   "id": "shell-project-rail",
+   "anchor": "project-rail",
+   "title": "Project rail, sections, and groups",
+   "say": "The left Project Rail is your home base. At the top you can switch light and dark themes or fold the page menu into a compact icon strip. Below it sit three sections: Projects, Agents, and Companies. You can drag any section header up or down to reorder them, drag the bottom edge of a list to show more rows, pin favorite projects, organize projects into collapsible groups, and click New project to start building from scratch or the plus button to open an existing folder.",
+   "asks": [
+    "how does the left rail work",
+    "how do I reorder projects agents and companies",
+    "fold the menu",
+    "create a project group",
+    "open or start a project"
+   ],
+   "path": "shell",
+   "file": "shell-project-rail.mp3",
+   "seconds": 29.08,
+   "hash": "81ca68c7"
+  },
+  {
+   "id": "shell-titlebar-footer",
+   "anchor": "titlebar-footer",
+   "title": "Multi-pane tabs and usage footer",
+   "say": "The top tab bar holds tabs across all your open projects. Drag any tab onto a pane edge to split the workspace horizontally or vertically with sessions, code editors, diffs, Watchman Browser, or terminals side by side. Along the bottom footer, live provider chips show your current rate-limit usage for Claude, Codex, OpenCode, Antigravity, and Pi; click a chip to refresh usage or switch provider accounts. You will also find minimized decision cards and the terminal dock toggle here.",
+   "asks": [
+    "how do split panes work",
+    "what is the bottom bar",
+    "what are the provider usage chips",
+    "how do I switch accounts from the footer"
+   ],
+   "path": "shell",
+   "file": "shell-titlebar-footer.mp3",
+   "seconds": 30.65,
+   "hash": "ba59ffa5"
+  }
+ ]
+}

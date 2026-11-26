@@ -4,39 +4,64 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { stopSpeaking } from "../../voice/model/speech";
-import { VOICE_HELP_SPEAKING_EVENT, sentenceAt } from "./voiceHelp";
+import {
+  VOICE_HELP_SPEAKING_EVENT,
+  sentenceAt,
+  type PublishedVoiceHelpIndex,
+  type PublishedVoiceHelpPage,
+} from "./voiceHelp";
 
 const CLIP_BASE = "/voice-help";
 const RESUME_TIMEOUT_MS = 80;
 
-type ClipMeta = { file: string; seconds: number; hash: string };
-type ClipIndex = { voice: string; speed: number; clips: Record<string, ClipMeta> };
+let indexPromise: Promise<PublishedVoiceHelpIndex | null> | null = null;
+const pagePromises = new Map<string, Promise<PublishedVoiceHelpPage | null>>();
 
-let clipIndexPromise: Promise<ClipIndex | null> | null = null;
-
-/** Fetches `public/voice-help/index.json`; resets cache on failure so the next click can retry. */
-export function loadVoiceHelpClipIndex(): Promise<ClipIndex | null> {
-  if (!clipIndexPromise) {
+/** Fetches `public/voice-help/index.json` (same schema as incord-website); resets cache on failure so the next click can retry. */
+export function loadVoiceHelpIndex(): Promise<PublishedVoiceHelpIndex | null> {
+  if (!indexPromise) {
     if (typeof fetch !== "function") return Promise.resolve(null);
-    clipIndexPromise = fetch(`${CLIP_BASE}/index.json`)
+    indexPromise = fetch(`${CLIP_BASE}/index.json`)
       .then((res) => {
         if (!res.ok) {
-          clipIndexPromise = null;
+          indexPromise = null;
           return null;
         }
-        return res.json() as Promise<ClipIndex>;
+        return res.json() as Promise<PublishedVoiceHelpIndex>;
       })
       .catch(() => {
-        clipIndexPromise = null;
+        indexPromise = null;
         return null;
       });
   }
-  return clipIndexPromise;
+  return indexPromise;
 }
 
-/** Resets cached index (used by unit tests). */
+/** Fetches one page's published JSON (`public/voice-help/pages/<slug>.json`); resets cache on failure. */
+export function loadVoiceHelpPublishedPage(file: string): Promise<PublishedVoiceHelpPage | null> {
+  const existing = pagePromises.get(file);
+  if (existing) return existing;
+  if (typeof fetch !== "function") return Promise.resolve(null);
+  const next = fetch(`${CLIP_BASE}/${file}`)
+    .then((res) => {
+      if (!res.ok) {
+        pagePromises.delete(file);
+        return null;
+      }
+      return res.json() as Promise<PublishedVoiceHelpPage>;
+    })
+    .catch(() => {
+      pagePromises.delete(file);
+      return null;
+    });
+  pagePromises.set(file, next);
+  return next;
+}
+
+/** Resets cached index and page files (used by unit tests). */
 export function resetVoiceHelpClipIndexCache(): void {
-  clipIndexPromise = null;
+  indexPromise = null;
+  pagePromises.clear();
 }
 
 /** Every other unmuted audio/video element currently playing on the page. */
@@ -102,7 +127,7 @@ export class VoiceHelpPlayer {
     return this.mode !== "idle" && !this.paused;
   }
 
-  async play(id: string, say: string, gesture: boolean): Promise<void> {
+  async play(id: string, say: string, gesture: boolean, fileOverride?: string): Promise<void> {
     this.stopInternal(false);
     const runId = ++this.activeRun;
     this.activeSay = say;
@@ -119,7 +144,7 @@ export class VoiceHelpPlayer {
     stopSpeaking();
     this.callbacks.onLine(sentenceAt(say, 0));
 
-    const index = await loadVoiceHelpClipIndex();
+    const index = fileOverride ? null : await loadVoiceHelpIndex();
     if (runId !== this.activeRun) return;
 
     const audioEl = this.audio;
@@ -128,7 +153,12 @@ export class VoiceHelpPlayer {
       return;
     }
 
-    const file = index?.clips?.[id]?.file ?? `${id}.mp3`;
+    const sharedKey = id.startsWith("shared-") ? id.slice("shared-".length) : "";
+    const sharedFile =
+      sharedKey && index?.shared && sharedKey in index.shared
+        ? index.shared[sharedKey as keyof typeof index.shared]?.file
+        : undefined;
+    const file = fileOverride ?? sharedFile ?? `${id}.mp3`;
     const started = await this.playMp3(audioEl, `${CLIP_BASE}/${file}`, runId, gesture);
     if (!started && runId === this.activeRun) {
       this.stopInternal(true);

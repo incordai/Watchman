@@ -6,8 +6,9 @@
 // Speaks the Watchman voice help scripts ahead of time using Watchman's own
 // local TTS engine (http://127.0.0.1:9180/v1/memory/tts/speak). Reads the
 // hand-written JSON files in src/features/voice-help/content/ and writes:
-//   public/voice-help/<id>.mp3   one recording per topic and shared line
-//   public/voice-help/index.json voice metadata and per-clip hashes/durations
+//   public/voice-help/<id>.mp3          one recording per topic and shared line
+//   public/voice-help/pages/<slug>.json one page's topics with their recordings
+//   public/voice-help/index.json        shared lines, page files, every topic's asks
 //
 // Only clips whose words, voice, or speed changed (FNV-1a sayHash) are spoken
 // again. Needs ffmpeg in PATH.
@@ -21,7 +22,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   VOICE_HELP_VOICE,
+  kindOf,
   normalizePageId,
+  pageSlug,
   problems,
   sayHash,
   words,
@@ -171,25 +174,27 @@ async function main() {
     console.error(`voice help scripts have problems:\n- ${wrong.join("\n- ")}`);
     process.exit(1);
   }
-  mkdirSync(OUT, { recursive: true });
+  mkdirSync(join(OUT, "pages"), { recursive: true });
 
   const before = new Map();
   const oldIndex = join(OUT, "index.json");
   if (existsSync(oldIndex)) {
     const prev = JSON.parse(readFileSync(oldIndex, "utf8"));
     for (const [id, clip] of Object.entries(prev.clips ?? {})) before.set(id, clip);
+    for (const [key, clip] of Object.entries(prev.shared ?? {})) before.set(`shared-${key}`, clip);
+    for (const { file } of prev.pages ?? []) {
+      const pagePath = join(OUT, "pages", file.split("/").pop());
+      if (existsSync(pagePath)) {
+        for (const t of JSON.parse(readFileSync(pagePath, "utf8")).topics ?? []) {
+          before.set(t.id, t);
+        }
+      }
+    }
   }
 
   let spoken = 0;
   let resumed = 0;
-  const clips = {};
   const keep = new Set();
-  const saveIndex = () => {
-    writeFileSync(
-      oldIndex,
-      `${JSON.stringify({ voice: VOICE_HELP_VOICE.voice, speed: VOICE_HELP_VOICE.speed, clips }, null, 1)}\n`,
-    );
-  };
   const mp3Seconds = async (mp3Path) => {
     const pcm = await ffmpeg(["-i", mp3Path, "-ac", "1", "-ar", "16000", "-f", "s16le", "pipe:1"], Buffer.alloc(0));
     return Math.round((pcm.length / 2 / RATE_16K) * 100) / 100;
@@ -201,17 +206,14 @@ async function main() {
     const old = before.get(id);
     keep.add(file);
     if (!ALL && old?.hash === hash && existsSync(filePath)) {
-      clips[id] = { file, seconds: old.seconds, hash };
-      return;
+      return { file, seconds: old.seconds, hash };
     }
     if (!ALL && !old && existsSync(filePath) && statSync(filePath).size > 1024) {
       try {
         const seconds = await mp3Seconds(filePath);
         if (seconds > 0.2) {
-          clips[id] = { file, seconds, hash };
           resumed++;
-          saveIndex();
-          return;
+          return { file, seconds, hash };
         }
       } catch {
         // Corrupt/partial file: re-record below.
@@ -221,27 +223,47 @@ async function main() {
     const seconds = await speakClip(id, say);
     console.log(`${seconds}s`);
     spoken++;
-    clips[id] = { file, seconds, hash };
-    saveIndex();
+    return { file, seconds, hash };
   };
 
+  const sharedOut = {};
   for (const [key, say] of Object.entries(shared)) {
-    await record(`shared-${key}`, say);
+    sharedOut[key] = { say, ...(await record(`shared-${key}`, say)) };
   }
+
+  const pageFiles = [];
+  const asks = [];
   for (const page of pages) {
-    normalizePageId(page.path);
-    for (const topic of page.topics) {
-      await record(topic.id, topic.say);
+    const path = normalizePageId(page.path);
+    const topics = [];
+    for (const t of page.topics) {
+      const made = await record(t.id, t.say);
+      topics.push({ ...t, path, ...made });
+      asks.push({ id: t.id, path, title: t.title, asks: t.asks, kind: kindOf(t) });
     }
+    const file = `pages/${pageSlug(path)}.json`;
+    writeFileSync(join(OUT, file), `${JSON.stringify({ path, topics }, null, 1)}\n`);
+    pageFiles.push({ path, file });
   }
 
   for (const f of readdirSync(OUT)) {
     if (f.endsWith(".mp3") && !keep.has(f)) rmSync(join(OUT, f));
   }
+  const pageNames = new Set(pageFiles.map((p) => p.file.split("/").pop()));
+  for (const f of readdirSync(join(OUT, "pages"))) {
+    if (!pageNames.has(f)) rmSync(join(OUT, "pages", f));
+  }
 
-  saveIndex();
+  const index = {
+    voice: VOICE_HELP_VOICE.voice,
+    speed: VOICE_HELP_VOICE.speed,
+    shared: sharedOut,
+    pages: pageFiles,
+    asks,
+  };
+  writeFileSync(oldIndex, `${JSON.stringify(index, null, 1)}\n`);
   console.log(
-    `voice help: ${Object.keys(clips).length} clips on ${pages.length} pages, ${spoken} spoken now${resumed ? `, ${resumed} resumed` : ""}`,
+    `voice help: ${asks.length} topics on ${pageFiles.length} pages, ${spoken} spoken now${resumed ? `, ${resumed} resumed` : ""}`,
   );
 
   if (CHECK) {

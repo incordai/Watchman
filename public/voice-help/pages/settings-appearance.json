@@ -1,0 +1,98 @@
+{
+ "path": "settings/appearance",
+ "topics": [
+  {
+   "id": "settings-appearance-summary",
+   "page": true,
+   "title": "Appearance settings overview",
+   "say": "Appearance lets you style every surface of Watchman. Under Theme, pick System, Dark, or Light mode, choose an Accent color, select your companion Pet, and configure interactive Background dots. Under Color, tune Hue, Saturation, and Dark-mode lightness. Under Translucency, control desktop window glass opacity, blur radius, and main pane glass. Below that you can set a custom Chat background wallpaper and adjust Layout options like the collapsed project rail, interface zoom scale, and excluded files in Explorer. Click Restore defaults in the top bar anytime to reset everything back to factory settings.",
+   "asks": [
+    "explain this page",
+    "explain appearance settings",
+    "how do I customize watchman look and theme",
+    "restore default appearance"
+   ],
+   "path": "settings/appearance",
+   "file": "settings-appearance-summary.mp3",
+   "seconds": 41.1,
+   "hash": "5f03eb8e"
+  },
+  {
+   "id": "setting-theme-accent-pet-dots",
+   "anchor": "theme",
+   "title": "Theme, Accent color, Pet, and Background dots",
+   "say": "Theme switches between System, Dark, and Light appearance. Accent color sets the highlight tint used for the composer send button, message bubbles, and active accents. Pet chooses the animated companion that runs along the chat box while agents work, sits on the minimized bar, and joins you in breaks. Background dots adds a faint accent-colored dot grid over the window, which you can set to Off, Still, or Moving so dots spring away from your pointer.",
+   "asks": [
+    "change dark or light theme",
+    "change accent color",
+    "choose a pet mascot",
+    "what are background dots"
+   ],
+   "path": "settings/appearance",
+   "file": "setting-theme-accent-pet-dots.mp3",
+   "seconds": 28.38,
+   "hash": "08d4f3ef"
+  },
+  {
+   "id": "setting-color-tint",
+   "anchor": "hue",
+   "title": "Hue, Saturation, and Dark-mode lightness",
+   "say": "Hue picks the base tint angle applied across both dark and light surfaces, while Saturation controls how strong that tint is — drag Saturation to zero for a pure neutral gray interface. Dark-mode lightness adjusts the base brightness of Dark theme only, letting you dial it all the way down to true black without changing Light mode.",
+   "asks": [
+    "what do hue and saturation do",
+    "make dark mode true black",
+    "dark mode lightness slider"
+   ],
+   "path": "settings/appearance",
+   "file": "setting-color-tint.mp3",
+   "seconds": 21.95,
+   "hash": "70c6cd18"
+  },
+  {
+   "id": "setting-translucency",
+   "anchor": "translucency",
+   "title": "Translucency, blur, and Main pane glass",
+   "say": "Translucency controls how much of your desktop shows through Watchman's liquid-glass panes. Sidebar opacity sets how see-through the project rail and glass sidebars are. Blur radius adjusts the frostiness behind the window, noting that higher blur uses a bit more graphics power. Turn on Main pane glass to extend the translucent glass treatment behind sessions and editors as well.",
+   "asks": [
+    "how does window glass work",
+    "change sidebar opacity",
+    "blur radius setting",
+    "what is main pane glass"
+   ],
+   "path": "settings/appearance",
+   "file": "setting-translucency.mp3",
+   "seconds": 25.58,
+   "hash": "8d3b40d1"
+  },
+  {
+   "id": "setting-chat-background",
+   "anchor": "chat-background",
+   "title": "Chat background wallpaper and visibility",
+   "say": "Chat background lets you pick a local image to sit behind your chat panes; the image stays private on your computer. Once chosen, you can pick a Background effect such as standard image or gradient blur, choose whether to Show on Empty sessions only or All sessions, and independently dial Empty chat visibility and Session visibility opacity sliders so text stays crisp while chatting.",
+   "asks": [
+    "how do I add a chat background image",
+    "background effect gradient blur",
+    "empty chat visibility vs session visibility"
+   ],
+   "path": "settings/appearance",
+   "file": "setting-chat-background.mp3",
+   "seconds": 25.2,
+   "hash": "da132ab1"
+  },
+  {
+   "id": "setting-appearance-layout",
+   "anchor": "collapsed-project-rail",
+   "title": "Collapsed rail, Interface scale, and excluded files",
+   "say": "Under Layout, Collapsed project rail decides whether collapsing the left rail shrinks it to a compact Icon rail or hides it completely. Interface scale zooms the entire Watchman user interface cleanly, matching Control or Command plus, minus, and zero. Show excluded files controls whether folders ignored by Git, such as dependencies and build output, appear in the File Explorer tree.",
+   "asks": [
+    "what is collapsed project rail icon rail vs hidden",
+    "zoom watchman interface scale",
+    "show gitignored files in explorer"
+   ],
+   "path": "settings/appearance",
+   "file": "setting-appearance-layout.mp3",
+   "seconds": 26.38,
+   "hash": "000b4a12"
+  }
+ ]
+}

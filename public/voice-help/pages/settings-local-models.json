@@ -1,0 +1,21 @@
+{
+ "path": "settings/local-models",
+ "topics": [
+  {
+   "id": "settings-local-models-summary",
+   "page": true,
+   "title": "Local models on this computer",
+   "say": "Local models shows every AI model running privately on your computer inside Watchman's engine, with disk sizes and live download progress. It tracks five models: Memory embedder and reranker for local semantic search, Mini LLM for small offline jobs on machines with at least ten gigabytes of RAM, Speech to text for dictation, Voice text-to-speech for reading aloud, and Text recognition OCR for reading text out of screenshots and images. Under Speech to text, you can switch between Fast, Small which benefits from your open project's vocabulary, or Both. If a switched model needs a restart, a Restart the engine button appears right at the top.",
+   "asks": [
+    "explain this page",
+    "explain local models settings",
+    "speech to text fast vs small vs both",
+    "restart engine after model change"
+   ],
+   "path": "settings/local-models",
+   "file": "settings-local-models-summary.mp3",
+   "seconds": 43.18,
+   "hash": "d904fa3d"
+  }
+ ]
+}

@@ -13,8 +13,12 @@ import {
   VOICE_HELP_SPEAKING_EVENT,
   asksAboutThisPage,
   bestMatch,
+  kindOf,
   normalizePageId,
   rank,
+  type Askable,
+  type PublishedVoiceHelpIndex,
+  type PublishedVoiceHelpPage,
   type VoiceHelpEntry,
 } from "../model/voiceHelp";
 import {
@@ -26,8 +30,14 @@ import {
   getVoiceHelpPageEntries,
   settingsSectionFromPageId,
 } from "../model/voiceHelpCatalog";
-import { VoiceHelpPlayer } from "../model/voiceHelpAudio";
+import {
+  VoiceHelpPlayer,
+  loadVoiceHelpIndex,
+  loadVoiceHelpPublishedPage,
+} from "../model/voiceHelpAudio";
 import "./voiceHelpBlob.css";
+
+type PlayableEntry = VoiceHelpEntry & { file?: string };
 
 type SpeakingState = {
   id: string;
@@ -52,14 +62,21 @@ type Props = {
   className?: string;
 };
 
-type TopicRowProps = {
-  entry: VoiceHelpEntry;
+type TopicRowProps<T extends Askable> = {
+  entry: T;
   active: boolean;
   label?: string;
-  onPick: (entry: VoiceHelpEntry) => void;
+  choiceCount?: number;
+  onPick: (entry: T) => void;
 };
 
-function TopicRow({ entry, active, label, onPick }: TopicRowProps) {
+function TopicRow<T extends Askable>({
+  entry,
+  active,
+  label,
+  choiceCount,
+  onPick,
+}: TopicRowProps<T>) {
   return (
     <button
       type="button"
@@ -75,9 +92,9 @@ function TopicRow({ entry, active, label, onPick }: TopicRowProps) {
         </span>
         {label ?? entry.title}
       </span>
-      {entry.choices?.length ? (
+      {choiceCount ? (
         <span className="shrink-0 rounded bg-content/10 px-1.5 py-0.2 text-[10px] text-content/60">
-          {entry.choices.length}
+          {choiceCount}
         </span>
       ) : null}
     </button>
@@ -114,19 +131,72 @@ export function VoiceHelpBlob({
   const instanceIdRef = useRef(Math.random().toString(36).slice(2));
 
   const [open, setOpen] = useState(false);
+  const [index, setIndex] = useState<PublishedVoiceHelpIndex | null>(null);
+  const [loadedPage, setLoadedPage] = useState<PublishedVoiceHelpPage | null>(null);
   const [speaking, setSpeaking] = useState<SpeakingState | null>(null);
   const [paused, setPaused] = useState(false);
   const [line, setLine] = useState("");
   const [question, setQuestion] = useState("");
-  const [suggest, setSuggest] = useState<VoiceHelpEntry[]>([]);
-  const [menu, setMenu] = useState<{ title: string; items: VoiceHelpEntry[] } | null>(null);
+  const [suggest, setSuggest] = useState<Askable[]>([]);
+  const [menu, setMenu] = useState<{ title: string; items: PlayableEntry[] } | null>(null);
   const [listScope, setListScope] = useState<"page" | "all">("page");
 
-  const pageEntries = useMemo(() => getVoiceHelpPageEntries(normalizedPage), [normalizedPage]);
+  useEffect(() => {
+    let active = true;
+    void loadVoiceHelpIndex().then((next) => {
+      if (active && next) setIndex(next);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const entry = index?.pages.find((p) => normalizePageId(p.path) === normalizedPage);
+    if (!entry) return;
+    let active = true;
+    void loadVoiceHelpPublishedPage(entry.file).then((next) => {
+      if (active && next) setLoadedPage(next);
+    });
+    return () => {
+      active = false;
+    };
+  }, [index, normalizedPage]);
+
+  const pageEntries = useMemo<PlayableEntry[]>(() => {
+    if (loadedPage && normalizePageId(loadedPage.path) === normalizedPage) {
+      return loadedPage.topics.map((t) => ({ ...t, kind: kindOf(t) }));
+    }
+    return getVoiceHelpPageEntries(normalizedPage);
+  }, [loadedPage, normalizedPage]);
   const summary = useMemo(() => pageEntries.find((t) => t.page) ?? null, [pageEntries]);
   const parts = useMemo(() => pageEntries.filter((t) => !t.page), [pageEntries]);
+  const totalTopicCount = index?.asks.length ?? VOICE_HELP_ENTRIES.length;
   const groupedAllPages = useMemo(() => {
     const q = question.trim().toLowerCase();
+    const askPool = index?.asks;
+    if (askPool) {
+      const byPath = new Map<string, Askable[]>();
+      for (const item of askPool) {
+        const key = normalizePageId(item.path);
+        const list = byPath.get(key) ?? [];
+        list.push(item);
+        byPath.set(key, list);
+      }
+      return [...byPath.entries()]
+        .map(([path, topics]) => {
+          const label = formatVoiceHelpPageLabel(path);
+          const items = topics.filter(
+            (item) =>
+              !q ||
+              item.title.toLowerCase().includes(q) ||
+              label.toLowerCase().includes(q) ||
+              item.asks.some((a) => a.toLowerCase().includes(q)),
+          );
+          return { path, label, items };
+        })
+        .filter((group) => group.items.length > 0);
+    }
     return VOICE_HELP_PAGES.map((page) => {
       const label = formatVoiceHelpPageLabel(page.path);
       const items = page.topics
@@ -141,7 +211,7 @@ export function VoiceHelpBlob({
         );
       return { path: page.path, label, items };
     }).filter((group) => group.items.length > 0);
-  }, [question]);
+  }, [index, question]);
 
   const playerRef = useRef<VoiceHelpPlayer | null>(null);
   if (!playerRef.current) {
@@ -238,13 +308,27 @@ export function VoiceHelpBlob({
     };
   }, [variant]);
 
+  const topicFor = useCallback(
+    async (id: string, onPath: string): Promise<PlayableEntry | null> => {
+      const targetPath = normalizePageId(onPath);
+      const pageMeta = index?.pages.find((p) => normalizePageId(p.path) === targetPath);
+      if (pageMeta) {
+        const published = await loadVoiceHelpPublishedPage(pageMeta.file);
+        const found = published?.topics.find((t) => t.id === id);
+        if (found) return { ...found, kind: kindOf(found) };
+      }
+      return getVoiceHelpEntry(id);
+    },
+    [index],
+  );
+
   const speakEntry = useCallback(
-    (entry: VoiceHelpEntry) => {
+    (entry: PlayableEntry) => {
       setSuggest([]);
       if (entry.choices?.length) {
         const items = entry.choices
-          .map((id) => getVoiceHelpEntry(id))
-          .filter((item): item is VoiceHelpEntry => item !== null);
+          .map((id) => pageEntries.find((p) => p.id === id) ?? getVoiceHelpEntry(id))
+          .filter((item): item is PlayableEntry => item !== null);
         setMenu({ title: entry.title, items });
       } else {
         setMenu((current) =>
@@ -254,43 +338,57 @@ export function VoiceHelpBlob({
 
       setPaused(false);
       setSpeaking({ id: entry.id, title: entry.title, say: entry.say, entry });
-      void playerRef.current?.play(entry.id, entry.say, true);
+      void playerRef.current?.play(entry.id, entry.say, true, entry.file);
 
       if (entry.anchor && entry.path === normalizedPage) {
         scrollToAnchor(entry.anchor);
       }
     },
-    [normalizedPage],
+    [normalizedPage, pageEntries],
+  );
+
+  const pickAskable = useCallback(
+    async (item: Askable) => {
+      const resolved = await topicFor(item.id, item.path);
+      if (resolved) speakEntry(resolved);
+    },
+    [speakEntry, topicFor],
   );
 
   const ask = useCallback(
-    (rawQuery: string) => {
+    async (rawQuery: string) => {
       const q = rawQuery.trim();
       if (!q) return;
       if (summary && asksAboutThisPage(q)) {
         speakEntry(summary);
         return;
       }
-      const hit = bestMatch(q, VOICE_HELP_ENTRIES, normalizedPage);
+      const askPool: readonly Askable[] = index?.asks ?? VOICE_HELP_ENTRIES;
+      const hit = bestMatch(q, askPool, normalizedPage);
       if (hit) {
-        speakEntry(hit.topic);
-        return;
+        const resolved = await topicFor(hit.topic.id, hit.topic.path);
+        if (resolved) {
+          speakEntry(resolved);
+          return;
+        }
       }
-      const near = rank(q, VOICE_HELP_ENTRIES, normalizedPage)
+      const near = rank(q, askPool, normalizedPage)
         .filter((m) => m.score >= 0.15)
         .slice(0, 4)
         .map((m) => m.topic);
       const here = pageEntries.slice(0, 4);
-      setSuggest(near.length ? near : here.length ? here : VOICE_HELP_ENTRIES.slice(0, 4));
+      setSuggest(near.length ? near : here.length ? here : askPool.slice(0, 4));
+      const noMatchClip = index?.shared?.noMatch;
+      const noMatchSay = noMatchClip?.say ?? VOICE_HELP_SHARED.noMatch;
       setPaused(false);
       setSpeaking({
         id: "shared-noMatch",
         title: "Closest topics",
-        say: VOICE_HELP_SHARED.noMatch,
+        say: noMatchSay,
       });
-      void playerRef.current?.play("shared-noMatch", VOICE_HELP_SHARED.noMatch, true);
+      void playerRef.current?.play("shared-noMatch", noMatchSay, true, noMatchClip?.file);
     },
-    [normalizedPage, pageEntries, speakEntry, summary],
+    [index, normalizedPage, pageEntries, speakEntry, summary, topicFor],
   );
 
   const pause = useCallback(() => {
@@ -482,7 +580,7 @@ export function VoiceHelpBlob({
                         : "text-content/60 hover:text-content"
                     }`}
                   >
-                    All ({VOICE_HELP_ENTRIES.length})
+                    All ({totalTopicCount})
                   </button>
                 </div>
               ) : null}
@@ -585,6 +683,7 @@ export function VoiceHelpBlob({
                     key={topic.id}
                     entry={topic}
                     active={speaking?.id === topic.id}
+                    choiceCount={topic.choices?.length}
                     onPick={speakEntry}
                   />
                 ))}
@@ -595,7 +694,7 @@ export function VoiceHelpBlob({
                   onClick={() => setListScope("all")}
                   className="mt-1.5 text-[11.5px] text-content/60 hover:text-accent"
                 >
-                  Browse all {VOICE_HELP_ENTRIES.length} Watchman topics →
+                  Browse all {totalTopicCount} Watchman topics →
                 </button>
               ) : null}
             </div>
@@ -619,7 +718,7 @@ export function VoiceHelpBlob({
                             key={topic.id}
                             entry={topic}
                             active={speaking?.id === topic.id}
-                            onPick={speakEntry}
+                            onPick={(item) => void pickAskable(item)}
                           />
                         ))}
                       </div>
@@ -638,7 +737,7 @@ export function VoiceHelpBlob({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                ask(question);
+                void ask(question);
               }}
               className="mt-3 flex items-center gap-2 border-t border-content/10 pt-2.5"
             >
@@ -670,7 +769,7 @@ export function VoiceHelpBlob({
                 <li key={item.id}>
                   <button
                     type="button"
-                    onClick={() => speakEntry(item)}
+                    onClick={() => void pickAskable(item)}
                     className="text-left text-content/60 hover:text-content"
                   >
                     → {item.title}

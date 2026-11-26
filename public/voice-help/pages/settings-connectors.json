@@ -1,0 +1,36 @@
+{
+ "path": "settings/connectors",
+ "topics": [
+  {
+   "id": "settings-connectors-summary",
+   "page": true,
+   "title": "Connectors and Email for agents",
+   "say": "Connectors lets you sign in once to external accounts so Companies can ingest their memory and custom Agents can reach them. Click Add connector to connect any of eleven kinds: SQLite, Postgres, or MySQL databases; Gmail, iCloud, Yahoo, or IMAP email; Email for agents via your own SMTP and IMAP server or Resend; GitHub tokens; X and Reddit via browser login or paid API; or LinkedIn, YouTube, Instagram, Facebook, and TikTok via Watchman's login window. Every connector supports Test, Log in again, and Remove. Below, Email for agents includes built-in mail dot tm internet test inboxes and your local machine's Mailpit server with zero setup.",
+   "asks": [
+    "explain this page",
+    "explain connectors settings",
+    "connect database email github x linkedin to watchman",
+    "email for agents mail tm and mailpit"
+   ],
+   "path": "settings/connectors",
+   "file": "settings-connectors-summary.mp3",
+   "seconds": 47.45,
+   "hash": "a21b65b3"
+  },
+  {
+   "id": "setting-connectors-agent-mail",
+   "anchor": "connectors-agent-mail",
+   "title": "Agent mail addresses and permissions",
+   "say": "On any custom Email for agents connector, click Use for agents to make it the default test inbox service, or click Addresses to configure up to twenty domain addresses such as info or support. For each address, a per-role permission grid lets you control Can read and Can reply as a draft — all starting off for safety — across five roles: Orchestrator, Session agents, Proxy, Auditor, and Insi. Agents can only save drafts when permitted, never send unapproved email silently.",
+   "asks": [
+    "how does email for agents work",
+    "set agent mail addresses and permissions",
+    "can agents reply to my emails"
+   ],
+   "path": "settings/connectors",
+   "file": "setting-connectors-agent-mail.mp3",
+   "seconds": 29.85,
+   "hash": "738e7af0"
+  }
+ ]
+}

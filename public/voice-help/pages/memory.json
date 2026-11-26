@@ -1,0 +1,66 @@
+{
+ "path": "memory",
+ "topics": [
+  {
+   "id": "memory-summary",
+   "page": true,
+   "title": "Memory page overview",
+   "say": "The Memory page lets you see and manage everything stored inside your local Incord memory engine. Overview displays live health gauges, memory growth over time, a breakdown by memory kind, biggest spaces, and connection density. Graph opens an interactive visual map of projects, chats, files, topics, and conversations where you can click any node to inspect it or move conversations between spaces. Topics lets you search, browse, rename, and undo automatic topic merges per project. Tool records tracks recent tool runs alongside deterministic Solved calls that Watchman can reuse instead of re-running.",
+   "asks": [
+    "explain this page",
+    "how does the memory page work",
+    "what is in watchman memory",
+    "inspect agent memory"
+   ],
+   "path": "memory",
+   "file": "memory-summary.mp3",
+   "seconds": 39.83,
+   "hash": "b3c2bd94"
+  },
+  {
+   "id": "memory-graph",
+   "anchor": "memory-graph",
+   "title": "Interactive Memory Graph",
+   "say": "The Memory Graph plots up to five thousand memories and their links on an interactive canvas, color-coded by kind: Project, Chat, Company, User, Agent, Conversation, File, Folder, and Topic. Pick a space from the left selector to zoom into one vault, and click any node to inspect its saved messages or move a conversation to a different space.",
+   "asks": [
+    "how does the memory graph work",
+    "what do the colors mean in memory graph",
+    "move a conversation to another space"
+   ],
+   "path": "memory",
+   "file": "memory-graph.mp3",
+   "seconds": 23.28,
+   "hash": "ce3ef141"
+  },
+  {
+   "id": "memory-topics",
+   "anchor": "memory-topics",
+   "title": "Topics and merge undo",
+   "say": "Topics organizes each project's knowledge by subject so agents recall only what matters. Filter by Subjects, Sessions, or All, toggle dormant topics, or run semantic search to rank the closest topics. Expand any topic to read its lessons, facts, handoffs, and run records, rename it inline, or click Undo on any recent automatic topic merge listed at the top.",
+   "asks": [
+    "how do topics work in memory",
+    "undo a topic merge",
+    "where are lessons and handoffs stored"
+   ],
+   "path": "memory",
+   "file": "memory-topics.mp3",
+   "seconds": 25.23,
+   "hash": "c7c446f1"
+  },
+  {
+   "id": "memory-tool-records",
+   "anchor": "memory-tool-records",
+   "title": "Tool records: Recent and Solved",
+   "say": "Tool records shows how Watchman observes repeated tool executions in each project. The Recent tab lists the latest tool runs, while the Solved tab lists calls proven deterministic so Incord can serve their cached answers directly instead of spending time and tokens running the same command again.",
+   "asks": [
+    "what are tool records",
+    "what does solved mean in memory",
+    "deterministic tool calls"
+   ],
+   "path": "memory",
+   "file": "memory-tool-records.mp3",
+   "seconds": 20.4,
+   "hash": "a350bd5d"
+  }
+ ]
+}

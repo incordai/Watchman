@@ -1,0 +1,21 @@
+{
+ "path": "settings/services",
+ "topics": [
+  {
+   "id": "settings-services-summary",
+   "page": true,
+   "title": "Services live map",
+   "say": "Services is a live hub-and-spoke diagram of everything Watchman connects to on this machine, rechecking automatically every thirty seconds and whenever the window regains focus. Animated lines flow only when a service is connected or a program is installed. It groups everything into three columns: Software like Git and Blender, all eight Incord services — Inmem, Incode, Inbrowse, Inagent, Insi, Inveda, Inlang, and Manthan — and your installed AI provider CLIs. For any missing software or provider, click Install to run its installer right inside a Watchman terminal, or Open download page to grab it from the web.",
+   "asks": [
+    "explain this page",
+    "explain services settings",
+    "what do the moving lines mean in services",
+    "install missing git or claude cli"
+   ],
+   "path": "settings/services",
+   "file": "settings-services-summary.mp3",
+   "seconds": 41.25,
+   "hash": "ad0fcd5a"
+  }
+ ]
+}

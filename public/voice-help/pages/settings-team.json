@@ -1,0 +1,38 @@
+{
+ "path": "settings/team",
+ "topics": [
+  {
+   "id": "settings-team-summary",
+   "page": true,
+   "title": "Team sharing and Owner key",
+   "say": "Team manages encrypted peer-to-peer memory and code sharing across your teammates and your own devices. At the top, click Create team to bind a shared folder and generate a team key, or click Join a team with a Team ID, Team key, optional Owner key, or cloud invitation code. Device sync shows how many teams are actively syncing on this machine. Click any team under Your teams to invite members, pair your own devices, manage read-only or write roles, toggle Team memory and Crew chat, resolve code version merges, and remove peer devices. Below, Your owner key seals approval requests and proxy notes across your devices, and This device displays your copyable Device ID and Member ID.",
+   "asks": [
+    "explain this page",
+    "explain team settings",
+    "create or join a team",
+    "how does p2p team sync work",
+    "what is my owner key"
+   ],
+   "path": "settings/team",
+   "file": "settings-team-summary.mp3",
+   "seconds": 46.9,
+   "hash": "294aaf2d"
+  },
+  {
+   "id": "setting-team-detail-and-merge",
+   "anchor": "team-detail",
+   "title": "Team invites, key scopes, and code merges",
+   "say": "Clicking a team opens its full control modal. Owners can create seven-day Invitation codes, one-hour owner device pairing codes, or add teammates by email, and switch members between write and read-only. Under Sync on this device, reveal the Team ID, Team key, and Owner key to share with a teammate, replace the team key, or stop syncing. Under What this key carries, independently toggle Team memory and Crew chat. Under Code versions and merge, choose whether Just me or All members must approve conflicting symbol merges, and review or approve pending proposals. Under Devices, remove or re-allow any peer machine, or delete the team by typing its exact name.",
+   "asks": [
+    "invite teammate to team",
+    "toggle team memory vs crew chat",
+    "merge approval just me vs all members",
+    "remove a team device"
+   ],
+   "path": "settings/team",
+   "file": "setting-team-detail-and-merge.mp3",
+   "seconds": 44.55,
+   "hash": "3537ce7a"
+  }
+ ]
+}

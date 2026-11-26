@@ -1,0 +1,98 @@
+{
+ "path": "workspace-tools",
+ "topics": [
+  {
+   "id": "workspace-tools-summary",
+   "page": true,
+   "title": "Integrated workspace tools",
+   "say": "Watchman includes five built-in tools alongside your agent sessions: the File Explorer and Code Editor, Source Control for Git commits and pull requests, the native Watchman Browser, a dockable multi-tab Terminal with an Agent Terminal launcher, and the interactive Whiteboard. All of them open as tabs or split panes right next to your chats.",
+   "asks": [
+    "what workspace tools are built into watchman",
+    "explain explorer git browser terminal and whiteboard"
+   ],
+   "path": "workspace-tools",
+   "file": "workspace-tools-summary.mp3",
+   "seconds": 22.88,
+   "hash": "0cc8de1d"
+  },
+  {
+   "id": "tool-files-editor",
+   "anchor": "file-explorer",
+   "title": "File Explorer and Code Editor",
+   "say": "The Explorer tab shows your project file tree with Git status badges and dimmed worktree folders. You can create, rename, move, or search inside files, and drag any file straight from the tree into the chat box to attach it. Opening a file launches Watchman's Code Editor with syntax highlighting, autocomplete, Emmet, live linting, inline Git diff markers, inline review comments, markdown and SVG preview toggles, and a selection menu to send highlighted code straight to chat.",
+   "asks": [
+    "how does the file explorer work",
+    "drag files from explorer to chat",
+    "inline git diff in editor",
+    "add code selection to chat"
+   ],
+   "path": "workspace-tools",
+   "file": "tool-files-editor.mp3",
+   "seconds": 30.1,
+   "hash": "ee93736a"
+  },
+  {
+   "id": "tool-source-control",
+   "anchor": "source-control",
+   "title": "Source Control and Git history",
+   "say": "The Changes tab gives you full Git control without leaving Watchman. Stage, unstage, or discard individual files or all changes, switch between tree and list views, and click Open All Changes to review every diff together. In the commit box you can write your own message, click AI Generate to draft one from your diff, toggle Amend, or run Commit, Commit and Push, or Commit, Push, and Create Pull Request in one click. At the bottom, the resizable Git History Graph lets you click any past commit to inspect its diff.",
+   "asks": [
+    "how does git source control work",
+    "generate commit message with ai",
+    "commit push and create pr",
+    "git history graph"
+   ],
+   "path": "workspace-tools",
+   "file": "tool-source-control.mp3",
+   "seconds": 33.33,
+   "hash": "3c3ca1cd"
+  },
+  {
+   "id": "tool-watchman-browser",
+   "anchor": "watchman-browser",
+   "title": "Watchman Browser and Pick element",
+   "say": "Watchman Browser embeds a real native browser tab directly inside your workspace or Chat page, complete with the Incord X glass search home and voice search. Use the toolbar to switch between Desktop, iPad with rotation, and Phone viewports to test responsive designs. Click Attach page screenshot, or press Alt Shift S, to drop a screenshot straight into your active chat, or click Pick element to select any element on the page and send its details to your agent. Whenever Watchman opens a popup over the browser, the page freezes cleanly so dialogs are never hidden behind it.",
+   "asks": [
+    "how does watchman browser work",
+    "how do I screenshot a web page to chat",
+    "what is pick element",
+    "test mobile layout in browser"
+   ],
+   "path": "workspace-tools",
+   "file": "tool-watchman-browser.mp3",
+   "seconds": 37.42,
+   "hash": "5ef29b13"
+  },
+  {
+   "id": "tool-terminal",
+   "anchor": "project-terminal",
+   "title": "Dockable Terminal and Agent Terminal",
+   "say": "Toggle the per-project Terminal dock anytime with Command or Control J, or open a new tab with Command or Control backtick. You can dock the terminal on the bottom, top, left, or right edge, drag its divider to resize, double-click to reset size, or open standalone terminal panes in split view. From the workspace header or Command Palette, New Agent Terminal detects your installed AI command-line tools and launches any of them directly inside a Watchman terminal tab.",
+   "asks": [
+    "how does the terminal dock work",
+    "move terminal to left right top bottom",
+    "what is new agent terminal"
+   ],
+   "path": "workspace-tools",
+   "file": "tool-terminal.mp3",
+   "seconds": 30.38,
+   "hash": "f21bc37e"
+  },
+  {
+   "id": "tool-minibar-quickcomposer",
+   "anchor": "minibar-quickcomposer",
+   "title": "Floating MiniBar and Quick Composer",
+   "say": "When Minimize to a floating bar is on, minimizing Watchman shrinks it into a sleek pill floating over your desktop. It shows how many Watchman and external Claude Code agents are working, runs your animated pet or hands-free voice blob on top, and pops up approval requests, agent questions, and proxy replies right above the pill so you can answer them without switching windows. On macOS, Quick Composer adds a Spotlight-style global hotkey so you can float a prompt over any app, pick a project, branch, worktree, model, and attachments, and start a session in the background or bring it straight forward.",
+   "asks": [
+    "what is the floating minibar",
+    "how does minimize to bar work",
+    "what is quick composer",
+    "approve agents without opening watchman"
+   ],
+   "path": "workspace-tools",
+   "file": "tool-minibar-quickcomposer.mp3",
+   "seconds": 38.43,
+   "hash": "171199f9"
+  }
+ ]
+}

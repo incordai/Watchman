@@ -1,0 +1,35 @@
+{
+ "path": "settings/profile",
+ "topics": [
+  {
+   "id": "settings-profile-summary",
+   "page": true,
+   "title": "Profile settings overview",
+   "say": "Your Profile tells every Watchman chat, coding agent, and voice turn who they are talking to. Saved in your local Incord memory engine, it injects a short one-line personal context before each turn so agents know your name, location, role, and interests without you repeating yourself. You can fill in your name, city, country, date of birth, work or role, and comma-separated interests manually, or click Tell me about yourself to speak your details and have Watchman fill the fields for you before you click Save.",
+   "asks": [
+    "explain this page",
+    "explain profile settings",
+    "what does profile do",
+    "why should I fill out my profile"
+   ],
+   "path": "settings/profile",
+   "file": "settings-profile-summary.mp3",
+   "seconds": 33.8,
+   "hash": "51341694"
+  },
+  {
+   "id": "setting-profile-voice-fill",
+   "anchor": "profile-voice-fill",
+   "title": "Tell me about yourself voice fill",
+   "say": "Clicking Tell me about yourself opens a quick voice dictation sheet where you simply introduce yourself out loud. Watchman transcribes what you said and pre-fills your profile fields automatically so you can review them and click Save.",
+   "asks": [
+    "what does tell me about yourself button do",
+    "dictate my profile"
+   ],
+   "path": "settings/profile",
+   "file": "setting-profile-voice-fill.mp3",
+   "seconds": 15.18,
+   "hash": "4c60cd01"
+  }
+ ]
+}
