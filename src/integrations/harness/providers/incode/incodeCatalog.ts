@@ -4,7 +4,13 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { homeDir } from "../../../../platform/tauri/fs";
-import { setHarnessModels, type AgentModel } from "../../../../features/sessions/model/models";
+import {
+  modelsFor,
+  nativeModelId,
+  setHarnessModels,
+  type AgentModel,
+} from "../../../../features/sessions/model/models";
+import type { HarnessId } from "../../../../features/sessions/model/session";
 import { clearError, reasonText, reportError } from "../../../../features/notifications/model/errorNotices";
 import { AcpClient } from "../../core/acp";
 import {
@@ -15,9 +21,11 @@ import {
   watchChild,
 } from "../../core/child";
 import {
+  INCODE_AGENT_HARNESS,
   incodeDenyPermission,
   incodeSpawnArgs,
   modelsFromIncodeSession,
+  type CliModel,
 } from "./incodeProtocol";
 
 const PROBE_ID = "watchman-incode-probe";
@@ -29,13 +37,14 @@ const REQUEST_TIMEOUT_MS = 75_000;
 let inflight: Promise<void> | null = null;
 
 /**
- * incode has no model list: its pickers are the agents it can drive and the
- * role that routes each turn's model, both advertised by session/new. Nothing
- * is listed until incode has answered.
+ * Incode's catalog: the agents incode can drive (advertised by session/new) and, for each agent CLI Watchman also
+ * runs, that CLI's own models from Watchman's list for it, refreshed first (the owner, 2026-11-26: picking Incode
+ * lists all three providers' models). Nothing is listed until incode has answered.
  */
 export function refreshIncodeCatalog(): Promise<void> {
   if (inflight) return inflight;
-  inflight = discoverIncodeAgents()
+  inflight = refreshUnderlyingCatalogs()
+    .then(discoverIncodeAgents)
     .then((models) => {
       if (models.length === 0) {
         reportError(
@@ -122,7 +131,7 @@ async function discoverIncodeAgents(): Promise<AgentModel[]> {
           { cwd, mcpServers: [] },
           REQUEST_TIMEOUT_MS,
         );
-        return modelsFromIncodeSession(created);
+        return modelsFromIncodeSession(created, cliModelsOf);
       },
       () => {
         void stop();
@@ -131,6 +140,21 @@ async function discoverIncodeAgents(): Promise<AgentModel[]> {
   } finally {
     await stop();
   }
+}
+
+/** The agent CLIs' own lists, current before Incode's is built from them; one that cannot be read is left as is. */
+async function refreshUnderlyingCatalogs(): Promise<void> {
+  const { refreshHarnessCatalogs } = await import("../../core/registry");
+  await refreshHarnessCatalogs(new Set(Object.values(INCODE_AGENT_HARNESS))).catch(() => undefined);
+}
+
+/** One agent CLI's models as Watchman lists them, each with the id its CLI launches. */
+function cliModelsOf(harness: HarnessId): CliModel[] {
+  return modelsFor(harness).map((model) => ({
+    name: model.name,
+    launchId: nativeModelId(model),
+    ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
+  }));
 }
 
 function withTimeout<T>(

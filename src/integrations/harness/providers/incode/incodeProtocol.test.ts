@@ -6,6 +6,7 @@
 import { describe, expect, it } from "vitest";
 import {
   expandIncodeCwd,
+  incodeAgentAndModel,
   incodeConfigChanges,
   incodeCurrentModeId,
   incodeDenyPermission,
@@ -99,6 +100,102 @@ describe("incode ACP protocol", () => {
       "review",
       "frontend",
       "grunt",
+    ]);
+  });
+
+  // The owner, 2026-11-26: picking Incode lists all three providers' models, not just Claude, Codex and agy by name.
+  it("lists every model of each agent CLI, grouped by agent, when incode can pin a model", () => {
+    const withModel = {
+      ...SESSION_NEW,
+      configOptions: [
+        ...SESSION_NEW.configOptions,
+        { id: "model", name: "Model", type: "select", currentValue: "default", options: [{ value: "default", name: "The role's model" }] },
+      ],
+    };
+    const cli = (harness: string) =>
+      harness === "claude"
+        ? [{ name: "Opus 5.5", launchId: "claude-opus-5-5", contextWindow: 1_000_000 }, { name: "Sonnet 5.5", launchId: "claude-sonnet-5-5" }]
+        : harness === "antigravity"
+          ? [{ name: "Gemini Pro", launchId: "gemini-pro" }]
+          : [];
+    const models = modelsFromIncodeSession(withModel, cli as never);
+    // The agent incode opened on (antigravity) first; codex has no list here, so it is the agent alone.
+    expect(models.map((m) => m.id)).toEqual([
+      "incode:antigravity::gemini-pro",
+      "incode:claude-code::claude-opus-5-5",
+      "incode:claude-code::claude-sonnet-5-5",
+      "incode:codex",
+    ]);
+    expect(models[1]).toMatchObject({
+      name: "Opus 5.5",
+      nativeId: "claude-code::claude-opus-5-5",
+      provider: { name: "Claude Code CLI" },
+      contextWindow: 1_000_000,
+    });
+    // An incode that sends no headings: a CLI agent is titled by its own name, never "Codex CLI CLI".
+    expect(models[3].provider?.name).toBe("Codex CLI");
+    expect(models[0].provider?.name).toBe("Antigravity CLI");
+    expect(models[3].settings?.[0].id).toBe("role");
+    // An incode without the model option keeps one entry per agent.
+    expect(modelsFromIncodeSession(SESSION_NEW, cli as never).map((m) => m.id)).toEqual([
+      "incode:antigravity",
+      "incode:claude-code",
+      "incode:codex",
+    ]);
+  });
+
+  // The owner, 2026-11-26: Claude Code CLI, Codex CLI, Anthropic API, Z.ai API, OpenRouter API and Manthan as titles.
+  it("lists each agent under the heading incode groups it in, API agents of one service together", () => {
+    const grouped = {
+      sessionId: "s",
+      configOptions: [
+        {
+          id: "agent",
+          type: "select",
+          currentValue: "claude-code",
+          options: [
+            { group: "claude-code-cli", name: "Claude Code CLI", options: [{ value: "claude-code", name: "Claude Code" }] },
+            { group: "z-ai-api", name: "Z.ai API", options: [{ value: "zai", name: "zai · glm-5.3" }, { value: "zai-api", name: "zai-api · glm-5.3" }] },
+            { group: "manthan", name: "Manthan", options: [{ value: "incord", name: "incord · smart" }] },
+          ],
+        },
+        { id: "model", type: "select", currentValue: "default", options: [{ value: "default", name: "The role's model" }] },
+      ],
+    };
+    const cli = (harness: string) => (harness === "claude" ? [{ name: "Opus 5.5", launchId: "claude-opus-5-5" }] : []);
+    const models = modelsFromIncodeSession(grouped, cli as never);
+    expect(models.map((m) => [m.provider?.name, m.name])).toEqual([
+      ["Claude Code CLI", "Opus 5.5"],
+      ["Z.ai API", "zai · glm-5.3"],
+      ["Z.ai API", "zai-api · glm-5.3"],
+      ["Manthan", "incord · smart"],
+    ]);
+    expect(models[1].provider?.id).toBe(models[2].provider?.id);
+    expect(models[3].nativeId).toBe("incord");
+    // The headings do not change what is sent: the agent's own id.
+    const options = readIncodeConfigOptions(grouped.configOptions);
+    expect(options[0].values.map((v) => v.value)).toEqual(["claude-code", "zai", "zai-api", "incord"]);
+    expect(incodeConfigChanges(options, { agent: "zai" })).toEqual([{ configId: "agent", value: "zai" }]);
+  });
+
+  it("reads the agent and pinned model from an entry, and pins it, or default, when incode offers it", () => {
+    expect(incodeAgentAndModel("claude-code::claude-opus-5-5")).toEqual({ agent: "claude-code", model: "claude-opus-5-5" });
+    expect(incodeAgentAndModel("codex")).toEqual({ agent: "codex" });
+    expect(incodeAgentAndModel("openrouter/x::anthropic/claude")).toEqual({ agent: "openrouter/x", model: "anthropic/claude" });
+    const options = readIncodeConfigOptions([
+      ...SESSION_NEW.configOptions,
+      { id: "model", type: "select", currentValue: "default", options: [{ value: "default", name: "The role's model" }] },
+    ]);
+    expect(incodeConfigChanges(options, { agent: "claude-code", model: "claude-opus-5-5" })).toEqual([
+      { configId: "agent", value: "claude-code" },
+      { configId: "model", value: "claude-opus-5-5" },
+    ]);
+    expect(incodeConfigChanges(options, { agent: "antigravity" })).toEqual([]);
+    const pinned = options.map((o) => (o.id === "model" ? { ...o, currentValue: "claude-opus-5-5" } : o));
+    expect(incodeConfigChanges(pinned, { agent: "antigravity" })).toEqual([{ configId: "model", value: "default" }]);
+    // An incode without the option is never sent one.
+    expect(incodeConfigChanges(readIncodeConfigOptions(SESSION_NEW.configOptions), { agent: "codex", model: "x" })).toEqual([
+      { configId: "agent", value: "codex" },
     ]);
   });
 

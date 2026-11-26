@@ -23,6 +23,7 @@ import {
 } from "../grok/grokProtocol";
 import {
   asRecord,
+  incodeAgentAndModel,
   incodeConfigChanges,
   incodeCurrentModeId,
   incodePermissionMode,
@@ -364,13 +365,18 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
   }
 }
 
-/** The picked agent (the model id) and role (a model setting), when advertised. */
+/**
+ * The picked agent and model (the entry's native id, `incodeProtocol.ts` `incodeAgentAndModel`) and role (a model
+ * setting), when advertised.
+ */
 async function applyConfigSelection(
   live: Live,
   input: HarnessSessionInput,
 ): Promise<void> {
+  const { agent, model } = incodeAgentAndModel(nativeModelId(input.model));
   const changes = incodeConfigChanges(live.configOptions, {
-    agent: nativeModelId(input.model),
+    agent,
+    model,
     role: input.modelSettings?.role,
   });
   for (const { configId, value } of changes) {

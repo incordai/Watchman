@@ -75,3 +75,26 @@ test('insbx is a tool built from source and shipped in every bundle config', () 
   )
   assert.deepEqual(missingFromBundle(confs, insbx), [])
 })
+
+// The owner, 2026-11-26: Incode, Watchman's own coder, is installed with Watchman. Fails if it is not set up to be
+// built from its source and bundled in every bundle config, and staged by every build.
+test('incode is a tool built from source, shipped in every bundle config and staged by every build', () => {
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+  const incode = JSON.parse(readFileSync(join(root, 'src-tauri', 'memory-engine.json'), 'utf8')).tools.incode
+  assert.equal(incode.binary, 'incode')
+  assert.equal(incode.package, 'incord-code')
+  assert.equal(incode.source, '../incord-code')
+  assert.equal(incode.marker.text, 'autonomous coding harness')
+  const confs = Object.fromEntries(
+    ['tauri.engine.conf.json', 'tauri.engine.macos.conf.json', 'tauri.engine.windows.conf.json'].map((name) => [
+      name,
+      JSON.parse(readFileSync(join(root, 'src-tauri', name), 'utf8')).bundle.externalBin,
+    ]),
+  )
+  assert.deepEqual(missingFromBundle(confs, incode), [])
+  const scripts = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).scripts
+  for (const build of ['build:linux', 'build:fedora', 'build:windows', 'build:macos']) {
+    assert.match(scripts[build], /npm run stage:incode/, build)
+  }
+  assert.match(readFileSync(join(root, 'scripts', 'build-localtest.mjs'), 'utf8'), /'stage-built-tool\.mjs'\), 'incode'\]/)
+})

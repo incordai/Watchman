@@ -261,6 +261,19 @@
       "fingerprint_files": ["Cargo.toml", "Cargo.lock"],
       "marker": { "name": "insbx helper argument", "text": "__insbx-enter" }
     },
+    "incode": {
+      "note": "Incode (Incord Code, github.com/incordai/Incode), Watchman's own coder: it runs the claude, codex and agy CLIs and any router API only as models, with its own tools. It ships beside Watchman and is installed with it, the owner's choice of 2026-11-26; scripts/stage-built-tool.mjs incode builds it from that source like insbx. Watchman finds it beside itself first (src-tauri/src/harness.rs resolve_incode). The marker is a line of incode's own help.",
+      "binary": "incode",
+      "package": "incord-code",
+      "source": "../incord-code",
+      "source_env": "INCODE_SRC",
+      "prebuilt_env": "INCODE_BIN",
+      "force_env": "FORCE_INCODE_BUILD",
+      "out_dir": "src-tauri/binaries",
+      "fingerprint_dirs": ["src", "crates"],
+      "fingerprint_files": ["Cargo.toml", "Cargo.lock"],
+      "marker": { "name": "incode help line", "text": "autonomous coding harness" }
+    },
     "inbrowse": {
       "releases_url": "https://api.github.com/repos/incordai/Inbrowse/releases?per_page=100",
       "checksums_file": "SHA256SUMS",

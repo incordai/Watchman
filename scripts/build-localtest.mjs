@@ -11,7 +11,7 @@
 //      refuses a binary with a feature compiled out). INCORD_ENGINE_BIN is
 //      dropped for this run: a prebuilt named by hand is how an engine without
 //      its GPU and Web Push features nearly shipped (2026-10-26);
-//   2. the web reader (scripts/stage-web-reader.mjs, which self-checks it), then Insi and the sandbox insbx
+//   2. the web reader (scripts/stage-web-reader.mjs, which self-checks it), then Insi, the sandbox insbx, Incode
 //      (scripts/stage-built-tool.mjs, each built from source, refused unless it is that tool), the mail server
 //      and the security tools (pinned releases, checked against their SHA-256);
 //   3. the NSIS installer, versioned <package version>-localtest<N> with N one
@@ -93,6 +93,7 @@ function main() {
   step('web reader: stage and self-check', [join(root, 'scripts', 'stage-web-reader.mjs')], env)
   step('insi: build from source and stage it', [join(root, 'scripts', 'stage-built-tool.mjs'), 'insi'], env)
   step('insbx: build the sandbox from source and stage it', [join(root, 'scripts', 'stage-built-tool.mjs'), 'insbx'], env)
+  step('incode: build Watchman\'s coder from source and stage it', [join(root, 'scripts', 'stage-built-tool.mjs'), 'incode'], env)
   step('mail server: stage the pinned release', [join(root, 'scripts', 'stage-mailpit.mjs')], env)
   step('security tools: stage the pinned releases', [join(root, 'scripts', 'stage-security-tools.mjs')], env)
 

@@ -663,6 +663,13 @@ pub fn harness_spawn(
     if sandboxed == Some(true) {
         prefer_git_bash(&mut cmd);
     }
+    if command_basename(&command) == "incode" {
+        apply_incode_host_env(
+            &mut cmd,
+            crate::web_reader::reader_path(&app).as_deref(),
+            crate::sandbox_pool::sandbox_pool_available(),
+        );
+    }
     apply_provider_account(&app, &mut cmd, account.as_ref())?;
     if subagents_off == Some(true) {
         // Settings › Providers › Subagents off, for an agent with no switch of
@@ -1250,6 +1257,40 @@ fn exec_args_allowed(binary_provider: Option<&str>, args: &[String]) -> bool {
     EXEC_ALLOWED_ARGS.iter().any(matches)
         || (binary_provider == Some("opencode") && OPENCODE_EXEC_ALLOWED_ARGS.iter().any(matches))
 }
+
+/// Incode run by Watchman (the owner, 2026-11-26: Incode is Watchman's own coder, its features that Watchman already has
+/// are off): `INCODE_HOST=watchman` turns off Incode's own orchestrator (`/run`, `/roadmap`), worktrees (`/worktree`)
+/// and web tools, since Watchman's run; its `/undo` and `/rewind` stay (the owner, 2026-11-26: they put files back as a
+/// turn found them, which Watchman's rewind does not). `INCODE_HOST_INBROWSE` names the browser Watchman ships
+/// (its web reader, started by Incode as an MCP server, `<reader> mcp`) with the engine for its OCR. The reader's path is
+/// set here, never by the webview, so the window cannot name a program for Incode to run. Incode side:
+/// incord-code `src/hosted.rs`. Where Watchman's sandbox run pool is set up and confines writes (`pool`), Incode runs
+/// every command through that same insbx (`INCODE_SANDBOX_ENGINE=insbx`, found beside Incode, both shipped beside
+/// Watchman), confined to the session's folders like agy's workers; elsewhere Incode keeps its own built-in sandbox.
+/// Called by `harness_spawn` for an `incode` command.
+fn apply_incode_host_env(cmd: &mut Command, reader: Option<&Path>, pool: bool) {
+    cmd.env(INCODE_HOST_ENV, INCODE_HOST_WATCHMAN);
+    if pool {
+        cmd.env(INCODE_SANDBOX_ENGINE_ENV, "insbx");
+    } else {
+        cmd.env_remove(INCODE_SANDBOX_ENGINE_ENV);
+    }
+    match reader {
+        Some(reader) => {
+            cmd.env(INCODE_HOST_INBROWSE_ENV, reader)
+                .env("INBROWSE_OCR_URL", crate::runtime::engine::default_origin());
+        }
+        None => {
+            cmd.env_remove(INCODE_HOST_INBROWSE_ENV);
+        }
+    }
+}
+
+const INCODE_HOST_ENV: &str = "INCODE_HOST";
+const INCODE_HOST_WATCHMAN: &str = "watchman";
+const INCODE_HOST_INBROWSE_ENV: &str = "INCODE_HOST_INBROWSE";
+/// incord-code `src/sandbox/mod.rs` `SANDBOX_ENGINE_ENV`.
+const INCODE_SANDBOX_ENGINE_ENV: &str = "INCODE_SANDBOX_ENGINE";
 
 /// A sandboxed agent's `bash` is Git Bash: Git for Windows' `bin` folder goes ahead of the rest of its PATH. On the PATH
 /// Windows gives, `bash` is `System32\bash.exe`, the WSL launcher, which a sandbox account may not use (measured
@@ -2707,10 +2748,16 @@ fn resolve_hermes() -> Option<PathBuf> {
     first_binary(candidates)
 }
 
+/// Incode, Watchman's own coder: the copy Watchman ships beside itself first (installed with it:
+/// scripts/stage-built-tool.mjs incode, the owner, 2026-11-26), then one the user installed (the shell's PATH, cargo,
+/// incode's own installer folders). Sibling: `sandbox_pool.rs` `resolve_insbx`, the same order for the sandbox.
 fn resolve_incode() -> Option<PathBuf> {
     let home = dirs_home().map(PathBuf::from);
     let mut candidates: Vec<PathBuf> = Vec::new();
 
+    if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)) {
+        candidates.push(dir.join(format!("incode{}", std::env::consts::EXE_SUFFIX)));
+    }
     if let Some(from_shell) = which_via_login_shell("incode") {
         candidates.push(from_shell);
     }
@@ -2720,6 +2767,10 @@ fn resolve_incode() -> Option<PathBuf> {
         candidates.push(home.join(".local/bin/incode"));
         candidates.push(home.join(".incode/bin/incode"));
         candidates.push(home.join(".incord-code/bin/incode"));
+    }
+    // Where incode's own Windows installer puts it (incord-code scripts/install.ps1).
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        candidates.push(PathBuf::from(local).join("incode").join("bin").join("incode.exe"));
     }
     #[cfg(target_os = "macos")]
     candidates.push(PathBuf::from("/opt/homebrew/bin/incode"));
@@ -3146,6 +3197,28 @@ mod agy_resolution_tests {
         assert_eq!(parts.len(), unique.len(), "{path}");
         assert_eq!(parts[0], r"c:\tools\bin", "the first place is kept");
         assert!(!path.contains("/usr/bin") && !path.contains("homebrew"), "{path}");
+    }
+
+    /// Incode run by Watchman is told so, and is given Watchman's browser and the engine for its OCR; without a
+    /// bundled reader it is given no browser path, never a stale one from Watchman's own environment.
+    #[test]
+    fn incode_is_told_watchman_hosts_it_and_given_the_browser() {
+        let env_of = |cmd: &Command, key: &str| -> Option<Option<String>> {
+            cmd.get_envs()
+                .find(|(k, _)| *k == std::ffi::OsStr::new(key))
+                .map(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
+        };
+        let mut cmd = Command::new("incode");
+        apply_incode_host_env(&mut cmd, Some(Path::new("C:/W/web-reader.exe")), true);
+        assert_eq!(env_of(&cmd, "INCODE_HOST"), Some(Some("watchman".into())));
+        assert_eq!(env_of(&cmd, "INCODE_HOST_INBROWSE"), Some(Some("C:/W/web-reader.exe".into())));
+        assert!(env_of(&cmd, "INBROWSE_OCR_URL").flatten().is_some_and(|u| u.starts_with("http://")));
+        assert_eq!(env_of(&cmd, "INCODE_SANDBOX_ENGINE"), Some(Some("insbx".into())));
+        let mut cmd = Command::new("incode");
+        apply_incode_host_env(&mut cmd, None, false);
+        assert_eq!(env_of(&cmd, "INCODE_HOST"), Some(Some("watchman".into())));
+        assert_eq!(env_of(&cmd, "INCODE_HOST_INBROWSE"), Some(None));
+        assert_eq!(env_of(&cmd, "INCODE_SANDBOX_ENGINE"), Some(None));
     }
 
     // Live, on a Windows machine with Git for Windows and the run pool: a sandboxed agent's `bash` is Git Bash, not the

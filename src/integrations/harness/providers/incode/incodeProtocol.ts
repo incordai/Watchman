@@ -8,7 +8,7 @@ import type {
   ModelSetting,
   ModelSettingChoice,
 } from "../../../../features/sessions/model/models";
-import type { RuntimeMode } from "../../../../features/sessions/model/session";
+import type { HarnessId, RuntimeMode } from "../../../../features/sessions/model/session";
 import { expandHomeCwd } from "../../../../shared/lib/paths";
 import { eventsFromAcpUpdate } from "../grok/grokProtocol";
 
@@ -18,17 +18,57 @@ export type IncodePermissionMode =
   | "workspace-write"
   | "danger-full-access";
 
+/** One choice of an incode select, with the heading it is listed under when incode groups them. */
+export type IncodeChoice = ModelSettingChoice & { group?: string };
+
 /** One select that incode advertises in `configOptions`. */
 export type IncodeConfigOption = {
   id: string;
   currentValue: string;
-  values: ModelSettingChoice[];
+  values: IncodeChoice[];
 };
 
 /** The agent picker's id in incode's `configOptions`. */
 export const INCODE_AGENT_OPTION = "agent";
 /** The role picker's id: which kind of work a turn is, which routes its model. */
 export const INCODE_ROLE_OPTION = "role";
+/**
+ * The model picker's id (incode `acp_agent/config.rs` `MODEL`): the exact model the picked agent runs, over the
+ * role's. Any id that agent's CLI takes; `default` hands the choice back to the role.
+ */
+export const INCODE_MODEL_OPTION = "model";
+export const INCODE_DEFAULT_MODEL = "default";
+
+/**
+ * incode's catalogue ids for the agent CLIs Watchman also runs on their own, and which of Watchman's harnesses
+ * holds that CLI's model list (the owner, 2026-11-26: picking Incode lists all three providers' models, not just
+ * their names). An agent not here (an API route in incode's admin.json) is listed as itself, its model decided
+ * by incode's role.
+ */
+export const INCODE_AGENT_HARNESS: Readonly<Record<string, HarnessId>> = {
+  "claude-code": "claude",
+  codex: "codex",
+  antigravity: "antigravity",
+};
+
+/** Between the incode agent and the model in an Incode entry's native id: `claude-code::claude-opus-5-5`. */
+const AGENT_MODEL_SEPARATOR = "::";
+
+/** One model of an agent CLI, as Watchman lists it for that CLI: its name and the id its CLI launches. */
+export type CliModel = { name: string; launchId: string; contextWindow?: number };
+
+/** A CLI agent's heading from its name: "Claude Code CLI"; a name that already says CLI ("Codex CLI") as it is. */
+function cliHeading(label: string): string {
+  return /\bcli$/i.test(label.trim()) ? label.trim() : `${label.trim()} CLI`;
+}
+
+/** The incode agent and pinned model an Incode entry's native id names (no model: the role decides). */
+export function incodeAgentAndModel(nativeId: string): { agent: string; model?: string } {
+  const at = nativeId.indexOf(AGENT_MODEL_SEPARATOR);
+  if (at < 0) return { agent: nativeId };
+  const model = nativeId.slice(at + AGENT_MODEL_SEPARATOR.length).trim();
+  return { agent: nativeId.slice(0, at), ...(model ? { model } : {}) };
+}
 
 /**
  * Map a Watchman turn to incode's permission mode. `--acp` offers only these
@@ -61,7 +101,20 @@ export function incodeCurrentModeId(result: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
-/** The selects in a `configOptions` array; anything unreadable is skipped. */
+/** One select choice, `{ value, name }`, under the heading `group` when it was listed in one. */
+function readIncodeChoice(option: unknown, group?: string): IncodeChoice[] {
+  const choice = asRecord(option);
+  const value = typeof choice?.value === "string" ? choice.value.trim() : "";
+  if (!value) return [];
+  const name = typeof choice?.name === "string" ? choice.name.trim() : "";
+  return [{ value, label: name || value, ...(group ? { group } : {}) }];
+}
+
+/**
+ * The selects in a `configOptions` array; anything unreadable is skipped. A select's options are a flat list or, as
+ * incode sends its agents (the owner, 2026-11-26: CLI and API models titled apart), groups `{ group, name, options }`,
+ * each choice keeping its group's name as its heading.
+ */
 export function readIncodeConfigOptions(raw: unknown): IncodeConfigOption[] {
   if (!Array.isArray(raw)) return [];
   return raw.flatMap((item) => {
@@ -69,13 +122,13 @@ export function readIncodeConfigOptions(raw: unknown): IncodeConfigOption[] {
     const id = typeof rec?.id === "string" ? rec.id.trim() : "";
     if (!rec || !id) return [];
     const values = Array.isArray(rec.options)
-      ? rec.options.flatMap((option): ModelSettingChoice[] => {
-          const choice = asRecord(option);
-          const value =
-            typeof choice?.value === "string" ? choice.value.trim() : "";
-          if (!value) return [];
-          const name = typeof choice?.name === "string" ? choice.name.trim() : "";
-          return [{ value, label: name || value }];
+      ? rec.options.flatMap((option): IncodeChoice[] => {
+          const group = asRecord(option);
+          if (group && Array.isArray(group.options)) {
+            const heading = typeof group.name === "string" ? group.name.trim() : "";
+            return group.options.flatMap((inner) => readIncodeChoice(inner, heading || undefined));
+          }
+          return readIncodeChoice(option);
         })
       : [];
     return [
@@ -90,14 +143,21 @@ export function readIncodeConfigOptions(raw: unknown): IncodeConfigOption[] {
 }
 
 /**
- * One catalog entry per agent incode can drive, with the role picker as a
- * per-model setting. The agent incode opened on comes first, since
- * setHarnessModels defaults a generic catalog to its first entry.
+ * Incode's catalog. For an agent CLI Watchman also runs (`INCODE_AGENT_HARNESS`), one entry per model that CLI
+ * offers (`cliModels`: Watchman's own list for it), named "Claude Code · Opus 5.5" and grouped by the agent, so
+ * picking one pins that model in incode (needs incode's `model` option; an incode without it gets the agent alone).
+ * Any other agent (an API route) is one entry, its model routed by the role picker, a per-model setting. The agent
+ * incode opened on comes first, since setHarnessModels defaults a generic catalog to its first entry. Called by
+ * `incodeCatalog.ts`.
  */
-export function modelsFromIncodeSession(result: unknown): AgentModel[] {
+export function modelsFromIncodeSession(
+  result: unknown,
+  cliModels: (harness: HarnessId) => CliModel[] = () => [],
+): AgentModel[] {
   const options = readIncodeConfigOptions(asRecord(result)?.configOptions);
   const agent = options.find((option) => option.id === INCODE_AGENT_OPTION);
   if (!agent || agent.values.length === 0) return [];
+  const pins = options.some((option) => option.id === INCODE_MODEL_OPTION);
   const role = options.find((option) => option.id === INCODE_ROLE_OPTION);
   const settings: ModelSetting[] =
     role && role.values.length > 0
@@ -120,27 +180,58 @@ export function modelsFromIncodeSession(result: unknown): AgentModel[] {
   for (const choice of agent.values) {
     if (seen.has(choice.value)) continue;
     seen.add(choice.value);
-    models.push({
-      id: `incode:${choice.value}`,
-      harness: "incode",
-      name: choice.label,
-      nativeId: choice.value,
-      ...(settings.length > 0 ? { settings } : {}),
-    });
+    const harness = INCODE_AGENT_HARNESS[choice.value];
+    const own = pins && harness ? cliModels(harness) : [];
+    // The heading incode lists the agent under ("Claude Code CLI", "Anthropic API", "Manthan"); one that sends none
+    // (an older incode) gets the CLI's own name for its CLI agents, and no heading for the rest.
+    const heading = choice.group ?? (harness ? cliHeading(choice.label) : undefined);
+    const provider = heading ? { id: `incode-group:${heading.toLowerCase()}`, name: heading } : undefined;
+    if (own.length === 0) {
+      models.push({
+        id: `incode:${choice.value}`,
+        harness: "incode",
+        name: choice.label,
+        nativeId: choice.value,
+        ...(provider ? { provider } : {}),
+        ...(settings.length > 0 ? { settings } : {}),
+      });
+      continue;
+    }
+    const launched = new Set<string>();
+    for (const model of own) {
+      if (!model.launchId || launched.has(model.launchId)) continue;
+      launched.add(model.launchId);
+      const nativeId = `${choice.value}${AGENT_MODEL_SEPARATOR}${model.launchId}`;
+      models.push({
+        id: `incode:${nativeId}`,
+        harness: "incode",
+        // Under its heading, the model's own name is enough: "Opus 5.5" under "Claude Code CLI".
+        name: model.name,
+        nativeId,
+        ...(provider ? { provider } : {}),
+        ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
+      });
+    }
   }
-  const index = models.findIndex((m) => m.nativeId === agent.currentValue);
-  if (index > 0) models.unshift(...models.splice(index, 1));
+  const index = models.findIndex((m) => m.nativeId !== undefined && incodeAgentAndModel(m.nativeId).agent === agent.currentValue);
+  if (index > 0) {
+    // Every entry of the opening agent moves to the front together, in its own order.
+    const opening = models.filter((m) => m.nativeId !== undefined && incodeAgentAndModel(m.nativeId).agent === agent.currentValue);
+    const rest = models.filter((m) => !opening.includes(m));
+    return [...opening, ...rest];
+  }
   return models;
 }
 
 /**
- * The `session/set_config_option` calls needed to reach the wanted agent and
- * role. Only an advertised option, set to one of its advertised values, is
- * sent; one already current is skipped.
+ * The `session/set_config_option` calls needed to reach the wanted agent, role and model. The agent and role are
+ * sent only as one of their advertised values; the model is any id the agent's CLI takes (incode checks its form),
+ * `default` when none is pinned, and only when incode offers the option. One already current is skipped. The agent
+ * goes first, so the pinned model applies to it.
  */
 export function incodeConfigChanges(
   options: IncodeConfigOption[],
-  wanted: { agent?: string; role?: string },
+  wanted: { agent?: string; role?: string; model?: string },
 ): { configId: string; value: string }[] {
   const changes: { configId: string; value: string }[] = [];
   const pairs: [string, string | undefined][] = [
@@ -154,6 +245,11 @@ export function incodeConfigChanges(
     if (!option || option.currentValue === value) continue;
     if (!option.values.some((choice) => choice.value === value)) continue;
     changes.push({ configId, value });
+  }
+  const model = options.find((item) => item.id === INCODE_MODEL_OPTION);
+  if (model) {
+    const value = wanted.model?.trim() || INCODE_DEFAULT_MODEL;
+    if (model.currentValue !== value) changes.push({ configId: INCODE_MODEL_OPTION, value });
   }
   return changes;
 }

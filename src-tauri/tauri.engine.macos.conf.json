@@ -2,6 +2,6 @@
   "$schema": "https://schema.tauri.app/config/2",
   "bundle": {
     "createUpdaterArtifacts": false,
-    "externalBin": ["binaries/inmem", "binaries/web-reader", "binaries/insi", "binaries/mailpit", "binaries/gitleaks", "binaries/trivy", "binaries/insbx"]
+    "externalBin": ["binaries/inmem", "binaries/web-reader", "binaries/insi", "binaries/mailpit", "binaries/gitleaks", "binaries/trivy", "binaries/insbx", "binaries/incode"]
   }
 }
