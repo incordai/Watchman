@@ -26,6 +26,8 @@ export type HarnessEvent =
       type: "session.configChanged";
       model?: string;
       modelSettings?: Record<string, string>;
+      /** `model` answered the latest turn (a standby took over): that turn's reply is labelled with it too. */
+      answered?: boolean;
     }
   | { type: "status"; text: string; key?: string }
   /** The provider refused the turn until its usage window resets (epoch ms). */

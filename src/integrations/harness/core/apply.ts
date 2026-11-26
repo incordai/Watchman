@@ -226,6 +226,7 @@ export function applyHarnessEvent(
       return {
         ...session,
         ...(event.model ? { model: event.model } : {}),
+        ...(event.model && event.answered ? { blocks: labelLatestTurn(session, event.model) } : {}),
         ...(event.modelSettings
           ? {
               modelSettings: {
@@ -509,6 +510,20 @@ function lastMatchingBlock(
     if (predicate(blocks[index], index)) return index;
   }
   return -1;
+}
+
+/**
+ * The blocks with the latest user turn labelled with `modelId`, the model that answered it (a standby took over after
+ * the picked one failed), so the reply names the model that wrote it, not the one that failed. Unchanged when there is
+ * no user turn.
+ */
+function labelLatestTurn(session: Session, modelId: string): Block[] {
+  const index = lastMatchingBlock(session.blocks, (block) => block.role === "user");
+  if (index < 0) return session.blocks;
+  const model = resolveModel(session.harness, modelId);
+  const blocks = session.blocks.slice();
+  blocks[index] = { ...blocks[index], turnModel: { harness: session.harness, id: model.id, name: model.name } };
+  return blocks;
 }
 
 type UserTurnExtra = {

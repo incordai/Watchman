@@ -230,6 +230,32 @@ export function modelsFromIncodeSession(
 }
 
 /**
+ * THE AGENT THAT ANSWERED (the owner, 2026-11-27: after a fallback the chat box kept showing the model that failed).
+ * After a turn incode reports its pickers with the agent actually serving (a standby that took over, incord-code
+ * `acp_agent/config.rs` `report`). The catalog entry to show for it: the one the session already shows when its agent
+ * is that one, else that agent's first entry in `catalog` (its first model under its heading); null when the serving
+ * agent did not change or the catalog has none for it. Pure.
+ */
+export function servedEntry(
+  before: IncodeConfigOption[],
+  after: IncodeConfigOption[],
+  current: string | undefined,
+  catalog: readonly AgentModel[],
+): string | null {
+  const agentOf = (options: IncodeConfigOption[]) => options.find((o) => o.id === INCODE_AGENT_OPTION)?.currentValue?.trim() || "";
+  const was = agentOf(before);
+  const now = agentOf(after);
+  if (!now || now === was) return null;
+  const entryAgent = (id: string | undefined) => {
+    const native = catalog.find((m) => m.id === id)?.nativeId;
+    return native ? incodeAgentAndModel(native).agent : "";
+  };
+  if (current && entryAgent(current) === now) return null;
+  const first = catalog.find((m) => m.nativeId !== undefined && incodeAgentAndModel(m.nativeId).agent === now);
+  return first ? first.id : null;
+}
+
+/**
  * The `session/set_config_option` calls needed to reach the wanted agent, role and model. The agent and role are
  * sent only as one of their advertised values; the model is any id the agent's CLI takes (incode checks its form),
  * `default` when none is pinned, and only when incode offers the option. One already current is skipped. The agent

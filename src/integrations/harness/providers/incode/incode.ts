@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { promptBlocks } from "../../../../features/sessions/model/attachments";
-import { nativeModelId } from "../../../../features/sessions/model/models";
+import { modelsFor, nativeModelId } from "../../../../features/sessions/model/models";
 import type { RuntimeMode } from "../../../../features/sessions/model/session";
 import { AcpClient, type AcpHandlers } from "../../core/acp";
 import { homeDir } from "../../../../platform/tauri/fs";
@@ -27,6 +27,7 @@ import {
   asRecord,
   incodeAgentAndModel,
   incodeConfigChanges,
+  servedEntry,
   incodeCurrentModeId,
   incodePermissionMode,
   incodeSessionId,
@@ -455,7 +456,13 @@ function handleNotification(live: Live, method: string, params: unknown): void {
     update?.sessionUpdate === "config_option_update" &&
     Array.isArray(update.configOptions)
   ) {
+    const before = live.configOptions;
     live.configOptions = readIncodeConfigOptions(update.configOptions);
+    // A standby took over (incode reports the agent serving after the turn): the chat box shows the model that
+    // answered, not the one that failed (the owner, 2026-11-27). Watchman's own picks come back in the reply to its
+    // set_config_option, never here.
+    const served = servedEntry(before, live.configOptions, undefined, modelsFor("incode"));
+    if (served && !live.muteUpdates) live.onEvent({ type: "session.configChanged", model: served, answered: true });
   }
   if (
     update?.sessionUpdate === "current_mode_update" &&

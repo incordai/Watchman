@@ -12,6 +12,7 @@ import { planTurnKey } from "../../../features/sessions/model/plan";
 import { contextRatio } from "../../../features/sessions/model/contextUsage";
 import { sanitizeSessionForPersist } from "../../../features/sessions/data/sessionStore";
 import { previewFromTool } from "../providers/claude/claudeProtocol";
+import { resolveModel } from "../../../features/sessions/model/models";
 import {
   appendUser,
   applyHarnessEvent,
@@ -67,6 +68,17 @@ describe("turn duration", () => {
       id: "claude:opus-5",
       name: "Claude Opus 5",
     });
+  });
+
+  // The owner, 2026-11-27: after a fallback the reply and the chat box named the model that failed.
+  it("labels the turn and the session with the model that answered when a standby took over", () => {
+    let session = appendUser(newSession("claude", "/tmp", "claude:opus-5"), "hi");
+    session = applyHarnessEvent(session, { type: "session.configChanged", model: "claude:opus-5" });
+    expect(session.blocks[0]?.turnModel?.id).toBe("claude:opus-5");
+    const other = resolveModel("claude", "claude:sonnet-5");
+    session = applyHarnessEvent(session, { type: "session.configChanged", model: other.id, answered: true });
+    expect(session.model).toBe(other.id);
+    expect(session.blocks[0]?.turnModel).toEqual({ harness: "claude", id: other.id, name: other.name });
   });
 
   it("stamps how long the agent worked when the turn ends", () => {

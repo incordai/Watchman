@@ -16,6 +16,7 @@ import {
   incodeSpawnArgs,
   modelsFromIncodeSession,
   readIncodeConfigOptions,
+  servedEntry,
 } from "./incodeProtocol";
 
 // session/new as `incode --acp -p read-only` 0.1.0 answered it (descriptions trimmed).
@@ -216,6 +217,20 @@ describe("incode ACP protocol", () => {
     expect(incodeConfigChanges(readIncodeConfigOptions(SESSION_NEW.configOptions), { agent: "codex", model: "x" })).toEqual([
       { configId: "agent", value: "codex" },
     ]);
+  });
+
+  // The owner, 2026-11-27: after a fallback the chat box kept the model that failed; it shows the one that answered.
+  it("names the entry of the agent that took over, and nothing when the serving agent did not change", () => {
+    const opts = (agent: string) => readIncodeConfigOptions([{ id: "agent", type: "select", currentValue: agent, options: [] }]);
+    const catalog = [
+      { id: "incode:openrouter::free/m:free", harness: "incode", name: "Free M", nativeId: "openrouter::free/m:free" },
+      { id: "incode:codex::gpt-x", harness: "incode", name: "GPT X", nativeId: "codex::gpt-x" },
+      { id: "incode:codex::gpt-y", harness: "incode", name: "GPT Y", nativeId: "codex::gpt-y" },
+    ] as never;
+    expect(servedEntry(opts("openrouter"), opts("codex"), undefined, catalog)).toBe("incode:codex::gpt-x");
+    expect(servedEntry(opts("codex"), opts("codex"), undefined, catalog)).toBeNull();
+    expect(servedEntry(opts("openrouter"), opts("codex"), "incode:codex::gpt-y", catalog)).toBeNull();
+    expect(servedEntry(opts("openrouter"), opts("nobody"), undefined, catalog)).toBeNull();
   });
 
   it("offers no catalog when incode advertises no agents", () => {
