@@ -165,6 +165,30 @@ describe("incode live session", () => {
     onLine = undefined;
   });
 
+  // The owner's Mac, 2026-11-27: every Incode model picked in a chat with no project failed "Invalid params": "`cwd`
+  // must be an absolute path, got `~`". The session opens, and the process starts, in the home folder written out.
+  it("opens a chat's session in the home folder written out, never as ~", async () => {
+    const turn = sendIncodeTurn({
+      sessionId: "incode-live-home",
+      cwd: "~",
+      model: "incode:antigravity",
+      runtimeMode: "supervised",
+      text: "hi",
+      onEvent: () => undefined,
+    });
+    await answer("initialize", { protocolVersion: 1 });
+    const created = await answer("session/new", {
+      sessionId: "s-home",
+      modes: { currentModeId: "workspace-write" },
+      configOptions: CONFIG_OPTIONS,
+    });
+    expect(created.params).toEqual({ cwd: "/home/me", mcpServers: [] });
+    expect(spawns[0].cwd).toBe("/home/me");
+    await answer("session/prompt", { stopReason: "end_turn" });
+    await turn;
+    await stopIncodeSession("incode-live-home");
+  });
+
   it("spawns in the turn's mode, applies agent and mode, and surfaces approvals", async () => {
     const events: HarnessEvent[] = [];
     const turn = sendIncodeTurn({

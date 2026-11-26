@@ -13,6 +13,7 @@ import {
 import type { HarnessId } from "../../../../features/sessions/model/session";
 import { clearError, reasonText, reportError } from "../../../../features/notifications/model/errorNotices";
 import { AcpClient } from "../../core/acp";
+import { apiSourcesSnapshot, refreshApiSources } from "../../../../features/settings/model/apiSources";
 import {
   killChild,
   resolveIncodeBinary,
@@ -131,7 +132,8 @@ async function discoverIncodeAgents(): Promise<AgentModel[]> {
           { cwd, mcpServers: [] },
           REQUEST_TIMEOUT_MS,
         );
-        return modelsFromIncodeSession(created, cliModelsOf);
+        await refreshApiSources().catch(() => undefined);
+        return modelsFromIncodeSession(created, cliModelsOf, apiModelsOf);
       },
       () => {
         void stop();
@@ -155,6 +157,23 @@ function cliModelsOf(harness: HarnessId): CliModel[] {
     launchId: nativeModelId(model),
     ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
   }));
+}
+
+/**
+ * One API agent's models as the engine lists them (`features/settings/model/apiSources.ts`: each value is
+ * `<agent>::<model>`), each with the id Incode pins and the heading it is listed under when apart (its free ones).
+ */
+function apiModelsOf(agent: string): CliModel[] {
+  const prefix = `${agent}::`;
+  return apiSourcesSnapshot().flatMap((source) =>
+    source.models
+      .filter((model) => model.value.startsWith(prefix))
+      .map((model) => ({
+        name: model.label,
+        launchId: model.value.slice(prefix.length),
+        ...(model.group ? { group: model.group } : {}),
+      })),
+  );
 }
 
 function withTimeout<T>(

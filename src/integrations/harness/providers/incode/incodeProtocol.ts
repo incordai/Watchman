@@ -55,7 +55,7 @@ export const INCODE_AGENT_HARNESS: Readonly<Record<string, HarnessId>> = {
 const AGENT_MODEL_SEPARATOR = "::";
 
 /** One model of an agent CLI, as Watchman lists it for that CLI: its name and the id its CLI launches. */
-export type CliModel = { name: string; launchId: string; contextWindow?: number };
+export type CliModel = { name: string; launchId: string; contextWindow?: number; group?: string };
 
 /** A CLI agent's heading from its name: "Claude Code CLI"; a name that already says CLI ("Codex CLI") as it is. */
 function cliHeading(label: string): string {
@@ -146,13 +146,15 @@ export function readIncodeConfigOptions(raw: unknown): IncodeConfigOption[] {
  * Incode's catalog. For an agent CLI Watchman also runs (`INCODE_AGENT_HARNESS`), one entry per model that CLI
  * offers (`cliModels`: Watchman's own list for it), named "Claude Code · Opus 5.5" and grouped by the agent, so
  * picking one pins that model in incode (needs incode's `model` option; an incode without it gets the agent alone).
- * Any other agent (an API route) is one entry, its model routed by the role picker, a per-model setting. The agent
- * incode opened on comes first, since setHarnessModels defaults a generic catalog to its first entry. Called by
- * `incodeCatalog.ts`.
+ * An API agent likewise lists every model its service offers (`apiModels`: the engine's list for it, the owner,
+ * 2026-11-27), its free ones under their own heading; one whose list is not read yet is one entry, its model routed by
+ * the role picker. The agent incode opened on comes first, since setHarnessModels defaults a generic catalog to its
+ * first entry. Called by `incodeCatalog.ts`.
  */
 export function modelsFromIncodeSession(
   result: unknown,
   cliModels: (harness: HarnessId) => CliModel[] = () => [],
+  apiModels: (agent: string) => CliModel[] = () => [],
 ): AgentModel[] {
   const options = readIncodeConfigOptions(asRecord(result)?.configOptions);
   const agent = options.find((option) => option.id === INCODE_AGENT_OPTION);
@@ -181,7 +183,9 @@ export function modelsFromIncodeSession(
     if (seen.has(choice.value)) continue;
     seen.add(choice.value);
     const harness = INCODE_AGENT_HARNESS[choice.value];
-    const own = pins && harness ? cliModels(harness) : [];
+    // A CLI agent's models are its CLI's list; an API agent's are its service's own list as the engine read it (the
+    // owner, 2026-11-27: the picker showed one line per API, and every model of the service must be there).
+    const own = !pins ? [] : harness ? cliModels(harness) : apiModels(choice.value);
     // The heading incode lists the agent under ("Claude Code CLI", "Anthropic API", "Manthan"); one that sends none
     // (an older incode) gets the CLI's own name for its CLI agents, and no heading for the rest.
     const heading = choice.group ?? (harness ? cliHeading(choice.label) : undefined);
@@ -202,13 +206,15 @@ export function modelsFromIncodeSession(
       if (!model.launchId || launched.has(model.launchId)) continue;
       launched.add(model.launchId);
       const nativeId = `${choice.value}${AGENT_MODEL_SEPARATOR}${model.launchId}`;
+      // A model listed apart (an API service's free ones) under its own heading, the rest under the agent's.
+      const under = model.group ? { id: `incode-group:${model.group.toLowerCase()}`, name: model.group } : provider;
       models.push({
         id: `incode:${nativeId}`,
         harness: "incode",
         // Under its heading, the model's own name is enough: "Opus 5.5" under "Claude Code CLI".
         name: model.name,
         nativeId,
-        ...(provider ? { provider } : {}),
+        ...(under ? { provider: under } : {}),
         ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
       });
     }

@@ -176,6 +176,25 @@ describe("incode ACP protocol", () => {
     const options = readIncodeConfigOptions(grouped.configOptions);
     expect(options[0].values.map((v) => v.value)).toEqual(["claude-code", "zai", "zai-api", "incord"]);
     expect(incodeConfigChanges(options, { agent: "zai" })).toEqual([{ configId: "agent", value: "zai" }]);
+
+    // The owner, 2026-11-27: an API heading showed one line; it lists every model its service offers (the engine's
+    // list), each pinning <agent>::<model>, the free ones under their own heading.
+    const api = (agent: string) =>
+      agent === "zai"
+        ? [
+            { name: "GLM-5.3", launchId: "glm-5.3" },
+            { name: "GLM-4.5 (free)", launchId: "glm-4.5:free", group: "Z.ai free models" },
+          ]
+        : [];
+    const listed = modelsFromIncodeSession(grouped, cli as never, api);
+    expect(listed.map((m) => [m.provider?.name, m.name, m.nativeId])).toEqual([
+      ["Claude Code CLI", "Opus 5.5", "claude-code::claude-opus-5-5"],
+      ["Z.ai API", "GLM-5.3", "zai::glm-5.3"],
+      ["Z.ai free models", "GLM-4.5 (free)", "zai::glm-4.5:free"],
+      ["Z.ai API", "zai-api · glm-5.3", "zai-api"],
+      ["Manthan", "incord · smart", "incord"],
+    ]);
+    expect(incodeAgentAndModel("zai::glm-5.3")).toEqual({ agent: "zai", model: "glm-5.3" });
   });
 
   it("reads the agent and pinned model from an entry, and pins it, or default, when incode offers it", () => {

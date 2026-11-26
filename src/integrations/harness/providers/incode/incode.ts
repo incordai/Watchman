@@ -7,6 +7,8 @@ import { promptBlocks } from "../../../../features/sessions/model/attachments";
 import { nativeModelId } from "../../../../features/sessions/model/models";
 import type { RuntimeMode } from "../../../../features/sessions/model/session";
 import { AcpClient, type AcpHandlers } from "../../core/acp";
+import { homeDir } from "../../../../platform/tauri/fs";
+import { expandHomeCwd } from "../../../../shared/lib/paths";
 import { AcpSubagents } from "../../core/acpSubagents";
 import {
   killChild,
@@ -262,11 +264,14 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
   );
 
   const planning = input.intent === "plan";
+  // INCODE TAKES AN ABSOLUTE FOLDER (the owner's Mac, 2026-11-27: every Incode model picked in a chat failed "Invalid
+  // params": "`cwd` must be an absolute path, got `~`"). A chat with no project works in the home folder, written `~`.
+  const cwd = expandHomeCwd(input.cwd, await homeDir());
   await spawnChild(
     input.sessionId,
     path,
     incodeSpawnArgs(incodePermissionMode(input.runtimeMode, planning)),
-    input.cwd,
+    cwd,
     undefined,
     "incode",
     // The chat's whole stream goes to the session event log where the desktop reads it
@@ -304,7 +309,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
       try {
         setup = await acp.request(
           "session/load",
-          { sessionId: resume.acpSessionId, cwd: input.cwd, mcpServers: [] },
+          { sessionId: resume.acpSessionId, cwd, mcpServers: [] },
           SESSION_TIMEOUT_MS,
         );
         acpSessionId = incodeSessionId(setup) ?? resume.acpSessionId;
@@ -321,7 +326,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
       try {
         setup = await acp.request(
           "session/new",
-          { cwd: input.cwd, mcpServers: [] },
+          { cwd, mcpServers: [] },
           SESSION_TIMEOUT_MS,
         );
       } catch (error) {
