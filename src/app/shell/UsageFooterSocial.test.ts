@@ -56,6 +56,7 @@ it("shows Incord's four accounts right after the report button, with their exact
 
   const links = Array.from(row.querySelectorAll<HTMLAnchorElement>("a"));
   expect(links.map((a) => [a.getAttribute("aria-label"), a.getAttribute("href")])).toEqual([
+    ["Incord's website", "https://incord.ai"],
     ["Incord on GitHub", "https://github.com/incordai"],
     ["Incord on X", "https://x.com/incordai"],
     ["Incord on LinkedIn", "https://www.linkedin.com/company/incordai"],

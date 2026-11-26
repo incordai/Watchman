@@ -29,9 +29,9 @@ import Building03Icon from "@hugeicons/core-free-icons/Building03Icon";
 import Dna01Icon from "@hugeicons/core-free-icons/Dna01Icon";
 import Mail01Icon from "@hugeicons/core-free-icons/Mail01Icon";
 import Database01Icon from "@hugeicons/core-free-icons/Database01Icon";
-import Github01Icon from "@hugeicons/core-free-icons/Github01Icon";
+import GithubIcon from "@hugeicons/core-free-icons/GithubIcon";
 import NewTwitterIcon from "@hugeicons/core-free-icons/NewTwitterIcon";
-import Linkedin01Icon from "@hugeicons/core-free-icons/Linkedin01Icon";
+import Linkedin02Icon from "@hugeicons/core-free-icons/Linkedin02Icon";
 import Login01Icon from "@hugeicons/core-free-icons/Login01Icon";
 import Plug01Icon from "@hugeicons/core-free-icons/Plug01Icon";
 import TagsIcon from "@hugeicons/core-free-icons/TagsIcon";
@@ -197,6 +197,12 @@ const UnfoldVerticalIcon: IconSvgElement = [
   ["path", { d: "M7 17L12 22L17 17", ...stroke, key: "5" }],
 ];
 
+/** Three W's across the 24-wide box, each drawn as one stroke, sitting on the icons' middle band. */
+const WwwIcon: IconSvgElement = [1, 8.75, 16.5].map((x, i) => [
+  "path",
+  { d: `M${x} 8L${x + 1.6} 16L${x + 3.25} 11L${x + 4.9} 16L${x + 6.5} 8`, ...stroke, key: String(i) },
+]) as IconSvgElement;
+
 export const AlertCircle = wrap(AlertCircleIcon, "AlertCircle");
 export const Moon = wrap(Moon02Icon, "Moon");
 export const Sun = wrap(Sun03Icon, "Sun");
@@ -209,9 +215,13 @@ export const Bot = wrap(BotIcon, "Bot");
 export const Building = wrap(Building03Icon, "Building");
 export const Mail = wrap(Mail01Icon, "Mail");
 export const Database = wrap(Database01Icon, "Database");
-export const Github = wrap(Github01Icon, "Github");
+// The brand marks bare, like X's, with no circle or box drawn around them (the owner, 2026-11-27: "make every icon
+// full, no round or circle"): GitHub's cat without its ring, LinkedIn's "in" without its square.
+export const Github = wrap(GithubIcon, "Github");
 export const XLogo = wrap(NewTwitterIcon, "XLogo");
-export const Linkedin = wrap(Linkedin01Icon, "Linkedin");
+export const Linkedin = wrap(Linkedin02Icon, "Linkedin");
+/** The website, as the letters "www" in the same strokes (the catalog has no www mark; its globes are circles). */
+export const Www = wrap(WwwIcon, "Www");
 export const LogIn = wrap(Login01Icon, "LogIn");
 export const Plug = wrap(Plug01Icon, "Plug");
 export const Tags = wrap(TagsIcon, "Tags");

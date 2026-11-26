@@ -17,6 +17,7 @@ import { SOCIAL_LINKS } from "../lib/socialLinks";
 import { SocialLinks } from "./SocialLinks";
 
 const EXPECTED = [
+  ["Incord's website", "https://incord.ai"],
   ["Incord on GitHub", "https://github.com/incordai"],
   ["Incord on X", "https://x.com/incordai"],
   ["Incord on LinkedIn", "https://www.linkedin.com/company/incordai"],
@@ -47,7 +48,7 @@ async function renderLinks() {
   return Array.from(container.querySelectorAll<HTMLAnchorElement>("a"));
 }
 
-it("keeps the four @incordai links in one list, GitHub first", () => {
+it("keeps the website and the four @incordai accounts in one list, the website first", () => {
   expect(SOCIAL_LINKS.map((link) => [link.label, link.url])).toEqual(EXPECTED);
 });
 
@@ -63,7 +64,7 @@ it("shows an icon link for each account, with its label, tooltip and exact URL",
 it("opens a clicked link in the system browser through the opener", async () => {
   const links = await renderLinks();
   const event = new MouseEvent("click", { bubbles: true, cancelable: true });
-  await act(async () => links[1].dispatchEvent(event));
+  await act(async () => links[2].dispatchEvent(event));
   expect(mocks.openUrl).toHaveBeenCalledTimes(1);
   expect(mocks.openUrl).toHaveBeenCalledWith("https://x.com/incordai");
   expect(event.defaultPrevented).toBe(true);

@@ -544,6 +544,7 @@
       "github_secs": 90
     },
     "links": {
+      "website": "https://incord.ai",
       "repo": "https://github.com/incordai/Watchman",
       "releases": "https://github.com/incordai/Watchman/releases/latest",
       "github": "https://github.com/incordai",

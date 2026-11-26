@@ -7,9 +7,10 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import type { MouseEvent } from "react";
 import { isWebClient } from "../../platform/web/mode";
 import { SOCIAL_LINKS, type SocialLinkId } from "../lib/socialLinks";
-import { Github, Linkedin, XLogo, Youtube, type IconComponent } from "./icons";
+import { Github, Linkedin, Www, XLogo, Youtube, type IconComponent } from "./icons";
 
 const ICONS: Record<SocialLinkId, IconComponent> = {
+  website: Www,
   github: Github,
   x: XLogo,
   linkedin: Linkedin,

@@ -11,7 +11,7 @@
  */
 import { watchman } from "../../../src-tauri/memory-engine.json";
 
-export type SocialLinkId = "github" | "x" | "linkedin" | "youtube";
+export type SocialLinkId = "website" | "github" | "x" | "linkedin" | "youtube";
 
 export type SocialLink = {
   id: SocialLinkId;
@@ -21,6 +21,8 @@ export type SocialLink = {
 };
 
 export const SOCIAL_LINKS: readonly SocialLink[] = [
+  // Incord's own website first (the owner, 2026-11-27: "add a www icon for the website incord.ai").
+  { id: "website", label: "Incord's website", url: watchman.links.website },
   { id: "github", label: "Incord on GitHub", url: watchman.links.github },
   { id: "x", label: "Incord on X", url: watchman.links.x },
   { id: "linkedin", label: "Incord on LinkedIn", url: watchman.links.linkedin },
