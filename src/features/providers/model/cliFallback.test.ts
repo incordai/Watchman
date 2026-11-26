@@ -203,10 +203,12 @@ describe("the owner's words", () => {
 // short job (research, a title) starts on the next agent at the same tier. Fails if a session is moved with room left, a job
 // is moved while its provider has room, or a moved job loses its tier.
 describe("the limit's edge", () => {
-  it("is 1% or less of the tightest window left, never a provider with no usage data", () => {
+  // SPEC CHANGED 2026-11-27 (the owner: "at 95% stop the work and save the session, before 98% fall back"): 5% left, not 1%.
+  it("is 5% or less of the tightest window left (95% used), never a provider with no usage data", () => {
     expect(nearLimit(0.6)).toBe(true);
-    expect(nearLimit(1)).toBe(true);
-    expect(nearLimit(1.4)).toBe(false);
+    expect(nearLimit(2)).toBe(true);
+    expect(nearLimit(5)).toBe(true);
+    expect(nearLimit(5.4)).toBe(false);
     expect(nearLimit(null)).toBe(false);
   });
 

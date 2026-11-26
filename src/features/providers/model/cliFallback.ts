@@ -260,10 +260,13 @@ export function tierOf(list: readonly string[], model: string): number | null {
 
 /**
  * HANDOFF BEFORE THE LIMIT (the owner, 2026-11-23: "every model needs to know when it is reaching the limit, so it can write the
- * handoff, and with 1% left it falls back"): at or under this share left in the provider's tightest window, a session's agent is
- * asked for the handoff at the end of its turn, and then the session moves on to the next model at the same tier.
+ * handoff"; 2026-11-27: "at 95% stop the work and save the session, and before 98% fall back to the other"): at or under this
+ * share left in the provider's tightest window (its 5-hour, daily or weekly one, from the usage heartbeat that feeds the usage
+ * chips), a session's agent stops new work and is asked for the handoff at the end of its turn, and then the session moves on
+ * to the next model at the same tier; a short job starts elsewhere (`underLimit`). 5% left is 95% used, so the move is made
+ * well before 98%. Was 1% (2026-11-23).
  */
-export const NEAR_LIMIT_PERCENT = 1;
+export const NEAR_LIMIT_PERCENT = 5;
 
 /** Whether `headroom` (percent left of the tightest window, `accountHeadroom`; null with no usage data) is at the limit's edge. */
 export function nearLimit(headroom: number | null): boolean {
