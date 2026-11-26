@@ -51,23 +51,58 @@ pub(crate) fn with_defaults(existing: Option<Value>, defaults: &[Value]) -> Resu
     let mut added = false;
     for entry in defaults {
         let Some(name) = name_of(entry).filter(|n| !n.is_empty()) else { continue };
+        let Some(shipped) = entry.as_object() else { continue };
         match models.iter_mut().find(|have| name_of(have).as_deref() == Some(name.as_str())) {
             None => {
-                models.push(entry.clone());
+                let fresh: Map<String, Value> =
+                    shipped.iter().filter(|(key, _)| !WATCHMAN_ONLY.contains(&key.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
+                models.push(Value::Object(fresh));
                 added = true;
             }
             Some(Value::Object(have)) => {
-                for (key, value) in entry.as_object().into_iter().flatten() {
-                    if key != "$comment" && !have.contains_key(key) {
+                for (key, value) in shipped {
+                    if !WATCHMAN_ONLY.contains(&key.as_str()) && !have.contains_key(key) {
                         have.insert(key.clone(), value.clone());
                         added = true;
                     }
                 }
+                added |= move_off_replaced(have, shipped);
             }
             Some(_) => {}
         }
     }
     Ok(added.then_some(Value::Object(settings)))
+}
+
+/// Fields of a shipped entry that are Watchman's own and never go into Incode's file.
+const WATCHMAN_ONLY: [&str; 2] = ["$comment", "replaces"];
+
+/// The user's entry moved off the values Watchman shipped before (the shipped entry's `replaces`: `model`,
+/// `sub_model`, or `aliases.<name>`, each with its old values) onto what ships now, field by field, only where the
+/// entry still holds one of those old values: a value the user chose is never changed (the owner, 2026-11-27: a
+/// shipped default named a model its service had replaced). True when it changed anything. Pure.
+fn move_off_replaced(have: &mut Map<String, Value>, shipped: &Map<String, Value>) -> bool {
+    let Some(replaces) = shipped.get("replaces").and_then(Value::as_object) else {
+        return false;
+    };
+    let mut changed = false;
+    for (field, olds) in replaces {
+        let olds: Vec<&str> = olds.as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let (now, held) = match field.split_once('.') {
+            Some(("aliases", alias)) => (
+                shipped.get("aliases").and_then(|a| a.get(alias)).cloned(),
+                have.get_mut("aliases").and_then(|a| a.get_mut(alias)),
+            ),
+            Some(_) => continue,
+            None => (shipped.get(field).cloned(), have.get_mut(field)),
+        };
+        let (Some(now), Some(held)) = (now, held) else { continue };
+        if held.as_str().is_some_and(|value| olds.contains(&value.trim())) && *held != now {
+            *held = now;
+            changed = true;
+        }
+    }
+    changed
 }
 
 /// Add the shipped API services missing from Incode's settings file, creating it when absent, through a temp file
@@ -237,6 +272,28 @@ mod tests {
         assert_eq!(models.len(), 2);
         assert_eq!(models[0], json!({"name": "zai", "group": "My GLM", "key_env": "MY_ZAI", "model": "glm-9"}));
         assert_eq!(models[1]["name"], "openrouter");
+    }
+
+    /// A default shipped by id moves to its family once it ships that way: a setup that still holds an old shipped id
+    /// gets the new value; one the user changed is kept; `replaces` never reaches Incode's file (the owner, 2026-11-27).
+    #[test]
+    fn an_old_shipped_model_moves_to_its_family_and_the_users_own_is_kept() {
+        let shipped = vec![json!({
+            "name": "api", "key_env": "K", "model": "newest:big", "sub_model": "newest:small",
+            "aliases": {"big": "newest:big", "small": "newest:small"},
+            "replaces": {"model": ["big-1"], "sub_model": ["small-1"], "aliases.big": ["big-1"], "aliases.small": ["small-1"]}
+        })];
+        let old = json!({"api_models": [{"name": "api", "key_env": "K", "model": "big-1", "sub_model": "my-pick",
+            "aliases": {"big": "big-1", "small": "small-1"}}]});
+        let next = with_defaults(Some(old), &shipped).unwrap().expect("moved");
+        let entry = &next["api_models"][0];
+        assert_eq!(entry["model"], "newest:big");
+        assert_eq!(entry["sub_model"], "my-pick", "the user's own choice is kept");
+        assert_eq!(entry["aliases"], json!({"big": "newest:big", "small": "newest:small"}));
+        assert!(entry.get("replaces").is_none());
+        assert_eq!(with_defaults(Some(next.clone()), &shipped).unwrap(), None, "nothing more to do the next time");
+        let fresh = with_defaults(None, &shipped).unwrap().expect("made");
+        assert!(fresh["api_models"][0].get("replaces").is_none(), "a fresh entry has no replaces either");
     }
 
     /// The fallback order names only Incode's own services, a model pinned after `::`; everything else is kept.
