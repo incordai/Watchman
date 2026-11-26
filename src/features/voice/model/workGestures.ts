@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import type { WorkMoment, WorkPhase } from "./agentActivity";
+import { TALK_GESTURES, TALK_LOOP, WALK_BACK_CLIP, WALK_OFF_CLIP } from "./gestures";
 
 /*
  * The character's animations by what the agent is really doing (the owner,
@@ -67,6 +68,61 @@ const ALWAYS: ReadonlySet<WorkMoment> = new Set<WorkMoment>([
   "signing_off",
   "turn_failed",
 ]);
+
+/** Delay before mixing a deferred work gesture into a quiet pause after speaking stops, ms. */
+export const PAUSE_GESTURE_DELAY_MS = 1200;
+
+/**
+ * Urgent or end-of-turn moments may play immediately even if speech is active;
+ * ordinary mid-task reactions (edits, passing checks) wait for a quiet pause.
+ */
+export const isUrgentWorkMoment = (moment: WorkMoment): boolean => ALWAYS.has(moment);
+
+const TALKING_SET: ReadonlySet<string> = new Set([...TALK_GESTURES, TALK_LOOP]);
+
+/**
+ * Clips allowed to interrupt talking during an ongoing task (`busy`): only talking clips,
+ * greetings/goodbyes/walks, laughs, and prompts needing the owner's decision. Routine
+ * per-sentence tone clips (`thinking`, `waiting`, `nod_yes`, `finger_shot`, `posing`, etc.)
+ * are held back so the character stays in its talking animations while speaking.
+ */
+const TASK_SPEECH_EXCEPTIONS: ReadonlySet<string> = new Set([
+  WALK_OFF_CLIP,
+  WALK_BACK_CLIP,
+  "bow",
+  "exiting_hello",
+  "laugh_big",
+  "laugh_small",
+  "asking_you_your_decision",
+  "wave_hello",
+  "wave_hello_left_hand",
+  "wave",
+]);
+
+/**
+ * Routine `explain`/`ponder`/`agree` tone clips stay silent even after a task finishes,
+ * so multi-sentence summaries use the character's talking animations rather than flipping
+ * back into standing thinking poses on every "because" or "first".
+ */
+const ROUTINE_THINK_CLIPS: ReadonlySet<string> = new Set([
+  "thinking",
+  "thinking_left_hand",
+  "thinking_casualty_pose",
+  "thinking_deep_pose",
+  "thinking_what_to_tell_pose",
+  "waiting",
+  "wating_for_reply",
+  "nod_yes",
+  "replying_with_ok",
+]);
+
+/** Whether a spoken-reply clip should override the character's talking animations right now. */
+export function spokenClipAllowed(clip: string | null | undefined, busy: boolean): boolean {
+  if (!clip) return false;
+  if (TALKING_SET.has(clip) || TASK_SPEECH_EXCEPTIONS.has(clip)) return true;
+  if (busy) return false;
+  return !ROUTINE_THINK_CLIPS.has(clip);
+}
 
 /** A turn this long ended in a dance, not a cheer. */
 export const VERY_LONG_WORK_MS = 8 * 60_000;

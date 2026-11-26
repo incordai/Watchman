@@ -382,6 +382,33 @@ describe("the clips taking turns", () => {
     vi.advanceTimersByTime(60000);
     expect(played).toHaveLength(1);
   });
+
+  it("holds a thinking pose for minHoldMs before switching on rapid phase changes", () => {
+    let phase = "reading";
+    let t = 0;
+    const played: string[] = [];
+    const rotation = clipRotation({
+      clips: () => [{ path: `/v/${phase}.vrma`, motion: 1 }],
+      play: (path) => played.push(path),
+      key: () => phase,
+      minHoldMs: 8000,
+      now: () => t,
+    });
+    rotation.setRole("thinking");
+    expect(played).toEqual(["/v/reading.vrma"]);
+
+    // Phase changes 2s later: should defer rather than cut the current clip off immediately.
+    t = 2000;
+    phase = "editing";
+    rotation.recheck();
+    expect(played).toEqual(["/v/reading.vrma"]);
+
+    // Once the 8s dwell has elapsed, the deferred recheck switches cleanly.
+    t = 8000;
+    vi.advanceTimersByTime(6000);
+    expect(played).toEqual(["/v/reading.vrma", "/v/editing.vrma"]);
+    rotation.stop();
+  });
 });
 
 describe("the owner's files", () => {

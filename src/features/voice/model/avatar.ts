@@ -212,6 +212,18 @@ export const ROTATION_MS: Record<ClipRole, readonly [number, number]> = {
   thinking: [12000, 20000],
 };
 
+/**
+ * How long `talking` holds across brief silences between sentences before falling
+ * back to `thinking`, so sentence gaps do not thrash `talk_base` ↔ laptop clips.
+ */
+export const TALK_PAUSE_HOLD_MS = 1800;
+
+/**
+ * Least dwell on a phase-driven clip before `recheck()` switches for a new tool phase,
+ * stopping rapid Read → Edit → Test loops from swapping clips every second.
+ */
+export const THINKING_PHASE_HOLD_MS = 8000;
+
 export function rotationDelay(role: ClipRole, random: () => number = Math.random): number {
   const [least, most] = ROTATION_MS[role];
   return least + (most - least) * random();
@@ -224,34 +236,57 @@ export function rotationDelay(role: ClipRole, random: () => number = Math.random
  * still loading join as they arrive.
  *
  * `key` names what the pool depends on besides the pose (the agent's work phase, while it
- * thinks); `recheck` picks again at once when it changed since the last pick. A pool of one clip
- * has no timer, and a timer is 12 to 20 s while thinking, so without this a change of phase never
- * moved the character off the clip it was on (the owner watched, 2026-11-12).
+ * thinks); `recheck` picks again when it changed since the last pick, respecting `minHoldMs`
+ * so quick tool bursts wait in the current pose until a real dwell has passed.
  */
 export function clipRotation(options: {
   clips: () => readonly ScoredClip[];
   play: (path: string) => void;
   random?: () => number;
   key?: (role: ClipRole) => string;
+  minHoldMs?: number;
+  now?: () => number;
 }) {
   const random = options.random ?? Math.random;
+  const now = options.now ?? (() => Date.now());
+  const minHoldMs = options.minHoldMs ?? 0;
   let role: ClipRole = "idle";
   let current = "";
   let running = false;
   let pickedFor = "";
+  let lastChangedAt = -Infinity;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let holdTimer: ReturnType<typeof setTimeout> | undefined;
 
   const next = () => {
     clearTimeout(timer);
+    clearTimeout(holdTimer);
     timer = undefined;
+    holdTimer = undefined;
     running = true;
     pickedFor = options.key?.(role) ?? "";
     const clips = options.clips();
     const chosen = pickClip(role, clips, current, random);
     // The same clip again (one clip): it is looping already.
-    if (chosen !== current || !chosen) options.play(chosen);
+    if (chosen !== current || !chosen) {
+      options.play(chosen);
+      lastChangedAt = now();
+    }
     current = chosen;
     if (clipPool(role, clips).length > 1) timer = setTimeout(next, rotationDelay(role, random));
+  };
+
+  const recheck = () => {
+    if (!running || (options.key?.(role) ?? "") === pickedFor) return;
+    if (minHoldMs > 0) {
+      const remaining = minHoldMs - (now() - lastChangedAt);
+      if (remaining > 0) {
+        clearTimeout(holdTimer);
+        holdTimer = setTimeout(recheck, remaining);
+        return;
+      }
+    }
+    next();
   };
 
   return {
@@ -264,13 +299,12 @@ export function clipRotation(options: {
     /** Picks again now, as when the clips first arrive. */
     refresh: () => next(),
     /** Picks again when what the pool depends on (`key`) changed since the last pick; a stopped rotation stays stopped. */
-    recheck() {
-      if (!running || (options.key?.(role) ?? "") === pickedFor) return;
-      next();
-    },
+    recheck,
     stop() {
       clearTimeout(timer);
+      clearTimeout(holdTimer);
       timer = undefined;
+      holdTimer = undefined;
       running = false;
       current = "";
     },
