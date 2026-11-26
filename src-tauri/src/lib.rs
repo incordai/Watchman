@@ -34,6 +34,7 @@ mod copilot_models;
 mod harness;
 mod harness_updates;
 mod inbox_media;
+mod insi_errors;
 mod install_stamp;
 mod integration_tokens;
 mod jira;
@@ -382,7 +383,17 @@ pub fn run() {
     if let Err(e) = open_files::raise() {
         eprintln!("[open-files] {e}");
     }
+    let sentry_plugin = tauri_plugin_sentry::Sentry::new();
+    let mut sentry_options = sentry::ClientOptions::new()
+        .add_integration(sentry_plugin.clone())
+        .maybe_release(sentry::release_name!())
+        .auto_session_tracking(true);
+    sentry_options.dsn = insi_errors::watchman_dsn()
+        .and_then(|raw| raw.parse().ok());
+    let _sentry_guard = sentry::init(sentry_options);
+
     let app = tauri::Builder::default()
+        .plugin(sentry_plugin)
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
@@ -404,6 +415,7 @@ pub fn run() {
         .manage(pty::PtyHost::new())
         .manage(agent_email::AgentEmail::new())
         .manage(window_transfer::WindowTransferState::new())
+        .manage(insi_errors::InsiErrorsHost::new())
         .setup(|app| {
             // First, so a panic anywhere after this is kept for the next launch.
             crash_log::install(app.path().app_data_dir()?);
@@ -440,6 +452,7 @@ pub fn run() {
             // The memory engine Watchman ships: started, or replaced, on its
             // own thread; the window reads its progress.
             memory_engine::init(app.handle());
+            insi_errors::init(app.handle());
             // The CLI's way in. Watchman works without it, so a failure to
             // listen is reported, not fatal.
             if let Err(e) = runtime::start(app.handle()) {
@@ -956,6 +969,9 @@ pub fn run() {
             terminal_history::terminal_history_save,
             terminal_history::terminal_history_retain,
             crash_log::crash_log_unseen,
+            insi_errors::insi_errors_status,
+            insi_errors::insi_errors_ensure,
+            insi_errors::insi_errors_report_frontend,
             app_log::app_log,
             install_stamp::install_stamp,
             project_logo::save_project_logo,
@@ -1040,6 +1056,9 @@ pub fn run() {
             app_log::line("app.exit", "");
             if let Some(email) = handle.try_state::<agent_email::AgentEmail>() {
                 email.end_all();
+            }
+            if let Some(errors) = handle.try_state::<insi_errors::InsiErrorsHost>() {
+                errors.stop();
             }
             reap_harness_children(handle);
             runtime::stop(handle);

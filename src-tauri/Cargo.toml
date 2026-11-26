@@ -47,6 +47,10 @@ png = "0.18"
 tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
 # Provider API keys in the OS credential store (provider_keys.rs); one store per OS below.
 keyring-core = "1.0.0"
+# Crash reports go only to Insi's local error server over plain http (127.0.0.1:9185, insi_errors.rs), so no TLS:
+# the `rustls` feature turned on rustls's aws-lc, a C library needing cmake, which the Mac build does not have.
+sentry = { version = "0.49", default-features = false, features = ["backtrace", "contexts", "panic", "release-health", "ureq"] }
+tauri-plugin-sentry = { version = "0.9", default-features = false, features = ["wry", "webview-crashes"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

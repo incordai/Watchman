@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { SecondaryButton } from "../shared/ui/SecondaryButton";
 import { reapWindow } from "./model/windowReap";
 
@@ -28,6 +29,14 @@ export class AppErrorBoundary extends Component<Props, State> {
   componentDidCatch(error: unknown, info: ErrorInfo) {
     this.setState({ componentStack: info.componentStack ?? "" });
     console.error("[watchman] render error", error, info.componentStack);
+    const err = error instanceof Error ? error : new Error(String(error));
+    void Promise.resolve(
+      invoke("insi_errors_report_frontend", {
+        title: err.name || "RenderError",
+        message: err.message || String(error),
+        stack: [err.stack, info.componentStack?.trim()].filter(Boolean).join("\n\n") || null,
+      }),
+    ).catch(() => undefined);
     this.listen(true);
   }
 
