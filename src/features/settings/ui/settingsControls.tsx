@@ -5,6 +5,7 @@
 
 import {
   createContext,
+  Fragment,
   useContext,
   useEffect,
   useId,
@@ -422,7 +423,8 @@ export function Select({
 }: {
   label: string;
   value: string;
-  options: { value: string; label: string; icon?: ReactNode }[];
+  /** `group`: the heading an option is listed under, shown where the group changes (an API source's free models). */
+  options: { value: string; label: string; icon?: ReactNode; group?: string }[];
   onChange: (value: string) => void;
   /** Runs each time the listbox opens. */
   onOpen?: () => void;
@@ -552,9 +554,15 @@ export function Select({
           {options.map((option, index) => {
             const isSelected = option.value === value;
             const highlighted = index === active;
+            const heading = option.group && option.group !== options[index - 1]?.group ? option.group : null;
             return (
+              <Fragment key={option.value}>
+              {heading ? (
+                <div role="presentation" className="px-2 pb-1 pt-2 text-[11px] font-medium text-content/50">
+                  {heading}
+                </div>
+              ) : null}
               <button
-                key={option.value}
                 ref={highlighted ? activeOption : undefined}
                 type="button"
                 id={`${listId}-opt-${index}`}
@@ -580,6 +588,7 @@ export function Select({
                   <Check className="size-3.5 shrink-0" strokeWidth={2.25} />
                 ) : null}
               </button>
+              </Fragment>
             );
           })}
         </Popover>

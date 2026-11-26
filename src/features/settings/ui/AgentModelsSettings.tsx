@@ -208,7 +208,7 @@ function ApiJobRow({
         options={[
           // With none chosen the source starts at the job's tier of its own models, strongest first.
           { value: DEFAULT, label: source.models[0] ? `${source.models[0].label} (its strongest)` : "Its own model" },
-          ...source.models.map((m) => ({ value: m.value, label: m.label })),
+          ...source.models.map((m) => ({ value: m.value, label: m.label, ...(m.group ? { group: m.group } : {}) })),
           ...(chosen && !listed ? [{ value: chosen, label: chosen }] : []),
         ]}
         onChange={(value) => onSave(job, source.key, { model: value === DEFAULT ? "" : value, effort: "" })}

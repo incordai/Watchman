@@ -42,6 +42,27 @@ describe("the API sources beside the CLIs", () => {
     expect(isApiSource("claude")).toBe(false);
   });
 
+  // The owner, 2026-11-27: every model a source offers, the router's free ones under their own heading.
+  it("keeps the heading the engine lists a model under", () => {
+    const [router] = readApiSources({
+      agents: [
+        {
+          name: "api:openrouter-api",
+          label: "OpenRouter API",
+          api: true,
+          models: [
+            { value: "openrouter::v/big", label: "Big" },
+            { value: "openrouter::v/small:free", label: "Small (free)", group: "OpenRouter free models" },
+          ],
+        },
+      ],
+    });
+    expect(router.models).toEqual([
+      { value: "openrouter::v/big", label: "Big" },
+      { value: "openrouter::v/small:free", label: "Small (free)", group: "OpenRouter free models" },
+    ]);
+  });
+
   it("titles a tab by its heading once the engine has listed it", async () => {
     await refreshApiSources(async () => ENGINE_AGENTS);
     expect(apiSourcesSnapshot()).toHaveLength(2);

@@ -23,7 +23,8 @@ export type ApiSourceTab = `api:${string}`;
 export type ApiSource = {
   key: ApiSourceTab;
   title: string;
-  models: { value: string; label: string }[];
+  /** `group`: the heading the engine lists a model under (the source's free models apart, the owner, 2026-11-27). */
+  models: { value: string; label: string; group?: string }[];
 };
 
 let sources: ApiSource[] = [];
@@ -55,7 +56,14 @@ export function readApiSources(value: unknown): ApiSource[] {
           const model = m && typeof m === "object" ? (m as Record<string, unknown>) : {};
           const value = typeof model.value === "string" ? model.value.trim() : "";
           if (!value) return [];
-          return [{ value, label: typeof model.label === "string" && model.label.trim() ? model.label.trim() : value }];
+          const group = typeof model.group === "string" && model.group.trim() ? model.group.trim() : undefined;
+          return [
+            {
+              value,
+              label: typeof model.label === "string" && model.label.trim() ? model.label.trim() : value,
+              ...(group ? { group } : {}),
+            },
+          ];
         })
       : [];
     return [{ key, title, models }];
