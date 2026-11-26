@@ -8,7 +8,7 @@ import type { Session } from "../model/session";
 import { appLog } from "../../../shared/appLog";
 import { canCompactHarnessContext } from "../../../integrations/harness/core/registry";
 import { loadCacheExpiryAction } from "../../settings/model/settings";
-import { cacheLog, coldCompactDue, coldNotice, coldNoticeText, coldSend } from "../model/cacheGuard";
+import { cacheLog, coldActionText, coldCompactDue, coldNotice, coldNoticeText, coldSend } from "../model/cacheGuard";
 
 /*
  * Said above the composer for a session whose cache has expired on a large
@@ -48,7 +48,7 @@ function ColdNoticeBar({ session, now }: { session: Session; now: number }) {
       data-cache-cold-notice={notice.gap}
       className="mb-2 flex items-start gap-2 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-sm"
     >
-      <span className="min-w-0 flex-1 text-foreground">{coldNoticeText(notice)}</span>
+      <span className="min-w-0 flex-1 text-foreground">{coldNoticeText(notice, session.context?.used ?? 0)}</span>
       <button
         type="button"
         aria-label="Close the cache notice"
@@ -102,12 +102,7 @@ export function CacheNotice({
   }, [due, session.id, onCompact]);
   if (!cold) return <ColdNoticeBar session={session} now={now} />;
   const idle = cold.idleMinutes >= 120 ? `${Math.floor(cold.idleMinutes / 60)} hours` : `${cold.idleMinutes} minutes`;
-  const says =
-    setting === "off"
-      ? "This session's cache has gone cold, so your next message costs more. Automatic compaction is off (Settings, Agents)."
-      : canCompact
-        ? "Compacting while you were away, so your next message costs less."
-        : "This session's cache has gone cold, so your next message starts a fresh session that carries on from where this one left off.";
+  const says = coldActionText(cold.lifetimeMinutes, setting, canCompact);
   return (
     <div
       role="status"

@@ -70,7 +70,8 @@ describe("the cache guard's statement above the composer", () => {
   it("compacts an expired large context by itself and says so, with nothing to answer", async () => {
     await showWith(idleSession("big-1", Date.now() - 90 * MIN, 120_000), "handoff");
     expect(statement()?.getAttribute("data-cache-guard-statement")).toBe("compacting");
-    expect(statement()?.textContent).toContain("Compacting while you were away, so your next message costs less.");
+    // SPEC CHANGED 2026-11-27 (the owner: "simple: the context was cold, so it was compacted to save your tokens").
+    expect(statement()?.textContent).toContain("the context is being compacted to save tokens on your next message.");
     expect(container.querySelector("button")).toBeNull();
     expect(statement()?.textContent).not.toContain("?");
     expect(compact).toHaveBeenCalledTimes(1);
@@ -116,11 +117,13 @@ describe("the cache guard's statement above the composer", () => {
 });
 
 describe("the cache-cold notice", () => {
-  it("says the cache went cold and the next message re-reads the conversation, then stays closed for that gap", async () => {
+  // SPEC CHANGED 2026-11-27 (the owner: a statement of what was done, never a warning).
+  it("says simply that the cache went cold and the small context was kept, then stays closed for that gap", async () => {
     const usedAt = Date.now() - 12 * MIN;
     await show(idleSession("s1", usedAt));
-    expect(notice()?.textContent).toContain("longer than this session's 5-minute prompt cache");
-    expect(notice()?.textContent).toContain("re-reads the whole conversation, which is slower and costs more");
+    expect(notice()?.textContent).toContain("Idle more than 5 minutes, so the cache went cold.");
+    expect(notice()?.textContent).toContain("so it was kept as it is");
+    expect(notice()?.textContent).not.toMatch(/costs more|slower/);
     await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Close the cache notice"]')!.click());
     expect(notice()).toBeNull();
     // Drawn again for the same gap (the pane reopened): not said again.

@@ -149,14 +149,26 @@ export function coldNotice(session: Session, now: number, dismissed: ReadonlySet
   };
 }
 
-/** The notice in words, saying where the lifetime comes from. */
-export function coldNoticeText(notice: ColdNotice): string {
-  const idle = notice.idleMinutes >= 120 ? `${Math.floor(notice.idleMinutes / 60)} hours` : `${notice.idleMinutes} minutes`;
-  const cache =
-    notice.from === "reported"
-      ? `this session's ${notice.lifetimeMinutes}-minute prompt cache`
-      : `the ${notice.lifetimeMinutes}-minute prompt cache this provider documents`;
-  return `Idle ${idle}, longer than ${cache}, so the cache has gone cold: your next message re-reads the whole conversation, which is slower and costs more.`;
+/**
+ * The notice in words: a STATEMENT of what was done, never a warning (the owner, 2026-11-27: "just simple: the context
+ * was cold for more than 5 minutes"). This notice is said only for a small context (a large one is compacted or
+ * cleared, `coldSend`), which is kept as it is: re-reading it costs less than compacting it.
+ */
+export function coldNoticeText(notice: ColdNotice, contextTokens = 0): string {
+  const size = contextTokens > 0 ? ` (${Math.max(1, Math.round(contextTokens / 1000))}K tokens)` : "";
+  return `Idle more than ${notice.lifetimeMinutes} minutes, so the cache went cold. The context is small${size}, so it was kept as it is: re-reading it costs less than compacting it.`;
+}
+
+/**
+ * What the guard does with a large context whose cache went cold, in words (`ui/CacheNotice.tsx`): a STATEMENT (the
+ * owner, 2026-11-27: "the context was cold for more than 5 minutes, it was compacted or cleared to save your tokens").
+ */
+export function coldActionText(lifetimeMinutes: number, setting: "handoff" | "compact" | "off", canCompact: boolean): string {
+  const cold = `Idle more than ${lifetimeMinutes} minutes, so the cache went cold`;
+  if (setting === "off") return `${cold}. Automatic compaction is off (Settings › Agents).`;
+  return canCompact
+    ? `${cold}: the context is being compacted to save tokens on your next message.`
+    : `${cold}: your next message starts a fresh session carrying on from this one, to save tokens.`;
 }
 
 /**
@@ -322,11 +334,23 @@ export function expiryPlan(
   return `${verb} at ${clock(times.lastUsedAt + times.ttlMs - COMPACT_BEFORE_MS)} if still idle`;
 }
 
-/** The warning to show before the next message, or null: the cache expired on a large context. */
-export function coldSend(session: Session, now: number): { idleMinutes: number; tokens: number } | null {
+/**
+ * The cache expired on a large context, or null. EXPIRED BY THE CACHE'S REAL LIFETIME (the owner, 2026-11-27: "the
+ * context was cold for more than 5 minutes, so it was compacted or cleared to save your tokens on the next call"):
+ * the lifetime the provider reported or documents (`cacheLifetime`: 5 minutes for Claude and Codex by default), the
+ * guard's hour only where none is known. Read by the away compaction (`coldCompactDue`) and the fresh-session restart
+ * (`restartsCold`); the compaction ahead of expiry (`compactDue`) keeps the hour, as a 5-minute cache ends every pause.
+ */
+export function coldSend(session: Session, now: number): { idleMinutes: number; tokens: number; lifetimeMinutes: number } | null {
   const state = cacheState(session, now);
-  if (!state?.expired || state.contextTokens < LARGE_CONTEXT_TOKENS || session.context?.compacted) return null;
-  return { idleMinutes: Math.floor((now - state.lastUsedAt) / 60_000), tokens: state.contextTokens };
+  if (!state || state.contextTokens < LARGE_CONTEXT_TOKENS || session.context?.compacted) return null;
+  const lifetime = cacheLifetime(session);
+  if (now < state.lastUsedAt + lifetime.ms) return null;
+  return {
+    idleMinutes: Math.floor((now - state.lastUsedAt) / 60_000),
+    tokens: state.contextTokens,
+    lifetimeMinutes: Math.round(lifetime.ms / 60_000),
+  };
 }
 
 /**
@@ -550,8 +574,8 @@ function dollars(usd: number): string {
 export function guardStatement(action: "clear" | "compact", savingUsd?: number): string {
   const saves = savingUsd != null ? `, about ${dollars(savingUsd)} less` : "";
   return action === "compact"
-    ? `Compacted while you were away. Your next message costs less${saves}.`
-    : `Saved to memory and cleared while you were away. Your next message costs less${saves}.`;
+    ? `The cache went cold while you were away, so the context was compacted to save tokens on your next message${saves}.`
+    : `The cache went cold while you were away, so the context was saved to memory and cleared to save tokens on your next message${saves}.`;
 }
 
 /**

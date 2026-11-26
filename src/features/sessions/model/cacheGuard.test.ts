@@ -18,6 +18,7 @@ import {
   cacheLifetimeCoverage,
   coldNotice,
   coldNoticeText,
+  coldActionText,
   coldSend,
   DOCUMENTED_CACHE_TTL,
   compactDue,
@@ -280,13 +281,21 @@ describe("coming back to an expired cache", () => {
   it("is said once it expired, on a large context only", () => {
     const big = session(HOUR, 180_000);
     expect(coldSend(big, HOUR)).toBeNull();
-    expect(coldSend(big, HOUR + 1000 + 59 * 60_000)).toEqual({ idleMinutes: 119, tokens: 180_000 });
+    expect(coldSend(big, HOUR + 1000 + 59 * 60_000)).toEqual({ idleMinutes: 119, tokens: 180_000, lifetimeMinutes: 60 });
     expect(coldSend(session(HOUR, LARGE_CONTEXT_TOKENS - 1), 3 * HOUR)).toBeNull();
   });
 
   it("is said for every agent's cold cache, and never while it works", () => {
-    expect(coldSend(session(undefined, 180_000), 10 * HOUR)).toEqual({ idleMinutes: 599, tokens: 180_000 });
+    expect(coldSend(session(undefined, 180_000), 10 * HOUR)).toEqual({ idleMinutes: 599, tokens: 180_000, lifetimeMinutes: 60 });
     expect(coldSend(session(HOUR, 180_000, { busy: true }), 10 * HOUR)).toBeNull();
+  });
+
+  // SPEC CHANGED 2026-11-27 (the owner: "the context was cold for more than 5 minutes, so it was compacted or cleared"):
+  // a cache expires by the lifetime it really has, not the guard's hour, so a 5-minute cache is cold after 5 minutes.
+  it("expires by the cache's real lifetime, five minutes for a 5-minute cache", () => {
+    const five = session(5 * 60_000, 180_000, { harness: "claude" } as Partial<Session>);
+    expect(coldSend(five, 1000 + 4 * 60_000)).toBeNull();
+    expect(coldSend(five, 1000 + 6 * 60_000)).toEqual({ idleMinutes: 6, tokens: 180_000, lifetimeMinutes: 5 });
   });
 });
 
@@ -342,10 +351,9 @@ describe("the cache-cold notice", () => {
   it("is said once the session has been idle longer than its cache lives, on any context", () => {
     expect(coldNotice(reported5(10_000), 1000 + FIVE - 1)).toBeNull();
     expect(coldNotice(reported5(10_000), 1000 + FIVE + 60_000)).toEqual({ gap: "s:1000", idleMinutes: 6, lifetimeMinutes: 5, from: "reported" });
-    // A large context past five minutes: this notice, until the guard's own warning (with its restart) takes over at the hour.
-    expect(coldNotice(reported5(180_000), 1000 + 30 * 60_000)).toMatchObject({ idleMinutes: 30 });
-    expect(coldSend(reported5(180_000), 2 * HOUR)).not.toBeNull();
-    expect(coldNotice(reported5(180_000), 2 * HOUR)).toBeNull();
+    // SPEC CHANGED 2026-11-27: a large context past its lifetime is the guard's (compacted or cleared, `coldSend`), never this notice.
+    expect(coldSend(reported5(180_000), 1000 + 30 * 60_000)).not.toBeNull();
+    expect(coldNotice(reported5(180_000), 1000 + 30 * 60_000)).toBeNull();
   });
 
   // Fails if the notice blocks or repeats: it is null while a turn runs, before any request, and for a gap already dismissed.
@@ -361,14 +369,19 @@ describe("the cache-cold notice", () => {
     });
   });
 
-  it("says why, and how sure it is of the lifetime", () => {
-    const reported = coldNoticeText({ gap: "g", idleMinutes: 12, lifetimeMinutes: 5, from: "reported" });
-    expect(reported).toBe(
-      "Idle 12 minutes, longer than this session's 5-minute prompt cache, so the cache has gone cold: your next message re-reads the whole conversation, which is slower and costs more.",
+  // SPEC CHANGED 2026-11-27 (the owner: "just simple", a statement of what was done, never a warning).
+  it("says simply what was done: a small context kept as it is", () => {
+    expect(coldNoticeText({ gap: "g", idleMinutes: 130, lifetimeMinutes: 5, from: "reported" }, 12_000)).toBe(
+      "Idle more than 5 minutes, so the cache went cold. The context is small (12K tokens), so it was kept as it is: re-reading it costs less than compacting it.",
     );
-    expect(coldNoticeText({ gap: "g", idleMinutes: 130, lifetimeMinutes: 5, from: "documented" })).toMatch(
-      /^Idle 2 hours, longer than the 5-minute prompt cache this provider documents,/,
+    expect(coldActionText(5, "compact", true)).toBe(
+      "Idle more than 5 minutes, so the cache went cold: the context is being compacted to save tokens on your next message.",
     );
+    expect(coldActionText(5, "handoff", false)).toMatch(/your next message starts a fresh session carrying on from this one, to save tokens\.$/);
+    expect(coldActionText(5, "off", true)).toBe("Idle more than 5 minutes, so the cache went cold. Automatic compaction is off (Settings › Agents).");
+    for (const said of [coldNoticeText({ gap: "g", idleMinutes: 9, lifetimeMinutes: 5, from: "documented" }), coldActionText(5, "compact", true)]) {
+      expect(said).not.toMatch(/costs more|slower|you need|please/i);
+    }
   });
 
   // SPEC CHANGED 2026-11-15 (the owner's rule: every item works for every agent, and a provider that
@@ -421,7 +434,7 @@ describe("compact, else restart: a cold session's next message goes to a fresh o
   const cold = 1000 + HOUR + 20 * 60_000;
 
   it("restarts only the owner's own message to a session gone cold on a large context", () => {
-    expect(restartsCold(session(HOUR, big), cold)).toEqual({ idleMinutes: 80, tokens: big });
+    expect(restartsCold(session(HOUR, big), cold)).toEqual({ idleMinutes: 80, tokens: big, lifetimeMinutes: 60 });
     // What the composer sends with a typed message (`Composer.tsx`) still restarts.
     expect(restartsCold(session(HOUR, big), cold, { intent: "default", research: true })).not.toBeNull();
     // What the composer REALLY sends carries `origin: "owner"` (`Composer.tsx` submit), and that is a typed message: it
@@ -526,9 +539,14 @@ describe("the guard's statements and log", () => {
 
   // Fails if the statement is a question, or promises a saving the price table cannot back.
   it("is a statement, with the saving in money only when the price table gives it", () => {
-    expect(guardStatement("compact")).toBe("Compacted while you were away. Your next message costs less.");
-    expect(guardStatement("clear")).toContain("Saved to memory and cleared while you were away");
-    expect(guardStatement("compact", 0.8)).toBe("Compacted while you were away. Your next message costs less, about $0.80 less.");
+    // SPEC CHANGED 2026-11-27 (the owner: "the context was cold, so it was compacted or cleared to save your tokens").
+    expect(guardStatement("compact")).toBe(
+      "The cache went cold while you were away, so the context was compacted to save tokens on your next message.",
+    );
+    expect(guardStatement("clear")).toContain("so the context was saved to memory and cleared to save tokens");
+    expect(guardStatement("compact", 0.8)).toBe(
+      "The cache went cold while you were away, so the context was compacted to save tokens on your next message, about $0.80 less.",
+    );
     expect(guardStatement("compact", 0.001)).toContain("under 1 cent");
     for (const text of [guardStatement("compact"), guardStatement("clear", 1.2)]) expect(text).not.toContain("?");
   });
