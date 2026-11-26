@@ -30,6 +30,7 @@
 //! them into the memory engine, which makes the requests.
 
 use std::process::Command;
+use std::collections::BTreeMap;
 use std::sync::{LazyLock, Mutex};
 
 use keyring_core::{Entry, Error};
@@ -194,10 +195,63 @@ pub(crate) fn saved_key(provider: &str, name: &str) -> Result<Option<String>, St
     stored(provider, name)
 }
 
+/// ONE CREDENTIAL ITEM FOR EVERY PROVIDER KEY (the owner, 2026-11-27: the Mac asked the keychain password for every saved API
+/// key, one by one): the keys are one JSON map in one item (`SERVICE`, account `BUNDLE_USER`), read once per run and kept here,
+/// so one Allow covers them all. A key saved the old way, one item each, moves into it the first time it is read.
+const BUNDLE_USER: &str = "all-keys";
+static BUNDLE: Mutex<Option<BTreeMap<String, String>>> = Mutex::new(None);
+
+/// The map an item's text holds; anything unreadable is an empty map. Pure.
+fn bundle_from(text: &str) -> BTreeMap<String, String> {
+    serde_json::from_str::<BTreeMap<String, String>>(text).unwrap_or_default()
+}
+
+fn bundle() -> Result<BTreeMap<String, String>, String> {
+    let mut cached = BUNDLE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(map) = cached.as_ref() {
+        return Ok(map.clone());
+    }
+    let entry = credential(SERVICE, BUNDLE_USER)?;
+    let map = match locked(|| entry.get_password()) {
+        Ok(text) => bundle_from(&text),
+        Err(Error::NoEntry) => BTreeMap::new(),
+        Err(e) => return Err(e.to_string()),
+    };
+    *cached = Some(map.clone());
+    Ok(map)
+}
+
+fn write_bundle(map: BTreeMap<String, String>) -> Result<(), String> {
+    let text = serde_json::to_string(&map).map_err(|e| e.to_string())?;
+    save(&credential(SERVICE, BUNDLE_USER)?, &text)?;
+    *BUNDLE.lock().unwrap_or_else(|e| e.into_inner()) = Some(map);
+    Ok(())
+}
+
+/// Delete the item a key had of its own, the old way; one that is not there is fine.
+fn drop_old_item(provider: &str, name: &str) -> Result<(), String> {
+    let old = entry(provider, name)?;
+    match locked(|| old.delete_credential()) {
+        Ok(()) | Err(Error::NoEntry) => Ok(()),
+        Err(e) => Err(format!("Couldn't remove the old key item: {e}")),
+    }
+}
+
 fn stored(provider: &str, name: &str) -> Result<Option<String>, String> {
-    let entry = entry(provider, name)?;
-    match locked(|| entry.get_password()) {
-        Ok(value) => Ok(Some(value)),
+    let slot = format!("{provider}:{name}");
+    let mut map = bundle()?;
+    if let Some(value) = map.get(&slot) {
+        return Ok(Some(value.clone()));
+    }
+    // Saved the old way: moved into the one item, then its own item deleted, so it is never asked for again.
+    let old = entry(provider, name)?;
+    match locked(|| old.get_password()) {
+        Ok(value) => {
+            map.insert(slot, value.clone());
+            write_bundle(map)?;
+            drop_old_item(provider, name)?;
+            Ok(Some(value))
+        }
         Err(Error::NoEntry) => Ok(None),
         Err(e) => Err(e.to_string()),
     }
@@ -239,7 +293,10 @@ pub(crate) fn clean_key(value: &str) -> Result<&str, String> {
 pub fn provider_key_set(provider: String, name: String, value: String) -> Result<(), String> {
     allowed(&provider, &name)?;
     let value = clean_key(&value)?;
-    save(&entry(&provider, &name)?, value)?;
+    let mut map = bundle()?;
+    map.insert(format!("{provider}:{name}"), value.to_string());
+    write_bundle(map)?;
+    drop_old_item(&provider, &name)?;
     share_after_change(&provider);
     Ok(())
 }
@@ -247,11 +304,11 @@ pub fn provider_key_set(provider: String, name: String, value: String) -> Result
 #[tauri::command(async)]
 pub fn provider_key_delete(provider: String, name: String) -> Result<(), String> {
     allowed(&provider, &name)?;
-    let entry = entry(&provider, &name)?;
-    match locked(|| entry.delete_credential()) {
-        Ok(()) | Err(Error::NoEntry) => {}
-        Err(e) => return Err(format!("Couldn't remove the key: {e}")),
+    let mut map = bundle()?;
+    if map.remove(&format!("{provider}:{name}")).is_some() {
+        write_bundle(map).map_err(|e| format!("Couldn't remove the key: {e}"))?;
     }
+    drop_old_item(&provider, &name)?;
     share_after_change(&provider);
     Ok(())
 }
@@ -389,6 +446,19 @@ pub(crate) fn apply(cmd: &mut Command, provider: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every key lives in ONE credential item, a JSON map (the owner, 2026-11-27: one Allow for all, not one per key);
+    /// an item that cannot be read as that map is an empty one, never a crash or a half-read key.
+    #[test]
+    fn every_key_is_one_map_in_one_item() {
+        let map = bundle_from(r#"{"incode:ZAI_API_KEY":"k1","fx:FX_KEY":"k2"}"#);
+        assert_eq!(map.get("incode:ZAI_API_KEY").map(String::as_str), Some("k1"));
+        assert_eq!(map.len(), 2);
+        assert!(bundle_from("not json").is_empty());
+        assert!(bundle_from(r#"{"incode:X": 5}"#).is_empty());
+        let text = serde_json::to_string(&map).unwrap();
+        assert_eq!(bundle_from(&text), map, "what is written reads back the same");
+    }
 
     /// Incode's keys go to the engine by name: a saved one with its value, a removed one as null so the engine drops
     /// its copy, and one that cannot be read now not at all, so the engine keeps what it had.

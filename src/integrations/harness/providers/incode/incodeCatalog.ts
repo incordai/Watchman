@@ -13,7 +13,7 @@ import {
 import type { HarnessId } from "../../../../features/sessions/model/session";
 import { clearError, reasonText, reportError } from "../../../../features/notifications/model/errorNotices";
 import { AcpClient } from "../../core/acp";
-import { apiSourcesSnapshot, refreshApiSources } from "../../../../features/settings/model/apiSources";
+import { apiSourcesSnapshot, refreshApiSources, subscribeApiSources } from "../../../../features/settings/model/apiSources";
 import {
   killChild,
   resolveIncodeBinary,
@@ -38,6 +38,26 @@ const REQUEST_TIMEOUT_MS = 75_000;
 let inflight: Promise<void> | null = null;
 
 /**
+ * THE PICKER FOLLOWS THE API LISTS (the owner's Mac, 2026-11-27: each API listed 2 models while the engine held 16, 13
+ * and 441). Watchman asked the engine once, before it had read the services' lists, and the picker was never built
+ * again. The last probe's answer is kept, the picker is built again from it whenever the API lists change, and the engine
+ * is asked once more a little after the probe, so a list still being read arrives. No second probe.
+ */
+let lastSession: unknown = null;
+let followingApiLists = false;
+const ASK_AGAIN_MS = 15_000;
+
+function followApiLists(): void {
+  if (followingApiLists) return;
+  followingApiLists = true;
+  subscribeApiSources(() => {
+    if (!lastSession) return;
+    const models = modelsFromIncodeSession(lastSession, cliModelsOf, apiModelsOf);
+    if (models.length) setHarnessModels("incode", models);
+  });
+}
+
+/**
  * Incode's catalog: the agents incode can drive (advertised by session/new) and, for each agent CLI Watchman also
  * runs, that CLI's own models from Watchman's list for it, refreshed first (the owner, 2026-11-26: picking Incode
  * lists all three providers' models). Nothing is listed until incode has answered.
@@ -60,6 +80,8 @@ export function refreshIncodeCatalog(): Promise<void> {
       }
       clearError(CATALOG_ERROR);
       setHarnessModels("incode", models);
+      followApiLists();
+      setTimeout(() => void refreshApiSources().catch(() => undefined), ASK_AGAIN_MS);
     })
     .catch((error: unknown) => {
       // Nothing else would say why the picker stays empty.
@@ -133,6 +155,7 @@ async function discoverIncodeAgents(): Promise<AgentModel[]> {
           REQUEST_TIMEOUT_MS,
         );
         await refreshApiSources().catch(() => undefined);
+        lastSession = created;
         return modelsFromIncodeSession(created, cliModelsOf, apiModelsOf);
       },
       () => {
