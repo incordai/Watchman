@@ -47,6 +47,8 @@ png = "0.18"
 tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
 # Provider API keys in the OS credential store (provider_keys.rs); one store per OS below.
 keyring-core = "1.0.0"
+sentry = { version = "0.49", default-features = false, features = ["backtrace", "contexts", "panic", "release-health", "ureq", "rustls"] }
+tauri-plugin-sentry = { version = "0.9", default-features = false, features = ["wry", "webview-crashes"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -60,9 +62,10 @@ tauri-winrt-notification = "0.8"
 # WinRT toast settings (Windows.UI.Notifications) to read the per-app block.
 windows = { version = "0.62", features = ["UI_Notifications"] }
 # A Watchman Browser page's pictures (browser/snapshot.rs): the WebView2 bindings
-# tauri's own webview is built on, at the versions it already pulls in.
-webview2-com = "0.38"
-webview2-windows-core = { package = "windows-core", version = "0.61" }
+# tauri's own webview is built on, at the versions it already pulls in (wry 0.57:
+# webview2-com 0.39 on windows-core 0.62).
+webview2-com = "0.39"
+webview2-windows-core = { package = "windows-core", version = "0.62" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1.0.2", features = ["keychain"] }

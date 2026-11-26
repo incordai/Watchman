@@ -49,6 +49,7 @@ import {
 } from "./panelParts";
 import { projectLabel, type BuiltinDefaults } from "./ProxyEditor";
 import { AuditorChat } from "./ConsoleChat";
+import { InsiErrorsTab } from "./InsiErrorsTab";
 import { InsiChecks, InsiIssues, InsiResearch, useInsiReport } from "./InsiReport";
 import { GithubConnect } from "./GithubConnect";
 import { clearError, reasonText, reportError } from "../../../notifications/model/errorNotices";
@@ -91,9 +92,10 @@ function engineModels(state: AuditState) {
 }
 
 /** The Auditor page's tabs, in order (the owner, 2026-11-20): what was found first, the settings last. */
-type AuditorView = "findings" | "checks" | "research" | "issues" | "settings";
+type AuditorView = "findings" | "errors" | "checks" | "research" | "issues" | "settings";
 const AUDITOR_VIEWS: { id: AuditorView; label: string }[] = [
   { id: "findings", label: "Findings" },
+  { id: "errors", label: "Runtime errors" },
   { id: "checks", label: "Insi checks" },
   { id: "research", label: "Research and development" },
   { id: "issues", label: "Issues Insi worked" },
@@ -361,6 +363,7 @@ export function AuditorEditor({
           <AuditorChat folder={draft.project} harness={draft.harness} model={draft.model} />
         </div>
       ) : null}
+      {view === "errors" && !isNew && folder !== null ? <InsiErrorsTab folder={folder} /> : null}
       {view === "checks" && !isNew ? <InsiChecks report={insi.report} problem={insi.problem} /> : null}
       {view === "research" && !isNew ? <InsiResearch report={insi.report} problem={insi.problem} /> : null}
       {view === "issues" && !isNew ? <InsiIssues report={insi.report} problem={insi.problem} /> : null}
