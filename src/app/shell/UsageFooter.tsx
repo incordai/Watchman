@@ -33,14 +33,12 @@ import { UsageProviderChip } from "./UsageProviderChip";
 import { setDecisionFooterSlot } from "../../features/notifications/model/decisionFooterSlot";
 import { PiUsage } from "./PiUsage";
 import {
-  creditsText,
   refreshApiCredits,
   refreshIncordCredits,
   useApiCredits,
   useIncordCredits,
-  type ApiCredit,
-  type IncordCredits,
 } from "../../features/providers/model/incordCredits";
+import { IncodeUsageChip, type IncodeCliUsage } from "./IncodeUsageChip";
 import {
   ProviderSignInPanel,
   type ProviderSignInState,
@@ -154,7 +152,26 @@ export function UsageFooter({
     (terminalControls.terminals?.length ?? 0) > 0 ||
     Boolean(terminalControls.onNewTerminal || terminalControls.onToggleProjectTerminal);
 
-  const usage = (
+  // An Incode session: one chip whose popup holds every CLI's limits and the balances together (the owner, 2026-11-27:
+  // "one line, everything in that popup, not each service separately").
+  const incodeClis: IncodeCliUsage[] = [
+    ...(providers.includes("claude") ? [{ provider: "claude" as const, limits: claude.limits }] : []),
+    ...(providers.includes("codex") ? [{ provider: "codex" as const, limits: codex.limits }] : []),
+    ...(wantAntigravity ? [{ provider: "antigravity" as const, limits: antigravity }] : []),
+  ];
+  const usage = viaIncode ? (
+    <>
+      <IncodeUsageChip clis={incodeClis} credits={credits} apiCredits={apiCredits} now={now} />
+      <RefreshUsageButton
+        refreshing={refreshing}
+        onRefresh={() => {
+          void refreshIncordCredits();
+          void refreshApiCredits();
+          void refresh();
+        }}
+      />
+    </>
+  ) : (
     <>
       <AccountUsageChips
         claude={{ ...claude, shown: providers.includes("claude") }}
@@ -173,18 +190,7 @@ export function UsageFooter({
         project={project}
         viaIncode={viaIncode}
       />
-      {viaIncode ? <IncordCreditsChip credits={credits} /> : null}
-      {viaIncode ? <ApiCreditsChips credits={apiCredits} /> : null}
-      <RefreshUsageButton
-        refreshing={refreshing}
-        onRefresh={() => {
-          if (viaIncode) {
-            void refreshIncordCredits();
-            void refreshApiCredits();
-          }
-          void refresh();
-        }}
-      />
+      <RefreshUsageButton refreshing={refreshing} onRefresh={() => void refresh()} />
     </>
   );
 
@@ -308,70 +314,6 @@ function OtherUsageChips({
           presentation={presentationFor("antigravity", viaIncode, antigravityGroupLabel(antigravity))}
         />
       ) : null}
-    </>
-  );
-}
-
-/**
- * The Incord API credit balance, beside the CLI limits in an Incode session's footer (the owner, 2026-11-27), read
- * by itself every 10 minutes (`incordCredits.ts`). Nothing while no balance has been read; "no key" when the account
- * has no Incord key.
- */
-export function IncordCreditsChip({ credits }: { credits: IncordCredits }) {
-  if (credits.status === "unknown") return null;
-  const text = credits.status === "ok" ? creditsText(credits.usd) : "no key";
-  const title =
-    credits.status === "ok"
-      ? `Incord API credits: ${creditsText(credits.usd)} left`
-      : "No Incord API key: link your Incord account in Settings to use Incord's models";
-  return (
-    <span
-      className="flex shrink-0 items-center gap-1 rounded px-1 text-content/55"
-      title={title}
-      aria-label={title}
-      data-incord-credits
-    >
-      <span className="text-content/40">Incord</span>
-      <span className={credits.status === "ok" && credits.usd <= 0 ? "text-red-400" : "text-content/70"}>{text}</span>
-    </span>
-  );
-}
-
-/**
- * What each API service's key has left, beside the Incord balance (the owner, 2026-11-27): "OpenRouter API $3.20" or
- * "no limit". Only the services that document a balance a key can read are listed (engine `credits.rs`).
- */
-export function ApiCreditsChips({ credits }: { credits: ApiCredit[] }) {
-  return (
-    <>
-      {credits.map((credit) => {
-        const name = credit.title.replace(/\s+API$/i, "");
-        const spending = credit.spent !== undefined;
-        const text = credit.error
-          ? "?"
-          : spending
-            ? credit.spent === null || credit.spent === undefined
-              ? "?"
-              : `${creditsText(credit.spent)} this month`
-            : !credit.limited
-              ? "no limit"
-              : credit.left === null
-                ? "?"
-                : creditsText(credit.left);
-        const title = credit.error
-          ? `${credit.title}: ${spending ? "the spending" : "the balance"} could not be read (${credit.error})`
-          : spending
-            ? `${credit.title}: ${text} spent (the service reports spending, not a balance; up to a day behind)`
-            : !credit.limited
-              ? `${credit.title}: this key has no spending limit`
-              : `${credit.title}: ${text} left on this key`;
-        return (
-          <span key={credit.title} className="flex shrink-0 items-center gap-1 rounded px-1" title={title} aria-label={title} data-api-credit>
-            <span className="text-content/40">{name}</span>
-            <span className={credit.limited && credit.left !== null && credit.left <= 0 ? "text-red-400" : "text-content/70"}>{text}</span>
-          </span>
-        );
-      })}
     </>
   );
 }

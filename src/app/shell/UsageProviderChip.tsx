@@ -750,7 +750,7 @@ function AddProviderAccount({
   );
 }
 
-function usageWindows(limits: ProviderRateLimits): UsageWindowEntry[] {
+export function usageWindows(limits: ProviderRateLimits): UsageWindowEntry[] {
   return [
     limits.session
       ? ({ key: "session", window: limits.session } as const)
@@ -791,7 +791,7 @@ function UsageGroups({
   );
 }
 
-function UsageWindowCard({
+export function UsageWindowCard({
   kind,
   window,
   now,
@@ -1195,7 +1195,7 @@ function emptyUsageLabel(limits: ProviderRateLimits): string {
   return "—";
 }
 
-function MiniBar({ usedPct }: { usedPct: number }) {
+export function MiniBar({ usedPct }: { usedPct: number }) {
   const showRemaining = useShowRemainingUsage();
   const pct = clampUsedPercent(usedPct);
   return (
