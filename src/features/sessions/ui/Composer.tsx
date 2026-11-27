@@ -2830,7 +2830,7 @@ export function Composer({
                   hotkeys={hotkeys && enabled}
                   onChange={(pickedHarness, pickedModel) => {
                     // The CLI picked here is the one every background job follows now (`activeCli.ts`).
-                    setActiveCli(pickedHarness);
+                    setActiveCli(pickedHarness, pickedModel);
                     onModelChange(pickedHarness, pickedModel);
                   }}
                   onSettingsChange={(settings) =>

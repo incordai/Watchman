@@ -250,7 +250,7 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
   const pickModel = (next: HarnessId, nextModel: string) => {
     if (!isChatHarness(next)) return;
     // The CLI picked here is the one every background job follows now (`activeCli.ts`; a chat's `local` model is no CLI).
-    setActiveCli(next);
+    setActiveCli(next, nextModel);
     reportStorage(commit((s) => ({ ...s, harness: next, model: nextModel })));
   };
 

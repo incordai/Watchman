@@ -8,6 +8,8 @@ import { ENGINE_API } from "../../../config/engineApi";
 import { engineJson } from "../../memory/model/memoryEngine";
 import { appLog } from "../../../shared/appLog";
 import { HARNESS_TITLE, HARNESSES, type HarnessId } from "../../sessions/model/session";
+import { modelsFor } from "../../sessions/model/models";
+import { cliModelId } from "../../settings/model/resolvedDefaults";
 
 /*
  * THE ACTIVE CLI (the owner, 2026-11-22): the last CLI the owner picks in ANY session or chat composer is the CLI every
@@ -23,6 +25,8 @@ import { HARNESS_TITLE, HARNESSES, type HarnessId } from "../../sessions/model/s
  */
 
 const KEY = "watchman.activeCli";
+/** The model picked with the active CLI, as that CLI's model id (the owner, 2026-11-27: every job follows it unless pinned). */
+const MODEL_KEY = "watchman.activeModel";
 const listeners = new Set<() => void>();
 
 /** A harness a background job can run on: every one but the engine's own local model. */
@@ -44,39 +48,74 @@ export function activeCliName(): string | null {
   return cli ? HARNESS_TITLE[cli] : null;
 }
 
-/** What the engine is told, so a failed call can be tried again at the next pick or start. */
-let told: HarnessId | null = null;
+/** The model picked with the active CLI, as that CLI's model id, or null when the pick named none. */
+export function activeModel(): string | null {
+  try {
+    return globalThis.localStorage?.getItem(MODEL_KEY) || null;
+  } catch {
+    return null;
+  }
+}
 
-/** Tells the engine which CLI the jobs follow; the answer is the log's, never the owner's (a pick must not wait on it). */
-export function syncActiveCliToEngine(cli: HarnessId | null = activeCli()): void {
-  if (!cli || told === cli) return;
-  told = cli;
-  engineJson(ENGINE_API.settings.activeCli, { json: { cli } }).catch((error: unknown) => {
+/**
+ * A picked model as the engine and the job rows store it: the catalog entry's CLI id (`resolvedDefaults.ts` `cliModelId`),
+ * else the id as given. Null for none.
+ */
+function engineModelId(harness: HarnessId, model: string | undefined): string | null {
+  const id = model?.trim();
+  if (!id) return null;
+  const listed = modelsFor(harness).find((entry) => entry.id === id || cliModelId(entry) === id);
+  return listed ? cliModelId(listed) : id;
+}
+
+/** What the engine is told, so a failed call can be tried again at the next pick or start. */
+let told: string | null = null;
+
+/**
+ * Tells the engine which CLI, and which model, the jobs follow; the answer is the log's, never the owner's (a pick must not
+ * wait on it).
+ */
+export function syncActiveCliToEngine(cli: HarnessId | null = activeCli(), model: string | null = activeModel()): void {
+  const said = `${cli}|${model ?? ""}`;
+  if (!cli || told === said) return;
+  told = said;
+  engineJson(ENGINE_API.settings.activeCli, { json: { cli, ...(model ? { model } : {}) } }).catch((error: unknown) => {
     told = null;
     appLog("settings.active_cli", `sync failed cli=${cli}: ${error instanceof Error ? error.message : String(error)}`);
   });
 }
 
 /**
- * The owner picked `harness` in a composer: it is the active CLI now. A harness that is no CLI (`local`) and a pick of the one
- * already active change nothing. Logged as `settings.active_cli`, so a change can be read from the log.
+ * The owner picked `harness` (and `model`, a catalog id) in a composer: they are the active CLI and model now, which every job
+ * not pinned to a model follows (the owner, 2026-11-27: a switch to a Z.ai model moves every job to Z.ai). A harness that is
+ * no CLI (`local`) and a pick of what is already active change nothing. Logged as `settings.active_cli`, so a change can be
+ * read from the log.
  */
-export function setActiveCli(harness: HarnessId): void {
-  if (!isCli(harness) || activeCli() === harness) return;
+export function setActiveCli(harness: HarnessId, model?: string): void {
+  if (!isCli(harness)) return;
+  const id = engineModelId(harness, model);
   const before = activeCli();
+  if (before === harness && activeModel() === id) return;
   try {
     globalThis.localStorage?.setItem(KEY, harness);
+    if (id) globalThis.localStorage?.setItem(MODEL_KEY, id);
+    else globalThis.localStorage?.removeItem(MODEL_KEY);
   } catch {
     // private mode / quota: the engine still hears of it below
   }
-  appLog("settings.active_cli", `from=${before ?? "none"} to=${harness}`);
+  appLog("settings.active_cli", `from=${before ?? "none"} to=${harness}${id ? ` model=${id}` : ""}`);
   for (const listener of listeners) listener();
-  syncActiveCliToEngine(harness);
+  syncActiveCliToEngine(harness, id);
 }
 
 export function subscribeActiveCli(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
+}
+
+/** The model picked with the active CLI, kept current while a component is on screen. */
+export function useActiveModel(): string | null {
+  return useSyncExternalStore(subscribeActiveCli, activeModel, () => null);
 }
 
 /** The active CLI, kept current while a component is on screen. */

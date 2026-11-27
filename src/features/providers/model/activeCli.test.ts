@@ -71,6 +71,23 @@ describe("the active CLI", () => {
     expect(engine.calls).toHaveLength(1);
   });
 
+  // Fails if the model picked is not kept and told to the engine, which every job not pinned follows (the owner,
+  // 2026-11-27: a switch to a Z.ai model moves every job to Z.ai), or a second pick of the same CLI on another model is lost.
+  it("keeps the model picked with the CLI and tells it to the engine; another model on the same CLI is a new pick", async () => {
+    const mod = await import("./activeCli");
+    mod.setActiveCli("incode", "zai::glm-5.3");
+    expect(mod.activeModel()).toBe("zai::glm-5.3");
+    expect(engine.calls.at(-1)).toEqual(["/v1/memory/settings/active-cli", { cli: "incode", model: "zai::glm-5.3" }]);
+    mod.setActiveCli("incode", "openrouter::v/big");
+    expect(engine.calls.at(-1)).toEqual(["/v1/memory/settings/active-cli", { cli: "incode", model: "openrouter::v/big" }]);
+    expect(logged).toContainEqual(["settings.active_cli", "from=incode to=incode model=openrouter::v/big"]);
+    const calls = engine.calls.length;
+    mod.setActiveCli("incode", "openrouter::v/big");
+    expect(engine.calls, "the same pick again: no call").toHaveLength(calls);
+    mod.setActiveCli("codex");
+    expect(mod.activeModel(), "a pick without a model keeps none").toBeNull();
+  });
+
   // Fails if the engine's own local model, or something that is no CLI, can become the CLI every job follows.
   it("never takes `local`, which is the engine's own model and no CLI", async () => {
     const mod = await import("./activeCli");
@@ -126,9 +143,10 @@ describe("only a pick in a composer counts", () => {
 
   // Fails if a composer's picker stops telling the app which CLI the owner chose, or a picker in Settings starts to.
   it("is set by the session composer's picker, the chat page's and the quick composer's, and by no settings picker", () => {
-    expect(source("src/features/sessions/ui/Composer.tsx")).toMatch(/setActiveCli\(pickedHarness\);\s*onModelChange\(pickedHarness, pickedModel\)/);
-    expect(source("src/features/chat/ui/ChatPage.tsx")).toMatch(/setActiveCli\(next\);\s*reportStorage\(commit/);
-    expect(source("src/features/quick-composer/ui/QuickModelSelector.tsx")).toMatch(/setActiveCli\(item\.harness\);\s*onChange\(item\)/);
+    // Each with the model picked, which every job not pinned follows (the owner, 2026-11-27).
+    expect(source("src/features/sessions/ui/Composer.tsx")).toMatch(/setActiveCli\(pickedHarness, pickedModel\);\s*onModelChange\(pickedHarness, pickedModel\)/);
+    expect(source("src/features/chat/ui/ChatPage.tsx")).toMatch(/setActiveCli\(next, nextModel\);\s*reportStorage\(commit/);
+    expect(source("src/features/quick-composer/ui/QuickModelSelector.tsx")).toMatch(/setActiveCli\(item\.harness, item\.id\);\s*onChange\(item\)/);
     for (const settingsPicker of [
       "src/features/automations/ui/builtin/panelParts.tsx",
       "src/features/automations/ui/builtin/ProxyEditor.tsx",

@@ -173,7 +173,7 @@ export function QuickModelSelector({
   const pick = (item: AgentModel) => {
     if (!enabled(item)) return;
     // The CLI picked in the quick composer is the one every background job follows now (`activeCli.ts`).
-    setActiveCli(item.harness);
+    setActiveCli(item.harness, item.id);
     onChange(item);
   };
 

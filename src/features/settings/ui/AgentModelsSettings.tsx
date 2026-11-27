@@ -42,7 +42,7 @@ import { resolvedModelName } from "../model/resolvedDefaults";
 import { BackgroundEffortSelect } from "./JobModelRow";
 import { Group, Row, Select } from "./settingsControls";
 import { ActiveCliNote } from "./ActiveCliNote";
-import { useActiveCli } from "../../providers/model/activeCli";
+import { useActiveCli, useActiveModel } from "../../providers/model/activeCli";
 import { incodeFollows } from "../../providers/model/incodeFollow";
 
 /*
@@ -104,15 +104,30 @@ function readModels(value: unknown): AgentModels {
   return out;
 }
 
+/** A model id of `cli` by its catalog name, else the id itself. */
+const modelName = (cli: HarnessId, id: string) => modelsFor(cli).find((model) => cliId(model) === id || model.id === id)?.name ?? id;
+
 /**
- * What an Incode job row with nothing chosen runs on, by name: "Same as Codex: GPT-6.2-Sol" (the CLI Incode follows,
- * `providers/model/incodeFollow.ts`, on its own choice for the job).
+ * WHAT A JOB ROW WITH NO MODEL PINNED RUNS ON, BY NAME (the owner, 2026-11-27, popup: every job follows the agent AND model
+ * in use unless its row is pinned), the engine's rule (Inmem `providers/incode/models.rs` `job_model_in`) in words: on the
+ * active CLI, the model picked with it ("Follows you: GLM-5.3"); on Incode, the CLI it follows (`incodeFollow.ts`) on that
+ * CLI's pin, else on its picked model when it is the active one; else the CLI's own default model by name. Exported for
+ * the tests.
  */
-function incodeDefaultLabel(job: EngineJob, models: AgentModels, active: HarnessId | null): string {
-  const cli = incodeFollows(active, tabAvailable);
-  if (!cli) return "No agent CLI Incode can run is installed";
-  const chosen = models[job][engineAgent(cli)]?.model ?? "";
-  return `Same as ${HARNESS_TITLE[cli]}: ${resolvedModelName(modelsFor(cli), chosen, "its own model")}`;
+export function followLabel(
+  cli: HarnessId,
+  job: EngineJob,
+  models: AgentModels,
+  active: HarnessId | null,
+  picked: string | null,
+): string {
+  if (cli === active && picked) return `Follows you: ${modelName(cli, picked)}`;
+  if (cli !== "incode") return resolvedModelName(modelsFor(cli), "", "this agent's own model");
+  const followed = incodeFollows(active, tabAvailable);
+  if (!followed) return "No agent CLI Incode can run is installed";
+  const pinned = models[job][engineAgent(followed)]?.model ?? "";
+  if (!pinned && followed === active && picked) return `Follows you: ${HARNESS_TITLE[followed]}: ${modelName(followed, picked)}`;
+  return `Same as ${HARNESS_TITLE[followed]}: ${resolvedModelName(modelsFor(followed), pinned, "its own model")}`;
 }
 
 /** One engine job's model and effort on `cli`. */
@@ -135,6 +150,7 @@ function EngineJobRow({
   const chosen = models[job][agent] ?? { model: "", effort: "" };
   const list = modelsFor(cli);
   const active = useActiveCli();
+  const picked = useActiveModel();
   const listed = list.find((model) => cliId(model) === chosen.model);
   const note = cli === LOCAL_TAB && list.length === 0 ? " No local model is installed on this machine yet." : "";
   // A CLI that is not installed keeps its tab and says its models are not available (the owner, 2026-11-20).
@@ -153,9 +169,9 @@ function EngineJobRow({
         value={chosen.model || DEFAULT}
         onOpen={() => void refreshHarnessCatalogs([cli], { force: true })}
         options={[
-          // The model the job runs on when none is chosen, by name (`resolvedDefaults.ts`), never the word "default"; on
-          // Incode, the CLI it follows and that CLI's choice for the job.
-          { value: DEFAULT, label: cli === "incode" ? incodeDefaultLabel(job, models, active) : resolvedModelName(list, "", "this agent's own model") },
+          // With none pinned the job follows the model in use, shown by name, never the word "default" (`followLabel`);
+          // any model below pins it.
+          { value: DEFAULT, label: followLabel(cli, job, models, active, picked) },
           ...list.map((model) => ({ value: cliId(model), label: model.name })),
           ...(chosen.model && !listed ? [{ value: chosen.model, label: chosen.model }] : []),
         ]}
@@ -285,13 +301,13 @@ export function JobModelSummary({ job }: { job: EngineJob }) {
   const { models, problem } = useEngineAgentModels();
   const installed = tabs.filter((tab): tab is HarnessId => tab !== MANTHAN_TAB && tab !== LOCAL_TAB && tabAvailable(tab));
   const active = useActiveCli();
+  const picked = useActiveModel();
   const nameOf = (cli: HarnessId) => {
     const chosen = models?.[job][engineAgent(cli)]?.model ?? "";
-    // Incode with nothing chosen follows the CLI the owner works with (`incodeDefaultLabel`).
-    if (!chosen && cli === "incode" && models) return incodeDefaultLabel(job, models, active);
-    // The model by name, never the word "default" (`resolvedDefaults.ts`).
+    // Nothing pinned: what it follows, by name (`followLabel`).
+    if (!chosen && models) return followLabel(cli, job, models, active, picked);
     if (!chosen) return resolvedModelName(modelsFor(cli), "", "its own model");
-    return modelsFor(cli).find((model) => cliId(model) === chosen)?.name ?? chosen;
+    return modelName(cli, chosen);
   };
   const line = problem
     ? problem

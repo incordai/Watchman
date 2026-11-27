@@ -159,3 +159,24 @@ describe("Settings › Agents › Job models", () => {
     expect(triggers()).toContain("Background jobs effort on GitHub Copilot: No effort (Auto takes none)");
   });
 });
+
+describe("a job row with no model pinned follows the model in use", () => {
+  // The owner, 2026-11-27 (popup): every job follows the agent AND model in use unless its row is pinned; the row says what
+  // it follows by name (Inmem `job_model_in` is the same rule). Fails if a row names another model than the one that runs.
+  it("names the picked model on the active CLI, the followed CLI's on Incode, and the CLI's own elsewhere", async () => {
+    const { followLabel } = await import("./AgentModelsSettings");
+    setHarnessAvailability({ ...Object.fromEntries(HARNESSES.map((id) => [id, false])), local: false, claude: true, incode: true } as HarnessAvailability);
+    setHarnessModels("claude", [
+      { id: "claude:opus", nativeId: "opus", name: "Opus 5.5", harness: "claude" },
+      { id: "claude:haiku", nativeId: "haiku", name: "Haiku 5.5", harness: "claude" },
+    ]);
+    setHarnessModels("incode", [{ id: "incode:zai::glm-5.3", nativeId: "zai::glm-5.3", name: "GLM-5.3", harness: "incode" }]);
+    const none = { titles: {}, auditor: {}, proxy: {} };
+    expect(followLabel("incode", "proxy", none, "incode", "zai::glm-5.3")).toBe("Follows you: GLM-5.3");
+    expect(followLabel("claude", "proxy", none, "claude", "haiku")).toBe("Follows you: Haiku 5.5");
+    expect(followLabel("incode", "proxy", none, "claude", "haiku")).toBe("Follows you: Claude Code: Haiku 5.5");
+    const pinnedOnClaude = { ...none, proxy: { claude: { model: "opus", effort: "" } } };
+    expect(followLabel("incode", "proxy", pinnedOnClaude, "claude", "haiku")).toBe("Same as Claude Code: Opus 5.5");
+    expect(followLabel("claude", "proxy", none, "codex", "gpt"), "not the active CLI: its own first model").toBe("Opus 5.5");
+  });
+});
