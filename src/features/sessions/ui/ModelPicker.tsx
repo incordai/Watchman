@@ -759,7 +759,7 @@ export function ModelPicker({
             : "bg-selection text-content hover:bg-selection-hover"
         }`}
       >
-        <HarnessIcon harness={current.harness} className="size-4 shrink-0" />
+        <HarnessIcon harness={current.harness} model={current.id} className="size-4 shrink-0" />
         <span className="min-w-0 truncate text-[11px]">{triggerModelName}</span>
         {triggerEffortLabel ? (
           <span className="shrink-0 text-[11px] text-content/50">
@@ -840,6 +840,7 @@ export function ModelPicker({
                     <span className="flex min-w-0 max-w-36 items-center gap-1 text-content/55">
                       <HarnessIcon
                         harness={current.harness}
+                        model={current.id}
                         className="size-3.5 shrink-0"
                       />
                       <span className="min-w-0 truncate">{current.name}</span>
@@ -1041,6 +1042,7 @@ export function ModelPicker({
               >
                 <HarnessIcon
                   harness={item.harness}
+                  model={item.id}
                   className="size-4 shrink-0"
                 />
                 <span className="min-w-0 flex-1">

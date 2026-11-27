@@ -17,6 +17,8 @@ import opencode from "../../../assets/providers/opencode.svg";
 import pi from "../../../assets/providers/pi.svg";
 import antigravity from "../../../assets/providers/antigravity.svg";
 import api from "../../../assets/providers/api.svg";
+import apiZai from "../../../assets/providers/api-zai.svg";
+import apiOpenrouter from "../../../assets/providers/api-openrouter.svg";
 import type { HarnessId } from "../model/session";
 
 export const HARNESS_ICONS: Record<HarnessId, string> = {
@@ -52,6 +54,44 @@ export const MONOCHROME_HARNESSES = new Set<HarnessId>([
   "api",
 ]);
 
+/**
+ * EACH API SERVICE BY ITS OWN MARK (the owner, 2026-11-27: "when it uses Claude show the Claude icon; Z.ai and OpenRouter
+ * their own, not one icon"): by the service's route, the start of an `api` model id (`api:zai::glm-5.3`, `apiText.ts`).
+ * The Anthropic API's models are Claude's and wear its mark; a service with no mark here wears the API mark.
+ */
+const API_SERVICE_MARKS: readonly (readonly [route: string, mark: string])[] = [
+  ["zai", apiZai],
+  ["openrouter", apiOpenrouter],
+];
+
+/** The service route an `api` model id names (`api:zai::glm-5.3` is `zai`); "" for none. Pure. */
+export function apiRouteOf(model: string | undefined): string {
+  const value = (model ?? "").replace(/^api:/, "");
+  const at = value.indexOf("::");
+  return at > 0 ? value.slice(0, at).toLowerCase() : "";
+}
+
+/** A one-colour mark drawn through a mask, so it follows the text colour in light and dark. */
+function MaskIcon({ mark, harness, className }: { mark: string; harness: HarnessId; className: string }) {
+  return (
+    <span aria-hidden data-harness-icon={harness} className={`inline-flex items-center justify-center ${className}`}>
+      <span
+        className="block size-[72%] bg-current"
+        style={{
+          maskImage: `url(${mark})`,
+          maskPosition: "center",
+          maskRepeat: "no-repeat",
+          maskSize: "contain",
+          WebkitMaskImage: `url(${mark})`,
+          WebkitMaskPosition: "center",
+          WebkitMaskRepeat: "no-repeat",
+          WebkitMaskSize: "contain",
+        }}
+      />
+    </span>
+  );
+}
+
 function MonoIcon({
   className,
   children,
@@ -79,10 +119,19 @@ function MonoIcon({
 export function HarnessIcon({
   harness,
   className = "size-3.5",
+  model,
 }: {
   harness: HarnessId;
   className?: string;
+  /** The model, for an agent whose models come from several services (the API services): each shows its own mark. */
+  model?: string;
 }) {
+  if (harness === "api") {
+    const route = apiRouteOf(model);
+    if (route.startsWith("anthropic")) return <HarnessIcon harness="claude" className={className} />;
+    const mark = API_SERVICE_MARKS.find(([prefix]) => route.startsWith(prefix))?.[1] ?? api;
+    return <MaskIcon mark={mark} harness={harness} className={className} />;
+  }
   if (harness === "cursor") {
     return (
       <MonoIcon className={className} harness={harness}>
@@ -102,28 +151,7 @@ export function HarnessIcon({
   }
   // White marks drawn through a mask, so they follow the text colour in light and dark.
   if (harness === "hermes" || harness === "copilot") {
-    const mark = harness === "hermes" ? hermes : copilot;
-    return (
-      <span
-        aria-hidden
-        data-harness-icon={harness}
-        className={`inline-flex items-center justify-center ${className}`}
-      >
-        <span
-          className="block size-[72%] bg-current"
-          style={{
-            maskImage: `url(${mark})`,
-            maskPosition: "center",
-            maskRepeat: "no-repeat",
-            maskSize: "contain",
-            WebkitMaskImage: `url(${mark})`,
-            WebkitMaskPosition: "center",
-            WebkitMaskRepeat: "no-repeat",
-            WebkitMaskSize: "contain",
-          }}
-        />
-      </span>
-    );
+    return <MaskIcon mark={harness === "hermes" ? hermes : copilot} harness={harness} className={className} />;
   }
   if (harness === "grok") {
     return (

@@ -306,6 +306,7 @@ export function QuickModelSelector({
                     {visibleTab === "favorites" ? (
                       <HarnessIcon
                         harness={item.harness}
+                        model={item.id}
                         className="size-3.5 shrink-0"
                       />
                     ) : null}
