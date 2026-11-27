@@ -384,6 +384,24 @@ describe("Antigravity through the agy CLI", () => {
     feed(RESULT());
     await turn;
   });
+
+  it("never kills a turn after 30 minutes while agy is still working", async () => {
+    vi.useFakeTimers();
+    try {
+      const { events, input } = session();
+      const turn = sendAgyCliTurn(input());
+      await vi.advanceTimersByTimeAsync(0);
+      feed(INIT(), DELTA("working..."));
+      await vi.advanceTimersByTimeAsync(45 * 60_000);
+      expect(child.kills).toHaveLength(0);
+      expect(events.some((event) => event.type === "session.error")).toBe(false);
+      feed(RESULT());
+      await turn;
+      expect(events.at(-2)).toEqual({ type: "message.completed" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 /*

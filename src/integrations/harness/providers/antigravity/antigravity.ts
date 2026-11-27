@@ -112,11 +112,10 @@ type Resume = {
   cwd: string;
 };
 
-// Bound startup and control requests; a prompt may legitimately run much longer.
+// Bound startup and control requests; a running turn has no wall-clock limit and runs until it settles or the owner stops it.
 const INIT_TIMEOUT_MS = 12_000;
 const SESSION_TIMEOUT_MS = 45_000;
 const CONTROL_TIMEOUT_MS = 15_000;
-const PROMPT_TIMEOUT_MS = 30 * 60_000;
 // Antigravity answers session/prompt only after its post-turn work (trajectory
 // idle + external hooks) finishes, so a wedged server never resolves it. Silence
 // is ambiguous — a long quiet tool call is legitimate — so past this point we
@@ -749,7 +748,7 @@ async function prompt(live: Live, input: SendTurnInput): Promise<void> {
         sessionId: live.acpSessionId,
         prompt: blocks,
       },
-      PROMPT_TIMEOUT_MS,
+      0,
       // Who wrote the prompt goes to the session event log with the write.
       input.promptParts,
     );

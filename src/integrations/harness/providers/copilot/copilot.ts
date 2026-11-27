@@ -64,7 +64,6 @@ type Resume = { acpSessionId: string; cwd: string };
 const INIT_TIMEOUT_MS = 20_000;
 const SESSION_TIMEOUT_MS = 45_000;
 const CONTROL_TIMEOUT_MS = 20_000;
-const PROMPT_TIMEOUT_MS = 30 * 60_000;
 
 const CLIENT_CAPABILITIES = {
   fs: { readTextFile: false, writeTextFile: false },
@@ -336,7 +335,7 @@ async function prompt(live: Live, input: SendTurnInput): Promise<void> {
     const blocks = copilotPromptBlocks(input.text, input.attachments);
     if (blocks.length === 0) return;
     // Who wrote the prompt goes to the session event log with the write (`session_events.rs`).
-    await live.acp.request("session/prompt", { sessionId: live.acpSessionId, prompt: blocks }, PROMPT_TIMEOUT_MS, input.promptParts);
+    await live.acp.request("session/prompt", { sessionId: live.acpSessionId, prompt: blocks }, 0, input.promptParts);
     if (live.cancelled) return;
     live.onEvent({ type: "message.completed" });
     live.onEvent({ type: "reasoning.completed" });

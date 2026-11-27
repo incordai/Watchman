@@ -73,7 +73,7 @@ const INIT_TIMEOUT_MS = 12_000;
 const AUTH_TIMEOUT_MS = 15_000;
 const SESSION_TIMEOUT_MS = 45_000;
 const CONTROL_TIMEOUT_MS = 15_000;
-const PROMPT_TIMEOUT_MS = 30 * 60_000;
+const COMPACT_TIMEOUT_MS = 30 * 60_000;
 
 const CLIENT_CAPABILITIES = {
   fs: { readTextFile: false, writeTextFile: false },
@@ -143,7 +143,7 @@ export async function compactGrokContext(
         await live.acp.request(
           "_x.ai/compact_conversation",
           { sessionId: live.acpSessionId },
-          PROMPT_TIMEOUT_MS,
+          COMPACT_TIMEOUT_MS,
           // Watchman's own command, not the owner's words (`session_events.rs`).
           [{ origin: "automated:compaction" }],
         );
@@ -500,7 +500,7 @@ async function prompt(live: Live, input: SendTurnInput): Promise<void> {
         sessionId: live.acpSessionId,
         prompt: blocks,
       },
-      PROMPT_TIMEOUT_MS,
+      0,
       // Who wrote the prompt goes to the session event log with the write.
       input.promptParts,
     );

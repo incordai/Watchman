@@ -70,7 +70,6 @@ const INIT_TIMEOUT_MS = 20_000;
 // in a live probe, so the budget is well above that.
 const SESSION_TIMEOUT_MS = 90_000;
 const CONTROL_TIMEOUT_MS = 20_000;
-const PROMPT_TIMEOUT_MS = 30 * 60_000;
 /** How long a cancelled prompt gets to answer `cancelled` before it is dropped. */
 const CANCEL_GRACE_MS = 5_000;
 
@@ -425,7 +424,7 @@ async function prompt(live: Live, input: SendTurnInput): Promise<void> {
     const result = await live.acp.request(
       "session/prompt",
       { sessionId: live.acpSessionId, prompt: blocks },
-      PROMPT_TIMEOUT_MS,
+      0,
       // Who wrote the prompt goes to the session event log with the write.
       input.promptParts,
     );

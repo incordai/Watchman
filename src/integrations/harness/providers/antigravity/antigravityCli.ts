@@ -37,7 +37,7 @@ import { agyUsageLimited, noteAgyErrorLine, parseAgyErrorLine } from "./antigrav
  * with `--conversation`.
  */
 
-type TurnEnd = AgyCliOutcome | { kind: "exited" } | { kind: "aborted" } | { kind: "timeout" };
+type TurnEnd = AgyCliOutcome | { kind: "exited" } | { kind: "aborted" };
 
 type Turn = { settle: (end: TurnEnd) => void };
 
@@ -69,9 +69,8 @@ function raiseUsageLimit(live: CliLive): void {
   live.onEvent({ type: "usage.limited" });
 }
 
-// A turn has no natural bound (a long tool run is legitimate), but it must
-// never hang forever: past this the process is killed and the turn failed.
-const TURN_TIMEOUT_MS = 30 * 60_000;
+// Turns have no wall-clock timeout: an agent working or waiting on a build or
+// approval runs until its turn ends, the process exits, or the owner stops it.
 const STDERR_TAIL = 20;
 
 const liveByThread = new Map<string, CliLive>();
@@ -156,28 +155,16 @@ async function runAgyCliLine(input: SendTurnInput, text: string, sandboxed: bool
     },
   };
   live.turn = turn;
-  const timer = setTimeout(() => turn.settle({ kind: "timeout" }), TURN_TIMEOUT_MS);
   try {
-    try {
-      // Who wrote the text goes to the session event log with the write; agy does not echo it.
-      await writeChild(live.childKey, agyUserLine(text), input.promptParts);
-    } catch (error) {
-      turn.settle({ kind: "aborted" });
-      if (cancelled() || live.closed) return;
-      await retire(live);
-      throw error;
-    }
-    const end = await ended;
-    if (end.kind === "timeout") {
-      await retire(live);
-      live.onEvent({
-        type: "session.error",
-        message: "Antigravity did not finish the turn within 30 minutes, so it was stopped.",
-      });
-    }
-  } finally {
-    clearTimeout(timer);
+    // Who wrote the text goes to the session event log with the write; agy does not echo it.
+    await writeChild(live.childKey, agyUserLine(text), input.promptParts);
+  } catch (error) {
+    turn.settle({ kind: "aborted" });
+    if (cancelled() || live.closed) return;
+    await retire(live);
+    throw error;
   }
+  await ended;
 }
 
 export async function cancelAgyCliTurn(sessionId: string): Promise<void> {
