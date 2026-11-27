@@ -125,7 +125,9 @@ export function workerModel(
   /** The effort picked in Settings › Research; taken when the model offers it, else the tier's own. */
   chosenEffort?: string | null,
 ): WorkerModel {
-  const models = modelsFor(harness);
+  // On the API services research stays on the service picked (its small model, else the picked one), never another
+  // company's because its name says small (`providers/api/apiText.ts`: values `<service>::<model>`).
+  const models = harness === "api" ? sameApiService(modelsFor(harness), pickedModel) : modelsFor(harness);
   const tier = readOnlyDefault(harness);
   const named = chosenModel ? models.find((m) => m.id === chosenModel) : undefined;
   // A research tier in the settings file wins over agy's session-model rule (the owner, 2026-11-23: research on Gemini 3.8
@@ -164,6 +166,17 @@ export function workerModel(
     modelSettings: effort && level ? { [effort.id]: level } : {},
     small: small !== undefined,
   };
+}
+
+/** The API models of the same service as `picked` (a catalog id `api:<service>::<model>`); all of them when it names none. */
+function sameApiService(models: readonly AgentModel[], picked: string): AgentModel[] {
+  const service = (id: string) => {
+    const value = id.startsWith("api:") ? id.slice("api:".length) : id;
+    const at = value.indexOf("::");
+    return at > 0 ? value.slice(0, at) : "";
+  };
+  const own = service(picked);
+  return own ? models.filter((model) => service(model.id) === own) : [...models];
 }
 
 /** A provider whose search agents run on the session's own model (`subagentPrefs.ts` `subagentModelChoice`: agy). */

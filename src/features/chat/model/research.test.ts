@@ -94,6 +94,19 @@ describe("workerModel", () => {
     });
   });
 
+  // Fails if research on an API model moves to another company's small model (the owner, 2026-11-27: the API services
+  // answer in Chat; research stays on the service picked).
+  it("keeps research on the API service picked: its own small model, never another service's", () => {
+    catalog.api = [
+      { id: "api:big::big-5", name: "Big 5", harness: "api" },
+      { id: "api:other::other-flash", name: "Other Flash", harness: "api" },
+      { id: "api:big::big-5-flash", name: "Big 5 Flash", harness: "api" },
+    ];
+    expect(workerModel("api", "api:big::big-5")).toMatchObject({ model: "api:big::big-5-flash", small: true });
+    catalog.api = catalog.api.filter((m) => (m as { id: string }).id !== "api:big::big-5-flash");
+    expect(workerModel("api", "api:big::big-5")).toMatchObject({ model: "api:big::big-5", small: false });
+  });
+
   it("runs Local at low (no thinking) unless Settings picks one", () => {
     catalog.local = [{ id: "local:incord-mini", name: "Incord Mini", harness: "local" }];
     expect(workerModel("local", "local:incord-mini")).toMatchObject({ modelSettings: { effort: "low" } });
