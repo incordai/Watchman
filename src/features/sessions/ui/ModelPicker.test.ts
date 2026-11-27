@@ -153,7 +153,7 @@ describe("model picker", () => {
     )!;
     expect(trigger.textContent).toBe("Grok 4.6High");
     expect(trigger.getAttribute("aria-label")).toBe(
-      "Grok Build Grok 4.6, effort High",
+      "Grok Grok 4.6, effort High",
     );
     expect(trigger.querySelector(".text-content\\/50")?.textContent).toBe(
       "High",
@@ -185,7 +185,7 @@ describe("model picker", () => {
       container.querySelector('[role="tab"][aria-label="Antigravity"]'),
     ).not.toBeNull();
     const grokTab = container.querySelector<HTMLButtonElement>(
-      '[role="tab"][aria-label="Grok Build"]',
+      '[role="tab"][aria-label="Grok"]',
     )!;
     expect(grokTab.className).toContain("rounded-md");
     expect(grokTab.className).not.toContain("transition");
@@ -590,7 +590,7 @@ describe("model picker", () => {
     );
 
     const modelTrigger = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Grok Build Grok 4.6"]',
+      'button[aria-label="Grok Grok 4.6"]',
     )!;
     expect(modelTrigger.textContent).toBe("Grok 4.6");
     act(() => modelTrigger.click());
@@ -1246,7 +1246,7 @@ describe("model picker", () => {
 
     expect(
       container
-        .querySelector('[role="tab"][aria-label="Grok Build"]')
+        .querySelector('[role="tab"][aria-label="Grok"]')
         ?.getAttribute("aria-selected"),
     ).toBe("true");
   });

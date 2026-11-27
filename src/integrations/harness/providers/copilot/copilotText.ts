@@ -11,7 +11,7 @@ import type { HarnessEvent } from "../../core/types";
 import { copilotArgs, copilotEffortArg, copilotSessionId, copilotStartupError } from "./copilotProtocol";
 
 /*
- * GitHub Copilot's one-shot text (the owner, 2026-11-20: "research should work with every agent"; Copilot everywhere
+ * Copilot's one-shot text (the owner, 2026-11-20: "research should work with every agent"; Copilot everywhere
  * Claude is): titles and other background text, Chat replies, and Research's planning (`chat/model/research.ts`).
  * Copilot over ACP (`copilot --acp`, as `copilot.ts` runs a session), one process per prompt since the model and the
  * effort are start-up flags (`copilotArgs`). Every tool request is refused, so a text prompt never edits a file or runs
@@ -74,7 +74,7 @@ async function promptOnce(input: CopilotTextInput): Promise<string> {
     (line) => acp.pushLine(line),
     (code) => {
       const said = stderr.slice(-3).join(" ").trim();
-      acp.close(new Error(`GitHub Copilot exited (${code ?? "no code"}) before it answered${said ? `: ${said}` : "."}`));
+      acp.close(new Error(`Copilot exited (${code ?? "no code"}) before it answered${said ? `: ${said}` : "."}`));
     },
     (line) => {
       if (line.trim()) stderr.push(line.trim());
@@ -102,14 +102,14 @@ async function promptOnce(input: CopilotTextInput): Promise<string> {
       throw copilotStartupError(error);
     }
     sessionId = copilotSessionId(await acp.request("session/new", { cwd: input.cwd, mcpServers: [] }, REQUEST_TIMEOUT_MS)) ?? "";
-    if (!sessionId) throw new Error("GitHub Copilot did not return a session id");
+    if (!sessionId) throw new Error("Copilot did not return a session id");
     state.collecting = true;
     await Promise.race([
       acp.request("session/prompt", { sessionId, prompt: [{ type: "text", text: input.prompt }] }, input.timeoutMs ?? REQUEST_TIMEOUT_MS),
       ...(abort.promise ? [abort.promise] : []),
     ]);
     const failed = copilotFailure(state.output);
-    if (failed) throw new Error(`GitHub Copilot: ${failed}`);
+    if (failed) throw new Error(`Copilot: ${failed}`);
     return state.output;
   } finally {
     abort.detach();

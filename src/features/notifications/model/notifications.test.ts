@@ -192,7 +192,7 @@ describe("notificationText", () => {
 
   it("falls back to a generic body without a reply", () => {
     expect(notificationText(chat(), "finished").body).toBe(
-      "Claude Code finished",
+      "Claude finished",
     );
   });
 

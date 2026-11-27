@@ -428,13 +428,17 @@ async function resolveHarnessBinary(
     // The memory engine runs the local model; there is no CLI to find (providers/local/localText.ts).
     throw new Error("Incord Mini runs inside the memory engine and has no binary");
   }
+  if (provider === "api") {
+    // The memory engine asks the API services itself; there is no CLI to find (providers/api/apiText.ts).
+    throw new Error("The API services are asked by the memory engine and have no binary");
+  }
   if (configuredPath) {
     return invoke("harness_resolve_configured", {
       provider,
       binaryPath: configuredPath,
     });
   }
-  const command: Record<Exclude<ConfigurableBinaryProvider, "local">, string> = {
+  const command: Record<Exclude<ConfigurableBinaryProvider, "local" | "api">, string> = {
     claude: "harness_resolve_claude",
     codex: "harness_resolve_codex",
     incode: "harness_resolve_incode",

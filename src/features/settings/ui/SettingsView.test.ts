@@ -355,7 +355,7 @@ describe("settings pages", () => {
     });
     await render("providers");
 
-    expect(container.textContent).toContain("Claude Code");
+    expect(container.textContent).toContain("Claude");
     expect(container.textContent).toContain("Codex");
     await act(async () =>
       container
@@ -365,7 +365,7 @@ describe("settings pages", () => {
         .click(),
     );
     const defaultInput = container.querySelector<HTMLInputElement>(
-      '[aria-label="Rename Claude Code account"]',
+      '[aria-label="Rename Claude account"]',
     )!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(
@@ -447,10 +447,10 @@ describe("settings pages", () => {
     await act(async () => addButtons[0]!.click());
     expect(submit().textContent).toBe("Sign in and add");
     expect(container.textContent).toContain(
-      "Signs in through Claude Code in your browser",
+      "Signs in through Claude in your browser",
     );
     const methods = container.querySelector(
-      '[role="radiogroup"][aria-label="Claude Code sign-in method"]',
+      '[role="radiogroup"][aria-label="Claude sign-in method"]',
     )!;
     await act(async () =>
       Array.from(methods.querySelectorAll<HTMLButtonElement>('[role="radio"]'))
@@ -458,14 +458,14 @@ describe("settings pages", () => {
         .click(),
     );
     const key = container.querySelector<HTMLInputElement>(
-      '[aria-label="Claude Code API key"]',
+      '[aria-label="Claude API key"]',
     )!;
     expect(key.type).toBe("password");
     expect(key.placeholder).toBe("Anthropic API key");
     expect(submit().textContent).toBe("Add with key");
-    await typeInto("New Claude Code account", "Team");
+    await typeInto("New Claude account", "Team");
     expect(submit().disabled).toBe(true);
-    await typeInto("Claude Code API key", "sk-test");
+    await typeInto("Claude API key", "sk-test");
     expect(submit().disabled).toBe(false);
 
     await act(async () => submit().click());
@@ -1344,7 +1344,7 @@ describe("providers scope inheritance", () => {
 
     // A project with no overrides shows the inherited global default provider.
     const claudeRow = container
-      .querySelector('[aria-label^="Claude Code model"]')!
+      .querySelector('[aria-label^="Claude model"]')!
       .closest(".settings-row")!;
     const claudeDefault = Array.from(
       claudeRow.querySelectorAll<HTMLButtonElement>("button"),
@@ -1355,7 +1355,7 @@ describe("providers scope inheritance", () => {
     expect(
       container
         .querySelector<HTMLButtonElement>(
-          '[aria-label="Show Claude Code in the model picker"]',
+          '[aria-label="Show Claude in the model picker"]',
         )!
         .getAttribute("aria-checked"),
     ).toBe("true");

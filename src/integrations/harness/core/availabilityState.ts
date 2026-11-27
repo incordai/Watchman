@@ -27,6 +27,8 @@ let availability: HarnessAvailability = {
   copilot: false,
   // Probed by asking the engine (`availability.ts`, providers/local/localText.ts localModelAvailable).
   local: false,
+  // A service with a saved key lists a model (`availability.ts`, providers/api/apiAdapter.ts apiChatAvailable).
+  api: false,
 };
 let version = 0;
 let probedAt = 0;

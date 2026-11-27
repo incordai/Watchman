@@ -34,7 +34,7 @@ describe("the API sources beside the CLIs", () => {
   it("reads only the engine's API sources, with their headings and models", () => {
     const sources = readApiSources(ENGINE_AGENTS);
     expect(sources.map((s) => [s.key, s.title, s.models.length])).toEqual([
-      ["api:z-ai-api", "Z.ai API", 2],
+      ["api:z-ai-api", "Z.ai", 2],
       ["api:manthan", "Manthan", 1],
     ]);
     expect(readApiSources(null)).toEqual([]);
@@ -66,7 +66,7 @@ describe("the API sources beside the CLIs", () => {
   it("titles a tab by its heading once the engine has listed it", async () => {
     await refreshApiSources(async () => ENGINE_AGENTS);
     expect(apiSourcesSnapshot()).toHaveLength(2);
-    expect(apiSourceTitle("api:z-ai-api")).toBe("Z.ai API");
+    expect(apiSourceTitle("api:z-ai-api")).toBe("Z.ai");
     expect(apiSourceTitle("api:unknown")).toBe("unknown");
   });
 

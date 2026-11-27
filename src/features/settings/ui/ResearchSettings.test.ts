@@ -56,15 +56,15 @@ describe("Settings › Research › Research model", () => {
     const agentTabs = container.querySelector('[role=tablist][aria-label="Agent"]')!;
     const tabs = [...agentTabs.querySelectorAll("[role=tab]")].map((tab) => tab.textContent);
     expect(tabs).toEqual([
-      "Claude Code",
+      "Claude",
       "Codex (not available)",
       "Antigravity (not available)",
-      "GitHub Copilot (not available)",
-      "Incord Code (not available)",
-      "Local LLM (not available)",
+      "Copilot (not available)",
+      "Incode (not available)",
+      "Local (not available)",
       "Manthan",
     ]);
     const labels = [...container.querySelectorAll("button")].map((b) => b.getAttribute("aria-label"));
-    expect(labels).toContain("Claude Code research effort: Low");
+    expect(labels).toContain("Claude research effort: Low");
   });
 });

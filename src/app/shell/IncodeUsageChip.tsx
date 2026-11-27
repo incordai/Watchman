@@ -80,10 +80,10 @@ export function IncodeUsageChip({
         ref={trigger}
         type="button"
         className="-mx-1 inline-flex h-5 min-w-0 shrink-0 items-center gap-1.5 whitespace-nowrap rounded px-1 text-content/55 transition-[background-color,color,transform] duration-150 ease-out hover:bg-content/10 hover:text-content focus-visible:outline-2 focus-visible:outline-accent active:scale-[0.97]"
-        aria-label="Incord Code usage details"
+        aria-label="Incode usage details"
         aria-expanded={open}
         aria-haspopup="dialog"
-        title="Every CLI's limits and the API balances this Incord Code session can use"
+        title="Every CLI's limits and the API balances this Incode session can use"
         onClick={() => setOpen((value) => !value)}
         data-incode-usage
       >
@@ -108,7 +108,7 @@ export function IncodeUsageChip({
           autoFocus
           onDismiss={dismiss}
           role="dialog"
-          aria-label="Incord Code usage details"
+          aria-label="Incode usage details"
           tabIndex={-1}
           className="overflow-y-auto p-2.5 text-content"
         >
@@ -117,7 +117,7 @@ export function IncodeUsageChip({
               <HarnessIcon harness="incode" className="size-4" />
             </span>
             <div className="min-w-0">
-              <h2 className="text-[13px] font-medium leading-4">Incord Code usage</h2>
+              <h2 className="text-[13px] font-medium leading-4">Incode usage</h2>
               <p className="mt-0.5 text-[10px] leading-4 text-content/40">
                 Every CLI and API this session can fall back to
               </p>

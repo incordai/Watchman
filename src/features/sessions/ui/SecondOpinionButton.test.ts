@@ -95,12 +95,12 @@ describe("secondary model target picker", () => {
         .click(),
     );
     const provider = [...document.querySelectorAll('[role="menuitem"]')].find(
-      (row) => row.textContent?.includes("Grok Build"),
+      (row) => row.textContent?.includes("Grok"),
     )!;
     hover(provider);
 
     const modelMenu = document.querySelector(
-      '[role="menu"][aria-label="Grok Build models"]',
+      '[role="menu"][aria-label="Grok models"]',
     )!;
     const model = [...modelMenu.querySelectorAll('[role="menuitem"]')].find(
       (row) => row.textContent?.includes("Review Model"),
@@ -143,12 +143,12 @@ describe("secondary model target picker", () => {
         .click(),
     );
     const provider = [...document.querySelectorAll('[role="menuitem"]')].find(
-      (row) => row.textContent?.includes("Grok Build"),
+      (row) => row.textContent?.includes("Grok"),
     )!;
     hover(provider);
     const quick = [
       ...document.querySelectorAll<HTMLButtonElement>(
-        '[role="menu"][aria-label="Grok Build models"] [role="menuitem"]',
+        '[role="menu"][aria-label="Grok models"] [role="menuitem"]',
       ),
     ].find((row) => row.textContent?.includes("Quick Model"))!;
     act(() => quick.click());
@@ -180,13 +180,13 @@ describe("secondary model target picker", () => {
         .click(),
     );
     const provider = [...document.querySelectorAll('[role="menuitem"]')].find(
-      (row) => row.textContent?.includes("Grok Build"),
+      (row) => row.textContent?.includes("Grok"),
     )!;
     hover(provider);
 
     const modelLabels = [
       ...document.querySelectorAll(
-        '[role="menu"][aria-label="Grok Build models"] [role="menuitem"]',
+        '[role="menu"][aria-label="Grok models"] [role="menuitem"]',
       ),
     ].map((row) => row.textContent);
     expect(modelLabels.some((text) => text?.includes("Review Model"))).toBe(

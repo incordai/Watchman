@@ -8,7 +8,8 @@ import type {
   ModelSetting,
   ModelSettingChoice,
 } from "../../../../features/sessions/model/models";
-import type { HarnessId, RuntimeMode } from "../../../../features/sessions/model/session";
+import { HARNESS_TITLE, type HarnessId, type RuntimeMode } from "../../../../features/sessions/model/session";
+import { shortHeading } from "../../../../features/settings/model/apiSources";
 import { expandHomeCwd } from "../../../../shared/lib/paths";
 import { eventsFromAcpUpdate } from "../grok/grokProtocol";
 
@@ -93,10 +94,6 @@ const AGENT_MODEL_SEPARATOR = "::";
 /** One model of an agent CLI, as Watchman lists it for that CLI: its name and the id its CLI launches. */
 export type CliModel = { name: string; launchId: string; contextWindow?: number; group?: string };
 
-/** A CLI agent's heading from its name: "Claude Code CLI"; a name that already says CLI ("Codex CLI") as it is. */
-function cliHeading(label: string): string {
-  return /\bcli$/i.test(label.trim()) ? label.trim() : `${label.trim()} CLI`;
-}
 
 /** The incode agent and pinned model an Incode entry's native id names (no model: the role decides). */
 export function incodeAgentAndModel(nativeId: string): { agent: string; model?: string } {
@@ -207,9 +204,9 @@ export function modelsFromIncodeSession(
     // A CLI agent's models are its CLI's list; an API agent's are its service's own list as the engine read it (the
     // owner, 2026-11-27: the picker showed one line per API, and every model of the service must be there).
     const own = !pins ? [] : harness ? cliModels(harness) : apiModels(choice.value);
-    // The heading incode lists the agent under ("Claude Code CLI", "Anthropic API", "Manthan"); one that sends none
-    // (an older incode) gets the CLI's own name for its CLI agents, and no heading for the rest.
-    const heading = choice.group ?? (harness ? cliHeading(choice.label) : undefined);
+    // The heading by its main name only (the owner, 2026-11-27: "no long names"): a CLI agent under Watchman's own name
+    // for it ("Claude"), an API one under incode's heading without "API" ("Z.ai", "Manthan"); none for the rest.
+    const heading = harness ? HARNESS_TITLE[harness] : choice.group ? shortHeading(choice.group) : undefined;
     const provider = heading ? { id: `incode-group:${heading.toLowerCase()}`, name: heading } : undefined;
     if (own.length === 0) {
       models.push({

@@ -131,7 +131,7 @@ describe("the list from the engine", () => {
       ["D:/older", undefined],
     ]);
     const lines = rows.map((r) => proxyWebLine(r));
-    expect(lines[0]).toMatch(/^Web research and fact-checks run on Claude Code/);
+    expect(lines[0]).toMatch(/^Web research and fact-checks run on Claude, /);
     expect(lines[1]).toBe("No installed agent can run the web research and fact-checks: only one that can be kept from reading files may.");
     expect(lines[2]).toBeNull();
     expect(lines[3]).toBeNull();

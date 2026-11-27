@@ -112,8 +112,8 @@ async function renderFooter(
 }
 
 async function openAccountPicker() {
-  await act(async () => button("Claude Code usage details").click());
-  await act(async () => button("Switch Claude Code account").click());
+  await act(async () => button("Claude usage details").click());
+  await act(async () => button("Switch Claude account").click());
 }
 
 describe("UsageFooter account per project", () => {

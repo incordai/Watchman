@@ -16,6 +16,7 @@ import omp from "../../../assets/providers/omp.svg";
 import opencode from "../../../assets/providers/opencode.svg";
 import pi from "../../../assets/providers/pi.svg";
 import antigravity from "../../../assets/providers/antigravity.svg";
+import api from "../../../assets/providers/api.svg";
 import type { HarnessId } from "../model/session";
 
 export const HARNESS_ICONS: Record<HarnessId, string> = {
@@ -35,6 +36,8 @@ export const HARNESS_ICONS: Record<HarnessId, string> = {
   // mark; Incode is a separate CLI agent and keeps its own. The same file the
   // app shows elsewhere (public/watchman.png), under the build's base path.
   local: `${import.meta.env.BASE_URL}watchman.png`,
+  // The API services asked directly (Chat only): a plain mark of our own, no service's logo.
+  api,
 };
 
 /** White marks that must follow `currentColor` so they stay visible in light mode. */
@@ -46,6 +49,7 @@ export const MONOCHROME_HARNESSES = new Set<HarnessId>([
   "fx",
   "hermes",
   "copilot",
+  "api",
 ]);
 
 function MonoIcon({

@@ -114,12 +114,12 @@ describe("UsageProviderChip", () => {
       ),
     );
 
-    await act(async () => button("Claude Code usage details").click());
+    await act(async () => button("Claude usage details").click());
     expect(document.querySelector(".size-9")).not.toBeNull();
-    await act(async () => button("Sign in to Claude Code").click());
+    await act(async () => button("Sign in to Claude").click());
 
     expect(onReconnect).toHaveBeenCalledOnce();
-    expect(document.body.textContent).toContain("Signed in to Claude Code");
+    expect(document.body.textContent).toContain("Signed in to Claude");
   });
 
   it("does not describe account-specific usage restrictions as login failures", () => {

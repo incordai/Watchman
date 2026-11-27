@@ -22,7 +22,7 @@ describe("the local model and Incode look like separate providers", () => {
     expect(iconSrc("incode")).toMatch(/incode/);
   });
 
-  it("names the local model's tab Local LLM", () => {
-    expect(HARNESS_TITLE.local).toBe("Local LLM");
+  it("names the local model's tab Local", () => {
+    expect(HARNESS_TITLE.local).toBe("Local");
   });
 });

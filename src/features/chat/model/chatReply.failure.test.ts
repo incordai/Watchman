@@ -44,9 +44,9 @@ describe("chatFailure", () => {
   // Fails if any other reason is left without a next step.
   it("gives every other reason a next step", () => {
     const failure = chatFailure("copilot", new Error("GitHub Copilot exited (2) before it answered: boom"));
-    expect(failure.title).toBe("GitHub Copilot couldn't answer");
+    expect(failure.title).toBe("Copilot couldn't answer");
     expect(failure.detail).toContain("exited (2) before it answered: boom");
-    expect(failure.detail).toContain("Check that GitHub Copilot is installed and signed in");
+    expect(failure.detail).toContain("Check that Copilot is installed and signed in");
   });
 
   // Fails if an empty reason leaves a blank card.

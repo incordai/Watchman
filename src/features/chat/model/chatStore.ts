@@ -80,8 +80,12 @@ export type Workspace = { id: string; name: string; createdAt: number; memoryId?
  * which binary each runs, is the sessions' own: `isHarnessAvailable` (`harness/core/availability.ts`) and the
  * `resolve*Binary` calls of `harness/core/child.ts`; Chat keeps no copy of either (the owner, 2026-11-20: "use the
  * same path we have in sessions").
+ *
+ * `api` is the API services whose key is saved (Z.ai, the Anthropic API, OpenRouter, Manthan), asked directly by the
+ * engine without Incode (the owner, 2026-11-27: "Incode is code, not chat; the API models can chat too";
+ * `harness/providers/api/apiText.ts`).
  */
-export const CHAT_HARNESSES = ["claude", "codex", "antigravity", "copilot", "local"] as const;
+export const CHAT_HARNESSES = ["claude", "codex", "antigravity", "copilot", "local", "api"] as const;
 export type ChatHarness = (typeof CHAT_HARNESSES)[number];
 
 export const isChatHarness = (value: unknown): value is ChatHarness =>

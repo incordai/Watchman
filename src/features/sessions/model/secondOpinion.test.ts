@@ -181,7 +181,7 @@ describe("buildSecondOpinionPrompt", () => {
       report: "Updated the usage chip.",
       files: ["src/chrome/UsageFooter.tsx"],
     });
-    expect(prompt).toContain("Claude Code");
+    expect(prompt).toContain("Claude");
     expect(prompt).toContain("fix the footer");
     expect(prompt).toContain("Updated the usage chip.");
     expect(prompt).toContain("- src/chrome/UsageFooter.tsx");

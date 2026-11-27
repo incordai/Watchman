@@ -70,10 +70,10 @@ export function refreshIncodeCatalog(): Promise<void> {
       if (models.length === 0) {
         reportError(
           CATALOG_ERROR,
-          "Incord Code offered no agents",
+          "Incode offered no agents",
           {
-            say: "Incord Code has no agent it can run yet. Check that Claude Code or Codex is installed and signed in, then try again.",
-            details: "incode answered, but listed no agent it can run. Check that Claude Code, Codex or agy is installed and signed in.",
+            say: "Incode has no agent it can run yet. Check that Claude or Codex is installed and signed in, then try again.",
+            details: "incode answered, but listed no agent it can run. Check that Claude, Codex or agy is installed and signed in.",
           },
         );
         return;
@@ -85,8 +85,8 @@ export function refreshIncodeCatalog(): Promise<void> {
     })
     .catch((error: unknown) => {
       // Nothing else would say why the picker stays empty.
-      reportError(CATALOG_ERROR, "Couldn't get Incord Code's agents", {
-        say: "Incord Code's agent list could not be loaded. Try again in a moment.",
+      reportError(CATALOG_ERROR, "Couldn't get Incode's agents", {
+        say: "Incode's agent list could not be loaded. Try again in a moment.",
         details: reasonText(error),
       });
     })
@@ -121,7 +121,7 @@ async function discoverIncodeAgents(): Promise<AgentModel[]> {
   watchChild(
     PROBE_ID,
     (line) => acp.pushLine(line),
-    () => acp.close(new Error("Incord Code catalog probe exited")),
+    () => acp.close(new Error("Incode catalog probe exited")),
   );
 
   try {
@@ -207,7 +207,7 @@ function withTimeout<T>(
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
       onTimeout();
-      reject(new Error("Incord Code agent discovery timed out"));
+      reject(new Error("Incode agent discovery timed out"));
     }, ms);
     void run().then(
       (value) => {

@@ -355,17 +355,22 @@ describe("model picker tabs", () => {
     expect(coerceModelPickerTab("favorites", available)).toBe("favorites");
   });
 
-  it("keeps Incord Mini's tab where the Chat window offers it, and nowhere else", () => {
+  it("keeps the chat-only tabs (Incord Mini, the API services) where the Chat window offers them, and nowhere else", () => {
     const chat = selectableHarnesses(CHAT_HARNESSES);
     const inChat = (id: HarnessId) => chat.includes(id);
     // SPEC CHANGED (owner 2026-11-20: the GitHub Copilot model must be in the chat's model choices as in sessions):
     // Copilot sits between Codex and Antigravity in the session order (`selectableHarnesses` follows HARNESSES).
-    expect(chat).toEqual(["claude", "codex", "copilot", "antigravity", "local"]);
+    // SPEC CHANGED (owner 2026-11-27: the API models can chat too): `api` follows `local`, chat-only the same way.
+    expect(chat).toEqual(["claude", "codex", "copilot", "antigravity", "local", "api"]);
     expect(coerceModelPickerTab("local", inChat)).toBe("local");
+    expect(coerceModelPickerTab("api", inChat)).toBe("api");
     expect(stepModelPickerTab("antigravity", 1, inChat)).toBe("local");
-    // A session's picker has no allow-list: every session provider, never the local model.
+    expect(stepModelPickerTab("local", 1, inChat)).toBe("api");
+    // A session's picker has no allow-list: every session provider, never a chat-only one.
     expect(selectableHarnesses()).not.toContain("local");
+    expect(selectableHarnesses()).not.toContain("api");
     expect(coerceModelPickerTab("local", (id) => selectableHarnesses().includes(id))).toBe("favorites");
+    expect(coerceModelPickerTab("api", (id) => selectableHarnesses().includes(id))).toBe("favorites");
     expect(selectableHarnesses(["claude", "local"])).toEqual(["claude", "local"]);
   });
 

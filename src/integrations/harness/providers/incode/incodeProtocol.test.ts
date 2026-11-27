@@ -131,12 +131,12 @@ describe("incode ACP protocol", () => {
     expect(models[1]).toMatchObject({
       name: "Opus 5.5",
       nativeId: "claude-code::claude-opus-5-5",
-      provider: { name: "Claude Code CLI" },
+      provider: { name: "Claude" },
       contextWindow: 1_000_000,
     });
-    // An incode that sends no headings: a CLI agent is titled by its own name, never "Codex CLI CLI".
-    expect(models[3].provider?.name).toBe("Codex CLI");
-    expect(models[0].provider?.name).toBe("Antigravity CLI");
+    // An incode that sends no headings: a CLI agent is titled by Watchman's main name for it, never "Codex CLI".
+    expect(models[3].provider?.name).toBe("Codex");
+    expect(models[0].provider?.name).toBe("Antigravity");
     expect(models[3].settings?.[0].id).toBe("role");
     // An incode without the model option keeps one entry per agent.
     expect(modelsFromIncodeSession(SESSION_NEW, cli as never).map((m) => m.id)).toEqual([
@@ -146,7 +146,8 @@ describe("incode ACP protocol", () => {
     ]);
   });
 
-  // The owner, 2026-11-26: Claude Code CLI, Codex CLI, Anthropic API, Z.ai API, OpenRouter API and Manthan as titles.
+  // The owner, 2026-11-26: each agent and API service as a title; 2026-11-27: by its main name only (Claude, Codex,
+  // Anthropic, Z.ai, OpenRouter, Manthan).
   it("lists each agent under the heading incode groups it in, API agents of one service together", () => {
     const grouped = {
       sessionId: "s",
@@ -167,9 +168,9 @@ describe("incode ACP protocol", () => {
     const cli = (harness: string) => (harness === "claude" ? [{ name: "Opus 5.5", launchId: "claude-opus-5-5" }] : []);
     const models = modelsFromIncodeSession(grouped, cli as never);
     expect(models.map((m) => [m.provider?.name, m.name])).toEqual([
-      ["Claude Code CLI", "Opus 5.5"],
-      ["Z.ai API", "zai · glm-5.3"],
-      ["Z.ai API", "zai-api · glm-5.3"],
+      ["Claude", "Opus 5.5"],
+      ["Z.ai", "zai · glm-5.3"],
+      ["Z.ai", "zai-api · glm-5.3"],
       ["Manthan", "incord · smart"],
     ]);
     expect(models[1].provider?.id).toBe(models[2].provider?.id);
@@ -190,10 +191,10 @@ describe("incode ACP protocol", () => {
         : [];
     const listed = modelsFromIncodeSession(grouped, cli as never, api);
     expect(listed.map((m) => [m.provider?.name, m.name, m.nativeId])).toEqual([
-      ["Claude Code CLI", "Opus 5.5", "claude-code::claude-opus-5-5"],
-      ["Z.ai API", "GLM-5.3", "zai::glm-5.3"],
+      ["Claude", "Opus 5.5", "claude-code::claude-opus-5-5"],
+      ["Z.ai", "GLM-5.3", "zai::glm-5.3"],
       ["Z.ai free models", "GLM-4.5 (free)", "zai::glm-4.5:free"],
-      ["Z.ai API", "zai-api · glm-5.3", "zai-api"],
+      ["Z.ai", "zai-api · glm-5.3", "zai-api"],
       ["Manthan", "incord · smart", "incord"],
     ]);
     expect(incodeAgentAndModel("zai::glm-5.3")).toEqual({ agent: "zai", model: "glm-5.3" });

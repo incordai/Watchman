@@ -85,19 +85,19 @@ describe("Settings › Agents › Job models", () => {
   it("has the orchestrator's tabs, a CLI not installed marked not available", async () => {
     await render();
     expect(tabs()).toEqual([
-      "Claude Code",
+      "Claude",
       "Codex (not available)",
       "Antigravity (not available)",
-      "GitHub Copilot (not available)",
-      "Incord Code (not available)",
-      "Local LLM (not available)",
+      "Copilot (not available)",
+      "Incode (not available)",
+      "Local (not available)",
       "Manthan",
     ]);
   });
 
   it("has a model AND an effort picker for each job on every tab, installed or not", async () => {
     await render();
-    for (const title of ["Claude Code", "Codex", "Antigravity", "GitHub Copilot", "Incord Code", "Local LLM"]) {
+    for (const title of ["Claude", "Codex", "Antigravity", "Copilot", "Incode", "Local"]) {
       await clickTab(title);
       const efforts = triggers().filter((label) => label.includes(`effort on ${title}:`));
       // The background jobs and the engine's titles, auditor and proxy: four jobs, each with its effort.
@@ -112,8 +112,8 @@ describe("Settings › Agents › Job models", () => {
 
   it("shows LOW by default on an installed CLI, and writes it to the engine for each job", async () => {
     await render();
-    expect(triggers()).toContain("Background jobs effort on Claude Code: Low");
-    expect(triggers()).toContain("Titles and prompt reader effort on Claude Code: Low");
+    expect(triggers()).toContain("Background jobs effort on Claude: Low");
+    expect(triggers()).toContain("Titles and prompt reader effort on Claude: Low");
     // The engine runs the model's own default when none is kept, so low is written once.
     expect(engine.state).toEqual({
       titles: { claude: { model: "", effort: "low" } },
@@ -125,7 +125,7 @@ describe("Settings › Agents › Job models", () => {
   it("keeps an effort the engine already holds, and saves a new one for the background jobs and the engine's", async () => {
     engine.state = { titles: { claude: { model: "haiku", effort: "high" } }, auditor: {}, proxy: {} };
     await render();
-    expect(triggers()).toContain("Titles and prompt reader effort on Claude Code: High");
+    expect(triggers()).toContain("Titles and prompt reader effort on Claude: High");
     expect(engine.state.titles.claude).toEqual({ model: "haiku", effort: "high" });
 
     const pick = async (trigger: string, option: string) => {
@@ -134,9 +134,9 @@ describe("Settings › Agents › Job models", () => {
       const choice = [...document.querySelectorAll<HTMLButtonElement>("[role=option]")].find((o) => o.textContent === option)!;
       await act(async () => choice.click());
     };
-    await pick("Background jobs effort on Claude Code", "Medium");
+    await pick("Background jobs effort on Claude", "Medium");
     expect(JSON.parse(localStorage.getItem("watchman.backgroundEfforts") ?? "{}")).toEqual({ claude: "medium" });
-    await pick("Proxy effort on Claude Code", "High");
+    await pick("Proxy effort on Claude", "High");
     expect(engine.state.proxy.claude).toEqual({ model: "", effort: "high" });
   });
 
@@ -145,18 +145,18 @@ describe("Settings › Agents › Job models", () => {
     setHarnessModels("local", [{ id: "local:incord-mini", nativeId: "incord-mini", name: "Incord Mini", harness: "local" }]);
     setHarnessModels("copilot", modelsFromCopilotIds(["gpt-6.2-sol"]));
     await render();
-    await clickTab("Local LLM");
-    expect(triggers()).toContain("Background jobs effort on Local LLM: Low (no thinking)");
-    const button = [...container.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.getAttribute("aria-label")?.startsWith("Background jobs effort on Local LLM"))!;
+    await clickTab("Local");
+    expect(triggers()).toContain("Background jobs effort on Local: Low (no thinking)");
+    const button = [...container.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.getAttribute("aria-label")?.startsWith("Background jobs effort on Local"))!;
     await act(async () => button.click());
     expect([...document.querySelectorAll("[role=option]")].map((o) => o.textContent)).toEqual([
       "High (more thinking)",
       "Medium (a little thinking)",
       "Low (no thinking)",
     ]);
-    await clickTab("GitHub Copilot");
+    await clickTab("Copilot");
     // Auto (no model chosen) takes no effort; a named Copilot model is picked below and takes its levels.
-    expect(triggers()).toContain("Background jobs effort on GitHub Copilot: No effort (Auto takes none)");
+    expect(triggers()).toContain("Background jobs effort on Copilot: No effort (Auto takes none)");
   });
 });
 
@@ -174,9 +174,9 @@ describe("a job row with no model pinned follows the model in use", () => {
     const none = { titles: {}, auditor: {}, proxy: {} };
     expect(followLabel("incode", "proxy", none, "incode", "zai::glm-5.3")).toBe("Follows you: GLM-5.3");
     expect(followLabel("claude", "proxy", none, "claude", "haiku")).toBe("Follows you: Haiku 5.5");
-    expect(followLabel("incode", "proxy", none, "claude", "haiku")).toBe("Follows you: Claude Code: Haiku 5.5");
+    expect(followLabel("incode", "proxy", none, "claude", "haiku")).toBe("Follows you: Claude: Haiku 5.5");
     const pinnedOnClaude = { ...none, proxy: { claude: { model: "opus", effort: "" } } };
-    expect(followLabel("incode", "proxy", pinnedOnClaude, "claude", "haiku")).toBe("Same as Claude Code: Opus 5.5");
+    expect(followLabel("incode", "proxy", pinnedOnClaude, "claude", "haiku")).toBe("Same as Claude: Opus 5.5");
     expect(followLabel("claude", "proxy", none, "codex", "gpt"), "not the active CLI: its own first model").toBe("Opus 5.5");
   });
 });

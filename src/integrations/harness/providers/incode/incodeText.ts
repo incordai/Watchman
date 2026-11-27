@@ -73,7 +73,7 @@ export async function runIncodeTextPrompt(input: TextPromptInput): Promise<strin
       const said = stderr.slice(-3).join(" ").trim();
       acp.close(
         new Error(
-          `Incord Code exited (${code ?? "no code"}) before answering${said ? `: ${said}` : "."}`,
+          `Incode exited (${code ?? "no code"}) before answering${said ? `: ${said}` : "."}`,
         ),
       );
     },
@@ -99,7 +99,7 @@ export async function runIncodeTextPrompt(input: TextPromptInput): Promise<strin
     );
     const created = await acp.request<unknown>("session/new", { cwd, mcpServers: [] });
     const sessionId = incodeSessionId(created);
-    if (!sessionId) throw new Error("Incord Code did not return a session id");
+    if (!sessionId) throw new Error("Incode did not return a session id");
 
     const agent = input.model?.trim().replace(/^incode:/, "");
     const changes = incodeConfigChanges(
@@ -119,10 +119,10 @@ export async function runIncodeTextPrompt(input: TextPromptInput): Promise<strin
       prompt: [{ type: "text", text: input.prompt }],
     });
     if (asRecord(result)?.stopReason === "cancelled") {
-      throw new Error("Incord Code stopped the reply.");
+      throw new Error("Incode stopped the reply.");
     }
     const text = output.trim();
-    if (!text) throw new Error("Incord Code returned an empty reply.");
+    if (!text) throw new Error("Incode returned an empty reply.");
     return text;
   };
 
@@ -130,7 +130,7 @@ export async function runIncodeTextPrompt(input: TextPromptInput): Promise<strin
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(
-      () => reject(new Error("Incord Code text generation timed out")),
+      () => reject(new Error("Incode text generation timed out")),
       input.timeoutMs ?? REQUEST_TIMEOUT_MS,
     );
   });

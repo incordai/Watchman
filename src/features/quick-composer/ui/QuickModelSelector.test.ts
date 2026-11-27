@@ -100,7 +100,7 @@ it("browses one provider at a time and selects a model without closing settings"
   act(() =>
     container
       .querySelector<HTMLButtonElement>(
-        '[role="tab"][aria-label="Grok Build"]',
+        '[role="tab"][aria-label="Grok"]',
       )!
       .click(),
   );

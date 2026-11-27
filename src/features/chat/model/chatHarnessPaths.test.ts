@@ -7,7 +7,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { CHAT_HARNESSES } from "./chatStore";
-import { HARNESSES, selectableHarnesses } from "../../sessions/model/session";
+import { CHAT_ONLY_HARNESSES, HARNESSES, selectableHarnesses } from "../../sessions/model/session";
 
 /*
  * THE CHAT PAGE USES THE SESSIONS' PATH (the owner, 2026-11-20: "why do you not use the same path we have in
@@ -32,14 +32,14 @@ describe("the model catalogue", () => {
   });
 
   // Fails if the chat names a provider the sessions do not know (a second catalogue drifting from the first).
-  it("has only providers a session has, besides Incord Mini", () => {
-    for (const id of CHAT_HARNESSES) expect(id === "local" || HARNESSES.includes(id)).toBe(true);
+  it("has only providers a session has, besides the chat-only ones (Incord Mini, the API services)", () => {
+    for (const id of CHAT_HARNESSES) expect(CHAT_ONLY_HARNESSES.includes(id) || HARNESSES.includes(id)).toBe(true);
   });
 
   // Fails if the chat's order differs from the session picker's.
   it("lists them in the sessions' order", () => {
     const sessionOrder = HARNESSES.filter((id) => (CHAT_HARNESSES as readonly string[]).includes(id));
-    expect(selectableHarnesses(CHAT_HARNESSES).filter((id) => id !== "local")).toEqual(sessionOrder);
+    expect(selectableHarnesses(CHAT_HARNESSES).filter((id) => !CHAT_ONLY_HARNESSES.includes(id))).toEqual(sessionOrder);
   });
 });
 

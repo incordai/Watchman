@@ -291,6 +291,12 @@ export const ENGINE_API = {
      * (engine `providers/incode/credits.rs`). Read by `providers/model/incordCredits.ts` for the footer.
      */
     apiCredits: "/v1/memory/agents/incode/credits",
+    /**
+     * POST `{agent, model, system?, messages: [{role, content}], max_tokens?}` → `{ text, model, usage: { input, output } }`:
+     * one chat reply from an API service, asked directly by the engine with the key it holds, without Incode (engine
+     * `providers/incode/chat.rs`). Called by `harness/providers/api/apiText.ts` for the Chat page.
+     */
+    apiChat: "/v1/memory/agents/incode/chat",
     audit: "/v1/memory/settings/audit",
     /** POST {folder}: run Insi on one project now (engine `guard/insi_runner.rs`). */
     insiRun: "/v1/memory/insi/run",

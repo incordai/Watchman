@@ -170,9 +170,9 @@ describe("the Agents page", () => {
     expect(tooltipOf(row("coverage-memory"))).toContain("OpenCode 2");
     expect(tooltipOf(row("coverage-memory"))).toContain("terminal tab");
     const cache = tooltipOf(row("coverage-cache"));
-    expect(cache).toContain("Claude Code: it reports the cache's lifetime each turn");
+    expect(cache).toContain("Claude: it reports the cache's lifetime each turn");
     expect(cache).toContain("Codex: 5 minutes, as its provider documents");
-    for (const name of ["Cursor", "OpenCode", "Antigravity", "Grok Build", "Pi", "Hermes Agent"]) expect(cache, name).toContain(name);
+    for (const name of ["Cursor", "OpenCode", "Antigravity", "Grok", "Pi", "Hermes"]) expect(cache, name).toContain(name);
   });
 
   // Fails if the cache guard's setting is not on this page, or a pick is not kept.

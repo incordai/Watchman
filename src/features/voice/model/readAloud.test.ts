@@ -59,7 +59,7 @@ describe("spoken notifications", () => {
   it("says an approval's main line in the notifications' own voice", async () => {
     await readApprovalAloud("claude", { title: "Run `npm test`" });
     expect(speak).toHaveBeenCalledWith(
-      "Claude Code is asking to: Run npm test.",
+      "Claude is asking to: Run npm test.",
       expect.objectContaining({ source: "engine", engineVoice: "bm_george" }),
     );
   });
@@ -72,7 +72,7 @@ describe("spoken notifications", () => {
     prefs.notifySpeak = false;
     await readApprovalAloud("claude", { title: "Run `npm test`" }, true);
     await readCardAloud({ token: "hands-free", title: "Merge mc/fix" });
-    expect(speak.mock.calls.map(([text]) => text)).toEqual(["Claude Code is asking to: Run npm test.", "Merge mc/fix."]);
+    expect(speak.mock.calls.map(([text]) => text)).toEqual(["Claude is asking to: Run npm test.", "Merge mc/fix."]);
     // In the reply voice (voice mode's own line), not the notifications' voice.
     expect(speak).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ engineVoice: "af_heart" }));
   });

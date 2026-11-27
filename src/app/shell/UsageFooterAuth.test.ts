@@ -161,13 +161,13 @@ describe("UsageFooter provider authentication", () => {
 
     expect(container.textContent).toContain("grok");
     expect(container.textContent).toContain("sign in");
-    act(() => button("Grok Build sign-in required").click());
+    act(() => button("Grok sign-in required").click());
 
     const dialog = document.querySelector('[role="dialog"]');
     expect(dialog?.textContent).toContain("Authentication required");
     expect(dialog?.querySelector(".size-9")).not.toBeNull();
 
-    act(() => button("Sign in to Grok Build").click());
+    act(() => button("Sign in to Grok").click());
     expect(auth.loginHarness).toHaveBeenCalledWith("grok");
     expect(dialog?.textContent).toContain("Waiting for browser…");
 
@@ -201,8 +201,8 @@ describe("UsageFooter provider authentication", () => {
       );
     });
 
-    act(() => button("Claude Code usage details").click());
-    act(() => button("Sign in to Claude Code").click());
+    act(() => button("Claude usage details").click());
+    act(() => button("Sign in to Claude").click());
     await vi.waitFor(() =>
       expect(auth.loginHarness).toHaveBeenCalledWith("claude"),
     );

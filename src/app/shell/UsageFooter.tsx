@@ -77,13 +77,13 @@ type TerminalControls = {
   projectTerminalOpen?: boolean;
 };
 
-/** An Incord Code session spends the usage of the CLI it runs on; say so. */
+/** An Incode session spends the usage of the CLI it runs on; say so. */
 function presentationFor(provider: RateLimitProvider, viaIncode: boolean, detail?: string) {
   if (!viaIncode && !detail) return undefined;
   return {
     harness: provider,
     label: HARNESS_TITLE[provider],
-    sourceLabel: [viaIncode ? "Used by this Incord Code session" : null, detail].filter(Boolean).join(" · "),
+    sourceLabel: [viaIncode ? "Used by this Incode session" : null, detail].filter(Boolean).join(" · "),
   };
 }
 

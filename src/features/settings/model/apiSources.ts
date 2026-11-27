@@ -50,7 +50,8 @@ export function readApiSources(value: unknown): ApiSource[] {
     const rec = entry && typeof entry === "object" ? (entry as Record<string, unknown>) : {};
     const key = typeof rec.name === "string" ? rec.name.trim() : "";
     if (rec.api !== true || !isApiSource(key)) return [];
-    const title = typeof rec.label === "string" && rec.label.trim() ? rec.label.trim() : key.slice(API_SOURCE_PREFIX.length);
+    // By its main name only ("Z.ai", not "Z.ai API"; `shortHeading`).
+    const title = shortHeading(typeof rec.label === "string" && rec.label.trim() ? rec.label.trim() : key.slice(API_SOURCE_PREFIX.length));
     const models = Array.isArray(rec.models)
       ? rec.models.flatMap((m) => {
           const model = m && typeof m === "object" ? (m as Record<string, unknown>) : {};
@@ -85,6 +86,16 @@ export function refreshApiSources(fetch: () => Promise<unknown> = () => engineJs
 /** The heading of the API source `key`, or its id when the engine has not listed it. */
 export function apiSourceTitle(key: string): string {
   return sources.find((s) => s.key === key)?.title ?? key.slice(API_SOURCE_PREFIX.length);
+}
+
+/**
+ * A service's or agent's heading by its main name only (the owner, 2026-11-27: "no long names"): a trailing "API" or
+ * "CLI" goes ("Z.ai API" is "Z.ai", "Codex CLI" is "Codex"); a heading that is nothing but that word stays. Pure.
+ */
+export function shortHeading(heading: string): string {
+  const trimmed = heading.trim();
+  const short = trimmed.replace(/\s+(api|cli)$/i, "").trim();
+  return short || trimmed;
 }
 
 /** Tests only. */

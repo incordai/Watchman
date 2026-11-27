@@ -35,16 +35,19 @@ export type HarnessId =
   | "hermes"
   | "antigravity"
   | "copilot"
-  | "local";
+  | "local"
+  | "api";
 
 /**
  * Providers that only answer one-shot chat replies, never a coding session:
- * the memory engine's own model on this PC (`providers/local/localText.ts`).
+ * the memory engine's own model on this PC (`providers/local/localText.ts`), and the API services whose key is saved
+ * (Z.ai, the Anthropic API, OpenRouter, Manthan), asked directly by the engine without Incode (`providers/api/apiText.ts`;
+ * the owner, 2026-11-27: "the API models can chat too, not Incode").
  * Kept out of `HARNESSES`, which every session, settings and CLI list walks;
  * a model picker offers one only where its page asks for it by name
  * (`ModelPicker.tsx` pickerHarnesses, the Chat window's `CHAT_HARNESSES`).
  */
-export const CHAT_ONLY_HARNESSES: readonly HarnessId[] = ["local"];
+export const CHAT_ONLY_HARNESSES: readonly HarnessId[] = ["local", "api"];
 
 export const HARNESSES: HarnessId[] = [
   "claude",
@@ -732,22 +735,29 @@ export const HARNESS_LABEL: Record<HarnessId, string> = {
   antigravity: "antigravity",
   copilot: "copilot",
   local: "local",
+  api: "api",
 };
 
+/**
+ * EVERY AGENT BY ITS MAIN NAME ONLY (the owner, 2026-11-27: "stop with the full name, just the main name: Copilot, Codex,
+ * Claude, Incode, Local"): what every picker, tab and row says. The API services carry their own short names in their
+ * headings (`settings/model/apiSources.ts` shortHeading).
+ */
 export const HARNESS_TITLE: Record<HarnessId, string> = {
-  claude: "Claude Code",
+  claude: "Claude",
   codex: "Codex",
-  incode: "Incord Code",
+  incode: "Incode",
   cursor: "Cursor",
-  grok: "Grok Build",
+  grok: "Grok",
   opencode: "OpenCode",
   pi: "Pi",
   omp: "omp",
   fx: "fx",
-  hermes: "Hermes Agent",
+  hermes: "Hermes",
   antigravity: "Antigravity",
-  copilot: "GitHub Copilot",
-  local: "Local LLM",
+  copilot: "Copilot",
+  local: "Local",
+  api: "API",
 };
 
 /** fx ACP rejects attachment prompt blocks. */

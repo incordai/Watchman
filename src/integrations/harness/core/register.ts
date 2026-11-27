@@ -16,6 +16,7 @@ import { ensureOmpRegistered } from "../providers/omp/ompAdapter";
 import { ensurePiRegistered } from "../providers/pi/piAdapter";
 import { ensureAntigravityRegistered } from "../providers/antigravity/antigravityAdapter";
 import { ensureLocalRegistered } from "../providers/local/localAdapter";
+import { ensureApiRegistered } from "../providers/api/apiAdapter";
 
 /** Register all known live harness adapters. Idempotent. */
 export function registerBuiltinHarnesses(): void {
@@ -32,4 +33,5 @@ export function registerBuiltinHarnesses(): void {
   ensureHermesRegistered();
   ensureAntigravityRegistered();
   ensureLocalRegistered();
+  ensureApiRegistered();
 }

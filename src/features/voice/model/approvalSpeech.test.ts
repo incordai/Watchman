@@ -37,11 +37,11 @@ describe("an approval's path", () => {
 
   it("is said whole as a notification", async () => {
     await readApprovalAloud("claude", { title: "Run `rm -rf /etc/app.conf`" });
-    expect(sayableText(said.notification[0]!)).toBe("Claude Code is asking to: Run rm etc app.conf.");
+    expect(sayableText(said.notification[0]!)).toBe("Claude is asking to: Run rm etc app.conf.");
   });
 
   it("is said whole in voice mode, with how to answer", async () => {
     await readApprovalAloud("claude", { title: "Write file", preview: { kind: "write", path: "/etc/hosts" } }, false, true);
-    expect(sayableText(said.queue[0]!)).toBe("Claude Code is asking to: Write file, on etc hosts. Say approve or deny.");
+    expect(sayableText(said.queue[0]!)).toBe("Claude is asking to: Write file, on etc hosts. Say approve or deny.");
   });
 });

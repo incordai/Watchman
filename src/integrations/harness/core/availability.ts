@@ -23,6 +23,7 @@ import {
 } from "./child";
 import { isLiveHarness } from "./registry";
 import { localModelAvailable } from "../providers/local/localText";
+import { apiChatAvailable } from "../providers/api/apiAdapter";
 import {
   emitHarnessAvailability,
   harnessAvailabilityProbedAt,
@@ -58,6 +59,9 @@ const PROBE_TTL_MS = 30_000;
 export function harnessUnavailableHint(id: HarnessId): string {
   if (id === "local") {
     return "Incord Mini isn't ready: the memory engine on this PC has no local model to run. Start Incord Memory, or update it.";
+  }
+  if (id === "api") {
+    return "No API service has a key saved: add one in Settings › Providers › API keys.";
   }
   const { name = id, install_command: command, install_url: url } = CLI[id] ?? {};
   const how = command ? ` (\`${command}\`)` : url ? ` (${url})` : "";
@@ -183,11 +187,13 @@ export function probeHarnessAvailability(
   // Incord Mini is the memory engine's own model, not a CLI on this PATH: the
   // engine says whether it can run it. Asked here so every picker knows — the
   // background jobs offered it, and their picker hid it as "not installed".
-  inflight = Promise.all([clis, localModelAvailable().catch(() => false)])
-    .then(([entries, local]) => {
+  // The API services likewise: the engine says which have a saved key and a model to chat with.
+  inflight = Promise.all([clis, localModelAvailable().catch(() => false), apiChatAvailable().catch(() => false)])
+    .then(([entries, local, api]) => {
       const next = {} as HarnessAvailability;
       for (const [id, ok] of entries) next[id] = ok;
       next.local = local;
+      next.api = api;
       setHarnessAvailability(next);
       emitHarnessAvailability();
     })

@@ -84,7 +84,7 @@ function chip(label: string): HTMLButtonElement {
   return found!;
 }
 
-it("an Incord Code session on Claude shows the default account's Claude usage", async () => {
+it("an Incode session on Claude shows the default account's Claude usage", async () => {
   // The project picked Work, but incode starts Claude with no account folder,
   // so the usage it spends is the default sign-in's.
   saveProviderAccount({ id: WORK, provider: "claude", label: "Work" });
@@ -93,7 +93,7 @@ it("an Incord Code session on Claude shows the default account's Claude usage", 
   setCachedRateLimits("claude", WORK, claudeAt(77));
 
   await renderFooter("incode", "incode:claude-code");
-  const button = chip("Incord Code usage details");
+  const button = chip("Incode usage details");
   expect(button.textContent).toContain("12%");
   expect(button.textContent).not.toContain("77%");
 
@@ -104,15 +104,15 @@ it("an Incord Code session on Claude shows the default account's Claude usage", 
 });
 
 // The owner, 2026-11-27: Incode's footer shows every CLI's limits together and the Incord API credits beside them.
-it("an Incord Code session shows the Incord credit balance beside the CLI limits", async () => {
+it("an Incode session shows the Incord credit balance beside the CLI limits", async () => {
   setCachedRateLimits("claude", DEFAULT_PROVIDER_ACCOUNT_ID, claudeAt(12));
   await refreshIncordCredits(async () => ({ has_key: true, balance_usd: 7.5 }));
 
   // One chip in the footer; its popup holds every CLI and the balances together (the owner, 2026-11-27).
   await renderFooter("incode", "incode:openrouter::free/m:free");
-  const one = chip("Incord Code usage details");
+  const one = chip("Incode usage details");
   expect(one.textContent).toContain("12%");
-  expect(container.querySelector('[aria-label="Claude Code usage details"]'), "no separate Claude chip").toBeNull();
+  expect(container.querySelector('[aria-label="Claude usage details"]'), "no separate Claude chip").toBeNull();
   await act(async () => one.click());
   expect(document.querySelector('[data-incode-cli="claude"]')?.textContent).toContain("12%");
   expect(document.querySelector("[data-incode-balances]")?.textContent).toContain("$7.50");

@@ -83,7 +83,7 @@ describe("HarnessUpdateNotice", () => {
     const notice = document.body.querySelector(
       '[aria-label="Harness updates"]',
     );
-    expect(notice?.textContent).toContain("Claude Code");
+    expect(notice?.textContent).toContain("Claude");
     expect(notice?.textContent).toContain("2.1.284 → 2.1.285");
 
     const update = Array.from(notice!.querySelectorAll("button")).find(

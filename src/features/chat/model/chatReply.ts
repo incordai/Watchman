@@ -232,7 +232,8 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
   turn.cwd = cwd;
   // Who looks things up (chatTools.ts): the agent with its own tools (Settings ›
   // Chat), or this machine's web reader, Research's searches and a plain reply's own (webTool.ts).
-  const agentTools = loadChatAgentTools();
+  // An API model has no tools of its own: Watchman's web reader looks things up for it (`providers/api/apiText.ts`).
+  const agentTools = loadChatAgentTools() && harness !== "api";
   const tools = chatToolPlan({
     agentTools,
     research: req.withResearch,
