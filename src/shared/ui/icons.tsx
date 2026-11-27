@@ -197,11 +197,19 @@ const UnfoldVerticalIcon: IconSvgElement = [
   ["path", { d: "M7 17L12 22L17 17", ...stroke, key: "5" }],
 ];
 
-/** Three W's across the 24-wide box, each drawn as one stroke, sitting on the icons' middle band. */
-const WwwIcon: IconSvgElement = [1, 8.75, 16.5].map((x, i) => [
-  "path",
-  { d: `M${x} 8L${x + 1.6} 16L${x + 3.25} 11L${x + 4.9} 16L${x + 6.5} 8`, ...stroke, key: String(i) },
-]) as IconSvgElement;
+/**
+ * The website: a globe with "www" across its middle (the owner, 2026-11-27: "the www goes in the globe, not www alone"):
+ * the globe's outline, a band line above and below, and three small W's between them, in the icons' own strokes.
+ */
+const WwwIcon: IconSvgElement = [
+  ["circle", { cx: "12", cy: "12", r: "10", ...stroke, key: "globe" }],
+  ["path", { d: "M4.6 7.4H19.4", ...stroke, key: "top" }],
+  ["path", { d: "M4.6 16.6H19.4", ...stroke, key: "bottom" }],
+  ...[4.7, 9.8, 14.9].map((x, i) => [
+    "path",
+    { d: `M${x} 9.9L${x + 1.1} 14.1L${x + 2.2} 11.4L${x + 3.3} 14.1L${x + 4.4} 9.9`, ...stroke, key: `w${i}` },
+  ]),
+] as IconSvgElement;
 
 export const AlertCircle = wrap(AlertCircleIcon, "AlertCircle");
 export const Moon = wrap(Moon02Icon, "Moon");
@@ -220,7 +228,7 @@ export const Database = wrap(Database01Icon, "Database");
 export const Github = wrap(GithubIcon, "Github");
 export const XLogo = wrap(NewTwitterIcon, "XLogo");
 export const Linkedin = wrap(Linkedin02Icon, "Linkedin");
-/** The website, as the letters "www" in the same strokes (the catalog has no www mark; its globes are circles). */
+/** The website: a globe with "www" across its middle, in the same strokes (the catalog has no such mark). */
 export const Www = wrap(WwwIcon, "Www");
 export const LogIn = wrap(Login01Icon, "LogIn");
 export const Plug = wrap(Plug01Icon, "Plug");
