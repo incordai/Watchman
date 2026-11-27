@@ -385,6 +385,8 @@ async function loadClips({ state, clips, pools, gestures, rotation, dance, apply
   }
   state.loading = false;
   if (state.pose.dancing && !dance.active()) {
+    // A dance asked for while she loaded: the poses picked meanwhile stop, as when a dance starts on a loaded stage.
+    rotation.stop();
     dance.start();
     return;
   }
@@ -708,6 +710,10 @@ function mountStage(
       } else {
         dance.stop();
         setExpression(state.face, "neutral");
+        // The dance's clip is still on screen (the owner, 2026-11-27: "stop" ended the music, not the dance): the pose is
+        // picked afresh, even for the role it had, which a running rotation keeps as it is (avatar.ts `setRole`); a gesture
+        // under way hands over to the pose when it ends.
+        rotation.stop();
         applyPose();
       }
     },
