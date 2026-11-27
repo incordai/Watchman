@@ -13,7 +13,10 @@ import type { EngineModelRow, EngineModelTable, ModelCorrection } from "../../or
  * sent. Rendered by `ui/ModelTableSettings.tsx`.
  */
 
-const AGENT_TITLE: Record<string, string> = { claude: "Claude", codex: "Codex", agy: "Antigravity", copilot: "Copilot" };
+const AGENT_TITLE: Record<string, string> = { claude: "Claude", codex: "Codex", agy: "Antigravity", antigravity: "Antigravity", copilot: "Copilot" };
+
+/** An agent's name as Settings shows it. */
+export const agentTitle = (agent: string) => AGENT_TITLE[agent] ?? agent;
 
 /** One row as the table shows it. */
 export type RowView = {
@@ -43,7 +46,7 @@ export function rowView(row: EngineModelRow): RowView {
   const sources = [said("index", row.index_source, row.index_date), said("price", row.price_source, row.price_date)].filter(Boolean);
   return {
     key: `${row.agent}/${row.model}`,
-    agent: AGENT_TITLE[row.agent] ?? row.agent,
+    agent: agentTitle(row.agent),
     model: row.spec ? `${row.model} (${row.spec})` : row.model,
     tier: row.tier || "no tier",
     index,

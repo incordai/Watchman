@@ -445,16 +445,12 @@ function SandboxSetting() {
   );
 }
 
-/** The model table the orchestrator prices every task from (the owner, 2026-11-23), with the owner's corrections. */
+/**
+ * The model table the orchestrator prices every task from (the owner, 2026-11-23), with the owner's corrections; its
+ * figures drawn as charts (2026-11-27), each in a card of its own (`ModelTableSettings.tsx`).
+ */
 function ModelTableSetting() {
-  return (
-    <Group
-      title="Model prices and scores"
-      description="Every task goes to the cheapest model that can do it, from any company. The engine keeps this table current from the benchmark and the agents' own model lists."
-    >
-      <ModelTableSettings />
-    </Group>
-  );
+  return <ModelTableSettings />;
 }
 
 /** Whether a second agent in a Git project starts in a worktree of its own. */
