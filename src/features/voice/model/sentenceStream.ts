@@ -23,6 +23,8 @@ const FENCE = /^\s*(?:```|~~~)/;
 /** A line whose start says it must be whole before it can be judged: a fence forming, a table row, a heading. */
 const WAIT_FOR_LINE = /^\s*(?:[`~]|\||#)/;
 const WHOLE_LINE = /^\s*(?:\||#)/;
+/** A list item: said at the end of its line, full stop or not. */
+const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s/;
 const SAYABLE = /[\p{L}\p{N}]/u;
 
 const count = (text: string, mark: string) => text.split(mark).length - 1;
@@ -50,6 +52,12 @@ export class SentenceStream {
   private said = false;
   /** The last sentence given out as it is heard: the same words are never given twice in a row. */
   private last = "";
+  /**
+   * Prose a line ended on before its sentence did (an agent wraps its lines: "Today is\na good day."): held and said
+   * with the rest of its sentence, never as half a sentence (the owner, 2026-11-27: "it says 'today is', stops, then
+   * says 'a good day'"). Said alone when a new block starts, the paragraph ends or the message does.
+   */
+  private carry = "";
 
   /**
    * A piece of raw markdown as words to say, or none: code and marks gone, emphasis
@@ -67,16 +75,46 @@ export class SentenceStream {
     return [words];
   }
 
-  /** A whole line's sentences. A table row or a heading is judged whole: its dots end nothing. */
-  private lineSentences(line: string): string[] {
-    if (WHOLE_LINE.test(line)) return this.spoken(line);
-    const out: string[] = [];
+  /**
+   * A whole line's finished sentences, and what is left after the last of them. A table row or a heading is judged
+   * whole: its dots end nothing.
+   */
+  private lineParts(line: string): { said: string[]; rest: string } {
+    if (WHOLE_LINE.test(line)) return { said: this.spoken(line), rest: "" };
+    const said: string[] = [];
     let rest = line;
     for (let end = nextEnd(rest); end >= 0; end = nextEnd(rest)) {
-      out.push(...this.spoken(rest.slice(0, end)));
+      said.push(...this.spoken(rest.slice(0, end)));
       rest = rest.slice(end).trimStart();
     }
-    return [...out, ...this.spoken(rest)];
+    return { said, rest };
+  }
+
+  /** A whole line's sentences, its unfinished end too: the line is the last of its block. */
+  private lineSentences(line: string): string[] {
+    const { said, rest } = this.lineParts(line);
+    return [...said, ...this.spoken(rest)];
+  }
+
+  /** The held prose said as it is, when nothing more will join it. */
+  private flushCarry(): string[] {
+    const held = this.carry;
+    this.carry = "";
+    return held.trim() ? this.spoken(held) : [];
+  }
+
+  /**
+   * One finished line of text outside code: the held prose joins it unless the line starts a block of its own; its
+   * finished sentences are said; its unfinished end is held when it is prose, said when the line is a list item.
+   */
+  private takeLine(line: string): string[] {
+    const out = this.carry && (LIST_ITEM.test(line) || WAIT_FOR_LINE.test(line)) ? this.flushCarry() : [];
+    const joined = this.carry ? `${this.carry} ${line.trimStart()}` : line;
+    this.carry = "";
+    if (WHOLE_LINE.test(joined) || LIST_ITEM.test(joined)) return [...out, ...this.lineSentences(joined)];
+    const { said, rest } = this.lineParts(joined);
+    this.carry = rest.trim() ? rest : "";
+    return [...out, ...said];
   }
 
   /** More of the text: the sentences it completed, in order. */
@@ -92,7 +130,8 @@ export class SentenceStream {
     this.buffer = "";
     const open = this.inFence || FENCE.test(rest);
     this.inFence = false;
-    const all = open ? out : [...out, ...this.lineSentences(rest)];
+    // What is held and what is left are the message's last words: said, unless they are code left open.
+    const all = open ? [...out, ...this.flushCarry()] : [...out, ...this.takeLine(rest), ...this.flushCarry()];
     // The next message is a new paragraph.
     this.said = false;
     return all;
@@ -105,15 +144,24 @@ export class SentenceStream {
       if (newline >= 0) {
         const line = this.buffer.slice(0, newline);
         this.buffer = this.buffer.slice(newline + 1);
-        if (FENCE.test(line)) this.inFence = !this.inFence;
-        else if (!line.trim()) this.said = false; // a new paragraph
-        else if (!this.inFence) out.push(...this.lineSentences(line));
+        if (FENCE.test(line)) {
+          out.push(...this.flushCarry());
+          this.inFence = !this.inFence;
+        } else if (!line.trim()) {
+          // A new paragraph: what was held ends with the old one.
+          out.push(...this.flushCarry());
+          this.said = false;
+        } else if (!this.inFence) out.push(...this.takeLine(line));
         continue;
       }
       if (this.inFence || WAIT_FOR_LINE.test(this.buffer)) return out;
+      // A line still arriving: its first sentence, with the prose held before it, once that sentence has ended.
+      if (this.carry && (LIST_ITEM.test(this.buffer) || !this.buffer.trim())) return out;
       const end = nextEnd(this.buffer);
       if (end < 0) return out;
-      out.push(...this.spoken(this.buffer.slice(0, end)));
+      const sentence = this.carry ? `${this.carry} ${this.buffer.slice(0, end).trimStart()}` : this.buffer.slice(0, end);
+      this.carry = "";
+      out.push(...this.spoken(sentence));
       this.buffer = this.buffer.slice(end).trimStart();
     }
   }

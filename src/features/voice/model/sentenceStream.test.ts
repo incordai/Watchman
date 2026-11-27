@@ -27,6 +27,28 @@ describe("SentenceStream", () => {
     expect(stream.endOfMessage()).toEqual(["Now I'll."]);
   });
 
+  // The owner, 2026-11-27: "it says 'today is', stops, then says 'a good day'". A line the agent wrapped mid-sentence is
+  // held and said with the rest of its sentence, however the text arrives. Fails if half a sentence is said at a line break.
+  it("never says half a sentence at a line the agent wrapped", () => {
+    for (const step of [1, 3, 7, 200]) {
+      expect(said("Today is\na good day. Let's\nbegin with the\nplan.", step)).toEqual(["Today is a good day.", "Let's begin with the plan."]);
+    }
+    const stream = new SentenceStream();
+    expect(stream.push("Today is\n")).toEqual([]);
+    expect(stream.push("a good day. Next")).toEqual(["Today is a good day."]);
+  });
+
+  // A list item, a heading or a new paragraph still ends what came before: an unfinished line is said, not held across it.
+  it("says a held line alone when a list, a heading or a new paragraph follows, and list items at their line's end", () => {
+    expect(said("Here is what I found\n- the cache is stale\n- the key expired\n")).toEqual([
+      "Here is what I found.",
+      "the cache is stale.",
+      "the key expired.",
+    ]);
+    expect(said("Almost done\n\nNext part starts here.")).toEqual(["Almost done.", "Next part starts here."]);
+    expect(said("A wrapped\nline with no end")).toEqual(["A wrapped line with no end."]);
+  });
+
   it("gives each sentence as soon as it exists, before the message ends", () => {
     const text = "First I read the file. Then I changed it. Last";
     const out = streamed(text);
