@@ -49,6 +49,8 @@ type LiveText = {
   chat: boolean;
   /** That set holds Watchman Whiteboard: its turns may draw (`buildTurnStartParams` drawing). */
   drawing: boolean;
+  /** Design Studio MCP server is mounted for this process. */
+  studio: boolean;
   collecting: boolean;
   output: string;
   closed: boolean;
@@ -138,6 +140,7 @@ export async function runCodexTextPrompt(input: {
   research?: boolean;
   /** A Chat page reply: Codex runs with the chat's MCP set alone (`chatServers.ts` codexChatOverrides). */
   explain?: boolean;
+  studio?: boolean;
   prompt: string;
   /** Images sent with the prompt (Chat: `chat/model/chatFiles.ts`). */
   attachments?: Attachment[];
@@ -253,12 +256,14 @@ async function ensureLive(input: {
   onThreadId?: (threadId: string) => void;
   research?: boolean;
   explain?: boolean;
+  studio?: boolean;
 }): Promise<LiveText> {
   const model = pickTextModel(input.model);
   const effort = pickTextEffort(model, input.modelSettings);
   const serviceTier = pickTextServiceTier(input.modelSettings);
   const research = input.research === true;
   const chat = input.explain === true;
+  const studio = input.studio === true;
   const requestedThreadId = input.threadId?.trim() || undefined;
   if (live && !live.closed) {
     if (
@@ -268,6 +273,7 @@ async function ensureLive(input: {
       live.serviceTier === serviceTier &&
       live.research === research &&
       live.chat === chat &&
+      live.studio === studio &&
       live.providerAccountId === input.providerAccountId &&
       (!requestedThreadId || live.threadId === requestedThreadId)
     ) {
@@ -275,7 +281,7 @@ async function ensureLive(input: {
       return live;
     }
     // Another account, or a chat's MCP set the process was not started with (or the other way): a new process.
-    if (live.providerAccountId !== input.providerAccountId || live.chat !== chat) {
+    if (live.providerAccountId !== input.providerAccountId || live.chat !== chat || live.studio !== studio) {
       await dropLive();
       const started = await startLive(
         input.cwd,
@@ -286,6 +292,7 @@ async function ensureLive(input: {
         requestedThreadId,
         research,
         chat,
+        studio,
       );
       input.onThreadId?.(started.threadId);
       return started;
@@ -312,6 +319,7 @@ async function ensureLive(input: {
     requestedThreadId,
     research,
     chat,
+    studio,
   );
   input.onThreadId?.(started.threadId);
   return started;
@@ -328,10 +336,11 @@ export async function codexChatArgs(
   cwd: string,
   account: { provider: "codex"; id: string },
   research: boolean,
+  studio = false,
 ): Promise<{ args: string[]; board: boolean }> {
   try {
     const found = await chatCodexServers(path, cwd, account);
-    const set = codexChatOverrides(found, chatHttpServers(research, loadMcpSources()));
+    const set = codexChatOverrides(found, chatHttpServers(research, loadMcpSources(), studio));
     appLog("chat.codex_mcp", `servers=${set.servers.join(",")}${found.board ? "" : " board=none"}`);
     if (set.unswitchable.length) appLog("chat.codex_mcp_unswitchable", set.unswitchable.join(","));
     return { args: set.args, board: found.board };
@@ -350,11 +359,12 @@ async function startLive(
   requestedThreadId?: string,
   research = false,
   chat = false,
+  studio = false,
 ): Promise<LiveText> {
   await dropLive();
   const { path } = await resolveCodexBinary();
   const account = { provider: "codex" as const, id: providerAccountId ?? "default" };
-  const chatMcp = chat ? await codexChatArgs(path, cwd, account, research) : { args: [], board: false };
+  const chatMcp = chat ? await codexChatArgs(path, cwd, account, research, studio) : { args: [], board: false };
   const sessionRef: { session: LiveText | null } = { session: null };
   const rpc = new JsonRpcClient(
     TEXT_CHILD_ID,
@@ -380,6 +390,7 @@ async function startLive(
     research,
     chat,
     drawing: chatMcp.board,
+    studio,
     collecting: false,
     output: "",
     closed: false,

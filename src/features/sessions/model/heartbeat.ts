@@ -287,6 +287,15 @@ export function isHeartbeatLive(session: Pick<Session, "busy" | "blocks">, opene
   return false;
 }
 
+/** True when the session's latest orchestration card has not yet been approved to run (`planning`, `ready`, or `invalid`). */
+function awaitingPlanApproval(session: Pick<Session, "blocks">): boolean {
+  for (let index = session.blocks.length - 1; index >= 0; index -= 1) {
+    const status = session.blocks[index]?.orchestration?.status;
+    if (status) return status === "planning" || status === "ready" || status === "invalid";
+  }
+  return false;
+}
+
 /** A session the heartbeat may act on at all. */
 function watchable(session: Session): boolean {
   return (
@@ -294,6 +303,7 @@ function watchable(session: Session): boolean {
     !session.inboxAsk &&
     !session.orchestrationLeadId &&
     !session.worktreeRemoved &&
+    !awaitingPlanApproval(session) &&
     !ownerStopped(session.id)
   );
 }

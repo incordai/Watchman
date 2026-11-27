@@ -47,3 +47,25 @@ export const CHAT_WINDOW_SCOPE: ChatScope = {
   placeholder: "Message the assistant…",
   chatWindow: true,
 };
+
+export const DESIGN_STORE_KEY = "design";
+export const DESIGN_ID_PREFIX = "wdesign-";
+
+export const DESIGN_WINDOW_SCOPE: ChatScope = {
+  storeKey: DESIGN_STORE_KEY,
+  idPrefix: DESIGN_ID_PREFIX,
+  save: USER_CHAT,
+  recall: [USER_CHAT],
+  instructions:
+    "You are the user's Design Studio partner inside Watchman's Design page. " +
+    "You collaborate on visual creation across Image (Mascot, Create Image, Character, Influencer, Edit Image), " +
+    "Video (Cinematic, Marketing Ad, Viral Short), 3D (.glb models), and Audio (Song, Voiceover, Voice Clone, Translate, Transcribe). " +
+    "Help refine prompts, suggest lighting, lens, composition, camera motion, style tags, lyrics, or multi-shot continuity, " +
+    "and refer directly to the active studio mode, parameters, and generated assets provided in the studio context.",
+  errorKey: "design",
+  heading: "What shall we create?",
+  blurb:
+    "Generate images, mascots, characters, videos, 3D models, and audio — and iterate with your Design Studio assistant alongside every creation.",
+  placeholder: "Describe what to generate, or ask your studio assistant…",
+  chatWindow: true,
+};

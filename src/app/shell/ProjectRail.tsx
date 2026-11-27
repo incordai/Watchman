@@ -12,6 +12,7 @@ import {
   Brain,
   Globe,
   MessageSquare,
+  Palette,
   Folder,
   Sparkles,
 } from "../../shared/ui/icons";
@@ -116,6 +117,8 @@ type Props = {
   networkActive?: boolean;
   onOpenChat?: () => void;
   chatActive?: boolean;
+  onOpenDesign?: () => void;
+  designActive?: boolean;
   /** The agent, company or department whose chat is open, if any. */
   spaceSelection?: SpaceSelection | null;
   onOpenSpace?: (selection: SpaceSelection) => void;
@@ -279,7 +282,7 @@ function useMuteStatuses(projectPaths: string[]): Map<string, string | null> {
 
 /** Another page is open over the workspace, so no project shows as selected. */
 function anotherPageOpen(p: Props): boolean {
-  return [p.searchActive, p.inboxActive, p.notesActive, p.automationsActive, p.memoryActive, p.networkActive, p.chatActive].some(
+  return [p.searchActive, p.inboxActive, p.notesActive, p.automationsActive, p.memoryActive, p.networkActive, p.chatActive, p.designActive].some(
     Boolean,
   ) || (p.spaceSelection ?? null) !== null;
 }
@@ -305,6 +308,7 @@ function railMenuItems(p: Props, openInboxMenu: (x: number, y: number) => void):
     ...optional("Memory", Brain, p.onOpenMemory, p.memoryActive),
     ...optional("Network", Globe, p.onOpenNetwork, p.networkActive),
     ...optional("Chat", MessageSquare, p.onOpenChat, p.chatActive),
+    ...optional("Design", Palette, p.onOpenDesign, p.designActive),
   ];
 }
 

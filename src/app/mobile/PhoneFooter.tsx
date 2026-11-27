@@ -14,6 +14,7 @@ import {
   Inbox,
   MessageSquare,
   MoreHorizontal,
+  Palette,
   Plus,
   Search,
   Settings,
@@ -43,6 +44,7 @@ export function orbitColumns(count: number): number {
 export type PhoneSurface =
   | "workspace"
   | "chat"
+  | "design"
   | "inbox"
   | "automations"
   | "memory"
@@ -76,6 +78,7 @@ type Props = {
   onShowProjects: () => void;
   onNewSession: () => void;
   onOpenChat: () => void;
+  onOpenDesign?: () => void;
   onOpenInbox: () => void;
   onOpenAutomations: () => void;
   onShowFiles: () => void;
@@ -119,6 +122,9 @@ export function PhoneFooter(props: Props) {
         { entry: "footer:sessions", label: "Sessions", icon: MessageSquare, on: active === "workspace", run: props.onShowSessions },
         { entry: "footer:new-session", label: "New session", icon: Plus, on: false, run: props.onNewSession },
         { entry: "footer:chat", label: "Chat", icon: Sparkles, on: active === "chat", run: props.onOpenChat },
+        ...(props.onOpenDesign
+          ? [{ entry: "footer:design", label: "Design", icon: Palette, on: active === "design", run: props.onOpenDesign } satisfies Item]
+          : []),
         { entry: "footer:projects", label: "Projects", icon: Folder, on: false, run: props.onShowProjects },
       ],
     },

@@ -352,6 +352,7 @@ import type { InboxSessionPortal } from "../features/inbox/ui/InboxDiscussionPan
 import { MemoryView } from "../features/memory/ui/MemoryView";
 import { NetworkView } from "../features/network/ui/NetworkView";
 import { ChatView } from "../features/chat/ui/ChatView";
+import { DesignView } from "../features/design/ui/DesignView";
 import { KeptOpen } from "./shell/KeptOpen";
 import { MemoryPriming } from "../features/sessions/model/memoryPriming";
 import { SpacesView } from "../features/spaces/ui/SpacesView";
@@ -702,6 +703,7 @@ function Workspace({
   const [memoryViewOpen, setMemoryViewOpen] = useState(false);
   const [networkViewOpen, setNetworkViewOpen] = useState(false);
   const [chatViewOpen, setChatViewOpen] = useState(false);
+  const [designViewOpen, setDesignViewOpen] = useState(false);
   // The Chat page's own Watchman Browser tabs, shown beside the chat (`ChatBrowserPanel`).
   // A link clicked while the Chat page is shown opens here, not in a project's workspace
   // under it; the ref is the latest state for `openBrowserTab`, called from event handlers
@@ -765,6 +767,7 @@ function Workspace({
     memory: false,
     network: false,
     chat: false,
+    design: false,
     space: null as SpaceSelection | null,
   });
   const [updateNotice, setUpdateNotice] = useState(installedUpdate);
@@ -974,6 +977,8 @@ function Workspace({
   networkViewOpenRef.current = networkViewOpen;
   const chatViewOpenRef = useRef(chatViewOpen);
   chatViewOpenRef.current = chatViewOpen;
+  const designViewOpenRef = useRef(designViewOpen);
+  designViewOpenRef.current = designViewOpen;
   const spaceViewOpenRef = useRef(spaceSelection !== null);
   spaceViewOpenRef.current = spaceSelection !== null;
   const spaceSelectionRef = useRef(spaceSelection);
@@ -1538,6 +1543,7 @@ function Workspace({
             !memoryViewOpenRef.current &&
             !networkViewOpenRef.current &&
             !chatViewOpenRef.current &&
+            !designViewOpenRef.current &&
             !spaceViewOpenRef.current &&
             !settingsOpenRef.current
           ) {
@@ -2232,6 +2238,7 @@ function Workspace({
     setMemoryViewOpen(false);
     setNetworkViewOpen(false);
     setChatViewOpen(false);
+    setDesignViewOpen(false);
     setSpaceSelection(null);
     // The project the sidebar shows, not the last active session's or a
     // default's, which may be another project's (`newWorkspaceSession.ts`).
@@ -2260,6 +2267,7 @@ function Workspace({
       setMemoryViewOpen(false);
       setNetworkViewOpen(false);
       setChatViewOpen(false);
+      setDesignViewOpen(false);
       setSpaceSelection(null);
       const blank = sessionsRef.current.find(
         (session) => sameProjectPath(session.cwd, cwd) && isBlankSession(session),
@@ -2310,6 +2318,7 @@ function Workspace({
     setMemoryViewOpen,
     setNetworkViewOpen,
     setChatViewOpen,
+    setDesignViewOpen,
     setSpaceSelection,
   });
 
@@ -2556,6 +2565,7 @@ function Workspace({
       setMemoryViewOpen,
       setNetworkViewOpen,
       setChatViewOpen,
+      setDesignViewOpen,
       setSpaceSelection,
       setSettingsOpen,
       setFilePickerOpen,
@@ -2692,6 +2702,7 @@ function Workspace({
     memoryViewOpenRef,
     networkViewOpenRef,
     chatViewOpenRef,
+    designViewOpenRef,
     spaceViewOpenRef,
     settingsOpenRef,
     filePickerOpenRef,
@@ -2813,6 +2824,7 @@ function Workspace({
       setMemoryViewOpen,
       setNetworkViewOpen,
       setChatViewOpen,
+      setDesignViewOpen,
       setSpaceSelection,
     },
   });
@@ -2924,6 +2936,7 @@ function Workspace({
       setMemoryViewOpen,
       setNetworkViewOpen,
       setChatViewOpen,
+      setDesignViewOpen,
       setSpaceSelection,
     },
     setSidebarTab,
@@ -3141,6 +3154,7 @@ function Workspace({
       setMemoryViewOpen(false);
       setNetworkViewOpen(false);
       setChatViewOpen(false);
+      setDesignViewOpen(false);
       setSpaceSelection(null);
       onOpenApprovalSession(sessionId);
     },
@@ -3274,6 +3288,8 @@ function Workspace({
     onLeaveNetwork,
     onOpenChat,
     onLeaveChat,
+    onOpenDesign,
+    onLeaveDesign,
     onOpenSpace,
     onLeaveSpace,
     openSettings,
@@ -3317,6 +3333,7 @@ function Workspace({
     setMemoryViewOpen,
     setNetworkViewOpen,
     setChatViewOpen,
+    setDesignViewOpen,
     setSpaceSelection,
     setSettingsOpen,
     setSettingsSection,
@@ -3332,6 +3349,7 @@ function Workspace({
     memoryViewOpenRef,
     networkViewOpenRef,
     chatViewOpenRef,
+    designViewOpenRef,
     spaceSelectionRef,
   });
 
@@ -3359,6 +3377,8 @@ function Workspace({
       setNetworkViewOpen,
       chatViewOpen,
       setChatViewOpen,
+      designViewOpen,
+      setDesignViewOpen,
       spaceSelection,
       setSpaceSelection,
       onVisitBack,
@@ -3495,6 +3515,7 @@ function Workspace({
     memoryViewOpenRef,
     networkViewOpenRef,
     chatViewOpenRef,
+    designViewOpenRef,
     spaceViewOpenRef,
     settingsOpenRef,
     filePickerOpenRef,
@@ -3601,6 +3622,7 @@ function Workspace({
     memoryViewOpen ||
     networkViewOpen ||
     chatViewOpen ||
+    designViewOpen ||
     spaceViewOpen;
   const phone = isPhoneMode();
   // A phone has no width for the 48px rail; its footer menu takes that role.
@@ -3608,7 +3630,9 @@ function Workspace({
   /** The page a phone's footer marks as current. */
   const phoneSurface = chatViewOpen
     ? "chat"
-    : inboxViewOpen
+    : designViewOpen
+      ? "design"
+      : inboxViewOpen
       ? "inbox"
       : automationsViewOpen
         ? "automations"
@@ -3772,6 +3796,7 @@ function Workspace({
                 memoryViewOpen ||
                 networkViewOpen ||
                 chatViewOpen ||
+                designViewOpen ||
                 spaceViewOpen
               }
               canGoForward={tabVisitNav.canForward}
@@ -3815,6 +3840,7 @@ function Workspace({
               onOpenMemory={onOpenMemory}
               onOpenNetwork={onOpenNetwork}
               onOpenChat={onOpenChat}
+              onOpenDesign={onOpenDesign}
               onOpenBrowser={whereItWorks("workspace:browser", openBrowserDialog)}
               onNewAgentTerminal={whereItWorks("workspace:agent-terminal", openTerminalAgentDialog)}
               onGoToFile={onGoToFile}
@@ -3825,6 +3851,7 @@ function Workspace({
               memoryActive={memoryViewOpen}
               networkActive={networkViewOpen}
               chatActive={chatViewOpen}
+              designActive={designViewOpen}
               spaceSelection={spaceSelection}
               onOpenSpace={onOpenSpace}
               onManageCompanies={onManageCompanies}
@@ -3861,6 +3888,7 @@ function Workspace({
                   memoryViewOpen ||
                   networkViewOpen ||
                   chatViewOpen ||
+                  designViewOpen ||
                   spaceViewOpen
                     ? "hidden"
                     : "flex min-h-0 min-w-0 flex-1 flex-col"
@@ -3874,6 +3902,7 @@ function Workspace({
                   memoryViewOpen ||
                   networkViewOpen ||
                   chatViewOpen ||
+                  designViewOpen ||
                   spaceViewOpen
                 }
                 inert={
@@ -3885,6 +3914,7 @@ function Workspace({
                   memoryViewOpen ||
                   networkViewOpen ||
                   chatViewOpen ||
+                  designViewOpen ||
                   spaceViewOpen ||
                   undefined
                 }
@@ -4025,6 +4055,7 @@ function Workspace({
                         !memoryViewOpen &&
                         !networkViewOpen &&
                         !chatViewOpen &&
+                        !designViewOpen &&
                         !spaceViewOpen &&
                         activeLinkedWorkItemPanel?.sessionId === panel.sessionId
                       }
@@ -4164,6 +4195,21 @@ function Workspace({
                   }}
                 />
               </KeptOpen>
+              <KeptOpen name="design" open={designViewOpen}>
+                <DesignView
+                  besideRail={!phone && (projectRailOpen || compactProjectRail)}
+                  compactRail={compactRailActive}
+                  cwd={projectCwd}
+                  onClose={onLeaveDesign}
+                  onToggleSidebar={onToggleSidebar}
+                  onOpenProvidersSettings={() => openSettings("providers")}
+                  titleActions={{
+                    onOpenNotes: notesEnabled ? onOpenNotes : undefined,
+                    onOpenBrowser: whereItWorks("workspace:browser", openBrowserDialog),
+                    onSearch: whereItWorks("footer:search", onOpenSearch),
+                  }}
+                />
+              </KeptOpen>
               <KeptOpen name="space" open={spaceSelection !== null}>
                 {keptSpace ? (
                   <SpacesView
@@ -4251,6 +4297,7 @@ function Workspace({
               memoryViewOpen ||
               networkViewOpen ||
               chatViewOpen ||
+              designViewOpen ||
               spaceViewOpen ||
               settingsOpen
                 ? {}
@@ -4287,6 +4334,7 @@ function Workspace({
                 onNew();
               }}
               onOpenChat={onOpenChat}
+              onOpenDesign={onOpenDesign}
               onOpenInbox={onOpenInbox}
               onOpenAutomations={onOpenAutomations}
               onShowFiles={() => showWorkspaceDrawer("files")}

@@ -151,6 +151,7 @@ export type HistorySessionActionsInput = {
   memoryViewOpenRef: Flag;
   networkViewOpenRef: Flag;
   chatViewOpenRef: Flag;
+  designViewOpenRef?: Flag;
   spaceViewOpenRef: Flag;
   settingsOpenRef: Flag;
   filePickerOpenRef: Flag;
@@ -195,6 +196,7 @@ export function useHistorySessionActions(input: HistorySessionActionsInput) {
     memoryViewOpenRef,
     networkViewOpenRef,
     chatViewOpenRef,
+    designViewOpenRef,
     spaceViewOpenRef,
     settingsOpenRef,
     filePickerOpenRef,
@@ -472,6 +474,7 @@ export function useHistorySessionActions(input: HistorySessionActionsInput) {
             memoryViewOpenRef.current ||
             networkViewOpenRef.current ||
             chatViewOpenRef.current ||
+            Boolean(designViewOpenRef?.current) ||
             spaceViewOpenRef.current ||
             settingsOpenRef.current ||
             filePickerOpenRef.current ||

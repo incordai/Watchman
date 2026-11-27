@@ -51,6 +51,7 @@ export type InboxCardsInput = {
   setMemoryViewOpen: SetFlag;
   setNetworkViewOpen: SetFlag;
   setChatViewOpen: SetFlag;
+  setDesignViewOpen?: SetFlag;
   setSpaceSelection: Dispatch<SetStateAction<SpaceSelection | null>>;
 };
 
@@ -72,6 +73,7 @@ export function useInboxCards(input: InboxCardsInput) {
     setMemoryViewOpen,
     setNetworkViewOpen,
     setChatViewOpen,
+    setDesignViewOpen,
     setSpaceSelection,
   } = input;
 
@@ -84,6 +86,7 @@ export function useInboxCards(input: InboxCardsInput) {
         setMemoryViewOpen(false);
         setNetworkViewOpen(false);
         setChatViewOpen(false);
+        setDesignViewOpen?.(false);
         setSpaceSelection(null);
         const cwd =
           item.projectPath || active?.cwd || sessionDefaults?.cwd || projectCwd;
@@ -127,6 +130,7 @@ export function useInboxCards(input: InboxCardsInput) {
       setMemoryViewOpen(false);
       setNetworkViewOpen(false);
       setChatViewOpen(false);
+      setDesignViewOpen?.(false);
       setSpaceSelection(null);
       const cwd =
         (card.sourceCwd && looksLikeProject(card.sourceCwd)

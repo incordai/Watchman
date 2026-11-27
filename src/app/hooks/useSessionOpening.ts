@@ -127,6 +127,7 @@ export type SessionOpeningInput = {
     setMemoryViewOpen: SetFlag;
     setNetworkViewOpen: SetFlag;
     setChatViewOpen: SetFlag;
+    setDesignViewOpen?: SetFlag;
     setSpaceSelection: Dispatch<SetStateAction<SpaceSelection | null>>;
     setSettingsOpen: SetFlag;
     setFilePickerOpen: SetFlag;
@@ -173,6 +174,7 @@ export function useSessionOpening(input: SessionOpeningInput) {
       setMemoryViewOpen,
       setNetworkViewOpen,
       setChatViewOpen,
+      setDesignViewOpen,
       setSpaceSelection,
       setSettingsOpen,
       setFilePickerOpen,
@@ -645,6 +647,7 @@ export function useSessionOpening(input: SessionOpeningInput) {
       setMemoryViewOpen(false);
       setNetworkViewOpen(false);
       setChatViewOpen(false);
+      setDesignViewOpen?.(false);
       setSpaceSelection(null);
       setSettingsOpen(false);
       setFilePickerOpen(false);

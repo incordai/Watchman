@@ -301,6 +301,17 @@ describe("who the heartbeat leaves alone", () => {
       session(blocks, { providerSessionId: undefined }),
       // Left to the usage-limit resume: a send would fail again and clear the limit it waits on.
       session(blocks, { usageLimit: { resetsAt: NOW + 3_600_000, resumeAtReset: true } }),
+      // Unapproved or failed orchestration proposals stay read-only until the owner confirms or retries.
+      session([
+        user(),
+        {
+          id: "plan-invalid",
+          role: "plan",
+          text: "",
+          orchestration: { status: "invalid", error: "Incord Code ended the turn (max_tokens)." } as Block["orchestration"],
+        },
+        job("j1", "completed"),
+      ]),
     ];
     expect(await heartbeatBeat(newBeatMemory(), sessions, facts())).toEqual([]);
   });

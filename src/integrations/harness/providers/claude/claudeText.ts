@@ -102,6 +102,8 @@ export type ChatBoardServer = Extract<ClaudeMcpServer, { type: "stdio" }>;
 
 /** The board's tools as Claude names them (its server is `whiteboard` in every agent, Inmem providers::whiteboard). */
 const BOARD_TOOLS = "mcp__whiteboard__*";
+/** Design Studio media tools (`studio` HTTP MCP server on the local engine). */
+const STUDIO_TOOLS = "mcp__studio__*";
 
 /**
  * The board for a Chat page reply: this install's board as the engine wired it into Claude, or null when there is
@@ -187,9 +189,12 @@ export function textSettings(
   explain = false,
   /** With `explain` (a Chat page reply): Watchman Whiteboard's server, its tools pre-approved (`chatBoardServer`). */
   board: ChatBoardServer | null = null,
+  /** A Design page reply: mounts the Studio MCP server and pre-approves `mcp__studio__*`. */
+  studio = false,
 ): TextSettings {
   const withExplain = explain && !noTools;
   const withBoard = withExplain ? board : null;
+  const withStudio = studio && !noTools;
   const news = research ? newsSourceTools(sources) : { servers: {}, allowed: [] };
   const effort = modelSettings?.effort?.trim() || undefined;
   const context = modelSettings?.context?.trim() || undefined;
@@ -201,7 +206,7 @@ export function textSettings(
   if (fast) settings.fastMode = true;
   if (isClaudeUltracodeEffort(effort)) settings.ultracode = true;
   const base = textTools(research, readFiles, readOnly, noTools, news);
-  const tools = withBoard ? drawingTools(base) : base;
+  const tools = withBoard || withStudio ? drawingTools(base) : base;
   return {
     key: JSON.stringify({
       effort,
@@ -215,21 +220,28 @@ export function textSettings(
       news: news.servers,
       explain: withExplain,
       board: withBoard,
+      studio: withStudio,
     }),
     launchModel: resolveClaudeApiModelId(model, context),
     effort: normalizeClaudeCliEffort(effort, model),
     promptEffort: effort,
     settings,
     ...tools,
-    // The engine's memory server with its explain tool alone pre-approved, and Watchman Whiteboard (the owner,
-    // 2026-11-17: the board on the Chat page too) with its tools: the chat process has no other.
-    ...(withExplain
+    // The engine's memory server with its explain tool alone pre-approved, Watchman Whiteboard, and on the Design
+    // page the Studio MCP server (`mcp__studio__*`).
+    ...(withExplain || withStudio
       ? {
-          allowedTools: [...(tools.allowedTools ?? []), EXPLAIN_TOOL, ...(withBoard ? [BOARD_TOOLS] : [])],
+          allowedTools: [
+            ...(tools.allowedTools ?? []),
+            ...(withExplain ? [EXPLAIN_TOOL] : []),
+            ...(withBoard ? [BOARD_TOOLS] : []),
+            ...(withStudio ? [STUDIO_TOOLS] : []),
+          ],
           mcpServers: {
             ...tools.mcpServers,
-            memory: { type: "http" as const, url: `${MEMORY_ENGINE_ORIGIN}${ENGINE_API.account.mcp}` },
+            ...(withExplain ? { memory: { type: "http" as const, url: `${MEMORY_ENGINE_ORIGIN}${ENGINE_API.account.mcp}` } } : {}),
             ...(withBoard ? { whiteboard: withBoard } : {}),
+            ...(withStudio ? { studio: { type: "http" as const, url: `${MEMORY_ENGINE_ORIGIN}${ENGINE_API.studio.mcp}` } } : {}),
           },
         }
       : {}),
@@ -364,6 +376,7 @@ export async function runClaudeTextPrompt(input: {
   noTools?: boolean;
   /** A Chat page reply, which may explain with the engine's `explain` tool. */
   explain?: boolean;
+  studio?: boolean;
   prompt: string;
   /** Images sent with the prompt (Chat: `chat/model/chatFiles.ts`). */
   attachments?: Attachment[];
@@ -389,6 +402,7 @@ async function promptOnLive(input: {
   readFiles?: boolean;
   noTools?: boolean;
   explain?: boolean;
+  studio?: boolean;
   prompt: string;
   attachments?: Attachment[];
   timeoutMs?: number;
@@ -409,6 +423,7 @@ async function promptOnLive(input: {
     input.readFiles,
     input.explain,
     board,
+    input.studio,
   );
   const session = await ensureLive(
     input.cwd,

@@ -68,7 +68,7 @@ function projectPathBusy(
 
 /** Another page is open over the workspace, or Settings: the sidebar steps aside for it. */
 function anotherPageOpen(p: Props): boolean {
-  const pages = [p.searchActive, p.inboxActive, p.notesActive, p.automationsActive, p.memoryActive, p.networkActive, p.chatActive];
+  const pages = [p.searchActive, p.inboxActive, p.notesActive, p.automationsActive, p.memoryActive, p.networkActive, p.chatActive, p.designActive];
   return pages.some(Boolean) || Boolean(p.spaceSelection) || Boolean(p.settingsOpen);
 }
 
@@ -329,6 +329,7 @@ function ProjectPickerSlot({ p, onSelectProject }: { p: Props; onSelectProject: 
       onOpenMemory={p.onOpenMemory}
       onOpenNetwork={p.onOpenNetwork}
       onOpenChat={p.onOpenChat}
+      onOpenDesign={p.onOpenDesign}
       searchActive={p.searchActive ?? false}
       inboxActive={p.inboxActive ?? false}
       notesActive={p.notesActive ?? false}
@@ -336,6 +337,7 @@ function ProjectPickerSlot({ p, onSelectProject }: { p: Props; onSelectProject: 
       memoryActive={p.memoryActive ?? false}
       networkActive={p.networkActive ?? false}
       chatActive={p.chatActive ?? false}
+      designActive={p.designActive ?? false}
       inboxUnseen={p.inboxUnseen ?? false}
       phoneMenus={phoneMenus(p)}
     />
@@ -564,6 +566,8 @@ function CompactRailSlot({ p }: { p: Props }) {
       networkActive={p.networkActive ?? false}
       onOpenChat={p.onOpenChat}
       chatActive={p.chatActive ?? false}
+      onOpenDesign={p.onOpenDesign}
+      designActive={p.designActive ?? false}
       onOpenSettings={p.onOpenSettings}
       onTogglePanel={p.onToggleProjectRail}
       onLeaveActive={p.onGoBack}
@@ -613,6 +617,8 @@ function ProjectRailSlot({
       networkActive={p.networkActive ?? false}
       onOpenChat={p.onOpenChat}
       chatActive={p.chatActive ?? false}
+      onOpenDesign={p.onOpenDesign}
+      designActive={p.designActive ?? false}
       spaceSelection={p.spaceSelection ?? null}
       onOpenSpace={p.onOpenSpace}
       onManageCompanies={p.onManageCompanies}

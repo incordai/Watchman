@@ -61,6 +61,7 @@ export type SessionLaunchInput = {
     setMemoryViewOpen: SetFlag;
     setNetworkViewOpen: SetFlag;
     setChatViewOpen: SetFlag;
+    setDesignViewOpen?: SetFlag;
     setSpaceSelection: Dispatch<SetStateAction<SpaceSelection | null>>;
   };
   setSidebarTab: (tab: SidebarTabId, project?: string) => void;
@@ -81,6 +82,7 @@ function revealSessions(views: SessionLaunchInput["views"], setSidebarTab: Sessi
   views.setMemoryViewOpen(false);
   views.setNetworkViewOpen(false);
   views.setChatViewOpen(false);
+  views.setDesignViewOpen?.(false);
   views.setSpaceSelection(null);
   setSidebarTab("sessions", cwd);
 }

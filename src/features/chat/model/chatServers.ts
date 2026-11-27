@@ -20,9 +20,10 @@ import { mcpServerName, type McpSource } from "../../plugins/model/mcpSources";
 /** The board's server name in every agent (the engine's providers::whiteboard NAME). */
 export const CHAT_BOARD_SERVER = "whiteboard";
 
-/** The address servers of a Chat page reply, by name: the engine's memory, and with research the enabled news sources. */
-export function chatHttpServers(research: boolean, sources: readonly McpSource[]): Record<string, string> {
+/** The address servers of a Chat page reply, by name: the engine's memory, optional studio MCP, and with research the enabled news sources. */
+export function chatHttpServers(research: boolean, sources: readonly McpSource[], studio = false): Record<string, string> {
   const servers: Record<string, string> = { memory: `${MEMORY_ENGINE_ORIGIN}${ENGINE_API.account.mcp}` };
+  if (studio) servers.studio = `${MEMORY_ENGINE_ORIGIN}${ENGINE_API.studio.mcp}`;
   if (!research) return servers;
   for (const source of sources) {
     const name = mcpServerName(source.id);

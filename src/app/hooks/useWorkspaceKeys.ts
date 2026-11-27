@@ -100,6 +100,7 @@ export type WorkspaceKeysInput = {
   memoryViewOpenRef: Flag;
   networkViewOpenRef: Flag;
   chatViewOpenRef: Flag;
+  designViewOpenRef?: Flag;
   spaceViewOpenRef: Flag;
   settingsOpenRef: Flag;
   filePickerOpenRef: Flag;
@@ -117,6 +118,7 @@ export function useWorkspaceKeys(input: WorkspaceKeysInput): void {
     memoryViewOpenRef,
     networkViewOpenRef,
     chatViewOpenRef,
+    designViewOpenRef,
     spaceViewOpenRef,
     settingsOpenRef,
     filePickerOpenRef,
@@ -208,6 +210,7 @@ export function useWorkspaceKeys(input: WorkspaceKeysInput): void {
             memoryViewOpenRef.current ||
             networkViewOpenRef.current ||
             chatViewOpenRef.current ||
+            Boolean(designViewOpenRef?.current) ||
             spaceViewOpenRef.current ||
             settingsOpenRef.current ||
             filePickerOpenRef.current ||
@@ -299,6 +302,7 @@ export function useWorkspaceKeys(input: WorkspaceKeysInput): void {
         !memoryViewOpenRef.current &&
         !networkViewOpenRef.current &&
         !chatViewOpenRef.current &&
+        !designViewOpenRef?.current &&
         !spaceViewOpenRef.current &&
         !(
           e.target instanceof Element &&

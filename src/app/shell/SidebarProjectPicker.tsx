@@ -8,6 +8,7 @@ import {
   Globe,
   Inbox,
   MessageSquare,
+  Palette,
   Plus,
   Search,
   StickyNote,
@@ -73,6 +74,7 @@ export type SidebarProjectPickerProps = {
   onOpenMemory?: () => void;
   onOpenNetwork?: () => void;
   onOpenChat?: () => void;
+  onOpenDesign?: () => void;
   searchActive?: boolean;
   inboxActive?: boolean;
   notesActive?: boolean;
@@ -80,6 +82,7 @@ export type SidebarProjectPickerProps = {
   memoryActive?: boolean;
   networkActive?: boolean;
   chatActive?: boolean;
+  designActive?: boolean;
   inboxUnseen?: boolean;
 };
 
@@ -91,6 +94,7 @@ function pageButtons(p: SidebarProjectPickerProps) {
     { label: "Memory", icon: Brain, open: p.onOpenMemory, active: p.memoryActive ?? false },
     { label: "Network", icon: Globe, open: p.onOpenNetwork, active: p.networkActive ?? false },
     { label: "Chat", icon: MessageSquare, open: p.onOpenChat, active: p.chatActive ?? false },
+    { label: "Design", icon: Palette, open: p.onOpenDesign, active: p.designActive ?? false },
   ].flatMap((page) => (page.open ? [{ ...page, open: page.open }] : []));
 }
 

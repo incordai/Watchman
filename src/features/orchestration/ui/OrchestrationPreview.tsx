@@ -666,7 +666,7 @@ export function OrchestrationPreview({
           {proposal.explanation}
         </p>
       )}
-      {!planning && !!proposal.ratingChanges?.length && (
+      {!planning && proposal.status !== "invalid" && !!proposal.ratingChanges?.length && (
         // The benchmark scores and prices that changed since the last plan (the owner, 2026-11-23: the card says which).
         <div className="px-3 pb-2.5 text-[11.5px] leading-5 text-content/55" data-orchestration-rating-changes>
           <span className="font-medium text-content/70">Changed since the last plan</span>

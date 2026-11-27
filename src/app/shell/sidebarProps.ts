@@ -131,6 +131,7 @@ export type SidebarProps = {
   onOpenMemory?: () => void;
   onOpenNetwork?: () => void;
   onOpenChat?: () => void;
+  onOpenDesign?: () => void;
   /** Passed to the project rail's icon row (`ProjectRail.tsx`). */
   onOpenBrowser?: () => void;
   onNewAgentTerminal?: () => void;
@@ -142,6 +143,7 @@ export type SidebarProps = {
   memoryActive?: boolean;
   networkActive?: boolean;
   chatActive?: boolean;
+  designActive?: boolean;
   /** The agent, company or department whose chat is open, if any. */
   spaceSelection?: SpaceSelection | null;
   onOpenSpace?: (selection: SpaceSelection) => void;

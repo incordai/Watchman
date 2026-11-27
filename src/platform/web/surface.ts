@@ -43,6 +43,7 @@ export const PHONE_ENTRIES = {
   "footer:sessions": { phone: true, reason: "sessions.list / getTail are carried." },
   "footer:new-session": { phone: true, reason: "agents.spawn runs the agent on the desktop." },
   "footer:chat": { phone: true, reason: "Chat runs its agent on the desktop (chat.workspaceDir, agents.*)." },
+  "footer:design": { phone: true, reason: "Design Studio runs through the desktop's memory engine and chat agent." },
   "footer:projects": { phone: true, reason: "projects.list is carried." },
   "footer:inbox": { phone: true, reason: "GitHub work items, threads and PR checks are carried." },
   "footer:automations": {

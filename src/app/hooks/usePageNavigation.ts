@@ -6,6 +6,7 @@
 import {
   startTransition,
   useCallback,
+  useRef,
   useState,
   type Dispatch,
   type MutableRefObject,
@@ -69,6 +70,7 @@ export type SettingsReturnView = {
   memory: boolean;
   network: boolean;
   chat: boolean;
+  design?: boolean;
   space: SpaceSelection | null;
 };
 
@@ -104,6 +106,7 @@ export type PageNavigationInput = {
   setMemoryViewOpen: SetFlag;
   setNetworkViewOpen: SetFlag;
   setChatViewOpen: SetFlag;
+  setDesignViewOpen?: SetFlag;
   setSpaceSelection: Dispatch<SetStateAction<SpaceSelection | null>>;
   setSettingsOpen: SetFlag;
   setSettingsSection: Dispatch<SetStateAction<SettingsSectionId>>;
@@ -119,6 +122,7 @@ export type PageNavigationInput = {
   memoryViewOpenRef: { readonly current: boolean };
   networkViewOpenRef: { readonly current: boolean };
   chatViewOpenRef: { readonly current: boolean };
+  designViewOpenRef?: { readonly current: boolean };
   spaceSelectionRef: { readonly current: SpaceSelection | null };
 };
 
@@ -153,6 +157,7 @@ export function usePageNavigation(input: PageNavigationInput) {
     setMemoryViewOpen,
     setNetworkViewOpen,
     setChatViewOpen,
+    setDesignViewOpen: externalSetDesignViewOpen,
     setSpaceSelection,
     setSettingsOpen,
     setSettingsSection,
@@ -168,8 +173,16 @@ export function usePageNavigation(input: PageNavigationInput) {
     memoryViewOpenRef,
     networkViewOpenRef,
     chatViewOpenRef,
+    designViewOpenRef: externalDesignViewOpenRef,
     spaceSelectionRef,
   } = input;
+
+  const [localDesignViewOpen, setLocalDesignViewOpen] = useState(false);
+  const localDesignViewOpenRef = useRef(localDesignViewOpen);
+  localDesignViewOpenRef.current = localDesignViewOpen;
+  const setDesignViewOpen = externalSetDesignViewOpen ?? setLocalDesignViewOpen;
+  const designViewOpenRef = externalDesignViewOpenRef ?? localDesignViewOpenRef;
+  const designViewOpen = designViewOpenRef.current;
 
   /**
    * Whether Notes was last opened from the Chat tab: its new notes are kept
@@ -210,6 +223,7 @@ export function usePageNavigation(input: PageNavigationInput) {
     setMemoryViewOpen(false);
     setNetworkViewOpen(false);
     setChatViewOpen(false);
+    setDesignViewOpen(false);
     setSpaceSelection(null);
     setFilePickerInitialQuery("");
     setFilePickerResetToken((token) => token + 1);
@@ -223,6 +237,7 @@ export function usePageNavigation(input: PageNavigationInput) {
     setMemoryViewOpen(false);
     setNetworkViewOpen(false);
     setChatViewOpen(false);
+    setDesignViewOpen(false);
     setSpaceSelection(null);
     setFilePickerInitialQuery(">");
     setFilePickerResetToken((token) => token + 1);
@@ -243,6 +258,7 @@ export function usePageNavigation(input: PageNavigationInput) {
     setMemoryViewOpen(false);
     setNetworkViewOpen(false);
     setChatViewOpen(false);
+    setDesignViewOpen(false);
     setSpaceSelection(null);
     setSidebarTab("files");
     setFilesSearchOpen(true);
@@ -260,6 +276,7 @@ export function usePageNavigation(input: PageNavigationInput) {
       setMemoryViewOpen(false);
       setNetworkViewOpen(false);
       setChatViewOpen(false);
+      setDesignViewOpen(false);
       setSpaceSelection(null);
       setSearchViewOpen(true);
       setSearchViewFocusToken((token) => token + 1);
@@ -281,6 +298,7 @@ export function usePageNavigation(input: PageNavigationInput) {
       setMemoryViewOpen(false);
       setNetworkViewOpen(false);
       setChatViewOpen(false);
+      setDesignViewOpen(false);
       setSpaceSelection(null);
       setInboxViewOpen(true);
     });
@@ -298,6 +316,7 @@ export function usePageNavigation(input: PageNavigationInput) {
       setMemoryViewOpen(false);
       setNetworkViewOpen(false);
       setChatViewOpen(false);
+      setDesignViewOpen(false);
       setSpaceSelection(null);
       setInboxViewOpen(false);
       const cwd =
@@ -400,8 +419,8 @@ export function usePageNavigation(input: PageNavigationInput) {
   const onOpenNotes = useCallback(() => {
     workspaceNavigation.cancel();
     if (!loadNotesEnabled()) return;
-    // Read before the Chat tab closes below: a note made now is kept in its group.
-    const fromChat = chatViewOpenRef.current;
+    // Read before the Chat/Design tab closes below: a note made now is kept in its group.
+    const fromChat = chatViewOpenRef.current || designViewOpenRef.current;
     startTransition(() => {
       setNotesFromChat(fromChat);
       setFilePickerOpen(false);
@@ -412,6 +431,7 @@ export function usePageNavigation(input: PageNavigationInput) {
       setMemoryViewOpen(false);
       setNetworkViewOpen(false);
       setChatViewOpen(false);
+      setDesignViewOpen(false);
       setSpaceSelection(null);
       setNotesViewOpen(true);
     });
@@ -432,6 +452,7 @@ export function usePageNavigation(input: PageNavigationInput) {
       setMemoryViewOpen(false);
       setNetworkViewOpen(false);
       setChatViewOpen(false);
+      setDesignViewOpen(false);
       setSpaceSelection(null);
       setAutomationsViewOpen(true);
     });
@@ -450,6 +471,7 @@ export function usePageNavigation(input: PageNavigationInput) {
     setAutomationsViewOpen(false);
     setNetworkViewOpen(false);
     setChatViewOpen(false);
+    setDesignViewOpen(false);
     setSpaceSelection(null);
     setMemoryViewOpen(true);
   }, []);
@@ -467,6 +489,7 @@ export function usePageNavigation(input: PageNavigationInput) {
     setAutomationsViewOpen(false);
     setMemoryViewOpen(false);
     setChatViewOpen(false);
+    setDesignViewOpen(false);
     setSpaceSelection(null);
     setNetworkViewOpen(true);
   }, []);
@@ -484,12 +507,31 @@ export function usePageNavigation(input: PageNavigationInput) {
     setAutomationsViewOpen(false);
     setMemoryViewOpen(false);
     setNetworkViewOpen(false);
+    setDesignViewOpen(false);
     setSpaceSelection(null);
     setChatViewOpen(true);
   }, []);
 
   const onLeaveChat = useCallback(() => {
     setChatViewOpen(false);
+  }, []);
+
+  const onOpenDesign = useCallback(() => {
+    setFilePickerOpen(false);
+    setSettingsOpen(false);
+    setSearchViewOpen(false);
+    setInboxViewOpen(false);
+    setNotesViewOpen(false);
+    setAutomationsViewOpen(false);
+    setMemoryViewOpen(false);
+    setNetworkViewOpen(false);
+    setChatViewOpen(false);
+    setSpaceSelection(null);
+    setDesignViewOpen(true);
+  }, []);
+
+  const onLeaveDesign = useCallback(() => {
+    setDesignViewOpen(false);
   }, []);
 
   const onOpenSpace = useCallback((selection: SpaceSelection) => {
@@ -502,6 +544,7 @@ export function usePageNavigation(input: PageNavigationInput) {
     setMemoryViewOpen(false);
     setNetworkViewOpen(false);
     setChatViewOpen(false);
+    setDesignViewOpen(false);
     setSpaceSelection(selection);
   }, []);
 
@@ -521,6 +564,7 @@ export function usePageNavigation(input: PageNavigationInput) {
           memory: memoryViewOpenRef.current,
           network: networkViewOpenRef.current,
           chat: chatViewOpenRef.current,
+          design: designViewOpenRef.current,
           space: spaceSelectionRef.current,
         };
       }
@@ -533,6 +577,7 @@ export function usePageNavigation(input: PageNavigationInput) {
         setMemoryViewOpen(false);
         setNetworkViewOpen(false);
         setChatViewOpen(false);
+        setDesignViewOpen(false);
         setSpaceSelection(null);
         if (section) {
           setSettingsSection(section);
@@ -579,6 +624,7 @@ export function usePageNavigation(input: PageNavigationInput) {
     setMemoryViewOpen(returnView.memory);
     setNetworkViewOpen(returnView.network);
     setChatViewOpen(returnView.chat);
+    setDesignViewOpen(Boolean(returnView.design));
     setSpaceSelection(returnView.space);
     setSettingsOpen(false);
     // On a phone Settings is left from its drawer (ProjectRail SettingsNav's
@@ -606,6 +652,7 @@ export function usePageNavigation(input: PageNavigationInput) {
     setMemoryViewOpen(false);
     setNetworkViewOpen(false);
     setChatViewOpen(false);
+    setDesignViewOpen(false);
     setSpaceSelection(null);
   }, []);
 
@@ -659,6 +706,9 @@ export function usePageNavigation(input: PageNavigationInput) {
     onLeaveNetwork,
     onOpenChat,
     onLeaveChat,
+    designViewOpen,
+    onOpenDesign,
+    onLeaveDesign,
     onOpenSpace,
     onLeaveSpace,
     openSettings,

@@ -13,6 +13,7 @@ import {
   Globe,
   Inbox,
   MessageSquare,
+  Palette,
   PanelLeft,
   Search,
   Settings,
@@ -49,8 +50,10 @@ export type CompactRailProps = {
   memoryActive: boolean;
   onOpenNetwork?: () => void;
   onOpenChat?: () => void;
+  onOpenDesign?: () => void;
   networkActive: boolean;
   chatActive: boolean;
+  designActive?: boolean;
   onOpenSettings?: () => void;
   onTogglePanel?: () => void;
   /** A page's icon while it is open goes back from it instead. */
@@ -168,6 +171,7 @@ function pageActions(p: CompactRailProps) {
     { label: "Memory", icon: Brain, open: p.onOpenMemory, active: p.memoryActive, optional: true },
     { label: "Network", icon: Globe, open: p.onOpenNetwork, active: p.networkActive, optional: true },
     { label: "Chat", icon: MessageSquare, open: p.onOpenChat, active: p.chatActive, optional: true },
+    { label: "Design", icon: Palette, open: p.onOpenDesign, active: Boolean(p.designActive), optional: true },
   ].filter((page) => !page.optional || page.open);
 }
 

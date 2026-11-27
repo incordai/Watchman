@@ -1,0 +1,189 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
+import { AlertCircle, Key, LoaderCircle, Sparkles, X } from "../../../shared/ui/icons";
+import { getSubTypeDef } from "../model/designCatalog";
+import type {
+  DesignSubTypeId,
+  StudioAsset,
+  StudioErrorGuidance,
+  StudioJobStatus,
+} from "../model/designTypes";
+import { DesignMediaCard } from "./DesignMediaCard";
+
+export interface ActiveStudioRun {
+  jobId?: string;
+  prompt: string;
+  status: StudioJobStatus;
+  progress?: number;
+}
+
+function StudioGuidanceBanner({
+  guidance,
+  onDismiss,
+  onOpenProvidersSettings,
+}: {
+  guidance: StudioErrorGuidance;
+  onDismiss: () => void;
+  onOpenProvidersSettings?: () => void;
+}) {
+  return (
+    <div
+      role="alert"
+      className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-content/15 bg-content/4 px-3.5 py-2.5"
+    >
+      <div className="flex min-w-0 flex-1 items-start gap-2.5">
+        <AlertCircle className="mt-0.5 size-4 shrink-0 text-accent" />
+        <div className="min-w-0 space-y-0.5">
+          <div className="text-[12.5px] font-semibold text-content">{guidance.title}</div>
+          <div className="text-[11.5px] leading-relaxed text-content/65">{guidance.message}</div>
+        </div>
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5">
+        {guidance.needsProviderKey && onOpenProvidersSettings ? (
+          <button
+            type="button"
+            onClick={onOpenProvidersSettings}
+            className="flex h-7.5 items-center gap-1.5 rounded-md bg-selection px-2.5 text-[11.5px] font-medium text-content hover:bg-selection-hover"
+          >
+            <Key className="size-3.5" />
+            <span>Settings › Providers</span>
+          </button>
+        ) : null}
+        <button
+          type="button"
+          aria-label="Dismiss studio notice"
+          onClick={onDismiss}
+          className="grid size-7 place-items-center rounded-md text-content/50 hover:bg-content/8 hover:text-content"
+        >
+          <X className="size-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function StudioActiveRunBanner({
+  activeRun,
+  onCancelRun,
+}: {
+  activeRun: ActiveStudioRun;
+  onCancelRun: () => void;
+}) {
+  const statusText = activeRun.status === "queued" ? "Queued in Studio…" : "Generating creation…";
+  const pct = typeof activeRun.progress === "number" ? ` (${activeRun.progress}%)` : "";
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-xl border border-accent/35 bg-content/4 px-3.5 py-2.5">
+      <div className="flex min-w-0 items-center gap-2.5">
+        <LoaderCircle className="size-4 shrink-0 animate-spin text-accent" />
+        <div className="min-w-0">
+          <div className="text-[12.5px] font-medium text-content">
+            {statusText}
+            {pct}
+          </div>
+          <div className="truncate text-[11.5px] text-content/55">{activeRun.prompt}</div>
+        </div>
+      </div>
+      <button
+        type="button"
+        onClick={onCancelRun}
+        className="h-7 shrink-0 rounded-md border border-content/10 px-2.5 text-[11.5px] text-content/70 hover:bg-content/8 hover:text-content"
+      >
+        Cancel
+      </button>
+    </div>
+  );
+}
+
+export function DesignStage({
+  subType,
+  assets,
+  selectedAsset,
+  activeRun,
+  guidance,
+  onSelectAsset,
+  onDismissGuidance,
+  onOpenProvidersSettings,
+  onCancelRun,
+  onUseAsFirstFrame,
+  onEditImage,
+  onAskAgent,
+}: {
+  subType: DesignSubTypeId;
+  assets: readonly StudioAsset[];
+  selectedAsset: StudioAsset | null;
+  activeRun: ActiveStudioRun | null;
+  guidance: StudioErrorGuidance | null;
+  onSelectAsset: (asset: StudioAsset) => void;
+  onDismissGuidance: () => void;
+  onOpenProvidersSettings?: () => void;
+  onCancelRun: () => void;
+  onUseAsFirstFrame: (dataOrUrl: string, prompt: string) => void;
+  onEditImage: (dataOrUrl: string, prompt: string) => void;
+  onAskAgent: (asset: StudioAsset) => void;
+}) {
+  const def = getSubTypeDef(subType);
+  const subAssets = assets.filter((a) => a.subType === subType);
+  const featured = selectedAsset && selectedAsset.subType === subType ? selectedAsset : subAssets[0] ?? null;
+
+  if (!featured && !activeRun && !guidance) {
+    return (
+      <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-3 px-4 py-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <Sparkles className="size-4 text-accent" />
+            <h2 className="text-[14px] font-semibold text-content">{def.label} Studio</h2>
+          </div>
+          <p className="mt-0.5 text-[12px] text-content/55">{def.description}</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto w-full max-w-4xl space-y-2.5 px-4 py-3">
+      {guidance ? (
+        <StudioGuidanceBanner
+          guidance={guidance}
+          onDismiss={onDismissGuidance}
+          onOpenProvidersSettings={onOpenProvidersSettings}
+        />
+      ) : null}
+
+      {activeRun ? <StudioActiveRunBanner activeRun={activeRun} onCancelRun={onCancelRun} /> : null}
+
+      {featured ? (
+        <DesignMediaCard
+          asset={featured}
+          onUseAsFirstFrame={onUseAsFirstFrame}
+          onEditImage={onEditImage}
+          onAskAgent={onAskAgent}
+        />
+      ) : null}
+
+      {subAssets.length > 1 ? (
+        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+          {subAssets.slice(0, 12).map((item) => {
+            const active = featured?.id === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onSelectAsset(item)}
+                className={`h-8 max-w-44 shrink-0 truncate rounded-lg border px-2.5 text-[11.5px] transition-colors ${
+                  active
+                    ? "border-accent bg-selection font-medium text-content"
+                    : "border-content/10 bg-content/3 text-content/65 hover:text-content"
+                }`}
+              >
+                {item.prompt || def.shortLabel}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
+}

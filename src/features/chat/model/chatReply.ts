@@ -273,6 +273,7 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
         research: tools.agentTools,
         // A normal question may be answered with a spoken dot-art explanation (`features/explain`).
         explain: true,
+        studio: scope.errorKey === "design",
         prompt,
         messages,
         attachments: req.images.length ? req.images : undefined,

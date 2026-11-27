@@ -128,6 +128,7 @@ export type ProjectActionsInput = {
     setMemoryViewOpen: SetFlag;
     setNetworkViewOpen: SetFlag;
     setChatViewOpen: SetFlag;
+    setDesignViewOpen?: SetFlag;
     setSpaceSelection: Dispatch<SetStateAction<SpaceSelection | null>>;
   };
 };
@@ -176,6 +177,7 @@ export function useProjectActions(input: ProjectActionsInput) {
       setMemoryViewOpen,
       setNetworkViewOpen,
       setChatViewOpen,
+      setDesignViewOpen,
       setSpaceSelection,
     },
   } = input;
@@ -210,6 +212,7 @@ export function useProjectActions(input: ProjectActionsInput) {
       setMemoryViewOpen(false);
       setNetworkViewOpen(false);
       setChatViewOpen(false);
+      setDesignViewOpen?.(false);
       setSpaceSelection(null);
 
       // At most one folder can take the blank session, and it keeps the

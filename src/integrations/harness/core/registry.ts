@@ -67,6 +67,8 @@ export type TextPromptInput = {
    * Codex by switching off the rest (`codexText.ts` codexChatArgs), agy in a home of its own (`antigravityText.ts`).
    */
   explain?: boolean;
+  /** A Design page reply: mounts the engine's Studio MCP server (`/v1/memory/studio/mcp`) for media creation. */
+  studio?: boolean;
   prompt: string;
   /**
    * The conversation as plain turns, for a provider that takes them as they

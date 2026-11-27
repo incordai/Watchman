@@ -12,16 +12,15 @@ import { WorkspaceTitleActions } from "../../../app/shell/TitleBarControls";
 import { isHarnessAvailable } from "../../../integrations/harness/core/availability";
 import { setActiveCli, useActiveCli } from "../../providers/model/activeCli";
 import { canRunHarnessTextPrompt } from "../../../integrations/harness/core/registry";
-import { findModel, preferredModelId } from "../../sessions/model/models";
+import { preferredModelId } from "../../sessions/model/models";
 import { DEFAULT_RUNTIME_MODE, HARNESS_TITLE, type Attachment, type Block, type HarnessId } from "../../sessions/model/session";
 import { modelText } from "../model/chatFiles";
-import { AgentTranscript } from "../../sessions/ui/AgentTranscript";
 import { Composer } from "../../sessions/ui/Composer";
 import { ConfirmDialog, type PendingConfirm } from "../../team/ui/parts";
 import { deleteMemoryChat, fetchMemoryChat, listMemoryChats, saveTurns, type MemoryChat } from "../model/chatMemory";
 import { STOPPED_MARK } from "../model/chatPrompt";
 import { sessionTopicId } from "../../memory/model/topicMemory";
-import { researchStatus, workerModel, type ResearchProgress } from "../model/research";
+import { workerModel, type ResearchProgress } from "../model/research";
 import { ResearchChip, ResearchMenuItem } from "./ChatResearch";
 import { WhiteboardChip, WhiteboardMenuItem } from "../../whiteboard/ui/WhiteboardModeSwitch";
 import { PageShownContext } from "../../../app/shell/KeptOpen";
@@ -38,7 +37,7 @@ import {
   turnUsage,
   type ReplyHooks,
 } from "../model/chatReply";
-import { CHAT_WINDOW_SCOPE, type ChatScope } from "../model/chatScope";
+import { CHAT_WINDOW_SCOPE } from "../model/chatScope";
 import { moveGroupChatsToPersonal, renameGroupMemory, withGroupMemory } from "../model/chatGroups";
 import { useGroupMemory } from "./useGroupMemory";
 import { mergeChat, pushChatChange, pushChatDeleted, usePushChat, useReceiveChats } from "../model/chatStream";
@@ -72,7 +71,14 @@ import { acknowledgeSend, readReplyAloud } from "../../voice/model/readAloud";
 import { beginChatSpeech, finishChatSpeech, observeChatText } from "../../voice/model/turnSpeech";
 import { tabTarget, targetTab, type ChatTarget } from "../model/chatTarget";
 import { projectLabel } from "../../automations/ui/builtin/ProxyEditor";
-import { ChatSidebar, type SidebarChat } from "./ChatSidebar";
+import { type SidebarChat } from "./ChatSidebar";
+import {
+  applyPromptTransform,
+  ChatSidebarSlot,
+  ChatTranscriptArea,
+  withExtraSystemContext,
+  type ChatPageProps,
+} from "./chatPageSlots";
 import { ChatWorkspaces } from "./ChatWorkspaces";
 import { useListEdge } from "./useListEdge";
 import { ChatTargetChip, ChatTargetMenu } from "./ChatTarget";
@@ -97,12 +103,27 @@ let rememberedTarget: ChatTarget = null;
  * one of its departments — the same page keeps its chats and its memory
  * entirely apart. Nothing here ever touches a project.
  */
-export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
+export function ChatPage({
+  scope: pageScope = CHAT_WINDOW_SCOPE,
+  renderSidebar,
+  aboveTranscript,
+  afterTranscript,
+  composerTop,
+  transformPrompt,
+  extraSystemContext,
+  onActiveChatChange,
+  onDraftChange,
+  onTurnSettled,
+  bridgeRef,
+}: ChatPageProps) {
   const store = chatStore(pageScope.storeKey);
   const state = useSyncExternalStore(store.subscribe, store.load, store.load);
   // The Chat window saves to and recalls from the open group's own memory
   // (`model/chatGroups.ts`): Personal's own chat, or Office's, Family's, ….
-  const scope = useMemo(() => withGroupMemory(pageScope, state), [pageScope, state]);
+  const scope = useMemo(
+    () => withExtraSystemContext(withGroupMemory(pageScope, state), extraSystemContext),
+    [pageScope, state, extraSystemContext],
+  );
   /** Applies an update to the stored state; returns the storage failure, if any. */
   const commit = (change: (current: ChatState) => ChatState): string | null => store.save(change(store.load()));
   const errorKey = (thing: string) => `${scope.errorKey}:${thing}`;
@@ -154,10 +175,11 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
   // What the transcript adds to the message box (an explanation's scene asked about, a selection): quoted there,
   // as in a session (`SessionPane.tsx` addSelectionToChat).
   const [quoteRequest, setQuoteRequest] = useState<QuoteRequest>();
+  const [draftResetToken, setDraftResetToken] = useState(0);
   const quoteId = useRef(0);
-  const addToChat = (text: string) => {
+  const addToChat = (text: string, mode?: "quote" | "plain") => {
     quoteId.current += 1;
-    setQuoteRequest({ id: quoteId.current, text });
+    setQuoteRequest({ id: quoteId.current, text, mode });
   };
   const abort = useRef<AbortController | null>(null);
   const [target, setTargetState] = useState<ChatTarget>(rememberedTarget);
@@ -496,7 +518,7 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
         );
       }
       // What the model reads as this message: its words and its files.
-      const asked = modelText({ text, files: read.files });
+      const asked = modelText({ text: applyPromptTransform(text, transformPrompt), files: read.files });
       // A message of files alone is recalled by their names.
       const recallQuery = text || read.files.map((f) => f.name).join(", ");
 
@@ -593,6 +615,7 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
           reportStorage(commit((s) => updateChat(s, chatId, () => cleaned)));
           void saveToMemory(cleaned);
         }
+        onTurnSettled?.();
       }
     })();
     return true;
@@ -729,6 +752,38 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
     showTarget(null);
     setActiveChatId(null);
   };
+  useEffect(() => {
+    onActiveChatChange?.(activeChatId);
+  }, [activeChatId, onActiveChatChange]);
+  if (bridgeRef) {
+    bridgeRef.current = {
+      activeChatId,
+      openChat: (id) => {
+        split.showDetail();
+        setProfileDismissed(false);
+        showTab(id);
+      },
+      newChat: () => {
+        newChatTab();
+        setProfileDismissed(false);
+        split.showDetail();
+      },
+      ensureChat: (seedTitle) => {
+        const current = store.load();
+        if (activeChatId && current.chats.some((c) => c.id === activeChatId)) return activeChatId;
+        const [next, created] = startChat(current, seedTitle || "New design", Date.now(), scope.idPrefix);
+        reportStorage(store.save(next));
+        setActiveChatId(created.id);
+        return created.id;
+      },
+      clearDraft: () => setDraftResetToken((n) => n + 1),
+      replaceDraft: (nextText) => {
+        setDraftResetToken((n) => n + 1);
+        if (nextText.trim()) addToChat(nextText.trim(), "plain");
+      },
+      insertIntoChat: (nextText, mode = "plain") => addToChat(nextText, mode),
+    };
+  }
   // Search chats and New chat go to the top bar's icon row, after Notes
   // (`chatTopBar.ts`); registered once, calling this render's versions.
   const latestActions = useRef({ searchChats, newChatTab });
@@ -798,24 +853,27 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
           )
         : null}
       {split.scrim}
-      <ChatSidebar
-        ref={setListEl}
-        top={split.beside ? undefined : workspacePicker}
-        className={split.listClass}
-        chats={sidebarChats}
-        activeChatId={activeChatId}
-        onNewChat={() => {
-          newChatTab();
-          setProfileDismissed(false);
-          split.showDetail();
+      <ChatSidebarSlot
+        renderSidebar={renderSidebar}
+        sidebarProps={{
+          ref: setListEl,
+          top: split.beside ? undefined : workspacePicker,
+          className: split.listClass,
+          chats: sidebarChats,
+          activeChatId,
+          onNewChat: () => {
+            newChatTab();
+            setProfileDismissed(false);
+            split.showDetail();
+          },
+          onOpenChat: (id) => {
+            split.showDetail();
+            setProfileDismissed(false);
+            showTab(id);
+          },
+          onRenameChat: renameChat,
+          onDeleteChat: deleteChat,
         }}
-        onOpenChat={(id) => {
-          split.showDetail();
-          setProfileDismissed(false);
-          showTab(id);
-        }}
-        onRenameChat={renameChat}
-        onDeleteChat={deleteChat}
       />
 
       {scope.chatWindow && target?.kind === "proxy" ? (
@@ -855,33 +913,21 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
         className={`min-h-0 min-w-0 flex-1 flex-col ${(scope.chatWindow && target) || browsing ? "hidden" : "flex"}`}
         aria-label="Conversation"
       >
-        {/* Clips what doesn't fit, so with no room left the heading can't draw over the card below. */}
-        <div className="min-h-0 flex-1 overflow-hidden">
-          {activeChat ? (
-            <AgentTranscript
-              blocks={blocks}
-              busy={busy}
-              // The web search and Research steps, on the reply's own live line.
-              liveStatus={
-                busy && researchProgress
-                  ? researchStatus(researchProgress, findModel(model)?.name ?? model)
-                  : undefined
-              }
-              cwd="~"
-              harness={harness}
-              model={model}
-              modelSettings={state.modelSettings}
-              onAddToChat={addToChat}
-            />
-          ) : (
-            <div className="grid h-full place-items-center px-6">
-              <div className="max-w-md text-center">
-                <h1 className="text-[20px] font-semibold text-content">{scope.heading}</h1>
-                <p className="mt-2 text-[12.5px] leading-relaxed text-content/45">{scope.blurb}</p>
-              </div>
-            </div>
-          )}
-        </div>
+        <ChatTranscriptArea
+          hasActiveChat={Boolean(activeChat)}
+          hasMessages={(activeChat?.messages.length ?? 0) > 0}
+          blocks={blocks}
+          busy={busy}
+          researchProgress={researchProgress}
+          harness={harness}
+          model={model}
+          modelSettings={state.modelSettings}
+          heading={scope.heading}
+          blurb={scope.blurb}
+          aboveTranscript={aboveTranscript}
+          afterTranscript={afterTranscript}
+          onAddToChat={(text) => addToChat(text, "quote")}
+        />
 
         {profileCardShown(profile.status, profileDismissed, activeChat?.messages.length ?? 0) ? (
           // Only on a NEW chat, gone once the owner starts chatting (the owner, 2026-11-21: it stayed
@@ -893,6 +939,7 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
         ) : null}
 
         <div data-chat-composer className="mx-auto w-full max-w-4xl shrink-0 p-1.5 pt-0">
+          {composerTop}
           <Composer
             compact
             focused={false}
@@ -912,6 +959,8 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
             modelHarnessAvailable={harnessAvailable}
             busy={busy}
             allowBusySubmit={false}
+            draftResetToken={draftResetToken}
+            onDraftChange={onDraftChange}
             onStop={() => abort.current?.abort()}
             onFocus={() => undefined}
             onCwdChange={() => undefined}

@@ -43,6 +43,8 @@ export type RailHistoryInput = {
   setNetworkViewOpen: SetFlag;
   chatViewOpen: boolean;
   setChatViewOpen: SetFlag;
+  designViewOpen?: boolean;
+  setDesignViewOpen?: SetFlag;
   spaceSelection: SpaceSelection | null;
   setSpaceSelection: Dispatch<SetStateAction<SpaceSelection | null>>;
   onVisitBack: TabNavigation["onVisitBack"];
@@ -71,6 +73,8 @@ export function useRailHistory(input: RailHistoryInput) {
     setNetworkViewOpen,
     chatViewOpen,
     setChatViewOpen,
+    designViewOpen = false,
+    setDesignViewOpen,
     spaceSelection,
     setSpaceSelection,
     onVisitBack,
@@ -127,6 +131,10 @@ export function useRailHistory(input: RailHistoryInput) {
       setChatViewOpen(false);
       return;
     }
+    if (designViewOpen) {
+      setDesignViewOpen?.(false);
+      return;
+    }
     if (spaceSelection) {
       setSpaceSelection(null);
       return;
@@ -144,6 +152,8 @@ export function useRailHistory(input: RailHistoryInput) {
     memoryViewOpen,
     networkViewOpen,
     chatViewOpen,
+    designViewOpen,
+    setDesignViewOpen,
     spaceSelection,
   ]);
 
@@ -156,9 +166,10 @@ export function useRailHistory(input: RailHistoryInput) {
     setMemoryViewOpen(false);
     setNetworkViewOpen(false);
     setChatViewOpen(false);
+    setDesignViewOpen?.(false);
     setSpaceSelection(null);
     onVisitForward();
-  }, [onVisitForward]);
+  }, [onVisitForward, setDesignViewOpen]);
 
   return { closePhoneDrawers, onOpenArchivedSession, onRailBack, onRailForward };
 }

@@ -593,6 +593,21 @@ export const ENGINE_API = {
     account: "/v1/link/account",
   },
 
+  /*
+   * Design Studio (`features/design/model/studioApi.ts`): live models, job
+   * submission and status polling, persisted creation history, and prompt
+   * auto-direction across fal.ai, Atlas Cloud and Runware.
+   */
+  studio: {
+    models: "/v1/memory/studio/models",
+    generate: "/v1/memory/studio/generate",
+    job: (id: string) => `/v1/memory/studio/jobs/${enc(id)}`,
+    history: "/v1/memory/studio/history",
+    deleteHistory: (id: string) => `/v1/memory/studio/history/${enc(id)}`,
+    plan: "/v1/memory/studio/plan",
+    mcp: "/v1/memory/studio/mcp",
+  },
+
   /* This machine's engine and its link to an Incord account. */
   account: {
     health: "/v1/memory/health",
