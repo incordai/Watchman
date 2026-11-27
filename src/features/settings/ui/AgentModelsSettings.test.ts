@@ -160,24 +160,36 @@ describe("Settings › Agents › Job models", () => {
   });
 });
 
-describe("a job row with no model pinned follows the model in use", () => {
-  // The owner, 2026-11-27 (popup): every job follows the agent AND model in use unless its row is pinned; the row says what
-  // it follows by name (Inmem `job_model_in` is the same rule). Fails if a row names another model than the one that runs.
-  it("names the picked model on the active CLI, the followed CLI's on Incode, and the CLI's own elsewhere", async () => {
+describe("a job row with no model pinned names the model it runs, at the job's own level", () => {
+  // The owner's table, 2026-11-27: each job follows the service in use at its own level (titles background, proxy coder,
+  // auditor auditor), and the row shows the model's name alone (Inmem `job_model_in` is the same rule). Fails if a row
+  // names another model than the one that runs, or says anything but the name.
+  it("names the service's level model on Incode, and the job's own default on a CLI", async () => {
     const { followLabel } = await import("./AgentModelsSettings");
     setHarnessAvailability({ ...Object.fromEntries(HARNESSES.map((id) => [id, false])), local: false, claude: true, incode: true } as HarnessAvailability);
     setHarnessModels("claude", [
-      { id: "claude:opus", nativeId: "opus", name: "Opus 5.5", harness: "claude" },
-      { id: "claude:haiku", nativeId: "haiku", name: "Haiku 5.5", harness: "claude" },
+      { id: "claude:claude-opus-5-5", nativeId: "claude-opus-5-5", name: "Opus 5.5", harness: "claude" },
+      { id: "claude:claude-sonnet-5-5", nativeId: "claude-sonnet-5-5", name: "Sonnet 5.5", harness: "claude" },
+      { id: "claude:claude-haiku-5-5", nativeId: "claude-haiku-5-5", name: "Haiku 5.5", harness: "claude" },
     ]);
-    setHarnessModels("incode", [{ id: "incode:zai::glm-5.3", nativeId: "zai::glm-5.3", name: "GLM-5.3", harness: "incode" }]);
+    setHarnessModels(
+      "incode",
+      ["glm-5.3", "glm-5.3-prime", "glm-5.3-flash", "glm-5.3-flashx"].map((id) => ({
+        id: `incode:zai::${id}`,
+        nativeId: `zai::${id}`,
+        name: id.toUpperCase(),
+        harness: "incode" as const,
+      })),
+    );
     const none = { titles: {}, auditor: {}, proxy: {} };
-    expect(followLabel("incode", "proxy", none, "incode", "zai::glm-5.3")).toBe("Follows you: GLM-5.3");
-    expect(followLabel("claude", "proxy", none, "claude", "haiku")).toBe("Follows you: Haiku 5.5");
-    expect(followLabel("incode", "proxy", none, "claude", "haiku")).toBe("Follows you: Claude: Haiku 5.5");
-    const pinnedOnClaude = { ...none, proxy: { claude: { model: "opus", effort: "" } } };
-    expect(followLabel("incode", "proxy", pinnedOnClaude, "claude", "haiku")).toBe("Same as Claude: Opus 5.5");
-    expect(followLabel("claude", "proxy", none, "codex", "gpt"), "not the active CLI: its own first model").toBe("Opus 5.5");
+    expect(followLabel("incode", "proxy", none, "incode", "zai::glm-5.3")).toBe("GLM-5.3");
+    expect(followLabel("incode", "titles", none, "incode", "zai::glm-5.3")).toBe("GLM-5.3-FLASH");
+    expect(followLabel("incode", "auditor", none, "incode", "zai::glm-5.3")).toBe("GLM-5.3-PRIME");
+    expect(followLabel("claude", "proxy", none, "claude", "claude-opus-5-5"), "the job's own level, not the model picked").toBe("Sonnet 5.5");
+    expect(followLabel("claude", "titles", none, "claude", "claude-opus-5-5")).toBe("Haiku 5.5");
+    expect(followLabel("incode", "proxy", none, "claude", "claude-opus-5-5"), "Incode on Claude: Claude's proxy model").toBe("Sonnet 5.5");
+    const pinnedOnClaude = { ...none, proxy: { claude: { model: "claude-opus-5-5", effort: "" } } };
+    expect(followLabel("incode", "proxy", pinnedOnClaude, "claude", "claude-opus-5-5"), "the CLI's pin").toBe("Opus 5.5");
   });
 });
 

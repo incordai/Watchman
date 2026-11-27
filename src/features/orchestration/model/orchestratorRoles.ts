@@ -8,6 +8,11 @@ import { watchman } from "../../../../src-tauri/memory-engine.json";
 import { cleanEffort, cleanModel, tierModel } from "../../providers/model/subagentPrefs";
 import type { HarnessId } from "../../sessions/model/session";
 import { activeCli } from "../../providers/model/activeCli";
+import { apiLevelModel, incodeRunsOn, levelEffort, type ModelLevel } from "../../providers/model/apiServiceTiers";
+import { incodeEffortLevels } from "../../../integrations/harness/core/backgroundEffort";
+import { incodeModelValue } from "../../providers/model/incodeFollow";
+import { modelsFor } from "../../sessions/model/models";
+import { resolveSpecModel } from "../../../integrations/harness/core/modelNewest";
 
 /*
  * The orchestrator's roles and the model each runs on (the owner, 2026-11-17, docs/Watchman Orchestrator design,
@@ -76,10 +81,40 @@ export function roleAgents(role: OrchestratorRole): HarnessId[] {
   return (config.prefer[role] ?? []).filter((name) => Boolean(config[name]?.[role])).map((name) => name as HarnessId);
 }
 
+/** The level each role takes on an API service (`memory-engine.json` `model_tiers`; the owner's table, 2026-11-27). */
+const ROLE_LEVEL: Record<OrchestratorRole, ModelLevel> = { planner: "auditor", builder: "coder", reader: "reader" };
+
+/**
+ * `role` on Incode, where Incode runs now (`apiServiceTiers.ts` incodeRunsOn; the owner, 2026-11-27: on the Anthropic
+ * API every role said Opus): on an API service, that service's tier for the role; on a CLI it follows, that CLI's own row,
+ * as Incode's model value. The Incode row's effort either way. Null when neither names a model.
+ */
+function incodeRoleDefault(role: OrchestratorRole, effort: string): RoleChoice | null {
+  const on = incodeRunsOn();
+  if (!on) return null;
+  if (!on.cli) {
+    const model = apiLevelModel(on.route, ROLE_LEVEL[role], on.picked);
+    // The level's reasoning on Incode's own levels (the table's `efforts`: the planner the highest, the reader low).
+    const level = levelEffort(ROLE_LEVEL[role], incodeEffortLevels());
+    return model ? { harness: "incode", model, effort: level || effort } : null;
+  }
+  const row = config[on.cli]?.[role];
+  const listed = row ? resolveSpecModel(on.cli, cleanModel(row.model), modelsFor(on.cli)) : null;
+  const value = listed ? incodeModelValue(on.cli, listed.nativeId ?? listed.id) : null;
+  if (!value) return null;
+  // The model as Incode lists it, when it does; its own value otherwise (Incode resolves it when it runs).
+  const incode = modelsFor("incode").find((model) => model.nativeId === value);
+  return { harness: "incode", model: incode?.nativeId ?? value, effort: cleanEffort(row?.effort) || effort };
+}
+
 /** `role`'s default on `harness` (when the owner picks that agent for it), or null where the config has none. */
 export function roleDefaultFor(role: OrchestratorRole, harness: HarnessId): RoleChoice | null {
   const row = config[harness]?.[role];
   if (!row) return null;
+  if (harness === "incode") {
+    const own = incodeRoleDefault(role, cleanEffort(row.effort));
+    if (own) return own;
+  }
   const model = tierModel(harness, row.model);
   // The family is not in the live list (Copilot on a free account): the row's fallback, at no effort of its own.
   const fallback = cleanModel(row.fallback);

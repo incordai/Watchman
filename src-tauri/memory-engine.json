@@ -351,10 +351,10 @@
         "reader": ["claude", "codex", "antigravity", "copilot", "incode"]
       },
       "incode": {
-        "$comment": "Incode, our own CLI (the owner, 2026-11-20: Incode, Local and Manthan in every model setting): its own default model for each role until it names its models; any model it lists stays choosable in Settings > Orchestrator.",
-        "planner": { "model": "", "effort": "" },
-        "builder": { "model": "", "effort": "" },
-        "reader": { "model": "", "effort": "" }
+        "$comment": "Incode, our own CLI (the owner, 2026-11-20: Incode, Local and Manthan in every model setting; 2026-11-27: on the Anthropic API every role said Opus, while Claude's own setup is Opus to plan, Sonnet to build, Haiku to read). Each role runs where Incode runs now: on an API service, that service's tier from `api_service_tiers` (planner `strong`, builder `work`, reader `fast`); on an agent CLI, that CLI's own row below. `model` empty: resolved there; these efforts are the roles' own. Any model Incode lists stays choosable in Settings > Orchestrator.",
+        "planner": { "model": "", "effort": "high" },
+        "builder": { "model": "", "effort": "high" },
+        "reader": { "model": "", "effort": "low" }
       },
       "copilot": {
         "$comment": "GitHub Copilot CLI: Copilot's own named models first, its Auto only as the last resort (the owner, 2026-11-23: Auto is the default only because the owner's account is free; a paid account lists Copilot's own MAI models by name, a stronger one for the planner and a lighter one for the builder and the reader). Each `model` is `newest:<family>`, resolved against the account's live list (src-tauri/src/copilot_models.rs; Watchman's providers/copilot/copilotNewest.ts, the engine's providers/copilot/models.rs): `mai-code` the stronger, `mai-code-flash` the lighter. When the list has none, the row's `fallback` runs: Auto, with no effort, since MAI by name is refused on an account that reaches it only through Auto (Copilot CLI 1.0.114: --model mai-code-2-flash is 'not available') and Auto takes no effort level ('does not support reasoning effort configuration'). Any model the account offers stays choosable in Settings > Orchestrator.",
@@ -377,6 +377,35 @@
         "planner": { "model": "newest:neon", "effort": "high" },
         "builder": { "model": "newest:hydrogen", "effort": "high" },
         "reader": { "model": "newest:flash", "effort": "low" }
+      }
+    },
+    "model_tiers": {
+      "$comment": "EVERY COMPANY'S DEFAULT MODEL AT EACH OF FOUR LEVELS, the owner's table (2026-11-27, kept verbatim in .claude/temp/owner-model-tiers-20261127.md): `auditor` (T1: the auditor and Insi, the orchestrator's planner), `coder` (T2: the orchestrator's builder, the PROXY), `reader` (T3: the orchestrator's reader, RESEARCH, side questions), `background` (T4: titles, the prompt reader, commit and pull request text, the memory jobs). Each is `newest:<words>` (the newest model whose id holds every word, the plainest first: `newest:glm` is GLM-5.3, not GLM-5.3 Prime) or a model id. `efforts`: each level's reasoning (`max` the highest the model offers, `min` the lowest). `services`: the company an API service's route runs (`by-model`: a router, whose model id names its company, see `vendors`). `clis`: the company each agent CLI runs. A pinned choice in Settings always wins. Read by src/features/providers/model/apiServiceTiers.ts and the engine (`providers::incode::models`).",
+      "efforts": { "auditor": "max", "coder": "high", "reader": "low", "background": "min" },
+      "services": { "anthropic": "anthropic", "zai": "zai", "openrouter": "by-model", "incord": "incord" },
+      "vendors": {
+        "anthropic": "anthropic", "openai": "openai", "google": "google", "deepseek": "deepseek", "qwen": "alibaba",
+        "x-ai": "xai", "z-ai": "zai", "moonshotai": "moonshot", "mistralai": "mistral", "minimax": "minimax",
+        "meta-llama": "meta", "nvidia": "nvidia", "amazon": "amazon", "cohere": "cohere"
+      },
+      "clis": { "claude": "anthropic", "codex": "openai", "antigravity": "google" },
+      "companies": {
+        "openai": { "auditor": "newest:astra", "coder": "newest:sol", "reader": "newest:luna", "background": "newest:nano" },
+        "anthropic": { "auditor": "newest:opus", "coder": "newest:sonnet", "reader": "newest:haiku", "background": "newest:haiku" },
+        "google": { "auditor": "newest:carbon", "coder": "newest:neon", "reader": "newest:hydrogen", "background": "newest:flash lite" },
+        "deepseek": { "auditor": "newest:deepseek pro", "coder": "newest:deepseek flash", "reader": "newest:deepseek flash", "background": "newest:deepseek flash" },
+        "alibaba": { "auditor": "newest:qwen max", "coder": "newest:qwen max", "reader": "newest:qwen flash", "background": "newest:qwen flash" },
+        "xai": { "auditor": "newest:grok", "coder": "newest:grok build", "reader": "newest:grok 4 3", "background": "newest:grok non reasoning" },
+        "zai": { "auditor": "newest:glm prime", "coder": "newest:glm", "reader": "newest:glm flashx", "background": "newest:glm flash" },
+        "moonshot": { "auditor": "newest:kimi pro", "coder": "newest:kimi code", "reader": "newest:kimi k2 6", "background": "newest:kimi k2 5" },
+        "mistral": { "auditor": "newest:mistral large", "coder": "newest:devstral", "reader": "newest:mistral small", "background": "newest:ministral 3b" },
+        "minimax": { "auditor": "newest:minimax m3", "coder": "newest:minimax m3", "reader": "newest:minimax flash", "background": "newest:minimax flash" },
+        "meta": { "auditor": "newest:muse wonder", "coder": "newest:muse spark", "reader": "newest:muse glimmer", "background": "newest:muse ember" },
+        "nvidia": { "auditor": "newest:nemotron ultra", "coder": "newest:nemotron cascade", "reader": "newest:nemotron nano", "background": "newest:nemotron nano 4b" },
+        "amazon": { "auditor": "newest:nova premier", "coder": "newest:nova pro", "reader": "newest:nova lite", "background": "newest:nova micro" },
+        "cohere": { "auditor": "newest:command a", "coder": "newest:command a", "reader": "newest:command r", "background": "newest:command r" },
+        "incord": { "auditor": "smart", "coder": "smart", "reader": "fast", "background": "fast" },
+        "local": { "auditor": "newest:qwen 27b", "coder": "newest:qwen 27b", "reader": "newest:qwen 4b", "background": "newest:minicpm" }
       }
     },
     "btw_defaults": {

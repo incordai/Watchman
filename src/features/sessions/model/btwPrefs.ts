@@ -7,6 +7,8 @@ import { useSyncExternalStore } from "react";
 import { watchman } from "../../../../src-tauri/memory-engine.json";
 import { cleanEffort, cleanModel, tierModel } from "../../providers/model/subagentPrefs";
 import { getModelSnapshot, modelEffortSetting, type AgentModel } from "./models";
+import { apiLevelModel, incodeRunsOn } from "../../providers/model/apiServiceTiers";
+import { incodeModelValue } from "../../providers/model/incodeFollow";
 import type { HarnessId } from "./session";
 
 /*
@@ -63,9 +65,25 @@ function readAll(): Partial<Record<BtwProvider, BtwPref>> {
  * family, resolved against the provider's live list (`subagentPrefs.ts` `tierModel`).
  */
 export function defaultBtwChoice(provider: BtwProvider): BtwPref {
+  // Incode: the reader model of the service it runs on (the owner's table, 2026-11-27), or the followed CLI's own row.
+  if (provider === "incode") return incodeBtwChoice();
   const row = (watchman.btw_defaults as Record<string, { model?: unknown; effort?: unknown } | string>)[provider];
   if (!row || typeof row === "string") return EMPTY;
   return { model: tierModel(provider, row.model), effort: cleanEffort(row.effort) };
+}
+
+/**
+ * A side question on Incode with nothing chosen: on an API service, that service's `reader` model at low effort
+ * (`apiServiceTiers.ts`); on a CLI Incode follows, that CLI's own side-question row as Incode's model value; none else.
+ */
+function incodeBtwChoice(): BtwPref {
+  const on = incodeRunsOn();
+  if (!on) return EMPTY;
+  if (!on.cli) return { model: apiLevelModel(on.route, "reader", on.picked), effort: "low" };
+  if (!btwModelChoice(on.cli) || on.cli === "incode") return EMPTY;
+  const own = defaultBtwChoice(on.cli);
+  const value = own.model ? incodeModelValue(on.cli, own.model) : null;
+  return value ? { model: value, effort: own.effort } : EMPTY;
 }
 
 /** The owner's own choice, as saved: empty fields mean the settings file's. */

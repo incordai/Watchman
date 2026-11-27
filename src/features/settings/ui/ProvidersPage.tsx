@@ -415,7 +415,8 @@ function ProviderRow({
             setSavedEffort(level);
           }}
           options={[
-            { value: LAST_USED, label: lastLabel ? `As last used (${lastLabel})` : "As last used" },
+            // The level a new conversation starts at with none saved (the last used), by its name alone (the owner, 2026-11-27).
+            { value: LAST_USED, label: lastLabel || effortSetting.options[0]?.label || "" },
             ...effortSetting.options.map((option) => ({ value: option.value, label: option.label })),
           ]}
         />

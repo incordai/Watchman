@@ -48,7 +48,9 @@ import { BackgroundEffortSelect } from "./JobModelRow";
 import { Group, Row, Select } from "./settingsControls";
 import { ActiveCliNote } from "./ActiveCliNote";
 import { useActiveCli, useActiveModel } from "../../providers/model/activeCli";
-import { incodeFollows } from "../../providers/model/incodeFollow";
+import { apiLevelModel, incodeRunsOn, routeOf, type ModelLevel } from "../../providers/model/apiServiceTiers";
+import { resolveSpecModel } from "../../../integrations/harness/core/modelNewest";
+import { watchman } from "../../../../src-tauri/memory-engine.json";
 
 /*
  * SETTINGS › AGENTS › JOB MODELS (the owner, 2026-11-20: "every place we have a model needs all four the same way, as
@@ -112,12 +114,42 @@ function readModels(value: unknown): AgentModels {
 /** A model id of `cli` by its catalog name, else the id itself. */
 const modelName = (cli: HarnessId, id: string) => modelsFor(cli).find((model) => cliId(model) === id || model.id === id)?.name ?? id;
 
+/** The level each engine job runs at (the owner's table, 2026-11-27: the proxy is the coder model). */
+const JOB_LEVEL: Record<EngineJob, ModelLevel> = { titles: "background", auditor: "auditor", proxy: "coder" };
+
 /**
- * WHAT A JOB ROW WITH NO MODEL PINNED RUNS ON, BY NAME (the owner, 2026-11-27, popup: every job follows the agent AND model
- * in use unless its row is pinned), the engine's rule (Inmem `providers/incode/models.rs` `job_model_in`) in words: on the
- * active CLI, the model picked with it ("Follows you: GLM-5.3"); on Incode, the CLI it follows (`incodeFollow.ts`) on that
- * CLI's pin, else on its picked model when it is the active one; else the CLI's own default model by name. Exported for
- * the tests.
+ * `job`'s own default model on CLI `cli`, as the engine reads it (Inmem `providers/incode/models.rs` `cli_job_default`):
+ * the auditor's first model, the proxy's, the titles' fallback, from the settings file; "" for none.
+ */
+function cliJobSpec(cli: HarnessId, job: EngineJob): string {
+  const key = engineAgent(cli);
+  const audit = watchman.audit_defaults as unknown as { models?: Record<string, string[]>; proxy_models?: Record<string, string[]> };
+  const titles = (watchman.title_model_default as unknown as { fallback?: Record<string, string> }).fallback ?? {};
+  const named = (map: Record<string, string[]> | undefined) => map?.[cli]?.[0] ?? map?.[key]?.[0] ?? "";
+  if (job === "auditor") return named(audit.models);
+  if (job === "proxy") return named(audit.proxy_models);
+  return titles[cli] ?? titles[key] ?? "";
+}
+
+/**
+ * The name of the model an API service runs `job` on when none is pinned: its level's model (the owner's table, a router's
+ * company named by its main model), else its main model; never a phrase.
+ */
+function apiJobDefaultName(source: ApiSource, job: EngineJob): string {
+  const main = source.models[0]?.value ?? "";
+  const value = apiLevelModel(routeOf(main), JOB_LEVEL[job], main);
+  return source.models.find((m) => m.value === value)?.label ?? source.models[0]?.label ?? source.title;
+}
+
+/** The name of the model `spec` resolves to on `cli`, else the spec as it is. */
+const specName = (cli: HarnessId, spec: string) =>
+  spec ? (resolveSpecModel(cli, spec, modelsFor(cli))?.name ?? modelName(cli, spec)) : resolvedModelName(modelsFor(cli), "", "");
+
+/**
+ * WHAT A JOB ROW WITH NO MODEL PINNED RUNS ON, BY ITS NAME ALONE (the owner, 2026-11-27: "just show the model name"), the
+ * engine's rule (Inmem `providers/incode/models.rs` `job_model_in`): on Incode working on an API service, that service's
+ * model at the job's level (the owner's table, `apiServiceTiers.ts`); on Incode following a CLI, that CLI's pin for the
+ * job, else the job's default there; on a CLI, the job's own default on it. Exported for the tests.
  */
 export function followLabel(
   cli: HarnessId,
@@ -126,13 +158,15 @@ export function followLabel(
   active: HarnessId | null,
   picked: string | null,
 ): string {
-  if (cli === active && picked) return `Follows you: ${modelName(cli, picked)}`;
-  if (cli !== "incode") return resolvedModelName(modelsFor(cli), "", "this agent's own model");
-  const followed = incodeFollows(active, tabAvailable);
-  if (!followed) return "No agent CLI Incode can run is installed";
-  const pinned = models[job][engineAgent(followed)]?.model ?? "";
-  if (!pinned && followed === active && picked) return `Follows you: ${HARNESS_TITLE[followed]}: ${modelName(followed, picked)}`;
-  return `Same as ${HARNESS_TITLE[followed]}: ${resolvedModelName(modelsFor(followed), pinned, "its own model")}`;
+  if (cli !== "incode") return specName(cli, cliJobSpec(cli, job));
+  const on = incodeRunsOn(active, picked, tabAvailable);
+  if (!on) return "No agent CLI Incode can run is installed";
+  if (!on.cli) {
+    const value = apiLevelModel(on.route, JOB_LEVEL[job], on.picked);
+    return modelName("incode", value || on.picked);
+  }
+  const pinned = models[job][engineAgent(on.cli)]?.model ?? "";
+  return pinned ? modelName(on.cli, pinned) : specName(on.cli, cliJobSpec(on.cli, job));
 }
 
 /** One engine job's model and effort on `cli`. */
@@ -231,8 +265,8 @@ function ApiJobRow({
         value={chosen || DEFAULT}
         onOpen={() => void refreshApiSources()}
         options={[
-          // With none chosen the source starts at the job's tier of its own models, strongest first.
-          { value: DEFAULT, label: source.models[0] ? `${source.models[0].label} (its strongest)` : "Its own model" },
+          // With none chosen the service runs the job at its level (the owner's table; the engine's `source_tiers`), by name.
+          { value: DEFAULT, label: apiJobDefaultName(source, job) },
           ...source.models.map((m) => ({ value: m.value, label: m.label, ...(m.group ? { group: m.group } : {}) })),
           ...(chosen && !listed ? [{ value: chosen, label: chosen }] : []),
         ]}

@@ -14,6 +14,7 @@ import { HARNESS_TITLE, type HarnessId } from "../../sessions/model/session";
 import type { AgentModel } from "../../sessions/model/models";
 import { activeCli } from "../../providers/model/activeCli";
 import { incodeFollows, incodeModelValue } from "../../providers/model/incodeFollow";
+import { apiLevelModel, incodeRunsOn } from "../../providers/model/apiServiceTiers";
 import {
   recallKnown,
   saveFinding,
@@ -196,6 +197,13 @@ function runsOnSessionModel(harness: HarnessId): boolean {
  * Incode model `<agent>::<model>` from `models` (Incode's own list); `model` is unset while Incode's list does not name it.
  */
 function incodeResearch(models: readonly AgentModel[]): { cli: HarnessId | null; name: string; model?: AgentModel } {
+  // On an API service: its reader model (the owner's table, 2026-11-27: research is the reader model).
+  const on = incodeRunsOn();
+  if (on && !on.cli) {
+    const value = apiLevelModel(on.route, "reader", on.picked, models);
+    const model = value ? models.find((m) => m.nativeId === value) : undefined;
+    return { cli: "incode", name: model?.name ?? "", ...(model ? { model } : {}) };
+  }
   const cli = incodeFollows(activeCli(), isHarnessAvailable);
   if (!cli) return { cli: null, name: "" };
   const tier = readOnlyDefault(cli);
@@ -208,7 +216,8 @@ export function researchDefaultLabel(harness: HarnessId): string {
   if (harness === "incode") {
     const follow = incodeResearch(modelsFor("incode"));
     if (!follow.cli) return "no agent CLI Incode can run is installed";
-    return `Same as ${HARNESS_TITLE[follow.cli]}: ${follow.name || "its research model"}`;
+    // The model's name alone (the owner, 2026-11-27: "just show the model name").
+    return follow.name || HARNESS_TITLE[follow.cli];
   }
   const tier = readOnlyDefault(harness);
   if (!tier.model && runsOnSessionModel(harness)) return "the session's own model";
