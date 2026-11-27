@@ -46,7 +46,7 @@ import {
 import { resolvedModelName } from "../model/resolvedDefaults";
 import { BackgroundEffortSelect } from "./JobModelRow";
 import { Group, Row, Select } from "./settingsControls";
-import { ActiveCliNote } from "./ActiveCliNote";
+import { ActiveCliNote, activeCliWords } from "./ActiveCliNote";
 import { useActiveCli, useActiveModel } from "../../providers/model/activeCli";
 import { apiLevelModel, incodeRunsOn, routeOf, type ModelLevel } from "../../providers/model/apiServiceTiers";
 import { resolveSpecModel } from "../../../integrations/harness/core/modelNewest";
@@ -397,7 +397,9 @@ export function AgentModelsSettings() {
   const tabs = useInstalledClis(MODEL_CLIS, true);
   const apiSources = useSyncExternalStore(subscribeApiSources, apiSourcesSnapshot, apiSourcesSnapshot);
   // The tab opens on the CLI every job follows (`activeCli.ts`) until the owner opens another.
-  const [tab, showTab] = useShownCli("job-models", tabs, useActiveCli());
+  const activeAgent = useActiveCli();
+  const activeName = activeAgent ? HARNESS_TITLE[activeAgent] : null;
+  const [tab, showTab] = useShownCli("job-models", tabs, activeAgent);
   // Manthan's tab has no models until its API is added; an API source's tab lists its models; every other tab is an agent.
   const apiSource = tab && isApiSource(tab) ? (apiSources.find((s) => s.key === tab) ?? null) : null;
   const cli = tab && tab !== MANTHAN_TAB && !isApiSource(tab) ? tab : null;
@@ -427,17 +429,15 @@ export function AgentModelsSettings() {
   const backgroundEffort = cli ? savedBackgroundEffort(cli) : undefined;
   const backgroundList = cli ? modelsFor(cli) : [];
   return (
+    // Its own tab, Background (the owner, 2026-11-27): the explanation lives in the tooltip, not as text on the page.
     <Group
-      title="Job models"
-      description="Each agent CLI keeps its own model for each job. Every background job runs on the CLI you last picked in a conversation or chat, and uses that CLI's choice here."
+      title="Background jobs"
+      description={`${activeCliWords("Every background job", activeName)} Each job runs at its own level there (titles fast, the proxy at the coder model, the auditor and Insi at the strongest); a model picked on a row is kept for that job.`}
     >
-      <div className="px-3 py-2.5">
-        <ActiveCliNote what="Every background job" />
-      </div>
       <CliTabsRow
         id="job-models-cli"
-        label="Agent"
-        description="The CLI whose models to set. Only the CLIs installed here are shown."
+        label="Background"
+        description="The agent or API service whose background models to set. Only the ones installed or with a key here are shown."
         clis={tabs}
         shown={tab}
         onShow={showTab}

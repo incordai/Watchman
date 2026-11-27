@@ -103,21 +103,17 @@ export function AgentsPage() {
         {
           id: "models",
           label: "Models",
-          description: "Model prices, scores, and which model each agent job uses.",
-          settingIds: [
-            "agent-models",
-            "background-model",
-            "job-model-background",
-            "job-model-titles",
-            "job-models-cli",
-          ],
-          content: (
-            <>
-              <ModelTableSetting />
-              {/* Every job's model, a tab per agent CLI as the orchestrator's (the owner, 2026-11-20). */}
-              <AgentModelsSettings />
-            </>
-          ),
+          description: "Model prices and scores.",
+          settingIds: ["agent-models"],
+          content: <ModelTableSetting />,
+        },
+        {
+          // The background jobs' models in a tab of their own (the owner, 2026-11-27), a tab per agent and API service.
+          id: "background",
+          label: "Background",
+          description: "Which model each background job uses: titles, the prompt reader, the auditor and Insi, the proxy.",
+          settingIds: ["background-model", "job-model-background", "job-model-titles", "job-models-cli"],
+          content: <AgentModelsSettings />,
         },
         {
           id: "orchestrator",
