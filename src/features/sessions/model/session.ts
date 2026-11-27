@@ -19,6 +19,7 @@ import {
   preferredModelId,
   preferredModelSettings,
   resolveModel,
+  withDefaultEffort,
 } from "./models";
 import { loadProjectProviderSettings } from "./projectProviders";
 
@@ -773,11 +774,13 @@ export function newSession(
   modelSettings?: Record<string, string>,
 ): Session {
   const resolved = resolveModel(harness, model ?? preferredModelId(harness));
+  const started = preferredModelSettings(resolved, modelSettings);
   return {
     id: crypto.randomUUID(),
     harness,
     model: resolved.id,
-    modelSettings: preferredModelSettings(resolved, modelSettings),
+    // Given none, it starts at its CLI's effort from Settings › Providers (`models.ts` withDefaultEffort).
+    modelSettings: modelSettings ? started : withDefaultEffort(resolved, started),
     runtimeMode,
     title: HARNESS_LABEL[harness],
     cwd,

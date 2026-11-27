@@ -50,16 +50,8 @@ function ProviderBtw({ provider }: { provider: BtwProvider }) {
     : `${title} is not installed; this applies once it is.`;
   return (
     // One tab shows at a time (`BtwSettings`), so the row has one id the settings search finds.
+    // Model, then effort: the order every model setting has (the owner, 2026-11-27: one kind of setting everywhere).
     <Row id="btw" label={`${title} side questions`} description={description}>
-      <Select
-        label={`Effort for ${title} side questions`}
-        value={saved.effort || DEFAULT}
-        onChange={(value) => saveBtwPref(provider, { ...saved, effort: value === DEFAULT ? "" : value })}
-        // What the effort is when none is picked, by name (`resolvedDefaults.ts`), never the word "default".
-        options={subagentEffortOptions(models, model, model, saved.effort).map((option) =>
-          option.value === DEFAULT ? { ...option, label: fallback.effort || option.label } : option,
-        )}
-      />
       <Select
         label={`Model for ${title} side questions`}
         value={saved.model || DEFAULT}
@@ -68,11 +60,24 @@ function ProviderBtw({ provider }: { provider: BtwProvider }) {
           if (isHarnessAvailable(provider)) void refreshHarnessCatalogs([provider], { force: true });
         }}
         options={[
-          { value: DEFAULT, label: resolvedModelName(models, fallback.model, "the session's own model") },
+          // With no model in the settings file (Incode) a side question asks on the turn's own model: said so, not a guess.
+          { value: DEFAULT, label: fallback.model ? resolvedModelName(models, fallback.model, "the session's own model") : "The turn's own model" },
           ...models.map((m) => ({ value: cliModelId(m), label: m.name })),
           // A saved model the catalog no longer lists still shows as chosen.
           ...(saved.model && !models.some((m) => cliModelId(m) === saved.model) ? [{ value: saved.model, label: saved.model }] : []),
         ]}
+      />
+      <Select
+        label={`Effort for ${title} side questions`}
+        value={saved.effort || DEFAULT}
+        onChange={(value) => saveBtwPref(provider, { ...saved, effort: value === DEFAULT ? "" : value })}
+        // What the effort is when none is picked, by name (`resolvedDefaults.ts`), never the word "default"; the settings
+        // file's word as a level ("Low").
+        options={subagentEffortOptions(models, model, model, saved.effort).map((option) =>
+          option.value === DEFAULT
+            ? { ...option, label: fallback.effort ? fallback.effort[0]!.toUpperCase() + fallback.effort.slice(1) : option.label }
+            : option,
+        )}
       />
     </Row>
   );

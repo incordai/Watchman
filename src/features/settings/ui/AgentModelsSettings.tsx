@@ -5,7 +5,12 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { ENGINE_API } from "../../../config/engineApi";
-import { backgroundEffortFor } from "../../../integrations/harness/core/backgroundEffort";
+import {
+  backgroundCatalogModel,
+  backgroundEffortFor,
+  incodeEffortLevels,
+  lowestEffort,
+} from "../../../integrations/harness/core/backgroundEffort";
 import { refreshHarnessCatalogs } from "../../../integrations/harness/core/registry";
 import { engineAgent } from "../../automations/model/builtinSetups";
 import { engineJson } from "../../memory/model/memoryEngine";
@@ -213,8 +218,12 @@ function ApiJobRow({
   models: AgentModels;
   onSave: (job: EngineJob, agent: string, next: ModelEffort) => void;
 }) {
-  const chosen = models[job][source.key]?.model ?? "";
+  const saved = models[job][source.key] ?? { model: "", effort: "" };
+  const chosen = saved.model;
   const listed = source.models.some((m) => m.value === chosen);
+  // Incode's own levels: it passes the level to the service on the job's run (`backgroundEffort.ts` incodeEffortLevels).
+  const levels = incodeEffortLevels();
+  const effort = saved.effort && levels.includes(saved.effort) ? saved.effort : (lowestEffort(levels) ?? "");
   return (
     <Row id={`job-model-${job}`} label={label} description={description}>
       <Select
@@ -227,7 +236,18 @@ function ApiJobRow({
           ...source.models.map((m) => ({ value: m.value, label: m.label, ...(m.group ? { group: m.group } : {}) })),
           ...(chosen && !listed ? [{ value: chosen, label: chosen }] : []),
         ]}
-        onChange={(value) => onSave(job, source.key, { model: value === DEFAULT ? "" : value, effort: "" })}
+        onChange={(value) => onSave(job, source.key, { model: value === DEFAULT ? "" : value, effort: saved.effort })}
+      />
+      {/* Every place an agent runs has its high/low (the owner, 2026-11-27); a job runs at the lowest unless one is picked. */}
+      <Select
+        label={`${label} effort on ${source.title}`}
+        value={effort || DEFAULT}
+        options={
+          levels.length > 0
+            ? levels.map((level) => ({ value: level, label: level[0]!.toUpperCase() + level.slice(1) }))
+            : [{ value: DEFAULT, label: "Incode's levels are not read yet" }]
+        }
+        onChange={(value) => onSave(job, source.key, { model: saved.model, effort: value === DEFAULT ? "" : value })}
       />
     </Row>
   );
@@ -270,11 +290,14 @@ function useEngineAgentModels(): {
  * The engine's job models with every installed CLI's empty effort filled with the LOWEST its model offers (the owner,
  * 2026-11-20: every background job defaults to the lowest effort; the engine runs the model's own default when none is
  * kept, so the default is written once). An effort already kept is never changed; a CLI whose model takes none (Copilot's
- * Auto) keeps none. Returns `models` itself when nothing was missing. Called by `AgentModelsSettings` when the lists load.
+ * Auto) keeps none. The API services (`apiKeys`, their engine names) take the lowest of Incode's levels, which Incode
+ * passes on (the owner, 2026-11-27). Returns `models` itself when nothing was missing. Called by `AgentModelsSettings`
+ * when the lists load.
  */
-export function withLowEfforts(models: AgentModels, clis: readonly HarnessId[]): AgentModels {
+export function withLowEfforts(models: AgentModels, clis: readonly HarnessId[], apiKeys: readonly string[] = []): AgentModels {
   let changed = false;
   const next: AgentModels = { titles: { ...models.titles }, auditor: { ...models.auditor }, proxy: { ...models.proxy } };
+  const apiLevel = apiKeys.length > 0 ? lowestEffort(incodeEffortLevels()) : null;
   for (const job of ["titles", "auditor", "proxy"] as const) {
     for (const cli of clis) {
       const agent = engineAgent(cli);
@@ -284,6 +307,12 @@ export function withLowEfforts(models: AgentModels, clis: readonly HarnessId[]):
       const level = backgroundEffortFor(cli, catalogId, null);
       if (!level) continue;
       next[job][agent] = { model: entry.model, effort: level };
+      changed = true;
+    }
+    for (const key of apiLevel ? apiKeys : []) {
+      const entry = next[job][key] ?? { model: "", effort: "" };
+      if (entry.effort) continue;
+      next[job][key] = { model: entry.model, effort: apiLevel! };
       changed = true;
     }
   }
@@ -346,13 +375,19 @@ export function AgentModelsSettings() {
   const catalogs = useSyncExternalStore(subscribeModels, getModelSnapshot, getModelSnapshot);
   const installedClis = tabs.filter((entry): entry is HarnessId => entry !== MANTHAN_TAB && !isApiSource(entry) && tabAvailable(entry));
   const installedKey = installedClis.join(",");
+  const apiKeys = apiSources.map((source) => source.key).join(",");
   useEffect(() => {
     if (!models) return;
-    const filled = withLowEfforts(models, installedKey ? (installedKey.split(",") as HarnessId[]) : []);
+    const filled = withLowEfforts(
+      models,
+      installedKey ? (installedKey.split(",") as HarnessId[]) : [],
+      apiKeys ? apiKeys.split(",") : [],
+    );
     if (filled !== models) replaceEngine(filled);
-    // `replaceEngine` is new each render; the lists, the catalogs and the installed CLIs are what can change the result.
+    // `replaceEngine` is new each render; the lists, the catalogs, the installed CLIs and the API services are what can
+    // change the result.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [models, catalogs, installedKey]);
+  }, [models, catalogs, installedKey, apiKeys]);
 
   const background = cli ? backgroundModelFor(cli) : undefined;
   const backgroundEffort = cli ? savedBackgroundEffort(cli) : undefined;
@@ -408,7 +443,9 @@ export function AgentModelsSettings() {
                   value={background ?? DEFAULT}
                   onOpen={() => void refreshHarnessCatalogs([cli], { force: true })}
                   options={[
-                    { value: DEFAULT, label: "Agent's quick model" },
+                    // The quick model these jobs run on when none is chosen, by name (`backgroundEffort.ts`
+                    // backgroundCatalogModel, the same reading the run makes), never a phrase.
+                    { value: DEFAULT, label: backgroundCatalogModel(cli)?.name ?? `${HARNESS_TITLE[cli]}'s own model` },
                     ...backgroundList.map((model) => ({ value: model.id, label: model.name })),
                     ...(background && !backgroundList.some((model) => model.id === background) ? [{ value: background, label: background }] : []),
                   ]}

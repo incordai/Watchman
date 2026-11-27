@@ -43,8 +43,10 @@ const STORAGE_KEY = "watchman.automations.builtins.v1";
 const CHANGE_EVENT = "watchman:builtin-setups";
 
 /** The agent CLIs the Incord engine can run its built-ins on. */
-// Copilot since 2026-11-20: the engine runs it as it runs the others (Inmem `providers::copilot::cli`).
-export const ENGINE_HARNESSES: readonly HarnessId[] = ["claude", "codex", "antigravity", "copilot"];
+// Copilot since 2026-11-20: the engine runs it as it runs the others (Inmem `providers::copilot::cli`). Incode too (Inmem
+// `providers::incode::cli`, its jobs follow it as the active CLI): its list holds every CLI's models and every API
+// service's with a saved key, so the proxy's chat offers them all (the owner, 2026-11-27).
+export const ENGINE_HARNESSES: readonly HarnessId[] = ["claude", "codex", "antigravity", "copilot", "incode"];
 
 /**
  * What the title job can run on: those CLIs, or the engine's own model on this

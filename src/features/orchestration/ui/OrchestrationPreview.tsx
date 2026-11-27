@@ -49,6 +49,16 @@ import {
   Search,
 } from "../../../shared/ui/icons";
 
+/**
+ * Where a task's model comes from, by short names: the agent, and for a model listed under a heading of its own (Incode's
+ * CLIs and API services: "Incode · Z.ai") that heading too, so two services' models are told apart (the owner, 2026-11-27).
+ */
+export function choiceSource(choice: OrchestrationChoice): string {
+  const heading = findModel(choice.model)?.provider?.name;
+  const agent = HARNESS_TITLE[choice.harness];
+  return heading && heading !== agent ? `${agent} · ${heading}` : agent;
+}
+
 function AssignmentModel({
   task,
   choices,
@@ -74,7 +84,7 @@ function AssignmentModel({
     (choice) => choice.harness === task.harness && choice.model === task.model,
   );
   const matches = choices.filter((choice) =>
-    `${choice.name} ${choice.model} ${HARNESS_TITLE[choice.harness]}`
+    `${choice.name} ${choice.model} ${choiceSource(choice)}`
       .toLowerCase()
       .includes(query.trim().toLowerCase()),
   );
@@ -219,7 +229,7 @@ function AssignmentModel({
         <span className="truncate">
           {selected?.name ?? task.model}
           {selectedEffortLabel ? ` · ${selectedEffortLabel}` : ""} ·{" "}
-          {HARNESS_TITLE[task.harness]}
+          {choiceSource({ harness: task.harness, model: task.model, name: selected?.name ?? task.model })}
         </span>
         <ChevronDown className="size-3 shrink-0" />
       </button>
@@ -301,7 +311,7 @@ function AssignmentModel({
                     {choice.name}
                   </span>
                   <span className="mt-0.5 block truncate text-[11px] leading-tight text-content/45">
-                    {HARNESS_TITLE[choice.harness]}
+                    {choiceSource(choice)}
                   </span>
                 </span>
                 {choice === selected && (

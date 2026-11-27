@@ -106,6 +106,8 @@ const HIDDEN_PICKER_PROVIDERS_KEY = "watchman.hiddenPickerProviders";
 const LAST_MODEL_KEY = "watchman.lastModel";
 const LAST_MODEL_SETTINGS_KEY = "watchman.lastModelSettings";
 const DEFAULT_MODELS_KEY = "watchman.defaultModels";
+/** Each CLI's effort for a new conversation, beside its model (Settings › Providers › Agent CLIs). */
+const DEFAULT_EFFORTS_KEY = "watchman.defaultEfforts";
 const RECENT_MODELS_KEY = "watchman.recentModels";
 const RECENT_MODEL_LIMIT = 6;
 
@@ -738,6 +740,46 @@ export function saveDefaultModel(harness: HarnessId, model: string) {
   } catch {
     // private mode / quota
   }
+}
+
+/** Each CLI's saved effort for a new conversation (none: the last one used, `preferredModelSettings`). */
+export function loadDefaultEfforts(): Partial<Record<HarnessId, string>> {
+  try {
+    const raw = localStorage.getItem(DEFAULT_EFFORTS_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : {};
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Partial<Record<HarnessId, string>> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (isHarnessId(key) && typeof value === "string" && value) out[key] = value;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/** Saves `harness`'s effort for a new conversation; null forgets it. */
+export function saveDefaultEffort(harness: HarnessId, effort: string | null) {
+  const next = { ...loadDefaultEfforts() };
+  if (effort) next[harness] = effort;
+  else delete next[harness];
+  try {
+    localStorage.setItem(DEFAULT_EFFORTS_KEY, JSON.stringify(next));
+  } catch {
+    // private mode / quota
+  }
+}
+
+/**
+ * A NEW CONVERSATION STARTS AT ITS CLI'S SAVED EFFORT (the owner, 2026-11-27: every place an agent is chosen has its
+ * high/low, Settings › Providers too): `settings` with that level on `model`'s effort setting when the model offers it,
+ * else unchanged. Called by `session.ts` newSession for a session started with no settings of its own.
+ */
+export function withDefaultEffort(model: AgentModel, settings: Record<string, string>): Record<string, string> {
+  const level = loadDefaultEfforts()[model.harness];
+  const setting = modelEffortSetting(model);
+  if (!level || !setting || !setting.options.some((option) => option.value === level)) return settings;
+  return { ...settings, [setting.id]: level };
 }
 
 /** User-picked model for a provider, else the catalog default. */

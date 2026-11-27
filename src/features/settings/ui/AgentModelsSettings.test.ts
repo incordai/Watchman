@@ -180,3 +180,21 @@ describe("a job row with no model pinned follows the model in use", () => {
     expect(followLabel("claude", "proxy", none, "codex", "gpt"), "not the active CLI: its own first model").toBe("Opus 5.5");
   });
 });
+
+describe("every API service's job row has its high/low", () => {
+  // The owner, 2026-11-27: every place an agent runs has its high/low. An API service runs at Incode's levels (Incode passes
+  // the level on as --effort); a job runs at the lowest unless one is picked. Fails if an API service's job gets no effort
+  // written, Incode's "the model's own" entry is taken for a level, or a saved level is overwritten.
+  it("writes the lowest of Incode's levels for each service with none, and keeps one that is saved", async () => {
+    const { withLowEfforts } = await import("./AgentModelsSettings");
+    setHarnessModels("incode", [
+      { id: "incode:zai::glm-5.3", nativeId: "zai::glm-5.3", name: "GLM-5.3", harness: "incode", settings: [select("effort", ["default", "low", "medium", "high"])] },
+    ]);
+    const saved = { titles: {}, auditor: {}, proxy: { "api:z-ai": { model: "", effort: "high" } } };
+    const filled = withLowEfforts(saved, [], ["api:z-ai", "api:openrouter"]);
+    expect(filled.titles["api:z-ai"]).toEqual({ model: "", effort: "low" });
+    expect(filled.auditor["api:openrouter"]).toEqual({ model: "", effort: "low" });
+    expect(filled.proxy["api:z-ai"], "a saved level is kept").toEqual({ model: "", effort: "high" });
+    expect(withLowEfforts(filled, [], ["api:z-ai", "api:openrouter"]), "nothing missing: unchanged").toBe(filled);
+  });
+});

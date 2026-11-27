@@ -58,14 +58,27 @@ export function backgroundCatalogModel(harness: HarnessId, chosen?: string): Age
 }
 
 /**
+ * The levels Incode runs at, read from its own effort setting (one list for all its agents, the API services' too; it
+ * passes the level to each as `--effort` on a job's run, the owner, 2026-11-27). Its "the model's own" entry is not a
+ * level. Empty before Incode's list is read. Used by the Incode tab and the API services' rows of the Job models page.
+ */
+export function incodeEffortLevels(): string[] {
+  const listed = modelsFor("incode").find((model) => modelEffortSetting(model));
+  const setting = listed ? modelEffortSetting(listed) : undefined;
+  return (setting?.options.map((option) => option.value) ?? []).filter((level) => level !== "default");
+}
+
+/**
  * The effort levels a background job on `harness` can run at, as the CLI names them: Local's three; for a CLI, the
- * levels its model offers (none for Copilot's Auto, which takes no effort, for Incode, which routes by role, and for a
- * CLI with no model yet).
+ * levels its model offers (none for Copilot's Auto, which takes no effort, and for a CLI with no model yet); Incode's own
+ * levels when no Incode model is chosen ([`incodeEffortLevels`]).
  */
 export function backgroundEffortLevels(harness: HarnessId, chosen?: string): string[] {
   if (harness === "local") return [...LOCAL_EFFORT_LEVELS];
   const model = backgroundCatalogModel(harness, chosen);
-  return model ? (modelEffortSetting(model)?.options.map((option) => option.value) ?? []) : [];
+  const own = model ? (modelEffortSetting(model)?.options.map((option) => option.value) ?? []) : [];
+  if (harness === "incode") return own.length > 0 ? own.filter((level) => level !== "default") : incodeEffortLevels();
+  return own;
 }
 
 /**

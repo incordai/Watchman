@@ -27,9 +27,14 @@ import type { HarnessId } from "./session";
  * sub-agent choices beside it (`providers/model/subagentPrefs.ts`).
  */
 
-export type BtwProvider = "claude" | "codex" | "antigravity";
+/**
+ * Incode too (the owner, 2026-11-27: side questions have every agent's models): its list holds every CLI's models and
+ * every API service's with a saved key, so a side question beside an Incode turn can ask on any of them. The settings
+ * file names no Incode row, so with nothing chosen it asks on the turn's own model.
+ */
+export type BtwProvider = "claude" | "codex" | "antigravity" | "incode";
 
-export const BTW_PROVIDERS: readonly BtwProvider[] = ["claude", "codex", "antigravity"];
+export const BTW_PROVIDERS: readonly BtwProvider[] = ["claude", "codex", "antigravity", "incode"];
 
 /** Whether `harness` has a `/btw` model of its own. */
 export function btwModelChoice(harness: HarnessId | undefined): harness is BtwProvider {

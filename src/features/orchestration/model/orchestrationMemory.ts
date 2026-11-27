@@ -5,6 +5,7 @@
 
 import { OrchEngineError, orchEngine } from "../engine/orchEngine";
 import { roadmapStatus, type RoadmapView } from "../../projects/model/roadmapFlow";
+import { projectFolderKind, type FolderKind } from "../../../platform/tauri/fs";
 
 /*
  * What the Orchestrator's lead knows before it splits the work: the project as
@@ -45,8 +46,23 @@ export type ProjectMemory = {
 /**
  * The project's memory for a request, as one block for the lead's planning prompt, with the roadmap's
  * next milestone and its parts after it ([`nextMilestoneBlock`]), read from the engine at the same time.
+ *
+ * MEMORY ONLY FOR A PROJECT THAT HAS BEEN WORKED ON (the owner, 2026-11-27: "memory has no use until the folder is old
+ * and had some code; plan mode does not need memory" for a new one): with no folder (empty, or `~`, the app's no-project
+ * placeholder) or a new project's folder (no code of its own, `project_places.rs` is_blank, `kindOf`), nothing is asked
+ * and the plan is made from the request alone. An older project is asked; one with nothing saved gets the engine's plain
+ * "nothing recorded yet", never an error.
  */
-export async function projectMemoryForPlan(request: string, cwd: string): Promise<ProjectMemory> {
+export async function projectMemoryForPlan(
+  request: string,
+  cwd: string,
+  kindOf: (path: string) => Promise<FolderKind> = projectFolderKind,
+): Promise<ProjectMemory> {
+  const folder = cwd.trim();
+  if (!folder || folder === "~") return { text: "", problems: [], notInProject: false };
+  // A folder that cannot be judged is asked about, as before: the engine says what it holds.
+  const kind = await kindOf(folder).catch(() => null);
+  if (kind && kind.kind !== "existing") return { text: "", problems: [], notInProject: false };
   try {
     const [{ project, text, problems, sources }, roadmap] = await Promise.all([
       orchEngine.planContext({ cwd, request }),

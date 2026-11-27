@@ -26,8 +26,12 @@ import { refreshHarnessCatalogs } from "../../../integrations/harness/core/regis
 import {
   getModelSnapshot,
   hasLiveCatalog,
+  loadDefaultEfforts,
+  modelEffortSetting,
   modelsFor,
+  preferredModelSettings,
   resolveModel,
+  saveDefaultEffort,
   subscribeModels,
 } from "../../sessions/model/models";
 import { pathKey, projectKey, projectName } from "../../../shared/lib/paths";
@@ -76,6 +80,8 @@ import {
  */
 
 const GLOBAL_PROVIDER_SCOPE = "global";
+/** The effort picker's "start at the effort last used" choice (nothing saved for the CLI). */
+const LAST_USED = "last-used";
 
 type ScopeOption = { value: string; label: string; icon?: ReactNode };
 
@@ -348,6 +354,12 @@ function ProviderRow({
   const available = isHarnessAvailable(harness);
   const current =
     models.length > 0 ? resolveModel(harness, selectedModel) : null;
+  // The effort a new conversation starts at (the owner, 2026-11-27: every place an agent is chosen has its high/low).
+  const [savedEffort, setSavedEffort] = useState(() => loadDefaultEfforts()[harness] ?? "");
+  const effortSetting = current ? modelEffortSetting(current) : undefined;
+  // With none saved a conversation starts at the effort last used, by name (`models.ts` preferredModelSettings).
+  const lastEffort = current && effortSetting ? preferredModelSettings(current)[effortSetting.id] : undefined;
+  const lastLabel = effortSetting?.options.find((option) => option.value === lastEffort)?.label ?? lastEffort;
 
   useEffect(() => {
     if (!available || hasLiveCatalog(harness)) return;
@@ -391,6 +403,21 @@ function ProviderRow({
             value: item.id,
             label: item.name,
           }))}
+        />
+      ) : null}
+      {current && effortSetting ? (
+        <Select
+          label={`${HARNESS_TITLE[harness]} effort`}
+          value={savedEffort && effortSetting.options.some((option) => option.value === savedEffort) ? savedEffort : LAST_USED}
+          onChange={(next) => {
+            const level = next === LAST_USED ? "" : next;
+            saveDefaultEffort(harness, level || null);
+            setSavedEffort(level);
+          }}
+          options={[
+            { value: LAST_USED, label: lastLabel ? `As last used (${lastLabel})` : "As last used" },
+            ...effortSetting.options.map((option) => ({ value: option.value, label: option.label })),
+          ]}
         />
       ) : null}
       <SecondaryButton

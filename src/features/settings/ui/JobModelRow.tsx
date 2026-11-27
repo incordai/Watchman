@@ -85,7 +85,7 @@ export function backgroundEffortOptions(harness: HarnessId, modelId: string, sav
       harness === "copilot"
         ? "No effort (Auto takes none)"
         : harness === "incode"
-          ? "No effort (Incode routes by role)"
+          ? "Incode's levels are not read yet"
           : "Pick a model to set its effort";
     return [{ value: DEFAULT, label: why }];
   }

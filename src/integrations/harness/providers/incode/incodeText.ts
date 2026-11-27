@@ -17,6 +17,8 @@ import type { TextPromptInput } from "../../core/registry";
 import {
   asRecord,
   expandIncodeCwd,
+  INCODE_EFFORT_OPTION,
+  incodeAgentAndModel,
   incodeConfigChanges,
   incodeDenyPermission,
   incodeReplyText,
@@ -101,11 +103,16 @@ export async function runIncodeTextPrompt(input: TextPromptInput): Promise<strin
     const sessionId = incodeSessionId(created);
     if (!sessionId) throw new Error("Incode did not return a session id");
 
-    const agent = input.model?.trim().replace(/^incode:/, "");
-    const changes = incodeConfigChanges(
-      readIncodeConfigOptions(asRecord(created)?.configOptions),
-      { agent, role: input.modelSettings?.role },
-    );
+    // The model value names Incode's agent and, after `::`, the model pinned on it (`zai::glm-5.3`): each goes to its own
+    // option, with the effort picked, so a side question, a title or research runs on the model and level chosen (the whole
+    // value was sent as the agent, which Incode does not list, and the run fell back to its role's model).
+    const named = incodeAgentAndModel(input.model?.trim().replace(/^incode:/, "") ?? "");
+    const changes = incodeConfigChanges(readIncodeConfigOptions(asRecord(created)?.configOptions), {
+      agent: named.agent || undefined,
+      role: input.modelSettings?.role,
+      ...(named.model ? { model: named.model } : {}),
+      ...(input.modelSettings?.[INCODE_EFFORT_OPTION] ? { effort: input.modelSettings[INCODE_EFFORT_OPTION] } : {}),
+    });
     for (const { configId, value } of changes) {
       await acp.request(
         "session/set_config_option",

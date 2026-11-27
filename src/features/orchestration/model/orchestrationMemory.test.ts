@@ -27,6 +27,20 @@ beforeEach(() => {
 });
 
 describe("projectMemoryForPlan", () => {
+  // The owner, 2026-11-27: memory only matters for a project that has been worked on; no folder, or a new project's
+  // folder with no code yet, has none, so nothing is asked. Fails if plan mode asks the engine for either.
+  it("asks nothing with no folder or for a new project's folder, and asks for an older project", async () => {
+    const asked = () => (fetchMock.mock.calls as [string][]).filter(([url]) => /\/v1\/orch\/plan\/context$/.test(String(url))).length;
+    const none = { text: "", problems: [], notInProject: false };
+    expect(await projectMemoryForPlan("plan it", "", async () => ({ kind: "existing" }))).toEqual(none);
+    expect(await projectMemoryForPlan("plan it", "~", async () => ({ kind: "existing" }))).toEqual(none);
+    expect(await projectMemoryForPlan("plan it", "/work/fresh", async () => ({ kind: "new" }))).toEqual(none);
+    expect(asked(), "no folder and a new project ask nothing").toBe(0);
+    const old = await projectMemoryForPlan("plan it", "/work/old", async () => ({ kind: "existing" }));
+    expect(old.text).toBe(context.text);
+    expect(asked()).toBe(1);
+  });
+
   it("asks the engine once for the planner's memory of this request and folder", async () => {
     const found = await projectMemoryForPlan("add memory to the orchestrator", "D:\\Projects\\watchman");
     // The project and the request's topics, for the planning session's link.

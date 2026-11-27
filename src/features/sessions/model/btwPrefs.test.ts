@@ -102,4 +102,17 @@ describe("Antigravity's side questions", () => {
     expect(btwStartModel("antigravity")).toBe("gemini-3.5-flash");
     expect(withBtwEffort("antigravity", flash("gemini-3.5-flash"), {})).toEqual({ effort: "medium" });
   });
+
+  // Fails if Incode has no side-question choice (the owner, 2026-11-27: every agent's models, the API services' too, which
+  // Incode's list holds), or if with nothing chosen it does not ask on the turn's own model.
+  it("lets Incode keep a side-question model, any of its list, and asks on the turn's own model by default", async () => {
+    const { BTW_PROVIDERS } = await import("./btwPrefs");
+    expect(BTW_PROVIDERS).toContain("incode");
+    expect(btwModelChoice("incode")).toBe(true);
+    saveBtwPref("incode", { model: "", effort: "" });
+    expect(defaultBtwChoice("incode")).toEqual({ model: "", effort: "" });
+    expect(btwStartModel("incode"), "nothing chosen: the turn's own model").toBe("");
+    saveBtwPref("incode", { model: "zai::glm-5.3", effort: "low" });
+    expect(btwStartModel("incode")).toBe("zai::glm-5.3");
+  });
 });

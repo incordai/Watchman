@@ -99,14 +99,7 @@ function ProviderSubagents({ provider }: { provider: SubagentProvider }) {
         on={pref.enabled}
         onChange={(enabled) => saveSubagentPref(provider, { ...pref, enabled })}
       />
-      {pref.enabled && choose ? (
-        <Select
-          label={`Effort for ${title} subagents`}
-          value={pref.effort || DEFAULT}
-          onChange={(value) => saveSubagentPref(provider, { ...pref, effort: value === DEFAULT ? "" : value })}
-          options={subagentEffortOptions(models, pref.model, defaultModelId(provider), pref.effort)}
-        />
-      ) : null}
+      {/* Model, then effort: the order every model setting has (the owner, 2026-11-27: one kind of setting everywhere). */}
       {pref.enabled && choose ? (
         <Select
           label={`Model for ${title} subagents`}
@@ -124,6 +117,14 @@ function ProviderSubagents({ provider }: { provider: SubagentProvider }) {
               ? [{ value: pref.model, label: pref.model }]
               : []),
           ]}
+        />
+      ) : null}
+      {pref.enabled && choose ? (
+        <Select
+          label={`Effort for ${title} subagents`}
+          value={pref.effort || DEFAULT}
+          onChange={(value) => saveSubagentPref(provider, { ...pref, effort: value === DEFAULT ? "" : value })}
+          options={subagentEffortOptions(models, pref.model, defaultModelId(provider), pref.effort)}
         />
       ) : null}
     </Row>
