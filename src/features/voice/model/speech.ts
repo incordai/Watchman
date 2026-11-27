@@ -536,6 +536,49 @@ export function playEffect(buffer: AudioBuffer): { done: Promise<void>; stop: ()
 }
 
 /**
+ * THE MUSIC DIPS WHILE THE OWNER SPEAKS (the owner, 2026-11-27: "when the music is loud the stop word is not heard; I
+ * have to shout"): dance music plays a little below full, and drops low the moment the microphone hears the owner
+ * (`duckMusic`, from VoiceButton.tsx's speech detection), so the words after the first one are heard over it. It comes
+ * back once they have been quiet a moment. Echo cancellation alone does not take out music this loud.
+ */
+const MUSIC_LEVEL = 0.6;
+const MUSIC_DUCKED_LEVEL = 0.1;
+/** How fast it dips (s): before the next word. */
+const MUSIC_DIP_S = 0.08;
+/** How slowly it comes back (s), and how long after the owner stops (ms), so a pause between words does not bring it back. */
+const MUSIC_RETURN_S = 0.6;
+const MUSIC_RETURN_AFTER_MS = 1500;
+const musicGains = new Set<GainNode>();
+let musicDucked = false;
+let musicReturn: ReturnType<typeof setTimeout> | undefined;
+
+/** The music's volume, dipped or not. Pure. */
+export function musicLevel(ducked: boolean): number {
+  return ducked ? MUSIC_DUCKED_LEVEL : MUSIC_LEVEL;
+}
+
+const rampMusic = (ducked: boolean) => {
+  musicDucked = ducked;
+  for (const gain of musicGains) {
+    const now = gain.context.currentTime;
+    gain.gain.cancelScheduledValues(now);
+    gain.gain.setValueAtTime(gain.gain.value, now);
+    gain.gain.linearRampToValueAtTime(musicLevel(ducked), now + (ducked ? MUSIC_DIP_S : MUSIC_RETURN_S));
+  }
+};
+
+/** The owner started (`true`) or stopped speaking: the music dips at once, and comes back a moment after they stop. */
+export function duckMusic(speaking: boolean) {
+  clearTimeout(musicReturn);
+  musicReturn = undefined;
+  if (speaking) {
+    if (!musicDucked) rampMusic(true);
+    return;
+  }
+  if (musicDucked) musicReturn = setTimeout(() => rampMusic(false), MUSIC_RETURN_AFTER_MS);
+}
+
+/**
  * Plays a longer background music track (vrmDance.ts): does NOT set `effectPlaying`
  * (which deafens the hands-free microphone for short clip SFX) and connects directly
  * to destination so music beats do not move the speech mouth analyser.
@@ -544,9 +587,16 @@ export function playMusic(buffer: AudioBuffer): { done: Promise<void>; stop: () 
   const { context } = audioOutput();
   const source = context.createBufferSource();
   source.buffer = buffer;
-  source.connect(context.destination);
+  // Through its own volume, so it can dip while the owner speaks (`duckMusic`).
+  const gain = context.createGain();
+  gain.gain.value = musicLevel(musicDucked);
+  source.connect(gain).connect(context.destination);
+  musicGains.add(gain);
   const done = new Promise<void>((resolve) => {
-    source.onended = () => resolve();
+    source.onended = () => {
+      musicGains.delete(gain);
+      resolve();
+    };
   });
   void (context.state === "suspended" ? context.resume() : Promise.resolve()).then(
     () => source.start(),

@@ -12,6 +12,7 @@ import { Dictation, spokenSend, type DictationState } from "../model/dictation";
 import { speechUnavailableText } from "../model/modelDownloads";
 import { languageCode } from "../model/voiceEngine";
 import {
+  duckMusic,
   effectPlaying,
   isSpeaking,
   outputDelayMs,
@@ -406,6 +407,8 @@ export function VoiceButton({
         },
         onSpeaking: (now) => {
           speaking.current = now;
+          // Dance music dips while the owner speaks, so "stop" is heard without shouting (speech.ts `duckMusic`).
+          duckMusic(now);
           if (now) cancelSend();
           else armSend();
           updateOwnerTalking();

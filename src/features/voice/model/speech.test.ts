@@ -37,7 +37,18 @@ vi.mock("./engineSpeech", () => {
 const logged: string[] = [];
 vi.mock("../../../shared/appLog", () => ({ appLog: (event: string, detail: string) => logged.push(`${event} ${detail}`) }));
 
-import { isSpeaking, placeAfter, playPrepared, speak, speechChunks, stopSpeaking, subscribeSpeaking } from "./speech";
+import {
+  duckMusic,
+  isSpeaking,
+  musicLevel,
+  placeAfter,
+  playMusic,
+  playPrepared,
+  speak,
+  speechChunks,
+  stopSpeaking,
+  subscribeSpeaking,
+} from "./speech";
 import { subscribeSpeechOutcome, type SpeechOutcome } from "./speechOutcome";
 import { pcm16Samples } from "./pcm16";
 
@@ -53,6 +64,8 @@ const clock = { now: 0, state: "running", resumes: true };
  * shares one record, emptied as each test starts.
  */
 const played: { bytes: number; end: () => void; at?: number; duration?: number; stopped?: boolean; source?: unknown }[] = [];
+/** Every volume node made, with the levels it was ramped to. */
+const gains: { gain: { value: number }; ramps: number[] }[] = [];
 function installAudio() {
   played.length = 0;
   clock.now = 0;
@@ -75,11 +88,27 @@ function installAudio() {
     createBuffer(_channels: number, length: number, rate: number) {
       return { bytes: length * 2, duration: length / rate, copyToChannel: () => {} };
     }
+    /** A volume node: records each level it is ramped to (the music's dip, `duckMusic`). */
+    createGain() {
+      const node = {
+        context: this,
+        ramps: [] as number[],
+        gain: {
+          value: 1,
+          cancelScheduledValues: () => {},
+          setValueAtTime: () => {},
+          linearRampToValueAtTime: (level: number) => node.ramps.push(level),
+        },
+        connect: (next: unknown) => next,
+      };
+      gains.push(node);
+      return node;
+    }
     createBufferSource() {
       const source = {
         buffer: null as { bytes: number; duration?: number } | null,
         onended: null as (() => void) | null,
-        connect: () => {},
+        connect: (next?: unknown) => next,
         start: (at?: number) => played.push({ bytes: source.buffer!.bytes, at, duration: source.buffer!.duration, end: () => source.onended?.(), stopped: false, source }),
         stop: () => {
           const entry = played.find((p) => p.source === source);
@@ -178,6 +207,34 @@ describe("streamed speech", () => {
     const second = pcm16Samples(new Uint8Array([0xc0]), first.rest);
     expect(Array.from(second.samples)).toEqual([-0.5]);
     expect(second.rest).toBeNull();
+  });
+});
+
+describe("dance music while the owner speaks", () => {
+  // The owner, 2026-11-27: "when the music is loud the stop word is not heard; I have to shout". Fails if the music does
+  // not dip the moment the owner speaks, comes back during a pause between words, or never comes back.
+  it("dips at once when the owner speaks, and comes back a moment after they stop", async () => {
+    installAudio();
+    vi.useFakeTimers();
+    try {
+      const music = playMusic({ duration: 30 } as unknown as AudioBuffer);
+      const gain = gains.at(-1)!;
+      expect(gain.gain.value, "a little below full").toBe(musicLevel(false));
+      expect(musicLevel(true)).toBeLessThan(musicLevel(false));
+      duckMusic(true);
+      expect(gain.ramps.at(-1), "down as the owner starts").toBe(musicLevel(true));
+      duckMusic(false);
+      vi.advanceTimersByTime(800);
+      duckMusic(true);
+      duckMusic(false);
+      vi.advanceTimersByTime(1000);
+      expect(gain.ramps.at(-1), "a pause between words keeps it down").toBe(musicLevel(true));
+      vi.advanceTimersByTime(600);
+      expect(gain.ramps.at(-1), "back once they have been quiet").toBe(musicLevel(false));
+      music.stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
