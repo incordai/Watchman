@@ -74,6 +74,13 @@ describe("the owner's model table", () => {
     expect(incodeRunsOn("incode", "zai::glm-5.3", () => true)).toEqual({ route: "zai", cli: null, picked: "zai::glm-5.3" });
     expect(incodeRunsOn("incode", "claude-code::opus", () => true)).toMatchObject({ route: "claude-code", cli: "claude" });
     expect(incodeRunsOn("codex", null, () => true)).toMatchObject({ route: "codex", cli: "codex" });
-    expect(incodeRunsOn("incode", null, () => false)).toBeNull();
+    expect(incodeRunsOn("incode", null, () => false, () => "")).toBeNull();
+  });
+
+  // The owner, 2026-11-27: "a user with only Z.ai, use Z.ai". Fails if an owner with no CLI and one key runs on nothing,
+  // or the key's service overrides a CLI Incode follows.
+  it("runs on the first service with a key when there is no CLI and no pick", () => {
+    expect(incodeRunsOn(null, null, () => false, () => "zai::glm-5.3")).toEqual({ route: "zai", cli: null, picked: "zai::glm-5.3" });
+    expect(incodeRunsOn("codex", null, () => true, () => "zai::glm-5.3")).toMatchObject({ cli: "codex" });
   });
 });

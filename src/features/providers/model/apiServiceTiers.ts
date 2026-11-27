@@ -5,6 +5,7 @@
 
 import { watchman } from "../../../../src-tauri/memory-engine.json";
 import { isHarnessAvailable } from "../../../integrations/harness/core/availability";
+import { apiSourcesSnapshot } from "../../settings/model/apiSources";
 import { modelsFor, type AgentModel } from "../../sessions/model/models";
 import type { HarnessId } from "../../sessions/model/session";
 import { activeCli, activeModel } from "./activeCli";
@@ -107,19 +108,26 @@ export function modelForSpec(spec: string, models: readonly AgentModel[]): Agent
 
 /**
  * Where Incode runs now: the API service of the owner's last Incode pick (`route`, with that pick as `picked`), else the
- * CLI Incode follows (`cli`, with Incode's id for it as `route`). Null when it can run on neither.
+ * CLI Incode follows (`cli`, with Incode's id for it as `route`), else the first API service with a key (`keyed`: an owner
+ * with no CLI and only a Z.ai key runs on Z.ai; the owner, 2026-11-27). Null when it can run on none.
  */
 export function incodeRunsOn(
   active: HarnessId | null = activeCli(),
   picked: string | null = activeModel(),
   available: (cli: HarnessId) => boolean = isHarnessAvailable,
+  keyed: () => string = firstKeyedModel,
 ): { route: string; cli: HarnessId | null; picked: string } | null {
   const route = active === "incode" && picked ? routeOf(picked) : "";
   const driven = (Object.entries(INCODE_DRIVES) as [HarnessId, string][]).find(([, agent]) => agent === route)?.[0] ?? null;
   if (route && !driven) return { route, cli: null, picked: picked ?? "" };
   const cli = driven ?? incodeFollows(active, available);
-  return cli ? { route: INCODE_DRIVES[cli]!, cli, picked: "" } : null;
+  if (cli) return { route: INCODE_DRIVES[cli]!, cli, picked: "" };
+  const first = keyed();
+  return routeOf(first) ? { route: routeOf(first), cli: null, picked: first } : null;
 }
+
+/** The first model of the first API service with a key, as the engine lists them (`apiSources.ts`); "" for none. */
+const firstKeyedModel = (): string => apiSourcesSnapshot().find((source) => source.models.length)?.models[0]?.value ?? "";
 
 /**
  * The Incode model value of `level` on API service `route` (`anthropic::claude-sonnet-5-5`): the company's spec for the
