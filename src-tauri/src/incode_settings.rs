@@ -215,6 +215,56 @@ pub(crate) fn with_service(settings: Option<Value>, service: &Value) -> Result<V
     Ok(settings)
 }
 
+/// `settings` with the API route `route`'s sub-agent model (`sub_model`) set to `model` (the owner, 2026-11-27: sub-agents
+/// have every API model too; Incode runs a sub-agent of that route on it, `agent::api` sub_model). Empty: none, the route's
+/// own model serves its sub-agents. A route the file does not list, or a model id with spaces or control characters, is
+/// refused. Pure.
+pub(crate) fn with_sub_model(settings: Option<Value>, route: &str, model: &str) -> Result<Value, String> {
+    let mut settings = match settings {
+        None => return Err("Incode has no settings file yet".into()),
+        Some(v @ Value::Object(_)) => v,
+        Some(_) => return Err("Incode's settings file is not a JSON object".into()),
+    };
+    let model = model.trim();
+    if model.len() > 200 || model.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(format!("`{model}` is not a model id"));
+    }
+    let entry = settings
+        .get_mut("api_models")
+        .and_then(Value::as_array_mut)
+        .and_then(|models| models.iter_mut().find(|m| m["name"].as_str().is_some_and(|n| n.trim().eq_ignore_ascii_case(route.trim()))))
+        .ok_or_else(|| format!("`{route}` is not one of Incode's API services"))?;
+    entry["sub_model"] = Value::String(model.to_string());
+    Ok(settings)
+}
+
+/// Each API route's sub-agent model, by route name (`""`: the route's own model), for Settings › Agents › Sub-agents.
+#[tauri::command]
+pub(crate) fn incode_sub_models() -> Result<Map<String, Value>, String> {
+    let Some(path) = admin_path() else { return Ok(Map::new()) };
+    Ok(read_settings(&path)?
+        .map(|s| {
+            s["api_models"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|m| {
+                    let name = m["name"].as_str()?.trim();
+                    (!name.is_empty()).then(|| (name.to_string(), Value::String(m["sub_model"].as_str().unwrap_or("").trim().to_string())))
+                })
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
+/// Set one route's sub-agent model (`with_sub_model`).
+#[tauri::command]
+pub(crate) fn incode_sub_model_set(route: String, model: String) -> Result<(), String> {
+    let path = admin_path().ok_or("No home folder for Incode's settings")?;
+    let next = with_sub_model(read_settings(&path)?, &route, &model)?;
+    write_settings(&path, &next)
+}
+
 /// The fallback order Incode's settings hold (`api_fallback`), for Settings.
 #[tauri::command]
 pub(crate) fn incode_api_fallback() -> Result<Vec<String>, String> {
@@ -321,6 +371,20 @@ mod tests {
             wrong[key] = json!(bad);
             assert!(with_service(None, &wrong).is_err(), "{key}={bad} is refused");
         }
+    }
+
+    /// An API service's sub-agent model is set on that service alone, cleared with an empty one; an unknown service or a
+    /// model id with a space is refused (the owner, 2026-11-27: sub-agents have every API model too).
+    #[test]
+    fn a_services_sub_agent_model_is_set_on_it_alone() {
+        let file = json!({"api_models": [{"name": "router", "model": "big"}, {"name": "other", "sub_model": "keep"}]});
+        let next = with_sub_model(Some(file.clone()), "Router", "small-1").unwrap();
+        assert_eq!(next["api_models"][0]["sub_model"], "small-1");
+        assert_eq!(next["api_models"][1]["sub_model"], "keep", "another service is untouched");
+        assert_eq!(with_sub_model(Some(next), "router", " ").unwrap()["api_models"][0]["sub_model"], "", "empty: the route's own model");
+        assert!(with_sub_model(Some(file.clone()), "missing", "x").is_err());
+        assert!(with_sub_model(Some(file), "router", "two words").is_err());
+        assert!(with_sub_model(None, "router", "x").is_err(), "no settings file: nothing to set");
     }
 
     /// A field shipped after the user's entry was made (the cache settings) is added to it; theirs stay as they are.

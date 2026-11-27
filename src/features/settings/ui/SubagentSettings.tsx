@@ -3,7 +3,9 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { apiSourcesSnapshot, refreshApiSources, subscribeApiSources } from "../model/apiSources";
+import { loadSubModels, saveSubModel } from "../../providers/model/apiFallback";
 import { isHarnessAvailable } from "../../../integrations/harness/core/availability";
 import {
   CliTabsRow,
@@ -132,6 +134,86 @@ function ProviderSubagents({ provider }: { provider: SubagentProvider }) {
 }
 
 /**
+ * INCODE'S SUBAGENTS ON EVERY API SERVICE (the owner, 2026-11-27: sub-agents have every API model too). Incode runs a
+ * sub-agent of an API service on that service's `sub_model` (Incode's settings file, set through
+ * `providers/model/apiFallback.ts`); none: the service's main model. One row per service with a saved key, its models
+ * from the engine's list (`apiSources.ts`, values `<route>::<model>`). On a CLI agent, Incode's sub-agents are that CLI's.
+ */
+function IncodeSubagents() {
+  const sources = useSyncExternalStore(subscribeApiSources, apiSourcesSnapshot, apiSourcesSnapshot);
+  const [subs, setSubs] = useState<Record<string, string> | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    loadSubModels().then(
+      (read) => alive && setSubs(read),
+      (error: unknown) => alive && setProblem(error instanceof Error ? error.message : String(error)),
+    );
+    return () => {
+      alive = false;
+    };
+  }, []);
+  if (problem || !subs) {
+    return (
+      <Row id="subagents" label="Incode subagents" description={problem ?? "Reading Incode's settings…"}>
+        {null}
+      </Row>
+    );
+  }
+  const rows = Object.entries(subs).flatMap(([route, sub]) => {
+    const prefix = `${route}::`;
+    const source = sources.find((s) => s.models.some((m) => m.value.startsWith(prefix)));
+    const models = source ? source.models.filter((m) => m.value.startsWith(prefix)) : [];
+    return source && models.length > 0 ? [{ route, sub, title: source.title, models }] : [];
+  });
+  if (rows.length === 0) {
+    return (
+      <Row
+        id="subagents"
+        label="Incode subagents"
+        description="On an agent CLI, Incode's subagents are that CLI's own. Save an API service's key in Settings › Providers to choose its subagents' model here."
+      >
+        {null}
+      </Row>
+    );
+  }
+  const save = (route: string, value: string) => {
+    const model = value === DEFAULT ? "" : value.slice(route.length + 2);
+    saveSubModel(route, model).then(
+      () => setSubs((held) => ({ ...(held ?? {}), [route]: model })),
+      (error: unknown) => setProblem(error instanceof Error ? error.message : String(error)),
+    );
+  };
+  return (
+    <>
+      {rows.map(({ route, sub, title, models }) => {
+        const value = sub ? `${route}::${sub}` : DEFAULT;
+        return (
+          <Row
+            key={route}
+            id={`subagents-${route}`}
+            label={`${title} subagents`}
+            description={`The model Incode's subagents use on ${title}. Their effort is the session's. Applies to sessions started after a change.`}
+          >
+            <Select
+              label={`Model for ${title} subagents`}
+              value={value}
+              onOpen={() => void refreshApiSources()}
+              options={[
+                { value: DEFAULT, label: `${title}'s main model` },
+                ...models.map((m) => ({ value: m.value, label: m.label, ...(m.group ? { group: m.group } : {}) })),
+                ...(sub && !models.some((m) => m.value === value) ? [{ value, label: sub }] : []),
+              ]}
+              onChange={(next) => save(route, next)}
+            />
+          </Row>
+        );
+      })}
+    </>
+  );
+}
+
+/**
  * Settings › Providers › Subagents (the owner, 2026-11-03): for each agent
  * that has subagents, whether it may use them, on which model and at which
  * effort (`providers/model/subagentPrefs.ts`, read when a session starts by
@@ -160,6 +242,8 @@ export function SubagentSettings() {
       />
       {provider && tabAvailable(provider) ? (
         <ProviderSubagents key={provider} provider={provider} />
+      ) : tab === "incode" && tabAvailable(tab) ? (
+        <IncodeSubagents />
       ) : tab && tab !== MANTHAN_TAB && tab !== LOCAL_TAB && !tabAvailable(tab) ? (
         <Row id="subagents" label={`${tabTitle(tab)} subagents`} description={notAvailable(tab)}>
           <Select label={`Model for ${tabTitle(tab)} subagents`} value="default" options={NOT_AVAILABLE_OPTIONS} onChange={() => undefined} />

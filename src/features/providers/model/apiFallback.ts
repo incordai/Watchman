@@ -26,6 +26,15 @@ export type ApiService = { name: string; group: string; format: "openai" | "anth
 /** Add a service; every field is checked there. */
 export const addApiService = (service: ApiService): Promise<void> => invoke<void>("incode_api_service_add", { service });
 
+/**
+ * Each API service's sub-agent model, by Incode's route name (`""`: the route's own model serves its sub-agents; the
+ * owner, 2026-11-27: sub-agents have every API model too). Read and set in Settings › Agents › Sub-agents.
+ */
+export const loadSubModels = (): Promise<Record<string, string>> => invoke<Record<string, string>>("incode_sub_models");
+
+/** Set one route's sub-agent model, its id without the route (`glm-5.3-flash`); `""` clears it. */
+export const saveSubModel = (route: string, model: string): Promise<void> => invoke<void>("incode_sub_model_set", { route, model });
+
 /** `list` with `entry` added at the end, once. Pure. */
 export function withEntry(list: readonly string[], entry: string): string[] {
   const value = entry.trim();
