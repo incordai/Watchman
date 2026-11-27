@@ -23,6 +23,9 @@ describe("the owner's model table", () => {
     expect(companyOf("openrouter", "openrouter::z-ai/glm-5.3")).toBe("zai");
     expect(companyOf("openrouter", "openrouter::anthropic/claude-sonnet-5.5")).toBe("anthropic");
     expect(companyOf("openrouter", "openrouter::unknown/model")).toBeNull();
+    // Runware names the company before a colon.
+    expect(companyOf("runware", "runware::zai:glm@5.3")).toBe("zai");
+    expect(companyOf("atlascloud", "atlascloud::anthropic/claude-sonnet-5.5")).toBe("anthropic");
     expect(companyOf("nowhere")).toBeNull();
   });
 
@@ -45,6 +48,16 @@ describe("the owner's model table", () => {
     const router = incode(["openrouter::anthropic/claude-sonnet-5.5", "openrouter::other/sonnet-9", "openrouter::anthropic/claude-opus-5.5"]);
     expect(apiLevelModel("openrouter", "coder", "openrouter::anthropic/claude-opus-5.5", router)).toBe(
       "openrouter::anthropic/claude-sonnet-5.5",
+    );
+  });
+
+  // The owner, 2026-11-27: Z.ai picked, the planner said Opus. Fails if a level the service lacks takes another company.
+  it("steps to another level of the same service, never to another company, when a level is not listed", () => {
+    const zai = incode(["zai::glm-5.3", "zai::glm-5.3-flash", "anthropic::claude-opus-5-5"]);
+    expect(apiLevelModel("zai", "auditor", "zai::glm-5.3", zai), "no Prime listed: the coder model").toBe("zai::glm-5.3");
+    expect(apiLevelModel("zai", "background", "zai::glm-5.3", zai)).toBe("zai::glm-5.3-flash");
+    expect(apiLevelModel("zai", "auditor", "zai::glm-5.3", incode(["anthropic::claude-opus-5-5"])), "nothing of Z.ai listed: the pick").toBe(
+      "zai::glm-5.3",
     );
   });
 

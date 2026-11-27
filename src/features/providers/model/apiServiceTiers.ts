@@ -47,6 +47,9 @@ const idOf = (value: string) => {
   return at >= 0 ? value.slice(at + SEPARATOR.length) : value;
 };
 
+/** The company word a router's model id starts with, before its first `/` or `:`, lower case; "" for none. Pure. */
+const vendorOf = (id: string) => (/[/:]/.test(id) ? (id.split(/[/:]/)[0] ?? "").toLowerCase() : "");
+
 /** What the settings file says route `route` runs: a company, `by-model` (a router), or null; by the longest key it starts with. */
 function serviceOf(route: string, config: TiersConfig = CONFIG): string | null {
   const key = Object.keys(config.services)
@@ -63,7 +66,8 @@ function serviceOf(route: string, config: TiersConfig = CONFIG): string | null {
 export function companyOf(route: string, model = "", config: TiersConfig = CONFIG): string | null {
   const company = serviceOf(route, config);
   if (company !== "by-model") return company;
-  const vendor = idOf(model).split("/")[0]?.toLowerCase() ?? "";
+  // The company before the id's first `/` (`z-ai/glm-5.3`) or `:` (`zai:glm@5.3`).
+  const vendor = vendorOf(idOf(model));
   return config.vendors[vendor] ?? null;
 }
 
@@ -123,14 +127,31 @@ export function incodeRunsOn(
  * none or the list holds none. `picked`: the model the owner picked there, which names a router's company.
  */
 export function apiLevelModel(route: string, level: ModelLevel, picked = "", models: readonly AgentModel[] = modelsFor("incode")): string {
+  // NEVER ANOTHER COMPANY (the owner, 2026-11-27: Z.ai picked, the planner said Opus): a level the service's list does not
+  // hold falls to the next level down on the SAME service, then to the model picked there; another company only by the
+  // fallback, when this one fails.
+  const order: ModelLevel[] = ["auditor", "coder", "reader", "background"];
+  for (const next of order.slice(order.indexOf(level))) {
+    const found = levelModelOn(route, next, picked, models);
+    if (found) return found;
+  }
+  for (const next of order.slice(0, order.indexOf(level)).reverse()) {
+    const found = levelModelOn(route, next, picked, models);
+    if (found) return found;
+  }
+  return routeOf(picked) === route ? picked : "";
+}
+
+/** [`apiLevelModel`] for one level, with no stepping: the table's spec for it resolved on the route's list; "" for none. */
+function levelModelOn(route: string, level: ModelLevel, picked: string, models: readonly AgentModel[]): string {
   const company = companyOf(route, picked);
   const spec = company ? CONFIG.companies[company]?.[level] : undefined;
   if (!spec) return "";
-  // On a router, only the picked company's models (`vendor/...`).
-  const vendor = serviceOf(route) === "by-model" && idOf(picked).includes("/") ? idOf(picked).split("/")[0]! : "";
+  // On a router, only the picked company's models (`vendor/...` or `vendor:...`).
+  const vendor = serviceOf(route) === "by-model" ? vendorOf(idOf(picked)) : "";
   const own = models.filter((model) => {
     const value = model.nativeId ?? model.id;
-    return routeOf(value) === route && (!vendor || idOf(value).startsWith(`${vendor}/`));
+    return routeOf(value) === route && (!vendor || vendorOf(idOf(value)) === vendor);
   });
   const found = modelForSpec(spec, own);
   return found ? (found.nativeId ?? found.id) : "";

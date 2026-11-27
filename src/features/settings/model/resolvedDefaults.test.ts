@@ -34,7 +34,11 @@ describe("what a default resolves to", () => {
     expect(resolvedModelName([sonnet, opus], "opus", "x")).toBe("Opus");
     expect(resolvedModelName([sonnet, opus], "claude-opus", "x")).toBe("Opus");
     expect(resolvedModelName([sonnet, opus], "", "x")).toBe("Sonnet");
-    expect(resolvedModelName([], "opus", "this agent's own model")).toBe("this agent's own model");
+    // SPEC CHANGED 2026-11-27 by the owner: a named default the list does not hold is said by its own name, never as
+    // another model of the list (Z.ai picked, the planner showed Opus); words only when nothing is named or listed.
+    expect(resolvedModelName([], "opus", "Auto")).toBe("opus");
+    expect(resolvedModelName([sonnet], "zai::glm-5.3", "Auto")).toBe("glm-5.3");
+    expect(resolvedModelName([], "", "Auto")).toBe("Auto");
   });
 
   // Fails if the effort the model runs at by default is shown as "Model default" or blank.

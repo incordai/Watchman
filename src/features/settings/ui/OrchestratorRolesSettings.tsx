@@ -132,7 +132,7 @@ function RoleRow({
         }}
         options={[
           // The model this role runs on when none is chosen, by name: "Opus" for Claude's planner (`resolvedDefaults.ts`).
-          { value: DEFAULT, label: resolvedModelName(models, roleModelDefault, "this agent's own model") },
+          { value: DEFAULT, label: resolvedModelName(models, roleModelDefault, "Auto") },
           ...models.map((model) => ({ value: cliModelId(model), label: model.name })),
           // A saved model the catalog no longer lists still shows as chosen.
           ...(choice.model && choice.model !== roleModelDefault && !models.some((model) => cliModelId(model) === choice.model)

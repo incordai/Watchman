@@ -143,7 +143,7 @@ function apiJobDefaultName(source: ApiSource, job: EngineJob): string {
 
 /** The name of the model `spec` resolves to on `cli`, else the spec as it is. */
 const specName = (cli: HarnessId, spec: string) =>
-  spec ? (resolveSpecModel(cli, spec, modelsFor(cli))?.name ?? modelName(cli, spec)) : resolvedModelName(modelsFor(cli), "", "");
+  spec ? (resolveSpecModel(cli, spec, modelsFor(cli))?.name ?? modelName(cli, spec)) : resolvedModelName(modelsFor(cli), "", "Auto");
 
 /**
  * WHAT A JOB ROW WITH NO MODEL PINNED RUNS ON, BY ITS NAME ALONE (the owner, 2026-11-27: "just show the model name"), the
@@ -369,7 +369,7 @@ export function JobModelSummary({ job }: { job: EngineJob }) {
     const chosen = models?.[job][engineAgent(cli)]?.model ?? "";
     // Nothing pinned: what it follows, by name (`followLabel`).
     if (!chosen && models) return followLabel(cli, job, models, active, picked);
-    if (!chosen) return resolvedModelName(modelsFor(cli), "", "its own model");
+    if (!chosen) return resolvedModelName(modelsFor(cli), "", "Auto");
     return modelName(cli, chosen);
   };
   const line = problem
@@ -479,7 +479,9 @@ export function AgentModelsSettings() {
                   options={[
                     // The quick model these jobs run on when none is chosen, by name (`backgroundEffort.ts`
                     // backgroundCatalogModel, the same reading the run makes), never a phrase.
-                    { value: DEFAULT, label: backgroundCatalogModel(cli)?.name ?? `${HARNESS_TITLE[cli]}'s own model` },
+                    // The model's name only (the owner, 2026-11-27): the quick model, else the list's first, else Auto,
+                    // the fallback an agent with no model list of its own runs (Copilot on a free account).
+                    { value: DEFAULT, label: backgroundCatalogModel(cli)?.name ?? modelsFor(cli)[0]?.name ?? "Auto" },
                     ...backgroundList.map((model) => ({ value: model.id, label: model.name })),
                     ...(background && !backgroundList.some((model) => model.id === background) ? [{ value: background, label: background }] : []),
                   ]}

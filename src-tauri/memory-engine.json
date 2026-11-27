@@ -382,11 +382,15 @@
     "model_tiers": {
       "$comment": "EVERY COMPANY'S DEFAULT MODEL AT EACH OF FOUR LEVELS, the owner's table (2026-11-27, kept verbatim in .claude/temp/owner-model-tiers-20261127.md): `auditor` (T1: the auditor and Insi, the orchestrator's planner), `coder` (T2: the orchestrator's builder, the PROXY), `reader` (T3: the orchestrator's reader, RESEARCH, side questions), `background` (T4: titles, the prompt reader, commit and pull request text, the memory jobs). Each is `newest:<words>` (the newest model whose id holds every word, the plainest first: `newest:glm` is GLM-5.3, not GLM-5.3 Prime) or a model id. `efforts`: each level's reasoning (`max` the highest the model offers, `min` the lowest). `services`: the company an API service's route runs (`by-model`: a router, whose model id names its company, see `vendors`). `clis`: the company each agent CLI runs. A pinned choice in Settings always wins. Read by src/features/providers/model/apiServiceTiers.ts and the engine (`providers::incode::models`).",
       "efforts": { "auditor": "max", "coder": "high", "reader": "low", "background": "min" },
-      "services": { "anthropic": "anthropic", "zai": "zai", "openrouter": "by-model", "incord": "incord" },
+      "services": {
+        "anthropic": "anthropic", "zai": "zai", "openrouter": "by-model", "atlascloud": "by-model", "runware": "by-model",
+        "fal": "by-model", "incord": "incord"
+      },
       "vendors": {
         "anthropic": "anthropic", "openai": "openai", "google": "google", "deepseek": "deepseek", "qwen": "alibaba",
         "x-ai": "xai", "z-ai": "zai", "moonshotai": "moonshot", "mistralai": "mistral", "minimax": "minimax",
-        "meta-llama": "meta", "nvidia": "nvidia", "amazon": "amazon", "cohere": "cohere"
+        "meta-llama": "meta", "nvidia": "nvidia", "amazon": "amazon", "cohere": "cohere",
+        "zai": "zai", "xai": "xai", "alibaba": "alibaba", "moonshot": "moonshot", "mistral": "mistral", "meta": "meta"
       },
       "clis": { "claude": "anthropic", "codex": "openai", "antigravity": "google" },
       "companies": {
@@ -435,6 +439,9 @@
         { "name": "anthropic", "group": "Anthropic API", "format": "anthropic", "url": "https://api.anthropic.com/v1/messages", "key_env": "ANTHROPIC_API_KEY", "model": "newest:opus", "sub_model": "newest:haiku", "cache_ttl": "1h", "effort_field": "output_config.effort", "spend_url": "https://api.anthropic.com/v1/organizations/analytics/cost", "spend_key_env": "ANTHROPIC_ADMIN_KEY", "spend_key_header": "x-api-key", "spend_headers": { "anthropic-version": "2023-06-01", "anthropic-beta": "analytics-usage-cost-2026-08-24" }, "spend_since": "starting_at", "spend_field": "data[].amount", "spend_unit": "cents", "aliases": { "opus": "newest:opus", "sonnet": "newest:sonnet", "haiku": "newest:haiku" }, "replaces": { "model": ["claude-opus-5-5"], "sub_model": ["claude-haiku-4-5"], "aliases.opus": ["claude-opus-5-5"], "aliases.sonnet": ["claude-sonnet-5-5"], "aliases.haiku": ["claude-haiku-4-5"] } },
         { "name": "zai", "group": "Z.ai API", "format": "anthropic", "auth": "bearer", "url": "https://api.z.ai/api/anthropic/v1/messages", "key_env": "ZAI_API_KEY", "model": "glm-5.3", "sub_model": "glm-5.3-flash", "aliases": { "opus": "glm-5.3", "sonnet": "glm-5.3", "haiku": "glm-5.3-flash" } },
         { "name": "openrouter", "group": "OpenRouter API", "format": "openai", "url": "https://openrouter.ai/api/v1/chat/completions", "key_env": "OPENROUTER_API_KEY", "model": "newest:opus", "sub_model": "newest:haiku", "cache_ttl": "1h", "cache_marks_for": ["anthropic/"], "session_field": "session_id", "balance_url": "https://openrouter.ai/api/v1/key", "balance_field": "data.limit_remaining", "aliases": { "opus": "newest:opus", "sonnet": "newest:sonnet", "haiku": "newest:haiku" }, "replaces": { "model": ["anthropic/claude-opus-5.5"], "sub_model": ["anthropic/claude-haiku-4.5"], "aliases.opus": ["anthropic/claude-opus-5.5"], "aliases.sonnet": ["anthropic/claude-sonnet-5.5"], "aliases.haiku": ["anthropic/claude-haiku-4.5"] } },
+        { "name": "atlascloud", "group": "Atlas Cloud API", "format": "openai", "url": "https://api.atlascloud.ai/v1/chat/completions", "key_env": "ATLASCLOUD_API_KEY", "model": "newest:sonnet", "sub_model": "newest:haiku", "balance_url": "https://api.atlascloud.ai/public/v1/balance", "balance_field": "value", "aliases": { "opus": "newest:opus", "sonnet": "newest:sonnet", "haiku": "newest:haiku" } },
+        { "name": "fal", "group": "fal API", "format": "openai", "auth": "key", "url": "https://fal.run/openrouter/router/openai/v1/chat/completions", "key_env": "FAL_KEY", "model": "newest:sonnet", "sub_model": "newest:haiku", "aliases": { "opus": "newest:opus", "sonnet": "newest:sonnet", "haiku": "newest:haiku" } },
+        { "name": "runware", "group": "Runware API", "format": "openai", "url": "https://api.runware.ai/v1/chat/completions", "key_env": "RUNWARE_API_KEY", "model": "newest:sonnet", "sub_model": "newest:haiku", "aliases": { "opus": "newest:opus", "sonnet": "newest:sonnet", "haiku": "newest:haiku" } },
         { "name": "incord", "group": "Manthan", "format": "openai", "url": "https://api.incord.ai/v1/llm/chat/completions", "key_env": "INCORD_KEY", "model": "smart", "sub_model": "fast", "aliases": { "opus": "best", "sonnet": "smart", "haiku": "fast" } }
       ]
     },

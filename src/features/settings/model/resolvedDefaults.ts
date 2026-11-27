@@ -21,7 +21,10 @@ export const cliModelId = (model: { id: string; nativeId?: string }): string => 
  */
 export function resolvedModelName(models: readonly Pick<AgentModel, "id" | "nativeId" | "name">[], preferred: string, unnamed: string): string {
   const found = models.find((model) => preferred !== "" && (cliModelId(model) === preferred || model.id === preferred));
-  return found?.name ?? models[0]?.name ?? unnamed;
+  // A named default the list does not hold is said by its own name, never as the list's first model (the owner,
+  // 2026-11-27: Z.ai picked, the planner showed another company's Opus).
+  if (preferred !== "") return found?.name ?? preferred.split("::").pop() ?? preferred;
+  return models[0]?.name ?? unnamed;
 }
 
 /**

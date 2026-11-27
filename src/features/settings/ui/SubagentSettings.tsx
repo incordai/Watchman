@@ -112,7 +112,7 @@ function ProviderSubagents({ provider }: { provider: SubagentProvider }) {
           }}
           options={[
             // The model the provider runs on when none is chosen, by name (`resolvedDefaults.ts`), never "default".
-            { value: DEFAULT, label: resolvedModelName(models, "", "this agent's own model") },
+            { value: DEFAULT, label: resolvedModelName(models, "", "Auto") },
             ...models.map((model) => ({ value: cliModelId(model), label: model.name })),
             // A saved model the catalog no longer lists still shows as chosen.
             ...(pref.model && !models.some((model) => cliModelId(model) === pref.model)
