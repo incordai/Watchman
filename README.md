@@ -8,13 +8,7 @@
 </p>
 </div>
 
-<div align="center">
-
-  <img src="/assets/readme-watchman-system.svg" alt="Watchman" width="100%">
-
-</div>
-
-<h1 align="center">Watchman Harness</h1>
+<h1 align="center">Watchman</h1>
 
 <p align="center">
   <strong>The intelligence layer for AI engineering.</strong>
