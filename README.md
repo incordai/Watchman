@@ -27,6 +27,16 @@
   <a href="https://www.youtube.com/@incordai"><img src="https://img.shields.io/badge/YouTube-@incordai-FF0000?logo=youtube&logoColor=white" alt="Incord on YouTube" /></a>
 </p>
 
+## The intelligence layer for AI engineering.
+
+Persistent memory. Multi-model orchestration. Autonomous testing. Intelligent governance.
+
+Watchman transforms independent AI coding agents into a coordinated engineering team that remembers your projects, understands your architecture, learns from previous mistakes and works under your rules.
+
+Bring your own models, subscriptions and APIs.
+
+Your agents. Your knowledge. Your infrastructure.
+
 Works with your own subscriptions on Claude Code, Codex, Cursor, Grok Build, OpenCode, Antigravity, Pi, omp, fx, Incord Code and Hermes. If they're installed and logged in, Watchman can run them. Tabs are sessions; chats, companies and their agents have pages of their own. The composer is the input. Watchman does not sell tokens.
 
 Under it runs **Inmem**, Incord's memory engine: it remembers every session, guards what agents do, and runs the local models for search, speech, voice and text recognition. Everything runs on your computer, and nothing is paid per use.
