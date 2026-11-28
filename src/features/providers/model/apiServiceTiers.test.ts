@@ -26,7 +26,20 @@ describe("the owner's model table", () => {
     // Runware names the company before a colon.
     expect(companyOf("runware", "runware::zai:glm@5.3")).toBe("zai");
     expect(companyOf("atlascloud", "atlascloud::anthropic/claude-sonnet-5.5")).toBe("anthropic");
+    expect(companyOf("deepseek")).toBe("deepseek");
+    expect(companyOf("dashscope")).toBe("alibaba");
+    expect(companyOf("kimi-api")).toBe("moonshot");
+    expect(companyOf("together", "together::deepseek-ai/deepseek-pro")).toBe("deepseek");
+    expect(companyOf("custom-gateway", "custom-gateway::deepseek/deepseek-chat")).toBe("deepseek");
     expect(companyOf("nowhere")).toBeNull();
+  });
+
+  it("keeps every tier on DeepSeek, Z.ai, Qwen, or Kimi when that company is selected", () => {
+    const deepseekDirect = incode(["deepseek::deepseek-reasoner", "deepseek::deepseek-chat", "anthropic::claude-opus-5-5"]);
+    expect(apiLevelModel("deepseek", "auditor", "deepseek::deepseek-chat", deepseekDirect)).toBe("deepseek::deepseek-reasoner");
+    expect(apiLevelModel("deepseek", "coder", "deepseek::deepseek-reasoner", deepseekDirect)).toBe("deepseek::deepseek-chat");
+    expect(apiLevelModel("deepseek", "reader", "deepseek::deepseek-reasoner", deepseekDirect)).toBe("deepseek::deepseek-chat");
+    expect(apiLevelModel("deepseek", "background", "deepseek::deepseek-reasoner", deepseekDirect)).toBe("deepseek::deepseek-chat");
   });
 
   it("names the plainest newest model of a level's words", () => {

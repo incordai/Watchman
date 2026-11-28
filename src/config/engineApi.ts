@@ -353,6 +353,7 @@ export const ENGINE_API = {
     status: "/v1/memory/github",
     start: "/v1/memory/github/device/start",
     poll: "/v1/memory/github/device/poll",
+    token: "/v1/memory/github/token",
     disconnect: "/v1/memory/github/disconnect",
   },
 

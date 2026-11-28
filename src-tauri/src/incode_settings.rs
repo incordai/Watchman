@@ -87,7 +87,7 @@ fn move_off_replaced(have: &mut Map<String, Value>, shipped: &Map<String, Value>
     };
     let mut changed = false;
     for (field, olds) in replaces {
-        let olds: Vec<&str> = olds.as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let Some(old_list) = olds.as_array() else { continue };
         let (now, held) = match field.split_once('.') {
             Some(("aliases", alias)) => (
                 shipped.get("aliases").and_then(|a| a.get(alias)).cloned(),
@@ -97,7 +97,12 @@ fn move_off_replaced(have: &mut Map<String, Value>, shipped: &Map<String, Value>
             None => (shipped.get(field).cloned(), have.get_mut(field)),
         };
         let (Some(now), Some(held)) = (now, held) else { continue };
-        if held.as_str().is_some_and(|value| olds.contains(&value.trim())) && *held != now {
+        let matches_old = old_list.iter().any(|old| match (&*held, old) {
+            (Value::String(h), Value::String(o)) => h.trim() == o.trim(),
+            (Value::Number(h), Value::Number(o)) => h.as_u64() == o.as_u64() && h.as_u64().is_some(),
+            _ => false,
+        });
+        if matches_old && *held != now {
             *held = now;
             changed = true;
         }
@@ -173,6 +178,32 @@ pub(crate) fn with_fallback(settings: Option<Value>, entries: &[String]) -> Resu
     Ok(settings)
 }
 
+fn validate_service_ids(name: &str, key_env: &str, model: &str) -> Result<(), String> {
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_') {
+        return Err("The service's name is lower-case letters, digits, - and _".into());
+    }
+    if key_env.is_empty() || !key_env.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') {
+        return Err("The key's variable name is upper-case letters, digits and _".into());
+    }
+    if model.is_empty() || model.len() > 200 || model.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("The service needs its model's id".into());
+    }
+    Ok(())
+}
+
+fn validate_service_endpoint(group: &str, format: &str, url: &str) -> Result<(), String> {
+    if group.is_empty() || group.len() > 60 || group.chars().any(char::is_control) {
+        return Err("The service needs a heading of up to 60 characters".into());
+    }
+    if format != "anthropic" && format != "openai" {
+        return Err("The format is anthropic or openai".into());
+    }
+    if !url.starts_with("https://") || url.len() > 300 || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("The address must be an https:// URL".into());
+    }
+    Ok(())
+}
+
 /// `settings` with one more API service (the owner, 2026-11-27: a Free API section to add more free services as the
 /// last fallback): its `name` (lower-case letters, digits, `-`, `_`), heading (`group`), `format` (`anthropic` or
 /// `openai`), `https` `url`, the NAME of the variable holding its key (`key_env`, upper-case, never a key) and its
@@ -186,24 +217,8 @@ pub(crate) fn with_service(settings: Option<Value>, service: &Value) -> Result<V
     let field = |key: &str| service[key].as_str().map(str::trim).unwrap_or("").to_string();
     let (name, group, format, url, key_env, model) =
         (field("name"), field("group"), field("format"), field("url"), field("key_env"), field("model"));
-    if name.is_empty() || !name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_') {
-        return Err("The service's name is lower-case letters, digits, - and _".into());
-    }
-    if group.is_empty() || group.len() > 60 || group.chars().any(char::is_control) {
-        return Err("The service needs a heading of up to 60 characters".into());
-    }
-    if format != "anthropic" && format != "openai" {
-        return Err("The format is anthropic or openai".into());
-    }
-    if !url.starts_with("https://") || url.len() > 300 || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return Err("The address must be an https:// URL".into());
-    }
-    if key_env.is_empty() || !key_env.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') {
-        return Err("The key's variable name is upper-case letters, digits and _".into());
-    }
-    if model.is_empty() || model.len() > 200 || model.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return Err("The service needs its model's id".into());
-    }
+    validate_service_ids(&name, &key_env, &model)?;
+    validate_service_endpoint(&group, &format, &url)?;
     if route_names(&settings).iter().any(|r| r.eq_ignore_ascii_case(&name)) {
         return Err(format!("Incode already has a service named `{name}`"));
     }
@@ -282,12 +297,18 @@ pub(crate) fn incode_api_fallback_set(entries: Vec<String>) -> Result<(), String
     write_settings(&path, &next)
 }
 
-/// Standing AI token, context and turn limits stored in Incode's `admin.json` (`0` = Unlimited).
+fn default_chat_max_tokens() -> u64 {
+    30_000
+}
+
+/// Standing AI token, context and turn limits stored in Incode's `admin.json` (`0` = Max).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct IncodeTokenLimits {
     pub max_tokens: u64,
     pub sub_max_tokens: u64,
+    #[serde(default = "default_chat_max_tokens")]
+    pub chat_max_tokens: u64,
     pub context_window: u64,
     pub max_steps: usize,
     pub keep_tool_turns: usize,
@@ -297,8 +318,9 @@ pub(crate) struct IncodeTokenLimits {
 impl Default for IncodeTokenLimits {
     fn default() -> Self {
         Self {
-            max_tokens: 50_000,
-            sub_max_tokens: 50_000,
+            max_tokens: 0,
+            sub_max_tokens: 0,
+            chat_max_tokens: default_chat_max_tokens(),
             context_window: 200_000,
             max_steps: 80,
             keep_tool_turns: 3,
@@ -330,6 +352,10 @@ pub(crate) fn parse_token_limits(settings: Option<&Value>) -> IncodeTokenLimits 
     IncodeTokenLimits {
         max_tokens,
         sub_max_tokens: u64_of("sub_max_tokens", max_tokens),
+        chat_max_tokens: obj
+            .get("chat_max_tokens")
+            .and_then(Value::as_u64)
+            .unwrap_or(defaults.chat_max_tokens),
         context_window: u64_of("context_window", defaults.context_window),
         max_steps: usize_of("max_steps", defaults.max_steps),
         keep_tool_turns: usize_of("keep_tool_turns", defaults.keep_tool_turns),
@@ -341,7 +367,7 @@ pub(crate) fn parse_token_limits(settings: Option<&Value>) -> IncodeTokenLimits 
 }
 
 /// `settings` with `limits` written both at top-level and across `api_models[*]` so every Incode API route and CLI fold
-/// honors the slider choices (`0` = Unlimited). Pure.
+/// honors the slider choices (`0` = Max). Pure.
 pub(crate) fn with_token_limits(settings: Option<Value>, limits: IncodeTokenLimits) -> Result<Value, String> {
     if limits.cli_fold_at_percent > 100 {
         return Err("CLI fold percentage must be between 0 and 100".into());
@@ -353,6 +379,7 @@ pub(crate) fn with_token_limits(settings: Option<Value>, limits: IncodeTokenLimi
     };
     settings["max_tokens"] = serde_json::json!(limits.max_tokens);
     settings["sub_max_tokens"] = serde_json::json!(limits.sub_max_tokens);
+    settings["chat_max_tokens"] = serde_json::json!(limits.chat_max_tokens);
     settings["context_window"] = serde_json::json!(limits.context_window);
     settings["max_steps"] = serde_json::json!(limits.max_steps);
     settings["keep_tool_turns"] = serde_json::json!(limits.keep_tool_turns);
@@ -528,6 +555,7 @@ mod tests {
         let limits = IncodeTokenLimits {
             max_tokens: 0,
             sub_max_tokens: 100_000,
+            chat_max_tokens: 30_000,
             context_window: 0,
             max_steps: 0,
             keep_tool_turns: 0,
@@ -535,6 +563,7 @@ mod tests {
         };
         let saved = with_token_limits(Some(seed), limits).unwrap();
         assert_eq!(parse_token_limits(Some(&saved)), limits);
+        assert_eq!(saved["chat_max_tokens"], 30_000);
         assert_eq!(saved["api_models"][0]["max_tokens"], 0);
         assert_eq!(saved["api_models"][0]["sub_max_tokens"], 100_000);
         assert_eq!(saved["api_models"][0]["max_steps"], 0);

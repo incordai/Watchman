@@ -22,4 +22,9 @@ describe("profileCardShown", () => {
     expect(profileCardShown("none", true, 0)).toBe(false);
     expect(profileCardShown("saved", false, 0)).toBe(false);
   });
+
+  it("never shows on Design or non-chat scopes", () => {
+    expect(profileCardShown("none", false, 0, "design")).toBe(false);
+    expect(profileCardShown("none", false, 0, "agent:1")).toBe(false);
+  });
 });

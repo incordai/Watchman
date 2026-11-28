@@ -16,6 +16,7 @@ import {
   nearLimit,
   nearLimitPrompt,
   rotation,
+  shouldTriggerFallback,
   tierOf,
   underLimit,
   type FallbackReason,
@@ -241,5 +242,25 @@ describe("the limit's edge", () => {
     expect(step("claude", "usage_limit", { headroom: plenty })).toMatchObject({ harness: "antigravity" });
     // No usage data anywhere: the order of the settings file, as before.
     expect(step("claude", "usage_limit", { headroom: () => null })).toMatchObject({ harness: "codex" });
+    // Smart fallback (2026-11-28): proactive trigger at <= 3% left, and NEVER blindly fall back to an account with <= 4% (< 5%) left or signed out.
+    expect(shouldTriggerFallback(3)).toBe(true);
+    expect(shouldTriggerFallback(2)).toBe(true);
+    expect(shouldTriggerFallback(3.5)).toBe(false);
+    expect(shouldTriggerFallback(null)).toBe(false);
+    expect(
+      step("claude", "usage_limit", {
+        headroom: (h) => ({ claude: 2, codex: 4, copilot: 3, antigravity: 1 })[h as string] ?? null,
+      }),
+    ).toBeNull();
+    expect(
+      step("claude", "usage_limit", {
+        headroom: (h) => ({ claude: 2, codex: 5, copilot: 3, antigravity: 80 })[h as string] ?? null,
+        active: (h) => h !== "antigravity",
+      }),
+    ).toMatchObject({ harness: "codex" });
+    // Never retry an agent known to be logged out even when it is the only one installed.
+    const loggedOut: Standing = new Map();
+    markOut(loggedOut, "codex", { reason: "logged_out" }, 1_000_000);
+    expect(step("claude", "usage_limit", { standing: loggedOut, installed: (id) => id === "codex" })).toBeNull();
   });
 });

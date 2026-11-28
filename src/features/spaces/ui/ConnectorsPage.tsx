@@ -23,6 +23,7 @@ import { chosenMailService } from "../model/agentMail";
 import { AgentMailCard, AgentMailRowActions, agentMailDescription } from "./AgentMailCard";
 import { CONNECTOR_ICONS, ConnectorDialog } from "./ConnectorDialog";
 import { SettingsTabs } from "../../settings/ui/settingsControls";
+import { GithubConnect } from "../../automations/ui/builtin/GithubConnect";
 
 const siteOf = (c: Connector) => (isSocialSite(c.kind) ? c.kind : null);
 
@@ -38,6 +39,159 @@ export function reportExpired(connectors: readonly Connector[]) {
       clearError(key);
     }
   }
+}
+
+function connectorStatusNode(c: Connector) {
+  if (c.status === "expired") return <span className="text-amber-400">Log-in expired — log in again to keep it working</span>;
+  if (c.status === "error") return <span className="text-amber-400">Not working{c.error ? `: ${c.error}` : ""}</span>;
+  if (c.kind === "agent_mail") return agentMailDescription(c);
+  return "Connected";
+}
+
+function ConnectorRowItem({
+  c,
+  busy,
+  chosenMail,
+  onReload,
+  onAct,
+  onNote,
+  onConfirm,
+}: {
+  c: Connector;
+  busy: string | null;
+  chosenMail: string;
+  onReload: () => void;
+  onAct: (c: Connector, title: string, run: () => Promise<unknown>) => Promise<void>;
+  onNote: (note: string) => void;
+  onConfirm: (pending: PendingConfirm) => void;
+}) {
+  const Icon = CONNECTOR_ICONS[c.kind];
+  const site = siteOf(c);
+  const rowBusy = busy === c.id;
+  return (
+    <Row
+      label={
+        <span className="inline-flex items-center gap-2">
+          <Icon className="size-3.5 text-content/60" strokeWidth={1.75} />
+          {c.label}
+        </span>
+      }
+      description={connectorStatusNode(c)}
+    >
+      <div className="flex gap-2">
+        {c.kind === "agent_mail" ? <AgentMailRowActions service={c} chosen={chosenMail} onChanged={onReload} /> : null}
+        {site && c.profile ? (
+          <button
+            type="button"
+            className={SECONDARY_BUTTON}
+            disabled={rowBusy}
+            onClick={() => void onAct(c, "Couldn't open the log-in window", () => openSocialLogin(site, c.profile))}
+          >
+            {c.status === "expired" ? "Log in again" : "Open log-in"}
+          </button>
+        ) : null}
+        <button
+          type="button"
+          className={SECONDARY_BUTTON}
+          disabled={rowBusy}
+          onClick={() =>
+            void onAct(c, `Couldn't test ${c.label}`, async () => {
+              const result = await testConnector(c.id);
+              if (!result.ok) throw new Error(result.message || "It could not be reached.");
+              onNote(result.message || `${c.label} works.`);
+            })
+          }
+        >
+          {rowBusy ? "Working…" : "Test"}
+        </button>
+        <button
+          type="button"
+          className={DANGER_BUTTON}
+          disabled={rowBusy}
+          onClick={() =>
+            onConfirm({
+              title: `Remove "${c.label}"?`,
+              body: "Every company and agent using it stops, and its saved sign-in is deleted from this machine. What it already added to memory stays.",
+              confirmLabel: "Remove",
+              danger: true,
+              run: () =>
+                void onAct(c, `Couldn't remove ${c.label}`, async () => {
+                  await removeConnector(c.id);
+                  clearError(`connectors:expired:${c.id}`);
+                  if (site && c.profile) await forgetSocialLogin(site, c.profile);
+                }),
+            })
+          }
+        >
+          Remove
+        </button>
+      </div>
+    </Row>
+  );
+}
+
+const CONNECTORS_DESC =
+  "Sign in to a database, mailbox, GitHub, X, Reddit or LinkedIn once. Companies and agents then use a connector, and Research can read through the ones Settings › Research picks. Secrets stay in your system's credential store and sessions in their log-in windows, on this machine.";
+
+function ConnectorsListCard({
+  connectors,
+  failed,
+  busy,
+  chosenMail,
+  onAdd,
+  onReload,
+  onAct,
+  onNote,
+  onConfirm,
+}: {
+  connectors: Connector[] | null;
+  failed: boolean;
+  busy: string | null;
+  chosenMail: string;
+  onAdd: () => void;
+  onReload: () => void;
+  onAct: (c: Connector, title: string, run: () => Promise<unknown>) => Promise<void>;
+  onNote: (note: string) => void;
+  onConfirm: (pending: PendingConfirm) => void;
+}) {
+  return (
+    <Card
+      title="Connectors"
+      description={CONNECTORS_DESC}
+      action={
+        <button type="button" className={PRIMARY_BUTTON} onClick={onAdd}>
+          Add connector
+        </button>
+      }
+    >
+      {connectors === null ? (
+        <Block>
+          <Spinner label="Reading connectors…" />
+        </Block>
+      ) : failed ? (
+        <Block>
+          <span className="text-[12px] text-content/45">Not available</span>
+        </Block>
+      ) : connectors.length === 0 ? (
+        <Block>
+          <span className="text-[12px] text-content/45">No connectors yet.</span>
+        </Block>
+      ) : (
+        connectors.map((c) => (
+          <ConnectorRowItem
+            key={c.id}
+            c={c}
+            busy={busy}
+            chosenMail={chosenMail}
+            onReload={onReload}
+            onAct={onAct}
+            onNote={onNote}
+            onConfirm={onConfirm}
+          />
+        ))
+      )}
+    </Card>
+  );
 }
 
 /**
@@ -103,107 +257,22 @@ export function ConnectorsPage() {
           {
             id: "connectors",
             label: "Connectors",
-            description: "Sign in to a database, mailbox, GitHub, X, Reddit or LinkedIn once. Companies and agents then use a connector, and Research can read through the ones Settings › Research picks. Secrets stay in your system's credential store and sessions in their log-in windows, on this machine.",
+            description: CONNECTORS_DESC,
             content: (
-              <Card
-                title="Connectors"
-                description="Sign in to a database, mailbox, GitHub, X, Reddit or LinkedIn once. Companies and agents then use a connector, and Research can read through the ones Settings › Research picks. Secrets stay in your system's credential store and sessions in their log-in windows, on this machine."
-                action={
-                  <button type="button" className={PRIMARY_BUTTON} onClick={() => setAdding(true)}>
-                    Add connector
-                  </button>
-                }
-              >
-                {connectors === null ? (
-                  <Block>
-                    <Spinner label="Reading connectors…" />
-                  </Block>
-                ) : failed ? (
-                  <Block>
-                    <span className="text-[12px] text-content/45">Not available</span>
-                  </Block>
-                ) : connectors.length === 0 ? (
-                  <Block>
-                    <span className="text-[12px] text-content/45">No connectors yet.</span>
-                  </Block>
-                ) : (
-                  connectors.map((c) => {
-                    const Icon = CONNECTOR_ICONS[c.kind];
-                    const site = siteOf(c);
-                    return (
-                      <Row
-                        key={c.id}
-                        label={
-                          <span className="inline-flex items-center gap-2">
-                            <Icon className="size-3.5 text-content/60" strokeWidth={1.75} />
-                            {c.label}
-                          </span>
-                        }
-                        description={
-                          c.status === "expired" ? (
-                            <span className="text-amber-400">Log-in expired — log in again to keep it working</span>
-                          ) : c.status === "error" ? (
-                            <span className="text-amber-400">Not working{c.error ? `: ${c.error}` : ""}</span>
-                          ) : c.kind === "agent_mail" ? (
-                            agentMailDescription(c)
-                          ) : (
-                            "Connected"
-                          )
-                        }
-                      >
-                        <div className="flex gap-2">
-                          {c.kind === "agent_mail" ? <AgentMailRowActions service={c} chosen={chosenMail} onChanged={() => void load()} /> : null}
-                          {site && c.profile ? (
-                            <button
-                              type="button"
-                              className={SECONDARY_BUTTON}
-                              disabled={busy === c.id}
-                              onClick={() => void act(c, `Couldn't open the log-in window`, () => openSocialLogin(site, c.profile))}
-                            >
-                              {c.status === "expired" ? "Log in again" : "Open log-in"}
-                            </button>
-                          ) : null}
-                          <button
-                            type="button"
-                            className={SECONDARY_BUTTON}
-                            disabled={busy === c.id}
-                            onClick={() =>
-                              void act(c, `Couldn't test ${c.label}`, async () => {
-                                const result = await testConnector(c.id);
-                                if (!result.ok) throw new Error(result.message || "It could not be reached.");
-                                setNote(result.message || `${c.label} works.`);
-                              })
-                            }
-                          >
-                            {busy === c.id ? "Working…" : "Test"}
-                          </button>
-                          <button
-                            type="button"
-                            className={DANGER_BUTTON}
-                            disabled={busy === c.id}
-                            onClick={() =>
-                              setConfirm({
-                                title: `Remove "${c.label}"?`,
-                                body: "Every company and agent using it stops, and its saved sign-in is deleted from this machine. What it already added to memory stays.",
-                                confirmLabel: "Remove",
-                                danger: true,
-                                run: () =>
-                                  void act(c, `Couldn't remove ${c.label}`, async () => {
-                                    await removeConnector(c.id);
-                                    clearError(`connectors:expired:${c.id}`);
-                                    if (site && c.profile) await forgetSocialLogin(site, c.profile);
-                                  }),
-                              })
-                            }
-                          >
-                            Remove
-                          </button>
-                        </div>
-                      </Row>
-                    );
-                  })
-                )}
-              </Card>
+              <div className="space-y-4">
+                <GithubConnect />
+                <ConnectorsListCard
+                  connectors={connectors}
+                  failed={failed}
+                  busy={busy}
+                  chosenMail={chosenMail}
+                  onAdd={() => setAdding(true)}
+                  onReload={() => void load()}
+                  onAct={act}
+                  onNote={setNote}
+                  onConfirm={setConfirm}
+                />
+              </div>
             ),
           },
           {

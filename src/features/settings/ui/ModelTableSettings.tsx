@@ -45,6 +45,71 @@ function SourcesStatus({ table, note }: { table: EngineModelTable; note: string 
   );
 }
 
+function ModelCorrectionRow({
+  row,
+  modelLabel,
+  draft,
+  error,
+  busy,
+  onChangeDraft,
+  onCancel,
+  onError,
+  onSubmit,
+}: {
+  row: EngineModelRow;
+  modelLabel: string;
+  draft: CorrectionDraft | null;
+  error: string;
+  busy: boolean;
+  onChangeDraft: (next: CorrectionDraft) => void;
+  onCancel: () => void;
+  onError: (message: string) => void;
+  onSubmit: (body: Parameters<typeof orchEngine.correctModel>[0]) => void;
+}) {
+  return (
+    <tr className="border-b border-content/5 last:border-b-0">
+      <td colSpan={5} className="px-4 pb-3 pt-1">
+        {draft ? (
+          <form
+            className="flex flex-wrap items-center gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const body = correctionOf(row, draft);
+              if (typeof body === "string") onError(body);
+              else onSubmit(body);
+            }}
+          >
+            {(
+              [
+                ["index", "Index"],
+                ["priceIn", "$ in"],
+                ["priceOut", "$ out"],
+              ] as const
+            ).map(([key, label]) => (
+              <input
+                key={key}
+                aria-label={`${label} for ${modelLabel}`}
+                placeholder={label}
+                inputMode="decimal"
+                value={draft[key]}
+                onChange={(event) => onChangeDraft({ ...draft, [key]: event.target.value })}
+                className={`${INPUT} w-20`}
+              />
+            ))}
+            <button type="submit" className={PRIMARY_BUTTON} disabled={busy}>
+              {busy ? "Saving…" : "Save"}
+            </button>
+            <button type="button" className={SECONDARY_BUTTON} onClick={onCancel}>
+              Cancel
+            </button>
+          </form>
+        ) : null}
+        {error ? <p className="mt-1.5 text-[11px] text-content/60">{error}</p> : null}
+      </td>
+    </tr>
+  );
+}
+
 /** One row of the figures table, with its correction form under it when open. */
 function ModelTableRow({ row, onSaved }: { row: EngineModelRow; onSaved(): void }) {
   const view = rowView(row);
@@ -109,46 +174,17 @@ function ModelTableRow({ row, onSaved }: { row: EngineModelRow; onSaved(): void 
         </td>
       </tr>
       {draft || error ? (
-        <tr className="border-b border-content/5 last:border-b-0">
-          <td colSpan={5} className="px-4 pb-3 pt-1">
-            {draft ? (
-              <form
-                className="flex flex-wrap items-center gap-2"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  const body = correctionOf(row, draft);
-                  if (typeof body === "string") setError(body);
-                  else void send(body);
-                }}
-              >
-                {(
-                  [
-                    ["index", "Index"],
-                    ["priceIn", "$ in"],
-                    ["priceOut", "$ out"],
-                  ] as const
-                ).map(([key, label]) => (
-                  <input
-                    key={key}
-                    aria-label={`${label} for ${view.model}`}
-                    placeholder={label}
-                    inputMode="decimal"
-                    value={draft[key]}
-                    onChange={(event) => setDraft({ ...draft, [key]: event.target.value })}
-                    className={`${INPUT} w-20`}
-                  />
-                ))}
-                <button type="submit" className={PRIMARY_BUTTON} disabled={busy}>
-                  {busy ? "Saving…" : "Save"}
-                </button>
-                <button type="button" className={SECONDARY_BUTTON} onClick={() => setDraft(null)}>
-                  Cancel
-                </button>
-              </form>
-            ) : null}
-            {error ? <p className="mt-1.5 text-[11px] text-content/60">{error}</p> : null}
-          </td>
-        </tr>
+        <ModelCorrectionRow
+          row={row}
+          modelLabel={view.model}
+          draft={draft}
+          error={error}
+          busy={busy}
+          onChangeDraft={setDraft}
+          onCancel={() => setDraft(null)}
+          onError={setError}
+          onSubmit={(body) => void send(body)}
+        />
       ) : null}
     </>
   );
@@ -156,12 +192,22 @@ function ModelTableRow({ row, onSaved }: { row: EngineModelRow; onSaved(): void 
 
 /** The figures behind the charts, one row per model, with the owner's correction. */
 function ModelFigures({ rows, onSaved }: { rows: readonly EngineModelRow[]; onSaved(): void }) {
+  const [expanded, setExpanded] = useState(false);
+  const ordered = sortedRows(rows);
+  const capped = !expanded && ordered.length > 30 ? ordered.slice(0, 30) : ordered;
   const head = "px-2 pb-1.5 text-right font-normal";
   return (
     <div data-chart="table">
       <ChartHeader
         title="Every model"
         about="The figures the charts draw, strongest tier first. Correct a row and your values hold until you choose the sources' again; empty clears a value."
+        legend={
+          ordered.length > 30 ? (
+            <button type="button" className={SECONDARY_BUTTON} onClick={() => setExpanded((v) => !v)}>
+              {expanded ? "Show top 30" : `Show all ${ordered.length}`}
+            </button>
+          ) : undefined
+        }
       />
       <table className="w-full table-fixed border-collapse text-[12px]">
         <colgroup>
@@ -187,7 +233,7 @@ function ModelFigures({ rows, onSaved }: { rows: readonly EngineModelRow[]; onSa
           </tr>
         </thead>
         <tbody>
-          {sortedRows(rows).map((row) => (
+          {capped.map((row) => (
             <ModelTableRow key={`${row.agent}/${row.model}`} row={row} onSaved={onSaved} />
           ))}
         </tbody>
@@ -287,34 +333,6 @@ export function ModelTableSettings() {
           <Row label="No models yet" status="The engine's table lists no model yet. It adds each model an agent lists; Read now reads the sources." />
         </Group>
       )}
-      {table.changes.length || table.problems.length ? (
-        <Group title="Changes and problems">
-          {table.changes.length ? (
-            <Row
-              label="Recent changes"
-              status={
-                <ul className="space-y-0.5">
-                  {table.changes.slice(-8).map((change) => (
-                    <li key={`${change.at_ms}-${change.line}`}>{change.line}</li>
-                  ))}
-                </ul>
-              }
-            />
-          ) : null}
-          {table.problems.length ? (
-            <Row
-              label="Problems"
-              status={
-                <ul className="space-y-0.5">
-                  {table.problems.map((problem) => (
-                    <li key={problem}>{problem}</li>
-                  ))}
-                </ul>
-              }
-            />
-          ) : null}
-        </Group>
-      ) : null}
     </>
   );
 }

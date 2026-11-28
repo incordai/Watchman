@@ -66,10 +66,10 @@ function serviceOf(route: string, config: TiersConfig = CONFIG): string | null {
  */
 export function companyOf(route: string, model = "", config: TiersConfig = CONFIG): string | null {
   const company = serviceOf(route, config);
-  if (company !== "by-model") return company;
-  // The company before the id's first `/` (`z-ai/glm-5.3`) or `:` (`zai:glm@5.3`).
+  if (company && company !== "by-model") return company;
+  // On a router (`by-model`) or a custom API endpoint not listed in `services`, inspect `vendor/...` or `vendor:...`.
   const vendor = vendorOf(idOf(model));
-  return config.vendors[vendor] ?? null;
+  return vendor ? (config.vendors[vendor] ?? null) : null;
 }
 
 /** An id's words and numbers, lower case: `vendor/claude-sonnet-5.5` is `claude sonnet 5 5`. */
@@ -82,7 +82,16 @@ const isNumber = (token: string) => /^\d+$/.test(token);
  * plain spec, the model with that id. Null when none does. Pure.
  */
 export function modelForSpec(spec: string, models: readonly AgentModel[]): AgentModel | null {
+  for (const part of spec.split("|")) {
+    const found = singleModelForSpec(part, models);
+    if (found) return found;
+  }
+  return null;
+}
+
+function singleModelForSpec(spec: string, models: readonly AgentModel[]): AgentModel | null {
   const trimmed = spec.trim();
+  if (!trimmed) return null;
   const own = (model: AgentModel) => idOf(model.nativeId ?? model.id);
   if (!trimmed.toLowerCase().startsWith("newest:")) return models.find((model) => own(model) === trimmed) ?? null;
   const words = tokens(trimmed.slice("newest:".length).replace(/\s+/g, "-"));

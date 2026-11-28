@@ -91,10 +91,11 @@ export function AgentsPage() {
         {
           id: "limits",
           label: "Tokens & limits",
-          description: "Reply token sliders (30K to Unlimited), context window, unfolded code turns, and tool steps per turn.",
+          description: "Coding reply limits (Max by default), Chat reply limit (30K by default), context window, unfolded code turns, and tool steps per turn.",
           settingIds: [
             "incode-max-tokens",
             "incode-sub-max-tokens",
+            "chat-max-tokens",
             "incode-context-window",
             "incode-max-steps",
             "incode-keep-tool-turns",

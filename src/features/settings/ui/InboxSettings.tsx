@@ -23,6 +23,7 @@ import {
 } from "../../inbox/model/azureDevOps";
 import { JiraSettings } from "./JiraSettings";
 import { LinearSettings } from "./LinearSettings";
+import { GithubConnect } from "../../automations/ui/builtin/GithubConnect";
 import { Group, RevealedSetting, Row, settingDomId, SettingsTabs } from "./settingsControls";
 import { TokenUrlConnection } from "./TokenConnectionSettings";
 import {
@@ -80,13 +81,16 @@ export function InboxPage({
           description: "Pull requests, reviews, and issues, read through the GitHub CLI.",
           settingIds: ["github"],
           content: (
-            <Group
-              id="github"
-              title="GitHub"
-              description="Pull requests, reviews, and issues, read through the GitHub CLI."
-            >
-              <GithubSettings />
-            </Group>
+            <div className="space-y-4">
+              <GithubConnect />
+              <Group
+                id="github"
+                title="GitHub CLI (Inbox)"
+                description="Pull requests, reviews, and issues, read through the GitHub CLI."
+              >
+                <GithubSettings />
+              </Group>
+            </div>
           ),
         },
         {

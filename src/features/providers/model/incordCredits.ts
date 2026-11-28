@@ -140,6 +140,11 @@ export function currentIncordCredits(): IncordCredits {
   return credits;
 }
 
+/** Per-route API balances as last read, outside React (used by smart fallback pre-checks). */
+export function currentApiCredits(): readonly ApiCredit[] {
+  return apiCredits;
+}
+
 /** Tests: back to nothing read. */
 export function resetIncordCreditsForTest(): void {
   credits = { status: "unknown" };

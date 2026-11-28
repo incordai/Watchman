@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { apiSourcesSnapshot, refreshApiSources, subscribeApiSources } from "../model/apiSources";
+import { apiSourcesSnapshot, isApiSource, refreshApiSources, subscribeApiSources } from "../model/apiSources";
 import { loadSubModels, saveSubModel } from "../../providers/model/apiFallback";
 import { isHarnessAvailable } from "../../../integrations/harness/core/availability";
 import {
@@ -12,6 +12,7 @@ import {
   LOCAL_TAB,
   MANTHAN_PENDING,
   MANTHAN_TAB,
+  MODEL_CLIS,
   NOT_AVAILABLE_OPTIONS,
   notAvailable,
   tabAvailable,
@@ -134,13 +135,55 @@ function ProviderSubagents({ provider }: { provider: SubagentProvider }) {
   );
 }
 
+type ApiSourceModel = ReturnType<typeof apiSourcesSnapshot>[number]["models"][number];
+
+function IncodeSubagentRow({
+  route,
+  sub,
+  title,
+  models,
+  onSave,
+}: {
+  route: string;
+  sub: string;
+  title: string;
+  models: readonly ApiSourceModel[];
+  onSave: (route: string, value: string) => void;
+}) {
+  // Resolve `newest:<family>` specs against the live model list so raw `newest:` prefixes are never shown.
+  const catalog = models.map((m) => ({ id: m.value, nativeId: m.value, harness: "incode" as const, name: m.label }));
+  const isNewestSpec = sub.trim().toLowerCase().startsWith("newest:");
+  const resolvedSpec = isNewestSpec ? (modelForSpec(sub, catalog)?.id ?? "") : "";
+  const value = isNewestSpec ? (resolvedSpec || DEFAULT) : sub ? `${route}::${sub}` : DEFAULT;
+  const showUnlisted = !isNewestSpec && Boolean(sub) && !models.some((m) => m.value === value);
+  return (
+    <Row
+      id={`subagents-${route}`}
+      label={title}
+      description={`The model Incode's subagents use on ${title}. Their effort is the session's. Applies to sessions started after a change.`}
+    >
+      <Select
+        label={`Model for ${title} subagents`}
+        value={value}
+        onOpen={() => void refreshApiSources()}
+        options={[
+          { value: DEFAULT, label: `${title}'s main model` },
+          ...models.map((m) => ({ value: m.value, label: m.label, ...(m.group ? { group: m.group } : {}) })),
+          ...(showUnlisted ? [{ value, label: sub }] : []),
+        ]}
+        onChange={(next) => onSave(route, next)}
+      />
+    </Row>
+  );
+}
+
 /**
  * INCODE'S SUBAGENTS ON EVERY API SERVICE (the owner, 2026-11-27: sub-agents have every API model too). Incode runs a
  * sub-agent of an API service on that service's `sub_model` (Incode's settings file, set through
  * `providers/model/apiFallback.ts`); none: the service's main model. One row per service with a saved key, its models
  * from the engine's list (`apiSources.ts`, values `<route>::<model>`). On a CLI agent, Incode's sub-agents are that CLI's.
  */
-function IncodeSubagents() {
+function IncodeSubagents({ onlySourceKey }: { onlySourceKey?: string }) {
   const sources = useSyncExternalStore(subscribeApiSources, apiSourcesSnapshot, apiSourcesSnapshot);
   const [subs, setSubs] = useState<Record<string, string> | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -156,14 +199,14 @@ function IncodeSubagents() {
   }, []);
   if (problem || !subs) {
     return (
-      <Row id="subagents" label="Incode subagents" description={problem ?? "Reading Incode's settings…"}>
+      <Row id="subagents" label="Subagent model" description={problem ?? "Reading Incode's settings…"}>
         {null}
       </Row>
     );
   }
   const rows = Object.entries(subs).flatMap(([route, sub]) => {
     const prefix = `${route}::`;
-    const source = sources.find((s) => s.models.some((m) => m.value.startsWith(prefix)));
+    const source = sources.find((s) => (!onlySourceKey || s.key === onlySourceKey) && s.models.some((m) => m.value.startsWith(prefix)));
     const models = source ? source.models.filter((m) => m.value.startsWith(prefix)) : [];
     return source && models.length > 0 ? [{ route, sub, title: source.title, models }] : [];
   });
@@ -187,34 +230,9 @@ function IncodeSubagents() {
   };
   return (
     <>
-      {rows.map(({ route, sub, title, models }) => {
-        // Resolve `newest:<family>` specs against the live model list so raw `newest:` prefixes are never shown.
-        const catalog = models.map((m) => ({ id: m.value, nativeId: m.value, harness: "incode" as const, name: m.label }));
-        const isNewestSpec = sub.trim().toLowerCase().startsWith("newest:");
-        const resolvedSpec = isNewestSpec ? (modelForSpec(sub, catalog)?.id ?? "") : "";
-        const value = isNewestSpec ? (resolvedSpec || DEFAULT) : sub ? `${route}::${sub}` : DEFAULT;
-        const showUnlisted = !isNewestSpec && Boolean(sub) && !models.some((m) => m.value === value);
-        return (
-          <Row
-            key={route}
-            id={`subagents-${route}`}
-            label={title}
-            description={`The model Incode's subagents use on ${title}. Their effort is the session's. Applies to sessions started after a change.`}
-          >
-            <Select
-              label={`Model for ${title} subagents`}
-              value={value}
-              onOpen={() => void refreshApiSources()}
-              options={[
-                { value: DEFAULT, label: `${title}'s main model` },
-                ...models.map((m) => ({ value: m.value, label: m.label, ...(m.group ? { group: m.group } : {}) })),
-                ...(showUnlisted ? [{ value, label: sub }] : []),
-              ]}
-              onChange={(next) => save(route, next)}
-            />
-          </Row>
-        );
-      })}
+      {rows.map((item) => (
+        <IncodeSubagentRow key={item.route} {...item} onSave={save} />
+      ))}
     </>
   );
 }
@@ -229,8 +247,8 @@ function IncodeSubagents() {
  */
 export function SubagentSettings() {
   useSyncExternalStore(subscribeModels, getModelSnapshot, getModelSnapshot);
-  // The tabs every model setting has (the owner, 2026-11-20: `CliTabs.tsx`), each CLI keeping its own choice.
-  const tabs = useInstalledClis();
+  // The tabs every model setting has (the owner, 2026-11-20: `CliTabs.tsx`), including configured API services.
+  const tabs = useInstalledClis(MODEL_CLIS, true);
   const [tab, showTab] = useShownCli("subagents", tabs);
   const provider = SUBAGENT_PROVIDERS.find((id) => id === tab);
   useEffect(() => {
@@ -240,14 +258,16 @@ export function SubagentSettings() {
     <Group title="Subagents">
       <CliTabsRow
         id="subagents-cli"
-        label="Provider"
-        description="Each provider keeps its own subagent setup: whether it may hand parts of a task to subagents, on which model and at which effort."
+        label="Subagent model"
+        description="Each agent or API service keeps its own subagent model and effort."
         clis={tabs}
         shown={tab}
         onShow={showTab}
       />
       {provider && tabAvailable(provider) ? (
         <ProviderSubagents key={provider} provider={provider} />
+      ) : tab && isApiSource(tab) ? (
+        <IncodeSubagents key={tab} onlySourceKey={tab} />
       ) : tab === "incode" && tabAvailable(tab) ? (
         <IncodeSubagents />
       ) : tab && tab !== MANTHAN_TAB && tab !== LOCAL_TAB && !tabAvailable(tab) ? (

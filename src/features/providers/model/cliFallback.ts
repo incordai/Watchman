@@ -6,7 +6,8 @@
 import { watchman } from "../../../../src-tauri/memory-engine.json";
 import type { HarnessId } from "../../sessions/model/session";
 import { accountHeadroom } from "./accountUsage";
-import { rateLimitsForModel, type RateLimitProvider } from "./rateLimits";
+import { currentApiCredits, currentIncordCredits } from "./incordCredits";
+import { clampUsedPercent, rateLimitsForModel, type RateLimitProvider } from "./rateLimits";
 import { getCachedRateLimits } from "./rateLimitsCache";
 import { sameWords } from "../../../integrations/harness/providers/copilot/copilotNewest";
 
@@ -195,26 +196,27 @@ export function nextStep(input: {
   /** Agents that already failed in this chain: none is asked again, so a chain that has been through every agent ends. */
   skip?: ReadonlySet<HarnessId>;
   /**
-   * Percent left of each agent's tightest usage window (`headroomOf`; null with no data). When given, the next agent is the one
-   * with the MOST room (the owner, 2026-11-23: never Claude at 1% to GPT also at 1%), the order breaking ties: agents with room
-   * first by how much, then agents with no usage data, then agents at their own edge.
+   * Percent left of each agent's tightest usage window (`headroomOf`; null with no data). When given, a fallback target MUST
+   * have > 4% (`MIN_FALLBACK_HEADROOM_PERCENT = 5`) left — any candidate with <= 4% remaining is excluded rather than blindly
+   * entered — and the candidate with the MOST room wins, the order breaking ties.
    */
   headroom?: (harness: HarnessId) => number | null;
+  /**
+   * Whether the candidate account/service is authenticated and active (not signed out, expired, or out of API credits).
+   * Defaults to true when omitted.
+   */
+  active?: (harness: HarnessId) => boolean;
 }): FallbackStep | null {
   const order = input.order ?? fallbackOrder();
   const models = input.models ?? fallbackModels;
   const tried = input.tried ?? new Set<string>();
   const skip = input.skip ?? new Set<HarnessId>();
+  const isActive = input.active ?? (() => true);
   if (!accountWide(input.failure.reason)) {
-    const list = models(input.current);
-    const at = input.model ? list.findIndex((spec) => spec.toLowerCase() === input.model?.toLowerCase()) : -1;
-    const after = list.slice(at + 1).find((spec) => !tried.has(`${input.current}:${spec}`));
+    const after = nextModelOnSameAgent(input.current, models(input.current), input.model, tried);
     if (after) return { harness: input.current, model: after, sameAgent: true };
   }
-  const others = rotation(order, input.current).filter((harness) => harness !== input.current && !skip.has(harness) && input.installed(harness));
-  const live = (harness: HarnessId) => (input.standing.get(harness)?.until ?? 0) <= input.now;
-  const fresh = roomiestFirst(others.filter(live), input.headroom);
-  const pick = fresh[0] ?? roomiestFirst(others, input.headroom)[0];
+  const pick = pickFallbackHarness(order, input.current, skip, input.installed, isActive, input.standing, input.now, input.headroom);
   if (!pick) return null;
   // The next agent at the SAME tier as the model the session was on (the owner, 2026-11-23: Opus falls back to Neon, Sonnet to
   // Sol or Hydrogen, Haiku to Flash), never at its strongest; the engine does the same (`cli_fallback.rs` `tier_of`).
@@ -222,6 +224,36 @@ export function nextStep(input: {
   const tier = input.model ? (tierOf(models(input.current), input.model) ?? 0) : 0;
   const entered = theirs[Math.min(tier, Math.max(theirs.length - 1, 0))];
   return { harness: pick, ...(entered ? { model: entered } : {}), sameAgent: false };
+}
+
+function nextModelOnSameAgent(current: HarnessId, list: readonly string[], model: string | undefined, tried: ReadonlySet<string>): string | undefined {
+  const at = model ? list.findIndex((spec) => spec.toLowerCase() === model.toLowerCase()) : -1;
+  return list.slice(at + 1).find((spec) => !tried.has(`${current}:${spec}`));
+}
+
+function pickFallbackHarness(
+  order: readonly HarnessId[],
+  current: HarnessId,
+  skip: ReadonlySet<HarnessId>,
+  installed: (harness: HarnessId) => boolean,
+  isActive: (harness: HarnessId) => boolean,
+  standing: Standing,
+  now: number,
+  headroom?: (harness: HarnessId) => number | null,
+): HarnessId | undefined {
+  const hasRoom = (harness: HarnessId) => {
+    if (!isActive(harness)) return false;
+    const left = headroom ? headroom(harness) : null;
+    return left == null || left >= MIN_FALLBACK_HEADROOM_PERCENT;
+  };
+  const others = rotation(order, current).filter((h) => h !== current && !skip.has(h) && installed(h) && hasRoom(h));
+  const live = (h: HarnessId) => (standing.get(h)?.until ?? 0) <= now;
+  const retryable = (h: HarnessId) => {
+    const out = standing.get(h);
+    return !out || (out.reason !== "logged_out" && out.reason !== "token_expired" && out.reason !== "auth_failed");
+  };
+  const fresh = roomiestFirst(others.filter(live), headroom);
+  return fresh[0] ?? roomiestFirst(others.filter(retryable), headroom)[0];
 }
 
 /**
@@ -268,9 +300,80 @@ export function tierOf(list: readonly string[], model: string): number | null {
  */
 export const NEAR_LIMIT_PERCENT = 5;
 
+/** Proactive fallback trigger threshold: switch away when an active account drops to <= 3% (2%-3% left in weekly/session window). */
+export const FALLBACK_TRIGGER_PERCENT = 3;
+
+/** Minimum remaining headroom required on any fallback target (> 4%, i.e. >= 5% left in weekly/session window). */
+export const MIN_FALLBACK_HEADROOM_PERCENT = 5;
+
+/** Minimum positive API credit balance (USD) before an API route is treated as depleted. */
+export const MIN_API_BALANCE_USD = 0.05;
+
 /** Whether `headroom` (percent left of the tightest window, `accountHeadroom`; null with no usage data) is at the limit's edge. */
 export function nearLimit(headroom: number | null): boolean {
   return headroom != null && headroom <= NEAR_LIMIT_PERCENT;
+}
+
+/** Whether `headroom` has reached the proactive fallback switch threshold (`<= 3%` remaining). */
+export function shouldTriggerFallback(headroom: number | null): boolean {
+  return headroom != null && headroom <= FALLBACK_TRIGGER_PERCENT;
+}
+
+/**
+ * Whether an API route (`anthropic`, `zai`, `openrouter`, `incord`, etc.) is active and has usable balance when readable.
+ * Rejects routes with missing/rejected keys or depleted readable balances (`<= $0.05`).
+ */
+export function isApiRouteReady(route: string): boolean {
+  const clean = route.trim().toLowerCase();
+  if (!clean) return false;
+  if (clean === "incord") {
+    const incord = currentIncordCredits();
+    if (incord.status === "no-key") return false;
+    if (incord.status === "ok" && incord.usd <= MIN_API_BALANCE_USD) return false;
+  }
+  const match = currentApiCredits().find(
+    (c) => c.route?.toLowerCase() === clean || c.title.toLowerCase().startsWith(clean),
+  );
+  if (!match) return true;
+  if (match.error && classifyFailure("incode", match.error) !== null) return false;
+  if (match.limited && match.left !== null && match.left <= MIN_API_BALANCE_USD) return false;
+  return true;
+}
+
+/** Whether an active API route's readable balance is depleted (`<= $0.05`), triggering proactive fallback. */
+export function isApiRouteDepleted(route: string): boolean {
+  const clean = route.trim().toLowerCase();
+  if (!clean) return false;
+  if (clean === "incord") {
+    const incord = currentIncordCredits();
+    return incord.status === "ok" && incord.usd <= MIN_API_BALANCE_USD;
+  }
+  const match = currentApiCredits().find(
+    (c) => c.route?.toLowerCase() === clean || c.title.toLowerCase().startsWith(clean),
+  );
+  return Boolean(match && match.limited && match.left !== null && match.left <= MIN_API_BALANCE_USD);
+}
+
+/**
+ * Whether `harness` (and optional `accountId` / `model`) is authenticated (not signed out / unavailable) AND has > 4%
+ * (`>= 5%`) remaining in its weekly and session windows when metered.
+ */
+export function isFallbackTargetReady(harness: HarnessId, model?: string, accountId = "default", now = Date.now()): boolean {
+  if (harness === "incode" && model?.includes("::")) {
+    return isApiRouteReady(model.split("::")[0] ?? "");
+  }
+  const provider = METERED[harness];
+  if (!provider) return true;
+  const limits = rateLimitsForModel(getCachedRateLimits(provider, accountId), model);
+  if (!limits) return true;
+  if (limits.status === "unavailable") return false;
+  if (limits.error && classifyFailure(harness, limits.error) !== null) return false;
+  if (limits.weekly && (limits.weekly.resetsAt == null || limits.weekly.resetsAt > now)) {
+    const weeklyLeft = 100 - clampUsedPercent(limits.weekly.usedPercent);
+    if (weeklyLeft < MIN_FALLBACK_HEADROOM_PERCENT) return false;
+  }
+  const headroom = accountHeadroom(limits, now);
+  return headroom == null || headroom >= MIN_FALLBACK_HEADROOM_PERCENT;
 }
 
 /** The agents whose usage windows Watchman reads (`rateLimits.ts`): the others report none, so they are never near a limit here. */

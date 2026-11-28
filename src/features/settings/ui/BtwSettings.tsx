@@ -99,8 +99,8 @@ export function BtwSettings() {
     <Group title="Side questions (/btw)">
       <CliTabsRow
         id="btw-cli"
-        label="Provider"
-        description="Each provider keeps its own model and effort for a /btw question asked beside its turn."
+        label="BTW model"
+        description="Each agent keeps its own model and effort for a /btw side question asked beside its turn."
         clis={tabs}
         shown={tab}
         onShow={showTab}

@@ -3,7 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
 import { Gauge, LoaderCircle, Lock, Plus, Search, Zap } from "../../../shared/ui/icons";
 import { ProjectLogoIcon } from "../../projects/ui/ProjectLogoIcon";
@@ -12,7 +12,17 @@ import { OverlayNav } from "../../../app/shell/TitleBar";
 import { WindowControls } from "../../../app/shell/WindowControls";
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
 import { useTabGroupLogos } from "../../projects/hooks/useTabGroupLogos";
-import { defaultSessionChoice, engineModelName, firstEnabledHarness, modelsFor, preferredModelId } from "../../sessions/model/models";
+import {
+  defaultSessionChoice,
+  engineModelName,
+  firstEnabledHarness,
+  getModelSnapshot,
+  modelsFor,
+  preferredModelId,
+  subscribeModels,
+} from "../../sessions/model/models";
+import { subscribeActiveCli } from "../../providers/model/activeCli";
+import { apiSourcesSnapshot, subscribeApiSources } from "../../settings/model/apiSources";
 import { projectKey, projectName } from "../../../shared/lib/paths";
 import { IS_MAC } from "../../../platform/tauri/platform";
 import { looksLikeProject, type RecentProject } from "../../projects/model/recents";
@@ -263,6 +273,7 @@ function AutomationsContent({ cwd, recents }: Pick<Props, "cwd" | "recents">) {
     loadEngineBuiltins();
     const onModelsChanged = () => loadEngineBuiltins();
     window.addEventListener("watchman:agent-models-changed", onModelsChanged);
+    const stopActiveCli = subscribeActiveCli(() => loadEngineBuiltins());
     const stopSetups = subscribeBuiltinSetups(() => {
       setSetups(loadBuiltinSetups());
       // A create, save or remove here changes what the engine holds.
@@ -270,6 +281,7 @@ function AutomationsContent({ cwd, recents }: Pick<Props, "cwd" | "recents">) {
     });
     return () => {
       window.removeEventListener("watchman:agent-models-changed", onModelsChanged);
+      stopActiveCli();
       stopSetups();
     };
   }, [loadEngineBuiltins]);
@@ -319,6 +331,9 @@ function AutomationsContent({ cwd, recents }: Pick<Props, "cwd" | "recents">) {
   const [groupColors] = useState(loadTabGroupColors);
   const [groupCustomColors] = useState(loadTabGroupCustomColors);
 
+  const modelSnap = useSyncExternalStore(subscribeModels, getModelSnapshot, getModelSnapshot);
+  const apiSources = useSyncExternalStore(subscribeApiSources, apiSourcesSnapshot, apiSourcesSnapshot);
+
   const visibleBuiltins = useMemo(() => {
     const rows = builtinRows(mergeEngineSetups(setups, engineBuiltins));
     const needle = query.trim().toLocaleLowerCase();
@@ -329,7 +344,7 @@ function AutomationsContent({ cwd, recents }: Pick<Props, "cwd" | "recents">) {
             .includes(needle),
         )
       : rows;
-  }, [query, setups, engineBuiltins]);
+  }, [query, setups, engineBuiltins, modelSnap, apiSources]);
 
   // A new built-in starts in the open project, on a CLI the engine runs.
   const builtinDefaults = (): BuiltinDefaults => {

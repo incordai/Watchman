@@ -28,11 +28,13 @@ export type GithubCode = {
 };
 
 export type GithubStatus = {
-  /** The engine knows the app's client id; without it GitHub is off. */
+  /** The engine knows the app's client id; without it GitHub is off unless a token/CLI is connected. */
   clientIdSet: boolean;
   connected: boolean;
   /** Who is connected. */
   login: string | null;
+  /** How GitHub is connected: `"app"`, `"connector"`, `"gh_cli"`, or `"env"`. */
+  source?: string | null;
   /** A sign-in waiting for its code (a reloaded page shows it again). */
   signin: GithubCode | null;
   /** Where the app is installed on the user's repositories, when the engine knows it. */
@@ -64,10 +66,12 @@ export function parseGithubCode(value: unknown): GithubCode | null {
 
 export function parseGithubStatus(value: unknown): GithubStatus {
   const v = record(value);
+  const source = textOrNull(v.source);
   return {
     clientIdSet: v.client_id_set === true,
     connected: v.connected === true,
     login: textOrNull(v.login),
+    ...(source ? { source } : {}),
     signin: parseGithubCode(v.signin),
     installUrl: textOrNull(v.install_url),
     error: textOrNull(v.error),
@@ -103,4 +107,10 @@ export const pollGithubSignin = async () => parseGithubPoll(await engineJson(ENG
 
 export const disconnectGithub = async () => {
   await engineJson(ENGINE_API.github.disconnect, { json: {} });
+};
+
+/** Connect with a Personal Access Token (shared across Auditor, Insi, Research, and Connectors). */
+export const saveGithubToken = async (token: string): Promise<string> => {
+  const v = record(await engineJson(ENGINE_API.github.token, { json: { token } }));
+  return text(v.login) || "connected";
 };

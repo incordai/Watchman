@@ -6,42 +6,48 @@
 import { invoke } from "@tauri-apps/api/core";
 
 export interface IncodeTokenLimits {
-  /** Reply token ceiling (`0` = Unlimited). */
+  /** Coding reply token ceiling (`0` = Max). */
   maxTokens: number;
-  /** Sub-agent reply token ceiling (`0` = Unlimited). */
+  /** Sub-agent reply token ceiling (`0` = Max). */
   subMaxTokens: number;
-  /** Context window before auto-compaction (`0` = Unlimited / never auto-compact). */
+  /** Chat window reply token ceiling (`0` = Max; default `30_000`). */
+  chatMaxTokens: number;
+  /** Context window before auto-compaction (`0` = Max / never auto-compact). */
   contextWindow: number;
-  /** Tool rounds allowed per turn (`0` = Unlimited). */
+  /** Tool rounds allowed per turn (`0` = Max). */
   maxSteps: number;
-  /** Recent turns whose tool/code-read outputs stay unfolded (`0` = Unlimited / keep all). */
+  /** Recent turns whose tool/code-read outputs stay unfolded (`0` = Max / keep all). */
   keepToolTurns: number;
-  /** CLI session context fold percentage (`0` = Unlimited / never fold). */
+  /** CLI session context fold percentage (`0` = Max / never fold). */
   cliFoldAtPercent: number;
 }
 
 export const DEFAULT_INCODE_TOKEN_LIMITS: IncodeTokenLimits = {
-  maxTokens: 50_000,
-  subMaxTokens: 50_000,
+  maxTokens: 0,
+  subMaxTokens: 0,
+  chatMaxTokens: 30_000,
   contextWindow: 200_000,
   maxSteps: 80,
   keepToolTurns: 3,
   cliFoldAtPercent: 75,
 };
 
-/** Discrete slider stops starting at 30K → 50K → 100K → Unlimited (`0`). */
+/** Discrete coding slider stops starting at 30K → 50K → 100K → Max (`0`). */
 export const REPLY_TOKEN_STOPS = [30_000, 50_000, 100_000, 0] as const;
 
-/** Context window stops: 128K → 200K → 500K → 1M → Unlimited (`0`). */
+/** Discrete chat slider stops: 8K → 16K → 30K (default) → 50K → Max (`0`). */
+export const CHAT_REPLY_TOKEN_STOPS = [8_000, 16_000, 30_000, 50_000, 0] as const;
+
+/** Context window stops: 128K → 200K → 500K → 1M → Max (`0`). */
 export const CONTEXT_WINDOW_STOPS = [128_000, 200_000, 500_000, 1_000_000, 0] as const;
 
-/** Tool rounds per turn stops: 40 → 80 → 150 → 300 → Unlimited (`0`). */
+/** Tool rounds per turn stops: 40 → 80 → 150 → 300 → Max (`0`). */
 export const MAX_STEPS_STOPS = [40, 80, 150, 300, 0] as const;
 
-/** Unfolded tool-output turn stops: 1 → 3 → 5 → 10 → Unlimited (`0`). */
+/** Unfolded tool-output turn stops: 1 → 3 → 5 → 10 → Max (`0`). */
 export const KEEP_TOOL_TURNS_STOPS = [1, 3, 5, 10, 0] as const;
 
-/** CLI context fold threshold stops: 60% → 75% → 85% → 95% → Unlimited (`0`). */
+/** CLI context fold threshold stops: 60% → 75% → 85% · 95% → Max (`0`). */
 export const CLI_FOLD_PERCENT_STOPS = [60, 75, 85, 95, 0] as const;
 
 const STORAGE_KEY = "watchman.incodeTokenLimits.v1";
@@ -75,22 +81,21 @@ export function stopIndexFor(stops: readonly number[], value: number): number {
 }
 
 export function formatTokenStop(value: number): string {
-  if (value === 0) return "Unlimited";
+  if (value === 0) return "Max";
   if (value >= 1_000_000) return `${Math.round(value / 1_000_000)}M`;
   return `${Math.round(value / 1_000)}K`;
 }
 
 export function formatStepsStop(value: number): string {
-  return value === 0 ? "Unlimited" : `${value} steps`;
+  return value === 0 ? "Max" : `${value} steps`;
 }
 
 export function formatKeepTurnsStop(value: number): string {
-  if (value === 0) return "Unlimited";
-  return value === 1 ? "1 turn" : `${value} turns`;
+  return value === 0 ? "Max" : value === 1 ? "1 turn" : `${value} turns`;
 }
 
 export function formatCliFoldStop(value: number): string {
-  return value === 0 ? "Unlimited" : `${value}%`;
+  return value === 0 ? "Max" : `${value}%`;
 }
 
 function normalizeLimits(raw: Partial<IncodeTokenLimits> | null | undefined): IncodeTokenLimits {
@@ -100,6 +105,7 @@ function normalizeLimits(raw: Partial<IncodeTokenLimits> | null | undefined): In
   return {
     maxTokens: num(raw.maxTokens, DEFAULT_INCODE_TOKEN_LIMITS.maxTokens),
     subMaxTokens: num(raw.subMaxTokens, DEFAULT_INCODE_TOKEN_LIMITS.subMaxTokens),
+    chatMaxTokens: num(raw.chatMaxTokens, DEFAULT_INCODE_TOKEN_LIMITS.chatMaxTokens),
     contextWindow: num(raw.contextWindow, DEFAULT_INCODE_TOKEN_LIMITS.contextWindow),
     maxSteps: num(raw.maxSteps, DEFAULT_INCODE_TOKEN_LIMITS.maxSteps),
     keepToolTurns: num(raw.keepToolTurns, DEFAULT_INCODE_TOKEN_LIMITS.keepToolTurns),

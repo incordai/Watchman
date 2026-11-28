@@ -14,14 +14,21 @@ import {
   classifyFailure,
   fallbackLine,
   headroomOf,
+  isApiRouteDepleted,
+  isFallbackTargetReady,
   markOut,
   nearLimit,
   nearLimitPrompt,
   nextStep,
+  shouldTriggerFallback,
   type FallbackFailure,
   type FallbackStep,
   type Standing,
 } from "../../features/providers/model/cliFallback";
+import { bestFallbackAccount } from "../../features/providers/model/accountUsage";
+import { providerAccounts, type ProviderAccountProvider } from "../../features/providers/model/providerAccounts";
+import { getCachedRateLimits } from "../../features/providers/model/rateLimitsCache";
+import { useApiCredits } from "../../features/providers/model/incordCredits";
 import { CONTINUE_PROMPT } from "../../features/sessions/model/inFlight";
 import { modelsFor, preferredModelSettings, resolveModel } from "../../features/sessions/model/models";
 import type { HarnessId, Session } from "../../features/sessions/model/session";
@@ -107,24 +114,76 @@ function modelOf(step: FallbackStep) {
   return (step.model ? resolveSpecModel(step.harness, step.model, models) : null) ?? resolveModel(step.harness);
 }
 
+/** Switch `session` to another signed-in account on the same CLI when one has > 4% (>= 5%) headroom; true when switched. */
+function trySwitchSameProviderAccount(session: Session, now: number, input: CliFallbackInput): boolean {
+  if (session.harness !== "claude" && session.harness !== "codex") return false;
+  const provider: ProviderAccountProvider = session.harness;
+  const currentAcct = session.providerAccountId ?? "default";
+  const others = providerAccounts(provider).filter((a) => a.id !== currentAcct);
+  const alt = bestFallbackAccount(others, (a) => getCachedRateLimits(provider, a.id), now);
+  if (!alt) return false;
+  const prompt = fallbackPrompt(session);
+  const applyAcct = (all: Session[]) =>
+    all.map((entry) =>
+      entry.id === session.id
+        ? { ...entry, providerAccountId: alt.id, providerSessionId: undefined, usageLimit: undefined }
+        : entry,
+    );
+  input.sessionsRef.current = applyAcct(input.sessionsRef.current);
+  input.setSessions(applyAcct);
+  input.enqueueHarnessEvent(session.id, {
+    type: "status",
+    text: `Switched ${session.harness} to account "${alt.label}" (> 5% quota available) and continuing from the project's handoff.`,
+  });
+  input.flushHarnessEvents();
+  input.onSubmit(session.id, prompt, [], { origin: "automated:cli_fallback" });
+  return true;
+}
+
+function edgeOfLimitFor(
+  session: Session,
+  handoffAsked: Map<string, number>,
+  onSubmit: CliFallbackInput["onSubmit"],
+): { id: string; failure: FallbackFailure } | null {
+  if (session.busy || session.worktreeRemoved) return null;
+  const apiRoute = session.harness === "incode" && session.model.includes("::") ? (session.model.split("::")[0] ?? "") : "";
+  const apiDepleted = apiRoute !== "" && isApiRouteDepleted(apiRoute);
+  const headroom = headroomOf(session.harness, session.model, session.providerAccountId ?? "default");
+  const asked = handoffAsked.get(session.id);
+  if (!nearLimit(headroom) && !apiDepleted) {
+    handoffAsked.delete(session.id);
+    return null;
+  }
+  if (asked === undefined) {
+    handoffAsked.set(session.id, session.blocks.length);
+    onSubmit(session.id, nearLimitPrompt(session.harness, headroom ?? 0), [], { origin: "automated:near_limit_handoff" });
+    return null;
+  }
+  if (session.blocks.length <= asked) return null;
+  if (!apiDepleted && !shouldTriggerFallback(headroom)) return null;
+  handoffAsked.delete(session.id);
+  return { id: `edge:${session.harness}:${asked}`, failure: { reason: "usage_limit" } };
+}
+
 export function useCliFallback(input: CliFallbackInput): void {
   const { sessions, sessionsRef, setSessions, enqueueHarnessEvent, flushHarnessEvents, onSubmit } = input;
   const handled = useRef(new Set<string>());
   const standing = useRef<Standing>(new Map());
-  /** Per session, the chain of moves a failure started: when, the agents that failed in it and the `<agent>:<spec>` models tried. */
   const chains = useRef(new Map<string, { at: number; agents: Set<HarnessId>; tried: Set<string> }>());
-  /** Sessions asked for the handoff because their provider is at its limit's edge: how many blocks they had when asked. */
   const handoffAsked = useRef(new Map<string, number>());
-  // The usage numbers change on their own: the check below runs again whenever they do.
   const usage = useSyncExternalStore(subscribeRateLimits, getAllRateLimits);
+  const apiCredits = useApiCredits();
   useEffect(() => {
     for (const session of sessions) {
-      const ended = endedOn(session) ?? edgeOfLimit(session);
+      const ended = endedOn(session) ?? edgeOfLimitFor(session, handoffAsked.current, onSubmit);
       if (!ended) continue;
       const key = `${session.id}:${ended.id}`;
       if (handled.current.has(key)) continue;
       handled.current.add(key);
       const now = Date.now();
+      if (ended.failure.reason === "usage_limit" && trySwitchSameProviderAccount(session, now, input)) {
+        continue;
+      }
       markOut(standing.current, session.harness, ended.failure, now);
       const held = chains.current.get(session.id);
       const chain = held && now - held.at < CHAIN_MS ? held : { at: now, agents: new Set<HarnessId>(), tried: new Set<string>() };
@@ -138,19 +197,16 @@ export function useCliFallback(input: CliFallbackInput): void {
         now,
         tried: chain.tried,
         skip: chain.agents,
-        // The agent with the most usage room takes over, never one at its own edge while another has room.
-        headroom: (harness) => headroomOf(harness, undefined),
+        headroom: (harness) => headroomOf(harness, undefined, "default", now),
+        active: (harness) => isFallbackTargetReady(harness, undefined, "default", now),
       });
       if (!step) {
-        // Every agent has been tried, or none is installed: one card, said once however many sessions find it so.
         const card = allOutCard(standing.current);
         reportError("agents:all-out", card.title, { say: card.say, details: card.details });
         continue;
       }
-      // The agent the session leaves has failed in this chain; one that only moves to its next model has not yet.
       if (!step.sameAgent) chain.agents.add(session.harness);
       const model = modelOf(step);
-      // The agent's own model after the one that was limited is what `tried` names; the spec and the settled id both count.
       chain.tried.add(`${step.harness}:${step.model ?? ""}`);
       chain.tried.add(`${step.harness}:${model.id}`);
       chain.at = now;
@@ -159,36 +215,11 @@ export function useCliFallback(input: CliFallbackInput): void {
       const prompt = fallbackPrompt(session);
       const from = session.harness;
       const apply = (all: Session[]) => all.map((entry) => (entry.id === session.id ? withCliFallback(entry, step.harness, model.id, settings) : entry));
-      // The send below reads the ref, so it must see the new agent now.
       sessionsRef.current = apply(sessionsRef.current);
       setSessions(apply);
       enqueueHarnessEvent(session.id, { type: "status", text: fallbackLine(from, step.harness, ended.failure.reason, model.name ?? model.id) });
       flushHarnessEvents();
       onSubmit(session.id, prompt, [], { origin: "automated:cli_fallback" });
     }
-  }, [sessions, usage]);
-
-  /**
-   * HANDOFF BEFORE THE LIMIT (the owner, 2026-11-23): a settled session whose provider has `NEAR_LIMIT_PERCENT` or less left is
-   * first asked for the handoff (one automated turn, `nearLimitPrompt`); once that turn has settled it is moved like a limited
-   * one, and the next model's start packet carries the handoff it just wrote. Null while there is room, or while it is writing.
-   */
-  function edgeOfLimit(session: Session): { id: string; failure: FallbackFailure } | null {
-    if (session.busy || session.worktreeRemoved) return null;
-    const headroom = headroomOf(session.harness, session.model, session.providerAccountId ?? "default");
-    const asked = handoffAsked.current.get(session.id);
-    if (!nearLimit(headroom)) {
-      // The window reset (or a new account): nothing is moved, and a later edge asks again.
-      handoffAsked.current.delete(session.id);
-      return null;
-    }
-    if (asked === undefined) {
-      handoffAsked.current.set(session.id, session.blocks.length);
-      onSubmit(session.id, nearLimitPrompt(session.harness, headroom ?? 0), [], { origin: "automated:near_limit_handoff" });
-      return null;
-    }
-    if (session.blocks.length <= asked) return null;
-    handoffAsked.current.delete(session.id);
-    return { id: `edge:${session.harness}:${asked}`, failure: { reason: "usage_limit" } };
-  }
+  }, [sessions, usage, apiCredits]);
 }

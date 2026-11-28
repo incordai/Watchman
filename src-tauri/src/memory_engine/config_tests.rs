@@ -510,9 +510,8 @@ fn the_auditors_agent_order_and_models_reach_the_engine() {
     let audit = &cfg.setup_sources["audit_defaults"];
     assert_eq!(audit, &cfg.watchman["audit_defaults"]);
     let order: Vec<&str> = audit["order"].as_array().expect("an order").iter().filter_map(|a| a.as_str()).collect();
-    assert_eq!(order.len(), 3, "{audit}");
+    assert_eq!(order, ["claude", "codex", "antigravity", "incode"], "{audit}");
     for agent in ["claude", "codex", "antigravity"] {
-        assert!(order.contains(&agent), "{agent}: {audit}");
         let specs = audit["models"][agent].as_array().unwrap_or_else(|| panic!("{agent}: {audit}"));
         assert!(!specs.is_empty() && specs.iter().all(|s| s.as_str().is_some_and(|s| !s.is_empty())), "{agent}: {audit}");
     }

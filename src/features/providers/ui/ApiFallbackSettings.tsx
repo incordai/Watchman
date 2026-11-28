@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
 import { apiSourcesSnapshot, refreshApiSources, subscribeApiSources } from "../../settings/model/apiSources";
 import { Select } from "../../settings/ui/settingsControls";
-import { Card, INPUT, PRIMARY_BUTTON, Row, SECONDARY_BUTTON } from "../../team/ui/parts";
+import { Block, Card, INPUT, PRIMARY_BUTTON, Row, SECONDARY_BUTTON } from "../../team/ui/parts";
 import { addApiService, loadApiFallback, moved, saveApiFallback, withEntry, type ApiService } from "../model/apiFallback";
 
 const ERROR_KEY = "providers:api-fallback";
@@ -23,8 +23,6 @@ const EMPTY_SERVICE: ApiService = { name: "", group: "", format: "openai", url: 
 export function ApiFallbackSettings() {
   const sources = useSyncExternalStore(subscribeApiSources, apiSourcesSnapshot, apiSourcesSnapshot);
   const [entries, setEntries] = useState<string[] | null>(null);
-  const [service, setService] = useState<ApiService>(EMPTY_SERVICE);
-  const [added, setAdded] = useState<string | null>(null);
 
   useEffect(() => {
     loadApiFallback().then(setEntries, (reason) => {
@@ -57,6 +55,43 @@ export function ApiFallbackSettings() {
     ),
   ];
 
+  return (
+    <>
+      <Card title="When an API fails" description="Incode tries these first, in order, then every other API with a key, then the agent CLIs.">
+        {(entries ?? []).map((entry, index) => {
+          const known = labelOf(entry);
+          return (
+            <Row key={entry} label={known ? `${known.title}: ${known.label}` : entry}>
+              <div className="flex gap-1">
+                <button type="button" className={SECONDARY_BUTTON} aria-label={`Move ${entry} up`} onClick={() => save(moved(entries ?? [], index, -1))}>↑</button>
+                <button type="button" className={SECONDARY_BUTTON} aria-label={`Move ${entry} down`} onClick={() => save(moved(entries ?? [], index, 1))}>↓</button>
+                <button type="button" className={SECONDARY_BUTTON} onClick={() => save((entries ?? []).filter((e) => e !== entry))}>Remove</button>
+              </div>
+            </Row>
+          );
+        })}
+        <Row label={sources.length ? "Add fallback model" : "No API service has a key yet: save one in API keys above"}>
+          {sources.length ? (
+            <Select
+              label="Add a fallback model"
+              value={PICK}
+              options={options}
+              onOpen={() => void refreshApiSources()}
+              onChange={(value) => value !== PICK && save(withEntry(entries ?? [], value))}
+            />
+          ) : null}
+        </Row>
+      </Card>
+
+      <CustomApiEndpointsCard />
+    </>
+  );
+}
+
+function CustomApiEndpointsCard() {
+  const [service, setService] = useState<ApiService>(EMPTY_SERVICE);
+  const [added, setAdded] = useState<string | null>(null);
+
   const add = () => {
     addApiService(service).then(
       () => {
@@ -85,35 +120,12 @@ export function ApiFallbackSettings() {
   );
 
   return (
-    <>
-      <Card title="When an API fails" description="Incode tries these first, in order, then every other API with a key, then the agent CLIs.">
-        {(entries ?? []).map((entry, index) => {
-          const known = labelOf(entry);
-          return (
-            <Row key={entry} label={known ? `${known.title}: ${known.label}` : entry}>
-              <div className="flex gap-1">
-                <button type="button" className={SECONDARY_BUTTON} aria-label={`Move ${entry} up`} onClick={() => save(moved(entries ?? [], index, -1))}>↑</button>
-                <button type="button" className={SECONDARY_BUTTON} aria-label={`Move ${entry} down`} onClick={() => save(moved(entries ?? [], index, 1))}>↓</button>
-                <button type="button" className={SECONDARY_BUTTON} onClick={() => save((entries ?? []).filter((e) => e !== entry))}>Remove</button>
-              </div>
-            </Row>
-          );
-        })}
-        <Row label={sources.length ? "Add" : "No API service has a key yet: save one in API keys above"}>
-          {sources.length ? (
-            <Select
-              label="Add a fallback model"
-              value={PICK}
-              options={options}
-              onOpen={() => void refreshApiSources()}
-              onChange={(value) => value !== PICK && save(withEntry(entries ?? [], value))}
-            />
-          ) : null}
-        </Row>
-      </Card>
-
-      <Card title="Free API services" description="Add a free API service as a last fallback. Its key field then shows in API keys, under Incode.">
-        <div className="grid grid-cols-2 gap-2">
+    <Card
+      title="Custom API endpoints"
+      description="Register an OpenAI- or Anthropic-compatible API endpoint for Incode (for example, a free router or self-hosted gateway). Once added, save its key in API keys above under Incode."
+    >
+      <Block>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {field("group", "Heading", "Free NIM")}
           {field("name", "Name (lower-case)", "free-nim")}
           {field("url", "Address (https)", "https://…/v1/chat/completions")}
@@ -132,11 +144,11 @@ export function ApiFallbackSettings() {
             />
           </label>
         </div>
-        <div className="mt-2 flex items-center gap-2">
+        <div className="mt-3.5 flex flex-wrap items-center gap-2.5">
           <button type="button" className={PRIMARY_BUTTON} onClick={add}>Add service</button>
           {added ? <span className="text-xs text-content/70">Added {added}: save its key in API keys above.</span> : null}
         </div>
-      </Card>
-    </>
+      </Block>
+    </Card>
   );
 }

@@ -114,10 +114,35 @@ export function bestAlternativeAccount(
   usageFor: (account: ProviderAccount) => ProviderRateLimits | undefined,
   now: number,
 ): ProviderAccount | null {
+  return bestAccountAbove(accounts, usageFor, now, LOW_HEADROOM_PERCENT);
+}
+
+/**
+ * Smart fallback account selector: picks the signed-in account with the most remaining
+ * allowance, requiring > 4% (>= 5%) left across weekly and session windows and skipping
+ * any signed-out / unavailable account.
+ */
+export function bestFallbackAccount(
+  accounts: ProviderAccount[],
+  usageFor: (account: ProviderAccount) => ProviderRateLimits | undefined,
+  now: number,
+  minHeadroomExclusive = 4,
+): ProviderAccount | null {
+  return bestAccountAbove(accounts, usageFor, now, minHeadroomExclusive);
+}
+
+function bestAccountAbove(
+  accounts: ProviderAccount[],
+  usageFor: (account: ProviderAccount) => ProviderRateLimits | undefined,
+  now: number,
+  floorExclusive: number,
+): ProviderAccount | null {
   let best: { account: ProviderAccount; headroom: number } | null = null;
   for (const account of accounts) {
-    const headroom = accountHeadroom(usageFor(account), now);
-    if (headroom == null || headroom <= LOW_HEADROOM_PERCENT) continue;
+    const limits = usageFor(account);
+    if (limits?.status === "unavailable") continue;
+    const headroom = accountHeadroom(limits, now);
+    if (headroom == null || headroom <= floorExclusive) continue;
     if (!best || headroom > best.headroom) best = { account, headroom };
   }
   return best?.account ?? null;

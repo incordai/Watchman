@@ -22,6 +22,7 @@ import {
 import { newestFamilyOf, resolveSpecModel } from "../../../integrations/harness/core/modelNewest";
 import { parseAntigravityModelId } from "../../../integrations/harness/providers/antigravity/antigravityNewest";
 import { SEED_MODELS } from "../../../integrations/harness/core/seedModels";
+import { apiSourcesSnapshot } from "../../settings/model/apiSources";
 
 export type ModelSettingChoice = {
   value: string;
@@ -283,6 +284,12 @@ export function engineModelName(harness: HarnessId, id: string): string {
   const models = modelsFor(harness);
   const listed = models.find((m) => m.id === wanted || (m.nativeId ?? nativeIdFrom(m.id)) === wanted);
   if (listed) return listed.name;
+  if (harness === "incode") {
+    for (const source of apiSourcesSnapshot()) {
+      const apiHit = source.models.find((m) => m.value === wanted);
+      if (apiHit) return apiHit.label;
+    }
+  }
   const agy = harness === "antigravity" ? parseAntigravityModelId(wanted) : null;
   if (agy) {
     const same = models.find((m) => {

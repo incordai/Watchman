@@ -950,7 +950,7 @@ export function ChatPage({
           onAddToChat={(text) => addToChat(text, "quote")}
         />
 
-        {profileCardShown(profile.status, profileDismissed, activeChat?.messages.length ?? 0) ? (
+        {profileCardShown(profile.status, profileDismissed, activeChat?.messages.length ?? 0, scope.errorKey) ? (
           // Only on a NEW chat, gone once the owner starts chatting (the owner, 2026-11-21: it stayed
           // fixed in the chat window). Gives way before the message box does (the owner, 2026-11-04: in a
           // short window it pushed the box out of view): it shrinks and scrolls inside.

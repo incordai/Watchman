@@ -1270,6 +1270,9 @@ fn exec_args_allowed(binary_provider: Option<&str>, args: &[String]) -> bool {
 /// Called by `harness_spawn` for an `incode` command.
 fn apply_incode_host_env(cmd: &mut Command, reader: Option<&Path>, pool: bool) {
     cmd.env(INCODE_HOST_ENV, INCODE_HOST_WATCHMAN);
+    if let Some(engine) = crate::memory_engine::engine_cli() {
+        cmd.env("INCORD_ENGINE_BIN", engine);
+    }
     if pool {
         cmd.env(INCODE_SANDBOX_ENGINE_ENV, "insbx");
     } else {

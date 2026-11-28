@@ -411,8 +411,8 @@ export function Slider({
         className="sidebar-opacity-slider min-w-0 flex-1 disabled:cursor-not-allowed"
         onChange={(event) => onChange(Number(event.target.value))}
       />
-      {/* Allow the percentage to grow with the font so it clears the track. */}
-      <span className="w-10 min-w-[5ch] shrink-0 text-right text-[12px] text-content tabular-nums">
+      {/* Keep slider readouts ("Max", "100K", "300 steps", "10 turns") on one line inside the card. */}
+      <span className="min-w-[4.5rem] shrink-0 whitespace-nowrap text-right text-[12px] text-content tabular-nums">
         {display}
       </span>
     </div>

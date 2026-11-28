@@ -10,6 +10,7 @@ import { titleModelDefault } from "../../settings/model/backgroundModel";
 import { resolveSpecModel } from "../../../integrations/harness/core/modelNewest";
 import type { AuditState, JobsRunsOn } from "../../memory/model/backgroundAgents";
 import { isHarnessAvailable } from "../../../integrations/harness/core/availabilityState";
+import { apiSourcesSnapshot } from "../../settings/model/apiSources";
 
 /*
  * The Incord built-ins (proxy, auditor, background jobs) the user has CREATED
@@ -165,8 +166,18 @@ function agentsOf(runsOn: JobsRunsOn) {
   return runsOn.agents.map(({ agent, model, effort }) => {
     const harness = harnessForAgent(agent, JOBS_HARNESSES);
     const found = model ? resolveSpecModel(harness, model, modelsFor(harness)) : null;
-    const name = found?.name ?? `${agent} on ${model || "its own model"}`;
-    return { harness, id: found?.id ?? settingsDefaultModelId(harness), text: `${name}${effort ? ` at ${effort} effort` : ""}` };
+    const apiLabel =
+      !found && harness === "incode" && model
+        ? apiSourcesSnapshot()
+            .flatMap((s) => s.models)
+            .find((m) => m.value === model)?.label
+        : undefined;
+    const name = found?.name ?? apiLabel ?? `${agent} on ${model || "its own model"}`;
+    return {
+      harness,
+      id: found?.id ?? (model || settingsDefaultModelId(harness)),
+      text: `${name}${effort ? ` at ${effort} effort` : ""}`,
+    };
   });
 }
 

@@ -9,6 +9,11 @@
  * no messages yet. The owner, 2026-11-21: it stayed fixed in the chat window after chatting had started; it belongs
  * on a new chat and goes away as soon as the owner starts chatting.
  */
-export function profileCardShown(profileStatus: string, dismissed: boolean, messageCount: number): boolean {
-  return profileStatus === "none" && !dismissed && messageCount === 0;
+export function profileCardShown(
+  profileStatus: string,
+  dismissed: boolean,
+  messageCount: number,
+  scopeKey = "chat",
+): boolean {
+  return scopeKey === "chat" && profileStatus === "none" && !dismissed && messageCount === 0;
 }

@@ -5,6 +5,7 @@
 
 import type { HarnessId } from "../../../features/sessions/model/session";
 import { activeCli } from "../../../features/providers/model/activeCli";
+import { apiLevelModel, incodeRunsOn } from "../../../features/providers/model/apiServiceTiers";
 import { modelsFor, nativeModelId } from "../../../features/sessions/model/models";
 import { cheapestLaunchId, newestFamilyOf, resolveSpecModel } from "./modelNewest";
 import { backgroundModelSettings } from "./backgroundEffort";
@@ -90,7 +91,15 @@ export function pickBackgroundText(preferred?: HarnessId): BackgroundText | null
   // The effort too (the owner, 2026-11-20: every model setting has one; a job runs at the lowest unless chosen).
   const modelSettings = backgroundModelSettings(harness, model);
   const effort = modelSettings ? { modelSettings } : {};
-  return model ? { harness, model: nativeModelId(model) || undefined, ...effort } : { harness, ...effort };
+  if (model) return { harness, model: nativeModelId(model) || undefined, ...effort };
+  if (harness === "incode") {
+    const on = incodeRunsOn();
+    if (on && !on.cli) {
+      const apiModel = apiLevelModel(on.route, "background", on.picked);
+      if (apiModel) return { harness, model: apiModel, ...effort };
+    }
+  }
+  return { harness, ...effort };
 }
 
 /** Starts the background model's agent ahead of a job; calls `warmupHarnessText`. */
@@ -162,6 +171,13 @@ function titleDefaultTarget(): TitleTarget | null {
  * `runTitleJob`'s `own`); calls `titleFallbackModel`, `resolveSpecModel` and `cheapestLaunchId`.
  */
 export function titleFallbackTarget(harness: HarnessId, providerAccountId?: string): TitleTarget {
+  if (harness === "incode") {
+    const on = incodeRunsOn();
+    if (on && !on.cli) {
+      const apiModel = apiLevelModel(on.route, "background", on.picked);
+      return { harness, providerAccountId, ...(apiModel ? { model: apiModel } : {}) };
+    }
+  }
   const spec = titleFallbackModel(harness);
   let model = "";
   if (spec && newestFamilyOf(spec) === null) {
@@ -216,6 +232,10 @@ function noteTitleDefaultNotReady(target: TitleTarget): void {
  * its cheapest model on its default account (`titleFallbackTarget`). Called by `runTitleJob`.
  */
 export function titleBackupTargets(except: HarnessId): TitleTarget[] {
+  if (except === "incode") {
+    const on = incodeRunsOn();
+    if (on && !on.cli) return [];
+  }
   return titleFallbackHarnesses()
     .filter((id) => id !== except && isHarnessAvailable(id))
     .map((id) => titleFallbackTarget(id));
