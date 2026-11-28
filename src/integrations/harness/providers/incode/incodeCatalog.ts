@@ -195,6 +195,7 @@ function apiModelsOf(agent: string): CliModel[] {
         name: model.label,
         launchId: model.value.slice(prefix.length),
         ...(model.group ? { group: model.group } : {}),
+        ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
       })),
   );
 }

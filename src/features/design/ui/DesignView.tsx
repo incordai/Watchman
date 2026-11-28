@@ -30,6 +30,7 @@ type Props = {
   onClose: () => void;
   onToggleSidebar?: () => void;
   onOpenProvidersSettings?: () => void;
+  onOpenDesignSettings?: () => void;
   titleActions?: ComponentProps<typeof WorkspaceTitleActions>;
 };
 
@@ -69,6 +70,7 @@ export function DesignView({
   onClose,
   onToggleSidebar,
   onOpenProvidersSettings,
+  onOpenDesignSettings,
   titleActions,
 }: Props) {
   const [tabSlot, setTabSlot] = useState<HTMLDivElement | null>(null);
@@ -133,21 +135,27 @@ export function DesignView({
                           onAskAgent={studio.onAskAgent}
                         />
                       }
-                      composerTop={
+                      renderComposer={({ busy, placeholder, onSubmitChat }) => (
                         <DesignComposerBar
                           subType={studio.subType}
                           params={studio.params}
                           models={studio.models}
                           references={studio.references}
+                          draft={studio.draft}
+                          placeholder={placeholder}
                           generating={studio.activeRun !== null}
                           planning={studio.planning}
+                          chatBusy={busy}
                           canGenerate={studio.canGenerate}
+                          onChangeDraft={studio.setDraft}
                           onChangeParams={studio.updateParams}
                           onChangeReferences={studio.updateReferences}
                           onAutoDirect={() => void studio.handleAutoDirect()}
                           onGenerate={() => void studio.handleGenerate()}
+                          onAskAgentChat={onSubmitChat}
+                          onOpenDesignSettings={onOpenDesignSettings}
                         />
-                      }
+                      )}
                     />
                   </ChatBrowserPage.Provider>
                 </ChatBrowserBar.Provider>

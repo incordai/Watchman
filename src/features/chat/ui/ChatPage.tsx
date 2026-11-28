@@ -10,7 +10,8 @@ import { ChatTabs } from "./ChatTabs";
 import { ChatBrowserBar, ChatBrowserPage, ChatListHeaderActions, ChatTopBarActions, ChatTopBarSlot } from "./chatTopBar";
 import { WorkspaceTitleActions } from "../../../app/shell/TitleBarControls";
 import { isHarnessAvailable } from "../../../integrations/harness/core/availability";
-import { setActiveCli, useActiveCli } from "../../providers/model/activeCli";
+import { setActiveCli, useActiveCli, useActiveModel } from "../../providers/model/activeCli";
+import { INCODE_DRIVES } from "../../providers/model/incodeFollow";
 import { canRunHarnessTextPrompt } from "../../../integrations/harness/core/registry";
 import { preferredModelId } from "../../sessions/model/models";
 import { DEFAULT_RUNTIME_MODE, HARNESS_TITLE, type Attachment, type Block, type HarnessId } from "../../sessions/model/session";
@@ -109,6 +110,7 @@ export function ChatPage({
   aboveTranscript,
   afterTranscript,
   composerTop,
+  renderComposer,
   transformPrompt,
   extraSystemContext,
   onActiveChatChange,
@@ -281,12 +283,31 @@ export function ChatPage({
   // there by default (`research.ts` `workerModel`: Gemini 3.8 Flash on agy, Haiku on Claude, Luna on Codex). A pick made
   // here sets the active CLI itself, so it does not come back round.
   const active = useActiveCli();
+  const activePicked = useActiveModel();
   useEffect(() => {
-    if (!active || active === harness || !isChatHarness(active)) return;
+    if (!active) return;
+    if (active === "incode" && activePicked) {
+      const sep = activePicked.indexOf("::");
+      const route = sep > 0 ? activePicked.slice(0, sep).trim() : "";
+      const driven = (Object.entries(INCODE_DRIVES) as [HarnessId, string][]).find(([, agent]) => agent === route)?.[0];
+      if (driven && isChatHarness(driven)) {
+        if (harness === driven) return;
+        const fallback = preferredModelId(driven);
+        reportStorage(commit((s) => ({ ...s, harness: driven, model: workerModel(driven, fallback).model || fallback })));
+        return;
+      }
+      if (route) {
+        const apiModel = `api:${activePicked}`;
+        if (harness === "api" && state.model === apiModel) return;
+        reportStorage(commit((s) => ({ ...s, harness: "api", model: apiModel })));
+        return;
+      }
+    }
+    if (active === harness || !isChatHarness(active)) return;
     const fallback = preferredModelId(active);
     reportStorage(commit((s) => ({ ...s, harness: active, model: workerModel(active, fallback).model || fallback })));
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- follows the active CLI only, never the chat's own pick
-  }, [active]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- follows the active CLI/API only, never the chat's own pick
+  }, [active, activePicked]);
 
   // Chats memory holds that this machine does not — after a reinstall, or trimmed from the local list.
   // Keyed by text: an agent's or company's scope is rebuilt on every render.
@@ -939,42 +960,53 @@ export function ChatPage({
         ) : null}
 
         <div data-chat-composer className="mx-auto w-full max-w-4xl shrink-0 p-1.5 pt-0">
-          {composerTop}
-          <Composer
-            compact
-            focused={false}
-            harness={harness}
-            model={model}
-            modelSettings={state.modelSettings}
-            runtimeMode={DEFAULT_RUNTIME_MODE}
-            cwd="~"
-            executionCwd="~"
-            hideProjectPicker
-            hideBranchPicker
-            hideTopBar
-            voiceHelpPageId={scope.chatWindow ? "chat" : "spaces"}
-            placeholder={activeChat ? "Reply…" : scope.placeholder}
-            inputAriaLabel={scope.placeholder.replace(/…$/, "")}
-            allowedModelHarnesses={CHAT_HARNESSES}
-            modelHarnessAvailable={harnessAvailable}
-            busy={busy}
-            allowBusySubmit={false}
-            draftResetToken={draftResetToken}
-            onDraftChange={onDraftChange}
-            onStop={() => abort.current?.abort()}
-            onFocus={() => undefined}
-            onCwdChange={() => undefined}
-            onModelChange={pickModel}
-            onModelSettingsChange={(settings) => reportStorage(commit((s) => ({ ...s, modelSettings: settings })))}
-            onRuntimeModeChange={() => undefined}
-            onSubmit={(text, files) => send(text, files)}
-            quoteRequest={quoteRequest}
-            onQuoteRequestConsumed={(id) => setQuoteRequest((current) => acknowledgeQuoteRequest(current, id))}
-            // Every chat's + adds files; the Chat window's also picks who to talk to.
-            plusMenu={scope.chatWindow ? plusMenu : () => null}
-            plusLabel={scope.chatWindow ? "Add files or choose who to talk to" : "Add files"}
-            plusChip={scope.chatWindow ? plusChip : undefined}
-          />
+          {renderComposer ? (
+            renderComposer({
+              busy,
+              placeholder: activeChat ? scope.placeholder : scope.placeholder,
+              onSubmitChat: (text) => send(text, []),
+              onStopChat: () => abort.current?.abort(),
+            })
+          ) : (
+            <>
+              {composerTop}
+              <Composer
+                compact
+                focused={false}
+                harness={harness}
+                model={model}
+                modelSettings={state.modelSettings}
+                runtimeMode={DEFAULT_RUNTIME_MODE}
+                cwd="~"
+                executionCwd="~"
+                hideProjectPicker
+                hideBranchPicker
+                hideTopBar
+                voiceHelpPageId={scope.chatWindow ? "chat" : "spaces"}
+                placeholder={activeChat ? "Reply…" : scope.placeholder}
+                inputAriaLabel={scope.placeholder.replace(/…$/, "")}
+                allowedModelHarnesses={CHAT_HARNESSES}
+                modelHarnessAvailable={harnessAvailable}
+                busy={busy}
+                allowBusySubmit={false}
+                draftResetToken={draftResetToken}
+                onDraftChange={onDraftChange}
+                onStop={() => abort.current?.abort()}
+                onFocus={() => undefined}
+                onCwdChange={() => undefined}
+                onModelChange={pickModel}
+                onModelSettingsChange={(settings) => reportStorage(commit((s) => ({ ...s, modelSettings: settings })))}
+                onRuntimeModeChange={() => undefined}
+                onSubmit={(text, files) => send(text, files)}
+                quoteRequest={quoteRequest}
+                onQuoteRequestConsumed={(id) => setQuoteRequest((current) => acknowledgeQuoteRequest(current, id))}
+                // Every chat's + adds files; the Chat window's also picks who to talk to.
+                plusMenu={scope.chatWindow ? plusMenu : () => null}
+                plusLabel={scope.chatWindow ? "Add files or choose who to talk to" : "Add files"}
+                plusChip={scope.chatWindow ? plusChip : undefined}
+              />
+            </>
+          )}
         </div>
       </section>
 

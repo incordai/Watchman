@@ -770,17 +770,17 @@ describe("settings pages", () => {
     expect(localStorage.getItem("watchman.fileTabMode")).toBe("workspace");
   });
 
-  it("offers tab animations as an opt-in", async () => {
+  it("enables tab animations by default and lets users turn them off", async () => {
     await render("general");
     await clickTab("Workspace");
     const control = container.querySelector<HTMLButtonElement>(
       '[role="switch"][aria-label="Tab animations"]',
     )!;
 
-    expect(control.getAttribute("aria-checked")).toBe("false");
-    await act(async () => control.click());
     expect(control.getAttribute("aria-checked")).toBe("true");
-    expect(localStorage.getItem("watchman.tabAnimationsEnabled")).toBe("1");
+    await act(async () => control.click());
+    expect(control.getAttribute("aria-checked")).toBe("false");
+    expect(localStorage.getItem("watchman.tabAnimationsEnabled")).toBe("0");
   });
 
   it("defaults to the icon rail and lets users hide it", async () => {

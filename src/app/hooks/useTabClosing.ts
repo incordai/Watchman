@@ -9,7 +9,7 @@ import {
   type MutableRefObject,
   type SetStateAction,
 } from "react";
-import { newSession, type Session } from "../../features/sessions/model/session";
+import { newDefaultSession, newSession, type Session } from "../../features/sessions/model/session";
 import {
   closeLeaf,
   closeSurfacePanes,
@@ -528,14 +528,17 @@ export function useTabClosing(input: TabClosingInput) {
   );
 
   const seedSession = useCallback((cwd: string) => {
-    const seed = sessionsRef.current[0];
-    return newSession(
-      seed?.harness ?? "claude",
-      cwd,
-      seed?.model,
-      seed?.runtimeMode,
-      seed?.modelSettings,
-    );
+    const seed = sessionsRef.current.find((s) => s.id === activeTabIdRef.current) ?? sessionsRef.current[0];
+    if (seed) {
+      return newSession(
+        seed.harness,
+        cwd,
+        seed.model,
+        seed.runtimeMode,
+        seed.modelSettings,
+      );
+    }
+    return newDefaultSession(cwd);
   }, []);
 
   // The workspace always keeps one tab, so close every other tab and reset

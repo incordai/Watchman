@@ -48,6 +48,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: core.invoke }));
 const { AgentsPage } = await import("./AgentsSettings");
 const { loadCacheExpiryAction } = await import("../model/settings");
 const { loadHeartbeatMinutes, loadQuestionPopups, loadRoadmapContinuation } = await import("../model/agentSettings");
+const { loadIncodeTokenLimits } = await import("../model/incodeTokenLimits");
 const { SETTINGS_INDEX } = await import("../model/settings");
 
 /*
@@ -147,7 +148,8 @@ describe("the Agents page", () => {
   it("reads the sub-agent limit from the engine and saves a pick there", async () => {
     await clickTab("Sub-agents");
     expect(limit.fetch).toHaveBeenCalledTimes(1);
-    expect(row("subagent-limit").textContent).toContain("2 (default)");
+    expect(row("subagent-limit").textContent).toContain("Sub-agents at once2");
+    expect(row("subagent-limit").textContent).not.toContain("(default)");
     await pick("subagent-limit", "3");
     expect(limit.save).toHaveBeenCalledWith(3);
   });
@@ -201,5 +203,20 @@ describe("the Agents page", () => {
     expect(continuation.save).toHaveBeenLastCalledWith(true);
     expect(loadRoadmapContinuation()).toBe(false);
     expect(row("roadmap-continuation").textContent).toContain("the memory engine did not answer");
+  });
+
+  it("lets the user drag AI reply token and turn sliders from 30K up to Unlimited", async () => {
+    await clickTab("Tokens & limits");
+    expect(row("incode-max-tokens").textContent).toContain("50K");
+    const slider = row("incode-max-tokens").querySelector<HTMLInputElement>('input[type="range"]')!;
+    expect(slider).toBeTruthy();
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(slider, "3");
+      slider.dispatchEvent(new Event("input", { bubbles: true }));
+      slider.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(loadIncodeTokenLimits().maxTokens).toBe(0);
+    expect(row("incode-max-tokens").textContent).toContain("Unlimited");
   });
 });

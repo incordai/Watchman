@@ -22,8 +22,12 @@ export type IncordCredits =
 /** What one API service's key has left: an amount, no cap, or why it could not be read. */
 export type ApiCredit = {
   title: string;
+  /** Route id in Incode admin.json (e.g. `anthropic`, `zai`, `openrouter`, `atlascloud`, `fal`, `runware`). */
+  route?: string;
   left: number | null;
   limited: boolean;
+  /** True when the provider's API key is connected but the vendor exposes no live balance endpoint. */
+  connected?: boolean;
   /** This month's spending in USD, for a service that reports spending instead of a balance; null when unread. */
   spent?: number | null;
   error?: string;
@@ -40,8 +44,10 @@ export function readApiCredits(value: unknown): ApiCredit[] {
     return [
       {
         title: entry.title.trim(),
+        ...(typeof entry.route === "string" && entry.route.trim() ? { route: entry.route.trim() } : {}),
         left: number(entry.left),
         limited: entry.limited !== false,
+        ...(entry.connected === true ? { connected: true } : {}),
         ...("spent" in entry ? { spent: number(entry.spent) } : {}),
         ...(typeof entry.error === "string" ? { error: entry.error } : {}),
       },

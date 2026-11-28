@@ -138,7 +138,7 @@ function useOwnerSubmit(
                 origin: args[3]?.origin ?? "automated:unmarked",
                 ownerWords: args[1],
               },
-              `cold-restart:${target.id}:${Date.now()}`,
+              crypto.randomUUID(),
             );
           })
           .catch((error: unknown) =>

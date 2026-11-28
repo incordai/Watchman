@@ -191,24 +191,23 @@ export function useQueuedTurns(input: QueuedTurnsInput) {
       const session = sessionsRef.current.find(
         (entry) => entry.id === sessionId,
       );
-      if (
-        !session ||
-        session.busy ||
-        session.queueStatus !== "paused" ||
-        !session.queuedMessages?.length
-      ) {
+      const head = session?.queuedMessages?.[0];
+      if (!session || session.busy || !head) {
         return;
       }
-      setSessions((prev) =>
-        prev.map((entry) =>
-          entry.id === sessionId
-            ? { ...entry, queueStatus: "resuming" }
-            : entry,
-        ),
+      const next = sessionsRef.current.map((entry) =>
+        entry.id === sessionId
+          ? { ...entry, queueStatus: "active" as const }
+          : entry,
       );
-      onSubmit(sessionId, CONTINUE_PROMPT, [], {
-        origin: "automated:auto_continue",
-        followUpBehavior: "steer",
+      sessionsRef.current = next;
+      setSessions(next);
+      onSubmit(sessionId, head.text, head.attachments, {
+        origin: "owner",
+        queuedMessageId: head.id,
+        noteCard: head.noteCard,
+        handoffCard: head.handoffCard,
+        intent: head.intent,
       });
     },
     [onSubmit],

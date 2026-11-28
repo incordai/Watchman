@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { promptBlocks, type PromptContentBlock } from "../../../../features/sessions/model/attachments";
+import { explainField } from "../../../../features/explain/model/explainTool";
 import type { AgentModel, ModelSetting, ModelSettingChoice } from "../../../../features/sessions/model/models";
 import type { Attachment, RuntimeMode, ToolPreview } from "../../../../features/sessions/model/session";
 import { normalizeTaskListStatus } from "../../../../features/sessions/model/taskList";
@@ -402,6 +403,25 @@ export function eventsFromAcpUpdate(params: unknown): HarnessEvent[] {
       grok.title ||
       toolLabel(update) ||
       toolLabel(tool);
+    const rawInput =
+      update.rawInput ??
+      tool.rawInput ??
+      update.raw_input ??
+      tool.raw_input ??
+      update.input ??
+      tool.input ??
+      grok.input;
+    const explain = explainField(
+      [
+        stringField(update, "name"),
+        stringField(tool, "name"),
+        grok.title,
+        toolLabel(update),
+        toolLabel(tool),
+        title,
+      ],
+      rawInput,
+    );
     return [
       {
         type: "tool.updated",
@@ -412,6 +432,7 @@ export function eventsFromAcpUpdate(params: unknown): HarnessEvent[] {
         detail: cap(toolDetail(update, tool) ?? "") || undefined,
         preview,
         ...acpAgentInfo(update, tool, toolKind, title, grok.input),
+        ...explain,
       },
     ];
   }

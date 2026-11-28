@@ -16,6 +16,12 @@ import {
   DESIGN_CATEGORIES,
 } from "./model/designCatalog";
 import {
+  addCustomDesignModel,
+  enabledModelsForSubType,
+  loadDesignModelsConfig,
+  toggleDesignModelEnabled,
+} from "./model/designModelsStore";
+import {
   describeStudioError,
   planStudioPrompt,
   pollStudioJob,
@@ -105,13 +111,16 @@ describe("Design Studio catalog and MCP harness wiring", () => {
   });
 });
 
-describe("DesignSidebar inline 3-category tree", () => {
-  it("expands Image, Video, and Other inline in the same panel and switches sub-types", () => {
+describe("DesignSidebar 3-tab layout and visual history cards", () => {
+  it("isolates Image, Video, and Other into 3 top tabs with sub-menu box and thumbnail cards", () => {
     const onSelectSubType = vi.fn();
     const host = mount(
       <DesignSidebar
         ref={createRef()}
-        chats={[{ id: "wdesign-1", title: "Fox Mascot Chat", updatedAt: Date.now() }]}
+        chats={[
+          { id: "wdesign-img", title: "Fox Mascot Chat", updatedAt: Date.now() },
+          { id: "wdesign-vid", title: "Cinematic Drone Chat", updatedAt: Date.now() },
+        ]}
         activeChatId={null}
         onNewChat={vi.fn()}
         onOpenChat={vi.fn()}
@@ -119,24 +128,41 @@ describe("DesignSidebar inline 3-category tree", () => {
         onDeleteChat={vi.fn()}
         activeSubType="mascot"
         onSelectSubType={onSelectSubType}
-        assets={[]}
+        assets={[
+          {
+            id: "asset-1",
+            kind: "image",
+            url: "https://cdn.example/fox.png",
+            mimeType: "image/png",
+            prompt: "3D vinyl fox mascot with hoodie",
+            category: "image",
+            subType: "mascot",
+            provider: "fal",
+            model: "fal-ai/recraft-v3",
+            createdAt: Date.now(),
+          },
+        ]}
         activeAssetId={null}
         onSelectAsset={vi.fn()}
         onDeleteAsset={vi.fn()}
-        threadSubTypes={{ "wdesign-1": "mascot" }}
+        threadSubTypes={{ "wdesign-img": "mascot", "wdesign-vid": "cinematic" }}
       />,
     );
 
+    const tabs = host.querySelectorAll('[role="tab"]');
+    expect(tabs).toHaveLength(3);
     expect(host.textContent).toContain("Mascot");
     expect(host.textContent).toContain("Create Image");
-    expect(host.textContent).toContain("Fox Mascot Chat");
+    expect(host.textContent).toContain("3D vinyl fox mascot with hoodie");
+    expect(host.textContent).not.toContain("Cinematic Drone Chat");
+    expect(host.querySelector('img[src="https://cdn.example/fox.png"]')).toBeTruthy();
 
     clickButtonWithText(host, "Video");
+    expect(onSelectSubType).toHaveBeenCalledWith("cinematic");
     expect(host.textContent).toContain("Cinematic");
     expect(host.textContent).toContain("Marketing Ad");
-
-    clickButtonWithText(host, "Cinematic");
-    expect(onSelectSubType).toHaveBeenCalledWith("cinematic");
+    expect(host.textContent).toContain("Cinematic Drone Chat");
+    expect(host.textContent).not.toContain("3D vinyl fox mascot with hoodie");
 
     clickButtonWithText(host, "Other");
     expect(host.textContent).toContain("3D Model");
@@ -144,18 +170,21 @@ describe("DesignSidebar inline 3-category tree", () => {
   });
 });
 
-describe("DesignComposerBar mode-specific controls", () => {
-  it("renders Marketing Ad product URL, Video camera/duration, and 3D PBR controls", () => {
+describe("DesignComposerBar unified single-box composer and Watchman dropdowns", () => {
+  it("renders one unified composer box with Watchman Popover dropdowns, hover icons, and mobile right drawer", () => {
     const onGenerate = vi.fn();
+    const onChangeDraft = vi.fn();
     const host = mount(
       <DesignComposerBar
         subType="marketing"
         params={defaultStudioParams("marketing")}
         models={[]}
         references={[]}
+        draft="Hero espresso shot"
         generating={false}
         planning={false}
         canGenerate={true}
+        onChangeDraft={onChangeDraft}
         onChangeParams={vi.fn()}
         onChangeReferences={vi.fn()}
         onAutoDirect={vi.fn()}
@@ -163,9 +192,18 @@ describe("DesignComposerBar mode-specific controls", () => {
       />,
     );
 
+    expect(host.querySelectorAll("[data-design-unified-composer]")).toHaveLength(1);
+    expect(host.querySelectorAll("select")).toHaveLength(0);
+    expect(host.querySelector("textarea")?.value).toBe("Hero espresso shot");
     expect(host.querySelector('input[placeholder*="product https:// URL"]')).toBeTruthy();
-    expect(host.querySelector('select[aria-label="Camera motion"]')).toBeTruthy();
-    expect(host.querySelector('select[aria-label="Duration"]')).toBeTruthy();
+    expect(host.querySelector('button[aria-label^="Camera motion:"]')).toBeTruthy();
+    expect(host.querySelector('button[aria-label^="Duration:"]')).toBeTruthy();
+
+    const mobileBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Studio options"]')!;
+    act(() => {
+      mobileBtn.click();
+    });
+    expect(document.querySelector('[role="dialog"][aria-label="Studio options"]')).toBeTruthy();
 
     clickButtonWithText(host, "Generate");
     expect(onGenerate).toHaveBeenCalledTimes(1);
@@ -177,9 +215,11 @@ describe("DesignComposerBar mode-specific controls", () => {
           params={defaultStudioParams("3d")}
           models={[]}
           references={[]}
+          draft="Sci-fi crate"
           generating={false}
           planning={false}
           canGenerate={true}
+          onChangeDraft={onChangeDraft}
           onChangeParams={vi.fn()}
           onChangeReferences={vi.fn()}
           onAutoDirect={vi.fn()}
@@ -187,8 +227,23 @@ describe("DesignComposerBar mode-specific controls", () => {
         />,
       );
     });
-    expect(host.querySelector('select[aria-label="Polygon density"]')).toBeTruthy();
+    expect(host.querySelector('button[aria-label^="Polygon density:"]')).toBeTruthy();
     expect(host.textContent).toContain("PBR");
+  });
+
+  it("manages separate Design Studio models per modality in designModelsStore", () => {
+    addCustomDesignModel({
+      id: "fal-ai/custom-mascot-v2",
+      label: "Custom Mascot V2",
+      provider: "fal",
+      modality: "image",
+    });
+    let cfg = loadDesignModelsConfig();
+    expect(enabledModelsForSubType([], cfg, "mascot").some((m) => m.id === "fal-ai/custom-mascot-v2")).toBe(true);
+    expect(enabledModelsForSubType([], cfg, "cinematic").some((m) => m.id === "fal-ai/custom-mascot-v2")).toBe(false);
+
+    cfg = toggleDesignModelEnabled("fal-ai/custom-mascot-v2", false);
+    expect(enabledModelsForSubType([], cfg, "mascot").some((m) => m.id === "fal-ai/custom-mascot-v2")).toBe(false);
   });
 });
 

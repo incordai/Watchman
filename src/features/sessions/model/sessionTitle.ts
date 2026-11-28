@@ -55,6 +55,13 @@ export function buildThreadTitlePrompt(message: string): string {
   return `${THREAD_TITLE_PROMPT}\n\nUser message:\n${limitSection(message, MESSAGE_LIMIT)}`;
 }
 
+const PROVIDER_ERROR_TITLE_RE =
+  /can't use your .* subscription|organization does not have access|invalid api key|credit balance is too low|authentication_error|failed to authenticate|not logged in|please run .*login|rate_limit_error|billing_error|insufficient_quota|unauthorized/i;
+
+function isProviderErrorTitle(text: string): boolean {
+  return PROVIDER_ERROR_TITLE_RE.test(text);
+}
+
 export function sanitizeThreadTitle(raw: string): string {
   const normalized = raw
     .trim()
@@ -64,7 +71,7 @@ export function sanitizeThreadTitle(raw: string): string {
     .trim()
     .replace(/\s+/g, " ");
 
-  if (!normalized) return "";
+  if (!normalized || isProviderErrorTitle(normalized)) return "";
   if (normalized.length <= TITLE_LIMIT) return normalized;
   return `${normalized.slice(0, TITLE_LIMIT - 3).trimEnd()}...`;
 }

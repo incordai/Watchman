@@ -474,6 +474,14 @@ export const SessionPane = memo(function SessionPane({
     },
     [],
   );
+  // Queued messages returned to the chat input when the owner stops a turn (`useTurnControls.ts`).
+  const lastRestoredDraftId = useRef(0);
+  useEffect(() => {
+    const restored = session.restoredDraft;
+    if (!restored || restored.id === lastRestoredDraftId.current) return;
+    lastRestoredDraftId.current = restored.id;
+    addSelectionToChat(restored.text, "plain", restored.imagePaths);
+  }, [session.restoredDraft, addSelectionToChat]);
   const acknowledgeQuote = useCallback((handledId: number) => {
     setQuoteRequest((current) => acknowledgeQuoteRequest(current, handledId));
   }, []);

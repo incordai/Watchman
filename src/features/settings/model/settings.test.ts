@@ -566,12 +566,12 @@ describe("autosave setting", () => {
     localStorage.removeItem(AUTOSAVE_KEY);
   });
 
-  it("defaults to off and persists changes", () => {
-    expect(AUTOSAVE_DEFAULT).toBe(false);
-    expect(loadAutosave()).toBe(false);
-    saveAutosave(true);
-    expect(localStorage.getItem(AUTOSAVE_KEY)).toBe("1");
+  it("defaults to on and persists changes", () => {
+    expect(AUTOSAVE_DEFAULT).toBe(true);
     expect(loadAutosave()).toBe(true);
+    saveAutosave(false);
+    expect(localStorage.getItem(AUTOSAVE_KEY)).toBe("0");
+    expect(loadAutosave()).toBe(false);
   });
 });
 
@@ -629,9 +629,9 @@ describe("tab animations setting", () => {
     localStorage.removeItem(TAB_ANIMATIONS_KEY);
   });
 
-  it("defaults to off", () => {
-    expect(TAB_ANIMATIONS_ENABLED_DEFAULT).toBe(false);
-    expect(loadTabAnimationsEnabled()).toBe(false);
+  it("defaults to on", () => {
+    expect(TAB_ANIMATIONS_ENABLED_DEFAULT).toBe(true);
+    expect(loadTabAnimationsEnabled()).toBe(true);
   });
 
   it("persists an off switch", () => {
@@ -689,6 +689,7 @@ describe("settings navigation", () => {
       // question popups, and the Orchestrator and new-agent worktree settings moved there).
       "agents",
       "chat",
+      "design",
       "research",
       "voice",
       // Spec change, 2026-11-10: Settings gained a "Local models" page (q4 or q8 for

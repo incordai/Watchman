@@ -15,6 +15,7 @@ import { looksLikeProject } from "../../projects/model/recents";
 import { MEMORY_LINK_TOPICS } from "../data/sessionStore";
 import { isInFullLog } from "./fullLog";
 import { linkMemorySession, type Session, type SessionMemoryLink } from "./session";
+import { readSessionMemory, sessionPacketSection } from "./sessionPacket";
 
 /*
  * What a session's agent knows when it starts: the project as Incord
@@ -222,7 +223,7 @@ export async function sessionMemory(
   link = linkMemorySession(link, session.providerSessionId);
   // Watchman's own conversation has turns and no record; an agent's id has both.
   const recorded = link.sessions.filter((id) => !id.startsWith(SESSION_ID_PREFIX) && id !== carried);
-  const [topicsRead, records, facts] = await Promise.all([
+  const [topicsRead, records, facts, latestPacket] = await Promise.all([
     // The request's own topics are already in the planner memory; the rest are read in full.
     linkedTopics(link, cwd, found, problems),
     Promise.all(
@@ -237,12 +238,21 @@ export async function sessionMemory(
       problems.push(`the project's facts: ${messageOf(error)}`);
       return "";
     }),
+    // Every new window/tab in a project folder inherits the project's latest session memory pocket when not already carried.
+    !carried && recorded.length === 0
+      ? readSessionMemory({ cwd }).catch(() => ({ packet: null }))
+      : Promise.resolve({ packet: null }),
   ]);
   const recordLines = records.filter(Boolean);
+  const packetText =
+    latestPacket.packet?.text && !context.text.includes(latestPacket.packet.text.slice(0, 80))
+      ? `## Last session memory\n${sessionPacketSection(latestPacket)}`
+      : "";
   const text = [
     await whoIsAsking(session),
     topicIdsLine(SESSION_TOPIC_IDS, topicsRead.ids),
     context.text.trim(),
+    packetText,
     topicsRead.sections.length ? `## Topics this session is linked to\n${topicsRead.sections.join("\n")}` : "",
     recordLines.length
       ? `## This session's own records (what its agents left open, found true or decided)\n${recordLines.join("\n")}`

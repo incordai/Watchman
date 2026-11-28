@@ -106,8 +106,8 @@ export function ResearchSettingsPage() {
             >
               <CliTabsRow
                 id="research-model-cli"
-                label="Agent"
-                description="Each agent keeps its own research model; research runs on the agent you chat with."
+                label="Provider"
+                description="Each provider keeps its own research model; research runs on the agent you chat with."
                 clis={tabs}
                 shown={tab}
                 onShow={showTab}
@@ -119,14 +119,14 @@ export function ResearchSettingsPage() {
               ) : null}
               {provider && !tabAvailable(provider) ? (
                 // A CLI that is not installed keeps its tab and says its models are not available (the owner, 2026-11-20).
-                <Row id="research-model" label={`${HARNESS_TITLE[provider]} research model`} description={notAvailable(provider)}>
+                <Row id="research-model" label={HARNESS_TITLE[provider]} description={notAvailable(provider)}>
                   <Select label={`${HARNESS_TITLE[provider]} research model`} value="default" options={NOT_AVAILABLE_OPTIONS} onChange={() => undefined} />
                 </Row>
               ) : null}
               {provider && tabAvailable(provider) ? (
                 <Row
                   id="research-model"
-                  label={`${HARNESS_TITLE[provider]} research model`}
+                  label={HARNESS_TITLE[provider]}
                   description={`Research runs on ${researchDefaultLabel(provider)} unless another model is picked.${provider === LOCAL_TAB && models.length === 0 ? " No local model is installed on this machine yet." : ""}`}
                 >
                   <Select

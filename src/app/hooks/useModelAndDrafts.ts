@@ -28,9 +28,11 @@ import {
 import {
   preferredModelSettings,
   resolveModel,
+  saveLastModelChoice,
   saveLastModelSettings,
   saveRecentModelChoice,
 } from "../../features/sessions/model/models";
+import { setActiveCli } from "../../features/providers/model/activeCli";
 import {
   discardDraftSessionRecord,
   shouldPersistSession,
@@ -84,7 +86,9 @@ export function useModelAndDrafts(input: ModelAndDraftsInput) {
       if (!current) return;
       if (isPreparingHandoff(current)) return;
       const resolved = resolveModel(harness, model);
+      saveLastModelChoice(resolved.harness, resolved.id);
       saveRecentModelChoice(resolved.harness, resolved.id);
+      setActiveCli(resolved.harness, resolved.nativeId ?? resolved.id);
       if (current.modelSettings) {
         saveLastModelSettings(current.modelSettings, "fill");
       }

@@ -47,7 +47,7 @@ describe.each([
     "watchman.tabAnimationsEnabled",
     settings.loadTabAnimationsEnabled,
     settings.saveTabAnimationsEnabled,
-    false,
+    true,
     undefined,
   ],
   [

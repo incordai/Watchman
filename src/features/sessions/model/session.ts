@@ -692,6 +692,8 @@ export type Session = {
   worktreeRemoved?: boolean;
   /** One-shot composer text when opening a session from Inbox. */
   composerSeed?: string;
+  /** Queued messages returned to the composer input when the user stops a turn. In-memory only. */
+  restoredDraft?: { id: number; text: string; imagePaths?: string[] };
   /** Inbox issue/PR chip shown above the composer. In-memory, one-shot. */
   inboxCard?: InboxComposerCard;
   /** GitHub issue or pull request shown on the persisted session card. */
@@ -704,6 +706,8 @@ export type Session = {
   noteCard?: NoteComposerCard;
   /** Handoff chip shown above the composer. In-memory, one-shot. */
   handoffCard?: HandoffComposerCard;
+  /** Idempotency key for quick launches whose delivery id is not a UUID. */
+  quickLaunchDeliveryId?: string;
   /**
    * Live clarifying questions from AskUserQuestion / ask_question / etc.
    * In-memory; request ids do not survive restarts.
@@ -808,7 +812,9 @@ function projectSessionChoice(
   cwd: string,
 ): { harness: HarnessId; model?: string } {
   const project = loadProjectProviderSettings(cwd);
-  const seedHarness = seed?.harness ?? "claude";
+  const fallback = seed ? undefined : defaultSessionChoice(cwd);
+  const seedHarness = seed?.harness ?? fallback?.harness ?? "claude";
+  const seedModel = seed?.model ?? fallback?.model;
   const harness = firstEnabledHarness(
     cwd,
     project.defaultHarness ?? seedHarness,
@@ -817,7 +823,7 @@ function projectSessionChoice(
     project.models?.[harness] ??
     (project.defaultHarness === harness ? project.defaultModel : undefined) ??
     (project.defaultHarness == null && harness === seedHarness
-      ? seed?.model
+      ? seedModel
       : undefined);
   return { harness, model };
 }

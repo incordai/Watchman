@@ -51,6 +51,7 @@ const SECTION_ICONS: Record<SettingsSectionId, IconComponent> = {
   "project-secrets": Key,
   agents: Gauge,
   chat: MessageSquare,
+  design: Palette,
   research: Search,
   voice: Mic,
   "local-models": Database,

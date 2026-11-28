@@ -137,7 +137,8 @@ function cliJobSpec(cli: HarnessId, job: EngineJob): string {
  */
 function apiJobDefaultName(source: ApiSource, job: EngineJob): string {
   const main = source.models[0]?.value ?? "";
-  const value = apiLevelModel(routeOf(main), JOB_LEVEL[job], main);
+  const catalog = source.models.map((m) => ({ id: m.value, nativeId: m.value, harness: "incode" as const, name: m.label }));
+  const value = apiLevelModel(routeOf(main), JOB_LEVEL[job], main, catalog);
   return source.models.find((m) => m.value === value)?.label ?? source.models[0]?.label ?? source.title;
 }
 
@@ -162,8 +163,18 @@ export function followLabel(
   const on = incodeRunsOn(active, picked, tabAvailable);
   if (!on) return "No agent CLI Incode can run is installed";
   if (!on.cli) {
-    const value = apiLevelModel(on.route, JOB_LEVEL[job], on.picked);
-    return modelName("incode", value || on.picked);
+    const source = apiSourcesSnapshot().find((s) => s.models.some((m) => routeOf(m.value) === on.route));
+    const pinnedApi = source ? (models[job][source.key]?.model ?? "") : "";
+    if (pinnedApi) {
+      const hit = source?.models.find((m) => m.value === pinnedApi);
+      return hit?.label ?? modelName("incode", pinnedApi);
+    }
+    const catalog = source?.models.length
+      ? source.models.map((m) => ({ id: m.value, nativeId: m.value, harness: "incode" as const, name: m.label }))
+      : modelsFor("incode");
+    const value = apiLevelModel(on.route, JOB_LEVEL[job], on.picked, catalog);
+    const hit = source?.models.find((m) => m.value === value);
+    return hit?.label ?? modelName("incode", value || on.picked);
   }
   const pinned = models[job][engineAgent(on.cli)]?.model ?? "";
   return pinned ? modelName(on.cli, pinned) : specName(on.cli, cliJobSpec(on.cli, job));
@@ -309,7 +320,10 @@ function useEngineAgentModels(): {
   const replaceEngine = (sent: AgentModels) => {
     setModels(sent);
     engineJson(ENGINE_API.settings.agentModels, { json: sent }).then(
-      (saved) => setModels(readModels(saved)),
+      (saved) => {
+        setModels(readModels(saved));
+        if (typeof window !== "undefined") window.dispatchEvent(new Event("watchman:agent-models-changed"));
+      },
       (error: unknown) => setProblem(error instanceof Error ? error.message : String(error)),
     );
   };
@@ -360,6 +374,7 @@ export function withLowEfforts(models: AgentModels, clis: readonly HarnessId[], 
  */
 export function JobModelSummary({ job }: { job: EngineJob }) {
   useSyncExternalStore(subscribeModels, getModelSnapshot, getModelSnapshot);
+  const apiSources = useSyncExternalStore(subscribeApiSources, apiSourcesSnapshot, apiSourcesSnapshot);
   const tabs = useInstalledClis();
   const { models, problem } = useEngineAgentModels();
   const installed = tabs.filter((tab): tab is HarnessId => tab !== MANTHAN_TAB && tab !== LOCAL_TAB && tabAvailable(tab));
@@ -372,19 +387,28 @@ export function JobModelSummary({ job }: { job: EngineJob }) {
     if (!chosen) return resolvedModelName(modelsFor(cli), "", "Auto");
     return modelName(cli, chosen);
   };
+  const apiNameOf = (source: ApiSource) => {
+    const chosen = models?.[job][source.key]?.model ?? "";
+    if (!chosen) return apiJobDefaultName(source, job);
+    return source.models.find((m) => m.value === chosen)?.label ?? chosen;
+  };
+  const entries = [
+    ...installed.map((cli) => `${HARNESS_TITLE[cli]}: ${nameOf(cli)}`),
+    ...apiSources.map((source) => `${source.title}: ${apiNameOf(source)}`),
+  ];
   const line = problem
     ? problem
     : !models
       ? "Asking the memory engine…"
-      : installed.length === 0
-        ? "No agent CLI is installed."
-        : installed.map((cli) => `${HARNESS_TITLE[cli]}: ${nameOf(cli)}`).join(" · ");
+      : entries.length === 0
+        ? "No agent CLI or API service is configured."
+        : entries.join(" · ");
   return (
     <div className="px-1 text-[12px]">
       <p className="text-content/60">{line}</p>
       <div className="mt-1 text-[11px] text-content/40">
         <ActiveCliNote what={JOB_WORDS[job]} />
-        <p className="mt-1">Each agent's model is set in Settings › Agents › Job models.</p>
+        <p className="mt-1">Each agent's model is set in Settings › Agents › Background.</p>
       </div>
     </div>
   );

@@ -7,6 +7,7 @@ import { CHAT_ID_PREFIX } from "./chatMemory";
 import type { ChatFile } from "./chatFiles";
 import type { ChatUsage } from "./chatUsage";
 import type { ExplainMeta } from "../../explain/model/explainTool";
+import { activeCli, activeModel } from "../../providers/model/activeCli";
 
 /*
  * The Chat window's local index: workspaces, the chats in each, and their
@@ -110,15 +111,35 @@ const uid = () =>
 export const newChatId = (prefix = CHAT_ID_PREFIX) => `${prefix}${uid()}`;
 export const newWorkspaceId = () => `ws-${uid()}`;
 
+/** Starting chat harness/model from the user's active CLI/model so new chat windows don't fall back to logged-out Claude. */
+function initialChatChoice(): { harness: ChatHarness; model: string } {
+  const cli = activeCli();
+  const picked = activeModel() ?? "";
+  if (cli === "incode" && picked) {
+    const bare = picked.replace(/^(incode|api):/, "");
+    const sep = bare.indexOf("::");
+    if (sep > 0) {
+      const route = bare.slice(0, sep).trim().toLowerCase();
+      const rest = bare.slice(sep + 2).trim();
+      const cliMap: Record<string, ChatHarness> = { "claude-code": "claude", codex: "codex", antigravity: "antigravity" };
+      if (route in cliMap) return { harness: cliMap[route]!, model: rest };
+      return { harness: "api", model: `api:${bare}` };
+    }
+  }
+  if (cli && isChatHarness(cli)) return { harness: cli, model: picked };
+  return { harness: "claude", model: "" };
+}
+
 /** The workspace every install starts with. */
 export function initialState(now = Date.now()): ChatState {
   const id = newWorkspaceId();
+  const start = initialChatChoice();
   return {
     workspaces: [{ id, name: "Personal", createdAt: now }],
     chats: [],
     activeWorkspaceId: id,
-    harness: "claude",
-    model: "",
+    harness: start.harness,
+    model: start.model,
     modelSettings: {},
   };
 }

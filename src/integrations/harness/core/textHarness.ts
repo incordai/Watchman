@@ -26,6 +26,7 @@ import {
 
 /** The agents that can write Watchman's background text (titles, branch names, commit and PR text). */
 export const TEXT_HARNESSES: HarnessId[] = [
+  "incode",
   "claude",
   "cursor",
   "codex",

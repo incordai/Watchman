@@ -51,7 +51,7 @@ function ProviderBtw({ provider }: { provider: BtwProvider }) {
   return (
     // One tab shows at a time (`BtwSettings`), so the row has one id the settings search finds.
     // Model, then effort: the order every model setting has (the owner, 2026-11-27: one kind of setting everywhere).
-    <Row id="btw" label={`${title} side questions`} description={description}>
+    <Row id="btw" label={title} description={description}>
       <Select
         label={`Model for ${title} side questions`}
         value={saved.model || DEFAULT}
@@ -99,8 +99,8 @@ export function BtwSettings() {
     <Group title="Side questions (/btw)">
       <CliTabsRow
         id="btw-cli"
-        label="Agent"
-        description="Each agent keeps its own model and effort for a /btw question asked beside its turn."
+        label="Provider"
+        description="Each provider keeps its own model and effort for a /btw question asked beside its turn."
         clis={tabs}
         shown={tab}
         onShow={showTab}
@@ -108,13 +108,13 @@ export function BtwSettings() {
       {provider && tabAvailable(provider) ? (
         <ProviderBtw key={provider} provider={provider} />
       ) : tab && tab !== MANTHAN_TAB && tab !== LOCAL_TAB && !tabAvailable(tab) ? (
-        <Row id="btw" label={`${tabTitle(tab)} side questions`} description={notAvailable(tab)}>
+        <Row id="btw" label={tabTitle(tab)} description={notAvailable(tab)}>
           <Select label={`Model for ${tabTitle(tab)} side questions`} value="default" options={NOT_AVAILABLE_OPTIONS} onChange={() => undefined} />
         </Row>
       ) : tab ? (
         <Row
           id="btw"
-          label={`${tabTitle(tab)} side questions`}
+          label={tabTitle(tab)}
           description={
             tab === MANTHAN_TAB
               ? MANTHAN_PENDING

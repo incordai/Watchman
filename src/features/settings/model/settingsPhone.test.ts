@@ -32,6 +32,7 @@ const DESKTOP_ONLY_SECTIONS = [
   "keybindings",
   "phones",
   "permissions",
+  "design",
   "providers",
   "plugins",
   "account",

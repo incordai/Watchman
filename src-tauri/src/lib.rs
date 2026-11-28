@@ -754,6 +754,8 @@ pub fn run() {
             incode_settings::incode_api_service_add,
             incode_settings::incode_sub_models,
             incode_settings::incode_sub_model_set,
+            incode_settings::incode_token_limits,
+            incode_settings::incode_token_limits_set,
             project_secrets::project_secret_hide,
             project_secrets::project_secrets_list,
             project_secrets::project_secrets_redact,

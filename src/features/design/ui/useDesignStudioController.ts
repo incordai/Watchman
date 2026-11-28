@@ -21,6 +21,10 @@ import {
   formatStudioAgentContext,
   getSubTypeDef,
 } from "../model/designCatalog";
+import {
+  defaultStudioModelForSubType,
+  loadDesignModelsConfig,
+} from "../model/designModelsStore";
 import type {
   DesignSubTypeId,
   StudioAsset,
@@ -166,9 +170,11 @@ function useStudioAssetCallbacks({
 
   const onAskAgent = useCallback(
     (asset: StudioAsset) => {
-      bridgeRef.current?.insertIntoChat(`Refine this ${asset.subType} creation ("${asset.prompt}", ${asset.url}): `, "plain");
+      const seed = `Refine this ${asset.subType} creation ("${asset.prompt}", ${asset.url}): `;
+      setDraft(seed);
+      bridgeRef.current?.insertIntoChat(seed, "plain");
     },
-    [bridgeRef],
+    [bridgeRef, setDraft],
   );
 
   return { onSelectSidebarAsset, onDeleteAsset, onUseAsFirstFrame, onEditImage, onAskAgent };
@@ -300,13 +306,28 @@ export function useDesignStudioController(cwd: string, bridgeRef: RefObject<Chat
   const [draft, setDraft] = useState("");
   const { models, assets, setAssets, guidance, setGuidance, refreshHistory } = useStudioCatalogSync();
 
-  const params = paramsBySubType[subType] ?? defaultStudioParams(subType);
+  const params = useMemo(() => {
+    const existing = paramsBySubType[subType];
+    if (existing) return existing;
+    const base = defaultStudioParams(subType);
+    const configuredModel = defaultStudioModelForSubType(loadDesignModelsConfig(), subType);
+    return configuredModel && configuredModel !== "auto" ? { ...base, model: configuredModel } : base;
+  }, [paramsBySubType, subType]);
   const references = refsBySubType[subType] ?? [];
   const def = getSubTypeDef(subType);
 
   const updateParams = useCallback(
     (patch: Partial<StudioParamsState>) =>
-      setParamsBySubType((prev) => ({ ...prev, [subType]: { ...(prev[subType] ?? defaultStudioParams(subType)), ...patch } })),
+      setParamsBySubType((prev) => ({
+        ...prev,
+        [subType]: {
+          ...(prev[subType] ?? {
+            ...defaultStudioParams(subType),
+            model: defaultStudioModelForSubType(loadDesignModelsConfig(), subType),
+          }),
+          ...patch,
+        },
+      })),
     [subType],
   );
   const updateReferences = useCallback(
@@ -341,7 +362,7 @@ export function useDesignStudioController(cwd: string, bridgeRef: RefObject<Chat
   const canGenerate = Boolean(draft.trim() || references.length > 0 || params.productUrl.trim());
 
   return {
-    subType, params, references, models, assets, selectedAsset, selectedAssetId, threadSubTypes,
+    subType, draft, params, references, models, assets, selectedAsset, selectedAssetId, threadSubTypes,
     guidance, canGenerate, scopeWithPlaceholder, extraContext,
     setDraft, setSelectedAssetId, setGuidance, updateParams, updateReferences,
     handleActiveChatChange, handleSelectSubType, refreshHistory,

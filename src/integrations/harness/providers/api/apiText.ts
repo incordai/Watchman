@@ -6,6 +6,7 @@
 import { ENGINE_API } from "../../../../config/engineApi";
 import { engineJson } from "../../../../features/memory/model/memoryEngine";
 import { apiSourcesSnapshot, shortHeading, type ApiSource } from "../../../../features/settings/model/apiSources";
+import { EXPLAIN_LIMITS, type ExplainMeta } from "../../../../features/explain/model/explainTool";
 import type { AgentModel } from "../../../../features/sessions/model/models";
 import type { TextPromptInput } from "../../core/registry";
 
@@ -60,6 +61,32 @@ function replyText(value: unknown): string {
   return text;
 }
 
+const API_EXPLAIN_INSTRUCTION =
+  "When explaining a concept, architecture, or how something works, you may include an optional spoken deck block using " +
+  "<explain title=\"Short title\">one concise spoken sentence per line (3 to 8 sentences, plain words, no markdown)</explain> " +
+  "followed by any short text answer. Skip <explain> for simple greetings or short factual replies.";
+
+const EXPLAIN_TAG_RE = /<explain(?:\s+title="([^"]*)")?\s*>([\s\S]*?)<\/explain>/gi;
+
+/** Extracts `<explain>` blocks emitted by tool-less API models into ExplainMeta cards and clean prose. Pure. */
+export function extractApiExplains(raw: string): { text: string; explains: ExplainMeta[] } {
+  const explains: ExplainMeta[] = [];
+  const stripped = raw.replace(EXPLAIN_TAG_RE, (_match, rawTitle: string | undefined, body: string) => {
+    const sentences = body
+      .split(/\r?\n/)
+      .map((line) => line.replace(/^[-*•\d.)\s]+/, "").trim())
+      .filter(Boolean)
+      .slice(0, EXPLAIN_LIMITS.sentences)
+      .map((line) => (line.length <= EXPLAIN_LIMITS.chars ? line : `${line.slice(0, EXPLAIN_LIMITS.chars - 1).trimEnd()}…`));
+    if (sentences.length > 0) {
+      const title = rawTitle?.trim();
+      explains.push(title ? { title: title.slice(0, EXPLAIN_LIMITS.chars), sentences } : { sentences });
+    }
+    return "";
+  });
+  return { text: stripped.trim(), explains };
+}
+
 /**
  * One chat reply from the API service `input.model` names (`<agent>::<model>`; none named: the first model listed). The
  * conversation goes as its plain turns when the page gave them, else as the built prompt in one user turn. The whole
@@ -71,14 +98,32 @@ export async function runApiTextPrompt(input: TextPromptInput): Promise<string> 
   if (!named) throw new Error("No API service with a saved key is listed: add one in Settings › Providers › API keys.");
   const turns = input.messages?.length ? input.messages : [{ role: "user" as const, content: input.prompt }];
   // The system words go in the engine's own field; the service gets only the user's and its own turns.
-  const system = turns.filter((t) => t.role === "system").map((t) => t.content).join("\n\n");
+  const baseSystem = turns.filter((t) => t.role === "system").map((t) => t.content).join("\n\n");
+  const system = input.explain
+    ? [baseSystem, API_EXPLAIN_INSTRUCTION].filter(Boolean).join("\n\n")
+    : baseSystem;
   const messages = turns.filter((t) => t.role !== "system").map((t) => ({ role: t.role, content: t.content }));
   const answer = await engineJson(ENGINE_API.settings.apiChat, {
     json: { agent: named.agent, model: named.model, ...(system ? { system } : {}), messages },
     ...(input.signal ? { signal: input.signal } : {}),
     ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
   });
-  const text = replyText(answer);
-  input.onEvent?.({ type: "message.delta", text });
-  return text;
+  const raw = replyText(answer);
+  if (input.explain) {
+    const { text, explains } = extractApiExplains(raw);
+    for (let i = 0; i < explains.length; i++) {
+      input.onEvent?.({
+        type: "tool.updated",
+        callId: `api-explain-${Date.now()}-${i}`,
+        title: explains[i]!.title || "Explanation",
+        status: "completed",
+        explain: explains[i]!,
+      });
+    }
+    const finalText = text || explains.map((e) => e.sentences.join(" ")).join("\n\n");
+    if (text) input.onEvent?.({ type: "message.delta", text });
+    return finalText;
+  }
+  input.onEvent?.({ type: "message.delta", text: raw });
+  return raw;
 }

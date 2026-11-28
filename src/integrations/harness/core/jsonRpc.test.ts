@@ -59,6 +59,28 @@ describe("JsonRpcClient", () => {
     expect(written[0]).not.toHaveProperty("result");
   });
 
+  it("surfaces error.data details instead of generic Internal error / Invalid request", async () => {
+    let client!: JsonRpcClient;
+    transport.onWrite = async (_sessionId, line) => {
+      const outbound = JSON.parse(line) as { id: number };
+      client.pushLine(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: outbound.id,
+          error: {
+            code: -32603,
+            message: "Internal error",
+            data: "the reply stopped early: error decoding response body",
+          },
+        }),
+      );
+    };
+    client = new JsonRpcClient("err-data", {});
+    await expect(client.request("session/prompt")).rejects.toThrow(
+      "the reply stopped early: error decoding response body",
+    );
+  });
+
   it("rejects and removes a request when writing fails", async () => {
     transport.onWrite = async () => {
       throw new Error("pipe closed");

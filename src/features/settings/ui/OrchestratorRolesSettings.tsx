@@ -12,7 +12,7 @@ import {
 } from "../../../integrations/harness/core/availability";
 import { refreshHarnessCatalogs } from "../../../integrations/harness/core/registry";
 import { getModelSnapshot, modelsFor, subscribeModels } from "../../sessions/model/models";
-import { HARNESS_TITLE, type HarnessId } from "../../sessions/model/session";
+import type { HarnessId } from "../../sessions/model/session";
 import {
   leadAgents,
   leadDefault,
@@ -51,7 +51,7 @@ const ROLE_TEXT: Record<OrchestratorRole, { label: string; description: string }
   },
   builder: {
     label: "Builder",
-    description: "Builds one module from start to end, then is cleared. It can run on another company's agent.",
+    description: "Builds one module from start to end, then is cleared.",
   },
   reader: {
     label: "Code reader",
@@ -65,18 +65,15 @@ function cliModelId(model: { id: string; nativeId?: string }): string {
   return model.nativeId ?? model.id;
 }
 
-/** One role of `lead`'s setup: its agent (not for the planner, which is the lead's own), model and effort. */
+/** One role of `lead`'s setup: model and effort (the top company tabs already select the lead). */
 function RoleRow({
   lead,
   role,
   installed,
-  leads,
 }: {
   lead: HarnessId | null;
   role: OrchestratorRole;
   installed: HarnessId[];
-  /** The agents that can lead: the planner's agent choices, since the planner is the lead. */
-  leads: HarnessId[];
 }) {
   const text = ROLE_TEXT[role];
   const choice = lead ? roleChoice(role, installed, lead) : null;
@@ -87,7 +84,6 @@ function RoleRow({
       </Row>
     );
   }
-  const agents = role === "planner" ? leads : roleAgents(role).filter((harness) => installed.includes(harness));
   const fallback = leadDefault(role, installed, lead);
   const save = (next: RoleChoice | null) => saveRoleChoice(lead, role, next);
   const models = modelsFor(choice.harness);
@@ -102,25 +98,8 @@ function RoleRow({
       // One lead's rows show at a time, so the role alone names the row (the settings search index's id).
       id={`orchestrator-${role}`}
       label={text.label}
-      description={`${text.description} Now: ${HARNESS_TITLE[choice.harness]}, ${named}, ${effort}.`}
+      description={`${text.description} Now: ${named}, ${effort}.`}
     >
-      <Select
-        label={`Agent for the ${text.label.toLowerCase()}`}
-        value={choice.harness}
-        options={agents.map((harness) => ({ value: harness, label: HARNESS_TITLE[harness] }))}
-        onChange={(value) => {
-          const harness = agents.find((agent) => agent === value);
-          if (!harness) return;
-          // The planner IS the lead (the owner, 2026-11-19: every company side by side, never Claude forced):
-          // picking its agent switches to that lead's setup.
-          if (role === "planner") {
-            saveShownLead(harness);
-            return;
-          }
-          // Back to the default when it is the default agent; else that agent's default for this role.
-          save(harness === fallback?.harness ? null : roleDefaultFor(role, harness));
-        }}
-      />
       <Select
         label={`Model for the ${text.label.toLowerCase()}`}
         value={choice.model === roleModelDefault ? DEFAULT : choice.model || DEFAULT}
@@ -205,7 +184,7 @@ export function OrchestratorRoles() {
         </Row>
       ) : (
         ORCHESTRATOR_ROLES.map((role) => (
-          <RoleRow key={`${lead}-${role}`} lead={lead} role={role} installed={installed} leads={leads} />
+          <RoleRow key={`${lead}-${role}`} lead={lead} role={role} installed={installed} />
         ))
       )}
     </>

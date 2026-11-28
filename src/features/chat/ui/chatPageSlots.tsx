@@ -21,6 +21,13 @@ export type ChatPageBridge = {
   insertIntoChat: (text: string, mode?: "quote" | "plain") => void;
 };
 
+export type ChatComposerSlotProps = {
+  busy: boolean;
+  placeholder: string;
+  onSubmitChat: (text: string) => void;
+  onStopChat: () => void;
+};
+
 export type ChatPageProps = {
   scope?: ChatScope;
   /** Replaces `<ChatSidebar>` when provided, preserving ref, phone split classes, and chat handlers. */
@@ -29,8 +36,10 @@ export type ChatPageProps = {
   aboveTranscript?: ReactNode;
   /** Rendered immediately below the chat transcript. */
   afterTranscript?: ReactNode;
-  /** Rendered inside the composer container above `<Composer>` (e.g. Studio toolbar & Generate button). */
+  /** Rendered inside the composer container above `<Composer>` when using the standard composer. */
   composerTop?: ReactNode;
+  /** Replaces `<Composer>` with a single unified host composer (e.g. Design Studio's unified box). */
+  renderComposer?: (props: ChatComposerSlotProps) => ReactNode;
   /** Transforms the user prompt sent to the model while keeping the displayed user bubble clean. */
   transformPrompt?: (text: string) => string;
   /** Extra dynamic studio/page instructions appended to `scope.instructions` for every reply. */

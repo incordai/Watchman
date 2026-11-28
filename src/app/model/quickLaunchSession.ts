@@ -104,7 +104,11 @@ export async function acceptQuickLaunch(
   const attachments = await prepareAttachments(launch.attachments ?? []);
   const existing = workspace
     .getSessions()
-    .find((session) => session.id === deliveryId);
+    .find(
+      (session) =>
+        session.id === deliveryId ||
+        session.quickLaunchDeliveryId === deliveryId,
+    );
   const previous = existing?.blocks.find(
     (block) => block.appRequestId === deliveryId,
   );
@@ -124,7 +128,12 @@ export async function acceptQuickLaunch(
       newSession(launch.harness, launch.cwd, launch.model, launch.runtimeMode),
       launch,
     );
-  session.id = deliveryId;
+  // Never carry a `cold-restart:<uuid>:<ts>` delivery id into session.id (Claude Code and Inmem reject it).
+  if (!deliveryId.startsWith("cold-restart:")) {
+    session.id = deliveryId;
+  } else {
+    session.quickLaunchDeliveryId = deliveryId;
+  }
   if (launch.modelSettings) {
     session.modelSettings = mergeModelSettings(
       resolveModel(session.harness, session.model),
@@ -170,9 +179,10 @@ export async function acceptQuickLaunch(
   ) {
     throw new Error("The workspace could not accept the queued session yet.");
   }
+  const targetId = session.id;
   workspace.updateSessions((sessions) =>
     sessions.map((item) =>
-      item.id === deliveryId ? { ...item, quickLaunchAccepted: true } : item,
+      item.id === targetId ? { ...item, quickLaunchAccepted: true } : item,
     ),
   );
 }

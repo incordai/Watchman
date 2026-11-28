@@ -127,9 +127,33 @@ export function useTurnControls(input: TurnControlsInput) {
             ? completeHandoff(stopped)
             : stopped;
           const ready = { ...completed, worktreePreparing: undefined };
-          return ready.queuedMessages?.length
-            ? { ...ready, queueStatus: "paused" }
-            : ready;
+          if (ready.queuedMessages?.length) {
+            const text = ready.queuedMessages
+              .map((message) => message.text.trim())
+              .filter(Boolean)
+              .join("\n\n");
+            const imagePaths = ready.queuedMessages.flatMap((message) =>
+              message.attachments
+                .map((attachment) => attachment.path)
+                .filter((path): path is string => Boolean(path)),
+            );
+            return {
+              ...ready,
+              queuedMessages: undefined,
+              queueStatus: undefined,
+              editingQueuedMessageId: undefined,
+              ...(text || imagePaths.length
+                ? {
+                    restoredDraft: {
+                      id: Date.now(),
+                      text,
+                      ...(imagePaths.length ? { imagePaths } : {}),
+                    },
+                  }
+                : {}),
+            };
+          }
+          return ready;
         }),
       );
       if (session) {

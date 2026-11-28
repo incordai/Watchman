@@ -29,6 +29,7 @@ import {
   type AgentModel,
 } from "../../sessions/model/models";
 import { HARNESS_TITLE } from "../../sessions/model/session";
+import { modelForSpec } from "../../providers/model/apiServiceTiers";
 import { resolvedEffortLabel, resolvedModelName } from "../model/resolvedDefaults";
 import {
   saveSubagentPref,
@@ -93,7 +94,7 @@ function ProviderSubagents({ provider }: { provider: SubagentProvider }) {
     <Row
       // One tab shows at a time (`SubagentSettings`), so the row has one id the settings search finds.
       id="subagents"
-      label={`${title} subagents`}
+      label={title}
       description={describe(provider, title, pref.enabled, pref)}
     >
       <Toggle
@@ -187,12 +188,17 @@ function IncodeSubagents() {
   return (
     <>
       {rows.map(({ route, sub, title, models }) => {
-        const value = sub ? `${route}::${sub}` : DEFAULT;
+        // Resolve `newest:<family>` specs against the live model list so raw `newest:` prefixes are never shown.
+        const catalog = models.map((m) => ({ id: m.value, nativeId: m.value, harness: "incode" as const, name: m.label }));
+        const isNewestSpec = sub.trim().toLowerCase().startsWith("newest:");
+        const resolvedSpec = isNewestSpec ? (modelForSpec(sub, catalog)?.id ?? "") : "";
+        const value = isNewestSpec ? (resolvedSpec || DEFAULT) : sub ? `${route}::${sub}` : DEFAULT;
+        const showUnlisted = !isNewestSpec && Boolean(sub) && !models.some((m) => m.value === value);
         return (
           <Row
             key={route}
             id={`subagents-${route}`}
-            label={`${title} subagents`}
+            label={title}
             description={`The model Incode's subagents use on ${title}. Their effort is the session's. Applies to sessions started after a change.`}
           >
             <Select
@@ -202,7 +208,7 @@ function IncodeSubagents() {
               options={[
                 { value: DEFAULT, label: `${title}'s main model` },
                 ...models.map((m) => ({ value: m.value, label: m.label, ...(m.group ? { group: m.group } : {}) })),
-                ...(sub && !models.some((m) => m.value === value) ? [{ value, label: sub }] : []),
+                ...(showUnlisted ? [{ value, label: sub }] : []),
               ]}
               onChange={(next) => save(route, next)}
             />
@@ -234,8 +240,8 @@ export function SubagentSettings() {
     <Group title="Subagents">
       <CliTabsRow
         id="subagents-cli"
-        label="Agent"
-        description="Each agent keeps its own subagent setup: whether it may hand parts of a task to subagents, on which model and at which effort."
+        label="Provider"
+        description="Each provider keeps its own subagent setup: whether it may hand parts of a task to subagents, on which model and at which effort."
         clis={tabs}
         shown={tab}
         onShow={showTab}
@@ -245,13 +251,13 @@ export function SubagentSettings() {
       ) : tab === "incode" && tabAvailable(tab) ? (
         <IncodeSubagents />
       ) : tab && tab !== MANTHAN_TAB && tab !== LOCAL_TAB && !tabAvailable(tab) ? (
-        <Row id="subagents" label={`${tabTitle(tab)} subagents`} description={notAvailable(tab)}>
+        <Row id="subagents" label={tabTitle(tab)} description={notAvailable(tab)}>
           <Select label={`Model for ${tabTitle(tab)} subagents`} value="default" options={NOT_AVAILABLE_OPTIONS} onChange={() => undefined} />
         </Row>
       ) : tab ? (
         <Row
           id="subagents"
-          label={`${tabTitle(tab)} subagents`}
+          label={tabTitle(tab)}
           description={
             tab === MANTHAN_TAB
               ? MANTHAN_PENDING

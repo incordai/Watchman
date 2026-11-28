@@ -261,11 +261,17 @@ function AutomationsContent({ cwd, recents }: Pick<Props, "cwd" | "recents">) {
   }, []);
   useEffect(() => {
     loadEngineBuiltins();
-    return subscribeBuiltinSetups(() => {
+    const onModelsChanged = () => loadEngineBuiltins();
+    window.addEventListener("watchman:agent-models-changed", onModelsChanged);
+    const stopSetups = subscribeBuiltinSetups(() => {
       setSetups(loadBuiltinSetups());
       // A create, save or remove here changes what the engine holds.
       loadEngineBuiltins();
     });
+    return () => {
+      window.removeEventListener("watchman:agent-models-changed", onModelsChanged);
+      stopSetups();
+    };
   }, [loadEngineBuiltins]);
   const [builtinEpoch, setBuiltinEpoch] = useState(0);
   // The switch on a built-in's card. The proxy and the auditor switch for the

@@ -64,7 +64,7 @@ import {
 } from "../model/session";
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
 import { LAYER } from "../../../shared/lib/layers";
-import { HarnessIcon } from "./HarnessIcon";
+import { ApiCompanyIcon, apiRouteOf, HarnessIcon } from "./HarnessIcon";
 import { Popover } from "../../../shared/ui/Popover";
 import { MOD } from "../../../platform/tauri/platform";
 import { keybindingPressed } from "../../settings/model/settings";
@@ -1373,11 +1373,41 @@ function ModelFlyout({
 }) {
   const lockOverscroll = useLockOverscroll<HTMLDivElement>();
   const activeRef = useRef<HTMLButtonElement>(null);
-  const groups = modelGroups(tab, models);
+  const [companyFilter, setCompanyFilter] = useState<string | null>(null);
+
+  // Company filter icons for Incode and Chat API tabs so users tap a company icon instead of scrolling 100+ models.
+  const showCompanyIcons = tab === "incode" || tab === "api";
+  const companies = useMemo(() => {
+    if (!showCompanyIcons) return [];
+    const seen = new Map<string, { route: string; label: string }>();
+    for (const item of models) {
+      const route = apiRouteOf(item.nativeId ?? item.id);
+      if (!route || seen.has(route)) continue;
+      const rawName = (item.provider?.name ?? route)
+        .replace(/\s+free models$/i, "")
+        .replace(/\s+API$/i, "")
+        .trim();
+      seen.set(route, { route, label: rawName || route });
+    }
+    return [...seen.values()];
+  }, [showCompanyIcons, models]);
+
+  // Reset company filter when switching main provider tabs or if the chosen company is no longer present.
+  useEffect(() => {
+    setCompanyFilter(null);
+  }, [tab]);
+  const activeCompany =
+    companyFilter && companies.some((c) => c.route === companyFilter) ? companyFilter : null;
+  const displayedModels = useMemo(() => {
+    if (!activeCompany) return models;
+    return models.filter((item) => apiRouteOf(item.nativeId ?? item.id) === activeCompany);
+  }, [activeCompany, models]);
+  const groups = modelGroups(tab, displayedModels);
+  const safeActive = Math.min(Math.max(0, active), Math.max(0, displayedModels.length - 1));
 
   useEffect(() => {
     activeRef.current?.scrollIntoView({ block: "nearest" });
-  }, [active]);
+  }, [safeActive]);
 
   // The popover frame starts hidden until its layout effect measures the
   // anchor, and browsers silently drop focus() on a hidden element. React's
@@ -1395,19 +1425,19 @@ function ModelFlyout({
     if (event.key === "ArrowDown") {
       event.preventDefault();
       event.stopPropagation();
-      onActive(Math.min(models.length - 1, active + 1));
+      onActive(Math.min(displayedModels.length - 1, safeActive + 1));
       return;
     }
     if (event.key === "ArrowUp") {
       event.preventDefault();
       event.stopPropagation();
-      onActive(Math.max(0, active - 1));
+      onActive(Math.max(0, safeActive - 1));
       return;
     }
     if (event.key === "Enter") {
       event.preventDefault();
       event.stopPropagation();
-      const item = models[active];
+      const item = displayedModels[safeActive];
       if (item) onPick(item);
       return;
     }
@@ -1441,7 +1471,7 @@ function ModelFlyout({
           event.preventDefault();
           const direction = event.key === "ArrowDown" ? 1 : -1;
           onActive(
-            Math.min(models.length - 1, Math.max(0, active + direction)),
+            Math.min(displayedModels.length - 1, Math.max(0, safeActive + direction)),
           );
           return;
         }
@@ -1455,7 +1485,7 @@ function ModelFlyout({
           return;
         }
         event.preventDefault();
-        const item = models[active];
+        const item = displayedModels[safeActive];
         if (item) onPick(item);
       }}
       data-model-picker
@@ -1508,13 +1538,67 @@ function ModelFlyout({
           />
         </label>
 
+        {showCompanyIcons && companies.length > 1 ? (
+          <div
+            role="tablist"
+            aria-label="API providers"
+            data-api-company-bar
+            className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-stroke px-2 py-1.5"
+          >
+            <button
+              type="button"
+              role="tab"
+              title="All providers"
+              aria-selected={activeCompany === null}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                setCompanyFilter(null);
+                onActive(0);
+              }}
+              className={`h-6.5 shrink-0 rounded-md px-2 text-[11px] font-medium ${
+                activeCompany === null
+                  ? "bg-selection-strong text-content"
+                  : "text-content/50 hover:bg-content/8 hover:text-content"
+              }`}
+            >
+              All
+            </button>
+            {companies.map((company) => {
+              const selected = activeCompany === company.route;
+              return (
+                <button
+                  key={company.route}
+                  type="button"
+                  role="tab"
+                  title={company.label}
+                  aria-label={company.label}
+                  aria-selected={selected}
+                  data-api-company={company.route}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    setCompanyFilter(selected ? null : company.route);
+                    onActive(0);
+                  }}
+                  className={`grid size-6.5 shrink-0 place-items-center rounded-md ${
+                    selected
+                      ? "bg-selection-strong text-content"
+                      : "text-content/50 hover:bg-content/8 hover:text-content"
+                  }`}
+                >
+                  <ApiCompanyIcon route={company.route} className="size-3.5" />
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
+
         <div
           ref={lockOverscroll}
           role="listbox"
           aria-label="Models"
           className="min-h-0 flex-1 overflow-y-auto overscroll-none p-1"
         >
-          {models.length === 0 ? (
+          {displayedModels.length === 0 ? (
             <div className="px-2 py-3 text-[12px] text-content/50">
               {tab === "favorites" && !query.trim()
                 ? "No favorite models"
@@ -1540,7 +1624,7 @@ function ModelFlyout({
                 ) : null}
                 {group.models.map(({ item, index }) => {
                   const selected = item.id === currentId;
-                  const highlighted = index === active;
+                  const highlighted = index === safeActive;
                   const favorited = favorites.includes(item.id);
                   const disabled = !harnessAvailable(item.harness);
                   // Favorites mix harnesses, so every row names its source.

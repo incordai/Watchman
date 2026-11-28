@@ -14,6 +14,10 @@ import {
   watchChild,
 } from "../../core/child";
 import type { TextPromptInput } from "../../core/registry";
+import { runApiTextPrompt } from "../api/apiText";
+import { activeModel } from "../../../../features/providers/model/activeCli";
+import { apiLevelModel, incodeRunsOn, routeOf } from "../../../../features/providers/model/apiServiceTiers";
+import { INCODE_DRIVES } from "../../../../features/providers/model/incodeFollow";
 import {
   asRecord,
   expandIncodeCwd,
@@ -41,7 +45,29 @@ const CONTROL_TIMEOUT_MS = 20_000;
 let nextId = 0;
 const running = new Set<string>();
 
+const CLI_AGENTS = new Set(Object.values(INCODE_DRIVES));
+
+/** Resolves an API route `<route>::<model>` for a tool-less Incode text prompt; null when targeting a CLI agent. */
+function directApiModel(input: TextPromptInput): string | null {
+  if (input.research) return null;
+  const raw = input.model?.trim().replace(/^incode:/, "") ?? "";
+  if (raw) {
+    const route = routeOf(raw);
+    if (route && !CLI_AGENTS.has(route)) return raw;
+    return null;
+  }
+  const on = incodeRunsOn("incode", activeModel());
+  if (on && !on.cli) {
+    return apiLevelModel(on.route, "background", on.picked) || on.picked || null;
+  }
+  return null;
+}
+
 export async function runIncodeTextPrompt(input: TextPromptInput): Promise<string> {
+  const apiModel = directApiModel(input);
+  if (apiModel) {
+    return runApiTextPrompt({ ...input, model: apiModel });
+  }
   const [{ path }, home] = await Promise.all([resolveIncodeBinary(), homeDir()]);
   const cwd = expandIncodeCwd(input.cwd, home);
   const childId = `watchman-incode-text-${++nextId}`;

@@ -41,6 +41,7 @@ import {
   type SubagentLimit,
 } from "../model/subagentLimit";
 import { Group, Row, Segmented, Select, SettingsTabs, Toggle } from "./settingsControls";
+import { AgentTokenLimitsSettings } from "./AgentTokenLimitsSettings";
 import { OrchestratorRoles } from "./OrchestratorRolesSettings";
 import { ModelTableSettings } from "./ModelTableSettings";
 import { AgentModelsSettings } from "./AgentModelsSettings";
@@ -86,6 +87,20 @@ export function AgentsPage() {
               <AgentFlowSettings />
             </>
           ),
+        },
+        {
+          id: "limits",
+          label: "Tokens & limits",
+          description: "Reply token sliders (30K to Unlimited), context window, unfolded code turns, and tool steps per turn.",
+          settingIds: [
+            "incode-max-tokens",
+            "incode-sub-max-tokens",
+            "incode-context-window",
+            "incode-max-steps",
+            "incode-keep-tool-turns",
+            "incode-cli-fold",
+          ],
+          content: <AgentTokenLimitsSettings />,
         },
         {
           id: "subagents",
@@ -280,7 +295,7 @@ function SubagentLimitSetting() {
             value={String(state.limit.value)}
             options={options.map((value) => ({
               value: String(value),
-              label: value === state.limit.fallback ? `${value} (default)` : String(value),
+              label: String(value),
             }))}
             onChange={(value) => change(Number(value))}
           />

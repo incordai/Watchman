@@ -110,7 +110,7 @@ it("shows no model picker, only where the model is set", async () => {
   await probeHarnessAvailability({ force: true });
   await open(jobs("claude", "sonnet-5"));
   expect(container.querySelector('button[aria-haspopup="menu"]')).toBeNull();
-  expect(container.textContent).toContain("Settings › Agents › Job models");
+  expect(container.textContent).toContain("Settings › Agents › Background");
   expect(isHarnessAvailable("local"), "the probe asked the engine about its model").toBe(true);
 });
 

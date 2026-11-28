@@ -161,7 +161,7 @@ export function UsageFooter({
   ];
   const usage = viaIncode ? (
     <>
-      <IncodeUsageChip clis={incodeClis} credits={credits} apiCredits={apiCredits} now={now} />
+      <IncodeUsageChip clis={incodeClis} credits={credits} apiCredits={apiCredits} activeModel={session?.model} now={now} />
       <RefreshUsageButton
         refreshing={refreshing}
         onRefresh={() => {

@@ -229,11 +229,25 @@ export class JsonRpcClient {
       if (!pending) return;
       this.pending.delete(key);
       if (msg.error) {
-        pending.reject(
-          new Error(
-            msg.error.message || `${this.label} error ${msg.error.code ?? ""}`,
-          ),
-        );
+        const base =
+          msg.error.message || `${this.label} error ${msg.error.code ?? ""}`;
+        const rawData = msg.error.data;
+        const data =
+          typeof rawData === "string"
+            ? rawData.trim()
+            : rawData &&
+                typeof rawData === "object" &&
+                "message" in rawData &&
+                typeof (rawData as { message?: unknown }).message === "string"
+              ? (rawData as { message: string }).message.trim()
+              : "";
+        const detail =
+          data && !base.toLowerCase().includes(data.toLowerCase())
+            ? /^(internal error|invalid request)$/i.test(base.trim())
+              ? data
+              : `${base}: ${data}`
+            : base;
+        pending.reject(new Error(detail));
         return;
       }
       pending.resolve(msg.result);

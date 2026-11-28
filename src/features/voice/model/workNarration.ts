@@ -5,7 +5,7 @@
 
 import { backgroundModelSettings } from "../../../integrations/harness/core/backgroundEffort";
 import { runHarnessTextPrompt } from "../../../integrations/harness/core/registry";
-import { pickTextHarness } from "../../../integrations/harness/core/textHarness";
+import { pickBackgroundText } from "../../../integrations/harness/core/textHarness";
 import type { HarnessEvent } from "../../../integrations/harness/core/types";
 import type { HarnessId } from "../../sessions/model/session";
 import { momentOfFinishedTool, phaseOfTool, type WorkMoment, type WorkPhase } from "./agentActivity";
@@ -194,12 +194,13 @@ export type WorkNarratorDeps = {
 
 async function defaultSummarize(prompt: string, context: NarrationTurnContext): Promise<string> {
   if (!context.harness || !context.cwd) return "";
-  const harness = pickTextHarness(context.harness);
-  if (!harness) return "";
+  const target = pickBackgroundText(context.harness);
+  if (!target) return "";
   return runHarnessTextPrompt({
-    harness,
+    harness: target.harness,
     cwd: context.cwd,
-    modelSettings: backgroundModelSettings(harness),
+    model: target.model,
+    modelSettings: target.modelSettings ?? backgroundModelSettings(target.harness),
     prompt,
     intent: "plan",
     timeoutMs: NARRATION_TIMEOUT_MS,

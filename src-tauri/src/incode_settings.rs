@@ -282,6 +282,111 @@ pub(crate) fn incode_api_fallback_set(entries: Vec<String>) -> Result<(), String
     write_settings(&path, &next)
 }
 
+/// Standing AI token, context and turn limits stored in Incode's `admin.json` (`0` = Unlimited).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct IncodeTokenLimits {
+    pub max_tokens: u64,
+    pub sub_max_tokens: u64,
+    pub context_window: u64,
+    pub max_steps: usize,
+    pub keep_tool_turns: usize,
+    pub cli_fold_at_percent: u64,
+}
+
+impl Default for IncodeTokenLimits {
+    fn default() -> Self {
+        Self {
+            max_tokens: 50_000,
+            sub_max_tokens: 50_000,
+            context_window: 200_000,
+            max_steps: 80,
+            keep_tool_turns: 3,
+            cli_fold_at_percent: 75,
+        }
+    }
+}
+
+/// Read `IncodeTokenLimits` from `settings`, falling back to [`IncodeTokenLimits::default`]. Pure.
+pub(crate) fn parse_token_limits(settings: Option<&Value>) -> IncodeTokenLimits {
+    let defaults = IncodeTokenLimits::default();
+    let Some(obj) = settings.and_then(Value::as_object) else {
+        return defaults;
+    };
+    let first_model = obj
+        .get("api_models")
+        .and_then(Value::as_array)
+        .and_then(|m| m.first());
+    let u64_of = |key: &str, fallback: u64| -> u64 {
+        obj.get(key)
+            .and_then(Value::as_u64)
+            .or_else(|| first_model.and_then(|m| m.get(key)).and_then(Value::as_u64))
+            .unwrap_or(fallback)
+    };
+    let usize_of = |key: &str, fallback: usize| -> usize {
+        u64_of(key, fallback as u64) as usize
+    };
+    let max_tokens = u64_of("max_tokens", defaults.max_tokens);
+    IncodeTokenLimits {
+        max_tokens,
+        sub_max_tokens: u64_of("sub_max_tokens", max_tokens),
+        context_window: u64_of("context_window", defaults.context_window),
+        max_steps: usize_of("max_steps", defaults.max_steps),
+        keep_tool_turns: usize_of("keep_tool_turns", defaults.keep_tool_turns),
+        cli_fold_at_percent: obj
+            .get("cli_fold_at_percent")
+            .and_then(Value::as_u64)
+            .unwrap_or(defaults.cli_fold_at_percent),
+    }
+}
+
+/// `settings` with `limits` written both at top-level and across `api_models[*]` so every Incode API route and CLI fold
+/// honors the slider choices (`0` = Unlimited). Pure.
+pub(crate) fn with_token_limits(settings: Option<Value>, limits: IncodeTokenLimits) -> Result<Value, String> {
+    if limits.cli_fold_at_percent > 100 {
+        return Err("CLI fold percentage must be between 0 and 100".into());
+    }
+    let mut settings = match settings {
+        None => Value::Object(Map::new()),
+        Some(v @ Value::Object(_)) => v,
+        Some(_) => return Err("Incode's settings file is not a JSON object".into()),
+    };
+    settings["max_tokens"] = serde_json::json!(limits.max_tokens);
+    settings["sub_max_tokens"] = serde_json::json!(limits.sub_max_tokens);
+    settings["context_window"] = serde_json::json!(limits.context_window);
+    settings["max_steps"] = serde_json::json!(limits.max_steps);
+    settings["keep_tool_turns"] = serde_json::json!(limits.keep_tool_turns);
+    settings["cli_fold_at_percent"] = serde_json::json!(limits.cli_fold_at_percent);
+    if let Some(models) = settings.get_mut("api_models").and_then(Value::as_array_mut) {
+        for entry in models.iter_mut().filter_map(Value::as_object_mut) {
+            entry.insert("max_tokens".into(), serde_json::json!(limits.max_tokens));
+            entry.insert("sub_max_tokens".into(), serde_json::json!(limits.sub_max_tokens));
+            entry.insert("context_window".into(), serde_json::json!(limits.context_window));
+            entry.insert("max_steps".into(), serde_json::json!(limits.max_steps));
+            entry.insert("keep_tool_turns".into(), serde_json::json!(limits.keep_tool_turns));
+        }
+    }
+    Ok(settings)
+}
+
+/// Read Incode's AI token, context and turn limits (`admin.json`), for Settings › Agents.
+#[tauri::command]
+pub(crate) fn incode_token_limits() -> Result<IncodeTokenLimits, String> {
+    let Some(path) = admin_path() else {
+        return Ok(IncodeTokenLimits::default());
+    };
+    Ok(parse_token_limits(read_settings(&path)?.as_ref()))
+}
+
+/// Save Incode's AI token, context and turn limits (`admin.json`), for Settings › Agents.
+#[tauri::command]
+pub(crate) fn incode_token_limits_set(limits: IncodeTokenLimits) -> Result<IncodeTokenLimits, String> {
+    let path = admin_path().ok_or("No home folder for Incode's settings")?;
+    let next = with_token_limits(read_settings(&path)?, limits)?;
+    write_settings(&path, &next)?;
+    Ok(limits)
+}
+
 /// Add an API service (`with_service`); its key field then shows in Settings › Providers.
 #[tauri::command]
 pub(crate) fn incode_api_service_add(service: Value) -> Result<(), String> {
@@ -415,5 +520,24 @@ mod tests {
         assert_eq!(with_defaults(full, &defaults()).unwrap(), None);
         assert!(with_defaults(Some(json!([1, 2])), &defaults()).is_err());
         assert!(with_defaults(Some(json!({"api_models": "x"})), &defaults()).is_err());
+    }
+
+    #[test]
+    fn token_limits_round_trip_with_unlimited_zero_values() {
+        let seed = json!({"api_models": [{"name": "router", "model": "m"}]});
+        let limits = IncodeTokenLimits {
+            max_tokens: 0,
+            sub_max_tokens: 100_000,
+            context_window: 0,
+            max_steps: 0,
+            keep_tool_turns: 0,
+            cli_fold_at_percent: 0,
+        };
+        let saved = with_token_limits(Some(seed), limits).unwrap();
+        assert_eq!(parse_token_limits(Some(&saved)), limits);
+        assert_eq!(saved["api_models"][0]["max_tokens"], 0);
+        assert_eq!(saved["api_models"][0]["sub_max_tokens"], 100_000);
+        assert_eq!(saved["api_models"][0]["max_steps"], 0);
+        assert_eq!(saved["api_models"][0]["keep_tool_turns"], 0);
     }
 }

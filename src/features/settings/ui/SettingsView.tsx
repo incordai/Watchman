@@ -13,6 +13,7 @@ import {
   type SessionCaptureSettings,
 } from "../../sessions/data/sessionCaptureSettings";
 import { AgentsPage } from "./AgentsSettings";
+import { DesignModelsSettings } from "./DesignModelsSettings";
 import { ServicesPage } from "./ServicesPage";
 import { DnaPage } from "../../dna/ui/DnaPage";
 import { ProjectSitesPage } from "./ProjectSitesPage";
@@ -530,6 +531,7 @@ export function SettingsView({
                   recents={recents}
                 />
               ) : null}
+              {section === "design" ? <DesignModelsSettings /> : null}
               {section === "research" ? <ResearchSettingsPage /> : null}
               {section === "voice" ? <VoicePage /> : null}
               {section === "local-models" ? <LocalModelsSettings /> : null}

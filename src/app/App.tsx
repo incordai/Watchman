@@ -4203,6 +4203,7 @@ function Workspace({
                   onClose={onLeaveDesign}
                   onToggleSidebar={onToggleSidebar}
                   onOpenProvidersSettings={() => openSettings("providers")}
+                  onOpenDesignSettings={() => openSettings("design")}
                   titleActions={{
                     onOpenNotes: notesEnabled ? onOpenNotes : undefined,
                     onOpenBrowser: whereItWorks("workspace:browser", openBrowserDialog),

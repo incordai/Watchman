@@ -64,11 +64,47 @@ const API_SERVICE_MARKS: readonly (readonly [route: string, mark: string])[] = [
   ["openrouter", apiOpenrouter],
 ];
 
-/** The service route an `api` model id names (`api:zai::glm-5.3` is `zai`); "" for none. Pure. */
+/** The service route an `api` or `incode` model id names (`api:zai::glm-5.3` or `incode:zai::glm-5.3` is `zai`); "" for none. Pure. */
 export function apiRouteOf(model: string | undefined): string {
-  const value = (model ?? "").replace(/^api:/, "");
+  const value = (model ?? "").replace(/^(?:api|incode):/, "");
   const at = value.indexOf("::");
   return at > 0 ? value.slice(0, at).toLowerCase() : "";
+}
+
+/** Distinct icon for any API provider route or CLI driven by Incode (Anthropic, Z.ai, OpenRouter, Atlas Cloud, fal, Runware, Manthan). */
+export function ApiCompanyIcon({ route, className = "size-3.5" }: { route: string; className?: string }) {
+  const r = route.toLowerCase();
+  if (r.startsWith("anthropic") || r === "claude-code" || r === "claude") {
+    return <HarnessIcon harness="claude" className={className} />;
+  }
+  if (r === "codex") return <HarnessIcon harness="codex" className={className} />;
+  if (r === "antigravity" || r === "agy") return <HarnessIcon harness="antigravity" className={className} />;
+  if (r.startsWith("incord") || r.startsWith("manthan")) {
+    return <HarnessIcon harness="local" className={className} />;
+  }
+  if (r.startsWith("atlas")) {
+    return (
+      <MonoIcon className={className} harness="api" viewBox="0 0 24 24">
+        <path d="M12 2L3 20h3.6l1.9-4h7l1.9 4H21L12 2zm0 6.2L14.2 13h-4.4L12 8.2z" />
+      </MonoIcon>
+    );
+  }
+  if (r.startsWith("fal")) {
+    return (
+      <MonoIcon className={className} harness="api" viewBox="0 0 24 24">
+        <path d="M13 2L4.5 13.5h6L9.5 22 19.5 10.5h-6L13 2z" />
+      </MonoIcon>
+    );
+  }
+  if (r.startsWith("runware")) {
+    return (
+      <MonoIcon className={className} harness="api" viewBox="0 0 24 24">
+        <path d="M4 5h9.5a5 5 0 0 1 2.2 9.5L20 20h-4.2l-3.8-5H8v5H4V5zm4 3.5v3.2h5.1a1.6 1.6 0 0 0 0-3.2H8z" />
+      </MonoIcon>
+    );
+  }
+  const mark = API_SERVICE_MARKS.find(([prefix]) => r.startsWith(prefix))?.[1] ?? api;
+  return <MaskIcon mark={mark} harness="api" className={className} />;
 }
 
 /** A one-colour mark drawn through a mask, so it follows the text colour in light and dark. */
@@ -129,6 +165,9 @@ export function HarnessIcon({
   if (harness === "api") {
     const route = apiRouteOf(model);
     if (route.startsWith("anthropic")) return <HarnessIcon harness="claude" className={className} />;
+    if (route.startsWith("atlas") || route.startsWith("fal") || route.startsWith("runware")) {
+      return <ApiCompanyIcon route={route} className={className} />;
+    }
     const mark = API_SERVICE_MARKS.find(([prefix]) => route.startsWith(prefix))?.[1] ?? api;
     return <MaskIcon mark={mark} harness={harness} className={className} />;
   }

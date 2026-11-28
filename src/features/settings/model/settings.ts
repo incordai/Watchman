@@ -52,6 +52,7 @@ export type SettingsSectionId =
   | "permissions"
   | "agents"
   | "chat"
+  | "design"
   | "research"
   | "voice"
   | "local-models"
@@ -199,6 +200,17 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     // How the phone's own transcript and composer behave; format on save is
     // in PHONE_HIDDEN_SETTINGS.
     phone: true,
+  },
+  {
+    id: "design",
+    group: "agents",
+    label: "Design",
+    description:
+      "Separate Studio model lists and defaults for Image, Video, 3D, Audio, and the Design prompt director.",
+    keywords:
+      "design studio models image video 3d audio mascot fal atlas runware flux kling veo trellis minimax auto-direct",
+    // Studio model lists live in the desktop Design window's own configuration.
+    phone: false,
   },
   {
     id: "research",
@@ -538,6 +550,96 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     section: "agents",
     label: "Agent questions as popup cards",
     keywords: "question ask popup card multiple choice options answer",
+  },
+  {
+    id: "incode-max-tokens",
+    section: "agents",
+    label: "Reply token limit",
+    keywords: "incode max_tokens reply output tokens 30k 50k 100k unlimited slider code",
+  },
+  {
+    id: "incode-sub-max-tokens",
+    section: "agents",
+    label: "Sub-agent reply token limit",
+    keywords: "incode sub_max_tokens sub-agent subagent output tokens 30k 50k 100k unlimited slider",
+  },
+  {
+    id: "incode-context-window",
+    section: "agents",
+    label: "Auto-compact context window",
+    keywords: "incode context_window compact context tokens 128k 200k 500k 1m unlimited",
+  },
+  {
+    id: "incode-max-steps",
+    section: "agents",
+    label: "Tool steps per turn",
+    keywords: "incode max_steps tool calls rounds per turn 40 80 150 300 unlimited",
+  },
+  {
+    id: "incode-keep-tool-turns",
+    section: "agents",
+    label: "Unfolded code-read turns",
+    keywords: "incode keep_tool_turns fold tool outputs full file read code turns unlimited",
+  },
+  {
+    id: "incode-cli-fold",
+    section: "agents",
+    label: "CLI context fold threshold",
+    keywords: "incode cli_fold_at_percent cli context fold percent unlimited",
+  },
+  {
+    id: "design-assistant-model",
+    section: "design",
+    label: "Design chat & prompt director",
+    keywords: "design studio chat planner auto-direct director llm model",
+  },
+  {
+    id: "design-image-default",
+    section: "design",
+    label: "Default image model",
+    keywords: "design studio default image mascot character edit model flux recraft seedream",
+  },
+  {
+    id: "design-image-models",
+    section: "design",
+    label: "Enabled image models",
+    keywords: "design studio image models enable toggle list fal atlas runware",
+  },
+  {
+    id: "design-video-default",
+    section: "design",
+    label: "Default video model",
+    keywords: "design studio default video cinematic marketing viral model kling veo wan",
+  },
+  {
+    id: "design-video-models",
+    section: "design",
+    label: "Enabled video models",
+    keywords: "design studio video models enable toggle list",
+  },
+  {
+    id: "design-3d-default",
+    section: "design",
+    label: "Default 3D model",
+    keywords: "design studio default 3d glb mesh model trellis hunyuan",
+  },
+  {
+    id: "design-audio-default",
+    section: "design",
+    label: "Default audio model",
+    keywords: "design studio default audio music song voiceover model",
+  },
+  {
+    id: "design-other-models",
+    section: "design",
+    label: "Enabled 3D & audio models",
+    keywords: "design studio 3d audio models enable toggle list",
+  },
+  {
+    id: "design-custom-model",
+    section: "design",
+    label: "Add custom studio model",
+    keywords: "design studio custom model id add fal atlas runware",
   },
   // The orchestrator's roles (`ui/OrchestratorRolesSettings.tsx`): for each agent that can lead, which agent, model and
   // effort plans, builds and reads code.
@@ -1272,7 +1374,7 @@ export function saveFileTabMode(value: FileTabMode) {
   }
 }
 
-export const TAB_ANIMATIONS_ENABLED_DEFAULT = false;
+export const TAB_ANIMATIONS_ENABLED_DEFAULT = true;
 
 export function loadTabAnimationsEnabled(): boolean {
   return readFlag(TAB_ANIMATIONS_ENABLED_KEY) ?? TAB_ANIMATIONS_ENABLED_DEFAULT;
@@ -1717,7 +1819,7 @@ export function saveFormatOnSave(value: boolean) {
 const AUTOSAVE_KEY = "watchman.autosave";
 const AUTOSAVE_CHANGE_EVENT = "watchman:autosave-change";
 
-export const AUTOSAVE_DEFAULT = false;
+export const AUTOSAVE_DEFAULT = true;
 
 export function loadAutosave(): boolean {
   return readFlag(AUTOSAVE_KEY) ?? AUTOSAVE_DEFAULT;
