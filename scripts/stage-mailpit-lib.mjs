@@ -24,7 +24,7 @@
 import { createHash } from 'node:crypto'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { targetOf, unpack } from './stage-web-reader-lib.mjs'
+import { fetchBytes, targetOf, unpack } from './stage-web-reader-lib.mjs'
 
 export const MAILPIT_TAG = 'v1.33.1'
 
@@ -63,17 +63,17 @@ export function mailpitUrl(releaseUrl, asset) {
  * The pinned Mailpit for `triple`, checked and put at `outFile`. Nothing is written to `outFile` unless the archive matched its
  * recorded SHA-256 and held the program. `workDir` is a folder to download and unpack in. Returns what was staged.
  */
-export async function stageMailpit({ releaseUrl, triple, outFile, workDir, fetchImpl = globalThis.fetch }) {
+export async function stageMailpit({ releaseUrl, triple, outFile, workDir, fetchImpl = globalThis.fetch, retryDelayMs = 500 }) {
   const asset = mailpitAssetFor(triple)
   const { exe } = targetOf(triple)
-  const response = await fetchImpl(mailpitUrl(releaseUrl, asset), {
+  const archive = await fetchBytes(fetchImpl, mailpitUrl(releaseUrl, asset), {
+    cap: MAX_ARCHIVE_BYTES,
+    timeoutMs: DOWNLOAD_TIMEOUT_MS,
     headers: { 'user-agent': 'watchman-build', accept: 'application/octet-stream' },
-    signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
-    redirect: 'follow',
+    label: `${asset} of ${MAILPIT_TAG}`,
+    sizeLabel: asset,
+    retryDelayMs,
   })
-  if (!response.ok) throw new Error(`${asset} of ${MAILPIT_TAG} answered ${response.status}`)
-  const archive = Buffer.from(await response.arrayBuffer())
-  if (archive.length > MAX_ARCHIVE_BYTES) throw new Error(`${asset} is over ${MAX_ARCHIVE_BYTES} bytes; refused`)
   const expected = MAILPIT_ASSETS[asset]
   const got = createHash('sha256').update(archive).digest('hex')
   if (got !== expected) throw new Error(`${asset} of ${MAILPIT_TAG} does not match its recorded SHA-256 (expected ${expected}, got ${got}); nothing was unpacked`)

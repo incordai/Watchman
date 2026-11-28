@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
-import { assetFor, expectedSha256, pickRelease, releaseRecord, reusable, stageFromRelease, targetOf } from './stage-web-reader-lib.mjs'
+import { assetFor, expectedSha256, fetchBytes, pickRelease, releaseRecord, reusable, stageFromRelease, targetOf } from './stage-web-reader-lib.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const settings = JSON.parse(readFileSync(join(root, 'src-tauri', 'memory-engine.json'), 'utf8')).tools.inbrowse
@@ -187,7 +187,7 @@ test('a release that is not there, or that has no file for the target, fails the
   const dir = mkdtempSync(join(tmpdir(), 'stage-web-reader-test-'))
   const release = await releaseOn('v0.4.0', { 'inbrowse-x86_64-linux.tar.gz': Buffer.from('x') })
   try {
-    const stage = (source, triple) => stageFromRelease({ source, triple, outFile: join(dir, 'web-reader'), workDir: join(dir, 'work') })
+    const stage = (source, triple) => stageFromRelease({ source, triple, outFile: join(dir, 'web-reader'), workDir: join(dir, 'work'), retryDelayMs: 0 })
     await assert.rejects(stage({ ...release.source, bundled_tag: 'v9.9.9' }, 'x86_64-unknown-linux-gnu'), /v9\.9\.9 is not in the release list/)
     await assert.rejects(stage(release.source, 'aarch64-unknown-linux-gnu'), /has no inbrowse-aarch64-linux\.tar\.gz/)
     await assert.rejects(stage({ ...release.source, bundled_tag: '' }, 'x86_64-unknown-linux-gnu'), /pin no release/)
@@ -197,4 +197,34 @@ test('a release that is not there, or that has no file for the target, fails the
     release.close()
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('fetchBytes retries mid-stream terminated resets and 5xx responses, but never 404 or oversized files', async () => {
+  let streamCalls = 0
+  const got = await fetchBytes(
+    async () => {
+      streamCalls++
+      if (streamCalls === 1) return { ok: true, status: 200, arrayBuffer: async () => { throw new TypeError('terminated') } }
+      if (streamCalls === 2) return { ok: false, status: 502 }
+      return { ok: true, status: 200, arrayBuffer: async () => new Uint8Array(Buffer.from('ok')).buffer }
+    },
+    'https://files.example/inbrowse.tar.gz',
+    { cap: 1024, timeoutMs: 1000, headers: {}, retryDelayMs: 0 },
+  )
+  assert.equal(got.toString('utf8'), 'ok')
+  assert.equal(streamCalls, 3)
+
+  let notFoundCalls = 0
+  await assert.rejects(
+    fetchBytes(
+      async () => {
+        notFoundCalls++
+        return { ok: false, status: 404 }
+      },
+      'https://files.example/missing.tar.gz',
+      { cap: 1024, timeoutMs: 1000, headers: {}, retryDelayMs: 0 },
+    ),
+    /answered 404/,
+  )
+  assert.equal(notFoundCalls, 1)
 })

@@ -78,12 +78,41 @@ export function assetUrl(release, name) {
   return protocol === 'https:' || (protocol === 'http:' && local) ? url : undefined
 }
 
-async function fetchBytes(fetchImpl, url, { cap, timeoutMs, headers }) {
-  const response = await fetchImpl(url, { headers, signal: AbortSignal.timeout(timeoutMs), redirect: 'follow' })
-  if (!response.ok) throw new Error(`${url} answered ${response.status}`)
-  const bytes = Buffer.from(await response.arrayBuffer())
-  if (bytes.length > cap) throw new Error(`${url} is over ${cap} bytes; refused`)
-  return bytes
+class NonRetryableFetchError extends Error {}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+const retryableStatus = (status) => status === 408 || status === 429 || status >= 500
+
+/**
+ * Download `url` with bounded size, per-attempt timeout, and retries on transient
+ * network/stream drops (such as mid-stream `terminated` resets) or 5xx/429 responses.
+ * Client errors (404, 403, …) and oversized responses fail immediately without retrying.
+ */
+export async function fetchBytes(
+  fetchImpl,
+  url,
+  { cap, timeoutMs, headers, label = url, sizeLabel = label, attempts = 4, retryDelayMs = 500 },
+) {
+  let lastError
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      const response = await fetchImpl(url, { headers, signal: AbortSignal.timeout(timeoutMs), redirect: 'follow' })
+      if (!response.ok) {
+        const message = `${label} answered ${response.status}`
+        if (!retryableStatus(response.status)) throw new NonRetryableFetchError(message)
+        throw new Error(message)
+      }
+      const bytes = Buffer.from(await response.arrayBuffer())
+      if (bytes.length > cap) throw new NonRetryableFetchError(`${sizeLabel} is over ${cap} bytes; refused`)
+      return bytes
+    } catch (error) {
+      if (error instanceof NonRetryableFetchError) throw new Error(error.message)
+      lastError = error
+      if (attempt < attempts && retryDelayMs > 0) await sleep(retryDelayMs * attempt)
+    }
+  }
+  throw lastError
 }
 
 /**
@@ -111,7 +140,7 @@ export function unpack(dir, archive) {
  * folder to download and unpack in. Returns what was staged. Nothing is written to
  * `outFile` unless the archive matched its published SHA-256 and held the program.
  */
-export async function stageFromRelease({ source, triple, outFile, workDir, fetchImpl = globalThis.fetch, token }) {
+export async function stageFromRelease({ source, triple, outFile, workDir, fetchImpl = globalThis.fetch, token, retryDelayMs = 500 }) {
   const tag = source.bundled_tag
   if (!tag) throw new Error('the settings pin no release (tools.inbrowse.bundled_tag)')
   if (!source.releases_url) throw new Error('the settings name no release list (tools.inbrowse.releases_url)')
@@ -120,17 +149,17 @@ export async function stageFromRelease({ source, triple, outFile, workDir, fetch
 
   // The token only lifts GitHub's rate limit for the list; it never goes to the file hosts.
   const listHeaders = { 'user-agent': 'watchman-build', accept: 'application/vnd.github+json', ...(token ? { authorization: `Bearer ${token}` } : {}) }
-  const listing = await fetchBytes(fetchImpl, source.releases_url, { cap: MAX_RELEASE_LIST_BYTES, timeoutMs: LIST_TIMEOUT_MS, headers: listHeaders })
+  const listing = await fetchBytes(fetchImpl, source.releases_url, { cap: MAX_RELEASE_LIST_BYTES, timeoutMs: LIST_TIMEOUT_MS, headers: listHeaders, retryDelayMs })
   const release = pickRelease(JSON.parse(listing.toString('utf8')), tag)
 
   const archiveUrl = assetUrl(release, asset)
   if (!archiveUrl) throw new Error(`release ${tag} has no ${asset} at an https address`)
   const sumsUrl = source.checksums_file ? assetUrl(release, source.checksums_file) : undefined
   const fileHeaders = { 'user-agent': 'watchman-build', accept: 'application/octet-stream' }
-  const sums = sumsUrl ? (await fetchBytes(fetchImpl, sumsUrl, { cap: 1 << 20, timeoutMs: LIST_TIMEOUT_MS, headers: fileHeaders })).toString('utf8') : undefined
+  const sums = sumsUrl ? (await fetchBytes(fetchImpl, sumsUrl, { cap: 1 << 20, timeoutMs: LIST_TIMEOUT_MS, headers: fileHeaders, retryDelayMs })).toString('utf8') : undefined
   const expected = expectedSha256(release, asset, sums)
 
-  const archive = await fetchBytes(fetchImpl, archiveUrl, { cap: MAX_ARCHIVE_BYTES, timeoutMs: DOWNLOAD_TIMEOUT_MS, headers: fileHeaders })
+  const archive = await fetchBytes(fetchImpl, archiveUrl, { cap: MAX_ARCHIVE_BYTES, timeoutMs: DOWNLOAD_TIMEOUT_MS, headers: fileHeaders, retryDelayMs })
   const got = createHash('sha256').update(archive).digest('hex')
   if (got !== expected) throw new Error(`${asset} of release ${tag} does not match its published SHA-256 (expected ${expected}, got ${got}); nothing was unpacked`)
 

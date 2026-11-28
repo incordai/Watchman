@@ -56,3 +56,22 @@ test('a staged copy is reused only when its record names the pinned tag', () => 
   assert.equal(securityToolReusable('trivy', 'v0.70.0 abc'), false)
   assert.equal(securityToolReusable('trivy', ''), false)
 })
+
+test('retries transient stream drops before checking checksum', async () => {
+  const work = mkdtempSync(join(tmpdir(), 'sec-tools-retry-'))
+  try {
+    let calls = 0
+    const fetchImpl = async () => {
+      calls++
+      if (calls < 3) return { ok: true, status: 200, arrayBuffer: async () => { throw new TypeError('terminated') } }
+      return { ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode('wrong bytes').buffer }
+    }
+    await assert.rejects(
+      stageSecurityTool({ tool: 'gitleaks', triple: 'x86_64-pc-windows-msvc', outFile: join(work, 'gitleaks.exe'), workDir: join(work, 'w'), fetchImpl, retryDelayMs: 0 }),
+      /does not match its recorded SHA-256/,
+    )
+    assert.equal(calls, 3)
+  } finally {
+    rmSync(work, { recursive: true, force: true })
+  }
+})

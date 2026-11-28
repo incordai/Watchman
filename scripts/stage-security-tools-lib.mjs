@@ -14,7 +14,7 @@
 import { createHash } from 'node:crypto'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { targetOf, unpack } from './stage-web-reader-lib.mjs'
+import { fetchBytes, targetOf, unpack } from './stage-web-reader-lib.mjs'
 
 /**
  * Each tool: its release tag, where its releases are served, how a platform's asset is named, and every pinned asset's
@@ -71,18 +71,18 @@ export function securityToolUrl(tool, asset) {
  * The pinned `tool` for `triple`, checked and put at `outFile`. Nothing is written to `outFile` unless the archive matched
  * its recorded SHA-256 and held the program. `workDir` is a folder to download and unpack in. Returns what was staged.
  */
-export async function stageSecurityTool({ tool, triple, outFile, workDir, fetchImpl = globalThis.fetch }) {
+export async function stageSecurityTool({ tool, triple, outFile, workDir, fetchImpl = globalThis.fetch, retryDelayMs = 500 }) {
   const spec = SECURITY_TOOLS[tool]
   const asset = securityToolAsset(tool, triple)
   const { exe } = targetOf(triple)
-  const response = await fetchImpl(securityToolUrl(tool, asset), {
+  const archive = await fetchBytes(fetchImpl, securityToolUrl(tool, asset), {
+    cap: MAX_ARCHIVE_BYTES,
+    timeoutMs: DOWNLOAD_TIMEOUT_MS,
     headers: { 'user-agent': 'watchman-build', accept: 'application/octet-stream' },
-    signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
-    redirect: 'follow',
+    label: `${asset} of ${tool} ${spec.tag}`,
+    sizeLabel: asset,
+    retryDelayMs,
   })
-  if (!response.ok) throw new Error(`${asset} of ${tool} ${spec.tag} answered ${response.status}`)
-  const archive = Buffer.from(await response.arrayBuffer())
-  if (archive.length > MAX_ARCHIVE_BYTES) throw new Error(`${asset} is over ${MAX_ARCHIVE_BYTES} bytes; refused`)
   const expected = spec.sha256[asset]
   const got = createHash('sha256').update(archive).digest('hex')
   if (got !== expected) {

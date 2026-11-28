@@ -48,12 +48,17 @@ test('refuses an archive that does not match its recorded SHA-256 and writes not
   assert.equal(existsSync(join(dir, 'work')), false, 'nothing is unpacked before the check')
 })
 
-test('refuses a download that answers an error', async () => {
-  const fetchImpl = async () => ({ ok: false, status: 404 })
+test('refuses a download that answers an error without retrying 404', async () => {
+  let calls = 0
+  const fetchImpl = async () => {
+    calls++
+    return { ok: false, status: 404 }
+  }
   await assert.rejects(
-    stageMailpit({ releaseUrl: 'https://files.example/dl', triple: 'x86_64-pc-windows-msvc', outFile: 'x', workDir: 'y', fetchImpl }),
+    stageMailpit({ releaseUrl: 'https://files.example/dl', triple: 'x86_64-pc-windows-msvc', outFile: 'x', workDir: 'y', fetchImpl, retryDelayMs: 0 }),
     /answered 404/,
   )
+  assert.equal(calls, 1)
 })
 
 test('reuses a staged Mailpit only when its record names the pinned tag', () => {
