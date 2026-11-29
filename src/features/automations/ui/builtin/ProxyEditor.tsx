@@ -154,6 +154,141 @@ export function proxyTriggerLabel(mode: string, autoMaxSeverity: number): string
   return "Off";
 }
 
+function draftFromBrief(
+  project: string,
+  defaults: BuiltinDefaults,
+  brief: ProxyBrief | null,
+  fwd: Awaited<ReturnType<typeof fetchForwardAll>>,
+): Draft {
+  const decision = brief ? briefDecision(brief) : SAFE_DECISION;
+  return {
+    ...newDraft(defaults),
+    project,
+    about: brief?.about ?? "",
+    goals: brief?.goals ?? "",
+    synopsis: brief?.synopsis ?? "",
+    prd: brief?.prd ?? "",
+    prdAt: brief?.prdAt ?? 0,
+    roadmap: brief?.roadmap ?? [],
+    docsRead: brief?.docsRead ?? [],
+    handoff: brief?.handoff ?? false,
+    watchAgent: brief?.watchAgent ?? false,
+    approveEverything: forwardAllOn(fwd, project),
+    paused: brief?.paused === true,
+    ...decisionModel(brief?.decision ?? null, findBuiltinSetup("proxy", project)),
+    mode: decision.mode,
+    autoMaxSeverity: decision.autoMaxSeverity,
+    rules: decision.rules,
+  };
+}
+
+function useProxyDraftState(project: string | null, defaults: BuiltinDefaults) {
+  const isNew = project === null;
+  const [initial, setInitial] = useState<Draft | null>(() => (isNew ? newDraft(defaults) : null));
+  const [draft, setDraft] = useState<Draft | null>(initial);
+  const [unavailable, setUnavailable] = useState(false);
+  const [lastActiveMode, setLastActiveMode] = useState("recommend");
+
+  useEffect(() => {
+    if (project === null) return;
+    let alive = true;
+    Promise.all([fetchProxyConfig(), fetchForwardAll().catch(() => [])])
+      .then(([config, fwd]) => {
+        if (!alive) return;
+        const brief = config.briefs.find((b) => b.project === project) ?? null;
+        const start = draftFromBrief(project, defaults, brief, fwd);
+        if (start.mode !== "off") setLastActiveMode(start.mode);
+        setInitial(start);
+        setDraft(start);
+        clearError("proxy:load");
+      })
+      .catch((reason: unknown) => {
+        if (!alive) return;
+        setUnavailable(true);
+        reportUnavailable("proxy:load", "the proxy", reason);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [project]);
+
+  return { isNew, initial, setInitial, draft, setDraft, unavailable, lastActiveMode, setLastActiveMode };
+}
+
+function buildUpdatedBrief(
+  draft: Draft,
+  initial: Draft,
+  isNew: boolean,
+  fresh: ProxyConfig,
+): { brief: ProxyBrief; decision: ProxyDecision; next: ProxyConfig } {
+  const existing = fresh.briefs.find((b) => b.project === draft.project);
+  const perProject = fresh.briefs.length === 0 || proxyPerProject(fresh);
+  const changed = <K extends keyof Draft>(key: K) =>
+    isNew || JSON.stringify(draft[key]) !== JSON.stringify(initial[key]);
+  const decision = mergeDecision(
+    existing?.decision ?? null,
+    {
+      mode: draft.mode,
+      autoMaxSeverity: draft.autoMaxSeverity,
+      rules: draft.rules.map((r) => r.trim()).filter(Boolean),
+      source: "cli",
+      agent: engineAgent(draft.harness),
+      model: engineModel(draft.model),
+      effort: draft.modelSettings.effort ?? "",
+    },
+    (part) => (part === "model" ? changed("harness") || changed("model") || changed("modelSettings") : changed(part)),
+  );
+  const prdAt =
+    draft.prd !== initial.prd ? (draft.prd ? Math.floor(Date.now() / 1000) : 0) : (existing?.prdAt ?? draft.prdAt);
+  const brief: ProxyBrief = {
+    extra: existing?.extra ?? {},
+    project: draft.project,
+    about: draft.about.trim(),
+    goals: draft.goals.trim(),
+    synopsis: draft.synopsis.trim(),
+    prd: draft.prd,
+    prdAt,
+    docsRead: existing?.docsRead ?? [],
+    roadmap: draft.roadmap.map((item) => ({ ...item, title: item.title.trim() })).filter((item) => item.title !== ""),
+    handoff: draft.handoff,
+    watchAgent: draft.watchAgent,
+    paused: perProject ? draft.paused : null,
+    decision,
+  };
+  const next: ProxyConfig = {
+    ...fresh,
+    briefs: existing ? fresh.briefs.map((b) => (b.project === draft.project ? brief : b)) : [...fresh.briefs, brief],
+  };
+  return { brief, decision, next };
+}
+
+async function persistProxySave(draft: Draft, initial: Draft, isNew: boolean): Promise<Draft> {
+  const fresh: ProxyConfig = await fetchProxyConfig();
+  if (isNew && fresh.briefs.some((b) => sameProject(b.project, draft.project))) {
+    throw new Error("The proxy already watches this project.");
+  }
+  const { decision, next } = buildUpdatedBrief(draft, initial, isNew, fresh);
+  await saveProxyConfig(fresh, next);
+  if (draft.approveEverything !== initial.approveEverything) {
+    await setForwardAll(draft.approveEverything, draft.project);
+  }
+  recordBuiltinSetup({
+    kind: "proxy",
+    project: draft.project,
+    harness: draft.harness,
+    model: draft.model,
+    modelSettings: draft.modelSettings,
+    enabled: proxyOnFor(next, draft.project),
+    trigger: proxyTriggerLabel(decision.mode, decision.autoMaxSeverity),
+  });
+  return {
+    ...draft,
+    rules: decision.rules,
+    mode: decision.mode,
+    autoMaxSeverity: decision.autoMaxSeverity,
+  };
+}
+
 /**
  * The proxy set up for one project, in the automation editor's layout. A new
  * one (`project` null) is edited entirely in Watchman and reaches the engine
@@ -177,57 +312,10 @@ export function ProxyEditor({
   onRemoved: () => void;
   onCancel: () => void;
 }) {
-  const isNew = project === null;
-  const [initial, setInitial] = useState<Draft | null>(() => (isNew ? newDraft(defaults) : null));
-  const [draft, setDraft] = useState<Draft | null>(initial);
-  const [unavailable, setUnavailable] = useState(false);
+  const { isNew, initial, setInitial, draft, setDraft, unavailable, lastActiveMode, setLastActiveMode } =
+    useProxyDraftState(project, defaults);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  // The mode the switch turns back on; the engine keeps only the current one.
-  const [lastActiveMode, setLastActiveMode] = useState("recommend");
-
-  useEffect(() => {
-    if (project === null) return;
-    let alive = true;
-    Promise.all([fetchProxyConfig(), fetchForwardAll().catch(() => [])])
-      .then(([config, fwd]) => {
-        if (!alive) return;
-        const brief = config.briefs.find((b) => b.project === project) ?? null;
-        const decision = brief ? briefDecision(brief) : SAFE_DECISION;
-        const start: Draft = {
-          ...newDraft(defaults),
-          project,
-          about: brief?.about ?? "",
-          goals: brief?.goals ?? "",
-          synopsis: brief?.synopsis ?? "",
-          prd: brief?.prd ?? "",
-          prdAt: brief?.prdAt ?? 0,
-          roadmap: brief?.roadmap ?? [],
-          docsRead: brief?.docsRead ?? [],
-          handoff: brief?.handoff ?? false,
-          watchAgent: brief?.watchAgent ?? false,
-          approveEverything: forwardAllOn(fwd, project),
-          paused: brief?.paused === true,
-          ...decisionModel(brief?.decision ?? null, findBuiltinSetup("proxy", project)),
-          mode: decision.mode,
-          autoMaxSeverity: decision.autoMaxSeverity,
-          rules: decision.rules,
-        };
-        if (start.mode !== "off") setLastActiveMode(start.mode);
-        setInitial(start);
-        setDraft(start);
-        clearError("proxy:load");
-      })
-      .catch((reason: unknown) => {
-        if (!alive) return;
-        setUnavailable(true);
-        reportUnavailable("proxy:load", "the proxy", reason);
-      });
-    return () => {
-      alive = false;
-    };
-    // `defaults` only seeds fields the engine does not keep; a new project reloads.
-  }, [project]);
 
   if (unavailable && !draft) {
     return (
@@ -243,142 +331,121 @@ export function ProxyEditor({
     setMessage(null);
     setDraft({ ...draft, ...next });
   };
-  const prdTooLong = draft.prd.length > PRD_MAX_CHARS;
-  const canSave = draft.project !== "" && draft.model !== "" && !prdTooLong && (isNew || dirty);
-  // This project's proxy: its own mode on, and the project not switched off.
+  const canSave = draft.project !== "" && draft.model !== "" && draft.prd.length <= PRD_MAX_CHARS && (isNew || dirty);
   const on = draft.mode !== "off" && !draft.paused;
 
   const save = async () => {
     setSaving(true);
     setMessage(null);
     try {
-      // The engine's current copy: other projects' briefs and anything saved
-      // elsewhere since are kept, never overwritten from this screen.
-      const fresh: ProxyConfig = await fetchProxyConfig();
-      if (isNew && fresh.briefs.some((b) => sameProject(b.project, draft.project))) {
-        throw new Error("The proxy already watches this project.");
-      }
-      const existing = fresh.briefs.find((b) => b.project === draft.project);
-      // An engine with no brief yet cannot say; one that keeps a sent switch
-      // will, and one without it drops the field, which changes nothing.
-      const perProject = fresh.briefs.length === 0 || proxyPerProject(fresh);
-      const changed = <K extends keyof Draft>(key: K) =>
-        isNew || JSON.stringify(draft[key]) !== JSON.stringify(initial[key]);
-      const decision = mergeDecision(
-        existing?.decision ?? null,
-        {
-          mode: draft.mode,
-          autoMaxSeverity: draft.autoMaxSeverity,
-          rules: draft.rules.map((r) => r.trim()).filter(Boolean),
-          source: "cli",
-          agent: engineAgent(draft.harness),
-          model: engineModel(draft.model),
-          effort: draft.modelSettings.effort ?? "",
-        },
-        (part) =>
-          part === "model" ? changed("harness") || changed("model") || changed("modelSettings") : changed(part),
-      );
-      const brief: ProxyBrief = {
-        // The engine's own bookkeeping on this brief travels back untouched.
-        extra: existing?.extra ?? {},
-        project: draft.project,
-        about: draft.about.trim(),
-        goals: draft.goals.trim(),
-        synopsis: draft.synopsis.trim(),
-        prd: draft.prd,
-        prdAt:
-          draft.prd !== initial.prd
-            ? draft.prd
-              ? Math.floor(Date.now() / 1000)
-              : 0
-            : (existing?.prdAt ?? draft.prdAt),
-        // Read only: the engine keeps its own record in `extra` (`doc_reads`).
-        docsRead: existing?.docsRead ?? [],
-        roadmap: draft.roadmap
-          .map((item) => ({ ...item, title: item.title.trim() }))
-          .filter((item) => item.title !== ""),
-        handoff: draft.handoff,
-        watchAgent: draft.watchAgent,
-        paused: perProject ? draft.paused : null,
-        decision,
-      };
-      const next: ProxyConfig = {
-        ...fresh,
-        // Only this project's brief changes, and it keeps its place in the engine's list.
-        briefs: existing
-          ? fresh.briefs.map((b) => (b.project === draft.project ? brief : b))
-          : [...fresh.briefs, brief],
-      };
-      await saveProxyConfig(fresh, next);
-      if (draft.approveEverything !== initial.approveEverything) {
-        await setForwardAll(draft.approveEverything, draft.project);
-      }
-      recordBuiltinSetup({
-        kind: "proxy",
-        project: draft.project,
-        harness: draft.harness,
-        model: draft.model,
-        modelSettings: draft.modelSettings,
-        enabled: proxyOnFor(next, draft.project),
-        trigger: proxyTriggerLabel(decision.mode, decision.autoMaxSeverity),
-      });
-      const saved = {
-        ...draft,
-        rules: decision.rules,
-        mode: decision.mode,
-        autoMaxSeverity: decision.autoMaxSeverity,
-      };
+      const saved = await persistProxySave(draft, initial, isNew);
       setInitial(saved);
       setDraft(saved);
       setMessage(isNew ? "Proxy created." : "Saved.");
       clearError("proxy:save");
       onSaved(draft.project);
     } catch (reason) {
-      reportError("proxy:save", isNew ? "Couldn't create the proxy" : "Couldn't save the proxy", { say: "Your proxy settings were not saved. Try again.", details: reasonText(reason) });
+      reportError("proxy:save", isNew ? "Couldn't create the proxy" : "Couldn't save the proxy", {
+        say: "Your proxy settings were not saved. Try again.",
+        details: reasonText(reason),
+      });
     } finally {
       setSaving(false);
     }
   };
 
   const remove = async () => {
-    if (!project) return;
-    if (!window.confirm(`Stop the proxy watching “${projectLabel(project)}”?`)) return;
+    if (!project || !window.confirm(`Stop the proxy watching “${projectLabel(project)}”?`)) return;
     setSaving(true);
     setMessage(null);
     try {
       const fresh = await fetchProxyConfig();
-      await saveProxyConfig(fresh, {
-        ...fresh,
-        briefs: fresh.briefs.filter((b) => b.project !== project),
-      });
+      await saveProxyConfig(fresh, { ...fresh, briefs: fresh.briefs.filter((b) => b.project !== project) });
       if (initial.approveEverything) await setForwardAll(false, project);
       forgetBuiltinSetup("proxy", project);
       clearError("proxy:remove");
       onRemoved();
     } catch (reason) {
-      reportError("proxy:remove", "Couldn't remove the proxy from this project", { say: "The proxy is still on for this project. Try again.", details: reasonText(reason) });
+      reportError("proxy:remove", "Couldn't remove the proxy from this project", {
+        say: "The proxy is still on for this project. Try again.",
+        details: reasonText(reason),
+      });
       setSaving(false);
     }
   };
 
-  const modeHint = PROXY_MODES.find((m) => m.value === draft.mode)?.hint;
+  return (
+    <ProxyEditorView
+      isNew={isNew}
+      draft={draft}
+      on={on}
+      dirty={dirty}
+      canSave={canSave}
+      saving={saving}
+      message={message}
+      cwd={cwd}
+      recents={recents}
+      lastActiveMode={lastActiveMode}
+      onRememberMode={setLastActiveMode}
+      onPatch={patch}
+      onReset={() => setDraft(initial)}
+      onCancel={onCancel}
+      onSave={() => void save()}
+      onRemove={isNew ? undefined : () => void remove()}
+    />
+  );
+}
 
+function ProxyEditorView({
+  isNew,
+  draft,
+  on,
+  dirty,
+  canSave,
+  saving,
+  message,
+  cwd,
+  recents,
+  lastActiveMode,
+  onRememberMode,
+  onPatch,
+  onReset,
+  onCancel,
+  onSave,
+  onRemove,
+}: {
+  isNew: boolean;
+  draft: Draft;
+  on: boolean;
+  dirty: boolean;
+  canSave: boolean;
+  saving: boolean;
+  message: string | null;
+  cwd: string;
+  recents: RecentProject[];
+  lastActiveMode: string;
+  onRememberMode: (mode: string) => void;
+  onPatch: (next: Partial<Draft>) => void;
+  onReset: () => void;
+  onCancel: () => void;
+  onSave: () => void;
+  onRemove?: () => void;
+}) {
   return (
     <EditorFrame
       title="Proxy"
       enabled={on}
       enabledLabel="the proxy for this project"
       onEnabledChange={(next) => {
-        // This project only; its own mode comes on if it was off.
-        patch({ paused: !next, ...(next && draft.mode === "off" ? { mode: lastActiveMode } : {}) });
+        onPatch({ paused: !next, ...(next && draft.mode === "off" ? { mode: lastActiveMode } : {}) });
       }}
       project={draft.project}
       isNew={isNew}
       cwd={cwd}
       recents={recents}
-      onPickProject={(path) => patch({ project: path })}
+      onPickProject={(path) => onPatch({ project: path })}
       removeLabel="Remove from this project"
-      onRemove={isNew ? undefined : () => void remove()}
+      onRemove={onRemove}
       chatLabel="Chat with the proxy"
       chat={
         isNew ? undefined : (
@@ -387,215 +454,271 @@ export function ProxyEditor({
             harness={draft.harness}
             model={draft.model}
             modelSettings={draft.modelSettings}
-            onModelChange={(harness, model) => patch({ harness, model })}
-            onModelSettingsChange={(modelSettings) => patch({ modelSettings })}
+            onModelChange={(harness, model) => onPatch({ harness, model })}
+            onModelSettingsChange={(modelSettings) => onPatch({ modelSettings })}
           />
         )
       }
       actions={
-        <>
-          <SaveNote message={message} />
-          {isNew ? (
-            <button type="button" className={ACTION_OUTLINE} onClick={onCancel}>
-              Cancel
-            </button>
-          ) : dirty ? (
-            <button type="button" className={ACTION_OUTLINE} onClick={() => setDraft(initial)}>
-              Reset
-            </button>
-          ) : null}
-          <button
-            type="button"
-            className={ACTION_FILLED}
-            disabled={!canSave || saving}
-            onClick={() => void save()}
-          >
-            {saving ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
-            {isNew ? "Create" : "Save"}
-          </button>
-        </>
+        <ProxyHeaderActions
+          isNew={isNew}
+          dirty={dirty}
+          canSave={canSave}
+          saving={saving}
+          message={message}
+          onCancel={onCancel}
+          onReset={onReset}
+          onSave={onSave}
+        />
       }
     >
-      <section>
-        <SectionTitle>Triggers</SectionTitle>
-        <div className="mt-3 rounded-md border border-content/10">
-          <ul className="px-3 py-1.5">
-            <li>
-              <TriggerLine icon={<Inbox className="size-3.5" strokeWidth={1.75} />}>
-                <span>When an agent asks for a decision</span>
-                <Pill
-                  label="Decision mode"
-                  value={draft.mode}
-                  options={PROXY_MODES}
-                  onChange={(mode) => {
-                    if (mode !== "off") setLastActiveMode(mode);
-                    patch({ mode });
-                  }}
-                />
-                <span className="text-content/35">{modeHint}</span>
-              </TriggerLine>
-            </li>
-            <li>
-              <TriggerLine icon={<Gauge className="size-3.5" strokeWidth={1.75} />}>
-                <span>{draft.mode === "decide" ? "Acts up to severity" : "Would act up to severity"}</span>
-                <Pill
-                  label="Severity ceiling"
-                  value={String(draft.autoMaxSeverity)}
-                  options={SEVERITY_OPTIONS}
-                  disabled={!on}
-                  onChange={(value) => patch({ autoMaxSeverity: Number(value) })}
-                />
-                <span className="text-content/35">
-                  {!on
-                    ? "turn the proxy on to use it"
-                    : draft.mode === "decide"
-                      ? "anything more severe, and every PIN-gated item, comes to you"
-                      : "not in force: in Recommend every decision still comes to you"}
-                </span>
-              </TriggerLine>
-            </li>
-            <li>
-              <TriggerLine icon={<Lock className="size-3.5" strokeWidth={1.75} />}>
-                <span className="min-w-0 flex-1">
-                  Every tool call in this project goes to the proxy
-                  <span className="text-content/35"> instead of the terminal prompt</span>
-                </span>
-                <ToggleSwitch
-                  label="Approve everything in this project"
-                  on={draft.approveEverything}
-                  disabled={draft.project === ""}
-                  onChange={(approveEverything) => patch({ approveEverything })}
-                  compact
-                />
-              </TriggerLine>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <section>
-        <SectionTitle>Instructions</SectionTitle>
-        <div className="mt-3 divide-y divide-content/8 rounded-md border border-content/10">
-          {PROXY_GUIDELINES.map((guideline) => (
-            <GuidelineBlock key={guideline.source} guideline={guideline} />
-          ))}
-        </div>
-        <div className="relative mt-3 rounded-md border border-content/10 bg-content/3 backdrop-blur-sm has-focus:border-content/20">
-          <label className="block pt-2.5">
-            <span className="block px-3 text-[11px] text-content/45">About this project</span>
-            <textarea
-              value={draft.about}
-              rows={2}
-              onChange={(event) => patch({ about: event.target.value })}
-              placeholder="e.g. Hindi news portal, Next.js + Postgres"
-              className={PROMPT_FIELD}
-            />
-          </label>
-          <label className="block border-t border-content/8 pt-2.5">
-            <span className="block px-3 text-[11px] text-content/45">Goals: what the proxy protects</span>
-            <textarea
-              value={draft.goals}
-              rows={2}
-              onChange={(event) => patch({ goals: event.target.value })}
-              placeholder="e.g. ship fast, never break prod, no new dependencies"
-              className={PROMPT_FIELD}
-            />
-          </label>
-          <div className="border-t border-content/8 px-3 pt-2.5 pb-2">
-            <span className="block text-[11px] text-content/45">
-              Standing rules: added to every decision in this project
-            </span>
-            {draft.rules.length > 0 ? (
-              <ul className="mt-1 space-y-0.5">
-                {draft.rules.map((rule, index) => (
-                  <li key={index} className="group flex items-center gap-1">
-                    <input
-                      value={rule}
-                      aria-label={`Standing rule ${index + 1}`}
-                      placeholder="e.g. Approve deploys only after local tests pass"
-                      onChange={(event) =>
-                        patch({
-                          rules: draft.rules.map((r, i) => (i === index ? event.target.value : r)),
-                        })
-                      }
-                      className="h-7 min-w-0 flex-1 bg-transparent text-[13px] text-content outline-none select-text placeholder:text-content/35"
-                    />
-                    <button
-                      type="button"
-                      aria-label={`Remove standing rule ${index + 1}`}
-                      onClick={() => patch({ rules: draft.rules.filter((_, i) => i !== index) })}
-                      className="grid size-6 shrink-0 place-items-center rounded-md text-content/35 opacity-0 transition-opacity duration-150 ease-out group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-content/8 hover:text-content focus-visible:opacity-100"
-                    >
-                      <X className="size-3.5" />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-            <button
-              type="button"
-              onClick={() => patch({ rules: [...draft.rules, ""] })}
-              className="mt-1 flex h-7 items-center gap-1.5 text-[12px] text-content/50 hover:text-content"
-            >
-              <Plus className="size-3.5" />
-              Add rule
-            </button>
-          </div>
-        </div>
-        <p className="mt-2 px-1 text-[11px] text-content/35">
-          The engine adds the standing rules and this project's brief after its guideline.
-        </p>
-      </section>
+      <ProxyTriggersSection draft={draft} on={on} onRememberMode={onRememberMode} onPatch={onPatch} />
+      <ProxyInstructionsSection draft={draft} onPatch={onPatch} />
 
       <section>
         <SectionTitle>Model</SectionTitle>
-        {/* Chosen in Settings only (the owner, 2026-11-20); this page shows the model name. */}
-        <div className="mt-3">
-          <JobModelSummary job="proxy" />
-        </div>
+        <div className="mt-3"><JobModelSummary job="proxy" /></div>
       </section>
-
       <ProjectDocs
-        value={{
-          synopsis: draft.synopsis,
-          prd: draft.prd,
-          prdAt: draft.prdAt,
-          roadmap: draft.roadmap,
-          docsRead: draft.docsRead,
-        }}
-        onChange={patch}
+        value={{ synopsis: draft.synopsis, prd: draft.prd, prdAt: draft.prdAt, roadmap: draft.roadmap, docsRead: draft.docsRead }}
+        onChange={onPatch}
       />
-
-      <section>
-        <SectionTitle>Session</SectionTitle>
-        <div className="mt-3 divide-y divide-content/7 rounded-md border border-content/10">
-          <Row
-            label="Write a handoff"
-            hint={
-              draft.handoff
-                ? "A session here that ends without compacting is summarised for the next one."
-                : "Sessions that never compact hand over nothing; the next one starts cold."
-            }
-          >
-            <Switch label="Write a handoff" on={draft.handoff} onChange={(handoff) => patch({ handoff })} />
-          </Row>
-          <Row
-            label="Watch the agent"
-            hint={
-              draft.watchAgent
-                ? "After 5 quiet minutes the proxy leaves the agent a note, fenced as data."
-                : "The proxy tells you when the agent stalls and says nothing to the agent."
-            }
-          >
-            <Switch
-              label="Watch the agent"
-              tone="warn"
-              on={draft.watchAgent}
-              onChange={(watchAgent) => patch({ watchAgent })}
-            />
-          </Row>
-        </div>
-      </section>
+      <ProxySessionSection draft={draft} onPatch={onPatch} />
     </EditorFrame>
+  );
+}
+
+function ProxyHeaderActions({
+  isNew,
+  dirty,
+  canSave,
+  saving,
+  message,
+  onCancel,
+  onReset,
+  onSave,
+}: {
+  isNew: boolean;
+  dirty: boolean;
+  canSave: boolean;
+  saving: boolean;
+  message: string | null;
+  onCancel: () => void;
+  onReset: () => void;
+  onSave: () => void;
+}) {
+  return (
+    <>
+      <SaveNote message={message} />
+      {isNew ? (
+        <button type="button" className={ACTION_OUTLINE} onClick={onCancel}>
+          Cancel
+        </button>
+      ) : dirty ? (
+        <button type="button" className={ACTION_OUTLINE} onClick={onReset}>
+          Reset
+        </button>
+      ) : null}
+      <button type="button" className={ACTION_FILLED} disabled={!canSave || saving} onClick={onSave}>
+        {saving ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
+        {isNew ? "Create" : "Save"}
+      </button>
+    </>
+  );
+}
+
+function ProxyTriggersSection({
+  draft,
+  on,
+  onRememberMode,
+  onPatch,
+}: {
+  draft: Draft;
+  on: boolean;
+  onRememberMode: (mode: string) => void;
+  onPatch: (next: Partial<Draft>) => void;
+}) {
+  const modeHint = PROXY_MODES.find((m) => m.value === draft.mode)?.hint;
+  const severityNote = !on
+    ? "turn the proxy on to use it"
+    : draft.mode === "decide"
+      ? "anything more severe, and every PIN-gated item, comes to you"
+      : "not in force: in Recommend every decision still comes to you";
+  return (
+    <section>
+      <SectionTitle>Triggers</SectionTitle>
+      <div className="mt-3 rounded-md border border-content/10">
+        <ul className="px-3 py-1.5">
+          <li>
+            <TriggerLine icon={<Inbox className="size-3.5" strokeWidth={1.75} />}>
+              <span>When an agent asks for a decision</span>
+              <Pill
+                label="Decision mode"
+                value={draft.mode}
+                options={PROXY_MODES}
+                onChange={(mode) => {
+                  if (mode !== "off") onRememberMode(mode);
+                  onPatch({ mode });
+                }}
+              />
+              <span className="text-content/35">{modeHint}</span>
+            </TriggerLine>
+          </li>
+          <li>
+            <TriggerLine icon={<Gauge className="size-3.5" strokeWidth={1.75} />}>
+              <span>{draft.mode === "decide" ? "Acts up to severity" : "Would act up to severity"}</span>
+              <Pill
+                label="Severity ceiling"
+                value={String(draft.autoMaxSeverity)}
+                options={SEVERITY_OPTIONS}
+                disabled={!on}
+                onChange={(value) => onPatch({ autoMaxSeverity: Number(value) })}
+              />
+              <span className="text-content/35">{severityNote}</span>
+            </TriggerLine>
+          </li>
+          <li>
+            <TriggerLine icon={<Lock className="size-3.5" strokeWidth={1.75} />}>
+              <span className="min-w-0 flex-1">
+                Every tool call in this project goes to the proxy
+                <span className="text-content/35"> instead of the terminal prompt</span>
+              </span>
+              <ToggleSwitch
+                label="Approve everything in this project"
+                on={draft.approveEverything}
+                disabled={draft.project === ""}
+                onChange={(approveEverything) => onPatch({ approveEverything })}
+                compact
+              />
+            </TriggerLine>
+          </li>
+        </ul>
+      </div>
+    </section>
+  );
+}
+
+function ProxyInstructionsSection({
+  draft,
+  onPatch,
+}: {
+  draft: Draft;
+  onPatch: (next: Partial<Draft>) => void;
+}) {
+  return (
+    <section>
+      <SectionTitle>Instructions</SectionTitle>
+      <div className="mt-3 divide-y divide-content/8 rounded-md border border-content/10">
+        {PROXY_GUIDELINES.map((guideline) => (
+          <GuidelineBlock key={guideline.source} guideline={guideline} />
+        ))}
+      </div>
+      <div className="relative mt-3 rounded-md border border-content/10 bg-content/3 backdrop-blur-sm has-focus:border-content/20">
+        <label className="block pt-2.5">
+          <span className="block px-3 text-[11px] text-content/45">About this project</span>
+          <textarea
+            value={draft.about}
+            rows={2}
+            onChange={(event) => onPatch({ about: event.target.value })}
+            placeholder="e.g. Hindi news portal, Next.js + Postgres"
+            className={PROMPT_FIELD}
+          />
+        </label>
+        <label className="block border-t border-content/8 pt-2.5">
+          <span className="block px-3 text-[11px] text-content/45">Goals: what the proxy protects</span>
+          <textarea
+            value={draft.goals}
+            rows={2}
+            onChange={(event) => onPatch({ goals: event.target.value })}
+            placeholder="e.g. ship fast, never break prod, no new dependencies"
+            className={PROMPT_FIELD}
+          />
+        </label>
+        <div className="border-t border-content/8 px-3 pt-2.5 pb-2">
+          <span className="block text-[11px] text-content/45">
+            Standing rules: added to every decision in this project
+          </span>
+          {draft.rules.length > 0 ? (
+            <ul className="mt-1 space-y-0.5">
+              {draft.rules.map((rule, index) => (
+                <li key={index} className="group flex items-center gap-1">
+                  <input
+                    value={rule}
+                    aria-label={`Standing rule ${index + 1}`}
+                    placeholder="e.g. Approve deploys only after local tests pass"
+                    onChange={(event) =>
+                      onPatch({
+                        rules: draft.rules.map((r, i) => (i === index ? event.target.value : r)),
+                      })
+                    }
+                    className="h-7 min-w-0 flex-1 bg-transparent text-[13px] text-content outline-none select-text placeholder:text-content/35"
+                  />
+                  <button
+                    type="button"
+                    aria-label={`Remove standing rule ${index + 1}`}
+                    onClick={() => onPatch({ rules: draft.rules.filter((_, i) => i !== index) })}
+                    className="grid size-6 shrink-0 place-items-center rounded-md text-content/35 opacity-0 transition-opacity duration-150 ease-out group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-content/8 hover:text-content focus-visible:opacity-100"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => onPatch({ rules: [...draft.rules, ""] })}
+            className="mt-1 flex h-7 items-center gap-1.5 text-[12px] text-content/50 hover:text-content"
+          >
+            <Plus className="size-3.5" />
+            Add rule
+          </button>
+        </div>
+      </div>
+      <p className="mt-2 px-1 text-[11px] text-content/35">
+        The engine adds the standing rules and this project's brief after its guideline.
+      </p>
+    </section>
+  );
+}
+
+function ProxySessionSection({
+  draft,
+  onPatch,
+}: {
+  draft: Draft;
+  onPatch: (next: Partial<Draft>) => void;
+}) {
+  return (
+    <section>
+      <SectionTitle>Session</SectionTitle>
+      <div className="mt-3 divide-y divide-content/7 rounded-md border border-content/10">
+        <Row
+          label="Write a handoff"
+          hint={
+            draft.handoff
+              ? "A session here that ends without compacting is summarised for the next one."
+              : "Sessions that never compact hand over nothing; the next one starts cold."
+          }
+        >
+          <Switch label="Write a handoff" on={draft.handoff} onChange={(handoff) => onPatch({ handoff })} />
+        </Row>
+        <Row
+          label="Watch the agent"
+          hint={
+            draft.watchAgent
+              ? "After 5 quiet minutes the proxy leaves the agent a note, fenced as data."
+              : "The proxy tells you when the agent stalls and says nothing to the agent."
+          }
+        >
+          <Switch
+            label="Watch the agent"
+            tone="warn"
+            on={draft.watchAgent}
+            onChange={(watchAgent) => onPatch({ watchAgent })}
+          />
+        </Row>
+      </div>
+    </section>
   );
 }

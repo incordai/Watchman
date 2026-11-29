@@ -42,37 +42,46 @@ export function subscribeApiSources(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
+function readApiSourceModel(m: unknown): ApiSource["models"][number] | null {
+  const model = m && typeof m === "object" ? (m as Record<string, unknown>) : {};
+  const value = typeof model.value === "string" ? model.value.trim() : "";
+  if (!value) return null;
+  const group = typeof model.group === "string" && model.group.trim() ? model.group.trim() : undefined;
+  const contextWindow =
+    typeof model.context_window === "number" && Number.isFinite(model.context_window) && model.context_window > 0
+      ? model.context_window
+      : undefined;
+  const label = typeof model.label === "string" && model.label.trim() ? model.label.trim() : value;
+  return {
+    value,
+    label,
+    ...(group ? { group } : {}),
+    ...(contextWindow ? { contextWindow } : {}),
+  };
+}
+
+function readSingleApiSource(entry: unknown): ApiSource | null {
+  const rec = entry && typeof entry === "object" ? (entry as Record<string, unknown>) : {};
+  const key = typeof rec.name === "string" ? rec.name.trim() : "";
+  if (rec.api !== true || !isApiSource(key)) return null;
+  const rawLabel = typeof rec.label === "string" && rec.label.trim() ? rec.label.trim() : key.slice(API_SOURCE_PREFIX.length);
+  const title = shortHeading(rawLabel);
+  const models = Array.isArray(rec.models)
+    ? rec.models.flatMap((m) => {
+        const parsed = readApiSourceModel(m);
+        return parsed ? [parsed] : [];
+      })
+    : [];
+  return { key, title, models };
+}
+
 /** The API sources in the engine's answer; anything unreadable is left out. */
 export function readApiSources(value: unknown): ApiSource[] {
   const agents = value && typeof value === "object" ? (value as { agents?: unknown }).agents : undefined;
   if (!Array.isArray(agents)) return [];
   return agents.flatMap((entry): ApiSource[] => {
-    const rec = entry && typeof entry === "object" ? (entry as Record<string, unknown>) : {};
-    const key = typeof rec.name === "string" ? rec.name.trim() : "";
-    if (rec.api !== true || !isApiSource(key)) return [];
-    // By its main name only ("Z.ai", not "Z.ai API"; `shortHeading`).
-    const title = shortHeading(typeof rec.label === "string" && rec.label.trim() ? rec.label.trim() : key.slice(API_SOURCE_PREFIX.length));
-    const models = Array.isArray(rec.models)
-      ? rec.models.flatMap((m) => {
-          const model = m && typeof m === "object" ? (m as Record<string, unknown>) : {};
-          const value = typeof model.value === "string" ? model.value.trim() : "";
-          if (!value) return [];
-          const group = typeof model.group === "string" && model.group.trim() ? model.group.trim() : undefined;
-          const contextWindow =
-            typeof model.context_window === "number" && Number.isFinite(model.context_window) && model.context_window > 0
-              ? model.context_window
-              : undefined;
-          return [
-            {
-              value,
-              label: typeof model.label === "string" && model.label.trim() ? model.label.trim() : value,
-              ...(group ? { group } : {}),
-              ...(contextWindow ? { contextWindow } : {}),
-            },
-          ];
-        })
-      : [];
-    return [{ key, title, models }];
+    const parsed = readSingleApiSource(entry);
+    return parsed ? [parsed] : [];
   });
 }
 

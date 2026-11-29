@@ -23,7 +23,7 @@ import { cardOrigin } from "../model/cardSession";
 import { announceIncord } from "../model/notifications";
 import type { Session } from "../../sessions/model/session";
 import { useDecisionFooterSlot } from "../model/decisionFooterSlot";
-import { dismissEngineNotice, engineNotice, engineNoticeDismissed } from "../model/engineNotices";
+import { dismissEngineNotice, engineNotice, engineNoticeCleared, engineNoticeDismissed } from "../model/engineNotices";
 import { retireNotice } from "../model/noticePlace";
 import { NoticeDetails } from "../../../shared/ui/NoticeDetails";
 import { publishBarCards, setBarCardHandlers } from "../../minibar/model/barCards";
@@ -146,6 +146,14 @@ export function IncordCardToasts({
       try {
         note = record(JSON.parse((event as MessageEvent<string>).data));
       } catch {
+        return;
+      }
+      const clearedId = engineNoticeCleared(note);
+      if (clearedId) {
+        spoken.delete(clearedId);
+        retireNotice(clearedId);
+        setReplies((current) => current.filter((r) => r.id !== clearedId));
+        untuck([clearedId]);
         return;
       }
       const notice = engineNotice(note);

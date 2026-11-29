@@ -109,6 +109,42 @@ function useClock(): number {
   return now;
 }
 
+function useFooterUsageData(
+  providers: RateLimitProvider[],
+  session: UsageFooterSession | undefined,
+  project: string | undefined,
+) {
+  const now = useClock();
+  useAccountsVersion();
+  const claude = useProviderUsage("claude", session, project);
+  const codex = useProviderUsage("codex", session, project);
+  const opencode = useCachedRateLimits("opencode");
+  const antigravity = rateLimitsForModel(
+    useCachedRateLimits("antigravity"),
+    session?.harness === "antigravity" ? session.model : undefined,
+  );
+  const targets = useUsageTargets(providers, claude, codex);
+  const { refreshing, refresh, exclusive } = useUsageJobs(targets);
+
+  const viaIncode = session?.harness === "incode";
+  const credits = useIncordCredits(viaIncode);
+  const apiCredits = useApiCredits();
+  const wantAntigravity = providers.includes("antigravity");
+  const showOpencodeChip = providers.includes("opencode") && opencode.status !== "unavailable";
+  const showUsage =
+    providers.includes("claude") || providers.includes("codex") || showOpencodeChip || wantAntigravity || viaIncode;
+  const incodeClis: IncodeCliUsage[] = [
+    ...(providers.includes("claude") ? [{ provider: "claude" as const, limits: claude.limits }] : []),
+    ...(providers.includes("codex") ? [{ provider: "codex" as const, limits: codex.limits }] : []),
+    ...(wantAntigravity ? [{ provider: "antigravity" as const, limits: antigravity }] : []),
+  ];
+
+  return {
+    now, claude, codex, opencode, antigravity, refreshing, refresh, exclusive,
+    viaIncode, credits, apiCredits, wantAntigravity, showOpencodeChip, showUsage, incodeClis,
+  };
+}
+
 export function UsageFooter({
   providers,
   session,
@@ -126,96 +162,63 @@ export function UsageFooter({
   ) => void;
   onManageAccounts?: (provider: ProviderAccountProvider) => void;
 } & TerminalControls) {
-  const now = useClock();
-  useAccountsVersion();
-  const claude = useProviderUsage("claude", session, project);
-  const codex = useProviderUsage("codex", session, project);
-  const opencode = useCachedRateLimits("opencode");
-  // One account: agy keeps one sign-in per computer. Shown for the group the
-  // session's model draws from (`rateLimitsForModel`).
-  const antigravity = rateLimitsForModel(
-    useCachedRateLimits("antigravity"),
-    session?.harness === "antigravity" ? session.model : undefined,
-  );
-  const targets = useUsageTargets(providers, claude, codex);
-  const { refreshing, refresh, exclusive } = useUsageJobs(targets);
-
-  const viaIncode = session?.harness === "incode";
-  const credits = useIncordCredits(viaIncode);
-  const apiCredits = useApiCredits();
-  const wantAntigravity = providers.includes("antigravity");
-  const showOpencodeChip = providers.includes("opencode") && opencode.status !== "unavailable";
-  const showUsage =
-    providers.includes("claude") || providers.includes("codex") || showOpencodeChip || wantAntigravity || viaIncode;
+  const data = useFooterUsageData(providers, session, project);
   const isPi = session?.harness === "pi";
   const hasTerminalControls =
     (terminalControls.terminals?.length ?? 0) > 0 ||
     Boolean(terminalControls.onNewTerminal || terminalControls.onToggleProjectTerminal);
 
-  // An Incode session: one chip whose popup holds every CLI's limits and the balances together (the owner, 2026-11-27:
-  // "one line, everything in that popup, not each service separately").
-  const incodeClis: IncodeCliUsage[] = [
-    ...(providers.includes("claude") ? [{ provider: "claude" as const, limits: claude.limits }] : []),
-    ...(providers.includes("codex") ? [{ provider: "codex" as const, limits: codex.limits }] : []),
-    ...(wantAntigravity ? [{ provider: "antigravity" as const, limits: antigravity }] : []),
-  ];
-  const usage = viaIncode ? (
+  const usage = data.viaIncode ? (
     <>
-      <IncodeUsageChip clis={incodeClis} credits={credits} apiCredits={apiCredits} activeModel={session?.model} now={now} />
+      <IncodeUsageChip clis={data.incodeClis} credits={data.credits} apiCredits={data.apiCredits} activeModel={session?.model} now={data.now} />
       <RefreshUsageButton
-        refreshing={refreshing}
+        refreshing={data.refreshing}
         onRefresh={() => {
           void refreshIncordCredits();
           void refreshApiCredits();
-          void refresh();
+          void data.refresh();
         }}
       />
     </>
   ) : (
     <>
       <AccountUsageChips
-        claude={{ ...claude, shown: providers.includes("claude") }}
-        codex={{ ...codex, shown: providers.includes("codex") }}
-        now={now}
+        claude={{ ...data.claude, shown: providers.includes("claude") }}
+        codex={{ ...data.codex, shown: providers.includes("codex") }}
+        now={data.now}
         project={project}
-        viaIncode={viaIncode}
-        exclusive={exclusive}
+        viaIncode={data.viaIncode}
+        exclusive={data.exclusive}
         onSelectAccount={onSelectAccount}
         onManageAccounts={onManageAccounts}
       />
       <OtherUsageChips
-        opencode={showOpencodeChip ? opencode : null}
-        antigravity={wantAntigravity ? antigravity : null}
-        now={now}
+        opencode={data.showOpencodeChip ? data.opencode : null}
+        antigravity={data.wantAntigravity ? data.antigravity : null}
+        now={data.now}
         project={project}
-        viaIncode={viaIncode}
+        viaIncode={data.viaIncode}
       />
-      <RefreshUsageButton refreshing={refreshing} onRefresh={() => void refresh()} />
+      <RefreshUsageButton refreshing={data.refreshing} onRefresh={() => void data.refresh()} />
     </>
   );
 
   return (
     <footer
-      aria-label={footerAriaLabel(showUsage || isPi, hasTerminalControls, Boolean(session))}
-      // The app's own surface (`.body-glass`, styles/index.css), as the panels above it. The dot
-      // backdrop stops at its top edge and ignores the pointer over it (`data-usage-footer`,
-      // read by app/shell/DotGridBackdrop.tsx).
+      aria-label={footerAriaLabel(data.showUsage || isPi, hasTerminalControls, Boolean(session))}
       data-usage-footer
       className="body-glass flex h-7 shrink-0 items-center gap-1.5 overflow-x-auto border-t border-stroke px-3 text-[11px] text-content/55"
     >
       {isPi && session ? (
-        <PiUsage key={`${session.id}:${session.model}`} model={session.model} now={now} />
-      ) : showUsage ? (
+        <PiUsage key={`${session.id}:${session.model}`} model={session.model} now={data.now} />
+      ) : data.showUsage ? (
         usage
       ) : session ? (
         <SessionChip key={session.id ?? session.harness} session={session} />
       ) : null}
-      {/* Report an issue to the Incord team (`features/feedback`). */}
       <FeedbackButton />
-      {/* Incord's accounts (`shared/lib/socialLinks.ts`), as in Settings › About. */}
       <SocialLinks compact />
       <div className="ml-auto flex shrink-0 items-center gap-2">
-        {/* Minimized decision cards wait here (`decisionFooterSlot.ts`). */}
         <span ref={setDecisionFooterSlot} className="flex items-center empty:hidden" />
         <FooterTerminalControls {...terminalControls} />
       </div>

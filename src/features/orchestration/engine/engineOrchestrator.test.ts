@@ -403,9 +403,48 @@ describe("the engine's Orchestrator, executed by Watchman", () => {
     await expect(f.manager.handle("lead", "req-2", "finish", {})).rejects.toThrow("Review all tasks before finishing");
   });
 
-  it("pauses a run the engine still has active when Watchman restarts", async () => {
+  it("handles watchman control resume across paused, active, and terminal runs", async () => {
+    const f = await started();
+    // Already active: no-op without calling engine.resume.
+    await expect(f.manager.handle("lead", "req-active", "resume", {})).resolves.toEqual({
+      resumed: false,
+      status: "active",
+    });
+    expect(f.fake.engine.resume).not.toHaveBeenCalled();
+
+    // Paused -> active: calls resume and keeps control enabled.
+    f.fake.show(runView({ status: "paused", tasks: [taskView({ status: "interrupted" })] }));
+    await vi.waitFor(() => expect(f.manager.run("lead")?.status).toBe("paused"));
+    f.fake.engine.resume.mockImplementationOnce(async () => {
+      f.fake.show(runView({ status: "active", tasks: [taskView({ status: "running" })] }));
+      return { ok: true };
+    });
+    await expect(f.manager.handle("lead", "req-paused", "resume", {})).resolves.toEqual({
+      resumed: true,
+      status: "active",
+    });
+    expect(f.fake.engine.resume).toHaveBeenCalledTimes(1);
+
+    // Unknown field is rejected.
+    await expect(f.manager.handle("lead", "req-bad", "resume", { extra: 1 })).rejects.toThrow(
+      "Unknown resume field: extra",
+    );
+
+    // Terminal status is rejected, and a session without a run is rejected.
+    await f.manager.stopRun("lead");
+    await expect(f.manager.handle("lead", "req-stopped", "resume", {})).rejects.toThrow(
+      "Cannot resume a stopped orchestration run",
+    );
+    await expect(f.manager.handle("unknown-lead", "req-none", "resume", {})).rejects.toThrow(
+      "No orchestration run for this session",
+    );
+  });
+
+  it("pauses a run the engine still has active when Watchman restarts and keeps the lead's control grant enabled", async () => {
     const f = await started();
     current?.close();
+    f.store.enable.mockClear();
+    f.store.disable.mockClear();
     // Sent to the Watchman that stopped, never acknowledged, so sent again.
     const oldTurn = f.fake.push({ kind: "submit", payload: { session_id: "w1", text: "Old turn", dispatch_id: "d1" } });
     const oldStop = f.fake.push({ kind: "stop", payload: { session_id: "w1" } });
@@ -418,7 +457,8 @@ describe("the engine's Orchestrator, executed by Watchman", () => {
     expect(f.fake.engine.pause).toHaveBeenCalledWith("r1", "/repo", expect.stringContaining("Watchman stopped"));
     expect(restarted.run("lead")?.status).toBe("paused");
     expect(f.saved.get("lead")?.status).toBe("paused");
-    expect(f.store.disable).toHaveBeenCalledWith("lead");
+    expect(f.store.enable).toHaveBeenCalledWith("lead", "/repo");
+    expect(f.store.disable).not.toHaveBeenCalledWith("lead");
     // SPEC CHANGED (the owner, 2026-11-22): a paused run never blocks its lead's composer. It said "Resume or stop orchestration
     // before sending the lead another turn" and the owner could send nothing; now the message goes, and the run's state is said
     // above the composer with Resume and Stop run (`LeadRunNotice`).
@@ -431,6 +471,22 @@ describe("the engine's Orchestrator, executed by Watchman", () => {
       error: "Watchman restarted before it could do this; the run was paused instead.",
     });
     expect(f.host.stop).toHaveBeenCalledWith("w1");
+  });
+
+  it("disables the lead's control grant when hydrating a run that already ended on the engine", async () => {
+    const f = await started();
+    current?.close();
+    f.store.enable.mockClear();
+    f.store.disable.mockClear();
+    f.fake.show(runView({ status: "finished", tasks: [taskView({ status: "completed", accepted: true })] }));
+    const restarted = new EngineOrchestrator(f.fake.engine, f.store, "desk-1", f.projects);
+    current = restarted;
+    restarted.bind(f.host);
+    f.store.unfinished.mockResolvedValueOnce(["lead"]);
+    await restarted.recoverUnfinished();
+    expect(restarted.run("lead")?.status).toBe("finished");
+    expect(f.store.enable).not.toHaveBeenCalled();
+    expect(f.store.disable).toHaveBeenCalledWith("lead");
   });
 
   it("keeps following a run resumed while its intents poll is still held", async () => {

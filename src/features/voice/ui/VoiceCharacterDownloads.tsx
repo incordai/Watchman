@@ -74,6 +74,73 @@ export function CharacterPicture({ src, label }: { src: string | undefined; labe
   );
 }
 
+function CharacterItem({
+  character,
+  picture,
+  chosen,
+  busy,
+  onDownload,
+  onRemove,
+}: {
+  character: OfferedCharacter;
+  picture: string | undefined;
+  chosen: string;
+  busy: string | null;
+  onDownload: (character: OfferedCharacter) => void;
+  onRemove: (character: OfferedCharacter) => void;
+}) {
+  return (
+    <li data-character={character.id} className="flex items-start gap-3">
+      <CharacterPicture src={picture} label={character.label} />
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-content">
+          {character.label}
+          <span className="text-content/55">
+            {" "}
+            · “{character.name}” by {character.author}
+          </span>
+        </div>
+        <div className="text-content/45">
+          {character.licence}{" "}
+          <button type="button" className="underline hover:text-content" onClick={() => void openUrl(character.licenceUrl)}>
+            Licence
+          </button>
+        </div>
+        {character.credit ? <div data-credit="" className="text-content/70">Credit: {character.credit}</div> : null}
+      </div>
+      {character.path ? (
+        <span className="flex shrink-0 gap-1.5">
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={character.path === chosen}
+            onClick={() => updateAvatarPreferences((p) => ({ ...p, kind: "vroid", character: character.path! }))}
+          >
+            {character.path === chosen ? "In use" : "Use"}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-danger"
+            disabled={busy !== null}
+            onClick={() => onRemove(character)}
+          >
+            Remove
+          </button>
+        </span>
+      ) : (
+        <button
+          type="button"
+          className="btn btn-sm shrink-0"
+          disabled={busy !== null}
+          onClick={() => onDownload(character)}
+        >
+          {busy === character.id ? "Downloading…" : `Download · ${megabytes(character.bytes)}`}
+        </button>
+      )}
+    </li>
+  );
+}
+
 /**
  * Settings › Voice › More characters: each character the character gallery
  * offers (src-tauri/character-gallery.json, through model/characterDownloads.ts),
@@ -129,54 +196,15 @@ export function VoiceCharacterDownloads({ Row, chosen, store }: { Row: Row; chos
             </li>
           ) : null}
           {characters.map((character) => (
-            <li key={character.id} data-character={character.id} className="flex items-start gap-3">
-              <CharacterPicture src={pictures[character.id]} label={character.label} />
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-content">
-                  {character.label}
-                  <span className="text-content/55">
-                    {" "}
-                    · “{character.name}” by {character.author}
-                  </span>
-                </div>
-                <div className="text-content/45">
-                  {character.licence}{" "}
-                  <button type="button" className="underline hover:text-content" onClick={() => void openUrl(character.licenceUrl)}>
-                    Licence
-                  </button>
-                </div>
-                {character.credit ? <div data-credit="" className="text-content/70">Credit: {character.credit}</div> : null}
-              </div>
-              {character.path ? (
-                <span className="flex shrink-0 gap-1.5">
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    disabled={character.path === chosen}
-                    onClick={() => updateAvatarPreferences((p) => ({ ...p, kind: "vroid", character: character.path! }))}
-                  >
-                    {character.path === chosen ? "In use" : "Use"}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-danger"
-                    disabled={busy !== null}
-                    onClick={() => void remove(character)}
-                  >
-                    Remove
-                  </button>
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn-sm shrink-0"
-                  disabled={busy !== null}
-                  onClick={() => void download(character)}
-                >
-                  {busy === character.id ? "Downloading…" : `Download · ${megabytes(character.bytes)}`}
-                </button>
-              )}
-            </li>
+            <CharacterItem
+              key={character.id}
+              character={character}
+              picture={pictures[character.id]}
+              chosen={chosen}
+              busy={busy}
+              onDownload={(c) => void download(c)}
+              onRemove={(c) => void remove(c)}
+            />
           ))}
           <li className="text-content/45">
             <button type="button" className="underline hover:text-content" onClick={() => void openUrl(gallery.repository)}>

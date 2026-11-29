@@ -104,296 +104,316 @@ export type WorktreeRemovalInput = {
   setStoredLinkedSessions: Dispatch<SetStateAction<SessionSummary[]>>;
 };
 
-export function useWorktreeRemoval(input: WorktreeRemovalInput) {
-  const {
-    sessionsRef,
-    setSessions,
-    tabsRef,
-    projectTerminalsRef,
-    removingWorktreePaths,
-    switchingWorktrees,
-    removingSessionIds,
-    pendingPersist,
-    lastPersisted,
-    invalidateLoadedSession,
-    stopSessionForRemoval,
-    projectCwdRef,
-    setProjectCwd,
-    recents,
-    setRecents,
-    setHistory,
-    setStoredLinkedSessions,
-  } = input;
-
-  const checkOpenWorktreeFiles = useCallback((path: string) => {
-    assertWorktreeFilesClosed(path, [
-      ...filesInWorkspaceTabs(tabsRef.current),
-      ...projectTerminalsRef.current.flatMap((dock) => dock.pane.files),
-    ]);
-  }, []);
-
-  const onCheckWorktreeRemoval = useCallback(
-    async (cwd: string, path: string, force: boolean) => {
-      checkOpenWorktreeFiles(path);
-      await checkWorktreeRemoval(cwd, path, force);
-      // Re-read UI state after the native check, before deleting sessions.
-      checkOpenWorktreeFiles(path);
-    },
-    [checkOpenWorktreeFiles],
+async function stopWorktreeSessionForRemoval(
+  input: WorktreeRemovalInput,
+  id: string,
+  forgottenIds: Set<string>,
+): Promise<void> {
+  await input.stopSessionForRemoval(id);
+  const session = input.sessionsRef.current.find((entry) => entry.id === id);
+  if (!session) return;
+  await flushSessionCheckpoint(id);
+  forgottenIds.add(id);
+  for (const harness of sessionChildHarnesses(session)) {
+    await forgetHarnessSession(harness, id);
+  }
+  const latest = input.sessionsRef.current.find((entry) => entry.id === id);
+  if (!latest) return;
+  const stopped = {
+    ...stopStreaming(latest),
+    busy: false,
+    queueStatus: "paused" as const,
+    pendingQuestion: undefined,
+  };
+  input.sessionsRef.current = input.sessionsRef.current.map((entry) =>
+    entry.id === id ? stopped : entry,
   );
+  input.setSessions(input.sessionsRef.current);
+  if (shouldPersistSession(stopped)) await upsertSession(stopped);
+}
 
-  const onRemoveWorktree = useCallback(
-    async (cwd: string, path: string, force: boolean, keepSessions = false) => {
-      if (removingWorktreePaths.current.has(path)) {
-        throw new Error("This worktree is already being deleted.");
-      }
-      removingWorktreePaths.current.add(path);
-      const lockedIds = new Set<string>();
-      const forgottenIds = new Set<string>();
-      try {
-        if (
-          [...switchingWorktrees.current.values()].some((target) =>
-            isEqualOrInside(target, path),
-          )
-        ) {
-          throw new Error(
-            "A session is selecting this worktree. Try deleting it again once selection finishes.",
-          );
-        }
-        await onCheckWorktreeRemoval(cwd, path, force);
-        const listed = await listWorktrees(cwd);
-        const tree = listed.worktrees.find(
-          (entry) => pathKey(entry.path) === pathKey(path),
-        );
-        if (!tree) throw new Error("This worktree is no longer available.");
-        const ids = worktreeSessionIds(tree, sessionsRef.current);
-        if (!keepSessions && ids.length) {
-          throw new Error(
-            "Move or delete the sessions using this worktree first.",
-          );
-        }
-        if (
-          ids.some(
-            (id) =>
-              removingSessionIds.current.has(id) ||
-              switchingWorktrees.current.has(id),
-          )
-        ) {
-          throw new Error(
-            "Wait for these sessions to finish changing before deleting the worktree.",
-          );
-        }
-        for (const id of ids) {
-          removingSessionIds.current.add(id);
-          lockedIds.add(id);
-          pendingPersist.current.delete(id);
-          invalidateLoadedSession(id);
-        }
-        for (const id of ids) {
-          await stopSessionForRemoval(id);
-          const session = sessionsRef.current.find((entry) => entry.id === id);
-          if (!session) continue;
-          await flushSessionCheckpoint(id);
-          forgottenIds.add(id);
-          for (const harness of sessionChildHarnesses(session)) {
-            await forgetHarnessSession(harness, id);
+function detachRemovedWorktreeSessions(
+  input: WorktreeRemovalInput,
+  affected: Set<string>,
+  projectCwd: string,
+  path: string,
+): void {
+  if (isEqualOrInside(input.projectCwdRef.current, path)) {
+    input.setProjectCwd(projectCwd);
+    input.setRecents(rememberProject(projectCwd));
+  }
+  for (const id of affected) {
+    input.invalidateLoadedSession(id);
+    input.pendingPersist.current.delete(id);
+    input.lastPersisted.current.delete(id);
+  }
+  input.sessionsRef.current = input.sessionsRef.current.map((session) =>
+    affected.has(session.id)
+      ? detachSessionWorktree(session, projectCwd, path)
+      : session,
+  );
+  input.setSessions(input.sessionsRef.current);
+  const patchSummary = (entry: SessionSummary) =>
+    affected.has(entry.id)
+      ? detachSessionWorktree(entry, projectCwd, path)
+      : entry;
+  input.setHistory((current) => current.map(patchSummary));
+  input.setStoredLinkedSessions((current) => current.map(patchSummary));
+  for (const id of affected) notifyReviewChanged(id);
+}
+
+function rebindFailedRemovalSessions(
+  sessions: Session[],
+  forgottenIds: Set<string>,
+): void {
+  const kept = sessions.filter(
+    (session) => forgottenIds.has(session.id) && !session.worktreeRemoved,
+  );
+  bindResumedSessions(kept);
+  for (const session of kept) {
+    const pending = session.pendingSwitch;
+    if (pending?.fromProviderSessionId) {
+      bindHarnessSession(
+        pending.from,
+        session.id,
+        pending.fromProviderSessionId,
+        sessionWorkCwd(session),
+        pending.fromProviderAccountId,
+        session.blocks,
+      );
+    }
+  }
+}
+
+async function executeRemoveWorktree(params: {
+  input: WorktreeRemovalInput;
+  checkOpenWorktreeFiles: (path: string) => void;
+  onCheckWorktreeRemoval: (cwd: string, path: string, force: boolean) => Promise<void>;
+  cwd: string;
+  path: string;
+  force: boolean;
+  keepSessions: boolean;
+}): Promise<void> {
+  const { input, checkOpenWorktreeFiles, onCheckWorktreeRemoval, cwd, path, force, keepSessions } =
+    params;
+  if (input.removingWorktreePaths.current.has(path)) {
+    throw new Error("This worktree is already being deleted.");
+  }
+  input.removingWorktreePaths.current.add(path);
+  const lockedIds = new Set<string>();
+  const forgottenIds = new Set<string>();
+  try {
+    const switching = [...input.switchingWorktrees.current.values()].some((target) =>
+      isEqualOrInside(target, path),
+    );
+    if (switching) {
+      throw new Error(
+        "A session is selecting this worktree. Try deleting it again once selection finishes.",
+      );
+    }
+    await onCheckWorktreeRemoval(cwd, path, force);
+    const listed = await listWorktrees(cwd);
+    const tree = listed.worktrees.find((entry) => pathKey(entry.path) === pathKey(path));
+    if (!tree) throw new Error("This worktree is no longer available.");
+    const ids = worktreeSessionIds(tree, input.sessionsRef.current);
+    if (!keepSessions && ids.length) {
+      throw new Error("Move or delete the sessions using this worktree first.");
+    }
+    const busyChanging = ids.some(
+      (id) =>
+        input.removingSessionIds.current.has(id) || input.switchingWorktrees.current.has(id),
+    );
+    if (busyChanging) {
+      throw new Error(
+        "Wait for these sessions to finish changing before deleting the worktree.",
+      );
+    }
+    for (const id of ids) {
+      input.removingSessionIds.current.add(id);
+      lockedIds.add(id);
+      input.pendingPersist.current.delete(id);
+      input.invalidateLoadedSession(id);
+    }
+    for (const id of ids) {
+      await stopWorktreeSessionForRemoval(input, id, forgottenIds);
+    }
+    await flushSessionWrites();
+    checkOpenWorktreeFiles(path);
+    const removed = await removeWorktree(cwd, path, force, keepSessions);
+    const affected = new Set([...ids, ...removed.sessionIds]);
+    detachRemovedWorktreeSessions(input, affected, removed.projectCwd, path);
+  } catch (error) {
+    rebindFailedRemovalSessions(input.sessionsRef.current, forgottenIds);
+    throw error;
+  } finally {
+    input.removingWorktreePaths.current.delete(path);
+    for (const id of lockedIds) input.removingSessionIds.current.delete(id);
+  }
+}
+
+async function runWorktreeCardAction(
+  path: string,
+  title: string,
+  action: () => Promise<void>,
+): Promise<void> {
+  const key = `worktree:finish:${pathKey(path)}`;
+  try {
+    await action();
+    clearError(key);
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") return;
+    reportError(key, title, {
+      say: "That did not finish. Close anything using the folder, then try again.",
+      details: reasonText(error),
+    });
+  }
+}
+
+async function locateWorktreeAndMain(
+  cwd: string,
+  path: string,
+): Promise<{ tree: Worktree; project: string }> {
+  const trees = (await listWorktrees(cwd)).worktrees;
+  const tree = trees.find((entry) => pathKey(entry.path) === pathKey(path));
+  if (!tree) throw new Error("This worktree is no longer available.");
+  const main = trees.find((entry) => entry.isMain);
+  return { tree, project: main?.path ?? cwd };
+}
+
+function buildWorktreeActions(
+  sessionsRef: MutableRefObject<Session[]>,
+  onRemoveWorktree: (
+    cwd: string,
+    path: string,
+    force: boolean,
+    keepSessions?: boolean,
+  ) => Promise<void>,
+): WorktreeActions {
+  const sessionsIn = (path: string) =>
+    sessionsRef.current.filter(
+      (session) =>
+        !session.worktreeRemoved && isEqualOrInside(sessionWorkCwd(session), path),
+    );
+  const assertIdle = (path: string) => {
+    if (sessionsIn(path).some((s) => s.busy || sessionNeedsInput(s))) {
+      throw new Error("An agent is still working in this worktree. Wait for it to finish.");
+    }
+  };
+  const conversationsIn = async (project: string, path: string) => {
+    const open = sessionsIn(path);
+    const saved = (await listSessionsByProject(project)).filter(
+      (entry) =>
+        !open.some((session) => session.id === entry.id) &&
+        !!entry.worktreeCwd &&
+        isEqualOrInside(entry.worktreeCwd, path),
+    );
+    return [...open, ...saved];
+  };
+  const confirmOrJudgeMerge = async (
+    project: string,
+    review: Awaited<ReturnType<typeof reviewWorktreeMerge>>,
+    conversations: Array<Session | SessionSummary>,
+    ui: Parameters<WorktreeActions["merge"]>[2],
+  ): Promise<boolean> => {
+    if (ui.overrule) return ui.confirm(review);
+    const asked = [
+      ...new Set(conversations.map((c) => sessionDisplayTitle(c.title, c.harness))),
+    ];
+    const judgement = await judgeMerge({
+      review,
+      project,
+      asked,
+      onStatus: ui.onProgress,
+      signal: ui.signal,
+    });
+    if (judgement.kind === "declined") {
+      ui.onProgress({ kind: "declined", by: judgement.by, reason: judgement.reason });
+      return false;
+    }
+    return judgement.kind === "approved" || (await ui.confirm(review, judgement.why));
+  };
+  return {
+    merge: (cwd, path, ui) =>
+      runWorktreeCardAction(path, "Could not merge the worktree", async () => {
+        try {
+          assertIdle(path);
+          const { tree, project } = await locateWorktreeAndMain(cwd, path);
+          if (!tree.branch) throw new Error("This worktree has no branch to merge.");
+          const conversations = await conversationsIn(project, path);
+          if (tree.dirty) {
+            await gitStageAll(path);
+            await gitCommit(path, worktreeCommitMessage(tree.branch, conversations));
           }
-          const latest = sessionsRef.current.find((entry) => entry.id === id);
-          if (!latest) continue;
-          const stopped = {
-            ...stopStreaming(latest),
-            busy: false,
-            queueStatus: "paused" as const,
-            pendingQuestion: undefined,
-          };
-          sessionsRef.current = sessionsRef.current.map((entry) =>
-            entry.id === id ? stopped : entry,
-          );
-          setSessions(sessionsRef.current);
-          if (shouldPersistSession(stopped)) await upsertSession(stopped);
-        }
-        await flushSessionWrites();
-        checkOpenWorktreeFiles(path);
-        const removed = await removeWorktree(cwd, path, force, keepSessions);
-        const affected = new Set([...ids, ...removed.sessionIds]);
-        if (isEqualOrInside(projectCwdRef.current, path)) {
-          setProjectCwd(removed.projectCwd);
-          setRecents(rememberProject(removed.projectCwd));
-        }
-        for (const id of affected) {
-          invalidateLoadedSession(id);
-          pendingPersist.current.delete(id);
-          lastPersisted.current.delete(id);
-        }
-        sessionsRef.current = sessionsRef.current.map((session) =>
-          affected.has(session.id)
-            ? detachSessionWorktree(session, removed.projectCwd, path)
-            : session,
-        );
-        setSessions(sessionsRef.current);
-        const patchSummary = (entry: SessionSummary) =>
-          affected.has(entry.id)
-            ? detachSessionWorktree(entry, removed.projectCwd, path)
-            : entry;
-        setHistory((current) => current.map(patchSummary));
-        setStoredLinkedSessions((current) => current.map(patchSummary));
-        for (const id of affected) notifyReviewChanged(id);
-      } catch (error) {
-        // Removal may fail after idle agent processes were stopped. Rebind
-        // their saved threads so the unchanged working copy can still resume.
-        const kept = sessionsRef.current.filter(
-          (session) => forgottenIds.has(session.id) && !session.worktreeRemoved,
-        );
-        bindResumedSessions(kept);
-        for (const session of kept) {
-          const pending = session.pendingSwitch;
-          if (pending?.fromProviderSessionId) {
-            bindHarnessSession(
-              pending.from,
-              session.id,
-              pending.fromProviderSessionId,
-              sessionWorkCwd(session),
-              pending.fromProviderAccountId,
-              session.blocks,
+          const review = await reviewWorktreeMerge(project, path);
+          if (review.conflicts.length) {
+            throw new Error(
+              `${review.branch} and ${review.target} both changed ${review.conflicts.join(", ")}. Nothing was merged; bring ${review.target} into the worktree and resolve it there first.`,
             );
           }
-        }
-        throw error;
-      } finally {
-        removingWorktreePaths.current.delete(path);
-        for (const id of lockedIds) removingSessionIds.current.delete(id);
-      }
-    },
-    [
-      checkOpenWorktreeFiles,
-      invalidateLoadedSession,
-      onCheckWorktreeRemoval,
-      stopSessionForRemoval,
-    ],
-  );
-
-  // Finishing a worktree from its card. Both refuse while an agent there is
-  // working or waiting on you, and keep the branch and the conversations; a
-  // failure is reported and leaves the worktree. A merge is judged first by
-  // the owner's Incord proxy (features/source-control/model/mergeJudge).
-  const worktreeActions = useMemo<WorktreeActions>(() => {
-    const sessionsIn = (path: string) =>
-      sessionsRef.current.filter(
-        (session) =>
-          !session.worktreeRemoved &&
-          isEqualOrInside(sessionWorkCwd(session), path),
-      );
-    const assertIdle = (path: string) => {
-      if (sessionsIn(path).some((s) => s.busy || sessionNeedsInput(s)))
-        throw new Error("An agent is still working in this worktree. Wait for it to finish.");
-    };
-    // The card's folder may be any working copy of the repository (the open
-    // conversation's worktree); act from the main checkout, where the
-    // project's conversations are filed.
-    const locate = async (cwd: string, path: string) => {
-      const trees = (await listWorktrees(cwd)).worktrees;
-      const tree = trees.find((entry) => pathKey(entry.path) === pathKey(path));
-      if (!tree) throw new Error("This worktree is no longer available.");
-      const main = trees.find((entry) => entry.isMain);
-      return { tree, project: main?.path ?? cwd };
-    };
-    const run = async (
-      path: string,
-      title: string,
-      action: () => Promise<void>,
-    ) => {
-      const key = `worktree:finish:${pathKey(path)}`;
-      try {
-        await action();
-        clearError(key);
-      } catch (error) {
-        // Cancelled by the owner: nothing went wrong.
-        if (error instanceof DOMException && error.name === "AbortError") return;
-        reportError(key, title, {
-          say: "That did not finish. Close anything using the folder, then try again.",
-          details: reasonText(error),
-        });
-      }
-    };
-    // The conversations that worked in a worktree, open or saved (the store
-    // has every one; the sidebar's list is one project's).
-    const conversationsIn = async (project: string, path: string) => {
-      const open = sessionsIn(path);
-      const saved = (await listSessionsByProject(project)).filter(
-        (entry) =>
-          !open.some((session) => session.id === entry.id) &&
-          !!entry.worktreeCwd &&
-          isEqualOrInside(entry.worktreeCwd, path),
-      );
-      return [...open, ...saved];
-    };
-    return {
-      merge: (cwd, path, ui) =>
-        run(path, "Could not merge the worktree", async () => {
-          try {
-            assertIdle(path);
-            const { tree, project } = await locate(cwd, path);
-            if (!tree.branch) throw new Error("This worktree has no branch to merge.");
-            const conversations = await conversationsIn(project, path);
-            // The work is judged as a commit, so the exact commit judged is the one merged.
-            if (tree.dirty) {
-              await gitStageAll(path);
-              await gitCommit(path, worktreeCommitMessage(tree.branch, conversations));
-            }
-            const review = await reviewWorktreeMerge(project, path);
-            if (review.conflicts.length) {
-              throw new Error(
-                `${review.branch} and ${review.target} both changed ${review.conflicts.join(", ")}. Nothing was merged; bring ${review.target} into the worktree and resolve it there first.`,
-              );
-            }
-            let agreed: boolean;
-            if (ui.overrule) {
-              agreed = await ui.confirm(review);
-            } else {
-              const asked = [
-                ...new Set(conversations.map((c) => sessionDisplayTitle(c.title, c.harness))),
-              ];
-              const judgement = await judgeMerge({
-                review,
-                project,
-                asked,
-                onStatus: ui.onProgress,
-                signal: ui.signal,
-              });
-              if (judgement.kind === "declined") {
-                ui.onProgress({ kind: "declined", by: judgement.by, reason: judgement.reason });
-                return;
-              }
-              agreed =
-                judgement.kind === "approved" || (await ui.confirm(review, judgement.why));
-            }
-            if (!agreed) return;
-            assertIdle(path);
-            ui.onProgress({ kind: "merging" });
-            await mergeWorktree(project, path, review.head);
-            await onRemoveWorktree(project, path, false, true);
-            ui.onProgress(null);
-          } catch (error) {
-            ui.onProgress(null);
-            throw error;
-          }
-        }),
-      discard: (cwd, path) =>
-        run(path, "Could not discard the worktree", async () => {
+          if (!(await confirmOrJudgeMerge(project, review, conversations, ui))) return;
           assertIdle(path);
-          const { project } = await locate(cwd, path);
-          await onRemoveWorktree(project, path, true, true);
-        }),
-    };
-  }, [onRemoveWorktree]);
+          ui.onProgress({ kind: "merging" });
+          await mergeWorktree(project, path, review.head);
+          await onRemoveWorktree(project, path, false, true);
+          ui.onProgress(null);
+        } catch (error) {
+          ui.onProgress(null);
+          throw error;
+        }
+      }),
+    discard: (cwd, path) =>
+      runWorktreeCardAction(path, "Could not discard the worktree", async () => {
+        assertIdle(path);
+        const { project } = await locateWorktreeAndMain(cwd, path);
+        await onRemoveWorktree(project, path, true, true);
+      }),
+  };
+}
 
-  // Finished agent worktrees go on their own (Settings → Worktrees): work in
-  // the main branch, clean, and no open conversation working there; another
-  // tool's agent worktrees also untouched for a while (worktrees.ts
-  // `finishedAgentWorktrees`). Recent projects are swept
-  // shortly after launch, every ten minutes, and when the window regains
-  // focus; one sweep at a time, and a worktree that cannot go yet (a file or
-  // terminal still open in it) is simply tried again next time.
+async function sweepFinishedProjectWorktrees(
+  sessionsRef: MutableRefObject<Session[]>,
+  recents: Recents,
+  onRemoveWorktree: (
+    cwd: string,
+    path: string,
+    force: boolean,
+    keepSessions?: boolean,
+  ) => Promise<void>,
+  isStopped: () => boolean,
+): Promise<void> {
+  const projects = recents
+    .map((project) => project.path)
+    .filter((path) => path && path !== "~")
+    .slice(0, WORKTREE_SWEEP_PROJECTS);
+  for (const project of projects) {
+    if (isStopped()) return;
+    let trees: Worktree[];
+    try {
+      trees = (await listWorktrees(project)).worktrees;
+    } catch {
+      continue;
+    }
+    for (const tree of finishedAgentWorktrees(trees, sessionsRef.current)) {
+      if (isStopped()) return;
+      try {
+        await onRemoveWorktree(project, tree.path, false, true);
+      } catch (error) {
+        console.warn(`Kept finished worktree ${tree.path}:`, error);
+      }
+    }
+  }
+}
+
+function useFinishedWorktreesSweep(
+  sessionsRef: MutableRefObject<Session[]>,
+  recents: Recents,
+  onRemoveWorktree: (
+    cwd: string,
+    path: string,
+    force: boolean,
+    keepSessions?: boolean,
+  ) => Promise<void>,
+): void {
   const cleanFinishedWorktrees = useSyncExternalStore(
     subscribeCleanFinishedWorktrees,
     loadCleanFinishedWorktrees,
@@ -411,28 +431,13 @@ export function useWorktreeRemoval(input: WorktreeRemovalInput) {
       running = true;
       lastSweep = Date.now();
       try {
-        const { recents, onRemoveWorktree } = worktreeCleanup.current;
-        const projects = recents
-          .map((project) => project.path)
-          .filter((path) => path && path !== "~")
-          .slice(0, WORKTREE_SWEEP_PROJECTS);
-        for (const project of projects) {
-          if (stopped) return;
-          let trees: Worktree[];
-          try {
-            trees = (await listWorktrees(project)).worktrees;
-          } catch {
-            continue; // Not a Git repository, or gone.
-          }
-          for (const tree of finishedAgentWorktrees(trees, sessionsRef.current)) {
-            if (stopped) return;
-            try {
-              await onRemoveWorktree(project, tree.path, false, true);
-            } catch (error) {
-              console.warn(`Kept finished worktree ${tree.path}:`, error);
-            }
-          }
-        }
+        const current = worktreeCleanup.current;
+        await sweepFinishedProjectWorktrees(
+          sessionsRef,
+          current.recents,
+          current.onRemoveWorktree,
+          () => stopped,
+        );
       } finally {
         running = false;
       }
@@ -448,6 +453,50 @@ export function useWorktreeRemoval(input: WorktreeRemovalInput) {
       window.removeEventListener("focus", onFocus);
     };
   }, [cleanFinishedWorktrees]);
+}
+
+export function useWorktreeRemoval(input: WorktreeRemovalInput) {
+  const checkOpenWorktreeFiles = useCallback((path: string) => {
+    assertWorktreeFilesClosed(path, [
+      ...filesInWorkspaceTabs(input.tabsRef.current),
+      ...input.projectTerminalsRef.current.flatMap((dock) => dock.pane.files),
+    ]);
+  }, []);
+
+  const onCheckWorktreeRemoval = useCallback(
+    async (cwd: string, path: string, force: boolean) => {
+      checkOpenWorktreeFiles(path);
+      await checkWorktreeRemoval(cwd, path, force);
+      checkOpenWorktreeFiles(path);
+    },
+    [checkOpenWorktreeFiles],
+  );
+
+  const onRemoveWorktree = useCallback(
+    (cwd: string, path: string, force: boolean, keepSessions = false) =>
+      executeRemoveWorktree({
+        input,
+        checkOpenWorktreeFiles,
+        onCheckWorktreeRemoval,
+        cwd,
+        path,
+        force,
+        keepSessions,
+      }),
+    [
+      checkOpenWorktreeFiles,
+      input.invalidateLoadedSession,
+      onCheckWorktreeRemoval,
+      input.stopSessionForRemoval,
+    ],
+  );
+
+  const worktreeActions = useMemo<WorktreeActions>(
+    () => buildWorktreeActions(input.sessionsRef, onRemoveWorktree),
+    [onRemoveWorktree],
+  );
+
+  useFinishedWorktreesSweep(input.sessionsRef, input.recents, onRemoveWorktree);
 
   return { checkOpenWorktreeFiles, onCheckWorktreeRemoval, onRemoveWorktree, worktreeActions };
 }

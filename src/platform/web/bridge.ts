@@ -486,188 +486,125 @@ export type BridgeOptions = {
 
 const OPEN = 1;
 
-export function createBridge(options: BridgeOptions) {
-  let socket: SocketLike | null = null;
-  let token = "";
-  // Requests made before the socket is open, sent in order once it is.
-  const queued: { id: string; method: string; params: unknown }[] = [];
-  const pending = new Map<string, Pending>();
-  const callbacks = new Map<number, (data: unknown) => void>();
-  // Event name -> listener ids (callback ids).
-  const listeners = new Map<string, Set<number>>();
-  const subscribedTopics = new Set<string>();
-  let nextRequest = 0;
-  let nextCallback = 1;
-  let closed: string | null = null;
-  // The sessions whose agent this tab started on the desktop: all a tab's
-  // `harness_kill_all` may stop, never the window's own.
-  const startedAgents = new Set<string>();
-  // This tab's suffix for the window's fixed agent ids (`FIXED_ID`).
-  const tabSuffix = `-tab${Math.random().toString(36).slice(2, 10)}`;
-  const toDesktop = (sessionId: unknown) => {
-    const id = String(sessionId);
-    return id.startsWith(FIXED_ID) ? `${id}${tabSuffix}` : id;
-  };
-  /** The tab's id for an agent event's session; `null` for another's fixed id. */
-  const fromDesktop = (sessionId: string): string | null => {
-    if (!sessionId.startsWith(FIXED_ID)) return sessionId;
-    return sessionId.endsWith(tabSuffix) ? sessionId.slice(0, -tabSuffix.length) : null;
-  };
-
-  const wire =(request: { id: string; method: string; params: unknown }) =>
-    JSON.stringify({ ...request, token });
-
-  const send = (request: { id: string; method: string; params: unknown }) => {
-    if (socket?.readyState === OPEN) socket.send(wire(request));
-    else queued.push(request);
-  };
-
-  const onClose = (event: { code: number; reason: string }) => {
-    closed = event.reason || `connection closed (${event.code})`;
-    for (const call of pending.values()) call.reject(closed);
-    pending.clear();
-    options.onClosed?.(closed);
-  };
-
-  const onMessage = (event: { data: unknown }) => {
-    let message: Record<string, unknown>;
-    try {
-      message = JSON.parse(String(event.data));
-    } catch {
-      return;
+function handleBridgeIncomingMessage(
+  rawData: unknown,
+  listeners: Map<string, Set<number>>,
+  callbacks: Map<number, (data: unknown) => void>,
+  pending: Map<string, Pending>,
+  fromDesktop: (sessionId: string) => string | null,
+  onUnauthorized?: () => void,
+) {
+  let message: Record<string, unknown>;
+  try {
+    message = JSON.parse(String(rawData));
+  } catch {
+    return;
+  }
+  if (typeof message.subscription === "string" && "event" in message) {
+    const name = String(message.event);
+    let payload = message.payload;
+    if (AGENT_EVENTS.has(name)) {
+      const raw = (payload as { sessionId?: unknown } | null)?.sessionId;
+      const sessionId = typeof raw === "string" ? fromDesktop(raw) : null;
+      if (sessionId === null) return;
+      payload = { ...(payload as object), sessionId };
     }
-    if (typeof message.subscription === "string" && "event" in message) {
-      const name = String(message.event);
-      let payload = message.payload;
-      if (AGENT_EVENTS.has(name)) {
-        const raw = (payload as { sessionId?: unknown } | null)?.sessionId;
-        const sessionId = typeof raw === "string" ? fromDesktop(raw) : null;
-        if (sessionId === null) return;
-        payload = { ...(payload as object), sessionId };
-      }
+    for (const id of listeners.get(name) ?? []) {
+      callbacks.get(id)?.({ event: name, id, payload });
+    }
+    return;
+  }
+  const call = pending.get(String(message.id));
+  if (!call) return;
+  pending.delete(String(message.id));
+  if (message.ok) {
+    call.resolve(message.result ?? null);
+    return;
+  }
+  const error = (message.error ?? {}) as { code?: string; message?: string };
+  if (error.code === "not_found" && call.missingIsNull) {
+    call.resolve(null);
+    return;
+  }
+  if (error.code === "unauthorized") onUnauthorized?.();
+  call.reject(error.message ?? error.code ?? "request failed");
+}
+
+async function invokeBuiltInBridgeCommand(
+  command: string,
+  args: Args,
+  listen: (args: Args) => Promise<number>,
+  listeners: Map<string, Set<number>>,
+  callbacks: Map<number, (data: unknown) => void>,
+  startedAgents: Set<string>,
+  call: (method: string, params: unknown, missingIsNull?: boolean) => Promise<unknown>,
+): Promise<{ handled: true; result: unknown } | { handled: false }> {
+  switch (command) {
+    case "plugin:event|listen":
+      return { handled: true, result: await listen(args) };
+    case "plugin:event|unlisten":
+      listeners.get(String(args.event))?.delete(Number(args.eventId));
+      return { handled: true, result: null };
+    case "plugin:event|emit":
+    case "plugin:event|emit_to": {
+      const name = String(args.event);
       for (const id of listeners.get(name) ?? []) {
-        callbacks.get(id)?.({ event: name, id, payload });
+        callbacks.get(id)?.({ event: name, id, payload: args.payload });
       }
-      return;
+      return { handled: true, result: null };
     }
-    const call = pending.get(String(message.id));
-    if (!call) return;
-    pending.delete(String(message.id));
-    if (message.ok) {
-      call.resolve(message.result ?? null);
-      return;
+    case "harness_kill_all": {
+      const sessions = [...startedAgents];
+      startedAgents.clear();
+      await Promise.allSettled(sessions.map((sessionId) => call("agents.kill", { sessionId })));
+      return { handled: true, result: null };
     }
-    const error = (message.error ?? {}) as { code?: string; message?: string };
-    if (error.code === "not_found" && call.missingIsNull) {
-      call.resolve(null);
-      return;
-    }
-    if (error.code === "unauthorized") options.onUnauthorized?.();
-    // Tauri rejects a failed command with its message, a string.
-    call.reject(error.message ?? error.code ?? "request failed");
-  };
+    default:
+      return { handled: false };
+  }
+}
 
-  void Promise.resolve(options.token).then(
-    (known) => {
-      token = known;
-      const opened = options.connect();
-      socket = opened;
-      opened.onopen = () => {
-        for (const request of queued.splice(0)) opened.send(wire(request));
-      };
-      opened.onmessage = onMessage;
-      opened.onclose = onClose;
-      opened.onerror = () => {};
-    },
-    () => onClose({ code: 0, reason: "no device token" }),
-  );
-
-  /** One API call: the response's result, or its error message. */
-  const call = (method: string, params: unknown, missingIsNull = false) =>
-    new Promise<unknown>((resolve, reject) => {
-      if (closed) return reject(closed);
-      const id = `w${++nextRequest}`;
-      pending.set(id, { resolve, reject, missingIsNull });
-      send({ id, method, params: params ?? {} });
-    });
-
-  const subscribe = async (topic: string) => {
-    if (subscribedTopics.has(topic)) return;
-    subscribedTopics.add(topic);
-    try {
-      await call("events.subscribe", { topics: [topic] });
-    } catch (error) {
-      subscribedTopics.delete(topic);
-      throw error;
+async function invokeRoutedBridgeCommand(
+  command: string,
+  args: Args,
+  options: BridgeOptions,
+  startedAgents: Set<string>,
+  call: (method: string, params: unknown, missingIsNull?: boolean) => Promise<unknown>,
+): Promise<unknown> {
+  const local = LOCAL[command];
+  if (local) return local(args);
+  if (DECLINED.has(command)) throw unsupported(`"${command}"`).message;
+  const route = ROUTES[command];
+  if (!route) {
+    options.onUnsupported?.(command);
+    throw unsupported(`"${command}"`).message;
+  }
+  let params: unknown;
+  try {
+    params = route.params ? route.params(args) : {};
+  } catch (error) {
+    options.onUnsupported?.(command);
+    throw error instanceof Error ? error.message : error;
+  }
+  const method = typeof route.method === "function" ? route.method(args) : route.method;
+  if (command === "harness_kill") startedAgents.delete(String(args.sessionId));
+  const answer = await call(method, params, route.missingIsNull).catch((error: unknown) => {
+    if (route.fallback && error === `no method ${method}`) {
+      const older = route.fallbackParams ? route.fallbackParams(args) : params;
+      return call(route.fallback, older, route.missingIsNull);
     }
-  };
+    throw error;
+  });
+  if (command === "harness_spawn") startedAgents.add(String(args.sessionId));
+  return route.result ? route.result(answer) : answer;
+}
 
-  const listen = async (args: Args) => {
-    const event = String(args.event);
-    const handler = Number(args.handler);
-    if (!listeners.has(event)) listeners.set(event, new Set());
-    listeners.get(event)!.add(handler);
-    // An event with no topic never happens here (a window's own events, say);
-    // listening for it is harmless, as it is for any event never emitted.
-    const topic = EVENT_TOPICS[event];
-    if (topic) await subscribe(topic);
-    return handler;
-  };
-
-  const invoke = async (command: string, given: Args = {}): Promise<unknown> => {
-    const args = SESSION_COMMANDS.has(command)
-      ? { ...given, sessionId: toDesktop(given.sessionId) }
-      : given;
-    switch (command) {
-      case "plugin:event|listen":
-        return listen(args);
-      case "plugin:event|unlisten":
-        listeners.get(String(args.event))?.delete(Number(args.eventId));
-        return null;
-      case "plugin:event|emit":
-      case "plugin:event|emit_to": {
-        // The page's own events go to its own listeners, as in the window.
-        const name = String(args.event);
-        for (const id of listeners.get(name) ?? []) {
-          callbacks.get(id)?.({ event: name, id, payload: args.payload });
-        }
-        return null;
-      }
-      case "harness_kill_all": {
-        const sessions = [...startedAgents];
-        startedAgents.clear();
-        await Promise.allSettled(sessions.map((sessionId) => call("agents.kill", { sessionId })));
-        return null;
-      }
-    }
-    const local = LOCAL[command];
-    if (local) return local(args);
-    if (DECLINED.has(command)) throw unsupported(`"${command}"`).message;
-    const route = ROUTES[command];
-    if (!route) {
-      options.onUnsupported?.(command);
-      throw unsupported(`"${command}"`).message;
-    }
-    let params: unknown;
-    try {
-      params = route.params ? route.params(args) : {};
-    } catch (error) {
-      options.onUnsupported?.(command);
-      throw error instanceof Error ? error.message : error;
-    }
-    const method = typeof route.method === "function" ? route.method(args) : route.method;
-    if (command === "harness_kill") startedAgents.delete(String(args.sessionId));
-    const answer = await call(method, params, route.missingIsNull).catch((error: unknown) => {
-      if (route.fallback && error === `no method ${method}`) {
-        const older = route.fallbackParams ? route.fallbackParams(args) : params;
-        return call(route.fallback, older, route.missingIsNull);
-      }
-      throw error;
-    });
-    if (command === "harness_spawn") startedAgents.add(String(args.sessionId));
-    return route.result ? route.result(answer) : answer;
-  };
-
+function createBridgeInternals(
+  invoke: (command: string, given?: Args) => Promise<unknown>,
+  callbacks: Map<number, (data: unknown) => void>,
+  listeners: Map<string, Set<number>>,
+) {
+  let nextCallback = 1;
   const internals = {
     invoke,
     transformCallback(callback?: (data: unknown) => void, once = false) {
@@ -692,13 +629,115 @@ export function createBridge(options: BridgeOptions) {
       currentWebview: { windowLabel: "main", label: "main" },
     },
   };
-
   const eventInternals = {
     unregisterListener(event: string, id: number) {
       listeners.get(event)?.delete(id);
       callbacks.delete(id);
     },
   };
+  return { internals, eventInternals };
+}
 
+function createTabSessionAdapters() {
+  const tabSuffix = `-tab${Math.random().toString(36).slice(2, 10)}`;
+  return {
+    toDesktop: (sessionId: unknown) => {
+      const id = String(sessionId);
+      return id.startsWith(FIXED_ID) ? `${id}${tabSuffix}` : id;
+    },
+    fromDesktop: (sessionId: string): string | null => {
+      if (!sessionId.startsWith(FIXED_ID)) return sessionId;
+      return sessionId.endsWith(tabSuffix) ? sessionId.slice(0, -tabSuffix.length) : null;
+    },
+  };
+}
+
+export function createBridge(options: BridgeOptions) {
+  let socket: SocketLike | null = null;
+  let token = "";
+  const queued: { id: string; method: string; params: unknown }[] = [];
+  const pending = new Map<string, Pending>();
+  const callbacks = new Map<number, (data: unknown) => void>();
+  const listeners = new Map<string, Set<number>>();
+  const subscribedTopics = new Set<string>();
+  let nextRequest = 0;
+  let closed: string | null = null;
+  const startedAgents = new Set<string>();
+  const { toDesktop, fromDesktop } = createTabSessionAdapters();
+
+  const wire = (request: { id: string; method: string; params: unknown }) =>
+    JSON.stringify({ ...request, token });
+
+  const send = (request: { id: string; method: string; params: unknown }) => {
+    if (socket?.readyState === OPEN) socket.send(wire(request));
+    else queued.push(request);
+  };
+
+  const onClose = (event: { code: number; reason: string }) => {
+    closed = event.reason || `connection closed (${event.code})`;
+    for (const call of pending.values()) call.reject(closed);
+    pending.clear();
+    options.onClosed?.(closed);
+  };
+
+  const onMessage = (event: { data: unknown }) =>
+    handleBridgeIncomingMessage(event.data, listeners, callbacks, pending, fromDesktop, options.onUnauthorized);
+
+  void Promise.resolve(options.token).then(
+    (known) => {
+      token = known;
+      const opened = options.connect();
+      socket = opened;
+      opened.onopen = () => {
+        for (const request of queued.splice(0)) opened.send(wire(request));
+      };
+      opened.onmessage = onMessage;
+      opened.onclose = onClose;
+      opened.onerror = () => {};
+    },
+    () => onClose({ code: 0, reason: "no device token" }),
+  );
+
+  const call = (method: string, params: unknown, missingIsNull = false) =>
+    new Promise<unknown>((resolve, reject) => {
+      if (closed) return reject(closed);
+      const id = `w${++nextRequest}`;
+      pending.set(id, { resolve, reject, missingIsNull });
+      send({ id, method, params: params ?? {} });
+    });
+
+  const subscribe = async (topic: string) => {
+    if (subscribedTopics.has(topic)) return;
+    subscribedTopics.add(topic);
+    try {
+      await call("events.subscribe", { topics: [topic] });
+    } catch (error) {
+      subscribedTopics.delete(topic);
+      throw error;
+    }
+  };
+
+  const listen = async (args: Args) => {
+    const event = String(args.event);
+    const handler = Number(args.handler);
+    if (!listeners.has(event)) listeners.set(event, new Set());
+    listeners.get(event)!.add(handler);
+    const topic = EVENT_TOPICS[event];
+    if (topic) await subscribe(topic);
+    return handler;
+  };
+
+  const invoke = async (command: string, given: Args = {}): Promise<unknown> => {
+    const args = SESSION_COMMANDS.has(command)
+      ? { ...given, sessionId: toDesktop(given.sessionId) }
+      : given;
+    const builtIn = await invokeBuiltInBridgeCommand(
+      command, args, listen, listeners, callbacks, startedAgents, call,
+    );
+    if (builtIn.handled) return builtIn.result;
+    return invokeRoutedBridgeCommand(command, args, options, startedAgents, call);
+  };
+
+  const { internals, eventInternals } = createBridgeInternals(invoke, callbacks, listeners);
   return { internals, eventInternals, call, close: () => socket?.close() };
 }

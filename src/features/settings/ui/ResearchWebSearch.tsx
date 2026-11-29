@@ -54,6 +54,81 @@ export function webWindowNote(settings: ResearchSettings): string | null {
   return null;
 }
 
+function KeyFieldRow({
+  field,
+  name,
+  status,
+  editing,
+  busy,
+  onStartEdit,
+  onChangeValue,
+  onCancel,
+  onSave,
+  onRemove,
+}: {
+  field: KeyField;
+  name: string;
+  status: { name: string; set: boolean }[] | null;
+  editing: { name: string; value: string } | null;
+  busy: boolean;
+  onStartEdit: () => void;
+  onChangeValue: (value: string) => void;
+  onCancel: () => void;
+  onSave: () => void;
+  onRemove: () => void;
+}) {
+  const set = status?.find((s) => s.name === field.name)?.set ?? false;
+  const open = editing?.name === field.name;
+  return (
+    <Row
+      label={field.label}
+      description={status === null ? "Reading…" : set ? "Saved in your system's credential store" : "Not set"}
+    >
+      {open ? (
+        <form
+          className="flex items-center gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onSave();
+          }}
+        >
+          <input
+            autoFocus
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            aria-label={`${name} ${field.label}`}
+            value={editing.value}
+            onChange={(event) => onChangeValue(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") onCancel();
+            }}
+            placeholder="Paste it here"
+            className={`${INPUT} w-56`}
+          />
+          <button type="submit" className={PRIMARY_BUTTON} disabled={busy || !editing.value.trim()}>
+            {busy ? "Saving…" : "Save"}
+          </button>
+          <button type="button" className={SECONDARY_BUTTON} onClick={onCancel}>
+            Cancel
+          </button>
+        </form>
+      ) : (
+        <>
+          <button type="button" className={SECONDARY_BUTTON} onClick={onStartEdit}>
+            {set ? "Replace" : "Add"}
+          </button>
+          {set ? (
+            <button type="button" className={DANGER_BUTTON} onClick={onRemove}>
+              Remove
+            </button>
+          ) : null}
+        </>
+      )}
+    </Row>
+  );
+}
+
 /**
  * The saved-key rows of one service: `store` is the `provider_keys.rs` provider
  * its values are kept under, `name` the service as the owner knows it. Also
@@ -114,59 +189,21 @@ export function KeyRows({ store, name, fields }: { store: string; name: string; 
 
   return (
     <>
-      {fields.map((field) => {
-        const set = status?.find((s) => s.name === field.name)?.set ?? false;
-        const open = editing?.name === field.name;
-        return (
-          <Row
-            key={field.name}
-            label={field.label}
-            description={status === null ? "Reading…" : set ? "Saved in your system's credential store" : "Not set"}
-          >
-            {open ? (
-              <form
-                className="flex items-center gap-2"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void save();
-                }}
-              >
-                <input
-                  autoFocus
-                  type="password"
-                  autoComplete="off"
-                  spellCheck={false}
-                  aria-label={`${name} ${field.label}`}
-                  value={editing.value}
-                  onChange={(event) => setEditing({ ...editing, value: event.target.value })}
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape") setEditing(null);
-                  }}
-                  placeholder="Paste it here"
-                  className={`${INPUT} w-56`}
-                />
-                <button type="submit" className={PRIMARY_BUTTON} disabled={busy || !editing.value.trim()}>
-                  {busy ? "Saving…" : "Save"}
-                </button>
-                <button type="button" className={SECONDARY_BUTTON} onClick={() => setEditing(null)}>
-                  Cancel
-                </button>
-              </form>
-            ) : (
-              <>
-                <button type="button" className={SECONDARY_BUTTON} onClick={() => setEditing({ name: field.name, value: "" })}>
-                  {set ? "Replace" : "Add"}
-                </button>
-                {set ? (
-                  <button type="button" className={DANGER_BUTTON} onClick={() => void remove(field.name)}>
-                    Remove
-                  </button>
-                ) : null}
-              </>
-            )}
-          </Row>
-        );
-      })}
+      {fields.map((field) => (
+        <KeyFieldRow
+          key={field.name}
+          field={field}
+          name={name}
+          status={status}
+          editing={editing}
+          busy={busy}
+          onStartEdit={() => setEditing({ name: field.name, value: "" })}
+          onChangeValue={(value) => setEditing((cur) => (cur ? { ...cur, value } : null))}
+          onCancel={() => setEditing(null)}
+          onSave={() => void save()}
+          onRemove={() => void remove(field.name)}
+        />
+      ))}
     </>
   );
 }

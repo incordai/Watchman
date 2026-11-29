@@ -24,17 +24,14 @@ const MIN_POLL_MS = 1000;
 /** How long "Copied" stays on the button. */
 const COPIED_MS = 2000;
 
-/**
- * Settings › Auditor › GitHub: "Connect GitHub". The user signs in to the Incord GitHub App as themselves with
- * GitHub's device flow: the button asks the engine for a code, the page shows it BIG with Copy, opens GitHub's
- * verification page in the browser and asks the engine every few seconds until it says connected, then shows
- * "Connected as @login" and Disconnect. The sign-in stays in the engine on this computer (`model/githubSignin.ts`).
- * Below it, a line to install the app on the user's repositories, because the auditor's issues and Insi's draft
- * pull requests are made on the user's behalf only where it is installed.
- *
- * Shown inside the auditor's editor (`AuditorEditor.tsx`); nothing is shown against an engine without GitHub sign-in.
- */
-export function GithubConnect() {
+function pollTerminalNote(answer: Exclude<Awaited<ReturnType<typeof pollGithubSignin>>, { status: "pending" }>): string | null {
+  if (answer.status === "connected") return null;
+  if (answer.status === "expired") return "The code ran out before it was entered. Try again.";
+  if (answer.status === "denied") return "GitHub sign-in was cancelled. Try again.";
+  return answer.reason;
+}
+
+function useGithubConnectState() {
   const [status, setStatus] = useState<GithubStatus | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   /** The code the user is typing at GitHub, while a sign-in waits. */
@@ -75,7 +72,6 @@ export function GithubConnect() {
     void load();
   }, [load]);
 
-  // Ask the engine whether the code was entered, at the pace GitHub allows, until it was or the code is spent.
   useEffect(() => {
     if (!code) return;
     const timer = setTimeout(async () => {
@@ -88,16 +84,8 @@ export function GithubConnect() {
           return;
         }
         setCode(null);
-        if (answer.status === "connected") {
-          setNote(null);
-          await load();
-        } else if (answer.status === "expired") {
-          setNote("The code ran out before it was entered. Try again.");
-        } else if (answer.status === "denied") {
-          setNote("GitHub sign-in was cancelled. Try again.");
-        } else {
-          setNote(answer.reason);
-        }
+        setNote(pollTerminalNote(answer));
+        if (answer.status === "connected") await load();
       } catch (reason) {
         if (!alive.current) return;
         setCode(null);
@@ -107,94 +95,120 @@ export function GithubConnect() {
     return () => clearTimeout(timer);
   }, [code, pollMs, round, load]);
 
-  const connect = async () => {
-    setBusy(true);
-    setNote(null);
+  return {
+    status,
+    unavailable,
+    code,
+    setCode,
+    setPollMs,
+    setRound,
+    note,
+    setNote,
+    busy,
+    setBusy,
+    copied,
+    setCopied,
+    tokenOpen,
+    setTokenOpen,
+    tokenInput,
+    setTokenInput,
+    alive,
+    load,
+  };
+}
+
+/**
+ * Settings › Auditor › GitHub: "Connect GitHub". The user signs in to the Incord GitHub App as themselves with
+ * GitHub's device flow: the button asks the engine for a code, the page shows it BIG with Copy, opens GitHub's
+ * verification page in the browser and asks the engine every few seconds until it says connected, then shows
+ * "Connected as @login" and Disconnect. The sign-in stays in the engine on this computer (`model/githubSignin.ts`).
+ * Below it, a line to install the app on the user's repositories, because the auditor's issues and Insi's draft
+ * pull requests are made on the user's behalf only where it is installed.
+ *
+ * Shown inside the auditor's editor (`AuditorEditor.tsx`); nothing is shown against an engine without GitHub sign-in.
+ */
+export function GithubConnect() {
+  const s = useGithubConnectState();
+
+  const runBusy = async (work: () => Promise<void>) => {
+    s.setBusy(true);
+    s.setNote(null);
     try {
+      await work();
+    } catch (reason) {
+      if (s.alive.current) s.setNote(reasonText(reason));
+    } finally {
+      if (s.alive.current) s.setBusy(false);
+    }
+  };
+
+  const connect = () =>
+    runBusy(async () => {
       const started = await startGithubSignin();
-      if (!alive.current) return;
-      setCode(started);
-      setPollMs(Math.max(MIN_POLL_MS, started.interval * 1000));
-      setRound((n) => n + 1);
+      if (!s.alive.current) return;
+      s.setCode(started);
+      s.setPollMs(Math.max(MIN_POLL_MS, started.interval * 1000));
+      s.setRound((n) => n + 1);
       // GitHub's page opens by itself; the button beside the code opens it again.
       void Promise.resolve(openUrl(started.verificationUri)).catch(() => undefined);
-    } catch (reason) {
-      if (alive.current) setNote(reasonText(reason));
-    } finally {
-      if (alive.current) setBusy(false);
-    }
-  };
+    });
 
-  const disconnect = async () => {
-    setBusy(true);
-    setNote(null);
-    try {
+  const disconnect = () =>
+    runBusy(async () => {
       await disconnectGithub();
-      setCode(null);
-      await load();
-    } catch (reason) {
-      if (alive.current) setNote(reasonText(reason));
-    } finally {
-      if (alive.current) setBusy(false);
-    }
-  };
+      s.setCode(null);
+      await s.load();
+    });
 
   const copy = async () => {
-    if (!code) return;
+    if (!s.code) return;
     try {
-      await copyText(code.userCode);
-      setCopied(true);
+      await copyText(s.code.userCode);
+      s.setCopied(true);
       setTimeout(() => {
-        if (alive.current) setCopied(false);
+        if (s.alive.current) s.setCopied(false);
       }, COPIED_MS);
     } catch {
-      setNote("Couldn't copy the code: select it and copy it by hand.");
+      s.setNote("Couldn't copy the code: select it and copy it by hand.");
     }
   };
 
-  const submitToken = async () => {
-    setBusy(true);
-    setNote(null);
-    try {
-      await saveGithubToken(tokenInput);
-      if (!alive.current) return;
-      setTokenInput("");
-      setTokenOpen(false);
-      await load();
-    } catch (reason) {
-      if (alive.current) setNote(reasonText(reason));
-    } finally {
-      if (alive.current) setBusy(false);
-    }
-  };
+  const submitToken = () =>
+    runBusy(async () => {
+      await saveGithubToken(s.tokenInput);
+      if (!s.alive.current) return;
+      s.setTokenInput("");
+      s.setTokenOpen(false);
+      await s.load();
+    });
 
-  if (unavailable || !status) return null;
+  if (s.unavailable || !s.status) return null;
 
-  const installUrl = status.installUrl;
+  const installUrl = s.status.installUrl;
   return (
     <section aria-label="GitHub">
       <SectionTitle>GitHub</SectionTitle>
       <div className="mt-3 rounded-md border border-content/10 px-4 py-2.5 text-[12px]">
         <GithubConnectBody
-          status={status}
-          code={code}
-          busy={busy}
-          copied={copied}
-          tokenOpen={tokenOpen}
-          tokenInput={tokenInput}
-          onToggleToken={() => setTokenOpen((v) => !v)}
-          onTokenChange={setTokenInput}
+          status={s.status}
+          code={s.code}
+          busy={s.busy}
+          copied={s.copied}
+          tokenOpen={s.tokenOpen}
+          tokenInput={s.tokenInput}
+          onToggleToken={() => s.setTokenOpen((v) => !v)}
+          onTokenChange={s.setTokenInput}
           onSubmitToken={() => void submitToken()}
           onConnect={() => void connect()}
           onDisconnect={() => void disconnect()}
           onCopy={() => void copy()}
         />
-        {note ? (
+        {s.note ? (
           <p role="status" className="mt-2 text-[11px] text-amber-300">
-            {note}
+            {s.note}
           </p>
         ) : null}
-        {status.error ? <p className="mt-2 text-[11px] text-amber-300">{status.error}</p> : null}
+        {s.status.error ? <p className="mt-2 text-[11px] text-amber-300">{s.status.error}</p> : null}
       </div>
       <p className="mt-2 px-1 text-[11px] text-content/35">
         Issues and pull requests are made only where the Incord GitHub App is installed.{" "}

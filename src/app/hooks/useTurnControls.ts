@@ -76,134 +76,106 @@ export type TurnControlsInput = {
   onSubmit: Submit;
 };
 
-export function useTurnControls(input: TurnControlsInput) {
-  const {
-    sessions,
-    sessionsRef,
-    setSessions,
-    turnGen,
-    flushHarnessEvents,
-    tabsRef,
-    activeTabIdRef,
-    projectTerminalFocusedRef,
-    setInspectedWorkerId,
-    focusOpenSession,
-    onSelectHistorySession,
-    onSubmit,
-  } = input;
+function settleStoppedSessionState(s: Session): Session {
+  // A card answered by message closes with the owner's Stop; nothing is sent.
+  const stopped = closeMessageCard(stopStreaming(s), "cancelled");
+  const completed = isPreparingHandoff(stopped) ? completeHandoff(stopped) : stopped;
+  const ready = { ...completed, worktreePreparing: undefined };
+  if (!ready.queuedMessages?.length) return ready;
 
-  const onStop = useCallback(
-    (sessionId: string, managed = false) => {
-      if (!managed) {
-        // The owner stopped: the project's roadmap holds until they speak again (`roadmapFlow.ts`). Every
-        // way to stop this chat comes here (the button, "Stop all", Escape); a worker stopped alone does not.
-        // The heartbeat leaves it alone too until the owner writes to it again (`heartbeat.ts`).
-        noteOwnerStop(sessionId);
-        const owned = sessionsRef.current.find((entry) => entry.id === sessionId);
-        if (owned && !owned.inboxAsk && !owned.orchestrationLeadId) void roadmapStop(sessionWorkCwd(owned));
-        const stopping = orchestrator.stopForSession(sessionId);
-        if (stopping) {
-          void stopping.catch(console.error);
-          return;
-        }
-      }
-      const session = sessionsRef.current.find((s) => s.id === sessionId);
-      turnGen.current.set(sessionId, (turnGen.current.get(sessionId) ?? 0) + 1);
-      cancelTurnSpeech(sessionId);
-      flushHarnessEvents();
-      if (session) {
-        for (const id of sessionChildHarnesses(session)) {
-          void cancelHarnessTurn(id, sessionId);
-        }
-      }
-      setSessions((prev) =>
-        prev.map((s) => {
-          if (s.id !== sessionId) return s;
-          // A card answered by message closes with the owner's Stop; nothing is sent.
-          const stopped = closeMessageCard(stopStreaming(s), "cancelled");
-          // Stopped while the outgoing agent wrote its handoff: the next turn
-          // reads whatever memory holds (`memoryHandoff.ts`).
-          const completed = isPreparingHandoff(stopped)
-            ? completeHandoff(stopped)
-            : stopped;
-          const ready = { ...completed, worktreePreparing: undefined };
-          if (ready.queuedMessages?.length) {
-            const text = ready.queuedMessages
-              .map((message) => message.text.trim())
-              .filter(Boolean)
-              .join("\n\n");
-            const imagePaths = ready.queuedMessages.flatMap((message) =>
-              message.attachments
-                .map((attachment) => attachment.path)
-                .filter((path): path is string => Boolean(path)),
-            );
-            return {
-              ...ready,
-              queuedMessages: undefined,
-              queueStatus: undefined,
-              editingQueuedMessageId: undefined,
-              ...(text || imagePaths.length
-                ? {
-                    restoredDraft: {
-                      id: Date.now(),
-                      text,
-                      ...(imagePaths.length ? { imagePaths } : {}),
-                    },
-                  }
-                : {}),
-            };
-          }
-          return ready;
-        }),
-      );
-      if (session) {
-        notifyReviewChanged(sessionId);
-        nudgeWorkspace(sessionWorkCwd(session));
-        notifyGitChanged();
-        nudgeWatchedFiles();
-        window.setTimeout(() => nudgeWatchedFiles(), 150);
-      } else {
-        notifyReviewChanged(sessionId);
-      }
-    },
-    [flushHarnessEvents],
+  const text = ready.queuedMessages
+    .map((message) => message.text.trim())
+    .filter(Boolean)
+    .join("\n\n");
+  const imagePaths = ready.queuedMessages.flatMap((message) =>
+    message.attachments
+      .map((attachment) => attachment.path)
+      .filter((path): path is string => Boolean(path)),
   );
+  return {
+    ...ready,
+    queuedMessages: undefined,
+    queueStatus: undefined,
+    editingQueuedMessageId: undefined,
+    ...(text || imagePaths.length
+      ? {
+          restoredDraft: {
+            id: Date.now(),
+            text,
+            ...(imagePaths.length ? { imagePaths } : {}),
+          },
+        }
+      : {}),
+  };
+}
 
+function executeStopTurn(
+  input: TurnControlsInput,
+  sessionId: string,
+  managed: boolean,
+): void {
+  if (!managed) {
+    noteOwnerStop(sessionId);
+    const owned = input.sessionsRef.current.find((entry) => entry.id === sessionId);
+    if (owned && !owned.inboxAsk && !owned.orchestrationLeadId) {
+      void roadmapStop(sessionWorkCwd(owned));
+    }
+    const stopping = orchestrator.stopForSession(sessionId);
+    if (stopping) {
+      void stopping.catch(console.error);
+      return;
+    }
+  }
+  const session = input.sessionsRef.current.find((s) => s.id === sessionId);
+  input.turnGen.current.set(sessionId, (input.turnGen.current.get(sessionId) ?? 0) + 1);
+  cancelTurnSpeech(sessionId);
+  input.flushHarnessEvents();
+  if (session) {
+    for (const id of sessionChildHarnesses(session)) {
+      void cancelHarnessTurn(id, sessionId);
+    }
+  }
+  input.setSessions((prev) =>
+    prev.map((s) => (s.id === sessionId ? settleStoppedSessionState(s) : s)),
+  );
+  notifyReviewChanged(sessionId);
+  if (session) {
+    nudgeWorkspace(sessionWorkCwd(session));
+    notifyGitChanged();
+    nudgeWatchedFiles();
+    window.setTimeout(() => nudgeWatchedFiles(), 150);
+  }
+}
+
+function useEscapeToStopTurn(
+  input: TurnControlsInput,
+  onStop: (sessionId: string, managed?: boolean) => void,
+): void {
   useEffect(() => {
     const onEscape = (event: KeyboardEvent) => {
       const target = event.target instanceof Element ? event.target : null;
       const inTerminal = Boolean(target?.closest(".watchman-terminal"));
-      const activeTabId = activeTabIdRef.current;
+      const activeTabId = input.activeTabIdRef.current;
       const sessionId = focusedBusyAgentSessionId(
         activeTabId,
-        tabsRef.current,
-        sessionsRef.current,
-        projectTerminalFocusedRef.current,
+        input.tabsRef.current,
+        input.sessionsRef.current,
+        input.projectTerminalFocusedRef.current,
       );
       if (
         !sessionId ||
-        !shouldStopFocusedTurnOnEscape(event, {
-          inTerminal,
-          focusedSessionBusy: true,
-        })
+        !shouldStopFocusedTurnOnEscape(event, { inTerminal, focusedSessionBusy: true })
       ) {
         return;
       }
-
-      // Other surfaces (drag/reorder included) can claim Escape later in the
-      // same keydown dispatch. Defer the destructive stop until every handler
-      // has had a chance to preventDefault, then verify focus did not move.
       deferUnhandledEscape(event, () => {
         const stillFocusedSessionId = focusedBusyAgentSessionId(
-          activeTabIdRef.current,
-          tabsRef.current,
-          sessionsRef.current,
-          projectTerminalFocusedRef.current,
+          input.activeTabIdRef.current,
+          input.tabsRef.current,
+          input.sessionsRef.current,
+          input.projectTerminalFocusedRef.current,
         );
-        if (
-          activeTabIdRef.current !== activeTabId ||
-          stillFocusedSessionId !== sessionId
-        ) {
+        if (input.activeTabIdRef.current !== activeTabId || stillFocusedSessionId !== sessionId) {
           return;
         }
         onStop(sessionId);
@@ -212,55 +184,80 @@ export function useTurnControls(input: TurnControlsInput) {
     window.addEventListener("keydown", onEscape);
     return () => window.removeEventListener("keydown", onEscape);
   }, [onStop]);
+}
 
-  // Answered by the page that holds the turn: this one, or, for a turn a web
-  // client only watches the desktop run, the desktop window, which takes the
-  // answer back in here (`app/mobile/desktopApprovals.ts`).
-  const onApproval = useCallback(
-    (sessionId: string, requestId: number, decision: ApprovalDecision) => {
-      const session = sessionsRef.current.find((s) => s.id === sessionId);
-      if (!session || session.worktreeRemoved) return;
-      if (holdsTurn(session, isWebClient())) {
-        // The owner at the prompt. If the turn already exited or Watchman restarted,
-        // settle the orphaned approval block so the card does not stay stuck on screen.
-        const handled = respondHarnessApproval(
-          session.harness,
-          sessionId,
-          requestId,
-          decision,
-          "owner",
-        );
-        if (!handled) {
-          setSessions((prev) =>
-            prev.map((entry) =>
-              entry.id === sessionId
-                ? applyHarnessEvent(entry, {
-                    type: "approval.resolved",
-                    requestId,
-                    decision: "cancelled",
-                  })
-                : entry,
-            ),
-          );
-        }
-        return;
-      }
-      const errorKey = `approval:${sessionId}:${requestId}`;
-      sendApprovalToDesktop({ sessionId, requestId, decision }).then(
-        () => clearError(errorKey),
-        (reason: unknown) =>
-          reportError(errorKey, "Couldn't send your answer to the desktop", {
-            say: "Your answer did not reach your computer. Check that Watchman is running there, then answer again.",
-            details: String(reason),
-          }),
+function executeApprovalResponse(
+  input: TurnControlsInput,
+  sessionId: string,
+  requestId: number,
+  decision: ApprovalDecision,
+): void {
+  const session = input.sessionsRef.current.find((s) => s.id === sessionId);
+  if (!session || session.worktreeRemoved) return;
+  if (holdsTurn(session, isWebClient())) {
+    const handled = respondHarnessApproval(
+      session.harness,
+      sessionId,
+      requestId,
+      decision,
+      "owner",
+    );
+    if (!handled) {
+      input.setSessions((prev) =>
+        prev.map((entry) =>
+          entry.id === sessionId
+            ? applyHarnessEvent(entry, {
+                type: "approval.resolved",
+                requestId,
+                decision: "cancelled",
+              })
+            : entry,
+        ),
       );
-    },
+    }
+    return;
+  }
+  const errorKey = `approval:${sessionId}:${requestId}`;
+  sendApprovalToDesktop({ sessionId, requestId, decision }).then(
+    () => clearError(errorKey),
+    (reason: unknown) =>
+      reportError(errorKey, "Couldn't send your answer to the desktop", {
+        say: "Your answer did not reach your computer. Check that Watchman is running there, then answer again.",
+        details: String(reason),
+      }),
+  );
+}
+
+function openApprovalOwnerSession(input: TurnControlsInput, sessionId: string): void {
+  const parentId =
+    input.sessionsRef.current.find((session) => session.id === sessionId)
+      ?.orchestrationLeadId ?? orchestrator.forSession(sessionId)?.leadId;
+  if (parentId && parentId !== sessionId) {
+    input.setInspectedWorkerId(sessionId);
+    if (!input.focusOpenSession(parentId)) void input.onSelectHistorySession(parentId);
+    return;
+  }
+  if (!input.focusOpenSession(sessionId)) void input.onSelectHistorySession(sessionId);
+}
+
+export function useTurnControls(input: TurnControlsInput) {
+  const onStop = useCallback(
+    (sessionId: string, managed = false) => executeStopTurn(input, sessionId, managed),
+    [input.flushHarnessEvents],
+  );
+
+  useEscapeToStopTurn(input, onStop);
+
+  const onApproval = useCallback(
+    (sessionId: string, requestId: number, decision: ApprovalDecision) =>
+      executeApprovalResponse(input, sessionId, requestId, decision),
     [],
   );
+
   useDesktopApprovalAnswers(!isWebClient(), ({ sessionId, requestId, decision }) =>
     onApproval(sessionId, requestId, decision),
   );
-  // A spoken "approve" or "deny" in voice mode goes the same way as the card's buttons.
+
   useEffect(() => {
     setApprovalResponder(onApproval);
     return () => setApprovalResponder(null);
@@ -268,51 +265,34 @@ export function useTurnControls(input: TurnControlsInput) {
 
   const onQuestionReply = useCallback(
     (sessionId: string, requestId: number, reply: UserQuestionReply) => {
-      const session = sessionsRef.current.find((s) => s.id === sessionId);
+      const session = input.sessionsRef.current.find((s) => s.id === sessionId);
       if (!session || session.worktreeRemoved) return;
-      // A card whose turn has ended (Codex's async questions) is answered by the
-      // owner's next message, through the one send path; any other by the harness.
       replyToQuestion(session, requestId, reply, {
-        setSessions,
+        setSessions: input.setSessions,
         send: (text) =>
-          onSubmit(sessionId, text, [], {
+          input.onSubmit(sessionId, text, [], {
             origin: "owner",
             ...(session.orchestrationLeadId ? { managed: true } : {}),
           }),
-        // The owner chose the option.
         respond: () =>
           respondHarnessQuestion(session.harness, sessionId, requestId, reply, "owner"),
       });
     },
-    [onSubmit],
+    [input.onSubmit],
   );
 
-  // Minimized, the window goes to the floating bar, keeps it told how the
-  // sessions stand, and takes the approvals and answers given on it.
-  useMinimizeToBar(sessions, { onApproval, onQuestionReply });
+  useMinimizeToBar(input.sessions, { onApproval, onQuestionReply });
 
-  const onQuestionInteraction = useCallback(
-    (sessionId: string, requestId: number) => {
-      const session = sessionsRef.current.find((s) => s.id === sessionId);
-      if (session && !session.worktreeRemoved)
-        keepHarnessQuestionOpen(session.harness, sessionId, requestId);
-    },
-    [],
-  );
+  const onQuestionInteraction = useCallback((sessionId: string, requestId: number) => {
+    const session = input.sessionsRef.current.find((s) => s.id === sessionId);
+    if (session && !session.worktreeRemoved) {
+      keepHarnessQuestionOpen(session.harness, sessionId, requestId);
+    }
+  }, []);
 
   const onOpenApprovalSession = useCallback(
-    (sessionId: string) => {
-      const parentId =
-        sessionsRef.current.find((session) => session.id === sessionId)
-          ?.orchestrationLeadId ?? orchestrator.forSession(sessionId)?.leadId;
-      if (parentId && parentId !== sessionId) {
-        setInspectedWorkerId(sessionId);
-        if (!focusOpenSession(parentId)) void onSelectHistorySession(parentId);
-      } else if (!focusOpenSession(sessionId)) {
-        void onSelectHistorySession(sessionId);
-      }
-    },
-    [focusOpenSession, onSelectHistorySession],
+    (sessionId: string) => openApprovalOwnerSession(input, sessionId),
+    [input.focusOpenSession, input.onSelectHistorySession],
   );
 
   return {

@@ -58,14 +58,30 @@ const SHOWN: Record<string, { prefix: string; title: string; speak: boolean }> =
   local_model_fallback: { prefix: "local-model", title: "Titles use an agent's model", speak: false },
 };
 
-/** The toast for engine notification `note`, or null for a kind Watchman does not show here. */
-export function engineNotice(note: Record<string, unknown>): EngineNotice | null {
+function noticeIdentity(
+  note: Record<string, unknown>,
+): { id: string; kind: { prefix: string; title: string; speak: boolean } } | null {
   const kind = typeof note.kind === "string" ? SHOWN[note.kind] : undefined;
   if (!kind) return null;
   // An engine that does not send a key yet is told apart by its id: one notice each, as before.
   const subject = typeof note.key === "string" && note.key ? note.key : String(note.id);
+  return { id: `${kind.prefix}:${subject}`, kind };
+}
+
+/** The toast identity to retire when the engine clears a resolved notification (`note.cleared === true`). */
+export function engineNoticeCleared(note: Record<string, unknown>): string | null {
+  if (note.cleared !== true) return null;
+  return noticeIdentity(note)?.id ?? null;
+}
+
+/** The toast for engine notification `note`, or null for a cleared/seen notice or a kind Watchman does not show here. */
+export function engineNotice(note: Record<string, unknown>): EngineNotice | null {
+  if (note.cleared === true || note.seen === true) return null;
+  const matched = noticeIdentity(note);
+  if (!matched) return null;
+  const { id, kind } = matched;
   return {
-    id: `${kind.prefix}:${subject}`,
+    id,
     title: typeof note.title === "string" ? note.title : kind.title,
     body: typeof note.body === "string" ? note.body : "",
     count: typeof note.count === "number" && note.count > 1 ? note.count : 1,

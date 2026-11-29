@@ -542,6 +542,131 @@ export function Toggle({
   );
 }
 
+type SelectOption = { value: string; label: string; icon?: ReactNode; group?: string };
+
+function handleSelectMenuKey(
+  e: ReactKeyboardEvent<HTMLDivElement>,
+  options: SelectOption[],
+  active: number,
+  value: string,
+  setActive: (updater: (i: number) => number) => void,
+  onChange: (value: string) => void,
+  closeMenu: () => void,
+  pick: (value: string) => void,
+) {
+  if (e.key === "ArrowDown") {
+    e.preventDefault();
+    setActive((i) => Math.min(options.length - 1, i + 1));
+    return;
+  }
+  if (e.key === "ArrowUp") {
+    e.preventDefault();
+    setActive((i) => Math.max(0, i - 1));
+    return;
+  }
+  if (e.key === "Home") {
+    e.preventDefault();
+    setActive(() => 0);
+    return;
+  }
+  if (e.key === "End") {
+    e.preventDefault();
+    setActive(() => options.length - 1);
+    return;
+  }
+  if (e.key === "Tab") {
+    const option = options[active];
+    if (option && option.value !== value) onChange(option.value);
+    closeMenu();
+    return;
+  }
+  if (e.key === "Enter") {
+    e.preventDefault();
+    const option = options[active];
+    if (option) pick(option.value);
+  }
+}
+
+function SelectMenuPopover({
+  anchor,
+  label,
+  listId,
+  options,
+  value,
+  active,
+  activeOptionRef,
+  onDismiss,
+  onKeyDown,
+  onHover,
+  onPick,
+}: {
+  anchor: { current: HTMLDivElement | null };
+  label: string;
+  listId: string;
+  options: SelectOption[];
+  value: string;
+  active: number;
+  activeOptionRef: { current: HTMLButtonElement | null };
+  onDismiss: (reason: string) => void;
+  onKeyDown: (e: ReactKeyboardEvent<HTMLDivElement>) => void;
+  onHover: (index: number) => void;
+  onPick: (value: string) => void;
+}) {
+  const activeId = options[active] != null ? `${listId}-opt-${active}` : undefined;
+  return (
+    <Popover
+      anchor={anchor}
+      side="bottom"
+      align="end"
+      width={280}
+      maxHeight={320}
+      autoFocus
+      onDismiss={onDismiss}
+      role="listbox"
+      aria-label={label}
+      aria-activedescendant={activeId}
+      tabIndex={-1}
+      onKeyDown={onKeyDown}
+      className="overflow-y-auto overscroll-contain p-1"
+    >
+      {options.map((option, index) => {
+        const isSelected = option.value === value;
+        const highlighted = index === active;
+        const heading = option.group && option.group !== options[index - 1]?.group ? option.group : null;
+        return (
+          <Fragment key={option.value}>
+            {heading ? (
+              <div role="presentation" className="px-2 pb-1 pt-2 text-[11px] font-medium text-content/50">
+                {heading}
+              </div>
+            ) : null}
+            <button
+              ref={highlighted ? activeOptionRef : undefined}
+              type="button"
+              id={`${listId}-opt-${index}`}
+              role="option"
+              tabIndex={-1}
+              aria-selected={isSelected}
+              onMouseDown={(e) => e.preventDefault()}
+              onMouseEnter={() => onHover(index)}
+              onClick={() => onPick(option.value)}
+              className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] ${
+                highlighted || isSelected ? "bg-selection text-content" : "text-content hover:bg-content/5"
+              }`}
+            >
+              {option.icon ? (
+                <span className="grid size-4 shrink-0 place-items-center">{option.icon}</span>
+              ) : null}
+              <span className="min-w-0 flex-1 truncate">{option.label}</span>
+              {isSelected ? <Check className="size-3.5 shrink-0" strokeWidth={2.25} /> : null}
+            </button>
+          </Fragment>
+        );
+      })}
+    </Popover>
+  );
+}
+
 /** Theme-aware dropdown for a Settings row: a trigger button opening a Popover listbox. Used instead of a native select, whose option popup is OS-rendered and unreadable in dark mode on Windows/Linux. */
 export function Select({
   label,
@@ -553,7 +678,7 @@ export function Select({
   label: string;
   value: string;
   /** `group`: the heading an option is listed under, shown where the group changes (an API source's free models). */
-  options: { value: string; label: string; icon?: ReactNode; group?: string }[];
+  options: SelectOption[];
   onChange: (value: string) => void;
   /** Runs each time the listbox opens. */
   onOpen?: () => void;
@@ -561,28 +686,16 @@ export function Select({
   const [open, setOpen] = useState(false);
   const onOpenRef = useRef(onOpen);
   onOpenRef.current = onOpen;
-  const [active, setActive] = useState(() =>
-    Math.max(
-      0,
-      options.findIndex((option) => option.value === value),
-    ),
-  );
+  const [active, setActive] = useState(() => Math.max(0, options.findIndex((option) => option.value === value)));
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const activeOption = useRef<HTMLButtonElement>(null);
   const listId = useId();
   const selected = options.find((option) => option.value === value);
-  const activeId =
-    options[active] != null ? `${listId}-opt-${active}` : undefined;
 
   useEffect(() => {
     if (!open) return;
-    setActive(
-      Math.max(
-        0,
-        options.findIndex((option) => option.value === value),
-      ),
-    );
+    setActive(Math.max(0, options.findIndex((option) => option.value === value)));
   }, [open, value, options]);
 
   useEffect(() => {
@@ -594,45 +707,14 @@ export function Select({
     activeOption.current?.scrollIntoView({ block: "nearest" });
   }, [active, open]);
 
-  const pick = (next: string) => {
-    onChange(next);
+  const closeMenu = () => {
     setOpen(false);
     trigger.current?.focus();
   };
 
-  const onMenuKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (e.key === "ArrowDown") {
-      e.preventDefault();
-      setActive((i) => Math.min(options.length - 1, i + 1));
-      return;
-    }
-    if (e.key === "ArrowUp") {
-      e.preventDefault();
-      setActive((i) => Math.max(0, i - 1));
-      return;
-    }
-    if (e.key === "Home") {
-      e.preventDefault();
-      setActive(0);
-      return;
-    }
-    if (e.key === "End") {
-      e.preventDefault();
-      setActive(options.length - 1);
-      return;
-    }
-    if (e.key === "Tab") {
-      const option = options[active];
-      if (option && option.value !== value) onChange(option.value);
-      setOpen(false);
-      trigger.current?.focus();
-      return;
-    }
-    if (e.key === "Enter") {
-      e.preventDefault();
-      const option = options[active];
-      if (option) pick(option.value);
-    }
+  const pick = (next: string) => {
+    onChange(next);
+    closeMenu();
   };
 
   return (
@@ -647,14 +729,8 @@ export function Select({
         className="flex w-full items-center justify-between gap-2 rounded-md border border-content/10 bg-content/5 px-2 py-1 text-left text-[12px] text-content outline-none hover:border-content/20"
       >
         <span className="flex min-w-0 flex-1 items-center gap-1.5">
-          {selected?.icon ? (
-            <span className="grid size-4 shrink-0 place-items-center">
-              {selected.icon}
-            </span>
-          ) : null}
-          <span className="min-w-0 truncate">
-            {selected ? selected.label : value}
-          </span>
+          {selected?.icon ? <span className="grid size-4 shrink-0 place-items-center">{selected.icon}</span> : null}
+          <span className="min-w-0 truncate">{selected ? selected.label : value}</span>
         </span>
         <ChevronDown
           className={`size-3.5 shrink-0 text-content/50 transition-transform ${open ? "rotate-180" : ""}`}
@@ -662,65 +738,22 @@ export function Select({
         />
       </button>
       {open ? (
-        <Popover
+        <SelectMenuPopover
           anchor={root}
-          side="bottom"
-          align="end"
-          width={280}
-          maxHeight={320}
-          autoFocus
+          label={label}
+          listId={listId}
+          options={options}
+          value={value}
+          active={active}
+          activeOptionRef={activeOption}
           onDismiss={(reason) => {
             setOpen(false);
             if (reason === "escape") trigger.current?.focus();
           }}
-          role="listbox"
-          aria-label={label}
-          aria-activedescendant={activeId}
-          tabIndex={-1}
-          onKeyDown={onMenuKey}
-          className="overflow-y-auto overscroll-contain p-1"
-        >
-          {options.map((option, index) => {
-            const isSelected = option.value === value;
-            const highlighted = index === active;
-            const heading = option.group && option.group !== options[index - 1]?.group ? option.group : null;
-            return (
-              <Fragment key={option.value}>
-              {heading ? (
-                <div role="presentation" className="px-2 pb-1 pt-2 text-[11px] font-medium text-content/50">
-                  {heading}
-                </div>
-              ) : null}
-              <button
-                ref={highlighted ? activeOption : undefined}
-                type="button"
-                id={`${listId}-opt-${index}`}
-                role="option"
-                tabIndex={-1}
-                aria-selected={isSelected}
-                onMouseDown={(e) => e.preventDefault()}
-                onMouseEnter={() => setActive(index)}
-                onClick={() => pick(option.value)}
-                className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] ${
-                  highlighted || isSelected
-                    ? "bg-selection text-content"
-                    : "text-content hover:bg-content/5"
-                }`}
-              >
-                {option.icon ? (
-                  <span className="grid size-4 shrink-0 place-items-center">
-                    {option.icon}
-                  </span>
-                ) : null}
-                <span className="min-w-0 flex-1 truncate">{option.label}</span>
-                {isSelected ? (
-                  <Check className="size-3.5 shrink-0" strokeWidth={2.25} />
-                ) : null}
-              </button>
-              </Fragment>
-            );
-          })}
-        </Popover>
+          onKeyDown={(e) => handleSelectMenuKey(e, options, active, value, setActive, onChange, closeMenu, pick)}
+          onHover={setActive}
+          onPick={pick}
+        />
       ) : null}
     </div>
   );

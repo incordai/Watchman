@@ -43,32 +43,17 @@ const ERROR = {
 const button = "h-7 shrink-0 rounded-md px-2.5 text-[12px] font-medium disabled:opacity-40";
 const quiet = `${button} bg-content/8 text-content/75 hover:bg-content/15 hover:text-content`;
 
-/**
- * Topics: what a project's memory is about (model/topics.ts). Subjects by
- * default, sessions' own topics only when asked; dormant ones shown unless
- * hidden. A text ranks every topic by how much it is about it. The merges the
- * engine made by itself are listed at the top, newest first, each with Undo,
- * and a topic opens to its items by store and can be renamed in place. The
- * project is chosen in the Memory menu, under this page (MemoryView.tsx).
- */
-export function TopicsPage() {
+function useTopicsData(kind: TopicKind, find: string, dormant: boolean) {
   const [projects, setProjects] = useState<RegistryProject[] | null>(null);
   const [projectsFailed, setProjectsFailed] = useState(false);
   const [project, setProject] = useState(rememberedProject);
-  const [kind, setKind] = useState<TopicKind>("subject");
-  const [dormant, setDormant] = useState(true);
-  const [query, setQuery] = useState("");
-  const [find, setFind] = useState("");
-  // null while read, so "no topics" is never said before it is known.
   const [topics, setTopics] = useState<TopicRow[] | null>(null);
   const [merges, setMerges] = useState<TopicMerge[]>([]);
   const [open, setOpen] = useState<string | null>(null);
   const openRef = useRef<string | null>(null);
   const [view, setView] = useState<TopicView | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
-  const lockOverscroll = useLockOverscroll<HTMLDivElement>();
 
   useEffect(() => {
     fetchRegistryProjects()
@@ -80,14 +65,10 @@ export function TopicsPage() {
       })
       .catch((reason: unknown) => {
         setProjectsFailed(true);
-        reportError(
-          ERROR.projects,
-          "Couldn't read the projects",
-          {
-            say: "The projects could not be loaded. Check that Incord is running, then try again.",
-            details: `Watchman reads memory from Incord at ${MEMORY_ENGINE_ORIGIN} — is Incord running? (${reasonText(reason)})`,
-          },
-        );
+        reportError(ERROR.projects, "Couldn't read the projects", {
+          say: "The projects could not be loaded. Check that Incord is running, then try again.",
+          details: `Watchman reads memory from Incord at ${MEMORY_ENGINE_ORIGIN} — is Incord running? (${reasonText(reason)})`,
+        });
       });
   }, []);
 
@@ -104,7 +85,6 @@ export function TopicsPage() {
         details: reasonText(listed.reason),
       });
     }
-    // The merge log is extra: without it the list still stands.
     setMerges(merged.status === "fulfilled" ? merged.value : []);
   }, [project, kind, find, dormant]);
 
@@ -132,7 +112,6 @@ export function TopicsPage() {
     fetchTopicView(project, id)
       .then((next) => {
         clearError(ERROR.topic);
-        // Only the topic still open takes the answer.
         if (openRef.current === id) setView(next);
       })
       .catch((reason: unknown) =>
@@ -143,7 +122,6 @@ export function TopicsPage() {
       );
   };
 
-  /** A change the owner made: applied by the engine, then the list read again as it now stands. */
   const change = async (what: string, run: () => Promise<void>) => {
     setBusy(true);
     try {
@@ -162,25 +140,42 @@ export function TopicsPage() {
     }
   };
 
+  return { projects, projectsFailed, project, setProject, topics, merges, open, view, editing, setEditing, busy, expand, change };
+}
+
+/**
+ * Topics: what a project's memory is about (model/topics.ts). Subjects by
+ * default, sessions' own topics only when asked; dormant ones shown unless
+ * hidden. A text ranks every topic by how much it is about it. The merges the
+ * engine made by itself are listed at the top, newest first, each with Undo,
+ * and a topic opens to its items by store and can be renamed in place. The
+ * project is chosen in the Memory menu, under this page (MemoryView.tsx).
+ */
+export function TopicsPage() {
+  const [kind, setKind] = useState<TopicKind>("subject");
+  const [dormant, setDormant] = useState(true);
+  const [query, setQuery] = useState("");
+  const [find, setFind] = useState("");
+  const [draft, setDraft] = useState("");
+  const lockOverscroll = useLockOverscroll<HTMLDivElement>();
+  const data = useTopicsData(kind, find, dormant);
+
   const rename = async (event: FormEvent, id: string) => {
     event.preventDefault();
     const label = draft.trim();
     if (!label) return;
-    if (await change("Couldn't rename the topic", () => renameTopic(project, id, label))) setEditing(null);
+    if (await data.change("Couldn't rename the topic", () => renameTopic(data.project, id, label))) data.setEditing(null);
   };
 
-  const undo = (m: TopicMerge) => void change("Couldn't undo the merge", () => undoTopicMerge(project, m.from));
-
   const options = useMemo(
-    () => (projects ?? []).map((p) => ({ value: p.id, label: p.name, keywords: p.id })),
-    [projects],
+    () => (data.projects ?? []).map((p) => ({ value: p.id, label: p.name, keywords: p.id })),
+    [data.projects],
   );
   const counts = useMemo(() => {
-    const rows = topics ?? [];
+    const rows = data.topics ?? [];
     return { dormant: rows.filter((t) => t.dormant).length, unnamed: rows.filter((t) => !t.session && !t.summary).length };
-  }, [topics]);
-  const standing = merges.filter((m) => !m.undone).length;
-  const chosen = projects?.find((p) => p.id === project);
+  }, [data.topics]);
+  const chosen = data.projects?.find((p) => p.id === data.project);
 
   return (
     <div ref={lockOverscroll} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-none">
@@ -188,19 +183,19 @@ export function TopicsPage() {
         <MenuSearchList
           label="Project"
           placeholder="Search projects…"
-          value={project}
+          value={data.project}
           options={options}
-          onChange={setProject}
-          status={projectsFailed ? "Not available" : projects ? "No projects yet" : "Loading projects…"}
+          onChange={data.setProject}
+          status={data.projectsFailed ? "Not available" : data.projects ? "No projects yet" : "Loading projects…"}
         />
       </MenuPanel>
       <HeaderPanel>
-        <span className="min-w-0 truncate text-content/75">{chosen?.name ?? project}</span>
-        {topics ? (
+        <span className="min-w-0 truncate text-content/75">{chosen?.name ?? data.project}</span>
+        {data.topics ? (
           <>
             <span className="shrink-0 text-content/30">·</span>
             <span className="shrink-0">
-              {topics.length} topic{topics.length === 1 ? "" : "s"}
+              {data.topics.length} topic{data.topics.length === 1 ? "" : "s"}
             </span>
           </>
         ) : null}
@@ -208,207 +203,313 @@ export function TopicsPage() {
 
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-6 py-5 pb-10">
         <p className="text-[12.5px] leading-relaxed text-content/55">
-          What this project's memory is about. Every lesson, fact, handoff, run record, piece of code,
-          session-record line and finding joins the topics it is about.
+          What this project's memory is about. Every lesson, fact, handoff, run record, piece of code, session-record
+          line and finding joins the topics it is about.
         </p>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              setFind(query.trim());
-            }}
-            className="flex min-w-[240px] flex-1 items-center gap-1.5"
-          >
-            <label className="relative flex h-7 flex-1 items-center">
-              <Search className="pointer-events-none absolute left-2 size-3 text-content/40" />
-              <span className="sr-only">Find the topics a text is about</span>
-              <input
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="Find the topics a text is about…"
-                spellCheck={false}
-                className="h-7 w-full rounded-md border border-content/10 bg-transparent pr-2 pl-6.5 text-[12px] text-content outline-none placeholder:text-content/35 focus:border-content/25"
-              />
-            </label>
-            <button type="submit" className={quiet} disabled={!query.trim()}>
-              Find
-            </button>
-            {find ? (
-              <button
-                type="button"
-                className={quiet}
-                onClick={() => {
-                  setQuery("");
-                  setFind("");
-                }}
-              >
-                Clear
-              </button>
-            ) : null}
-          </form>
-          {/* Ranked by a text, every kind is scored together. */}
-          {find ? null : (
-            <div role="radiogroup" aria-label="Kind" className="flex h-7 items-center rounded-md bg-content/5 p-0.5">
-              {KINDS.map((k) => (
-                <button
-                  key={k.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={kind === k.value}
-                  onClick={() => setKind(k.value)}
-                  className={`h-6 rounded px-2 text-[12px] ${
-                    kind === k.value ? "bg-background-base text-content shadow-sm" : "text-content/55 hover:text-content"
-                  }`}
-                >
-                  {k.label}
-                </button>
-              ))}
-            </div>
-          )}
-          <label className="flex h-7 items-center gap-1.5 text-[12px] text-content/65">
-            <input type="checkbox" checked={dormant} onChange={(event) => setDormant(event.target.checked)} />
-            Show dormant
-          </label>
-        </div>
+        <TopicsSearchToolbar
+          query={query} find={find} kind={kind} dormant={dormant}
+          onQueryChange={setQuery} onFind={(next) => setFind(next)}
+          onClear={() => { setQuery(""); setFind(""); }}
+          onKindChange={setKind} onDormantChange={setDormant}
+        />
 
-        {merges.length > 0 ? (
-          <section aria-label="Merged automatically" className="flex flex-col gap-1">
-            <h3 className="text-[11px] font-semibold tracking-wider text-content/45 uppercase">
-              Merged automatically — {standing}
-            </h3>
-            {merges.map((m) => (
-              <div
-                key={`${m.from}>${m.into}@${m.atMs}`}
-                className={`flex flex-wrap items-center gap-2 border-b border-stroke py-2 text-[12.5px] ${
-                  m.undone ? "text-content/45" : "text-content/85"
-                }`}
-              >
-                <span className="min-w-0 flex-1">
-                  <b className="font-semibold">{m.fromLabel}</b> into <b className="font-semibold">{m.intoLabel}</b>
-                  <span className="text-content/50">
-                    {" "}
-                    — {m.reason === "stray" ? "a small topic that belongs in a bigger one" : "the same subject twice"},{" "}
-                    {Math.round(m.score * 100)}% alike
-                  </span>
-                </span>
-                {m.undone ? (
-                  <span className="shrink-0 text-[11.5px] text-content/45">Undone</span>
-                ) : (
-                  <button type="button" disabled={busy} onClick={() => undo(m)} className={quiet}>
-                    Undo
-                  </button>
-                )}
-              </div>
-            ))}
-          </section>
+        {data.merges.length > 0 ? (
+          <MergedTopicsSection
+            merges={data.merges} busy={data.busy}
+            onUndo={(m) => void data.change("Couldn't undo the merge", () => undoTopicMerge(data.project, m.from))}
+          />
         ) : null}
 
-        {!project ? null : topics === null ? (
-          <p className="flex items-center justify-center gap-2 py-6 text-[12px] text-content/45">
-            <LoaderCircle className="size-3.5 animate-spin" />
-            Reading topics…
-          </p>
-        ) : topics.length === 0 ? (
-          <p className="py-6 text-center text-[12px] text-content/45">
-            {find ? "No topic is about that text." : "No topics in this project yet."}
-          </p>
+        <TopicsListSection
+          project={data.project} topics={data.topics} find={find} counts={counts}
+          open={data.open} view={data.view} editing={data.editing} draft={draft} busy={data.busy}
+          onExpand={data.expand}
+          onStartEdit={(id, label) => { data.setEditing(id); setDraft(label); }}
+          onCancelEdit={() => data.setEditing(null)}
+          onDraftChange={setDraft} onRename={rename}
+        />
+      </div>
+    </div>
+  );
+}
+
+function TopicsSearchToolbar(props: {
+  query: string;
+  find: string;
+  kind: TopicKind;
+  dormant: boolean;
+  onQueryChange: (q: string) => void;
+  onFind: (q: string) => void;
+  onClear: () => void;
+  onKindChange: (k: TopicKind) => void;
+  onDormantChange: (d: boolean) => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          props.onFind(props.query.trim());
+        }}
+        className="flex min-w-[240px] flex-1 items-center gap-1.5"
+      >
+        <label className="relative flex h-7 flex-1 items-center">
+          <Search className="pointer-events-none absolute left-2 size-3 text-content/40" />
+          <span className="sr-only">Find the topics a text is about</span>
+          <input
+            value={props.query}
+            onChange={(event) => props.onQueryChange(event.target.value)}
+            placeholder="Find the topics a text is about…"
+            spellCheck={false}
+            className="h-7 w-full rounded-md border border-content/10 bg-transparent pr-2 pl-6.5 text-[12px] text-content outline-none placeholder:text-content/35 focus:border-content/25"
+          />
+        </label>
+        <button type="submit" className={quiet} disabled={!props.query.trim()}>
+          Find
+        </button>
+        {props.find ? (
+          <button type="button" className={quiet} onClick={props.onClear}>
+            Clear
+          </button>
+        ) : null}
+      </form>
+      {props.find ? null : (
+        <div role="radiogroup" aria-label="Kind" className="flex h-7 items-center rounded-md bg-content/5 p-0.5">
+          {KINDS.map((k) => (
+            <button
+              key={k.value}
+              type="button"
+              role="radio"
+              aria-checked={props.kind === k.value}
+              onClick={() => props.onKindChange(k.value)}
+              className={`h-6 rounded px-2 text-[12px] ${
+                props.kind === k.value ? "bg-background-base text-content shadow-sm" : "text-content/55 hover:text-content"
+              }`}
+            >
+              {k.label}
+            </button>
+          ))}
+        </div>
+      )}
+      <label className="flex h-7 items-center gap-1.5 text-[12px] text-content/65">
+        <input type="checkbox" checked={props.dormant} onChange={(event) => props.onDormantChange(event.target.checked)} />
+        Show dormant
+      </label>
+    </div>
+  );
+}
+
+function MergedTopicsSection({
+  merges,
+  busy,
+  onUndo,
+}: {
+  merges: TopicMerge[];
+  busy: boolean;
+  onUndo: (m: TopicMerge) => void;
+}) {
+  const standing = merges.filter((m) => !m.undone).length;
+  return (
+    <section aria-label="Merged automatically" className="flex flex-col gap-1">
+      <h3 className="text-[11px] font-semibold tracking-wider text-content/45 uppercase">
+        Merged automatically — {standing}
+      </h3>
+      {merges.map((m) => (
+        <div
+          key={`${m.from}>${m.into}@${m.atMs}`}
+          className={`flex flex-wrap items-center gap-2 border-b border-stroke py-2 text-[12.5px] ${
+            m.undone ? "text-content/45" : "text-content/85"
+          }`}
+        >
+          <span className="min-w-0 flex-1">
+            <b className="font-semibold">{m.fromLabel}</b> into <b className="font-semibold">{m.intoLabel}</b>
+            <span className="text-content/50">
+              {" "}
+              — {m.reason === "stray" ? "a small topic that belongs in a bigger one" : "the same subject twice"},{" "}
+              {Math.round(m.score * 100)}% alike
+            </span>
+          </span>
+          {m.undone ? (
+            <span className="shrink-0 text-[11.5px] text-content/45">Undone</span>
+          ) : (
+            <button type="button" disabled={busy} onClick={() => onUndo(m)} className={quiet}>
+              Undo
+            </button>
+          )}
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function TopicsListSection(props: {
+  project: string;
+  topics: TopicRow[] | null;
+  find: string;
+  counts: { dormant: number; unnamed: number };
+  open: string | null;
+  view: TopicView | null;
+  editing: string | null;
+  draft: string;
+  busy: boolean;
+  onExpand: (id: string) => void;
+  onStartEdit: (id: string, label: string) => void;
+  onCancelEdit: () => void;
+  onDraftChange: (d: string) => void;
+  onRename: (event: FormEvent, id: string) => Promise<void>;
+}) {
+  if (!props.project) return null;
+  if (props.topics === null) {
+    return (
+      <p className="flex items-center justify-center gap-2 py-6 text-[12px] text-content/45">
+        <LoaderCircle className="size-3.5 animate-spin" />
+        Reading topics…
+      </p>
+    );
+  }
+  if (props.topics.length === 0) {
+    return (
+      <p className="py-6 text-center text-[12px] text-content/45">
+        {props.find ? "No topic is about that text." : "No topics in this project yet."}
+      </p>
+    );
+  }
+  return (
+    <section aria-label="Topics" className="flex flex-col">
+      <p className="pb-1 text-[11.5px] text-content/45">
+        {props.topics.length} shown{props.counts.dormant > 0 ? ` · ${props.counts.dormant} dormant` : ""}
+        {props.counts.unnamed > 0 ? ` · ${props.counts.unnamed} not summed up yet` : ""}
+      </p>
+      <ul className="flex flex-col">
+        {props.topics.map((t) => (
+          <TopicRowItem
+            key={t.id}
+            topic={t}
+            isOpen={props.open === t.id}
+            isEditing={props.editing === t.id}
+            view={props.open === t.id ? props.view : null}
+            draft={props.draft}
+            busy={props.busy}
+            onExpand={() => props.onExpand(t.id)}
+            onStartEdit={() => props.onStartEdit(t.id, t.label)}
+            onCancelEdit={props.onCancelEdit}
+            onDraftChange={props.onDraftChange}
+            onRename={(event) => void props.onRename(event, t.id)}
+          />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function TopicRowItem({
+  topic: t,
+  isOpen,
+  isEditing,
+  view,
+  draft,
+  busy,
+  onExpand,
+  onStartEdit,
+  onCancelEdit,
+  onDraftChange,
+  onRename,
+}: {
+  topic: TopicRow;
+  isOpen: boolean;
+  isEditing: boolean;
+  view: TopicView | null;
+  draft: string;
+  busy: boolean;
+  onExpand: () => void;
+  onStartEdit: () => void;
+  onCancelEdit: () => void;
+  onDraftChange: (d: string) => void;
+  onRename: (event: FormEvent) => void;
+}) {
+  return (
+    <li className={`border-b border-stroke py-2 ${t.dormant ? "opacity-60" : ""}`}>
+      <div className="flex items-start gap-2">
+        {isEditing ? (
+          <form onSubmit={onRename} className="flex flex-1 items-center gap-1.5">
+            <input
+              aria-label="New name"
+              value={draft}
+              onChange={(event) => onDraftChange(event.target.value)}
+              autoFocus
+              className="h-7 min-w-0 flex-1 rounded-md border border-content/15 bg-transparent px-2 text-[12.5px] text-content outline-none focus:border-content/30"
+            />
+            <button type="submit" disabled={busy || !draft.trim()} className={`${button} primary-action`}>
+              Save
+            </button>
+            <button type="button" onClick={onCancelEdit} className={quiet}>
+              Cancel
+            </button>
+          </form>
         ) : (
-          <section aria-label="Topics" className="flex flex-col">
-            <p className="pb-1 text-[11.5px] text-content/45">
-              {topics.length} shown{counts.dormant > 0 ? ` · ${counts.dormant} dormant` : ""}
-              {counts.unnamed > 0 ? ` · ${counts.unnamed} not summed up yet` : ""}
+          <>
+            <button
+              type="button"
+              onClick={onExpand}
+              aria-expanded={isOpen}
+              className="flex min-w-0 flex-1 items-start gap-1.5 text-left"
+            >
+              <ChevronRight
+                className={`mt-0.5 size-3.5 shrink-0 text-content/40 transition-transform ${isOpen ? "rotate-90" : ""}`}
+              />
+              <span className="min-w-0 flex-1">
+                <span className="text-[13px] font-semibold text-content">{t.label}</span>
+                <span className="text-[11.5px] text-content/45">
+                  {" "}
+                  · {t.items} item{t.items === 1 ? "" : "s"}
+                  {t.session ? " · session" : ""}
+                  {t.dormant ? " · dormant" : ""}
+                  {t.score !== null ? ` · match ${t.score.toFixed(1)}` : ""}
+                </span>
+                {t.summary ? <span className="mt-0.5 block text-[12px] leading-relaxed text-content/55">{t.summary}</span> : null}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={onStartEdit}
+              className="h-6 shrink-0 rounded-md px-2 text-[11.5px] text-content/50 hover:bg-content/10 hover:text-content"
+            >
+              Rename
+            </button>
+          </>
+        )}
+      </div>
+      {isOpen ? <TopicExpandedStores topicId={t.id} view={view} /> : null}
+    </li>
+  );
+}
+
+function TopicExpandedStores({ topicId, view }: { topicId: string; view: TopicView | null }) {
+  return (
+    <div className="mt-2 flex flex-col gap-2 pl-5">
+      {view === null ? (
+        <p className="text-[12px] text-content/45">Reading…</p>
+      ) : view.stores.length === 0 ? (
+        <p className="text-[12px] text-content/45">Nothing linked to it now.</p>
+      ) : (
+        view.stores.map((s) => (
+          <div key={s.store}>
+            <p className="text-[11.5px] font-semibold text-content/70">
+              {STORE_NAMES[s.store] ?? s.store} — {s.total}
             </p>
-            <ul className="flex flex-col">
-              {topics.map((t) => (
-                <li key={t.id} className={`border-b border-stroke py-2 ${t.dormant ? "opacity-60" : ""}`}>
-                  <div className="flex items-start gap-2">
-                    {editing === t.id ? (
-                      <form onSubmit={(event) => void rename(event, t.id)} className="flex flex-1 items-center gap-1.5">
-                        <input
-                          aria-label="New name"
-                          value={draft}
-                          onChange={(event) => setDraft(event.target.value)}
-                          autoFocus
-                          className="h-7 min-w-0 flex-1 rounded-md border border-content/15 bg-transparent px-2 text-[12.5px] text-content outline-none focus:border-content/30"
-                        />
-                        <button type="submit" disabled={busy || !draft.trim()} className={`${button} primary-action`}>
-                          Save
-                        </button>
-                        <button type="button" onClick={() => setEditing(null)} className={quiet}>
-                          Cancel
-                        </button>
-                      </form>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => expand(t.id)}
-                          aria-expanded={open === t.id}
-                          className="flex min-w-0 flex-1 items-start gap-1.5 text-left"
-                        >
-                          <ChevronRight
-                            className={`mt-0.5 size-3.5 shrink-0 text-content/40 transition-transform ${open === t.id ? "rotate-90" : ""}`}
-                          />
-                          <span className="min-w-0 flex-1">
-                            <span className="text-[13px] font-semibold text-content">{t.label}</span>
-                            <span className="text-[11.5px] text-content/45">
-                              {" "}
-                              · {t.items} item{t.items === 1 ? "" : "s"}
-                              {t.session ? " · session" : ""}
-                              {t.dormant ? " · dormant" : ""}
-                              {t.score !== null ? ` · match ${t.score.toFixed(1)}` : ""}
-                            </span>
-                            {t.summary ? (
-                              <span className="mt-0.5 block text-[12px] leading-relaxed text-content/55">{t.summary}</span>
-                            ) : null}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditing(t.id);
-                            setDraft(t.label);
-                          }}
-                          className="h-6 shrink-0 rounded-md px-2 text-[11.5px] text-content/50 hover:bg-content/10 hover:text-content"
-                        >
-                          Rename
-                        </button>
-                      </>
-                    )}
-                  </div>
-                  {open === t.id ? (
-                    <div className="mt-2 flex flex-col gap-2 pl-5">
-                      {view === null ? (
-                        <p className="text-[12px] text-content/45">Reading…</p>
-                      ) : view.stores.length === 0 ? (
-                        <p className="text-[12px] text-content/45">Nothing linked to it now.</p>
-                      ) : (
-                        view.stores.map((s) => (
-                          <div key={s.store}>
-                            <p className="text-[11.5px] font-semibold text-content/70">
-                              {STORE_NAMES[s.store] ?? s.store} — {s.total}
-                            </p>
-                            <ul className="mt-0.5 list-disc pl-4 text-[12px] text-content/65">
-                              {s.items.map((item) => (
-                                <li key={item.id} className={item.stale ? "text-content/35" : undefined}>
-                                  {item.line || item.id}
-                                  {item.stale ? " (gone)" : ""}
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-                        ))
-                      )}
-                      <p className="font-mono text-[10.5px] text-content/35">{t.id}</p>
-                    </div>
-                  ) : null}
+            <ul className="mt-0.5 list-disc pl-4 text-[12px] text-content/65">
+              {s.items.map((item) => (
+                <li key={item.id} className={item.stale ? "text-content/35" : undefined}>
+                  {item.line || item.id}
+                  {item.stale ? " (gone)" : ""}
                 </li>
               ))}
             </ul>
-          </section>
-        )}
-      </div>
+          </div>
+        ))
+      )}
+      <p className="font-mono text-[10.5px] text-content/35">{topicId}</p>
     </div>
   );
 }

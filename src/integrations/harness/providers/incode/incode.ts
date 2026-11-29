@@ -239,30 +239,14 @@ export function bindIncodeSession(
   resumeByThread.set(threadId, { acpSessionId: sessionId, cwd });
 }
 
-async function ensureLive(input: HarnessSessionInput): Promise<Live> {
-  const existing = liveByThread.get(input.sessionId);
-  if (existing && existing.cwd === input.cwd) {
-    existing.onEvent = input.onEvent;
-    existing.runtimeMode = input.runtimeMode;
-    existing.planning = input.intent === "plan";
-    return existing;
-  }
-  if (existing) {
-    resumeByThread.delete(input.sessionId);
-    await stopIncodeSession(input.sessionId);
-  }
-
-  const resume = resumeByThread.get(input.sessionId);
-  const canLoad = resume != null && resume.cwd === input.cwd;
-  if (resume && resume.cwd !== input.cwd)
-    resumeByThread.delete(input.sessionId);
-
-  const { path } = await resolveIncodeBinary();
-  const handlers: AcpHandlers = {};
-  const acp = new AcpClient(input.sessionId, handlers);
-  const liveRef: { current: Live | null } = { current: null };
-  const muteGate = { current: false };
-
+function attachIncodeChild(
+  sessionId: string,
+  acp: AcpClient,
+  handlers: AcpHandlers,
+  liveRef: { current: Live | null },
+  muteGate: { current: boolean },
+  onInitialEvent: (event: HarnessEvent) => void,
+) {
   handlers.onNotification = (method, params) => {
     if (muteGate.current) return;
     const live = liveRef.current;
@@ -284,29 +268,107 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
   };
 
   const emit = (event: HarnessEvent) => {
-    (liveRef.current?.onEvent ?? input.onEvent)(event);
+    (liveRef.current?.onEvent ?? onInitialEvent)(event);
   };
   watchChild(
-    input.sessionId,
+    sessionId,
     (line) => acp.pushLine(line),
     (code) => {
       const live = liveRef.current;
       if (live) live.cancelled = true;
       acp.close(new Error("Incord Code exited"));
-      liveByThread.delete(input.sessionId);
+      liveByThread.delete(sessionId);
       emit({ type: "session.ended", code });
     },
     (line) => {
-      // incode narrates its setup (roles, budget, agents) on stderr; none of
-      // it is a turn failure, which arrives as a JSON-RPC error instead.
       console.debug("[watchman] incode stderr", line);
     },
   );
+}
+
+async function openOrLoadIncodeSession(
+  acp: AcpClient,
+  cwd: string,
+  canLoad: boolean,
+  resume: { acpSessionId: string; cwd: string } | undefined,
+  muteGate: { current: boolean },
+): Promise<{ setup: unknown; acpSessionId: string; didLoad: boolean }> {
+  try {
+    await acp.request(
+      "initialize",
+      {
+        protocolVersion: 1,
+        clientCapabilities: CLIENT_CAPABILITIES,
+        clientInfo: { name: "watchman", version: "0.1.0" },
+      },
+      INIT_TIMEOUT_MS,
+    );
+  } catch (error) {
+    throw incodeStartupError(error);
+  }
+
+  let setup: unknown;
+  let acpSessionId: string | undefined;
+  let didLoad = false;
+  if (canLoad && resume) {
+    muteGate.current = true;
+    try {
+      setup = await acp.request(
+        "session/load",
+        { sessionId: resume.acpSessionId, cwd, mcpServers: [] },
+        SESSION_TIMEOUT_MS,
+      );
+      acpSessionId = incodeSessionId(setup) ?? resume.acpSessionId;
+      didLoad = true;
+    } catch {
+      setup = undefined;
+      acpSessionId = undefined;
+    } finally {
+      muteGate.current = false;
+    }
+  }
+
+  if (!acpSessionId) {
+    try {
+      setup = await acp.request(
+        "session/new",
+        { cwd, mcpServers: [] },
+        SESSION_TIMEOUT_MS,
+      );
+    } catch (error) {
+      throw incodeStartupError(error);
+    }
+    acpSessionId = incodeSessionId(setup);
+  }
+  if (!acpSessionId) throw new Error("Incord Code did not return a session id");
+  return { setup, acpSessionId, didLoad };
+}
+
+async function ensureLive(input: HarnessSessionInput): Promise<Live> {
+  const existing = liveByThread.get(input.sessionId);
+  if (existing && existing.cwd === input.cwd) {
+    existing.onEvent = input.onEvent;
+    existing.runtimeMode = input.runtimeMode;
+    existing.planning = input.intent === "plan";
+    return existing;
+  }
+  if (existing) {
+    resumeByThread.delete(input.sessionId);
+    await stopIncodeSession(input.sessionId);
+  }
+
+  const resume = resumeByThread.get(input.sessionId);
+  const canLoad = resume != null && resume.cwd === input.cwd;
+  if (resume && resume.cwd !== input.cwd) resumeByThread.delete(input.sessionId);
+
+  const { path } = await resolveIncodeBinary();
+  const handlers: AcpHandlers = {};
+  const acp = new AcpClient(input.sessionId, handlers);
+  const liveRef: { current: Live | null } = { current: null };
+  const muteGate = { current: false };
+  attachIncodeChild(input.sessionId, acp, handlers, liveRef, muteGate, input.onEvent);
 
   const planning = input.intent === "plan";
-  // INCODE TAKES AN ABSOLUTE FOLDER (the owner's Mac, 2026-11-27: every Incode model picked in a chat failed "Invalid
-  // params": "`cwd` must be an absolute path, got `~`"). A chat with no project works in the home folder, written `~`.
-  // The home folder is asked for only when the folder is written from it: a project's own path is used as it is.
   const cwd = needsHomeDir(input.cwd) ? expandHomeCwd(input.cwd, await homeDir()) : input.cwd.trim();
   await spawnChild(
     input.sessionId,
@@ -315,8 +377,6 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
     cwd,
     undefined,
     "incode",
-    // The chat's whole stream goes to the session event log where the desktop reads it
-    // (`session_events.rs`); the session id is known now only when this one is resumed.
     {
       eventLog: {
         agent: "incode",
@@ -326,67 +386,14 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
   );
 
   try {
-    try {
-      await acp.request(
-        "initialize",
-        {
-          protocolVersion: 1,
-          clientCapabilities: CLIENT_CAPABILITIES,
-          clientInfo: { name: "watchman", version: "0.1.0" },
-        },
-        INIT_TIMEOUT_MS,
-      );
-    } catch (error) {
-      throw incodeStartupError(error);
-    }
-
-    let setup: unknown;
-    let acpSessionId: string | undefined;
-    let didLoad = false;
-    if (canLoad && resume) {
-      // session/load replays the kept history as session/update; Watchman
-      // already holds that transcript, so the replay is muted.
-      muteGate.current = true;
-      try {
-        setup = await acp.request(
-          "session/load",
-          { sessionId: resume.acpSessionId, cwd, mcpServers: [] },
-          SESSION_TIMEOUT_MS,
-        );
-        acpSessionId = incodeSessionId(setup) ?? resume.acpSessionId;
-        didLoad = true;
-      } catch {
-        setup = undefined;
-        acpSessionId = undefined;
-      } finally {
-        muteGate.current = false;
-      }
-    }
-
-    if (!acpSessionId) {
-      try {
-        setup = await acp.request(
-          "session/new",
-          { cwd, mcpServers: [] },
-          SESSION_TIMEOUT_MS,
-        );
-      } catch (error) {
-        throw incodeStartupError(error);
-      }
-      acpSessionId = incodeSessionId(setup);
-    }
-    if (!acpSessionId)
-      throw new Error("Incord Code did not return a session id");
-
+    const { setup, acpSessionId, didLoad } = await openOrLoadIncodeSession(acp, cwd, canLoad, resume, muteGate);
     const live: Live = {
       subagents: new AcpSubagents(),
       acp,
       acpSessionId,
       cwd: input.cwd,
       currentModelId: input.model,
-      modeId:
-        incodeCurrentModeId(setup) ??
-        incodePermissionMode(input.runtimeMode, planning),
+      modeId: incodeCurrentModeId(setup) ?? incodePermissionMode(input.runtimeMode, planning),
       configOptions: readIncodeConfigOptions(asRecord(setup)?.configOptions),
       muteUpdates: didLoad,
       cancelled: false,
@@ -400,10 +407,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
     liveRef.current = live;
     liveByThread.set(input.sessionId, live);
     resumeByThread.set(input.sessionId, { acpSessionId, cwd: input.cwd });
-    live.onEvent({
-      type: "session.providerBound",
-      providerSessionId: acpSessionId,
-    });
+    live.onEvent({ type: "session.providerBound", providerSessionId: acpSessionId });
     live.onEvent({ type: "session.started" });
     return live;
   } catch (error) {

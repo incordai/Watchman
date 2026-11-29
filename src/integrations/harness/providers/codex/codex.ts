@@ -465,107 +465,116 @@ export function bindCodexSession(
   });
 }
 
-async function ensureLive(input: HarnessSessionInput): Promise<Live> {
+async function reuseOrStopExistingLive(
+  input: HarnessSessionInput,
+  controlsAgents: boolean,
+): Promise<Live | null> {
   const existing = liveByThread.get(input.sessionId);
-  const controlsAgents = input.controlsAgents === true;
-  if (
-    existing &&
+  if (!existing) return null;
+  const sameScope =
     existing.cwd === input.cwd &&
-    sameProviderAccountId(existing.providerAccountId, input.providerAccountId) &&
-    existing.controlsAgents === controlsAgents
-  ) {
+    sameProviderAccountId(existing.providerAccountId, input.providerAccountId);
+  if (sameScope && existing.controlsAgents === controlsAgents) {
     existing.onEvent = input.onEvent;
     return existing;
   }
-  if (existing) {
-    // Codex may retain the thread's sandbox network policy across turns.
-    // Switch it when this session gains /operator access or loses agent
-    // control, so its local CLI socket matches the current policy.
-    if (
-      existing.cwd !== input.cwd ||
-      !sameProviderAccountId(existing.providerAccountId, input.providerAccountId)
-    ) {
-      resumeByThread.delete(input.sessionId);
-    }
-    await stopCodexSession(input.sessionId);
-  }
-
-  const resume = resumeByThread.get(input.sessionId);
-  const canResume =
-    resume != null &&
-    resume.cwd === input.cwd &&
-    sameProviderAccountId(resume.providerAccountId, input.providerAccountId);
-  if (
-    resume &&
-    (resume.cwd !== input.cwd ||
-      !sameProviderAccountId(resume.providerAccountId, input.providerAccountId))
-  ) {
+  // Codex may retain the thread's sandbox network policy across turns.
+  // Switch it when this session gains /operator access or loses agent
+  // control, so its local CLI socket matches the current policy.
+  if (!sameScope) {
     resumeByThread.delete(input.sessionId);
   }
+  await stopCodexSession(input.sessionId);
+  return null;
+}
 
-  const { path } = await resolveCodexBinaryImpl();
-  const liveRef: { current: Live | null } = { current: null };
+function takeValidResume(input: HarnessSessionInput): {
+  threadId: string;
+  cwd: string;
+  providerAccountId?: string;
+} | null {
+  const resume = resumeByThread.get(input.sessionId);
+  if (!resume) return null;
+  const valid =
+    resume.cwd === input.cwd &&
+    sameProviderAccountId(resume.providerAccountId, input.providerAccountId);
+  if (!valid) {
+    resumeByThread.delete(input.sessionId);
+    return null;
+  }
+  return resume;
+}
 
-  const rpc = new JsonRpcClient(
-    input.sessionId,
-    {
-      onNotification: (method, params) => {
-        const live = liveRef.current;
-        if (!live || live.muteUpdates) return;
-        if (live.notificationQueue) {
-          const turnGeneration = live.turnGeneration;
-          const queued = live.notificationQueue
-            .catch(() => undefined)
-            .then(() => {
-              if (
-                live.muteUpdates ||
-                live.cancelled ||
-                turnGeneration !== live.turnGeneration
-              ) {
-                return;
-              }
-              return handleNotification(live, method, params);
-            });
-          trackNotificationQueue(live, queued.catch(() => undefined));
+function dispatchRpcNotification(
+  liveRef: { current: Live | null },
+  method: string,
+  params: unknown,
+): void {
+  const live = liveRef.current;
+  if (!live || live.muteUpdates) return;
+  if (live.notificationQueue) {
+    const turnGeneration = live.turnGeneration;
+    const queued = live.notificationQueue
+      .catch(() => undefined)
+      .then(() => {
+        if (
+          live.muteUpdates ||
+          live.cancelled ||
+          turnGeneration !== live.turnGeneration
+        ) {
           return;
         }
-        const result = handleNotification(live, method, params);
-        if (!result) return;
-        trackNotificationQueue(live, result.catch(() => undefined));
-      },
-      onRequest: (id, method, params) => {
-        const live = liveRef.current;
-        const turn = live?.turnDone;
-        // The external clock can be requested before thread/start or resume
-        // returns, so it must not depend on the live session being bound.
-        const response =
-          method === "currentTime/read"
-            ? rpc.respond(id, { currentTimeAt: Math.floor(Date.now() / 1000) })
-            : live
-              ? handleServerRequest(live, id, method, params)
-              : // Unanswered, app-server would wait on this request forever.
-                rpc.respondError(id, {
-                  code: -32601,
-                  message: `Unsupported method: ${method}`,
-                });
-        void response?.catch((error: unknown) => {
-          if (live?.muteUpdates || (live && live.turnDone !== turn)) return;
-          const failure =
-            error instanceof Error ? error : new Error(String(error));
-          if (live?.turnFailed) {
-            live.turnFailed(failure);
-          } else {
-            (live?.onEvent ?? input.onEvent)({
-              type: "session.error",
-              message: failure.message,
-            });
-          }
-        });
-      },
-    },
-    { includeJsonrpc: false, label: "codex" },
-  );
+        return handleNotification(live, method, params);
+      });
+    trackNotificationQueue(live, queued.catch(() => undefined));
+    return;
+  }
+  const result = handleNotification(live, method, params);
+  if (!result) return;
+  trackNotificationQueue(live, result.catch(() => undefined));
+}
 
+function dispatchRpcRequest(
+  rpc: JsonRpcClient,
+  input: HarnessSessionInput,
+  liveRef: { current: Live | null },
+  id: JsonRpcId,
+  method: string,
+  params: unknown,
+): void {
+  const live = liveRef.current;
+  const turn = live?.turnDone;
+  // The external clock can be requested before thread/start or resume
+  // returns, so it must not depend on the live session being bound.
+  const response =
+    method === "currentTime/read"
+      ? rpc.respond(id, { currentTimeAt: Math.floor(Date.now() / 1000) })
+      : live
+        ? handleServerRequest(live, id, method, params)
+        : // Unanswered, app-server would wait on this request forever.
+          rpc.respondError(id, {
+            code: -32601,
+            message: `Unsupported method: ${method}`,
+          });
+  void response?.catch((error: unknown) => {
+    if (live?.muteUpdates || (live && live.turnDone !== turn)) return;
+    const failure = error instanceof Error ? error : new Error(String(error));
+    if (live?.turnFailed) {
+      live.turnFailed(failure);
+    } else {
+      (live?.onEvent ?? input.onEvent)({
+        type: "session.error",
+        message: failure.message,
+      });
+    }
+  });
+}
+
+function attachCodexChildWatcher(
+  input: HarnessSessionInput,
+  rpc: JsonRpcClient,
+  liveRef: { current: Live | null },
+): void {
   watchChild(
     input.sessionId,
     (line) => rpc.pushLine(line),
@@ -584,6 +593,120 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
       }
     },
   );
+}
+
+async function initializeAndOpenCodexThread(
+  rpc: JsonRpcClient,
+  input: HarnessSessionInput,
+  resumeThreadId: string | undefined,
+): Promise<{ threadId: string; didResume: boolean }> {
+  await rpc.request("initialize", {
+    clientInfo: { name: "watchman", title: "Watchman", version: "0.1.0" },
+    capabilities: {
+      // Required by collaborationMode (including Plan); currentTime/read is
+      // handled above even while the thread is starting or resuming.
+      experimentalApi: true,
+    },
+  });
+  await rpc.notify("initialized", undefined);
+
+  const startParams = buildThreadStartParams({
+    cwd: input.cwd,
+    runtimeMode: input.runtimeMode,
+    controlsAgents: input.controlsAgents,
+    model: nativeModelId(input.model),
+    serviceTier: input.modelSettings?.serviceTier,
+  });
+
+  if (resumeThreadId) {
+    try {
+      const opened = await rpc.request<{ thread?: { id?: string } }>(
+        "thread/resume",
+        { threadId: resumeThreadId, ...startParams },
+      );
+      return {
+        threadId: opened.thread?.id ?? resumeThreadId,
+        didResume: true,
+      };
+    } catch (error) {
+      if (!isRecoverableThreadResumeError(error)) throw error;
+    }
+  }
+
+  const opened = await rpc.request<{ thread?: { id?: string } }>(
+    "thread/start",
+    startParams,
+  );
+  const threadId = opened.thread?.id?.trim();
+  if (!threadId) throw new Error("Codex did not return a thread id");
+  return { threadId, didResume: false };
+}
+
+function createLiveCodexState(
+  rpc: JsonRpcClient,
+  input: HarnessSessionInput,
+  threadId: string,
+  didResume: boolean,
+  controlsAgents: boolean,
+): Live {
+  return {
+    rpc,
+    threadId,
+    cwd: input.cwd,
+    providerAccountId: input.providerAccountId,
+    controlsAgents,
+    runtimeMode: input.runtimeMode,
+    planning: input.intent === "plan",
+    onEvent: input.onEvent,
+    approvals: new Map(),
+    questions: new Map(),
+    visibleQuestionId: null,
+    nextApprovalUiId: 1,
+    cancelled: false,
+    muteUpdates: didResume,
+    activeTurnId: null,
+    turns: Promise.resolve(),
+    turnDone: null,
+    turnFailed: null,
+    turnEndPending: false,
+    emittedAssistantByItem: new Map(),
+    emittedReasoningByItem: new Map(),
+    emittedGeneratedImages: new Set(),
+    askedItems: new Set(),
+    turnGeneration: 0,
+    notificationQueue: null,
+    subagentThreads: new Map(),
+    subagentTurns: new Map(),
+    pendingSubagent: new Map(),
+    openAgentRows: new Map(),
+    openCommands: new Map(),
+    rateLimits: new Map(),
+    usageLimited: false,
+    turnUsage: { turn: {} },
+  };
+}
+
+async function ensureLive(input: HarnessSessionInput): Promise<Live> {
+  const controlsAgents = input.controlsAgents === true;
+  const reused = await reuseOrStopExistingLive(input, controlsAgents);
+  if (reused) return reused;
+
+  const resume = takeValidResume(input);
+  const { path } = await resolveCodexBinaryImpl();
+  const liveRef: { current: Live | null } = { current: null };
+
+  const rpc: JsonRpcClient = new JsonRpcClient(
+    input.sessionId,
+    {
+      onNotification: (method, params) =>
+        dispatchRpcNotification(liveRef, method, params),
+      onRequest: (id, method, params) =>
+        dispatchRpcRequest(rpc, input, liveRef, id, method, params),
+    },
+    { includeJsonrpc: false, label: "codex" },
+  );
+
+  attachCodexChildWatcher(input, rpc, liveRef);
 
   await spawnChild(
     input.sessionId,
@@ -591,10 +714,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
     // Settings › Providers › Subagents, as Codex's own overrides.
     [...codexSubagentArgs(loadSubagentPref("codex")), "app-server"],
     input.cwd,
-    {
-      provider: "codex",
-      id: input.providerAccountId ?? "default",
-    },
+    { provider: "codex", id: input.providerAccountId ?? "default" },
     "codex",
     // The chat's whole stream goes to the session event log where the desktop reads it
     // (`session_events.rs`). The thread id is learned from the answer to thread/start or
@@ -602,110 +722,24 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
     {
       eventLog: {
         agent: "codex",
-        ...(canResume && resume ? { providerSessionId: resume.threadId } : {}),
+        ...(resume ? { providerSessionId: resume.threadId } : {}),
       },
     },
   );
 
   try {
-    await rpc.request("initialize", {
-      clientInfo: {
-        name: "watchman",
-        title: "Watchman",
-        version: "0.1.0",
-      },
-      capabilities: {
-        // Required by collaborationMode (including Plan); currentTime/read is
-        // handled above even while the thread is starting or resuming.
-        experimentalApi: true,
-      },
-    });
-    await rpc.notify("initialized", undefined);
-
-    const model = nativeModelId(input.model);
-    const serviceTier = input.modelSettings?.serviceTier;
-    const effort = input.modelSettings?.reasoningEffort;
-
-    let threadId: string | undefined;
-    let didResume = false;
-
-    if (canResume && resume) {
-      try {
-        const opened = await rpc.request<{ thread?: { id?: string } }>(
-          "thread/resume",
-          {
-            threadId: resume.threadId,
-            ...buildThreadStartParams({
-              cwd: input.cwd,
-              runtimeMode: input.runtimeMode,
-              controlsAgents: input.controlsAgents,
-              model,
-              serviceTier,
-            }),
-          },
-        );
-        threadId = opened.thread?.id ?? resume.threadId;
-        didResume = true;
-      } catch (error) {
-        if (!isRecoverableThreadResumeError(error)) throw error;
-        threadId = undefined;
-      }
-    }
-
-    if (!threadId) {
-      const opened = await rpc.request<{ thread?: { id?: string } }>(
-        "thread/start",
-        buildThreadStartParams({
-          cwd: input.cwd,
-          runtimeMode: input.runtimeMode,
-          controlsAgents: input.controlsAgents,
-          model,
-          serviceTier,
-        }),
-      );
-      threadId = opened.thread?.id?.trim();
-    }
-
-    if (!threadId) throw new Error("Codex did not return a thread id");
-
-    // Suppress unused warning for effort until first turn applies it.
-    void effort;
-
-    const live: Live = {
+    const { threadId, didResume } = await initializeAndOpenCodexThread(
       rpc,
+      input,
+      resume?.threadId,
+    );
+    const live = createLiveCodexState(
+      rpc,
+      input,
       threadId,
-      cwd: input.cwd,
-      providerAccountId: input.providerAccountId,
+      didResume,
       controlsAgents,
-      runtimeMode: input.runtimeMode,
-      planning: input.intent === "plan",
-      onEvent: input.onEvent,
-      approvals: new Map(),
-      questions: new Map(),
-      visibleQuestionId: null,
-      nextApprovalUiId: 1,
-      cancelled: false,
-      muteUpdates: didResume,
-      activeTurnId: null,
-      turns: Promise.resolve(),
-      turnDone: null,
-      turnFailed: null,
-      turnEndPending: false,
-       emittedAssistantByItem: new Map(),
-       emittedReasoningByItem: new Map(),
-       emittedGeneratedImages: new Set(),
-       askedItems: new Set(),
-       turnGeneration: 0,
-       notificationQueue: null,
-       subagentThreads: new Map(),
-      subagentTurns: new Map(),
-      pendingSubagent: new Map(),
-      openAgentRows: new Map(),
-      openCommands: new Map(),
-      rateLimits: new Map(),
-      usageLimited: false,
-      turnUsage: { turn: {} },
-    };
+    );
     liveRef.current = live;
     liveByThread.set(input.sessionId, live);
     resumeByThread.set(input.sessionId, {
@@ -827,6 +861,163 @@ async function runCompaction(live: Live): Promise<void> {
   }
 }
 
+function resolveServerRequestNotification(
+  live: Live,
+  rec: Record<string, unknown> | null,
+): void {
+  for (const pending of live.approvals.values()) {
+    if (
+      pending.rpcId === rec?.requestId &&
+      pending.threadId === rec?.threadId
+    ) {
+      pending.resolve("cancelled");
+    }
+  }
+  for (const pending of live.questions.values()) {
+    if (
+      pending.rpcId === rec?.requestId &&
+      pending.threadId === rec?.threadId
+    ) {
+      pending.resolve("cancelled");
+    }
+  }
+}
+
+function notificationThreadId(
+  method: string,
+  rec: Record<string, unknown> | null,
+): string | undefined {
+  return (
+    stringField(rec, "threadId") ??
+    (method === "thread/started"
+      ? stringField(asRecord(rec?.thread), "id")
+      : undefined)
+  );
+}
+
+function dispatchChildThreadNotification(
+  live: Live,
+  threadId: string,
+  method: string,
+  params: unknown,
+): void | Promise<void> {
+  // The child's own turn, for stopping that one agent (`stopCodexTask`).
+  const childTurn = childTurnChange(method, params);
+  if (childTurn?.turnId) live.subagentTurns.set(threadId, childTurn.turnId);
+  else if (childTurn) live.subagentTurns.delete(threadId);
+  return handleSubagentNotification(live, threadId, method, params);
+}
+
+function emitMappedNotificationEvents(
+  live: Live,
+  events: readonly HarnessEvent[],
+  options: {
+    duplicate: boolean;
+    asked: boolean;
+    snapshot: boolean;
+    itemId: string | undefined;
+  },
+): Promise<void> | undefined {
+  let pending: Promise<void> | undefined;
+  for (const event of events) {
+    if (options.duplicate && duplicateAgentRow(event)) continue;
+    if (options.asked && event.type === "message.delta") continue;
+    if (event.type === "image.generated") {
+      pending = emitGeneratedImageEvent(live, event, pending);
+      continue;
+    }
+    trackAgentRow(live, event);
+    if (event.type === "message.delta") {
+      publishCodexText(live, "assistant", event.text, options.snapshot, options.itemId);
+    } else if (event.type === "reasoning.delta") {
+      publishCodexText(live, "reasoning", event.text, options.snapshot, options.itemId);
+    } else {
+      live.onEvent(event);
+    }
+  }
+  return pending;
+}
+
+function emitGeneratedImageEvent(
+  live: Live,
+  event: Extract<HarnessEvent, { type: "image.generated" }>,
+  pending: Promise<void> | undefined,
+): Promise<void> | undefined {
+  if (live.emittedGeneratedImages.has(event.itemId)) return pending;
+  live.emittedGeneratedImages.add(event.itemId);
+  if ("data" in event) {
+    const save = () => materializeGeneratedImage(live, event);
+    return pending ? pending.then(save) : save();
+  }
+  live.onEvent(event);
+  return pending;
+}
+
+function maybeEmitTurnTokenUsage(
+  live: Live,
+  method: string,
+  params: unknown,
+  rec: Record<string, unknown> | null,
+): void {
+  if (method !== "thread/tokenUsage/updated") return;
+  // A resumed thread can replay an earlier turn's reading; count only this turn's.
+  const usageTurnId = stringField(rec, "turnId");
+  if (usageTurnId && usageTurnId !== live.activeTurnId) return;
+  const metrics = addCodexTurnUsage(live.turnUsage, params);
+  if (metrics) live.onEvent({ type: "turn.metrics", ...metrics });
+}
+
+function replaySubagentBacklog(
+  live: Live,
+  rec: Record<string, unknown> | null,
+): Promise<void> | undefined {
+  // Metadata and steps can arrive before the spawn. Create its row first.
+  let replay: Promise<void> | undefined;
+  for (const childId of codexSubagentThreadIds(asRecord(rec?.item) ?? {})) {
+    const owner = live.subagentThreads.get(childId);
+    if (!owner) continue;
+    const backlog = live.pendingSubagent.get(childId) ?? [];
+    live.pendingSubagent.delete(childId);
+    for (const pendingStep of backlog) {
+      const emit = () =>
+        emitSubagentSteps(live, owner, pendingStep.method, pendingStep.params);
+      if (replay) {
+        replay = replay.then(emit);
+      } else {
+        const result = emit();
+        if (result) replay = result;
+      }
+    }
+  }
+  return replay;
+}
+
+function settleNotificationTurnState(
+  live: Live,
+  rec: Record<string, unknown> | null,
+  mapped: ReturnType<typeof mapCodexNotification>,
+): void {
+  settleSubagentRows(live, rec);
+  if (mapped.rateLimits) noteRateLimits(live, mapped.rateLimits);
+  if (mapped.usageLimited) live.usageLimited = true;
+  if (mapped.activeTurnId !== undefined) {
+    live.activeTurnId = mapped.activeTurnId;
+  }
+  if (!mapped.turnCompleted) return;
+  // Report the limit before the turn settles so queued follow-ups hold.
+  if (live.usageLimited && !live.cancelled) {
+    const resetsAt = usageLimitResetAt(live);
+    live.onEvent({
+      type: "usage.limited",
+      ...(resetsAt != null ? { resetsAt } : {}),
+    });
+  }
+  live.usageLimited = false;
+  // What the agent left running is a background job now: its later completion settles it.
+  for (const row of backgroundCommandRows(live.openCommands)) live.onEvent(row);
+  finishActiveTurn(live);
+}
+
 function handleNotification(
   live: Live,
   method: string,
@@ -835,36 +1026,15 @@ function handleNotification(
   if (live.muteUpdates || live.cancelled) return;
   const rec = asRecord(params);
   if (method === "serverRequest/resolved") {
-    for (const pending of live.approvals.values()) {
-      if (
-        pending.rpcId === rec?.requestId &&
-        pending.threadId === rec?.threadId
-      )
-        pending.resolve("cancelled");
-    }
-    for (const pending of live.questions.values()) {
-      if (
-        pending.rpcId === rec?.requestId &&
-        pending.threadId === rec?.threadId
-      )
-        pending.resolve("cancelled");
-    }
+    resolveServerRequestNotification(live, rec);
     return;
   }
   // Child threads share this connection. Their lifecycle must not touch the
   // parent's turn or clear its approvals, but what they do is the inside of a
   // subagent — mirror it onto the row that spawned them.
-  const threadId =
-    stringField(rec, "threadId") ??
-    (method === "thread/started"
-      ? stringField(asRecord(rec?.thread), "id")
-      : undefined);
+  const threadId = notificationThreadId(method, rec);
   if (threadId && threadId !== live.threadId) {
-    // The child's own turn, for stopping that one agent (`stopCodexTask`).
-    const childTurn = childTurnChange(method, params);
-    if (childTurn?.turnId) live.subagentTurns.set(threadId, childTurn.turnId);
-    else if (childTurn) live.subagentTurns.delete(threadId);
-    return handleSubagentNotification(live, threadId, method, params);
+    return dispatchChildThreadNotification(live, threadId, method, params);
   }
   // A Codex turn is a sequence of items. Completing an agentMessage does not
   // mean the turn is over — more tools and messages can still arrive. Only
@@ -884,8 +1054,9 @@ function handleNotification(
   // A command still running with its own process, for the heartbeat once the turn ends.
   noteCommandItem(live.openCommands, method, params, mapped.events);
   const snapshot = method === "item/completed";
+  const itemRec = asRecord(rec?.item);
   const itemId = snapshot
-    ? stringField(asRecord(rec?.item), "id")
+    ? stringField(itemRec, "id")
     : stringField(rec, "itemId");
   // Codex 0.167+ asks with request_user_input_async: the questions ride on the
   // agentMessage item and the card stands for its text. Unusable ones stay text.
@@ -893,89 +1064,22 @@ function handleNotification(
     method === "item/started" || method === "item/completed"
       ? codexAsyncQuestions(rec?.item)
       : null;
-  if (asked) raiseAsyncQuestion(live, stringField(asRecord(rec?.item), "id"), asked);
-  let pending: Promise<void> | undefined;
-  for (const event of mapped.events) {
-    if (duplicate && duplicateAgentRow(event)) continue;
-    if (asked && event.type === "message.delta") continue;
-    if (event.type === "image.generated") {
-      if (live.emittedGeneratedImages.has(event.itemId)) continue;
-      live.emittedGeneratedImages.add(event.itemId);
-      if ("data" in event) {
-        const save = () => materializeGeneratedImage(live, event);
-        pending = pending ? pending.then(save) : save();
-        continue;
-      }
-      live.onEvent(event);
-      continue;
-    }
-    trackAgentRow(live, event);
-    if (event.type === "message.delta") {
-      publishCodexText(live, "assistant", event.text, snapshot, itemId);
-      continue;
-    }
-    if (event.type === "reasoning.delta") {
-      publishCodexText(live, "reasoning", event.text, snapshot, itemId);
-      continue;
-    }
-    live.onEvent(event);
-  }
-  // A resumed thread can replay an earlier turn's reading; count only this turn's.
-  const usageTurnId = stringField(rec, "turnId");
-  if (
-    method === "thread/tokenUsage/updated" &&
-    (!usageTurnId || usageTurnId === live.activeTurnId)
-  ) {
-    const metrics = addCodexTurnUsage(live.turnUsage, params);
-    if (metrics) live.onEvent({ type: "turn.metrics", ...metrics });
-  }
-  // Metadata and steps can arrive before the spawn. Create its row first.
-  let replay: Promise<void> | undefined;
-  for (const childId of codexSubagentThreadIds(asRecord(rec?.item) ?? {})) {
-    const owner = live.subagentThreads.get(childId);
-    if (!owner) continue;
-    const backlog = live.pendingSubagent.get(childId);
-    live.pendingSubagent.delete(childId);
-    for (const pendingStep of backlog ?? []) {
-      const emit = () =>
-        emitSubagentSteps(live, owner, pendingStep.method, pendingStep.params);
-      if (replay) {
-        replay = replay.then(emit);
-      } else {
-        const result = emit();
-        if (result) replay = result;
-      }
-    }
-  }
-  const finish = () => {
-    settleSubagentRows(live, rec);
-    if (mapped.rateLimits) noteRateLimits(live, mapped.rateLimits);
-    if (mapped.usageLimited) live.usageLimited = true;
-    if (mapped.activeTurnId !== undefined) {
-      live.activeTurnId = mapped.activeTurnId;
-    }
-    if (mapped.turnCompleted) {
-      // Report the limit before the turn settles so queued follow-ups hold.
-      if (live.usageLimited && !live.cancelled) {
-        const resetsAt = usageLimitResetAt(live);
-        live.onEvent({
-          type: "usage.limited",
-          ...(resetsAt != null ? { resetsAt } : {}),
-        });
-      }
-      live.usageLimited = false;
-      // What the agent left running is a background job now: its later completion settles it.
-      for (const row of backgroundCommandRows(live.openCommands)) live.onEvent(row);
-      finishActiveTurn(live);
-    }
-  };
+  if (asked) raiseAsyncQuestion(live, stringField(itemRec, "id"), asked);
+  const pending = emitMappedNotificationEvents(live, mapped.events, {
+    duplicate,
+    asked: Boolean(asked),
+    snapshot,
+    itemId,
+  });
+  maybeEmitTurnTokenUsage(live, method, params, rec);
+  const replay = replaySubagentBacklog(live, rec);
   const afterImages = () => {
     if (live.muteUpdates || live.cancelled) return;
+    const finish = () => settleNotificationTurnState(live, rec, mapped);
     if (replay) return replay.then(finish);
     finish();
   };
-  if (pending) return pending.then(afterImages);
-  return afterImages();
+  return pending ? pending.then(afterImages) : afterImages();
 }
 
 /**
@@ -1289,6 +1393,163 @@ function settlePendingTurn(live: Live): void {
   finishActiveTurn(live);
 }
 
+async function handleRequestUserInput(
+  live: Live,
+  id: JsonRpcId,
+  threadId: string,
+  params: unknown,
+): Promise<void> {
+  if (live.cancelled || live.muteUpdates) {
+    await live.rpc.respond(id, { answers: {} });
+    return;
+  }
+  let questions: UserQuestion[];
+  try {
+    questions = codexQuestions(params);
+  } catch (error) {
+    live.onEvent({
+      type: "status",
+      text: error instanceof Error ? error.message : String(error),
+    });
+    await live.rpc.respond(id, { answers: {} });
+    return;
+  }
+  const rec = asRecord(params);
+  const uiId = live.nextApprovalUiId++;
+  const event: Extract<HarnessEvent, { type: "question.asked" }> = {
+    type: "question.asked",
+    requestId: uiId,
+    title: questionPromptTitle(questions),
+    questions,
+    callId: stringField(rec, "itemId"),
+  };
+  const outcome = new Promise<UserQuestionReply | "cancelled">((resolve) => {
+    live.questions.set(uiId, {
+      rpcId: id,
+      threadId,
+      event,
+      resolve,
+      // Older servers omit this field and must keep their blocking behavior.
+      isBlocking: rec?.isBlocking !== false,
+    });
+  }).finally(() => {
+    clearTimeout(live.questions.get(uiId)?.timer);
+    live.questions.delete(uiId);
+  });
+  showNextQuestion(live);
+  const reply = await outcome;
+  const decision =
+    reply === "cancelled"
+      ? "cancelled"
+      : reply.kind === "answered"
+        ? "answered"
+        : "skipped";
+  live.onEvent({ type: "question.resolved", requestId: uiId, decision });
+  showNextQuestion(live);
+  if (reply !== "cancelled") {
+    await live.rpc.respond(
+      id,
+      codexQuestionResponse(questions, reply),
+      takeDecidedBy(live, uiId),
+    );
+  }
+}
+
+async function handleMcpElicitationRequest(
+  live: Live,
+  id: JsonRpcId,
+  threadId: string,
+  params: unknown,
+): Promise<void> {
+  const confirmation = codexMcpConfirmation(params);
+  if (!confirmation || live.cancelled || live.muteUpdates) {
+    if (!live.cancelled && !live.muteUpdates) {
+      live.onEvent({
+        type: "status",
+        text: "This MCP server requested a form or browser sign-in that Watchman does not support yet. Complete it in the server's own interface.",
+      });
+    }
+    await live.rpc.respond(id, { action: "cancel", content: null, _meta: null });
+    return;
+  }
+  if (!live.planning && live.runtimeMode === "full-access") {
+    await live.rpc.respond(id, {
+      action: "accept",
+      content: confirmation.content,
+      _meta: null,
+    });
+    return;
+  }
+  const uiId = live.nextApprovalUiId++;
+  const pending = waitApproval(live, uiId, id, "permissions", threadId);
+  // MCP consent requires an explicit decision outside non-plan Full Access turns.
+  live.onEvent({
+    type: "approval.requested",
+    requestId: uiId,
+    kind: "other",
+    title: confirmation.title,
+  });
+  const decision = await pending;
+  live.onEvent({ type: "approval.resolved", requestId: uiId, decision });
+  if (decision === "cancelled") return;
+  const accepted = decision === "allow";
+  await live.rpc.respond(
+    id,
+    {
+      action: accepted ? "accept" : "decline",
+      content: accepted ? confirmation.content : null,
+      _meta: null,
+    },
+    takeDecidedBy(live, uiId),
+  );
+}
+
+async function denyMutedOrPlanningApproval(
+  live: Live,
+  id: JsonRpcId,
+  method: string,
+  kind: CodexApprovalKind,
+): Promise<void> {
+  // Plan turns run in a non-escalating read-only sandbox. If an older
+  // app-server still asks for broader access, deny it silently instead of
+  // leaking a Supervised approval prompt into the user's selected mode.
+  const payload =
+    method === "item/permissions/requestApproval"
+      ? { permissions: {} }
+      : { decision: toCodexApprovalDecision("deny", kind) };
+  await live.rpc.respond(id, payload).catch(() => undefined);
+}
+
+async function handlePermissionsRequestApproval(
+  live: Live,
+  id: JsonRpcId,
+  uiId: number,
+  threadId: string,
+  params: unknown,
+  mapped: NonNullable<ReturnType<typeof mapApprovalRequest>>,
+): Promise<void> {
+  const permissions = asRecord(params)?.permissions ?? {};
+  // Auto-deny extra permission grants in supervised; allow in full-access.
+  if (live.runtimeMode === "full-access") {
+    await live.rpc.respond(id, { scope: "session", permissions });
+    return;
+  }
+  // Auto asks too, so the Incord proxy reviews the grant rather than it being given silently.
+  if (live.runtimeMode === "supervised" || live.runtimeMode === "auto") {
+    const pending = waitApproval(live, uiId, id, mapped.kind, threadId);
+    live.onEvent(mapped.event);
+    const decision = await pending;
+    live.onEvent({ type: "approval.resolved", requestId: uiId, decision });
+    if (decision === "cancelled") return;
+    const payload =
+      decision === "allow" ? { scope: "turn", permissions } : { permissions: {} };
+    await live.rpc.respond(id, payload, takeDecidedBy(live, uiId));
+    return;
+  }
+  // auto-accept: grant requested permissions for the turn.
+  await live.rpc.respond(id, { scope: "turn", permissions });
+}
+
 async function handleServerRequest(
   live: Live,
   id: JsonRpcId,
@@ -1297,108 +1558,11 @@ async function handleServerRequest(
 ): Promise<void> {
   const threadId = stringField(asRecord(params), "threadId") ?? live.threadId;
   if (method === "item/tool/requestUserInput") {
-    if (live.cancelled || live.muteUpdates) {
-      await live.rpc.respond(id, { answers: {} });
-      return;
-    }
-    let questions;
-    try {
-      questions = codexQuestions(params);
-    } catch (error) {
-      live.onEvent({
-        type: "status",
-        text: error instanceof Error ? error.message : String(error),
-      });
-      await live.rpc.respond(id, { answers: {} });
-      return;
-    }
-    const uiId = live.nextApprovalUiId++;
-    const event: Extract<HarnessEvent, { type: "question.asked" }> = {
-      type: "question.asked",
-      requestId: uiId,
-      title: questionPromptTitle(questions),
-      questions,
-      callId: stringField(asRecord(params), "itemId"),
-    };
-    const outcome = new Promise<UserQuestionReply | "cancelled">((resolve) => {
-      live.questions.set(uiId, {
-        rpcId: id,
-        threadId,
-        event,
-        resolve,
-        // Older servers omit this field and must keep their blocking behavior.
-        isBlocking: asRecord(params)?.isBlocking !== false,
-      });
-    }).finally(() => {
-      clearTimeout(live.questions.get(uiId)?.timer);
-      live.questions.delete(uiId);
-    });
-    showNextQuestion(live);
-    const reply = await outcome;
-    live.onEvent({
-      type: "question.resolved",
-      requestId: uiId,
-      decision:
-        reply === "cancelled"
-          ? "cancelled"
-          : reply.kind === "answered"
-            ? "answered"
-            : "skipped",
-    });
-    showNextQuestion(live);
-    if (reply !== "cancelled")
-      await live.rpc.respond(
-        id,
-        codexQuestionResponse(questions, reply),
-        takeDecidedBy(live, uiId),
-      );
+    await handleRequestUserInput(live, id, threadId, params);
     return;
   }
-
   if (method === "mcpServer/elicitation/request") {
-    const confirmation = codexMcpConfirmation(params);
-    if (!confirmation || live.cancelled || live.muteUpdates) {
-      if (!live.cancelled && !live.muteUpdates)
-        live.onEvent({
-          type: "status",
-          text: "This MCP server requested a form or browser sign-in that Watchman does not support yet. Complete it in the server's own interface.",
-        });
-      await live.rpc.respond(id, {
-        action: "cancel",
-        content: null,
-        _meta: null,
-      });
-      return;
-    }
-    if (!live.planning && live.runtimeMode === "full-access") {
-      await live.rpc.respond(id, {
-        action: "accept",
-        content: confirmation.content,
-        _meta: null,
-      });
-      return;
-    }
-    const uiId = live.nextApprovalUiId++;
-    const pending = waitApproval(live, uiId, id, "permissions", threadId);
-    // MCP consent requires an explicit decision outside non-plan Full Access turns.
-    live.onEvent({
-      type: "approval.requested",
-      requestId: uiId,
-      kind: "other",
-      title: confirmation.title,
-    });
-    const decision = await pending;
-    live.onEvent({ type: "approval.resolved", requestId: uiId, decision });
-    if (decision !== "cancelled")
-      await live.rpc.respond(
-        id,
-        {
-          action: decision === "allow" ? "accept" : "decline",
-          content: decision === "allow" ? confirmation.content : null,
-          _meta: null,
-        },
-        takeDecidedBy(live, uiId),
-      );
+    await handleMcpElicitationRequest(live, id, threadId, params);
     return;
   }
 
@@ -1406,10 +1570,7 @@ async function handleServerRequest(
   const mapped = mapApprovalRequest(method, params, uiId);
   if (!mapped) {
     // An empty success or invented denial hides protocol incompatibility.
-    live.onEvent({
-      type: "status",
-      text: `Unsupported Codex request: ${method}`,
-    });
+    live.onEvent({ type: "status", text: `Unsupported Codex request: ${method}` });
     await live.rpc.respondError(id, {
       code: -32601,
       message: `Unsupported method: ${method}`,
@@ -1418,64 +1579,11 @@ async function handleServerRequest(
   }
 
   if (live.planning || live.cancelled || live.muteUpdates) {
-    // Plan turns run in a non-escalating read-only sandbox. If an older
-    // app-server still asks for broader access, deny it silently instead of
-    // leaking a Supervised approval prompt into the user's selected mode.
-    if (method === "item/permissions/requestApproval") {
-      await live.rpc.respond(id, { permissions: {} }).catch(() => undefined);
-    } else {
-      await live.rpc
-        .respond(id, {
-          decision: toCodexApprovalDecision("deny", mapped.kind),
-        })
-        .catch(() => undefined);
-    }
+    await denyMutedOrPlanningApproval(live, id, method, mapped.kind);
     return;
   }
-
   if (method === "item/permissions/requestApproval") {
-    // Auto-deny extra permission grants in supervised; allow in full-access.
-    if (live.runtimeMode === "full-access") {
-      const rec = asRecord(params);
-      const permissions = rec?.permissions ?? {};
-      await live.rpc.respond(id, {
-        scope: "session",
-        permissions,
-      });
-      return;
-    }
-    // Auto asks too, so the Incord proxy reviews the grant rather than it being given silently.
-    if (live.runtimeMode === "supervised" || live.runtimeMode === "auto") {
-      const pending = waitApproval(live, uiId, id, mapped.kind, threadId);
-      live.onEvent(mapped.event);
-      const decision = await pending;
-      live.onEvent({
-        type: "approval.resolved",
-        requestId: uiId,
-        decision,
-      });
-      if (decision === "cancelled") return;
-      if (decision === "allow") {
-        const rec = asRecord(params);
-        await live.rpc.respond(
-          id,
-          {
-            scope: "turn",
-            permissions: rec?.permissions ?? {},
-          },
-          takeDecidedBy(live, uiId),
-        );
-      } else {
-        await live.rpc.respond(id, { permissions: {} }, takeDecidedBy(live, uiId));
-      }
-      return;
-    }
-    // auto-accept: grant requested permissions for the turn.
-    const rec = asRecord(params);
-    await live.rpc.respond(id, {
-      scope: "turn",
-      permissions: rec?.permissions ?? {},
-    });
+    await handlePermissionsRequestApproval(live, id, uiId, threadId, params, mapped);
     return;
   }
 
@@ -1490,18 +1598,12 @@ async function handleServerRequest(
   const pending = waitApproval(live, uiId, id, mapped.kind, threadId);
   live.onEvent(mapped.event);
   const decision = await pending;
-  live.onEvent({
-    type: "approval.resolved",
-    requestId: uiId,
-    decision,
-  });
+  live.onEvent({ type: "approval.resolved", requestId: uiId, decision });
   if (decision === "cancelled") return;
   // Who gave the answer goes to the session event log with it (`session_events.rs`).
   await live.rpc.respond(
     id,
-    {
-      decision: toCodexApprovalDecision(decision, mapped.kind),
-    },
+    { decision: toCodexApprovalDecision(decision, mapped.kind) },
     takeDecidedBy(live, uiId),
   );
 }

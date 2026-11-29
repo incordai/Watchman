@@ -263,41 +263,27 @@ export class AgyCliTranslator {
     return read(events, { kind: "done" });
   }
 
-  private step(step: AgyStep): HarnessEvent[] {
-    const id = `agy-${this.turn}-${step.step_index ?? "x"}`;
-
+  private subagentSteps(id: string, step: AgyStep): HarnessEvent[] | null {
     const subagents = step.subagent_info?.subagents ?? [];
-    if (subagents.length > 0) {
-      return subagents.flatMap((sub) => {
-        const subId = `agy-sub-${sub.conversation_id ?? `${id}-${sub.type_name ?? "agent"}`}`;
-        const lines = [
-          sub.role ? `Role: ${sub.role}` : null,
-          sub.conversation_id ? `Conversation: ${sub.conversation_id}` : null,
-          sub.log_uri ? `Log: ${sub.log_uri}` : null,
-        ].filter((value): value is string => value != null);
-        return this.tool(subId, {
-          title: `Sub-agent: ${sub.type_name ?? "agent"}`,
-          kind: "think",
-          status: step.state === "DONE" ? "completed" : "in_progress",
-          ...(lines.length ? { content: [{ type: "content", content: { type: "text", text: lines.join("\n") } }] } : {}),
-        });
+    if (subagents.length === 0) return null;
+    const status = step.state === "DONE" ? "completed" : "in_progress";
+    return subagents.flatMap((sub) => {
+      const subId = `agy-sub-${sub.conversation_id ?? `${id}-${sub.type_name ?? "agent"}`}`;
+      const lines = [
+        sub.role ? `Role: ${sub.role}` : null,
+        sub.conversation_id ? `Conversation: ${sub.conversation_id}` : null,
+        sub.log_uri ? `Log: ${sub.log_uri}` : null,
+      ].filter((value): value is string => value != null);
+      return this.tool(subId, {
+        title: `Sub-agent: ${sub.type_name ?? "agent"}`,
+        kind: "think",
+        status,
+        ...(lines.length ? { content: [{ type: "content", content: { type: "text", text: lines.join("\n") } }] } : {}),
       });
-    }
+    });
+  }
 
-    // Every fragment counts, the DONE one included: in a live run the ACTIVE
-    // fragments and the DONE "\n" together were exactly the turn's response.
-    if (step.step_type === "agent_response") {
-      const events: HarnessEvent[] = [];
-      if (step.text_delta) {
-        this.streamed = true;
-        events.push({ type: "message.delta", text: step.text_delta });
-      }
-      const context = contextUsed(asRecord(step.usage));
-      if (context != null) events.push({ type: "context", used: context });
-      return events;
-    }
-
-    if (step.step_type !== "tool") return [];
+  private toolStep(id: string, step: AgyStep): HarnessEvent[] {
     const info = step.tool_info ?? {};
     const name = info.name ?? step.tool_name ?? "tool";
     const params = asRecord(info.parameters) ?? undefined;
@@ -322,6 +308,28 @@ export class AgyCliTranslator {
       status: failed ? "failed" : "completed",
       ...(text ? { content: [{ type: "content", content: { type: "text", text } }] } : {}),
     });
+  }
+
+  private step(step: AgyStep): HarnessEvent[] {
+    const id = `agy-${this.turn}-${step.step_index ?? "x"}`;
+    const subEvents = this.subagentSteps(id, step);
+    if (subEvents) return subEvents;
+
+    // Every fragment counts, the DONE one included: in a live run the ACTIVE
+    // fragments and the DONE "\n" together were exactly the turn's response.
+    if (step.step_type === "agent_response") {
+      const events: HarnessEvent[] = [];
+      if (step.text_delta) {
+        this.streamed = true;
+        events.push({ type: "message.delta", text: step.text_delta });
+      }
+      const context = contextUsed(asRecord(step.usage));
+      if (context != null) events.push({ type: "context", used: context });
+      return events;
+    }
+
+    if (step.step_type !== "tool") return [];
+    return this.toolStep(id, step);
   }
 
   /** Through the ACP mapper, so titles and previews match the ACP backend. */

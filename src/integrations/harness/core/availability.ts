@@ -68,6 +68,52 @@ export function harnessUnavailableHint(id: HarnessId): string {
   return `${name} not found${how}. Install it, or restart Watchman if it is already installed.`;
 }
 
+const CLI_RESOLVERS: Partial<Record<HarnessId, () => Promise<unknown>>> = {
+  cursor: resolveCursorBinary,
+  claude: resolveClaudeBinary,
+  codex: resolveCodexBinary,
+  incode: resolveIncodeBinary,
+  opencode: resolveOpenCodeBinary,
+  pi: resolvePiBinary,
+  omp: resolveOmpBinary,
+  fx: resolveFxBinary,
+  grok: resolveGrokBinary,
+  hermes: resolveHermesBinary,
+  copilot: resolveCopilotBinary,
+};
+
+async function probeAntigravityBinary(): Promise<boolean> {
+  // The ACP server where it exists, else the `agy` CLI (Windows has only that).
+  try {
+    await resolveAntigravityBinary();
+    return true;
+  } catch {
+    try {
+      await resolveAgyCliBinary();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+async function probeCliHarness(
+  id: HarnessId,
+): Promise<readonly [HarnessId, boolean]> {
+  if (!isLiveHarness(id)) return [id, false] as const;
+  if (id === "antigravity") {
+    return [id, await probeAntigravityBinary()] as const;
+  }
+  const resolver = CLI_RESOLVERS[id];
+  if (!resolver) return [id, false] as const;
+  try {
+    await resolver();
+    return [id, true] as const;
+  } catch {
+    return [id, false] as const;
+  }
+}
+
 export function probeHarnessAvailability(
   options?: { force?: boolean },
 ): Promise<void> {
@@ -76,114 +122,7 @@ export function probeHarnessAvailability(
   if (!options?.force && lastProbe > 0 && Date.now() - lastProbe < PROBE_TTL_MS) {
     return Promise.resolve();
   }
-  const clis = Promise.all(
-    HARNESSES.map(async (id) => {
-      if (!isLiveHarness(id)) return [id, false] as const;
-      if (id === "cursor") {
-        try {
-          await resolveCursorBinary();
-          return [id, true] as const;
-        } catch {
-          return [id, false] as const;
-        }
-      }
-      if (id === "claude") {
-        try {
-          await resolveClaudeBinary();
-          return [id, true] as const;
-        } catch {
-          return [id, false] as const;
-        }
-      }
-      if (id === "codex") {
-        try {
-          await resolveCodexBinary();
-          return [id, true] as const;
-        } catch {
-          return [id, false] as const;
-        }
-      }
-      if (id === "incode") {
-        try {
-          await resolveIncodeBinary();
-          return [id, true] as const;
-        } catch {
-          return [id, false] as const;
-        }
-      }
-      if (id === "opencode") {
-        try {
-          await resolveOpenCodeBinary();
-          return [id, true] as const;
-        } catch {
-          return [id, false] as const;
-        }
-      }
-      if (id === "pi") {
-        try {
-          await resolvePiBinary();
-          return [id, true] as const;
-        } catch {
-          return [id, false] as const;
-        }
-      }
-      if (id === "omp") {
-        try {
-          await resolveOmpBinary();
-          return [id, true] as const;
-        } catch {
-          return [id, false] as const;
-        }
-      }
-      if (id === "fx") {
-        try {
-          await resolveFxBinary();
-          return [id, true] as const;
-        } catch {
-          return [id, false] as const;
-        }
-      }
-      if (id === "grok") {
-        try {
-          await resolveGrokBinary();
-          return [id, true] as const;
-        } catch {
-          return [id, false] as const;
-        }
-      }
-      if (id === "hermes") {
-        try {
-          await resolveHermesBinary();
-          return [id, true] as const;
-        } catch {
-          return [id, false] as const;
-        }
-      }
-      if (id === "copilot") {
-        try {
-          await resolveCopilotBinary();
-          return [id, true] as const;
-        } catch {
-          return [id, false] as const;
-        }
-      }
-      if (id === "antigravity") {
-        // The ACP server where it exists, else the `agy` CLI (Windows has only that).
-        try {
-          await resolveAntigravityBinary();
-          return [id, true] as const;
-        } catch {
-          try {
-            await resolveAgyCliBinary();
-            return [id, true] as const;
-          } catch {
-            return [id, false] as const;
-          }
-        }
-      }
-      return [id, false] as const;
-    }),
-  );
+  const clis = Promise.all(HARNESSES.map(probeCliHarness));
   // Incord Mini is the memory engine's own model, not a CLI on this PATH: the
   // engine says whether it can run it. Asked here so every picker knows — the
   // background jobs offered it, and their picker hid it as "not installed".

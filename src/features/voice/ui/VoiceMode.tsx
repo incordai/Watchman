@@ -137,61 +137,13 @@ function useAnchor(inside: RefObject<Element | null> | undefined, watching: bool
  * (dictation.ts → the composer's send → readAloud.ts speaks the reply's
  * summary through speech.ts). The written reply stays in the conversation.
  */
-export function VoiceMode({
-  shown = true,
-  anchor: anchorRef,
-  dictation,
-  muted,
-  busy,
-  error,
-  micLevel,
-  onToggleMic,
-  onEnd,
-  stopped = false,
-  chat = false,
-  dancing = false,
-  asleep = false,
-  onSleep,
-  onWake,
-}: {
-  /**
-   * Its chat box's page is the one showing (VoiceButton.tsx `useOnShownPage`).
-   * When not, nothing is drawn (the character's WebGL is freed too), but voice
-   * mode runs on: listening, speaking, and the floating bar's figure.
-   */
-  shown?: boolean;
-  /** An element inside its chat box (VoiceButton.tsx's own): the figure stands on that box. */
-  anchor?: RefObject<Element | null>;
-  dictation: DictationState;
-  muted: boolean;
-  busy: boolean;
-  error: string | null;
-  /** The microphone's level, 0 to 1, read every frame. */
-  micLevel: () => number;
-  onToggleMic: () => void;
-  onEnd: () => void;
-  /** Said "stop": listening, what is heard is thrown away; the red circle (MicStoppedMark.tsx). */
-  stopped?: boolean;
-  /** Said "chat mode": what is said goes to /btw. */
-  chat?: boolean;
-  /** Said "dance entertainment": character dances to bundled music until stopped. */
-  dancing?: boolean;
-  /** The character has left: only its bar stands, and WebGL is freed. */
-  asleep?: boolean;
-  /** It leaves on its own, or the owner brings it back. */
-  onSleep?: () => void;
-  onWake?: () => void;
-}) {
+function useVoiceSpeechAndGestures(busy: boolean) {
   const [speaking, setSpeaking] = useState(isSpeaking);
   const [preparing, setPreparing] = useState(false);
   const [interrupted, setInterrupted] = useState(false);
-  const [minimised, setMinimised] = useState(false);
-
   useEffect(() => subscribeSpeaking(setSpeaking), []);
   useEffect(() => subscribePreparing(setPreparing), []);
-  // Each reply as it starts to be said: the character gestures by its words
-  // (model/gestures.ts), here and on the floating bar. During talking, non-talking
-  // task/explanation tone clips are suppressed so the talking animations stay in charge.
+
   const [said, setSaid] = useState<Said | null>(null);
   const [saidLine] = useState(() => createSaidLine(setSaid));
   const speechStateRef = useRef({ speaking, busy, preparing });
@@ -208,8 +160,6 @@ export function VoiceMode({
       }),
     [saidLine],
   );
-  // What the agent's work comes to: urgent moments play immediately; ordinary work gestures
-  // mix in only during quiet pauses rather than cutting off active talking animations.
   useEffect(() => {
     const gestureFor = createWorkGestures();
     return subscribeWorkMoments((moment) => {
@@ -224,7 +174,6 @@ export function VoiceMode({
     });
   }, [saidLine]);
 
-  // Flush a deferred work gesture once speech settles into a real pause.
   useEffect(() => {
     if (speaking || preparing || !pendingPauseClip.current) return;
     const timer = window.setTimeout(() => {
@@ -242,16 +191,18 @@ export function VoiceMode({
     return () => window.clearTimeout(timer);
   }, [interrupted]);
 
-  // The blob swells with whoever is talking: the reply while it is spoken,
-  // otherwise the owner's microphone. Set on the element, not through React,
-  // so a level change every frame costs no render. It runs with motion reduced
-  // too: it is not decoration but the panel's answer to "is it hearing me?".
-  // A VRoid character (Settings › Voice) does not swell: its mouth and body move instead.
+  return { speaking, preparing, interrupted, setInterrupted, said, saidLine };
+}
+
+function useBlobSwellAndWalk(
+  speaking: boolean,
+  muted: boolean,
+  micLevel: () => number,
+  asleep: boolean,
+  saidLine: ReturnType<typeof createSaidLine>,
+) {
   const swell = useRef<HTMLDivElement | null>(null);
   const vroid = useVroidCharacter() !== null;
-  // While a character stands, a reply's gesture sound comes just before the
-  // reply (readAloud.ts lead-in, model/clipSounds.ts), and no sound of its own
-  // starts while a reply is being made ready.
   useEffect(() => {
     if (!vroid) return;
     setReplyLeadIn(replyLeadIn);
@@ -275,10 +226,6 @@ export function VoiceMode({
     return () => cancelAnimationFrame(frame);
   }, []);
 
-  // The character leaving: it walks off (gestures.ts `WALK_OFF_CLIP`, the owner,
-  // 2026-11-04), then the figure goes and its WebGL with it. Back in a moment it
-  // walks in again: a new stage does when it had gone (VrmAvatar.tsx), and the one
-  // still there is told to (`WALK_BACK_CLIP`) when it was woken mid-walk.
   const [gone, setGone] = useState(asleep);
   const walking = useRef(false);
   useEffect(() => {
@@ -297,8 +244,16 @@ export function VoiceMode({
     return () => window.clearTimeout(timer);
   }, [asleep, saidLine]);
 
-  // The turn's state for what follows the agent's work, and the character's own
-  // lines by the clock (model/companion.ts).
+  return { swell, figureSize, live, gone };
+}
+
+function useVoiceCompanion(
+  busy: boolean,
+  speaking: boolean,
+  preparing: boolean,
+  asleep: boolean,
+  onSleep?: () => void,
+) {
   useEffect(() => {
     setAgentBusy(busy);
     return () => setAgentBusy(false);
@@ -332,6 +287,148 @@ export function VoiceMode({
     const timer = window.setInterval(tick, COMPANION_TICK_MS);
     return () => window.clearInterval(timer);
   }, []);
+}
+
+function VoiceModeControls({
+  muted,
+  stopped,
+  asleep,
+  minimised,
+  onToggleMic,
+  onWake,
+  onSetMinimised,
+  onEnd,
+}: {
+  muted: boolean;
+  stopped: boolean;
+  asleep: boolean;
+  minimised: boolean;
+  onToggleMic: () => void;
+  onWake?: () => void;
+  onSetMinimised: (next: boolean) => void;
+  onEnd: () => void;
+}) {
+  const micLabel = muted
+    ? "Unmute the microphone"
+    : stopped
+      ? "Stopped: listening, nothing is written. Turn the microphone off"
+      : "Mute the microphone";
+  const iconButton = "btn btn-ghost btn-sm btn-icon";
+  return (
+    <>
+      <button
+        type="button"
+        onClick={onToggleMic}
+        aria-label={micLabel}
+        title={micLabel}
+        aria-pressed={!muted}
+        data-mic-state={micState(muted, stopped)}
+        className={`btn ${muted ? "" : "btn-primary"} relative size-8 rounded-full p-0`}
+      >
+        {muted ? <MicOff className="size-4" strokeWidth={2} /> : <Mic className="size-4" strokeWidth={2} />}
+        {stopped && !muted ? <MicStoppedMark /> : null}
+      </button>
+      {asleep && onWake ? (
+        <button type="button" onClick={onWake} aria-label="Bring the character back" title="Bring the character back" className={iconButton}>
+          <Maximize2 className="size-3.5" />
+        </button>
+      ) : null}
+      {minimised ? (
+        <button type="button" onClick={() => onSetMinimised(false)} aria-label="Open the voice panel" title="Open" className={iconButton}>
+          <Maximize2 className="size-3.5" />
+        </button>
+      ) : (
+        <button type="button" onClick={() => onSetMinimised(true)} aria-label="Minimise the voice panel" title="Minimise" className={iconButton}>
+          <Minus className="size-4" />
+        </button>
+      )}
+      <button type="button" onClick={onEnd} aria-label="End voice mode" title="End voice mode" className={iconButton}>
+        <X className="size-4" />
+      </button>
+    </>
+  );
+}
+
+function VoiceModeNotice({
+  error,
+  muted,
+  stopped,
+  dancing,
+  chat,
+  minimised,
+}: {
+  error: string | null;
+  muted: boolean;
+  stopped: boolean;
+  dancing: boolean;
+  chat: boolean;
+  minimised: boolean;
+}) {
+  if (error) {
+    return !minimised ? <p className="mt-1.5 max-w-[240px] text-center text-[12px] text-red-400">{error}</p> : null;
+  }
+  if (muted) return null;
+  if (stopped) {
+    return (
+      <p data-voice-where="stopped" className="mt-1.5 max-w-[240px] text-center text-[12px] text-red-400">
+        {STOPPED_STATUS}
+      </p>
+    );
+  }
+  if (dancing) {
+    return (
+      <p data-voice-where="dance" className="mt-1.5 max-w-[240px] text-center text-[12px] text-accent">
+        {DANCE_STATUS}
+      </p>
+    );
+  }
+  if (chat) {
+    return (
+      <p data-voice-where="chat" className="mt-1.5 max-w-[240px] text-center text-[12px] text-accent">
+        {CHAT_STATUS}
+      </p>
+    );
+  }
+  return null;
+}
+
+type VoiceModeProps = {
+  shown?: boolean;
+  anchor?: RefObject<Element | null>;
+  dictation: DictationState;
+  muted: boolean;
+  busy: boolean;
+  error: string | null;
+  micLevel: () => number;
+  onToggleMic: () => void;
+  onEnd: () => void;
+  stopped?: boolean;
+  chat?: boolean;
+  dancing?: boolean;
+  asleep?: boolean;
+  onSleep?: () => void;
+  onWake?: () => void;
+};
+
+function voiceModePlacementClass(phone: boolean, minimised: boolean, standsOnBox: boolean): string {
+  if (phone) {
+    return minimised
+      ? "top-3 left-1/2 -translate-x-1/2"
+      : "top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2";
+  }
+  return standsOnBox ? "" : "top-12 right-4";
+}
+
+export function VoiceMode(props: VoiceModeProps) {
+  const {
+    shown = true, anchor: anchorRef, dictation, muted, busy, error,
+    micLevel, onToggleMic, onEnd, stopped = false, chat = false,
+    dancing = false, asleep = false, onSleep, onWake,
+  } = props;
+  const [minimised, setMinimised] = useState(false);
+  const { speaking, preparing, interrupted, setInterrupted, said, saidLine } = useVoiceSpeechAndGestures(busy);
+  const { swell, figureSize, live, gone } = useBlobSwellAndWalk(speaking, muted, micLevel, asleep, saidLine);
+  useVoiceCompanion(busy, speaking, preparing, asleep, onSleep);
 
   const view = voiceModeView({ muted, stopped, chat, dancing, dictation, busy, preparing, speaking, interrupted, error });
   const interrupt = () => {
@@ -339,56 +436,29 @@ export function VoiceMode({
     stopSpeaking();
     setInterrupted(true);
   };
-  // While Watchman is minimized to its floating bar, the blob rides on the bar.
   useVoiceOnBar(
     { state: view.state, status: view.status, muted, stopped, asleep: gone, speaking, said },
     () => (live.current.speaking ? speechLevel() : live.current.muted ? 0 : live.current.micLevel()),
     { "toggle-mic": onToggleMic, end: onEnd, interrupt },
   );
-  const micLabel = muted
-    ? "Unmute the microphone"
-    : stopped
-      ? "Stopped: listening, nothing is written. Turn the microphone off"
-      : "Mute the microphone";
   const phone = isPhoneMode();
-  const iconButton = "btn btn-ghost btn-sm btn-icon";
   const anchor = useAnchor(anchorRef, shown && !phone);
   if (!shown) return null;
   const room = anchor ? anchor.room : windowRoom(window.innerHeight);
   const size = minimised ? PILL_STAGE : phone ? PHONE_STAGE : panelStage(figureSize.scale, room);
-  // Too little room above the chat box for even a half-size figure: the bar alone stands there.
   const figureFits = (minimised || phone || stageFits(PANEL_STAGE, room)) && !gone;
   const standsOnBox = !phone && anchor !== null;
+  const placementClass = voiceModePlacementClass(phone, minimised, standsOnBox);
 
   return createPortal(
     <div
       role="region"
       aria-label="Voice mode"
-      // A click in the panel leaves focus in the chat box (`keepFocus`): a
-      // focused panel button would take the next Space as a press.
       onMouseDown={keepFocus}
       style={{ zIndex: LAYER.popover, ...(standsOnBox && anchor ? { right: anchor.right, bottom: anchor.bottom } : {}) }}
-      // No frame and no backdrop (the owner, 2026-10-30): the figure stands
-      // over the app on its see-through bar (VoiceStage.tsx). On a computer it
-      // stands on its chat box's top edge, at the right (`anchorAbove`); a
-      // phone's screen is small: the panel sits in its middle, the pill at the
-      // top centre. With no chat box laid out, the top-right corner.
       data-stands-on-box={standsOnBox ? "" : undefined}
-      className={`fixed isolate flex flex-col items-center text-content ${
-        phone
-          ? minimised
-            ? "top-3 left-1/2 -translate-x-1/2"
-            : "top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2"
-          : standsOnBox
-            ? ""
-            : "top-12 right-4"
-      }`}
+      className={`fixed isolate flex flex-col items-center text-content ${placementClass}`}
     >
-      {/* The figure alone, in chat and in code sessions alike (the owner's
-          call): no words or marks on it. The blob's colour says the state
-          (voiceColours) and its head shows thinking; the VRoid character
-          (VoiceAvatar.tsx) moves to the same states, its mouth to the reply's
-          voice. A screen reader hears the state from the status line. */}
       <VoiceStage
         size={size}
         state={view.state}
@@ -405,59 +475,29 @@ export function VoiceMode({
         sounds
         figure={figureFits}
         bar={
-          <>
-            <button
-              type="button"
-              onClick={onToggleMic}
-              aria-label={micLabel}
-              title={micLabel}
-              aria-pressed={!muted}
-              data-mic-state={micState(muted, stopped)}
-              // The app's glass button (`.btn`, styles/index.css), round: brighter while it listens.
-              className={`btn ${muted ? "" : "btn-primary"} relative size-8 rounded-full p-0`}
-            >
-              {muted ? <MicOff className="size-4" strokeWidth={2} /> : <Mic className="size-4" strokeWidth={2} />}
-              {stopped && !muted ? <MicStoppedMark /> : null}
-            </button>
-            {asleep && onWake ? (
-              <button type="button" onClick={onWake} aria-label="Bring the character back" title="Bring the character back" className={iconButton}>
-                <Maximize2 className="size-3.5" />
-              </button>
-            ) : null}
-            {minimised ? (
-              <button type="button" onClick={() => setMinimised(false)} aria-label="Open the voice panel" title="Open" className={iconButton}>
-                <Maximize2 className="size-3.5" />
-              </button>
-            ) : (
-              <button type="button" onClick={() => setMinimised(true)} aria-label="Minimise the voice panel" title="Minimise" className={iconButton}>
-                <Minus className="size-4" />
-              </button>
-            )}
-            <button type="button" onClick={onEnd} aria-label="End voice mode" title="End voice mode" className={iconButton}>
-              <X className="size-4" />
-            </button>
-          </>
+          <VoiceModeControls
+            muted={muted}
+            stopped={stopped}
+            asleep={asleep}
+            minimised={minimised}
+            onToggleMic={onToggleMic}
+            onWake={onWake}
+            onSetMinimised={setMinimised}
+            onEnd={onEnd}
+          />
         }
       />
       <span role="status" className="sr-only">
         {view.status}
       </span>
-      {/* A failure is put into words, and where the owner's words are going
-          when that is not the usual place: they must never have to wonder. */}
-      {error && !minimised ? <p className="mt-1.5 max-w-[240px] text-center text-[12px] text-red-400">{error}</p> : null}
-      {!error && !muted && stopped ? (
-        <p data-voice-where="stopped" className="mt-1.5 max-w-[240px] text-center text-[12px] text-red-400">
-          {STOPPED_STATUS}
-        </p>
-      ) : !error && !muted && dancing ? (
-        <p data-voice-where="dance" className="mt-1.5 max-w-[240px] text-center text-[12px] text-accent">
-          {DANCE_STATUS}
-        </p>
-      ) : !error && !muted && chat ? (
-        <p data-voice-where="chat" className="mt-1.5 max-w-[240px] text-center text-[12px] text-accent">
-          {CHAT_STATUS}
-        </p>
-      ) : null}
+      <VoiceModeNotice
+        error={error}
+        muted={muted}
+        stopped={stopped}
+        dancing={dancing}
+        chat={chat}
+        minimised={minimised}
+      />
     </div>,
     document.body,
   );

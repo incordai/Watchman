@@ -274,9 +274,16 @@ export type AgentToolsHost = {
   /**
    * Queues an Orchestrator request in this session (an `orchestrate` turn, sent when the current turn ends): a
    * roadmap milestone (`orchestrationRequest`) or one task on another harness (`delegationRequest`). The planner
-   * makes the card, the owner presses Go. `reason` says why it was not queued.
+   * makes the card, the owner presses Go; or when a paused run already belongs to this session, resumes it in place.
+   * `reason` says why it was not queued.
    */
-  proposeOrchestration(sessionId: string, request: QueuedMessage): { queued: true } | { queued: false; reason: string };
+  proposeOrchestration(
+    sessionId: string,
+    request: QueuedMessage,
+  ):
+    | Promise<{ queued: true; resumed?: boolean } | { queued: false; reason: string }>
+    | { queued: true; resumed?: boolean }
+    | { queued: false; reason: string };
   /** One research call (`agentResearch.ts` runResearch, with this machine's reader and settings). */
   research(request: ResearchRequest): Promise<ResearchAnswer>;
   /**
@@ -1830,8 +1837,16 @@ async function answerAgentTool(
         throw new Error("This session is not in a project yet: open or create the project first (project.open, project.create)");
       // A blank one is refused by `text`.
       const milestone = text(input.milestone, "milestone", 200).trim();
-      const queued = host.proposeOrchestration(source.id, orchestrationRequest(milestone));
+      const queued = await host.proposeOrchestration(source.id, orchestrationRequest(milestone));
       if (!queued.queued) throw new Error(queued.reason);
+      if (queued.resumed) {
+        return {
+          queued: true,
+          resumed: true,
+          milestone,
+          note: "Resumed this session's paused orchestration run so its queued workers continue now. Supervise them with watchman control list and watchman control wait; do not edit code yourself.",
+        };
+      }
       return {
         queued: true,
         milestone,
@@ -1848,8 +1863,15 @@ async function answerAgentTool(
       if (!(ORCHESTRATION_HARNESSES as readonly string[]).includes(harness))
         throw new Error(`harness must be one of: ${ORCHESTRATION_HARNESSES.join(", ")}`);
       const model = input.model === undefined || input.model === null ? undefined : text(input.model, "model", 120).trim();
-      const queued = host.proposeOrchestration(source.id, delegationRequest(task, harness, model));
+      const queued = await host.proposeOrchestration(source.id, delegationRequest(task, harness, model));
       if (!queued.queued) throw new Error(queued.reason);
+      if (queued.resumed) {
+        return {
+          queued: true,
+          resumed: true,
+          note: "Resumed this session's paused orchestration run so its queued workers continue now. Supervise them with watchman control list and watchman control wait; do not edit code yourself.",
+        };
+      }
       return {
         queued: true,
         harness,

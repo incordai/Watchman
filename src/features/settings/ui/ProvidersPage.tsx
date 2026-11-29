@@ -117,6 +117,75 @@ function providerScopeOptions(
   return options;
 }
 
+function providerPageTabs(
+  scope: string,
+  scopeOptions: ScopeOption[],
+  onScope: (scope: string) => void,
+) {
+  return [
+    {
+      id: "accounts",
+      label: "Accounts",
+      description: "Connected provider accounts, usage display, and email masking.",
+      settingIds: [
+        "provider-accounts",
+        "antigravity-account",
+        "show-remaining-usage",
+        "mask-emails",
+      ],
+      content: (
+        <>
+          <ProviderAccountsSettings />
+          <UsageDisplaySettings />
+        </>
+      ),
+    },
+    {
+      id: "clis",
+      label: "Agent CLIs",
+      description:
+        scope === GLOBAL_PROVIDER_SCOPE
+          ? "Default model and picker visibility for each installed agent CLI."
+          : `Default models and picker visibility for ${projectName(scope)}.`,
+      settingIds: ["agent-clis"],
+      content: (
+        <AgentClisGroup
+          project={scope === GLOBAL_PROVIDER_SCOPE ? null : scope}
+          scope={scope}
+          scopeOptions={scopeOptions}
+          onScope={onScope}
+        />
+      ),
+    },
+    {
+      id: "keys",
+      label: "API keys",
+      description: "API keys stored in the system credential store and fallback routing.",
+      settingIds: ["provider-keys", "api-fallback"],
+      content: (
+        <>
+          <ProviderKeysSettings />
+          <div className="pt-6">
+            <ApiFallbackSettings />
+          </div>
+        </>
+      ),
+    },
+    {
+      id: "hooks",
+      label: "Hooks & delivery",
+      description: "How each agent connects to Incord's memory, rules, and guard.",
+      settingIds: ["claude-delivery", "claude-hooks"],
+      content: (
+        <>
+          <ClaudeDeliverySetting />
+          <ClaudeHooksSetting />
+        </>
+      ),
+    },
+  ];
+}
+
 export function ProvidersPage({
   cwd,
   recents,
@@ -137,11 +206,7 @@ export function ProvidersPage({
   );
   void providersRevision;
   const [scope, setScope] = useState<string>(GLOBAL_PROVIDER_SCOPE);
-
-  const scopeOptions = useMemo(
-    () => providerScopeOptions(cwd, recents),
-    [cwd, recents],
-  );
+  const scopeOptions = useMemo(() => providerScopeOptions(cwd, recents), [cwd, recents]);
 
   useEffect(() => {
     void probeHarnessAvailability();
@@ -156,68 +221,7 @@ export function ProvidersPage({
   return (
     <SettingsTabs
       label="Provider sections"
-      tabs={[
-        {
-          id: "accounts",
-          label: "Accounts",
-          description: "Connected provider accounts, usage display, and email masking.",
-          settingIds: [
-            "provider-accounts",
-            "antigravity-account",
-            "show-remaining-usage",
-            "mask-emails",
-          ],
-          content: (
-            <>
-              <ProviderAccountsSettings />
-              <UsageDisplaySettings />
-            </>
-          ),
-        },
-        {
-          id: "clis",
-          label: "Agent CLIs",
-          description:
-            scope === GLOBAL_PROVIDER_SCOPE
-              ? "Default model and picker visibility for each installed agent CLI."
-              : `Default models and picker visibility for ${projectName(scope)}.`,
-          settingIds: ["agent-clis"],
-          content: (
-            <AgentClisGroup
-              project={scope === GLOBAL_PROVIDER_SCOPE ? null : scope}
-              scope={scope}
-              scopeOptions={scopeOptions}
-              onScope={setScope}
-            />
-          ),
-        },
-        {
-          id: "keys",
-          label: "API keys",
-          description: "API keys stored in the system credential store and fallback routing.",
-          settingIds: ["provider-keys", "api-fallback"],
-          content: (
-            <>
-              <ProviderKeysSettings />
-              <div className="pt-6">
-                <ApiFallbackSettings />
-              </div>
-            </>
-          ),
-        },
-        {
-          id: "hooks",
-          label: "Hooks & delivery",
-          description: "How each agent connects to Incord's memory, rules, and guard.",
-          settingIds: ["claude-delivery", "claude-hooks"],
-          content: (
-            <>
-              <ClaudeDeliverySetting />
-              <ClaudeHooksSetting />
-            </>
-          ),
-        },
-      ]}
+      tabs={providerPageTabs(scope, scopeOptions, setScope)}
     />
   );
 }
@@ -330,6 +334,37 @@ function ProjectScopeIcon({ path }: { path: string }) {
   );
 }
 
+function ProviderEffortSelect({
+  harness,
+  current,
+}: {
+  harness: HarnessId;
+  current: ReturnType<typeof resolveModel>;
+}) {
+  const [savedEffort, setSavedEffort] = useState(() => loadDefaultEfforts()[harness] ?? "");
+  const effortSetting = modelEffortSetting(current);
+  if (!effortSetting) return null;
+  const lastEffort = preferredModelSettings(current)[effortSetting.id];
+  const lastLabel = effortSetting.options.find((option) => option.value === lastEffort)?.label ?? lastEffort;
+  const value =
+    savedEffort && effortSetting.options.some((option) => option.value === savedEffort) ? savedEffort : LAST_USED;
+  return (
+    <Select
+      label={`${HARNESS_TITLE[harness]} effort`}
+      value={value}
+      onChange={(next) => {
+        const level = next === LAST_USED ? "" : next;
+        saveDefaultEffort(harness, level || null);
+        setSavedEffort(level);
+      }}
+      options={[
+        { value: LAST_USED, label: lastLabel || effortSetting.options[0]?.label || "" },
+        ...effortSetting.options.map((option) => ({ value: option.value, label: option.label })),
+      ]}
+    />
+  );
+}
+
 function ProviderRow({
   harness,
   selectedModel,
@@ -344,7 +379,6 @@ function ProviderRow({
   selectedModel: string;
   isDefault: boolean;
   inPicker: boolean;
-  /** Globally hidden providers cannot be turned on per project. */
   pickerLocked?: boolean;
   onDefault: (harness: HarnessId, model: string) => void;
   onModelChange: (harness: HarnessId, model: string) => void;
@@ -352,19 +386,16 @@ function ProviderRow({
 }) {
   const models = modelsFor(harness);
   const available = isHarnessAvailable(harness);
-  const current =
-    models.length > 0 ? resolveModel(harness, selectedModel) : null;
-  // The effort a new conversation starts at (the owner, 2026-11-27: every place an agent is chosen has its high/low).
-  const [savedEffort, setSavedEffort] = useState(() => loadDefaultEfforts()[harness] ?? "");
-  const effortSetting = current ? modelEffortSetting(current) : undefined;
-  // With none saved a conversation starts at the effort last used, by name (`models.ts` preferredModelSettings).
-  const lastEffort = current && effortSetting ? preferredModelSettings(current)[effortSetting.id] : undefined;
-  const lastLabel = effortSetting?.options.find((option) => option.value === lastEffort)?.label ?? lastEffort;
+  const current = models.length > 0 ? resolveModel(harness, selectedModel) : null;
 
   useEffect(() => {
     if (!available || hasLiveCatalog(harness)) return;
     void refreshHarnessCatalogs([harness]);
   }, [available, harness]);
+
+  const description = available
+    ? `${models.length} ${models.length === 1 ? "model" : "models"} available.`
+    : harnessUnavailableHint(harness);
 
   return (
     <Row
@@ -380,11 +411,7 @@ function ProviderRow({
           ) : null}
         </span>
       }
-      description={
-        available
-          ? `${models.length} ${models.length === 1 ? "model" : "models"} available.`
-          : harnessUnavailableHint(harness)
-      }
+      description={description}
     >
       {current ? (
         <Select
@@ -392,39 +419,13 @@ function ProviderRow({
           value={current.id}
           onChange={(next) => onModelChange(harness, next)}
           onOpen={() => {
-            // Opening the dropdown is an explicit refresh: fallbacks keep
-            // `models` non-empty, and routine refreshes skip once a live
-            // catalog exists, so force this one past that skip.
-            if (available) {
-              void refreshHarnessCatalogs([harness], { force: true });
-            }
+            if (available) void refreshHarnessCatalogs([harness], { force: true });
           }}
-          options={models.map((item) => ({
-            value: item.id,
-            label: item.name,
-          }))}
+          options={models.map((item) => ({ value: item.id, label: item.name }))}
         />
       ) : null}
-      {current && effortSetting ? (
-        <Select
-          label={`${HARNESS_TITLE[harness]} effort`}
-          value={savedEffort && effortSetting.options.some((option) => option.value === savedEffort) ? savedEffort : LAST_USED}
-          onChange={(next) => {
-            const level = next === LAST_USED ? "" : next;
-            saveDefaultEffort(harness, level || null);
-            setSavedEffort(level);
-          }}
-          options={[
-            // The level a new conversation starts at with none saved (the last used), by its name alone (the owner, 2026-11-27).
-            { value: LAST_USED, label: lastLabel || effortSetting.options[0]?.label || "" },
-            ...effortSetting.options.map((option) => ({ value: option.value, label: option.label })),
-          ]}
-        />
-      ) : null}
-      <SecondaryButton
-        onClick={() => current && onDefault(harness, current.id)}
-        disabled={isDefault || !current}
-      >
+      {current ? <ProviderEffortSelect harness={harness} current={current} /> : null}
+      <SecondaryButton onClick={() => current && onDefault(harness, current.id)} disabled={isDefault || !current}>
         {isDefault ? "Default" : "Use by default"}
       </SecondaryButton>
       {available ? (

@@ -38,6 +38,25 @@ const ACTION_LABELS: Record<string, string> = {
   "browser.pick": "Inspect an element in the browser",
 };
 
+function consumeBackslash(
+  command: string,
+  index: number,
+  quote: "'" | '"' | null,
+): { text: string; extra: number } | undefined {
+  const next = command[index + 1];
+  if (!next) return undefined;
+  // Preserve ordinary path separators, including quoted Windows paths.
+  const preserve =
+    (quote === '"' && !/[\\"$`]/.test(next)) ||
+    (!quote && !/[\s'"\\;&|<>()[\]{}$`#]/.test(next));
+  return preserve ? { text: "\\", extra: 0 } : { text: next, extra: 1 };
+}
+
+function isDisallowedShellChar(char: string, quote: "'" | '"' | null): boolean {
+  if (char === "$" || char === "`") return true;
+  return !quote && /[\r\n;&|<>()[\]{}#]/.test(char);
+}
+
 /** Conservatively parse one shell invocation; compound commands use the shell row. */
 function shellWords(command: string): string[] | undefined {
   const words: string[] = [];
@@ -51,34 +70,20 @@ function shellWords(command: string): string[] | undefined {
       else word += char;
       continue;
     }
-    if (char === "'" && !quote) {
-      quote = "'";
-      started = true;
-      continue;
-    }
-    if (char === '"') {
-      quote = quote === '"' ? null : '"';
+    if (char === "'" || char === '"') {
+      quote = quote === char ? null : char;
       started = true;
       continue;
     }
     if (char === "\\") {
-      const next = command[index + 1];
-      if (!next) return undefined;
-      // Preserve ordinary path separators, including quoted Windows paths.
-      if (
-        (quote === '"' && !/[\\"$`]/.test(next)) ||
-        (!quote && !/[\s'"\\;&|<>()[\]{}$`#]/.test(next))
-      ) {
-        word += char;
-      } else {
-        word += next;
-        index += 1;
-      }
+      const escaped = consumeBackslash(command, index, quote);
+      if (!escaped) return undefined;
+      word += escaped.text;
+      index += escaped.extra;
       started = true;
       continue;
     }
-    if (char === "$" || char === "`") return undefined;
-    if (!quote && /[\r\n;&|<>()[\]{}#]/.test(char)) return undefined;
+    if (isDisallowedShellChar(char, quote)) return undefined;
     if (!quote && /\s/.test(char)) {
       if (started) words.push(word);
       word = "";

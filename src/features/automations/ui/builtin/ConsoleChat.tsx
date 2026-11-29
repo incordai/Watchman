@@ -51,34 +51,7 @@ function useConsoleRefresh(load: () => void) {
   }, [load]);
 }
 
-/**
- * The owner's conversation with the proxy for one project: the belief chat
- * (the PRD, roadmap and the proxy's own questions), questions about what it did,
- * and the project's cards waiting on the owner, each a full `DecisionCard`
- * answered in place — the owner's calls first, then what the proxy is deciding.
- */
-export function ProxyChat({
-  project,
-  harness,
-  model,
-  modelSettings,
-  onModelChange,
-  onModelSettingsChange,
-  plusMenu,
-  plusChip,
-  voiceHelpPageId,
-}: {
-  project: string;
-  harness: HarnessId;
-  model: string;
-  modelSettings: Record<string, string>;
-  onModelChange: (harness: HarnessId, model: string) => void;
-  onModelSettingsChange: (settings: Record<string, string>) => void;
-  /** The host's + menu and its chip, when the chat can be switched from its own box. */
-  plusMenu?: (close: () => void) => ReactNode;
-  plusChip?: ReactNode;
-  voiceHelpPageId?: string | null;
-}) {
+function useProxyChatState(project: string) {
   const [posts, setPosts] = useState<FeedPost[]>([]);
   const [cards, setCards] = useState<OwnerCard[]>([]);
   /** Cards whose deadline passed while shown: the engine takes no answer to them now. */
@@ -96,7 +69,10 @@ export function ProxyChat({
         clearError(`proxy:chat:${project}`);
       })
       .catch((reason: unknown) =>
-        reportError(`proxy:chat:${project}`, "Couldn't read the proxy conversation", { say: "The conversation did not load. Try opening it again.", details: reasonText(reason) }),
+        reportError(`proxy:chat:${project}`, "Couldn't read the proxy conversation", {
+          say: "The conversation did not load. Try opening it again.",
+          details: reasonText(reason),
+        }),
       );
   }, [project]);
   useConsoleRefresh(load);
@@ -129,11 +105,65 @@ export function ProxyChat({
         load();
       })
       .catch((reason: unknown) =>
-        reportError(`proxy:send:${project}`, "Couldn't send that to the proxy", { say: "Your message was not sent. Send it again.", details: reasonText(reason) }),
+        reportError(`proxy:send:${project}`, "Couldn't send that to the proxy", {
+          say: "Your message was not sent. Send it again.",
+          details: reasonText(reason),
+        }),
       )
       .finally(() => setSending(false));
     return true;
   };
+
+  return {
+    blocks,
+    waiting,
+    watching,
+    question,
+    working,
+    sending,
+    mode,
+    setMode,
+    load,
+    markExpired: (token: string) => setExpired((prev) => new Set(prev).add(token)),
+    send,
+  };
+}
+
+/**
+ * The owner's conversation with the proxy for one project: the belief chat
+ * (the PRD, roadmap and the proxy's own questions), questions about what it did,
+ * and the project's cards waiting on the owner, each a full `DecisionCard`
+ * answered in place — the owner's calls first, then what the proxy is deciding.
+ */
+export function ProxyChat({
+  project,
+  harness,
+  model,
+  modelSettings,
+  onModelChange,
+  onModelSettingsChange,
+  plusMenu,
+  plusChip,
+  voiceHelpPageId,
+}: {
+  project: string;
+  harness: HarnessId;
+  model: string;
+  modelSettings: Record<string, string>;
+  onModelChange: (harness: HarnessId, model: string) => void;
+  onModelSettingsChange: (settings: Record<string, string>) => void;
+  /** The host's + menu and its chip, when the chat can be switched from its own box. */
+  plusMenu?: (close: () => void) => ReactNode;
+  plusChip?: ReactNode;
+  voiceHelpPageId?: string | null;
+}) {
+  const { blocks, waiting, watching, question, working, sending, mode, setMode, load, markExpired, send } =
+    useProxyChatState(project);
+  const placeholder = question
+    ? "Answer the proxy's question…"
+    : mode === "prd"
+      ? "Tell the proxy about the plan, the PRD or the roadmap…"
+      : "Ask the proxy why it decided something…";
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -148,40 +178,8 @@ export function ProxyChat({
           onApproval={() => undefined}
         />
       </div>
-      {waiting.length > 0 ? (
-        <section aria-label="Waiting on you" className="flex max-h-[45%] shrink-0 flex-col gap-2 overflow-y-auto px-3 pb-2">
-          <span className="px-1 text-[10.5px] font-semibold uppercase tracking-wide text-content/45">
-            Waiting on you · {waiting.length}
-          </span>
-          {waiting.map((card) => (
-            <DecisionCard
-              key={card.token}
-              card={card}
-              proxyWatching={watching(card)}
-              onDone={load}
-              onExpired={() => setExpired((prev) => new Set(prev).add(card.token))}
-            />
-          ))}
-        </section>
-      ) : null}
-      <div className="flex shrink-0 items-center gap-1 px-5 pb-1 text-[11px] text-content/45">
-        {question ? (
-          <span>Answering the proxy's question</span>
-        ) : (
-          (["prd", "ask"] as const).map((option) => (
-            <button
-              key={option}
-              type="button"
-              onClick={() => setMode(option)}
-              className={`h-6 rounded-md px-2 ${
-                mode === option ? "bg-selection text-content" : "hover:bg-content/5 hover:text-content"
-              }`}
-            >
-              {option === "prd" ? "Belief: the plan and PRD" : "Ask about a decision"}
-            </button>
-          ))
-        )}
-      </div>
+      <ProxyWaitingSection waiting={waiting} watching={watching} onDone={load} onExpired={markExpired} />
+      <ProxyModeBar question={Boolean(question)} mode={mode} onModeChange={setMode} />
       <div data-chat-composer className="mx-auto w-full max-w-4xl shrink-0 p-1.5 pt-0">
         <Composer
           compact
@@ -196,13 +194,7 @@ export function ProxyChat({
           hideBranchPicker
           hideTopBar
           voiceHelpPageId={voiceHelpPageId}
-          placeholder={
-            question
-              ? "Answer the proxy's question…"
-              : mode === "prd"
-                ? "Tell the proxy about the plan, the PRD or the roadmap…"
-                : "Ask the proxy why it decided something…"
-          }
+          placeholder={placeholder}
           inputAriaLabel="Message the proxy"
           plusMenu={plusMenu}
           plusChip={plusChip}
@@ -221,24 +213,74 @@ export function ProxyChat({
   );
 }
 
+function ProxyWaitingSection({
+  waiting,
+  watching,
+  onDone,
+  onExpired,
+}: {
+  waiting: OwnerCard[];
+  watching: (card: OwnerCard) => boolean;
+  onDone: () => void;
+  onExpired: (token: string) => void;
+}) {
+  if (waiting.length === 0) return null;
+  return (
+    <section aria-label="Waiting on you" className="flex max-h-[45%] shrink-0 flex-col gap-2 overflow-y-auto px-3 pb-2">
+      <span className="px-1 text-[10.5px] font-semibold uppercase tracking-wide text-content/45">
+        Waiting on you · {waiting.length}
+      </span>
+      {waiting.map((card) => (
+        <DecisionCard
+          key={card.token}
+          card={card}
+          proxyWatching={watching(card)}
+          onDone={onDone}
+          onExpired={() => onExpired(card.token)}
+        />
+      ))}
+    </section>
+  );
+}
+
+function ProxyModeBar({
+  question,
+  mode,
+  onModeChange,
+}: {
+  question: boolean;
+  mode: "prd" | "ask";
+  onModeChange: (next: "prd" | "ask") => void;
+}) {
+  return (
+    <div className="flex shrink-0 items-center gap-1 px-5 pb-1 text-[11px] text-content/45">
+      {question ? (
+        <span>Answering the proxy's question</span>
+      ) : (
+        (["prd", "ask"] as const).map((option) => (
+          <button
+            key={option}
+            type="button"
+            onClick={() => onModeChange(option)}
+            className={`h-6 rounded-md px-2 ${
+              mode === option ? "bg-selection text-content" : "hover:bg-content/5 hover:text-content"
+            }`}
+          >
+            {option === "prd" ? "Belief: the plan and PRD" : "Ask about a decision"}
+          </button>
+        ))
+      )}
+    </div>
+  );
+}
+
 const FINDING_TABS: { tab: FindingTab; label: string; empty: string }[] = [
   { tab: "open", label: "Open", empty: "Nothing open. New findings appear here as the auditor raises them." },
   { tab: "needs", label: "Needs you", empty: "Nothing is waiting on you." },
   { tab: "solved", label: "Solved", empty: "No solved findings." },
 ];
 
-/**
- * The auditor's findings for one project in three tabs, so solved ones never
- * mix with live work (the owner, 2026-10-24): Open (still argued), Needs you
- * (`needs_human`) and Solved (resolved or withdrawn, which can be cleared).
- * Each finding carries the auditor ↔ checker argument, and an open one asks
- * whether to dismiss it: Allow dismisses it, Deny keeps it with the project's
- * coding agent (handed it at its next turn) and is not asked again while this
- * view is open. Nothing here applies a fix: the engine edits no project file.
- * The engine takes no written reply on a finding, so there is nothing to type
- * here. Tabs: `ownerConsole.ts` findingTab.
- */
-export function AuditorChat({ folder, harness, model }: { folder: string; harness: HarnessId; model: string }) {
+function useAuditorFindingsState(folder: string) {
   const [findings, setFindings] = useState<Finding[]>([]);
   /** The last read failed: an empty list is then unknown, not "no findings". */
   const [unread, setUnread] = useState(false);
@@ -259,7 +301,10 @@ export function AuditorChat({ folder, harness, model }: { folder: string; harnes
       })
       .catch((reason: unknown) => {
         setUnread(true);
-        reportError("auditor:findings", "Couldn't read the auditor's findings", { say: "The findings did not load. Try again in a moment.", details: reasonText(reason) });
+        reportError("auditor:findings", "Couldn't read the auditor's findings", {
+          say: "The findings did not load. Try again in a moment.",
+          details: reasonText(reason),
+        });
       });
   }, [folder]);
   useConsoleRefresh(load);
@@ -280,13 +325,67 @@ export function AuditorChat({ folder, harness, model }: { folder: string; harnes
         load();
       })
       .catch((reason: unknown) =>
-        reportError("auditor:clear", "Couldn't clear the solved findings", { say: "The solved findings are still listed. Try clearing them again.", details: reasonText(reason) }),
+        reportError("auditor:clear", "Couldn't clear the solved findings", {
+          say: "The solved findings are still listed. Try clearing them again.",
+          details: reasonText(reason),
+        }),
       )
       .finally(() => {
         setClearing(false);
         setConfirmClear(false);
       });
   };
+
+  const handleApproval = (requestId: number, decision: string) => {
+    const id = transcript.actions.get(requestId);
+    if (!id) return;
+    if (decision !== "allow") {
+      setKept((before) => new Set(before).add(id));
+      return;
+    }
+    dismissFinding(id)
+      .then(() => {
+        clearError("auditor:decide");
+        load();
+      })
+      .catch((reason: unknown) =>
+        reportError("auditor:decide", "Couldn't dismiss that finding", {
+          say: "The finding is still listed. Try dismissing it again.",
+          details: reasonText(reason),
+        }),
+      );
+  };
+
+  return {
+    byTab,
+    tab,
+    unread,
+    confirmClear,
+    clearing,
+    transcript,
+    selectTab: (option: FindingTab) => {
+      setPicked(option);
+      setConfirmClear(false);
+    },
+    onClearClick: () => (confirmClear ? clearSolved() : setConfirmClear(true)),
+    handleApproval,
+  };
+}
+
+/**
+ * The auditor's findings for one project in three tabs, so solved ones never
+ * mix with live work (the owner, 2026-10-24): Open (still argued), Needs you
+ * (`needs_human`) and Solved (resolved or withdrawn, which can be cleared).
+ * Each finding carries the auditor ↔ checker argument, and an open one asks
+ * whether to dismiss it: Allow dismisses it, Deny keeps it with the project's
+ * coding agent (handed it at its next turn) and is not asked again while this
+ * view is open. Nothing here applies a fix: the engine edits no project file.
+ * The engine takes no written reply on a finding, so there is nothing to type
+ * here. Tabs: `ownerConsole.ts` findingTab.
+ */
+export function AuditorChat({ folder, harness, model }: { folder: string; harness: HarnessId; model: string }) {
+  const { byTab, tab, unread, confirmClear, clearing, transcript, selectTab, onClearClick, handleApproval } =
+    useAuditorFindingsState(folder);
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -297,10 +396,7 @@ export function AuditorChat({ folder, harness, model }: { folder: string; harnes
             type="button"
             role="tab"
             aria-selected={tab === option}
-            onClick={() => {
-              setPicked(option);
-              setConfirmClear(false);
-            }}
+            onClick={() => selectTab(option)}
             className={`h-6 rounded-md px-2 ${
               tab === option ? "bg-selection text-content" : "hover:bg-content/5 hover:text-content"
             }`}
@@ -312,7 +408,7 @@ export function AuditorChat({ folder, harness, model }: { folder: string; harnes
           <button
             type="button"
             disabled={clearing}
-            onClick={() => (confirmClear ? clearSolved() : setConfirmClear(true))}
+            onClick={onClearClick}
             className="ml-auto h-6 rounded-md px-2 hover:bg-content/5 hover:text-content disabled:opacity-40"
           >
             {confirmClear ? `Delete ${byTab.solved.length} solved for good?` : "Clear solved"}
@@ -330,22 +426,7 @@ export function AuditorChat({ folder, harness, model }: { folder: string; harnes
             cwd={folder}
             harness={harness}
             model={model}
-            onApproval={(requestId, decision) => {
-              const id = transcript.actions.get(requestId);
-              if (!id) return;
-              if (decision !== "allow") {
-                setKept((before) => new Set(before).add(id));
-                return;
-              }
-              dismissFinding(id)
-                .then(() => {
-                  clearError("auditor:decide");
-                  load();
-                })
-                .catch((reason: unknown) =>
-                  reportError("auditor:decide", "Couldn't dismiss that finding", { say: "The finding is still listed. Try dismissing it again.", details: reasonText(reason) }),
-                );
-            }}
+            onApproval={handleApproval}
           />
         )}
       </div>

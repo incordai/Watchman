@@ -126,79 +126,85 @@ export type PageNavigationInput = {
   spaceSelectionRef: { readonly current: SpaceSelection | null };
 };
 
-export function usePageNavigation(input: PageNavigationInput) {
-  const {
-    workspaceNavigation,
-    sessionsRef,
-    setSessions,
-    history,
-    sessionDefaults,
-    sidebarCwd,
-    sidebarCwdRef,
-    setSidebarTab,
-    ensureOpenSession,
-    onSelectHistorySession,
-    onSubmit,
-    dirtyFilesRef,
-    setProjectRailOpen,
-    setSessionSidebarOpen,
-    setFilePickerOpen,
-    setFilePickerInitialQuery,
-    setFilePickerResetToken,
-    setFilesSearchOpen,
-    setSearchFocusToken,
-    setSearchViewFocusToken,
-    linkedWorkItemPanelRequest,
-    setLinkedWorkItemPanels,
-    setSearchViewOpen,
-    setInboxViewOpen,
-    setNotesViewOpen,
-    setAutomationsViewOpen,
-    setMemoryViewOpen,
-    setNetworkViewOpen,
-    setChatViewOpen,
-    setDesignViewOpen: externalSetDesignViewOpen,
-    setSpaceSelection,
-    setSettingsOpen,
-    setSettingsSection,
-    setSettingsAnchor,
-    setNotificationProjectPath,
-    setNotificationSettingsRequest,
-    settingsReturnViewRef,
-    settingsOpenRef,
-    searchViewOpenRef,
-    inboxViewOpenRef,
-    notesViewOpenRef,
-    automationsViewOpenRef,
-    memoryViewOpenRef,
-    networkViewOpenRef,
-    chatViewOpenRef,
-    designViewOpenRef: externalDesignViewOpenRef,
-    spaceSelectionRef,
-  } = input;
+function closeAllPageViews(
+  input: PageNavigationInput,
+  setDesignViewOpen: SetFlag,
+  closeOverlays = false,
+): void {
+  if (closeOverlays) {
+    input.setFilePickerOpen(false);
+    input.setSettingsOpen(false);
+  }
+  input.setSearchViewOpen(false);
+  input.setInboxViewOpen(false);
+  input.setNotesViewOpen(false);
+  input.setAutomationsViewOpen(false);
+  input.setMemoryViewOpen(false);
+  input.setNetworkViewOpen(false);
+  input.setChatViewOpen(false);
+  setDesignViewOpen(false);
+  input.setSpaceSelection(null);
+}
 
-  const [localDesignViewOpen, setLocalDesignViewOpen] = useState(false);
-  const localDesignViewOpenRef = useRef(localDesignViewOpen);
-  localDesignViewOpenRef.current = localDesignViewOpen;
-  const setDesignViewOpen = externalSetDesignViewOpen ?? setLocalDesignViewOpen;
-  const designViewOpenRef = externalDesignViewOpenRef ?? localDesignViewOpenRef;
-  const designViewOpen = designViewOpenRef.current;
+async function runCiRepairChecks(
+  input: PageNavigationInput,
+  item: InboxItem,
+  request: CiRepairRequest,
+  sessionId?: string,
+): Promise<void> {
+  const cwd = item.projectPath;
+  if (!cwd) throw new Error("Choose a local project for this PR first.");
+  let session = sessionId ? await input.ensureOpenSession(sessionId) : undefined;
+  const invalidExisting =
+    sessionId &&
+    (!session ||
+      session.inboxAsk ||
+      session.orchestrationLeadId ||
+      !sameProjectPath(session.cwd, cwd));
+  if (invalidExisting) throw new Error("Choose a chat from this project.");
+  if (session && (session.busy || session.pendingSwitch || isPreparingHandoff(session))) {
+    throw new Error("This chat is busy. Choose another chat or start a new one.");
+  }
+  if (!session) {
+    session = {
+      ...newDefaultSession(cwd, input.sessionDefaults?.runtimeMode),
+      title: `Fix CI #${item.number}: ${item.title}`,
+      linkedWorkItem: linkedWorkItemFromInboxItem(item) ?? undefined,
+    };
+    const next = [...input.sessionsRef.current, session];
+    input.sessionsRef.current = next;
+    input.setSessions(next);
+  }
+  const repairSessionId = session.id;
+  trackCiRepair(cwd, request, repairSessionId, (settle) =>
+    input.onSubmit(repairSessionId, request.text, [], {
+      ciRepair: request,
+      noteCard: undefined,
+      handoffCard: undefined,
+      onSettled: (outcome) => settle(outcome.status),
+    }),
+  );
+  input.setInboxViewOpen(false);
+  input.setNotesViewOpen(false);
+  input.setSearchViewOpen(false);
+  input.setSidebarTab("sessions", cwd);
+  await input.onSelectHistorySession(session.id);
+}
 
-  /**
-   * Whether Notes was last opened from the Chat tab: its new notes are kept
-   * in the Chat window's open group, not the open project (`NotesView`
-   * fromChat). Set by `onOpenNotes`.
-   */
-  const [notesFromChat, setNotesFromChat] = useState(false);
-
-  const onToggleSidebar = useCallback(() => {
+function useSidebarAndPickerNavigation(
+  input: PageNavigationInput,
+  setDesignViewOpen: SetFlag,
+) {
+  const { setProjectRailOpen, setSessionSidebarOpen, setSidebarTab } = input;
+  const toggleRail = () => {
     setProjectRailOpen((open) => {
       const next = !open;
       if (!isPhoneMode()) saveProjectRailOpen(next);
       return next;
     });
-  }, []);
-
+  };
+  const onToggleSidebar = useCallback(toggleRail, []);
+  const onToggleProjectRail = useCallback(toggleRail, []);
   const onToggleSessionSidebar = useCallback(() => {
     setSessionSidebarOpen((open) => {
       const next = !open;
@@ -206,470 +212,37 @@ export function usePageNavigation(input: PageNavigationInput) {
       return next;
     });
   }, []);
-
-  const onToggleProjectRail = useCallback(() => {
-    setProjectRailOpen((open) => {
-      const next = !open;
-      if (!isPhoneMode()) saveProjectRailOpen(next);
-      return next;
-    });
-  }, []);
-
-  const onGoToFile = useCallback(() => {
-    setSearchViewOpen(false);
-    setInboxViewOpen(false);
-    setNotesViewOpen(false);
-    setAutomationsViewOpen(false);
-    setMemoryViewOpen(false);
-    setNetworkViewOpen(false);
-    setChatViewOpen(false);
-    setDesignViewOpen(false);
-    setSpaceSelection(null);
-    setFilePickerInitialQuery("");
-    setFilePickerResetToken((token) => token + 1);
-    setFilePickerOpen(true);
-  }, []);
-  const onOpenCommandPalette = useCallback(() => {
-    setSearchViewOpen(false);
-    setInboxViewOpen(false);
-    setNotesViewOpen(false);
-    setAutomationsViewOpen(false);
-    setMemoryViewOpen(false);
-    setNetworkViewOpen(false);
-    setChatViewOpen(false);
-    setDesignViewOpen(false);
-    setSpaceSelection(null);
-    setFilePickerInitialQuery(">");
-    setFilePickerResetToken((token) => token + 1);
-    setFilePickerOpen(true);
-  }, []);
+  const openPicker = (query: string) => {
+    closeAllPageViews(input, setDesignViewOpen);
+    input.setFilePickerInitialQuery(query);
+    input.setFilePickerResetToken((token) => token + 1);
+    input.setFilePickerOpen(true);
+  };
+  const onGoToFile = useCallback(() => openPicker(""), []);
+  const onOpenCommandPalette = useCallback(() => openPicker(">"), []);
   const onReload = useCallback(() => {
     void (async () => {
-      if (!(await confirmReload(dirtyFilesRef.current.size > 0))) return;
+      if (!(await confirmReload(input.dirtyFilesRef.current.size > 0))) return;
       window.location.reload();
     })();
   }, []);
-
   const onFindInProject = useCallback(() => {
-    setSearchViewOpen(false);
-    setInboxViewOpen(false);
-    setNotesViewOpen(false);
-    setAutomationsViewOpen(false);
-    setMemoryViewOpen(false);
-    setNetworkViewOpen(false);
-    setChatViewOpen(false);
-    setDesignViewOpen(false);
-    setSpaceSelection(null);
+    closeAllPageViews(input, setDesignViewOpen);
     setSidebarTab("files");
-    setFilesSearchOpen(true);
-    setSearchFocusToken((token) => token + 1);
+    input.setFilesSearchOpen(true);
+    input.setSearchFocusToken((token) => token + 1);
   }, []);
-
-  const onOpenSearch = useCallback(() => {
-    workspaceNavigation.cancel();
-    startTransition(() => {
-      setFilePickerOpen(false);
-      setSettingsOpen(false);
-      setInboxViewOpen(false);
-      setNotesViewOpen(false);
-      setAutomationsViewOpen(false);
-      setMemoryViewOpen(false);
-      setNetworkViewOpen(false);
-      setChatViewOpen(false);
-      setDesignViewOpen(false);
-      setSpaceSelection(null);
-      setSearchViewOpen(true);
-      setSearchViewFocusToken((token) => token + 1);
-    });
-  }, []);
-
-  const onLeaveSearch = useCallback(() => {
-    setSearchViewOpen(false);
-  }, []);
-
-  const onOpenInbox = useCallback(() => {
-    workspaceNavigation.cancel();
-    startTransition(() => {
-      setFilePickerOpen(false);
-      setSettingsOpen(false);
-      setSearchViewOpen(false);
-      setNotesViewOpen(false);
-      setAutomationsViewOpen(false);
-      setMemoryViewOpen(false);
-      setNetworkViewOpen(false);
-      setChatViewOpen(false);
-      setDesignViewOpen(false);
-      setSpaceSelection(null);
-      setInboxViewOpen(true);
-    });
-  }, []);
-
-  const onOpenLinkedWorkItem = useCallback(
-    (item: LinkedWorkItem, sessionId: string) => {
-      const request = linkedWorkItemPanelRequest.current + 1;
-      linkedWorkItemPanelRequest.current = request;
-      setFilePickerOpen(false);
-      setSettingsOpen(false);
-      setSearchViewOpen(false);
-      setNotesViewOpen(false);
-      setAutomationsViewOpen(false);
-      setMemoryViewOpen(false);
-      setNetworkViewOpen(false);
-      setChatViewOpen(false);
-      setDesignViewOpen(false);
-      setSpaceSelection(null);
-      setInboxViewOpen(false);
-      const cwd =
-        sessionsRef.current.find((session) => session.id === sessionId)?.cwd ??
-        history.find((session) => session.id === sessionId)?.cwd ??
-        sidebarCwd;
-      void onSelectHistorySession(sessionId).then(() => {
-        if (linkedWorkItemPanelRequest.current !== request) return;
-        if (!sessionsRef.current.some((session) => session.id === sessionId)) {
-          return;
-        }
-        setLinkedWorkItemPanels((current) => {
-          const next = new Map(current);
-          // Reinsert the panel so it wins if this workspace tab contains
-          // multiple sessions with remembered panels.
-          next.delete(sessionId);
-          next.set(sessionId, { item, sessionId, cwd });
-          return next;
-        });
-      });
-    },
-    [history, onSelectHistorySession, sidebarCwd],
-  );
-
-  const onLeaveInbox = useCallback(() => {
-    setInboxViewOpen(false);
-  }, []);
-
-  const onOpenInboxSession = useCallback(
-    (sessionId: string) => {
-      setInboxViewOpen(false);
-      const cwd =
-        sessionsRef.current.find((session) => session.id === sessionId)?.cwd ??
-        history.find((session) => session.id === sessionId)?.cwd;
-      setSidebarTab("sessions", cwd);
-      void onSelectHistorySession(sessionId);
-    },
-    [history, onSelectHistorySession],
-  );
-
-  const onRepairChecks = useCallback(
-    async (
-      item: InboxItem,
-      request: CiRepairRequest,
-      sessionId?: string,
-    ) => {
-      const cwd = item.projectPath;
-      if (!cwd) throw new Error("Choose a local project for this PR first.");
-      let session = sessionId ? await ensureOpenSession(sessionId) : undefined;
-      if (
-        sessionId &&
-        (!session ||
-          session.inboxAsk ||
-          session.orchestrationLeadId ||
-          !sameProjectPath(session.cwd, cwd))
-      ) {
-        throw new Error("Choose a chat from this project.");
-      }
-      if (
-        session &&
-        (session.busy || session.pendingSwitch || isPreparingHandoff(session))
-      ) {
-        throw new Error(
-          "This chat is busy. Choose another chat or start a new one.",
-        );
-      }
-      if (!session) {
-        session = {
-          ...newDefaultSession(cwd, sessionDefaults?.runtimeMode),
-          title: `Fix CI #${item.number}: ${item.title}`,
-          linkedWorkItem: linkedWorkItemFromInboxItem(item) ?? undefined,
-        };
-        const next = [...sessionsRef.current, session];
-        sessionsRef.current = next;
-        setSessions(next);
-      }
-      const repairSessionId = session.id;
-      trackCiRepair(cwd, request, repairSessionId, (settle) =>
-        onSubmit(repairSessionId, request.text, [], {
-          ciRepair: request,
-          noteCard: undefined,
-          handoffCard: undefined,
-          onSettled: (outcome) => settle(outcome.status),
-        }),
-      );
-      setInboxViewOpen(false);
-      setNotesViewOpen(false);
-      setSearchViewOpen(false);
-      setSidebarTab("sessions", cwd);
-      await onSelectHistorySession(session.id);
-    },
-    [
-      ensureOpenSession,
-      onSubmit,
-      onSelectHistorySession,
-      sessionDefaults?.runtimeMode,
-    ],
-  );
-
-  const onOpenNotes = useCallback(() => {
-    workspaceNavigation.cancel();
-    if (!loadNotesEnabled()) return;
-    // Read before the Chat/Design tab closes below: a note made now is kept in its group.
-    const fromChat = chatViewOpenRef.current || designViewOpenRef.current;
-    startTransition(() => {
-      setNotesFromChat(fromChat);
-      setFilePickerOpen(false);
-      setSettingsOpen(false);
-      setSearchViewOpen(false);
-      setInboxViewOpen(false);
-      setAutomationsViewOpen(false);
-      setMemoryViewOpen(false);
-      setNetworkViewOpen(false);
-      setChatViewOpen(false);
-      setDesignViewOpen(false);
-      setSpaceSelection(null);
-      setNotesViewOpen(true);
-    });
-  }, []);
-
-  const onLeaveNotes = useCallback(() => {
-    setNotesViewOpen(false);
-  }, []);
-
-  const onOpenAutomations = useCallback(() => {
-    workspaceNavigation.cancel();
-    startTransition(() => {
-      setFilePickerOpen(false);
-      setSettingsOpen(false);
-      setSearchViewOpen(false);
-      setInboxViewOpen(false);
-      setNotesViewOpen(false);
-      setMemoryViewOpen(false);
-      setNetworkViewOpen(false);
-      setChatViewOpen(false);
-      setDesignViewOpen(false);
-      setSpaceSelection(null);
-      setAutomationsViewOpen(true);
-    });
-  }, []);
-
-  const onLeaveAutomations = useCallback(() => {
-    setAutomationsViewOpen(false);
-  }, []);
-
-  const onOpenMemory = useCallback(() => {
-    setFilePickerOpen(false);
-    setSettingsOpen(false);
-    setSearchViewOpen(false);
-    setInboxViewOpen(false);
-    setNotesViewOpen(false);
-    setAutomationsViewOpen(false);
-    setNetworkViewOpen(false);
-    setChatViewOpen(false);
-    setDesignViewOpen(false);
-    setSpaceSelection(null);
-    setMemoryViewOpen(true);
-  }, []);
-
-  const onLeaveMemory = useCallback(() => {
-    setMemoryViewOpen(false);
-  }, []);
-
-  const onOpenNetwork = useCallback(() => {
-    setFilePickerOpen(false);
-    setSettingsOpen(false);
-    setSearchViewOpen(false);
-    setInboxViewOpen(false);
-    setNotesViewOpen(false);
-    setAutomationsViewOpen(false);
-    setMemoryViewOpen(false);
-    setChatViewOpen(false);
-    setDesignViewOpen(false);
-    setSpaceSelection(null);
-    setNetworkViewOpen(true);
-  }, []);
-
-  const onLeaveNetwork = useCallback(() => {
-    setNetworkViewOpen(false);
-  }, []);
-
-  const onOpenChat = useCallback(() => {
-    setFilePickerOpen(false);
-    setSettingsOpen(false);
-    setSearchViewOpen(false);
-    setInboxViewOpen(false);
-    setNotesViewOpen(false);
-    setAutomationsViewOpen(false);
-    setMemoryViewOpen(false);
-    setNetworkViewOpen(false);
-    setDesignViewOpen(false);
-    setSpaceSelection(null);
-    setChatViewOpen(true);
-  }, []);
-
-  const onLeaveChat = useCallback(() => {
-    setChatViewOpen(false);
-  }, []);
-
-  const onOpenDesign = useCallback(() => {
-    setFilePickerOpen(false);
-    setSettingsOpen(false);
-    setSearchViewOpen(false);
-    setInboxViewOpen(false);
-    setNotesViewOpen(false);
-    setAutomationsViewOpen(false);
-    setMemoryViewOpen(false);
-    setNetworkViewOpen(false);
-    setChatViewOpen(false);
-    setSpaceSelection(null);
-    setDesignViewOpen(true);
-  }, []);
-
-  const onLeaveDesign = useCallback(() => {
-    setDesignViewOpen(false);
-  }, []);
-
-  const onOpenSpace = useCallback((selection: SpaceSelection) => {
-    setFilePickerOpen(false);
-    setSettingsOpen(false);
-    setSearchViewOpen(false);
-    setInboxViewOpen(false);
-    setNotesViewOpen(false);
-    setAutomationsViewOpen(false);
-    setMemoryViewOpen(false);
-    setNetworkViewOpen(false);
-    setChatViewOpen(false);
-    setDesignViewOpen(false);
-    setSpaceSelection(selection);
-  }, []);
-
-  const onLeaveSpace = useCallback(() => {
-    setSpaceSelection(null);
-  }, []);
-
-  const openSettings = useCallback(
-    (section?: SettingsSectionId, anchor?: SettingsAnchor) => {
-      workspaceNavigation.cancel();
-      if (!settingsOpenRef.current) {
-        settingsReturnViewRef.current = {
-          search: searchViewOpenRef.current,
-          inbox: inboxViewOpenRef.current,
-          notes: notesViewOpenRef.current,
-          automations: automationsViewOpenRef.current,
-          memory: memoryViewOpenRef.current,
-          network: networkViewOpenRef.current,
-          chat: chatViewOpenRef.current,
-          design: designViewOpenRef.current,
-          space: spaceSelectionRef.current,
-        };
-      }
-      startTransition(() => {
-        setFilePickerOpen(false);
-        setSearchViewOpen(false);
-        setInboxViewOpen(false);
-        setNotesViewOpen(false);
-        setAutomationsViewOpen(false);
-        setMemoryViewOpen(false);
-        setNetworkViewOpen(false);
-        setChatViewOpen(false);
-        setDesignViewOpen(false);
-        setSpaceSelection(null);
-        if (section) {
-          setSettingsSection(section);
-          saveSettingsSection(section);
-        }
-        setSettingsAnchor(anchor ?? null);
-        setNotificationProjectPath(null);
-        setSettingsOpen(true);
-      });
-    },
-    [],
-  );
-
-  const onOpenSettings = useCallback(() => openSettings(), [openSettings]);
-  const onManageCompanies = useCallback(
-    () => openSettings("companies"),
-    [openSettings],
-  );
-  const onOpenConnectors = useCallback(
-    () => openSettings("connectors"),
-    [openSettings],
-  );
-
-  const onOpenNotificationSettings = useCallback(
-    (path?: string) => {
-      openSettings("inbox", "project-notifications");
-      setNotificationProjectPath(path ?? null);
-      setNotificationSettingsRequest((request) => request + 1);
-    },
-    [openSettings],
-  );
-
-  const onOpenInboxIntegrations = useCallback(
-    (source: ConnectableInboxSource) => openSettings("inbox", source),
-    [openSettings],
-  );
-
-  const onCloseSettings = useCallback(() => {
-    const returnView = settingsReturnViewRef.current;
-    setSearchViewOpen(returnView.search);
-    setInboxViewOpen(returnView.inbox);
-    setNotesViewOpen(returnView.notes && loadNotesEnabled());
-    setAutomationsViewOpen(returnView.automations);
-    setMemoryViewOpen(returnView.memory);
-    setNetworkViewOpen(returnView.network);
-    setChatViewOpen(returnView.chat);
-    setDesignViewOpen(Boolean(returnView.design));
-    setSpaceSelection(returnView.space);
-    setSettingsOpen(false);
-    // On a phone Settings is left from its drawer (ProjectRail SettingsNav's
-    // back); that drawer must close with it, or the page behind comes back
-    // with the project menu still over it. Only the footer menu stays.
-    if (isPhoneMode()) {
-      setProjectRailOpen(false);
-      setSessionSidebarOpen(false);
-    }
-  }, []);
-
-  const onSelectSettingsSection = useCallback((section: SettingsSectionId) => {
-    setSettingsSection(section);
-    saveSettingsSection(section);
-  }, []);
-
-  /** Phone footer (`mobile/PhoneFooter.tsx`): the workspace again, from any page. */
   const showWorkspace = useCallback(() => {
-    setFilePickerOpen(false);
-    setSettingsOpen(false);
-    setSearchViewOpen(false);
-    setInboxViewOpen(false);
-    setNotesViewOpen(false);
-    setAutomationsViewOpen(false);
-    setMemoryViewOpen(false);
-    setNetworkViewOpen(false);
-    setChatViewOpen(false);
-    setDesignViewOpen(false);
-    setSpaceSelection(null);
+    closeAllPageViews(input, setDesignViewOpen, true);
   }, []);
-
-  /** Phone footer: the project rail as a drawer (projects, or settings' sections). */
   const showProjectsDrawer = useCallback(() => {
     setSessionSidebarOpen(false);
     setProjectRailOpen(true);
   }, []);
-
-  /**
-   * Phone footer: the workspace with its sidebar drawn over it on `tab`.
-   * Without a project there is no sidebar yet, so the projects come first.
-   */
   const showWorkspaceDrawer = useCallback(
     (tab: SidebarTabId) => {
       showWorkspace();
-      if (!looksLikeProject(sidebarCwdRef.current)) {
+      if (!looksLikeProject(input.sidebarCwdRef.current)) {
         showProjectsDrawer();
         return;
       }
@@ -679,7 +252,6 @@ export function usePageNavigation(input: PageNavigationInput) {
     },
     [setSidebarTab, showProjectsDrawer, showWorkspace],
   );
-
   return {
     onToggleSidebar,
     onToggleSessionSidebar,
@@ -688,29 +260,250 @@ export function usePageNavigation(input: PageNavigationInput) {
     onOpenCommandPalette,
     onReload,
     onFindInProject,
+    showWorkspace,
+    showProjectsDrawer,
+    showWorkspaceDrawer,
+  };
+}
+
+function usePrimarySurfaceNavigation(
+  input: PageNavigationInput,
+  setDesignViewOpen: SetFlag,
+  designViewOpenRef: { readonly current: boolean },
+) {
+  const [notesFromChat, setNotesFromChat] = useState(false);
+
+  const onOpenSearch = useCallback(() => {
+    input.workspaceNavigation.cancel();
+    startTransition(() => {
+      closeAllPageViews(input, setDesignViewOpen, true);
+      input.setSearchViewOpen(true);
+      input.setSearchViewFocusToken((token) => token + 1);
+    });
+  }, []);
+  const onLeaveSearch = useCallback(() => input.setSearchViewOpen(false), []);
+
+  const onOpenInbox = useCallback(() => {
+    input.workspaceNavigation.cancel();
+    startTransition(() => {
+      closeAllPageViews(input, setDesignViewOpen, true);
+      input.setInboxViewOpen(true);
+    });
+  }, []);
+  const onLeaveInbox = useCallback(() => input.setInboxViewOpen(false), []);
+
+  const onOpenNotes = useCallback(() => {
+    input.workspaceNavigation.cancel();
+    if (!loadNotesEnabled()) return;
+    // Read before the Chat/Design tab closes below: a note made now is kept in its group.
+    const fromChat = input.chatViewOpenRef.current || designViewOpenRef.current;
+    startTransition(() => {
+      setNotesFromChat(fromChat);
+      closeAllPageViews(input, setDesignViewOpen, true);
+      input.setNotesViewOpen(true);
+    });
+  }, []);
+  const onLeaveNotes = useCallback(() => input.setNotesViewOpen(false), []);
+
+  const onOpenAutomations = useCallback(() => {
+    input.workspaceNavigation.cancel();
+    startTransition(() => {
+      closeAllPageViews(input, setDesignViewOpen, true);
+      input.setAutomationsViewOpen(true);
+    });
+  }, []);
+  const onLeaveAutomations = useCallback(() => input.setAutomationsViewOpen(false), []);
+
+  return {
     onOpenSearch,
     onLeaveSearch,
     onOpenInbox,
-    onOpenLinkedWorkItem,
     onLeaveInbox,
-    onOpenInboxSession,
-    onRepairChecks,
     onOpenNotes,
     onLeaveNotes,
     notesFromChat,
     onOpenAutomations,
     onLeaveAutomations,
+  };
+}
+
+function useSecondarySurfaceNavigation(
+  input: PageNavigationInput,
+  setDesignViewOpen: SetFlag,
+) {
+  const onOpenMemory = useCallback(() => {
+    closeAllPageViews(input, setDesignViewOpen, true);
+    input.setMemoryViewOpen(true);
+  }, []);
+  const onLeaveMemory = useCallback(() => input.setMemoryViewOpen(false), []);
+
+  const onOpenNetwork = useCallback(() => {
+    closeAllPageViews(input, setDesignViewOpen, true);
+    input.setNetworkViewOpen(true);
+  }, []);
+  const onLeaveNetwork = useCallback(() => input.setNetworkViewOpen(false), []);
+
+  const onOpenChat = useCallback(() => {
+    closeAllPageViews(input, setDesignViewOpen, true);
+    input.setChatViewOpen(true);
+  }, []);
+  const onLeaveChat = useCallback(() => input.setChatViewOpen(false), []);
+
+  const onOpenDesign = useCallback(() => {
+    closeAllPageViews(input, setDesignViewOpen, true);
+    setDesignViewOpen(true);
+  }, []);
+  const onLeaveDesign = useCallback(() => setDesignViewOpen(false), []);
+
+  const onOpenSpace = useCallback((selection: SpaceSelection) => {
+    closeAllPageViews(input, setDesignViewOpen, true);
+    input.setSpaceSelection(selection);
+  }, []);
+  const onLeaveSpace = useCallback(() => input.setSpaceSelection(null), []);
+
+  return {
     onOpenMemory,
     onLeaveMemory,
     onOpenNetwork,
     onLeaveNetwork,
     onOpenChat,
     onLeaveChat,
-    designViewOpen,
     onOpenDesign,
     onLeaveDesign,
     onOpenSpace,
     onLeaveSpace,
+  };
+}
+
+function useInboxSessionNavigation(
+  input: PageNavigationInput,
+  setDesignViewOpen: SetFlag,
+) {
+  const { history, onSelectHistorySession, sidebarCwd } = input;
+
+  const onOpenLinkedWorkItem = useCallback(
+    (item: LinkedWorkItem, sessionId: string) => {
+      const request = input.linkedWorkItemPanelRequest.current + 1;
+      input.linkedWorkItemPanelRequest.current = request;
+      closeAllPageViews(input, setDesignViewOpen, true);
+      const cwd =
+        input.sessionsRef.current.find((session) => session.id === sessionId)?.cwd ??
+        history.find((session) => session.id === sessionId)?.cwd ??
+        sidebarCwd;
+      void onSelectHistorySession(sessionId).then(() => {
+        if (input.linkedWorkItemPanelRequest.current !== request) return;
+        if (!input.sessionsRef.current.some((session) => session.id === sessionId)) return;
+        input.setLinkedWorkItemPanels((current) => {
+          const next = new Map(current);
+          next.delete(sessionId);
+          next.set(sessionId, { item, sessionId, cwd });
+          return next;
+        });
+      });
+    },
+    [history, onSelectHistorySession, sidebarCwd],
+  );
+
+  const onOpenInboxSession = useCallback(
+    (sessionId: string) => {
+      input.setInboxViewOpen(false);
+      const cwd =
+        input.sessionsRef.current.find((session) => session.id === sessionId)?.cwd ??
+        history.find((session) => session.id === sessionId)?.cwd;
+      input.setSidebarTab("sessions", cwd);
+      void onSelectHistorySession(sessionId);
+    },
+    [history, onSelectHistorySession],
+  );
+
+  const onRepairChecks = useCallback(
+    (item: InboxItem, request: CiRepairRequest, sessionId?: string) =>
+      runCiRepairChecks(input, item, request, sessionId),
+    [
+      input.ensureOpenSession,
+      input.onSubmit,
+      onSelectHistorySession,
+      input.sessionDefaults?.runtimeMode,
+    ],
+  );
+
+  return { onOpenLinkedWorkItem, onOpenInboxSession, onRepairChecks };
+}
+
+function useSettingsNavigation(
+  input: PageNavigationInput,
+  setDesignViewOpen: SetFlag,
+  designViewOpenRef: { readonly current: boolean },
+) {
+  const openSettings = useCallback(
+    (section?: SettingsSectionId, anchor?: SettingsAnchor) => {
+      input.workspaceNavigation.cancel();
+      if (!input.settingsOpenRef.current) {
+        input.settingsReturnViewRef.current = {
+          search: input.searchViewOpenRef.current,
+          inbox: input.inboxViewOpenRef.current,
+          notes: input.notesViewOpenRef.current,
+          automations: input.automationsViewOpenRef.current,
+          memory: input.memoryViewOpenRef.current,
+          network: input.networkViewOpenRef.current,
+          chat: input.chatViewOpenRef.current,
+          design: designViewOpenRef.current,
+          space: input.spaceSelectionRef.current,
+        };
+      }
+      startTransition(() => {
+        input.setFilePickerOpen(false);
+        closeAllPageViews(input, setDesignViewOpen);
+        if (section) {
+          input.setSettingsSection(section);
+          saveSettingsSection(section);
+        }
+        input.setSettingsAnchor(anchor ?? null);
+        input.setNotificationProjectPath(null);
+        input.setSettingsOpen(true);
+      });
+    },
+    [],
+  );
+
+  const onOpenSettings = useCallback(() => openSettings(), [openSettings]);
+  const onManageCompanies = useCallback(() => openSettings("companies"), [openSettings]);
+  const onOpenConnectors = useCallback(() => openSettings("connectors"), [openSettings]);
+  const onOpenNotificationSettings = useCallback(
+    (path?: string) => {
+      openSettings("inbox", "project-notifications");
+      input.setNotificationProjectPath(path ?? null);
+      input.setNotificationSettingsRequest((request) => request + 1);
+    },
+    [openSettings],
+  );
+  const onOpenInboxIntegrations = useCallback(
+    (source: ConnectableInboxSource) => openSettings("inbox", source),
+    [openSettings],
+  );
+  const onCloseSettings = useCallback(() => {
+    const returnView = input.settingsReturnViewRef.current;
+    input.setSearchViewOpen(returnView.search);
+    input.setInboxViewOpen(returnView.inbox);
+    input.setNotesViewOpen(returnView.notes && loadNotesEnabled());
+    input.setAutomationsViewOpen(returnView.automations);
+    input.setMemoryViewOpen(returnView.memory);
+    input.setNetworkViewOpen(returnView.network);
+    input.setChatViewOpen(returnView.chat);
+    setDesignViewOpen(Boolean(returnView.design));
+    input.setSpaceSelection(returnView.space);
+    input.setSettingsOpen(false);
+    if (isPhoneMode()) {
+      input.setProjectRailOpen(false);
+      input.setSessionSidebarOpen(false);
+    }
+  }, []);
+  const onSelectSettingsSection = useCallback((section: SettingsSectionId) => {
+    input.setSettingsSection(section);
+    saveSettingsSection(section);
+  }, []);
+
+  return {
     openSettings,
     onOpenSettings,
     onManageCompanies,
@@ -719,8 +512,36 @@ export function usePageNavigation(input: PageNavigationInput) {
     onOpenInboxIntegrations,
     onCloseSettings,
     onSelectSettingsSection,
-    showWorkspace,
-    showProjectsDrawer,
-    showWorkspaceDrawer,
+  };
+}
+
+export function usePageNavigation(input: PageNavigationInput) {
+  const [localDesignViewOpen, setLocalDesignViewOpen] = useState(false);
+  const localDesignViewOpenRef = useRef(localDesignViewOpen);
+  localDesignViewOpenRef.current = localDesignViewOpen;
+  const setDesignViewOpen = input.setDesignViewOpen ?? setLocalDesignViewOpen;
+  const designViewOpenRef = input.designViewOpenRef ?? localDesignViewOpenRef;
+
+  const sidebarAndPicker = useSidebarAndPickerNavigation(input, setDesignViewOpen);
+  const primarySurfaces = usePrimarySurfaceNavigation(
+    input,
+    setDesignViewOpen,
+    designViewOpenRef,
+  );
+  const secondarySurfaces = useSecondarySurfaceNavigation(input, setDesignViewOpen);
+  const inboxNav = useInboxSessionNavigation(input, setDesignViewOpen);
+  const settingsNav = useSettingsNavigation(
+    input,
+    setDesignViewOpen,
+    designViewOpenRef,
+  );
+
+  return {
+    ...sidebarAndPicker,
+    ...primarySurfaces,
+    ...secondarySurfaces,
+    ...inboxNav,
+    ...settingsNav,
+    designViewOpen: designViewOpenRef.current,
   };
 }

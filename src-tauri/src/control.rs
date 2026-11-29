@@ -103,8 +103,9 @@ struct Inner {
 impl Inner {
     // Provider processes can stay alive between turns, so install the token
     // before their first spawn. request_grant still requires an opted-in turn.
+    // Workers never receive Watchman app credentials; lead sessions keep theirs.
     fn prepare_app_grant(&mut self, session: &str, window: &str, cwd: &str) -> bool {
-        if self.workers.contains_key(session) || self.grants.contains_key(session) {
+        if self.workers.contains_key(session) {
             return false;
         }
         let token = self
@@ -222,8 +223,8 @@ struct Event {
 /// The grant behind `token`, if it may make `action` now. An app action needs
 /// a /operator turn (`app_allowed`); an agent tool (terminal.*, browser.open)
 /// is every Watchman-run agent's (owner Ravi, 2026-10-24), so it needs only an
-/// active turn of the same session in the same window. Orchestration leads and
-/// workers get neither: their checkout is the run's (`control_authorize_turn`).
+/// active turn of the same session in the same window. Orchestration workers
+/// get neither (`useOrchestrationHost.ts` agrees); leads keep app tool access.
 fn request_grant(host: &Inner, namespace: &str, token: &str, action: &str) -> Result<Grant, String> {
     let grant = match namespace {
         "control" => host.grants.values().find(|grant| grant.token == token),
@@ -234,16 +235,15 @@ fn request_grant(host: &Inner, namespace: &str, token: &str, action: &str) -> Re
     .ok_or("Connection revoked or unauthorized")?;
     if namespace == "app" {
         let tool = crate::control_cli::TOOL_ACTIONS.contains(&action);
-        let orchestrated =
-            host.grants.contains_key(&grant.session) || host.workers.contains_key(&grant.session);
+        let worker = host.workers.contains_key(&grant.session);
         let turn = host
             .active
             .get(&grant.session)
             .filter(|turn| turn.window == grant.window);
-        if tool && (orchestrated || turn.is_none()) {
+        if tool && (worker || turn.is_none()) {
             return Err(TOOL_TURN_INACTIVE.into());
         }
-        if !tool && (orchestrated || !turn.is_some_and(|turn| turn.app_allowed)) {
+        if !tool && (worker || !turn.is_some_and(|turn| turn.app_allowed)) {
             return Err(APP_TURN_INACTIVE.into());
         }
     }
@@ -383,20 +383,28 @@ pub fn control_enable(
     }) {
         return Err("This checkout already has an orchestrator in another session".into());
     }
-    // A lead may return to ordinary chat without respawning its provider.
-    // Keep its app token installed but unusable until a later opted-in turn.
+    // A lead may return to ordinary chat or resume mid-turn without respawning
+    // its provider: keep both its app token and any existing control token stable.
     inner.prepare_app_grant(&session_id, window.label(), &cwd);
+    let token = inner
+        .grants
+        .get(&session_id)
+        .filter(|grant| grant.window == window.label())
+        .map(|grant| grant.token.clone())
+        .unwrap_or_else(|| {
+            format!(
+                "{}{}",
+                uuid::Uuid::new_v4().simple(),
+                uuid::Uuid::new_v4().simple()
+            )
+        });
     inner.grants.insert(
         session_id.clone(),
         Grant {
             window: window.label().into(),
             session: session_id.clone(),
             cwd,
-            token: format!(
-                "{}{}",
-                uuid::Uuid::new_v4().simple(),
-                uuid::Uuid::new_v4().simple()
-            ),
+            token,
         },
     );
     let executable = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -891,9 +899,18 @@ mod tests {
                 token: "control-token".into(),
             },
         );
-        assert!(!inner.prepare_app_grant("ordinary", "main", "/repo"));
-        inner.active.get_mut("ordinary").unwrap().app_allowed = true;
+        // A lead keeps its app token and tool access while workers remain blocked.
+        assert!(inner.prepare_app_grant("ordinary", "main", "/repo"));
+        assert_eq!(inner.app_grants["ordinary"].token, token);
+        assert!(request_grant(&inner, "app", &token, "orchestration.propose").is_ok());
         assert!(request_grant(&inner, "app", &token, "sessions.list").is_err());
+        inner.active.get_mut("ordinary").unwrap().app_allowed = true;
+        assert!(request_grant(&inner, "app", &token, "sessions.list").is_ok());
+        inner.workers.insert("ordinary".into(), "lead".into());
+        assert!(!inner.prepare_app_grant("ordinary", "main", "/repo"));
+        assert!(request_grant(&inner, "app", &token, "orchestration.propose").is_err());
+        assert!(request_grant(&inner, "app", &token, "sessions.list").is_err());
+        inner.workers.remove("ordinary");
         inner.grants.remove("ordinary");
         assert!(inner.prepare_app_grant("ordinary", "main", "/repo"));
         assert_eq!(inner.app_grants["ordinary"].token, token);

@@ -224,6 +224,76 @@ function NativePopover({
   );
 }
 
+function usePopoverOutsideDismiss(
+  frame: { current: HTMLDivElement | null },
+  anchorRef: { current: Props["anchor"] },
+  dismissRef: { current: Props["onDismiss"] },
+  hasOnDismiss: boolean,
+  dismissOnEscape: boolean,
+  ignore?: string,
+) {
+  useEffect(() => {
+    if (!hasOnDismiss) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (frame.current?.contains(target)) return;
+      if (anchorElement(anchorRef.current)?.contains(target)) return;
+      const el = target instanceof Element ? target : (target.parentElement ?? null);
+      if (ignore && el?.closest(ignore)) return;
+      dismissRef.current?.("outside");
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (!dismissOnEscape || event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      dismissRef.current?.("escape");
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [frame, anchorRef, dismissRef, hasOnDismiss, dismissOnEscape, ignore]);
+}
+
+function computeWebPopoverLayout(
+  position: PopoverPosition | null,
+  width: Props["width"],
+  maxHeight: Props["maxHeight"],
+  constrainHeight: boolean,
+  bare: boolean,
+): { placed: CSSProperties; contentMaxHeight: number | string | undefined } {
+  const placed: CSSProperties = position
+    ? {
+        position: "fixed",
+        left: position.left,
+        top: position.top,
+        bottom: position.bottom,
+        width: position.width,
+        ...(constrainHeight ? { maxHeight: position.maxHeight } : {}),
+      }
+    : {
+        position: "fixed",
+        left: 0,
+        top: 0,
+        width,
+        ...(constrainHeight ? { maxHeight: maxHeight ?? "calc(100vh - 16px)" } : {}),
+        visibility: "hidden",
+      };
+
+  const frameInset = bare ? 0 : 2;
+  const contentMaxHeight = constrainHeight
+    ? position
+      ? Math.max(0, position.maxHeight - frameInset)
+      : maxHeight != null
+        ? Math.max(0, maxHeight - frameInset)
+        : `calc(100vh - ${16 + frameInset}px)`
+    : undefined;
+  return { placed, contentMaxHeight };
+}
+
 function WebPopover({
   anchor,
   side = "bottom",
@@ -267,15 +337,11 @@ function WebPopover({
       ? placeAvoiding(rect, size, viewport, options, nativeViewBoxes())
       : placePopover(rect, size, viewport, options);
     setPosition((prev) => (samePosition(prev, next) ? prev : next));
-    // `key` stands in for the anchor, which is read through a ref.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, side, align, gap, padding, width, minHeight, maxHeight, avoidNative]);
 
   useLayoutEffect(() => {
     place();
-    // Content that lands after open — a branch list, a filtered menu — resizes
-    // the surface, and a top-anchored menu has to be measured again to sit
-    // above its trigger rather than drift over it.
     const observer = new ResizeObserver(place);
     if (frame.current) observer.observe(frame.current);
     window.addEventListener("resize", place);
@@ -291,70 +357,14 @@ function WebPopover({
     if (autoFocus) surface.current?.focus();
   }, [autoFocus]);
 
-  useEffect(() => {
-    if (!onDismiss) return;
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (!target) return;
-      if (frame.current?.contains(target)) return;
-      if (anchorElement(anchorRef.current)?.contains(target)) return;
-      const el =
-        target instanceof Element ? target : (target.parentElement ?? null);
-      if (ignore && el?.closest(ignore)) return;
-      dismissRef.current?.("outside");
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (!dismissOnEscape || event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      dismissRef.current?.("escape");
-    };
-    window.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("keydown", onKey, true);
-    return () => {
-      window.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("keydown", onKey, true);
-    };
-  }, [onDismiss, dismissOnEscape, ignore]);
-
-  // The first pass measures the surface off to the side; the layout effect
-  // lands it before the browser paints.
-  const placed: CSSProperties = position
-    ? {
-        position: "fixed",
-        left: position.left,
-        top: position.top,
-        bottom: position.bottom,
-        width: position.width,
-        ...(constrainHeight ? { maxHeight: position.maxHeight } : {}),
-      }
-    : {
-        position: "fixed",
-        left: 0,
-        top: 0,
-        width,
-        ...(constrainHeight
-          ? { maxHeight: maxHeight ?? "calc(100vh - 16px)" }
-          : {}),
-        visibility: "hidden",
-      };
-
-  // Keep the backdrop-filter on a stable frame. WebKit can briefly paint a
-  // stale backdrop when the same composited element is transformed and then
-  // invalidated by a child hover. Only this unblurred content layer moves.
-  const frameInset = bare ? 0 : 2;
-  const contentMaxHeight = constrainHeight
-    ? position
-      ? Math.max(0, position.maxHeight - frameInset)
-      : maxHeight != null
-        ? Math.max(0, maxHeight - frameInset)
-        : `calc(100vh - ${16 + frameInset}px)`
-    : undefined;
+  usePopoverOutsideDismiss(frame, anchorRef, dismissRef, Boolean(onDismiss), dismissOnEscape, ignore);
+  const { placed, contentMaxHeight } = computeWebPopoverLayout(position, width, maxHeight, constrainHeight, bare);
+  const effectiveSide = position?.side ?? side;
 
   return createPortal(
     <div
       ref={frame}
-      data-popover-side={position?.side ?? side}
+      data-popover-side={effectiveSide}
       style={{ ...placed, zIndex: layer }}
       className={bare ? undefined : FRAME}
     >
@@ -366,10 +376,10 @@ function WebPopover({
           if (typeof ref === "function") ref(el);
           else if (ref) ref.current = el;
         }}
-        data-popover-side={position?.side ?? side}
+        data-popover-side={effectiveSide}
         style={{
           ...(contentMaxHeight != null ? { maxHeight: contentMaxHeight } : {}),
-          transformOrigin: origin(position?.side ?? side, align),
+          transformOrigin: origin(effectiveSide, align),
           ...style,
         }}
         className={`${position ? "popover-open " : ""}relative z-[1] outline-none ${className ?? ""}`}

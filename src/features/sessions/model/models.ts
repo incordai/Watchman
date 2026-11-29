@@ -279,147 +279,135 @@ function levelLabel(level: string): string {
  * with that id; for agy, the listed model of the same family and version with the level after it; a family alias the
  * catalog resolves (Claude's `sonnet`); else the id itself, made readable. Called by `AutomationsView.tsx` builtinRows.
  */
+function incodeEngineModelName(raw: string, wanted: string, models: AgentModel[]): string | null {
+  const sep = raw.indexOf("::");
+  if (sep > 0) {
+    const incodeAgent = raw.slice(0, sep).trim();
+    const subModel = raw.slice(sep + 2).trim();
+    const driven = (Object.entries(INCODE_DRIVES) as [HarnessId, string][]).find(([, a]) => a === incodeAgent)?.[0];
+    if (driven) {
+      return subModel ? engineModelName(driven, subModel) : HARNESS_TITLE[driven];
+    }
+  }
+  const listed = models.find(
+    (m) => m.id === wanted || m.id === `incode:${raw}` || (m.nativeId ?? nativeIdFrom(m.id)) === raw,
+  );
+  if (listed) return listed.name;
+  for (const source of apiSourcesSnapshot()) {
+    const apiHit = source.models.find((m) => m.value === raw);
+    if (apiHit) return apiHit.label;
+  }
+  if (sep > 0) {
+    const subModel = raw.slice(sep + 2).trim();
+    if (subModel) return subModel;
+  }
+  return null;
+}
+
+function antigravityEngineModelName(models: AgentModel[], wanted: string): string | null {
+  const agy = parseAntigravityModelId(wanted);
+  if (!agy) return null;
+  const same = models.find((m) => {
+    const p = parseAntigravityModelId(m.nativeId ?? nativeIdFrom(m.id));
+    return p !== null && p.level === null && p.family === agy.family && p.version.join(".") === agy.version.join(".");
+  });
+  const name = same?.name ?? `Gemini ${agy.version.join(".")} ${levelLabel(agy.family)}`;
+  return agy.level ? `${name} (${levelLabel(agy.level)})` : name;
+}
+
 export function engineModelName(harness: HarnessId, id: string): string {
   const wanted = id.trim();
   if (!wanted) {
     return harness === "incode" ? `${HARNESS_TITLE.incode}'s current model` : resolveModel(harness).name;
   }
-  const raw = harness === "incode" && wanted.startsWith("incode:") ? wanted.slice("incode:".length) : wanted;
-  if (harness === "incode") {
-    const sep = raw.indexOf("::");
-    if (sep > 0) {
-      const incodeAgent = raw.slice(0, sep).trim();
-      const subModel = raw.slice(sep + 2).trim();
-      const driven = (Object.entries(INCODE_DRIVES) as [HarnessId, string][]).find(([, a]) => a === incodeAgent)?.[0];
-      if (driven) {
-        return subModel ? engineModelName(driven, subModel) : HARNESS_TITLE[driven];
-      }
-    }
-  }
   const models = modelsFor(harness);
-  const listed = models.find(
-    (m) => m.id === wanted || m.id === `incode:${raw}` || (m.nativeId ?? nativeIdFrom(m.id)) === raw,
-  );
-  if (listed) return listed.name;
   if (harness === "incode") {
-    for (const source of apiSourcesSnapshot()) {
-      const apiHit = source.models.find((m) => m.value === raw);
-      if (apiHit) return apiHit.label;
-    }
-    const sep = raw.indexOf("::");
-    if (sep > 0) {
-      const subModel = raw.slice(sep + 2).trim();
-      if (subModel) return subModel;
-    }
+    const raw = wanted.startsWith("incode:") ? wanted.slice("incode:".length) : wanted;
+    const incodeHit = incodeEngineModelName(raw, wanted, models);
+    if (incodeHit) return incodeHit;
+  } else {
+    const listed = models.find((m) => m.id === wanted || (m.nativeId ?? nativeIdFrom(m.id)) === wanted);
+    if (listed) return listed.name;
   }
-  const agy = harness === "antigravity" ? parseAntigravityModelId(wanted) : null;
-  if (agy) {
-    const same = models.find((m) => {
-      const p = parseAntigravityModelId(m.nativeId ?? nativeIdFrom(m.id));
-      return p !== null && p.level === null && p.family === agy.family && p.version.join(".") === agy.version.join(".");
-    });
-    const name = same?.name ?? `Gemini ${agy.version.join(".")} ${levelLabel(agy.family)}`;
-    return agy.level ? `${name} (${levelLabel(agy.level)})` : name;
+  if (harness === "antigravity") {
+    const agyName = antigravityEngineModelName(models, wanted);
+    if (agyName) return agyName;
   }
   const alias = aliasModelFor(harness, nativeIdFrom(wanted));
   if (alias) return alias.name;
-  // An agent with no catalog yet (Codex before discovery): resolveModel keeps the requested id and names it readably.
   if (models.length === 0) return resolveModel(harness, wanted).name;
   return wanted;
+}
+
+function matchComparableModel(harness: HarnessId, available: AgentModel[], slug: string): AgentModel | null {
+  const comparableSlug = comparableNativeId(harness, slug);
+  const hits = available.filter((model) => {
+    const comparableNative = comparableNativeId(harness, model.nativeId ?? nativeIdFrom(model.id));
+    return comparableNative.startsWith(comparableSlug) || comparableSlug.startsWith(comparableNative);
+  });
+  if (!/\d/.test(comparableSlug)) return hits[0] ?? null;
+  const same = hits.find(
+    (model) => comparableNativeId(harness, model.nativeId ?? nativeIdFrom(model.id)) === comparableSlug,
+  );
+  if (same) return same;
+  if (
+    !hasExactVersions(harness) &&
+    hits.length === 1 &&
+    !/\d/.test(comparableNativeId(harness, hits[0].nativeId ?? nativeIdFrom(hits[0].id)))
+  ) {
+    return hits[0];
+  }
+  return null;
+}
+
+function resolveRequestedModel(harness: HarnessId, available: AgentModel[], id: string): AgentModel | null {
+  const exact = findModel(id);
+  if (exact && exact.harness === harness) return exact;
+  const slug = nativeIdFrom(id);
+  const byNative = available.find((model) => (model.nativeId ?? nativeIdFrom(model.id)) === slug);
+  if (byNative) return byNative;
+  const alias = aliasModelFor(harness, slug);
+  if (alias) return alias;
+  const comparable = matchComparableModel(harness, available, slug);
+  if (comparable) return comparable;
+  const bundled = bundledById.get(id);
+  if (bundled && bundled.harness === harness) {
+    return withAliasSettings(bundled, available);
+  }
+  const requested = id.trim();
+  if (keepsUnknownVersion(harness, requested)) {
+    const nativeId = nativeIdForUnknownKey(requested);
+    return withAliasSettings({ id: requested, harness, name: nativeId, nativeId }, available);
+  }
+  return null;
+}
+
+function emptyCatalogModel(harness: HarnessId, id?: string): AgentModel {
+  const requested = id?.trim() ?? "";
+  const modelId =
+    requested && (!requested.includes(":") || requested.startsWith(`${harness}:`))
+      ? requested
+      : "";
+  const nativeId = nativeIdFrom(modelId);
+  return {
+    id: modelId,
+    harness,
+    name: nativeId
+      ? nativeId
+          .replace(/^gpt/i, "GPT")
+          .replace(/-([a-z])/g, (_, letter: string) => `-${letter.toUpperCase()}`)
+      : harness.charAt(0).toUpperCase() + harness.slice(1),
+    nativeId,
+  };
 }
 
 export function resolveModel(harness: HarnessId, id?: string): AgentModel {
   const available = modelsFor(harness);
   if (id) {
-    const exact = findModel(id);
-    if (exact && exact.harness === harness) return exact;
-    const slug = nativeIdFrom(id);
-    const byNative = available.find(
-      (model) => (model.nativeId ?? nativeIdFrom(model.id)) === slug,
-    );
-    if (byNative) return byNative;
-    // Keep moving family aliases as aliases until the CLI advertises them.
-    const alias = aliasModelFor(harness, slug);
-    if (alias) return alias;
-    // A versioned id may differ only by the provider's prefix. Where the
-    // provider's id rules say so (`hasExactVersions`), do not resolve it to a
-    // moving alias or another version via a prefix match.
-    const comparableSlug = comparableNativeId(harness, slug);
-    const hits = available.filter((model) => {
-      const native = model.nativeId ?? nativeIdFrom(model.id);
-      const comparableNative = comparableNativeId(harness, native);
-      return (
-        comparableNative.startsWith(comparableSlug) ||
-        comparableSlug.startsWith(comparableNative)
-      );
-    });
-    if (/\d/.test(comparableSlug)) {
-      const same = hits.find(
-        (model) =>
-          comparableNativeId(
-            harness,
-            model.nativeId ?? nativeIdFrom(model.id),
-          ) === comparableSlug,
-      );
-      if (same) return same;
-      if (
-        !hasExactVersions(harness) &&
-        hits.length === 1 &&
-        !/\d/.test(
-          comparableNativeId(
-            harness,
-            hits[0].nativeId ?? nativeIdFrom(hits[0].id),
-          ),
-        )
-      )
-        return hits[0];
-    } else if (hits.length === 1) {
-      return hits[0];
-    } else if (hits.length > 0) {
-      return hits[0];
-    }
-    const bundled = bundledById.get(id);
-    if (bundled && bundled.harness === harness) {
-      return withAliasSettings(bundled, available);
-    }
-
-    // A saved concrete version may be absent from both catalogs (the
-    // provider's id rules say which keys are one). Keep the requested id so a
-    // new session does not silently switch models.
-    const requested = id.trim();
-    if (keepsUnknownVersion(harness, requested)) {
-      const nativeId = nativeIdForUnknownKey(requested);
-      return withAliasSettings(
-        { id: requested, harness, name: nativeId, nativeId },
-        available,
-      );
-    }
+    const resolved = resolveRequestedModel(harness, available, id);
+    if (resolved) return resolved;
   }
-  // Codex and OpenCode have no built-in catalog. During startup, retain the
-  // saved model until discovery finishes instead of borrowing another
-  // provider's model or a default the agent may not have.
-  if (available.length === 0) {
-    const requested = id?.trim() ?? "";
-    const modelId =
-      requested &&
-      (!requested.includes(":") || requested.startsWith(`${harness}:`))
-        ? requested
-        : "";
-    const nativeId = nativeIdFrom(modelId);
-    return {
-      id: modelId,
-      harness,
-      name: nativeId
-        ? nativeId
-            .replace(/^gpt/i, "GPT")
-            .replace(
-              /-([a-z])/g,
-              (_, letter: string) => `-${letter.toUpperCase()}`,
-            )
-        : harness.charAt(0).toUpperCase() + harness.slice(1),
-      nativeId,
-    };
-  }
+  if (available.length === 0) return emptyCatalogModel(harness, id);
   const fallbackId = defaultModelId(harness);
   return (fallbackId ? findModel(fallbackId) : undefined) ?? available[0];
 }

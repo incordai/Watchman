@@ -44,10 +44,14 @@ export class OrchestratorRouter {
   async recoverUnfinished() {
     await this.engine.recoverUnfinished();
   }
-  /** Resume a paused run (the sidebar's Resume). */
-  start(leadId: string, maxWorkers: number) {
+  /** Resume a paused run (the sidebar's Resume or `orchestration.propose`). */
+  resume(leadId: string, maxWorkers: number) {
     if (!this.engine.run(leadId)) return Promise.reject(new Error("This session has no orchestration run to resume."));
     return this.engine.resume(leadId, maxWorkers);
+  }
+  /** Resume a paused run (the sidebar's Resume). */
+  start(leadId: string, maxWorkers: number) {
+    return this.resume(leadId, maxWorkers);
   }
   startApproved(leadId: string, proposal: OrchestrationProposal) {
     if (!proposal.engine)

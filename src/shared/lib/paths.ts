@@ -231,14 +231,11 @@ export function resolveWorkspaceFileReference(
   return parseWorkspaceFileReference(href, cwd, true);
 }
 
-function parseWorkspaceFileReference(
-  href: string,
-  cwd: string | undefined,
+function stripFileNavigation(
+  raw: string,
   decodeUrl: boolean,
-) {
-  let value = href.trim();
-  if (!value) return undefined;
-
+): { value: string; navigation?: { line: number; column?: number } } {
+  let value = raw;
   // Strip heading anchors before decoding, keeping encoded '#' in filenames.
   if (decodeUrl) {
     const hash = value.indexOf("#");
@@ -253,7 +250,11 @@ function parseWorkspaceFileReference(
       ? { line, ...(column && Number.isSafeInteger(column) ? { column } : {}) }
       : undefined;
   if (location) value = value.slice(0, location.index);
+  return { value, navigation };
+}
 
+function decodeFileHref(raw: string, decodeUrl: boolean): { value: string; fileUrl: boolean } {
+  let value = raw;
   const fileUrl = value.startsWith("file://");
   if (fileUrl) {
     value = value.slice("file://".length);
@@ -266,29 +267,38 @@ function parseWorkspaceFileReference(
       // A literal percent sign is valid in a local filename.
     }
   }
+  return { value: slash(value), fileUrl };
+}
 
-  value = slash(value);
+function isDisallowedPathToken(value: string): boolean {
+  if (/^[a-z][a-z0-9+.-]*:/i.test(value) && !/^[A-Za-z]:\//.test(value)) return true;
+  if (!value || value === "." || value.startsWith("#") || value.startsWith("?") || value.includes("://")) {
+    return true;
+  }
+  return !looksLikeFilePath(value);
+}
+
+function parseWorkspaceFileReference(
+  href: string,
+  cwd: string | undefined,
+  decodeUrl: boolean,
+) {
+  const trimmed = href.trim();
+  if (!trimmed) return undefined;
+
+  const { value: withoutNav, navigation } = stripFileNavigation(trimmed, decodeUrl);
+  let { value, fileUrl } = decodeFileHref(withoutNav, decodeUrl);
+
   // File URLs can also decode to UNC paths. Windows accepts mixed separators.
   if ((decodeUrl || fileUrl) && /^[\\/]{2}/.test(value)) return undefined;
   // A provider-relative `~/` reference means the user's home directory, not a
-  // path relative to the project's cwd. Expand it to an absolute path up
-  // front when a home directory can be recognised, so it flows through the
-  // same absolute-path handling below instead of being joined onto cwd.
+  // path relative to the project's cwd.
   if (value === "~" || value.startsWith("~/")) {
     const home = cachedHomeDir ?? (cwd ? homeDirFromCwd(cwd) : undefined);
-    // Without a recognisable home, joining "~/..." onto cwd like an ordinary
-    // relative path would silently produce a nonsense location instead of
-    // the file the reference actually means.
     if (!home) return undefined;
     value = value === "~" ? home : joinPath(home, value.slice(2));
   }
-  // A bare filename's :line[:column] suffix must be removed before this check.
-  if (/^[a-z][a-z0-9+.-]*:/i.test(value) && !/^[A-Za-z]:\//.test(value))
-    return undefined;
-  if (!value || value === "." || value.startsWith("#") || value.startsWith("?") || value.includes("://")) {
-    return undefined;
-  }
-  if (!looksLikeFilePath(value)) return undefined;
+  if (isDisallowedPathToken(value)) return undefined;
 
   if (/^[A-Za-z]:\//.test(value)) return { path: value, navigation };
   if (value.startsWith("/")) {

@@ -5,7 +5,7 @@
 
 import { GitCompare, GripVertical, Terminal, X } from "../../../shared/ui/icons";
 import { itemsThatWorkHere } from "../../../platform/web/surface";
-import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
+import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { copyText } from "../../../platform/tauri/clipboard";
 import { basename, openPathWithDefaultApp, revealPath } from "../../../platform/tauri/fs";
@@ -186,6 +186,219 @@ export function appendProblems(title: string, errors: number): string {
   return `${title} — ${errors} ${errors === 1 ? "problem" : "problems"}`;
 }
 
+function runSurfaceTabMenuAction(
+  id: string,
+  menuFile: FilePaneTab | undefined,
+  setMenu: (next: SurfaceTabMenu | null) => void,
+  onCloseFile: (fileId: string) => void,
+  onCloseOtherFiles: (fileId: string) => void,
+) {
+  if (!menuFile) return;
+  setMenu(null);
+  if (id === "close") return onCloseFile(menuFile.id);
+  if (id === "close-others") return onCloseOtherFiles(menuFile.id);
+  if (!isFilesystemTab(menuFile) || isChangesTab(menuFile)) return;
+
+  let action: Promise<void>;
+  switch (id) {
+    case "open-default":
+      action = openPathWithDefaultApp(menuFile.path);
+      break;
+    case "reveal":
+      action = revealPath(menuFile.path);
+      break;
+    case "copy-path":
+      action = copyText(menuFile.path);
+      break;
+    case "copy-relative-path":
+      action = copyText(displayPath(menuFile.path, menuFile.cwd));
+      break;
+    case "copy-name":
+      action = copyText(basename(menuFile.path));
+      break;
+    default:
+      return;
+  }
+  void action.catch((error) => {
+    console.error(`Failed to run file-tab action ${id}:`, error);
+    reportFileActionError(id, error);
+  });
+}
+
+function SurfaceTabGlyph({ file, iconName }: { file: FilePaneTab; iconName: string }) {
+  if (isTerminalTab(file)) return <Terminal className="size-3.5 shrink-0" strokeWidth={1.75} />;
+  if (isAgentTab(file)) return <HarnessIcon harness={file.agent.harness} className="size-3.5 shrink-0" />;
+  const changes = isChangesTab(file);
+  if (changes || isCommitTab(file) || (isReviewTab(file) && !changes)) {
+    return <GitCompare className="size-3.5 shrink-0" strokeWidth={1.75} />;
+  }
+  if (isBrowserTab(file)) return <BrowserTabIcon url={file.browser.url} />;
+  return <FileTypeIcon name={iconName} isDir={false} size={14} />;
+}
+
+type DisplayedEntry = ReturnType<typeof useTabCloseMotion<FilePaneTab>>["displayed"][number];
+
+function SurfaceTabButtonContent({
+  file,
+  active,
+  dirty,
+  errors,
+  label,
+  iconName,
+}: {
+  file: FilePaneTab;
+  active: boolean;
+  dirty: boolean;
+  errors: number;
+  label: string;
+  iconName: string;
+}) {
+  const errorColor = errors
+    ? active
+      ? "text-red-400"
+      : "text-red-400/75 group-hover:text-red-400"
+    : "";
+  return (
+    <>
+      <SurfaceTabGlyph file={file} iconName={iconName} />
+      <span className={`min-w-0 flex-1 truncate ${file.preview ? "italic" : ""} ${errorColor}`}>
+        {label}
+      </span>
+      {dirty ? (
+        <span
+          className="size-1.5 shrink-0 rounded-full bg-content/70"
+          title="Unsaved changes"
+          aria-label="Unsaved changes"
+        />
+      ) : null}
+    </>
+  );
+}
+
+type SurfaceTabItemProps = {
+  entry: DisplayedEntry;
+  activeFileId: string;
+  dirty: boolean;
+  errors: number;
+  sortable: ReturnType<typeof useAnimatedReorder>;
+  activeTabRef: { current: HTMLDivElement | null };
+  setTabNode: (id: string, el: HTMLDivElement | null) => void;
+  finishMotion: (id: string) => void;
+  onSelectFile: (fileId: string) => void;
+  onPinFile?: (fileId: string) => void;
+  onCloseFile: (fileId: string) => void;
+  onOpenMenu: (menu: SurfaceTabMenu) => void;
+};
+
+function makeSurfaceTabSlotHandlers(
+  fileId: string,
+  closing: boolean,
+  sortable: ReturnType<typeof useAnimatedReorder>,
+  onSelectFile: (fileId: string) => void,
+  onCloseFile: (fileId: string) => void,
+  onOpenMenu: (menu: SurfaceTabMenu) => void,
+) {
+  return {
+    onMouseDownCapture: (event: ReactMouseEvent<HTMLDivElement>) => {
+      if (!closing && event.button === 1) event.preventDefault();
+    },
+    onAuxClick: (event: ReactMouseEvent<HTMLDivElement>) => {
+      if (closing || event.button !== 1) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onCloseFile(fileId);
+    },
+    onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (closing || event.button !== 0) return;
+      if ((event.target as HTMLElement | null)?.closest("[data-no-drag]")) return;
+      onSelectFile(fileId);
+      sortable.onItemPointerDown(fileId, event);
+    },
+    onContextMenu: (event: ReactMouseEvent<HTMLDivElement>) => {
+      if (closing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onSelectFile(fileId);
+      onOpenMenu({ x: event.clientX, y: event.clientY, fileId });
+    },
+  };
+}
+
+function SurfaceTabCloseButton({ label, active, onClose }: { label: string; active: boolean; onClose: () => void }) {
+  return (
+    <button
+      type="button"
+      title={`Close ${label}`}
+      aria-label={`Close ${label}`}
+      data-no-drag
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.stopPropagation();
+        onClose();
+      }}
+      className={`absolute right-1 top-1/2 grid size-5 -translate-y-1/2 place-items-center rounded text-content/50 hover:bg-content/10 hover:text-content ${
+        active ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+      }`}
+    >
+      <X className="size-3" strokeWidth={1.75} />
+    </button>
+  );
+}
+
+function SurfaceTabItem(props: SurfaceTabItemProps) {
+  const {
+    entry, activeFileId, dirty, errors, sortable, activeTabRef,
+    setTabNode, finishMotion, onSelectFile, onPinFile, onCloseFile, onOpenMenu,
+  } = props;
+  const file = entry.item;
+  const { closing, opening } = entry;
+  const active = !closing && file.id === activeFileId;
+  const { label, iconName, tooltip } = surfaceTabPresentation(file);
+  const slotHandlers = makeSurfaceTabSlotHandlers(file.id, closing, sortable, onSelectFile, onCloseFile, onOpenMenu);
+  const slotClass =
+    closing || opening
+      ? "tab-motion group relative flex h-full w-full min-w-0 overflow-hidden items-center"
+      : "reorder-item tab-motion group relative flex h-full w-56 min-w-28 shrink touch-none items-center";
+  const tabClass = active ? "bg-selection text-content" : "text-content/50 hover:bg-content/5 hover:text-content";
+
+  const tab = (
+    <div
+      ref={(el) => {
+        if (closing) return;
+        setTabNode(file.id, el);
+        sortable.setItemRef(file.id, el);
+        if (el && file.id === activeFileId) activeTabRef.current = el;
+      }}
+      className={slotClass}
+      data-tab-slot-id={closing ? undefined : file.id}
+      {...slotHandlers}
+    >
+      <button
+        type="button"
+        role="tab"
+        aria-selected={active}
+        title={appendProblems(tooltip, errors)}
+        onClick={() => {
+          if (!sortable.consumeClick()) onSelectFile(file.id);
+        }}
+        onDoubleClick={() => onPinFile?.(file.id)}
+        className={`relative flex h-7.5 min-w-0 flex-1 cursor-default items-center gap-1.5 self-center rounded-md px-2 pr-7 text-left text-[13px] ${tabClass}`}
+      >
+        <SurfaceTabButtonContent file={file} active={active} dirty={dirty} errors={errors} label={label} iconName={iconName} />
+      </button>
+      <SurfaceTabCloseButton label={label} active={active} onClose={() => onCloseFile(file.id)} />
+    </div>
+  );
+  if (closing || opening) {
+    return (
+      <TabWidthMotion phase={closing ? "closing" : "opening"} width={entry.width} onFinish={() => finishMotion(file.id)}>
+        {tab}
+      </TabWidthMotion>
+    );
+  }
+  return <div className="contents">{tab}</div>;
+}
+
 export function SurfaceTabs({
   files,
   activeFileId,
@@ -203,63 +416,21 @@ export function SurfaceTabs({
   const lockOverscroll = useLockOverscroll<HTMLDivElement>();
   const activeTabRef = useRef<HTMLDivElement | null>(null);
   const [menu, setMenu] = useState<SurfaceTabMenu | null>(null);
-  const fileIds = files.map((file) => file.id);
-  const sortable = useAnimatedReorder(fileIds, onReorder);
-  const {
-    displayed,
-    setTabNode,
-    finishMotion,
-  } = useTabCloseMotion(files);
-  const menuFile = menu
-    ? files.find((file) => file.id === menu.fileId)
-    : undefined;
-
-  const onMenuPick = (id: string) => {
-    if (!menuFile) return;
-    setMenu(null);
-    if (id === "close") {
-      onCloseFile(menuFile.id);
-      return;
-    }
-    if (id === "close-others") {
-      onCloseOtherFiles(menuFile.id);
-      return;
-    }
-    if (!isFilesystemTab(menuFile) || isChangesTab(menuFile)) return;
-
-    let action: Promise<void>;
-    switch (id) {
-      case "open-default":
-        action = openPathWithDefaultApp(menuFile.path);
-        break;
-      case "reveal":
-        action = revealPath(menuFile.path);
-        break;
-      case "copy-path":
-        action = copyText(menuFile.path);
-        break;
-      case "copy-relative-path":
-        action = copyText(displayPath(menuFile.path, menuFile.cwd));
-        break;
-      case "copy-name":
-        action = copyText(basename(menuFile.path));
-        break;
-      default:
-        return;
-    }
-    void action.catch((error) => {
-      console.error(`Failed to run file-tab action ${id}:`, error);
-      reportFileActionError(id, error);
-    });
-  };
+  const sortable = useAnimatedReorder(files.map((file) => file.id), onReorder);
+  const { displayed, setTabNode, finishMotion } = useTabCloseMotion(files);
+  const menuFile = menu ? files.find((file) => file.id === menu.fileId) : undefined;
 
   useLayoutEffect(() => {
     if (sortable.draggingId) return;
-    activeTabRef.current?.scrollIntoView({
-      inline: "nearest",
-      block: "nearest",
-    });
+    activeTabRef.current?.scrollIntoView({ inline: "nearest", block: "nearest" });
   }, [activeFileId, sortable.draggingId]);
+
+  const startPaneDrag = (event: ReactPointerEvent<HTMLElement>, stopProp: boolean) => {
+    if (!onPaneDragStart || event.button !== 0) return;
+    event.preventDefault();
+    if (stopProp) event.stopPropagation();
+    onPaneDragStart(event);
+  };
 
   return (
     <div className="flex h-9 min-w-0 shrink-0 border-b border-stroke">
@@ -269,180 +440,38 @@ export function SurfaceTabs({
         aria-label={label}
         className="scrollbar-none flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto overscroll-none pl-1.5 pr-2.5"
       >
-      {onPaneDragStart ? (
-        <div
-          role="button"
-          title="Drag to reorder pane"
-          aria-label="Drag to reorder pane"
-          tabIndex={-1}
-          className="grid h-7.5 w-5 shrink-0 cursor-grab place-items-center rounded-md text-content/35 hover:bg-content/5 hover:text-content/70 active:cursor-grabbing touch-none"
-          onPointerDown={(event) => {
-            if (event.button !== 0) return;
-            event.preventDefault();
-            event.stopPropagation();
-            onPaneDragStart(event);
-          }}
-        >
-          <GripVertical className="size-3.5" strokeWidth={1.75} />
-        </div>
-      ) : null}
-      {displayed.map((entry) => {
-        const file = entry.item;
-        const closing = entry.closing;
-        const opening = entry.opening;
-        const active = !closing && file.id === activeFileId;
-        const dirty = dirtyFileIds.has(file.id);
-        const errors = fileErrorCounts.get(file.id) ?? 0;
-        const changes = isChangesTab(file);
-        const commit = isCommitTab(file);
-        const review = isReviewTab(file) && !changes;
-        const terminal = isTerminalTab(file);
-        const agent = isAgentTab(file) ? file.agent : null;
-        const { label, iconName, tooltip } = surfaceTabPresentation(file);
-        const tab = (
+        {onPaneDragStart ? (
           <div
-            ref={(el) => {
-              if (closing) return;
-              setTabNode(file.id, el);
-              sortable.setItemRef(file.id, el);
-              if (el && file.id === activeFileId) activeTabRef.current = el;
-            }}
-            className={
-              closing || opening
-                ? "tab-motion group relative flex h-full w-full min-w-0 overflow-hidden items-center"
-                : "reorder-item tab-motion group relative flex h-full w-56 min-w-28 shrink touch-none items-center"
-            }
-            data-tab-slot-id={closing ? undefined : file.id}
-            onMouseDownCapture={(event) => {
-              if (closing) return;
-              if (event.button === 1) event.preventDefault();
-            }}
-            onAuxClick={(event) => {
-              if (closing || event.button !== 1) return;
-              event.preventDefault();
-              event.stopPropagation();
-              onCloseFile(file.id);
-            }}
-            onPointerDown={(event) => {
-              if (closing) return;
-              if (event.button !== 0) return;
-              if (
-                (event.target as HTMLElement | null)?.closest(
-                  "[data-no-drag]",
-                )
-              ) {
-                return;
-              }
-              onSelectFile(file.id);
-              sortable.onItemPointerDown(file.id, event);
-            }}
-            onContextMenu={(event) => {
-              if (closing) return;
-              event.preventDefault();
-              event.stopPropagation();
-              onSelectFile(file.id);
-              setMenu({
-                x: event.clientX,
-                y: event.clientY,
-                fileId: file.id,
-              });
-            }}
+            role="button"
+            title="Drag to reorder pane"
+            aria-label="Drag to reorder pane"
+            tabIndex={-1}
+            className="grid h-7.5 w-5 shrink-0 cursor-grab place-items-center rounded-md text-content/35 hover:bg-content/5 hover:text-content/70 active:cursor-grabbing touch-none"
+            onPointerDown={(e) => startPaneDrag(e, true)}
           >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={active}
-              title={appendProblems(tooltip, errors)}
-              onClick={() => {
-                if (sortable.consumeClick()) return;
-                onSelectFile(file.id);
-              }}
-              onDoubleClick={() => onPinFile?.(file.id)}
-              className={`relative flex h-7.5 min-w-0 flex-1 cursor-default items-center gap-1.5 self-center rounded-md px-2 pr-7 text-left text-[13px] ${
-                active
-                  ? "bg-selection text-content"
-                  : "text-content/50 hover:bg-content/5 hover:text-content"
-              }`}
-            >
-              {terminal ? (
-                <Terminal className="size-3.5 shrink-0" strokeWidth={1.75} />
-              ) : agent ? (
-                <HarnessIcon
-                  harness={agent.harness}
-                  className="size-3.5 shrink-0"
-                />
-              ) : changes || commit || review ? (
-                <GitCompare
-                  className="size-3.5 shrink-0"
-                  strokeWidth={1.75}
-                />
-              ) : isBrowserTab(file) ? (
-                <BrowserTabIcon url={file.browser.url} />
-              ) : (
-                <FileTypeIcon name={iconName} isDir={false} size={14} />
-              )}
-              <span
-                className={`min-w-0 flex-1 truncate ${file.preview ? "italic" : ""} ${
-                  errors
-                    ? active
-                      ? "text-red-400"
-                      : "text-red-400/75 group-hover:text-red-400"
-                    : ""
-                }`}
-              >
-                {label}
-              </span>
-              {dirty ? (
-                <span
-                  className="size-1.5 shrink-0 rounded-full bg-content/70"
-                  title="Unsaved changes"
-                  aria-label="Unsaved changes"
-                />
-              ) : null}
-            </button>
-            <button
-              type="button"
-              title={`Close ${label}`}
-              aria-label={`Close ${label}`}
-              data-no-drag
-              onPointerDown={(event) => event.stopPropagation()}
-              onClick={(event) => {
-                event.stopPropagation();
-                onCloseFile(file.id);
-              }}
-              className={`absolute right-1 top-1/2 grid size-5 -translate-y-1/2 place-items-center rounded text-content/50 hover:bg-content/10 hover:text-content ${
-                active ? "opacity-100" : "opacity-0 group-hover:opacity-100"
-              }`}
-            >
-              <X className="size-3" strokeWidth={1.75} />
-            </button>
+            <GripVertical className="size-3.5" strokeWidth={1.75} />
           </div>
-        );
-        return closing || opening ? (
-          <TabWidthMotion
-            key={file.id}
-              phase={closing ? "closing" : "opening"}
-              width={entry.width}
-              onFinish={() => finishMotion(file.id)}
-          >
-            {tab}
-          </TabWidthMotion>
-        ) : (
-          <div key={file.id} className="contents">
-            {tab}
-          </div>
-        );
-      })}
-      {onPaneDragStart ? (
-        <div
-          className="min-w-4 flex-1 cursor-grab active:cursor-grabbing"
-          onPointerDown={(event) => {
-            if (event.button !== 0) return;
-            event.preventDefault();
-            onPaneDragStart(event);
-          }}
-        />
-      ) : null}
+        ) : null}
+        {displayed.map((entry) => (
+          <SurfaceTabItem
+            key={entry.item.id}
+            entry={entry}
+            activeFileId={activeFileId}
+            dirty={dirtyFileIds.has(entry.item.id)}
+            errors={fileErrorCounts.get(entry.item.id) ?? 0}
+            sortable={sortable}
+            activeTabRef={activeTabRef}
+            setTabNode={setTabNode}
+            finishMotion={finishMotion}
+            onSelectFile={onSelectFile}
+            onPinFile={onPinFile}
+            onCloseFile={onCloseFile}
+            onOpenMenu={setMenu}
+          />
+        ))}
+        {onPaneDragStart ? (
+          <div className="min-w-4 flex-1 cursor-grab active:cursor-grabbing" onPointerDown={(e) => startPaneDrag(e, false)} />
+        ) : null}
       </div>
       {trailing}
       {menu && menuFile ? (
@@ -451,7 +480,7 @@ export function SurfaceTabs({
           y={menu.y}
           items={itemsThatWorkHere("file-menu", surfaceTabMenuItems(menuFile, files.length > 1))}
           ariaLabel="File tab actions"
-          onPick={onMenuPick}
+          onPick={(id) => runSurfaceTabMenuAction(id, menuFile, setMenu, onCloseFile, onCloseOtherFiles)}
           onClose={() => setMenu(null)}
         />
       ) : null}

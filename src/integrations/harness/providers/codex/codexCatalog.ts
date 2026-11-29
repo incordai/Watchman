@@ -182,13 +182,11 @@ function parseModel(raw: unknown): AgentModel | null {
   };
 }
 
-function parseModelSettings(rec: Record<string, unknown>): ModelSetting[] {
-  const settings: ModelSetting[] = [];
+function parseReasoningSetting(rec: Record<string, unknown>): ModelSetting | null {
   const efforts = Array.isArray(rec.supportedReasoningEfforts)
     ? rec.supportedReasoningEfforts
     : [];
   const effortOptions: ModelSettingChoice[] = [];
-  let defaultEffort: string | undefined;
   for (const entry of efforts) {
     if (typeof entry === "string") {
       effortOptions.push({
@@ -206,24 +204,23 @@ function parseModelSettings(rec: Record<string, unknown>): ModelSetting[] {
       label: REASONING_LABELS[value] ?? stringField(row, "label") ?? value,
     });
   }
-  const defaultRaw = stringField(rec, "defaultReasoningEffort");
-  if (defaultRaw) defaultEffort = defaultRaw;
-  if (effortOptions.length > 0) {
-    settings.push({
-      id: "reasoningEffort",
-      label: "Reasoning",
-      kind: "select",
-      value: defaultEffort ?? effortOptions[0].value,
-      options: effortOptions,
-    });
-  }
+  if (effortOptions.length === 0) return null;
+  const defaultEffort = stringField(rec, "defaultReasoningEffort");
+  return {
+    id: "reasoningEffort",
+    label: "Reasoning",
+    kind: "select",
+    value: defaultEffort ?? effortOptions[0].value,
+    options: effortOptions,
+  };
+}
 
-  const tiersRaw =
-    (Array.isArray(rec.serviceTiers) && rec.serviceTiers.length > 0
-      ? rec.serviceTiers
-      : Array.isArray(rec.additionalSpeedTiers)
-        ? rec.additionalSpeedTiers
-        : []) ?? [];
+function parseServiceTierSetting(rec: Record<string, unknown>): ModelSetting | null {
+  const tiersRaw = Array.isArray(rec.serviceTiers) && rec.serviceTiers.length > 0
+    ? rec.serviceTiers
+    : Array.isArray(rec.additionalSpeedTiers)
+      ? rec.additionalSpeedTiers
+      : [];
   const tierOptions: ModelSettingChoice[] = [
     { value: "default", label: "Standard" },
   ];
@@ -244,20 +241,23 @@ function parseModelSettings(rec: Record<string, unknown>): ModelSetting[] {
       label: stringField(row, "name") ?? id,
     });
   }
-  if (tierOptions.length > 1) {
-    const defaultTier =
-      stringField(rec, "defaultServiceTier") ?? "default";
-    settings.push({
-      id: "serviceTier",
-      label: "Service Tier",
-      kind: "select",
-      value: tierOptions.some((o) => o.value === defaultTier)
-        ? defaultTier
-        : "default",
-      options: tierOptions,
-    });
-  }
+  if (tierOptions.length <= 1) return null;
+  const defaultTier = stringField(rec, "defaultServiceTier") ?? "default";
+  return {
+    id: "serviceTier",
+    label: "Service Tier",
+    kind: "select",
+    value: tierOptions.some((o) => o.value === defaultTier) ? defaultTier : "default",
+    options: tierOptions,
+  };
+}
 
+function parseModelSettings(rec: Record<string, unknown>): ModelSetting[] {
+  const settings: ModelSetting[] = [];
+  const reasoning = parseReasoningSetting(rec);
+  if (reasoning) settings.push(reasoning);
+  const serviceTier = parseServiceTierSetting(rec);
+  if (serviceTier) settings.push(serviceTier);
   return settings;
 }
 

@@ -142,6 +142,210 @@ export type InboxActivity = {
   linkedSessionUpdates: ReadonlyMap<string, LinkedSessionUpdate>;
 };
 
+function announceEligibleInboxChanges(
+  changed: readonly InboxItem[],
+  visibleKeys: ReadonlySet<string>,
+  selfAuthoredKeys: ReadonlySet<string>,
+) {
+  const eligible = changed.filter(
+    (item) => !selfAuthoredKeys.has(inboxItemKey(item)) && visibleKeys.has(inboxItemKey(item)),
+  );
+  for (const item of eligible) {
+    if (playCue("inboxUnseen", inboxNotificationSubject(item))) break;
+  }
+  const spoken = eligible.find((item) => allowsProjectNotification(inboxNotificationSubject(item)));
+  if (spoken) {
+    void readNotificationAloud("inbox", spoken.title, `inbox:${inboxItemKey(spoken)}:${spoken.updatedAt}`).catch(
+      () => undefined,
+    );
+  }
+}
+
+function markSelfAuthoredLinkedSessionsSeen(
+  selfAuthored: readonly InboxItem[],
+  sessions: readonly SessionSummary[],
+) {
+  for (const item of selfAuthored) {
+    if (item.provider !== "github" || (item.kind !== "issue" && item.kind !== "pr")) continue;
+    const updatedAt = Date.parse(item.updatedAt);
+    if (!Number.isFinite(updatedAt)) continue;
+    const key = linkedWorkItemUpdateKey({ repo: item.repo, kind: item.kind, number: item.number });
+    for (const session of sessions) {
+      if (session.linkedWorkItem && linkedWorkItemUpdateKey(session.linkedWorkItem) === key) {
+        markLinkedSessionUpdateSeen(session.id, updatedAt);
+      }
+    }
+  }
+}
+
+function collectListedWorkItemSnapshots(
+  items: readonly InboxItem[],
+  targetKeys: ReadonlySet<string>,
+): { listedKeys: Set<string>; snapshots: Array<readonly [string, GithubWorkItem]> } {
+  const listedKeys = new Set<string>();
+  const snapshots: Array<readonly [string, GithubWorkItem]> = [];
+  for (const item of items) {
+    const kind = item.kind;
+    if (item.provider !== "github" || (kind !== "issue" && kind !== "pr")) continue;
+    const key = linkedWorkItemUpdateKey({ repo: item.repo, kind, number: item.number });
+    if (!targetKeys.has(key)) continue;
+    listedKeys.add(key);
+    if (Number.isFinite(Date.parse(item.updatedAt))) snapshots.push([key, { ...item, kind }]);
+  }
+  return { listedKeys, snapshots };
+}
+
+function dueFallbackTargets(
+  targets: readonly LinkedWorkItemTarget[],
+  listedKeys: ReadonlySet<string>,
+  fallbackFetchedAt: Map<string, number>,
+): LinkedWorkItemTarget[] {
+  const now = Date.now();
+  return targets.filter((target) => {
+    if (listedKeys.has(target.key)) return false;
+    const last = fallbackFetchedAt.get(target.key) ?? 0;
+    if (now - last < FALLBACK_REFRESH_MS) return false;
+    fallbackFetchedAt.set(target.key, now);
+    return true;
+  });
+}
+
+async function processInboxPull(params: {
+  projects: ReturnType<typeof inboxProjectsForRail>;
+  cwd: string;
+  force: boolean;
+  isCancelled: () => boolean;
+  notifications: InboxNotificationTracker;
+  entriesRef: React.RefObject<ProjectSeenEntry[]>;
+  sessionsRef: React.RefObject<readonly SessionSummary[]>;
+  fallbackFetchedAt: Map<string, number>;
+  applyUnseen: () => void;
+  setWorkItems: React.Dispatch<React.SetStateAction<ReadonlyMap<string, GithubWorkItem>>>;
+}) {
+  const { projects, cwd, force, isCancelled, notifications, entriesRef, sessionsRef, fallbackFetchedAt, applyUnseen, setWorkItems } =
+    params;
+  const projectPaths = projects.map((project) => project.path);
+  const filters = pruneInboxFilters(loadInboxFilters(), projectPaths);
+  const query: InboxQuery = {
+    assignedToMe: filters.assignedToMe,
+    state: inboxFetchState(filters),
+    search: "",
+    linearHiddenTeamIds: loadHiddenLinearTeamIds(),
+    jiraHiddenProjectIds: loadHiddenJiraProjectIds(),
+  };
+  const listed = await listInboxItems(projects, query, { force });
+  if (isCancelled()) return;
+
+  const visible = applyInboxFilters(listed.items, filters, "");
+  rememberNotificationProjects(listed.items.map(inboxNotificationProject));
+  const observed = notifications.observe(
+    listed.items,
+    inboxListCacheKey(projects, query),
+    Object.keys(listed.errors) as InboxProvider[],
+  );
+  const selfAuthored = observed.changed.filter((item) => consumeInboxSelfActivity(item));
+  const selfAuthoredKeys = new Set(selfAuthored.map(inboxItemKey));
+  announceEligibleInboxChanges(observed.changed, new Set(visible.map(inboxItemKey)), selfAuthoredKeys);
+
+  const entries = seenEntries(visible);
+  entriesRef.current = entries;
+  rememberInboxItems(
+    listed.items.map((item) => ({ key: inboxItemKey(item), updatedAt: item.updatedAt, projectPath: item.projectPath })),
+  );
+  seedInboxSeenIfNeeded(entries);
+  const selfAuthoredEntries = entries.filter((entry) => selfAuthoredKeys.has(entry.key));
+  if (selfAuthoredEntries.length > 0) markInboxItemsSeen(selfAuthoredEntries);
+  markSelfAuthoredLinkedSessionsSeen(selfAuthored, sessionsRef.current);
+  applyUnseen();
+
+  const targets = linkedWorkItemTargets(sessionsRef.current);
+  const { listedKeys, snapshots } = collectListedWorkItemSnapshots(
+    listed.items,
+    new Set(targets.map((target) => target.key)),
+  );
+  if (snapshots.length > 0) setWorkItems((current) => mergeSnapshots(current, snapshots));
+
+  const missing = dueFallbackTargets(targets, listedKeys, fallbackFetchedAt);
+  if (missing.length > 0) {
+    const fallback = await fetchFallbackUpdates(cwd, missing);
+    if (!isCancelled() && fallback.length > 0) setWorkItems((current) => mergeSnapshots(current, fallback));
+  }
+}
+
+function useInboxPollingEffect(params: {
+  recents: RecentProject[];
+  cwd: string;
+  targetKey: string;
+  entriesRef: React.RefObject<ProjectSeenEntry[]>;
+  notifications: React.RefObject<InboxNotificationTracker>;
+  sessionsRef: React.RefObject<readonly SessionSummary[]>;
+  fallbackFetchedAt: React.RefObject<Map<string, number>>;
+  applyUnseen: () => void;
+  setWorkItems: React.Dispatch<React.SetStateAction<ReadonlyMap<string, GithubWorkItem>>>;
+}) {
+  const { recents, cwd, targetKey, entriesRef, notifications, sessionsRef, fallbackFetchedAt, applyUnseen, setWorkItems } =
+    params;
+  useEffect(() => {
+    const projects = inboxProjectsForRail(recents, cwd);
+    if (projects.length === 0) {
+      entriesRef.current = [];
+      applyUnseen();
+      return;
+    }
+
+    let cancelled = false;
+    let pulling = false;
+    let pullAgain = false;
+
+    const pull = async (force: boolean) => {
+      if (pulling) {
+        pullAgain ||= force;
+        return;
+      }
+      pulling = true;
+      try {
+        await processInboxPull({
+          projects,
+          cwd,
+          force,
+          isCancelled: () => cancelled,
+          notifications: notifications.current,
+          entriesRef,
+          sessionsRef,
+          fallbackFetchedAt: fallbackFetchedAt.current,
+          applyUnseen,
+          setWorkItems,
+        });
+      } catch {
+        // Leave the last known badges; a later poll can try again.
+      } finally {
+        pulling = false;
+        if (!cancelled && pullAgain) {
+          pullAgain = false;
+          void pull(true);
+        }
+      }
+    };
+
+    void pull(false);
+    const stopSelfActivity = subscribeInboxSelfActivity(() => void pull(true));
+    const timer = window.setInterval(() => void pull(true), POLL_MS);
+    const onVis = () => {
+      if (!document.hidden) void pull(true);
+    };
+    document.addEventListener("visibilitychange", onVis);
+    const onJiraChange = () => void pull(true);
+    window.addEventListener(JIRA_CHANGE_EVENT, onJiraChange);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener(JIRA_CHANGE_EVENT, onJiraChange);
+      stopSelfActivity();
+    };
+  }, [applyUnseen, cwd, recents, targetKey, entriesRef, notifications, sessionsRef, fallbackFetchedAt, setWorkItems]);
+}
+
 /** One background refresh supplies both the Inbox badge and linked sessions. */
 export function useInboxActivity(
   recents: RecentProject[],
@@ -149,9 +353,7 @@ export function useInboxActivity(
   sessions: readonly SessionSummary[],
 ): InboxActivity {
   const [unseen, setUnseen] = useState(false);
-  const [workItems, setWorkItems] = useState<
-    ReadonlyMap<string, GithubWorkItem>
-  >(() => new Map());
+  const [workItems, setWorkItems] = useState<ReadonlyMap<string, GithubWorkItem>>(() => new Map());
   const [linkedSeenRevision, setLinkedSeenRevision] = useState(0);
   const [notificationRevision, setNotificationRevision] = useState(0);
   const entriesRef = useRef<ProjectSeenEntry[]>([]);
@@ -164,13 +366,8 @@ export function useInboxActivity(
 
   const applyUnseen = useCallback(() => {
     const preferences = loadNotificationPreferences();
-    // Category choices and mute affect badges, never the item's unread state.
     setUnseen(
-      inboxHasUnseenItems(
-        entriesRef.current.filter((entry) =>
-          allowsProjectNotificationIndicator(entry, preferences),
-        ),
-      ),
+      inboxHasUnseenItems(entriesRef.current.filter((entry) => allowsProjectNotificationIndicator(entry, preferences))),
     );
   }, []);
 
@@ -190,182 +387,19 @@ export function useInboxActivity(
     };
   }, [applyUnseen]);
 
-  useEffect(
-    () =>
-      subscribeLinkedSessionSeen(() =>
-        setLinkedSeenRevision((revision) => revision + 1),
-      ),
-    [],
-  );
+  useEffect(() => subscribeLinkedSessionSeen(() => setLinkedSeenRevision((revision) => revision + 1)), []);
 
-  useEffect(() => {
-    const projects = inboxProjectsForRail(recents, cwd);
-    if (projects.length === 0) {
-      entriesRef.current = [];
-      applyUnseen();
-      return;
-    }
-
-    let cancelled = false;
-    let pulling = false;
-    let pullAgain = false;
-
-    const pull = async (force: boolean) => {
-      if (pulling) {
-        pullAgain ||= force;
-        return;
-      }
-      pulling = true;
-      const projectPaths = projects.map((project) => project.path);
-      const filters = pruneInboxFilters(loadInboxFilters(), projectPaths);
-      const query: InboxQuery = {
-        assignedToMe: filters.assignedToMe,
-        state: inboxFetchState(filters),
-        search: "",
-        linearHiddenTeamIds: loadHiddenLinearTeamIds(),
-        jiraHiddenProjectIds: loadHiddenJiraProjectIds(),
-      };
-      try {
-        const listed = await listInboxItems(projects, query, { force });
-        if (cancelled) return;
-        const visible = applyInboxFilters(listed.items, filters, "");
-        rememberNotificationProjects(
-          listed.items.map(inboxNotificationProject),
-        );
-        const observed = notifications.current.observe(
-          listed.items,
-          inboxListCacheKey(projects, query),
-          Object.keys(listed.errors) as InboxProvider[],
-        );
-        const changed = observed.changed;
-        const selfAuthored = changed.filter((item) =>
-          consumeInboxSelfActivity(item),
-        );
-        const selfAuthoredKeys = new Set(selfAuthored.map(inboxItemKey));
-        const visibleKeys = new Set(visible.map(inboxItemKey));
-        // The whole batch is observed even when every cue is suppressed. At most
-        // one eligible project chimes; muted projects cannot consume that slot.
-        const eligible = changed.filter(
-          (item) => !selfAuthoredKeys.has(inboxItemKey(item)) && visibleKeys.has(inboxItemKey(item)),
-        );
-        for (const item of eligible) {
-          if (playCue("inboxUnseen", inboxNotificationSubject(item))) break;
-        }
-        // The same one item said aloud, when spoken notifications are on: its title only.
-        const spoken = eligible.find((item) => allowsProjectNotification(inboxNotificationSubject(item)));
-        if (spoken) {
-          void readNotificationAloud("inbox", spoken.title, `inbox:${inboxItemKey(spoken)}:${spoken.updatedAt}`).catch(
-            () => undefined,
-          );
-        }
-        const entries = seenEntries(visible);
-        entriesRef.current = entries;
-        rememberInboxItems(listed.items.map((item) => ({
-          key: inboxItemKey(item),
-          updatedAt: item.updatedAt,
-          projectPath: item.projectPath,
-        })));
-        seedInboxSeenIfNeeded(entries);
-        const selfAuthoredEntries = entries.filter((entry) =>
-          selfAuthoredKeys.has(entry.key),
-        );
-        if (selfAuthoredEntries.length > 0) {
-          markInboxItemsSeen(selfAuthoredEntries);
-        }
-        for (const item of selfAuthored) {
-          if (
-            item.provider !== "github" ||
-            (item.kind !== "issue" && item.kind !== "pr")
-          ) continue;
-          const updatedAt = Date.parse(item.updatedAt);
-          if (!Number.isFinite(updatedAt)) continue;
-          const key = linkedWorkItemUpdateKey({
-            repo: item.repo,
-            kind: item.kind,
-            number: item.number,
-          });
-          for (const session of sessionsRef.current) {
-            if (
-              session.linkedWorkItem &&
-              linkedWorkItemUpdateKey(session.linkedWorkItem) === key
-            ) {
-              markLinkedSessionUpdateSeen(session.id, updatedAt);
-            }
-          }
-        }
-        applyUnseen();
-
-        const targets = linkedWorkItemTargets(sessionsRef.current);
-        const targetKeys = new Set(targets.map((target) => target.key));
-        const listedKeys = new Set<string>();
-        const snapshots: Array<readonly [string, GithubWorkItem]> = [];
-        for (const item of listed.items) {
-          const kind = item.kind;
-          if (
-            item.provider !== "github" ||
-            (kind !== "issue" && kind !== "pr")
-          ) {
-            continue;
-          }
-          const key = linkedWorkItemUpdateKey({
-            repo: item.repo,
-            kind,
-            number: item.number,
-          });
-          if (!targetKeys.has(key)) continue;
-          listedKeys.add(key);
-          if (Number.isFinite(Date.parse(item.updatedAt))) {
-            snapshots.push([key, { ...item, kind }]);
-          }
-        }
-        if (snapshots.length > 0) {
-          setWorkItems((current) => mergeSnapshots(current, snapshots));
-        }
-
-        const now = Date.now();
-        const missing = targets.filter((target) => {
-          if (listedKeys.has(target.key)) return false;
-          const last = fallbackFetchedAt.current.get(target.key) ?? 0;
-          if (now - last < FALLBACK_REFRESH_MS) return false;
-          fallbackFetchedAt.current.set(target.key, now);
-          return true;
-        });
-        if (missing.length > 0) {
-          const fallback = await fetchFallbackUpdates(cwd, missing);
-          if (!cancelled && fallback.length > 0) {
-            setWorkItems((current) => mergeSnapshots(current, fallback));
-          }
-        }
-      } catch {
-        // Leave the last known badges; a later poll can try again.
-      } finally {
-        pulling = false;
-        if (!cancelled && pullAgain) {
-          pullAgain = false;
-          void pull(true);
-        }
-      }
-    };
-
-    void pull(false);
-    const stopSelfActivity = subscribeInboxSelfActivity(() => void pull(true));
-    // Keep polling while minimized or closed-to-tray: the webview is still
-    // alive, so the badge and notifications stay current.
-    const timer = window.setInterval(() => void pull(true), POLL_MS);
-    const onVis = () => {
-      if (!document.hidden) void pull(true);
-    };
-    document.addEventListener("visibilitychange", onVis);
-    const onJiraChange = () => void pull(true);
-    window.addEventListener(JIRA_CHANGE_EVENT, onJiraChange);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVis);
-      window.removeEventListener(JIRA_CHANGE_EVENT, onJiraChange);
-      stopSelfActivity();
-    };
-  }, [applyUnseen, cwd, recents, targetKey]);
+  useInboxPollingEffect({
+    recents,
+    cwd,
+    targetKey,
+    entriesRef,
+    notifications,
+    sessionsRef,
+    fallbackFetchedAt,
+    applyUnseen,
+    setWorkItems,
+  });
 
   const updates = useMemo(
     () => linkedSessionUpdates(sessions, workItems, linkedSessionSeenAt),
@@ -376,10 +410,7 @@ export function useInboxActivity(
     return new Set(
       [...updates]
         .filter(([, update]) =>
-          allowsProjectNotificationIndicator(
-            inboxNotificationSubject({ ...update.item, provider: "github" }),
-            preferences,
-          ),
+          allowsProjectNotificationIndicator(inboxNotificationSubject({ ...update.item, provider: "github" }), preferences),
         )
         .map(([id]) => id),
     );

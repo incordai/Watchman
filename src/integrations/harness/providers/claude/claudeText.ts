@@ -174,22 +174,39 @@ export function mcpServerProblems(init: Record<string, unknown>): string[] {
 let live: LiveText | null = null;
 let turns: Promise<void> = Promise.resolve();
 
+function extraTextToolsAndServers(
+  tools: ReturnType<typeof textTools>,
+  withExplain: boolean,
+  withBoard: ChatBoardServer | null,
+  withStudio: boolean,
+) {
+  if (!withExplain && !withStudio) return {};
+  return {
+    allowedTools: [
+      ...(tools.allowedTools ?? []),
+      ...(withExplain ? [EXPLAIN_TOOL] : []),
+      ...(withBoard ? [BOARD_TOOLS] : []),
+      ...(withStudio ? [STUDIO_TOOLS] : []),
+    ],
+    mcpServers: {
+      ...tools.mcpServers,
+      ...(withExplain ? { memory: { type: "http" as const, url: `${MEMORY_ENGINE_ORIGIN}${ENGINE_API.account.mcp}` } } : {}),
+      ...(withBoard ? { whiteboard: withBoard } : {}),
+      ...(withStudio ? { studio: { type: "http" as const, url: `${MEMORY_ENGINE_ORIGIN}${ENGINE_API.studio.mcp}` } } : {}),
+    },
+  };
+}
+
 export function textSettings(
   model: string,
   modelSettings?: Record<string, string>,
   intent?: TurnIntent,
   research = false,
-  /** Watchman's own helpers (titles, commit messages): text only, no tool can touch the project. */
   noTools = false,
-  /** The owner's MCP sources; a research reply gets the ones switched on. */
   sources: readonly McpSource[] = research ? loadMcpSources() : [],
-  /** With research: the project's files can be read too (a /btw). */
   readFiles = false,
-  /** A Chat page reply: it may answer with the engine's `explain` tool (`EXPLAIN_TOOL`). */
   explain = false,
-  /** With `explain` (a Chat page reply): Watchman Whiteboard's server, its tools pre-approved (`chatBoardServer`). */
   board: ChatBoardServer | null = null,
-  /** A Design page reply: mounts the Studio MCP server and pre-approves `mcp__studio__*`. */
   studio = false,
 ): TextSettings {
   const withExplain = explain && !noTools;
@@ -227,24 +244,7 @@ export function textSettings(
     promptEffort: effort,
     settings,
     ...tools,
-    // The engine's memory server with its explain tool alone pre-approved, Watchman Whiteboard, and on the Design
-    // page the Studio MCP server (`mcp__studio__*`).
-    ...(withExplain || withStudio
-      ? {
-          allowedTools: [
-            ...(tools.allowedTools ?? []),
-            ...(withExplain ? [EXPLAIN_TOOL] : []),
-            ...(withBoard ? [BOARD_TOOLS] : []),
-            ...(withStudio ? [STUDIO_TOOLS] : []),
-          ],
-          mcpServers: {
-            ...tools.mcpServers,
-            ...(withExplain ? { memory: { type: "http" as const, url: `${MEMORY_ENGINE_ORIGIN}${ENGINE_API.account.mcp}` } } : {}),
-            ...(withBoard ? { whiteboard: withBoard } : {}),
-            ...(withStudio ? { studio: { type: "http" as const, url: `${MEMORY_ENGINE_ORIGIN}${ENGINE_API.studio.mcp}` } } : {}),
-          },
-        }
-      : {}),
+    ...extraTextToolsAndServers(tools, withExplain, withBoard, withStudio),
   };
 }
 
@@ -392,6 +392,69 @@ export async function runClaudeTextPrompt(input: {
   return run;
 }
 
+async function executeClaudeTextTurn(
+  session: LiveText,
+  prompt: string,
+  attachments: Attachment[] | undefined,
+  promptEffort: string | undefined,
+  timeoutMs: number,
+  signal: AbortSignal | undefined,
+): Promise<string> {
+  let abortHandler: (() => void) | undefined;
+  const abortPromise = signal
+    ? new Promise<never>((_, reject) => {
+        const cancel = () => {
+          session.turnFailed?.(new Error("By-the-way request cancelled"));
+          reject(new Error("By-the-way request cancelled"));
+        };
+        abortHandler = cancel;
+        signal.addEventListener("abort", cancel, { once: true });
+        if (signal.aborted) cancel();
+      })
+    : null;
+
+  try {
+    const turnPromise = new Promise<void>((resolve, reject) => {
+      session.turnDone = resolve;
+      session.turnFailed = reject;
+    });
+
+    await writeChild(
+      TEXT_CHILD_ID,
+      JSON.stringify(
+        buildClaudeUserMessage({
+          text: prompt,
+          attachments,
+          effort: promptEffort,
+        }),
+      ),
+    );
+
+    await Promise.race([
+      turnPromise,
+      new Promise<void>((_, reject) => {
+        setTimeout(() => reject(new Error("Claude text generation timed out")), timeoutMs);
+      }),
+      ...(abortPromise ? [abortPromise] : []),
+    ]);
+
+    const output = session.output.trim();
+    if (!output) throw new Error("Claude returned empty output.");
+    return output;
+  } catch (error) {
+    if (session.closed) await dropLive();
+    throw error;
+  } finally {
+    if (abortHandler && signal) {
+      signal.removeEventListener("abort", abortHandler);
+    }
+    session.collecting = false;
+    session.turnDone = null;
+    session.turnFailed = null;
+    await dropLive();
+  }
+}
+
 async function promptOnLive(input: {
   cwd: string;
   providerAccountId?: string;
@@ -425,12 +488,7 @@ async function promptOnLive(input: {
     board,
     input.studio,
   );
-  const session = await ensureLive(
-    input.cwd,
-    input.providerAccountId,
-    model,
-    settings,
-  );
+  const session = await ensureLive(input.cwd, input.providerAccountId, model, settings);
   input.signal?.throwIfAborted();
   session.output = "";
   session.messageStart = 0;
@@ -441,63 +499,14 @@ async function promptOnLive(input: {
   }
   session.toolsByIndex = new Map();
   session.toolsById = new Map();
-  const timeoutMs = input.timeoutMs ?? REQUEST_TIMEOUT_MS;
-  let abortHandler: (() => void) | undefined;
-  const abortPromise = input.signal
-    ? new Promise<never>((_, reject) => {
-        const cancel = () => {
-          session.turnFailed?.(new Error("By-the-way request cancelled"));
-          reject(new Error("By-the-way request cancelled"));
-        };
-        abortHandler = cancel;
-        input.signal!.addEventListener("abort", cancel, { once: true });
-        if (input.signal!.aborted) cancel();
-      })
-    : null;
-
-  try {
-    const turnPromise = new Promise<void>((resolve, reject) => {
-      session.turnDone = resolve;
-      session.turnFailed = reject;
-    });
-
-    await writeChild(
-      TEXT_CHILD_ID,
-      JSON.stringify(
-        buildClaudeUserMessage({
-          text: input.prompt,
-          attachments: input.attachments,
-          effort: settings.promptEffort,
-        }),
-      ),
-    );
-
-    await Promise.race([
-      turnPromise,
-      new Promise<void>((_, reject) => {
-        setTimeout(
-          () => reject(new Error("Claude text generation timed out")),
-          timeoutMs,
-        );
-      }),
-      ...(abortPromise ? [abortPromise] : []),
-    ]);
-
-    const output = session.output.trim();
-    if (!output) throw new Error("Claude returned empty output.");
-    return output;
-  } catch (error) {
-    if (session.closed) await dropLive();
-    throw error;
-  } finally {
-    if (abortHandler && input.signal) {
-      input.signal.removeEventListener("abort", abortHandler);
-    }
-    session.collecting = false;
-    session.turnDone = null;
-    session.turnFailed = null;
-    await dropLive();
-  }
+  return executeClaudeTextTurn(
+    session,
+    input.prompt,
+    input.attachments,
+    settings.promptEffort,
+    input.timeoutMs ?? REQUEST_TIMEOUT_MS,
+    input.signal,
+  );
 }
 
 async function ensureLive(

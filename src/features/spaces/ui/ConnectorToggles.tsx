@@ -62,27 +62,15 @@ function syncText(use: ConnectorUse): string {
  * department); an agent also to act through the account. Turning a switch
  * takes effect at once.
  */
-export function ConnectorToggles({
-  owner,
-  ownerName,
-  departments = [],
-  useKinds,
-  onOpenConnectors,
-}: {
-  owner: Pick<ConnectorOwner, "kind" | "id">;
-  ownerName: string;
-  departments?: readonly Department[];
-  useKinds: readonly ConnectorUseKind[];
-  onOpenConnectors?: () => void;
-}) {
+function useOwnerConnectorState(
+  ownerKind: ConnectorOwner["kind"],
+  ownerId: string,
+  ownerName: string,
+) {
   const [connectors, setConnectors] = useState<Connector[] | null>(null);
   const [uses, setUses] = useState<ConnectorUse[]>([]);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  // Choices for a memory use that is not on yet: where it saves and how.
-  const [pending, setPending] = useState<Record<string, { departmentId: string; mode: ConnectorMode }>>({});
-  const ownerKind = owner.kind;
-  const ownerId = owner.id;
   const listKey = `connector-uses:list:${ownerId}`;
 
   const load = useCallback(async () => {
@@ -123,6 +111,151 @@ export function ConnectorToggles({
     }
   };
 
+  return { connectors, uses, failed, busy, run };
+}
+
+function ConnectorInUseRow({
+  c,
+  ownerName,
+  departments,
+  useKinds,
+  memory,
+  picked,
+  busy,
+  useOf,
+  onChangeChoice,
+  onSync,
+  onTurnOn,
+  onTurnOff,
+}: {
+  c: Connector;
+  ownerName: string;
+  departments: readonly Department[];
+  useKinds: readonly ConnectorUseKind[];
+  memory: ConnectorUse | undefined;
+  picked: { departmentId: string; mode: ConnectorMode };
+  busy: string | null;
+  useOf: (kind: ConnectorUseKind) => ConnectorUse | undefined;
+  onChangeChoice: (next: { departmentId: string; mode: ConnectorMode }) => void;
+  onSync: (memoryId: string) => void;
+  onTurnOn: (kind: ConnectorUseKind, next: { departmentId: string; mode: ConnectorMode }) => void;
+  onTurnOff: (kind: ConnectorUseKind) => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5">
+      <ConnectorName connector={c} />
+      {useKinds.includes("memory") ? (
+        <>
+          {departments.length ? (
+            <SearchableSelect
+              variant="pill"
+              searchable={departments.length > 8}
+              align="end"
+              label={`Where ${c.label} saves`}
+              value={picked.departmentId || WHOLE_COMPANY}
+              options={[
+                { value: WHOLE_COMPANY, label: "Whole company" },
+                ...departments.map((d) => ({ value: d.id, label: d.name })),
+              ]}
+              onChange={(next) => onChangeChoice({ ...picked, departmentId: next === WHOLE_COMPANY ? "" : next })}
+              disabled={busy !== null}
+            />
+          ) : null}
+          <SearchableSelect
+            variant="pill"
+            searchable={false}
+            align="end"
+            label={`How ${c.label} syncs`}
+            value={picked.mode}
+            options={MODE_OPTIONS}
+            onChange={(next) => onChangeChoice({ ...picked, mode: next as ConnectorMode })}
+            disabled={busy !== null}
+          />
+          {memory ? (
+            <button
+              type="button"
+              title={`Sync now — ${syncText(memory)}`}
+              aria-label={`Sync ${c.label} now`}
+              disabled={busy !== null || memory.status === "syncing"}
+              onClick={() => onSync(memory.id)}
+              className="grid size-7 place-items-center rounded-md text-content/55 hover:bg-content/10 hover:text-content disabled:opacity-40"
+            >
+              <RefreshCw className="size-3.5" />
+            </button>
+          ) : null}
+        </>
+      ) : null}
+      {useKinds.map((kind) => {
+        const on = !!useOf(kind);
+        return (
+          <label key={kind} className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-content/60">
+            {useKinds.length > 1 ? USE_LABELS[kind] : null}
+            <ToggleSwitch
+              compact
+              label={`${USE_LABELS[kind]}: ${c.label} for ${ownerName}`}
+              on={on}
+              disabled={busy !== null}
+              onChange={(next) =>
+                next
+                  ? onTurnOn(kind, kind === "memory" ? picked : { departmentId: "", mode: "live" })
+                  : onTurnOff(kind)
+              }
+            />
+          </label>
+        );
+      })}
+      {memory ? <p className="w-full pl-5.5 text-[11px] text-content/40">{syncText(memory)}</p> : null}
+    </div>
+  );
+}
+
+function ConnectorAddToolbar({
+  connectors,
+  ownerName,
+  onAddKind,
+  onOpenConnectors,
+}: {
+  connectors: Connector[];
+  ownerName: string;
+  onAddKind: (kind: ConnectorKind) => void;
+  onOpenConnectors?: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-3 px-4 py-2.5">
+      <div className="min-w-0 flex-1">
+        <ConnectorSelect
+          connectors={connectors}
+          value=""
+          onChange={onAddKind}
+          label={`Add a connector to ${ownerName}`}
+          placeholder="Add a connector…"
+        />
+      </div>
+      {onOpenConnectors ? (
+        <button type="button" className={SECONDARY_BUTTON} onClick={onOpenConnectors}>
+          Connect more
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+export function ConnectorToggles({
+  owner,
+  ownerName,
+  departments = [],
+  useKinds,
+  onOpenConnectors,
+}: {
+  owner: Pick<ConnectorOwner, "kind" | "id">;
+  ownerName: string;
+  departments?: readonly Department[];
+  useKinds: readonly ConnectorUseKind[];
+  onOpenConnectors?: () => void;
+}) {
+  const { connectors, uses, failed, busy, run } = useOwnerConnectorState(owner.kind, owner.id, ownerName);
+  const [pending, setPending] = useState<Record<string, { departmentId: string; mode: ConnectorMode }>>({});
+
   const useOf = (connectorId: string, kind: ConnectorUseKind) =>
     uses.find((u) => u.connectorId === connectorId && u.use === kind);
 
@@ -133,14 +266,13 @@ export function ConnectorToggles({
       : pending[c.id] ?? { departmentId: "", mode: "live" as ConnectorMode };
   };
 
-  /** Turns a use on with the given choices, replacing the one that is on. */
   const turnOn = (c: Connector, kind: ConnectorUseKind, next: { departmentId: string; mode: ConnectorMode }) =>
     run(`${c.id}:${kind}`, `Couldn't turn on ${c.label} for ${ownerName}`, async () => {
       const current = useOf(c.id, kind);
       if (current) await removeUse(current.id);
       await addUse(
         c.id,
-        { kind: ownerKind, id: ownerId, ...(next.departmentId ? { departmentId: next.departmentId } : {}) },
+        { kind: owner.kind, id: owner.id, ...(next.departmentId ? { departmentId: next.departmentId } : {}) },
         kind,
         next.mode,
       );
@@ -166,106 +298,44 @@ export function ConnectorToggles({
   }
   const inUse = connectors.filter((c) => uses.some((u) => u.connectorId === c.id));
 
-  /** Turns on every connected account of a kind that is not in use yet. */
   const addKind = (kind: ConnectorKind) =>
     run(`add:${kind}`, `Couldn't turn on ${kind} for ${ownerName}`, async () => {
       for (const c of connectors.filter((x) => x.kind === kind && !inUse.includes(x))) {
         for (const use of useKinds) {
-          await addUse(c.id, { kind: ownerKind, id: ownerId }, use, "live");
+          await addUse(c.id, { kind: owner.kind, id: owner.id }, use, "live");
         }
       }
     });
 
   return (
     <div className="divide-y divide-content/5">
-      <div className="flex items-center gap-3 px-4 py-2.5">
-        <div className="min-w-0 flex-1">
-          <ConnectorSelect
-            connectors={connectors}
-            value=""
-            onChange={(kind) => void addKind(kind)}
-            label={`Add a connector to ${ownerName}`}
-            placeholder="Add a connector…"
-          />
-        </div>
-        {onOpenConnectors ? (
-          <button type="button" className={SECONDARY_BUTTON} onClick={onOpenConnectors}>
-            Connect more
-          </button>
-        ) : null}
-      </div>
+      <ConnectorAddToolbar
+        connectors={connectors}
+        ownerName={ownerName}
+        onAddKind={(kind) => void addKind(kind)}
+        onOpenConnectors={onOpenConnectors}
+      />
       {failed ? <div className="px-4 py-2.5 text-[12px] text-content/45">Connectors are not available right now.</div> : null}
       {!failed && !inUse.length ? (
         <div className="px-4 py-2.5 text-[12px] text-content/45">No connector in use yet.</div>
       ) : null}
-      {inUse.map((c) => {
-        const memory = useOf(c.id, "memory");
-        const picked = choice(c);
-        return (
-          <div key={c.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5">
-            <ConnectorName connector={c} />
-            {useKinds.includes("memory") ? (
-              <>
-                {departments.length ? (
-                  <SearchableSelect
-                    variant="pill"
-                    searchable={departments.length > 8}
-                    align="end"
-                    label={`Where ${c.label} saves`}
-                    value={picked.departmentId || WHOLE_COMPANY}
-                    options={[
-                      { value: WHOLE_COMPANY, label: "Whole company" },
-                      ...departments.map((d) => ({ value: d.id, label: d.name })),
-                    ]}
-                    onChange={(next) =>
-                      changeChoice(c, { ...picked, departmentId: next === WHOLE_COMPANY ? "" : next })
-                    }
-                    disabled={busy !== null}
-                  />
-                ) : null}
-                <SearchableSelect
-                  variant="pill"
-                  searchable={false}
-                  align="end"
-                  label={`How ${c.label} syncs`}
-                  value={picked.mode}
-                  options={MODE_OPTIONS}
-                  onChange={(next) => changeChoice(c, { ...picked, mode: next as ConnectorMode })}
-                  disabled={busy !== null}
-                />
-                {memory ? (
-                  <button
-                    type="button"
-                    title={`Sync now — ${syncText(memory)}`}
-                    aria-label={`Sync ${c.label} now`}
-                    disabled={busy !== null || memory.status === "syncing"}
-                    onClick={() => void run(`${c.id}:sync`, `Couldn't sync ${c.label}`, () => syncUse(memory.id))}
-                    className="grid size-7 place-items-center rounded-md text-content/55 hover:bg-content/10 hover:text-content disabled:opacity-40"
-                  >
-                    <RefreshCw className="size-3.5" />
-                  </button>
-                ) : null}
-              </>
-            ) : null}
-            {useKinds.map((kind) => {
-              const on = !!useOf(c.id, kind);
-              return (
-                <label key={kind} className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-content/60">
-                  {useKinds.length > 1 ? USE_LABELS[kind] : null}
-                  <ToggleSwitch
-                    compact
-                    label={`${USE_LABELS[kind]}: ${c.label} for ${ownerName}`}
-                    on={on}
-                    disabled={busy !== null}
-                    onChange={(next) => (next ? void turnOn(c, kind, kind === "memory" ? picked : { departmentId: "", mode: "live" }) : turnOff(c, kind))}
-                  />
-                </label>
-              );
-            })}
-            {memory ? <p className="w-full pl-5.5 text-[11px] text-content/40">{syncText(memory)}</p> : null}
-          </div>
-        );
-      })}
+      {inUse.map((c) => (
+        <ConnectorInUseRow
+          key={c.id}
+          c={c}
+          ownerName={ownerName}
+          departments={departments}
+          useKinds={useKinds}
+          memory={useOf(c.id, "memory")}
+          picked={choice(c)}
+          busy={busy}
+          useOf={(kind) => useOf(c.id, kind)}
+          onChangeChoice={(next) => changeChoice(c, next)}
+          onSync={(memoryId) => void run(`${c.id}:sync`, `Couldn't sync ${c.label}`, () => syncUse(memoryId))}
+          onTurnOn={(kind, next) => void turnOn(c, kind, next)}
+          onTurnOff={(kind) => turnOff(c, kind)}
+        />
+      ))}
     </div>
   );
 }

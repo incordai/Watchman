@@ -209,28 +209,39 @@
     return IMPLICIT_ROLES[tag] || null;
   }
 
+  function labelledByText(el) {
+    var by = el.getAttribute("aria-labelledby");
+    if (!by) return null;
+    var parts = [];
+    var ids = by.split(/\s+/);
+    for (var i = 0; i < ids.length; i++) {
+      var named = ids[i] ? doc.getElementById(ids[i]) : null;
+      if (named) parts.push(squash(named.textContent));
+    }
+    return parts.length ? parts.join(" ") : null;
+  }
+
+  function controlFallbackName(el) {
+    var tag = el.tagName;
+    var labelled = tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" ? labelText(el) : "";
+    if (labelled) return labelled;
+    if (tag === "INPUT" || tag === "TEXTAREA") {
+      var own = el.getAttribute("placeholder") || el.getAttribute("name") || el.getAttribute("title");
+      if (own) return squash(own);
+    }
+    return null;
+  }
+
   // The name a screen reader would give: the label attributes first, then an
   // input's own label or placeholder, then what the element shows.
   function accessibleName(el) {
     var label = el.getAttribute("aria-label");
     if (label) return squash(label);
-    var by = el.getAttribute("aria-labelledby");
-    if (by) {
-      var parts = [];
-      var ids = by.split(/\s+/);
-      for (var i = 0; i < ids.length; i++) {
-        var named = ids[i] ? doc.getElementById(ids[i]) : null;
-        if (named) parts.push(squash(named.textContent));
-      }
-      if (parts.length) return parts.join(" ");
-    }
+    var by = labelledByText(el);
+    if (by !== null) return by;
     if (el.labels && el.labels.length) return squash(el.labels[0].textContent);
-    var labelled = el.tagName === "INPUT" || el.tagName === "SELECT" || el.tagName === "TEXTAREA" ? labelText(el) : "";
-    if (labelled) return labelled;
-    if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") {
-      var own = el.getAttribute("placeholder") || el.getAttribute("name") || el.getAttribute("title");
-      if (own) return squash(own);
-    }
+    var control = controlFallbackName(el);
+    if (control !== null) return control;
     if (el.tagName === "IMG") return squash(el.getAttribute("alt") || el.getAttribute("title"));
     return squash(el.innerText || el.textContent || el.getAttribute("title"));
   }
@@ -886,110 +897,103 @@
   watchConsole();
   watchChanges();
 
-  function mount() {
-    if (!doc.documentElement) return;
-    var host = doc.createElement("watchman-browser-bar");
-    chromeHost = host;
-    var root = host.attachShadow({ mode: "closed" });
-    var sheet = new CSSStyleSheet();
-    // Watchman's own browser bar (BrowserTabView.tsx), drawn without its
-    // stylesheet, in Watchman's theme (the owner, 2026-11-17: it was dark in
-    // the light theme too). The theme arrives as the page's
-    // `prefers-color-scheme`: Watchman pins its window to the chosen theme
-    // (appearance.ts syncWindowTheme), so a change shows here at once. Dark:
-    // the panel grey the desktop shows over its glass, ink rgb(235,235,235)
-    // (appearance.ts defaults); light: the light glass's near white, ink at
-    // the light theme's content lightness (18%). Both: a hairline border, 24px
-    // icon buttons (`size-6 rounded-md`, faint ink until hovered, the
-    // selection fill when on) and a bordered address field that takes the
-    // clay accent on focus. The Watchman Whiteboard's menus copy these values
-    // (whiteboard page/index.html, `--wb-*`): change them together.
-    // Minimised (`.min`), the bar keeps only its last button, so it shrinks in
-    // place to a pill around the button that brings it back.
-    sheet.replaceSync(
-      ":host{all:initial;--panel:rgba(33,33,33,.96);--edge:rgba(235,235,235,.1);--ink:rgba(235,235,235,.95);" +
-        "--faint:rgba(235,235,235,.55);--hover:rgba(235,235,235,.1);--on:rgba(235,235,235,.14);" +
-        "--field:rgba(235,235,235,.05);--shadow:0 6px 24px rgba(0,0,0,.35)}" +
-        "@media (prefers-color-scheme:light){:host{--panel:rgba(249,249,249,.96);--edge:rgba(0,0,0,.1);" +
-        "--ink:rgba(46,46,46,.95);--faint:rgba(46,46,46,.55);--hover:rgba(46,46,46,.08);--on:rgba(46,46,46,.12);" +
-        "--field:rgba(46,46,46,.04);--shadow:0 6px 24px rgba(0,0,0,.12)}}" +
-        ".bar{position:fixed;right:12px;bottom:12px;z-index:2147483647;display:flex;align-items:center;gap:4px;" +
-        "box-sizing:border-box;height:36px;max-width:calc(100vw - 24px);padding:0 6px;border-radius:10px;" +
-        "border:1px solid var(--edge);background:var(--panel);" +
-        "box-shadow:var(--shadow);color:var(--ink);" +
-        "font:12px/1.2 system-ui,-apple-system,Segoe UI,sans-serif;-webkit-font-smoothing:antialiased}" +
-        ".bar.min{height:32px;padding:0 3px;border-radius:16px}" +
-        ".bar.min>:not(.toggle){display:none}" +
-        "button{all:unset;box-sizing:border-box;flex:none;display:grid;place-items:center;width:24px;height:24px;" +
-        "border-radius:6px;cursor:pointer;color:var(--faint)}" +
-        "button:hover{background:var(--hover);color:var(--ink)}" +
-        "button:focus-visible{outline:2px solid rgba(217,119,87,.7);outline-offset:1px}" +
-        "button.on{background:var(--on);color:var(--ink)}" +
-        ".bar.min button{border-radius:13px}" +
-        "svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}" +
-        "input{all:unset;box-sizing:border-box;width:280px;min-width:80px;flex:1 1 auto;height:24px;padding:0 8px;" +
-        "border-radius:6px;border:1px solid var(--edge);background:var(--field);" +
-        "color:var(--ink)}" +
-        "input:focus{border-color:rgba(217,119,87,.6)}" +
-        ".status{padding:0 6px;color:var(--faint);white-space:nowrap}" +
-        ".hidden{display:none}" +
-        ".overlay{position:fixed;inset:0;z-index:2147483646;cursor:crosshair}" +
-        // The element under the pointer and its name: Watchman's clay, not blue (the owner, 2026-11-17).
-        ".box{position:fixed;pointer-events:none;z-index:2147483646;border:2px solid #d97757;" +
-        "background:rgba(217,119,87,.12);border-radius:2px}" +
-        ".label{position:fixed;pointer-events:none;z-index:2147483647;padding:2px 6px;border-radius:4px;" +
-        "background:#d97757;color:#fff;font:11px/1.4 ui-monospace,monospace;white-space:nowrap}",
-    );
-    root.adoptedStyleSheets = [sheet];
+  // Watchman's own browser bar (BrowserTabView.tsx), drawn without its
+  // stylesheet, in Watchman's theme (the owner, 2026-11-17: it was dark in
+  // the light theme too). The theme arrives as the page's
+  // `prefers-color-scheme`: Watchman pins its window to the chosen theme
+  // (appearance.ts syncWindowTheme), so a change shows here at once. Dark:
+  // the panel grey the desktop shows over its glass, ink rgb(235,235,235)
+  // (appearance.ts defaults); light: the light glass's near white, ink at
+  // the light theme's content lightness (18%). Both: a hairline border, 24px
+  // icon buttons (`size-6 rounded-md`, faint ink until hovered, the
+  // selection fill when on) and a bordered address field that takes the
+  // clay accent on focus. The Watchman Whiteboard's menus copy these values
+  // (whiteboard page/index.html, `--wb-*`): change them together.
+  // Minimised (`.min`), the bar keeps only its last button, so it shrinks in
+  // place to a pill around the button that brings it back.
+  var BAR_CSS =
+    ":host{all:initial;--panel:rgba(33,33,33,.96);--edge:rgba(235,235,235,.1);--ink:rgba(235,235,235,.95);" +
+    "--faint:rgba(235,235,235,.55);--hover:rgba(235,235,235,.1);--on:rgba(235,235,235,.14);" +
+    "--field:rgba(235,235,235,.05);--shadow:0 6px 24px rgba(0,0,0,.35)}" +
+    "@media (prefers-color-scheme:light){:host{--panel:rgba(249,249,249,.96);--edge:rgba(0,0,0,.1);" +
+    "--ink:rgba(46,46,46,.95);--faint:rgba(46,46,46,.55);--hover:rgba(46,46,46,.08);--on:rgba(46,46,46,.12);" +
+    "--field:rgba(46,46,46,.04);--shadow:0 6px 24px rgba(0,0,0,.12)}}" +
+    ".bar{position:fixed;right:12px;bottom:12px;z-index:2147483647;display:flex;align-items:center;gap:4px;" +
+    "box-sizing:border-box;height:36px;max-width:calc(100vw - 24px);padding:0 6px;border-radius:10px;" +
+    "border:1px solid var(--edge);background:var(--panel);" +
+    "box-shadow:var(--shadow);color:var(--ink);" +
+    "font:12px/1.2 system-ui,-apple-system,Segoe UI,sans-serif;-webkit-font-smoothing:antialiased}" +
+    ".bar.min{height:32px;padding:0 3px;border-radius:16px}" +
+    ".bar.min>:not(.toggle){display:none}" +
+    "button{all:unset;box-sizing:border-box;flex:none;display:grid;place-items:center;width:24px;height:24px;" +
+    "border-radius:6px;cursor:pointer;color:var(--faint)}" +
+    "button:hover{background:var(--hover);color:var(--ink)}" +
+    "button:focus-visible{outline:2px solid rgba(217,119,87,.7);outline-offset:1px}" +
+    "button.on{background:var(--on);color:var(--ink)}" +
+    ".bar.min button{border-radius:13px}" +
+    "svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}" +
+    "input{all:unset;box-sizing:border-box;width:280px;min-width:80px;flex:1 1 auto;height:24px;padding:0 8px;" +
+    "border-radius:6px;border:1px solid var(--edge);background:var(--field);" +
+    "color:var(--ink)}" +
+    "input:focus{border-color:rgba(217,119,87,.6)}" +
+    ".status{padding:0 6px;color:var(--faint);white-space:nowrap}" +
+    ".hidden{display:none}" +
+    ".overlay{position:fixed;inset:0;z-index:2147483646;cursor:crosshair}" +
+    // The element under the pointer and its name: Watchman's clay, not blue (the owner, 2026-11-17).
+    ".box{position:fixed;pointer-events:none;z-index:2147483646;border:2px solid #d97757;" +
+    "background:rgba(217,119,87,.12);border-radius:2px}" +
+    ".label{position:fixed;pointer-events:none;z-index:2147483647;padding:2px 6px;border-radius:4px;" +
+    "background:#d97757;color:#fff;font:11px/1.4 ui-monospace,monospace;white-space:nowrap}";
 
-    // The icons Watchman's bar draws (lucide), as SVG paths built node by node.
-    var ICONS = {
-      back: ["m12 19-7-7 7-7", "M19 12H5"],
-      forward: ["m9 18 6-6-6-6"],
-      reload: [
-        "M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8", "M21 3v5h-5",
-        "M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16", "M8 16H3v5",
-      ],
-      pick: [
-        "M12.034 12.681a.498.498 0 0 1 .647-.647l9 3.5a.5.5 0 0 1-.033.943l-3.444 1.068a1 1 0 0 0-.66.66l-1.067 3.443a.5.5 0 0 1-.943.033z",
-        "M5 3a2 2 0 0 0-2 2", "M19 3a2 2 0 0 1 2 2", "M5 21a2 2 0 0 1-2-2", "M9 3h1", "M9 21h2",
-        "M14 3h1", "M3 9v1", "M21 9v2", "M3 14v1",
-      ],
-      minimise: ["M5 12h14"],
-      restore: ["M15 3h6v6", "M9 21H3v-6", "M21 3l-7 7", "M3 21l7-7"],
-    };
-    var SVG = "http://www.w3.org/2000/svg";
+  // The icons Watchman's bar draws (lucide), as SVG paths built node by node.
+  var ICONS = {
+    back: ["m12 19-7-7 7-7", "M19 12H5"],
+    forward: ["m9 18 6-6-6-6"],
+    reload: [
+      "M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8", "M21 3v5h-5",
+      "M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16", "M8 16H3v5",
+    ],
+    pick: [
+      "M12.034 12.681a.498.498 0 0 1 .647-.647l9 3.5a.5.5 0 0 1-.033.943l-3.444 1.068a1 1 0 0 0-.66.66l-1.067 3.443a.5.5 0 0 1-.943.033z",
+      "M5 3a2 2 0 0 0-2 2", "M19 3a2 2 0 0 1 2 2", "M5 21a2 2 0 0 1-2-2", "M9 3h1", "M9 21h2",
+      "M14 3h1", "M3 9v1", "M21 9v2", "M3 14v1",
+    ],
+    minimise: ["M5 12h14"],
+    restore: ["M15 3h6v6", "M9 21H3v-6", "M21 3l-7 7", "M3 21l7-7"],
+  };
+  var SVG_NS = "http://www.w3.org/2000/svg";
 
-    function setIcon(b, name) {
-      var svg = doc.createElementNS(SVG, "svg");
-      svg.setAttribute("viewBox", "0 0 24 24");
-      svg.setAttribute("aria-hidden", "true");
-      var paths = ICONS[name];
-      for (var i = 0; i < paths.length; i++) {
-        var path = doc.createElementNS(SVG, "path");
-        path.setAttribute("d", paths[i]);
-        svg.appendChild(path);
-      }
-      b.replaceChildren(svg);
+  function setIcon(b, name) {
+    var svg = doc.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    var paths = ICONS[name];
+    for (var i = 0; i < paths.length; i++) {
+      var path = doc.createElementNS(SVG_NS, "path");
+      path.setAttribute("d", paths[i]);
+      svg.appendChild(path);
     }
+    b.replaceChildren(svg);
+  }
 
-    function setLabel(b, text) {
-      b.title = text;
-      b.setAttribute("aria-label", text);
-    }
+  function setLabel(b, text) {
+    b.title = text;
+    b.setAttribute("aria-label", text);
+  }
 
-    function button(icon, title, onClick) {
-      var b = doc.createElement("button");
-      b.type = "button";
-      setIcon(b, icon);
-      setLabel(b, title);
-      b.addEventListener("click", function (event) {
-        if (!event.isTrusted) return;
-        onClick(event);
-      });
-      return b;
-    }
+  function barButton(icon, title, onClick) {
+    var b = doc.createElement("button");
+    b.type = "button";
+    setIcon(b, icon);
+    setLabel(b, title);
+    b.addEventListener("click", function (event) {
+      if (!event.isTrusted) return;
+      onClick(event);
+    });
+    return b;
+  }
 
+  function buildBarUi(root, onPickClick, onToggleClick) {
     var bar = doc.createElement("div");
     bar.className = "bar";
     var address = doc.createElement("input");
@@ -1003,25 +1007,25 @@
     });
     var status = doc.createElement("span");
     status.className = "status hidden";
-    var pick = button("pick", "Pick element: click one to send it to Watchman's chat (Esc cancels)", function () {
-      picking ? stop() : start();
-    });
+    var pick = barButton(
+      "pick",
+      "Pick element: click one to send it to Watchman's chat (Esc cancels)",
+      onPickClick,
+    );
     // One button minimises and restores. In the window it stays where it is,
     // the bar shrinking around it; in a tab the picker leaves the page and its
     // icon in the tab's bar is the way back.
-    var MINIMISE_LABEL = SHOW_BAR
+    var minimiseLabel = SHOW_BAR
       ? "Minimise the bar"
       : "Minimise the picker (its icon in the browser bar brings it back)";
-    var toggle = button("minimise", MINIMISE_LABEL, function () {
-      minimised ? show() : minimise();
-    });
+    var toggle = barButton("minimise", minimiseLabel, onToggleClick);
     toggle.classList.add("toggle");
     // A tab has Watchman's own address bar, so its picker is only the picker.
     if (SHOW_BAR) {
       bar.append(
-        button("back", "Back", function () { history.back(); }),
-        button("forward", "Forward", function () { history.forward(); }),
-        button("reload", "Reload", function () { location.reload(); }),
+        barButton("back", "Back", function () { history.back(); }),
+        barButton("forward", "Forward", function () { history.forward(); }),
+        barButton("reload", "Reload", function () { location.reload(); }),
         address,
       );
     }
@@ -1029,78 +1033,77 @@
 
     var overlay = doc.createElement("div");
     overlay.className = "overlay hidden";
-    var box = doc.createElement("div");
-    box.className = "box hidden";
-    var label = doc.createElement("div");
-    label.className = "label hidden";
-    root.append(overlay, box, label, bar);
+    var boxEl = doc.createElement("div");
+    boxEl.className = "box hidden";
+    var labelEl = doc.createElement("div");
+    labelEl.className = "label hidden";
+    root.append(overlay, boxEl, labelEl, bar);
 
+    return {
+      bar: bar,
+      address: address,
+      status: status,
+      pick: pick,
+      toggle: toggle,
+      overlay: overlay,
+      box: boxEl,
+      label: labelEl,
+      minimiseLabel: minimiseLabel,
+    };
+  }
+
+  function elementUnderOverlay(host, overlay, x, y) {
+    overlay.style.pointerEvents = "none";
+    var el = elementFromPoint(x, y);
+    overlay.style.pointerEvents = "";
+    return el && el !== host && el.nodeType === 1 ? el : null;
+  }
+
+  function outlineElement(ui, el) {
+    if (!el) {
+      ui.box.classList.add("hidden");
+      ui.label.classList.add("hidden");
+      return;
+    }
+    var r = el.getBoundingClientRect();
+    ui.box.style.left = r.left + "px";
+    ui.box.style.top = r.top + "px";
+    ui.box.style.width = r.width + "px";
+    ui.box.style.height = r.height + "px";
+    ui.box.classList.remove("hidden");
+    ui.label.textContent = describe(el) + "  " + Math.round(r.width) + "×" + Math.round(r.height);
+    ui.label.style.left = Math.max(0, r.left) + "px";
+    ui.label.style.top = (r.top > 22 ? r.top - 22 : r.bottom + 4) + "px";
+    ui.label.classList.remove("hidden");
+  }
+
+  function createPickerController(host, ui) {
     var picking = false;
     var minimised = false;
-
-    function minimise() {
-      stop();
-      minimised = true;
-      if (SHOW_BAR) {
-        bar.classList.add("min");
-        setIcon(toggle, "restore");
-        setLabel(toggle, "Show the bar and the element picker");
-      } else {
-        bar.classList.add("hidden");
-      }
-    }
-
-    function show() {
-      minimised = false;
-      bar.classList.remove("min", "hidden");
-      setIcon(toggle, "minimise");
-      setLabel(toggle, MINIMISE_LABEL);
-    }
     var hovered = null;
     var statusTimer = 0;
 
     function say(text) {
       clearTimeout(statusTimer);
-      status.textContent = text;
-      status.classList.remove("hidden");
-      statusTimer = setTimeout(function () { status.classList.add("hidden"); }, 2500);
-    }
-
-    function target(x, y) {
-      overlay.style.pointerEvents = "none";
-      var el = elementFromPoint(x, y);
-      overlay.style.pointerEvents = "";
-      return el && el !== host && el.nodeType === 1 ? el : null;
+      ui.status.textContent = text;
+      ui.status.classList.remove("hidden");
+      statusTimer = setTimeout(function () { ui.status.classList.add("hidden"); }, 2500);
     }
 
     function outline(el) {
       hovered = el;
-      if (!el) {
-        box.classList.add("hidden");
-        label.classList.add("hidden");
-        return;
-      }
-      var r = el.getBoundingClientRect();
-      box.style.left = r.left + "px";
-      box.style.top = r.top + "px";
-      box.style.width = r.width + "px";
-      box.style.height = r.height + "px";
-      box.classList.remove("hidden");
-      label.textContent = describe(el) + "  " + Math.round(r.width) + "×" + Math.round(r.height);
-      label.style.left = Math.max(0, r.left) + "px";
-      label.style.top = (r.top > 22 ? r.top - 22 : r.bottom + 4) + "px";
-      label.classList.remove("hidden");
+      outlineElement(ui, el);
     }
 
     function onMove(event) {
-      outline(target(event.clientX, event.clientY));
+      outline(elementUnderOverlay(host, ui.overlay, event.clientX, event.clientY));
     }
 
     function onClick(event) {
       event.preventDefault();
       event.stopPropagation();
       if (!event.isTrusted) return;
-      var el = target(event.clientX, event.clientY) || hovered;
+      var el = elementUnderOverlay(host, ui.overlay, event.clientX, event.clientY) || hovered;
       stop();
       if (!el) return;
       var json = stringify(capture(el));
@@ -1110,34 +1113,54 @@
     }
 
     function onKey(event) {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        stop();
-      }
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      stop();
     }
 
     function start() {
       picking = true;
-      pick.classList.add("on");
-      overlay.classList.remove("hidden");
-      overlay.addEventListener("mousemove", onMove);
-      overlay.addEventListener("click", onClick, true);
+      ui.pick.classList.add("on");
+      ui.overlay.classList.remove("hidden");
+      ui.overlay.addEventListener("mousemove", onMove);
+      ui.overlay.addEventListener("click", onClick, true);
       window.addEventListener("keydown", onKey, true);
       say("Click an element · Esc cancels");
     }
 
     function stop() {
       picking = false;
-      pick.classList.remove("on");
-      overlay.classList.add("hidden");
-      overlay.removeEventListener("mousemove", onMove);
-      overlay.removeEventListener("click", onClick, true);
+      ui.pick.classList.remove("on");
+      ui.overlay.classList.add("hidden");
+      ui.overlay.removeEventListener("mousemove", onMove);
+      ui.overlay.removeEventListener("click", onClick, true);
       window.removeEventListener("keydown", onKey, true);
       outline(null);
     }
 
-    picker = {
+    function minimise() {
+      stop();
+      minimised = true;
+      if (SHOW_BAR) {
+        ui.bar.classList.add("min");
+        setIcon(ui.toggle, "restore");
+        setLabel(ui.toggle, "Show the bar and the element picker");
+      } else {
+        ui.bar.classList.add("hidden");
+      }
+    }
+
+    function show() {
+      minimised = false;
+      ui.bar.classList.remove("min", "hidden");
+      setIcon(ui.toggle, "minimise");
+      setLabel(ui.toggle, ui.minimiseLabel);
+    }
+
+    return {
+      togglePick: function () { picking ? stop() : start(); },
+      toggleMinimise: function () { minimised ? show() : minimise(); },
       pick: function () {
         if (picking) return stop();
         show();
@@ -1149,11 +1172,35 @@
         return (minimised ? "minimised" : "open") + (picking ? " picking" : "");
       },
     };
+  }
+
+  function mount() {
+    if (!doc.documentElement) return;
+    var host = doc.createElement("watchman-browser-bar");
+    chromeHost = host;
+    var root = host.attachShadow({ mode: "closed" });
+    var sheet = new CSSStyleSheet();
+    sheet.replaceSync(BAR_CSS);
+    root.adoptedStyleSheets = [sheet];
+
+    var ctrl;
+    var ui = buildBarUi(
+      root,
+      function () { ctrl.togglePick(); },
+      function () { ctrl.toggleMinimise(); },
+    );
+    ctrl = createPickerController(host, ui);
+    picker = {
+      pick: ctrl.pick,
+      show: ctrl.show,
+      minimise: ctrl.minimise,
+      state: ctrl.state,
+    };
     // The tests reach the closed shadow root through this; a page never can.
     if (test) test.root = root;
     doc.documentElement.appendChild(host);
-    window.addEventListener("popstate", function () { address.value = location.href; });
-    window.addEventListener("hashchange", function () { address.value = location.href; });
+    window.addEventListener("popstate", function () { ui.address.value = location.href; });
+    window.addEventListener("hashchange", function () { ui.address.value = location.href; });
   }
 
   // The same rules as `normalize_url` in browser.rs: localhost, a dotless

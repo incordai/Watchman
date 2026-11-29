@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { describe, expect, it } from "vitest";
-import { engineNotice } from "./engineNotices";
+import { engineNotice, engineNoticeCleared } from "./engineNotices";
 
 describe("engine notices shown as toasts", () => {
   // The live test, 2026-11-18: a new project's auditor and proxy were added off and nothing said so.
@@ -60,6 +60,17 @@ describe("engine notices shown as toasts", () => {
     const later = engineNotice({ kind: "local_model_fallback", id: 90, key: "local-model:this-machine", count: 4 });
     expect(later!.id).toBe(first!.id);
     expect(later!.count).toBe(4);
+  });
+
+  it("ignores cleared or already-seen notices and reports the retired toast id when cleared", () => {
+    const cleared = { kind: "job_failure", id: 14, key: "job:titles", cleared: true };
+    expect(engineNotice(cleared)).toBeNull();
+    expect(engineNoticeCleared(cleared)).toBe("job-failure:job:titles");
+    expect(engineNoticeCleared({ kind: "job_failure", id: 14, cleared: true })).toBe("job-failure:14");
+    expect(engineNotice({ kind: "job_failure", id: 14, key: "job:titles", seen: true })).toBeNull();
+    expect(engineNoticeCleared({ kind: "job_failure", id: 14, key: "job:titles", seen: true })).toBeNull();
+    expect(engineNoticeCleared({ kind: "job_failure", id: 14, key: "job:titles" })).toBeNull();
+    expect(engineNoticeCleared({ kind: "model_failover", id: 14, cleared: true })).toBeNull();
   });
 
   it("shows no other kind here", () => {

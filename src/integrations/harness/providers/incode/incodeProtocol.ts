@@ -184,6 +184,50 @@ export function readIncodeConfigOptions(raw: unknown): IncodeConfigOption[] {
  * the role picker. The agent incode opened on comes first, since setHarnessModels defaults a generic catalog to its
  * first entry. Called by `incodeCatalog.ts`.
  */
+function modelsForIncodeChoice(
+  choice: IncodeConfigOption["values"][number],
+  pins: boolean,
+  cliModels: (harness: HarnessId) => CliModel[],
+  apiModels: (agent: string) => CliModel[],
+  settings: ReturnType<typeof incodeSettings>["routed"],
+  pinnedSettings: ReturnType<typeof incodeSettings>["pinned"],
+): AgentModel[] {
+  const harness = INCODE_AGENT_HARNESS[choice.value];
+  const own = !pins ? [] : harness ? cliModels(harness) : apiModels(choice.value);
+  const heading = harness ? HARNESS_TITLE[harness] : choice.group ? shortHeading(choice.group) : undefined;
+  const provider = heading ? { id: `incode-group:${heading.toLowerCase()}`, name: heading } : undefined;
+  if (own.length === 0) {
+    return [
+      {
+        id: `incode:${choice.value}`,
+        harness: "incode",
+        name: choice.label,
+        nativeId: choice.value,
+        ...(provider ? { provider } : {}),
+        ...(settings.length > 0 ? { settings } : {}),
+      },
+    ];
+  }
+  const launched = new Set<string>();
+  const built: AgentModel[] = [];
+  for (const model of own) {
+    if (!model.launchId || launched.has(model.launchId)) continue;
+    launched.add(model.launchId);
+    const nativeId = `${choice.value}${AGENT_MODEL_SEPARATOR}${model.launchId}`;
+    const under = model.group ? { id: `incode-group:${model.group.toLowerCase()}`, name: model.group } : provider;
+    built.push({
+      id: `incode:${nativeId}`,
+      harness: "incode",
+      name: model.name,
+      nativeId,
+      ...(under ? { provider: under } : {}),
+      ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
+      ...(pinnedSettings.length > 0 ? { settings: pinnedSettings } : {}),
+    });
+  }
+  return built;
+}
+
 export function modelsFromIncodeSession(
   result: unknown,
   cliModels: (harness: HarnessId) => CliModel[] = () => [],
@@ -200,48 +244,14 @@ export function modelsFromIncodeSession(
   for (const choice of agent.values) {
     if (seen.has(choice.value)) continue;
     seen.add(choice.value);
-    const harness = INCODE_AGENT_HARNESS[choice.value];
-    // A CLI agent's models are its CLI's list; an API agent's are its service's own list as the engine read it (the
-    // owner, 2026-11-27: the picker showed one line per API, and every model of the service must be there).
-    const own = !pins ? [] : harness ? cliModels(harness) : apiModels(choice.value);
-    // The heading by its main name only (the owner, 2026-11-27: "no long names"): a CLI agent under Watchman's own name
-    // for it ("Claude"), an API one under incode's heading without "API" ("Z.ai", "Manthan"); none for the rest.
-    const heading = harness ? HARNESS_TITLE[harness] : choice.group ? shortHeading(choice.group) : undefined;
-    const provider = heading ? { id: `incode-group:${heading.toLowerCase()}`, name: heading } : undefined;
-    if (own.length === 0) {
-      models.push({
-        id: `incode:${choice.value}`,
-        harness: "incode",
-        name: choice.label,
-        nativeId: choice.value,
-        ...(provider ? { provider } : {}),
-        ...(settings.length > 0 ? { settings } : {}),
-      });
-      continue;
-    }
-    const launched = new Set<string>();
-    for (const model of own) {
-      if (!model.launchId || launched.has(model.launchId)) continue;
-      launched.add(model.launchId);
-      const nativeId = `${choice.value}${AGENT_MODEL_SEPARATOR}${model.launchId}`;
-      // A model listed apart (an API service's free ones) under its own heading, the rest under the agent's.
-      const under = model.group ? { id: `incode-group:${model.group.toLowerCase()}`, name: model.group } : provider;
-      models.push({
-        id: `incode:${nativeId}`,
-        harness: "incode",
-        // Under its heading, the model's own name is enough: "Opus 5.5" under "Claude Code CLI".
-        name: model.name,
-        nativeId,
-        ...(under ? { provider: under } : {}),
-        ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
-        ...(pinnedSettings.length > 0 ? { settings: pinnedSettings } : {}),
-      });
-    }
+    models.push(...modelsForIncodeChoice(choice, pins, cliModels, apiModels, settings, pinnedSettings));
   }
-  const index = models.findIndex((m) => m.nativeId !== undefined && incodeAgentAndModel(m.nativeId).agent === agent.currentValue);
+  const isOpening = (m: AgentModel) =>
+    m.nativeId !== undefined && incodeAgentAndModel(m.nativeId).agent === agent.currentValue;
+  const index = models.findIndex(isOpening);
   if (index > 0) {
     // Every entry of the opening agent moves to the front together, in its own order.
-    const opening = models.filter((m) => m.nativeId !== undefined && incodeAgentAndModel(m.nativeId).agent === agent.currentValue);
+    const opening = models.filter(isOpening);
     const rest = models.filter((m) => !opening.includes(m));
     return [...opening, ...rest];
   }

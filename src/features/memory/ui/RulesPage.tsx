@@ -56,18 +56,9 @@ function deliverySentence(always: boolean, actions: string[]): string {
   return "Sent whenever it is relevant to the task.";
 }
 
-/**
- * The working rules delivered to every agent at the start of each session and
- * turn. Each is sent always, when a pinned action is attempted, or when it is
- * relevant to the task.
- */
-export function RulesPage({ header }: { header?: ReactNode }) {
+function useRulesData() {
   const [rules, setRules] = useState<RuleItem[] | null>(null);
   const [failed, setFailed] = useState(false);
-  const [query, setQuery] = useState("");
-  const [adding, setAdding] = useState(false);
-  const [viewId, setViewId] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(
     () =>
@@ -79,20 +70,31 @@ export function RulesPage({ header }: { header?: ReactNode }) {
         })
         .catch((reason: unknown) => {
           setFailed(true);
-          reportError(
-            "memory:rules",
-            "Couldn't read the rules",
-            {
-              say: "The rules could not be loaded. Check that Incord is running, then try again.",
-              details: `Watchman reads them from Incord at ${MEMORY_ENGINE_ORIGIN} — is Incord running? (${reasonText(reason)})`,
-            },
-          );
+          reportError("memory:rules", "Couldn't read the rules", {
+            say: "The rules could not be loaded. Check that Incord is running, then try again.",
+            details: `Watchman reads them from Incord at ${MEMORY_ENGINE_ORIGIN} — is Incord running? (${reasonText(reason)})`,
+          });
         }),
     [],
   );
   useEffect(() => {
     void load();
   }, [load]);
+
+  return { rules, failed, load };
+}
+
+/**
+ * The working rules delivered to every agent at the start of each session and
+ * turn. Each is sent always, when a pinned action is attempted, or when it is
+ * relevant to the task.
+ */
+export function RulesPage({ header }: { header?: ReactNode }) {
+  const { rules, failed, load } = useRulesData();
+  const [query, setQuery] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [viewId, setViewId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const all = rules ?? [];
   const filtered = useMemo(() => {
@@ -166,72 +168,82 @@ export function RulesPage({ header }: { header?: ReactNode }) {
         </p>
       ) : null}
 
-      {failed && !rules ? (
-        <p className="text-[12px] text-content/45">Not available</p>
-      ) : !rules ? (
-        <p className="text-[12px] text-content/45">Loading rules…</p>
-      ) : (
-        <div className={LIST_FRAME}>
-          {filtered.length === 0 ? (
-            <p className="px-3 py-3 text-[12px] text-content/45">
-              {all.length === 0 ? "No rules yet. Add rule creates one." : "No matching rules"}
-            </p>
-          ) : (
-            filtered.map((rule) => {
-              const { badge, title } = ruleHeading(rule.text);
-              const { actions } = parseRuleTags(rule.text);
-              const body = ruleBody(rule.text);
-              return (
-                <div
-                  key={rule.id}
-                  className={`${LIST_ROW} ${viewId === rule.id ? "bg-content/5" : ""}`}
-                >
-                  <div className="flex items-center gap-2">
-                    <span className="w-6 shrink-0 text-right text-[11px] text-content/40 tabular-nums">
-                      {badge}
-                    </span>
-                    <button
-                      type="button"
-                      title="View rule"
-                      aria-expanded={viewId === rule.id}
-                      onClick={() => setViewId(rule.id)}
-                      className="mr-auto min-w-0 truncate rounded text-left text-[12px] text-content hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                    >
-                      {title || "rule"}
-                    </button>
-                    {deliveryBadge(rule.text)}
-                  </div>
-                  <p className="mt-0.5 truncate pl-8 text-[12px] text-content/55" title={body}>
-                    {body}
-                  </p>
-                  <div className="mt-0.5 flex items-center gap-1 pl-8">
-                    <p className="min-w-0 flex-1 truncate text-[11px] text-content/35">
-                      {actions.length ? `On: ${actions.map(actionLabel).join(", ")}` : " "}
-                    </p>
-                    <button
-                      type="button"
-                      aria-label={`View rule ${badge}`}
-                      title="View rule"
-                      onClick={() => setViewId(rule.id)}
-                      className="grid size-5 shrink-0 place-items-center rounded text-content/40 hover:bg-content/10 hover:text-content"
-                    >
-                      <Eye className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
-      )}
-
+      <RulesListSection rules={rules} failed={failed} allCount={all.length} filtered={filtered} viewId={viewId} onView={setViewId} />
       {rules ? <RuleTester total={all.length} /> : null}
 
       <p className="pt-3 text-[12px] text-content/40">
-        Rules live in the Incord engine and every agent's hooks read them live, so a saved
-        change applies on the next turn, with no restart.
+        Rules live in the Incord engine and every agent's hooks read them live, so a saved change applies on the next
+        turn, with no restart.
       </p>
     </ListPageFrame>
+  );
+}
+
+function RulesListSection({
+  rules,
+  failed,
+  allCount,
+  filtered,
+  viewId,
+  onView,
+}: {
+  rules: RuleItem[] | null;
+  failed: boolean;
+  allCount: number;
+  filtered: RuleItem[];
+  viewId: string | null;
+  onView: (id: string) => void;
+}) {
+  if (failed && !rules) return <p className="text-[12px] text-content/45">Not available</p>;
+  if (!rules) return <p className="text-[12px] text-content/45">Loading rules…</p>;
+  return (
+    <div className={LIST_FRAME}>
+      {filtered.length === 0 ? (
+        <p className="px-3 py-3 text-[12px] text-content/45">
+          {allCount === 0 ? "No rules yet. Add rule creates one." : "No matching rules"}
+        </p>
+      ) : (
+        filtered.map((rule) => {
+          const { badge, title } = ruleHeading(rule.text);
+          const { actions } = parseRuleTags(rule.text);
+          const body = ruleBody(rule.text);
+          return (
+            <div key={rule.id} className={`${LIST_ROW} ${viewId === rule.id ? "bg-content/5" : ""}`}>
+              <div className="flex items-center gap-2">
+                <span className="w-6 shrink-0 text-right text-[11px] text-content/40 tabular-nums">{badge}</span>
+                <button
+                  type="button"
+                  title="View rule"
+                  aria-expanded={viewId === rule.id}
+                  onClick={() => onView(rule.id)}
+                  className="mr-auto min-w-0 truncate rounded text-left text-[12px] text-content hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                >
+                  {title || "rule"}
+                </button>
+                {deliveryBadge(rule.text)}
+              </div>
+              <p className="mt-0.5 truncate pl-8 text-[12px] text-content/55" title={body}>
+                {body}
+              </p>
+              <div className="mt-0.5 flex items-center gap-1 pl-8">
+                <p className="min-w-0 flex-1 truncate text-[11px] text-content/35">
+                  {actions.length ? `On: ${actions.map(actionLabel).join(", ")}` : " "}
+                </p>
+                <button
+                  type="button"
+                  aria-label={`View rule ${badge}`}
+                  title="View rule"
+                  onClick={() => onView(rule.id)}
+                  className="grid size-5 shrink-0 place-items-center rounded text-content/40 hover:bg-content/10 hover:text-content"
+                >
+                  <Eye className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          );
+        })
+      )}
+    </div>
   );
 }
 
@@ -284,13 +296,7 @@ function RulePanel({
           <span className="mr-1.5 text-content/40 tabular-nums">{badge}</span>
           {title || "rule"}
         </h2>
-        <button
-          type="button"
-          aria-label="Close rule view"
-          title="Close (Escape)"
-          onClick={onClose}
-          className={ICON_BUTTON}
-        >
+        <button type="button" aria-label="Close rule view" title="Close (Escape)" onClick={onClose} className={ICON_BUTTON}>
           <X className="size-3.5" strokeWidth={1.75} />
         </button>
       </header>
@@ -308,36 +314,116 @@ function RulePanel({
           />
         </div>
       ) : (
-        <>
-          <div className="shrink-0 space-y-2 border-b border-stroke px-4 pt-1 pb-3">
-            <div className="flex items-center gap-2">
-              {deliveryBadge(rule.text)}
-              <span className="text-[12px] text-content/50">
-                {deliverySentence(always, actions)}
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <button type="button" className={TOOLBAR_BUTTON} onClick={() => setEditing(true)}>
-                Edit
-              </button>
-              <button
-                type="button"
-                className={`${TOOLBAR_BUTTON} text-red-400 hover:text-red-300`}
-                disabled={busy}
-                onClick={() => void remove()}
-              >
-                Remove
-              </button>
-            </div>
-          </div>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-none px-4 py-4">
-            <p className="select-text whitespace-pre-wrap break-words text-[13px] leading-relaxed text-content/85">
-              {ruleBody(rule.text)}
-            </p>
-          </div>
-        </>
+        <RulePanelReadView
+          rule={rule}
+          always={always}
+          actions={actions}
+          busy={busy}
+          onEdit={() => setEditing(true)}
+          onRemove={() => void remove()}
+        />
       )}
     </aside>
+  );
+}
+
+function RulePanelReadView({
+  rule,
+  always,
+  actions,
+  busy,
+  onEdit,
+  onRemove,
+}: {
+  rule: RuleItem;
+  always: boolean;
+  actions: string[];
+  busy: boolean;
+  onEdit: () => void;
+  onRemove: () => void;
+}) {
+  return (
+    <>
+      <div className="shrink-0 space-y-2 border-b border-stroke px-4 pt-1 pb-3">
+        <div className="flex items-center gap-2">
+          {deliveryBadge(rule.text)}
+          <span className="text-[12px] text-content/50">{deliverySentence(always, actions)}</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <button type="button" className={TOOLBAR_BUTTON} onClick={onEdit}>
+            Edit
+          </button>
+          <button
+            type="button"
+            className={`${TOOLBAR_BUTTON} text-red-400 hover:text-red-300`}
+            disabled={busy}
+            onClick={onRemove}
+          >
+            Remove
+          </button>
+        </div>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-none px-4 py-4">
+        <p className="select-text whitespace-pre-wrap break-words text-[13px] leading-relaxed text-content/85">
+          {ruleBody(rule.text)}
+        </p>
+      </div>
+    </>
+  );
+}
+
+function RuleTriggerPicker({
+  always,
+  actions,
+  onAlwaysChange,
+  onToggleAction,
+}: {
+  always: boolean;
+  actions: string[];
+  onAlwaysChange: (next: boolean) => void;
+  onToggleAction: (key: string) => void;
+}) {
+  const hint = always
+    ? "Sent on every turn and with every action."
+    : actions.length
+      ? "Sent when a selected action is attempted, and whenever it is relevant to the task."
+      : "Sent whenever it is relevant to the task. Pick actions to also pin it to specific operations.";
+  return (
+    <div>
+      <div className="mb-1 flex items-center gap-2">
+        <span className="text-[12px] text-content">When does this apply?</span>
+        <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-[12px] text-content/70">
+          <input
+            type="checkbox"
+            checked={always}
+            onChange={(event) => onAlwaysChange(event.target.checked)}
+            className="accent-accent"
+          />
+          Always
+        </label>
+      </div>
+      <p className="mb-2 text-[11.5px] text-content/45">{hint}</p>
+      <div className="flex flex-wrap gap-1.5">
+        {RULE_ACTIONS.map((action) => {
+          const on = actions.includes(action.key);
+          return (
+            <button
+              key={action.key}
+              type="button"
+              aria-pressed={on}
+              onClick={() => onToggleAction(action.key)}
+              className={`rounded-full px-2 py-0.5 text-[11px] ${
+                on
+                  ? "primary-action font-medium"
+                  : "bg-content/10 text-content/60 hover:bg-content/15 hover:text-content"
+              }`}
+            >
+              {action.label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
@@ -392,47 +478,12 @@ function RuleForm({
         placeholder="e.g. GLOBAL RULE 22 — Always write a test for every bug fix before closing it."
         className="min-h-[150px] w-full resize-y rounded-md border border-content/10 bg-transparent px-2.5 py-2 text-[12.5px] leading-relaxed text-content outline-none select-text placeholder:text-content/35 focus:border-content/20"
       />
-      <div>
-        <div className="mb-1 flex items-center gap-2">
-          <span className="text-[12px] text-content">When does this apply?</span>
-          <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-[12px] text-content/70">
-            <input
-              type="checkbox"
-              checked={always}
-              onChange={(event) => setAlways(event.target.checked)}
-              className="accent-accent"
-            />
-            Always
-          </label>
-        </div>
-        <p className="mb-2 text-[11.5px] text-content/45">
-          {always
-            ? "Sent on every turn and with every action."
-            : actions.length
-              ? "Sent when a selected action is attempted, and whenever it is relevant to the task."
-              : "Sent whenever it is relevant to the task. Pick actions to also pin it to specific operations."}
-        </p>
-        <div className="flex flex-wrap gap-1.5">
-          {RULE_ACTIONS.map((action) => {
-            const on = actions.includes(action.key);
-            return (
-              <button
-                key={action.key}
-                type="button"
-                aria-pressed={on}
-                onClick={() => toggleAction(action.key)}
-                className={`rounded-full px-2 py-0.5 text-[11px] ${
-                  on
-                    ? "primary-action font-medium"
-                    : "bg-content/10 text-content/60 hover:bg-content/15 hover:text-content"
-                }`}
-              >
-                {action.label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      <RuleTriggerPicker
+        always={always}
+        actions={actions}
+        onAlwaysChange={setAlways}
+        onToggleAction={toggleAction}
+      />
       <div className="flex items-center gap-2">
         <div className="ml-auto flex gap-2">
           <button type="button" className={TOOLBAR_BUTTON} onClick={onCancel}>

@@ -41,29 +41,12 @@ interface PeersFailure {
   p2pOff: boolean;
 }
 
-/**
- * Network: the team's machines, and how they reach each other. Ported from the
- * Incord dashboard's `Network.tsx`: the same roster (`/v1/memory/p2p/teams/
- * {id}/peers`), polled every ten seconds and refreshed the moment the engine
- * announces a change on its `teams` stream.
- *
- * Unlike the dashboard, a failure is said as one: an unreachable engine is not
- * drawn as "not in a team", and a failed roster read is not drawn as "device
- * sync is off" unless the engine says that is the reason.
- */
-export function NetworkPage() {
+function useNetworkData() {
   const [teams, setTeams] = useState<Team[] | null>(null);
   const [teamsFailed, setTeamsFailed] = useState(false);
   const [teamId, setTeamId] = useState(rememberedTeam);
   const [roster, setRoster] = useState<TeamPeers | null>(null);
   const [failure, setFailure] = useState<PeersFailure | null>(null);
-  const [mode, setModeState] = useState<MapMode>(rememberedMode);
-  const lockOverscroll = useLockOverscroll<HTMLDivElement>();
-
-  const setMode = (next: MapMode) => {
-    rememberedMode = next;
-    setModeState(next);
-  };
 
   const loadTeams = useCallback(() => {
     fetchTeams()
@@ -75,20 +58,15 @@ export function NetworkPage() {
       })
       .catch((reason: unknown) => {
         setTeamsFailed(true);
-        reportError(
-          "network:teams",
-          "Couldn't read your teams",
-          {
-            say: "Your teams could not be loaded. Check that Incord is running, then try again.",
-            details: `Watchman reads the team roster from Incord at ${MEMORY_ENGINE_ORIGIN} — is Incord running? (${errorText(reason)})`,
-          },
-        );
+        reportError("network:teams", "Couldn't read your teams", {
+          say: "Your teams could not be loaded. Check that Incord is running, then try again.",
+          details: `Watchman reads the team roster from Incord at ${MEMORY_ENGINE_ORIGIN} — is Incord running? (${errorText(reason)})`,
+        });
       });
   }, []);
 
   useEffect(loadTeams, [loadTeams]);
 
-  // The team whose roster is on screen; a response for another team is dropped.
   const shown = useRef("");
   const loadRoster = useCallback((id: string) => {
     if (!id) return;
@@ -104,7 +82,6 @@ export function NetworkPage() {
         const message = errorText(reason);
         const status = reason instanceof TeamError ? reason.status : 0;
         const p2pOff = p2pDisabled(status, message);
-        // The last good roster stays on screen; the failure is said in a card.
         setFailure({ p2pOff });
         reportError(
           "network:peers",
@@ -129,9 +106,6 @@ export function NetworkPage() {
     setRoster(null);
     setFailure(null);
     loadRoster(teamId);
-    // Liveness is the point: a teammate who came online twenty seconds ago
-    // should not still be drawn dark. The stream below is the fast path; this
-    // poll is the floor for when it is down.
     const timer = window.setInterval(() => loadRoster(teamId), POLL_MS);
     return () => window.clearInterval(timer);
   }, [teamId, loadRoster]);
@@ -144,6 +118,65 @@ export function NetworkPage() {
       }),
     [loadTeams, loadRoster],
   );
+
+  return { teams, teamsFailed, teamId, setTeamId, roster, failure };
+}
+
+function renderNetworkNotice(params: {
+  teams: Team[] | null;
+  teamsFailed: boolean;
+  roster: TeamPeers | null;
+  failure: PeersFailure | null;
+  self: TeamPeers["self"] | null;
+}): ReactNode {
+  if (!params.teams) {
+    return params.teamsFailed ? <Unavailable>Not available</Unavailable> : <Loading>Reading the roster…</Loading>;
+  }
+  if (params.teams.length === 0) {
+    return (
+      <Notice title="You're not in a team yet">
+        There are no machines to pin. Create or join one in{" "}
+        <b className="font-medium text-content/75">Settings › Team</b> — this fills in as members bind the team and come
+        online.
+      </Notice>
+    );
+  }
+  if (!params.roster) {
+    return params.failure ? (
+      <Unavailable>{params.failure.p2pOff ? "Device sync is off on this machine" : "Not available"}</Unavailable>
+    ) : (
+      <Loading>Reading the team's machines…</Loading>
+    );
+  }
+  if (!params.self) {
+    return (
+      <Notice title="This machine isn't in the roster">
+        The engine didn't say which machine this is, so there is nothing to centre the map on.
+      </Notice>
+    );
+  }
+  return null;
+}
+
+/**
+ * Network: the team's machines, and how they reach each other. Ported from the
+ * Incord dashboard's `Network.tsx`: the same roster (`/v1/memory/p2p/teams/
+ * {id}/peers`), polled every ten seconds and refreshed the moment the engine
+ * announces a change on its `teams` stream.
+ *
+ * Unlike the dashboard, a failure is said as one: an unreachable engine is not
+ * drawn as "not in a team", and a failed roster read is not drawn as "device
+ * sync is off" unless the engine says that is the reason.
+ */
+export function NetworkPage() {
+  const { teams, teamsFailed, teamId, setTeamId, roster, failure } = useNetworkData();
+  const [mode, setModeState] = useState<MapMode>(rememberedMode);
+  const lockOverscroll = useLockOverscroll<HTMLDivElement>();
+
+  const setMode = (next: MapMode) => {
+    rememberedMode = next;
+    setModeState(next);
+  };
 
   const teamOptions = useMemo(
     () =>
@@ -159,34 +192,7 @@ export function NetworkPage() {
   const peers = roster?.peers ?? [];
   const vitals = networkVitals(self, peers);
   const team = teams?.find((t) => t.id === teamId);
-
-  // The world is drawn from bundled geometry and needs no engine; only the pins
-  // do. So the map always shows, and whatever keeps the pins off it — no engine,
-  // no team, no roster yet — is said under it rather than in place of it.
-  // A failed read is said in an error card; here it is only a muted placeholder.
-  const notice: ReactNode = !teams ? (
-    teamsFailed ? (
-      <Unavailable>Not available</Unavailable>
-    ) : (
-      <Loading>Reading the roster…</Loading>
-    )
-  ) : teams.length === 0 ? (
-    <Notice title="You're not in a team yet">
-      There are no machines to pin. Create or join one in{" "}
-      <b className="font-medium text-content/75">Settings › Team</b> — this fills in as members bind the team and come
-      online.
-    </Notice>
-  ) : !roster ? (
-    failure ? (
-      <Unavailable>{failure.p2pOff ? "Device sync is off on this machine" : "Not available"}</Unavailable>
-    ) : (
-      <Loading>Reading the team's machines…</Loading>
-    )
-  ) : !self ? (
-    <Notice title="This machine isn't in the roster">
-      The engine didn't say which machine this is, so there is nothing to centre the map on.
-    </Notice>
-  ) : null;
+  const notice = renderNetworkNotice({ teams, teamsFailed, roster, failure, self });
 
   return (
     <div ref={lockOverscroll} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-none">
@@ -215,7 +221,6 @@ export function NetworkPage() {
           )}
         </div>
 
-        {/* No card: the globe and map sit on the page itself, as on the dashboard (`Tile bare`). */}
         <section className="px-1">
           <header className="mb-3 flex items-center gap-2">
             <h2 className="min-w-0 flex-1 truncate text-[13px] font-medium text-content">Team machines</h2>
@@ -228,9 +233,7 @@ export function NetworkPage() {
                   aria-checked={mode === m.id}
                   onClick={() => setMode(m.id)}
                   className={`h-6 rounded-md px-2.5 text-[11px] font-medium transition-colors ${
-                    mode === m.id
-                      ? "bg-selection text-content"
-                      : "text-content/50 hover:bg-content/5 hover:text-content"
+                    mode === m.id ? "bg-selection text-content" : "text-content/50 hover:bg-content/5 hover:text-content"
                   }`}
                 >
                   {m.label}
@@ -242,88 +245,98 @@ export function NetworkPage() {
           {mode !== "topology" ? (
             <Globe self={self} peers={peers} mode={mode} height={460} />
           ) : self ? (
-            // The only view that can place a LAN or VPN machine: it maps reachability, not geography.
             <TeamMap self={self} peers={peers} size={380} />
           ) : (
-            // Topology has no geography to fall back on: it is drawn around this machine.
             <p className="grid min-h-[200px] place-items-center px-6 text-center text-[12px] text-content/45">
               Topology is drawn around this machine, so it appears once this machine is in a team's roster.
             </p>
           )}
 
           {notice ? <div className="mt-3">{notice}</div> : null}
-
-          {roster ? (
-            // Why a machine is missing from the map. Each line is a different reason.
-            <div className="mt-3 grid gap-1.5">
-              {mode !== "topology" && vitals.youPinned && self?.countryFrom === "observed" ? (
-                <Line tone="accent">
-                  <b className="font-medium text-content">This machine is pinned by its own public IP.</b> It still
-                  advertises <Code>{self.addr || "no address"}</Code> to teammates, which is a{" "}
-                  {self.scope === "loopback" ? "loopback" : "local"} address — so the pin says where you are, not
-                  where teammates can reach you. <b className="font-medium">Topology</b> shows reachability.
-                </Line>
-              ) : null}
-
-              {mode !== "topology" && !vitals.youPinned ? (
-                <Line tone="accent">
-                  <b className="font-medium text-content">This machine isn't on the map.</b>{" "}
-                  {self?.scope === "loopback" || self?.scope === "private" ? (
-                    <>
-                      It advertises <Code>{self.addr || "no address"}</Code> — a{" "}
-                      {self.scope === "loopback" ? "loopback" : "local network"} address, which has no country.
-                      Point <Code>MEMORY_P2P_PUBLIC_ADDR</Code> at the address teammates actually reach you on.
-                    </>
-                  ) : !roster.geoEnabled ? (
-                    <>
-                      No IP-to-country database is configured. Point <Code>MEMORY_GEOIP_DB</Code> at a local{" "}
-                      <Code>.mmdb</Code> file and restart — the lookup runs on this machine and no address is sent
-                      anywhere.
-                    </>
-                  ) : (
-                    <>
-                      Your address is public but the database has no row for it — no country is claimed rather
-                      than a wrong one.
-                    </>
-                  )}
-                </Line>
-              ) : null}
-
-              {!roster.bound ? (
-                <Line tone="warn">
-                  This device isn't syncing this team yet, so it hasn't met any teammates. Bind a folder in{" "}
-                  <b className="font-medium">Settings › Team</b>.
-                </Line>
-              ) : null}
-
-              {mode !== "topology" && vitals.privateNet > 1 && !vitals.youPinned ? (
-                <Line tone="muted">
-                  <b className="font-medium text-content/75">{vitals.privateNet}</b> machines are on a{" "}
-                  <b className="font-medium text-content/75">local network</b> (LAN, VPN or carrier NAT). Those
-                  aren't on the public internet, so they have no country and can't be pinned.{" "}
-                  <b className="font-medium">Topology</b> shows them.
-                </Line>
-              ) : null}
-
-              {mode !== "topology" && vitals.privateNet > 1 && vitals.youPinned ? (
-                <Line tone="muted">
-                  <b className="font-medium text-content/75">{vitals.privateNet}</b> machines are on a{" "}
-                  <b className="font-medium text-content/75">local network</b> (LAN or VPN). Since they have no
-                  public country of their own, they are mapped to your location.
-                </Line>
-              ) : null}
-
-              {vitals.relay > 0 ? (
-                <Line tone="muted">
-                  <b className="font-medium text-content/75">{vitals.relay}</b> reached through the relay — behind
-                  NAT with no published address. The relay carries a sealed blob it cannot read.
-                </Line>
-              ) : null}
-            </div>
-          ) : null}
+          {roster ? <NetworkMapNotes roster={roster} self={self} mode={mode} vitals={vitals} /> : null}
         </section>
       </div>
     </div>
+  );
+}
+
+function NetworkMapNotes({
+  roster,
+  self,
+  mode,
+  vitals,
+}: {
+  roster: TeamPeers;
+  self: TeamPeers["self"] | null;
+  mode: MapMode;
+  vitals: ReturnType<typeof networkVitals>;
+}) {
+  return (
+    <div className="mt-3 grid gap-1.5">
+      {mode !== "topology" && vitals.youPinned && self?.countryFrom === "observed" ? (
+        <Line tone="accent">
+          <b className="font-medium text-content">This machine is pinned by its own public IP.</b> It still advertises{" "}
+          <Code>{self.addr || "no address"}</Code> to teammates, which is a{" "}
+          {self.scope === "loopback" ? "loopback" : "local"} address — so the pin says where you are, not where
+          teammates can reach you. <b className="font-medium">Topology</b> shows reachability.
+        </Line>
+      ) : null}
+
+      {mode !== "topology" && !vitals.youPinned ? <UnpinnedSelfNote roster={roster} self={self} /> : null}
+
+      {!roster.bound ? (
+        <Line tone="warn">
+          This device isn't syncing this team yet, so it hasn't met any teammates. Bind a folder in{" "}
+          <b className="font-medium">Settings › Team</b>.
+        </Line>
+      ) : null}
+
+      {mode !== "topology" && vitals.privateNet > 1 && !vitals.youPinned ? (
+        <Line tone="muted">
+          <b className="font-medium text-content/75">{vitals.privateNet}</b> machines are on a{" "}
+          <b className="font-medium text-content/75">local network</b> (LAN, VPN or carrier NAT). Those aren't on the
+          public internet, so they have no country and can't be pinned. <b className="font-medium">Topology</b> shows
+          them.
+        </Line>
+      ) : null}
+
+      {mode !== "topology" && vitals.privateNet > 1 && vitals.youPinned ? (
+        <Line tone="muted">
+          <b className="font-medium text-content/75">{vitals.privateNet}</b> machines are on a{" "}
+          <b className="font-medium text-content/75">local network</b> (LAN or VPN). Since they have no public country
+          of their own, they are mapped to your location.
+        </Line>
+      ) : null}
+
+      {vitals.relay > 0 ? (
+        <Line tone="muted">
+          <b className="font-medium text-content/75">{vitals.relay}</b> reached through the relay — behind NAT with no
+          published address. The relay carries a sealed blob it cannot read.
+        </Line>
+      ) : null}
+    </div>
+  );
+}
+
+function UnpinnedSelfNote({ roster, self }: { roster: TeamPeers; self: TeamPeers["self"] | null }) {
+  return (
+    <Line tone="accent">
+      <b className="font-medium text-content">This machine isn't on the map.</b>{" "}
+      {self?.scope === "loopback" || self?.scope === "private" ? (
+        <>
+          It advertises <Code>{self.addr || "no address"}</Code> — a{" "}
+          {self.scope === "loopback" ? "loopback" : "local network"} address, which has no country. Point{" "}
+          <Code>MEMORY_P2P_PUBLIC_ADDR</Code> at the address teammates actually reach you on.
+        </>
+      ) : !roster.geoEnabled ? (
+        <>
+          No IP-to-country database is configured. Point <Code>MEMORY_GEOIP_DB</Code> at a local <Code>.mmdb</Code> file
+          and restart — the lookup runs on this machine and no address is sent anywhere.
+        </>
+      ) : (
+        <>Your address is public but the database has no row for it — no country is claimed rather than a wrong one.</>
+      )}
+    </Line>
   );
 }
 

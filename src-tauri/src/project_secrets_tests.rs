@@ -194,8 +194,8 @@ fn an_encoded_value_is_redacted_too() {
 /// injects a project's secrets again.
 #[test]
 fn an_agent_cli_gets_no_project_secret() {
-    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/harness.rs")).unwrap();
-    let start = source.find("pub(crate) fn prepare_child(").expect("prepare_child is in harness.rs");
+    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/harness/env.rs")).unwrap();
+    let start = source.find("pub(crate) fn prepare_child(").expect("prepare_child is in harness/env.rs");
     // Its body ends at the first closing brace in the first column (a checkout may end lines with CR LF).
     let body = &source[start..start + source[start..].find("\n}").expect("its body ends")];
     assert!(!body.contains("project_secrets::inject"), "prepare_child injects the project's secrets into an agent CLI:\n{body}");

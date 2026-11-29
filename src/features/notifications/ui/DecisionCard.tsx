@@ -71,6 +71,65 @@ const projectName = (project: string) =>
 export { MinimizeButton } from "../../../shared/ui/NoticeMinimize";
 import { MinimizeButton } from "../../../shared/ui/NoticeMinimize";
 
+function useDecisionCardState(card: OwnerCard, onDone: () => void, onExpired: () => void) {
+  const [picks, setPicks] = useState<string[][]>(() => card.questions.map(() => []));
+  const [own, setOwn] = useState<(string | undefined)[]>(() => card.questions.map(() => undefined));
+  const [revising, setRevising] = useState(false);
+  const [note, setNote] = useState("");
+  const [words, setWords] = useState("");
+  const [pin, setPin] = useState("");
+  const [needsPin, setNeedsPin] = useState(card.pinRequired);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [nowSecs, setNowSecs] = useState(() => Math.floor(Date.now() / 1000));
+
+  const due = deadline(card);
+  useEffect(() => {
+    if (!due) return;
+    const timer = window.setInterval(() => setNowSecs(Math.floor(Date.now() / 1000)), CLOCK_MS);
+    return () => window.clearInterval(timer);
+  }, [due?.at]);
+  const expired = pastDeadline(card, nowSecs);
+  useEffect(() => {
+    if (expired) onExpired();
+  }, [expired]);
+
+  const errorKey = `incord-card:decide:${card.token}`;
+  const answer = async (verb: CardVerb, withNote = "") => {
+    if (busy) return false;
+    setBusy(true);
+    setNotice(null);
+    try {
+      await decideCard(card.token, verb, withNote, needsPin ? pin.trim() : "");
+      clearError(errorKey);
+      if (verb === "info") {
+        setNotice("Asked the proxy to explain it. Its answer appears in the proxy chat.");
+        return true;
+      }
+      onDone();
+      return true;
+    } catch (reason) {
+      if (reason instanceof CardRefused && reason.result === "pin_required") {
+        setNeedsPin(true);
+        setNotice(pin.trim() ? "That PIN was not accepted." : "Enter your PIN to answer this card.");
+        return false;
+      }
+      reportError(errorKey, `Couldn't answer “${card.title}”`, {
+        say: "Your answer did not go through. Try again in a moment.",
+        details: reasonText(reason),
+      });
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return {
+    picks, setPicks, own, setOwn, revising, setRevising, note, setNote,
+    words, setWords, pin, setPin, needsPin, busy, notice, nowSecs, due, answer,
+  };
+}
+
 export function DecisionCard({
   card,
   proxyWatching,
@@ -96,93 +155,32 @@ export function DecisionCard({
   onExpired: () => void;
   className?: string;
 }) {
-  const [picks, setPicks] = useState<string[][]>(() => card.questions.map(() => []));
-  // Each question's own typed answer: undefined until its "Something else" row is opened.
-  const [own, setOwn] = useState<(string | undefined)[]>(() => card.questions.map(() => undefined));
-  // What is sent: the picks, with typed words added (pick-any) or in their place (pick-one).
-  const sentPicks = withOwnAnswers(card.questions, picks, own);
-  const typing = own.some((text) => text !== undefined);
-  const [revising, setRevising] = useState(false);
-  const [note, setNote] = useState("");
-  // The proxy's question without choices: its answer is typed right on the card.
-  const [words, setWords] = useState("");
-  const [pin, setPin] = useState("");
-  const [needsPin, setNeedsPin] = useState(card.pinRequired);
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [nowSecs, setNowSecs] = useState(() => Math.floor(Date.now() / 1000));
-
-  const due = deadline(card);
-  useEffect(() => {
-    if (!due) return;
-    const timer = window.setInterval(() => setNowSecs(Math.floor(Date.now() / 1000)), CLOCK_MS);
-    return () => window.clearInterval(timer);
-  }, [due?.at]);
-  const expired = pastDeadline(card, nowSecs);
-  useEffect(() => {
-    if (expired) onExpired();
-  }, [expired]);
-
+  const st = useDecisionCardState(card, onDone, onExpired);
+  const sentPicks = withOwnAnswers(card.questions, st.picks, st.own);
+  const typing = st.own.some((text) => text !== undefined);
   const isQuestion = card.questions.length > 0;
-  // The proxy's own question (`guard/proxy_question.rs`): its choices are the options above; with none, the answer is
-  // typed here. Either way the answer goes back to the proxy chat, and closing the card leaves the question there.
   const proxyAsk = card.source === PROXY_ASK;
   const inWords = proxyAsk && !isQuestion;
   const { command, rest } = splitCommand(card.detail);
-  const move = cardMove(card, proxyWatching);
-  const expiry = expiresIn(card, nowSecs);
-  const share = timeLeftShare(card, nowSecs);
-  const runningOut = share !== null && share < RUNNING_OUT;
-  const errorKey = `incord-card:decide:${card.token}`;
-
-  const answer = async (verb: CardVerb, withNote = "") => {
-    if (busy) return false;
-    setBusy(true);
-    setNotice(null);
-    try {
-      await decideCard(card.token, verb, withNote, needsPin ? pin.trim() : "");
-      clearError(errorKey);
-      if (verb === "info") {
-        // The card stays open; the proxy explains it in its chat.
-        setNotice("Asked the proxy to explain it. Its answer appears in the proxy chat.");
-        return true;
-      }
-      onDone();
-      return true;
-    } catch (reason) {
-      if (reason instanceof CardRefused && reason.result === "pin_required") {
-        setNeedsPin(true);
-        setNotice(pin.trim() ? "That PIN was not accepted." : "Enter your PIN to answer this card.");
-        return false;
-      }
-      reportError(errorKey, `Couldn't answer “${card.title}”`, {
-        say: "Your answer did not go through. Try again in a moment.",
-        details: reasonText(reason),
-      });
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  };
+  const share = timeLeftShare(card, st.nowSecs);
+  const pinMissing = st.needsPin && st.pin.trim() === "";
 
   const pick = (index: number, label: string, multi: boolean) => {
     if (answersOnOneClick(card.questions)) {
-      void answer("change", label);
+      void st.answer("change", label);
       return;
     }
-    setPicks((current) => current.map((p, i) => (i === index ? togglePick(p, label, multi) : p)));
+    st.setPicks((current) => current.map((p, i) => (i === index ? togglePick(p, label, multi) : p)));
   };
 
   const sendRevision = async () => {
-    const words = note.trim();
-    if (!words) return;
-    if (await answer("change", words)) {
-      setRevising(false);
-      setNote("");
+    const trimmed = st.note.trim();
+    if (!trimmed) return;
+    if (await st.answer("change", trimmed)) {
+      st.setRevising(false);
+      st.setNote("");
     }
   };
-
-  const pinMissing = needsPin && pin.trim() === "";
 
   return (
     <article
@@ -196,186 +194,276 @@ export function DecisionCard({
           <MinimizeButton onMinimize={onMinimize} />
         </span>
       ) : null}
-      {/* Even on both sides. Only the top row makes room for the minimise
-          button: reserving it down the whole card left the title, command and
-          text with almost three times the space on the right. */}
       <div className="flex flex-col gap-2 px-3.5 py-3">
-        <div
-          className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px] font-semibold uppercase tracking-wide ${onMinimize ? "pr-7" : ""}`}
-        >
-          <span className={SEVERITY_TONE[Math.min(5, Math.max(1, card.severity))]}>Sev {card.severity || "?"}</span>
-          <span className="text-content/55">{cardKind(card)}</span>
-          <span
-            className={
-              move === "owner"
-                ? "rounded bg-content/10 px-1.5 py-0.5 text-accent"
-                : "rounded bg-content/10 px-1.5 py-0.5 text-content/60"
-            }
-          >
-            {moveLabel(card, proxyWatching)}
-          </span>
-          <span className="ml-auto font-normal normal-case tracking-normal text-content/40">
-            {[origin?.title, projectName(card.project), age(card.createdAt, nowSecs)].filter(Boolean).join(" · ")}
-          </span>
-          {expiry ? (
-            <span
-              title={
-                due?.agentWaits
-                  ? "The agent waits this long for your answer, then asks in its terminal"
-                  : "The engine takes an answer until then"
-              }
-              className={`font-normal normal-case tracking-normal tabular-nums ${runningOut ? "text-red-400" : "text-content/60"}`}
-            >
-              {expiry}
-            </span>
-          ) : null}
-        </div>
-
-        <h3 className="text-[13px] font-semibold leading-snug text-content">
-          {origin ? (
-            <button
-              type="button"
-              data-open-chat
-              title={`Open the chat: ${origin.title}`}
-              onClick={origin.onOpen}
-              className="text-left hover:underline"
-            >
-              {card.title}
-            </button>
-          ) : (
-            card.title
-          )}
-        </h3>
-
-        {/* The command the agent wants to run is code: behind "Show details", closed until clicked. */}
-        {command ? <NoticeDetails text={command} /> : null}
-
-        {rest ? (
-          <p className="max-h-48 overflow-auto whitespace-pre-wrap text-[12px] leading-relaxed text-content/70 select-text">
-            {rest}
-          </p>
-        ) : null}
-
-        {card.proxyNote ? (
-          <p className="whitespace-pre-wrap rounded-md border border-content/10 bg-content/5 px-2.5 py-1.5 text-[12px] leading-relaxed text-content/75">
-            <span className="font-semibold text-content/85">Proxy: </span>
-            {card.proxyNote}
-          </p>
-        ) : null}
-
-        {card.questions.map((q, index) => (
-          <div key={`${index}:${q.question}`} className="flex flex-col gap-1.5">
-            <span className="text-[12px] font-medium text-content/85">
-              {q.question}
-              <span className="font-normal text-content/45"> · {q.multiSelect ? "pick any" : "pick one"}</span>
-            </span>
-            {/* Look choices are shown, never words (the owner, 2026-11-17): the same tiles as a
-                session's own question form, from the option's picture (`ownerConsole.ts`). */}
-            {q.options.some(hasVisual) ? (
-              <div data-option-grid className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2">
-                {q.options.filter(hasVisual).map((option) => {
-                  const chosen = (picks[index] ?? []).includes(option.label);
-                  return (
-                    <OptionTile
-                      key={option.label}
-                      option={option}
-                      active={chosen}
-                      multiSelect={q.multiSelect}
-                      buttonProps={{
-                        type: "button",
-                        disabled: busy || pinMissing,
-                        "aria-pressed": chosen,
-                        onClick: () => pick(index, option.label, q.multiSelect),
-                      }}
-                    />
-                  );
-                })}
-              </div>
-            ) : null}
-            <div className="flex flex-col gap-1">
-              {q.options.map((option) => {
-                if (hasVisual(option)) return null;
-                const chosen = (picks[index] ?? []).includes(option.label);
-                return (
-                  <button
-                    key={option.label}
-                    type="button"
-                    disabled={busy || pinMissing}
-                    onClick={() => pick(index, option.label, q.multiSelect)}
-                    className={`rounded-md border px-2.5 py-1.5 text-left text-[12px] disabled:opacity-40 ${
-                      chosen ? "border-accent/60 bg-accent/10" : "border-content/15 hover:border-content/30 hover:bg-content/5"
-                    }`}
-                  >
-                    <b className="font-semibold text-content">{option.label}</b>
-                    {option.description ? <span className="text-content/55"> — {option.description}</span> : null}
-                  </button>
-                );
-              })}
-              {/* The last option, as in the agent's own question dialog: your own
-                  words, or a request to talk it over (the owner, 2026-10-29: the
-                  popup missed it, in pick-several questions too). */}
-              {own[index] === undefined ? (
-                <button
-                  type="button"
-                  data-own-answer
-                  disabled={busy || pinMissing}
-                  onClick={() => setOwn((current) => current.map((text, i) => (i === index ? "" : text)))}
-                  className="rounded-md border border-dashed border-content/15 px-2.5 py-1.5 text-left text-[12px] text-content/70 hover:border-content/30 hover:bg-content/5 disabled:opacity-40"
-                >
-                  Something else — type it, or ask to talk it over
-                </button>
-              ) : (
-                <input
-                  autoFocus
-                  aria-label={`Your own answer to: ${q.question}`}
-                  placeholder="Type your answer…"
-                  value={own[index]}
-                  onChange={(event) => setOwn((current) => current.map((text, i) => (i === index ? event.target.value : text)))}
-                  className="h-7 rounded-md border border-content/15 bg-transparent px-2 text-[12px] text-content outline-none focus:border-content/35"
-                />
-              )}
-            </div>
-          </div>
-        ))}
-
-        {inWords ? (
-          <input
-            autoFocus
-            aria-label="Your answer to the proxy"
-            placeholder="Type your answer…"
-            value={words}
-            disabled={busy || pinMissing}
-            onChange={(event) => setWords(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && words.trim() !== "") void answer("change", words.trim());
-            }}
-            className="h-7 rounded-md border border-content/15 bg-transparent px-2 text-[12px] text-content outline-none focus:border-content/35"
-          />
-        ) : null}
-
-        {needsPin ? (
-          <input
-            type="password"
-            inputMode="numeric"
-            autoComplete="off"
-            aria-label="Your PIN"
-            placeholder="Your PIN"
-            value={pin}
-            onChange={(event) => setPin(event.target.value)}
-            className="h-7 rounded-md border border-content/15 bg-transparent px-2 text-[12px] text-content outline-none focus:border-content/35"
-          />
-        ) : null}
-
-        {notice ? <span className="text-[11.5px] text-content/60">{notice}</span> : null}
+        <DecisionCardHeader
+          card={card} proxyWatching={proxyWatching} hasMinimize={Boolean(onMinimize)}
+          origin={origin} nowSecs={st.nowSecs} due={st.due} share={share}
+        />
+        <DecisionCardBodyDetails command={command} rest={rest} proxyNote={card.proxyNote} />
+        <DecisionQuestionsList
+          questions={card.questions} picks={st.picks} own={st.own} disabled={st.busy || pinMissing}
+          onPick={pick}
+          onOwnChange={(index, value) => st.setOwn((current) => current.map((text, i) => (i === index ? value : text)))}
+        />
+        <DecisionCardInputs
+          inWords={inWords} words={st.words} needsPin={st.needsPin} pin={st.pin}
+          busy={st.busy} pinMissing={pinMissing} notice={st.notice}
+          onWordsChange={st.setWords} onSubmitWords={() => void st.answer("change", st.words.trim())}
+          onPinChange={st.setPin}
+        />
       </div>
 
+      <DecisionCardFooter
+        card={card} inWords={inWords} isQuestion={isQuestion} proxyAsk={proxyAsk}
+        typing={typing} sentPicks={sentPicks} words={st.words} busy={st.busy}
+        pinMissing={pinMissing} revising={st.revising} note={st.note}
+        onAnswer={(verb, n) => void st.answer(verb, n)}
+        onToggleRevise={() => st.setRevising((open) => !open)}
+        onNoteChange={st.setNote} onSendRevision={() => void sendRevision()}
+      />
+      {share !== null ? <TimeoutBar share={share} className="h-1.5" /> : null}
+    </article>
+  );
+}
+
+function DecisionCardBodyDetails({ command, rest, proxyNote }: { command: string | null; rest: string; proxyNote?: string }) {
+  return (
+    <>
+      {command ? <NoticeDetails text={command} /> : null}
+      {rest ? (
+        <p className="max-h-48 overflow-auto whitespace-pre-wrap text-[12px] leading-relaxed text-content/70 select-text">{rest}</p>
+      ) : null}
+      {proxyNote ? (
+        <p className="whitespace-pre-wrap rounded-md border border-content/10 bg-content/5 px-2.5 py-1.5 text-[12px] leading-relaxed text-content/75">
+          <span className="font-semibold text-content/85">Proxy: </span>
+          {proxyNote}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+function DecisionCardInputs(props: {
+  inWords: boolean;
+  words: string;
+  needsPin: boolean;
+  pin: string;
+  busy: boolean;
+  pinMissing: boolean;
+  notice: string | null;
+  onWordsChange: (w: string) => void;
+  onSubmitWords: () => void;
+  onPinChange: (p: string) => void;
+}) {
+  return (
+    <>
+      {props.inWords ? (
+        <input
+          autoFocus aria-label="Your answer to the proxy" placeholder="Type your answer…"
+          value={props.words} disabled={props.busy || props.pinMissing}
+          onChange={(event) => props.onWordsChange(event.target.value)}
+          onKeyDown={(event) => { if (event.key === "Enter" && props.words.trim() !== "") props.onSubmitWords(); }}
+          className="h-7 rounded-md border border-content/15 bg-transparent px-2 text-[12px] text-content outline-none focus:border-content/35"
+        />
+      ) : null}
+      {props.needsPin ? (
+        <input
+          type="password" inputMode="numeric" autoComplete="off" aria-label="Your PIN" placeholder="Your PIN"
+          value={props.pin} onChange={(event) => props.onPinChange(event.target.value)}
+          className="h-7 rounded-md border border-content/15 bg-transparent px-2 text-[12px] text-content outline-none focus:border-content/35"
+        />
+      ) : null}
+      {props.notice ? <span className="text-[11.5px] text-content/60">{props.notice}</span> : null}
+    </>
+  );
+}
+
+function DecisionCardHeader(props: {
+  card: OwnerCard;
+  proxyWatching: boolean;
+  hasMinimize: boolean;
+  origin?: { title: string; onOpen: () => void };
+  nowSecs: number;
+  due: ReturnType<typeof deadline>;
+  share: number | null;
+}) {
+  const { card, proxyWatching, hasMinimize, origin, nowSecs, due, share } = props;
+  const move = cardMove(card, proxyWatching);
+  const expiry = expiresIn(card, nowSecs);
+  const runningOut = share !== null && share < RUNNING_OUT;
+  return (
+    <>
+      <div
+        className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px] font-semibold uppercase tracking-wide ${hasMinimize ? "pr-7" : ""}`}
+      >
+        <span className={SEVERITY_TONE[Math.min(5, Math.max(1, card.severity))]}>Sev {card.severity || "?"}</span>
+        <span className="text-content/55">{cardKind(card)}</span>
+        <span
+          className={
+            move === "owner"
+              ? "rounded bg-content/10 px-1.5 py-0.5 text-accent"
+              : "rounded bg-content/10 px-1.5 py-0.5 text-content/60"
+          }
+        >
+          {moveLabel(card, proxyWatching)}
+        </span>
+        <span className="ml-auto font-normal normal-case tracking-normal text-content/40">
+          {[origin?.title, projectName(card.project), age(card.createdAt, nowSecs)].filter(Boolean).join(" · ")}
+        </span>
+        {expiry ? (
+          <span
+            title={
+              due?.agentWaits
+                ? "The agent waits this long for your answer, then asks in its terminal"
+                : "The engine takes an answer until then"
+            }
+            className={`font-normal normal-case tracking-normal tabular-nums ${runningOut ? "text-red-400" : "text-content/60"}`}
+          >
+            {expiry}
+          </span>
+        ) : null}
+      </div>
+      <h3 className="text-[13px] font-semibold leading-snug text-content">
+        {origin ? (
+          <button
+            type="button"
+            data-open-chat
+            title={`Open the chat: ${origin.title}`}
+            onClick={origin.onOpen}
+            className="text-left hover:underline"
+          >
+            {card.title}
+          </button>
+        ) : (
+          card.title
+        )}
+      </h3>
+    </>
+  );
+}
+
+function DecisionQuestionsList({
+  questions,
+  picks,
+  own,
+  disabled,
+  onPick,
+  onOwnChange,
+}: {
+  questions: OwnerCard["questions"];
+  picks: string[][];
+  own: (string | undefined)[];
+  disabled: boolean;
+  onPick: (index: number, label: string, multi: boolean) => void;
+  onOwnChange: (index: number, value: string) => void;
+}) {
+  return (
+    <>
+      {questions.map((q, index) => (
+        <div key={`${index}:${q.question}`} className="flex flex-col gap-1.5">
+          <span className="text-[12px] font-medium text-content/85">
+            {q.question}
+            <span className="font-normal text-content/45"> · {q.multiSelect ? "pick any" : "pick one"}</span>
+          </span>
+          {q.options.some(hasVisual) ? (
+            <div data-option-grid className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2">
+              {q.options.filter(hasVisual).map((option) => {
+                const chosen = (picks[index] ?? []).includes(option.label);
+                return (
+                  <OptionTile
+                    key={option.label}
+                    option={option}
+                    active={chosen}
+                    multiSelect={q.multiSelect}
+                    buttonProps={{
+                      type: "button",
+                      disabled,
+                      "aria-pressed": chosen,
+                      onClick: () => onPick(index, option.label, q.multiSelect),
+                    }}
+                  />
+                );
+              })}
+            </div>
+          ) : null}
+          <div className="flex flex-col gap-1">
+            {q.options.map((option) => {
+              if (hasVisual(option)) return null;
+              const chosen = (picks[index] ?? []).includes(option.label);
+              return (
+                <button
+                  key={option.label}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => onPick(index, option.label, q.multiSelect)}
+                  className={`rounded-md border px-2.5 py-1.5 text-left text-[12px] disabled:opacity-40 ${
+                    chosen ? "border-accent/60 bg-accent/10" : "border-content/15 hover:border-content/30 hover:bg-content/5"
+                  }`}
+                >
+                  <b className="font-semibold text-content">{option.label}</b>
+                  {option.description ? <span className="text-content/55"> — {option.description}</span> : null}
+                </button>
+              );
+            })}
+            {own[index] === undefined ? (
+              <button
+                type="button"
+                data-own-answer
+                disabled={disabled}
+                onClick={() => onOwnChange(index, "")}
+                className="rounded-md border border-dashed border-content/15 px-2.5 py-1.5 text-left text-[12px] text-content/70 hover:border-content/30 hover:bg-content/5 disabled:opacity-40"
+              >
+                Something else — type it, or ask to talk it over
+              </button>
+            ) : (
+              <input
+                autoFocus
+                aria-label={`Your own answer to: ${q.question}`}
+                placeholder="Type your answer…"
+                value={own[index]}
+                onChange={(event) => onOwnChange(index, event.target.value)}
+                className="h-7 rounded-md border border-content/15 bg-transparent px-2 text-[12px] text-content outline-none focus:border-content/35"
+              />
+            )}
+          </div>
+        </div>
+      ))}
+    </>
+  );
+}
+
+function DecisionCardFooter(props: {
+  card: OwnerCard;
+  inWords: boolean;
+  isQuestion: boolean;
+  proxyAsk: boolean;
+  typing: boolean;
+  sentPicks: string[][];
+  words: string;
+  busy: boolean;
+  pinMissing: boolean;
+  revising: boolean;
+  note: string;
+  onAnswer: (verb: CardVerb, note?: string) => void;
+  onToggleRevise: () => void;
+  onNoteChange: (note: string) => void;
+  onSendRevision: () => void;
+}) {
+  const { card, inWords, isQuestion, proxyAsk, typing, sentPicks, words, busy, pinMissing, revising, note } = props;
+  const dismissTitle = proxyAsk
+    ? "Don't answer here — the question stays in the proxy chat"
+    : isQuestion
+      ? "Don't answer here — the agent asks you in its terminal instead"
+      : undefined;
+  return (
+    <>
       {inWords ? (
         <div className="flex flex-wrap gap-1.5 border-t border-stroke px-3.5 py-2.5">
           <button
             type="button"
             className={PRIMARY}
             disabled={busy || pinMissing || words.trim() === ""}
-            onClick={() => void answer("change", words.trim())}
+            onClick={() => props.onAnswer("change", words.trim())}
           >
             Send answer
           </button>
@@ -384,78 +472,91 @@ export function DecisionCard({
             className={SECONDARY}
             disabled={busy || pinMissing}
             title="Don't answer here — the question stays in the proxy chat"
-            onClick={() => void answer("dismiss")}
+            onClick={() => props.onAnswer("dismiss")}
           >
             Answer in the chat
           </button>
         </div>
       ) : (
-      <div className="flex flex-wrap gap-1.5 border-t border-stroke px-3.5 py-2.5">
-        {isQuestion ? (
-          answersOnOneClick(card.questions) && !typing ? null : (
-            <button
-              type="button"
-              className={PRIMARY}
-              disabled={busy || pinMissing || !answerComplete(card.questions, sentPicks)}
-              onClick={() => void answer("change", answerNote(card.questions, sentPicks))}
-            >
-              Send answer
+        <div className="flex flex-wrap gap-1.5 border-t border-stroke px-3.5 py-2.5">
+          {isQuestion ? (
+            answersOnOneClick(card.questions) && !typing ? null : (
+              <button
+                type="button"
+                className={PRIMARY}
+                disabled={busy || pinMissing || !answerComplete(card.questions, sentPicks)}
+                onClick={() => props.onAnswer("change", answerNote(card.questions, sentPicks))}
+              >
+                Send answer
+              </button>
+            )
+          ) : (
+            <button type="button" className={PRIMARY} disabled={busy || pinMissing} onClick={() => props.onAnswer("approve")}>
+              Approve
             </button>
-          )
-        ) : (
-          <button type="button" className={PRIMARY} disabled={busy || pinMissing} onClick={() => void answer("approve")}>
-            Approve
+          )}
+          <button
+            type="button"
+            className={SECONDARY}
+            disabled={busy || pinMissing}
+            title={dismissTitle}
+            onClick={() => props.onAnswer("dismiss")}
+          >
+            {proxyAsk ? "Answer in the chat" : isQuestion ? "Answer in terminal" : "Dismiss"}
           </button>
-        )}
-        <button
-          type="button"
-          className={SECONDARY}
-          disabled={busy || pinMissing}
-          title={
-            proxyAsk
-              ? "Don't answer here — the question stays in the proxy chat"
-              : isQuestion
-                ? "Don't answer here — the agent asks you in its terminal instead"
-                : undefined
-          }
-          onClick={() => void answer("dismiss")}
-        >
-          {proxyAsk ? "Answer in the chat" : isQuestion ? "Answer in terminal" : "Dismiss"}
-        </button>
-        {isQuestion ? null : (
-          <button type="button" className={SECONDARY} disabled={busy} onClick={() => void answer("info")}>
-            What is it?
+          {isQuestion ? null : (
+            <button type="button" className={SECONDARY} disabled={busy} onClick={() => props.onAnswer("info")}>
+              What is it?
+            </button>
+          )}
+          <button type="button" className={SECONDARY} disabled={busy} onClick={props.onToggleRevise}>
+            {isQuestion ? "Other answer…" : "Revise…"}
           </button>
-        )}
-        <button type="button" className={SECONDARY} disabled={busy} onClick={() => setRevising((open) => !open)}>
-          {isQuestion ? "Other answer…" : "Revise…"}
-        </button>
-      </div>
+        </div>
       )}
-
       {revising ? (
-        <form
-          className="flex gap-1.5 border-t border-stroke px-3.5 py-2.5"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void sendRevision();
-          }}
-        >
-          <input
-            autoFocus
-            aria-label={isQuestion ? "Your answer" : "What should change"}
-            placeholder={isQuestion ? "Your answer, in your words" : "What should change, in your words"}
-            value={note}
-            onChange={(event) => setNote(event.target.value)}
-            className="h-7 min-w-0 flex-1 rounded-md border border-content/15 bg-transparent px-2 text-[12px] text-content outline-none focus:border-content/35"
-          />
-          <button type="submit" className={PRIMARY} disabled={busy || pinMissing || note.trim() === ""}>
-            Send
-          </button>
-        </form>
+        <DecisionReviseForm
+          isQuestion={isQuestion} note={note} disabled={busy || pinMissing}
+          onNoteChange={props.onNoteChange} onSubmit={props.onSendRevision}
+        />
       ) : null}
-      {share !== null ? <TimeoutBar share={share} className="h-1.5" /> : null}
-    </article>
+    </>
+  );
+}
+
+function DecisionReviseForm({
+  isQuestion,
+  note,
+  disabled,
+  onNoteChange,
+  onSubmit,
+}: {
+  isQuestion: boolean;
+  note: string;
+  disabled: boolean;
+  onNoteChange: (note: string) => void;
+  onSubmit: () => void;
+}) {
+  return (
+    <form
+      className="flex gap-1.5 border-t border-stroke px-3.5 py-2.5"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSubmit();
+      }}
+    >
+      <input
+        autoFocus
+        aria-label={isQuestion ? "Your answer" : "What should change"}
+        placeholder={isQuestion ? "Your answer, in your words" : "What should change, in your words"}
+        value={note}
+        onChange={(event) => onNoteChange(event.target.value)}
+        className="h-7 min-w-0 flex-1 rounded-md border border-content/15 bg-transparent px-2 text-[12px] text-content outline-none focus:border-content/35"
+      />
+      <button type="submit" className={PRIMARY} disabled={disabled || note.trim() === ""}>
+        Send
+      </button>
+    </form>
   );
 }
 

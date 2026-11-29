@@ -167,20 +167,17 @@ fn accept(
     Ok(addr)
 }
 
-fn connection(
+fn handshake_websocket(
     stream: TcpStream,
-    shared: Arc<Shared>,
-    extra: Option<Arc<ExtraPort>>,
+    shared: &Shared,
+    extra: Option<&ExtraPort>,
     over_capacity: bool,
-    _slot: Slot,
-) {
+) -> Option<(Socket, bool)> {
     let _ = stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT));
     let _ = stream.set_write_timeout(Some(HANDSHAKE_TIMEOUT));
     // Looked at, not read, so the WebSocket handshake still reads it all.
-    let Some(head) = web::peek_head(&stream, HANDSHAKE_TIMEOUT) else {
-        return;
-    };
-    let site = match extra.as_deref() {
+    let head = web::peek_head(&stream, HANDSHAKE_TIMEOUT)?;
+    let site = match extra {
         Some(port) => Some(&port.web),
         None => shared.web.as_ref(),
     };
@@ -188,7 +185,7 @@ fn connection(
         if let Some(web) = site {
             web::serve_file(stream, &head, web, over_capacity);
         }
-        return;
+        return None;
     }
     let browser_refused = web::check_browser(&head, site);
     let mut remote = !stream
@@ -218,17 +215,35 @@ fn connection(
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_REQUEST_BYTES))
         .max_frame_size(Some(MAX_REQUEST_BYTES));
-    let Ok(mut socket) = accept_hdr_with_config(stream, check, Some(config)) else {
-        return;
-    };
-    // The owner token is accepted only from this machine; a remote caller
-    // uses a device token.
-    let owner_token = (!remote).then_some(shared.token.as_str());
-    // Short reads, so one thread both answers requests and passes on events.
-    let _ = socket.get_ref().set_read_timeout(Some(POLL));
-    let _ = socket.get_ref().set_write_timeout(Some(WRITE_TIMEOUT));
+    let socket = accept_hdr_with_config(stream, check, Some(config)).ok()?;
+    Some((socket, remote))
+}
+
+fn close_reason(
+    shared: &Shared,
+    extra: Option<&ExtraPort>,
+    devices_seen: &[String],
+) -> Option<(u16, &'static str)> {
+    if extra.is_some_and(|port| port.is_closed()) {
+        Some((CLOSE_PORT_CLOSED, "this port was closed"))
+    } else if devices_seen
+        .iter()
+        .any(|device| !shared.host.devices().exists(device))
+    {
+        Some((CLOSE_REVOKED, "device revoked"))
+    } else {
+        None
+    }
+}
+
+fn run_socket_loop(
+    socket: &mut Socket,
+    shared: &Shared,
+    extra: Option<&ExtraPort>,
+    owner_token: Option<&str>,
+    subscriptions: &mut Vec<(String, Receiver<Value>)>,
+) {
     let runtime_id = shared.host.runtime().runtime_id.clone();
-    let mut subscriptions: Vec<(String, Receiver<Value>)> = Vec::new();
     // Devices that have used this connection; revoking any one closes it.
     let mut devices_seen: Vec<String> = Vec::new();
     let mut last_heard = Instant::now();
@@ -238,9 +253,9 @@ fn connection(
                 last_heard = Instant::now();
                 Some(handle_text(
                     text.as_str(),
-                    &shared,
+                    shared,
                     owner_token,
-                    &mut subscriptions,
+                    subscriptions,
                     &mut devices_seen,
                 ))
             }
@@ -273,20 +288,10 @@ fn connection(
             }
         }
         // A client that can't be written to is gone.
-        if deliver(&mut socket, &mut subscriptions).is_err() {
+        if deliver(socket, subscriptions).is_err() {
             break;
         }
-        let ended = if extra.as_ref().is_some_and(|port| port.is_closed()) {
-            Some((CLOSE_PORT_CLOSED, "this port was closed"))
-        } else if devices_seen
-            .iter()
-            .any(|device| !shared.host.devices().exists(device))
-        {
-            Some((CLOSE_REVOKED, "device revoked"))
-        } else {
-            None
-        };
-        if let Some((code, reason)) = ended {
+        if let Some((code, reason)) = close_reason(shared, extra, &devices_seen) {
             let frame = CloseFrame {
                 code: CloseCode::Library(code),
                 reason: reason.into(),
@@ -299,6 +304,34 @@ fn connection(
             break;
         }
     }
+}
+
+fn connection(
+    stream: TcpStream,
+    shared: Arc<Shared>,
+    extra: Option<Arc<ExtraPort>>,
+    over_capacity: bool,
+    _slot: Slot,
+) {
+    let Some((mut socket, remote)) =
+        handshake_websocket(stream, &shared, extra.as_deref(), over_capacity)
+    else {
+        return;
+    };
+    // The owner token is accepted only from this machine; a remote caller
+    // uses a device token.
+    let owner_token = (!remote).then_some(shared.token.as_str());
+    // Short reads, so one thread both answers requests and passes on events.
+    let _ = socket.get_ref().set_read_timeout(Some(POLL));
+    let _ = socket.get_ref().set_write_timeout(Some(WRITE_TIMEOUT));
+    let mut subscriptions: Vec<(String, Receiver<Value>)> = Vec::new();
+    run_socket_loop(
+        &mut socket,
+        &shared,
+        extra.as_deref(),
+        owner_token,
+        &mut subscriptions,
+    );
     for (id, _) in &subscriptions {
         shared.events.unsubscribe(id);
     }

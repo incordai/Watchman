@@ -44,6 +44,82 @@ import { commitSpaces, useSpaces } from "./spacesStore";
  * removed, and where each company's data sources belong. The sidebar only
  * lists what is made here.
  */
+function CompanyListItem({
+  company,
+  renaming,
+  onStartRename,
+  onChangeRename,
+  onCancelRename,
+  onSaveRename,
+  onConfirm,
+}: {
+  company: Company;
+  renaming: { id: string; name: string } | null;
+  onStartRename: () => void;
+  onChangeRename: (name: string) => void;
+  onCancelRename: () => void;
+  onSaveRename: () => void;
+  onConfirm: (confirm: PendingConfirm) => void;
+}) {
+  if (renaming?.id === company.id) {
+    return (
+      <Block>
+        <form
+          className="flex gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onSaveRename();
+          }}
+        >
+          <input
+            autoFocus
+            aria-label="Company name"
+            value={renaming.name}
+            onChange={(event) => onChangeRename(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") onCancelRename();
+            }}
+            className={INPUT}
+          />
+          <button type="submit" className={PRIMARY_BUTTON}>
+            Save
+          </button>
+          <button type="button" className={SECONDARY_BUTTON} onClick={onCancelRename}>
+            Cancel
+          </button>
+        </form>
+      </Block>
+    );
+  }
+  const desc = company.departments.length
+    ? `${company.departments.length} department${company.departments.length === 1 ? "" : "s"}`
+    : "No departments yet";
+  return (
+    <Row label={company.name} description={desc}>
+      <div className="flex gap-2">
+        <button type="button" className={SECONDARY_BUTTON} onClick={onStartRename}>
+          Rename
+        </button>
+        <button
+          type="button"
+          className={DANGER_BUTTON}
+          onClick={() =>
+            onConfirm({
+              title: `Delete "${company.name}"?`,
+              body: "It is removed with its departments and their chat lists on this machine. What it remembered stays in memory.",
+              confirmLabel: "Delete company",
+              danger: true,
+              run: () => deleteCompany(company),
+            })
+          }
+        >
+          Delete
+        </button>
+      </div>
+    </Row>
+  );
+}
+
 export function CompaniesPage({ onOpenConnectors }: { onOpenConnectors?: () => void } = {}) {
   const spaces = useSpaces();
   const [creating, setCreating] = useState(false);
@@ -76,71 +152,18 @@ export function CompaniesPage({ onOpenConnectors }: { onOpenConnectors?: () => v
         }
       >
         {spaces.companies.length ? (
-          spaces.companies.map((company) =>
-            renaming?.id === company.id ? (
-              <Block key={company.id}>
-                <form
-                  className="flex gap-2"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    saveRename();
-                  }}
-                >
-                  <input
-                    autoFocus
-                    aria-label="Company name"
-                    value={renaming.name}
-                    onChange={(event) => setRenaming({ id: company.id, name: event.target.value })}
-                    onKeyDown={(event) => {
-                      if (event.key === "Escape") setRenaming(null);
-                    }}
-                    className={INPUT}
-                  />
-                  <button type="submit" className={PRIMARY_BUTTON}>
-                    Save
-                  </button>
-                  <button type="button" className={SECONDARY_BUTTON} onClick={() => setRenaming(null)}>
-                    Cancel
-                  </button>
-                </form>
-              </Block>
-            ) : (
-              <Row
-                key={company.id}
-                label={company.name}
-                description={
-                  company.departments.length
-                    ? `${company.departments.length} department${company.departments.length === 1 ? "" : "s"}`
-                    : "No departments yet"
-                }
-              >
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    className={SECONDARY_BUTTON}
-                    onClick={() => setRenaming({ id: company.id, name: company.name })}
-                  >
-                    Rename
-                  </button>
-                  <button
-                    type="button"
-                    className={DANGER_BUTTON}
-                    onClick={() =>
-                      setConfirm({
-                        title: `Delete "${company.name}"?`,
-                        body: "It is removed with its departments and their chat lists on this machine. What it remembered stays in memory.",
-                        confirmLabel: "Delete company",
-                        danger: true,
-                        run: () => deleteCompany(company),
-                      })
-                    }
-                  >
-                    Delete
-                  </button>
-                </div>
-              </Row>
-            ),
-          )
+          spaces.companies.map((company) => (
+            <CompanyListItem
+              key={company.id}
+              company={company}
+              renaming={renaming}
+              onStartRename={() => setRenaming({ id: company.id, name: company.name })}
+              onChangeRename={(name) => setRenaming({ id: company.id, name })}
+              onCancelRename={() => setRenaming(null)}
+              onSaveRename={saveRename}
+              onConfirm={setConfirm}
+            />
+          ))
         ) : (
           <Block>
             <span className="text-[12px] text-content/45">No companies yet.</span>
@@ -173,6 +196,84 @@ function deleteCompany(company: Company) {
     forgetChatStore(selectionStoreKey({ kind: "company", companyId: company.id, departmentId: d.id }));
   }
   commitSpaces((s) => removeCompany(s, company.id));
+}
+
+function DepartmentListItem({
+  companyId,
+  department,
+  renaming,
+  onStartRename,
+  onChangeRename,
+  onCancelRename,
+  onSaveRename,
+  onConfirm,
+}: {
+  companyId: string;
+  department: Company["departments"][number];
+  renaming: { id: string; name: string } | null;
+  onStartRename: () => void;
+  onChangeRename: (name: string) => void;
+  onCancelRename: () => void;
+  onSaveRename: () => void;
+  onConfirm: (confirm: PendingConfirm) => void;
+}) {
+  if (renaming?.id === department.id) {
+    return (
+      <Block>
+        <form
+          className="flex gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onSaveRename();
+          }}
+        >
+          <input
+            autoFocus
+            aria-label="Department name"
+            value={renaming.name}
+            onChange={(event) => onChangeRename(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") onCancelRename();
+            }}
+            className={INPUT}
+          />
+          <button type="submit" className={PRIMARY_BUTTON}>
+            Save
+          </button>
+          <button type="button" className={SECONDARY_BUTTON} onClick={onCancelRename}>
+            Cancel
+          </button>
+        </form>
+      </Block>
+    );
+  }
+  return (
+    <Row label={department.name} description="Its own memory, apart from other departments.">
+      <div className="flex gap-2">
+        <button type="button" className={SECONDARY_BUTTON} onClick={onStartRename}>
+          Rename
+        </button>
+        <button
+          type="button"
+          className={DANGER_BUTTON}
+          onClick={() =>
+            onConfirm({
+              title: `Delete "${department.name}"?`,
+              body: "It is removed from this company with its chat list on this machine. What it remembered stays in memory.",
+              confirmLabel: "Delete department",
+              danger: true,
+              run: () => {
+                forgetChatStore(selectionStoreKey({ kind: "company", companyId, departmentId: department.id }));
+                commitSpaces((s) => removeDepartment(s, companyId, department.id));
+              },
+            })
+          }
+        >
+          Delete
+        </button>
+      </div>
+    </Row>
+  );
 }
 
 /** One company's departments and data sources. */
@@ -220,68 +321,19 @@ function CompanyDetail({
       title={company.name}
       description="Its departments, each with a memory of its own, and the connectors that fill the company's memory."
     >
-      {company.departments.map((department) =>
-        renaming?.id === department.id ? (
-          <Block key={department.id}>
-            <form
-              className="flex gap-2"
-              onSubmit={(event) => {
-                event.preventDefault();
-                saveRename();
-              }}
-            >
-              <input
-                autoFocus
-                aria-label="Department name"
-                value={renaming.name}
-                onChange={(event) => setRenaming({ id: department.id, name: event.target.value })}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") setRenaming(null);
-                }}
-                className={INPUT}
-              />
-              <button type="submit" className={PRIMARY_BUTTON}>
-                Save
-              </button>
-              <button type="button" className={SECONDARY_BUTTON} onClick={() => setRenaming(null)}>
-                Cancel
-              </button>
-            </form>
-          </Block>
-        ) : (
-          <Row key={department.id} label={department.name} description="Its own memory, apart from other departments.">
-            <div className="flex gap-2">
-              <button
-                type="button"
-                className={SECONDARY_BUTTON}
-                onClick={() => setRenaming({ id: department.id, name: department.name })}
-              >
-                Rename
-              </button>
-              <button
-                type="button"
-                className={DANGER_BUTTON}
-                onClick={() =>
-                  onConfirm({
-                    title: `Delete "${department.name}"?`,
-                    body: "It is removed from this company with its chat list on this machine. What it remembered stays in memory.",
-                    confirmLabel: "Delete department",
-                    danger: true,
-                    run: () => {
-                      forgetChatStore(
-                        selectionStoreKey({ kind: "company", companyId: company.id, departmentId: department.id }),
-                      );
-                      commitSpaces((s) => removeDepartment(s, company.id, department.id));
-                    },
-                  })
-                }
-              >
-                Delete
-              </button>
-            </div>
-          </Row>
-        ),
-      )}
+      {company.departments.map((department) => (
+        <DepartmentListItem
+          key={department.id}
+          companyId={company.id}
+          department={department}
+          renaming={renaming}
+          onStartRename={() => setRenaming({ id: department.id, name: department.name })}
+          onChangeRename={(name) => setRenaming({ id: department.id, name })}
+          onCancelRename={() => setRenaming(null)}
+          onSaveRename={saveRename}
+          onConfirm={onConfirm}
+        />
+      ))}
       <Block>
         <form
           className="flex gap-2"

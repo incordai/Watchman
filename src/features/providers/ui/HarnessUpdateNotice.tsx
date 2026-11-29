@@ -103,14 +103,10 @@ async function runUpdate(update: HarnessUpdate): Promise<RowState> {
   }
 }
 
-/** Checked once per app launch, in whichever window asks first. */
-export function HarnessUpdateNotice() {
+function useHarnessUpdatesState() {
   const [updates, setUpdates] = useState<HarnessUpdate[]>([]);
   const [rows, setRows] = useState<Partial<Record<HarnessId, RowState>>>({});
-  const [minimized, setMinimized] = useState(false);
 
-  // Mounted in every window, so the window that ran the update tells the
-  // others to pick up the new CLI's models too.
   useEffect(() => {
     const unlisten = onHarnessUpdated((harness) => {
       void refreshHarnessCatalogs([harness], { force: true });
@@ -130,53 +126,34 @@ export function HarnessUpdateNotice() {
     };
   }, []);
 
-  const visible = updates.length > 0;
-  // Updates share the floating stack with other notices.
-  const layer = useNoticeLayer();
-  const footerSlot = useDecisionFooterSlot();
-  if (!visible || !layer) return null;
-
-  const stateOf = (harness: HarnessId): RowState =>
-    rows[harness] ?? { status: "idle" };
-  const busy = updates.some(
-    (update) => stateOf(update.harness).status === "updating",
-  );
-  const pending = updates.filter((update) => {
-    const status = stateOf(update.harness).status;
-    return status === "idle" || status === "failed";
-  });
-  const anyUpdated = updates.some(
-    (update) => stateOf(update.harness).status === "updated",
-  );
-
   const start = (targets: HarnessUpdate[]) => {
     for (const update of targets) {
-      setRows((current) => ({
-        ...current,
-        [update.harness]: { status: "updating" },
-      }));
+      setRows((current) => ({ ...current, [update.harness]: { status: "updating" } }));
       void runUpdate(update).then((result) =>
         setRows((current) => ({ ...current, [update.harness]: result })),
       );
     }
   };
   const dismiss = () => {
-    // Only for this run: the next launch checks and offers again.
     launchCheck = Promise.resolve([]);
     setUpdates([]);
   };
 
+  return { updates, rows, start, dismiss };
+}
+
+/** Checked once per app launch, in whichever window asks first. */
+export function HarnessUpdateNotice() {
+  const { updates, rows, start, dismiss } = useHarnessUpdatesState();
+  const [minimized, setMinimized] = useState(false);
+  const layer = useNoticeLayer();
+  const footerSlot = useDecisionFooterSlot();
+  if (updates.length === 0 || !layer) return null;
+
+  const stateOf = (harness: HarnessId): RowState => rows[harness] ?? { status: "idle" };
   const title = updates.length === 1 ? "A coding tool has an update" : "Some coding tools have updates";
   const chips = minimized
-    ? [
-        {
-          key: "harness-updates",
-          label: "Tool update",
-          title,
-          urgent: false,
-          onRestore: () => setMinimized(false),
-        },
-      ]
+    ? [{ key: "harness-updates", label: "Tool update", title, urgent: false, onRestore: () => setMinimized(false) }]
     : [];
 
   return (
@@ -188,61 +165,93 @@ export function HarnessUpdateNotice() {
               {minimized ? (
                 <MinimizedChipRow items={chips} />
               ) : (
-                <section
-                  data-notice
-                  aria-label="Harness updates"
-                  role="status"
-                  className="pointer-events-auto relative isolate overflow-hidden rounded-xl border border-content/10 text-content shadow-xl"
-                >
-                  <GlassBackdrop />
-                  <div className="relative z-[1]">
-                    <div className="flex items-center gap-2 border-b border-stroke px-3 py-2">
-                      <span className="min-w-0 flex-1 truncate text-[12px] font-semibold">
-                        {title}
-                      </span>
-                      {pending.length > 1 ? (
-                        <button
-                          type="button"
-                          className="rounded-md px-2 py-1 text-[11px] font-medium text-content/70 hover:bg-content/10 hover:text-content"
-                          onClick={() => start(pending)}
-                        >
-                          Update all
-                        </button>
-                      ) : null}
-                      <MinimizeButton onMinimize={() => setMinimized(true)} />
-                      <button
-                        type="button"
-                        aria-label="Dismiss harness updates"
-                        disabled={busy}
-                        className="grid size-6 shrink-0 place-items-center rounded-md text-content/40 hover:bg-content/10 hover:text-content disabled:opacity-40 disabled:hover:bg-transparent"
-                        onClick={dismiss}
-                      >
-                        <X className="size-3" strokeWidth={2} />
-                      </button>
-                    </div>
-                    <div className="divide-y divide-stroke">
-                      {updates.map((update) => (
-                        <HarnessUpdateRow
-                          key={update.harness}
-                          update={update}
-                          state={stateOf(update.harness)}
-                          onUpdate={() => start([update])}
-                        />
-                      ))}
-                    </div>
-                    <p className="border-t border-stroke px-3 py-2 text-[11px] text-content/50">
-                      {anyUpdated
-                        ? "Model picker refreshed with the new version’s models."
-                        : "New models often need the latest version."}
-                    </p>
-                  </div>
-                </section>
+                <HarnessUpdateCard
+                  title={title}
+                  updates={updates}
+                  stateOf={stateOf}
+                  onStart={start}
+                  onMinimize={() => setMinimized(true)}
+                  onDismiss={dismiss}
+                />
               )}
             </div>,
             layer,
           )
         : null}
     </>
+  );
+}
+
+function HarnessUpdateCard({
+  title,
+  updates,
+  stateOf,
+  onStart,
+  onMinimize,
+  onDismiss,
+}: {
+  title: string;
+  updates: HarnessUpdate[];
+  stateOf: (harness: HarnessId) => RowState;
+  onStart: (targets: HarnessUpdate[]) => void;
+  onMinimize: () => void;
+  onDismiss: () => void;
+}) {
+  const busy = updates.some((update) => stateOf(update.harness).status === "updating");
+  const pending = updates.filter((update) => {
+    const status = stateOf(update.harness).status;
+    return status === "idle" || status === "failed";
+  });
+  const anyUpdated = updates.some((update) => stateOf(update.harness).status === "updated");
+
+  return (
+    <section
+      data-notice
+      aria-label="Harness updates"
+      role="status"
+      className="pointer-events-auto relative isolate overflow-hidden rounded-xl border border-content/10 text-content shadow-xl"
+    >
+      <GlassBackdrop />
+      <div className="relative z-[1]">
+        <div className="flex items-center gap-2 border-b border-stroke px-3 py-2">
+          <span className="min-w-0 flex-1 truncate text-[12px] font-semibold">{title}</span>
+          {pending.length > 1 ? (
+            <button
+              type="button"
+              className="rounded-md px-2 py-1 text-[11px] font-medium text-content/70 hover:bg-content/10 hover:text-content"
+              onClick={() => onStart(pending)}
+            >
+              Update all
+            </button>
+          ) : null}
+          <MinimizeButton onMinimize={onMinimize} />
+          <button
+            type="button"
+            aria-label="Dismiss harness updates"
+            disabled={busy}
+            className="grid size-6 shrink-0 place-items-center rounded-md text-content/40 hover:bg-content/10 hover:text-content disabled:opacity-40 disabled:hover:bg-transparent"
+            onClick={onDismiss}
+          >
+            <X className="size-3" strokeWidth={2} />
+          </button>
+        </div>
+        <div className="divide-y divide-stroke">
+          {updates.map((update) => (
+            <HarnessUpdateRow
+              key={update.harness}
+              update={update}
+              state={stateOf(update.harness)}
+              onUpdate={() => onStart([update])}
+            />
+          ))}
+        </div>
+        <p className="border-t border-stroke px-3 py-2 text-[11px] text-content/50">
+          {anyUpdated
+            ? "Model picker refreshed with the new version’s models."
+            : "New models often need the latest version."}
+        </p>
+      </div>
+    </section>
   );
 }
 

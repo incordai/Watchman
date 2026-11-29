@@ -101,51 +101,48 @@ function noteFailing(status: JobsStatus | null) {
   }
 }
 
-/**
- * The engine's title job: between sessions a model gives each session a title
- * in place of its first prompt's opening words, so memory reads clearly. One
- * setup for every project, kept by the engine (`/v1/memory/settings/jobs`). A
- * new one is edited entirely in Watchman and reaches the engine only when
- * Create is pressed.
- */
-export function BackgroundJobsPanel({
-  isNew,
-  defaults,
-  onCancel,
-}: {
-  isNew: boolean;
-  defaults: BuiltinDefaults;
-  onCancel: () => void;
-}) {
-  // The title job's default: what the engine itself writes titles on when nothing is chosen
-  // (`jobsAutomaticChoice` from its `runs_on`): the local Mini LLM where this machine has it,
-  // else the user's agent CLIs on their cheapest models (a machine under 10 GB never has the
-  // Mini LLM, the owner, 2026-11-11). Until the engine answers, the settings file's default;
-  // with neither, the model a new automation would start on.
-  const [jobsDefault, setJobsDefault] = useState(() => jobsAutomaticChoice(null));
-  const freshWith = (choice: typeof jobsDefault): Draft => ({
+type AutomaticChoice = ReturnType<typeof jobsAutomaticChoice>;
+
+function freshDraft(choice: AutomaticChoice, defaults: BuiltinDefaults): Draft {
+  return {
     settings: { ...parseJobs({}).settings, mode: "local" },
     harness: choice?.harness ?? defaults.harness,
     model: choice?.model ?? defaults.model,
     modelSettings: {},
-  });
-  const fresh = () => freshWith(jobsDefault);
-  const [initial, setInitial] = useState<Draft | null>(() => (isNew ? fresh() : null));
+  };
+}
+
+function loadedJobsDraft(
+  state: Awaited<ReturnType<typeof fetchJobs>>,
+  automatic: AutomaticChoice,
+  defaults: BuiltinDefaults,
+): Draft {
+  const local = findBuiltinSetup("jobs", "");
+  // Set to the engine's own choice where the engine writes titles on the agent CLIs:
+  // those are shown, never the Mini LLM this machine does not have, whatever an
+  // earlier save recorded here.
+  const onAgents = automatic?.automatic === true && state.settings.agent === engineAgent("local");
+  const modelOverride = onAgents
+    ? {}
+    : local
+      ? { harness: local.harness, model: local.model, modelSettings: local.modelSettings }
+      : state.settings.agent
+        ? jobsChoice(state.settings.agent, state.settings.local_model)
+        : {};
+  return {
+    ...freshDraft(automatic, defaults),
+    settings: state.settings,
+    ...modelOverride,
+  };
+}
+
+function useBackgroundJobsState(isNew: boolean, defaults: BuiltinDefaults) {
+  const [jobsDefault, setJobsDefault] = useState(() => jobsAutomaticChoice(null));
+  const [initial, setInitial] = useState<Draft | null>(() => (isNew ? freshDraft(jobsDefault, defaults) : null));
   const [draft, setDraft] = useState<Draft | null>(initial);
   const [locks, setLocks] = useState<Record<string, boolean>>({});
   const [status, setStatus] = useState<JobsStatus | null>(null);
   const [unavailable, setUnavailable] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [running, setRunning] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  // A run outlives the panel being closed; its answer then goes nowhere.
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -155,30 +152,12 @@ export function BackgroundJobsPanel({
         const automatic = jobsAutomaticChoice(state.runsOn);
         setJobsDefault(automatic);
         if (isNew) {
-          // A new setup starts on what the engine would run, not a model it cannot.
-          const start = freshWith(automatic);
+          const start = freshDraft(automatic, defaults);
           setInitial(start);
           setDraft(start);
           return;
         }
-        const local = findBuiltinSetup("jobs", "");
-        // Set to the engine's own choice where the engine writes titles on the agent CLIs:
-        // those are shown, never the Mini LLM this machine does not have, whatever an
-        // earlier save recorded here.
-        const onAgents = automatic?.automatic === true && state.settings.agent === engineAgent("local");
-        // Else this machine's record of the choice, else what the engine is set to —
-        // so a job set to the engine's own model shows it, not a default CLI.
-        const start: Draft = {
-          ...freshWith(automatic),
-          settings: state.settings,
-          ...(onAgents
-            ? {}
-            : local
-              ? { harness: local.harness, model: local.model, modelSettings: local.modelSettings }
-              : state.settings.agent
-                ? jobsChoice(state.settings.agent, state.settings.local_model)
-                : {}),
-        };
+        const start = loadedJobsDraft(state, automatic, defaults);
         setLocks(state.locks);
         setStatus(state.status);
         noteFailing(state.status);
@@ -198,6 +177,160 @@ export function BackgroundJobsPanel({
     // `defaults` only seeds fields the engine does not keep.
   }, [isNew]);
 
+  return { jobsDefault, initial, setInitial, draft, setDraft, locks, setLocks, status, setStatus, unavailable };
+}
+
+function modelPatchForSave(draft: Draft, initial: Draft, isNew: boolean, jobsDefault: AutomaticChoice) {
+  const modelChanged =
+    isNew ||
+    draft.harness !== initial.harness ||
+    draft.model !== initial.model ||
+    JSON.stringify(draft.modelSettings) !== JSON.stringify(initial.modelSettings);
+  if (!modelChanged) return {};
+  const keepsAutomatic =
+    jobsDefault?.automatic === true &&
+    draft.harness === jobsDefault.harness &&
+    draft.model === jobsDefault.model &&
+    Object.keys(draft.modelSettings).length === 0;
+  if (keepsAutomatic) {
+    return { agent: engineAgent("local"), local_model: "", effort: "" };
+  }
+  return {
+    agent: engineAgent(draft.harness),
+    local_model: engineModel(draft.model),
+    effort: draft.modelSettings.effort ?? "",
+  };
+}
+
+function runResultMessage(after: JobsStatus, beforeRunMs: number | null, titledBefore: number | null): string {
+  const recorded = after.lastRunMs !== null && after.lastRunMs > (beforeRunMs ?? 0);
+  if (!recorded) return "The run ended without calling the model.";
+  if (after.state === "failing" && after.lastFailMs === after.lastRunMs) return "The run failed.";
+  const titled = after.titledTotal !== null && titledBefore !== null ? after.titledTotal - titledBefore : null;
+  return titled !== null ? `Ran: ${titled.toLocaleString()} titled.` : "Ran.";
+}
+
+async function persistJobsDraft(
+  draft: Draft,
+  initial: Draft,
+  isNew: boolean,
+  jobsDefault: AutomaticChoice,
+) {
+  const current = (await fetchJobs()).settings;
+  const next = await saveJobs({
+    ...draft.settings,
+    extra: current.extra,
+    ...modelPatchForSave(draft, initial, isNew, jobsDefault),
+  });
+  recordBuiltinSetup({
+    kind: "jobs",
+    project: "",
+    harness: draft.harness,
+    model: draft.model,
+    modelSettings: draft.modelSettings,
+    enabled: jobsOn(next.settings),
+    trigger: JOBS_TRIGGER,
+  });
+  return next;
+}
+
+async function executeSaveJobs(params: {
+  draft: Draft;
+  initial: Draft;
+  isNew: boolean;
+  jobsDefault: AutomaticChoice;
+  setSaving: (v: boolean) => void;
+  setMessage: (m: string | null) => void;
+  setLocks: (l: Record<string, boolean>) => void;
+  setStatus: (s: JobsStatus | null) => void;
+  setInitial: (d: Draft) => void;
+  setDraft: (d: Draft) => void;
+}) {
+  params.setSaving(true);
+  params.setMessage(null);
+  try {
+    const next = await persistJobsDraft(params.draft, params.initial, params.isNew, params.jobsDefault);
+    const saved = { ...params.draft, settings: next.settings };
+    params.setLocks(next.locks);
+    params.setStatus(next.status);
+    noteFailing(next.status);
+    params.setInitial(saved);
+    params.setDraft(saved);
+    params.setMessage(params.isNew ? "Title job created." : "Saved.");
+    clearError("jobs:save");
+  } catch (reason) {
+    reportError(
+      "jobs:save",
+      params.isNew ? "Couldn't create background jobs" : "Couldn't save background jobs",
+      { say: "Your background job settings were not saved. Try again.", details: reasonText(reason) },
+    );
+  } finally {
+    params.setSaving(false);
+  }
+}
+
+async function executeRunJobsNow(params: {
+  status: JobsStatus | null;
+  mounted: React.RefObject<boolean>;
+  setRunning: (v: boolean) => void;
+  setMessage: (m: string | null) => void;
+  setStatus: (s: JobsStatus | null) => void;
+}) {
+  const before = params.status?.lastRunMs ?? null;
+  const titledBefore = params.status?.titledTotal ?? null;
+  params.setRunning(true);
+  params.setMessage(null);
+  try {
+    const answer = await runJobsNow();
+    clearError("jobs:run");
+    if (!answer.started) {
+      if (params.mounted.current) params.setMessage(answer.reason);
+      return;
+    }
+    const after = await awaitJobsRun(() => params.mounted.current);
+    if (!after || !params.mounted.current) return;
+    params.setStatus(after);
+    noteFailing(after);
+    params.setMessage(runResultMessage(after, before, titledBefore));
+  } catch (reason) {
+    reportError("jobs:run", "Couldn't run background jobs", {
+      say: "The jobs did not start. Try again in a moment.",
+      details: reasonText(reason),
+    });
+  } finally {
+    if (params.mounted.current) params.setRunning(false);
+  }
+}
+
+/**
+ * The engine's title job: between sessions a model gives each session a title
+ * in place of its first prompt's opening words, so memory reads clearly. One
+ * setup for every project, kept by the engine (`/v1/memory/settings/jobs`). A
+ * new one is edited entirely in Watchman and reaches the engine only when
+ * Create is pressed.
+ */
+export function BackgroundJobsPanel({
+  isNew,
+  defaults,
+  onCancel,
+}: {
+  isNew: boolean;
+  defaults: BuiltinDefaults;
+  onCancel: () => void;
+}) {
+  const { jobsDefault, initial, setInitial, draft, setDraft, locks, setLocks, status, setStatus, unavailable } =
+    useBackgroundJobsState(isNew, defaults);
+  const [saving, setSaving] = useState(false);
+  const [running, setRunning] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
   if (unavailable && !draft) {
     return (
       <PanelShell title="Background jobs">
@@ -210,162 +343,110 @@ export function BackgroundJobsPanel({
   const settings = draft.settings;
   const on = jobsOn(settings);
   const dirty = !sameDraft(draft, initial);
-  // The defaults, keeping the engine's own fields this screen never edits.
-  const defaultDraft: Draft = { ...fresh(), settings: { ...fresh().settings, extra: settings.extra } };
+  const baseFresh = freshDraft(jobsDefault, defaults);
+  const defaultDraft: Draft = { ...baseFresh, settings: { ...baseFresh.settings, extra: settings.extra } };
   const patch = (next: Partial<Draft>) => {
     setMessage(null);
     setDraft({ ...draft, ...next });
   };
-  const patchSettings = (next: Partial<JobsSettings>) =>
-    patch({ settings: { ...settings, ...next } });
-  const modelChanged =
-    isNew ||
-    draft.harness !== initial.harness ||
-    draft.model !== initial.model ||
-    JSON.stringify(draft.modelSettings) !== JSON.stringify(initial.modelSettings);
 
-  // The automatic choice left as it is: saved as the engine's own choice, never pinned to one CLI.
-  const keepsAutomatic =
-    jobsDefault?.automatic === true &&
-    draft.harness === jobsDefault.harness &&
-    draft.model === jobsDefault.model &&
-    Object.keys(draft.modelSettings).length === 0;
-  const save = async () => {
-    setSaving(true);
-    setMessage(null);
-    try {
-      // The engine's current copy supplies the fields this screen does not edit.
-      const current = (await fetchJobs()).settings;
-      const next = await saveJobs({
-        ...settings,
-        extra: current.extra,
-        ...(modelChanged
-          ? keepsAutomatic
-            ? // The engine's own choice, so it keeps writing titles on the agent CLIs in turn.
-              { agent: engineAgent("local"), local_model: "", effort: "" }
-            : {
-                agent: engineAgent(draft.harness),
-                local_model: engineModel(draft.model),
-                effort: draft.modelSettings.effort ?? "",
-              }
-          : {}),
-      });
-      recordBuiltinSetup({
-        kind: "jobs",
-        project: "",
-        harness: draft.harness,
-        model: draft.model,
-        modelSettings: draft.modelSettings,
-        enabled: jobsOn(next.settings),
-        trigger: JOBS_TRIGGER,
-      });
-      const saved = { ...draft, settings: next.settings };
-      setLocks(next.locks);
-      setStatus(next.status);
-      noteFailing(next.status);
-      setInitial(saved);
-      setDraft(saved);
-      setMessage(isNew ? "Title job created." : "Saved.");
-      clearError("jobs:save");
-    } catch (reason) {
-      reportError(
-        "jobs:save",
-        isNew ? "Couldn't create background jobs" : "Couldn't save background jobs",
-        { say: "Your background job settings were not saved. Try again.", details: reasonText(reason) },
-      );
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  // The engine runs what it has saved, so a run waits for unsaved changes.
-  const runBlocked = !on ? "Switch the job on first." : dirty ? "Save first: a run uses the saved model." : null;
-  const runNow = async () => {
-    const before = status?.lastRunMs ?? null;
-    const titledBefore = status?.titledTotal ?? null;
-    setRunning(true);
-    setMessage(null);
-    try {
-      const answer = await runJobsNow();
-      clearError("jobs:run");
-      if (!answer.started) {
-        // Not an error: the engine says why it will not run now (the hour's calls spent, say).
-        if (mounted.current) setMessage(answer.reason);
-        return;
+  return (
+    <BackgroundJobsBody
+      isNew={isNew}
+      draft={draft}
+      defaultDraft={defaultDraft}
+      on={on}
+      dirty={dirty}
+      saving={saving}
+      running={running}
+      message={message}
+      locks={locks}
+      status={status}
+      runBlocked={!on ? "Switch the job on first." : dirty ? "Save first: a run uses the saved model." : null}
+      onCancel={onCancel}
+      onReset={() => patch(defaultDraft)}
+      onSave={() =>
+        void executeSaveJobs({
+          draft,
+          initial,
+          isNew,
+          jobsDefault,
+          setSaving,
+          setMessage,
+          setLocks,
+          setStatus,
+          setInitial,
+          setDraft,
+        })
       }
-      // Until the engine says the run has ended, however long it takes.
-      const after = await awaitJobsRun(() => mounted.current);
-      if (!after || !mounted.current) return;
-      setStatus(after);
-      noteFailing(after);
-      const recorded = after.lastRunMs !== null && after.lastRunMs > (before ?? 0);
-      const titled = after.titledTotal !== null && titledBefore !== null ? after.titledTotal - titledBefore : null;
-      setMessage(
-        !recorded
-          ? "The run ended without calling the model."
-          : after.state === "failing" && after.lastFailMs === after.lastRunMs
-            ? "The run failed."
-            : titled !== null
-              ? `Ran: ${titled.toLocaleString()} titled.`
-              : "Ran.",
-      );
-    } catch (reason) {
-      reportError("jobs:run", "Couldn't run background jobs", { say: "The jobs did not start. Try again in a moment.", details: reasonText(reason) });
-    } finally {
-      if (mounted.current) setRunning(false);
-    }
-  };
+      onRunNow={() => void executeRunJobsNow({ status, mounted, setRunning, setMessage, setStatus })}
+      onPatchSettings={(next) => patch({ settings: { ...settings, ...next } })}
+    />
+  );
+}
+
+function BackgroundJobsBody({
+  isNew,
+  draft,
+  defaultDraft,
+  on,
+  dirty,
+  saving,
+  running,
+  message,
+  locks,
+  status,
+  runBlocked,
+  onCancel,
+  onReset,
+  onSave,
+  onRunNow,
+  onPatchSettings,
+}: {
+  isNew: boolean;
+  draft: Draft;
+  defaultDraft: Draft;
+  on: boolean;
+  dirty: boolean;
+  saving: boolean;
+  running: boolean;
+  message: string | null;
+  locks: Record<string, boolean>;
+  status: JobsStatus | null;
+  runBlocked: string | null;
+  onCancel: () => void;
+  onReset: () => void;
+  onSave: () => void;
+  onRunNow: () => void;
+  onPatchSettings: (next: Partial<JobsSettings>) => void;
+}) {
+  const settings = draft.settings;
+  const lockedNote = Object.entries(locks)
+    .filter(([, locked]) => locked)
+    .map(([field]) => field);
   const runNowRow = isNew ? null : (
     <Row label="Run now" hint={runBlocked ?? "Instead of waiting for the interval."}>
-      <button
-        type="button"
-        className={ACTION_OUTLINE}
-        disabled={running || runBlocked !== null}
-        onClick={() => void runNow()}
-      >
+      <button type="button" className={ACTION_OUTLINE} disabled={running || runBlocked !== null} onClick={onRunNow}>
         {running ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
         {running ? "Running…" : "Run now"}
       </button>
     </Row>
   );
 
-  const lockedNote = Object.entries(locks)
-    .filter(([, locked]) => locked)
-    .map(([field]) => field);
-
   return (
     <PanelShell
       title="Background jobs"
       actions={
-        <>
-          <SaveNote message={message} />
-          {isNew ? (
-            <button type="button" className={ACTION_OUTLINE} onClick={onCancel}>
-              Cancel
-            </button>
-          ) : !sameDraft(draft, defaultDraft) ? (
-            // RESET IS THE DEFAULTS (the owner, 2026-11-03: "on reset it should
-            // go to the default setup"): it used to undo only unsaved edits, so
-            // a saved change could never be put back. Save applies it.
-            <button
-              type="button"
-              className={ACTION_OUTLINE}
-              title="Put the default setup back; Save applies it"
-              onClick={() => patch(defaultDraft)}
-            >
-              Reset
-            </button>
-          ) : null}
-          <button
-            type="button"
-            className={ACTION_FILLED}
-            disabled={(!isNew && !dirty) || saving || draft.model === ""}
-            onClick={() => void save()}
-          >
-            {saving ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
-            {isNew ? "Create" : "Save"}
-          </button>
-        </>
+        <JobsHeaderActions
+          isNew={isNew}
+          canReset={!sameDraft(draft, defaultDraft)}
+          canSave={(isNew || dirty) && !saving && draft.model !== ""}
+          saving={saving}
+          message={message}
+          onCancel={onCancel}
+          onReset={onReset}
+          onSave={onSave}
+        />
       }
       status={
         <>
@@ -373,7 +454,7 @@ export function BackgroundJobsPanel({
             label={on ? "Turn the title job off" : "Turn the title job on"}
             on={on}
             disabled={locks.mode}
-            onChange={(next) => patchSettings({ mode: next ? (on ? settings.mode : "local") : "off" })}
+            onChange={(next) => onPatchSettings({ mode: next ? (on ? settings.mode : "local") : "off" })}
           />
           <span>{on ? (status?.state === "failing" ? "Active · failing" : "Active") : "Inactive"}</span>
           <span aria-hidden className="ml-2 h-3 w-px bg-content/15" />
@@ -385,51 +466,13 @@ export function BackgroundJobsPanel({
     >
       <section>
         <h2 className="px-1 text-[12px] font-medium text-content/50">Model</h2>
-        {/* Chosen in Settings only (the owner, 2026-11-20); this page shows the model name. */}
         <div className="mt-3">
           <JobModelSummary job="titles" />
         </div>
       </section>
 
       <JobsStatusRows status={status} runNow={runNowRow} />
-
-      <Section title="Pace">
-        <Row label="Titles per cycle" hint="Model calls per cycle for titling.">
-          <NumberField
-            label="Titles per cycle"
-            value={settings.max_calls}
-            min={1}
-            max={1000}
-            disabled={locks.max_calls}
-            onChange={(max_calls) => patchSettings({ max_calls })}
-          />
-        </Row>
-        <Row label="Interval (seconds)" hint="0 = every cycle of the engine's background loop.">
-          <NumberField
-            label="Interval in seconds"
-            value={settings.interval_secs}
-            min={0}
-            max={86400}
-            disabled={locks.interval_secs}
-            onChange={(interval_secs) => patchSettings({ interval_secs })}
-          />
-        </Row>
-        {settings.max_calls_per_hour !== null ? (
-          <Row
-            label="Model calls per hour"
-            hint="At most this many in any hour, however short the interval."
-          >
-            <NumberField
-              label="Model calls per hour"
-              value={settings.max_calls_per_hour}
-              min={1}
-              max={MAX_CALLS_PER_HOUR}
-              disabled={locks.max_calls_per_hour}
-              onChange={(max_calls_per_hour) => patchSettings({ max_calls_per_hour })}
-            />
-          </Row>
-        ) : null}
-      </Section>
+      <JobsPaceSection settings={settings} locks={locks} onPatchSettings={onPatchSettings} />
 
       {lockedNote.length ? (
         <p className="px-1 text-[12px] text-content/40">
@@ -437,5 +480,96 @@ export function BackgroundJobsPanel({
         </p>
       ) : null}
     </PanelShell>
+  );
+}
+
+function JobsHeaderActions({
+  isNew,
+  canReset,
+  canSave,
+  saving,
+  message,
+  onCancel,
+  onReset,
+  onSave,
+}: {
+  isNew: boolean;
+  canReset: boolean;
+  canSave: boolean;
+  saving: boolean;
+  message: string | null;
+  onCancel: () => void;
+  onReset: () => void;
+  onSave: () => void;
+}) {
+  return (
+    <>
+      <SaveNote message={message} />
+      {isNew ? (
+        <button type="button" className={ACTION_OUTLINE} onClick={onCancel}>
+          Cancel
+        </button>
+      ) : canReset ? (
+        <button
+          type="button"
+          className={ACTION_OUTLINE}
+          title="Put the default setup back; Save applies it"
+          onClick={onReset}
+        >
+          Reset
+        </button>
+      ) : null}
+      <button type="button" className={ACTION_FILLED} disabled={!canSave} onClick={onSave}>
+        {saving ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
+        {isNew ? "Create" : "Save"}
+      </button>
+    </>
+  );
+}
+
+function JobsPaceSection({
+  settings,
+  locks,
+  onPatchSettings,
+}: {
+  settings: JobsSettings;
+  locks: Record<string, boolean>;
+  onPatchSettings: (next: Partial<JobsSettings>) => void;
+}) {
+  return (
+    <Section title="Pace">
+      <Row label="Titles per cycle" hint="Model calls per cycle for titling.">
+        <NumberField
+          label="Titles per cycle"
+          value={settings.max_calls}
+          min={1}
+          max={1000}
+          disabled={locks.max_calls}
+          onChange={(max_calls) => onPatchSettings({ max_calls })}
+        />
+      </Row>
+      <Row label="Interval (seconds)" hint="0 = every cycle of the engine's background loop.">
+        <NumberField
+          label="Interval in seconds"
+          value={settings.interval_secs}
+          min={0}
+          max={86400}
+          disabled={locks.interval_secs}
+          onChange={(interval_secs) => onPatchSettings({ interval_secs })}
+        />
+      </Row>
+      {settings.max_calls_per_hour !== null ? (
+        <Row label="Model calls per hour" hint="At most this many in any hour, however short the interval.">
+          <NumberField
+            label="Model calls per hour"
+            value={settings.max_calls_per_hour}
+            min={1}
+            max={MAX_CALLS_PER_HOUR}
+            disabled={locks.max_calls_per_hour}
+            onChange={(max_calls_per_hour) => onPatchSettings({ max_calls_per_hour })}
+          />
+        </Row>
+      ) : null}
+    </Section>
   );
 }

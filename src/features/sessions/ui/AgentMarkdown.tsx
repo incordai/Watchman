@@ -355,6 +355,53 @@ function MarkdownLink({
 
 type MarkdownCodeProps = ComponentProps<"code"> & { node?: unknown };
 
+function InlineMarkdownCode({
+  children,
+  className,
+  onContextMenu,
+  ...props
+}: Omit<MarkdownCodeProps, "node">) {
+  const text = textContent(children);
+  const fileName = inlineFileName(text);
+  const { cwd, onOpenFile, onFileContextMenu } = useContext(FileOpenContext);
+  const file = fileName ? resolveWorkspaceFileReference(text, cwd) : undefined;
+  const open = file && onOpenFile ? () => onOpenFile(file.path, file.navigation) : undefined;
+  return (
+    <code
+      {...props}
+      dir="ltr"
+      className={`inline-flex items-center gap-1 rounded-md bg-content/8 px-1.5 min-h-6 max-w-full [overflow-wrap:anywhere] align-baseline font-mono text-[0.8em] text-content ${
+        open ? "cursor-pointer hover:text-accent hover:underline" : ""
+      } ${className ?? ""}`}
+      role={open ? "link" : undefined}
+      tabIndex={open ? 0 : undefined}
+      onClick={open}
+      onContextMenu={(event) => {
+        onContextMenu?.(event);
+        if (event.defaultPrevented || !file || !onFileContextMenu) return;
+        onFileContextMenu(event, file.path, file.navigation);
+      }}
+      onKeyDown={
+        open
+          ? (event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                open();
+              }
+            }
+          : undefined
+      }
+    >
+      {fileName ? (
+        <span aria-hidden="true">
+          <FileTypeIcon name={fileName} isDir={false} size={14} />
+        </span>
+      ) : null}
+      {children}
+    </code>
+  );
+}
+
 function MarkdownCode({
   children,
   className,
@@ -365,49 +412,10 @@ function MarkdownCode({
   const incomplete = useIsCodeFenceIncomplete();
   const block = Object.prototype.hasOwnProperty.call(props, "data-block");
   if (!block) {
-    const text = textContent(children);
-    const fileName = inlineFileName(text);
-    const { cwd, onOpenFile, onFileContextMenu } = useContext(FileOpenContext);
-    const file = fileName
-      ? resolveWorkspaceFileReference(text, cwd)
-      : undefined;
-    const open =
-      file && onOpenFile
-        ? () => onOpenFile(file.path, file.navigation)
-        : undefined;
     return (
-      <code
-        {...props}
-        dir="ltr"
-        className={`inline-flex items-center gap-1 rounded-md bg-content/8 px-1.5 min-h-6 max-w-full [overflow-wrap:anywhere] align-baseline font-mono text-[0.8em] text-content ${
-          open ? "cursor-pointer hover:text-accent hover:underline" : ""
-        } ${className ?? ""}`}
-        role={open ? "link" : undefined}
-        tabIndex={open ? 0 : undefined}
-        onClick={open}
-        onContextMenu={(event) => {
-          onContextMenu?.(event);
-          if (event.defaultPrevented || !file || !onFileContextMenu) return;
-          onFileContextMenu(event, file.path, file.navigation);
-        }}
-        onKeyDown={
-          open
-            ? (event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  open();
-                }
-              }
-            : undefined
-        }
-      >
-        {fileName ? (
-          <span aria-hidden="true">
-            <FileTypeIcon name={fileName} isDir={false} size={14} />
-          </span>
-        ) : null}
+      <InlineMarkdownCode className={className} onContextMenu={onContextMenu} {...props}>
         {children}
-      </code>
+      </InlineMarkdownCode>
     );
   }
 
@@ -423,12 +431,6 @@ function MarkdownCode({
     (fence.language ? fileNameForLanguage(fence.language) : "");
   const lineNumbers = !/\bnoLineNumbers\b/.test(meta);
   const code = textContent(children);
-  // highlightLanguageFor swaps the fence language for "js" so Shiki still
-  // colors plaintext fences, but Streamdown's CodeBlock reuses that same
-  // value for the header label. Without this, a `text` fence would show a
-  // "js" header, and an untagged fence would gain a header it never had.
-  // Render our own label with the original language instead, and hide
-  // Streamdown's via CSS (see .markdown-code-fallback-label in index.css).
   const isPlaintextFallback = PLAINTEXT_FENCE_LANGUAGES.has(
     fence.language.toLowerCase(),
   );

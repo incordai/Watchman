@@ -199,8 +199,6 @@ export function ApiKeysCard() {
     if (signedIn) refresh();
   }, [signedIn, refresh]);
 
-  const problem = name ? keyNameProblem(name) : null;
-
   const create = async () => {
     if (keyNameProblem(name)) return;
     setBusy(true);
@@ -228,9 +226,6 @@ export function ApiKeysCard() {
     }
   };
 
-  const active = list?.keys.filter((k) => k.active) ?? [];
-  const full = keyLimitReached(list);
-
   return (
     <Card
       title="API keys"
@@ -243,94 +238,26 @@ export function ApiKeysCard() {
           <span className="text-[12px] text-content/45">Sign in to your Incord account above to make API keys.</span>
         </Block>
       ) : (
-        <>
-          {created ? (
-            <Block>
-              <SecretBox
-                label={`New key “${created.name}”`}
-                value={created.secret}
-                warning="Copy it now — it is shown only this once."
-              />
-              <div className="mt-2 flex justify-end">
-                <button type="button" className={SECONDARY_BUTTON} onClick={() => setCreated(null)}>
-                  Done
-                </button>
-              </div>
-            </Block>
-          ) : null}
-          <Block>
-            <form
-              className="flex gap-2"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void create();
-              }}
-            >
-              <input
-                aria-label="Key name"
-                value={name}
-                maxLength={MAX_KEY_NAME}
-                onChange={(event) => setName(event.target.value)}
-                placeholder="Key name, e.g. Build server"
-                className={INPUT}
-              />
-              <div className="w-36 shrink-0">
-                <SearchableSelect
-                  label="Service"
-                  value={service}
-                  options={KEY_SERVICES}
-                  onChange={(next) => setService(next as KeyService)}
-                  searchable={false}
-                />
-              </div>
-              <button type="submit" className={PRIMARY_BUTTON} disabled={busy || full || !name.trim() || problem !== null}>
-                {busy ? "Creating…" : "Create key"}
-              </button>
-            </form>
-            {problem ? <span className="mt-1 block text-[11.5px] text-red-400">{problem}</span> : null}
-            {full ? (
-              <span className="mt-1 block text-[11.5px] text-content/55">
-                Your plan allows {list?.max} active keys and all are in use. Revoke one below to make another.
-              </span>
-            ) : null}
-          </Block>
-          {list === null ? (
-            <Spinner label="Reading your keys…" />
-          ) : active.length ? (
-            active.map((key) => (
-              <Row
-                key={key.id}
-                label={key.name || key.id}
-                description={[
-                  date(key.createdAt) ? `Created ${date(key.createdAt)}` : "",
-                  date(key.lastUsedAt) ? `last used ${date(key.lastUsedAt)}` : "never used",
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              >
-                <button
-                  type="button"
-                  className={DANGER_BUTTON}
-                  onClick={() =>
-                    setConfirm({
-                      title: `Revoke “${key.name || key.id}”?`,
-                      body: "Anything using this key stops working at once. This can't be undone.",
-                      confirmLabel: "Revoke key",
-                      danger: true,
-                      run: () => void revoke(key.id),
-                    })
-                  }
-                >
-                  Revoke
-                </button>
-              </Row>
-            ))
-          ) : (
-            <Block>
-              <span className="text-[12px] text-content/45">No API keys yet.</span>
-            </Block>
-          )}
-        </>
+        <ApiKeysBody
+          list={list}
+          name={name}
+          service={service}
+          busy={busy}
+          created={created}
+          onNameChange={setName}
+          onServiceChange={setService}
+          onClearCreated={() => setCreated(null)}
+          onCreate={() => void create()}
+          onAskRevoke={(key) =>
+            setConfirm({
+              title: `Revoke “${key.name || key.id}”?`,
+              body: "Anything using this key stops working at once. This can't be undone.",
+              confirmLabel: "Revoke key",
+              danger: true,
+              run: () => void revoke(key.id),
+            })
+          }
+        />
       )}
       {confirm ? (
         <ConfirmDialog
@@ -343,6 +270,129 @@ export function ApiKeysCard() {
         />
       ) : null}
     </Card>
+  );
+}
+
+function ApiKeysBody({
+  list,
+  name,
+  service,
+  busy,
+  created,
+  onNameChange,
+  onServiceChange,
+  onClearCreated,
+  onCreate,
+  onAskRevoke,
+}: {
+  list: CloudKeyList | null;
+  name: string;
+  service: KeyService;
+  busy: boolean;
+  created: { name: string; secret: string } | null;
+  onNameChange: (next: string) => void;
+  onServiceChange: (next: KeyService) => void;
+  onClearCreated: () => void;
+  onCreate: () => void;
+  onAskRevoke: (key: CloudKeyList["keys"][number]) => void;
+}) {
+  const problem = name ? keyNameProblem(name) : null;
+  const full = keyLimitReached(list);
+  const active = list?.keys.filter((k) => k.active) ?? [];
+
+  return (
+    <>
+      {created ? (
+        <Block>
+          <SecretBox
+            label={`New key “${created.name}”`}
+            value={created.secret}
+            warning="Copy it now — it is shown only this once."
+          />
+          <div className="mt-2 flex justify-end">
+            <button type="button" className={SECONDARY_BUTTON} onClick={onClearCreated}>
+              Done
+            </button>
+          </div>
+        </Block>
+      ) : null}
+      <Block>
+        <form
+          className="flex gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onCreate();
+          }}
+        >
+          <input
+            aria-label="Key name"
+            value={name}
+            maxLength={MAX_KEY_NAME}
+            onChange={(event) => onNameChange(event.target.value)}
+            placeholder="Key name, e.g. Build server"
+            className={INPUT}
+          />
+          <div className="w-36 shrink-0">
+            <SearchableSelect
+              label="Service"
+              value={service}
+              options={KEY_SERVICES}
+              onChange={(next) => onServiceChange(next as KeyService)}
+              searchable={false}
+            />
+          </div>
+          <button type="submit" className={PRIMARY_BUTTON} disabled={busy || full || !name.trim() || problem !== null}>
+            {busy ? "Creating…" : "Create key"}
+          </button>
+        </form>
+        {problem ? <span className="mt-1 block text-[11.5px] text-red-400">{problem}</span> : null}
+        {full ? (
+          <span className="mt-1 block text-[11.5px] text-content/55">
+            Your plan allows {list?.max} active keys and all are in use. Revoke one below to make another.
+          </span>
+        ) : null}
+      </Block>
+      <ApiKeyListRows list={list} active={active} onAskRevoke={onAskRevoke} />
+    </>
+  );
+}
+
+function ApiKeyListRows({
+  list,
+  active,
+  onAskRevoke,
+}: {
+  list: CloudKeyList | null;
+  active: CloudKeyList["keys"];
+  onAskRevoke: (key: CloudKeyList["keys"][number]) => void;
+}) {
+  if (list === null) return <Spinner label="Reading your keys…" />;
+  if (!active.length) {
+    return (
+      <Block>
+        <span className="text-[12px] text-content/45">No API keys yet.</span>
+      </Block>
+    );
+  }
+  return (
+    <>
+      {active.map((key) => (
+        <Row
+          key={key.id}
+          label={key.name || key.id}
+          description={[
+            date(key.createdAt) ? `Created ${date(key.createdAt)}` : "",
+            date(key.lastUsedAt) ? `last used ${date(key.lastUsedAt)}` : "never used",
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        >
+          <button type="button" className={DANGER_BUTTON} onClick={() => onAskRevoke(key)}>
+            Revoke
+          </button>
+        </Row>
+      ))}
+    </>
   );
 }
 

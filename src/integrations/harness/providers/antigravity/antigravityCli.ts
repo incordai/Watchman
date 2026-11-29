@@ -218,6 +218,56 @@ async function ensureLive(
   return startLive(input, config, path, cancelled);
 }
 
+function handleAgyStdout(live: CliLive, line: string) {
+  if (live.closed) return;
+  const read = live.translator.read(line);
+  if (read.conversationId && read.conversationId !== live.conversationId) {
+    const first = live.conversationId == null;
+    live.conversationId = read.conversationId;
+    resumeByThread.set(live.threadId, read.conversationId);
+    live.onEvent({ type: "session.providerBound", providerSessionId: read.conversationId });
+    // An unknown `--conversation` is not an error to agy: it warns on
+    // stderr and starts a new one (live, agy 1.2.13), so say so here.
+    if (first && live.resumedFrom && live.resumedFrom !== read.conversationId) {
+      live.onEvent({
+        type: "status",
+        text: "Antigravity could not restore the previous conversation — starting a new session.",
+      });
+    }
+  }
+  if (!live.turn) return;
+  for (const event of read.events) live.onEvent(event);
+  if (read.outcome?.kind === "failed" && agyUsageLimited(read.outcome.message)) raiseUsageLimit(live);
+  if (read.outcome) live.turn?.settle(read.outcome);
+}
+
+function handleAgyExit(live: CliLive, code: number | null) {
+  unwatchChild(live.childKey);
+  if (live.closed) return;
+  live.closed = true;
+  if (liveByThread.get(live.threadId) === live) liveByThread.delete(live.threadId);
+  if (live.turn) {
+    const said = live.stderr.slice(-3).join(" ").trim();
+    live.onEvent({
+      type: "session.error",
+      message: `Antigravity exited (${code ?? "no code"}) before finishing the turn${said ? `: ${said}` : "."}`,
+    });
+    live.turn.settle({ kind: "exited" });
+  }
+  live.onEvent({ type: "session.ended", code });
+}
+
+function handleAgyStderr(live: CliLive, line: string) {
+  console.debug("[watchman] agy stderr", line);
+  if (!line.trim()) return;
+  live.stderr.push(line.trim());
+  if (live.stderr.length > STDERR_TAIL) live.stderr.shift();
+  const agyError = parseAgyErrorLine(line);
+  if (!agyError || live.closed) return;
+  noteAgyErrorLine(line);
+  if (agyUsageLimited(agyError)) raiseUsageLimit(live);
+}
+
 async function startLive(
   input: SendTurnInput,
   config: AgyCliConfig,
@@ -240,53 +290,9 @@ async function startLive(
 
   watchChild(
     live.childKey,
-    (line) => {
-      if (live.closed) return;
-      const read = live.translator.read(line);
-      if (read.conversationId && read.conversationId !== live.conversationId) {
-        const first = live.conversationId == null;
-        live.conversationId = read.conversationId;
-        resumeByThread.set(live.threadId, read.conversationId);
-        live.onEvent({ type: "session.providerBound", providerSessionId: read.conversationId });
-        // An unknown `--conversation` is not an error to agy: it warns on
-        // stderr and starts a new one (live, agy 1.2.13), so say so here.
-        if (first && live.resumedFrom && live.resumedFrom !== read.conversationId) {
-          live.onEvent({
-            type: "status",
-            text: "Antigravity could not restore the previous conversation — starting a new session.",
-          });
-        }
-      }
-      if (!live.turn) return;
-      for (const event of read.events) live.onEvent(event);
-      if (read.outcome?.kind === "failed" && agyUsageLimited(read.outcome.message)) raiseUsageLimit(live);
-      if (read.outcome) live.turn?.settle(read.outcome);
-    },
-    (code) => {
-      unwatchChild(live.childKey);
-      if (live.closed) return;
-      live.closed = true;
-      if (liveByThread.get(live.threadId) === live) liveByThread.delete(live.threadId);
-      if (live.turn) {
-        const said = live.stderr.slice(-3).join(" ").trim();
-        live.onEvent({
-          type: "session.error",
-          message: `Antigravity exited (${code ?? "no code"}) before finishing the turn${said ? `: ${said}` : "."}`,
-        });
-        live.turn.settle({ kind: "exited" });
-      }
-      live.onEvent({ type: "session.ended", code });
-    },
-    (line) => {
-      console.debug("[watchman] agy stderr", line);
-      if (!line.trim()) return;
-      live.stderr.push(line.trim());
-      if (live.stderr.length > STDERR_TAIL) live.stderr.shift();
-      const agyError = parseAgyErrorLine(line);
-      if (!agyError || live.closed) return;
-      noteAgyErrorLine(line);
-      if (agyUsageLimited(agyError)) raiseUsageLimit(live);
-    },
+    (line) => handleAgyStdout(live, line),
+    (code) => handleAgyExit(live, code),
+    (line) => handleAgyStderr(live, line),
   );
   // Published before the spawn resolves, so a cancel mid-launch can kill it.
   liveByThread.set(input.sessionId, live);

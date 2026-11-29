@@ -73,13 +73,70 @@ const ERROR_KEY = "connectors:add";
  * Adds a connector: first what it is, then how to sign in to it. Which
  * companies and agents use it is chosen where they are set up.
  */
+function ConnectorKindGrid({ onPick }: { onPick: (kind: ConnectorKind) => void }) {
+  return (
+    <div className="grid grid-cols-2 gap-2">
+      {CONNECTOR_KINDS.map((kind) => {
+        const Icon = CONNECTOR_ICONS[kind.id];
+        return (
+          <button
+            key={kind.id}
+            type="button"
+            onClick={() => onPick(kind.id)}
+            className="flex items-start gap-2.5 rounded-lg border border-content/10 px-3 py-2.5 text-left hover:border-content/25 hover:bg-content/5"
+          >
+            <Icon className="mt-0.5 size-4 shrink-0 text-content/70" strokeWidth={1.75} />
+            <span className="min-w-0">
+              <span className="block text-[12.5px] font-medium text-content">{kind.label}</span>
+              <span className="block text-[11.5px] leading-snug text-content/55">{kind.description}</span>
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function ConnectorDraftFields({
+  draft,
+  setDraft,
+}: {
+  draft: ConnectorDraft;
+  setDraft: (next: ConnectorDraft) => void;
+}) {
+  if (draft.kind === "database") {
+    return <DatabaseForm value={draft.value} onChange={(value) => setDraft({ kind: "database", value })} />;
+  }
+  if (draft.kind === "email") {
+    return <EmailForm value={draft.value} onChange={(value) => setDraft({ kind: "email", value })} />;
+  }
+  if (draft.kind === "agent_mail") {
+    return <AgentMailForm value={draft.value} onChange={(value) => setDraft({ kind: "agent_mail", value })} />;
+  }
+  if (draft.kind === "github") {
+    return <GithubForm value={draft.value} onChange={(value) => setDraft({ kind: "github", value })} />;
+  }
+  return (
+    <SessionForm
+      site={draft.kind}
+      value={draft.value}
+      onChange={(value) => setDraft({ kind: draft.kind as SocialSite, value })}
+    />
+  );
+}
+
 export function ConnectorDialog({ onClose, onAdded }: { onClose: () => void; onAdded: () => void }) {
   const [draft, setDraft] = useState<ConnectorDraft | null>(null);
   const [busy, setBusy] = useState(false);
-  // A login profile made in this dialog and not saved is removed on close.
   const unsavedProfile = useRef<{ site: SocialSite; profile: string } | null>(null);
 
   const problem = draft ? draftProblem(draft) : "Choose a source.";
+
+  const discardUnsavedProfile = () => {
+    const leftover = unsavedProfile.current;
+    if (leftover) void forgetSocialLogin(leftover.site, leftover.profile).catch(() => undefined);
+    unsavedProfile.current = null;
+  };
 
   const pick = (kind: ConnectorKind) => {
     const next = blankDraft(kind);
@@ -92,8 +149,7 @@ export function ConnectorDialog({ onClose, onAdded }: { onClose: () => void; onA
   };
 
   const close = () => {
-    const leftover = unsavedProfile.current;
-    if (leftover) void forgetSocialLogin(leftover.site, leftover.profile).catch(() => undefined);
+    discardUnsavedProfile();
     onClose();
   };
 
@@ -103,12 +159,8 @@ export function ConnectorDialog({ onClose, onAdded }: { onClose: () => void; onA
     try {
       await createConnector(draft);
       clearError(ERROR_KEY);
-      // An API connector keeps no log-in: a window opened before switching to it is removed.
-      const leftover = unsavedProfile.current;
-      if (leftover && isSocialDraft(draft) && draft.value.way === "api") {
-        void forgetSocialLogin(leftover.site, leftover.profile).catch(() => undefined);
-      }
-      unsavedProfile.current = null;
+      if (isSocialDraft(draft) && draft.value.way === "api") discardUnsavedProfile();
+      else unsavedProfile.current = null;
       onAdded();
       onClose();
     } catch (reason) {
@@ -131,25 +183,7 @@ export function ConnectorDialog({ onClose, onAdded }: { onClose: () => void; onA
     >
       <div className="space-y-4 px-5 pb-5">
         {!draft ? (
-          <div className="grid grid-cols-2 gap-2">
-            {CONNECTOR_KINDS.map((kind) => {
-              const Icon = CONNECTOR_ICONS[kind.id];
-              return (
-                <button
-                  key={kind.id}
-                  type="button"
-                  onClick={() => pick(kind.id)}
-                  className="flex items-start gap-2.5 rounded-lg border border-content/10 px-3 py-2.5 text-left hover:border-content/25 hover:bg-content/5"
-                >
-                  <Icon className="mt-0.5 size-4 shrink-0 text-content/70" strokeWidth={1.75} />
-                  <span className="min-w-0">
-                    <span className="block text-[12.5px] font-medium text-content">{kind.label}</span>
-                    <span className="block text-[11.5px] leading-snug text-content/55">{kind.description}</span>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          <ConnectorKindGrid onPick={pick} />
         ) : (
           <form
             className="space-y-4"
@@ -158,30 +192,13 @@ export function ConnectorDialog({ onClose, onAdded }: { onClose: () => void; onA
               void save();
             }}
           >
-            {draft.kind === "database" ? (
-              <DatabaseForm value={draft.value} onChange={(value) => setDraft({ kind: "database", value })} />
-            ) : draft.kind === "email" ? (
-              <EmailForm value={draft.value} onChange={(value) => setDraft({ kind: "email", value })} />
-            ) : draft.kind === "agent_mail" ? (
-              <AgentMailForm value={draft.value} onChange={(value) => setDraft({ kind: "agent_mail", value })} />
-            ) : draft.kind === "github" ? (
-              <GithubForm value={draft.value} onChange={(value) => setDraft({ kind: "github", value })} />
-            ) : (
-              <SessionForm
-                site={draft.kind}
-                value={draft.value}
-                onChange={(value) => setDraft({ kind: draft.kind as SocialSite, value })}
-              />
-            )}
-
+            <ConnectorDraftFields draft={draft} setDraft={setDraft} />
             <div className="flex items-center justify-between gap-2">
               <button
                 type="button"
                 className={SECONDARY_BUTTON}
                 onClick={() => {
-                  const leftover = unsavedProfile.current;
-                  if (leftover) void forgetSocialLogin(leftover.site, leftover.profile).catch(() => undefined);
-                  unsavedProfile.current = null;
+                  discardUnsavedProfile();
                   setDraft(null);
                 }}
               >
@@ -342,52 +359,105 @@ function EmailForm({ value, onChange }: { value: EmailDraft; onChange: (value: E
 }
 
 /** Email for agents: the owner's mail server (SMTP to send, IMAP to read) or Resend. Its addresses are set on its row afterwards. */
+function MailServerSideFieldset({
+  name,
+  title,
+  server,
+  setServer,
+}: {
+  name: "smtp" | "imap";
+  title: string;
+  server: ServerDraft;
+  setServer: (next: Partial<ServerDraft>) => void;
+}) {
+  const host = name === "smtp" ? ("smtpHost" as const) : ("imapHost" as const);
+  const port = name === "smtp" ? ("smtpPort" as const) : ("imapPort" as const);
+  const security = name === "smtp" ? ("smtpSecurity" as const) : ("imapSecurity" as const);
+  const user = name === "smtp" ? ("smtpUser" as const) : ("imapUser" as const);
+  const password = name === "smtp" ? ("smtpPassword" as const) : ("imapPassword" as const);
+  const text = (key: typeof host | typeof port | typeof user | typeof password, next: string) =>
+    setServer({ [key]: next } as Partial<ServerDraft>);
+  return (
+    <fieldset className="space-y-2.5 rounded-lg border border-content/10 p-3">
+      <legend className="px-1 text-[12px] font-medium text-content/70">{title}</legend>
+      <div className="grid grid-cols-[1fr_90px] gap-3">
+        <Field label="Server">
+          <input value={server[host]} onChange={(e) => text(host, e.target.value)} placeholder={`${name}.example.com`} spellCheck={false} className={INPUT} />
+        </Field>
+        <Field label="Port">
+          <input value={server[port]} onChange={(e) => text(port, e.target.value)} className={INPUT} />
+        </Field>
+      </div>
+      <div role="radiogroup" aria-label={`${title} security`} className="flex gap-1.5">
+        {(["tls", "starttls"] as const).map((option) => (
+          <button
+            key={option}
+            type="button"
+            role="radio"
+            aria-checked={server[security] === option}
+            onClick={() => setServer({ [security]: option, [port]: DEFAULT_PORT[name][option] } as Partial<ServerDraft>)}
+            className={server[security] === option ? PRIMARY_BUTTON : SECONDARY_BUTTON}
+          >
+            {option === "tls" ? "TLS" : "STARTTLS"}
+          </button>
+        ))}
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="User">
+          <input value={server[user]} onChange={(e) => text(user, e.target.value)} autoComplete="off" spellCheck={false} className={INPUT} />
+        </Field>
+        <Field label="Password">
+          <input type="password" value={server[password]} onChange={(e) => text(password, e.target.value)} autoComplete="new-password" className={INPUT} />
+        </Field>
+      </div>
+    </fieldset>
+  );
+}
+
+function ResendMailFields({ value, onChange }: { value: AgentMailDraft; onChange: (value: AgentMailDraft) => void }) {
+  return (
+    <>
+      <Field label="API key">
+        <input
+          type="password"
+          value={value.resend.apiKey}
+          onChange={(e) => onChange({ ...value, resend: { ...value.resend, apiKey: e.target.value } })}
+          placeholder="re_…"
+          autoComplete="new-password"
+          spellCheck={false}
+          className={INPUT}
+        />
+      </Field>
+      <Field label="Receiving domain">
+        <input
+          value={value.resend.domain}
+          onChange={(e) => onChange({ ...value, resend: { ...value.resend, domain: e.target.value } })}
+          placeholder="abc123.resend.app"
+          spellCheck={false}
+          className={INPUT}
+        />
+      </Field>
+      <Field label="Your Resend account's email" hint="(optional, for the test message)">
+        <input
+          value={value.resend.accountEmail}
+          onChange={(e) => onChange({ ...value, resend: { ...value.resend, accountEmail: e.target.value } })}
+          placeholder="you@example.com"
+          spellCheck={false}
+          className={INPUT}
+        />
+      </Field>
+      <p className="text-[11.5px] leading-relaxed text-content/50">
+        Use a key with full access: a send-only key cannot read mail. The receiving domain is on Resend's Emails page under
+        Receiving. Until you verify a domain of your own, Resend sends only to your account's email. Resend keeps received
+        mail for 30 days.
+      </p>
+    </>
+  );
+}
+
 function AgentMailForm({ value, onChange }: { value: AgentMailDraft; onChange: (value: AgentMailDraft) => void }) {
   const server = value.server;
   const setServer = (next: Partial<ServerDraft>) => onChange({ ...value, server: { ...server, ...next } });
-  const side = (name: "smtp" | "imap", title: string) => {
-    const host = name === "smtp" ? ("smtpHost" as const) : ("imapHost" as const);
-    const port = name === "smtp" ? ("smtpPort" as const) : ("imapPort" as const);
-    const security = name === "smtp" ? ("smtpSecurity" as const) : ("imapSecurity" as const);
-    const user = name === "smtp" ? ("smtpUser" as const) : ("imapUser" as const);
-    const password = name === "smtp" ? ("smtpPassword" as const) : ("imapPassword" as const);
-    const text = (key: typeof host | typeof port | typeof user | typeof password, next: string) => setServer({ [key]: next } as Partial<ServerDraft>);
-    return (
-      <fieldset className="space-y-2.5 rounded-lg border border-content/10 p-3">
-        <legend className="px-1 text-[12px] font-medium text-content/70">{title}</legend>
-        <div className="grid grid-cols-[1fr_90px] gap-3">
-          <Field label="Server">
-            <input value={server[host]} onChange={(e) => text(host, e.target.value)} placeholder={`${name}.example.com`} spellCheck={false} className={INPUT} />
-          </Field>
-          <Field label="Port">
-            <input value={server[port]} onChange={(e) => text(port, e.target.value)} className={INPUT} />
-          </Field>
-        </div>
-        <div role="radiogroup" aria-label={`${title} security`} className="flex gap-1.5">
-          {(["tls", "starttls"] as const).map((option) => (
-            <button
-              key={option}
-              type="button"
-              role="radio"
-              aria-checked={server[security] === option}
-              onClick={() => setServer({ [security]: option, [port]: DEFAULT_PORT[name][option] } as Partial<ServerDraft>)}
-              className={server[security] === option ? PRIMARY_BUTTON : SECONDARY_BUTTON}
-            >
-              {option === "tls" ? "TLS" : "STARTTLS"}
-            </button>
-          ))}
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="User">
-            <input value={server[user]} onChange={(e) => text(user, e.target.value)} autoComplete="off" spellCheck={false} className={INPUT} />
-          </Field>
-          <Field label="Password">
-            <input type="password" value={server[password]} onChange={(e) => text(password, e.target.value)} autoComplete="new-password" className={INPUT} />
-          </Field>
-        </div>
-      </fieldset>
-    );
-  };
   return (
     <div className="space-y-3">
       <div role="radiogroup" aria-label="Which mail service" className="flex gap-2">
@@ -402,8 +472,8 @@ function AgentMailForm({ value, onChange }: { value: AgentMailDraft; onChange: (
           <Field label="Mailbox address">
             <input value={server.address} onChange={(e) => setServer({ address: e.target.value })} placeholder="you@example.com" spellCheck={false} className={INPUT} />
           </Field>
-          {side("smtp", "Sending (SMTP)")}
-          {side("imap", "Receiving (IMAP)")}
+          <MailServerSideFieldset name="smtp" title="Sending (SMTP)" server={server} setServer={setServer} />
+          <MailServerSideFieldset name="imap" title="Receiving (IMAP)" server={server} setServer={setServer} />
           <Field label="Folder" hint="(optional, the inbox by default)">
             <input value={server.folder} onChange={(e) => setServer({ folder: e.target.value })} placeholder="INBOX" className={INPUT} />
           </Field>
@@ -413,42 +483,7 @@ function AgentMailForm({ value, onChange }: { value: AgentMailDraft; onChange: (
           </p>
         </>
       ) : (
-        <>
-          <Field label="API key">
-            <input
-              type="password"
-              value={value.resend.apiKey}
-              onChange={(e) => onChange({ ...value, resend: { ...value.resend, apiKey: e.target.value } })}
-              placeholder="re_…"
-              autoComplete="new-password"
-              spellCheck={false}
-              className={INPUT}
-            />
-          </Field>
-          <Field label="Receiving domain">
-            <input
-              value={value.resend.domain}
-              onChange={(e) => onChange({ ...value, resend: { ...value.resend, domain: e.target.value } })}
-              placeholder="abc123.resend.app"
-              spellCheck={false}
-              className={INPUT}
-            />
-          </Field>
-          <Field label="Your Resend account's email" hint="(optional, for the test message)">
-            <input
-              value={value.resend.accountEmail}
-              onChange={(e) => onChange({ ...value, resend: { ...value.resend, accountEmail: e.target.value } })}
-              placeholder="you@example.com"
-              spellCheck={false}
-              className={INPUT}
-            />
-          </Field>
-          <p className="text-[11.5px] leading-relaxed text-content/50">
-            Use a key with full access: a send-only key cannot read mail. The receiving domain is on Resend's Emails page under
-            Receiving. Until you verify a domain of your own, Resend sends only to your account's email. Resend keeps received
-            mail for 30 days.
-          </p>
-        </>
+        <ResendMailFields value={value} onChange={onChange} />
       )}
       <p className="text-[11.5px] leading-relaxed text-content/50">Kept in your system's credential store on this machine, never shown again.</p>
     </div>
@@ -484,24 +519,18 @@ function GithubForm({ value, onChange }: { value: GithubDraft; onChange: (value:
   );
 }
 
-function SessionForm({
-  site,
-  value,
-  onChange,
-}: {
-  site: SocialSite;
-  value: SessionDraft;
-  onChange: (value: SessionDraft) => void;
-}) {
+function useSocialSessionLogin(
+  site: SocialSite,
+  label: string,
+  profile: string,
+  onSignedIn: () => void,
+) {
   const [checking, setChecking] = useState(false);
-  const label = connectorKind(site).label;
-  const api = connectorKind(site).api;
   const errorKey = `connectors:login:${site}`;
-  const limits = connectorLimits(site, value.way === "api" ? "api" : "login-window");
 
   const open = async () => {
     try {
-      await openSocialLogin(site, value.profile);
+      await openSocialLogin(site, profile);
       clearError(errorKey);
     } catch (reason) {
       reportError(errorKey, `Couldn't open the ${label} log-in window`, {
@@ -514,11 +543,11 @@ function SessionForm({
   const check = async () => {
     setChecking(true);
     try {
-      const signedIn = await socialLoginSignedIn(site, value.profile);
+      const signedIn = await socialLoginSignedIn(site, profile);
       if (signedIn) {
         clearError(errorKey);
-        onChange({ ...value, signedIn: true });
-        await closeSocialLogin(site, value.profile);
+        onSignedIn();
+        await closeSocialLogin(site, profile);
       } else {
         reportError(errorKey, `Not logged in to ${label} yet`, {
           say: `Finish logging in in the ${label} window, then check again.`,
@@ -533,6 +562,25 @@ function SessionForm({
       setChecking(false);
     }
   };
+
+  return { checking, open, check };
+}
+
+function SessionForm({
+  site,
+  value,
+  onChange,
+}: {
+  site: SocialSite;
+  value: SessionDraft;
+  onChange: (value: SessionDraft) => void;
+}) {
+  const label = connectorKind(site).label;
+  const api = connectorKind(site).api;
+  const limits = connectorLimits(site, value.way === "api" ? "api" : "login-window");
+  const { checking, open, check } = useSocialSessionLogin(site, label, value.profile, () =>
+    onChange({ ...value, signedIn: true }),
+  );
 
   return (
     <div className="space-y-3">

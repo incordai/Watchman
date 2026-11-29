@@ -449,6 +449,31 @@ function modelStep(model: EngineModel): { what: string; problem: boolean } {
   }
 }
 
+function prepareStepText(engine: EngineProgress | null): string {
+  const download = installDownload(engine);
+  const latest = download
+    ? downloadText(download).replace(/^./, (c) => c.toLowerCase())
+    : lastOutput(engine);
+  return `setting up the memory engine on this computer, its first start also downloads the search model${latest ? `: ${latest}` : ""}`;
+}
+
+function startStepText(boot: EngineBoot | null): string {
+  if (boot && boot.stage === "opening" && boot.label) {
+    const sub = boot.sub ? `, ${boot.sub.done} of ${boot.sub.of} parts` : "";
+    return `starting the memory engine: ${boot.label.toLowerCase()}${sub}`;
+  }
+  return "starting the memory engine and opening its stores";
+}
+
+function formatStepLine(
+  what: string,
+  steps: number,
+  done: number,
+  tail = "",
+): string {
+  return `${what}… ${Math.min(steps, Math.floor(done) + 1)}/${steps}${tail}`;
+}
+
 /**
  * What the loading screen says: the step the start is in now. `seconds` is how
  * long it has really been in it. A failed start says what failed. `overdue`: the
@@ -470,42 +495,28 @@ export function loadingText(
   if (engine?.stage === "error" && engine.message) return engine.message;
   const step = currentStep(state, engine, models, boot);
   const spent = seconds * 1000 >= SHOW_SECONDS_AFTER_MS ? ` (${Math.floor(seconds)} s)` : "";
-  /** What is happening, then which step of how many (the ring's own steps): "warming the search model… 3/22". */
-  const line = (what: string, tail = "") => {
-    const { steps, done } = bootSteps(state, engine, models, boot);
-    return `${what}… ${Math.min(steps, Math.floor(done) + 1)}/${steps}${tail}`;
-  };
+  const { steps, done } = bootSteps(state, engine, models, boot);
   switch (step) {
     case "engine":
-      return line(
+      return formatStepLine(
         engine?.stage === "replacing"
           ? "asking another memory engine to stop so Watchman's can run"
           : "checking the memory engine",
+        steps,
+        done,
       );
-    case "prepare": {
-      const download = installDownload(engine);
-      const latest = download ? downloadText(download).replace(/^./, (c) => c.toLowerCase()) : lastOutput(engine);
-      return line(
-        `setting up the memory engine on this computer, its first start also downloads the search model${latest ? `: ${latest}` : ""}`,
-        spent,
-      );
-    }
+    case "prepare":
+      return formatStepLine(prepareStepText(engine), steps, done, spent);
     case "start":
-      return line(
-        boot && boot.stage === "opening" && boot.label
-          ? `starting the memory engine: ${boot.label.toLowerCase()}${boot.sub ? `, ${boot.sub.done} of ${boot.sub.of} parts` : ""}`
-          : "starting the memory engine and opening its stores",
-        spent,
-      );
+      return formatStepLine(startStepText(boot), steps, done, spent);
     case "apis":
-      return line(`checking ${apiName(state.waiting[0] ?? "memory")}`);
+      return formatStepLine(`checking ${apiName(state.waiting[0] ?? "memory")}`, steps, done);
     case "models": {
-      const list = counted(models);
-      const model = list ? modelInFocus(list) : undefined;
-      if (!model) return line("checking the models");
+      const model = counted(models) ? modelInFocus(counted(models)!) : undefined;
+      if (!model) return formatStepLine("checking the models", steps, done);
       const { what, problem } = modelStep(model);
       // A model that is stuck says so in a whole sentence, with no count: that line is for acting on.
-      return problem ? what : line(what);
+      return problem ? what : formatStepLine(what, steps, done);
     }
   }
 }
@@ -692,6 +703,160 @@ async function restartDownloads(): Promise<unknown> {
   return (await import("../features/settings/model/localModelsApi")).replanModels();
 }
 
+interface ResolvedGateDeps {
+  askEngine: () => Promise<EngineProgress | null>;
+  askModels: () => Promise<EngineModel[] | null>;
+  askBoot: () => Promise<EngineBoot | null>;
+  now: () => number;
+  easeMs: number;
+  online: () => boolean;
+  restart: () => Promise<unknown>;
+  repair: () => Promise<unknown>;
+}
+
+function resolveGateDeps(deps: GateDeps): ResolvedGateDeps {
+  return {
+    askEngine: deps.askEngine ?? askEngineProgress,
+    askModels: deps.askModels ?? askModelProgress,
+    askBoot: deps.askBoot ?? askEngineBoot,
+    now: deps.now ?? (() => Date.now()),
+    easeMs: deps.easeMs ?? EASE_MS,
+    online: deps.online ?? (() => (typeof navigator === "undefined" ? true : navigator.onLine)),
+    restart: deps.restart ?? restartDownloads,
+    repair: deps.repair ?? (() => invoke("memory_engine_repair")),
+  };
+}
+
+interface GateRunState {
+  opened: boolean;
+  checking: boolean;
+  /** The highest real percent: the ring only ever moves forward. */
+  best: number;
+  /** The number on screen: eases up to `best`, never past it. */
+  shown: number;
+  /** Whether the last look found no network while the installation still needed it. */
+  wasOffline: boolean;
+  /** When a serving engine was first seen failing to say where its models stand; null while it says. */
+  unreadSince: number | null;
+  /** Whether the last look found the engine's own setup failed (`host.rs` Stage::Error). */
+  setupFailed: boolean;
+  /** When each step was first seen to be the current one (the engine's own steps each count). */
+  since: Map<string, number>;
+  /** Models the owner chose to open without, because they could not warm: no longer waited on, this start only. */
+  skipped: Set<string>;
+}
+
+function updateNetworkAndStoppedState(
+  run: GateRunState,
+  deps: ResolvedGateDeps,
+  engine: EngineProgress | null,
+  models: EngineModel[] | null,
+): { isOffline: boolean; stopped: boolean } {
+  // THE NETWORK (the owner, 2026-11-11): the models download from the internet, so while
+  // some are still to come and there is none, the screen says so and waits; when it comes
+  // back the downloads restart at once instead of on the engine's retry timer.
+  run.setupFailed = engine?.stage === "error";
+  // Only a model still to download needs the network; one that is here and warming does not.
+  const installing = (counted(models) ?? []).some((model) => !downloaded(model)) || run.setupFailed;
+  const isOffline = installing && !deps.online();
+  if (run.wasOffline && !isOffline && installing) {
+    void (run.setupFailed ? deps.repair() : deps.restart()).catch(() => undefined);
+  }
+  run.wasOffline = isOffline;
+  return {
+    isOffline,
+    stopped: !isOffline && (run.setupFailed || installStopped(models)),
+  };
+}
+
+function evaluateGateTick(
+  run: GateRunState,
+  deps: ResolvedGateDeps,
+  state: EngineReady,
+  engine: EngineProgress | null,
+  models: EngineModel[] | null,
+  boot: EngineBoot | null,
+  modelsUnread: boolean,
+): Omit<CheckView, "percent"> {
+  const step = currentStep(state, engine, models, boot);
+  const key = step === "start" ? `start:${boot?.step ?? 0}` : step;
+  const nowMs = deps.now();
+  if (!run.since.has(key)) run.since.set(key, nowMs);
+  // Unread models are not done: the ring stays short of 100 until they are read and in place.
+  const percent = percentReady(state, engine, models, boot);
+  run.best = Math.max(run.best, modelsUnread ? Math.min(99, percent) : percent);
+  // Only an engine that does not answer offers to open anyway: its APIs never answering
+  // (Rust's own limit), or its model list unread past `MODELS_UNREAD_LIMIT_MS`.
+  const listStuck = run.unreadSince !== null && nowMs - run.unreadSince >= MODELS_UNREAD_LIMIT_MS;
+  const overdue = (state.overdue && !state.ready) || listStuck;
+  const elapsedSecs = (deps.now() - (run.since.get(key) ?? nowMs)) / 1000;
+  const text =
+    modelsUnread && state.ready
+      ? MODELS_UNREAD_TEXT
+      : loadingText(state, engine, elapsedSecs, models, overdue, boot);
+  const { isOffline, stopped } = updateNetworkAndStoppedState(run, deps, engine, models);
+  const failed = warmFailures(models)[0];
+  return {
+    text: isOffline ? OFFLINE_TEXT : text,
+    overdue,
+    stopped,
+    skip: failed ? { id: failed.id, name: inSentence(failed.label) } : undefined,
+  };
+}
+
+async function runMemoryGateLoop(params: {
+  ask: () => Promise<EngineReady>;
+  sleep: (ms: number) => Promise<void>;
+  deps: ResolvedGateDeps;
+  run: GateRunState;
+  open: () => void;
+  onRestart: () => void;
+  onSkip: (id: string) => void;
+  easeTo: (to: number, view: (percent: number) => CheckView) => Promise<void>;
+}): Promise<void> {
+  const { ask, sleep, deps, run, open, onRestart, onSkip, easeTo } = params;
+  while (!run.opened) {
+    let state: EngineReady;
+    try {
+      state = await ask();
+    } catch (reason) {
+      console.error("[watchman] could not ask whether memory is ready", reason);
+      open();
+      return;
+    }
+    if (run.opened) return;
+    // The models can be asked once the engine is serving; before that there is no one to ask.
+    const serving = engineServing(state);
+    const listed = serving ? await deps.askModels().catch(() => null) : null;
+    // A model the owner chose to open without is no longer one of the start's steps.
+    const models = listed && listed.filter((model) => !run.skipped.has(model.id));
+    if (run.opened) return;
+    // A MODEL LIST THAT COULD NOT BE READ IS ASKED AGAIN, never taken as "nothing to wait
+    // for" (the owner, 2026-11-10: no API is called until every model is downloaded and
+    // set up).
+    const modelsUnread = serving && models === null;
+    run.unreadSince = modelsUnread ? (run.unreadSince ?? deps.now()) : null;
+    if (!modelsUnread && allDone(state, models)) {
+      // Already up on the first look, every model answering: no check to show, straight to the logo.
+      if (run.checking) {
+        await easeTo(100, (percent) => ({ percent, text: "All good", overdue: false }));
+        await finishCheck(sleep);
+      }
+      open();
+      return;
+    }
+    const engine = state.ready ? null : await deps.askEngine().catch(() => null);
+    // While the engine opens its stores it answers nothing: its own file says where it is.
+    const boot = serving ? null : await deps.askBoot().catch(() => null);
+    if (run.opened) return;
+    run.checking = true;
+    const viewBase = evaluateGateTick(run, deps, state, engine, models, boot, modelsUnread);
+    await easeTo(run.best, (percent) => ({ percent, ...viewBase }));
+    showCheck({ percent: run.shown, ...viewBase }, open, onRestart, onSkip);
+    await sleep(LOOK_AGAIN_MS);
+  }
+}
+
 /**
  * Settles when every start-up API has answered 200 and every model is in place,
  * or the owner chose to open anyway. A command that cannot be asked (never in a
@@ -703,132 +868,42 @@ export function whenMemoryReady(
   sleep: (ms: number) => Promise<void> = (ms) => new Promise((done) => window.setTimeout(done, ms)),
   deps: GateDeps = {},
 ): Promise<void> {
-  const askEngine = deps.askEngine ?? askEngineProgress;
-  const askModels = deps.askModels ?? askModelProgress;
-  const askBoot = deps.askBoot ?? askEngineBoot;
-  const now = deps.now ?? (() => Date.now());
-  const easeMs = deps.easeMs ?? EASE_MS;
+  const resolved = resolveGateDeps(deps);
   return new Promise((done) => {
-    let opened = false;
-    let checking = false;
-    /** The highest real percent: the ring only ever moves forward. */
-    let best = 0;
-    /** The number on screen: eases up to `best`, never past it. */
-    let shown = 0;
-    /** When each step was first seen to be the current one (the engine's own steps each count). */
-    const since = new Map<string, number>();
-    /** Models the owner chose to open without, because they could not warm: no longer waited on, this start only. */
-    const skipped = new Set<string>();
+    const run: GateRunState = {
+      opened: false,
+      checking: false,
+      best: 0,
+      shown: 0,
+      wasOffline: false,
+      unreadSince: null,
+      setupFailed: false,
+      since: new Map(),
+      skipped: new Set(),
+    };
     const open = () => {
-      opened = true;
+      run.opened = true;
       endCheck();
       done();
     };
-    const online = deps.online ?? (() => (typeof navigator === "undefined" ? true : navigator.onLine));
-    const restart = deps.restart ?? restartDownloads;
-    const repair = deps.repair ?? (() => invoke("memory_engine_repair"));
-    /** Whether the last look found no network while the installation still needed it. */
-    let wasOffline = false;
-    /** When a serving engine was first seen failing to say where its models stand; null while it says. */
-    let unreadSince: number | null = null;
-    /** Whether the last look found the engine's own setup failed (`host.rs` Stage::Error). */
-    let setupFailed = false;
-    /** Starts the installation again where it stopped: the engine's setup, else its downloads. */
-    const again = () => (setupFailed ? repair() : restart());
-    /** The owner pressed "Restart installation": it starts again, the button goes until the next failure. */
     const onRestart = () => {
       showRestart(false);
-      void again().catch((reason) => console.error("[watchman] could not restart the installation", reason));
+      const action = run.setupFailed ? resolved.repair() : resolved.restart();
+      void action.catch((reason) => console.error("[watchman] could not restart the installation", reason));
     };
-    /** The owner pressed "Open without <model>": that model is not waited on, and the next look goes on without it. */
     const onSkip = (id: string) => {
       console.warn(`[watchman] opening without the model ${id}: it could not warm up`);
-      skipped.add(id);
+      run.skipped.add(id);
       showSkip(undefined);
     };
-    /** Raise the number to `to` one point at a time. */
     const easeTo = async (to: number, view: (percent: number) => CheckView) => {
-      while (shown < to && !opened) {
-        shown = easeMs > 0 ? shown + 1 : to;
-        showCheck(view(shown), open, onRestart, onSkip);
-        if (shown < to) await sleep(easeMs);
+      while (run.shown < to && !run.opened) {
+        run.shown = resolved.easeMs > 0 ? run.shown + 1 : to;
+        showCheck(view(run.shown), open, onRestart, onSkip);
+        if (run.shown < to) await sleep(resolved.easeMs);
       }
     };
-    void (async () => {
-      while (!opened) {
-        let state: EngineReady;
-        try {
-          state = await ask();
-        } catch (reason) {
-          console.error("[watchman] could not ask whether memory is ready", reason);
-          open();
-          return;
-        }
-        if (opened) return;
-        // The models can be asked once the engine is serving; before that there is no one to ask.
-        const serving = engineServing(state);
-        const listed = serving ? await askModels().catch(() => null) : null;
-        // A model the owner chose to open without is no longer one of the start's steps.
-        const models = listed && listed.filter((model) => !skipped.has(model.id));
-        if (opened) return;
-        // A MODEL LIST THAT COULD NOT BE READ IS ASKED AGAIN, never taken as "nothing to wait
-        // for" (the owner, 2026-11-10: no API is called until every model is downloaded and
-        // set up). On the Mac's clean install one status request ran out while the new engine
-        // was busy loading its first model, the app opened with speech, voice and the language
-        // model still downloading, and the voice fell back to the computer's. An engine with
-        // no model list at all answers `[]` (`fetchModels`), which still waits for nothing.
-        const modelsUnread = serving && models === null;
-        unreadSince = modelsUnread ? (unreadSince ?? now()) : null;
-        if (!modelsUnread && allDone(state, models)) {
-          // Already up on the first look, every model answering: no check to show, straight to the logo.
-          if (checking) {
-            await easeTo(100, (percent) => ({ percent, text: "All good", overdue: false }));
-            await finishCheck(sleep);
-          }
-          open();
-          return;
-        }
-        const engine = state.ready ? null : await askEngine().catch(() => null);
-        // While the engine opens its stores it answers nothing: its own file says where it is.
-        const boot = serving ? null : await askBoot().catch(() => null);
-        if (opened) return;
-        checking = true;
-        const step = currentStep(state, engine, models, boot);
-        const key = step === "start" ? `start:${boot?.step ?? 0}` : step;
-        if (!since.has(key)) since.set(key, now());
-        // Unread models are not done: the ring stays short of 100 until they are read and in place.
-        const percent = percentReady(state, engine, models, boot);
-        best = Math.max(best, modelsUnread ? Math.min(99, percent) : percent);
-        // Only an engine that does not answer offers to open anyway: its APIs never answering
-        // (Rust's own limit), or its model list unread past `MODELS_UNREAD_LIMIT_MS`. Models
-        // that are downloading or setting up are waited out to 100 % (the owner, 2026-11-11).
-        const listStuck = unreadSince !== null && now() - unreadSince >= MODELS_UNREAD_LIMIT_MS;
-        const overdue = (state.overdue && !state.ready) || listStuck;
-        const text =
-          modelsUnread && state.ready
-            ? MODELS_UNREAD_TEXT
-            : loadingText(state, engine, (now() - (since.get(key) ?? now())) / 1000, models, overdue, boot);
-        // THE NETWORK (the owner, 2026-11-11): the models download from the internet, so while
-        // some are still to come and there is none, the screen says so and waits; when it comes
-        // back the downloads restart at once instead of on the engine's retry timer. A model that
-        // failed part-way offers "Restart installation". The engine's own setup (its first run
-        // downloads the search model) counts too: when it fails, the button runs it again.
-        setupFailed = engine?.stage === "error";
-        // Only a model still to download needs the network; one that is here and warming does not.
-        const installing = (counted(models) ?? []).some((model) => !downloaded(model)) || setupFailed;
-        const isOffline = installing && !online();
-        if (wasOffline && !isOffline && installing) void again().catch(() => undefined);
-        wasOffline = isOffline;
-        const shownText = isOffline ? OFFLINE_TEXT : text;
-        const stopped = !isOffline && (setupFailed || installStopped(models));
-        // A model that cannot warm: the line says which and why, and the owner may open without it.
-        const failed = warmFailures(models)[0];
-        const skip = failed ? { id: failed.id, name: inSentence(failed.label) } : undefined;
-        await easeTo(best, (percent) => ({ percent, text: shownText, overdue, stopped, skip }));
-        showCheck({ percent: shown, text: shownText, overdue, stopped, skip }, open, onRestart, onSkip);
-        await sleep(LOOK_AGAIN_MS);
-      }
-    })();
+    void runMemoryGateLoop({ ask, sleep, deps: resolved, run, open, onRestart, onSkip, easeTo });
   });
 }
 

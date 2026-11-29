@@ -56,6 +56,269 @@ import {
 
 type TabState = { id: string; url: string | null; title: string | null };
 
+function useAddressFocusOnEmptyTab(
+  id: string,
+  visible: boolean,
+  url: string,
+  opened: boolean,
+  searchBox: React.RefObject<HTMLInputElement | null>,
+  address: React.RefObject<HTMLInputElement | null>,
+) {
+  useEffect(() => {
+    if (!visible || url || opened) return;
+    const takeCursor = () =>
+      requestAnimationFrame(() => {
+        const input = searchBox.current ?? address.current;
+        if (!input) return;
+        input.focus();
+        input.select();
+        appLog("browser.address_focused", id);
+      });
+    let frame = takeCursor();
+    const again = (event: Event) => {
+      if ((event as CustomEvent<string>).detail !== id) return;
+      cancelAnimationFrame(frame);
+      frame = takeCursor();
+    };
+    window.addEventListener(FOCUS_BROWSER_ADDRESS_EVENT, again);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener(FOCUS_BROWSER_ADDRESS_EVENT, again);
+    };
+  }, [id, visible, url, opened, searchBox, address]);
+}
+
+function useBrowserTabSync(
+  id: string,
+  visible: boolean,
+  opened: boolean,
+  shown: boolean,
+  capability: BrowserCapability | null,
+  area: () => { x: number; y: number; width: number; height: number },
+  box: React.RefObject<HTMLDivElement | null>,
+  address: React.RefObject<HTMLInputElement | null>,
+  setText: (next: string) => void,
+  setPicker: (next: PickerState) => void,
+  onMetaChange?: (patch: TerminalMetaPatch) => void,
+) {
+  const meta = useRef(onMetaChange);
+  meta.current = onMetaChange;
+
+  useEffect(() => {
+    const node = box.current;
+    if (!opened || !node || !capability?.tabs) return;
+    const place = () => void browserTab.place(id, area(), shown).catch(() => undefined);
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(node);
+    window.addEventListener("resize", place);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", place);
+    };
+  }, [id, opened, shown, capability, area, box]);
+
+  useEffect(() => {
+    if (visible) noteShownBrowserTab(id, true);
+  }, [id, visible]);
+
+  useEffect(
+    () => () => {
+      noteShownBrowserTab(id, false);
+      void browserTab.close(id).catch(() => undefined);
+    },
+    [id],
+  );
+
+  useEffect(() => {
+    const unlisten = listen<PickerState & { id: string }>(BROWSER_PICKER_EVENT, ({ payload }) => {
+      if (payload.id === id) setPicker({ minimised: payload.minimised, picking: payload.picking });
+    });
+    return () => void unlisten.then((stop) => stop());
+  }, [id, setPicker]);
+
+  useEffect(() => {
+    const unlisten = listen<TabState>(BROWSER_TAB_EVENT, ({ payload }) => {
+      if (payload.id !== id) return;
+      if (payload.url) {
+        if (document.activeElement !== address.current) setText(payload.url);
+        meta.current?.({ url: payload.url });
+      }
+      if (payload.title != null) meta.current?.({ title: payload.title });
+    });
+    return () => void unlisten.then((stop) => stop());
+  }, [id, address, setText]);
+}
+
+function useBrowserScreenshot(
+  id: string,
+  canCapture: boolean,
+  box: React.RefObject<HTMLDivElement | null>,
+  setError: (next: string | null) => void,
+) {
+  const [capturing, setCapturing] = useState(false);
+  const capturePending = useRef(false);
+
+  const screenshot = useCallback(() => {
+    if (!canCapture || capturePending.current || box.current?.closest("[inert], [hidden]")) return;
+    capturePending.current = true;
+    setCapturing(true);
+    setError(null);
+    void captureBrowserScreenshot(id)
+      .then((path) => requestAddToChat("", "plain", [path], { browserTabId: id }))
+      .catch((reason) =>
+        reportError(`browser:screenshot:${id}`, "Could not attach the Browser screenshot", {
+          say: "The screenshot was not added to your message. Take it again.",
+          details: String(reason),
+        }),
+      )
+      .finally(() => {
+        capturePending.current = false;
+        setCapturing(false);
+      });
+  }, [canCapture, id, box, setError]);
+
+  useEffect(() => {
+    if (!canCapture) return;
+    const stop = listen<string | null>(BROWSER_SCREENSHOT_SHORTCUT_EVENT, ({ payload }) => {
+      if ((payload ?? shownBrowserTab()) === id) screenshot();
+    });
+    return () => {
+      void stop.then((unlisten) => unlisten());
+    };
+  }, [canCapture, id, screenshot]);
+
+  return { capturing, screenshot };
+}
+
+function useBoardTabEffects(id: string, url: string, visible: boolean, opened: boolean, insets: unknown, attempted: React.RefObject<string>, go: (target: string) => void) {
+  useEffect(() => rememberBoardLink(url), [url]);
+  useEffect(() => {
+    if (!visible || !isBoardLink(url)) return;
+    setBoardVisible(url, true);
+    return () => setBoardVisible(url, false);
+  }, [url, visible]);
+  useEffect(() => {
+    const resend = () => {
+      if (opened && isBoardLink(attempted.current)) go(attempted.current);
+    };
+    window.addEventListener(SCHEME_CHANGE_EVENT, resend);
+    return () => window.removeEventListener(SCHEME_CHANGE_EVENT, resend);
+  }, [opened, attempted, go]);
+  useEffect(() => {
+    if (opened && visible && insets === null) {
+      appLog("browser.page_hidden", `${id}: something the app draws covers the page's box`);
+    }
+  }, [id, opened, visible, insets]);
+}
+
+function useBrowserDeviceView(
+  id: string,
+  opened: boolean,
+  setError: (msg: string | null) => void,
+) {
+  const [view, setView] = useState<DeviceView>(lastDeviceView);
+  const chooseView = (next: DeviceView): Promise<void> => {
+    const before = view;
+    setView(next);
+    rememberDeviceView(next);
+    setError(null);
+    if (!opened) return Promise.resolve();
+    return browserTab.view(id, next).catch((reason) => {
+      setView(before);
+      setError(String(reason));
+      throw reason;
+    });
+  };
+  const chooseRef = useRef(chooseView);
+  chooseRef.current = chooseView;
+  useEffect(() => {
+    const onAgentView = (event: Event) => {
+      const request = (event as CustomEvent<AgentBrowserView>).detail;
+      if (request?.id === id) request.done = chooseRef.current(request.view);
+    };
+    window.addEventListener(AGENT_BROWSER_VIEW_EVENT, onAgentView);
+    return () => window.removeEventListener(AGENT_BROWSER_VIEW_EVENT, onAgentView);
+  }, [id]);
+  return { view, chooseView };
+}
+
+function useBrowserHostEnvironment() {
+  const [capability, setCapability] = useState<BrowserCapability | null>(null);
+  const [scale, setScale] = useState(1);
+  useEffect(() => {
+    void browserCapability().then(setCapability);
+    void getCurrentWindow()
+      .scaleFactor()
+      .then(setScale, () => undefined);
+  }, []);
+  return { capability, scale };
+}
+
+function useBrowserNavigation(params: {
+  id: string;
+  url: string;
+  capability: BrowserCapability | null;
+  shown: boolean;
+  view: DeviceView;
+  scale: number;
+  box: React.RefObject<HTMLDivElement | null>;
+  liveInsets: { left: number; top: number; right: number; bottom: number } | null;
+  setOpened: (v: boolean) => void;
+  setError: (msg: string | null) => void;
+}) {
+  const { id, url, capability, shown, view, scale, box, liveInsets, setOpened, setError } = params;
+  const area = useCallback(() => {
+    const rect = box.current?.getBoundingClientRect();
+    if (!rect) return { x: 0, y: 0, width: 0, height: 0 };
+    const inset = liveInsets ?? { left: 0, top: 0, right: 0, bottom: 0 };
+    return toLogical(
+      {
+        left: rect.left + inset.left,
+        top: rect.top + inset.top,
+        width: rect.width - inset.left - inset.right,
+        height: rect.height - inset.top - inset.bottom,
+      },
+      scale,
+    );
+  }, [box, scale, liveInsets]);
+
+  const attempted = useRef("");
+  const go = useCallback(
+    (target: string) => {
+      if (!target.trim()) return;
+      setError(null);
+      const where = area();
+      attempted.current = target;
+      appLog(
+        "browser.open",
+        `${id} ${view} shown=${shown} area=${Math.round(where.x)},${Math.round(where.y)} ${Math.round(where.width)}x${Math.round(where.height)} scale=${scale} ${linkPlace(target)}`,
+      );
+      browserTab.open(id, target, where, shown, view).then(
+        () => {
+          appLog("browser.opened", id);
+          setOpened(true);
+        },
+        (reason) => {
+          appLog("browser.open_failed", `${id} ${String(reason)}`);
+          setError(String(reason));
+        },
+      );
+    },
+    [id, area, shown, view, scale, setOpened, setError],
+  );
+
+  const first = useRef(url);
+  useEffect(() => {
+    if (!first.current || !capability) return;
+    const target = first.current;
+    first.current = "";
+    go(target);
+  }, [capability, go]);
+
+  return { area, attempted, go };
+}
+
 /**
  * A Watchman Browser tab (`layout.ts` isBrowserTab, drawn by `FilePane.tsx`):
  * Watchman's browser bar (back, forward, reload, the address, the device views
@@ -78,351 +341,224 @@ export function BrowserTabView({
 }) {
   const box = useRef<HTMLDivElement>(null);
   const address = useRef<HTMLInputElement>(null);
-  // The Incord X search page's box, which takes the cursor in a new tab (`IncordSearchHome.tsx`).
   const searchBox = useRef<HTMLInputElement>(null);
   const [text, setText] = useState(url);
-  const [view, setView] = useState<DeviceView>(lastDeviceView);
-  const [capability, setCapability] = useState<BrowserCapability | null>(null);
   const [opened, setOpened] = useState(false);
-  // Disable repeat captures while this tab is waiting for its native picture.
-  const [capturing, setCapturing] = useState(false);
-  const capturePending = useRef(false);
   const [error, setError] = useState<string | null>(null);
-  const [scale, setScale] = useState(1);
   const [picker, setPicker] = useState<PickerState>({ minimised: false, picking: false });
-  // The page keeps clear of what the app draws over it, hiding only when it can't.
+  const { capability, scale } = useBrowserHostEnvironment();
+  const { view, chooseView } = useBrowserDeviceView(id, opened, setError);
   const insets = usePageRoom(box, visible && opened);
-  // The page that has to go under an overlay is drawn first and the box shows that picture, so it is never blank
-  // (`model/frozenPage.ts`); it stays shown while the picture is made.
   const frozen = useFrozenPicture(visible && opened && insets === null, () => browserTab.picture(id));
   const shown = visible && (insets !== null || frozen.pending);
-  // Capture the page at its current size when an overlay needs to hide it.
-  // Re-expanding to the entire host during capture could cover another notice.
   const lastInsets = useRef(insets);
   if (insets) lastInsets.current = insets;
   const liveInsets = lastInsets.current;
-  // While the page is shown, tooltips keep out of its box: the native page sits above every HTML overlay.
   useRegisteredNativeView(box, liveInsets, shown && opened);
-  const meta = useRef(onMetaChange);
-  meta.current = onMetaChange;
 
-  useEffect(() => {
-    void browserCapability().then(setCapability);
-    void getCurrentWindow()
-      .scaleFactor()
-      .then(setScale, () => undefined);
-  }, []);
+  const { area, attempted, go } = useBrowserNavigation({
+    id, url, capability, shown, view, scale, box, liveInsets, setOpened, setError,
+  });
+  useBoardTabEffects(id, url, visible, opened, insets, attempted, go);
+  useAddressFocusOnEmptyTab(id, visible, url, opened, searchBox, address);
+  useBrowserTabSync(id, visible, opened, shown, capability, area, box, address, setText, setPicker, onMetaChange);
 
-  // A board's tab: its link (with the board's token) is where hands-free's voice goes in Whiteboard mode
-  // (whiteboard/model/boardVoice.ts). Any other link is left alone.
-  useEffect(() => rememberBoardLink(url), [url]);
-  useEffect(() => {
-    if (!visible || !isBoardLink(url)) return;
-    setBoardVisible(url, true);
-    return () => setBoardVisible(url, false);
-  }, [url, visible]);
-
-  const area = useCallback(() => {
-    const rect = box.current?.getBoundingClientRect();
-    if (!rect) return { x: 0, y: 0, width: 0, height: 0 };
-    const inset = liveInsets ?? { left: 0, top: 0, right: 0, bottom: 0 };
-    return toLogical(
-      {
-        left: rect.left + inset.left,
-        top: rect.top + inset.top,
-        width: rect.width - inset.left - inset.right,
-        height: rect.height - inset.top - inset.bottom,
-      },
-      scale,
-    );
-  }, [scale, liveInsets]);
-
-  // The address last asked for, so a page that would not open can be sent to the system browser.
-  const attempted = useRef("");
-  const go = useCallback(
-    (target: string) => {
-      if (!target.trim()) return;
-      setError(null);
-      const where = area();
-      attempted.current = target;
-      // The site only: the path and query of an address can carry a token or a page's title.
-      appLog("browser.open", `${id} ${view} shown=${shown} area=${Math.round(where.x)},${Math.round(where.y)} ${Math.round(where.width)}x${Math.round(where.height)} scale=${scale} ${linkPlace(target)}`);
-      browserTab.open(id, target, where, shown, view).then(
-        () => {
-          appLog("browser.opened", id);
-          setOpened(true);
-        },
-        (reason) => {
-          appLog("browser.open_failed", `${id} ${String(reason)}`);
-          setError(String(reason));
-        },
-      );
-    },
-    // `shown` and `view` are read when the address is entered.
-    [id, area, shown, view, scale],
-  );
-
-  // Watchman Whiteboard follows the app's theme while it is open: the same link again carries the new scheme in
-  // its hash (`browserTabs.ts` tabAddress), and a hash change moves the page without reloading it.
-  useEffect(() => {
-    const resend = () => {
-      if (opened && isBoardLink(attempted.current)) go(attempted.current);
-    };
-    window.addEventListener(SCHEME_CHANGE_EVENT, resend);
-    return () => window.removeEventListener(SCHEME_CHANGE_EVENT, resend);
-  }, [opened, go]);
-
-  // A page that is open but hidden because the app draws over its box is the commonest
-  // reason a tab looks empty: say so in the log, once per change.
-  useEffect(() => {
-    if (opened && visible && insets === null) appLog("browser.page_hidden", `${id}: something the app draws covers the page's box`);
-  }, [id, opened, visible, insets]);
-
-  // A tab made with no address (the title-bar icon) is waiting for one: the
-  // Incord X search box takes the cursor (the Address box where the page has
-  // none), with what is in it selected, so the owner can type at once and sees
-  // where. Deferred a frame so the pane that activation focuses does not take it back.
-  useEffect(() => {
-    if (!visible || url || opened) return;
-    const takeCursor = () =>
-      requestAnimationFrame(() => {
-        const box = searchBox.current ?? address.current;
-        if (!box) return;
-        box.focus();
-        box.select();
-        appLog("browser.address_focused", id);
-      });
-    let frame = takeCursor();
-    // The title-bar icon again while this tab is still waiting: back to its box
-    // (`App.tsx` openBrowserTab), not a second empty tab.
-    const again = (event: Event) => {
-      if ((event as CustomEvent<string>).detail !== id) return;
-      cancelAnimationFrame(frame);
-      frame = takeCursor();
-    };
-    window.addEventListener(FOCUS_BROWSER_ADDRESS_EVENT, again);
-    return () => {
-      cancelAnimationFrame(frame);
-      window.removeEventListener(FOCUS_BROWSER_ADDRESS_EVENT, again);
-    };
-  }, [id, visible, url, opened]);
-
-  // The tab's first address (a link, the agent's browser.open).
-  const first = useRef(url);
-  useEffect(() => {
-    if (!first.current || !capability) return;
-    const target = first.current;
-    first.current = "";
-    go(target);
-  }, [capability, go]);
-
-  // The page follows the box, and hides with the tab or under an overlay.
-  useEffect(() => {
-    const node = box.current;
-    if (!opened || !node || !capability?.tabs) return;
-    const place = () => void browserTab.place(id, area(), shown).catch(() => undefined);
-    place();
-    const observer = new ResizeObserver(place);
-    observer.observe(node);
-    window.addEventListener("resize", place);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", place);
-    };
-  }, [id, opened, shown, capability, area]);
-
-  useEffect(() => {
-    if (visible) noteShownBrowserTab(id, true);
-  }, [id, visible]);
-
-  useEffect(
-    () => () => {
-      noteShownBrowserTab(id, false);
-      void browserTab.close(id).catch(() => undefined);
-    },
-    [id],
-  );
-
-  // The page's picker, as the backend polls it: the icon in the bar below.
-  useEffect(() => {
-    const unlisten = listen<PickerState & { id: string }>(BROWSER_PICKER_EVENT, ({ payload }) => {
-      if (payload.id === id) setPicker({ minimised: payload.minimised, picking: payload.picking });
-    });
-    return () => void unlisten.then((stop) => stop());
-  }, [id]);
-
-  useEffect(() => {
-    const unlisten = listen<TabState>(BROWSER_TAB_EVENT, ({ payload }) => {
-      if (payload.id !== id) return;
-      if (payload.url) {
-        if (document.activeElement !== address.current) setText(payload.url);
-        meta.current?.({ url: payload.url });
-      }
-      if (payload.title != null) meta.current?.({ title: payload.title });
-    });
-    return () => void unlisten.then((stop) => stop());
-  }, [id]);
-
-  const act = (action: BrowserAction) => void browserTab.go(id, action).catch((reason) => setError(String(reason)));
-
-  // The toolbar and the native page's shortcut share one capture action.
   const canCapture = visible && opened && insets !== null && capability?.tabs === true;
-  const screenshot = useCallback(() => {
-    // A background workspace can stay mounted under the Chat page.
-    if (!canCapture || capturePending.current || box.current?.closest("[inert], [hidden]")) return;
-    capturePending.current = true;
-    setCapturing(true);
-    setError(null);
-    void captureBrowserScreenshot(id)
-      .then((path) => requestAddToChat("", "plain", [path], { browserTabId: id }))
-      .catch((reason) => reportError(`browser:screenshot:${id}`, "Could not attach the Browser screenshot", { say: "The screenshot was not added to your message. Take it again.", details: String(reason) }))
-      .finally(() => {
-        capturePending.current = false;
-        setCapturing(false);
-      });
-  }, [canCapture, id]);
+  const { capturing, screenshot } = useBrowserScreenshot(id, canCapture, box, setError);
 
-  // A shortcut received from the native page applies only to its own tab.
-  useEffect(() => {
-    if (!canCapture) return;
-    const stop = listen<string | null>(BROWSER_SCREENSHOT_SHORTCUT_EVENT, ({ payload }) => {
-      // macOS's native menu addresses the window. Its last shown Browser
-      // tab is the target when the menu has no individual tab id.
-      if ((payload ?? shownBrowserTab()) === id) screenshot();
-    });
-    return () => { void stop.then((unlisten) => unlisten()); };
-  }, [canCapture, id, screenshot]);
+  return (
+    <div className="flex h-full min-h-0 flex-col" data-browser-tab={id}>
+      <BrowserToolbar
+        addressRef={address}
+        text={text}
+        view={view}
+        picker={picker}
+        hasEmbeddedTabs={Boolean(capability?.tabs)}
+        canCapture={canCapture}
+        capturing={capturing}
+        onTextChange={setText}
+        onGo={go}
+        onAction={(action) => void browserTab.go(id, action).catch((reason) => setError(String(reason)))}
+        onChoose={(next) => void chooseView(next).catch(() => undefined)}
+        onScreenshot={screenshot}
+      />
+      <BrowserViewport
+        id={id}
+        boxRef={box}
+        searchBoxRef={searchBox}
+        url={url}
+        visible={visible}
+        opened={opened}
+        view={view}
+        scale={scale}
+        capability={capability}
+        frozenPicture={frozen.picture}
+        error={error}
+        attempted={attempted.current}
+        onOpenUrl={(target) => {
+          setText(target);
+          go(target);
+        }}
+        onError={setError}
+      />
+    </div>
+  );
+}
 
-  const chooseView = (next: DeviceView): Promise<void> => {
-    const before = view;
-    setView(next);
-    rememberDeviceView(next);
-    setError(null);
-    if (!opened) return Promise.resolve();
-    // The page stayed as it was (`tabs.rs` replace_page), and the bar says so.
-    return browserTab.view(id, next).catch((reason) => {
-      setView(before);
-      setError(String(reason));
-      throw reason;
-    });
-  };
-  const choose = (next: DeviceView) => void chooseView(next).catch(() => undefined);
-
-  // An agent's browser.view changes the view through the bar's own state, so the bar
-  // shows it and the next tab starts there (`useOrchestrationHost.ts`, `browserTabs.ts`
-  // setBrowserTabView); the agent hears whether the page reopened.
-  const chooseRef = useRef(chooseView);
-  chooseRef.current = chooseView;
-  useEffect(() => {
-    const onAgentView = (event: Event) => {
-      const request = (event as CustomEvent<AgentBrowserView>).detail;
-      if (request?.id === id) request.done = chooseRef.current(request.view);
-    };
-    window.addEventListener(AGENT_BROWSER_VIEW_EVENT, onAgentView);
-    return () => window.removeEventListener(AGENT_BROWSER_VIEW_EVENT, onAgentView);
-  }, [id]);
-
+function BrowserToolbar({
+  addressRef,
+  text,
+  view,
+  picker,
+  hasEmbeddedTabs,
+  canCapture,
+  capturing,
+  onTextChange,
+  onGo,
+  onAction,
+  onChoose,
+  onScreenshot,
+}: {
+  addressRef: React.RefObject<HTMLInputElement | null>;
+  text: string;
+  view: DeviceView;
+  picker: PickerState;
+  hasEmbeddedTabs: boolean;
+  canCapture: boolean;
+  capturing: boolean;
+  onTextChange: (next: string) => void;
+  onGo: (target: string) => void;
+  onAction: (action: BrowserAction) => void;
+  onChoose: (next: DeviceView) => void;
+  onScreenshot: () => void;
+}) {
   const ipad = view === "ipad" || view === "ipad-landscape";
   const pickerButton = pickerAction(picker);
   return (
-    <div className="flex h-full min-h-0 flex-col" data-browser-tab={id}>
-      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-content/10 px-2 text-[12px]">
-        <BarButton label="Back" onClick={() => act("back")}>
-          <ArrowLeft className="size-3.5" />
+    <div className="flex h-9 shrink-0 items-center gap-1 border-b border-content/10 px-2 text-[12px]">
+      <BarButton label="Back" onClick={() => onAction("back")}>
+        <ArrowLeft className="size-3.5" />
+      </BarButton>
+      <BarButton label="Forward" onClick={() => onAction("forward")}>
+        <ChevronRight className="size-3.5" />
+      </BarButton>
+      <BarButton label="Reload" onClick={() => onAction("reload")}>
+        <RefreshCw className="size-3.5" />
+      </BarButton>
+      <input
+        ref={addressRef}
+        value={text}
+        spellCheck={false}
+        aria-label="Address"
+        placeholder="Enter an address, e.g. localhost:5173"
+        onChange={(event) => onTextChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") onGo(targetFor(text) ?? text);
+        }}
+        className="h-6 min-w-0 flex-1 rounded-md border border-content/10 bg-content/5 px-2 text-content outline-none focus:border-accent/60"
+      />
+      <div role="radiogroup" aria-label="Device view" className="flex items-center gap-0.5">
+        <BarButton label="Phone (390×844)" on={view === "phone"} onClick={() => onChoose("phone")}>
+          <Smartphone className="size-3.5" />
         </BarButton>
-        <BarButton label="Forward" onClick={() => act("forward")}>
-          <ChevronRight className="size-3.5" />
+        <BarButton label="iPad (820×1180)" on={ipad} onClick={() => onChoose(ipad ? view : "ipad")}>
+          <Tablet className={`size-3.5 ${view === "ipad-landscape" ? "rotate-90" : ""}`} />
         </BarButton>
-        <BarButton label="Reload" onClick={() => act("reload")}>
-          <RefreshCw className="size-3.5" />
-        </BarButton>
-        <input
-          ref={address}
-          value={text}
-          spellCheck={false}
-          aria-label="Address"
-          placeholder="Enter an address, e.g. localhost:5173"
-          onChange={(event) => setText(event.target.value)}
-          onKeyDown={(event) => {
-            // Words, not an address, are searched (`model/searchHome.ts` targetFor).
-            if (event.key === "Enter") go(targetFor(text) ?? text);
-          }}
-          className="h-6 min-w-0 flex-1 rounded-md border border-content/10 bg-content/5 px-2 text-content outline-none focus:border-accent/60"
-        />
-        <div role="radiogroup" aria-label="Device view" className="flex items-center gap-0.5">
-          <BarButton label="Phone (390×844)" on={view === "phone"} onClick={() => choose("phone")}>
-            <Smartphone className="size-3.5" />
+        {ipad ? (
+          <BarButton label="Turn the iPad" onClick={() => onChoose(turned(view))}>
+            <RotateClockwise className="size-3.5" />
           </BarButton>
-          <BarButton label="iPad (820×1180)" on={ipad} onClick={() => choose(ipad ? view : "ipad")}>
-            <Tablet className={`size-3.5 ${view === "ipad-landscape" ? "rotate-90" : ""}`} />
-          </BarButton>
-          {ipad ? (
-            <BarButton label="Turn the iPad" onClick={() => choose(turned(view))}>
-              <RotateClockwise className="size-3.5" />
-            </BarButton>
+        ) : null}
+        <BarButton label="Desktop (the tab's size)" on={view === "desktop"} onClick={() => onChoose("desktop")}>
+          <Monitor className="size-3.5" />
+        </BarButton>
+      </div>
+      {hasEmbeddedTabs ? (
+        <BarButton
+          label={capturing ? "Capturing page…" : `Attach page screenshot (${IS_MAC ? "Option" : "Alt"}+Shift+S)`}
+          disabled={!canCapture || capturing}
+          onClick={onScreenshot}
+        >
+          <Camera className="size-3.5" />
+        </BarButton>
+      ) : null}
+      <BarButton label={pickerButton.label} on={picker.picking} onClick={() => onAction(pickerButton.action)}>
+        <span className="relative grid place-items-center">
+          <CursorMagicSelection className="size-3.5" />
+          {picker.minimised ? (
+            <span data-picker-minimised className="absolute -right-1 -top-1 size-1.5 rounded-full bg-accent" />
           ) : null}
-          <BarButton label="Desktop (the tab's size)" on={view === "desktop"} onClick={() => choose("desktop")}>
-            <Monitor className="size-3.5" />
-          </BarButton>
+        </span>
+      </BarButton>
+    </div>
+  );
+}
+
+function BrowserViewport({
+  id,
+  boxRef,
+  searchBoxRef,
+  url,
+  visible,
+  opened,
+  view,
+  scale,
+  capability,
+  frozenPicture,
+  error,
+  attempted,
+  onOpenUrl,
+  onError,
+}: {
+  id: string;
+  boxRef: React.RefObject<HTMLDivElement | null>;
+  searchBoxRef: React.RefObject<HTMLInputElement | null>;
+  url: string;
+  visible: boolean;
+  opened: boolean;
+  view: DeviceView;
+  scale: number;
+  capability: BrowserCapability | null;
+  frozenPicture: string | null;
+  error: string | null;
+  attempted: string;
+  onOpenUrl: (target: string) => void;
+  onError: (next: string | null) => void;
+}) {
+  return (
+    <div ref={boxRef} data-native-browser-page={visible && opened && capability?.tabs ? "" : undefined} className="relative min-h-0 flex-1">
+      {frozenPicture && visible ? <FrozenPage picture={frozenPicture} view={view} scale={scale} /> : null}
+      {capability && !capability.tabs ? (
+        <p className="p-6 text-[12px] text-content/55">{capability.note}</p>
+      ) : !opened && !url ? (
+        <IncordSearchHome
+          ref={searchBoxRef}
+          onOpen={onOpenUrl}
+          onAsk={(words) => requestAddToChat(words, "plain", [], { browserTabId: id })}
+        />
+      ) : !opened ? (
+        <div role="status" data-browser-empty className="p-6 text-[13px] text-content/70">
+          <p className="font-medium text-content">Opening the page…</p>
         </div>
-        {/* A separate browser window has no embedded tab viewport to capture. */}
-        {capability?.tabs ? (
-          <BarButton
-            label={capturing ? "Capturing page…" : `Attach page screenshot (${IS_MAC ? "Option" : "Alt"}+Shift+S)`}
-            disabled={!canCapture || capturing}
-            onClick={screenshot}
-          >
-            <Camera className="size-3.5" />
-          </BarButton>
-        ) : null}
-        <BarButton label={pickerButton.label} on={picker.picking} onClick={() => act(pickerButton.action)}>
-          <span className="relative grid place-items-center">
-            <CursorMagicSelection className="size-3.5" />
-            {picker.minimised ? (
-              <span data-picker-minimised className="absolute -right-1 -top-1 size-1.5 rounded-full bg-accent" />
-            ) : null}
-          </span>
-        </BarButton>
-      </div>
-      <div ref={box} data-native-browser-page={visible && opened && capability?.tabs ? "" : undefined} className="relative min-h-0 flex-1">
-        {frozen.picture && visible ? <FrozenPage picture={frozen.picture} view={view} scale={scale} /> : null}
-        {capability && !capability.tabs ? (
-          <p className="p-6 text-[12px] text-content/55">{capability.note}</p>
-        ) : !opened && !url ? (
-          // A new tab with no address yet: the Incord X search page (the owner, 2026-11-22).
-          <IncordSearchHome
-            ref={searchBox}
-            onOpen={(target) => {
-              setText(target);
-              go(target);
-            }}
-            // The AI icon: the words go to the AI chat, started from this tab (`quoteDraft.ts` requestAddToChat).
-            onAsk={(words) => requestAddToChat(words, "plain", [], { browserTabId: id })}
-          />
-        ) : !opened ? (
-          <div role="status" data-browser-empty className="p-6 text-[13px] text-content/70">
-            <p className="font-medium text-content">Opening the page…</p>
-          </div>
-        ) : null}
-        {error ? (
-          <div className="absolute bottom-2 left-2 flex items-center gap-3 text-[12px] text-red-400">
-            <p>{error}</p>
-            {!opened && attempted.current ? (
-              <button
-                type="button"
-                data-open-in-system
-                className="text-content/70 underline hover:text-content"
-                onClick={() => {
-                  appLog("link.system_from_tab", `${id} ${linkPlace(attempted.current)}`);
-                  void openInSystemBrowser(attempted.current).catch((reason) => setError(String(reason)));
-                }}
-              >
-                Open in the system browser
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
+      ) : null}
+      {error ? (
+        <div className="absolute bottom-2 left-2 flex items-center gap-3 text-[12px] text-red-400">
+          <p>{error}</p>
+          {!opened && attempted ? (
+            <button
+              type="button"
+              data-open-in-system
+              className="text-content/70 underline hover:text-content"
+              onClick={() => {
+                appLog("link.system_from_tab", `${id} ${linkPlace(attempted)}`);
+                void openInSystemBrowser(attempted).catch((reason) => onError(String(reason)));
+              }}
+            >
+              Open in the system browser
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }

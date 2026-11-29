@@ -427,6 +427,150 @@ function queueLifecycle(input: SendTurnInput, recycle: boolean): Promise<Live> {
   return next;
 }
 
+function attachAntigravityAcpChild(
+  acp: AcpClient,
+  handlers: AcpHandlers,
+  childKey: string,
+  sessionId: string,
+  liveRef: { current: Live | null },
+  retired: () => boolean,
+  emit: (event: HarnessEvent) => void,
+) {
+  handlers.onNotification = (method, params) => {
+    const live = liveRef.current;
+    if (!live) return;
+    noteActivity(live);
+    handleNotification(live, method, params);
+  };
+  handlers.onRequest = (id, method, params) => {
+    const live = liveRef.current;
+    if (live) noteActivity(live);
+    if (!live) {
+      void acp
+        .respondError(id, {
+          code: -32601,
+          message: `Method not found: ${method}`,
+        })
+        .catch(() => undefined);
+      return;
+    }
+    void handleRequest(live, id, method, params).catch((error) => {
+      if (liveByThread.get(live.threadId) !== live || live.cancelled) return;
+      live.stale = true;
+      acp.close(error instanceof Error ? error : new Error(String(error)));
+    });
+  };
+
+  watchChild(
+    childKey,
+    (line) => acp.pushLine(line),
+    (code) => {
+      unwatchChild(childKey);
+      const live = liveRef.current;
+      if (liveByThread.get(sessionId) === live) {
+        liveByThread.delete(sessionId);
+      }
+      if (live) settleLive(live);
+      acp.close(new Error("Antigravity exited"));
+      if (live || !retired()) emit({ type: "session.ended", code });
+    },
+    (line) => {
+      console.debug("[watchman] antigravity stderr", line);
+    },
+  );
+}
+
+async function openOrResumeAntigravitySession(
+  acp: AcpClient,
+  cwd: string,
+  canLoad: boolean,
+  resume: Resume | undefined,
+  retired: () => boolean,
+  emit: (event: HarnessEvent) => void,
+): Promise<{ setup: SessionSetupResult | undefined; acpSessionId: string; didLoad: boolean }> {
+  let setup: SessionSetupResult | undefined;
+  let acpSessionId: string | undefined;
+  let didLoad = false;
+
+  if (canLoad && resume) {
+    try {
+      setup = await acp.request<SessionSetupResult>(
+        "session/resume",
+        { sessionId: resume.acpSessionId, cwd, mcpServers: [] },
+        SESSION_TIMEOUT_MS,
+      );
+      acpSessionId = sessionIdFromResult(setup) ?? resume.acpSessionId;
+      didLoad = true;
+    } catch (error) {
+      if (retired()) throw new Error("Antigravity session stopped during startup");
+      if (isTimeout(error)) throw error;
+      try {
+        setup = await acp.request<SessionSetupResult>(
+          "session/load",
+          { sessionId: resume.acpSessionId, cwd, mcpServers: [] },
+          SESSION_TIMEOUT_MS,
+        );
+        acpSessionId = sessionIdFromResult(setup) ?? resume.acpSessionId;
+        didLoad = true;
+      } catch (loadError) {
+        if (retired()) throw new Error("Antigravity session stopped during startup");
+        if (isTimeout(loadError)) throw loadError;
+      }
+    }
+  }
+
+  if (!acpSessionId) {
+    if (retired()) throw new Error("Antigravity session stopped during startup");
+    const droppedBinding = canLoad && resume != null;
+    setup = await acp.request<SessionSetupResult>(
+      "session/new",
+      { cwd, mcpServers: [] },
+      SESSION_TIMEOUT_MS,
+    );
+    acpSessionId = sessionIdFromResult(setup);
+    if (acpSessionId && droppedBinding) {
+      emit({
+        type: "status",
+        text: "Antigravity could not restore the previous conversation — starting a new session.",
+      });
+    }
+  }
+  if (!acpSessionId) throw new Error("Antigravity did not return a session id");
+  if (retired()) throw new Error("Antigravity session stopped during startup");
+  return { setup, acpSessionId, didLoad };
+}
+
+function buildAntigravityLive(
+  input: SendTurnInput,
+  childKey: string,
+  acp: AcpClient,
+  acpSessionId: string,
+  setup: SessionSetupResult | undefined,
+  didLoad: boolean,
+): Live {
+  const configOptions = readConfigOptions(setup?.configOptions);
+  return {
+    threadId: input.sessionId,
+    childKey,
+    subagents: new AcpSubagents(),
+    acp,
+    acpSessionId,
+    cwd: input.cwd,
+    modelConfigId: extractModelConfigId(configOptions),
+    configOptions,
+    muteUpdates: didLoad,
+    cancelled: false,
+    stale: false,
+    runtimeMode: input.runtimeMode,
+    planning: input.intent === "plan",
+    onEvent: input.onEvent,
+    approvals: new Map(),
+    promptInFlight: false,
+    turnActive: false,
+    stallNotified: false,
+  };
+}
+
 async function startLive(input: SendTurnInput, life: number): Promise<Live> {
   const resume = resumeByThread.get(input.sessionId);
   const canLoad = resume != null && resume.cwd === input.cwd;
@@ -449,70 +593,12 @@ async function startLive(input: SendTurnInput, life: number): Promise<Live> {
     }
   };
   const liveRef: { current: Live | null } = { current: null };
-
-  handlers.onNotification = (method, params) => {
-    const live = liveRef.current;
-    if (!live) return;
-    noteActivity(live);
-    handleNotification(live, method, params);
-  };
-  handlers.onRequest = (id, method, params) => {
-    const live = liveRef.current;
-    if (live) noteActivity(live);
-    if (!live) {
-      void acp
-        .respondError(id, {
-          code: -32601,
-          message: `Method not found: ${method}`,
-        })
-        .catch(() => undefined);
-      return;
-    }
-    void handleRequest(live, id, method, params).catch((error) => {
-      // A reply that could not be written is a transport failure: the provider
-      // is still waiting for an answer that will never arrive. Fail the
-      // generation so the owning turn unwinds instead of hanging on the prompt
-      // deadline. Already-retired or cancelled generations stay quiet.
-      if (liveByThread.get(live.threadId) !== live || live.cancelled) return;
-      live.stale = true;
-      acp.close(error instanceof Error ? error : new Error(String(error)));
-    });
-  };
-
-  // startLive runs once per session, so these handlers outlive the turn that
-  // created them. Routing through the live record keeps them on the *current*
-  // turn's listener — capturing `input.onEvent` meant every exit and stderr
-  // error after turn 1 was addressed to a finished turn and silently dropped,
-  // leaving the session spinning on "Working…" forever.
   const emit = (event: HarnessEvent) => {
     (liveRef.current?.onEvent ?? input.onEvent)(event);
   };
-
-  watchChild(
-    childKey,
-    (line) => acp.pushLine(line),
-    (code) => {
-      unwatchChild(childKey);
-      const live = liveRef.current;
-      if (liveByThread.get(input.sessionId) === live) {
-        liveByThread.delete(input.sessionId);
-      }
-      // Settle before closing so in-flight requests unwind as cancelled rather
-      // than surfacing a transport error for a dead process.
-      if (live) settleLive(live);
-      acp.close(new Error("Antigravity exited"));
-      // A generation retired by user intent settles quietly — no session.ended
-      // for a setup the user already cancelled or stopped.
-      if (live || !retired()) emit({ type: "session.ended", code });
-    },
-    (line) => {
-      console.debug("[watchman] antigravity stderr", line);
-    },
-  );
+  attachAntigravityAcpChild(acp, handlers, childKey, input.sessionId, liveRef, retired, emit);
 
   try {
-    // Binary resolution awaited above may have raced a stop/forget — re-check
-    // before the child is ever spawned, not just after.
     if (retired()) throw new Error("Antigravity session stopped during startup");
     await spawnChild(
       childKey,
@@ -541,117 +627,27 @@ async function startLive(input: SendTurnInput, life: number): Promise<Live> {
       throw antigravityError(error);
     }
 
-    let setup: SessionSetupResult | undefined;
-    let acpSessionId: string | undefined;
-    let didLoad = false;
-
-    if (canLoad && resume) {
-      try {
-        setup = await acp.request<SessionSetupResult>(
-          "session/resume",
-          { sessionId: resume.acpSessionId, cwd: input.cwd, mcpServers: [] },
-          SESSION_TIMEOUT_MS,
-        );
-        acpSessionId = sessionIdFromResult(setup) ?? resume.acpSessionId;
-        didLoad = true;
-      } catch (error) {
-        // User intent wins over the fallback ladder — a retired setup must not
-        // continue into session/load and wait out another timeout.
-        if (retired()) throw new Error("Antigravity session stopped during startup");
-        // A resume that timed out may still be executing server-side; never
-        // stack session/load or a fresh session on top of it — fail the send
-        // and let the next turn retry on a recycled transport.
-        if (isTimeout(error)) throw error;
-        try {
-          setup = await acp.request<SessionSetupResult>(
-            "session/load",
-            {
-              sessionId: resume.acpSessionId,
-              cwd: input.cwd,
-              mcpServers: [],
-            },
-            SESSION_TIMEOUT_MS,
-          );
-          acpSessionId = sessionIdFromResult(setup) ?? resume.acpSessionId;
-          didLoad = true;
-        } catch (loadError) {
-          if (retired()) throw new Error("Antigravity session stopped during startup");
-          if (isTimeout(loadError)) throw loadError;
-          setup = undefined;
-          acpSessionId = undefined;
-          didLoad = false;
-        }
-      }
-    }
-
-    if (!acpSessionId) {
-      if (retired()) throw new Error("Antigravity session stopped during startup");
-      const droppedBinding = canLoad && resume != null;
-      setup = await acp.request<SessionSetupResult>(
-        "session/new",
-        { cwd: input.cwd, mcpServers: [] },
-        SESSION_TIMEOUT_MS,
-      );
-      acpSessionId = sessionIdFromResult(setup);
-      if (acpSessionId && droppedBinding) {
-        emit({
-          type: "status",
-          text: "Antigravity could not restore the previous conversation — starting a new session.",
-        });
-      }
-    }
-    if (!acpSessionId) throw new Error("Antigravity did not return a session id");
-    if (retired()) throw new Error("Antigravity session stopped during startup");
-
-    const configOptions = readConfigOptions(setup?.configOptions);
-    const live: Live = {
-      threadId: input.sessionId,
-      childKey,
-      subagents: new AcpSubagents(),
+    const { setup, acpSessionId, didLoad } = await openOrResumeAntigravitySession(
       acp,
-      acpSessionId,
-      cwd: input.cwd,
-      modelConfigId: extractModelConfigId(configOptions),
-      configOptions,
-      muteUpdates: didLoad,
-      cancelled: false,
-      stale: false,
-      runtimeMode: input.runtimeMode,
-      planning: input.intent === "plan",
-      onEvent: input.onEvent,
-      approvals: new Map(),
-      promptInFlight: false,
-      turnActive: false,
-      stallNotified: false,
-    };
+      input.cwd,
+      canLoad,
+      resume,
+      retired,
+      emit,
+    );
+    const live = buildAntigravityLive(input, childKey, acp, acpSessionId, setup, didLoad);
     liveRef.current = live;
     liveByThread.set(input.sessionId, live);
-    resumeByThread.set(input.sessionId, {
-      acpSessionId,
-      cwd: input.cwd,
-    });
-    // Registration ends before the first listener callback: a cancel reentered
-    // from onEvent must take the live path, never abortPendingSetup — closing
-    // this client now would orphan the just-published transport.
+    resumeByThread.set(input.sessionId, { acpSessionId, cwd: input.cwd });
     clearPending();
-    live.onEvent({
-      type: "session.providerBound",
-      providerSessionId: acpSessionId,
-    });
+    live.onEvent({ type: "session.providerBound", providerSessionId: acpSessionId });
     live.onEvent({ type: "session.started" });
     return live;
   } catch (error) {
-    // Clean up only this generation's child — a successor may already own the
-    // thread slot, so nothing here may touch the thread-keyed maps. A listener
-    // that threw post-publish is the exception: drop the dead transport this
-    // generation registered so the next send cannot reuse it.
     acp.close(error instanceof Error ? error : new Error(String(error)));
     unwatchChild(childKey);
     await killChild(childKey).catch(() => undefined);
-    if (
-      liveRef.current != null &&
-      liveByThread.get(input.sessionId) === liveRef.current
-    ) {
+    if (liveRef.current != null && liveByThread.get(input.sessionId) === liveRef.current) {
       liveByThread.delete(input.sessionId);
     }
     throw antigravityError(error);

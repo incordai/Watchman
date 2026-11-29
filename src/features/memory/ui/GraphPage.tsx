@@ -71,14 +71,9 @@ function spaceOptions(spaces: SpaceSummary[]) {
 // Remembered for the run, like the Memory sub-menu's page.
 let rememberedSpace = "";
 
-export function GraphPage() {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const sceneRef = useRef<GraphScene | null>(null);
+function useMemoryGraphLoader(reload: number) {
   const [graph, setGraph] = useState<MemoryGraph | null>(null);
   const [failed, setFailed] = useState(false);
-  const [space, setSpace] = useState(rememberedSpace);
-  const [detail, setDetail] = useState<GraphDetail | null>(null);
-  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -108,6 +103,33 @@ export function GraphPage() {
       controller.abort();
     };
   }, [reload]);
+
+  return { graph, failed };
+}
+
+function GraphLegendBar() {
+  return (
+    <div className="flex shrink-0 flex-wrap items-center gap-x-3.5 gap-y-1.5 border-b border-stroke px-4 py-2.5 text-[11.5px] text-content/55">
+      {LEGEND.map((entry) => (
+        <span key={entry.label} className="inline-flex items-center gap-1.5">
+          <span
+            className="size-[9px] rounded-full"
+            style={{ background: entry.color, boxShadow: `0 0 6px ${entry.color}` }}
+          />
+          {entry.label}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+export function GraphPage() {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const sceneRef = useRef<GraphScene | null>(null);
+  const [space, setSpace] = useState(rememberedSpace);
+  const [detail, setDetail] = useState<GraphDetail | null>(null);
+  const [reload, setReload] = useState(0);
+  const { graph, failed } = useMemoryGraphLoader(reload);
 
   const view = useMemo(() => (graph ? spaceGraph(graph, space) : null), [graph, space]);
 
@@ -169,17 +191,7 @@ export function GraphPage() {
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="flex shrink-0 flex-wrap items-center gap-x-3.5 gap-y-1.5 border-b border-stroke px-4 py-2.5 text-[11.5px] text-content/55">
-        {LEGEND.map((entry) => (
-          <span key={entry.label} className="inline-flex items-center gap-1.5">
-            <span
-              className="size-[9px] rounded-full"
-              style={{ background: entry.color, boxShadow: `0 0 6px ${entry.color}` }}
-            />
-            {entry.label}
-          </span>
-        ))}
-      </div>
+      <GraphLegendBar />
 
       <div className="relative min-h-0 flex-1">
         <canvas ref={canvasRef} className="block size-full cursor-grab" />
@@ -297,99 +309,121 @@ function DetailPanel({
       <div className="mb-3.5 text-[12px] text-content/50">{detail.meta}</div>
 
       {detail.isConversation ? (
-        <>
-          <div className="mb-3.5 flex flex-wrap items-center gap-2">
-            <span className="text-[11px] text-content/50">Move to</span>
-            <div className="min-w-0 flex-1">
-              <SearchableSelect
-                label="Move to project"
-                value=""
-                placeholder="project…"
-                searchPlaceholder="Search projects…"
-                options={[
-                  ...projects.map((p) => ({ value: p, label: p })),
-                  { value: "general", label: "general" },
-                ]}
-                onChange={(project) => void moveTo(project)}
-                disabled={moving}
-              />
-            </div>
-            {moving ? <span className="text-[11px] text-content/50">moving…</span> : null}
-          </div>
-
-          <SectionLabel>
-            Conversation {messages ? `(${messages.length})` : ""}
-          </SectionLabel>
-          <div className="mb-4">
-            {messages === null ? (
-              <p className="text-[12px] text-content/45">loading chat…</p>
-            ) : messages.length === 0 ? (
-              <p className="text-[12px] text-content/45">no messages stored.</p>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {messages.map((m, i) => {
-                  const mine = m.role === "user";
-                  const who = authorLabel(m);
-                  return (
-                    <div
-                      key={m.idx ?? i}
-                      className={`max-w-[92%] rounded-lg border border-stroke px-2.5 py-2 ${
-                        mine ? "self-end bg-accent/10" : "self-start bg-content/5"
-                      }`}
-                    >
-                      <div className="mb-0.5 flex flex-wrap items-center gap-1.5">
-                        <span
-                          className={`text-[9.5px] font-bold uppercase tracking-[0.06em] ${
-                            mine ? "text-accent" : "text-content/55"
-                          }`}
-                        >
-                          {mine ? "You" : m.role === "assistant" ? "Assistant" : m.role}
-                        </span>
-                        {who ? (
-                          <span
-                            title={
-                              m.author_node
-                                ? `signed by node ${m.author_node} (verified)`
-                                : undefined
-                            }
-                            className="rounded border border-stroke px-1.5 py-px text-[9.5px] font-bold tracking-[0.04em] text-content/60"
-                          >
-                            {who}
-                          </span>
-                        ) : null}
-                      </div>
-                      <div className="text-[12.5px] leading-normal whitespace-pre-wrap break-words text-content/80 select-text">
-                        {m.content.length > 800 ? `${m.content.slice(0, 800)}…` : m.content}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </>
+        <ConversationDetailSection
+          projects={projects}
+          moving={moving}
+          messages={messages}
+          authorLabel={authorLabel}
+          onMoveTo={(project) => void moveTo(project)}
+        />
       ) : null}
 
       {detail.neighbors.length > 0 ? (
-        <>
-          <SectionLabel>Connected ({detail.neighbors.length})</SectionLabel>
-          {detail.neighbors.map((n) => (
-            <button
-              key={n.id}
-              type="button"
-              onClick={() => onFocus(n.id)}
-              className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12px] text-content/75 hover:bg-content/5 hover:text-content"
-            >
-              <span
-                className="size-2 shrink-0 rounded-full"
-                style={{ background: n.color }}
-              />
-              <span className="min-w-0 truncate">{n.title}</span>
-            </button>
-          ))}
-        </>
+        <ConnectedNeighborsSection neighbors={detail.neighbors} onFocus={onFocus} />
       ) : null}
     </aside>
+  );
+}
+
+function ConversationDetailSection({
+  projects,
+  moving,
+  messages,
+  authorLabel,
+  onMoveTo,
+}: {
+  projects: string[];
+  moving: boolean;
+  messages: ConversationMessage[] | null;
+  authorLabel: (m: ConversationMessage) => string | null;
+  onMoveTo: (project: string) => void;
+}) {
+  return (
+    <>
+      <div className="mb-3.5 flex flex-wrap items-center gap-2">
+        <span className="text-[11px] text-content/50">Move to</span>
+        <div className="min-w-0 flex-1">
+          <SearchableSelect
+            label="Move to project"
+            value=""
+            placeholder="project…"
+            searchPlaceholder="Search projects…"
+            options={[...projects.map((p) => ({ value: p, label: p })), { value: "general", label: "general" }]}
+            onChange={onMoveTo}
+            disabled={moving}
+          />
+        </div>
+        {moving ? <span className="text-[11px] text-content/50">moving…</span> : null}
+      </div>
+
+      <SectionLabel>Conversation {messages ? `(${messages.length})` : ""}</SectionLabel>
+      <div className="mb-4">
+        {messages === null ? (
+          <p className="text-[12px] text-content/45">loading chat…</p>
+        ) : messages.length === 0 ? (
+          <p className="text-[12px] text-content/45">no messages stored.</p>
+        ) : (
+          <div className="flex flex-col gap-2">
+            {messages.map((m, i) => (
+              <ConversationMessageBubble key={m.idx ?? i} message={m} who={authorLabel(m)} />
+            ))}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+function ConversationMessageBubble({ message, who }: { message: ConversationMessage; who: string | null }) {
+  const mine = message.role === "user";
+  return (
+    <div
+      className={`max-w-[92%] rounded-lg border border-stroke px-2.5 py-2 ${
+        mine ? "self-end bg-accent/10" : "self-start bg-content/5"
+      }`}
+    >
+      <div className="mb-0.5 flex flex-wrap items-center gap-1.5">
+        <span className={`text-[9.5px] font-bold uppercase tracking-[0.06em] ${mine ? "text-accent" : "text-content/55"}`}>
+          {mine ? "You" : message.role === "assistant" ? "Assistant" : message.role}
+        </span>
+        {who ? (
+          <span
+            title={message.author_node ? `signed by node ${message.author_node} (verified)` : undefined}
+            className="rounded border border-stroke px-1.5 py-px text-[9.5px] font-bold tracking-[0.04em] text-content/60"
+          >
+            {who}
+          </span>
+        ) : null}
+      </div>
+      <div className="text-[12.5px] leading-normal whitespace-pre-wrap break-words text-content/80 select-text">
+        {message.content.length > 800 ? `${message.content.slice(0, 800)}…` : message.content}
+      </div>
+    </div>
+  );
+}
+
+function ConnectedNeighborsSection({
+  neighbors,
+  onFocus,
+}: {
+  neighbors: GraphDetail["neighbors"];
+  onFocus: (id: string) => void;
+}) {
+  return (
+    <>
+      <SectionLabel>Connected ({neighbors.length})</SectionLabel>
+      {neighbors.map((n) => (
+        <button
+          key={n.id}
+          type="button"
+          onClick={() => onFocus(n.id)}
+          className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12px] text-content/75 hover:bg-content/5 hover:text-content"
+        >
+          <span className="size-2 shrink-0 rounded-full" style={{ background: n.color }} />
+          <span className="min-w-0 truncate">{n.title}</span>
+        </button>
+      ))}
+    </>
   );
 }
 

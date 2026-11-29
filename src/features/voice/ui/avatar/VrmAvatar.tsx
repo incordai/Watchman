@@ -502,119 +502,30 @@ function disposeStage(parts: StageParts) {
  * `createClipPlayer`, `clipRotation`, `createGestureQueue`, `startIdleWatch`,
  * `startFrameLoop`, `loadStage`, `disposeStage`.
  */
-function mountStage(
+function noteClipShown(state: StageState, path: string | null) {
+  state.shown = path;
+  state.props?.show(path);
+  if (path && !state.pose.dancing && state.face.expression === "neutral") {
+    const expr = expressionForClip(path);
+    if (expr !== "neutral") setExpression(state.face, expr);
+  }
+  logClipStart({
+    path,
+    role: state.pose.role,
+    phase: agentPhaseHeld(),
+    needs: propsForClip(path).map((use) => use.prop),
+    available: state.props?.available ?? null,
+  });
+}
+
+function attachStagePointer(
   canvas: HTMLCanvasElement,
-  character: string,
+  state: StageState,
+  view: StageParts["view"],
   live: { current: Live },
-  initial: { role: ClipRole; dancing?: boolean },
-): Stage {
-  const state: StageState = {
-    disposed: false,
-    vrm: null,
-    mixer: null,
-    pose: initial,
-    bounds: PLACEHOLDER,
-    size: null,
-    walk: null,
-    props: null,
-    touch: null,
-    lastTouchReaction: null,
-    face: newFace(),
-    lookAt: newLookAt(),
-    shown: null,
-    loading: true,
-  };
-  const pools = newClipPools();
-  const clips = createClipCache();
-  const view = createStageView(canvas, () => state.bounds);
-  const player = createClipPlayer(
-    state,
-    clips,
-    (path) => live.current.onClipStart?.(path),
-    (path) => {
-      state.shown = path;
-      state.props?.show(path);
-      if (path && !state.pose.dancing && state.face.expression === "neutral") {
-        const expr = expressionForClip(path);
-        if (expr !== "neutral") setExpression(state.face, expr);
-      }
-      logClipStart({
-        path,
-        role: state.pose.role,
-        phase: agentPhaseHeld(),
-        needs: propsForClip(path).map((use) => use.prop),
-        available: state.props?.available ?? null,
-      });
-    },
-  );
-  let pendingBridgeTarget: string | null = null;
-  const dance = createDanceController({
-    danceClips: () => [...new Set([...dancePool(pools).map((c) => c.path), ...live.current.bundledClips, ...live.current.files])],
-    playClip: (path) => {
-      pendingBridgeTarget = null;
-      void player.play(path, false, false);
-    },
-  });
-  const rotation = clipRotation({
-    // The phase the agent worked in last, kept between two tools (agentActivity.ts `agentPhaseHeld`).
-    clips: () => rotationPool(state.pose.role, pools, agentPhaseHeld()),
-    idleClips: () => idlePosePool(pools),
-    // The pool depends on the phase only while it thinks.
-    key: (role) => (role === "thinking" ? (agentPhaseHeld() ?? "") : ""),
-    minHoldMs: THINKING_PHASE_HOLD_MS,
-    play: (path) => {
-      // Into or out of a laptop loop, she takes the laptop out or puts it away first (vrmProps.ts
-      // `laptopBridge`); finish the bridged transition before rotating again.
-      const bridge = laptopBridge(clipName(state.shown), clipName(path));
-      if (bridge) {
-        pendingBridgeTarget = path;
-        if (gestures.gesture([bridge], "center", true)) return;
-      }
-      pendingBridgeTarget = null;
-      void player.play(path);
-    },
-  });
-  const applyPose = () => {
-    if (!state.vrm || gestures.busy() || dance.active()) return;
-    if (pendingBridgeTarget) {
-      const target = pendingBridgeTarget;
-      pendingBridgeTarget = null;
-      void player.play(target);
-      return;
-    }
-    rotation.setRole(state.pose.role);
-  };
-  const gestures = createGestureQueue({
-    play: player.play,
-    current: player.current,
-    stopRotation: () => rotation.stop(),
-    applyPose,
-    onRestore: () => {
-      if (!state.vrm || gestures.busy() || dance.active()) return;
-      if (pendingBridgeTarget) {
-        const target = pendingBridgeTarget;
-        pendingBridgeTarget = null;
-        void player.play(target);
-        return;
-      }
-      rotation.resumeAfterGesture();
-    },
-    disposed: () => state.disposed,
-  });
-  const idle = startIdleWatch({
-    canIdle: () => !dance.active() && idleAllowed(state.vrm !== null, gestures.busy(), state.pose.role),
-    gesture: (names) => gestures.gesture(names),
-  });
-  // While she speaks: alternate talking gestures with rotating idle poses.
-  const talk = startTalkGestures({
-    canTalk: () => !dance.active() && state.vrm !== null && !gestures.busy() && state.pose.role === "talking",
-    gesture: (name) => gestures.gesture([name], "center", true),
-  });
-  // The laptop's lid, hand and head hitbox follow the clip's time (`vrmProps.ts`, `vrmTouch.ts`).
-  const stopFrames = startFrameLoop(view, state, live, () => {
-    state.props?.update(player.current()?.time ?? 0);
-    state.touch?.update();
-  });
+  idle: StageParts["idle"],
+  gestures: StageParts["gestures"],
+): () => void {
   const onPointerMove = (event: PointerEvent) => {
     const ndc = canvasPointerNdc(canvas, event.clientX, event.clientY);
     if (!ndc) return;
@@ -651,7 +562,6 @@ function mountStage(
     triggerTouch(event.clientX, event.clientY);
   };
   const onCanvasClick = (event: MouseEvent) => {
-    // Pointer taps already triggered on pointerup; keep click for keyboard/synthetic clicks.
     if (performance.now() - lastPointerTouchAt < 300) return;
     triggerTouch(event.clientX, event.clientY);
   };
@@ -660,14 +570,17 @@ function mountStage(
   canvas.addEventListener("pointerdown", onPointerDown);
   canvas.addEventListener("pointerup", onPointerUp);
   canvas.addEventListener("click", onCanvasClick);
+  return () => {
+    canvas.removeEventListener("pointermove", onPointerMove);
+    canvas.removeEventListener("pointerleave", onPointerLeave);
+    canvas.removeEventListener("pointerdown", onPointerDown);
+    canvas.removeEventListener("pointerup", onPointerUp);
+    canvas.removeEventListener("click", onCanvasClick);
+  };
+}
 
-  const parts: StageParts = { state, view, live, clips, pools, player, rotation, gestures, idle, talk, dance, applyPose, stopFrames };
-  // A new work phase picks a new clip now, not at the next rotation (a gesture playing keeps the stage).
-  const stopWatchingPhase = subscribeAgentPhase(() => {
-    if (state.vrm && !gestures.busy() && !dance.active()) rotation.recheck();
-  });
-  void loadStage(parts, character);
-
+function buildStageHandle(parts: StageParts, detachPointer: () => void, stopWatchingPhase: () => void): Stage {
+  const { state, live, player, rotation, gestures, idle, dance, applyPose } = parts;
   return {
     pose: (role) => {
       if (role !== state.pose.role) {
@@ -710,23 +623,111 @@ function mountStage(
       } else {
         dance.stop();
         setExpression(state.face, "neutral");
-        // The dance's clip is still on screen (the owner, 2026-11-27: "stop" ended the music, not the dance): the pose is
-        // picked afresh, even for the role it had, which a running rotation keeps as it is (avatar.ts `setRole`); a gesture
-        // under way hands over to the pose when it ends.
         rotation.stop();
         applyPose();
       }
     },
     dispose: () => {
-      canvas.removeEventListener("pointermove", onPointerMove);
-      canvas.removeEventListener("pointerleave", onPointerLeave);
-      canvas.removeEventListener("pointerdown", onPointerDown);
-      canvas.removeEventListener("pointerup", onPointerUp);
-      canvas.removeEventListener("click", onCanvasClick);
+      detachPointer();
       stopWatchingPhase();
       disposeStage(parts);
     },
   };
+}
+
+function mountStage(
+  canvas: HTMLCanvasElement,
+  character: string,
+  live: { current: Live },
+  initial: { role: ClipRole; dancing?: boolean },
+): Stage {
+  const state: StageState = {
+    disposed: false,
+    vrm: null,
+    mixer: null,
+    pose: initial,
+    bounds: PLACEHOLDER,
+    size: null,
+    walk: null,
+    props: null,
+    touch: null,
+    lastTouchReaction: null,
+    face: newFace(),
+    lookAt: newLookAt(),
+    shown: null,
+    loading: true,
+  };
+  const pools = newClipPools();
+  const clips = createClipCache();
+  const view = createStageView(canvas, () => state.bounds);
+  const player = createClipPlayer(
+    state,
+    clips,
+    (path) => live.current.onClipStart?.(path),
+    (path) => noteClipShown(state, path),
+  );
+  let pendingBridgeTarget: string | null = null;
+  const dance = createDanceController({
+    danceClips: () => [...new Set([...dancePool(pools).map((c) => c.path), ...live.current.bundledClips, ...live.current.files])],
+    playClip: (path) => {
+      pendingBridgeTarget = null;
+      void player.play(path, false, false);
+    },
+  });
+  const rotation = clipRotation({
+    clips: () => rotationPool(state.pose.role, pools, agentPhaseHeld()),
+    idleClips: () => idlePosePool(pools),
+    key: (role) => (role === "thinking" ? (agentPhaseHeld() ?? "") : ""),
+    minHoldMs: THINKING_PHASE_HOLD_MS,
+    play: (path) => {
+      const bridge = laptopBridge(clipName(state.shown), clipName(path));
+      if (bridge) {
+        pendingBridgeTarget = path;
+        if (gestures.gesture([bridge], "center", true)) return;
+      }
+      pendingBridgeTarget = null;
+      void player.play(path);
+    },
+  });
+  const playPendingOrNext = (resume: boolean) => {
+    if (!state.vrm || gestures.busy() || dance.active()) return;
+    if (pendingBridgeTarget) {
+      const target = pendingBridgeTarget;
+      pendingBridgeTarget = null;
+      void player.play(target);
+      return;
+    }
+    if (resume) rotation.resumeAfterGesture();
+    else rotation.setRole(state.pose.role);
+  };
+  const applyPose = () => playPendingOrNext(false);
+  const gestures = createGestureQueue({
+    play: player.play,
+    current: player.current,
+    stopRotation: () => rotation.stop(),
+    applyPose,
+    onRestore: () => playPendingOrNext(true),
+    disposed: () => state.disposed,
+  });
+  const idle = startIdleWatch({
+    canIdle: () => !dance.active() && idleAllowed(state.vrm !== null, gestures.busy(), state.pose.role),
+    gesture: (names) => gestures.gesture(names),
+  });
+  const talk = startTalkGestures({
+    canTalk: () => !dance.active() && state.vrm !== null && !gestures.busy() && state.pose.role === "talking",
+    gesture: (name) => gestures.gesture([name], "center", true),
+  });
+  const stopFrames = startFrameLoop(view, state, live, () => {
+    state.props?.update(player.current()?.time ?? 0);
+    state.touch?.update();
+  });
+  const detachPointer = attachStagePointer(canvas, state, view, live, idle, gestures);
+  const parts: StageParts = { state, view, live, clips, pools, player, rotation, gestures, idle, talk, dance, applyPose, stopFrames };
+  const stopWatchingPhase = subscribeAgentPhase(() => {
+    if (state.vrm && !gestures.busy() && !dance.active()) rotation.recheck();
+  });
+  void loadStage(parts, character);
+  return buildStageHandle(parts, detachPointer, stopWatchingPhase);
 }
 
 /**

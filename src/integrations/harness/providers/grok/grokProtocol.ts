@@ -252,48 +252,63 @@ export function permissionRequestFromAcp(
   const rec = asRecord(params);
   const subject = asRecord(rec?.subject);
   const tool =
-    asRecord(rec?.toolCall) ??
-    asRecord(rec?.tool_call) ??
-    asRecord(subject?.toolCall) ??
-    asRecord(subject) ??
-    rec ??
-    {};
+    firstRecord([
+      rec?.toolCall,
+      rec?.tool_call,
+      subject?.toolCall,
+      subject,
+      rec,
+    ]) ?? {};
   const grok = grokToolFields(tool, tool);
-  const kind =
-    grok.kind ??
-    stringField(tool, "kind") ??
-    stringField(subject ?? {}, "kind");
+  const kind = firstDefined([
+    grok.kind,
+    stringField(tool, "kind"),
+    firstStringField(subject, ["kind"]),
+  ]);
   const preview = extractToolPreview(tool, tool);
-  const command = grok.command ?? extractShellCommand(tool);
-  const title =
-    composeToolTitle({
-      kind,
-      title: grok.title ?? toolLabel(tool),
-      command,
-      skill: extractSkillName(tool),
-      path: grok.path ?? preview?.path,
-      query: grok.query ?? preview?.query ?? extractSearchQuery(tool),
-      previewKind: preview?.kind,
-    }) ||
-    grok.title ||
-    toolLabel(tool) ||
-    "Permission";
-  const options = Array.isArray(rec?.options) ? rec.options : [];
-  const optionIds = options
-    .map((item) => asRecord(item)?.optionId ?? asRecord(item)?.option_id)
-    .filter((value): value is string => typeof value === "string");
+  const title = resolvePermissionTitle(tool, grok, kind, preview);
+  const optionIds = extractOptionIds(rec);
+  const callId = firstDefined([
+    grok.callId,
+    firstStringField(tool, ["toolCallId", "tool_call_id"]),
+    firstStringField(rec, ["toolCallId"]),
+  ]);
 
   return {
     title,
     kind,
-    callId:
-      grok.callId ??
-      stringField(tool, "toolCallId") ??
-      stringField(tool, "tool_call_id") ??
-      stringField(rec ?? {}, "toolCallId"),
+    callId,
     preview: mergePreview(preview, grok.path, grok.query, kind),
     optionIds,
   };
+}
+
+function resolvePermissionTitle(
+  tool: Record<string, unknown>,
+  grok: ReturnType<typeof grokToolFields>,
+  kind: string | undefined,
+  preview: ToolPreview | undefined,
+): string {
+  const composed = composeToolTitle({
+    kind,
+    title: grok.title ?? toolLabel(tool),
+    command: grok.command ?? extractShellCommand(tool),
+    skill: extractSkillName(tool),
+    path: grok.path ?? preview?.path,
+    query: grok.query ?? preview?.query ?? extractSearchQuery(tool),
+    previewKind: preview?.kind,
+  });
+  return composed || grok.title || toolLabel(tool) || "Permission";
+}
+
+function extractOptionIds(rec: Record<string, unknown> | null): string[] {
+  const options = Array.isArray(rec?.options) ? rec.options : [];
+  return options
+    .map((item) => {
+      const option = asRecord(item);
+      return option?.optionId ?? option?.option_id;
+    })
+    .filter((value): value is string => typeof value === "string");
 }
 
 export function planFromExitPlan(params: unknown): string {
@@ -316,6 +331,31 @@ export function eventsFromAcpUpdate(params: unknown): HarnessEvent[] {
     update.sessionUpdate ?? update.session_update ?? update.type ?? "",
   );
 
+  const textEvents = textEventsFromAcpUpdate(kind, update);
+  if (textEvents) return textEvents;
+  if (kind === "tool_call_delta_chunk") return toolDeltaChunkEvents(update);
+  if (isToolUpdateKind(kind)) return toolUpdateEvents(update);
+  if (kind === "plan" || kind === "current_plan") {
+    const event = planEvent(update);
+    return event ? [event] : [];
+  }
+  if (kind === "question_asked") return questionAskedEvents(update);
+  if (kind === "session_summary_generated") return [];
+  return usageFromUpdate(update);
+}
+
+function isToolUpdateKind(kind: string): boolean {
+  return (
+    kind === "tool_call" ||
+    kind === "tool_call_update" ||
+    kind === "tool_call_content_chunk"
+  );
+}
+
+function textEventsFromAcpUpdate(
+  kind: string,
+  update: Record<string, unknown>,
+): HarnessEvent[] | null {
   if (kind === "agent_message_chunk" || kind === "agent_message") {
     const text = textFromContent(
       update.content ?? update.text,
@@ -323,7 +363,6 @@ export function eventsFromAcpUpdate(params: unknown): HarnessEvent[] {
     );
     return text ? [{ type: "message.delta", text }] : [];
   }
-
   if (kind === "agent_thought_chunk" || kind === "agent_thought") {
     const text = textFromContent(
       update.content ?? update.text,
@@ -331,141 +370,152 @@ export function eventsFromAcpUpdate(params: unknown): HarnessEvent[] {
     );
     return text ? [{ type: "reasoning.delta", text }] : [];
   }
+  return null;
+}
 
-  if (kind === "tool_call_delta_chunk") {
-    const callId =
-      stringField(update, "toolCallId") ??
-      stringField(update, "tool_call_id") ??
-      "";
-    if (!callId) return [];
-    const name = stringField(update, "name") ?? stringField(update, "title");
-    return [
-      {
-        type: "tool.updated",
-        callId,
-        title: name ? humanizeToolName(name) : undefined,
-        kind: kindFromName(name),
-        status: "pending",
-      },
-    ];
-  }
+function toolDeltaChunkEvents(update: Record<string, unknown>): HarnessEvent[] {
+  const callId = firstStringField(update, ["toolCallId", "tool_call_id"]) ?? "";
+  if (!callId) return [];
+  const name = firstStringField(update, ["name", "title"]);
+  return [
+    {
+      type: "tool.updated",
+      callId,
+      title: name ? humanizeToolName(name) : undefined,
+      kind: kindFromName(name),
+      status: "pending",
+    },
+  ];
+}
 
-  if (
-    kind === "tool_call" ||
-    kind === "tool_call_update" ||
-    kind === "tool_call_content_chunk"
-  ) {
-    const tool =
-      asRecord(update.toolCall) ?? asRecord(update.tool_call) ?? update;
-    const grok = grokToolFields(update, tool);
-    const callId =
-      grok.callId ??
-      String(
-        tool.toolCallId ??
-          tool.tool_call_id ??
-          update.toolCallId ??
-          update.tool_call_id ??
-          "",
-      );
-    if (!callId) return [];
-    const toolKind =
-      grok.kind ?? stringField(update, "kind") ?? stringField(tool, "kind");
-    const status = stringField(update, "status") ?? stringField(tool, "status");
-    const preview = mergePreview(
-      extractToolPreview(update, tool),
-      grok.path,
-      grok.query,
-      toolKind,
+function toolUpdateEvents(update: Record<string, unknown>): HarnessEvent[] {
+  const tool = firstRecord([update.toolCall, update.tool_call]) ?? update;
+  const grok = grokToolFields(update, tool);
+  const callId = resolveToolUpdateCallId(update, tool, grok.callId);
+  if (!callId) return [];
+  const toolKind = firstDefined([
+    grok.kind,
+    stringField(update, "kind"),
+    stringField(tool, "kind"),
+  ]);
+  const status = stringField(update, "status") ?? stringField(tool, "status");
+  const preview = mergePreview(
+    extractToolPreview(update, tool),
+    grok.path,
+    grok.query,
+    toolKind,
+  );
+  const rawInput = resolveRawToolInput(update, tool, grok.input);
+  const title = resolveToolUpdateTitle(update, tool, grok, toolKind, preview);
+  const explain = explainField(
+    [
+      stringField(update, "name"),
+      stringField(tool, "name"),
+      grok.title,
+      toolLabel(update),
+      toolLabel(tool),
+      title,
+    ],
+    rawInput,
+  );
+  return [
+    {
+      type: "tool.updated",
+      callId,
+      title,
+      kind: toolKind,
+      status,
+      detail: cap(toolDetail(update, tool) ?? "") || undefined,
+      preview,
+      ...acpAgentInfo(update, tool, toolKind, title, grok.input),
+      ...explain,
+    },
+  ];
+}
+
+function resolveToolUpdateCallId(
+  update: Record<string, unknown>,
+  tool: Record<string, unknown>,
+  grokCallId: string | undefined,
+): string {
+  if (grokCallId) return grokCallId;
+  const raw = firstUnknown([
+    tool.toolCallId,
+    tool.tool_call_id,
+    update.toolCallId,
+    update.tool_call_id,
+  ]);
+  return raw != null ? String(raw) : "";
+}
+
+function resolveRawToolInput(
+  update: Record<string, unknown>,
+  tool: Record<string, unknown>,
+  grokInput: Record<string, unknown> | undefined,
+): unknown {
+  return firstUnknown([
+    update.rawInput,
+    tool.rawInput,
+    update.raw_input,
+    tool.raw_input,
+    update.input,
+    tool.input,
+    grokInput,
+  ]);
+}
+
+function resolveToolUpdateTitle(
+  update: Record<string, unknown>,
+  tool: Record<string, unknown>,
+  grok: ReturnType<typeof grokToolFields>,
+  toolKind: string | undefined,
+  preview: ToolPreview | undefined,
+): string | undefined {
+  const baseLabel = firstDefined([grok.title, toolLabel(update), toolLabel(tool)]);
+  const command =
+    grok.command ??
+    extractShellCommand(
+      update.rawInput,
+      tool.rawInput,
+      update.raw_input,
+      tool.raw_input,
+      update.input,
+      tool.input,
+      grok.input,
     );
-    const title =
-      composeToolTitle({
-        kind: toolKind,
-        title: grok.title ?? toolLabel(update) ?? toolLabel(tool),
-        command:
-          grok.command ??
-          extractShellCommand(
-            update.rawInput,
-            tool.rawInput,
-            update.raw_input,
-            tool.raw_input,
-            update.input,
-            tool.input,
-            grok.input,
-          ),
-        skill: extractSkillName(
-          update.rawInput,
-          tool.rawInput,
-          update.raw_input,
-          tool.raw_input,
-          update.input,
-          tool.input,
-        ),
-        path: preview?.path,
-        query: preview?.query ?? grok.query,
-        previewKind: preview?.kind,
-      }) ||
-      grok.title ||
-      toolLabel(update) ||
-      toolLabel(tool);
-    const rawInput =
-      update.rawInput ??
-      tool.rawInput ??
-      update.raw_input ??
-      tool.raw_input ??
-      update.input ??
-      tool.input ??
-      grok.input;
-    const explain = explainField(
-      [
-        stringField(update, "name"),
-        stringField(tool, "name"),
-        grok.title,
-        toolLabel(update),
-        toolLabel(tool),
-        title,
-      ],
-      rawInput,
-    );
-    return [
-      {
-        type: "tool.updated",
-        callId,
-        title,
-        kind: toolKind,
-        status,
-        detail: cap(toolDetail(update, tool) ?? "") || undefined,
-        preview,
-        ...acpAgentInfo(update, tool, toolKind, title, grok.input),
-        ...explain,
-      },
-    ];
-  }
+  const skill = extractSkillName(
+    update.rawInput,
+    tool.rawInput,
+    update.raw_input,
+    tool.raw_input,
+    update.input,
+    tool.input,
+  );
+  const composed = composeToolTitle({
+    kind: toolKind,
+    title: baseLabel,
+    command,
+    skill,
+    path: preview?.path,
+    query: preview?.query ?? grok.query,
+    previewKind: preview?.kind,
+  });
+  return composed || baseLabel;
+}
 
-  if (kind === "plan" || kind === "current_plan") {
-    const event = planEvent(update);
-    return event ? [event] : [];
-  }
-
-  if (kind === "question_asked") {
-    const questions = askQuestionsFromAcp(update);
-    if (questions.length === 0) return [];
-    const requestId = numberField(update, "requestId") ?? Date.now();
-    return [
-      {
-        type: "question.asked",
-        requestId,
-        title: questionPromptTitle(questions),
-        questions,
-        answerAsMessage: update.answerAsMessage !== false,
-      },
-    ];
-  }
-
-  if (kind === "session_summary_generated") {
-    return [];
-  }
-
-  return usageFromUpdate(update);
+function questionAskedEvents(update: Record<string, unknown>): HarnessEvent[] {
+  const questions = askQuestionsFromAcp(update);
+  if (questions.length === 0) return [];
+  const requestId = numberField(update, "requestId") ?? Date.now();
+  return [
+    {
+      type: "question.asked",
+      requestId,
+      title: questionPromptTitle(questions),
+      questions,
+      answerAsMessage: update.answerAsMessage !== false,
+    },
+  ];
 }
 
 export function sessionIdFromResult(result: unknown): string | undefined {
@@ -667,40 +717,73 @@ function grokToolFields(
   input?: Record<string, unknown>;
 } {
   const meta = nestedMeta(update, "x.ai/tool") ?? nestedMeta(tool, "x.ai/tool");
-  const input =
-    asRecord(meta?.input) ??
-    asRecord(update.rawInput) ??
-    asRecord(update.raw_input) ??
-    asRecord(tool.rawInput) ??
-    asRecord(tool.raw_input) ??
-    asRecord(update.input) ??
-    asRecord(tool.input);
+  const input = firstRecord([
+    meta?.input,
+    update.rawInput,
+    update.raw_input,
+    tool.rawInput,
+    tool.raw_input,
+    update.input,
+    tool.input,
+  ]);
   const variant = String(input?.variant ?? meta?.name ?? "").toLowerCase();
+  const kind = firstDefined([
+    firstStringField(meta, ["kind"]),
+    VARIANT_KIND[variant.replace(/[^a-z0-9]+/g, "")],
+    VARIANT_KIND[variant],
+  ]);
+  const title = firstDefined([
+    firstStringField(meta, ["label"]),
+    stringField(update, "title"),
+    stringField(tool, "title"),
+  ]);
+  const callId = firstDefined([
+    firstStringField(update, ["toolCallId", "tool_call_id"]),
+    firstStringField(tool, ["toolCallId", "tool_call_id"]),
+  ]);
   return {
-    kind:
-      stringField(meta ?? {}, "kind") ??
-      VARIANT_KIND[variant.replace(/[^a-z0-9]+/g, "")] ??
-      VARIANT_KIND[variant],
-    title:
-      stringField(meta ?? {}, "label") ??
-      stringField(update, "title") ??
-      stringField(tool, "title"),
-    path:
-      stringField(input ?? {}, "path") ??
-      stringField(input ?? {}, "absolute_path") ??
-      stringField(input ?? {}, "file_path"),
-    command: stringField(input ?? {}, "command"),
-    query:
-      stringField(input ?? {}, "query") ??
-      stringField(input ?? {}, "pattern") ??
-      stringField(input ?? {}, "search"),
-    callId:
-      stringField(update, "toolCallId") ??
-      stringField(update, "tool_call_id") ??
-      stringField(tool, "toolCallId") ??
-      stringField(tool, "tool_call_id"),
+    kind,
+    title,
+    path: firstStringField(input, ["path", "absolute_path", "file_path"]),
+    command: firstStringField(input, ["command"]),
+    query: firstStringField(input, ["query", "pattern", "search"]),
+    callId,
     input: input ?? undefined,
   };
+}
+
+function firstRecord(values: readonly unknown[]): Record<string, unknown> | null {
+  for (const value of values) {
+    const rec = asRecord(value);
+    if (rec) return rec;
+  }
+  return null;
+}
+
+function firstStringField(
+  rec: Record<string, unknown> | null | undefined,
+  keys: readonly string[],
+): string | undefined {
+  if (!rec) return undefined;
+  for (const key of keys) {
+    const value = stringField(rec, key);
+    if (value !== undefined) return value;
+  }
+  return undefined;
+}
+
+function firstDefined<T>(values: readonly (T | undefined)[]): T | undefined {
+  for (const value of values) {
+    if (value !== undefined) return value;
+  }
+  return undefined;
+}
+
+function firstUnknown(values: readonly unknown[]): unknown {
+  for (const value of values) {
+    if (value != null) return value;
+  }
+  return undefined;
 }
 
 function nestedMeta(

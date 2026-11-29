@@ -8,7 +8,6 @@ import { appLog } from "../../../../shared/appLog";
 import { sameProviderAccountId } from "../../../../features/providers/model/providerAccounts";
 import { claudeSubagentSettings, loadSubagentPref } from "../../../../features/providers/model/subagentPrefs";
 import type {
-  RuntimeMode,
   TaskListItem,
   TaskListMeta,
 } from "../../../../features/sessions/model/session";
@@ -24,11 +23,8 @@ import {
 } from "../../core/child";
 import {
   askUserQuestionAllowInput,
-  asRecord,
-  assistantMessageId,
   assistantModel,
   assistantTextBlocks,
-  assistantThinkingBlocks,
   assistantToolUses,
   compactionFromSystem,
   contextFromResult,
@@ -43,25 +39,17 @@ import {
   extractAskUserQuestionTitle,
   extractExitPlanModePlan,
   inputJsonDeltaFromEvent,
-  isAgentTaskType,
   isClaudeUltracodeEffort,
   isReplayedTaskNotificationResult,
   isSubagentMessage,
-  isTerminalAgentTaskStatus,
   isTodoTool,
   applyClaudeTaskTool,
   isUsageLimitResult,
   normalizeClaudeCliEffort,
-  parseBackgroundTasks,
   parseControlCancelId,
   parseControlRequest,
   parseControlResponse,
   parseJsonLine,
-  parseTaskNotification,
-  parseTaskProgress,
-  parseTaskStarted,
-  parseTaskUpdated,
-  parseToolProgress,
   taskListFromTodos,
   previewFromTool,
   resolveClaudeApiModelId,
@@ -79,11 +67,32 @@ import {
   tryParseJsonRecord,
   turnStatusFromResult,
   usageLimitFromRateLimitEvent,
-  type ClaudeAgentTaskNotification,
   type ClaudeCliSettings,
   type ClaudeControlRequest,
-  type ClaudeControlResponse,
 } from "./claudeProtocol";
+import {
+  clearAwaitingResume,
+  finishActiveTurn,
+  handleAgentLifecycle,
+  handleToolProgress,
+  isBackgroundedAgentTool,
+  maybeFinishTurn,
+  noteClaudeTurnStarted,
+  noteSubagentNarration,
+  noteSubagentResults,
+  noteSubagentTool,
+  settleInlineAgentTask,
+  settlePendingTurn,
+  showBackgroundRows,
+  syncBackgroundWait,
+} from "./claudeAgentLifecycle";
+import {
+  CLAUDE_TASKS_KEY,
+  type ApprovalOutcome,
+  type InFlightTool,
+  type Live,
+  type Resume,
+} from "./claudeLiveTypes";
 import { isAgentToolName } from "../../core/preview";
 import { COMPACT_KEEP_DROP } from "../../core/compactPrompt";
 import { joinStreamText, snapshotRemainder } from "../../core/streamText";
@@ -105,134 +114,7 @@ import type {
   StopTaskResult,
 } from "../../core/types";
 
-/**
- * A PermissionRequest hook can decide before the user touches the prompt; Claude
- * then cancels the control request out from under us. That is not a rejection,
- * so it gets its own outcome instead of being folded into "deny".
- */
-type ApprovalOutcome = ApprovalDecision | "cancelled";
-
-type PendingApproval = {
-  requestId: string;
-  input: Record<string, unknown>;
-  resolve: (decision: ApprovalOutcome) => void;
-  /** Who answered, set just before `resolve`, for the session event log. */
-  decidedBy?: ApprovalDecider;
-};
-
-type PendingQuestion = {
-  requestId: string;
-  event: Extract<HarnessEvent, { type: "question.asked" }>;
-  /** Who answered, set just before `resolve`, for the session event log. */
-  decidedBy?: ApprovalDecider;
-  resolve: (reply: UserQuestionReply | "cancelled") => void;
-};
-
-type InFlightTool = {
-  id: string;
-  name: string;
-  input: Record<string, unknown>;
-  partialJson: string;
-  title: string;
-};
-
-type LiveAgentTask = {
-  taskId: string;
-  toolUseId?: string;
-  description: string;
-  backgrounded: boolean;
-};
-
-type BackgroundTask = {
-  description: string;
-  toolUseId?: string;
-};
-
-type Live = {
-  cwd: string;
-  claudeSessionId: string;
-  providerAccountId?: string;
-  runtimeMode: RuntimeMode;
-  planning: boolean;
-  settingsKey: string;
-  onEvent: (event: HarnessEvent) => void;
-  approvals: Map<number, PendingApproval>;
-  questions: Map<number, PendingQuestion>;
-  visibleQuestionId: number | null;
-  nextApprovalUiId: number;
-  nextControlId: number;
-  toolsByIndex: Map<number, InFlightTool>;
-  toolsById: Map<string, InFlightTool>;
-  agentTasks: Map<string, LiveAgentTask>;
-  /** Answers awaited for control requests we sent, by request id (`stopClaudeTask`). */
-  controlWaiters: Map<string, (response: ClaudeControlResponse) => void>;
-  /**
-   * Every task Claude still runs for this session, by id: subagents, shells it
-   * backgrounded, monitors. Each one ends in a notification that wakes Claude
-   * for another turn, so the Watchman turn stays open until they are done.
-   */
-  backgroundTasks: Map<string, BackgroundTask>;
-  /** Rows shown for tasks still running when Claude yielded, by task id. */
-  backgroundRows: Map<string, string>;
-  /** A task finished after Claude yielded; its follow-up turn is on the way. */
-  awaitingResume: ReturnType<typeof setTimeout> | null;
-  /** Last background list sent to the UI, to skip repeats. */
-  backgroundKey: string;
-  /** Finished-subagent notes held until Claude picks the thread back up. */
-  taskNotes: string[];
-  /** TaskCreate/TaskUpdate items, keyed by Claude's task id. */
-  claudeTasks: Map<string, TaskListItem>;
-  turnResultSeen: boolean;
-  /** Latest `rate_limit_event` refused requests; reported when the turn ends. */
-  usageLimit: { resetsAt?: number } | null;
-  cancelled: boolean;
-  muteUpdates: boolean;
-  turns: Promise<void>;
-  turnDone: (() => void) | null;
-  turnFailed: ((error: Error) => void) | null;
-  turnEndPending: boolean;
-  activeTurn: boolean;
-  initDone: (() => void) | null;
-  initialized: boolean;
-  emittedAssistant: string;
-  emittedReasoning: string;
-  pendingAssistantBoundary: boolean;
-  manualCompaction: boolean;
-  compactionConfirmed: boolean;
-  /**
-   * A compaction boundary landed during the turn in flight.
-   *
-   * Claude's turn `result` describes the last main-loop request it sent. When
-   * the summary is the last thing the turn did, that request was made against
-   * the conversation the compaction then replaced, so the result's level is
-   * not a reading of the window. Its window is still valid — compaction does
-   * not change the model — so only the level is withheld.
-   */
-  compactedThisTurn: boolean;
-  /**
-   * Model the main loop last used, which is how `modelUsage` keys its ledger.
-   *
-   * Subagent traffic is skipped everywhere the context level is read, so this
-   * names the window that level was measured against. It is deliberately not
-   * seeded from what we asked for: Claude can fall back to another model when a
-   * window is refused, and whatever actually served the turn is the window that
-   * filled up.
-   */
-  model?: string;
-};
-
-type Resume = {
-  sessionId: string;
-  cwd: string;
-  providerAccountId?: string;
-};
-
 const INIT_TIMEOUT_MS = 8_000;
-/**
- * How long a finished background task may take to wake Claude before the turn
- * is let go anyway. The follow-up turn normally starts within a second or two.
- */
-const RESUME_GRACE_MS = 15_000;
 
 const liveByThread = new Map<string, Live>();
 const resumeByThread = new Map<string, Resume>();
@@ -245,8 +127,6 @@ const tasksByThread = new Map<
   string,
   { providerSessionId: string; tasks: Map<string, TaskListItem> }
 >();
-/** Task-list block key for TaskCreate/TaskUpdate items. */
-const CLAUDE_TASKS_KEY = "claude-tasks";
 
 // Claude reports an unknown `--resume` target on stderr and exits. Spotting it
 // is the only way to tell a poisoned session id from an ordinary crash.
@@ -625,48 +505,31 @@ export function restoreClaudeTaskLists(
   });
 }
 
-async function ensureLive(
-  input: HarnessSessionInput,
-  retriedWithoutResume = false,
-): Promise<Live> {
-  const settingsKey = settingsKeyFor(input);
-  const planning = input.intent === "plan";
-  const epoch = stopEpoch(input.sessionId);
-  const superseded = () => stopEpoch(input.sessionId) !== epoch;
-  const existing = liveByThread.get(input.sessionId);
-  if (
-    existing &&
-    existing.cwd === input.cwd &&
+function matchesLiveConfig(
+  existing: Live,
+  cwd: string,
+  settingsKey: string,
+  planning: boolean,
+): boolean {
+  return (
+    existing.cwd === cwd &&
     existing.settingsKey === settingsKey &&
     existing.planning === planning
-  ) {
-    existing.onEvent = input.onEvent;
-    existing.runtimeMode = input.runtimeMode;
-    return existing;
-  }
-  if (existing) {
-    // Model and launch-setting changes require a fresh Claude process, but
-    // they must resume the same provider conversation. Only a cwd change
-    // invalidates the stored session because Claude sessions are cwd-bound.
-    if (existing.cwd !== input.cwd) resumeByThread.delete(input.sessionId);
-    await teardownClaudeSession(input.sessionId);
-  }
+  );
+}
 
+function resolveResumeBinding(input: HarnessSessionInput): {
+  canResume: boolean;
+  claudeSessionId: string;
+  claudeTasks: Map<string, TaskListItem>;
+  resumeSessionId?: string;
+} {
   const resume = resumeByThread.get(input.sessionId);
   const canResume =
     resume != null &&
     resume.cwd === input.cwd &&
     sameProviderAccountId(resume.providerAccountId, input.providerAccountId);
-  if (
-    resume &&
-    (resume.cwd !== input.cwd ||
-      !sameProviderAccountId(resume.providerAccountId, input.providerAccountId))
-  ) {
-    resumeByThread.delete(input.sessionId);
-  }
-  const { path } = await resolveClaudeBinaryImpl();
-  if (superseded()) throw new StartupStopped();
-  const liveRef: { current: Live | null } = { current: null };
+  if (resume && !canResume) resumeByThread.delete(input.sessionId);
   const claudeSessionId =
     canResume && resume ? resume.sessionId : crypto.randomUUID();
   const retained = tasksByThread.get(input.sessionId);
@@ -678,13 +541,22 @@ async function ensureLive(
     providerSessionId: claudeSessionId,
     tasks: claudeTasks,
   });
-  const launch = launchOptions(
-    input,
-    canResume ? resume?.sessionId : undefined,
+  return {
+    canResume,
     claudeSessionId,
-  );
+    claudeTasks,
+    resumeSessionId: canResume ? resume?.sessionId : undefined,
+  };
+}
 
-  const live: Live = {
+function createLiveState(
+  input: HarnessSessionInput,
+  claudeSessionId: string,
+  settingsKey: string,
+  planning: boolean,
+  claudeTasks: Map<string, TaskListItem>,
+): Live {
+  return {
     cwd: input.cwd,
     claudeSessionId,
     providerAccountId: input.providerAccountId,
@@ -725,24 +597,28 @@ async function ensureLive(
     compactionConfirmed: false,
     compactedThisTurn: false,
   };
-  liveRef.current = live;
+}
 
-  const resumeMissing = { current: false };
-  const childExited = { current: false };
-
+function attachClaudeChildWatchers(
+  sessionId: string,
+  onEventFallback: (event: HarnessEvent) => void,
+  liveRef: { current: Live | null },
+  childExited: { current: boolean },
+  resumeMissing: { current: boolean },
+): void {
   watchChild(
-    input.sessionId,
+    sessionId,
     (line) => {
       const current = liveRef.current;
       if (!current) return;
-      handleLine(input.sessionId, current, line);
+      handleLine(sessionId, current, line);
     },
     (code) => {
       childExited.current = true;
-      liveByThread.delete(input.sessionId);
+      liveByThread.delete(sessionId);
       const current = liveRef.current;
       if (!current?.muteUpdates) {
-        (current?.onEvent ?? input.onEvent)({ type: "session.ended", code });
+        (current?.onEvent ?? onEventFallback)({ type: "session.ended", code });
       }
       current?.turnFailed?.(new Error("Claude Code exited"));
       current?.initDone?.();
@@ -754,10 +630,18 @@ async function ensureLive(
     },
     (line) => {
       if (RESUME_MISSING.test(line)) resumeMissing.current = true;
-      console.debug(`[watchman] claude stderr ${input.sessionId}`, line);
+      console.debug(`[watchman] claude stderr ${sessionId}`, line);
     },
   );
+}
 
+async function spawnClaudeProcess(
+  input: HarnessSessionInput,
+  path: string,
+  launch: ReturnType<typeof launchOptions>,
+  claudeSessionId: string,
+  superseded: () => boolean,
+): Promise<void> {
   try {
     await spawnChild(
       input.sessionId,
@@ -788,6 +672,148 @@ async function ensureLive(
     await teardownClaudeSession(input.sessionId);
     throw new StartupStopped();
   }
+}
+
+async function initializeClaudeHandshake(
+  sessionId: string,
+  live: Live,
+  childExited: { current: boolean },
+  superseded: () => boolean,
+): Promise<void> {
+  await writeJson(
+    sessionId,
+    buildControlRequest(nextControlId(live), { subtype: "initialize" }),
+  );
+  await waitForInit(live, INIT_TIMEOUT_MS);
+  // waitForInit resolves on a dead child and on timeout alike. A dead child
+  // means startup failed — rejected `--resume`, failed auth, a crash — and
+  // handing it back would surface as "Harness process is not running" on the
+  // next write. So does a newer startup having taken the thread: its lines no
+  // longer reach this Live, so it could never answer. A live child that still
+  // owns the thread and is merely slow (a cold npm shim, a large transcript
+  // to resume) keeps going, as it always has.
+  if (
+    !live.initialized &&
+    (childExited.current || liveByThread.get(sessionId) !== live)
+  ) {
+    throw new Error("Claude Code did not start");
+  }
+  // The last wait of the startup, and so the last chance to notice: a stop
+  // that arrived while the handshake was completing would otherwise be handed
+  // a working child, and the caller would send its prompt into it.
+  if (superseded()) {
+    await teardownClaudeSession(sessionId);
+    throw new StartupStopped();
+  }
+  live.onEvent({
+    type: "session.providerBound",
+    providerSessionId: live.claudeSessionId,
+  });
+  live.onEvent({ type: "session.started" });
+}
+
+async function recoverFailedStartup(opts: {
+  input: HarnessSessionInput;
+  live: Live;
+  canResume: boolean;
+  resumeMissing: boolean;
+  retriedWithoutResume: boolean;
+  superseded: () => boolean;
+  error: unknown;
+}): Promise<boolean> {
+  const { input, live, canResume, resumeMissing, retriedWithoutResume } = opts;
+  // A cancelled turn lands either on this Live or, if the child had already
+  // gone, on the pending-cancel set. The teardown clears the latter, so read
+  // both before it runs.
+  const cancelled = live.cancelled || cancelledThreads.has(input.sessionId);
+  // Bail out only if a *different* attempt now owns the thread — not merely
+  // absent, which is the ordinary case: the child's own exit handler deletes
+  // this entry on the way to this same catch. Everything a teardown reaches —
+  // the child, the entry, the pending approvals — is keyed by session id, so
+  // running it here against a thread a newer startup has since taken over
+  // would tear down that startup's live turn instead of this one's wreckage.
+  const owner = liveByThread.get(input.sessionId);
+  if (owner && owner !== live) {
+    // Not this attempt's to touch: `resumeByThread` was already overwritten by
+    // whoever owns the thread now, and clearing it here would erase a binding
+    // that belongs to them, not to this attempt's wreckage.
+    throw opts.error instanceof StartupStopped
+      ? opts.error
+      : new StartupStopped();
+  }
+  await teardownClaudeSession(input.sessionId);
+  // A conversation that never initialized was never written to disk either,
+  // so the id recorded above would poison the next spawn the same way. The
+  // retry below only runs when canResume held, so this never fires on it.
+  if (!canResume) resumeByThread.delete(input.sessionId);
+  // The session itself was stopped while this startup was in flight. Nothing
+  // may be spawned on its behalf now, and the caller asked for the stop, so
+  // it is not a failure to report either.
+  if (opts.superseded()) throw new StartupStopped();
+  if (!resumeMissing || !canResume || retriedWithoutResume) return false;
+  // Claude no longer has the conversation we asked to resume. The stored id
+  // would fail the same way on every later spawn, so drop it and start a
+  // fresh conversation once rather than leaving the thread wedged forever.
+  resumeByThread.delete(input.sessionId);
+  // The retry serves the same turn the cancel was aimed at, so carry the
+  // cancel over; otherwise the replacement child is handed the prompt the
+  // user already called off.
+  if (cancelled) cancelledThreads.add(input.sessionId);
+  // The transcript still shows the old conversation, so say plainly that
+  // Claude will not remember it.
+  input.onEvent({
+    type: "status",
+    text: "Claude no longer has this conversation, so it continues in a new one without the earlier context.",
+  });
+  return true;
+}
+
+async function ensureLive(
+  input: HarnessSessionInput,
+  retriedWithoutResume = false,
+): Promise<Live> {
+  const settingsKey = settingsKeyFor(input);
+  const planning = input.intent === "plan";
+  const epoch = stopEpoch(input.sessionId);
+  const superseded = () => stopEpoch(input.sessionId) !== epoch;
+  const existing = liveByThread.get(input.sessionId);
+  if (existing && matchesLiveConfig(existing, input.cwd, settingsKey, planning)) {
+    existing.onEvent = input.onEvent;
+    existing.runtimeMode = input.runtimeMode;
+    return existing;
+  }
+  if (existing) {
+    // Model and launch-setting changes require a fresh Claude process, but
+    // they must resume the same provider conversation. Only a cwd change
+    // invalidates the stored session because Claude sessions are cwd-bound.
+    if (existing.cwd !== input.cwd) resumeByThread.delete(input.sessionId);
+    await teardownClaudeSession(input.sessionId);
+  }
+
+  const { canResume, claudeSessionId, claudeTasks, resumeSessionId } =
+    resolveResumeBinding(input);
+  const { path } = await resolveClaudeBinaryImpl();
+  if (superseded()) throw new StartupStopped();
+  const launch = launchOptions(input, resumeSessionId, claudeSessionId);
+  const live = createLiveState(
+    input,
+    claudeSessionId,
+    settingsKey,
+    planning,
+    claudeTasks,
+  );
+  const liveRef: { current: Live | null } = { current: live };
+  const resumeMissing = { current: false };
+  const childExited = { current: false };
+
+  attachClaudeChildWatchers(
+    input.sessionId,
+    input.onEvent,
+    liveRef,
+    childExited,
+    resumeMissing,
+  );
+  await spawnClaudeProcess(input, path, launch, claudeSessionId, superseded);
 
   liveByThread.set(input.sessionId, live);
   resumeByThread.set(input.sessionId, {
@@ -797,81 +823,24 @@ async function ensureLive(
   });
 
   try {
-    await writeJson(
+    await initializeClaudeHandshake(
       input.sessionId,
-      buildControlRequest(nextControlId(live), { subtype: "initialize" }),
+      live,
+      childExited,
+      superseded,
     );
-    await waitForInit(live, INIT_TIMEOUT_MS);
-    // waitForInit resolves on a dead child and on timeout alike. A dead child
-    // means startup failed — rejected `--resume`, failed auth, a crash — and
-    // handing it back would surface as "Harness process is not running" on the
-    // next write. So does a newer startup having taken the thread: its lines no
-    // longer reach this Live, so it could never answer. A live child that still
-    // owns the thread and is merely slow (a cold npm shim, a large transcript
-    // to resume) keeps going, as it always has.
-    if (
-      !live.initialized &&
-      (childExited.current || liveByThread.get(input.sessionId) !== live)
-    ) {
-      throw new Error("Claude Code did not start");
-    }
-    // The last wait of the startup, and so the last chance to notice: a stop
-    // that arrived while the handshake was completing would otherwise be handed
-    // a working child, and the caller would send its prompt into it.
-    if (superseded()) {
-      await teardownClaudeSession(input.sessionId);
-      throw new StartupStopped();
-    }
-    live.onEvent({
-      type: "session.providerBound",
-      providerSessionId: live.claudeSessionId,
-    });
-    live.onEvent({ type: "session.started" });
     return live;
   } catch (error) {
-    // A cancelled turn lands either on this Live or, if the child had already
-    // gone, on the pending-cancel set. The teardown clears the latter, so read
-    // both before it runs.
-    const cancelled = live.cancelled || cancelledThreads.has(input.sessionId);
-    // Bail out only if a *different* attempt now owns the thread — not merely
-    // absent, which is the ordinary case: the child's own exit handler deletes
-    // this entry on the way to this same catch. Everything a teardown reaches —
-    // the child, the entry, the pending approvals — is keyed by session id, so
-    // running it here against a thread a newer startup has since taken over
-    // would tear down that startup's live turn instead of this one's wreckage.
-    const owner = liveByThread.get(input.sessionId);
-    if (owner && owner !== live) {
-      // Not this attempt's to touch: `resumeByThread` was already overwritten by
-      // whoever owns the thread now, and clearing it here would erase a binding
-      // that belongs to them, not to this attempt's wreckage.
-      throw error instanceof StartupStopped ? error : new StartupStopped();
-    }
-    await teardownClaudeSession(input.sessionId);
-    // A conversation that never initialized was never written to disk either,
-    // so the id recorded above would poison the next spawn the same way. The
-    // retry below only runs when canResume held, so this never fires on it.
-    if (!canResume) resumeByThread.delete(input.sessionId);
-    // The session itself was stopped while this startup was in flight. Nothing
-    // may be spawned on its behalf now, and the caller asked for the stop, so
-    // it is not a failure to report either.
-    if (superseded()) throw new StartupStopped();
-    // Claude no longer has the conversation we asked to resume. The stored id
-    // would fail the same way on every later spawn, so drop it and start a
-    // fresh conversation once rather than leaving the thread wedged forever.
-    if (resumeMissing.current && canResume && !retriedWithoutResume) {
-      resumeByThread.delete(input.sessionId);
-      // The retry serves the same turn the cancel was aimed at, so carry the
-      // cancel over; otherwise the replacement child is handed the prompt the
-      // user already called off.
-      if (cancelled) cancelledThreads.add(input.sessionId);
-      // The transcript still shows the old conversation, so say plainly that
-      // Claude will not remember it.
-      input.onEvent({
-        type: "status",
-        text: "Claude no longer has this conversation, so it continues in a new one without the earlier context.",
-      });
-      return ensureLive(input, true);
-    }
+    const shouldRetry = await recoverFailedStartup({
+      input,
+      live,
+      canResume,
+      resumeMissing: resumeMissing.current,
+      retriedWithoutResume,
+      superseded,
+      error,
+    });
+    if (shouldRetry) return ensureLive(input, true);
     throw error;
   }
 }
@@ -943,6 +912,133 @@ async function runTurn(live: Live, input: SendTurnInput): Promise<void> {
   }
 }
 
+function cancelControlWaiters(live: Live, cancelId: string): void {
+  for (const [uiId, pending] of live.approvals) {
+    if (pending.requestId === cancelId) {
+      pending.resolve("cancelled");
+      live.approvals.delete(uiId);
+    }
+  }
+  for (const [uiId, pending] of live.questions) {
+    if (pending.requestId === cancelId) {
+      pending.resolve("cancelled");
+      live.questions.delete(uiId);
+    }
+  }
+}
+
+function dispatchControlRequest(
+  sessionId: string,
+  live: Live,
+  control: ClaudeControlRequest,
+): void {
+  const turn = live.turnDone;
+  void handleControlRequest(sessionId, live, control).catch(
+    (error: unknown) => {
+      if (live.muteUpdates || live.turnDone !== turn) return;
+      const failure =
+        error instanceof Error ? error : new Error(String(error));
+      if (live.turnFailed) {
+        live.turnFailed(failure);
+      } else {
+        live.onEvent({ type: "session.error", message: failure.message });
+      }
+    },
+  );
+}
+
+function rebindSessionFromLine(
+  sessionId: string,
+  live: Live,
+  sessionIdFromLine: string,
+): void {
+  live.claudeSessionId = sessionIdFromLine;
+  // A different conversation starts with its own task ids.
+  live.claudeTasks = new Map();
+  tasksByThread.set(sessionId, {
+    providerSessionId: sessionIdFromLine,
+    tasks: live.claudeTasks,
+  });
+  resumeByThread.set(sessionId, {
+    sessionId: sessionIdFromLine,
+    cwd: live.cwd,
+    providerAccountId: live.providerAccountId,
+  });
+  live.onEvent({
+    type: "session.providerBound",
+    providerSessionId: sessionIdFromLine,
+  });
+}
+
+function handleSystemInit(live: Live, rec: Record<string, unknown>): void {
+  const subtype = stringField(rec, "subtype");
+  if (subtype !== "init" && subtype !== "initialized") return;
+  markInitialized(live);
+  if (subtype === "init") noteClaudeTurnStarted(live);
+  // The init names the model the main loop is on, before any assistant
+  // message has arrived to say so.
+  if (!isSubagentMessage(rec)) {
+    live.model = stringField(rec, "model") ?? live.model;
+  }
+}
+
+function handleSystemEvent(live: Live, rec: Record<string, unknown>): void {
+  // Read outside the text check so the boundary's token counts are used
+  // (compactClaudeContext throws when compactionConfirmed stays false). A
+  // subagent's own compaction sizes the child's window, not this session's.
+  const compaction = isSubagentMessage(rec) ? null : compactionFromSystem(rec);
+  if (compaction) {
+    live.compactionConfirmed = true;
+    live.compactedThisTurn = true;
+    // The boundary is the one place the CLI says how much the summary left
+    // behind. Publishing it drops the ring to the real figure instead of
+    // blanking it, and every reading this session holds describes the
+    // conversation the summary replaced.
+    if (compaction.postTokens) {
+      live.onEvent({ type: "context", used: compaction.postTokens });
+    } else {
+      // Older builds send `pre_tokens` only. Nothing sizes what survived, so
+      // retire the reading rather than leave the ring at its old height.
+      live.onEvent({ type: "context", compacted: true });
+    }
+  }
+  const text = statusTextFromSystem(rec);
+  if (text) live.onEvent({ type: "status", text });
+}
+
+function dispatchLiveRecord(
+  live: Live,
+  type: string | undefined,
+  rec: Record<string, unknown>,
+): void {
+  if (handleAgentLifecycle(live, rec)) return;
+  switch (type) {
+    case "tool_progress":
+      handleToolProgress(live, rec);
+      return;
+    case "stream_event":
+      if (!isSubagentMessage(rec)) noteClaudeTurnStarted(live);
+      handleStreamEvent(live, rec);
+      return;
+    case "assistant":
+      if (!isSubagentMessage(rec)) noteClaudeTurnStarted(live);
+      handleAssistant(live, rec);
+      return;
+    case "user":
+      handleUser(live, rec);
+      return;
+    case "result":
+      handleResult(live, rec);
+      return;
+    case "rate_limit_event":
+      live.usageLimit = usageLimitFromRateLimitEvent(rec);
+      return;
+    case "system":
+      handleSystemEvent(live, rec);
+      return;
+  }
+}
+
 function handleLine(sessionId: string, live: Live, line: string): void {
   const rec = parseJsonLine(line);
   if (!rec) return;
@@ -952,36 +1048,13 @@ function handleLine(sessionId: string, live: Live, line: string): void {
 
   const cancelId = parseControlCancelId(rec);
   if (cancelId) {
-    for (const [uiId, pending] of live.approvals) {
-      if (pending.requestId === cancelId) {
-        pending.resolve("cancelled");
-        live.approvals.delete(uiId);
-      }
-    }
-    for (const [uiId, pending] of live.questions) {
-      if (pending.requestId === cancelId) {
-        pending.resolve("cancelled");
-        live.questions.delete(uiId);
-      }
-    }
+    cancelControlWaiters(live, cancelId);
     return;
   }
 
   const control = parseControlRequest(rec);
   if (control) {
-    const turn = live.turnDone;
-    void handleControlRequest(sessionId, live, control).catch(
-      (error: unknown) => {
-        if (live.muteUpdates || live.turnDone !== turn) return;
-        const failure =
-          error instanceof Error ? error : new Error(String(error));
-        if (live.turnFailed) {
-          live.turnFailed(failure);
-        } else {
-          live.onEvent({ type: "session.error", message: failure.message });
-        }
-      },
-    );
+    dispatchControlRequest(sessionId, live, control);
     return;
   }
 
@@ -989,37 +1062,10 @@ function handleLine(sessionId: string, live: Live, line: string): void {
 
   const sessionIdFromLine = sessionIdFromMessage(rec);
   if (sessionIdFromLine && sessionIdFromLine !== live.claudeSessionId) {
-    live.claudeSessionId = sessionIdFromLine;
-    // A different conversation starts with its own task ids.
-    live.claudeTasks = new Map();
-    tasksByThread.set(sessionId, {
-      providerSessionId: sessionIdFromLine,
-      tasks: live.claudeTasks,
-    });
-    resumeByThread.set(sessionId, {
-      sessionId: sessionIdFromLine,
-      cwd: live.cwd,
-      providerAccountId: live.providerAccountId,
-    });
-    live.onEvent({
-      type: "session.providerBound",
-      providerSessionId: sessionIdFromLine,
-    });
+    rebindSessionFromLine(sessionId, live, sessionIdFromLine);
   }
 
-  if (
-    type === "system" &&
-    (stringField(rec, "subtype") === "init" ||
-      stringField(rec, "subtype") === "initialized")
-  ) {
-    markInitialized(live);
-    if (stringField(rec, "subtype") === "init") noteClaudeTurnStarted(live);
-    // The init names the model the main loop is on, before any assistant
-    // message has arrived to say so.
-    if (!isSubagentMessage(rec)) {
-      live.model = stringField(rec, "model") ?? live.model;
-    }
-  }
+  if (type === "system") handleSystemInit(live, rec);
 
   if (type === "control_response") {
     markInitialized(live);
@@ -1032,56 +1078,15 @@ function handleLine(sessionId: string, live: Live, line: string): void {
     return;
   }
 
-  if (handleAgentLifecycle(live, rec)) return;
-  if (type === "tool_progress") {
-    handleToolProgress(live, rec);
-    return;
-  }
-  if (type === "stream_event") {
-    if (!isSubagentMessage(rec)) noteClaudeTurnStarted(live);
-    handleStreamEvent(live, rec);
-    return;
-  }
-  if (type === "assistant") {
-    if (!isSubagentMessage(rec)) noteClaudeTurnStarted(live);
-    handleAssistant(live, rec);
-    return;
-  }
-  if (type === "user") {
-    handleUser(live, rec);
-    return;
-  }
-  if (type === "result") {
-    handleResult(live, rec);
-    return;
-  }
-  if (type === "rate_limit_event") {
-    live.usageLimit = usageLimitFromRateLimitEvent(rec);
-    return;
-  }
-  if (type === "system") {
-    // Read outside the text check so the boundary's token counts are used
-    // (compactClaudeContext throws when compactionConfirmed stays false). A
-    // subagent's own compaction sizes the child's window, not this session's.
-    const compaction = isSubagentMessage(rec) ? null : compactionFromSystem(rec);
-    if (compaction) {
-      live.compactionConfirmed = true;
-      live.compactedThisTurn = true;
-      // The boundary is the one place the CLI says how much the summary left
-      // behind. Publishing it drops the ring to the real figure instead of
-      // blanking it, and every reading this session holds describes the
-      // conversation the summary replaced.
-      if (compaction.postTokens) {
-        live.onEvent({ type: "context", used: compaction.postTokens });
-      } else {
-        // Older builds send `pre_tokens` only. Nothing sizes what survived, so
-        // retire the reading rather than leave the ring at its old height.
-        live.onEvent({ type: "context", compacted: true });
-      }
-    }
-    const text = statusTextFromSystem(rec);
-    if (text) live.onEvent({ type: "status", text });
-  }
+  dispatchLiveRecord(live, type, rec);
+}
+
+function agentModelPatch(
+  toolName: string,
+  input: Record<string, unknown>,
+): { agentModel?: string } {
+  const model = isAgentToolName(toolName) ? stringField(input, "model") : undefined;
+  return model ? { agentModel: model } : {};
 }
 
 function handleStreamEvent(live: Live, rec: Record<string, unknown>): void {
@@ -1120,9 +1125,7 @@ function handleStreamEvent(live: Live, rec: Record<string, unknown>): void {
       callId: tool.id,
       title: tool.title,
       kind: toolKindFromName(tool.name),
-      ...(isAgentToolName(tool.name) && stringField(tool.input, "model")
-        ? { agentModel: stringField(tool.input, "model") }
-        : {}),
+      ...agentModelPatch(tool.name, tool.input),
       status: isAgentToolName(tool.name) ? "in_progress" : "pending",
       preview: previewFromTool(tool.name, tool.input),
       ...explainField(tool.name, tool.input),
@@ -1146,9 +1149,7 @@ function handleStreamEvent(live: Live, rec: Record<string, unknown>): void {
       callId: tool.id,
       title: tool.title,
       kind: toolKindFromName(tool.name),
-      ...(isAgentToolName(tool.name) && stringField(tool.input, "model")
-        ? { agentModel: stringField(tool.input, "model") }
-        : {}),
+      ...agentModelPatch(tool.name, parsed),
       status: "pending",
       detail: summarizeToolRequest(tool.name, parsed),
       preview: previewFromTool(tool.name, parsed),
@@ -1157,6 +1158,65 @@ function handleStreamEvent(live: Live, rec: Record<string, unknown>): void {
     emitTaskListIfNeeded(live, tool.name, parsed);
     return;
   }
+}
+
+function emitPlanIfExitPlanMode(
+  live: Live,
+  toolName: string,
+  input: Record<string, unknown>,
+): void {
+  if (toolName !== "ExitPlanMode") return;
+  const plan = extractExitPlanModePlan(input);
+  if (plan) live.onEvent({ type: "plan", text: plan });
+}
+
+function reconcileAssistantToolUse(
+  live: Live,
+  use: { id: string; name: string; input: Record<string, unknown> },
+): void {
+  const streamed = live.toolsById.get(use.id);
+  if (streamed) {
+    // content_block_start often has an empty input. The input JSON delta may
+    // never form a parseable object before the complete assistant snapshot.
+    // Reconcile that snapshot instead of leaving the tool labelled "Shell".
+    if (JSON.stringify(streamed.input) !== JSON.stringify(use.input)) {
+      streamed.input = use.input;
+      streamed.title = toolTitle(use.name, use.input);
+      live.onEvent({
+        type: "tool.updated",
+        callId: streamed.id,
+        title: streamed.title,
+        kind: toolKindFromName(streamed.name),
+        ...agentModelPatch(streamed.name, use.input),
+        status: isAgentToolName(streamed.name) ? "in_progress" : "pending",
+        preview: previewFromTool(streamed.name, use.input),
+        ...explainField(streamed.name, use.input),
+      });
+      emitTaskListIfNeeded(live, streamed.name, use.input);
+    }
+    emitPlanIfExitPlanMode(live, use.name, use.input);
+    return;
+  }
+  const tool: InFlightTool = {
+    id: use.id,
+    name: use.name,
+    input: use.input,
+    partialJson: "",
+    title: toolTitle(use.name, use.input),
+  };
+  live.toolsById.set(use.id, tool);
+  live.onEvent({
+    type: "tool.started",
+    callId: tool.id,
+    title: tool.title,
+    kind: toolKindFromName(tool.name),
+    ...agentModelPatch(tool.name, tool.input),
+    status: isAgentToolName(tool.name) ? "in_progress" : "pending",
+    preview: previewFromTool(tool.name, tool.input),
+    ...explainField(tool.name, tool.input),
+  });
+  emitPlanIfExitPlanMode(live, use.name, use.input);
+  emitTaskListIfNeeded(live, tool.name, tool.input);
 }
 
 function handleAssistant(live: Live, rec: Record<string, unknown>): void {
@@ -1189,59 +1249,7 @@ function handleAssistant(live: Live, rec: Record<string, unknown>): void {
   }
 
   for (const use of assistantToolUses(rec)) {
-    const streamed = live.toolsById.get(use.id);
-    if (streamed) {
-      // content_block_start often has an empty input. The input JSON delta may
-      // never form a parseable object before the complete assistant snapshot.
-      // Reconcile that snapshot instead of leaving the tool labelled "Shell".
-      if (JSON.stringify(streamed.input) !== JSON.stringify(use.input)) {
-        streamed.input = use.input;
-        streamed.title = toolTitle(use.name, use.input);
-        live.onEvent({
-          type: "tool.updated",
-          callId: streamed.id,
-          title: streamed.title,
-          kind: toolKindFromName(streamed.name),
-          ...(isAgentToolName(streamed.name) && stringField(use.input, "model")
-            ? { agentModel: stringField(use.input, "model") }
-            : {}),
-          status: isAgentToolName(streamed.name) ? "in_progress" : "pending",
-          preview: previewFromTool(streamed.name, use.input),
-          ...explainField(streamed.name, use.input),
-        });
-        emitTaskListIfNeeded(live, streamed.name, use.input);
-      }
-      if (use.name === "ExitPlanMode") {
-        const plan = extractExitPlanModePlan(use.input);
-        if (plan) live.onEvent({ type: "plan", text: plan });
-      }
-      continue;
-    }
-    const tool: InFlightTool = {
-      id: use.id,
-      name: use.name,
-      input: use.input,
-      partialJson: "",
-      title: toolTitle(use.name, use.input),
-    };
-    live.toolsById.set(use.id, tool);
-    live.onEvent({
-      type: "tool.started",
-      callId: tool.id,
-      title: tool.title,
-      kind: toolKindFromName(tool.name),
-      ...(isAgentToolName(tool.name) && stringField(tool.input, "model")
-        ? { agentModel: stringField(tool.input, "model") }
-        : {}),
-      status: isAgentToolName(tool.name) ? "in_progress" : "pending",
-      preview: previewFromTool(tool.name, tool.input),
-      ...explainField(tool.name, tool.input),
-    });
-    if (use.name === "ExitPlanMode") {
-      const plan = extractExitPlanModePlan(use.input);
-      if (plan) live.onEvent({ type: "plan", text: plan });
-    }
-    emitTaskListIfNeeded(live, tool.name, tool.input);
+    reconcileAssistantToolUse(live, use);
   }
 
   // Each assistant record is one Claude message. Wait until the next message
@@ -1303,25 +1311,6 @@ function handleUser(live: Live, rec: Record<string, unknown>): void {
     }
     if (isAgentToolName(tool.name)) settleInlineAgentTask(live, tool.id);
   }
-}
-
-/**
- * A subagent that was never backgrounded reports back on the parent's own tool
- * result, and Claude sends no task record for one that ended inline. Without
- * this its task would keep the turn open for good: the reply reads as finished
- * while the composer and the plan's Build button stay disabled until a restart.
- */
-function settleInlineAgentTask(live: Live, toolUseId: string): void {
-  let settled = false;
-  for (const [taskId, task] of [...live.agentTasks]) {
-    if (task.toolUseId !== toolUseId || task.backgrounded) continue;
-    live.agentTasks.delete(taskId);
-    live.backgroundTasks.delete(taskId);
-    settled = true;
-  }
-  if (!settled) return;
-  maybeFinishTurn(live);
-  syncBackgroundWait(live);
 }
 
 /**
@@ -1391,6 +1380,104 @@ function handleResult(live: Live, rec: Record<string, unknown>): void {
   syncBackgroundWait(live);
 }
 
+async function handleAskUserQuestionControl(
+  sessionId: string,
+  live: Live,
+  control: ClaudeControlRequest,
+  input: Record<string, unknown>,
+): Promise<void> {
+  const questions = questionsFromUnknown(input);
+  const uiId = live.nextApprovalUiId++;
+  const pending = waitQuestion(live, uiId, control.requestId, {
+    type: "question.asked",
+    requestId: uiId,
+    title:
+      questionPromptTitle(questions) || extractAskUserQuestionTitle(input),
+    questions,
+    callId: control.toolUseId,
+  });
+  const askedQuestion = live.questions.get(uiId);
+  showNextQuestion(live);
+  const outcome = await pending;
+  const decision =
+    outcome === "cancelled"
+      ? "cancelled"
+      : outcome.kind === "answered"
+        ? "answered"
+        : "skipped";
+  live.onEvent({ type: "question.resolved", requestId: uiId, decision });
+  showNextQuestion(live);
+  if (outcome === "cancelled") return;
+  const response =
+    outcome.kind === "answered"
+      ? {
+          behavior: "allow",
+          updatedInput: askUserQuestionAllowInput(input, outcome),
+        }
+      : {
+          behavior: "deny",
+          message: "User cancelled tool execution.",
+        };
+  await writeJson(
+    sessionId,
+    buildControlResponse(control.requestId, response),
+    // The option chosen goes to the log with who chose it (the owner, or the proxy).
+    askedQuestion?.decidedBy ? [{ origin: askedQuestion.decidedBy }] : undefined,
+  );
+}
+
+async function handleExitPlanModeControl(
+  sessionId: string,
+  live: Live,
+  control: ClaudeControlRequest,
+  input: Record<string, unknown>,
+): Promise<void> {
+  const plan = extractExitPlanModePlan(input);
+  if (plan) live.onEvent({ type: "plan", text: plan });
+  await writeJson(
+    sessionId,
+    buildControlResponse(control.requestId, {
+      behavior: "deny",
+      message:
+        "The client captured your proposed plan. Stop here and wait for the user's feedback or implementation request in a later turn.",
+    }),
+  );
+}
+
+async function requestInteractiveApproval(
+  sessionId: string,
+  live: Live,
+  control: ClaudeControlRequest,
+  toolName: string,
+  input: Record<string, unknown>,
+): Promise<void> {
+  const uiId = live.nextApprovalUiId++;
+  const pending = waitApproval(live, uiId, control.requestId, input);
+  // The executor ran, so the entry is there; it is gone once the answer lands.
+  const asked = live.approvals.get(uiId);
+  live.onEvent({
+    type: "approval.requested",
+    requestId: uiId,
+    title: toolTitle(toolName, input),
+    kind: toolKindFromName(toolName),
+    callId: control.toolUseId,
+    preview: previewFromTool(toolName, input),
+  });
+  const decision = await pending;
+  live.onEvent({ type: "approval.resolved", requestId: uiId, decision });
+  if (decision === "cancelled") return;
+  await writeJson(
+    sessionId,
+    buildControlResponse(
+      control.requestId,
+      toClaudePermissionResult(decision, input),
+    ),
+    // The answer goes to the session event log with who gave it: the proxy counts as the
+    // owner for memory, and says so. An answer nobody named is left unmarked.
+    asked?.decidedBy ? [{ origin: asked.decidedBy }] : undefined,
+  );
+}
+
 async function handleControlRequest(
   sessionId: string,
   live: Live,
@@ -1423,58 +1510,11 @@ async function handleControlRequest(
   }
 
   if (toolName === "AskUserQuestion") {
-    const questions = questionsFromUnknown(input);
-    const uiId = live.nextApprovalUiId++;
-    const pending = waitQuestion(live, uiId, control.requestId, {
-      type: "question.asked",
-      requestId: uiId,
-      title:
-        questionPromptTitle(questions) || extractAskUserQuestionTitle(input),
-      questions,
-      callId: control.toolUseId,
-    });
-    const askedQuestion = live.questions.get(uiId);
-    showNextQuestion(live);
-    const outcome = await pending;
-    const decision =
-      outcome === "cancelled"
-        ? "cancelled"
-        : outcome.kind === "answered"
-          ? "answered"
-          : "skipped";
-    live.onEvent({ type: "question.resolved", requestId: uiId, decision });
-    showNextQuestion(live);
-    if (outcome === "cancelled") return;
-    const response =
-      outcome.kind === "answered"
-        ? {
-            behavior: "allow",
-            updatedInput: askUserQuestionAllowInput(input, outcome),
-          }
-        : {
-            behavior: "deny",
-            message: "User cancelled tool execution.",
-          };
-    await writeJson(
-      sessionId,
-      buildControlResponse(control.requestId, response),
-      // The option chosen goes to the log with who chose it (the owner, or the proxy).
-      askedQuestion?.decidedBy ? [{ origin: askedQuestion.decidedBy }] : undefined,
-    );
+    await handleAskUserQuestionControl(sessionId, live, control, input);
     return;
   }
-
   if (toolName === "ExitPlanMode") {
-    const plan = extractExitPlanModePlan(input);
-    if (plan) live.onEvent({ type: "plan", text: plan });
-    await writeJson(
-      sessionId,
-      buildControlResponse(control.requestId, {
-        behavior: "deny",
-        message:
-          "The client captured your proposed plan. Stop here and wait for the user's feedback or implementation request in a later turn.",
-      }),
-    );
+    await handleExitPlanModeControl(sessionId, live, control, input);
     return;
   }
 
@@ -1504,31 +1544,7 @@ async function handleControlRequest(
     return;
   }
 
-  const uiId = live.nextApprovalUiId++;
-  const pending = waitApproval(live, uiId, control.requestId, input);
-  // The executor ran, so the entry is there; it is gone once the answer lands.
-  const asked = live.approvals.get(uiId);
-  live.onEvent({
-    type: "approval.requested",
-    requestId: uiId,
-    title: toolTitle(toolName, input),
-    kind: toolKindFromName(toolName),
-    callId: control.toolUseId,
-    preview: previewFromTool(toolName, input),
-  });
-  const decision = await pending;
-  live.onEvent({ type: "approval.resolved", requestId: uiId, decision });
-  if (decision === "cancelled") return;
-  await writeJson(
-    sessionId,
-    buildControlResponse(
-      control.requestId,
-      toClaudePermissionResult(decision, input),
-    ),
-    // The answer goes to the session event log with who gave it: the proxy counts as the
-    // owner for memory, and says so. An answer nobody named is left unmarked.
-    asked?.decidedBy ? [{ origin: asked.decidedBy }] : undefined,
-  );
+  await requestInteractiveApproval(sessionId, live, control, toolName, input);
 }
 
 function applyKnownToolInput(
@@ -1599,536 +1615,6 @@ function emitTaskListIfNeeded(
   if (!isTodoTool(toolName)) return;
   const items = taskListFromTodos(input);
   if (items) live.onEvent({ type: "tasks.updated", items });
-}
-
-function handleAgentLifecycle(
-  live: Live,
-  rec: Record<string, unknown>,
-): boolean {
-  const started = parseTaskStarted(rec);
-  if (started) {
-    if (started.ambient) return true;
-    live.backgroundTasks.set(started.taskId, {
-      description: started.description,
-      toolUseId: started.toolUseId,
-    });
-    syncBackgroundWait(live);
-    if (!isAgentTaskType(started.taskType)) return true;
-    live.agentTasks.set(started.taskId, {
-      taskId: started.taskId,
-      toolUseId: started.toolUseId,
-      description: started.description,
-      backgrounded: started.backgrounded,
-    });
-    upsertAgentTool(
-      live,
-      started.toolUseId,
-      started.description,
-      "in_progress",
-    );
-    return true;
-  }
-
-  const progress = parseTaskProgress(rec);
-  if (progress) {
-    const task = live.agentTasks.get(progress.taskId);
-    const title = progress.description || task?.description || "Subagent";
-    const detail =
-      progress.summary ||
-      progress.lastToolName ||
-      (progress.subagentType
-        ? `${progress.subagentType.replace(/[_-]+/g, " ")} subagent`
-        : undefined);
-    upsertAgentTool(
-      live,
-      progress.toolUseId ?? task?.toolUseId,
-      title,
-      "in_progress",
-      detail,
-    );
-    return true;
-  }
-
-  const updated = parseTaskUpdated(rec);
-  if (updated) {
-    const task = live.agentTasks.get(updated.taskId);
-    if (task && updated.backgrounded !== undefined) {
-      task.backgrounded = updated.backgrounded;
-    }
-    if (task && updated.description) task.description = updated.description;
-    const background = live.backgroundTasks.get(updated.taskId);
-    if (background && updated.description) {
-      background.description = updated.description;
-    }
-    if (isTerminalAgentTaskStatus(updated.status)) {
-      settleBackgroundRow(
-        live,
-        updated.taskId,
-        updated.status ?? "completed",
-        updated.error,
-      );
-      finishBackgroundTask(live, updated.taskId);
-      completeAgentTask(
-        live,
-        updated.taskId,
-        updated.status === "completed" ? "completed" : "failed",
-        updated.error,
-      );
-    }
-    return true;
-  }
-
-  const notice = parseTaskNotification(rec);
-  if (notice) {
-    if (!notice.ambient) {
-      noteTaskNotification(live, notice);
-      finishBackgroundTask(live, notice.taskId);
-      completeAgentTask(
-        live,
-        notice.taskId,
-        notice.status === "completed" ? "completed" : "failed",
-        notice.summary || undefined,
-      );
-    }
-    return true;
-  }
-
-  const allTasks = parseBackgroundTasks(rec);
-  if (!allTasks) return false;
-  const next = new Set(allTasks.map((task) => task.taskId));
-  for (const id of [...live.backgroundTasks.keys()]) {
-    if (next.has(id)) continue;
-    settleBackgroundRow(live, id, "completed");
-    finishBackgroundTask(live, id);
-  }
-  for (const row of allTasks) {
-    if (!live.backgroundTasks.has(row.taskId)) {
-      live.backgroundTasks.set(row.taskId, { description: row.description });
-    }
-  }
-  const liveTasks = allTasks.filter((task) => isAgentTaskType(task.taskType));
-  for (const id of [...live.agentTasks.keys()]) {
-    if (!next.has(id)) completeAgentTask(live, id, "completed");
-  }
-  for (const row of liveTasks) {
-    if (live.agentTasks.has(row.taskId)) continue;
-    // The list carries no tool_use_id and often lands before task_started, so
-    // find the Agent call that spawned it rather than opening a second row.
-    const toolUseId = unclaimedAgentCall(live, row.description);
-    live.agentTasks.set(row.taskId, {
-      taskId: row.taskId,
-      toolUseId,
-      description: row.description,
-      backgrounded: true,
-    });
-    upsertAgentTool(live, toolUseId, row.description, "in_progress");
-  }
-  maybeFinishTurn(live);
-  syncBackgroundWait(live);
-  return true;
-}
-
-function handleToolProgress(live: Live, rec: Record<string, unknown>): void {
-  const progress = parseToolProgress(rec);
-  if (!progress) return;
-  const tool =
-    live.toolsById.get(progress.toolUseId) ??
-    (progress.parentToolUseId
-      ? live.toolsById.get(progress.parentToolUseId)
-      : undefined);
-  if (!tool || !isAgentToolName(tool.name)) return;
-  live.onEvent({
-    type: "tool.updated",
-    callId: tool.id,
-    title: tool.title,
-    kind: "agent",
-    status: "in_progress",
-  });
-  // Progress names the call in flight. That is a step in the run, not the
-  // result of it, so it goes to the panel rather than onto the Agent row.
-  if (progress.toolName) {
-    live.onEvent({
-      type: "agent.step",
-      callId: tool.id,
-      stepId: progress.toolUseId,
-      kind: "tool",
-      text: progress.toolName,
-      status: "in_progress",
-      ...(progress.subagentType ? { agentType: progress.subagentType } : {}),
-    });
-  }
-}
-
-/**
- * The Agent call a subagent message belongs to, or nothing when the message
- * came from somewhere the parent transcript has no row for.
- */
-function subagentParent(
-  live: Live,
-  rec: Record<string, unknown>,
-): InFlightTool | undefined {
-  const parentId = stringField(rec, "parent_tool_use_id");
-  if (!parentId) return undefined;
-  const parent = live.toolsById.get(parentId);
-  if (!parent || !isAgentToolName(parent.name)) return undefined;
-  return parent;
-}
-
-/**
- * A call a subagent made, mirrored onto the Agent row that spawned it. The
- * parent keeps its own "still running" status; the step is what the panel
- * under that row reads back.
- */
-function noteSubagentTool(
-  live: Live,
-  rec: Record<string, unknown>,
-  id: string,
-  name: string,
-  input: Record<string, unknown>,
-): void {
-  const parent = subagentParent(live, rec);
-  if (!parent) return;
-  const title = toolTitle(name, input);
-  // No detail: the Agent row's detail is the report the run hands back, and
-  // writing the call of the moment there would leave whatever the subagent
-  // happened to do last standing in as its result.
-  live.onEvent({
-    type: "tool.updated",
-    callId: parent.id,
-    title: parent.title,
-    kind: "agent",
-    status: "in_progress",
-  });
-  if (!id) return;
-  const preview = previewFromTool(name, input);
-  live.onEvent({
-    type: "agent.step",
-    callId: parent.id,
-    stepId: id,
-    kind: "tool",
-    text: title,
-    toolKind: toolKindFromName(name),
-    status: "in_progress",
-    ...(preview ? { preview } : {}),
-  });
-}
-
-/**
- * What a subagent said and thought on its way through the work. Its prose
- * never joins the parent transcript — that would read as the main agent
- * talking — but it is the most legible thing in the panel for its own row.
- */
-function noteSubagentNarration(live: Live, rec: Record<string, unknown>): void {
-  const parent = subagentParent(live, rec);
-  if (!parent) return;
-  const model = stringField(asRecord(rec.message), "model");
-  if (model)
-    live.onEvent({
-      type: "tool.updated",
-      callId: parent.id,
-      kind: "agent",
-      agentModel: model,
-    });
-  const messageId = assistantMessageId(rec) ?? crypto.randomUUID();
-  const thinking = assistantThinkingBlocks(rec).join("").trim();
-  if (thinking) {
-    live.onEvent({
-      type: "agent.step",
-      callId: parent.id,
-      stepId: `${messageId}:thinking`,
-      kind: "reasoning",
-      text: thinking,
-    });
-  }
-  const text = assistantTextBlocks(rec).join("").trim();
-  if (text) {
-    live.onEvent({
-      type: "agent.step",
-      callId: parent.id,
-      stepId: `${messageId}:text`,
-      kind: "message",
-      text,
-    });
-  }
-}
-
-/** Settles the subagent's own tool rows once their results come back. */
-function noteSubagentResults(live: Live, rec: Record<string, unknown>): void {
-  const parent = subagentParent(live, rec);
-  if (!parent) return;
-  for (const result of toolResultsFromUserMessage(rec)) {
-    live.onEvent({
-      type: "agent.step",
-      callId: parent.id,
-      stepId: result.toolUseId,
-      kind: "tool",
-      text: "",
-      status: result.isError ? "failed" : "completed",
-      ...(result.isError && result.text ? { detail: result.text } : {}),
-    });
-  }
-}
-
-function isBackgroundedAgentTool(live: Live, toolUseId: string): boolean {
-  for (const task of live.agentTasks.values()) {
-    if (task.toolUseId === toolUseId && task.backgrounded) return true;
-  }
-  return false;
-}
-
-/** The latest Agent call with this description that no task has claimed yet. */
-function unclaimedAgentCall(
-  live: Live,
-  description: string,
-): string | undefined {
-  const claimed = new Set(
-    [...live.agentTasks.values()].map((task) => task.toolUseId),
-  );
-  let match: string | undefined;
-  for (const tool of live.toolsById.values()) {
-    if (!isAgentToolName(tool.name) || claimed.has(tool.id)) continue;
-    if (stringField(tool.input, "description") === description) match = tool.id;
-  }
-  return match;
-}
-
-function upsertAgentTool(
-  live: Live,
-  callId: string | undefined,
-  title: string,
-  status: string,
-  detail?: string,
-): void {
-  const id = callId ?? `agent:${title}`;
-  const existing = live.toolsById.get(id);
-  if (!existing) {
-    live.toolsById.set(id, {
-      id,
-      name: "Agent",
-      input: {},
-      partialJson: "",
-      title,
-    });
-    live.onEvent({
-      type: "tool.started",
-      callId: id,
-      title,
-      kind: "agent",
-      status,
-    });
-    if (
-      status !== "in_progress" &&
-      status !== "pending" &&
-      status !== "running"
-    ) {
-      live.onEvent({
-        type: "tool.updated",
-        callId: id,
-        title,
-        kind: "agent",
-        status,
-        ...(detail ? { detail } : {}),
-      });
-    }
-    return;
-  }
-  if (title) existing.title = title;
-  live.onEvent({
-    type: "tool.updated",
-    callId: id,
-    title: existing.title,
-    kind: "agent",
-    status,
-    ...(detail ? { detail } : {}),
-  });
-}
-
-function completeAgentTask(
-  live: Live,
-  taskId: string,
-  status: string,
-  detail?: string,
-): void {
-  const task = live.agentTasks.get(taskId);
-  live.agentTasks.delete(taskId);
-  if (task) {
-    upsertAgentTool(
-      live,
-      task.toolUseId,
-      task.description,
-      status,
-      detail ?? (status === "failed" ? "Subagent failed." : undefined),
-    );
-  }
-  maybeFinishTurn(live);
-}
-
-/**
- * A task is done. If Claude had already yielded, the notification about it
- * starts a follow-up turn, so hold the Watchman turn open for that too rather
- * than settling in the gap between the two.
- */
-function finishBackgroundTask(live: Live, taskId: string): void {
-  if (!live.backgroundTasks.delete(taskId)) return;
-  if (live.turnResultSeen && live.activeTurn && !live.awaitingResume) {
-    live.awaitingResume = setTimeout(() => {
-      live.awaitingResume = null;
-      maybeFinishTurn(live);
-      syncBackgroundWait(live);
-    }, RESUME_GRACE_MS);
-  }
-  maybeFinishTurn(live);
-  syncBackgroundWait(live);
-}
-
-/**
- * Claude began another turn inside this Watchman turn: woken by a finished
- * task, or by a follow-up written in while it waited. Its own result, not the
- * earlier one, decides when the Watchman turn ends.
- */
-function noteClaudeTurnStarted(live: Live): void {
-  if (!live.activeTurn || !live.turnResultSeen) return;
-  live.turnResultSeen = false;
-  // A new message, not more of the last one: its snapshot must not be
-  // compared against what the earlier turn streamed.
-  live.emittedAssistant = "";
-  live.emittedReasoning = "";
-  live.pendingAssistantBoundary = false;
-  // Close the message Claude left off with, so the reply starts its own and
-  // the fold puts the earlier one away, the same as prose between tool calls.
-  // A background command's row already sits between the two; a subagent's
-  // report is noted in the trail to do the same.
-  live.onEvent({ type: "message.completed" });
-  live.onEvent({ type: "reasoning.completed" });
-  for (const text of live.taskNotes) live.onEvent({ type: "status", text });
-  live.taskNotes = [];
-  clearAwaitingResume(live);
-  syncBackgroundWait(live);
-}
-
-/**
- * Claude yielded with commands still running. Each gets a live row under the
- * message it left off with, like any call in flight, until it finishes.
- * Subagents already have a row of their own.
- */
-function showBackgroundRows(live: Live): void {
-  if (!live.activeTurn || live.cancelled) return;
-  for (const [taskId, task] of live.backgroundTasks) {
-    if (live.backgroundRows.has(taskId) || live.agentTasks.has(taskId))
-      continue;
-    const source = task.toolUseId
-      ? live.toolsById.get(task.toolUseId)
-      : undefined;
-    if (source && isAgentToolName(source.name)) continue;
-    const callId = `background:${taskId}`;
-    live.backgroundRows.set(taskId, callId);
-    live.onEvent({
-      type: "tool.started",
-      callId,
-      title: source ? toolTitle(source.name, source.input) : task.description,
-      kind: source ? toolKindFromName(source.name) : "execute",
-      status: "in_progress",
-      background: true,
-      ...(source
-        ? { preview: previewFromTool(source.name, source.input) }
-        : {}),
-    });
-  }
-}
-
-function settleBackgroundRow(
-  live: Live,
-  taskId: string,
-  status: string,
-  detail?: string,
-): void {
-  const callId = live.backgroundRows.get(taskId);
-  if (!callId || live.muteUpdates) return;
-  live.onEvent({
-    type: "tool.updated",
-    callId,
-    status: status === "completed" ? "completed" : "failed",
-    ...(detail ? { detail } : {}),
-  });
-}
-
-/**
- * What Claude was told when a task finished. A command's row takes the
- * summary; a subagent's is kept for the trail until Claude picks back up.
- */
-function noteTaskNotification(
-  live: Live,
-  notice: ClaudeAgentTaskNotification,
-): void {
-  if (!live.activeTurn) return;
-  if (live.backgroundRows.has(notice.taskId)) {
-    settleBackgroundRow(
-      live,
-      notice.taskId,
-      notice.status,
-      notice.summary || undefined,
-    );
-    return;
-  }
-  const tool = notice.toolUseId ? live.toolsById.get(notice.toolUseId) : null;
-  const agent =
-    (tool && isAgentToolName(tool.name)) || live.agentTasks.has(notice.taskId);
-  if (!agent || !live.turnResultSeen) return;
-  live.taskNotes.push(notice.summary || "Subagent finished.");
-}
-
-function clearAwaitingResume(live: Live): void {
-  if (!live.awaitingResume) return;
-  clearTimeout(live.awaitingResume);
-  live.awaitingResume = null;
-}
-
-/**
- * Tells the UI what the turn is waiting on once Claude has yielded with work
- * still running, and clears it when Claude picks the thread back up.
- */
-function syncBackgroundWait(live: Live): void {
-  const waiting =
-    live.activeTurn && live.turnResultSeen && !live.cancelled
-      ? [...live.backgroundTasks.values()].map((task) => task.description)
-      : [];
-  const key = waiting.join("\n");
-  if (key === live.backgroundKey) return;
-  live.backgroundKey = key;
-  if (live.muteUpdates) return;
-  live.onEvent({ type: "background.updated", tasks: waiting });
-}
-
-function maybeFinishTurn(live: Live): void {
-  if (!live.turnResultSeen) return;
-  if (live.agentTasks.size > 0 || live.backgroundTasks.size > 0) return;
-  if (live.awaitingResume) return;
-  if (!live.activeTurn && !live.turnDone) return;
-  finishActiveTurn(live, [
-    { type: "message.completed" },
-    { type: "reasoning.completed" },
-  ]);
-}
-
-function finishActiveTurn(live: Live, extraEvents: HarnessEvent[] = []): void {
-  clearAwaitingResume(live);
-  live.turnEndPending = false;
-  live.activeTurn = false;
-  for (const event of extraEvents) live.onEvent(event);
-  const done = live.turnDone;
-  const failed = live.turnFailed;
-  live.turnDone = null;
-  live.turnFailed = null;
-  if (done) {
-    done();
-    return;
-  }
-  if (!failed) live.turnEndPending = true;
-}
-
-function settlePendingTurn(live: Live): void {
-  if (!live.turnEndPending || !live.turnDone) return;
-  finishActiveTurn(live);
 }
 
 function markInitialized(live: Live): void {

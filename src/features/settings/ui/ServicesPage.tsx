@@ -100,6 +100,90 @@ function Packet({ pathId, begin, back }: { pathId: string; begin: string; back?:
  * shape; the group titles are plain text. A missing program's folder carries its Install button (the project's own command, in
  * a Watchman terminal).
  */
+function useServicesPolling(
+  checks: ServiceChecks,
+  loadSoftware: () => Promise<SoftwareStatus[]>,
+) {
+  const [states, setStates] = useState<Record<ServiceId, ServiceState> | null>(null);
+  const [software, setSoftware] = useState<SoftwareStatus[] | "unavailable" | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    const run = () => {
+      void checkServices(checks).then((next) => {
+        if (live) setStates(next);
+      });
+      loadSoftware().then(
+        (next) => live && setSoftware(Array.isArray(next) ? next : "unavailable"),
+        () => live && setSoftware("unavailable"),
+      );
+    };
+    run();
+    const id = window.setInterval(run, RECHECK_MS);
+    window.addEventListener("focus", run);
+    return () => {
+      live = false;
+      window.clearInterval(id);
+      window.removeEventListener("focus", run);
+    };
+  }, [checks, loadSoftware]);
+
+  return { states, software };
+}
+
+function ServicesLinksSvg({
+  uid,
+  origin,
+  reduced,
+  flowing,
+  curves,
+}: {
+  uid: string;
+  origin: { x: number; y: number } | null;
+  reduced: boolean;
+  flowing: Set<string>;
+  curves: ServiceCurve[];
+}) {
+  return (
+    <svg aria-hidden data-services-links className="pointer-events-none absolute inset-0 size-full overflow-visible">
+      {origin && !reduced && flowing.size > 0 ? (
+        <circle cx={origin.x} cy={origin.y} r={9} fill="none" strokeWidth={1.2} strokeDasharray="3 4" className="stroke-accent/60" data-services-hub-ring>
+          <animateTransform attributeName="transform" type="rotate" from={`0 ${origin.x} ${origin.y}`} to={`360 ${origin.x} ${origin.y}`} dur="6s" repeatCount="indefinite" />
+        </circle>
+      ) : null}
+      {curves.map((curve, index) => {
+        const on = flowing.has(curve.id);
+        const pathId = `${uid}-link-${index}`;
+        const out = `${((index * 0.7) % 9).toFixed(1)}s`;
+        const back = `${((index * 0.7 + 4.5) % 9).toFixed(1)}s`;
+        return (
+          <g key={curve.id}>
+            <path
+              id={pathId}
+              data-service-link={curve.id}
+              data-flowing={on || undefined}
+              d={curve.d}
+              fill="none"
+              strokeWidth={on ? 1.4 : 1}
+              strokeLinecap="round"
+              strokeDasharray={on ? "5 5" : "3 5"}
+              className={on ? "stroke-accent/70" : "stroke-content/25"}
+            >
+              {on && !reduced ? <animate attributeName="stroke-dashoffset" from="0" to="-20" dur="1s" repeatCount="indefinite" /> : null}
+            </path>
+            {on && !reduced ? (
+              <>
+                <Packet pathId={pathId} begin={out} />
+                <Packet pathId={pathId} begin={back} back />
+              </>
+            ) : null}
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
 export function ServicesPage({
   checks = LIVE_CHECKS,
   loadSoftware = fetchSoftware,
@@ -109,8 +193,7 @@ export function ServicesPage({
   loadSoftware?: () => Promise<SoftwareStatus[]>;
   install?: (action: InstallAction) => void;
 }) {
-  const [states, setStates] = useState<Record<ServiceId, ServiceState> | null>(null);
-  const [software, setSoftware] = useState<SoftwareStatus[] | "unavailable" | null>(null);
+  const { states, software } = useServicesPolling(checks, loadSoftware);
   const [curves, setCurves] = useState<ServiceCurve[]>([]);
   const [origin, setOrigin] = useState<{ x: number; y: number } | null>(null);
   const reduced = usePrefersReducedMotion();
@@ -118,36 +201,11 @@ export function ServicesPage({
   const stage = useRef<HTMLDivElement>(null);
   const hub = useRef<HTMLElement | null>(null);
   const folders = useRef(new Map<string, Joined>());
-  // Each folder with the side of Watchman its line leaves and the side of the folder it enters (`servicesLines.ts`).
   const folderRef = (id: string, from: HubSide, enter: "left" | "right") => (element: HTMLElement | null) => {
     if (element) folders.current.set(id, { element, from, enter });
     else folders.current.delete(id);
   };
 
-  useEffect(() => {
-    let live = true;
-    const run = () => {
-      void checkServices(checks).then((next) => {
-        if (live) setStates(next);
-      });
-      loadSoftware().then(
-        // An answer that is not a list (no program to ask, a stub) is no data: the page says so, never maps it.
-        (next) => live && setSoftware(Array.isArray(next) ? next : "unavailable"),
-        () => live && setSoftware("unavailable"),
-      );
-    };
-    run();
-    const id = window.setInterval(run, RECHECK_MS);
-    // Back from a terminal that installed something: look again at once.
-    window.addEventListener("focus", run);
-    return () => {
-      live = false;
-      window.clearInterval(id);
-      window.removeEventListener("focus", run);
-    };
-  }, [checks, loadSoftware]);
-
-  // Each connector runs from Watchman's side nearest its group to the middle of its folder's outer side.
   const measure = useCallback(() => {
     const around = stage.current?.getBoundingClientRect();
     const at = hub.current?.getBoundingClientRect();
@@ -180,49 +238,10 @@ export function ServicesPage({
   ]);
 
   return (
-    // No title of its own: the Settings section's header already says "Services" and what the page shows (the owner,
-    // 2026-11-22: the title was on the page twice).
     <div data-services-page className="flex flex-col gap-6">
       <div ref={stage} data-services-stage className="relative flex flex-col items-center gap-10 pb-2">
-        <svg aria-hidden data-services-links className="pointer-events-none absolute inset-0 size-full overflow-visible">
-          {origin && !reduced && flowing.size > 0 ? (
-            <circle cx={origin.x} cy={origin.y} r={9} fill="none" strokeWidth={1.2} strokeDasharray="3 4" className="stroke-accent/60" data-services-hub-ring>
-              <animateTransform attributeName="transform" type="rotate" from={`0 ${origin.x} ${origin.y}`} to={`360 ${origin.x} ${origin.y}`} dur="6s" repeatCount="indefinite" />
-            </circle>
-          ) : null}
-          {curves.map((curve, index) => {
-            const on = flowing.has(curve.id);
-            const pathId = `${uid}-link-${index}`;
-            // Each connector's packets start at their own moment, so the page is never all in step.
-            const out = `${((index * 0.7) % 9).toFixed(1)}s`;
-            const back = `${((index * 0.7 + 4.5) % 9).toFixed(1)}s`;
-            return (
-              <g key={curve.id}>
-                <path
-                  id={pathId}
-                  data-service-link={curve.id}
-                  data-flowing={on || undefined}
-                  d={curve.d}
-                  fill="none"
-                  strokeWidth={on ? 1.4 : 1}
-                  strokeLinecap="round"
-                  strokeDasharray={on ? "5 5" : "3 5"}
-                  className={on ? "stroke-accent/70" : "stroke-content/25"}
-                >
-                  {on && !reduced ? <animate attributeName="stroke-dashoffset" from="0" to="-20" dur="1s" repeatCount="indefinite" /> : null}
-                </path>
-                {on && !reduced ? (
-                  <>
-                    <Packet pathId={pathId} begin={out} />
-                    <Packet pathId={pathId} begin={back} back />
-                  </>
-                ) : null}
-              </g>
-            );
-          })}
-        </svg>
+        <ServicesLinksSvg uid={uid} origin={origin} reduced={reduced} flowing={flowing} curves={curves} />
 
-        {/* Watchman's name is on its folder's front, none under it; each group's count is on its own title line (the owner, 2026-11-22). */}
         <div data-services-hub className="flex shrink-0 flex-col items-center text-center">
           <WatchmanFolder folderRef={(element) => void (hub.current = element)}>
             <div className="text-[14px] font-semibold leading-tight">Watchman</div>

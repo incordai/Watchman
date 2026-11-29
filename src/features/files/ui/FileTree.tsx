@@ -262,6 +262,133 @@ function explorerItems(
   ];
 }
 
+function createDragPreview(handle: HTMLButtonElement): {
+  move: (x: number, y: number) => void;
+  destroy: () => void;
+} {
+  const preview = document.createElement("div");
+  preview.setAttribute("aria-hidden", "true");
+  preview.classList.add("explorer-file-drag-preview");
+  const icon = handle.children.item(1)?.cloneNode(true);
+  const label = handle.children.item(2)?.cloneNode(true);
+  if (icon) preview.append(icon);
+  if (label) preview.append(label);
+  document.body.append(preview);
+
+  const move = (lastX: number, lastY: number) => {
+    const edge = 8;
+    const grabX = 12;
+    const grabY = 13;
+    const width = preview.offsetWidth;
+    const height = preview.offsetHeight;
+    const x = Math.min(Math.max(edge, lastX - grabX), Math.max(edge, window.innerWidth - width - edge));
+    const y = Math.min(Math.max(edge, lastY - grabY), Math.max(edge, window.innerHeight - height - edge));
+    preview.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
+  };
+  return { move, destroy: () => preview.remove() };
+}
+
+function startExplorerFileDrag(params: {
+  path: string;
+  event: ReactPointerEvent<HTMLButtonElement>;
+  fileDragCleanup: React.RefObject<(() => void) | null>;
+  suppressFileClickUntil: React.RefObject<number>;
+  onSelect: (path: string) => void;
+}) {
+  const { path, event, fileDragCleanup, suppressFileClickUntil, onSelect } = params;
+  if (event.button !== 0 || fileDragCleanup.current) return;
+  const handle = event.currentTarget;
+  const pointerId = event.pointerId;
+  const startX = event.clientX;
+  const startY = event.clientY;
+  let lastX = startX;
+  let lastY = startY;
+  let active = false;
+  let restoreSelection: (() => void) | undefined;
+  let preview: ReturnType<typeof createDragPreview> | null = null;
+
+  const release = () => {
+    delete handle.dataset.explorerDragging;
+    preview?.destroy();
+    preview = null;
+    document.documentElement.classList.remove("is-explorer-file-dragging");
+    if (restoreSelection) {
+      restoreSelection();
+      restoreSelection = undefined;
+      setGrabbing(false);
+    }
+    try {
+      if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
+    } catch {
+      /* already released */
+    }
+  };
+
+  const activate = () => {
+    active = true;
+    onSelect(path);
+    restoreSelection = suppressTextSelection();
+    setGrabbing(true);
+    preview = createDragPreview(handle);
+    preview.move(lastX, lastY);
+    document.documentElement.classList.add("is-explorer-file-dragging");
+    handle.dataset.explorerDragging = "true";
+    try {
+      handle.setPointerCapture(pointerId);
+    } catch {
+      /* window listeners still track the gesture */
+    }
+  };
+
+  function onMove(moveEvent: PointerEvent) {
+    if (moveEvent.pointerId !== pointerId) return;
+    lastX = moveEvent.clientX;
+    lastY = moveEvent.clientY;
+    if (!active) {
+      if (Math.hypot(lastX - startX, lastY - startY) < 5) return;
+      activate();
+    }
+    moveEvent.preventDefault();
+    preview?.move(lastX, lastY);
+    emitExplorerFilePointerDrag({ type: "move", path, x: lastX, y: lastY });
+  }
+
+  function finish(commit: boolean, upEvent?: PointerEvent) {
+    if (commit && upEvent) onMove(upEvent);
+    if (active) {
+      suppressFileClickUntil.current = performance.now() + 400;
+      if (commit) emitExplorerFilePointerDrag({ type: "drop", path, x: lastX, y: lastY });
+    }
+    window.removeEventListener("pointermove", onMove);
+    window.removeEventListener("pointerup", onUp);
+    window.removeEventListener("pointercancel", onCancel);
+    window.removeEventListener("keydown", onKey);
+    window.removeEventListener("blur", onCancel);
+    release();
+    if (active) emitExplorerFilePointerDrag({ type: "end", path });
+    fileDragCleanup.current = null;
+  }
+
+  function onUp(upEvent: PointerEvent) {
+    if (upEvent.pointerId === pointerId) finish(true, upEvent);
+  }
+  function onCancel() {
+    finish(false);
+  }
+  function onKey(keyEvent: KeyboardEvent) {
+    if (keyEvent.key !== "Escape") return;
+    keyEvent.preventDefault();
+    finish(false);
+  }
+
+  fileDragCleanup.current = onCancel;
+  window.addEventListener("pointermove", onMove);
+  window.addEventListener("pointerup", onUp);
+  window.addEventListener("pointercancel", onCancel);
+  window.addEventListener("keydown", onKey);
+  window.addEventListener("blur", onCancel);
+}
+
 // Chat updates rerender the sidebar even when Files is hidden. Keep its tree
 // intact unless file-tree props, local state, or subscriptions actually change.
 export const FileTree = memo(function FileTree({
@@ -318,149 +445,8 @@ export const FileTree = memo(function FileTree({
     saveSelected(cwd, path);
   };
 
-  const onFilePointerDown = (
-    path: string,
-    event: ReactPointerEvent<HTMLButtonElement>,
-  ) => {
-    if (event.button !== 0 || fileDragCleanup.current) return;
-    const handle = event.currentTarget;
-    const pointerId = event.pointerId;
-    const startX = event.clientX;
-    const startY = event.clientY;
-    let lastX = startX;
-    let lastY = startY;
-    let active = false;
-    let restoreSelection: (() => void) | undefined;
-    let preview: HTMLDivElement | null = null;
-
-    const movePreview = () => {
-      if (!preview) return;
-      const edge = 8;
-      const grabX = 12;
-      const grabY = 13;
-      const width = preview.offsetWidth;
-      const height = preview.offsetHeight;
-      const x = Math.min(
-        Math.max(edge, lastX - grabX),
-        Math.max(edge, window.innerWidth - width - edge),
-      );
-      const y = Math.min(
-        Math.max(edge, lastY - grabY),
-        Math.max(edge, window.innerHeight - height - edge),
-      );
-      preview.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(
-        y,
-      )}px, 0)`;
-    };
-
-    const createPreview = () => {
-      preview = document.createElement("div");
-      preview.setAttribute("aria-hidden", "true");
-      preview.classList.add("explorer-file-drag-preview");
-
-      // Keep the useful identity of the row without dragging its full-width
-      // layout, indentation spacer, selection state, or button behavior.
-      const icon = handle.children.item(1)?.cloneNode(true);
-      const label = handle.children.item(2)?.cloneNode(true);
-      if (icon) preview.append(icon);
-      if (label) preview.append(label);
-
-      document.body.append(preview);
-      movePreview();
-    };
-
-    const release = () => {
-      delete handle.dataset.explorerDragging;
-      preview?.remove();
-      preview = null;
-      document.documentElement.classList.remove("is-explorer-file-dragging");
-      if (restoreSelection) {
-        restoreSelection();
-        restoreSelection = undefined;
-        setGrabbing(false);
-      }
-      try {
-        if (handle.hasPointerCapture(pointerId))
-          handle.releasePointerCapture(pointerId);
-      } catch {
-        /* already released */
-      }
-    };
-
-    const reset = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onCancel);
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("blur", onCancel);
-      release();
-      if (active) emitExplorerFilePointerDrag({ type: "end", path });
-      fileDragCleanup.current = null;
-    };
-
-    const activate = () => {
-      active = true;
-      onSelect(path);
-      restoreSelection = suppressTextSelection();
-      setGrabbing(true);
-      createPreview();
-      document.documentElement.classList.add("is-explorer-file-dragging");
-      handle.dataset.explorerDragging = "true";
-      try {
-        handle.setPointerCapture(pointerId);
-      } catch {
-        /* window listeners still track the gesture */
-      }
-    };
-
-    function onMove(moveEvent: PointerEvent) {
-      if (moveEvent.pointerId !== pointerId) return;
-      lastX = moveEvent.clientX;
-      lastY = moveEvent.clientY;
-      if (!active) {
-        if (Math.hypot(lastX - startX, lastY - startY) < 5) return;
-        activate();
-      }
-      moveEvent.preventDefault();
-      movePreview();
-      emitExplorerFilePointerDrag({ type: "move", path, x: lastX, y: lastY });
-    }
-
-    function finish(commit: boolean, upEvent?: PointerEvent) {
-      if (commit && upEvent) onMove(upEvent);
-      if (active) {
-        suppressFileClickUntil.current = performance.now() + 400;
-        if (commit) {
-          emitExplorerFilePointerDrag({
-            type: "drop",
-            path,
-            x: lastX,
-            y: lastY,
-          });
-        }
-      }
-      reset();
-    }
-
-    function onUp(upEvent: PointerEvent) {
-      if (upEvent.pointerId === pointerId) finish(true, upEvent);
-    }
-    function onCancel() {
-      finish(false);
-    }
-    function onKey(keyEvent: KeyboardEvent) {
-      if (keyEvent.key !== "Escape") return;
-      keyEvent.preventDefault();
-      finish(false);
-    }
-
-    fileDragCleanup.current = onCancel;
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onCancel);
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("blur", onCancel);
-  };
+  const onFilePointerDown = (path: string, event: ReactPointerEvent<HTMLButtonElement>) =>
+    startExplorerFileDrag({ path, event, fileDragCleanup, suppressFileClickUntil, onSelect });
 
   const consumeFileClick = () =>
     performance.now() < suppressFileClickUntil.current;
@@ -737,54 +723,50 @@ export const FileTree = memo(function FileTree({
     openMenu({ path: cwd, isDir: true, isRoot: true }, e.clientX, e.clientY);
   };
 
-  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest("input")) return;
-    if (
-      (e.target as HTMLElement).closest("button") &&
-      !(e.target as HTMLElement).closest(
-        "[role='treeitem'], [data-explorer-root]",
-      )
-    ) {
-      return;
+  const handleModShortcut = (
+    e: ReactKeyboardEvent<HTMLDivElement>,
+    path: string,
+    isRoot: boolean,
+    isDir: boolean,
+  ): boolean => {
+    if (e.altKey) return false;
+    const key = shortcutLetter(e);
+    if (e.shiftKey && key === "c") {
+      e.preventDefault();
+      void copyText(path);
+      return true;
     }
+    if (e.shiftKey) return false;
+    if (key === "c" || key === "x") {
+      if (!isRoot) {
+        e.preventDefault();
+        setClip({ mode: key === "c" ? "copy" : "cut", path, isDir });
+      }
+      return true;
+    }
+    if (key === "v") {
+      e.preventDefault();
+      void run(() => pasteAt(path));
+      return true;
+    }
+    return false;
+  };
+
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const targetEl = e.target as HTMLElement;
+    if (targetEl.closest("input")) return;
+    if (targetEl.closest("button") && !targetEl.closest("[role='treeitem'], [data-explorer-root]")) return;
     const path = selectedPath ?? cwd;
     const isRoot = path === cwd;
     const isDir = isDirAt(cwd, path);
-    const mod = e.metaKey || e.ctrlKey;
-    const key = shortcutLetter(e);
-    if (mod && !e.altKey && e.shiftKey && key === "c") {
-      e.preventDefault();
-      void copyText(path);
-      return;
-    }
-    if (mod && !e.altKey && !e.shiftKey && key === "c") {
-      if (isRoot) return;
-      e.preventDefault();
-      setClip({ mode: "copy", path, isDir });
-      return;
-    }
-    if (mod && !e.altKey && !e.shiftKey && key === "x") {
-      if (isRoot) return;
-      e.preventDefault();
-      setClip({ mode: "cut", path, isDir });
-      return;
-    }
-    if (mod && !e.altKey && !e.shiftKey && key === "v") {
-      e.preventDefault();
-      void run(() => pasteAt(path));
-      return;
-    }
+    if ((e.metaKey || e.ctrlKey) && handleModShortcut(e, path, isRoot, isDir)) return;
     if (e.key === "F2") {
       e.preventDefault();
       startRename(path);
-      return;
-    }
-    if (e.key === "Delete" || e.key === "Backspace") {
+    } else if (e.key === "Delete" || e.key === "Backspace") {
       e.preventDefault();
       void run(() => removeEntry(path));
-      return;
-    }
-    if (e.key === "Escape" && clip?.mode === "cut") {
+    } else if (e.key === "Escape" && clip?.mode === "cut") {
       e.preventDefault();
       setClip(null);
     }

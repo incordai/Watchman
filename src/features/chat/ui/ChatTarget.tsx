@@ -45,7 +45,10 @@ export function ChatTargetMenu({
       },
       (reason: unknown) => {
         setUnread(true);
-        reportError("chat:proxy-projects", "Couldn't read the proxy's projects", { say: "The list of projects did not load. Try again in a moment.", details: reasonText(reason) });
+        reportError("chat:proxy-projects", "Couldn't read the proxy's projects", {
+          say: "The list of projects did not load. Try again in a moment.",
+          details: reasonText(reason),
+        });
       },
     );
   }, []);
@@ -107,51 +110,75 @@ export function ChatTargetMenu({
       </button>
 
       {flyout ? (
-        <Popover
+        <ProxyProjectsFlyout
           anchor={proxyRow}
-          side="right"
-          gap={FLYOUT_OVERLAP}
-          width={240}
-          layer={LAYER.submenu}
-          role="menu"
-          aria-label="Proxy projects"
-          data-composer-plus
-          className="overflow-y-auto overscroll-none p-1"
-        >
-          {unread ? (
-            <p className="px-2 py-2 text-[12px] leading-snug text-content/50">Projects aren't available right now.</p>
-          ) : projects === null ? (
-            <p className="flex items-center gap-2 px-2 py-2 text-[12px] text-content/50">
-              <LoaderCircle className="size-3.5 animate-spin" />
-              Reading projects…
-            </p>
-          ) : projects.length === 0 ? (
-            <p className="px-2 py-2 text-[12px] leading-snug text-content/50">
-              No project has a proxy yet. Set one up in Automations › Proxy.
-            </p>
-          ) : (
-            projects.map((project) => {
-              const selected = target?.kind === "proxy" && target.project === project;
-              return (
-                <button
-                  key={project}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={selected}
-                  title={project}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => choose({ kind: "proxy", project })}
-                  className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] text-content hover:bg-content/5"
-                >
-                  <span className="min-w-0 flex-1 truncate">{projectLabel(project)}</span>
-                  {selected ? <Check className="size-3.5 shrink-0 text-content/50" strokeWidth={2} /> : null}
-                </button>
-              );
-            })
-          )}
-        </Popover>
+          target={target}
+          projects={projects}
+          unread={unread}
+          onChoose={choose}
+        />
       ) : null}
     </>
+  );
+}
+
+function ProxyProjectsFlyout({
+  anchor,
+  target,
+  projects,
+  unread,
+  onChoose,
+}: {
+  anchor: React.RefObject<HTMLButtonElement | null>;
+  target: ChatTarget;
+  projects: string[] | null;
+  unread: boolean;
+  onChoose: (next: ChatTarget) => void;
+}) {
+  return (
+    <Popover
+      anchor={anchor}
+      side="right"
+      gap={FLYOUT_OVERLAP}
+      width={240}
+      layer={LAYER.submenu}
+      role="menu"
+      aria-label="Proxy projects"
+      data-composer-plus
+      className="overflow-y-auto overscroll-none p-1"
+    >
+      {unread ? (
+        <p className="px-2 py-2 text-[12px] leading-snug text-content/50">Projects aren't available right now.</p>
+      ) : projects === null ? (
+        <p className="flex items-center gap-2 px-2 py-2 text-[12px] text-content/50">
+          <LoaderCircle className="size-3.5 animate-spin" />
+          Reading projects…
+        </p>
+      ) : projects.length === 0 ? (
+        <p className="px-2 py-2 text-[12px] leading-snug text-content/50">
+          No project has a proxy yet. Set one up in Automations › Proxy.
+        </p>
+      ) : (
+        projects.map((project) => {
+          const selected = target?.kind === "proxy" && target.project === project;
+          return (
+            <button
+              key={project}
+              type="button"
+              role="menuitemradio"
+              aria-checked={selected}
+              title={project}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => onChoose({ kind: "proxy", project })}
+              className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] text-content hover:bg-content/5"
+            >
+              <span className="min-w-0 flex-1 truncate">{projectLabel(project)}</span>
+              {selected ? <Check className="size-3.5 shrink-0 text-content/50" strokeWidth={2} /> : null}
+            </button>
+          );
+        })
+      )}
+    </Popover>
   );
 }
 

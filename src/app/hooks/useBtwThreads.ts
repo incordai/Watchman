@@ -61,314 +61,476 @@ export type BtwThreadsInput = {
   >;
 };
 
+type UpdateBtwThreadFn = (
+  sessionId: string,
+  userBlockId: string,
+  threadId: string,
+  update: (thread: BtwThread | undefined) => BtwThread | undefined,
+) => Session | undefined;
+
+type BtwRequestInput = {
+  sessionId: string;
+  userBlockId: string;
+  source: Session;
+  thread: BtwThread;
+  harness: HarnessId;
+};
+
+function applyBtwThreadUpdate(
+  store: Pick<BtwThreadsInput, "sessionsRef" | "setSessions" | "persistSession">,
+  sessionId: string,
+  userBlockId: string,
+  threadId: string,
+  update: (thread: BtwThread | undefined) => BtwThread | undefined,
+): Session | undefined {
+  let updatedSession: Session | undefined;
+  const next = store.sessionsRef.current.map((session) => {
+    if (session.id !== sessionId) return session;
+    const blockIndex = session.blocks.findIndex(
+      (block) => block.id === userBlockId && block.role === "user",
+    );
+    if (blockIndex < 0) return session;
+    const block = session.blocks[blockIndex];
+    const current = block.btwThreads?.find((thread) => thread.id === threadId);
+    const nextThread = update(current);
+    if (!nextThread) return session;
+    const nextBlock = current
+      ? replaceBtwThread(block, nextThread)
+      : { ...block, btwThreads: [...(block.btwThreads ?? []), nextThread] };
+    const blocks = session.blocks.slice();
+    blocks[blockIndex] = nextBlock;
+    updatedSession = { ...session, blocks };
+    return updatedSession;
+  });
+  if (!updatedSession) return undefined;
+  store.sessionsRef.current = next;
+  store.setSessions(next);
+  store.persistSession(updatedSession);
+  return updatedSession;
+}
+
+function applyBtwThreadRemoval(
+  store: Pick<BtwThreadsInput, "sessionsRef" | "setSessions" | "persistSession">,
+  sessionId: string,
+  userBlockId: string,
+  threadId: string,
+): Session | undefined {
+  let updatedSession: Session | undefined;
+  const next = store.sessionsRef.current.map((session) => {
+    if (session.id !== sessionId) return session;
+    const blockIndex = session.blocks.findIndex(
+      (block) => block.id === userBlockId && block.role === "user",
+    );
+    if (blockIndex < 0) return session;
+    const block = session.blocks[blockIndex];
+    const threads = block.btwThreads ?? [];
+    if (!threads.some((thread) => thread.id === threadId)) return session;
+    const nextThreads = threads.filter((thread) => thread.id !== threadId);
+    const blocks = session.blocks.slice();
+    blocks[blockIndex] = {
+      ...block,
+      btwThreads: nextThreads.length > 0 ? nextThreads : undefined,
+    };
+    updatedSession = { ...session, blocks };
+    return updatedSession;
+  });
+  if (!updatedSession) return undefined;
+  store.sessionsRef.current = next;
+  store.setSessions(next);
+  store.persistSession(updatedSession);
+  return updatedSession;
+}
+
+function failBtwThread(
+  updateBtwThread: UpdateBtwThreadFn,
+  req: BtwRequestInput,
+  message: string,
+  clearPending = false,
+): void {
+  failAside(req.thread.id);
+  updateBtwThread(req.sessionId, req.userBlockId, req.thread.id, (thread) =>
+    thread
+      ? {
+          ...thread,
+          status: "error",
+          updatedAt: Date.now(),
+          ...(clearPending ? { pendingBlocks: undefined } : {}),
+          error: message,
+        }
+      : undefined,
+  );
+}
+
+function prepareBtwExecution(
+  req: BtwRequestInput,
+  updateBtwThread: UpdateBtwThreadFn,
+): { cwd: string; model: string; prompt: string } | null {
+  if (!supportsBtwHarness(req.harness)) {
+    failAside(req.thread.id);
+    return null;
+  }
+  const cwd = sessionWorkCwd(req.source);
+  const model = nativeModelId(req.thread.model ?? req.source.model).trim();
+  if (!cwd || cwd === "~") {
+    failBtwThread(
+      updateBtwThread,
+      req,
+      "A project working directory is required for this question.",
+    );
+    return null;
+  }
+  if (!model && req.harness === "codex") {
+    failBtwThread(updateBtwThread, req, "The selected Codex model is unavailable.");
+    return null;
+  }
+  try {
+    const prompt = buildBtwPrompt({ blocks: req.source.blocks, thread: req.thread, cwd });
+    return { cwd, model, prompt };
+  } catch (error) {
+    failBtwThread(
+      updateBtwThread,
+      req,
+      error instanceof Error ? error.message : "The completed turn is no longer available.",
+    );
+    return null;
+  }
+}
+
+function settleBtwOutput(
+  req: BtwRequestInput,
+  output: string,
+  responseModel: string,
+  userMessageId: string,
+  updateBtwThread: UpdateBtwThreadFn,
+): void {
+  const text = output.trim();
+  if (!text) {
+    throw new Error(`${HARNESS_TITLE[req.harness]} returned an empty side answer.`);
+  }
+  finishAside(req.thread.id, text);
+  updateBtwThread(req.sessionId, req.userBlockId, req.thread.id, (thread) => {
+    if (!thread) return undefined;
+    const pendingBlocks = thread.pendingBlocks ?? [];
+    const blocks =
+      pendingBlocks.length > 0
+        ? sealBtwResponseBlocks(pendingBlocks, req.harness, responseModel, userMessageId)
+        : undefined;
+    return {
+      ...thread,
+      status: "ready",
+      updatedAt: Date.now(),
+      pendingBlocks: undefined,
+      messages: [
+        ...thread.messages,
+        {
+          id: crypto.randomUUID(),
+          role: "assistant",
+          text,
+          createdAt: Date.now(),
+          ...(blocks?.length ? { blocks } : {}),
+        },
+      ],
+      error: undefined,
+    };
+  });
+}
+
+function executeBtwRequest(
+  req: BtwRequestInput,
+  btwRequestsRef: BtwThreadsInput["btwRequestsRef"],
+  updateBtwThread: UpdateBtwThreadFn,
+): void {
+  const prepared = prepareBtwExecution(req, updateBtwThread);
+  if (!prepared) return;
+
+  const key = `${req.sessionId}:${req.thread.id}`;
+  btwRequestsRef.current.get(key)?.controller.abort();
+  const controller = new AbortController();
+  btwRequestsRef.current.set(key, { sessionId: req.sessionId, controller });
+
+  const userMessageId =
+    req.thread.messages[req.thread.messages.length - 1]?.id ?? req.thread.id;
+  const responseModel = prepared.model || req.source.model;
+
+  void runHarnessTextPrompt({
+    harness: req.harness,
+    cwd: prepared.cwd,
+    providerAccountId: req.source.providerAccountId,
+    model: prepared.model || undefined,
+    modelSettings: req.thread.modelSettings ?? req.source.modelSettings,
+    threadId: req.thread.providerThreadId,
+    onThreadId: (providerThreadId) => {
+      if (controller.signal.aborted) return;
+      updateBtwThread(req.sessionId, req.userBlockId, req.thread.id, (thread) =>
+        thread && thread.providerThreadId !== providerThreadId
+          ? { ...thread, providerThreadId, updatedAt: Date.now() }
+          : thread,
+      );
+    },
+    onEvent: (event) => {
+      if (controller.signal.aborted) return;
+      // A thread voice asked is answered aloud as it is written (chat mode).
+      observeAsideEvent(req.thread.id, event);
+      updateBtwThread(req.sessionId, req.userBlockId, req.thread.id, (thread) =>
+        thread?.status === "running"
+          ? {
+              ...thread,
+              updatedAt: Date.now(),
+              pendingBlocks: applyBtwHarnessEvent(
+                thread.pendingBlocks ?? [],
+                event,
+                req.harness,
+                responseModel,
+                userMessageId,
+              ),
+            }
+          : undefined,
+      );
+    },
+    intent: "plan",
+    // A side question can look things up, on the web and in the owner's
+    // sources, where the agent has that; it stays unable to change anything.
+    research: canResearch(req.harness),
+    readFiles: true,
+    prompt: prepared.prompt,
+    signal: controller.signal,
+  })
+    .then((output) => {
+      if (controller.signal.aborted) return;
+      settleBtwOutput(req, output, responseModel, userMessageId, updateBtwThread);
+    })
+    .catch((error: unknown) => {
+      if (controller.signal.aborted) return;
+      const message =
+        error instanceof Error
+          ? error.message
+          : `${HARNESS_TITLE[req.harness]} could not answer this side question.`;
+      failBtwThread(updateBtwThread, req, message, true);
+    })
+    .finally(() => {
+      dropAside(req.thread.id);
+      if (btwRequestsRef.current.get(key)?.controller === controller) {
+        btwRequestsRef.current.delete(key);
+      }
+    });
+}
+
+function resolveTurnTarget(
+  sessions: Session[],
+  sessionId: string,
+  turn: Block[],
+  threadId: string,
+) {
+  const source = sessions.find((session) => session.id === sessionId);
+  const userBlock = turn.find((block) => block.role === "user");
+  const sourceUserId = userBlock?.id;
+  const sourceEndBlockId = turn[turn.length - 1]?.id;
+  if (!source || source.worktreeRemoved || !sourceUserId) return null;
+  const sourceBlock = source.blocks.find(
+    (block) => block.id === sourceUserId && block.role === "user",
+  );
+  if (!sourceBlock) return null;
+  const turnHarness = harnessForTurn(source.blocks, turn, source.harness);
+  const existing = sourceBlock.btwThreads?.find((thread) => thread.id === threadId);
+  const fallbackHarness = btwTurnHarness(source.blocks, turn, source.harness);
+  const threadHarness = existing?.harness ?? fallbackHarness ?? turnHarness;
+  const requestHarness = supportsBtwHarness(turnHarness)
+    ? turnHarness
+    : (existing?.harness ?? fallbackHarness);
+  return {
+    source,
+    sourceUserId,
+    sourceEndBlockId,
+    turnModel: userBlock?.turnModel?.id,
+    turnHarness,
+    existing,
+    threadHarness,
+    requestHarness,
+  };
+}
+
+function buildSubmittedBtwThread(params: {
+  target: NonNullable<ReturnType<typeof resolveTurnTarget>>;
+  requestHarness: HarnessId;
+  sourceEndBlockId: string;
+  threadId: string;
+  messageId: string;
+  text: string;
+  model?: string;
+  modelSettings?: Record<string, string>;
+}): BtwThread | null {
+  const { target, requestHarness, sourceEndBlockId, threadId, messageId, text } = params;
+  const { source, existing, turnModel, turnHarness } = target;
+  if (existing?.status === "running") return null;
+  if (existing && existing.sourceEndBlockId !== sourceEndBlockId) return null;
+  // A question sent with no model (voice asks one so) starts on the side
+  // questions' own model for its agent (`btwPrefs.ts`), else the turn's.
+  const selectedModel =
+    params.model?.trim() ||
+    existing?.model ||
+    btwStartModel(requestHarness) ||
+    turnModel ||
+    nativeModelId(source.model).trim();
+  const resolvedModel = resolveModel(requestHarness, selectedModel || source.model);
+  const selectedModelSettings =
+    params.modelSettings ??
+    existing?.modelSettings ??
+    withBtwEffort(
+      requestHarness,
+      resolvedModel,
+      preferredModelSettings(resolvedModel, source.modelSettings),
+    );
+  const now = Date.now();
+  const userMessage = { id: messageId, role: "user" as const, text, createdAt: now };
+  if (existing) {
+    return {
+      ...existing,
+      harness: existing.harness ?? turnHarness,
+      model: selectedModel || undefined,
+      modelSettings: selectedModelSettings,
+      status: "running",
+      updatedAt: now,
+      error: undefined,
+      pendingBlocks: [],
+      messages: [...existing.messages, userMessage],
+    };
+  }
+  return {
+    id: threadId,
+    sourceEndBlockId,
+    createdAt: now,
+    updatedAt: now,
+    status: "running",
+    pendingBlocks: [],
+    harness: requestHarness,
+    ...(selectedModel ? { model: selectedModel } : {}),
+    modelSettings: selectedModelSettings,
+    messages: [userMessage],
+  };
+}
+
+function sealStoppedThread(thread: BtwThread | undefined): BtwThread | undefined {
+  if (!thread || thread.status !== "running") return thread;
+  const harness = thread.harness;
+  const userMessageId = thread.messages[thread.messages.length - 1]?.id ?? thread.id;
+  const pending = thread.pendingBlocks ?? [];
+  const blocks =
+    pending.length > 0 && harness
+      ? sealBtwResponseBlocks(pending, harness, thread.model ?? "", userMessageId)
+      : [];
+  const text = blocks
+    .filter((block) => block.role === "assistant")
+    .map((block) => block.text)
+    .join("\n\n")
+    .trim();
+  const now = Date.now();
+  return {
+    ...thread,
+    status: "ready",
+    updatedAt: now,
+    pendingBlocks: undefined,
+    error: undefined,
+    messages: blocks.length
+      ? [
+          ...thread.messages,
+          { id: crypto.randomUUID(), role: "assistant", text, createdAt: now, blocks },
+        ]
+      : thread.messages,
+  };
+}
+
+function submitBtwTurn(
+  sessions: Session[],
+  updateBtwThread: UpdateBtwThreadFn,
+  runBtwRequest: (req: BtwRequestInput) => void,
+  params: {
+    sessionId: string;
+    turn: Block[];
+    threadId: string;
+    messageId: string;
+    text: string;
+    model?: string;
+    modelSettings?: Record<string, string>;
+  },
+): boolean {
+  const { sessionId, turn, threadId, messageId, text, model, modelSettings } = params;
+  const target = resolveTurnTarget(sessions, sessionId, turn, threadId);
+  if (!target || !supportsBtwHarness(target.requestHarness) || !target.sourceEndBlockId) {
+    return false;
+  }
+  const submitLog = btwLogLine(sessionId);
+  appLog(submitLog.event, submitLog.detail);
+  const thread = buildSubmittedBtwThread({
+    target,
+    requestHarness: target.requestHarness,
+    sourceEndBlockId: target.sourceEndBlockId,
+    threadId,
+    messageId,
+    text,
+    model,
+    modelSettings,
+  });
+  if (!thread || !updateBtwThread(sessionId, target.sourceUserId, threadId, () => thread)) {
+    return false;
+  }
+  runBtwRequest({
+    sessionId,
+    userBlockId: target.sourceUserId,
+    source: target.source,
+    thread,
+    harness: thread.harness ?? target.requestHarness,
+  });
+  return true;
+}
+
+function retryBtwTurn(
+  sessions: Session[],
+  updateBtwThread: UpdateBtwThreadFn,
+  runBtwRequest: (req: BtwRequestInput) => void,
+  sessionId: string,
+  turn: Block[],
+  threadId: string,
+): void {
+  const target = resolveTurnTarget(sessions, sessionId, turn, threadId);
+  if (!target || !supportsBtwHarness(target.threadHarness) || target.existing?.status !== "error") {
+    return;
+  }
+  const thread: BtwThread = {
+    ...target.existing,
+    status: "running",
+    updatedAt: Date.now(),
+    error: undefined,
+    pendingBlocks: [],
+  };
+  const updated = updateBtwThread(sessionId, target.sourceUserId, threadId, () => thread);
+  if (!updated) return;
+  runBtwRequest({
+    sessionId,
+    userBlockId: target.sourceUserId,
+    source: updated,
+    thread,
+    harness: thread.harness ?? target.threadHarness,
+  });
+}
+
 export function useBtwThreads(input: BtwThreadsInput) {
   const { sessionsRef, setSessions, persistSession, btwRequestsRef } = input;
 
-  const updateBtwThread = useCallback(
-    (
-      sessionId: string,
-      userBlockId: string,
-      threadId: string,
-      update: (thread: BtwThread | undefined) => BtwThread | undefined,
-    ): Session | undefined => {
-      const previous = sessionsRef.current;
-      let updatedSession: Session | undefined;
-      const next = previous.map((session) => {
-        if (session.id !== sessionId) return session;
-        const blockIndex = session.blocks.findIndex(
-          (block) => block.id === userBlockId && block.role === "user",
-        );
-        if (blockIndex < 0) return session;
-        const block = session.blocks[blockIndex];
-        const current = block.btwThreads?.find(
-          (thread) => thread.id === threadId,
-        );
-        const nextThread = update(current);
-        if (!nextThread) return session;
-        const nextBlock = current
-          ? replaceBtwThread(block, nextThread)
-          : {
-              ...block,
-              btwThreads: [...(block.btwThreads ?? []), nextThread],
-            };
-        const blocks = session.blocks.slice();
-        blocks[blockIndex] = nextBlock;
-        updatedSession = { ...session, blocks };
-        return updatedSession;
-      });
-      if (!updatedSession) return undefined;
-      sessionsRef.current = next;
-      setSessions(next);
-      persistSession(updatedSession);
-      return updatedSession;
-    },
-    [persistSession],
+  const updateBtwThread = useCallback<UpdateBtwThreadFn>(
+    (sessionId, userBlockId, threadId, update) =>
+      applyBtwThreadUpdate({ sessionsRef, setSessions, persistSession }, sessionId, userBlockId, threadId, update),
+    [persistSession, sessionsRef, setSessions],
   );
 
   const removeBtwThread = useCallback(
-    (
-      sessionId: string,
-      userBlockId: string,
-      threadId: string,
-    ): Session | undefined => {
-      const previous = sessionsRef.current;
-      let updatedSession: Session | undefined;
-      const next = previous.map((session) => {
-        if (session.id !== sessionId) return session;
-        const blockIndex = session.blocks.findIndex(
-          (block) => block.id === userBlockId && block.role === "user",
-        );
-        if (blockIndex < 0) return session;
-        const block = session.blocks[blockIndex];
-        const threads = block.btwThreads ?? [];
-        if (!threads.some((thread) => thread.id === threadId)) return session;
-        const nextThreads = threads.filter((thread) => thread.id !== threadId);
-        const nextBlock = {
-          ...block,
-          btwThreads: nextThreads.length > 0 ? nextThreads : undefined,
-        };
-        const blocks = session.blocks.slice();
-        blocks[blockIndex] = nextBlock;
-        updatedSession = { ...session, blocks };
-        return updatedSession;
-      });
-      if (!updatedSession) return undefined;
-      sessionsRef.current = next;
-      setSessions(next);
-      persistSession(updatedSession);
-      return updatedSession;
-    },
-    [persistSession],
+    (sessionId: string, userBlockId: string, threadId: string) =>
+      applyBtwThreadRemoval({ sessionsRef, setSessions, persistSession }, sessionId, userBlockId, threadId),
+    [persistSession, sessionsRef, setSessions],
   );
 
   const runBtwRequest = useCallback(
-    (input: {
-      sessionId: string;
-      userBlockId: string;
-      source: Session;
-      thread: BtwThread;
-      harness: HarnessId;
-    }) => {
-      const harness = input.harness;
-      if (!supportsBtwHarness(harness)) {
-        failAside(input.thread.id);
-        return;
-      }
-      const cwd = sessionWorkCwd(input.source);
-      const model = nativeModelId(
-        input.thread.model ?? input.source.model,
-      ).trim();
-      if (!cwd || cwd === "~") {
-        failAside(input.thread.id);
-        updateBtwThread(
-          input.sessionId,
-          input.userBlockId,
-          input.thread.id,
-          (thread) =>
-            thread
-              ? {
-                  ...thread,
-                  status: "error",
-                  updatedAt: Date.now(),
-                  error:
-                    "A project working directory is required for this question.",
-                }
-              : undefined,
-        );
-        return;
-      }
-      if (!model && harness === "codex") {
-        failAside(input.thread.id);
-        updateBtwThread(
-          input.sessionId,
-          input.userBlockId,
-          input.thread.id,
-          (thread) =>
-            thread
-              ? {
-                  ...thread,
-                  status: "error",
-                  updatedAt: Date.now(),
-                  error: "The selected Codex model is unavailable.",
-                }
-              : undefined,
-        );
-        return;
-      }
-
-      let prompt: string;
-      try {
-        prompt = buildBtwPrompt({
-          blocks: input.source.blocks,
-          thread: input.thread,
-          cwd,
-        });
-      } catch (error) {
-        failAside(input.thread.id);
-        updateBtwThread(
-          input.sessionId,
-          input.userBlockId,
-          input.thread.id,
-          (thread) =>
-            thread
-              ? {
-                  ...thread,
-                  status: "error",
-                  updatedAt: Date.now(),
-                  error:
-                    error instanceof Error
-                      ? error.message
-                      : "The completed turn is no longer available.",
-                }
-              : undefined,
-        );
-        return;
-      }
-
-      const key = `${input.sessionId}:${input.thread.id}`;
-      btwRequestsRef.current.get(key)?.controller.abort();
-      const controller = new AbortController();
-      btwRequestsRef.current.set(key, {
-        sessionId: input.sessionId,
-        controller,
-      });
-
-      const userMessageId =
-        input.thread.messages[input.thread.messages.length - 1]?.id ??
-        input.thread.id;
-      const responseModel = model || input.source.model;
-
-      void runHarnessTextPrompt({
-        harness,
-        cwd,
-        providerAccountId: input.source.providerAccountId,
-        model: model || undefined,
-        modelSettings: input.thread.modelSettings ?? input.source.modelSettings,
-        threadId: input.thread.providerThreadId,
-        onThreadId: (providerThreadId) => {
-          if (controller.signal.aborted) return;
-          updateBtwThread(
-            input.sessionId,
-            input.userBlockId,
-            input.thread.id,
-            (thread) =>
-              thread && thread.providerThreadId !== providerThreadId
-                ? {
-                    ...thread,
-                    providerThreadId,
-                    updatedAt: Date.now(),
-                  }
-                : thread,
-          );
-        },
-        onEvent: (event) => {
-          if (controller.signal.aborted) return;
-          // A thread voice asked is answered aloud as it is written (chat mode).
-          observeAsideEvent(input.thread.id, event);
-          updateBtwThread(
-            input.sessionId,
-            input.userBlockId,
-            input.thread.id,
-            (thread) =>
-              thread?.status === "running"
-                ? {
-                    ...thread,
-                    updatedAt: Date.now(),
-                    pendingBlocks: applyBtwHarnessEvent(
-                      thread.pendingBlocks ?? [],
-                      event,
-                      harness,
-                      responseModel,
-                      userMessageId,
-                    ),
-                  }
-                : undefined,
-          );
-        },
-        intent: "plan",
-        // A side question can look things up, on the web and in the owner's
-        // sources, where the agent has that; it stays unable to change anything.
-        research: canResearch(harness),
-        readFiles: true,
-        prompt,
-        signal: controller.signal,
-      })
-        .then((output) => {
-          if (controller.signal.aborted) return;
-          const text = output.trim();
-          if (!text) {
-            throw new Error(
-              `${HARNESS_TITLE[harness]} returned an empty side answer.`,
-            );
-          }
-          finishAside(input.thread.id, text);
-          updateBtwThread(
-            input.sessionId,
-            input.userBlockId,
-            input.thread.id,
-            (thread) => {
-              if (!thread) return undefined;
-              const pendingBlocks = thread.pendingBlocks ?? [];
-              const blocks =
-                pendingBlocks.length > 0
-                  ? sealBtwResponseBlocks(
-                      pendingBlocks,
-                      harness,
-                      responseModel,
-                      userMessageId,
-                    )
-                  : undefined;
-              return {
-                ...thread,
-                status: "ready",
-                updatedAt: Date.now(),
-                pendingBlocks: undefined,
-                messages: [
-                  ...thread.messages,
-                  {
-                    id: crypto.randomUUID(),
-                    role: "assistant",
-                    text,
-                    createdAt: Date.now(),
-                    ...(blocks?.length ? { blocks } : {}),
-                  },
-                ],
-                error: undefined,
-              };
-            },
-          );
-        })
-        .catch((error: unknown) => {
-          if (controller.signal.aborted) return;
-          failAside(input.thread.id);
-          const message =
-            error instanceof Error
-              ? error.message
-              : `${HARNESS_TITLE[harness]} could not answer this side question.`;
-          updateBtwThread(
-            input.sessionId,
-            input.userBlockId,
-            input.thread.id,
-            (thread) =>
-              thread
-                ? {
-                    ...thread,
-                    status: "error",
-                    updatedAt: Date.now(),
-                    pendingBlocks: undefined,
-                    error: message,
-                  }
-                : undefined,
-          );
-        })
-        .finally(() => {
-          dropAside(input.thread.id);
-          if (btwRequestsRef.current.get(key)?.controller === controller) {
-            btwRequestsRef.current.delete(key);
-          }
-        });
-    },
-    [updateBtwThread],
+    (req: BtwRequestInput) => executeBtwRequest(req, btwRequestsRef, updateBtwThread),
+    [btwRequestsRef, updateBtwThread],
   );
 
   const onBtwSubmit = useCallback(
@@ -380,197 +542,43 @@ export function useBtwThreads(input: BtwThreadsInput) {
       text: string,
       model?: string,
       modelSettings?: Record<string, string>,
-    ) => {
-      const source = sessionsRef.current.find(
-        (session) => session.id === sessionId,
-      );
-      const sourceUserId = turn.find((block) => block.role === "user")?.id;
-      const sourceEndBlockId = turn[turn.length - 1]?.id;
-      const turnHarness = source
-        ? harnessForTurn(source.blocks, turn, source.harness)
-        : undefined;
-      const turnModel = turn.find((block) => block.role === "user")?.turnModel
-        ?.id;
-      const sourceBlockEarly = source?.blocks.find(
-        (block) => block.id === sourceUserId && block.role === "user",
-      );
-      const existingEarly = sourceBlockEarly?.btwThreads?.find(
-        (thread) => thread.id === threadId,
-      );
-      const requestHarness = source
-        ? supportsBtwHarness(turnHarness)
-          ? turnHarness
-          : (existingEarly?.harness ??
-            btwTurnHarness(source.blocks, turn, source.harness))
-        : undefined;
-      if (
-        !source ||
-        !supportsBtwHarness(requestHarness) ||
-        source.worktreeRemoved ||
-        !sourceUserId ||
-        !sourceEndBlockId
-      ) {
-        return false;
-      }
-      const sourceBlock = sourceBlockEarly;
-      if (!sourceBlock) return false;
-      // One `session.submit` line, as every message writes (`useSubmitSession.ts`): a side question never
-      // starts the orchestrator, whatever the session's default mode.
-      const submitLog = btwLogLine(sessionId);
-      appLog(submitLog.event, submitLog.detail);
-      const existing = existingEarly;
-      // A question sent with no model (voice asks one so) starts on the side
-      // questions' own model for its agent (`btwPrefs.ts`), else the turn's.
-      const selectedModel =
-        model?.trim() ||
-        existing?.model ||
-        btwStartModel(requestHarness) ||
-        turnModel ||
-        nativeModelId(source.model).trim();
-      const resolvedModel = resolveModel(requestHarness!, selectedModel || source.model);
-      const selectedModelSettings =
-        modelSettings ??
-        existing?.modelSettings ??
-        withBtwEffort(
-          requestHarness,
-          resolvedModel,
-          preferredModelSettings(resolvedModel, source.modelSettings),
-        );
-      if (existing?.status === "running") return false;
-      if (existing && existing.sourceEndBlockId !== sourceEndBlockId) {
-        return false;
-      }
-      const now = Date.now();
-      const thread: BtwThread = existing
-        ? {
-            ...existing,
-            harness: existing.harness ?? turnHarness,
-            model: selectedModel || undefined,
-            modelSettings: selectedModelSettings,
-            status: "running",
-            updatedAt: now,
-            error: undefined,
-            pendingBlocks: [],
-            messages: [
-              ...existing.messages,
-              { id: messageId, role: "user", text, createdAt: now },
-            ],
-          }
-        : {
-            id: threadId,
-            sourceEndBlockId,
-            createdAt: now,
-            updatedAt: now,
-            status: "running",
-            pendingBlocks: [],
-            harness: requestHarness,
-            ...(selectedModel ? { model: selectedModel } : {}),
-            modelSettings: selectedModelSettings,
-            messages: [{ id: messageId, role: "user", text, createdAt: now }],
-          };
-      const updated = updateBtwThread(
+    ) =>
+      submitBtwTurn(sessionsRef.current, updateBtwThread, runBtwRequest, {
         sessionId,
-        sourceUserId,
+        turn,
         threadId,
-        () => thread,
-      );
-      if (!updated) return false;
-      runBtwRequest({
-        sessionId,
-        userBlockId: sourceUserId,
-        source,
-        thread,
-        harness: thread.harness ?? requestHarness!,
-      });
-      return true;
-    },
-    [runBtwRequest, updateBtwThread],
+        messageId,
+        text,
+        model,
+        modelSettings,
+      }),
+    [runBtwRequest, sessionsRef, updateBtwThread],
   );
 
   const onBtwModelChange = useCallback(
-    (
-      sessionId: string,
-      turn: Block[],
-      threadId: string,
-      model: string,
-      modelSettings: Record<string, string>,
-    ) => {
-      const source = sessionsRef.current.find(
-        (session) => session.id === sessionId,
-      );
-      const sourceUserId = turn.find((block) => block.role === "user")?.id;
-      const turnHarness = source
-        ? harnessForTurn(source.blocks, turn, source.harness)
-        : undefined;
+    (sessionId: string, turn: Block[], threadId: string, model: string, modelSettings: Record<string, string>) => {
       const nextModel = model.trim();
-      const sourceBlock = source?.blocks.find(
-        (block) => block.id === sourceUserId && block.role === "user",
-      );
-      const threadHarness = source
-        ? (sourceBlock?.btwThreads?.find((thread) => thread.id === threadId)
-            ?.harness ??
-          btwTurnHarness(source.blocks, turn, source.harness) ??
-          turnHarness)
-        : undefined;
-      if (
-        !source ||
-        !supportsBtwHarness(threadHarness) ||
-        source.worktreeRemoved ||
-        !sourceUserId ||
-        !nextModel
-      ) {
-        return;
-      }
-      updateBtwThread(sessionId, sourceUserId, threadId, (thread) =>
-        thread
-          ? {
-              ...thread,
-              model: nextModel,
-              modelSettings,
-              updatedAt: Date.now(),
-            }
-          : undefined,
+      const target = resolveTurnTarget(sessionsRef.current, sessionId, turn, threadId);
+      if (!target || !supportsBtwHarness(target.threadHarness) || !nextModel) return;
+      updateBtwThread(sessionId, target.sourceUserId, threadId, (thread) =>
+        thread ? { ...thread, model: nextModel, modelSettings, updatedAt: Date.now() } : undefined,
       );
     },
-    [updateBtwThread],
+    [sessionsRef, updateBtwThread],
   );
 
   const onBtwDelete = useCallback(
     (sessionId: string, turn: Block[], threadId: string) => {
-      const source = sessionsRef.current.find(
-        (session) => session.id === sessionId,
-      );
-      const sourceUserId = turn.find((block) => block.role === "user")?.id;
-      const turnHarness = source
-        ? harnessForTurn(source.blocks, turn, source.harness)
-        : undefined;
-      const sourceBlock = source?.blocks.find(
-        (block) => block.id === sourceUserId && block.role === "user",
-      );
-      const threadHarness = source
-        ? (sourceBlock?.btwThreads?.find((thread) => thread.id === threadId)
-            ?.harness ??
-          btwTurnHarness(source.blocks, turn, source.harness) ??
-          turnHarness)
-        : undefined;
-      if (
-        !source ||
-        !supportsBtwHarness(threadHarness) ||
-        source.worktreeRemoved ||
-        !sourceUserId
-      ) {
-        return;
-      }
+      const target = resolveTurnTarget(sessionsRef.current, sessionId, turn, threadId);
+      if (!target || !supportsBtwHarness(target.threadHarness)) return;
       const requestKey = `${sessionId}:${threadId}`;
       btwRequestsRef.current.get(requestKey)?.controller.abort();
       btwRequestsRef.current.delete(requestKey);
-      removeBtwThread(sessionId, sourceUserId, threadId);
+      removeBtwThread(sessionId, target.sourceUserId, threadId);
     },
-    [removeBtwThread],
+    [btwRequestsRef, removeBtwThread, sessionsRef],
   );
 
-  // Stopping keeps whatever the side answer had streamed, like stopping a
-  // main turn, and leaves the thread ready for the next question.
   const onBtwStop = useCallback(
     (sessionId: string, turn: Block[], threadId: string) => {
       const sourceUserId = turn.find((block) => block.role === "user")?.id;
@@ -578,103 +586,15 @@ export function useBtwThreads(input: BtwThreadsInput) {
       const key = `${sessionId}:${threadId}`;
       btwRequestsRef.current.get(key)?.controller.abort();
       btwRequestsRef.current.delete(key);
-      updateBtwThread(sessionId, sourceUserId, threadId, (thread) => {
-        if (!thread || thread.status !== "running") return thread;
-        const harness = thread.harness;
-        const userMessageId =
-          thread.messages[thread.messages.length - 1]?.id ?? thread.id;
-        const pending = thread.pendingBlocks ?? [];
-        const blocks =
-          pending.length > 0 && harness
-            ? sealBtwResponseBlocks(
-                pending,
-                harness,
-                thread.model ?? "",
-                userMessageId,
-              )
-            : [];
-        const text = blocks
-          .filter((block) => block.role === "assistant")
-          .map((block) => block.text)
-          .join("\n\n")
-          .trim();
-        const now = Date.now();
-        return {
-          ...thread,
-          status: "ready",
-          updatedAt: now,
-          pendingBlocks: undefined,
-          error: undefined,
-          messages: blocks.length
-            ? [
-                ...thread.messages,
-                {
-                  id: crypto.randomUUID(),
-                  role: "assistant",
-                  text,
-                  createdAt: now,
-                  blocks,
-                },
-              ]
-            : thread.messages,
-        };
-      });
+      updateBtwThread(sessionId, sourceUserId, threadId, sealStoppedThread);
     },
-    [updateBtwThread],
+    [btwRequestsRef, updateBtwThread],
   );
 
   const onBtwRetry = useCallback(
-    (sessionId: string, turn: Block[], threadId: string) => {
-      const source = sessionsRef.current.find(
-        (session) => session.id === sessionId,
-      );
-      const sourceUserId = turn.find((block) => block.role === "user")?.id;
-      const turnHarness = source
-        ? harnessForTurn(source.blocks, turn, source.harness)
-        : undefined;
-      const sourceBlock = source?.blocks.find(
-        (block) => block.id === sourceUserId && block.role === "user",
-      );
-      const existing = sourceBlock?.btwThreads?.find(
-        (thread) => thread.id === threadId,
-      );
-      const threadHarness = source
-        ? (existing?.harness ??
-          btwTurnHarness(source.blocks, turn, source.harness) ??
-          turnHarness)
-        : undefined;
-      if (
-        !source ||
-        !supportsBtwHarness(threadHarness) ||
-        source.worktreeRemoved ||
-        !sourceUserId
-      ) {
-        return;
-      }
-      if (!sourceBlock || !existing || existing.status !== "error") return;
-      const thread: BtwThread = {
-        ...existing,
-        status: "running",
-        updatedAt: Date.now(),
-        error: undefined,
-        pendingBlocks: [],
-      };
-      const updated = updateBtwThread(
-        sessionId,
-        sourceUserId,
-        threadId,
-        () => thread,
-      );
-      if (!updated) return;
-      runBtwRequest({
-        sessionId,
-        userBlockId: sourceUserId,
-        source: updated,
-        thread,
-        harness: thread.harness ?? threadHarness!,
-      });
-    },
-    [runBtwRequest, updateBtwThread],
+    (sessionId: string, turn: Block[], threadId: string) =>
+      retryBtwTurn(sessionsRef.current, updateBtwThread, runBtwRequest, sessionId, turn, threadId),
+    [runBtwRequest, sessionsRef, updateBtwThread],
   );
 
   return { onBtwSubmit, onBtwModelChange, onBtwDelete, onBtwStop, onBtwRetry };

@@ -104,15 +104,8 @@ export const PHONE_SPAN =
  * from the floors' sizes (ResizeObserver), the window's, and the page
  * changing under it (a pane or page opening), read once per frame.
  */
-export function NoticeStack() {
-  const [element, setElement] = useState<HTMLDivElement | null>(null);
-  // Sources portal into one list. The outer box also holds the disclosure button.
-  const [list, setList] = useState<HTMLDivElement | null>(null);
+function useNoticeCards(list: HTMLDivElement | null) {
   const [cards, setCards] = useState<HTMLElement[]>([]);
-  const [expanded, setExpanded] = useState(false);
-  const [bottom, setBottom] = useState(NOTICE_GAP_PX);
-  const [scrolls, setScrolls] = useState(false);
-  const listId = useId();
 
   useEffect(() => {
     setNoticeStack(list);
@@ -141,26 +134,12 @@ export function NoticeStack() {
     return () => observer.disconnect();
   }, [list]);
 
-  // Keep an older card available while the owner is typing or choosing an answer.
-  // Hidden cards keep their React state and leave the keyboard and accessibility order.
-  // A notice that is the popup while the window is out of view waits, hidden, and is not counted
-  // (`noticePlace.ts`: each notification appears in exactly one place).
-  const placed = useSyncExternalStore(subscribeNoticePlaces, noticePlacesVersion, noticePlacesVersion);
-  const waiting = (card: HTMLElement) => !shownInWindow(card.dataset.noticeId);
-  const inWindow = cards.filter((card) => !waiting(card));
-  useLayoutEffect(() => {
-    const newest = inWindow[inWindow.length - 1];
-    const focused = inWindow.find((card) => card.contains(document.activeElement));
-    const keepOpen = inWindow.length > 1 && (expanded || (focused !== undefined && focused !== newest));
-    if (keepOpen !== expanded) setExpanded(keepOpen);
-    cards.forEach((card, index) => {
-      card.style.order = String(index);
-      const hidden = waiting(card) || (!keepOpen && card !== newest);
-      if (card.hidden !== hidden) card.hidden = hidden;
-    });
-    if (list && (!focused || focused === newest)) list.scrollTop = list.scrollHeight;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cards, expanded, list, placed]);
+  return cards;
+}
+
+function useNoticeStackMeasure(element: HTMLDivElement | null, list: HTMLDivElement | null) {
+  const [bottom, setBottom] = useState(NOTICE_GAP_PX);
+  const [scrolls, setScrolls] = useState(false);
 
   // The outer box clears the footer, and the inner list owns the scrollbar.
   useLayoutEffect(() => {
@@ -169,6 +148,9 @@ export function NoticeStack() {
     let settle = 0;
     let watching: Element[] = [];
     let lastBottom = -1;
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(measure);
+    };
     const sizes = new ResizeObserver(() => schedule());
     const measure = () => {
       frame = 0;
@@ -194,9 +176,6 @@ export function NoticeStack() {
       setBottom(next);
       setScrolls(list.scrollHeight > list.clientHeight + 1);
     };
-    const schedule = () => {
-      if (!frame) frame = requestAnimationFrame(measure);
-    };
     // The page under the stack only matters while it holds a card.
     const page = new MutationObserver(() => {
       if (list.childElementCount > 0) schedule();
@@ -212,6 +191,43 @@ export function NoticeStack() {
       window.removeEventListener("resize", schedule);
     };
   }, [element, list]);
+
+  return { bottom, scrolls };
+}
+
+function useNoticeStackVisibility(
+  cards: HTMLElement[],
+  expanded: boolean,
+  setExpanded: (open: boolean) => void,
+  list: HTMLDivElement | null,
+) {
+  const placed = useSyncExternalStore(subscribeNoticePlaces, noticePlacesVersion, noticePlacesVersion);
+  const waiting = (card: HTMLElement) => !shownInWindow(card.dataset.noticeId);
+  const inWindow = cards.filter((card) => !waiting(card));
+  useLayoutEffect(() => {
+    const newest = inWindow[inWindow.length - 1];
+    const focused = inWindow.find((card) => card.contains(document.activeElement));
+    const keepOpen = inWindow.length > 1 && (expanded || (focused !== undefined && focused !== newest));
+    if (keepOpen !== expanded) setExpanded(keepOpen);
+    cards.forEach((card, index) => {
+      card.style.order = String(index);
+      const hidden = waiting(card) || (!keepOpen && card !== newest);
+      if (card.hidden !== hidden) card.hidden = hidden;
+    });
+    if (list && (!focused || focused === newest)) list.scrollTop = list.scrollHeight;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cards, expanded, list, placed]);
+  return inWindow;
+}
+
+export function NoticeStack() {
+  const [element, setElement] = useState<HTMLDivElement | null>(null);
+  const [list, setList] = useState<HTMLDivElement | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const listId = useId();
+  const cards = useNoticeCards(list);
+  const { bottom, scrolls } = useNoticeStackMeasure(element, list);
+  const inWindow = useNoticeStackVisibility(cards, expanded, setExpanded, list);
 
   const phone = isPhoneMode();
   useNativeNotices(phone ? null : element);
@@ -260,10 +276,5 @@ export function NoticeStack() {
       ) : null}
     </div>
   );
-  // On a phone, in place, in the app shell's stacking context: over the page
-  // and its footer, under what the owner opens over them (a footer menu,
-  // Workers, a drawer), which would otherwise sit under the cards. On the
-  // desktop, on the page's body as each notice was before: over the shell's
-  // own layers (dialogs, menus), on the toast layer.
   return phone ? stack : createPortal(stack, document.body);
 }

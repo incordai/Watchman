@@ -263,7 +263,10 @@ pub(crate) fn agy_launch(cwd: &str) -> Result<SandboxLaunch, String> {
 /// sandboxed agy then asks for one, as agy does anywhere.
 #[cfg(windows)]
 fn agy_signin_to_file() -> Result<(), String> {
+    use std::sync::Mutex;
     use windows_sys::Win32::Security::Credentials::{CredFree, CredReadW, CREDENTIALW, CRED_TYPE_GENERIC};
+    static SIGNIN_LOCK: Mutex<()> = Mutex::new(());
+    let _guard = SIGNIN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let target: Vec<u16> = AGY_SIGNIN_TARGET.encode_utf16().chain(std::iter::once(0)).collect();
     let mut cred: *mut CREDENTIALW = std::ptr::null_mut();
     // SAFETY: a NUL-terminated target; on success `cred` is freed with CredFree below, after its blob is copied.
@@ -281,7 +284,10 @@ fn agy_signin_to_file() -> Result<(), String> {
     if std::fs::read(&file).is_ok_and(|now| now == blob) {
         return Ok(());
     }
-    let staged = file.with_extension("watchman-new");
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    let staged = file.with_extension(format!("watchman-new-{}", std::process::id()));
     std::fs::write(&staged, &blob).map_err(|e| format!("{}: {e}", staged.display()))?;
     std::fs::rename(&staged, &file).map_err(|e| format!("{}: {e}", file.display()))
 }

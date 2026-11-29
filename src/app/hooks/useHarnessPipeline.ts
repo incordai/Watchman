@@ -91,176 +91,86 @@ export type HarnessPipelineInput = {
   resumed: ResumedWorkspace | null;
 };
 
-export function useHarnessPipeline(input: HarnessPipelineInput) {
-  const {
-    sessionsRef,
-    setSessions,
-    harnessQueued,
-    harnessFlush,
-    turnGen,
-    memoryPrimed,
-    toolsPrimed,
-    getActiveSessionId,
-    tabsRef,
-    activeTabIdRef,
-    foregroundSurfaceRef,
-    projectCwdRef,
-    projectTerminalsRef,
-    lastDockSideRef,
-    readProjectReturnMemory,
-    resumed,
-  } = input;
+function isSessionInForeground(
+  sessionId: string,
+  tabsRef: HarnessPipelineInput["tabsRef"],
+  activeTabIdRef: HarnessPipelineInput["activeTabIdRef"],
+  foregroundSurfaceRef: HarnessPipelineInput["foregroundSurfaceRef"],
+): boolean {
+  if (document.hidden) return false;
+  // Inbox owns its session surfaces outside the workspace tab tree.
+  if (foregroundSurfaceRef.current.inboxSessionId === sessionId) return true;
+  if (!foregroundSurfaceRef.current.workspaceVisible) return false;
+  const tab = tabsRef.current.find((entry) => entry.id === activeTabIdRef.current);
+  if (!tab) return false;
+  if (leafIds(tab.layout).includes(sessionId)) return true;
+  return tab.editorPanes.some((pane) =>
+    pane.files.some(
+      (file) => file.id === pane.activeFileId && file.agent?.sessionId === sessionId,
+    ),
+  );
+}
 
-  const flushHarnessEvents = useCallback(() => {
-    cancelScheduledFlush(harnessFlush.current);
-    harnessFlush.current = null;
-    const batches = harnessQueued.current;
-    if (batches.size === 0) return;
-    harnessQueued.current = new Map();
-    const next = applyHarnessBatches(sessionsRef, setSessions, batches);
-    if (next) syncDockBadge(next);
-  }, []);
+function handleImmediateApprovalEvent(
+  sessionId: string,
+  event: HarnessEvent,
+  sessionsRef: MutableRefObject<Session[]>,
+  getActiveSessionId: () => string | undefined,
+  proxyReviewer: ReturnType<typeof createProxyReviewer>,
+): void {
+  if (event.type === "approval.requested") {
+    proxyReviewer.onRequested(sessionId, event);
+    const asking = sessionsRef.current.find((s) => s.id === sessionId);
+    const activeId = getActiveSessionId();
+    const inVoiceMode =
+      isVoiceModeOpen() &&
+      (voiceModeSessionId() === sessionId || sessionId === activeId);
+    if (
+      asking &&
+      (sessionId === activeId || inVoiceMode) &&
+      !usesProxyReview(asking.harness, asking.runtimeMode)
+    ) {
+      if (inVoiceMode) offerApproval(sessionId, event.requestId);
+      void readApprovalAloud(asking.harness, event, false, inVoiceMode).catch(() => undefined);
+    }
+  }
+  if (event.type === "approval.resolved") {
+    proxyReviewer.onResolved(sessionId, event);
+  }
+}
 
-  const stopSessionForRemoval = useCallback(
-    async (sessionId: string): Promise<Session | undefined> => {
-      await orchestrator.stopForSession(sessionId);
-      const open = sessionsRef.current.find(
-        (session) => session.id === sessionId,
-      );
-      // The session is going for good, and a killed agent runs no SessionEnd
-      // hook: the engine ends it and cleans the scratch files it made.
-      if (!open?.busy) {
-        void finishSessionScratch(open?.providerSessionId);
-        return open;
-      }
-
-      turnGen.current.set(sessionId, (turnGen.current.get(sessionId) ?? 0) + 1);
-      flushHarnessEvents();
-      await Promise.all(
-        sessionChildHarnesses(open).map((harness) =>
-          cancelHarnessTurn(harness, sessionId).catch(() => undefined),
-        ),
-      );
-      flushHarnessEvents();
-      void finishSessionScratch(open.providerSessionId);
-      return sessionsRef.current.find((session) => session.id === sessionId);
+function buildHarnessProxyReviewer(
+  sessionsRef: MutableRefObject<Session[]>,
+  getActiveSessionId: () => string | undefined,
+) {
+  return createProxyReviewer({
+    getSession: (sessionId) =>
+      sessionsRef.current.find((s) => s.id === sessionId && !s.worktreeRemoved) ?? null,
+    respond: (sessionId, requestId, decision) => {
+      const session = sessionsRef.current.find((s) => s.id === sessionId);
+      if (!session || session.worktreeRemoved) return;
+      respondHarnessApproval(session.harness, sessionId, requestId, decision, "proxy");
     },
-    [flushHarnessEvents],
-  );
-
-  const applyApprovalEvent = useCallback(
-    (sessionId: string, event: HarnessEvent) => {
-      const queued = harnessQueued.current.get(sessionId) ?? [];
-      harnessQueued.current.delete(sessionId);
-      const next = applyHarnessBatches(
-        sessionsRef,
-        setSessions,
-        new Map([[sessionId, [...queued, event]]]),
-      );
-      if (next) syncDockBadge(next);
+    onOwnerDecides: (sessionId, event) => {
+      const session = sessionsRef.current.find((s) => s.id === sessionId);
+      if (!session) return;
+      const inVoiceMode = isVoiceModeOpen();
+      if (inVoiceMode) offerApproval(sessionId, event.requestId);
+      void announceApprovalHandedBack(session, event.requestId, sessionId === getActiveSessionId());
+      void readApprovalAloud(session.harness, event, true, inVoiceMode).catch(() => undefined);
     },
-    [],
-  );
+  });
+}
 
-  // Auto on Claude, Codex and Antigravity: the Incord proxy answers permission
-  // requests; the owner's prompt stays up for anything it escalates.
-  const proxyReviewer = useMemo(
-    () =>
-      createProxyReviewer({
-        getSession: (sessionId) =>
-          sessionsRef.current.find((s) => s.id === sessionId && !s.worktreeRemoved) ?? null,
-        respond: (sessionId, requestId, decision) => {
-          const session = sessionsRef.current.find((s) => s.id === sessionId);
-          if (!session || session.worktreeRemoved) return;
-          // The proxy answers as the owner: kept apart from the owner's own click in the
-          // session event log, where memory counts both.
-          respondHarnessApproval(session.harness, sessionId, requestId, decision, "proxy");
-        },
-        // The proxy handed the request back: now it is the owner's to hear,
-        // in whichever session it is.
-        onOwnerDecides: (sessionId, event) => {
-          const session = sessionsRef.current.find((s) => s.id === sessionId);
-          if (!session) return;
-          // In hands-free voice mode any session's handed-back approval is read with how to answer, and answered by
-          // voice (the owner, 2026-11-23: a worker's approval during an orchestration run was never heard).
-          const inVoiceMode = isVoiceModeOpen();
-          if (inVoiceMode) offerApproval(sessionId, event.requestId);
-          void announceApprovalHandedBack(session, event.requestId, sessionId === getActiveSessionId());
-          void readApprovalAloud(session.harness, event, true, inVoiceMode).catch(() => undefined);
-        },
-      }),
-    [],
-  );
-
-  const enqueueHarnessEvent = useCallback(
-    (sessionId: string, event: HarnessEvent) => {
-      memoryPrimed.current.observe(sessionId, event);
-      toolsPrimed.current.observe(sessionId, event);
-      observeTurnEvent(sessionId, event);
-      if (deliversImmediately(event)) {
-        applyApprovalEvent(sessionId, event);
-        if (event.type === "approval.requested") {
-          proxyReviewer.onRequested(sessionId, event);
-          // Said only when the owner is the one deciding: the proxy may have
-          // answered before the sentence ends.
-          const asking = sessionsRef.current.find((s) => s.id === sessionId);
-          // Voice mode's own session, or the one on screen while voice mode is open: read with how to answer by voice.
-          // Any other session's is said by notifications.ts `speakSession`, which offers it the same way.
-          const inVoiceMode = isVoiceModeOpen() && (voiceModeSessionId() === sessionId || sessionId === getActiveSessionId());
-          if (
-            asking &&
-            (sessionId === getActiveSessionId() || inVoiceMode) &&
-            !usesProxyReview(asking.harness, asking.runtimeMode)
-          ) {
-            if (inVoiceMode) offerApproval(sessionId, event.requestId);
-            void readApprovalAloud(asking.harness, event, false, inVoiceMode).catch(() => undefined);
-          }
-        }
-        if (event.type === "approval.resolved") proxyReviewer.onResolved(sessionId, event);
-        return;
-      }
-      const queued = harnessQueued.current;
-      const events = queued.get(sessionId);
-      if (events) events.push(event);
-      else queued.set(sessionId, [event]);
-      const tab = tabsRef.current.find(
-        (entry) => entry.id === activeTabIdRef.current,
-      );
-      const foreground =
-        !document.hidden &&
-        // Inbox owns its session surfaces outside the workspace tab tree.
-        (foregroundSurfaceRef.current.inboxSessionId === sessionId ||
-          (foregroundSurfaceRef.current.workspaceVisible &&
-            !!tab &&
-            (leafIds(tab.layout).includes(sessionId) ||
-              tab.editorPanes.some((pane) =>
-                pane.files.some(
-                  (file) =>
-                    file.id === pane.activeFileId &&
-                    file.agent?.sessionId === sessionId,
-                ),
-              ))));
-      // A visible stream must not wait for a background-only timer.
-      if (foreground && harnessFlush.current?.kind === "timeout") {
-        cancelScheduledFlush(harnessFlush.current);
-        harnessFlush.current = null;
-      }
-      if (!harnessFlush.current) {
-        harnessFlush.current = scheduleHarnessFlush(
-          flushHarnessEvents,
-          foreground,
-        );
-      }
-    },
-    [applyApprovalEvent, flushHarnessEvents, proxyReviewer],
-  );
-
-  // A reply voice mode could not say is written in its session, once (unspokenReplies.ts; the owner, 2026-11-23: never
-  // drop a reply silently). Only between turns: a block put in the middle of a streaming turn would split the agent's
-  // message, so while it works, or on the Chat page, the line shows as a notice instead.
+function useUnspokenReplyReporter(
+  sessionsRef: MutableRefObject<Session[]>,
+  setSessions: Dispatch<SetStateAction<Session[]>>,
+): void {
   useEffect(() => {
     setUnspokenReporter((note) => {
-      const session = note.sessionId ? sessionsRef.current.find((s) => s.id === note.sessionId) : undefined;
+      const session = note.sessionId
+        ? sessionsRef.current.find((s) => s.id === note.sessionId)
+        : undefined;
       if (!session || session.busy) {
         showUnspokenNotice(note);
         return;
@@ -268,14 +178,33 @@ export function useHarnessPipeline(input: HarnessPipelineInput) {
       setSessions((prev) =>
         prev.map((s) =>
           s.id === session.id
-            ? { ...s, blocks: [...s.blocks, { id: crypto.randomUUID(), role: "system", text: note.text, notice: "error" }] }
+            ? {
+                ...s,
+                blocks: [
+                  ...s.blocks,
+                  { id: crypto.randomUUID(), role: "system", text: note.text, notice: "error" },
+                ],
+              }
             : s,
         ),
       );
     });
     return () => setUnspokenReporter(null);
-  }, []);
+  }, [sessionsRef, setSessions]);
+}
 
+function useWindowReapBridge(input: HarnessPipelineInput): void {
+  const {
+    sessionsRef,
+    tabsRef,
+    activeTabIdRef,
+    projectCwdRef,
+    projectTerminalsRef,
+    lastDockSideRef,
+    readProjectReturnMemory,
+    harnessFlush,
+    resumed,
+  } = input;
   useEffect(() => {
     if (resumed?.sessions.length) bindResumedSessions(resumed.sessions);
     const stopBridge = startHarnessBridge();
@@ -291,11 +220,7 @@ export function useHarnessPipeline(input: HarnessPipelineInput) {
         projectTerminalsRef.current,
         lastDockSideRef.current ?? undefined,
       ).finally(() =>
-        reapWindowRuntime(
-          sessionsRef.current,
-          tabsRef.current,
-          projectTerminalsRef.current,
-        ),
+        reapWindowRuntime(sessionsRef.current, tabsRef.current, projectTerminalsRef.current),
       );
     };
     // Kept after this unmounts, so the error screen can still reap the window.
@@ -311,7 +236,22 @@ export function useHarnessPipeline(input: HarnessPipelineInput) {
       harnessFlush.current = null;
     };
   }, [resumed, readProjectReturnMemory]);
+}
 
+function reconcileCatalogSession(session: Session): Session {
+  if (!isLiveHarness(session.harness)) return session;
+  const resolved = resolveModel(session.harness, session.model);
+  const modelSettings = mergeModelSettings(resolved, session.modelSettings);
+  if (resolved.id === session.model && sameSettings(modelSettings, session.modelSettings)) {
+    return session;
+  }
+  return { ...session, model: resolved.id, modelSettings };
+}
+
+function useInitialHarnessProbe(
+  sessionsRef: MutableRefObject<Session[]>,
+  setSessions: Dispatch<SetStateAction<Session[]>>,
+): void {
   useEffect(() => {
     void probeHarnessAvailability().then(() => {
       setSessions((prev) => {
@@ -321,29 +261,105 @@ export function useHarnessPipeline(input: HarnessPipelineInput) {
     });
     // Only the harnesses already in this window. Probing every installed CLI
     // at boot left unused agents (especially Pi) running in the background.
-    const harnesses = [
-      ...new Set(sessionsRef.current.map((session) => session.harness)),
-    ];
+    const harnesses = [...new Set(sessionsRef.current.map((session) => session.harness))];
     void refreshHarnessCatalogs(harnesses).then(() => {
-      setSessions((prev) =>
-        prev.map((session) => {
-          if (!isLiveHarness(session.harness)) return session;
-          const resolved = resolveModel(session.harness, session.model);
-          const modelSettings = mergeModelSettings(
-            resolved,
-            session.modelSettings,
-          );
-          if (
-            resolved.id === session.model &&
-            sameSettings(modelSettings, session.modelSettings)
-          ) {
-            return session;
-          }
-          return { ...session, model: resolved.id, modelSettings };
-        }),
-      );
+      setSessions((prev) => prev.map(reconcileCatalogSession));
     });
   }, []);
+}
+
+async function stopSessionBeforeRemoval(
+  sessionId: string,
+  sessionsRef: MutableRefObject<Session[]>,
+  turnGen: MutableRefObject<Map<string, number>>,
+  flushHarnessEvents: () => void,
+): Promise<Session | undefined> {
+  await orchestrator.stopForSession(sessionId);
+  const open = sessionsRef.current.find((session) => session.id === sessionId);
+  if (!open?.busy) {
+    void finishSessionScratch(open?.providerSessionId);
+    return open;
+  }
+  turnGen.current.set(sessionId, (turnGen.current.get(sessionId) ?? 0) + 1);
+  flushHarnessEvents();
+  await Promise.all(
+    sessionChildHarnesses(open).map((harness) =>
+      cancelHarnessTurn(harness, sessionId).catch(() => undefined),
+    ),
+  );
+  flushHarnessEvents();
+  void finishSessionScratch(open.providerSessionId);
+  return sessionsRef.current.find((session) => session.id === sessionId);
+}
+
+export function useHarnessPipeline(input: HarnessPipelineInput) {
+  const { sessionsRef, setSessions, harnessQueued, harnessFlush, turnGen, getActiveSessionId } = input;
+
+  const flushHarnessEvents = useCallback(() => {
+    cancelScheduledFlush(harnessFlush.current);
+    harnessFlush.current = null;
+    const batches = harnessQueued.current;
+    if (batches.size === 0) return;
+    harnessQueued.current = new Map();
+    const next = applyHarnessBatches(sessionsRef, setSessions, batches);
+    if (next) syncDockBadge(next);
+  }, []);
+
+  const stopSessionForRemoval = useCallback(
+    (sessionId: string) =>
+      stopSessionBeforeRemoval(sessionId, sessionsRef, turnGen, flushHarnessEvents),
+    [flushHarnessEvents],
+  );
+
+  const applyApprovalEvent = useCallback((sessionId: string, event: HarnessEvent) => {
+    const queued = harnessQueued.current.get(sessionId) ?? [];
+    harnessQueued.current.delete(sessionId);
+    const next = applyHarnessBatches(
+      sessionsRef,
+      setSessions,
+      new Map([[sessionId, [...queued, event]]]),
+    );
+    if (next) syncDockBadge(next);
+  }, []);
+
+  const proxyReviewer = useMemo(
+    () => buildHarnessProxyReviewer(sessionsRef, getActiveSessionId),
+    [],
+  );
+
+  const enqueueHarnessEvent = useCallback(
+    (sessionId: string, event: HarnessEvent) => {
+      input.memoryPrimed.current.observe(sessionId, event);
+      input.toolsPrimed.current.observe(sessionId, event);
+      observeTurnEvent(sessionId, event);
+      if (deliversImmediately(event)) {
+        applyApprovalEvent(sessionId, event);
+        handleImmediateApprovalEvent(sessionId, event, sessionsRef, getActiveSessionId, proxyReviewer);
+        return;
+      }
+      const events = harnessQueued.current.get(sessionId);
+      if (events) events.push(event);
+      else harnessQueued.current.set(sessionId, [event]);
+      const foreground = isSessionInForeground(
+        sessionId,
+        input.tabsRef,
+        input.activeTabIdRef,
+        input.foregroundSurfaceRef,
+      );
+      if (foreground && harnessFlush.current?.kind === "timeout") {
+        cancelScheduledFlush(harnessFlush.current);
+        harnessFlush.current = null;
+      }
+      if (!harnessFlush.current) {
+        harnessFlush.current = scheduleHarnessFlush(flushHarnessEvents, foreground);
+      }
+    },
+    [applyApprovalEvent, flushHarnessEvents, proxyReviewer],
+  );
+
+  useUnspokenReplyReporter(sessionsRef, setSessions);
+  useWindowReapBridge(input);
+  useInitialHarnessProbe(sessionsRef, setSessions);
 
   return { flushHarnessEvents, stopSessionForRemoval, enqueueHarnessEvent };
 }

@@ -83,16 +83,20 @@ Actions, with the JSON object each one takes:
   owner_wait {"token":"...","timeoutSeconds":20}
             Wait up to 25 seconds for the owner's or proxy's answer on "token".
             Returns {"decided":true,"verb":...,"note":...} or {"decided":false}.
+  resume    {}
+            Resume this orchestration run when it is paused so queued and
+            interrupted workers continue in their retained checkouts.
 
 Usual loop: list -> delegate ... -> wait or get -> steer an agent that drifts,
 unblock one with respond or answer -> inspect the changes yourself -> message
 for corrections -> review each task -> finish.
 
 When paused, list, get and wait still return the reason and recovery steps.
-Do not keep polling or retry mutations. Explain the pause and ask the user to
-click Resume in Watchman. Resume continues interrupted workers in their
-retained checkouts. A policy-blocked worker remains stopped until message,
-retry or cancel explicitly resolves it.
+Do not keep polling or retry other mutations while paused. Call resume {} when
+ready to continue (or ask the user to click Resume in Watchman); Resume
+continues queued and interrupted workers in their retained checkouts. A
+policy-blocked worker remains stopped until message, retry or cancel explicitly
+resolves it.
 
 Output is one JSON line: {"ok":true,"result":...} or {"ok":false,"error":"..."}.
 The exit code is 0 only when "ok" is true.
@@ -112,13 +116,14 @@ Watchman sets WATCHMAN_CONTROL_ENDPOINT and WATCHMAN_CONTROL_TOKEN for the lead
 agent's process only. They are already in your environment; never print them.
 "#;
 
-const ACTIONS: [&str; 15] = [
+const ACTIONS: [&str; 16] = [
     "list", "delegate", "get", "steer", "message", "retry", "cancel", "wait", "review", "finish",
     "respond", "answer",
     // The engine's run budget (Inmem `agents/orchestration/actions.rs` budget, step B6).
     "budget",
     "owner_ask",
     "owner_wait",
+    "resume",
 ];
 const APP_ACTIONS: [&str; 13] = [
     "models.list",
@@ -812,10 +817,28 @@ fn parse_args_for(args: &[String], app_mode: bool) -> Result<Parsed, String> {
         return Err("App request IDs may contain only letters, digits, - and _".into());
     }
     let input = input.unwrap_or_else(|| json!({}));
+    if !app_mode {
+        validate_control(&action, &input)?;
+    }
     if app_mode && TOOL_ACTIONS.contains(&action.as_str()) {
         validate_tool(&action, &input)?;
     }
     Ok(Parsed::Call(action, input, request_id))
+}
+
+fn validate_control(action: &str, input: &Value) -> Result<(), String> {
+    let object = input.as_object().ok_or("Input must be a JSON object")?;
+    let (required, optional): (&[&str], &[&str]) = match action {
+        "resume" => (&[], &[]),
+        _ => return Ok(()),
+    };
+    if let Some(unknown) = object
+        .keys()
+        .find(|key| !required.contains(&key.as_str()) && !optional.contains(&key.as_str()))
+    {
+        return Err(format!("Unknown {action} field: {unknown}"));
+    }
+    Ok(())
 }
 
 /// A tool call's fields, checked before anything is sent: an agent learns of
@@ -1400,6 +1423,19 @@ mod tests {
         }
         assert!(!text.contains("{exe}"));
         assert!(text.contains("--request-id"));
+    }
+    #[test]
+    fn resume_control_action_parses_empty_object_and_rejects_unknown_fields() {
+        let (action, input, _) = call(&["resume"]).unwrap();
+        assert_eq!(action, "resume");
+        assert_eq!(input, json!({}));
+        let (action, input, _) = call(&["resume", "--json", "{}"]).unwrap();
+        assert_eq!(action, "resume");
+        assert_eq!(input, json!({}));
+        assert!(call(&["resume", "--json", r#"{"extra":true}"#])
+            .unwrap_err()
+            .contains("Unknown resume field: extra"));
+        assert!(parse_args_for(&args(&["resume"]), true).is_err());
     }
     #[test]
     fn quotes_the_control_path_only_when_the_shell_needs_it() {

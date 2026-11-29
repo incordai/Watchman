@@ -94,10 +94,14 @@ fn starts_close_together_share_one_ask() {
 /// fails.
 #[test]
 fn harness_spawn_asks_before_it_launches() {
-    let src = include_str!("../harness.rs");
+    let src = include_str!("../harness/spawn.rs");
     let spawn = src.find("pub fn harness_spawn(").expect("harness_spawn is there");
     let body = &src[spawn..];
-    let ask = body.find("wire_agents_before_start(binary_provider.as_deref())").expect("harness_spawn asks the engine to wire agents");
-    let launch = body.find("Command::new(&command)").expect("harness_spawn launches the agent");
+    let ask = body
+        .find("wire_agents_before_start(req.binary_provider.as_deref())")
+        .expect("harness_spawn asks the engine to wire agents");
+    let launch = body
+        .find("spawn_managed(&mut cmd)")
+        .expect("harness_spawn launches the agent");
     assert!(ask < launch, "the ask must come before the agent is launched");
 }

@@ -5,7 +5,8 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../../core/child", () => ({
+vi.mock("../../core/child", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../core/child")>()),
   killChild: vi.fn(),
   resolveClaudeBinary: vi.fn(),
   spawnChild: vi.fn(),

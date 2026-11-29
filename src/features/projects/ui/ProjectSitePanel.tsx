@@ -27,16 +27,9 @@ type Phase =
 const BUTTON = "btn btn-xs";
 const PRIMARY = "btn btn-primary btn-xs";
 
-/**
- * One project's site, in a small glass panel (the owner, 2026-11-22, project links phase 1): what Watchman will run, a
- * button that runs it in a Watchman terminal, the link named after the project to open in the Watchman Browser, and
- * the link and QR code for a phone on the same Wi-Fi, with a plain note when the site listens only on this computer.
- */
-export function ProjectSitePanel({ folder, host }: { folder: string; host: SiteHost }) {
+function useProjectSiteController(folder: string, host: SiteHost) {
   const [phase, setPhase] = useState<Phase>({ state: "reading" });
   const [link, setLink] = useState(() => siteLinkOf(folder));
-  const [draft, setDraft] = useState(link.name);
-  const [nameError, setNameError] = useState<string | null>(null);
   const [lan, setLan] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const alive = useRef(true);
@@ -47,7 +40,6 @@ export function ProjectSitePanel({ folder, host }: { folder: string; host: SiteH
     };
   }, []);
 
-  // What the folder runs, once; this computer's Wi-Fi address with it.
   useEffect(() => {
     void detectProjectSite(host, folder).then((start) => {
       if (alive.current) setPhase(start ? { state: "ready", start } : { state: "unknown" });
@@ -97,6 +89,19 @@ export function ProjectSitePanel({ folder, host }: { folder: string; host: SiteH
     }
   };
 
+  return { phase, link, setLink, lan, busy, start, restartForPhone };
+}
+
+/**
+ * One project's site, in a small glass panel (the owner, 2026-11-22, project links phase 1): what Watchman will run, a
+ * button that runs it in a Watchman terminal, the link named after the project to open in the Watchman Browser, and
+ * the link and QR code for a phone on the same Wi-Fi, with a plain note when the site listens only on this computer.
+ */
+export function ProjectSitePanel({ folder, host }: { folder: string; host: SiteHost }) {
+  const { phase, link, setLink, lan, busy, start, restartForPhone } = useProjectSiteController(folder, host);
+  const [draft, setDraft] = useState(link.name);
+  const [nameError, setNameError] = useState<string | null>(null);
+
   const rename = () => {
     const checked = checkLinkName(draft, folder, takenLinkNames());
     if (!checked.ok) {
@@ -141,50 +146,95 @@ export function ProjectSitePanel({ folder, host }: { folder: string; host: SiteH
         ) : null}
       </div>
 
-      {phase.state === "reading" ? <p className="text-[12px] text-content/55">Looking at the project…</p> : null}
-
-      {phase.state === "unknown" ? (
-        <p data-site-unknown className="text-[12px] leading-relaxed text-content/65">
-          Watchman does not know how to run a site for this project yet. It looks for a dev, start, preview or serve script
-          in package.json, or an index.html in the folder.
-        </p>
-      ) : null}
-
-      {phase.state === "ready" ? (
-        <>
-          <p className="text-[12px] leading-relaxed text-content/65">
-            {phase.start.label}. Watchman runs <code className="rounded bg-black/25 px-1 font-mono">{phase.start.command}</code> in a
-            terminal you can watch.
-          </p>
-          <div>
-            <button type="button" className={PRIMARY} disabled={busy} onClick={() => void start(phase.start)}>
-              Start the site
-            </button>
-          </div>
-        </>
-      ) : null}
-
-      {phase.state === "starting" ? (
-        <p data-site-starting className="text-[12px] text-content/65">
-          Starting… the terminal tab shows what it prints. This usually takes a few seconds.
-        </p>
-      ) : null}
-
-      {phase.state === "failed" ? (
-        <>
-          <p data-site-failed className="text-[12px] leading-relaxed text-content/65">
-            Watchman did not see the site say where it runs. Look at its terminal tab for the reason, fix it there, then try again.
-          </p>
-          <div>
-            <button type="button" className={BUTTON} disabled={busy} onClick={() => void start(phase.start)}>
-              Try again
-            </button>
-          </div>
-        </>
-      ) : null}
-
-      {phase.state === "running" ? <RunningLinks phase={phase} name={link.name} lan={lan} host={host} folder={folder} busy={busy} onRestart={() => void restartForPhone(phase)} /> : null}
+      <SitePhaseBody
+        phase={phase}
+        linkName={link.name}
+        lan={lan}
+        host={host}
+        folder={folder}
+        busy={busy}
+        onStart={(s) => void start(s)}
+        onRestart={(r) => void restartForPhone(r)}
+      />
     </section>
+  );
+}
+
+function SitePhaseBody({
+  phase,
+  linkName,
+  lan,
+  host,
+  folder,
+  busy,
+  onStart,
+  onRestart,
+}: {
+  phase: Phase;
+  linkName: string;
+  lan: string | null;
+  host: SiteHost;
+  folder: string;
+  busy: boolean;
+  onStart: (start: SiteStart) => void;
+  onRestart: (running: Extract<Phase, { state: "running" }>) => void;
+}) {
+  if (phase.state === "reading") return <p className="text-[12px] text-content/55">Looking at the project…</p>;
+  if (phase.state === "unknown") {
+    return (
+      <p data-site-unknown className="text-[12px] leading-relaxed text-content/65">
+        Watchman does not know how to run a site for this project yet. It looks for a dev, start, preview or serve script
+        in package.json, or an index.html in the folder.
+      </p>
+    );
+  }
+  if (phase.state === "ready") {
+    return (
+      <>
+        <p className="text-[12px] leading-relaxed text-content/65">
+          {phase.start.label}. Watchman runs <code className="rounded bg-black/25 px-1 font-mono">{phase.start.command}</code>{" "}
+          in a terminal you can watch.
+        </p>
+        <div>
+          <button type="button" className={PRIMARY} disabled={busy} onClick={() => onStart(phase.start)}>
+            Start the site
+          </button>
+        </div>
+      </>
+    );
+  }
+  if (phase.state === "starting") {
+    return (
+      <p data-site-starting className="text-[12px] text-content/65">
+        Starting… the terminal tab shows what it prints. This usually takes a few seconds.
+      </p>
+    );
+  }
+  if (phase.state === "failed") {
+    return (
+      <>
+        <p data-site-failed className="text-[12px] leading-relaxed text-content/65">
+          Watchman did not see the site say where it runs. Look at its terminal tab for the reason, fix it there, then try
+          again.
+        </p>
+        <div>
+          <button type="button" className={BUTTON} disabled={busy} onClick={() => onStart(phase.start)}>
+            Try again
+          </button>
+        </div>
+      </>
+    );
+  }
+  return (
+    <RunningLinks
+      phase={phase}
+      name={linkName}
+      lan={lan}
+      host={host}
+      folder={folder}
+      busy={busy}
+      onRestart={() => onRestart(phase)}
+    />
   );
 }
 

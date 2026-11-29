@@ -74,6 +74,17 @@ export function applyHarnessEvent(
   session: Session,
   event: HarnessEvent,
 ): Session {
+  return (
+    applyStreamAndToolEvent(session, event) ??
+    applyPromptAndTaskEvent(session, event) ??
+    applySessionStateEvent(session, event)
+  );
+}
+
+function applyStreamAndToolEvent(
+  session: Session,
+  event: HarnessEvent,
+): Session | null {
   switch (event.type) {
     case "message.delta":
       return patchStreaming(session, "assistant", event.text, true);
@@ -83,123 +94,169 @@ export function applyHarnessEvent(
       // agent sends this; only some send `context`.
       return finishRole({ ...session, cacheUsedAt: Date.now() }, "assistant");
     case "image.generated":
-      if (!("path" in event)) return session;
-      return appendImage(session, event);
+      return "path" in event ? appendImage(session, event) : session;
     case "reasoning.delta":
       return patchStreaming(session, "reasoning", event.text, true);
     case "reasoning.completed":
       return finishRole(session, "reasoning");
     case "tool.started":
-      return upsertTool(session, {
-        callId: event.callId,
-        title: event.title,
-        kind: event.kind,
-        status: event.status,
-        preview: event.preview,
-        streaming: true,
-        agentModel: event.agentModel,
-        ...(event.background ? { background: true } : {}),
-        ...(event.explain ? { explain: event.explain } : {}),
-      });
+      return applyToolStarted(session, event);
     case "tool.updated":
-      return upsertTool(session, {
-        callId: event.callId,
-        title: event.title,
-        kind: event.kind,
-        status: event.status,
-        detail: event.detail,
-        preview: event.preview,
-        streaming: event.status !== "completed" && event.status !== "failed",
-        agentModel: event.agentModel,
-        ...(event.explain ? { explain: event.explain } : {}),
-      });
+      return applyToolUpdated(session, event);
     case "agent.step":
       return recordAgentStep(session, event);
+    default:
+      return null;
+  }
+}
+
+function applyToolStarted(
+  session: Session,
+  event: Extract<HarnessEvent, { type: "tool.started" }>,
+): Session {
+  return upsertTool(session, {
+    callId: event.callId,
+    title: event.title,
+    kind: event.kind,
+    status: event.status,
+    preview: event.preview,
+    streaming: true,
+    agentModel: event.agentModel,
+    ...(event.background ? { background: true } : {}),
+    ...(event.explain ? { explain: event.explain } : {}),
+  });
+}
+
+function applyToolUpdated(
+  session: Session,
+  event: Extract<HarnessEvent, { type: "tool.updated" }>,
+): Session {
+  return upsertTool(session, {
+    callId: event.callId,
+    title: event.title,
+    kind: event.kind,
+    status: event.status,
+    detail: event.detail,
+    preview: event.preview,
+    streaming: event.status !== "completed" && event.status !== "failed",
+    agentModel: event.agentModel,
+    ...(event.explain ? { explain: event.explain } : {}),
+  });
+}
+
+function applyPromptAndTaskEvent(
+  session: Session,
+  event: HarnessEvent,
+): Session | null {
+  switch (event.type) {
     case "approval.requested":
       return attachApproval(session, event);
-    case "approval.resolved": {
-      const blocks = session.blocks.map((block) =>
-        block.approval && sameRequestId(block.approval.requestId, event.requestId)
-          ? {
-              ...block,
-              approval: { ...block.approval, decided: event.decision },
-            }
-          : block,
-      );
-      return { ...session, blocks };
-    }
-    case "question.asked": {
-      const prompt = {
-        requestId: event.requestId,
-        questions: event.questions,
-        ...(event.title ? { title: event.title } : {}),
-        ...(event.autoResolveAt != null
-          ? { autoResolveAt: event.autoResolveAt }
-          : {}),
-        ...(event.answerAsMessage ? { answerAsMessage: true } : {}),
-      };
-      const asked = { ...session, pendingQuestion: prompt };
-      if (!event.answerAsMessage) return asked;
-      // Kept in the transcript: the card outlives the turn and the app (`sessionStore.ts`).
-      return appendBlock(asked, {
-        id: crypto.randomUUID(),
-        role: "system",
-        text: questionCardText(event.questions),
-        askedQuestion: { prompt },
-      });
-    }
+    case "approval.resolved":
+      return applyApprovalResolved(session, event);
+    case "question.asked":
+      return applyQuestionAsked(session, event);
     case "question.updated":
-      return session.pendingQuestion &&
-        sameRequestId(session.pendingQuestion.requestId, event.requestId)
-        ? {
-            ...session,
-            pendingQuestion: {
-              ...session.pendingQuestion,
-              autoResolveAt: event.autoResolveAt,
-            },
-          }
-        : session;
+      return applyQuestionUpdated(session, event);
     case "question.resolved":
-      if (
-        !session.pendingQuestion ||
-        !sameRequestId(session.pendingQuestion.requestId, event.requestId)
-      ) {
-        return session;
-      }
-      return closePendingQuestion(session, event.decision);
-    case "context":
-      return {
-        ...session,
-        // A usage reading comes from a request the agent just sent, which
-        // renewed its prompt cache (`cacheGuard.ts`), busy or not.
-        ...(event.used !== undefined && !event.reset ? { cacheUsedAt: Date.now() } : {}),
-        // A boundary carries no level, so take any window it reports and mark
-        // the held level stale rather than publish a number nobody sent. A reset
-        // drops the window instead: the model changed.
-        context: event.reset
-          ? dropContextWindow(session.context)
-          : event.compacted
-            ? markCompacted(
-                mergeContextUsage(session.context, { window: event.window }),
-              )
-            : mergeContextUsage(session.context, {
-                used: event.used,
-                window: event.window,
-              }),
-      };
-    case "turn.metrics":
-      return mergeTurnMetrics(session, event);
+      return applyQuestionResolved(session, event);
     case "tasks.updated":
       return upsertTaskList(session, event);
     case "background.updated":
-      if (event.tasks.length === 0) {
-        if (!session.backgroundTasks) return session;
-        const { backgroundTasks: _cleared, ...rest } = session;
-        return rest;
-      }
-      return { ...session, backgroundTasks: event.tasks };
+      return applyBackgroundUpdated(session, event);
     case "plan":
       return upsertPlan(session, event);
+    default:
+      return null;
+  }
+}
+
+function applyApprovalResolved(
+  session: Session,
+  event: Extract<HarnessEvent, { type: "approval.resolved" }>,
+): Session {
+  const blocks = session.blocks.map((block) =>
+    block.approval && sameRequestId(block.approval.requestId, event.requestId)
+      ? { ...block, approval: { ...block.approval, decided: event.decision } }
+      : block,
+  );
+  return { ...session, blocks };
+}
+
+function applyQuestionAsked(
+  session: Session,
+  event: Extract<HarnessEvent, { type: "question.asked" }>,
+): Session {
+  const prompt = {
+    requestId: event.requestId,
+    questions: event.questions,
+    ...(event.title ? { title: event.title } : {}),
+    ...(event.autoResolveAt != null ? { autoResolveAt: event.autoResolveAt } : {}),
+    ...(event.answerAsMessage ? { answerAsMessage: true } : {}),
+  };
+  const asked = { ...session, pendingQuestion: prompt };
+  if (!event.answerAsMessage) return asked;
+  // Kept in the transcript: the card outlives the turn and the app (`sessionStore.ts`).
+  return appendBlock(asked, {
+    id: crypto.randomUUID(),
+    role: "system",
+    text: questionCardText(event.questions),
+    askedQuestion: { prompt },
+  });
+}
+
+function applyQuestionUpdated(
+  session: Session,
+  event: Extract<HarnessEvent, { type: "question.updated" }>,
+): Session {
+  if (
+    !session.pendingQuestion ||
+    !sameRequestId(session.pendingQuestion.requestId, event.requestId)
+  ) {
+    return session;
+  }
+  return {
+    ...session,
+    pendingQuestion: {
+      ...session.pendingQuestion,
+      autoResolveAt: event.autoResolveAt,
+    },
+  };
+}
+
+function applyQuestionResolved(
+  session: Session,
+  event: Extract<HarnessEvent, { type: "question.resolved" }>,
+): Session {
+  if (
+    !session.pendingQuestion ||
+    !sameRequestId(session.pendingQuestion.requestId, event.requestId)
+  ) {
+    return session;
+  }
+  return closePendingQuestion(session, event.decision);
+}
+
+function applyBackgroundUpdated(
+  session: Session,
+  event: Extract<HarnessEvent, { type: "background.updated" }>,
+): Session {
+  if (event.tasks.length === 0) {
+    if (!session.backgroundTasks) return session;
+    const { backgroundTasks: _cleared, ...rest } = session;
+    return rest;
+  }
+  return { ...session, backgroundTasks: event.tasks };
+}
+
+function applySessionStateEvent(
+  session: Session,
+  event: HarnessEvent,
+): Session {
+  switch (event.type) {
+    case "context":
+      return applyContextEvent(session, event);
+    case "turn.metrics":
+      return mergeTurnMetrics(session, event);
     case "session.error":
       return appendBlock(failStreaming(session), {
         id: crypto.randomUUID(),
@@ -208,41 +265,11 @@ export function applyHarnessEvent(
         notice: "error",
       });
     case "session.providerBound":
-      // The agent's own session id joins the session's memory link, so its
-      // record and captured turns stay reachable after a switch of agent.
-      return {
-        ...session,
-        providerSessionId: event.providerSessionId,
-        ...(session.memoryLink
-          ? { memoryLink: linkMemorySession(session.memoryLink, event.providerSessionId) }
-          : {}),
-      };
-    case "turn.started": {
-      const index = lastMatchingBlock(
-        session.blocks,
-        (block) => block.role === "user",
-      );
-      if (index < 0) return session;
-      const block = session.blocks[index];
-      if (block.providerTurnId === event.providerTurnId) return session;
-      const blocks = session.blocks.slice();
-      blocks[index] = { ...block, providerTurnId: event.providerTurnId };
-      return { ...session, blocks };
-    }
+      return applyProviderBound(session, event);
+    case "turn.started":
+      return applyTurnStarted(session, event);
     case "session.configChanged":
-      return {
-        ...session,
-        ...(event.model ? { model: event.model } : {}),
-        ...(event.model && event.answered ? { blocks: labelLatestTurn(session, event.model) } : {}),
-        ...(event.modelSettings
-          ? {
-              modelSettings: {
-                ...session.modelSettings,
-                ...event.modelSettings,
-              },
-            }
-          : {}),
-      };
+      return applySessionConfigChanged(session, event);
     case "status":
       return event.key
         ? upsertKeyedStatus(session, event.key, event.text)
@@ -253,20 +280,103 @@ export function applyHarnessEvent(
         usageLimit: event.resetsAt != null ? { resetsAt: event.resetsAt } : {},
       };
     case "interjection":
-      // A visible boundary the user must not miss, so unlike status it never
-      // deduplicates and never reads as turn lifecycle.
-      return appendBlock(session, {
-        id: crypto.randomUUID(),
-        role: "system",
-        text: event.text,
-        interjection: {
-          customType: event.customType,
-          ...(event.severity ? { severity: event.severity } : {}),
-        },
-      });
+      return applyInterjection(session, event);
     default:
       return session;
   }
+}
+
+function applyContextEvent(
+  session: Session,
+  event: Extract<HarnessEvent, { type: "context" }>,
+): Session {
+  // A usage reading comes from a request the agent just sent, which
+  // renewed its prompt cache (`cacheGuard.ts`), busy or not.
+  // A boundary carries no level, so take any window it reports and mark
+  // the held level stale rather than publish a number nobody sent. A reset
+  // drops the window instead: the model changed.
+  const context = event.reset
+    ? dropContextWindow(session.context)
+    : event.compacted
+      ? markCompacted(mergeContextUsage(session.context, { window: event.window }))
+      : mergeContextUsage(session.context, {
+          used: event.used,
+          window: event.window,
+        });
+  return {
+    ...session,
+    ...(event.used !== undefined && !event.reset ? { cacheUsedAt: Date.now() } : {}),
+    context,
+  };
+}
+
+function applyProviderBound(
+  session: Session,
+  event: Extract<HarnessEvent, { type: "session.providerBound" }>,
+): Session {
+  // The agent's own session id joins the session's memory link, so its
+  // record and captured turns stay reachable after a switch of agent.
+  return {
+    ...session,
+    providerSessionId: event.providerSessionId,
+    ...(session.memoryLink
+      ? { memoryLink: linkMemorySession(session.memoryLink, event.providerSessionId) }
+      : {}),
+  };
+}
+
+function applyTurnStarted(
+  session: Session,
+  event: Extract<HarnessEvent, { type: "turn.started" }>,
+): Session {
+  const index = lastMatchingBlock(
+    session.blocks,
+    (block) => block.role === "user",
+  );
+  if (index < 0) return session;
+  const block = session.blocks[index];
+  if (block.providerTurnId === event.providerTurnId) return session;
+  const blocks = session.blocks.slice();
+  blocks[index] = { ...block, providerTurnId: event.providerTurnId };
+  return { ...session, blocks };
+}
+
+function applySessionConfigChanged(
+  session: Session,
+  event: Extract<HarnessEvent, { type: "session.configChanged" }>,
+): Session {
+  return {
+    ...session,
+    ...(event.model ? { model: event.model } : {}),
+    ...(event.model && event.answered
+      ? { blocks: labelLatestTurn(session, event.model) }
+      : {}),
+    ...(event.modelSettings
+      ? {
+          modelSettings: {
+            ...session.modelSettings,
+            ...event.modelSettings,
+          },
+        }
+      : {}),
+  };
+}
+
+function applyInterjection(
+  session: Session,
+  event: Extract<HarnessEvent, { type: "interjection" }>,
+): Session {
+  // A visible boundary the user must not miss, so unlike status it never
+  // deduplicates and never reads as turn lifecycle.
+  return appendBlock(session, {
+    id: crypto.randomUUID(),
+    role: "system",
+    text: event.text,
+    interjection: {
+      customType: event.customType,
+      ...(event.severity ? { severity: event.severity } : {}),
+    },
+  });
 }
 
 function mergeTurnMetrics(
@@ -1085,101 +1195,86 @@ function normalizeLabel(value: string): string {
     .toLowerCase();
 }
 
-function upsertTool(
-  session: Session,
-  patch: {
-    callId: string;
-    title?: string;
-    kind?: string;
-    status?: string;
-    detail?: string;
-    preview?: ToolPreview;
-    streaming: boolean;
-    agentModel?: string;
-    background?: boolean;
-    /** An explain call's sentences, kept on its block once given (`features/explain`). */
-    explain?: ExplainMeta;
-  },
-): Session {
+type ToolUpsertPatch = {
+  callId: string;
+  title?: string;
+  kind?: string;
+  status?: string;
+  detail?: string;
+  preview?: ToolPreview;
+  streaming: boolean;
+  agentModel?: string;
+  background?: boolean;
+  /** An explain call's sentences, kept on its block once given (`features/explain`). */
+  explain?: ExplainMeta;
+};
+
+function upsertTool(session: Session, patch: ToolUpsertPatch): Session {
   const index = findToolIndex(session, patch);
-  if (index < 0) {
-    const detail = capToolDetail(patch.detail);
-    const preview = fillPreview(patch.preview, detail, patch.kind, patch.title);
-    const label = finalToolLabel(
-      session,
-      patch.kind,
-      displayLabel(patch),
-      preview,
-    );
-    return appendBlock(session, {
-      id: crypto.randomUUID(),
-      role: "tool",
-      text: label,
-      streaming: patch.streaming,
-      ...(patch.agentModel
-        ? { agentRun: { name: label, model: patch.agentModel, steps: [] } }
-        : {}),
-      ...(patch.explain ? { explain: patch.explain } : {}),
-      tool: {
-        callId: patch.callId,
-        title: label,
-        kind: patch.kind,
-        status: patch.status,
-        ...(detail ? { detail } : {}),
-        ...(preview ? { preview } : {}),
-        ...(patch.background ? { background: true } : {}),
-        // When a subagent started, so the Stop choice can say how long it has run.
-        ...(isAgentTool(patch.kind, patch.title || label) ? { startedAt: Date.now() } : {}),
-      },
-    });
-  }
+  if (index < 0) return appendNewToolBlock(session, patch);
+  return updateExistingToolBlock(session, index, patch);
+}
+
+function appendNewToolBlock(session: Session, patch: ToolUpsertPatch): Session {
+  const detail = capToolDetail(patch.detail);
+  const preview = fillPreview(patch.preview, detail, patch.kind, patch.title);
+  const label = finalToolLabel(session, patch.kind, displayLabel(patch), preview);
+  const startedAt = isAgentTool(patch.kind, patch.title || label)
+    ? Date.now()
+    : undefined;
+  return appendBlock(session, {
+    id: crypto.randomUUID(),
+    role: "tool",
+    text: label,
+    streaming: patch.streaming,
+    ...(patch.agentModel
+      ? { agentRun: { name: label, model: patch.agentModel, steps: [] } }
+      : {}),
+    ...(patch.explain ? { explain: patch.explain } : {}),
+    tool: {
+      callId: patch.callId,
+      title: label,
+      kind: patch.kind,
+      status: patch.status,
+      ...(detail ? { detail } : {}),
+      ...(preview ? { preview } : {}),
+      ...(patch.background ? { background: true } : {}),
+      // When a subagent started, so the Stop choice can say how long it has run.
+      ...(startedAt !== undefined ? { startedAt } : {}),
+    },
+  });
+}
+
+function updateExistingToolBlock(
+  session: Session,
+  index: number,
+  patch: ToolUpsertPatch,
+): Session {
   const prev = session.blocks[index];
+  const kind = patch.kind ?? prev.tool?.kind;
+  const status = patch.status ?? prev.tool?.status;
   const detail = capToolDetail(patch.detail) ?? prev.tool?.detail;
   const preview = fillPreview(
     mergeToolPreview(patch.preview, prev.tool?.preview),
     detail,
-    patch.kind ?? prev.tool?.kind,
+    kind,
     patch.title,
   );
-  const label = finalToolLabel(
-    session,
-    patch.kind ?? prev.tool?.kind,
-    displayLabel(patch, prev),
-    preview,
-  );
-  const kind = patch.kind ?? prev.tool?.kind;
-  const status = patch.status ?? prev.tool?.status;
+  const label = finalToolLabel(session, kind, displayLabel(patch, prev), preview);
   const agentName = prev.agentRun?.steps.length ? prev.agentRun.name : label;
   if (
-    prev.text === label &&
-    prev.streaming === patch.streaming &&
-    prev.tool?.title === label &&
-    prev.tool?.kind === kind &&
-    prev.tool?.status === status &&
-    prev.tool?.detail === detail &&
-    (!patch.agentModel || prev.agentRun?.model === patch.agentModel) &&
-    (!prev.agentRun || prev.agentRun.name === agentName) &&
-    samePreview(prev.tool?.preview, preview) &&
-    (!patch.explain || patch.explain === prev.explain)
+    isSameToolState(prev, patch, { label, kind, status, detail, preview, agentName })
   ) {
     return session;
   }
+  const agentRun = nextToolAgentRun(prev, agentName, patch.agentModel);
   const blocks = session.blocks.slice();
   blocks[index] = {
     ...prev,
     text: label,
     streaming: patch.streaming,
     ...(patch.explain ? { explain: patch.explain } : {}),
-    ...(patch.agentModel || prev.agentRun
-      ? {
-          agentRun: {
-            steps: prev.agentRun?.steps ?? [],
-            ...prev.agentRun,
-            name: agentName,
-            ...(patch.agentModel ? { model: patch.agentModel } : {}),
-          },
-        }
-      : {}),
+    ...(agentRun ? { agentRun } : {}),
     tool: {
       callId: patch.callId,
       title: label,
@@ -1191,6 +1286,54 @@ function upsertTool(
     },
   };
   return { ...session, blocks };
+}
+
+function isSameToolState(
+  prev: Block,
+  patch: ToolUpsertPatch,
+  next: {
+    label: string;
+    kind?: string;
+    status?: string;
+    detail?: string;
+    preview?: ToolPreview;
+    agentName: string;
+  },
+): boolean {
+  const sameCore =
+    prev.text === next.label &&
+    prev.streaming === patch.streaming &&
+    prev.tool?.title === next.label &&
+    prev.tool?.kind === next.kind &&
+    prev.tool?.status === next.status &&
+    prev.tool?.detail === next.detail;
+  if (!sameCore || !samePreview(prev.tool?.preview, next.preview)) return false;
+  return isSameToolExtras(prev, patch, next.agentName);
+}
+
+function isSameToolExtras(
+  prev: Block,
+  patch: ToolUpsertPatch,
+  agentName: string,
+): boolean {
+  const sameAgentModel = !patch.agentModel || prev.agentRun?.model === patch.agentModel;
+  const sameAgentName = !prev.agentRun || prev.agentRun.name === agentName;
+  const sameExplain = !patch.explain || patch.explain === prev.explain;
+  return sameAgentModel && sameAgentName && sameExplain;
+}
+
+function nextToolAgentRun(
+  prev: Block,
+  agentName: string,
+  agentModel?: string,
+): AgentRunMeta | undefined {
+  if (!agentModel && !prev.agentRun) return undefined;
+  return {
+    steps: prev.agentRun?.steps ?? [],
+    ...prev.agentRun,
+    name: agentName,
+    ...(agentModel ? { model: agentModel } : {}),
+  };
 }
 
 const MAX_TOOL_DETAIL_CHARS = 8_000;
@@ -1267,8 +1410,21 @@ function recordAgentStep(
   if (!text && event.kind !== "tool") return session;
 
   const run = prev.agentRun;
+  const step = buildAgentStep(event, text);
+  const steps = mergeAgentSteps(run, step);
+  const next = buildAgentRunMeta(prev, run, event, steps);
+  if (run && sameAgentRun(run, next)) return session;
+  const blocks = session.blocks.slice();
+  blocks[index] = { ...prev, agentRun: next };
+  return { ...session, blocks };
+}
+
+function buildAgentStep(
+  event: Extract<HarnessEvent, { type: "agent.step" }>,
+  text: string,
+): AgentStep {
   const detail = capToolDetail(event.detail);
-  const step: AgentStep = {
+  return {
     id: event.stepId,
     kind: event.kind,
     text,
@@ -1277,44 +1433,60 @@ function recordAgentStep(
     ...(detail ? { detail } : {}),
     ...(event.preview ? { preview: event.preview } : {}),
   };
+}
 
-  const at = run?.steps.findIndex((entry) => entry.id === event.stepId) ?? -1;
-  let steps: AgentStep[];
+function mergeAgentSteps(
+  run: AgentRunMeta | undefined,
+  step: AgentStep,
+): AgentStep[] {
+  const at = run?.steps.findIndex((entry) => entry.id === step.id) ?? -1;
   if (run && at >= 0) {
     const existing = run.steps[at];
-    steps = run.steps.slice();
+    const steps = run.steps.slice();
     steps[at] = {
       ...existing,
       ...step,
       // A completion carries the result, not the request: keep the label the
       // call announced itself with rather than letting the result rename it.
-      text: text || existing.text,
-      preview: mergeToolPreview(event.preview, existing.preview),
+      text: step.text || existing.text,
+      preview: mergeToolPreview(step.preview, existing.preview),
     };
-  } else {
-    steps = [...(run?.steps ?? []), step];
-    if (steps.length > MAX_AGENT_STEPS) {
-      steps = steps.slice(steps.length - MAX_AGENT_STEPS);
-    }
+    return steps;
   }
+  const steps = [...(run?.steps ?? []), step];
+  return steps.length > MAX_AGENT_STEPS
+    ? steps.slice(steps.length - MAX_AGENT_STEPS)
+    : steps;
+}
 
-  const next: AgentRunMeta = {
+function buildAgentRunMeta(
+  prev: Block,
+  run: AgentRunMeta | undefined,
+  event: Extract<HarnessEvent, { type: "agent.step" }>,
+  steps: AgentStep[],
+): AgentRunMeta {
+  const agentType = event.agentType ?? run?.agentType;
+  const name = firstNonEmptyString([
+    event.agentName,
+    run?.name,
+    prev.tool?.title,
+    prev.text,
+  ]) ?? "Subagent";
+  return {
     ...(run?.model ? { model: run.model } : {}),
-    name:
-      event.agentName ||
-      run?.name ||
-      prev.tool?.title ||
-      prev.text ||
-      "Subagent",
-    ...((event.agentType ?? run?.agentType)
-      ? { agentType: event.agentType ?? run?.agentType }
-      : {}),
+    name,
+    ...(agentType ? { agentType } : {}),
     steps,
   };
-  if (run && sameAgentRun(run, next)) return session;
-  const blocks = session.blocks.slice();
-  blocks[index] = { ...prev, agentRun: next };
-  return { ...session, blocks };
+}
+
+function firstNonEmptyString(
+  values: readonly (string | undefined)[],
+): string | undefined {
+  for (const value of values) {
+    if (value) return value;
+  }
+  return undefined;
 }
 
 function sameAgentRun(a: AgentRunMeta, b: AgentRunMeta): boolean {

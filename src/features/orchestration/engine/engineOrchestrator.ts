@@ -152,6 +152,65 @@ export function fromEngineWorkspace(workspace: EngineWorkspace): OrchestrationWo
   };
 }
 
+function resolveMirroredWorkspace(
+  checkout: string | undefined,
+  cwd: string,
+  reportedWorkspace: OrchestrationWorkspace | undefined,
+  previousWorkspace: OrchestrationWorkspace | undefined,
+): OrchestrationWorkspace | undefined {
+  if (!checkout) return undefined;
+  const known = [reportedWorkspace, previousWorkspace].find(
+    (candidate) => candidate && sameCheckout(candidate.checkoutCwd, checkout),
+  );
+  return known ?? workspaceIdentity(cwd, checkout);
+}
+
+function mirrorTaskDispatches(task: EngineRunView["tasks"][number]): Partial<OrchestrationTask> {
+  return {
+    ...(task.activeDispatchId ? { activeDispatchId: task.activeDispatchId } : {}),
+    ...(task.lastDispatchId ? { lastDispatchId: task.lastDispatchId } : {}),
+    ...(task.acceptedDispatchId ? { acceptedDispatchId: task.acceptedDispatchId } : {}),
+  };
+}
+
+function mirrorTaskOf(
+  task: EngineRunView["tasks"][number],
+  before: OrchestrationTask | undefined,
+  cwd: string,
+  reported: ReadonlyMap<string, OrchestrationWorkspace>,
+): OrchestrationTask {
+  const workspace = resolveMirroredWorkspace(
+    task.workspace ?? undefined,
+    cwd,
+    reported.get(task.taskId),
+    before?.workspace,
+  );
+  return {
+    id: task.taskId,
+    ...(task.assignmentId ? { assignmentId: task.assignmentId } : {}),
+    sessionId: task.sessionId,
+    title: task.title,
+    harness: task.harness,
+    model: task.model,
+    ...(task.modelSettings ? { modelSettings: task.modelSettings } : {}),
+    prompt: before?.prompt ?? "",
+    files: task.files,
+    scopes: before?.scopes ?? task.files,
+    ...(task.writeScopes ? { writeScopes: task.writeScopes } : {}),
+    ...(task.scratchDir ? { scratchDir: task.scratchDir } : {}),
+    dependsOn: task.dependsOn,
+    status: task.status,
+    accepted: task.accepted,
+    result: task.result,
+    ...(task.error ? { error: task.error } : {}),
+    ...(task.recoveryPrompt ? { recoveryPrompt: task.recoveryPrompt } : {}),
+    delivered: task.delivered,
+    workspacePolicy: before?.workspacePolicy ?? "isolated-child",
+    ...(workspace ? { workspace } : {}),
+    ...mirrorTaskDispatches(task),
+  };
+}
+
 /**
  * The engine's run as a local record. The engine's view names a worker's
  * checkout by path only, so the workspace Watchman reported when it started
@@ -165,40 +224,9 @@ export function mirrorOf(
   base: { cwd: string; workspace: OrchestrationWorkspace; cli: string },
   reported: ReadonlyMap<string, OrchestrationWorkspace> = new Map(),
 ): OrchestrationRun {
-  const tasks: OrchestrationTask[] = view.tasks.map((task) => {
-    const before = previous?.tasks.find((entry) => entry.id === task.taskId);
-    const checkout = task.workspace ?? undefined;
-    const known = [reported.get(task.taskId), before?.workspace].find(
-      (candidate) => candidate && checkout && sameCheckout(candidate.checkoutCwd, checkout),
-    );
-    const workspace = checkout ? (known ?? workspaceIdentity(base.cwd, checkout)) : undefined;
-    return {
-      id: task.taskId,
-      ...(task.assignmentId ? { assignmentId: task.assignmentId } : {}),
-      sessionId: task.sessionId,
-      title: task.title,
-      harness: task.harness,
-      model: task.model,
-      ...(task.modelSettings ? { modelSettings: task.modelSettings } : {}),
-      prompt: before?.prompt ?? "",
-      files: task.files,
-      scopes: before?.scopes ?? task.files,
-      ...(task.writeScopes ? { writeScopes: task.writeScopes } : {}),
-      ...(task.scratchDir ? { scratchDir: task.scratchDir } : {}),
-      dependsOn: task.dependsOn,
-      status: task.status,
-      accepted: task.accepted,
-      result: task.result,
-      ...(task.error ? { error: task.error } : {}),
-      ...(task.recoveryPrompt ? { recoveryPrompt: task.recoveryPrompt } : {}),
-      delivered: task.delivered,
-      workspacePolicy: before?.workspacePolicy ?? "isolated-child",
-      ...(workspace ? { workspace } : {}),
-      ...(task.activeDispatchId ? { activeDispatchId: task.activeDispatchId } : {}),
-      ...(task.lastDispatchId ? { lastDispatchId: task.lastDispatchId } : {}),
-      ...(task.acceptedDispatchId ? { acceptedDispatchId: task.acceptedDispatchId } : {}),
-    };
-  });
+  const tasks = view.tasks.map((task) =>
+    mirrorTaskOf(task, previous?.tasks.find((entry) => entry.id === task.taskId), base.cwd, reported),
+  );
   return {
     version: 2,
     leadId: view.leadSessionId,
@@ -259,6 +287,8 @@ export class EngineOrchestrator {
   private selfResumes = new Map<string, number>();
   /** Leads whose run Watchman is resuming by itself now. */
   private selfResuming = new Set<string>();
+  /** Leads whose local control CLI grant (`WATCHMAN_CONTROL_TOKEN`) is enabled in this process. */
+  private grantedLeads = new Set<string>();
   private readonly hostId: string;
 
   constructor(
@@ -312,6 +342,15 @@ export class EngineOrchestrator {
     // The run just finished: its workers are cleared (the owner's design, step 8), once.
     if (previous && previous.status !== "finished" && next.status === "finished")
       void this.host?.clearWorkers(next).catch((error: unknown) => console.error("Could not clear the run's workers", error));
+    if (
+      previous &&
+      (previous.status === "active" || previous.status === "paused") &&
+      next.status !== "active" &&
+      next.status !== "paused"
+    ) {
+      this.grantedLeads.delete(next.leadId);
+      await this.store.disable(next.leadId).catch(() => undefined);
+    }
     await this.store.save(next).catch((error: unknown) =>
       console.error("Could not save the engine's orchestration run", error),
     );
@@ -363,6 +402,7 @@ export class EngineOrchestrator {
       max_workers: proposal.settings.maxWorkers,
     });
     const cli = await this.store.enable(leadId, checkout);
+    this.grantedLeads.add(leadId);
     let started: { run_id: string; run_token: string; lead_prompt: string };
     try {
       started = await this.engine.approve(
@@ -373,6 +413,7 @@ export class EngineOrchestrator {
         }),
       );
     } catch (error) {
+      this.grantedLeads.delete(leadId);
       await this.store.disable(leadId);
       throw error;
     }
@@ -403,7 +444,7 @@ export class EngineOrchestrator {
     this.follow(leadId, rev);
   }
 
-  /** Resume a paused engine run (the sidebar's Resume). */
+  /** Resume a paused engine run (the sidebar's Resume or `watchman control resume`). */
   async resume(leadId: string, maxWorkers: number) {
     const run = this.run(leadId);
     const link = this.link(leadId);
@@ -411,6 +452,7 @@ export class EngineOrchestrator {
     const lead = this.host?.session(leadId);
     if (!lead) throw new Error("The orchestration lead is unavailable");
     await this.store.enable(leadId, lead.worktreeCwd ?? lead.cwd);
+    this.grantedLeads.add(leadId);
     await this.engine.resume(link.runId, this.hostBody(leadId, link.project, { max_workers: maxWorkers }));
     let { run: view, rev } = await this.engine.run(link.runId, link.project);
     if (view.budgetHold && loadIncodeTokenLimits().maxTokens === 0) {
@@ -480,7 +522,18 @@ export class EngineOrchestrator {
         current = await this.engine.run(link.runId, link.project);
       }
       await this.adopt(current.run, link);
-      await this.store.disable(id);
+      if (current.run.status === "active" || current.run.status === "paused") {
+        const lead = this.host?.session(id);
+        if (lead) {
+          const enabled = await this.store
+            .enable(id, lead.worktreeCwd ?? lead.cwd)
+            .then(() => true, () => false);
+          if (enabled) this.grantedLeads.add(id);
+        }
+      } else {
+        this.grantedLeads.delete(id);
+        await this.store.disable(id);
+      }
       // Whatever the pause asked for (stopping what is left) is still done.
       this.follow(id, current.rev);
       // A run paused only because Watchman was gone resumes by itself once its lead is there (`resumeByItself`).
@@ -538,7 +591,9 @@ export class EngineOrchestrator {
       ),
     };
     this.runs = this.runs.map((entry) => (entry.leadId === leadId ? gone : entry));
+    this.grantedLeads.delete(leadId);
     this.emit();
+    await this.store.disable(leadId).catch(() => undefined);
     await this.store.save(gone).catch(console.error);
   }
 
@@ -699,6 +754,56 @@ export class EngineOrchestrator {
     return task;
   }
 
+  private async startWorkerIntent(
+    run: OrchestrationRun,
+    host: OrchestrationHost,
+    p: Extract<Intent, { kind: "start_worker" }>["payload"],
+  ): Promise<IntentOutcome> {
+    const known = run.tasks.find((task) => task.id === p.task_id);
+    if (!host.choices().some((choice) => choice.harness === p.harness && choice.models.some((model) => model.id === p.model)))
+      throw new Error("The assigned harness/model is no longer available. Review this task before retrying.");
+    const task: OrchestrationTask = {
+      ...(known ?? {
+        id: p.task_id,
+        title: p.task_id,
+        prompt: "",
+        files: p.files,
+        scopes: p.files,
+        dependsOn: [],
+        status: "running",
+        accepted: false,
+        result: "",
+        delivered: true,
+      }),
+      id: p.task_id,
+      sessionId: p.session_id,
+      harness: p.harness as OrchestrationTask["harness"],
+      model: p.model,
+      ...(p.model_settings ? { modelSettings: p.model_settings } : {}),
+      files: p.files,
+      workspacePolicy: p.workspace_policy,
+      workspace: p.retained_workspace ? fromEngineWorkspace(p.retained_workspace) : known?.workspace,
+    };
+    const prepared = await host.createWorker(run, task);
+    logOrchestration(
+      workerLine({
+        runId: run.engine?.runId ?? run.leadId,
+        taskId: p.task_id,
+        sessionId: p.session_id,
+        worker: { harness: p.harness, model: p.model, settings: p.model_settings },
+      }),
+    );
+    // Kept for integration and cleanup: the engine's view has only the path.
+    this.workspaces.set(p.task_id, prepared.workspace);
+    return {
+      ok: true,
+      detail: {
+        workspace: toEngineWorkspace(prepared.workspace),
+        ...(prepared.scratchDir ? { scratch_dir: prepared.scratchDir } : {}),
+      },
+    };
+  }
+
   private async perform(leadId: string, intent: Intent): Promise<IntentOutcome> {
     const host = this.host;
     if (!host) throw new Error("Watchman isn't ready to run agents yet");
@@ -707,52 +812,8 @@ export class EngineOrchestrator {
     if (restoredAt !== undefined && intent.created_ms < restoredAt && intent.kind !== "stop" && intent.kind !== "cleanup")
       return { ok: false, error: "Watchman restarted before it could do this; the run was paused instead." };
     switch (intent.kind) {
-      case "start_worker": {
-        const p = intent.payload;
-        const known = run.tasks.find((task) => task.id === p.task_id);
-        if (!host.choices().some((choice) => choice.harness === p.harness && choice.models.some((model) => model.id === p.model)))
-          throw new Error("The assigned harness/model is no longer available. Review this task before retrying.");
-        const task: OrchestrationTask = {
-          ...(known ?? {
-            id: p.task_id,
-            title: p.task_id,
-            prompt: "",
-            files: p.files,
-            scopes: p.files,
-            dependsOn: [],
-            status: "running",
-            accepted: false,
-            result: "",
-            delivered: true,
-          }),
-          id: p.task_id,
-          sessionId: p.session_id,
-          harness: p.harness as OrchestrationTask["harness"],
-          model: p.model,
-          ...(p.model_settings ? { modelSettings: p.model_settings } : {}),
-          files: p.files,
-          workspacePolicy: p.workspace_policy,
-          workspace: p.retained_workspace ? fromEngineWorkspace(p.retained_workspace) : known?.workspace,
-        };
-        const prepared = await host.createWorker(run, task);
-        logOrchestration(
-          workerLine({
-            runId: run.engine?.runId ?? run.leadId,
-            taskId: p.task_id,
-            sessionId: p.session_id,
-            worker: { harness: p.harness, model: p.model, settings: p.model_settings },
-          }),
-        );
-        // Kept for integration and cleanup: the engine's view has only the path.
-        this.workspaces.set(p.task_id, prepared.workspace);
-        return {
-          ok: true,
-          detail: {
-            workspace: toEngineWorkspace(prepared.workspace),
-            ...(prepared.scratchDir ? { scratch_dir: prepared.scratchDir } : {}),
-          },
-        };
-      }
+      case "start_worker":
+        return this.startWorkerIntent(run, host, intent.payload);
       case "submit": {
         const { session_id, text, dispatch_id } = intent.payload;
         const lead = !dispatch_id && session_id === leadId;
@@ -837,6 +898,57 @@ export class EngineOrchestrator {
     });
   }
 
+  private syncLeadState(run: OrchestrationRun) {
+    const lead = this.host?.session(run.leadId);
+    if (lead && (run.status === "active" || run.status === "paused") && !this.grantedLeads.has(run.leadId)) {
+      this.grantedLeads.add(run.leadId);
+      void this.store.enable(run.leadId, lead.worktreeCwd ?? lead.cwd).catch(() => {
+        this.grantedLeads.delete(run.leadId);
+      });
+    }
+    const turn = this.leadTurns.get(run.leadId);
+    // A turn the user began while the run was active is reported as ended
+    // even if the run has paused since, so the engine never waits on it.
+    if (lead?.busy && !turn && run.status === "active") {
+      this.leadTurns.set(run.leadId, "user");
+      this.report(run.leadId, { fact: "turn_started", session_id: run.leadId });
+    } else if (!lead?.busy && turn === "user") {
+      this.leadTurns.delete(run.leadId);
+      this.report(run.leadId, { fact: "turn_settled", session_id: run.leadId, status: "completed" });
+    }
+    if (run.status === "active") this.selfResumes.delete(run.leadId);
+    if (lead && !lead.busy && resumesByItself(run)) this.resumeByItself(run.leadId, run.maxWorkers);
+  }
+
+  private syncWorkerInputs(run: OrchestrationRun) {
+    for (const task of run.tasks) {
+      if (task.status !== "running") {
+        this.inputs.delete(task.sessionId);
+        continue;
+      }
+      const worker = this.host?.session(task.sessionId);
+      const pending = worker && pendingApprovalForSession(worker);
+      const reported = this.inputs.get(task.sessionId);
+      if (pending && reported !== pending.requestId) {
+        this.inputs.set(task.sessionId, pending.requestId);
+        const detail =
+          pending.kind === "approval" ? (pending.block?.tool?.detail?.trim() ?? pending.block?.text) : undefined;
+        this.report(run.leadId, {
+          fact: "needs_input",
+          session_id: task.sessionId,
+          request_id: pending.requestId,
+          kind: pending.kind,
+          label: pending.label,
+          ...(detail ? { detail } : {}),
+          ...(worker?.pendingQuestion?.questions ? { questions: worker.pendingQuestion.questions } : {}),
+        });
+      } else if (!pending && reported !== undefined) {
+        this.inputs.delete(task.sessionId);
+        this.report(run.leadId, { fact: "input_cleared", session_id: task.sessionId });
+      }
+    }
+  }
+
   /**
    * After every change to the sessions (`App.tsx`): the lead's own turns, and
    * what each running worker is blocked on, as facts.
@@ -844,46 +956,8 @@ export class EngineOrchestrator {
   sync() {
     for (const run of this.runs) {
       if (!run.engine) continue;
-      const lead = this.host?.session(run.leadId);
-      const turn = this.leadTurns.get(run.leadId);
-      // A turn the user began while the run was active is reported as ended
-      // even if the run has paused since, so the engine never waits on it.
-      if (lead?.busy && !turn && run.status === "active") {
-        this.leadTurns.set(run.leadId, "user");
-        this.report(run.leadId, { fact: "turn_started", session_id: run.leadId });
-      } else if (!lead?.busy && turn === "user") {
-        this.leadTurns.delete(run.leadId);
-        this.report(run.leadId, { fact: "turn_settled", session_id: run.leadId, status: "completed" });
-      }
-      if (run.status === "active") this.selfResumes.delete(run.leadId);
-      if (lead && !lead.busy && resumesByItself(run)) this.resumeByItself(run.leadId, run.maxWorkers);
-      if (run.status !== "active") continue;
-      for (const task of run.tasks) {
-        if (task.status !== "running") {
-          this.inputs.delete(task.sessionId);
-          continue;
-        }
-        const worker = this.host?.session(task.sessionId);
-        const pending = worker && pendingApprovalForSession(worker);
-        const reported = this.inputs.get(task.sessionId);
-        if (pending && reported !== pending.requestId) {
-          this.inputs.set(task.sessionId, pending.requestId);
-          const detail =
-            pending.kind === "approval" ? (pending.block?.tool?.detail?.trim() ?? pending.block?.text) : undefined;
-          this.report(run.leadId, {
-            fact: "needs_input",
-            session_id: task.sessionId,
-            request_id: pending.requestId,
-            kind: pending.kind,
-            label: pending.label,
-            ...(detail ? { detail } : {}),
-            ...(worker?.pendingQuestion?.questions ? { questions: worker.pendingQuestion.questions } : {}),
-          });
-        } else if (!pending && reported !== undefined) {
-          this.inputs.delete(task.sessionId);
-          this.report(run.leadId, { fact: "input_cleared", session_id: task.sessionId });
-        }
-      }
+      this.syncLeadState(run);
+      if (run.status === "active") this.syncWorkerInputs(run);
     }
   }
 
@@ -918,6 +992,16 @@ export class EngineOrchestrator {
 
   /** One action of the lead's control CLI (`control.rs` → `App.tsx`). */
   async handle(leadId: string, requestId: string, action: string, input: Record<string, unknown>) {
+    if (action === "resume") {
+      const unknown = Object.keys(input)[0];
+      if (unknown !== undefined) throw new Error(`Unknown resume field: ${unknown}`);
+      const current = this.run(leadId);
+      if (!current) throw new Error("No orchestration run for this session");
+      if (current.status === "active") return { resumed: false, status: "active" };
+      if (current.status !== "paused") throw new Error(`Cannot resume a ${current.status} orchestration run`);
+      await this.resume(leadId, current.maxWorkers);
+      return { resumed: true, status: this.run(leadId)?.status ?? "active" };
+    }
     const link = this.link(leadId);
     const answer = await this.store.action(link.runId, {
       cwd: link.project,
@@ -972,6 +1056,7 @@ export class EngineOrchestrator {
     await this.adopt(run, link);
     // The stops and cleanups the engine asked for are still done.
     this.follow(leadId, rev);
+    this.grantedLeads.delete(leadId);
     await this.store.disable(leadId);
   }
 

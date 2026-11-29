@@ -158,299 +158,520 @@ export type HistorySessionActionsInput = {
   whatsNewVersionRef: { readonly current: unknown };
 };
 
-export function useHistorySessionActions(input: HistorySessionActionsInput) {
-  const {
-    sessionsRef,
-    setSessions,
-    history,
-    setHistory,
-    setStoredLinkedSessions,
-    tabsRef,
-    setTabs,
-    activeTabIdRef,
-    activateTab,
-    setComposerFocused,
-    dirtyFilesRef,
-    setDirtyFiles,
-    removingSessionIds,
-    switchingWorktrees,
-    deleteConfirmationPending,
-    setSessionDeleteDialog,
-    pendingPersist,
-    lastPersisted,
-    loadedSessionCache,
-    sessionLoads,
-    invalidateLoadedSession,
-    stopSessionForRemoval,
-    onRemoveWorktree,
-    onCheckWorktreeRemoval,
-    refreshHistory,
-    tabCloseScope,
-    sidebarCwd,
-    setLinkedWorkItemPanels,
-    projectTerminalFocusedRef,
-    searchViewOpenRef,
-    inboxViewOpenRef,
-    notesViewOpenRef,
-    automationsViewOpenRef,
-    memoryViewOpenRef,
-    networkViewOpenRef,
-    chatViewOpenRef,
-    designViewOpenRef,
-    spaceViewOpenRef,
-    settingsOpenRef,
-    filePickerOpenRef,
-    whatsNewVersionRef,
-  } = input;
+type RemoverWorkspace = Parameters<typeof createSessionRemover>[0]["workspace"];
+type WorkspaceChange = Parameters<RemoverWorkspace["apply"]>[0];
 
-  const onRemoveHistorySession = useCallback(
-    async (
-      sessionId: string,
-      mode: "archive" | "delete",
-      skipDeleteConfirm = false,
-    ): Promise<boolean> => {
-      if (
-        removingSessionIds.current.has(sessionId) ||
-        switchingWorktrees.current.has(sessionId) ||
-        deleteConfirmationPending.current
-      )
-        return false;
-      const open = sessionsRef.current.find(
-        (session) => session.id === sessionId,
-      );
-      const summary = history.find((entry) => entry.id === sessionId);
-      const seed = open ?? summary;
-      const label = seed
-        ? sessionDisplayTitle(seed.title, seed.harness)
-        : "this session";
-      removingSessionIds.current.add(sessionId);
-      let deleteWorktreePath: string | undefined;
-      if (mode === "delete" && !skipDeleteConfirm) {
-        deleteConfirmationPending.current = true;
-        let unusedWorktree: string | undefined;
-        if (seed?.worktreeCwd) {
-          try {
-            const { worktrees } = await listWorktrees(seed.cwd);
-            const tree = worktrees.find(
-              (entry) => pathKey(entry.path) === pathKey(seed.worktreeCwd!),
-            );
-            if (
-              tree &&
-              !tree.isMain &&
-              !tree.locked &&
-              tree.branch &&
-              worktreeSessionIds(tree, sessionsRef.current).every(
-                (id) => id === sessionId,
-              )
-            )
-              unusedWorktree = tree.path;
-          } catch {
-            // A failed lookup must never offer filesystem cleanup.
-          }
-        }
-        if (!unusedWorktree) {
-          deleteConfirmationPending.current = false;
-        } else {
-          const choice = await new Promise<SessionDeleteChoice>((resolve) => {
-            setSessionDeleteDialog({ title: label, unusedWorktree, resolve });
-          });
-          deleteConfirmationPending.current = false;
-          if (!choice.confirmed) {
-            removingSessionIds.current.delete(sessionId);
-            return false;
-          }
-          if (choice.deleteWorktree) deleteWorktreePath = unusedWorktree;
-        }
-      }
-      invalidateLoadedSession(sessionId);
-      pendingPersist.current.delete(sessionId);
-      try {
-        const remover = createSessionRemover({
-          mode,
-          scope: tabCloseScope,
-          replacement: {
-            harness: seed?.harness ?? "cursor",
-            cwd: seed?.cwd ?? sidebarCwd,
-            model: seed?.model,
-            runtimeMode: seed?.runtimeMode,
-            modelSettings: open?.modelSettings,
-          },
-          workspace: {
-            snapshot: () => ({
-              tabs: tabsRef.current,
-              sessions: sessionsRef.current,
-              activeTabId: activeTabIdRef.current,
-              dirtyFiles: dirtyFilesRef.current,
-            }),
-            apply: (change) => {
-              if (change.type === "stopped") {
-                const next = sessionsRef.current.map((session) =>
-                  session.id === sessionId ? change.session : session,
-                );
-                sessionsRef.current = next;
-                setSessions(next);
-                return;
-              }
+async function findUnusedWorktreePath(
+  seed: Session | SessionSummary | undefined,
+  sessions: Session[],
+  sessionId: string,
+): Promise<string | undefined> {
+  if (!seed?.worktreeCwd) return undefined;
+  try {
+    const { worktrees } = await listWorktrees(seed.cwd);
+    const tree = worktrees.find(
+      (entry) => pathKey(entry.path) === pathKey(seed.worktreeCwd!),
+    );
+    if (
+      tree &&
+      !tree.isMain &&
+      !tree.locked &&
+      tree.branch &&
+      worktreeSessionIds(tree, sessions).every((id) => id === sessionId)
+    ) {
+      return tree.path;
+    }
+  } catch {
+    // A failed lookup must never offer filesystem cleanup.
+  }
+  return undefined;
+}
 
-              if (change.type === "orchestrationReleased") {
-                const released = sessionsRef.current.map((session) =>
-                  releaseOrchestrationWorker(session, change.leadId),
-                );
-                sessionsRef.current = released;
-                setSessions(released);
-                for (const [id, cached] of loadedSessionCache.current) {
-                  if (
-                    releaseOrchestrationWorker(cached, change.leadId) !== cached
-                  )
-                    invalidateLoadedSession(id);
-                }
-                // Pending reads may still carry the deleted lead's ownership.
-                for (const id of sessionLoads.current.keys()) {
-                  invalidateLoadedSession(id);
-                }
-                for (const [id, pending] of pendingPersist.current) {
-                  pendingPersist.current.set(
-                    id,
-                    releaseOrchestrationWorker(pending, change.leadId),
-                  );
-                }
-                const releaseSummary = (entry: SessionSummary) =>
-                  entry.orchestrationLeadId === change.leadId
-                    ? { ...entry, orchestrationLeadId: undefined }
-                    : entry;
-                setHistory((current) => current.map(releaseSummary));
-                setStoredLinkedSessions((current) =>
-                  current.map(releaseSummary),
-                );
-                return;
-              }
-
-              const { removal } = change;
-              lastPersisted.current.delete(sessionId);
-              pendingPersist.current.delete(sessionId);
-              const closingFiles = filesInWorkspaceTabs(removal.closedTabs);
-              setDirtyFiles((current) => {
-                const next = new Set(current);
-                for (const file of closingFiles) next.delete(file.id);
-                return next;
-              });
-              sessionsRef.current = removal.sessions;
-              tabsRef.current = removal.tabs;
-              setSessions(removal.sessions);
-              setTabs(removal.tabs);
-              if (removal.activeTabId !== activeTabIdRef.current) {
-                activateTab(removal.activeTabId);
-              }
-              const activeTab = removal.tabs.find(
-                (tab) => tab.id === removal.activeTabId,
-              );
-              setComposerFocused(
-                removal.sessions.some(
-                  (session) => session.id === activeTab?.focusedId,
-                ),
-              );
-              if (change.mode === "archive") {
-                if (change.session && shouldPersistSession(change.session)) {
-                  rememberLoadedSession(
-                    loadedSessionCache.current,
-                    change.session,
-                  );
-                }
-                const archived =
-                  change.savedSummary ??
-                  summary ??
-                  (change.session && summaryFromSession(change.session));
-                if (archived) {
-                  setHistory((current) =>
-                    mergeHistorySummary(current, {
-                      ...archived,
-                      archived: true,
-                    }),
-                  );
-                }
-              } else {
-                setHistory((current) =>
-                  current.filter((entry) => entry.id !== sessionId),
-                );
-                void refreshHistory(sidebarCwd);
-              }
-            },
-          },
-          confirm: async (closedTabs, removalMode) => {
-            const files = filesInWorkspaceTabs(closedTabs);
-            const unsaved = files.some(
-              (file) =>
-                isFilesystemTab(file) && dirtyFilesRef.current.has(file.id),
-            );
-            if (
-              unsaved &&
-              !(await confirmDiscardUnsaved(
-                `${removalMode === "archive" ? "Archive" : "Delete"} this conversation with unsaved files?`,
-              ))
-            )
-              return false;
-            const terminals = files.filter((file) => file.terminal);
-            return (
-              terminals.length === 0 || (await confirmCloseTerminals(terminals))
-            );
-          },
-          stop: stopSessionForRemoval,
-        });
-        const removed = await remover.remove(sessionId);
-        if (removed && deleteWorktreePath && seed) {
-          try {
-            await onRemoveWorktree(seed.cwd, deleteWorktreePath, false);
-          } catch (error) {
-            void message(
-              `The session was deleted. Its worktree was kept.\n\n${String(error)}\n\nYou can manage it in Settings → Worktrees.`,
-              { title: "Watchman", kind: "warning" },
-            );
-          }
-        }
-        return removed;
-      } catch (error) {
-        const detail = error instanceof Error ? error.message : String(error);
-        void message(`Could not ${mode} this conversation.\n\n${detail}`, {
-          title: "Watchman",
-          kind: "error",
-        });
-        return false;
-      } finally {
-        removingSessionIds.current.delete(sessionId);
-      }
-    },
-    [
-      activateTab,
-      history,
-      invalidateLoadedSession,
-      refreshHistory,
-      sidebarCwd,
-      stopSessionForRemoval,
-      tabCloseScope,
-      onRemoveWorktree,
-    ],
+async function promptDeleteWorktreeIfUnused(
+  input: HistorySessionActionsInput,
+  seed: Session | SessionSummary | undefined,
+  sessionId: string,
+  label: string,
+): Promise<{ cancelled: boolean; deleteWorktreePath?: string }> {
+  input.deleteConfirmationPending.current = true;
+  const unusedWorktree = await findUnusedWorktreePath(
+    seed,
+    input.sessionsRef.current,
+    sessionId,
   );
+  if (!unusedWorktree) {
+    input.deleteConfirmationPending.current = false;
+    return { cancelled: false };
+  }
+  const choice = await new Promise<SessionDeleteChoice>((resolve) => {
+    input.setSessionDeleteDialog({ title: label, unusedWorktree, resolve });
+  });
+  input.deleteConfirmationPending.current = false;
+  if (!choice.confirmed) return { cancelled: true };
+  return {
+    cancelled: false,
+    deleteWorktreePath: choice.deleteWorktree ? unusedWorktree : undefined,
+  };
+}
 
+function applyOrchestrationReleased(
+  input: HistorySessionActionsInput,
+  leadId: string,
+): void {
+  const released = input.sessionsRef.current.map((session) =>
+    releaseOrchestrationWorker(session, leadId),
+  );
+  input.sessionsRef.current = released;
+  input.setSessions(released);
+  for (const [id, cached] of input.loadedSessionCache.current) {
+    if (releaseOrchestrationWorker(cached, leadId) !== cached) {
+      input.invalidateLoadedSession(id);
+    }
+  }
+  for (const id of input.sessionLoads.current.keys()) {
+    input.invalidateLoadedSession(id);
+  }
+  for (const [id, pending] of input.pendingPersist.current) {
+    input.pendingPersist.current.set(id, releaseOrchestrationWorker(pending, leadId));
+  }
+  const releaseSummary = (entry: SessionSummary) =>
+    entry.orchestrationLeadId === leadId
+      ? { ...entry, orchestrationLeadId: undefined }
+      : entry;
+  input.setHistory((current) => current.map(releaseSummary));
+  input.setStoredLinkedSessions((current) => current.map(releaseSummary));
+}
+
+function applySessionRemovedChange(
+  input: HistorySessionActionsInput,
+  sessionId: string,
+  summary: SessionSummary | undefined,
+  change: Extract<WorkspaceChange, { type: "removed" }>,
+): void {
+  const { removal } = change;
+  input.lastPersisted.current.delete(sessionId);
+  input.pendingPersist.current.delete(sessionId);
+  const closingFiles = filesInWorkspaceTabs(removal.closedTabs);
+  input.setDirtyFiles((current) => {
+    const next = new Set(current);
+    for (const file of closingFiles) next.delete(file.id);
+    return next;
+  });
+  input.sessionsRef.current = removal.sessions;
+  input.tabsRef.current = removal.tabs;
+  input.setSessions(removal.sessions);
+  input.setTabs(removal.tabs);
+  if (removal.activeTabId !== input.activeTabIdRef.current) {
+    input.activateTab(removal.activeTabId);
+  }
+  const activeTab = removal.tabs.find((tab) => tab.id === removal.activeTabId);
+  input.setComposerFocused(
+    removal.sessions.some((session) => session.id === activeTab?.focusedId),
+  );
+  if (change.mode === "archive") {
+    if (change.session && shouldPersistSession(change.session)) {
+      rememberLoadedSession(input.loadedSessionCache.current, change.session);
+    }
+    const archived =
+      change.savedSummary ??
+      summary ??
+      (change.session && summaryFromSession(change.session));
+    if (archived) {
+      input.setHistory((current) =>
+        mergeHistorySummary(current, { ...archived, archived: true }),
+      );
+    }
+  } else {
+    input.setHistory((current) => current.filter((entry) => entry.id !== sessionId));
+    void input.refreshHistory(input.sidebarCwd);
+  }
+}
+
+function applyRemoverWorkspaceChange(
+  input: HistorySessionActionsInput,
+  sessionId: string,
+  summary: SessionSummary | undefined,
+  change: WorkspaceChange,
+): void {
+  if (change.type === "stopped") {
+    const next = input.sessionsRef.current.map((session) =>
+      session.id === sessionId ? change.session : session,
+    );
+    input.sessionsRef.current = next;
+    input.setSessions(next);
+    return;
+  }
+  if (change.type === "orchestrationReleased") {
+    applyOrchestrationReleased(input, change.leadId);
+    return;
+  }
+  applySessionRemovedChange(input, sessionId, summary, change);
+}
+
+async function confirmRemoveClosedTabs(
+  dirtyFilesRef: MutableRefObject<Set<string>>,
+  closedTabs: WorkspaceTab[],
+  removalMode: "archive" | "delete",
+): Promise<boolean> {
+  const files = filesInWorkspaceTabs(closedTabs);
+  const unsaved = files.some(
+    (file) => isFilesystemTab(file) && dirtyFilesRef.current.has(file.id),
+  );
+  if (
+    unsaved &&
+    !(await confirmDiscardUnsaved(
+      `${removalMode === "archive" ? "Archive" : "Delete"} this conversation with unsaved files?`,
+    ))
+  ) {
+    return false;
+  }
+  const terminals = files.filter((file) => file.terminal);
+  return terminals.length === 0 || (await confirmCloseTerminals(terminals));
+}
+
+async function executeRemoveHistorySession(
+  input: HistorySessionActionsInput,
+  sessionId: string,
+  mode: "archive" | "delete",
+  skipDeleteConfirm: boolean,
+): Promise<boolean> {
+  if (
+    input.removingSessionIds.current.has(sessionId) ||
+    input.switchingWorktrees.current.has(sessionId) ||
+    input.deleteConfirmationPending.current
+  ) {
+    return false;
+  }
+  const open = input.sessionsRef.current.find((session) => session.id === sessionId);
+  const summary = input.history.find((entry) => entry.id === sessionId);
+  const seed = open ?? summary;
+  const label = seed ? sessionDisplayTitle(seed.title, seed.harness) : "this session";
+  input.removingSessionIds.current.add(sessionId);
+  let deleteWorktreePath: string | undefined;
+  if (mode === "delete" && !skipDeleteConfirm) {
+    const decision = await promptDeleteWorktreeIfUnused(input, seed, sessionId, label);
+    if (decision.cancelled) {
+      input.removingSessionIds.current.delete(sessionId);
+      return false;
+    }
+    deleteWorktreePath = decision.deleteWorktreePath;
+  }
+  input.invalidateLoadedSession(sessionId);
+  input.pendingPersist.current.delete(sessionId);
+  try {
+    const remover = createSessionRemover({
+      mode,
+      scope: input.tabCloseScope,
+      replacement: {
+        harness: seed?.harness ?? "cursor",
+        cwd: seed?.cwd ?? input.sidebarCwd,
+        model: seed?.model,
+        runtimeMode: seed?.runtimeMode,
+        modelSettings: open?.modelSettings,
+      },
+      workspace: {
+        snapshot: () => ({
+          tabs: input.tabsRef.current,
+          sessions: input.sessionsRef.current,
+          activeTabId: input.activeTabIdRef.current,
+          dirtyFiles: input.dirtyFilesRef.current,
+        }),
+        apply: (change) => applyRemoverWorkspaceChange(input, sessionId, summary, change),
+      },
+      confirm: (closedTabs, removalMode) =>
+        confirmRemoveClosedTabs(input.dirtyFilesRef, closedTabs, removalMode),
+      stop: input.stopSessionForRemoval,
+    });
+    const removed = await remover.remove(sessionId);
+    if (removed && deleteWorktreePath && seed) {
+      await input.onRemoveWorktree(seed.cwd, deleteWorktreePath, false).catch((error) => {
+        void message(
+          `The session was deleted. Its worktree was kept.\n\n${String(error)}\n\nYou can manage it in Settings → Worktrees.`,
+          { title: "Watchman", kind: "warning" },
+        );
+      });
+    }
+    return removed;
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    void message(`Could not ${mode} this conversation.\n\n${detail}`, {
+      title: "Watchman",
+      kind: "error",
+    });
+    return false;
+  } finally {
+    input.removingSessionIds.current.delete(sessionId);
+  }
+}
+
+function isAnySurfaceOpen(input: HistorySessionActionsInput): boolean {
+  return Boolean(
+    input.searchViewOpenRef.current ||
+      input.inboxViewOpenRef.current ||
+      input.notesViewOpenRef.current ||
+      input.automationsViewOpenRef.current ||
+      input.memoryViewOpenRef.current ||
+      input.networkViewOpenRef.current ||
+      input.chatViewOpenRef.current ||
+      Boolean(input.designViewOpenRef?.current) ||
+      input.spaceViewOpenRef.current ||
+      input.settingsOpenRef.current ||
+      input.filePickerOpenRef.current ||
+      input.whatsNewVersionRef.current,
+  );
+}
+
+function writeLinkedWorkItemToState(
+  input: HistorySessionActionsInput,
+  sessionId: string,
+  nextItem: LinkedWorkItem | undefined,
+  matchExpected?: LinkedWorkItem | undefined,
+  checkMatch = false,
+): void {
+  const matches = (currentItem: LinkedWorkItem | undefined) =>
+    !checkMatch || currentItem === matchExpected;
+  const nextSessions = input.sessionsRef.current.map((session) =>
+    session.id === sessionId && matches(session.linkedWorkItem)
+      ? { ...session, linkedWorkItem: nextItem }
+      : session,
+  );
+  input.sessionsRef.current = nextSessions;
+  input.setSessions(nextSessions);
+  input.setHistory((current) =>
+    current.map((session) =>
+      session.id === sessionId && matches(session.linkedWorkItem)
+        ? { ...session, linkedWorkItem: nextItem }
+        : session,
+    ),
+  );
+  input.setStoredLinkedSessions((current) =>
+    nextItem
+      ? current.map((session) =>
+          session.id === sessionId ? { ...session, linkedWorkItem: nextItem } : session,
+        )
+      : current.filter((session) => session.id !== sessionId),
+  );
+}
+
+function updateSessionLinkedWorkItem(
+  input: HistorySessionActionsInput,
+  sessionId: string,
+  linkedWorkItem: LinkedWorkItem | undefined,
+): void {
+  const previousLinkedWorkItem =
+    input.sessionsRef.current.find((session) => session.id === sessionId)?.linkedWorkItem ??
+    input.history.find((session) => session.id === sessionId)?.linkedWorkItem;
+  input.invalidateLoadedSession(sessionId);
+  input.loadedSessionCache.current.delete(sessionId);
+  writeLinkedWorkItemToState(input, sessionId, linkedWorkItem);
+  input.setLinkedWorkItemPanels((current) => {
+    if (!current.has(sessionId)) return current;
+    const next = new Map(current);
+    next.delete(sessionId);
+    return next;
+  });
+
+  void setSessionLinkedWorkItem(sessionId, linkedWorkItem).catch((error) => {
+    writeLinkedWorkItemToState(
+      input,
+      sessionId,
+      previousLinkedWorkItem,
+      linkedWorkItem,
+      true,
+    );
+    void input.refreshHistory(input.sidebarCwd);
+    void message(
+      `Could not update this conversation's GitHub link.\n\n${String(error)}`,
+      { title: "Watchman", kind: "error" },
+    );
+  });
+}
+
+async function inspectSessionForClose(
+  input: HistorySessionActionsInput,
+  sessionId: string,
+): Promise<Inspection> {
+  const open = input.sessionsRef.current.find((session) => session.id === sessionId);
+  const summary = input.history.find((entry) => entry.id === sessionId);
+  if (!open && !summary) {
+    return { kind: "blocked", reason: "This chat is no longer in the list." };
+  }
+  if (
+    input.removingSessionIds.current.has(sessionId) ||
+    input.switchingWorktrees.current.has(sessionId)
+  ) {
+    return { kind: "blocked", reason: "This chat is being changed right now." };
+  }
+  const cold = isCold({
+    busy: !!open?.busy || !!open?.pendingSwitch,
+    needsApproval: !!open && sessionNeedsInput(open),
+    queued: !!open?.queuedMessages?.length,
+    updatedAt: summary?.updatedAt,
+    now: Date.now(),
+  });
+  if (!cold) {
+    return {
+      kind: "blocked",
+      reason:
+        "This chat is not cold: it was active within the last hour, or something is running or waiting in it.",
+    };
+  }
+  const full = open ?? (await readSession(sessionId).catch(() => null));
+  if (!full) return { kind: "blocked", reason: "This chat could not be read." };
+  if (isWebClient() && full.worktreeCwd && !full.worktreeRemoved) {
+    return {
+      kind: "blocked",
+      reason: "A chat with a worktree is removed from the desktop app.",
+    };
+  }
+  const whole = await withAllBlocks(full);
+  if (!whole) return { kind: "blocked", reason: "The whole chat could not be loaded." };
+  const saved = await sessionSavedState(whole);
+  if (!saved.saved) return { kind: "blocked", reason: saved.reason };
+  return {
+    kind: "ready",
+    saved,
+    removal: removalCounts(whole),
+    target: {
+      cwd: whole.cwd,
+      worktreeCwd: whole.worktreeCwd,
+      worktreeRemoved: whole.worktreeRemoved,
+    },
+  };
+}
+
+async function executeCloseHistorySession(params: {
+  input: HistorySessionActionsInput;
+  closingSessions: MutableRefObject<Set<string>>;
+  setCloseStages: Dispatch<SetStateAction<ReadonlyMap<string, CloseStage>>>;
+  inspectForClose: (sessionId: string) => Promise<Inspection>;
+  onRemoveHistorySession: (
+    sessionId: string,
+    mode: "archive" | "delete",
+    skipDeleteConfirm?: boolean,
+  ) => Promise<boolean>;
+  sessionId: string;
+}): Promise<boolean> {
+  const { input, closingSessions, setCloseStages, inspectForClose, onRemoveHistorySession, sessionId } = params;
+  if (
+    closingSessions.current.has(sessionId) ||
+    input.removingSessionIds.current.has(sessionId) ||
+    input.switchingWorktrees.current.has(sessionId) ||
+    input.deleteConfirmationPending.current
+  ) {
+    return false;
+  }
+  const open = input.sessionsRef.current.find((session) => session.id === sessionId);
+  const seed = open ?? input.history.find((entry) => entry.id === sessionId);
+  if (!seed) return false;
+  const title = sessionDisplayTitle(seed.title, seed.harness);
+  closingSessions.current.add(sessionId);
+  try {
+    const outcome = await closeSession(
+      {
+        id: sessionId,
+        title,
+        cwd: seed.cwd,
+        worktreeCwd: seed.worktreeCwd,
+        worktreeRemoved: seed.worktreeRemoved,
+      },
+      {
+        openSessions: () => input.sessionsRef.current,
+        confirm: (confirmation) => {
+          input.deleteConfirmationPending.current = true;
+          return new Promise<boolean>((resolve) => {
+            input.setSessionDeleteDialog({
+              title,
+              close: confirmation,
+              resolve: (choice) => {
+                input.deleteConfirmationPending.current = false;
+                resolve(choice.confirmed);
+              },
+            });
+          });
+        },
+        inspect: inspectForClose,
+        stage: (stage) => setCloseStages((current) => new Map(current).set(sessionId, stage)),
+        worktrees: {
+          list: listWorktrees,
+          review: reviewWorktreeMerge,
+          merge: mergeWorktree,
+          checkRemoval: (project, path) => input.onCheckWorktreeRemoval(project, path, false),
+          remove: (project, path) => input.onRemoveWorktree(project, path, false, true),
+        },
+        removeSession: (id) => onRemoveHistorySession(id, "delete", true),
+      },
+    );
+    if (outcome.kind === "blocked") {
+      reportError(closeNoticeKey(sessionId), "Could not remove this chat", {
+        say: "This chat was not removed. Read why below, fix it, then try again.",
+        details: outcome.reason,
+      });
+    } else {
+      clearError(closeNoticeKey(sessionId));
+    }
+    return outcome.kind === "closed";
+  } catch (error) {
+    reportError(closeNoticeKey(sessionId), "Could not remove this chat", {
+      say: "This chat was not removed. Try again in a moment.",
+      details: reasonText(error),
+    });
+    return false;
+  } finally {
+    closingSessions.current.delete(sessionId);
+    setCloseStages((current) => {
+      if (!current.has(sessionId)) return current;
+      const next = new Map(current);
+      next.delete(sessionId);
+      return next;
+    });
+  }
+}
+
+async function pinHistorySessionInStore(
+  sessionsRef: MutableRefObject<Session[]>,
+  setHistory: Dispatch<SetStateAction<SessionSummary[]>>,
+  sessionId: string,
+  pinned: boolean,
+): Promise<void> {
+  const open = sessionsRef.current.find((session) => session.id === sessionId);
+  if (open && shouldPersistSession(open)) {
+    await upsertSession(open).catch(() => undefined);
+  }
+  await setSessionPinned(sessionId, pinned).catch(() => undefined);
+  setHistory((current) => {
+    const existing = current.find((entry) => entry.id === sessionId);
+    if (existing) return mergeProjectHistorySummary(current, { ...existing, pinned });
+    if (!open) return current;
+    return mergeProjectHistorySummary(current, { ...summaryFromSession(open), pinned });
+  });
+}
+
+function useArchiveAndPinActions(
+  input: HistorySessionActionsInput,
+  onRemoveHistorySession: (
+    sessionId: string,
+    mode: "archive" | "delete",
+    skipDeleteConfirm?: boolean,
+  ) => Promise<boolean>,
+) {
   const onArchiveHistorySession = useCallback(
     async (sessionId: string, archived: boolean) => {
       if (archived) return onRemoveHistorySession(sessionId, "archive");
-      if (removingSessionIds.current.has(sessionId)) return false;
+      if (input.removingSessionIds.current.has(sessionId)) return false;
       try {
         await setSessionArchived(sessionId, false);
-        setHistory((current) =>
+        input.setHistory((current) =>
           current.map((entry) =>
             entry.id === sessionId ? { ...entry, archived: false } : entry,
           ),
         );
         return true;
       } catch (error) {
-        void message(
-          `Could not unarchive this conversation.\n\n${String(error)}`,
-          {
-            title: "Watchman",
-            kind: "error",
-          },
-        );
+        void message(`Could not unarchive this conversation.\n\n${String(error)}`, {
+          title: "Watchman",
+          kind: "error",
+        });
         return false;
       }
     },
@@ -462,131 +683,22 @@ export function useHistorySessionActions(input: HistorySessionActionsInput) {
       archiveFocusedSession(
         event,
         {
-          activeTabId: activeTabIdRef.current,
-          tabs: tabsRef.current,
-          sessions: sessionsRef.current,
-          projectTerminalFocused: projectTerminalFocusedRef.current,
-          surfaceOpen: Boolean(
-            searchViewOpenRef.current ||
-            inboxViewOpenRef.current ||
-            notesViewOpenRef.current ||
-            automationsViewOpenRef.current ||
-            memoryViewOpenRef.current ||
-            networkViewOpenRef.current ||
-            chatViewOpenRef.current ||
-            Boolean(designViewOpenRef?.current) ||
-            spaceViewOpenRef.current ||
-            settingsOpenRef.current ||
-            filePickerOpenRef.current ||
-            whatsNewVersionRef.current,
-          ),
+          activeTabId: input.activeTabIdRef.current,
+          tabs: input.tabsRef.current,
+          sessions: input.sessionsRef.current,
+          projectTerminalFocused: input.projectTerminalFocusedRef.current,
+          surfaceOpen: isAnySurfaceOpen(input),
         },
-        (sessionId) => {
-          void onArchiveHistorySession(sessionId, true);
-        },
+        (sessionId) => void onArchiveHistorySession(sessionId, true),
       );
     },
     [onArchiveHistorySession],
   );
 
   const onPinHistorySession = useCallback(
-    async (sessionId: string, pinned: boolean) => {
-      const open = sessionsRef.current.find(
-        (session) => session.id === sessionId,
-      );
-      if (open && shouldPersistSession(open)) {
-        await upsertSession(open).catch(() => undefined);
-      }
-      await setSessionPinned(sessionId, pinned).catch(() => undefined);
-      setHistory((current) => {
-        const existing = current.find((entry) => entry.id === sessionId);
-        if (existing) {
-          return mergeProjectHistorySummary(current, { ...existing, pinned });
-        }
-        if (!open) return current;
-        return mergeProjectHistorySummary(current, {
-          ...summaryFromSession(open),
-          pinned,
-        });
-      });
-    },
+    (sessionId: string, pinned: boolean) =>
+      pinHistorySessionInStore(input.sessionsRef, input.setHistory, sessionId, pinned),
     [],
-  );
-
-  const onSetHistorySessionLinkedWorkItem = useCallback(
-    (sessionId: string, linkedWorkItem: LinkedWorkItem | undefined) => {
-      const previousLinkedWorkItem =
-        sessionsRef.current.find((session) => session.id === sessionId)
-          ?.linkedWorkItem ??
-        history.find((session) => session.id === sessionId)?.linkedWorkItem;
-      invalidateLoadedSession(sessionId);
-      loadedSessionCache.current.delete(sessionId);
-
-      const nextSessions = sessionsRef.current.map((session) =>
-        session.id === sessionId ? { ...session, linkedWorkItem } : session,
-      );
-      sessionsRef.current = nextSessions;
-      setSessions(nextSessions);
-      setHistory((current) =>
-        current.map((session) =>
-          session.id === sessionId ? { ...session, linkedWorkItem } : session,
-        ),
-      );
-      setStoredLinkedSessions((current) =>
-        linkedWorkItem
-          ? current.map((session) =>
-              session.id === sessionId
-                ? { ...session, linkedWorkItem }
-                : session,
-            )
-          : current.filter((session) => session.id !== sessionId),
-      );
-      setLinkedWorkItemPanels((current) => {
-        if (!current.has(sessionId)) return current;
-        const next = new Map(current);
-        next.delete(sessionId);
-        return next;
-      });
-
-      void setSessionLinkedWorkItem(sessionId, linkedWorkItem).catch(
-        (error) => {
-          const rolledBackSessions = sessionsRef.current.map((session) =>
-            session.id === sessionId &&
-            session.linkedWorkItem === linkedWorkItem
-              ? { ...session, linkedWorkItem: previousLinkedWorkItem }
-              : session,
-          );
-          sessionsRef.current = rolledBackSessions;
-          setSessions(rolledBackSessions);
-          setHistory((current) =>
-            current.map((session) =>
-              session.id === sessionId &&
-              session.linkedWorkItem === linkedWorkItem
-                ? { ...session, linkedWorkItem: previousLinkedWorkItem }
-                : session,
-            ),
-          );
-          setStoredLinkedSessions((current) =>
-            previousLinkedWorkItem
-              ? current.map((session) =>
-                  session.id === sessionId
-                    ? {
-                        ...session,
-                        linkedWorkItem: previousLinkedWorkItem,
-                      }
-                    : session,
-                )
-              : current.filter((session) => session.id !== sessionId),
-          );
-          void refreshHistory(sidebarCwd);
-          void message(
-            `Could not update this conversation's GitHub link.\n\n${String(error)}`,
-            { title: "Watchman", kind: "error" },
-          );
-        },
-      );
-    },
-    [history, invalidateLoadedSession, refreshHistory, sidebarCwd],
   );
 
   const onArchiveHistorySessions = useCallback(
@@ -600,19 +712,33 @@ export function useHistorySessionActions(input: HistorySessionActionsInput) {
 
   const onPinHistorySessions = useCallback(
     async (sessionIds: readonly string[], pinned: boolean) => {
-      await Promise.all(
-        sessionIds.map((sessionId) => onPinHistorySession(sessionId, pinned)),
-      );
+      await Promise.all(sessionIds.map((id) => onPinHistorySession(id, pinned)));
     },
     [onPinHistorySession],
   );
 
+  return {
+    onArchiveHistorySession,
+    onArchiveFocusedSession,
+    onPinHistorySession,
+    onArchiveHistorySessions,
+    onPinHistorySessions,
+  };
+}
+
+function useDeleteAndTitleTabActions(
+  input: HistorySessionActionsInput,
+  onRemoveHistorySession: (
+    sessionId: string,
+    mode: "archive" | "delete",
+    skipDeleteConfirm?: boolean,
+  ) => Promise<boolean>,
+  onArchiveHistorySessions: (sessionIds: readonly string[], archived: boolean) => Promise<void>,
+) {
   const onDeleteWorktreeSessions = useCallback(
     async (sessionIds: readonly string[]): Promise<boolean> => {
       for (const sessionId of sessionIds) {
-        if (!(await onRemoveHistorySession(sessionId, "delete", true))) {
-          return false;
-        }
+        if (!(await onRemoveHistorySession(sessionId, "delete", true))) return false;
       }
       return true;
     },
@@ -624,142 +750,6 @@ export function useHistorySessionActions(input: HistorySessionActionsInput) {
     [onRemoveHistorySession],
   );
 
-  // THE CARD'S X (`closeSession.ts`): removes the chat from Watchman through the
-  // same removal as Delete, never touching memory; its worktree is merged and
-  // cleared first, or nothing is closed and the reason is shown.
-  const closingSessions = useRef(new Set<string>());
-  // The chat as the X sees it: cold (`isCold`) and saved in memory
-  // (`savedState.ts`), with what leaves Watchman counted from the chat. Read-only.
-  const inspectForClose = useCallback(
-    async (sessionId: string): Promise<Inspection> => {
-      const open = sessionsRef.current.find((session) => session.id === sessionId);
-      const summary = history.find((entry) => entry.id === sessionId);
-      if (!open && !summary) return { kind: "blocked", reason: "This chat is no longer in the list." };
-      if (removingSessionIds.current.has(sessionId) || switchingWorktrees.current.has(sessionId)) {
-        return { kind: "blocked", reason: "This chat is being changed right now." };
-      }
-      const cold = isCold({
-        busy: !!open?.busy || !!open?.pendingSwitch,
-        needsApproval: !!open && sessionNeedsInput(open),
-        queued: !!open?.queuedMessages?.length,
-        updatedAt: summary?.updatedAt,
-        now: Date.now(),
-      });
-      if (!cold) return { kind: "blocked", reason: "This chat is not cold: it was active within the last hour, or something is running or waiting in it." };
-      // The open copy has every block; a saved one is read whole.
-      const full = open ?? (await readSession(sessionId).catch(() => null));
-      if (!full) return { kind: "blocked", reason: "This chat could not be read." };
-      // `git_worktree_check_remove` has no route to the desktop from a phone or
-      // browser, so a worktree chat could never get past its own check there.
-      if (isWebClient() && full.worktreeCwd && !full.worktreeRemoved) {
-        return { kind: "blocked", reason: "A chat with a worktree is removed from the desktop app." };
-      }
-      const whole = await withAllBlocks(full);
-      if (!whole) return { kind: "blocked", reason: "The whole chat could not be loaded." };
-      const saved = await sessionSavedState(whole);
-      if (!saved.saved) return { kind: "blocked", reason: saved.reason };
-      return {
-        kind: "ready",
-        saved,
-        removal: removalCounts(whole),
-        target: { cwd: whole.cwd, worktreeCwd: whole.worktreeCwd, worktreeRemoved: whole.worktreeRemoved },
-      };
-    },
-    [history],
-  );
-  // Whether the card draws its X: cold and saved (`closeEligibility.ts` asks once per change).
-  const canCloseHistorySession = useCallback(
-    async (sessionId: string): Promise<boolean> => (await inspectForClose(sessionId)).kind === "ready",
-    [inspectForClose],
-  );
-  // Where each running close is, for the card ("Saving to memory…"); the card's
-  // X is off while it is in the map, so one card never starts a second close.
-  const [closeStages, setCloseStages] = useState<ReadonlyMap<string, CloseStage>>(() => new Map());
-  const onCloseHistorySession = useCallback(
-    async (sessionId: string): Promise<boolean> => {
-      if (
-        closingSessions.current.has(sessionId) ||
-        removingSessionIds.current.has(sessionId) ||
-        switchingWorktrees.current.has(sessionId) ||
-        deleteConfirmationPending.current
-      )
-        return false;
-      const open = sessionsRef.current.find((session) => session.id === sessionId);
-      const seed = open ?? history.find((entry) => entry.id === sessionId);
-      if (!seed) return false;
-      const title = sessionDisplayTitle(seed.title, seed.harness);
-      closingSessions.current.add(sessionId);
-      try {
-        const outcome = await closeSession(
-          {
-            id: sessionId,
-            title,
-            cwd: seed.cwd,
-            worktreeCwd: seed.worktreeCwd,
-            worktreeRemoved: seed.worktreeRemoved,
-          },
-          {
-            openSessions: () => sessionsRef.current,
-            confirm: (confirmation) => {
-              deleteConfirmationPending.current = true;
-              return new Promise<boolean>((resolve) => {
-                setSessionDeleteDialog({
-                  title,
-                  close: confirmation,
-                  resolve: (choice) => {
-                    deleteConfirmationPending.current = false;
-                    resolve(choice.confirmed);
-                  },
-                });
-              });
-            },
-            inspect: inspectForClose,
-            stage: (stage) => setCloseStages((current) => new Map(current).set(sessionId, stage)),
-            worktrees: {
-              list: listWorktrees,
-              review: reviewWorktreeMerge,
-              merge: mergeWorktree,
-              checkRemoval: (project, path) => onCheckWorktreeRemoval(project, path, false),
-              // Never forced; the one session using it is kept until it is removed next.
-              remove: (project, path) => onRemoveWorktree(project, path, false, true),
-            },
-            removeSession: (id) => onRemoveHistorySession(id, "delete", true),
-          },
-        );
-        // Shown in the app's own notices, which a phone has too (the dialog
-        // plugin's box has no route there).
-        if (outcome.kind === "blocked")
-          reportError(closeNoticeKey(sessionId), "Could not remove this chat", {
-            say: "This chat was not removed. Read why below, fix it, then try again.",
-            details: outcome.reason,
-          });
-        else clearError(closeNoticeKey(sessionId));
-        return outcome.kind === "closed";
-      } catch (error) {
-        reportError(closeNoticeKey(sessionId), "Could not remove this chat", {
-          say: "This chat was not removed. Try again in a moment.",
-          details: reasonText(error),
-        });
-        return false;
-      } finally {
-        closingSessions.current.delete(sessionId);
-        setCloseStages((current) => {
-          if (!current.has(sessionId)) return current;
-          const next = new Map(current);
-          next.delete(sessionId);
-          return next;
-        });
-      }
-    },
-    [
-      history,
-      inspectForClose,
-      onCheckWorktreeRemoval,
-      onRemoveHistorySession,
-      onRemoveWorktree,
-    ],
-  );
-
   const onDeleteHistorySessions = useCallback(
     async (sessionIds: readonly string[]) => {
       if (sessionIds.length === 0) return;
@@ -767,8 +757,9 @@ export function useHistorySessionActions(input: HistorySessionActionsInput) {
         !window.confirm(
           `Delete ${sessionIds.length} selected conversations? This can’t be undone.`,
         )
-      )
+      ) {
         return;
+      }
       for (const sessionId of sessionIds) {
         if (!(await onRemoveHistorySession(sessionId, "delete", true))) break;
       }
@@ -777,48 +768,102 @@ export function useHistorySessionActions(input: HistorySessionActionsInput) {
   );
 
   const sessionIdsInTitleTab = useCallback((tabId: string): string[] => {
-    const tab = tabsRef.current.find((entry) => entry.id === tabId);
+    const tab = input.tabsRef.current.find((entry) => entry.id === tabId);
     if (!tab) return [];
-    const openSessionIds = new Set(
-      sessionsRef.current.map((session) => session.id),
-    );
+    const openSessionIds = new Set(input.sessionsRef.current.map((s) => s.id));
     return leafIds(tab.layout).filter((id) => openSessionIds.has(id));
   }, []);
 
   const onArchiveTitleTab = useCallback(
-    (tabId: string) => {
-      const sessionIds = sessionIdsInTitleTab(tabId);
-      void onArchiveHistorySessions(sessionIds, true);
-    },
+    (tabId: string) => void onArchiveHistorySessions(sessionIdsInTitleTab(tabId), true),
     [onArchiveHistorySessions, sessionIdsInTitleTab],
   );
 
   const onDeleteTitleTab = useCallback(
     (tabId: string) => {
       const sessionIds = sessionIdsInTitleTab(tabId);
-      if (sessionIds.length === 1) {
-        void onDeleteHistorySession(sessionIds[0]);
-      } else if (sessionIds.length > 1) {
-        void onDeleteHistorySessions(sessionIds);
-      }
+      if (sessionIds.length === 1) void onDeleteHistorySession(sessionIds[0]);
+      else if (sessionIds.length > 1) void onDeleteHistorySessions(sessionIds);
     },
     [onDeleteHistorySession, onDeleteHistorySessions, sessionIdsInTitleTab],
   );
 
   return {
-    onArchiveHistorySession,
-    onArchiveFocusedSession,
-    onPinHistorySession,
-    onSetHistorySessionLinkedWorkItem,
-    onArchiveHistorySessions,
-    onPinHistorySessions,
     onDeleteWorktreeSessions,
     onDeleteHistorySession,
-    onCloseHistorySession,
-    canCloseHistorySession,
-    closeStages,
     onDeleteHistorySessions,
     onArchiveTitleTab,
     onDeleteTitleTab,
+  };
+}
+
+export function useHistorySessionActions(input: HistorySessionActionsInput) {
+  const onRemoveHistorySession = useCallback(
+    (sessionId: string, mode: "archive" | "delete", skipDeleteConfirm = false) =>
+      executeRemoveHistorySession(input, sessionId, mode, skipDeleteConfirm),
+    [
+      input.activateTab,
+      input.history,
+      input.invalidateLoadedSession,
+      input.refreshHistory,
+      input.sidebarCwd,
+      input.stopSessionForRemoval,
+      input.tabCloseScope,
+      input.onRemoveWorktree,
+    ],
+  );
+
+  const archiveAndPin = useArchiveAndPinActions(input, onRemoveHistorySession);
+  const deleteAndTabs = useDeleteAndTitleTabActions(
+    input,
+    onRemoveHistorySession,
+    archiveAndPin.onArchiveHistorySessions,
+  );
+
+  const onSetHistorySessionLinkedWorkItem = useCallback(
+    (sessionId: string, linkedWorkItem: LinkedWorkItem | undefined) =>
+      updateSessionLinkedWorkItem(input, sessionId, linkedWorkItem),
+    [input.history, input.invalidateLoadedSession, input.refreshHistory, input.sidebarCwd],
+  );
+
+  const closingSessions = useRef(new Set<string>());
+  const [closeStages, setCloseStages] = useState<ReadonlyMap<string, CloseStage>>(
+    () => new Map(),
+  );
+  const inspectForClose = useCallback(
+    (sessionId: string) => inspectSessionForClose(input, sessionId),
+    [input.history],
+  );
+  const canCloseHistorySession = useCallback(
+    async (sessionId: string): Promise<boolean> =>
+      (await inspectForClose(sessionId)).kind === "ready",
+    [inspectForClose],
+  );
+  const onCloseHistorySession = useCallback(
+    (sessionId: string) =>
+      executeCloseHistorySession({
+        input,
+        closingSessions,
+        setCloseStages,
+        inspectForClose,
+        onRemoveHistorySession,
+        sessionId,
+      }),
+    [
+      input.history,
+      inspectForClose,
+      input.onCheckWorktreeRemoval,
+      onRemoveHistorySession,
+      input.onRemoveWorktree,
+    ],
+  );
+
+  return {
+    ...archiveAndPin,
+    onSetHistorySessionLinkedWorkItem,
+    ...deleteAndTabs,
+    onCloseHistorySession,
+    canCloseHistorySession,
+    closeStages,
   };
 }

@@ -87,7 +87,13 @@ function fixture(terminals: AgentTerminal[] = []) {
     askOpenProject: vi.fn(async () => true),
     joinProject: vi.fn(async () => ({ memory: "Added to memory as a new project." })),
     proposeOrchestration: vi.fn(
-      (_sessionId: string, _request: QueuedMessage): { queued: true } | { queued: false; reason: string } => ({ queued: true }),
+      (
+        _sessionId: string,
+        _request: QueuedMessage,
+      ):
+        | Promise<{ queued: true; resumed?: boolean } | { queued: false; reason: string }>
+        | { queued: true; resumed?: boolean }
+        | { queued: false; reason: string } => ({ queued: true }),
     ),
     research: vi.fn(async (request: ResearchRequest) => ({ ...request, rows: [], note: "data" })),
     email: {
@@ -231,6 +237,21 @@ describe("agent tools", () => {
     await expect(handleAgentTool(source, "orchestration.propose", { milestone: "m2" }, host)).rejects.toThrow(
       /already queued/,
     );
+    host.proposeOrchestration.mockReturnValueOnce({
+      queued: false,
+      reason:
+        "An orchestration run is already active in this session — supervise its workers with watchman control list, wait, or delegate.",
+    });
+    await expect(handleAgentTool(source, "orchestration.propose", { milestone: "m2" }, host)).rejects.toThrow(
+      /already active in this session/,
+    );
+    host.proposeOrchestration.mockResolvedValueOnce({ queued: true, resumed: true });
+    await expect(handleAgentTool(source, "orchestration.propose", { milestone: "m2" }, host)).resolves.toMatchObject({
+      queued: true,
+      resumed: true,
+      milestone: "m2",
+      note: expect.stringContaining("Resumed this session's paused orchestration run"),
+    });
     const request = orchestrationRequest("m3");
     expect(request).toMatchObject({ intent: "orchestrate", attachments: [] });
     expect(request.text).toContain("milestone m3");
@@ -253,6 +274,14 @@ describe("agent tools", () => {
     expect(request.text).toContain("exactly this one task");
     expect(request.text).toContain("The task: write the CSV parser and its test");
     expect(delegationRequest("x", "antigravity").text).toContain("assigned to the antigravity harness,");
+    host.proposeOrchestration.mockResolvedValueOnce({ queued: true, resumed: true });
+    await expect(
+      handleAgentTool(source, "orchestration.delegate", { task: "x", harness: "codex" }, host),
+    ).resolves.toMatchObject({
+      queued: true,
+      resumed: true,
+      note: expect.stringContaining("Resumed this session's paused orchestration run"),
+    });
     await expect(handleAgentTool(source, "orchestration.delegate", { task: "x", harness: "local" }, host)).rejects.toThrow(
       /harness must be one of: claude, codex/,
     );

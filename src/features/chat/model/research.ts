@@ -119,6 +119,27 @@ export type ResearchProgress =
  * workers run on the session's own model and settings (the owner, 2026-11-07:
  * agy's sub-agents and search agents use the session's model and mode).
  */
+function presetResearchModel(
+  harness: HarnessId,
+  tierModel: string | null | undefined,
+  models: readonly AgentModel[],
+): AgentModel | undefined {
+  if (harness === "incode") return incodeResearch(models).model;
+  if (!tierModel) return undefined;
+  return resolveSpecModel(harness, tierModel, models) ?? undefined;
+}
+
+function workerEffortSettings(chosen: AgentModel, chosenEffort?: string | null): Record<string, string> {
+  const effort = modelEffortSetting(chosen);
+  if (!effort) return {};
+  const offered = (value: string) => effort.options.some((o) => o.value === value);
+  const level =
+    chosenEffort && offered(chosenEffort)
+      ? chosenEffort
+      : lowestEffort(effort.options.map((o) => o.value)) ?? LOW_EFFORT.find(offered);
+  return level ? { [effort.id]: level } : {};
+}
+
 export function workerModel(
   harness: HarnessId,
   pickedModel: string,
@@ -126,45 +147,25 @@ export function workerModel(
   /** The effort picked in Settings › Research; taken when the model offers it, else the tier's own. */
   chosenEffort?: string | null,
 ): WorkerModel {
-  // On the API services research stays on the service picked (its small model, else the picked one), never another
-  // company's because its name says small (`providers/api/apiText.ts`: values `<service>::<model>`).
   const models = harness === "api" ? sameApiService(modelsFor(harness), pickedModel) : modelsFor(harness);
   const tier = readOnlyDefault(harness);
   const named = chosenModel ? models.find((m) => m.id === chosenModel) : undefined;
-  // A research tier in the settings file wins over agy's session-model rule (the owner, 2026-11-23: research on Gemini 3.8
-  // Flash): research workers are Watchman's own runs, started with a model, unlike agy's built-in helpers.
   if (!named && !tier.model && harness !== "incode" && runsOnSessionModel(harness)) {
     const own = models.find((m) => m.id === pickedModel);
     return { model: pickedModel, name: own?.name ?? pickedModel, modelSettings: {}, small: false };
   }
-  // Incode with nothing chosen: the CLI it follows, on that CLI's research model (`incodeResearch`).
-  const preset =
-    harness === "incode"
-      ? incodeResearch(models).model
-      : tier.model
-        ? (resolveSpecModel(harness, tier.model, models) ?? undefined)
-        : undefined;
+  const preset = presetResearchModel(harness, tier.model, models);
   const small = named ?? preset ?? models.find((m) => SMALL_MODEL.test(`${m.name} ${m.nativeId ?? ""} ${m.id}`));
   const chosen = small ?? models.find((m) => m.id === pickedModel);
-  // Local has no levels on its model: its effort (high thinks more, low not at all) goes as its own setting, low unless picked.
   if (harness === "local" && chosen) {
     const level = backgroundEffortFor("local", undefined, chosenEffort || null);
     return { model: chosen.id, name: chosen.name, modelSettings: level ? { effort: level } : {}, small: small !== undefined };
   }
   if (!chosen) return { model: pickedModel, name: pickedModel, modelSettings: {}, small: false };
-  const effort = modelEffortSetting(chosen);
-  const offered = (value: string) => !!effort?.options.some((o) => o.value === value);
-  // SPEC CHANGED (owner 2026-11-20: every model setting has model and effort; every background job defaults to the
-  // LOWEST effort): with no effort picked in Settings › Research, the lowest the model offers, no longer the research
-  // tier's high (`subagent_defaults.read_only`, which the read-only sub-agents keep).
-  const level =
-    chosenEffort && offered(chosenEffort)
-      ? chosenEffort
-      : lowestEffort((effort?.options ?? []).map((o) => o.value)) ?? LOW_EFFORT.find(offered);
   return {
     model: chosen.id,
     name: chosen.name,
-    modelSettings: effort && level ? { [effort.id]: level } : {},
+    modelSettings: workerEffortSettings(chosen, chosenEffort),
     small: small !== undefined,
   };
 }
@@ -314,6 +315,100 @@ export function findingsBlock(findings: Finding[]): string {
  * Memory is fail-soft for reading (research still runs when the engine is
  * down) but never silent: `onMemoryError` hears every read or save that failed.
  */
+async function readKnownContext(
+  question: string,
+  memory: ResearchMemory,
+  signal: AbortSignal,
+  onMemoryError: (message: string) => void,
+): Promise<string[]> {
+  const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
+  const [recalled, topics] = await Promise.all([
+    recallKnown(question, memory, signal).catch((e: unknown) => {
+      onMemoryError(`Couldn't read memory before researching: ${reason(e)}`);
+      return [] as string[];
+    }),
+    memory.kind === "project"
+      ? topicContext(question, memory.cwd, signal).catch((e: unknown) => {
+          onMemoryError(`Couldn't read the project's topics: ${reason(e)}`);
+          return [] as string[];
+        })
+      : Promise.resolve([] as string[]),
+  ]);
+  return [...topics, ...recalled];
+}
+
+async function runCommunityFindings(
+  stage: CommunityStage | undefined,
+  question: string,
+  plannedTopic: string | null,
+  signal: AbortSignal,
+  baseIndex: number,
+  save: (finding: Finding, index: number) => Promise<void>,
+  onSourceNotice: ((message: string) => void) | undefined,
+  onStepDone: () => void,
+): Promise<Finding[]> {
+  if (!stage) return [];
+  const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
+  try {
+    const { findings } = await runCommunityStage({
+      stage,
+      question,
+      plannedTopic,
+      signal,
+      onNotice: onSourceNotice,
+    });
+    await Promise.all(findings.map((finding, i) => (finding.failed ? undefined : save(finding, baseIndex + i))));
+    return findings;
+  } catch (e) {
+    if (signal.aborted) throw e;
+    return [{ task: stageLabel(stage.settings), text: reason(e), failed: true }];
+  } finally {
+    onStepDone();
+  }
+}
+
+function resolveResearchWorker(opts: {
+  harness: HarnessId;
+  pickedModel: string;
+  community?: CommunityStage;
+}): { harness: HarnessId; worker: WorkerModel } {
+  const first = workerModel(opts.harness, opts.pickedModel, null, null);
+  const room = underLimit(opts.harness, nativeModelId(first.model) || first.model, isHarnessAvailable);
+  const harness = room.moved ? room.harness : opts.harness;
+  const pickedModel = room.moved ? preferredModelId(harness) : opts.pickedModel;
+  const chosen = opts.community ? pickedResearchModel(opts.community.settings, harness) : null;
+  const effort = opts.community ? pickedResearchEffort(opts.community.settings, harness) : null;
+  return { harness, worker: workerModel(harness, pickedModel, chosen, effort) };
+}
+
+async function runSinglePlannedTask(params: {
+  task: string;
+  index: number;
+  question: string;
+  signal: AbortSignal;
+  reader: WebReader | undefined;
+  tally: ReturnType<typeof newTally>;
+  run: (prompt: string, researchFlag: boolean) => Promise<string>;
+  save: (finding: Finding, index: number) => Promise<void>;
+  onResearched: () => void;
+  onStepDone: () => void;
+}): Promise<Finding> {
+  try {
+    if (params.reader) params.onResearched();
+    const text = params.reader
+      ? await readTask(params.task, params.question, params.reader, params.tally)
+      : await params.run(workerPrompt(params.task, params.question), true);
+    const finding: Finding = { task: params.task, text };
+    await params.save(finding, params.index);
+    return finding;
+  } catch (e) {
+    if (params.signal.aborted) throw e;
+    return { task: params.task, text: e instanceof Error ? e.message : String(e), failed: true };
+  } finally {
+    params.onStepDone();
+  }
+}
+
 export async function research(opts: {
   harness: HarnessId;
   pickedModel: string;
@@ -327,51 +422,19 @@ export async function research(opts: {
   timeoutMs: number;
   onProgress: (progress: ResearchProgress) => void;
   onMemoryError: (message: string) => void;
-  /**
-   * This machine's web reader (webReader.ts), when installed: each task is
-   * searched and read by it, with no model reading the web. The model then
-   * only plans the tasks.
-   */
   reader?: WebReader;
-  /**
-   * The last-30-days stage (research/stage.ts) with Settings › Research:
-   * community sources searched beside the planned tasks, their evidence
-   * added as findings. Chat passes it; without it no stage runs.
-   */
   community?: CommunityStage;
-  /** Hears the stage's paid web search refusing (bad key, no credits, rate limit), naming the provider. */
   onSourceNotice?: (message: string) => void;
 }): Promise<{ worker: WorkerModel; findings: Finding[]; known: string[]; usage: ResearchUsage }> {
-  // RESEARCH CHECKS ITS ROOM BEFORE IT STARTS (the owner, 2026-11-23): a provider at its limit's edge hands the research to the
-  // next agent at the same tier (`cliFallback.ts` `underLimit`), on that agent's own research model.
-  const first = workerModel(opts.harness, opts.pickedModel, null, null);
-  const room = underLimit(opts.harness, nativeModelId(first.model) || first.model, isHarnessAvailable);
-  const harness = room.moved ? room.harness : opts.harness;
-  const pickedModel = room.moved ? preferredModelId(harness) : opts.pickedModel;
-  const chosen = opts.community ? pickedResearchModel(opts.community.settings, harness) : null;
-  const effort = opts.community ? pickedResearchEffort(opts.community.settings, harness) : null;
-  const worker = workerModel(harness, pickedModel, chosen, effort);
+  const { harness, worker } = resolveResearchWorker(opts);
   const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
   opts.onProgress({ stage: "remembering" });
-  const [recalled, topics] = await Promise.all([
-    recallKnown(opts.question, opts.memory, opts.signal).catch((e: unknown) => {
-      opts.onMemoryError(`Couldn't read memory before researching: ${reason(e)}`);
-      return [] as string[];
-    }),
-    opts.memory.kind === "project"
-      ? topicContext(opts.question, opts.memory.cwd, opts.signal).catch((e: unknown) => {
-          opts.onMemoryError(`Couldn't read the project's topics: ${reason(e)}`);
-          return [] as string[];
-        })
-      : Promise.resolve([] as string[]),
-  ]);
-  const known = [...topics, ...recalled];
+  const known = await readKnownContext(opts.question, opts.memory, opts.signal, opts.onMemoryError);
   const planning = new MetricsMeter();
   const reading = new MetricsMeter();
   const tally = newTally();
   let researched = 0;
-  // The reader that did the web work, once chosen below: the one given, or this machine's for an agent with no search.
   let reader: WebReader | undefined = opts.reader;
   const usage = (): ResearchUsage => ({
     planning: planning.total,
@@ -379,15 +442,15 @@ export async function research(opts: {
     byReader: !!reader,
     ...(reader ? { read: tally, tasks: researched } : {}),
   });
-  const run = (prompt: string, research: boolean) =>
+  const run = (prompt: string, researchFlag: boolean) =>
     runHarnessTextPrompt({
-      onEvent: (research ? reading : planning).onEvent,
+      onEvent: (researchFlag ? reading : planning).onEvent,
       harness,
       cwd: opts.cwd,
       model: nativeModelId(worker.model) || undefined,
       modelSettings: worker.modelSettings,
       intent: "plan",
-      research,
+      research: researchFlag,
       prompt,
       timeoutMs: opts.timeoutMs,
       signal: opts.signal,
@@ -395,70 +458,40 @@ export async function research(opts: {
 
   opts.onProgress({ stage: "planning", worker: worker.name });
   const plan = parsePlan(await run(planPrompt(opts.question, opts.context, known), false));
-  // An unreadable plan still researches the question as asked.
   const tasks = plan?.tasks ?? [opts.question.trim()];
   if (!tasks.length) return { worker, findings: [], known, usage: usage() };
 
   let done = 0;
-  // An agent with no web search of its own plans; this machine's reader searches and reads for it (`canResearch`).
   reader = await readerFor(harness, opts.reader);
-  const researcher = reader ? LOCAL_READER_NAME : worker.name;
   const stage = stageWanted(opts.community) ? opts.community : undefined;
   const labels = stage ? [...tasks, stageLabel(stage.settings)] : tasks;
-  const progress = () => opts.onProgress({ stage: "researching", worker: researcher, tasks: labels, done });
+  const progress = () =>
+    opts.onProgress({ stage: "researching", worker: reader ? LOCAL_READER_NAME : worker.name, tasks: labels, done });
   progress();
-  // Each worker is a sub-agent of its own in memory: which one found what.
+
   const runId = crypto.randomUUID();
-  // Saved now, not at the end: the session may not live to the end.
   const save = (finding: Finding, index: number) =>
     saveFinding(finding, opts.question, opts.memory, researchAuthor(runId, index, opts.sessionId), plan?.topic).catch((e: unknown) =>
       opts.onMemoryError(`Couldn't save a finding to memory ("${finding.task}"): ${reason(e)}`),
     );
+  const stepDone = () => {
+    done += 1;
+    progress();
+  };
   const planned = Promise.all(
-    tasks.map(async (task, index): Promise<Finding> => {
-      try {
-        if (reader) researched += 1;
-        const text = reader
-          ? await readTask(task, opts.question, reader, tally)
-          : await run(workerPrompt(task, opts.question), true);
-        const finding: Finding = { task, text };
-        await save(finding, index);
-        return finding;
-      } catch (e) {
-        if (opts.signal.aborted) throw e;
-        return { task, text: reason(e), failed: true };
-      } finally {
-        done += 1;
-        progress();
-      }
-    }),
+    tasks.map((task, index) =>
+      runSinglePlannedTask({
+        task, index, question: opts.question, signal: opts.signal, reader, tally, run, save,
+        onResearched: () => { researched += 1; },
+        onStepDone: stepDone,
+      }),
+    ),
   );
-  // The last-30-days sources, beside the planned tasks (research/stage.ts).
-  const community = stage
-    ? (async (): Promise<Finding[]> => {
-        try {
-          const { findings } = await runCommunityStage({
-            stage,
-            question: opts.question,
-            plannedTopic: plan?.topic ?? null,
-            signal: opts.signal,
-            onNotice: opts.onSourceNotice,
-          });
-          await Promise.all(findings.map((finding, i) => (finding.failed ? undefined : save(finding, tasks.length + i))));
-          return findings;
-        } catch (e) {
-          if (opts.signal.aborted) throw e;
-          return [{ task: stageLabel(stage.settings), text: reason(e), failed: true }];
-        } finally {
-          done += 1;
-          progress();
-        }
-      })()
-    : Promise.resolve([] as Finding[]);
+  const community = runCommunityFindings(
+    stage, opts.question, plan?.topic ?? null, opts.signal, tasks.length, save, opts.onSourceNotice, stepDone,
+  );
   const findings = (await Promise.all([planned, community])).flat();
-  if (findings.every((f) => f.failed)) {
-    throw new Error(`Research failed: ${findings[0]!.text}`);
-  }
+  if (findings.every((f) => f.failed)) throw new Error(`Research failed: ${findings[0]!.text}`);
   return { worker, findings, known, usage: usage() };
 }
 

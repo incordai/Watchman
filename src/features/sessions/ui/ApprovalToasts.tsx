@@ -166,6 +166,99 @@ function ProjectQuestionToast(props: {
   return <ApprovalToastCard {...props} />;
 }
 
+function ApprovalToastHeader({
+  notice,
+  title,
+  harness,
+  onFocusSession,
+  onMinimize,
+}: {
+  notice: Notice;
+  title: string;
+  harness: string;
+  onFocusSession: (sessionId: string) => void;
+  onMinimize: () => void;
+}) {
+  const { session, label } = notice;
+  return (
+    <div className="relative shrink-0">
+      <button
+        type="button"
+        onClick={() => onFocusSession(session.id)}
+        className="flex w-full flex-col gap-2 px-3.5 py-3 text-left hover:bg-content/5"
+      >
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-1 pr-7 text-[10.5px] font-semibold uppercase tracking-wide">
+          <span className="text-content/55">
+            {notice.kind === "question" ? "Question" : "Approval"}
+          </span>
+          <span className="rounded bg-amber-400/15 px-1.5 py-0.5 text-amber-300">
+            Your call
+          </span>
+          <span className="ml-auto font-normal normal-case tracking-normal text-content/40">
+            {[harness, projectName(session.cwd)].join(" · ")}
+          </span>
+        </span>
+        <span className="flex min-w-0 items-center gap-2">
+          <HarnessIcon harness={session.harness} className="size-4 shrink-0" />
+          <span className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-snug text-content">
+            {title}
+          </span>
+        </span>
+        <span className="line-clamp-3 text-[12px] leading-relaxed text-content/70">
+          {label}
+        </span>
+        {notice.kind === "approval" ? (
+          <span className="text-[12px] leading-relaxed text-content/60">
+            {harness} is waiting for you to allow this or not.
+          </span>
+        ) : null}
+      </button>
+      <span className="absolute top-2.5 right-2.5">
+        <MinimizeButton onMinimize={onMinimize} />
+      </span>
+    </div>
+  );
+}
+
+function ApprovalToastButtons({
+  sessionId,
+  requestId,
+  onApproval,
+  onAskDeny,
+}: {
+  sessionId: string;
+  requestId: Notice["requestId"];
+  onApproval: Props["onApproval"];
+  onAskDeny: (confirm: () => void) => void;
+}) {
+  return (
+    <div className="flex flex-wrap gap-1.5 border-t border-stroke px-3.5 py-2.5">
+      <button
+        type="button"
+        className={PRIMARY}
+        onClick={() => {
+          retireNotice(`${sessionId}:approval:${requestId}`);
+          onApproval(sessionId, requestId, "allow");
+        }}
+      >
+        Allow
+      </button>
+      <button
+        type="button"
+        className={SECONDARY}
+        onClick={() =>
+          onAskDeny(() => {
+            retireNotice(`${sessionId}:approval:${requestId}`);
+            onApproval(sessionId, requestId, "deny");
+          })
+        }
+      >
+        Deny
+      </button>
+    </div>
+  );
+}
+
 function ApprovalToastCard({
   notice,
   onFocusSession,
@@ -184,12 +277,9 @@ function ApprovalToastCard({
   const { session, label, requestId } = notice;
   const title = sessionDisplayTitle(session.title, session.harness);
   const harness = HARNESS_TITLE[session.harness];
-  // The file, command or search it is about (`approvalToast.ts` approvalSubject).
   const detail = approvalSubject(notice.block, session.cwd);
   const interrupt = useInterruptConfirm();
-  // A question the owner can answer here: its form, which the transcript's holds too.
   const asked = notice.kind === "question" && onQuestionReply ? session.pendingQuestion : undefined;
-  // Options that are drawn (colours, previews) need room: a dialog, not a toast.
   if (asked && asked.questions.some((question) => question.options.some(hasVisual))) {
     return (
       <VisualQuestionDialog
@@ -213,52 +303,19 @@ function ApprovalToastCard({
       }`}
       role="status"
     >
-      <div className="relative shrink-0">
-        <button
-          type="button"
-          onClick={() => onFocusSession(session.id)}
-          className="flex w-full flex-col gap-2 px-3.5 py-3 text-left hover:bg-content/5"
-        >
-          <span className="flex flex-wrap items-center gap-x-2 gap-y-1 pr-7 text-[10.5px] font-semibold uppercase tracking-wide">
-            <span className="text-content/55">
-              {notice.kind === "question" ? "Question" : "Approval"}
-            </span>
-            <span className="rounded bg-amber-400/15 px-1.5 py-0.5 text-amber-300">
-              Your call
-            </span>
-            <span className="ml-auto font-normal normal-case tracking-normal text-content/40">
-              {[harness, projectName(session.cwd)].join(" · ")}
-            </span>
-          </span>
-          <span className="flex min-w-0 items-center gap-2">
-            <HarnessIcon harness={session.harness} className="size-4 shrink-0" />
-            <span className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-snug text-content">
-              {title}
-            </span>
-          </span>
-          <span className="line-clamp-3 text-[12px] leading-relaxed text-content/70">
-            {label}
-          </span>
-          {notice.kind === "approval" ? (
-            <span className="text-[12px] leading-relaxed text-content/60">
-              {harness} is waiting for you to allow this or not.
-            </span>
-          ) : null}
-        </button>
-        <span className="absolute top-2.5 right-2.5">
-          <MinimizeButton onMinimize={onMinimize} />
-        </span>
-      </div>
-      {/* The file, command or search it is about is code: behind "Show details", closed until clicked.
-          Outside the card's button, so opening it never opens the chat. */}
+      <ApprovalToastHeader
+        notice={notice}
+        title={title}
+        harness={harness}
+        onFocusSession={onFocusSession}
+        onMinimize={onMinimize}
+      />
       {detail && detail !== label ? (
         <div className="px-3.5 pb-2.5">
           <NoticeDetails text={detail} />
         </div>
       ) : null}
       {notice.kind === "question" ? (
-        // The question's own form, answered here as in the transcript: both read the session's
-        // one parked question, so an answer from either closes the other.
         asked && onQuestionReply ? (
           <div className="flex min-h-0 flex-1 flex-col border-t border-stroke pt-1.5" data-question-card>
             <QuestionForm
@@ -270,30 +327,12 @@ function ApprovalToastCard({
           </div>
         ) : null
       ) : (
-        <div className="flex flex-wrap gap-1.5 border-t border-stroke px-3.5 py-2.5">
-          <button
-            type="button"
-            className={PRIMARY}
-            onClick={() => {
-              retireNotice(`${session.id}:approval:${requestId}`);
-              onApproval(session.id, requestId, "allow");
-            }}
-          >
-            Allow
-          </button>
-          <button
-            type="button"
-            className={SECONDARY}
-            onClick={() =>
-              interrupt.ask("deny", () => {
-                retireNotice(`${session.id}:approval:${requestId}`);
-                onApproval(session.id, requestId, "deny");
-              })
-            }
-          >
-            Deny
-          </button>
-        </div>
+        <ApprovalToastButtons
+          sessionId={session.id}
+          requestId={requestId}
+          onApproval={onApproval}
+          onAskDeny={(fn) => interrupt.ask("deny", fn)}
+        />
       )}
       {interrupt.dialog}
     </article>
