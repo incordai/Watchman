@@ -27,7 +27,6 @@ import {
   withOwnAnswers,
 } from "../../memory/model/decisionCards";
 import { clearError, reasonText, reportError } from "../model/errorNotices";
-import { Minus } from "../../../shared/ui/icons";
 import { hasVisual } from "../../sessions/model/questionVisuals";
 import { OptionTile } from "../../sessions/ui/OptionTile";
 import { NoticeDetails } from "../../../shared/ui/NoticeDetails";
@@ -69,23 +68,8 @@ function age(createdAt: number, nowSecs: number): string {
 const projectName = (project: string) =>
   project.replace(/\\/g, "/").split("/").filter(Boolean).pop() || project;
 
-/**
- * The − on one notification: that notification alone goes to the footer as a
- * chip and keeps waiting there (`IncordCardToasts.tsx` FooterChip).
- */
-export function MinimizeButton({ onMinimize }: { onMinimize: () => void }) {
-  return (
-    <button
-      type="button"
-      aria-label="Minimize"
-      title="Minimize to the footer"
-      onClick={onMinimize}
-      className="grid size-6 shrink-0 place-items-center rounded-md bg-content/15 text-content/85 hover:bg-content/25 hover:text-content"
-    >
-      <Minus className="size-3.5" strokeWidth={2.5} aria-hidden />
-    </button>
-  );
-}
+export { MinimizeButton } from "../../../shared/ui/NoticeMinimize";
+import { MinimizeButton } from "../../../shared/ui/NoticeMinimize";
 
 export function DecisionCard({
   card,

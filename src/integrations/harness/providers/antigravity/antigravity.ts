@@ -250,17 +250,22 @@ export async function steerAntigravityTurn(_input: SteerTurnInput): Promise<void
   throw new Error("Antigravity does not support steering an in-flight turn");
 }
 
+/**
+ * Topic: live approval and question responder status
+ * Reports whether a live pending Antigravity approval existed to receive the decision.
+ */
 export function respondAntigravityApproval(
   sessionId: string,
   requestId: number,
   decision: ApprovalDecision,
   decidedBy?: ApprovalDecider,
-) {
+): boolean {
   const live = liveByThread.get(sessionId);
   const resolve = live?.approvals.get(requestId);
-  if (!live || !resolve) return;
+  if (!live || !resolve) return false;
   noteDecidedBy(live, requestId, decidedBy);
   resolve(decision);
+  return true;
 }
 
 export async function cancelAntigravityTurn(sessionId: string): Promise<void> {

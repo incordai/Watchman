@@ -32,7 +32,13 @@ vi.mock("../../../../platform/tauri/fs", () => ({
 }));
 
 const { runIncodeTextPrompt } = await import("./incodeText");
-const { respondIncodeApproval, sendIncodeTurn, stopIncodeSession } = await import("./incode");
+const {
+  respondIncodeApproval,
+  respondIncodeQuestion,
+  sendIncodeTurn,
+  steerIncodeTurn,
+  stopIncodeSession,
+} = await import("./incode");
 import type { HarnessEvent } from "../../core/types";
 
 type Message = { id?: number; method?: string; params?: Record<string, unknown>; result?: unknown };
@@ -262,5 +268,100 @@ describe("incode live session", () => {
     expect(spawns).toHaveLength(1);
     await stopIncodeSession("incode-live-1");
     expect(killed).toContain("incode-live-1");
+  });
+
+  it("renders _incord/ask_user_question and question_asked updates as cards and supports mid-turn steering", async () => {
+    const events: HarnessEvent[] = [];
+    const turn = sendIncodeTurn({
+      sessionId: "incode-live-card",
+      cwd: "/repo",
+      model: "incode:claude-code",
+      runtimeMode: "supervised",
+      text: "plan the docs",
+      onEvent: (event) => events.push(event),
+    });
+
+    await answer("initialize", { protocolVersion: 1 });
+    await answer("session/new", {
+      sessionId: "s-card",
+      modes: { currentModeId: "workspace-write" },
+      configOptions: CONFIG_OPTIONS,
+    });
+    await answer("session/set_config_option", {
+      configOptions: chosen("agent", "claude-code"),
+    });
+    const promptRequest = await request("session/prompt");
+
+    push({
+      id: "incode-1",
+      method: "_incord/ask_user_question",
+      params: {
+        sessionId: "s-card",
+        questions: [
+          {
+            id: "q0",
+            prompt: "Ready to write the four docs?",
+            options: [
+              { id: "q0_opt0", label: "Go (Recommended)", description: "Start now" },
+              { id: "q0_opt1", label: "Talk more", description: "Adjust plan" },
+            ],
+          },
+        ],
+      },
+    });
+    await until(() => events.some((e) => e.type === "question.asked"), "question card");
+    const asked = events.find((e) => e.type === "question.asked");
+    expect(asked?.type).toBe("question.asked");
+    const assignedId = asked?.type === "question.asked" ? asked.requestId : NaN;
+    expect(Number.isFinite(assignedId)).toBe(true);
+
+    await steerIncodeTurn({
+      sessionId: "incode-live-card",
+      text: "also update README",
+    });
+    const steerNote = parse().find((m) => m.method === "_incord/steer");
+    expect(steerNote?.params).toEqual({
+      sessionId: "s-card",
+      prompt: [{ type: "text", text: "also update README" }],
+    });
+
+    respondIncodeQuestion("incode-live-card", assignedId!, {
+      kind: "answered",
+      answers: { q0: ["q0_opt0"] },
+    });
+    await until(() => parse().some((m) => m.id === "incode-1"), "question reply");
+    expect(parse().find((m) => m.id === "incode-1")?.result).toEqual({
+      outcome: "accepted",
+      answers: {
+        "Ready to write the four docs?": "Go (Recommended)",
+      },
+    });
+
+    push({
+      method: "session/update",
+      params: {
+        sessionId: "s-card",
+        update: {
+          sessionUpdate: "question_asked",
+          answerAsMessage: true,
+          questions: [
+            {
+              id: "q_async",
+              prompt: "Next phase?",
+              options: [{ id: "o1", label: "Go" }],
+            },
+          ],
+        },
+      },
+    });
+    push({ id: promptRequest.id, result: { stopReason: "end_turn" } });
+    await turn;
+
+    const asyncCard = events.filter((e) => e.type === "question.asked")[1];
+    expect(asyncCard).toMatchObject({
+      type: "question.asked",
+      answerAsMessage: true,
+    });
+    await stopIncodeSession("incode-live-card");
   });
 });

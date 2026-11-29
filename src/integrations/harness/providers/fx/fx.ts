@@ -149,12 +149,17 @@ export async function steerFxTurn(_input: SteerTurnInput): Promise<void> {
   throw new Error("fx does not support steering an in-flight turn");
 }
 
-/** fx auto-approves in `code` mode, so there is never a pending approval. */
+/**
+ * Topic: live approval and question responder status
+ * fx auto-approves in `code` mode, so there is never a live pending approval.
+ */
 export function respondFxApproval(
   _sessionId: string,
   _requestId: number,
   _decision: ApprovalDecision,
-) {}
+): boolean {
+  return false;
+}
 
 export async function cancelFxTurn(sessionId: string): Promise<void> {
   const live = liveByThread.get(sessionId);

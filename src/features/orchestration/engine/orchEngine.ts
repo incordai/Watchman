@@ -161,6 +161,8 @@ export type EngineRunView = {
   lastPauseReason?: string | null;
   recovery?: string | null;
   tasks: EngineTaskView[];
+  /** Present when the run paused new task dispatches for a token budget hold. */
+  budgetHold?: unknown | null;
   /** What waits on the lead now; null when nothing does, absent from an engine from before. */
   awaitingLead?: EngineAwaitingLead | null;
 };
@@ -262,6 +264,7 @@ export type HostBody = {
   branch?: string;
   catalog: { harness: HarnessId; models: { id: string; name: string }[] }[];
   cli?: string;
+  unlimited_budget?: boolean;
   lead_busy?: boolean;
   busy_sessions?: { session_id: string; title?: string; checkout_cwd: string }[];
   max_workers?: number;

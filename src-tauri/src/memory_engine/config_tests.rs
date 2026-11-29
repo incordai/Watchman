@@ -650,3 +650,18 @@ fn the_public_services_reach_the_engine() {
         assert!(address.starts_with("https://") && !address.ends_with('/'), "services.{id}: {address}");
     }
 }
+
+/// EVERY COMPANY'S FOUR MODEL TIERS REACH THE ENGINE (the owner, 2026-11-27 / 2026-11-28: on an API route in Incode,
+/// auditor runs strong, proxy runs coder, titles run background — never all Opus 5.5). Without `model_tiers` in
+/// `setup_sources`, `providers::incode::models::tier_model` read `Null` and fell back to the active session's model for
+/// every job.
+#[test]
+fn the_model_tiers_reach_the_engine() {
+    let cfg = EngineConfig::load(None, &machine()).unwrap();
+    let tiers = &cfg.setup_sources["model_tiers"];
+    assert_eq!(tiers, &cfg.watchman["model_tiers"]);
+    assert_eq!(tiers["services"]["anthropic"], "anthropic");
+    assert_eq!(tiers["companies"]["anthropic"]["auditor"], "newest:opus");
+    assert_eq!(tiers["companies"]["anthropic"]["coder"], "newest:sonnet");
+    assert_eq!(tiers["companies"]["anthropic"]["background"], "newest:haiku");
+}

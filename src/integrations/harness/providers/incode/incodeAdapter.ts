@@ -8,6 +8,7 @@ import {
   cancelIncodeTurn,
   forgetIncodeSession,
   respondIncodeApproval,
+  respondIncodeQuestion,
   sendIncodeTurn,
   steerIncodeTurn,
   stopIncodeSession,
@@ -19,12 +20,12 @@ import { registerHarness, type HarnessAdapter } from "../../core/registry";
 export const incodeAdapter: HarnessAdapter = {
   id: "incode",
   live: true,
-  // incode refuses a second session/prompt while one is running.
-  canSteer: false,
+  canSteer: true,
   sendTurn: sendIncodeTurn,
   steerTurn: steerIncodeTurn,
   cancelTurn: cancelIncodeTurn,
   respondApproval: respondIncodeApproval,
+  respondQuestion: respondIncodeQuestion,
   stopSession: stopIncodeSession,
   forgetSession: forgetIncodeSession,
   bindSession: bindIncodeSession,

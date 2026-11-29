@@ -58,7 +58,12 @@ export function liveBeatFacts(minutes: number, openedAt: number, cards: BeatFact
     cards,
     continuation: loadRoadmapContinuation(),
     roadmap: (session) =>
-      roadmapTurnEnd(sessionWorkCwd(session), session.id, lastAssistantTextInTurn(session)).catch(() => null),
+      roadmapTurnEnd(
+        sessionWorkCwd(session),
+        session.id,
+        lastAssistantTextInTurn(session),
+        !session.orchestrationLeadId && Boolean(orchestrator.run(session.id)),
+      ).catch(() => null),
     continuedAt: roadmapContinuedAt,
     awaitingLead: (session) => orchestrator.awaitingLead(session.id).catch(() => null),
   };

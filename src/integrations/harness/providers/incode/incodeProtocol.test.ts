@@ -262,6 +262,19 @@ describe("incode ACP protocol", () => {
     expect(servedEntry(opts("codex"), opts("codex"), undefined, catalog)).toBeNull();
     expect(servedEntry(opts("openrouter"), opts("codex"), "incode:codex::gpt-y", catalog)).toBeNull();
     expect(servedEntry(opts("openrouter"), opts("nobody"), undefined, catalog)).toBeNull();
+
+    // Regression: a worker on a non-first model of an API service must not flip to the service's first model on config_option_update.
+    const withModel = (agent: string, model: string) =>
+      readIncodeConfigOptions([
+        { id: "agent", type: "select", currentValue: agent, options: [] },
+        { id: "model", type: "select", currentValue: model, options: [] },
+      ]);
+    expect(
+      servedEntry(withModel("claude-code", "default"), withModel("codex", "gpt-y"), "incode:codex::gpt-y", catalog),
+    ).toBeNull();
+    expect(
+      servedEntry(withModel("claude-code", "default"), withModel("codex", "gpt-y"), undefined, catalog),
+    ).toBe("incode:codex::gpt-y");
   });
 
   it("offers no catalog when incode advertises no agents", () => {

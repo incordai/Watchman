@@ -76,6 +76,13 @@ Actions, with the JSON object each one takes:
             on past the budget and queued tasks start again; "raiseTo" sets
             the run's budget to N (a whole number above the run's "used")
             first. Nothing running is ever stopped by a budget.
+  owner_ask {"question":"Short decision title","detail":"Numbers and context",
+             "choices":["Continue","Raise budget"]}
+            Raise an interactive decision card for the owner (and their proxy)
+            and return its "token". Follow with owner_wait.
+  owner_wait {"token":"...","timeoutSeconds":20}
+            Wait up to 25 seconds for the owner's or proxy's answer on "token".
+            Returns {"decided":true,"verb":...,"note":...} or {"decided":false}.
 
 Usual loop: list -> delegate ... -> wait or get -> steer an agent that drifts,
 unblock one with respond or answer -> inspect the changes yourself -> message
@@ -105,11 +112,13 @@ Watchman sets WATCHMAN_CONTROL_ENDPOINT and WATCHMAN_CONTROL_TOKEN for the lead
 agent's process only. They are already in your environment; never print them.
 "#;
 
-const ACTIONS: [&str; 13] = [
+const ACTIONS: [&str; 15] = [
     "list", "delegate", "get", "steer", "message", "retry", "cancel", "wait", "review", "finish",
     "respond", "answer",
     // The engine's run budget (Inmem `agents/orchestration/actions.rs` budget, step B6).
     "budget",
+    "owner_ask",
+    "owner_wait",
 ];
 const APP_ACTIONS: [&str; 13] = [
     "models.list",

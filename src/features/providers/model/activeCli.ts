@@ -108,8 +108,42 @@ export function setActiveCli(harness: HarnessId, model?: string): void {
   syncActiveCliToEngine(harness, id);
 }
 
+let hydrated = false;
+
+/** When localStorage starts empty, adopt the active CLI and model the engine already holds. */
+export function hydrateActiveCliFromEngine(
+  fetchActive: () => Promise<unknown> = () => engineJson(ENGINE_API.settings.activeCli),
+): Promise<void> {
+  if (hydrated || activeCli() !== null) return Promise.resolve();
+  hydrated = true;
+  return fetchActive().then(
+    (value) => {
+      if (activeCli() !== null || !value || typeof value !== "object") return;
+      const rec = value as Record<string, unknown>;
+      const rawCli = typeof rec.cli === "string" ? rec.cli.trim() : "";
+      const mapped = rawCli === "agy" ? "antigravity" : rawCli;
+      if (!isCli(mapped)) return;
+      const rawModel = typeof rec.model === "string" && rec.model.trim() ? rec.model.trim() : null;
+      told = `${mapped}|${rawModel ?? ""}`;
+      try {
+        globalThis.localStorage?.setItem(KEY, mapped);
+        if (rawModel) globalThis.localStorage?.setItem(MODEL_KEY, rawModel);
+      } catch {
+        return;
+      }
+      for (const listener of listeners) listener();
+    },
+    () => {
+      hydrated = false;
+    },
+  );
+}
+
 export function subscribeActiveCli(listener: () => void): () => void {
   listeners.add(listener);
+  if (!(import.meta as { env?: { VITEST?: unknown } }).env?.VITEST && !hydrated && activeCli() === null) {
+    void hydrateActiveCliFromEngine();
+  }
   return () => listeners.delete(listener);
 }
 

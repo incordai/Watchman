@@ -43,12 +43,16 @@ pub(crate) fn with_defaults(existing: Option<Value>, defaults: &[Value]) -> Resu
         Some(Value::Object(map)) => map,
         Some(_) => return Err("Incode's settings file is not a JSON object".into()),
     };
+    let mut added = false;
+    if matches!(settings.get("max_steps").and_then(Value::as_u64), Some(40 | 80)) {
+        settings.insert("max_steps".into(), Value::Number(0.into()));
+        added = true;
+    }
     let models = settings.entry("api_models").or_insert_with(|| Value::Array(Vec::new()));
     let Some(models) = models.as_array_mut() else {
         return Err("Incode's settings file has an api_models that is not a list".into());
     };
     let name_of = |entry: &Value| entry.get("name").and_then(Value::as_str).map(str::trim).map(str::to_string);
-    let mut added = false;
     for entry in defaults {
         let Some(name) = name_of(entry).filter(|n| !n.is_empty()) else { continue };
         let Some(shipped) = entry.as_object() else { continue };
@@ -322,7 +326,7 @@ impl Default for IncodeTokenLimits {
             sub_max_tokens: 0,
             chat_max_tokens: default_chat_max_tokens(),
             context_window: 200_000,
-            max_steps: 80,
+            max_steps: 0,
             keep_tool_turns: 3,
             cli_fold_at_percent: 75,
         }

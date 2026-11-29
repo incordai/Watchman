@@ -84,7 +84,7 @@ export function runEventsOf(blocks: readonly Block[], now: number): RunEvent[] {
 }
 
 function conversationOf(session: Pick<Session, "id">): string {
-  return `${SESSION_ID_PREFIX}${session.id}`;
+  return `${SESSION_ID_PREFIX}${session.id}`.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 128);
 }
 
 /** Mark the project at a turn's start, before the agent can change anything in it. */

@@ -261,16 +261,38 @@ export function servedEntry(
   current: string | undefined,
   catalog: readonly AgentModel[],
 ): string | null {
-  const agentOf = (options: IncodeConfigOption[]) => options.find((o) => o.id === INCODE_AGENT_OPTION)?.currentValue?.trim() || "";
-  const was = agentOf(before);
-  const now = agentOf(after);
+  const valueOf = (options: IncodeConfigOption[], id: string) =>
+    options.find((o) => o.id === id)?.currentValue?.trim() || "";
+  const was = valueOf(before, INCODE_AGENT_OPTION);
+  const now = valueOf(after, INCODE_AGENT_OPTION);
   if (!now || now === was) return null;
-  const entryAgent = (id: string | undefined) => {
-    const native = catalog.find((m) => m.id === id)?.nativeId;
-    return native ? incodeAgentAndModel(native).agent : "";
+  const modelNow = valueOf(after, INCODE_MODEL_OPTION);
+  const entryParts = (id: string | undefined) => {
+    const native =
+      catalog.find((m) => m.id === id)?.nativeId ??
+      (id?.startsWith("incode:") ? id.slice("incode:".length) : id);
+    return native ? incodeAgentAndModel(native) : { agent: "" };
   };
-  if (current && entryAgent(current) === now) return null;
-  const first = catalog.find((m) => m.nativeId !== undefined && incodeAgentAndModel(m.nativeId).agent === now);
+  if (current) {
+    const cur = entryParts(current);
+    if (
+      cur.agent === now &&
+      (!modelNow || modelNow === INCODE_DEFAULT_MODEL || !cur.model || cur.model === modelNow)
+    ) {
+      return null;
+    }
+  }
+  if (modelNow && modelNow !== INCODE_DEFAULT_MODEL) {
+    const exact = catalog.find((m) => {
+      if (!m.nativeId) return false;
+      const parts = incodeAgentAndModel(m.nativeId);
+      return parts.agent === now && parts.model === modelNow;
+    });
+    return exact ? exact.id : `incode:${now}::${modelNow}`;
+  }
+  const first = catalog.find(
+    (m) => m.nativeId !== undefined && incodeAgentAndModel(m.nativeId).agent === now,
+  );
   return first ? first.id : null;
 }
 

@@ -3,9 +3,14 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { promptBlocks } from "../../../../features/sessions/model/attachments";
 import { modelsFor, nativeModelId } from "../../../../features/sessions/model/models";
 import type { RuntimeMode } from "../../../../features/sessions/model/session";
+import {
+  questionPromptTitle,
+  type UserQuestionReply,
+} from "../../../../features/sessions/model/userQuestion";
 import { AcpClient, type AcpHandlers } from "../../core/acp";
 import { homeDir } from "../../../../platform/tauri/fs";
 import { expandHomeCwd, needsHomeDir } from "../../../../shared/lib/paths";
@@ -18,6 +23,8 @@ import {
   watchChild,
 } from "../../core/child";
 import {
+  askQuestionResponse,
+  askQuestionsFromAcp,
   eventsFromAcpUpdate,
   permissionOptionId,
   permissionRequestFromAcp,
@@ -52,6 +59,7 @@ type Live = {
   acp: AcpClient;
   acpSessionId: string;
   cwd: string;
+  currentModelId: string;
   modeId: string;
   configOptions: IncodeConfigOption[];
   muteUpdates: boolean;
@@ -60,6 +68,7 @@ type Live = {
   planning: boolean;
   onEvent: (event: HarnessEvent) => void;
   approvals: Map<number, (decision: ApprovalDecision) => void>;
+  questions: Map<number, (reply: UserQuestionReply) => void>;
   turns: Promise<void>;
 };
 
@@ -94,6 +103,7 @@ export async function sendIncodeTurn(input: SendTurnInput): Promise<void> {
   if (cancelledThreads.delete(input.sessionId)) return;
 
   live.onEvent = input.onEvent;
+  live.currentModelId = input.model;
   live.runtimeMode = input.runtimeMode;
   live.planning = input.intent === "plan";
   live.turns = live.turns
@@ -123,22 +133,52 @@ export async function sendIncodeTurn(input: SendTurnInput): Promise<void> {
   }
 }
 
-/** incode refuses a second session/prompt while one is running. */
-export async function steerIncodeTurn(_input: SteerTurnInput): Promise<void> {
-  throw new Error("Incord Code does not support steering an in-flight turn");
+export async function steerIncodeTurn(input: SteerTurnInput): Promise<void> {
+  const live = liveByThread.get(input.sessionId);
+  if (!live) throw new Error("No active turn to steer");
+  const blocks = promptBlocks(input.text, input.attachments ?? []);
+  if (blocks.length === 0) return;
+  await live.acp.notify(
+    "_incord/steer",
+    { sessionId: live.acpSessionId, prompt: blocks },
+    input.promptParts,
+  );
 }
 
+/**
+ * Topic: live approval and question responder status
+ * Returns true when a live pending request accepted the owner's decision, or false when the turn already ended.
+ */
 export function respondIncodeApproval(
   sessionId: string,
   requestId: number,
   decision: ApprovalDecision,
   decidedBy?: ApprovalDecider,
-): void {
+): boolean {
   const live = liveByThread.get(sessionId);
   const resolve = live?.approvals.get(requestId);
-  if (!live || !resolve) return;
+  if (!live || !resolve) return false;
   noteDecidedBy(live, requestId, decidedBy);
   resolve(decision);
+  return true;
+}
+
+/**
+ * Topic: live approval and question responder status
+ * Returns true when a live pending question accepted the owner's reply, or false when orphaned so Watchman falls back to sending a message.
+ */
+export function respondIncodeQuestion(
+  sessionId: string,
+  requestId: number,
+  reply: UserQuestionReply,
+  decidedBy?: ApprovalDecider,
+): boolean {
+  const live = liveByThread.get(sessionId);
+  const resolve = live?.questions.get(requestId);
+  if (!live || !resolve) return false;
+  noteDecidedBy(live, requestId, decidedBy);
+  resolve(reply);
+  return true;
 }
 
 export async function cancelIncodeTurn(sessionId: string): Promise<void> {
@@ -343,6 +383,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
       acp,
       acpSessionId,
       cwd: input.cwd,
+      currentModelId: input.model,
       modeId:
         incodeCurrentModeId(setup) ??
         incodePermissionMode(input.runtimeMode, planning),
@@ -353,6 +394,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
       planning,
       onEvent: input.onEvent,
       approvals: new Map(),
+      questions: new Map(),
       turns: Promise.resolve(),
     };
     liveRef.current = live;
@@ -421,9 +463,18 @@ async function prompt(live: Live, input: SendTurnInput): Promise<void> {
   try {
     const blocks = promptBlocks(input.text, input.attachments ?? []);
     if (blocks.length === 0) return;
+    const sessionEnv = isTauri()
+      ? await invoke<Record<string, string | null>>("control_session_env", {
+          sessionId: input.sessionId,
+        }).catch(() => undefined)
+      : undefined;
     const result = await live.acp.request(
       "session/prompt",
-      { sessionId: live.acpSessionId, prompt: blocks },
+      {
+        sessionId: live.acpSessionId,
+        prompt: blocks,
+        ...(sessionEnv ? { _meta: { env: sessionEnv } } : {}),
+      },
       0,
       // Who wrote the prompt goes to the session event log with the write.
       input.promptParts,
@@ -462,8 +513,11 @@ function handleNotification(live: Live, method: string, params: unknown): void {
     // A standby took over (incode reports the agent serving after the turn): the chat box shows the model that
     // answered, not the one that failed (the owner, 2026-11-27). Watchman's own picks come back in the reply to its
     // set_config_option, never here.
-    const served = servedEntry(before, live.configOptions, undefined, modelsFor("incode"));
-    if (served && !live.muteUpdates) live.onEvent({ type: "session.configChanged", model: served, answered: true });
+    const served = servedEntry(before, live.configOptions, live.currentModelId, modelsFor("incode"));
+    if (served && !live.muteUpdates) {
+      live.currentModelId = served;
+      live.onEvent({ type: "session.configChanged", model: served, answered: true });
+    }
   }
   if (
     update?.sessionUpdate === "current_mode_update" &&
@@ -485,6 +539,13 @@ async function handleRequest(
 ): Promise<void> {
   if (method === "session/request_permission") {
     await handlePermission(live, id, params);
+    return;
+  }
+  if (
+    method === "_incord/ask_user_question" ||
+    method === "incord/ask_user_question"
+  ) {
+    await handleAskQuestion(live, id, params);
     return;
   }
   await live.acp
@@ -565,7 +626,37 @@ async function respondPermission(
   );
 }
 
+async function handleAskQuestion(
+  live: Live,
+  id: number,
+  params: unknown,
+): Promise<void> {
+  const questions = askQuestionsFromAcp(params);
+  live.onEvent({
+    type: "question.asked",
+    requestId: id,
+    title: questionPromptTitle(questions),
+    questions,
+  });
+
+  const reply = await new Promise<UserQuestionReply>((resolve) => {
+    live.questions.set(id, resolve);
+  });
+  live.questions.delete(id);
+  live.onEvent({
+    type: "question.resolved",
+    requestId: id,
+    decision: reply.kind,
+  });
+
+  await live.acp
+    .respond(id, askQuestionResponse(reply, questions), takeDecidedBy(live, id))
+    .catch(() => undefined);
+}
+
 function resolveApprovals(live: Live): void {
   for (const resolve of live.approvals.values()) resolve("deny");
   live.approvals.clear();
+  for (const resolve of live.questions.values()) resolve({ kind: "skipped" });
+  live.questions.clear();
 }

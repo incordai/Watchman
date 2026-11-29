@@ -192,9 +192,16 @@ function replyFitsAsk(reply: UserQuestionReply, questions: readonly UserQuestion
       (option) => question.options.some((candidate) => candidate.id === option) || (question.allowCustom && isCustomSelection(question, option)),
     );
   };
+  const hasGalleryOption = (id: string) => {
+    const sep = id.indexOf("#gallery:");
+    if (sep < 0) return false;
+    const question = known.get(id.slice(0, sep));
+    const optionId = id.slice(sep + "#gallery:".length);
+    return question?.options.some((opt) => opt.id === optionId && opt.gallery) === true;
+  };
   return (
     Object.entries(reply.answers).every(([id, picked]) => Array.isArray(picked) && fits(id, picked)) &&
-    Object.keys(reply.custom ?? {}).every((id) => known.get(id)?.allowCustom === true)
+    Object.keys(reply.custom ?? {}).every((id) => known.get(id)?.allowCustom === true || hasGalleryOption(id))
   );
 }
 

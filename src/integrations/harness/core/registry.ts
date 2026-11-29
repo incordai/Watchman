@@ -118,13 +118,13 @@ export type HarnessAdapter = {
     requestId: number,
     decision: ApprovalDecision,
     decidedBy?: ApprovalDecider,
-  ): void;
+  ): boolean | void;
   respondQuestion?(
     sessionId: string,
     requestId: number,
     reply: UserQuestionReply,
     decidedBy?: ApprovalDecider,
-  ): void;
+  ): boolean | void;
   /** Keep a timed question open once the user starts answering it. */
   keepQuestionOpen?(sessionId: string, requestId: number): void;
   /** Kill the child but keep resume state for later rebind. */
@@ -433,24 +433,32 @@ export async function stopHarnessTask(
   return adapter.stopTask(sessionId, callId);
 }
 
+/**
+ * Topic: live approval and question responder status
+ * Forwards an approval decision to the harness and returns true only when a live pending request handled it.
+ */
 export function respondHarnessApproval(
   harness: HarnessId,
   sessionId: string,
   requestId: number,
   decision: ApprovalDecision,
   decidedBy?: ApprovalDecider,
-): void {
-  getHarness(harness)?.respondApproval(sessionId, requestId, decision, decidedBy);
+): boolean {
+  return getHarness(harness)?.respondApproval(sessionId, requestId, decision, decidedBy) === true;
 }
 
+/**
+ * Topic: live approval and question responder status
+ * Forwards a question reply to the harness and returns true only when a live pending request handled it.
+ */
 export function respondHarnessQuestion(
   harness: HarnessId,
   sessionId: string,
   requestId: number,
   reply: UserQuestionReply,
   decidedBy?: ApprovalDecider,
-): void {
-  getHarness(harness)?.respondQuestion?.(sessionId, requestId, reply, decidedBy);
+): boolean {
+  return getHarness(harness)?.respondQuestion?.(sessionId, requestId, reply, decidedBy) === true;
 }
 
 export function keepHarnessQuestionOpen(

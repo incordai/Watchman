@@ -156,7 +156,18 @@ export async function registerEngineProject(folder: string): Promise<EngineRegis
   // the Desktop, Downloads, Documents and the like (`refusedFolder.ts`).
   const place = await refusedFolder(folder);
   if (place) throw new Error(`${folder} is ${place}, which can't be a project folder`);
-  const body = record(await engineJson(ENGINE_API.registry.projects, { json: { folder } }));
+  let raw: unknown;
+  try {
+    raw = await engineJson(ENGINE_API.registry.projects, { json: { folder } });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const already = /already a root of project\s+([A-Za-z0-9_-]+)/i.exec(message);
+    if (already?.[1]) {
+      return { kind: "registered", project: already[1], created: false };
+    }
+    throw error;
+  }
+  const body = record(raw);
   switch (body.outcome) {
     case "created": {
       const id = record(body.project).id;

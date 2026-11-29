@@ -284,7 +284,8 @@ describe("the engine's Orchestrator, executed by Watchman", () => {
     await vi.waitFor(() => expect(f.fake.done.find((d) => d.intentId === submit)?.outcome).toEqual({ ok: true }));
     expect(f.host.submit.mock.calls[0].slice(0, 2)).toEqual(["w1", "Do the work"]);
     // The worker's model use in this turn goes with its settle, for the run's budget (question 7); cache reads are
-    // left out.
+    // left out, and intermediate cumulative updates within one turn are replaced rather than summed.
+    f.manager.observe("w1", { type: "turn.metrics", inputTokens: 800, outputTokens: 200, cacheReadTokens: 4000 });
     f.manager.observe("w1", { type: "turn.metrics", inputTokens: 1200, outputTokens: 300, thinkingTokens: 50, cacheReadTokens: 9000 });
     f.turns.get("w1")!({ status: "completed", text: "Done: settings view" });
     await vi.waitFor(() =>

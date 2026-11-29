@@ -136,7 +136,12 @@ type Props = {
   // Required so a wrapper that forwards props one by one cannot drop it unseen.
   autoWorktreeFor: (session: Session) => boolean;
   onManageWorktrees?: () => void;
-  onModelChange: (sessionId: string, harness: HarnessId, model: string) => void;
+  onModelChange: (
+    sessionId: string,
+    harness: HarnessId,
+    model: string,
+    userPick?: boolean,
+  ) => void;
   onModelSettingsChange: (
     sessionId: string,
     settings: Record<string, string>,
@@ -301,13 +306,18 @@ export const SessionPane = memo(function SessionPane({
   const managed = orchestrationRuns.some(
     (run) =>
       (run.status === "active" || run.status === "paused") &&
-      sameCheckout(orchestrationCheckoutCwd(run), sessionWorkCwd(session)),
+      (run.leadId === session.id ||
+        run.tasks.some((task) => task.sessionId === session.id) ||
+        sameCheckout(orchestrationCheckoutCwd(run), sessionWorkCwd(session))),
+  );
+  const workerTask = orchestrationRuns.some((run) =>
+    run.tasks.some((task) => task.sessionId === session.id),
   );
   // The model the Orchestrator's lead would run on, when this session would be its lead and is not on it
   // (`orchestrationCatalog.ts` `leadSwitchFor`): the composer's model tab shows it while the Orchestrator is selected.
   // Re-read when the owner changes a role in Settings.
   useRoleChoicesVersion();
-  const planner = !managed && !session.orchestrationLeadId && !session.inboxAsk && !session.busy ? leadSwitchHere(session) : null;
+  const planner = !managed && !workerTask && !session.orchestrationLeadId && !session.inboxAsk && !session.busy ? leadSwitchHere(session) : null;
   const leadModel = planner && planner.model !== session.model ? planner.model : null;
   const title = sessionDisplayTitle(session.title, session.harness);
   const isEmpty = session.blocks.length === 0;
@@ -620,8 +630,9 @@ export const SessionPane = memo(function SessionPane({
       worktreeRemoved={session.worktreeRemoved}
       onManageWorktrees={onManageWorktrees}
       onNewTerminal={whereItWorks("workspace:new-terminal", () => onNewTerminal(session.id))}
-      onModelChange={(harness, model) => {
-        onModelChange(session.id, harness, model);
+      onModelChange={(harness, model, userPick = true) => {
+        onModelChange(session.id, harness, model, userPick);
+        if (!userPick) return;
         const selected = resolveModel(harness, model);
         // A new key restarts the animation and its cleanup timer on every pick.
         const kind = isAstraModel(selected)

@@ -11,7 +11,11 @@ import { normalizeTaskListStatus } from "../../../../features/sessions/model/tas
 import { acpAgentInfo } from "../../core/acpSubagents";
 import type { ApprovalDecision, HarnessEvent } from "../../core/types";
 import type { UserQuestion, UserQuestionReply } from "../../../../features/sessions/model/userQuestion";
-import { questionsFromUnknown, selectedAnswerLabels } from "../../../../features/sessions/model/userQuestion";
+import {
+  questionPromptTitle,
+  questionsFromUnknown,
+  selectedAnswerLabels,
+} from "../../../../features/sessions/model/userQuestion";
 import {
   composeToolTitle,
   extractSearchQuery,
@@ -440,6 +444,21 @@ export function eventsFromAcpUpdate(params: unknown): HarnessEvent[] {
   if (kind === "plan" || kind === "current_plan") {
     const event = planEvent(update);
     return event ? [event] : [];
+  }
+
+  if (kind === "question_asked") {
+    const questions = askQuestionsFromAcp(update);
+    if (questions.length === 0) return [];
+    const requestId = numberField(update, "requestId") ?? Date.now();
+    return [
+      {
+        type: "question.asked",
+        requestId,
+        title: questionPromptTitle(questions),
+        questions,
+        answerAsMessage: update.answerAsMessage !== false,
+      },
+    ];
   }
 
   if (kind === "session_summary_generated") {

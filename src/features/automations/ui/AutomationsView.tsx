@@ -55,7 +55,6 @@ import {
 import {
   fetchAudit,
   fetchJobs,
-  jobsModel,
   jobsOn,
   saveAudit,
   saveJobs,
@@ -66,6 +65,7 @@ import { proxyTriggerLabel, type BuiltinDefaults } from "./builtin/ProxyEditor";
 import {
   ENGINE_HARNESSES,
   engineAuditor,
+  engineJobs,
   findBuiltinSetup,
   loadBuiltinSetups,
   mergeEngineSetups,
@@ -258,11 +258,11 @@ function AutomationsContent({ cwd, recents }: Pick<Props, "cwd" | "recents">) {
       (reason: unknown) => fail("automations:auditor-list", "Couldn't read the auditor's projects", reason),
     );
     const jobs = fetchJobs().then(
-      ({ settings, runsOn }) => {
+      (state) => {
         clearError("automations:jobs-list");
         setEngineBuiltins((e) => ({
           ...e,
-          jobs: { on: jobsOn(settings), trigger: JOBS_TRIGGER, agent: settings.agent, model: jobsModel(settings), runsOn },
+          jobs: engineJobs(state, JOBS_TRIGGER),
         }));
       },
       (reason: unknown) => fail("automations:jobs-list", "Couldn't read the background title job", reason),

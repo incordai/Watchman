@@ -5,6 +5,7 @@
 
 import type { AgentModel } from "../../../features/sessions/model/models";
 import { claudeModelIds } from "../providers/claude/claudeModelIds";
+import { incodeModelIds } from "../providers/incode/incodeModelIds";
 
 /**
  * How a provider writes its model ids, where that is not the plain `<provider>:<native id>` every
@@ -30,6 +31,7 @@ export type ModelIdRules = {
 
 const RULES: Partial<Record<string, ModelIdRules>> = {
   claude: claudeModelIds,
+  incode: incodeModelIds,
 };
 
 /** The id `harness`'s CLI takes for `native`; `native` itself for a provider with no rule. Called by `models.ts` `nativeModelId`. */

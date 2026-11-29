@@ -81,14 +81,16 @@ export function useModelAndDrafts(input: ModelAndDraftsInput) {
   } = input;
 
   const onModelChange = useCallback(
-    (sessionId: string, harness: HarnessId, model: string) => {
+    (sessionId: string, harness: HarnessId, model: string, userPick = true) => {
       const current = sessionsRef.current.find((s) => s.id === sessionId);
       if (!current) return;
       if (isPreparingHandoff(current)) return;
       const resolved = resolveModel(harness, model);
-      saveLastModelChoice(resolved.harness, resolved.id);
-      saveRecentModelChoice(resolved.harness, resolved.id);
-      setActiveCli(resolved.harness, resolved.nativeId ?? resolved.id);
+      if (userPick) {
+        saveLastModelChoice(resolved.harness, resolved.id);
+        saveRecentModelChoice(resolved.harness, resolved.id);
+        setActiveCli(resolved.harness, resolved.nativeId ?? resolved.id);
+      }
       if (current.modelSettings) {
         saveLastModelSettings(current.modelSettings, "fill");
       }

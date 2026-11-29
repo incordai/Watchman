@@ -89,4 +89,48 @@ describe("a reply to a card the agent waits on", () => {
     expect(io.send).not.toHaveBeenCalled();
     expect(current()).toBe(before);
   });
+
+  // Fails if clicking Send after a restart or ended turn leaves the card stuck and drops the answer.
+  it("closes the orphaned card and sends the answer as the next message when no live turn handles it", () => {
+    const { io, current } = harness(asked(false));
+    io.respond.mockReturnValue(false);
+    replyToQuestion(current(), 7, {
+      kind: "answered",
+      answers: { q1: ["Local two-player 8-ball"] },
+    }, io);
+    expect(io.respond).toHaveBeenCalledOnce();
+    expect(current().pendingQuestion).toBeUndefined();
+    expect(io.send.mock.calls).toEqual([
+      ["What kind of pool game would you like? Local two-player 8-ball"],
+    ]);
+  });
+
+  // Fails if Skip on an orphaned question card leaves it open or sends a message.
+  it("closes an orphaned card cleanly on Skip without sending a message", () => {
+    const { io, current } = harness(asked(false));
+    io.respond.mockReturnValue(false);
+    replyToQuestion(current(), 7, { kind: "skipped" }, io);
+    expect(io.respond).toHaveBeenCalledOnce();
+    expect(current().pendingQuestion).toBeUndefined();
+    expect(io.send).not.toHaveBeenCalled();
+  });
+
+  // Fails if a persisted card with NaN/null requestId fails to match and stays stuck on Send.
+  it("matches NaN and persisted null requestIds when closing and sending an orphaned card", () => {
+    const base = applyHarnessEvent(newSession("incode", "/inveda"), {
+      type: "question.asked",
+      requestId: Number.NaN,
+      questions,
+    });
+    const { io, current } = harness(base);
+    io.respond.mockReturnValue(false);
+    replyToQuestion(current(), Number.NaN, {
+      kind: "answered",
+      answers: { q1: ["Local two-player 8-ball"] },
+    }, io);
+    expect(current().pendingQuestion).toBeUndefined();
+    expect(io.send).toHaveBeenCalledWith(
+      "What kind of pool game would you like? Local two-player 8-ball",
+    );
+  });
 });

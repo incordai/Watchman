@@ -574,6 +574,60 @@ pub fn configure_child(app: &AppHandle, session_id: &str, cmd: &mut Command) {
     };
 }
 
+/// Current per-session Watchman grants (`WATCHMAN_CONTROL_*`, `WATCHMAN_APP_*`,
+/// worker `TMPDIR`/`TMP`/`TEMP`) so long-lived `incode --acp` processes receive
+/// newly enabled orchestration credentials before each turn without respawning.
+#[tauri::command]
+pub fn control_session_env(
+    host: State<'_, ControlHost>,
+    session_id: String,
+) -> Result<serde_json::Map<String, Value>, String> {
+    let inner = host
+        .inner
+        .lock()
+        .map_err(|_| "Control service unavailable")?;
+    let mut env = serde_json::Map::new();
+    match inner.grants.get(&session_id) {
+        Some(grant) => {
+            env.insert(
+                "WATCHMAN_CONTROL_ENDPOINT".into(),
+                Value::String(host.endpoint.clone()),
+            );
+            env.insert(
+                "WATCHMAN_CONTROL_TOKEN".into(),
+                Value::String(grant.token.clone()),
+            );
+        }
+        None => {
+            env.insert("WATCHMAN_CONTROL_ENDPOINT".into(), Value::Null);
+            env.insert("WATCHMAN_CONTROL_TOKEN".into(), Value::Null);
+        }
+    }
+    match inner.app_grants.get(&session_id) {
+        Some(grant) => {
+            env.insert(
+                "WATCHMAN_APP_ENDPOINT".into(),
+                Value::String(host.endpoint.clone()),
+            );
+            env.insert(
+                "WATCHMAN_APP_TOKEN".into(),
+                Value::String(grant.token.clone()),
+            );
+        }
+        None => {
+            env.insert("WATCHMAN_APP_ENDPOINT".into(), Value::Null);
+            env.insert("WATCHMAN_APP_TOKEN".into(), Value::Null);
+        }
+    }
+    if let Some(scratch) = inner.scratch.get(&session_id) {
+        let path = scratch.to_string_lossy().into_owned();
+        env.insert("TMPDIR".into(), Value::String(path.clone()));
+        env.insert("TMP".into(), Value::String(path.clone()));
+        env.insert("TEMP".into(), Value::String(path));
+    }
+    Ok(env)
+}
+
 #[tauri::command]
 pub fn app_cli_path() -> Result<String, String> {
     std::env::current_exe()

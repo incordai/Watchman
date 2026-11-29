@@ -302,30 +302,40 @@ export async function steerCodexTurn(input: SteerTurnInput): Promise<void> {
   live.onEvent({ type: "turn.started", providerTurnId: turnId });
 }
 
+/**
+ * Topic: live approval and question responder status
+ * Reports whether a live pending Codex approval existed to receive the decision.
+ */
 export function respondCodexApproval(
   sessionId: string,
   requestId: number,
   decision: ApprovalDecision,
   decidedBy?: ApprovalDecider,
-): void {
+): boolean {
   const live = liveByThread.get(sessionId);
   const pending = live?.approvals.get(requestId);
-  if (!live || !pending) return;
+  if (!live || !pending) return false;
   noteDecidedBy(live, requestId, decidedBy);
   pending.resolve(decision);
+  return true;
 }
 
+/**
+ * Topic: live approval and question responder status
+ * Reports whether a live pending Codex question existed to receive the reply.
+ */
 export function respondCodexQuestion(
   sessionId: string,
   requestId: number,
   reply: UserQuestionReply,
   decidedBy?: ApprovalDecider,
-): void {
+): boolean {
   const live = liveByThread.get(sessionId);
   const pending = live?.questions.get(requestId);
-  if (!live || !pending) return;
+  if (!live || !pending) return false;
   noteDecidedBy(live, requestId, decidedBy);
   pending.resolve(reply);
+  return true;
 }
 
 export function keepCodexQuestionOpen(

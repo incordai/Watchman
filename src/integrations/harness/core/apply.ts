@@ -33,7 +33,10 @@ import { hasReadableText } from "../../../features/sessions/model/transcriptActi
 import { taskListText } from "../../../features/sessions/model/taskList";
 import { isReviewablePlan } from "../../../features/sessions/model/plan";
 import { resolveModel } from "../../../features/sessions/model/models";
-import { questionCardText } from "../../../features/sessions/model/userQuestion";
+import {
+  questionCardText,
+  sameRequestId,
+} from "../../../features/sessions/model/userQuestion";
 import type { HarnessEvent } from "./types";
 import type { ExplainMeta } from "../../../features/explain/model/explainTool";
 import { MODEL_PRICES, turnPriceUsd } from "../../../features/sessions/model/turnPrice";
@@ -116,7 +119,7 @@ export function applyHarnessEvent(
       return attachApproval(session, event);
     case "approval.resolved": {
       const blocks = session.blocks.map((block) =>
-        block.approval?.requestId === event.requestId
+        block.approval && sameRequestId(block.approval.requestId, event.requestId)
           ? {
               ...block,
               approval: { ...block.approval, decided: event.decision },
@@ -146,7 +149,8 @@ export function applyHarnessEvent(
       });
     }
     case "question.updated":
-      return session.pendingQuestion?.requestId === event.requestId
+      return session.pendingQuestion &&
+        sameRequestId(session.pendingQuestion.requestId, event.requestId)
         ? {
             ...session,
             pendingQuestion: {
@@ -156,10 +160,13 @@ export function applyHarnessEvent(
           }
         : session;
     case "question.resolved":
-      if (session.pendingQuestion?.requestId !== event.requestId) return session;
-      return session.pendingQuestion.answerAsMessage
-        ? closeMessageCard(session, event.decision)
-        : { ...session, pendingQuestion: undefined };
+      if (
+        !session.pendingQuestion ||
+        !sameRequestId(session.pendingQuestion.requestId, event.requestId)
+      ) {
+        return session;
+      }
+      return closePendingQuestion(session, event.decision);
     case "context":
       return {
         ...session,
@@ -647,7 +654,7 @@ export function closeMessageCard(
   let index = -1;
   for (let i = session.blocks.length - 1; i >= 0; i--) {
     const asked = session.blocks[i]!.askedQuestion;
-    if (asked && !asked.closed && asked.prompt.requestId === requestId) {
+    if (asked && !asked.closed && sameRequestId(asked.prompt.requestId, requestId)) {
       index = i;
       break;
     }
@@ -661,6 +668,21 @@ export function closeMessageCard(
             : block,
         );
   return { ...session, pendingQuestion: undefined, blocks };
+}
+
+/**
+ * Topic: question card reply fallback
+ * Closes any open `pendingQuestion` card on `session` — marking its transcript record when
+ * `answerAsMessage` is set, or clearing `pendingQuestion` directly when an orphaned RPC question settles.
+ */
+export function closePendingQuestion(
+  session: Session,
+  closed: "answered" | "skipped" | "cancelled",
+): Session {
+  if (!session.pendingQuestion) return session;
+  return session.pendingQuestion.answerAsMessage
+    ? closeMessageCard(session, closed)
+    : { ...session, pendingQuestion: undefined };
 }
 
 /**

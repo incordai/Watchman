@@ -245,4 +245,16 @@ describe("Copilot's own named models first, its Auto only when the account lists
     for (const role of ["planner", "builder", "reader"] as const)
       expect(roleDefaultFor(role, "copilot")).toEqual({ harness: "copilot", model: "auto", effort: "" });
   });
+
+  it("an Incode session on an API route keeps its own API route across all roles even when activeCli is unset", () => {
+    setHarnessModels("incode", [
+      { id: "incode:claude-code::opus", harness: "incode", name: "Opus", nativeId: "claude-code::opus" },
+      { id: "incode:zai::glm-5.3", harness: "incode", name: "GLM-5.3", nativeId: "zai::glm-5.3" },
+      { id: "incode:zai::glm-5.3-flash", harness: "incode", name: "GLM-5.3 Flash", nativeId: "zai::glm-5.3-flash" },
+    ]);
+    const roles = roleChoices(["claude", "incode"], "incode", "incode:zai::glm-5.3");
+    expect(roles.planner?.model).toBe("zai::glm-5.3");
+    expect(roles.builder?.model).toBe("zai::glm-5.3");
+    expect(roles.reader?.model).toBe("zai::glm-5.3-flash");
+  });
 });

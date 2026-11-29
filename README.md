@@ -8,16 +8,10 @@
 </p>
 </div>
 
-<div align="center">
-
-  <img src="/assets/readme-watchman-system.svg" alt="Watchman" width="100%">
-
-</div>
-
-<h1 align="center">Watchman Harness</h1>
+<h1 align="center">Watchman</h1>
 
 <p align="center">
-  <strong>A harness for AI coding agents, by Incord AI.</strong>
+  <strong>The intelligence layer for AI engineering.</strong>
 </p>
 
 <p align="center">
@@ -27,11 +21,142 @@
   <a href="https://www.youtube.com/@incordai"><img src="https://img.shields.io/badge/YouTube-@incordai-FF0000?logo=youtube&logoColor=white" alt="Incord on YouTube" /></a>
 </p>
 
-Works with your own subscriptions on Claude Code, Codex, Cursor, Grok Build, OpenCode, Antigravity, Pi, omp, fx, Incord Code and Hermes. If they're installed and logged in, Watchman can run them. Tabs are sessions; chats, companies and their agents have pages of their own. The composer is the input. Watchman does not sell tokens.
+<p align="center"><strong>Different agents. One memory. Your rules.</strong></p>
+<p align="center">
+  <a href="https://incord.ai">Website</a> · <a href="#quick-start">Quick start</a> · <a href="#how-watchman-works">Architecture</a> · <a href="#supported-agents">Supported agents</a> · <a href="#license">License</a>
+</p>
+<p align="center">
+  <img alt="Windows, macOS, Linux" src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-444444" />
+  <img alt="Local-first" src="https://img.shields.io/badge/Architecture-Local--first-E78F72" />
+  <img alt="Source available" src="https://img.shields.io/badge/License-Source--available-E78F72" />
+  <img alt="Early preview" src="https://img.shields.io/badge/Status-Early%20preview-888888" />
+</p>
 
-Under it runs **Inmem**, Incord's memory engine: it remembers every session, guards what agents do, and runs the local models for search, speech, voice and text recognition. Everything runs on your computer, and nothing is paid per use.
+**AI models have intelligence. Watchman gives them engineering experience.**
 
-## Install
+Watchman is a local-first engineering workspace and agent harness by Incord AI. It connects the coding agents you already use to persistent, structured project memory, cross-provider orchestration, intelligent governance and a verification pipeline.
+
+Start with an idea. Research it, design the architecture, assemble a team of agents, implement in parallel, review the changes, run tests and approve the result — from one workspace. Switch models without abandoning the knowledge your project has accumulated.
+
+Use your existing supported subscriptions or configure your own model APIs. Watchman does not sell tokens or charge per request for its local models. External providers and optional cloud services have their own costs and terms.
+
+> **Early preview:** Watchman is currently being tested. Public installers have not yet been published. See [Quick start](#quick-start) and [Build from source](#build-from-source) for current installation instructions. Expect bugs and report them through [GitHub Issues](https://github.com/incordai/Watchman/issues).
+
+<p align="center"><img src="/assets/readme-watchman-system.svg" alt="Watchman system architecture" width="100%"></p>
+
+## Why Watchman?
+
+Most coding agents are optimized for an individual conversation. Real engineering projects need continuity, coordination, verification and accountability across many conversations, models and contributors.
+
+| Engineering problem | Watchman's approach |
+| --- | --- |
+| Context disappears when a session ends | Persistent project memory and compact session handoffs |
+| Agents repeat previous mistakes | Topic-linked mistakes, lessons and project knowledge |
+| Agents start coding before understanding the task | Research, architecture, design and implementation planning before coding |
+| One model must do every job | Cross-provider teams with independently selected models and roles |
+| Parallel edits collide | Separate Git worktrees and coordinated heavy-job queues |
+| AI changes need supervision | Guards, an intelligent permission proxy and independent code auditing |
+| Code looks correct but fails in practice | Insi verification, builds, tests and pre-commit checks |
+| Work stops when you leave your desk | Paired mobile access, notifications and hands-free voice workflows |
+
+## How Watchman works
+
+```mermaid
+flowchart TD
+    U[Desktop / Mobile / Voice] --> O[Orchestrator]
+    O --> P[Research / Architecture / Design / Code tree / Roadmap]
+    P --> A[Cross-provider coding agents]
+    A --> R[Auditor: review and feedback]
+    R -->|Corrections| A
+    R --> V[Insi: build, test and verify]
+    V -->|Failures| A
+    V --> G[Proxy and project policies]
+    G -->|Approved changes| C[Git workflow]
+    G -->|Needs approval| U
+    M[(Inmem: project knowledge)]
+    M <-->|Relevant context| O
+    M <-->|Code, sessions, lessons| A
+    M <-->|Rules and findings| R
+    M <-->|Project beliefs| G
+    C --> M
+```
+
+The diagram illustrates the engineering workflow; it is not a strict runtime call graph. Guards and permission checks also operate during agent execution, not just at merge time.
+
+## Inmem — engineering memory, not just chat history
+
+[Inmem](https://github.com/incordai/Inmem) is Watchman's underlying memory engine. It captures sessions and code edits automatically and organizes knowledge by project and topic, combining semantic retrieval with structured relationships.
+
+A topic can connect a function or engineering concept to its code, previous discussions, decisions, rules, mistakes, lessons and outstanding work. An agent can retrieve the relevant context instead of rereading an entire repository or replaying every conversation.
+
+| Memory type | Purpose |
+| --- | --- |
+| Topics | Connect related engineering knowledge |
+| Code chunks | Function-level source and implementation context |
+| Conversations | Prior discussions and decisions |
+| Facts | Established project information and documentation |
+| Beliefs and rules | Standing decisions, preferences and constraints |
+| Mistakes | Previous failures and incorrect approaches |
+| Lessons | Reusable findings from prior work |
+| TODOs | Outstanding work and unresolved items |
+| Session handoffs | Compact state for continuing work with another agent |
+
+Personal chats, projects, agents and company knowledge have distinct scopes. Project memory is isolated so unrelated projects do not become a single shared knowledge pool.
+
+```mermaid
+flowchart LR
+    Q[Agent request] --> T[Topic and semantic retrieval]
+    T --> M((Project memory))
+    M --- C[Code chunks]
+    M --- F[Facts and documents]
+    M --- B[Beliefs and rules]
+    M --- L[Mistakes and lessons]
+    M --- H[Chats and handoffs]
+    M --- D[TODOs]
+```
+
+### Context continuity
+
+Watchman monitors the prompt cache, supports background context compaction and creates handoffs through Inmem. When you switch models or agents, the next session starts with relevant project facts, topics and open items rather than an empty conversation. The code index supports 11 languages.
+
+## Plan before you code
+
+The orchestrator prepares the engineering foundation before implementation: research, requirements, architecture, code tree, design direction, documentation and a roadmap. Work can then be delegated to specialized agents with the relevant project context.
+
+Build a team across providers instead of requiring every role to use the same model. Choose a capable planner, coding workers, an independent reviewer and lightweight background models according to the task, availability and your budget.
+
+## Governance, auditing and Insi
+
+Watchman separates implementation from supervision:
+
+- **Guards:** enforce configured rules at action time and stop prohibited operations before they execute.
+- **Proxy:** evaluates permission requests using project documents, standing beliefs, rules and previous decisions. It can recommend, decide within configured authority or ask you.
+- **Auditor:** independently reviews code changes and communicates findings back to the coding agent for correction.
+- **Insi:** coordinates project-appropriate validation such as builds, tests, CI checks and pre-commit verification. Failed checks can feed back into implementation before changes are accepted.
+- **Git worktrees:** isolate parallel changes and provide a reviewable merge workflow.
+
+These mechanisms support engineering oversight; they do not guarantee bug-free code or replace security review. Worktrees isolate Git changes, not operating-system privileges.
+
+## Work from anywhere
+
+Use Watchman on Windows, macOS or Linux. Pair your phone to access your desktop workflow through the local network or relay, including when you are away from your computer, provided the desktop and connection remain available.
+
+Agents can use Watchman's integrated browser, terminals and email capabilities for authorized workflows such as research and application testing. Voice mode lets you dictate tasks, hear responses and issue commands without typing. Rin, the animated 3D character, visualizes agent activity; customizable characters and pets are optional interface features.
+
+## Supported agents
+
+Watchman runs installed, authenticated coding agents, including:
+
+| | | |
+| --- | --- | --- |
+| Claude Code | Codex | Cursor |
+| Grok Build | OpenCode | Antigravity |
+| Pi | omp | fx |
+| Incord Code | Hermes | |
+
+For API-based workflows, configure your own supported endpoints and credentials, including providers such as OpenRouter, Anthropic and Z.ai. Model availability, authentication and usage limits depend on the selected integration and provider. Agent roles can use different providers and models within the same team.
+
+## Quick start
 
 > Install and log in to at least one agent first:
 >
@@ -66,14 +191,14 @@ Talk to your agents hands-free.
 
 Pets (Ravi, and more from the pet gallery) keep you company in the terminal and the floating bar.
 
-## Context that is never lost
+## Session continuity and cache management
 
 - **The cache, watched.** Each session shows whether its prompt cache is warm or cold and how long it has left. A cold cache on a long context warns before sending; sending anyway starts a fresh session that carries the work over.
-- **Compaction that pays for itself.** Between turns Watchman compacts only when the context is nearly full, or when compacting saves more than it costs within a few requests (cache reads are a tenth of the price of new input). Compaction runs in the background; a message you send meanwhile waits its turn.
+- **Compaction that pays for itself.** Between turns Watchman compacts only when the context is nearly full, or when compacting saves more than it costs within a few requests (cache pricing depends on the provider). Compaction runs in the background; a message you send meanwhile waits its turn.
 - **Before the cache goes cold** (Settings › General): hand off and clear, compact, or do nothing.
 - **Handoffs through Inmem.** Switching agent or model, starting a new session from a turn, or clearing the cache: the outgoing agent writes a handoff, and the next one starts from Inmem's session record, with the project's facts, topics and open items.
 
-## Memory and Inmem
+## Inmem service and retrieval
 
 Watchman bundles Inmem and runs it on `127.0.0.1:9180`. On first start it installs it as a service of your OS (a scheduled task on Windows, a LaunchAgent on macOS, a systemd unit on Linux), and wires every agent it finds so they share one memory:
 
@@ -84,9 +209,9 @@ Watchman bundles Inmem and runs it on `127.0.0.1:9180`. On first start it instal
 
 See the [Inmem repository](https://github.com/incordai/Inmem) for the engine itself.
 
-## Local models, free
+## Local AI models
 
-Every model runs on your computer. They download once, from Incord, and nothing is paid per use.
+The bundled models below run on your computer. They download once from Incord, and Watchman does not charge per use for these local models. Connected coding agents may use external services and incur provider charges.
 
 | Model | What for | Download |
 |---|---|---|
@@ -108,9 +233,7 @@ Optional and outside this: cloud memory sync and cloud boxes need a memory plan,
 - Background jobs: session titles, the code auditor and the proxy, each in **Settings › Background jobs**, showing what runs them.
 - Terminals, a browser, notes, an Inbox for GitHub, GitLab, Linear and Jira, skills and plugins, companies, and team sync.
 
-## Some notes
-
-This is very early and you should expect bugs.
+## Parallel development and agent tools
 
 ### Worktrees
 
@@ -152,7 +275,17 @@ Type `/operator` at the start of a composer message to give that thread access t
 
 Orchestration workers keep their existing scoped `control` workflow and do not receive this app access.
 
-Small, focused pull requests are welcome. Anything large is worth an issue first - see [CONTRIBUTING.md](CONTRIBUTING.md).
+## Contributing and feedback
+
+Watchman is an early-stage project. We welcome reproducible bug reports, compatibility feedback and small, focused pull requests. For larger changes, open an issue first — see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+When reporting a problem, include your OS, Watchman version, agent/provider, reproduction steps and relevant sanitized logs. Do not include API keys, private code or personal information.
+
+## Privacy and control
+
+Inmem and the bundled utility models run locally by default. Connected coding agents can send prompts, retrieved context and code to their respective providers according to their configuration. Optional cloud sync, relay access and paid search introduce additional network flows. Review your provider terms and Watchman settings before using sensitive repositories.
+
+Watchman is designed to preserve project knowledge while letting you choose your models and govern their actions. It is not a claim that every connected service runs offline or that all data always stays on your device.
 
 ## Build from source
 

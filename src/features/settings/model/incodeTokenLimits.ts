@@ -27,7 +27,7 @@ export const DEFAULT_INCODE_TOKEN_LIMITS: IncodeTokenLimits = {
   subMaxTokens: 0,
   chatMaxTokens: 30_000,
   contextWindow: 200_000,
-  maxSteps: 80,
+  maxSteps: 0,
   keepToolTurns: 3,
   cliFoldAtPercent: 75,
 };

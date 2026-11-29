@@ -31,7 +31,7 @@ import type { WorkspaceTab } from "../../features/workspace/model/layout";
 import { useMinimizeToBar } from "../../features/minibar/hooks/useMinimizeToBar";
 import type { Submit } from "../workspaceSubmit";
 import { replyToQuestion } from "../model/questionReply";
-import { closeMessageCard } from "../../integrations/harness/core/apply";
+import { applyHarnessEvent, closeMessageCard } from "../../integrations/harness/core/apply";
 import {
   cancelHarnessTurn,
   keepHarnessQuestionOpen,
@@ -221,8 +221,28 @@ export function useTurnControls(input: TurnControlsInput) {
       const session = sessionsRef.current.find((s) => s.id === sessionId);
       if (!session || session.worktreeRemoved) return;
       if (holdsTurn(session, isWebClient())) {
-        // The owner at the prompt.
-        respondHarnessApproval(session.harness, sessionId, requestId, decision, "owner");
+        // The owner at the prompt. If the turn already exited or Watchman restarted,
+        // settle the orphaned approval block so the card does not stay stuck on screen.
+        const handled = respondHarnessApproval(
+          session.harness,
+          sessionId,
+          requestId,
+          decision,
+          "owner",
+        );
+        if (!handled) {
+          setSessions((prev) =>
+            prev.map((entry) =>
+              entry.id === sessionId
+                ? applyHarnessEvent(entry, {
+                    type: "approval.resolved",
+                    requestId,
+                    decision: "cancelled",
+                  })
+                : entry,
+            ),
+          );
+        }
         return;
       }
       const errorKey = `approval:${sessionId}:${requestId}`;
@@ -254,7 +274,11 @@ export function useTurnControls(input: TurnControlsInput) {
       // owner's next message, through the one send path; any other by the harness.
       replyToQuestion(session, requestId, reply, {
         setSessions,
-        send: (text) => onSubmit(sessionId, text, [], { origin: "owner" }),
+        send: (text) =>
+          onSubmit(sessionId, text, [], {
+            origin: "owner",
+            ...(session.orchestrationLeadId ? { managed: true } : {}),
+          }),
         // The owner chose the option.
         respond: () =>
           respondHarnessQuestion(session.harness, sessionId, requestId, reply, "owner"),

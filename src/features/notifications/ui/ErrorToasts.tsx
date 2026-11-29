@@ -3,11 +3,17 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { useDecisionFooterSlot } from "../../../app/shell/decisionFooterSlot";
 import { noticeGroup, useNoticeLayer } from "../../../app/shell/noticeLayer";
 import { AlertCircle, Info, X } from "../../../shared/ui/icons";
 import { NoticeDetails } from "../../../shared/ui/NoticeDetails";
+import {
+  MinimizeButton,
+  MinimizedChipRow,
+  type MinimizedChipSpec,
+} from "../../../shared/ui/NoticeMinimize";
 import {
   clearError,
   dismissError,
@@ -42,6 +48,8 @@ function showDesignSamples() {
 export function ErrorToasts() {
   const notices = useSyncExternalStore(subscribeErrorNotices, loadErrorNotices, loadErrorNotices);
   const layer = useNoticeLayer();
+  const footerSlot = useDecisionFooterSlot();
+  const [tucked, setTucked] = useState<ReadonlySet<string>>(() => new Set());
   // Wait until the workspace stack mounts. Option-Shift-N can replay the sample.
   useEffect(() => {
     if (!import.meta.env.DEV || location.port !== "1423" || !layer) return;
@@ -60,13 +68,40 @@ export function ErrorToasts() {
   }, [layer]);
   if (notices.length === 0 || !layer) return null;
 
-  return createPortal(
-    <div {...noticeGroup("error")}>
-      {notices.slice(0, MAX_SHOWN).reverse().map((notice) => (
-        <ErrorToast key={notice.key} notice={notice} />
-      ))}
-    </div>,
-    layer,
+  const tuckedNotices = notices.filter((notice) => tucked.has(notice.key));
+  const visibleNotices = notices.filter((notice) => !tucked.has(notice.key)).slice(0, MAX_SHOWN).reverse();
+  const chips: MinimizedChipSpec[] = tuckedNotices.map((notice) => ({
+    key: notice.key,
+    label: notice.tone === "info" ? "Notice" : "Error",
+    title: notice.title,
+    urgent: notice.tone !== "info",
+    onRestore: () =>
+      setTucked((prev) => {
+        const next = new Set(prev);
+        next.delete(notice.key);
+        return next;
+      }),
+  }));
+
+  return (
+    <>
+      {footerSlot && chips.length > 0 ? createPortal(<MinimizedChipRow items={chips} />, footerSlot) : null}
+      {visibleNotices.length > 0 || (!footerSlot && chips.length > 0)
+        ? createPortal(
+            <div {...noticeGroup("error")}>
+              {visibleNotices.map((notice) => (
+                <ErrorToast
+                  key={notice.key}
+                  notice={notice}
+                  onMinimize={() => setTucked((prev) => new Set(prev).add(notice.key))}
+                />
+              ))}
+              {footerSlot ? null : <MinimizedChipRow items={chips} />}
+            </div>,
+            layer,
+          )
+        : null}
+    </>
   );
 }
 
@@ -74,7 +109,7 @@ export function ErrorToasts() {
  * Displays a dismissible notice and pauses its timer while another card covers it.
  * Topic: browser overlay layering
  */
-function ErrorToast({ notice }: { notice: ErrorNotice }) {
+function ErrorToast({ notice, onMinimize }: { notice: ErrorNotice; onMinimize: () => void }) {
   const card = useRef<HTMLElement>(null);
   // A repeat updates the card without extending the timer. Auto-dismiss uses
   // the same suppression as Close, so a failing poll cannot bring it back.
@@ -142,15 +177,18 @@ function ErrorToast({ notice }: { notice: ErrorNotice }) {
             </button>
           ) : null}
         </div>
-        <button
-          type="button"
-          aria-label="Close"
-          title="Close"
-          onClick={() => dismissError(notice.key)}
-          className="grid size-5 shrink-0 place-items-center rounded text-content/45 hover:bg-content/10 hover:text-content"
-        >
-          <X className="size-3.5" />
-        </button>
+        <div className="flex shrink-0 items-center gap-1">
+          <MinimizeButton onMinimize={onMinimize} />
+          <button
+            type="button"
+            aria-label="Close"
+            title="Close"
+            onClick={() => dismissError(notice.key)}
+            className="grid size-6 shrink-0 place-items-center rounded-md text-content/45 hover:bg-content/10 hover:text-content"
+          >
+            <X className="size-3.5" />
+          </button>
+        </div>
       </div>
     </article>
   );

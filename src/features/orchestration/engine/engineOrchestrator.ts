@@ -7,6 +7,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { HarnessEvent } from "../../../integrations/harness/core/types";
 import { pendingApprovalForSession } from "../../notifications/model/approvalToast";
 import { fetchEngineProjectFolders } from "../../projects/model/engineProjects";
+import { loadIncodeTokenLimits } from "../../settings/model/incodeTokenLimits";
 import type { Session } from "../../sessions/model/session";
 import type { UserQuestionReply } from "../../sessions/model/userQuestion";
 import {
@@ -366,7 +367,10 @@ export class EngineOrchestrator {
     try {
       started = await this.engine.approve(
         planned.proposalId,
-        this.hostBody(leadId, planned.project, { cli: `${shellPath(cli)} control` }),
+        this.hostBody(leadId, planned.project, {
+          cli: `${shellPath(cli)} control`,
+          ...(loadIncodeTokenLimits().maxTokens === 0 ? { unlimited_budget: true } : {}),
+        }),
       );
     } catch (error) {
       await this.store.disable(leadId);
@@ -408,7 +412,18 @@ export class EngineOrchestrator {
     if (!lead) throw new Error("The orchestration lead is unavailable");
     await this.store.enable(leadId, lead.worktreeCwd ?? lead.cwd);
     await this.engine.resume(link.runId, this.hostBody(leadId, link.project, { max_workers: maxWorkers }));
-    const { run: view, rev } = await this.engine.run(link.runId, link.project);
+    let { run: view, rev } = await this.engine.run(link.runId, link.project);
+    if (view.budgetHold && loadIncodeTokenLimits().maxTokens === 0) {
+      await this.store
+        .action(link.runId, {
+          cwd: link.project,
+          request_id: `unlimited-budget-${link.runId}-${rev}`,
+          action: "budget",
+          input: { continue: true },
+        })
+        .catch(() => undefined);
+      ({ run: view, rev } = await this.engine.run(link.runId, link.project));
+    }
     await this.adopt(view, link);
     this.follow(leadId, rev);
   }
@@ -878,8 +893,9 @@ export class EngineOrchestrator {
       const run = this.forSession(id);
       // A worker's turn only: the budget is the modules' (the lead plans and reviews).
       if (!run?.engine || !run.tasks.some((entry) => entry.sessionId === id)) return;
+      // `turn.metrics` reports cumulative totals for the turn (`mergeTurnMetrics` replaces, never sums across steps).
       const turn = (event.inputTokens ?? 0) + (event.outputTokens ?? 0) + (event.thinkingTokens ?? 0);
-      if (turn > 0) this.turnUse.set(id, (this.turnUse.get(id) ?? 0) + turn);
+      if (turn > 0) this.turnUse.set(id, turn);
       return;
     }
     if (event.type !== "tool.started" && event.type !== "tool.updated") return;

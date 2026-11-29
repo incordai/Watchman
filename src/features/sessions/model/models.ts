@@ -23,6 +23,7 @@ import { newestFamilyOf, resolveSpecModel } from "../../../integrations/harness/
 import { parseAntigravityModelId } from "../../../integrations/harness/providers/antigravity/antigravityNewest";
 import { SEED_MODELS } from "../../../integrations/harness/core/seedModels";
 import { apiSourcesSnapshot } from "../../settings/model/apiSources";
+import { INCODE_DRIVES } from "../../providers/model/incodeFollow";
 
 export type ModelSettingChoice = {
   value: string;
@@ -280,14 +281,35 @@ function levelLabel(level: string): string {
  */
 export function engineModelName(harness: HarnessId, id: string): string {
   const wanted = id.trim();
-  if (!wanted) return resolveModel(harness).name;
+  if (!wanted) {
+    return harness === "incode" ? `${HARNESS_TITLE.incode}'s current model` : resolveModel(harness).name;
+  }
+  const raw = harness === "incode" && wanted.startsWith("incode:") ? wanted.slice("incode:".length) : wanted;
+  if (harness === "incode") {
+    const sep = raw.indexOf("::");
+    if (sep > 0) {
+      const incodeAgent = raw.slice(0, sep).trim();
+      const subModel = raw.slice(sep + 2).trim();
+      const driven = (Object.entries(INCODE_DRIVES) as [HarnessId, string][]).find(([, a]) => a === incodeAgent)?.[0];
+      if (driven) {
+        return subModel ? engineModelName(driven, subModel) : HARNESS_TITLE[driven];
+      }
+    }
+  }
   const models = modelsFor(harness);
-  const listed = models.find((m) => m.id === wanted || (m.nativeId ?? nativeIdFrom(m.id)) === wanted);
+  const listed = models.find(
+    (m) => m.id === wanted || m.id === `incode:${raw}` || (m.nativeId ?? nativeIdFrom(m.id)) === raw,
+  );
   if (listed) return listed.name;
   if (harness === "incode") {
     for (const source of apiSourcesSnapshot()) {
-      const apiHit = source.models.find((m) => m.value === wanted);
+      const apiHit = source.models.find((m) => m.value === raw);
       if (apiHit) return apiHit.label;
+    }
+    const sep = raw.indexOf("::");
+    if (sep > 0) {
+      const subModel = raw.slice(sep + 2).trim();
+      if (subModel) return subModel;
     }
   }
   const agy = harness === "antigravity" ? parseAntigravityModelId(wanted) : null;

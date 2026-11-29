@@ -824,4 +824,22 @@ describe("the name of a model the engine runs", () => {
     setHarnessModels("claude", [{ id: "claude:sonnet", harness: "claude" as const, name: "Sonnet", nativeId: "sonnet" }]);
     expect(engineModelName("claude", "sonnet")).toBe("Sonnet");
   });
+
+  it("names Incode CLI-followed and API-tiered models by each job's own model, never defaulting to Opus 5.5", () => {
+    setHarnessModels("claude", [
+      { id: "claude:opus-5-5", harness: "claude" as const, name: "Opus 5.5", nativeId: "claude-opus-5-5" },
+      { id: "claude:sonnet-5-5", harness: "claude" as const, name: "Sonnet 5.5", nativeId: "claude-sonnet-5-5" },
+      { id: "claude:haiku-5-5", harness: "claude" as const, name: "Haiku 5.5", nativeId: "claude-haiku-5-5" },
+    ]);
+    expect(engineModelName("incode", "claude-code::claude-sonnet-5-5")).toBe("Sonnet 5.5");
+    expect(engineModelName("incode", "claude-code::claude-haiku-5-5")).toBe("Haiku 5.5");
+    setHarnessModels("incode", [
+      { id: "incode:anthropic::claude-opus-5-5", harness: "incode" as const, name: "Opus 5.5", nativeId: "anthropic::claude-opus-5-5" },
+      { id: "incode:anthropic::claude-sonnet-5-5", harness: "incode" as const, name: "Sonnet 5.5", nativeId: "anthropic::claude-sonnet-5-5" },
+      { id: "incode:anthropic::claude-haiku-5-5", harness: "incode" as const, name: "Haiku 5.5", nativeId: "anthropic::claude-haiku-5-5" },
+    ]);
+    expect(engineModelName("incode", "anthropic::claude-sonnet-5-5")).toBe("Sonnet 5.5");
+    expect(engineModelName("incode", "anthropic::claude-haiku-5-5")).toBe("Haiku 5.5");
+    expect(engineModelName("incode", "")).not.toBe("Opus 5.5");
+  });
 });

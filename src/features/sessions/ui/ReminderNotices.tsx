@@ -5,6 +5,7 @@
 
 import { useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { useDecisionFooterSlot } from "../../../app/shell/decisionFooterSlot";
 import { noticeGroup, useNoticeLayer } from "../../../app/shell/noticeLayer";
 import {
   loadNotificationsEnabled,
@@ -20,6 +21,10 @@ import {
 import { ExplorerMenu } from "../../files/ui/ExplorerMenu";
 import { Clock, X } from "../../../shared/ui/icons";
 import { NoticeDetails } from "../../../shared/ui/NoticeDetails";
+import {
+  MinimizeButton,
+  MinimizedChipRow,
+} from "../../../shared/ui/NoticeMinimize";
 import { sessionReminderPresets } from "./sessionReminderPresets";
 
 const NOTHING_CLOSED = { error: null, reminders: new Set<string>() };
@@ -74,6 +79,7 @@ export function ReminderNotices({
   if (error == null && closed.error != null) {
     setClosed({ ...closed, error: null });
   }
+  const [minimized, setMinimized] = useState(false);
   const showError = error != null && error !== closed.error;
   const showReminders = reminders.some(
     (reminder) => !closed.reminders.has(reminderKey(reminder)),
@@ -81,8 +87,21 @@ export function ReminderNotices({
   const visible = showError || showReminders;
   // Due reminders share the floating stack with other notices.
   const layer = useNoticeLayer();
+  const footerSlot = useDecisionFooterSlot();
   if (!visible || !layer) return null;
+  const chips = minimized
+    ? [
+        {
+          key: "due-reminders",
+          label: reminders.length ? `Reminders (${reminders.length})` : "Reminders",
+          title: "Due reminders",
+          urgent: showError,
+          onRestore: () => setMinimized(false),
+        },
+      ]
+    : [];
   const snoozing =
+    !minimized &&
     snooze &&
     reminders.some(
       (reminder) =>
@@ -94,36 +113,42 @@ export function ReminderNotices({
 
   return (
     <>
-      {createPortal(
-        <div {...noticeGroup("reminder")}>
-          <section
-            data-notice
-            aria-label="Due reminders"
-            className="liquid-glass pointer-events-auto overflow-hidden rounded-xl text-content"
-          >
-            <div className="flex items-center gap-2 border-b border-stroke px-3 py-2.5">
-              <Clock className="size-3.5 text-amber-400" strokeWidth={1.75} />
-              <span className="flex-1 text-[12px] font-semibold">
-                Due reminders
-              </span>
-              <span role="status" className="text-[11px] text-content/50">
-                {reminders.length || ""}
-              </span>
-              <button
-                type="button"
-                aria-label="Dismiss due reminders"
-                title="Close"
-                onClick={() =>
-                  setClosed({
-                    error: showError ? error : closed.error,
-                    reminders: new Set(reminders.map(reminderKey)),
-                  })
-                }
-                className="-mr-1 grid size-5 shrink-0 place-items-center rounded text-content/45 hover:bg-content/10 hover:text-content"
-              >
-                <X className="size-3.5" />
-              </button>
-            </div>
+      {footerSlot && chips.length > 0 ? createPortal(<MinimizedChipRow items={chips} />, footerSlot) : null}
+      {!minimized || !footerSlot
+        ? createPortal(
+            <div {...noticeGroup("reminder")}>
+              {minimized ? (
+                <MinimizedChipRow items={chips} />
+              ) : (
+                <section
+                  data-notice
+                  aria-label="Due reminders"
+                  className="liquid-glass pointer-events-auto overflow-hidden rounded-xl text-content"
+                >
+                  <div className="flex items-center gap-2 border-b border-stroke px-3 py-2.5">
+                    <Clock className="size-3.5 text-amber-400" strokeWidth={1.75} />
+                    <span className="flex-1 text-[12px] font-semibold">
+                      Due reminders
+                    </span>
+                    <span role="status" className="text-[11px] text-content/50">
+                      {reminders.length || ""}
+                    </span>
+                    <MinimizeButton onMinimize={() => setMinimized(true)} />
+                    <button
+                      type="button"
+                      aria-label="Dismiss due reminders"
+                      title="Close"
+                      onClick={() =>
+                        setClosed({
+                          error: showError ? error : closed.error,
+                          reminders: new Set(reminders.map(reminderKey)),
+                        })
+                      }
+                      className="-mr-1 grid size-6 shrink-0 place-items-center rounded-md text-content/45 hover:bg-content/10 hover:text-content"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  </div>
             {showError ? (
               <div role="alert" className="px-3 py-2 text-[12px] text-content/70">
                 Your reminders did not load. Press Retry to try again.{" "}
@@ -197,11 +222,13 @@ export function ReminderNotices({
               >
                 Desktop alerts are off. Enable in Settings.
               </button>
-            ) : null}
-          </section>
-        </div>,
-        layer,
-      )}
+              ) : null}
+                </section>
+              )}
+            </div>,
+            layer,
+          )
+        : null}
       {/* Over the page, outside the stack, whose groups leave the pointer to their cards. */}
       {snoozing
         ? createPortal(

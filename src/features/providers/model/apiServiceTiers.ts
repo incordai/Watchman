@@ -9,6 +9,7 @@ import { apiSourcesSnapshot } from "../../settings/model/apiSources";
 import { modelsFor, type AgentModel } from "../../sessions/model/models";
 import type { HarnessId } from "../../sessions/model/session";
 import { activeCli, activeModel } from "./activeCli";
+import { isFallbackTargetReady } from "./cliFallback";
 import { INCODE_DRIVES, incodeFollows } from "./incodeFollow";
 
 /*
@@ -129,9 +130,10 @@ export function incodeRunsOn(
   const route = active === "incode" && picked ? routeOf(picked) : "";
   const driven = (Object.entries(INCODE_DRIVES) as [HarnessId, string][]).find(([, agent]) => agent === route)?.[0] ?? null;
   if (route && !driven) return { route, cli: null, picked: picked ?? "" };
-  const cli = driven ?? incodeFollows(active, available);
-  if (cli) return { route: INCODE_DRIVES[cli]!, cli, picked: "" };
   const first = keyed();
+  const cliReady = (candidate: HarnessId) => available(candidate) && (!first || isFallbackTargetReady(candidate));
+  const cli = (driven && cliReady(driven) ? driven : null) ?? incodeFollows(active, cliReady);
+  if (cli) return { route: INCODE_DRIVES[cli]!, cli, picked: "" };
   return routeOf(first) ? { route: routeOf(first), cli: null, picked: first } : null;
 }
 
@@ -166,10 +168,16 @@ function levelModelOn(route: string, level: ModelLevel, picked: string, models: 
   if (!spec) return "";
   // On a router, only the picked company's models (`vendor/...` or `vendor:...`).
   const vendor = serviceOf(route) === "by-model" ? vendorOf(idOf(picked)) : "";
-  const own = models.filter((model) => {
+  let own = models.filter((model) => {
     const value = model.nativeId ?? model.id;
     return routeOf(value) === route && (!vendor || vendorOf(idOf(value)) === vendor);
   });
+  if (!own.length && models === modelsFor("incode")) {
+    own = apiSourcesSnapshot()
+      .flatMap((source) => source.models)
+      .filter((entry) => routeOf(entry.value) === route && (!vendor || vendorOf(idOf(entry.value)) === vendor))
+      .map((entry) => ({ id: `incode:${entry.value}`, harness: "incode" as const, name: entry.label, nativeId: entry.value }));
+  }
   const found = modelForSpec(spec, own);
   return found ? (found.nativeId ?? found.id) : "";
 }

@@ -4,8 +4,9 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { NativePopupHost } from "./NativePopupHost";
+import { FloatingMinimizedChips, MinimizeButton } from "./NoticeMinimize";
 import { X } from "./icons";
-import { useContext, useEffect, useId, useRef, type ReactNode } from "react";
+import { useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useLockOverscroll } from "../hooks/useLockOverscroll";
 import { LAYER } from "../lib/layers";
@@ -25,6 +26,8 @@ const TOP: Record<ModalSize, string> = {
 
 type Props = {
   onClose: () => void;
+  onMinimize?: () => void;
+  minimized?: boolean;
   title: string;
   description?: string;
   size?: ModalSize;
@@ -39,6 +42,8 @@ type Props = {
 
 export function ModalPanel({
   onClose,
+  onMinimize,
+  minimized = false,
   title,
   description,
   size = "md",
@@ -55,10 +60,11 @@ export function ModalPanel({
   const descriptionId = description ? `${uid}-desc` : undefined;
 
   useEffect(() => {
-    if (!minimalHeader) closeRef.current?.focus();
-  }, [minimalHeader]);
+    if (!minimalHeader && !minimized) closeRef.current?.focus();
+  }, [minimalHeader, minimized]);
 
   useEffect(() => {
+    if (minimized) return;
     const onKey = (event: KeyboardEvent) => {
       if (
         event.key !== "Escape" ||
@@ -73,7 +79,7 @@ export function ModalPanel({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose]);
+  }, [onClose, minimized]);
 
   return (
     <div
@@ -118,15 +124,18 @@ export function ModalPanel({
                 </p>
               ) : null}
             </div>
-            <button
-              ref={closeRef}
-              type="button"
-              aria-label="Close"
-              onClick={onClose}
-              className="grid size-7 shrink-0 place-items-center rounded-md text-content/45 hover:bg-content/8 hover:text-content focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-            >
-              <X className="size-3.5" strokeWidth={1.75} />
-            </button>
+            <div className="flex shrink-0 items-center gap-1">
+              {onMinimize ? <MinimizeButton onMinimize={onMinimize} /> : null}
+              <button
+                ref={closeRef}
+                type="button"
+                aria-label="Close"
+                onClick={onClose}
+                className="grid size-7 shrink-0 place-items-center rounded-md text-content/45 hover:bg-content/8 hover:text-content focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                <X className="size-3.5" strokeWidth={1.75} />
+              </button>
+            </div>
           </header>
           <div
             ref={lockOverscroll}
@@ -140,17 +149,49 @@ export function ModalPanel({
   );
 }
 
+/**
+ * Topic: popup minimize controls
+ * Renders a dialog over the workspace with both Minimize (−) and Close (×):
+ * minimizing hides the backdrop so the window is unblocked while preserving form
+ * state, and places a restorable chip in the footer.
+ */
 export function Modal(props: Props) {
   const host = useContext(NativePopupHost);
+  const uid = useId();
+  const [minimized, setMinimized] = useState(false);
   if (host) return createPortal(<ModalPanel {...props} />, host);
-  return createPortal(
-    <div className="fixed inset-0" style={{ zIndex: LAYER.dialog }}>
-      <div
-        className="modal-backdrop absolute inset-0 bg-black/40"
-        onMouseDown={props.onClose}
-      />
-      <ModalPanel {...props} />
-    </div>,
-    document.body,
+  return (
+    <>
+      {minimized ? (
+        <FloatingMinimizedChips
+          items={[
+            {
+              key: `modal:${uid}`,
+              label: props.title || "Dialog",
+              title: `Restore: ${props.title || "Dialog"}`,
+              urgent: true,
+              onRestore: () => setMinimized(false),
+            },
+          ]}
+        />
+      ) : null}
+      {createPortal(
+        <div
+          className={minimized ? "hidden" : "fixed inset-0"}
+          style={{ zIndex: LAYER.dialog }}
+        >
+          <div
+            className="modal-backdrop absolute inset-0 bg-black/40"
+            onMouseDown={props.onClose}
+          />
+          <ModalPanel
+            {...props}
+            minimized={minimized}
+            onMinimize={props.onMinimize ?? (() => setMinimized(true))}
+          />
+        </div>,
+        document.body,
+      )}
+    </>
   );
 }

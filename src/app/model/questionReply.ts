@@ -7,18 +7,25 @@ import type { Dispatch, SetStateAction } from "react";
 import type { Session } from "../../features/sessions/model/session";
 import {
   answerByMessage,
+  questionReplyText,
+  sameRequestId,
   type UserQuestionReply,
 } from "../../features/sessions/model/userQuestion";
-import { closeMessageCard } from "../../integrations/harness/core/apply";
+import {
+  closeMessageCard,
+  closePendingQuestion,
+} from "../../integrations/harness/core/apply";
 
 /**
+ * Topic: question card reply fallback
  * A reply to a session's question card: from the owner (`useTurnControls.ts`
  * onQuestionReply) or from an orchestration lead for its worker
  * (`useOrchestrationHost.ts` answerQuestion). A card answered by message
  * (Codex's async questions) closes here (`apply.ts` closeMessageCard) and an
- * answer goes as the session's next turn through `send`, which each caller
- * points at its own send path; any other card is answered by the harness
- * through `respond` (`registry.ts` respondHarnessQuestion).
+ * answer goes as the session's next turn through `send`; any other card tries
+ * the live harness first (`respond`), and if the turn has already ended or the
+ * app restarted (`respond() === false`), closes the orphaned card and sends
+ * the owner's answer as the next message so Send never fails silently.
  */
 export function replyToQuestion(
   session: Session,
@@ -27,7 +34,7 @@ export function replyToQuestion(
   io: {
     setSessions: Dispatch<SetStateAction<Session[]>>;
     send: (text: string) => void;
-    respond: () => void;
+    respond: () => boolean | void;
   },
 ): void {
   const close = () =>
@@ -37,5 +44,14 @@ export function replyToQuestion(
       ),
     );
   if (answerByMessage(session.pendingQuestion, requestId, reply, close, io.send)) return;
-  io.respond();
+  if (io.respond() !== false) return;
+  const prompt = session.pendingQuestion;
+  if (!prompt || !sameRequestId(prompt.requestId, requestId)) return;
+  io.setSessions((prev) =>
+    prev.map((entry) =>
+      entry.id === session.id ? closePendingQuestion(entry, reply.kind) : entry,
+    ),
+  );
+  const text = questionReplyText(prompt.questions, reply);
+  if (text) io.send(text);
 }

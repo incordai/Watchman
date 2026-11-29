@@ -50,13 +50,17 @@ export function steerOmpTurn(input: SteerTurnInput): Promise<void> {
   return steerTurn(OMP_FLAVOR, input);
 }
 
+/**
+ * Topic: live approval and question responder status
+ * Forwards OMP approval decisions and returns whether a live pending request accepted it.
+ */
 export function respondOmpApproval(
   sessionId: string,
   requestId: number,
   decision: ApprovalDecision,
   decidedBy?: ApprovalDecider,
-): void {
-  respondApproval(OMP_FLAVOR, sessionId, requestId, decision, decidedBy);
+): boolean {
+  return respondApproval(OMP_FLAVOR, sessionId, requestId, decision, decidedBy);
 }
 
 export function cancelOmpTurn(sessionId: string): Promise<void> {

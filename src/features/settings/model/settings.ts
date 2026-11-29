@@ -561,7 +561,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     id: "incode-sub-max-tokens",
     section: "agents",
     label: "Sub-agent reply token limit",
-    keywords: "incode sub_max_tokens sub-agent subagent output tokens 30k 50k 100k unlimited slider",
+    keywords: "incode sub_max_tokens sub-agent subagent output tokens 30k 50k 100k max unlimited slider",
+  },
+  {
+    id: "chat-max-tokens",
+    section: "agents",
+    label: "Chat reply token limit",
+    keywords: "incode chat_max_tokens chat reply output tokens 8k 16k 30k 50k max unlimited slider",
   },
   {
     id: "incode-context-window",

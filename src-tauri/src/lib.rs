@@ -514,6 +514,7 @@ pub fn run() {
             autostart::autostart_set,
             control::control_enable,
             control::control_disable,
+            control::control_session_env,
             control::control_reply,
             control::control_save,
             control::control_load,

@@ -16,6 +16,10 @@ import { formatRelativeTime } from "../model/githubTasks";
 import { announceLinkedActivity } from "../../settings/model/sounds";
 import { GlassBackdrop } from "../../../app/shell/GlassBackdrop";
 import {
+  FloatingMinimizedChips,
+  MinimizeButton,
+} from "../../../shared/ui/NoticeMinimize";
+import {
   Archive,
   Check,
   CircleDot,
@@ -76,6 +80,10 @@ export function LinkedWorkItemUpdateNotice({
   const [cleanupAction, setCleanupAction] = useState<
     "archive" | "delete" | undefined
   >();
+  const [minimized, setMinimized] = useState(false);
+  useEffect(() => {
+    setMinimized(false);
+  }, [card?.number, card?.entries[0]?.id]);
   useEffect(() => {
     announceLinkedActivity(sessionId, card);
   }, [sessionId, card]);
@@ -83,6 +91,21 @@ export function LinkedWorkItemUpdateNotice({
 
   const KindIcon = card.kind === "pr" ? GitPullRequest : CircleDot;
   const kindLabel = card.kind === "pr" ? "Pull request" : "Issue";
+  if (minimized) {
+    return (
+      <FloatingMinimizedChips
+        items={[
+          {
+            key: `linked:${sessionId}:${card.number}`,
+            label: `${kindLabel} #${card.number}`,
+            title: card.title,
+            urgent: false,
+            onRestore: () => setMinimized(false),
+          },
+        ]}
+      />
+    );
+  }
   const latest = card.entries[0];
   const discussion =
     latest?.kind === "comment" ||
@@ -154,15 +177,18 @@ export function LinkedWorkItemUpdateNotice({
               GitHub activity
             </span>
           </div>
-          <button
-            type="button"
-            title="Dismiss"
-            aria-label={`Dismiss updates for ${kindLabel} ${card.number}`}
-            onClick={dismiss}
-            className="grid size-6 shrink-0 place-items-center rounded-md text-content/40 hover:bg-content/10 hover:text-content"
-          >
-            <X className="size-3" strokeWidth={2} />
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            <MinimizeButton onMinimize={() => setMinimized(true)} />
+            <button
+              type="button"
+              title="Dismiss"
+              aria-label={`Dismiss updates for ${kindLabel} ${card.number}`}
+              onClick={dismiss}
+              className="grid size-6 shrink-0 place-items-center rounded-md text-content/40 hover:bg-content/10 hover:text-content"
+            >
+              <X className="size-3" strokeWidth={2} />
+            </button>
+          </div>
         </div>
 
         <div className="relative z-[1] px-3 py-2.5">

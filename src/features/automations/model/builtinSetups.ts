@@ -8,7 +8,7 @@ import { modelsFor, nativeModelId, resolveModel, settingsDefaultModelId } from "
 import { sameProject } from "../../memory/model/proxy";
 import { titleModelDefault } from "../../settings/model/backgroundModel";
 import { resolveSpecModel } from "../../../integrations/harness/core/modelNewest";
-import type { AuditState, JobsRunsOn } from "../../memory/model/backgroundAgents";
+import { jobsModel, jobsOn, type AuditState, type JobsRunsOn, type JobsState } from "../../memory/model/backgroundAgents";
 import { isHarnessAvailable } from "../../../integrations/harness/core/availabilityState";
 import { apiSourcesSnapshot } from "../../settings/model/apiSources";
 
@@ -271,7 +271,24 @@ export interface EngineBuiltins {
     resolved?: boolean;
   } | null;
   /** `runsOn`: what the engine says titles are written on; the row names that, not a model it cannot run. */
-  jobs: { on: boolean; trigger: string; agent: string; model: string; runsOn?: JobsRunsOn | null } | null;
+  jobs: { on: boolean; trigger: string; agent: string; model: string; runsOn?: JobsRunsOn | null; resolved?: boolean } | null;
+}
+
+/**
+ * The background title job as the engine reports it (`GET /v1/memory/settings/jobs`): its resolved `{ agent, model }`
+ * when the engine sends `resolved` (so an unpinned Incode or CLI job shows its own tier rather than a stale local record
+ * or the catalog's first model), else the stored settings.
+ */
+export function engineJobs(state: JobsState, trigger = ""): NonNullable<EngineBuiltins["jobs"]> {
+  const { settings, runsOn, resolved } = state;
+  return {
+    on: jobsOn(settings),
+    trigger,
+    agent: resolved?.agent ?? settings.agent,
+    model: resolved?.model ?? jobsModel(settings),
+    runsOn,
+    resolved: resolved !== null,
+  };
 }
 
 /**

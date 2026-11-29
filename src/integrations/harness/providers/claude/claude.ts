@@ -417,30 +417,40 @@ export async function steerClaudeTurn(input: SteerTurnInput): Promise<void> {
   await writeJson(input.sessionId, message, input.promptParts);
 }
 
+/**
+ * Topic: live approval and question responder status
+ * Reports whether a live pending Claude approval existed to receive the decision.
+ */
 export function respondClaudeApproval(
   sessionId: string,
   requestId: number,
   decision: ApprovalDecision,
   decidedBy?: ApprovalDecider,
-): void {
+): boolean {
   const live = liveByThread.get(sessionId);
   const pending = live?.approvals.get(requestId);
-  if (!pending) return;
+  if (!pending) return false;
   pending.decidedBy = decidedBy;
   pending.resolve(decision);
+  return true;
 }
 
+/**
+ * Topic: live approval and question responder status
+ * Reports whether a live pending Claude question existed to receive the reply.
+ */
 export function respondClaudeQuestion(
   sessionId: string,
   requestId: number,
   reply: UserQuestionReply,
   decidedBy?: ApprovalDecider,
-): void {
+): boolean {
   const live = liveByThread.get(sessionId);
   const pending = live?.questions.get(requestId);
-  if (!pending) return;
+  if (!pending) return false;
   pending.decidedBy = decidedBy;
   pending.resolve(reply);
+  return true;
 }
 
 export async function cancelClaudeTurn(sessionId: string): Promise<void> {

@@ -126,17 +126,22 @@ export async function steerCopilotTurn(input: SteerTurnInput): Promise<void> {
   );
 }
 
+/**
+ * Topic: live approval and question responder status
+ * Reports whether a live pending Copilot approval existed to receive the decision.
+ */
 export function respondCopilotApproval(
   sessionId: string,
   requestId: number,
   decision: ApprovalDecision,
   decidedBy?: ApprovalDecider,
-): void {
+): boolean {
   const live = liveByThread.get(sessionId);
   const resolve = live?.approvals.get(requestId);
-  if (!live || !resolve) return;
+  if (!live || !resolve) return false;
   noteDecidedBy(live, requestId, decidedBy);
   resolve(decision);
+  return true;
 }
 
 export async function cancelCopilotTurn(sessionId: string): Promise<void> {

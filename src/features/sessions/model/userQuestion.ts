@@ -185,6 +185,17 @@ export function questionReplyText(
 }
 
 /**
+ * Topic: question request identity matching
+ * Matches question/approval request IDs safely across live numeric IDs, NaN, and persisted null IDs.
+ */
+export function sameRequestId(
+  a: number | null | undefined,
+  b: number | null | undefined,
+): boolean {
+  return (a == null && b == null) || Object.is(a, b);
+}
+
+/**
  * The reply to a card that is answered by message (`answerAsMessage`): the card
  * closes, and an answer goes as the owner's next message; a skip sends nothing.
  * False for any other card, which the harness answers (`respondHarnessQuestion`).
@@ -197,7 +208,7 @@ export function answerByMessage(
   close: () => void,
   send: (text: string) => void,
 ): boolean {
-  if (!prompt?.answerAsMessage || prompt.requestId !== requestId) return false;
+  if (!prompt?.answerAsMessage || !sameRequestId(prompt.requestId, requestId)) return false;
   close();
   const text = questionReplyText(prompt.questions, reply);
   if (text) send(text);

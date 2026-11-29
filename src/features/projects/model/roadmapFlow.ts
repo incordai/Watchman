@@ -111,14 +111,33 @@ export function parseTurnEnd(value: unknown): TurnEndAnswer {
 }
 
 /** One call to the roadmap route. `cwd` is a folder inside the project (the session's own is fine). */
-async function ask(body: { cwd: string; ask: RoadmapAsk; session?: string; last_words?: string }): Promise<unknown> {
+async function ask(body: {
+  cwd: string;
+  ask: RoadmapAsk;
+  session?: string;
+  last_words?: string;
+  orchestration_lead?: boolean;
+}): Promise<unknown> {
   return engineJson(ENGINE_API.memory.projectRoadmap, { json: body, timeoutMs: 15_000 });
 }
 
 /** The engine's decision for a turn that just ended; "allow" when the engine cannot be asked. */
-export async function roadmapTurnEnd(cwd: string, sessionId: string, lastWords: string): Promise<TurnEndAnswer> {
+export async function roadmapTurnEnd(
+  cwd: string,
+  sessionId: string,
+  lastWords: string,
+  orchestrationLead = false,
+): Promise<TurnEndAnswer> {
   try {
-    return parseTurnEnd(await ask({ cwd, ask: "turn_end", session: sessionId, last_words: lastWords }));
+    return parseTurnEnd(
+      await ask({
+        cwd,
+        ask: "turn_end",
+        session: sessionId,
+        last_words: lastWords,
+        ...(orchestrationLead ? { orchestration_lead: true } : {}),
+      }),
+    );
   } catch {
     return { action: "allow", reason: "the engine did not answer", milestone: null };
   }
@@ -175,13 +194,13 @@ export function noteRoadmapContinue(sessionId: string, now = Date.now()): void {
  * Agents). Returns the answer.
  */
 export async function continueRoadmap(
-  session: { id: string; harness: HarnessId },
+  session: { id: string; harness: HarnessId; orchestrationLead?: boolean },
   cwd: string,
   lastWords: string,
   raise: (sessionId: string, prompt: string) => void = raiseContinue,
 ): Promise<TurnEndAnswer | null> {
   if (engineContinues(session.harness) || !loadRoadmapContinuation()) return null;
-  const answer = await roadmapTurnEnd(cwd, session.id, lastWords);
+  const answer = await roadmapTurnEnd(cwd, session.id, lastWords, Boolean(session.orchestrationLead));
   if (answer.action === "continue" && answer.reason.trim()) {
     noteRoadmapContinue(session.id);
     raise(session.id, answer.reason);

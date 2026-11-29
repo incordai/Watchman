@@ -6,7 +6,13 @@
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { useDecisionFooterSlot } from "../../../app/shell/decisionFooterSlot";
 import { noticeGroup, useNoticeLayer } from "../../../app/shell/noticeLayer";
+import {
+  MinimizeButton,
+  MinimizedChipRow,
+  type MinimizedChipSpec,
+} from "../../../shared/ui/NoticeMinimize";
 import { reasonText } from "../../notifications/model/errorNotices";
 import { INPUT, PRIMARY_BUTTON, SECONDARY_BUTTON } from "../../team/ui/parts";
 import { DRAFT_EVENT, decideDraft, parseDraft, waitingDrafts, type MailDraft } from "../model/agentMail";
@@ -18,7 +24,9 @@ import { DRAFT_EVENT, decideDraft, parseDraft, waitingDrafts, type MailDraft } f
  */
 export function AgentMailDraftCards() {
   const layer = useNoticeLayer();
+  const footerSlot = useDecisionFooterSlot();
   const [drafts, setDrafts] = useState<MailDraft[]>([]);
+  const [tucked, setTucked] = useState<ReadonlySet<string>>(() => new Set());
 
   const load = useCallback(() => {
     void waitingDrafts()
@@ -46,17 +54,53 @@ export function AgentMailDraftCards() {
   }, [load]);
 
   if (!layer || drafts.length === 0) return null;
-  return createPortal(
-    <div {...noticeGroup("decision")}>
-      {drafts.map((draft) => (
-        <DraftCard key={draft.id} draft={draft} onDone={() => setDrafts((all) => all.filter((d) => d.id !== draft.id))} />
-      ))}
-    </div>,
-    layer,
+  const tuckedDrafts = drafts.filter((draft) => tucked.has(draft.id));
+  const shownDrafts = drafts.filter((draft) => !tucked.has(draft.id));
+  const chips: MinimizedChipSpec[] = tuckedDrafts.map((draft) => ({
+    key: draft.id,
+    label: "Mail draft",
+    title: draft.subject || "An agent wrote a reply",
+    urgent: true,
+    onRestore: () =>
+      setTucked((prev) => {
+        const next = new Set(prev);
+        next.delete(draft.id);
+        return next;
+      }),
+  }));
+
+  return (
+    <>
+      {footerSlot && chips.length > 0 ? createPortal(<MinimizedChipRow items={chips} />, footerSlot) : null}
+      {shownDrafts.length > 0 || (!footerSlot && chips.length > 0)
+        ? createPortal(
+            <div {...noticeGroup("decision")}>
+              {shownDrafts.map((draft) => (
+                <DraftCard
+                  key={draft.id}
+                  draft={draft}
+                  onMinimize={() => setTucked((prev) => new Set(prev).add(draft.id))}
+                  onDone={() => setDrafts((all) => all.filter((d) => d.id !== draft.id))}
+                />
+              ))}
+              {footerSlot ? null : <MinimizedChipRow items={chips} />}
+            </div>,
+            layer,
+          )
+        : null}
+    </>
   );
 }
 
-export function DraftCard({ draft, onDone }: { draft: MailDraft; onDone: () => void }) {
+export function DraftCard({
+  draft,
+  onDone,
+  onMinimize,
+}: {
+  draft: MailDraft;
+  onDone: () => void;
+  onMinimize?: () => void;
+}) {
   const [editing, setEditing] = useState(false);
   const [to, setTo] = useState(draft.to);
   const [subject, setSubject] = useState(draft.subject);
@@ -79,8 +123,13 @@ export function DraftCard({ draft, onDone }: { draft: MailDraft; onDone: () => v
 
   const from = draft.fromName ? `${draft.fromName} <${draft.from}>` : draft.from;
   return (
-    <article data-notice data-notice-id={draft.id} role="alertdialog" aria-label="An agent's reply, waiting for you" className="liquid-glass pointer-events-auto shrink-0 rounded-2xl px-3.5 py-3">
-      <span className="block text-[12.5px] font-semibold text-content">An agent wrote a reply: send it?</span>
+    <article data-notice data-notice-id={draft.id} role="alertdialog" aria-label="An agent's reply, waiting for you" className="liquid-glass pointer-events-auto relative shrink-0 rounded-2xl px-3.5 py-3">
+      {onMinimize ? (
+        <span className="absolute top-2.5 right-2.5">
+          <MinimizeButton onMinimize={onMinimize} />
+        </span>
+      ) : null}
+      <span className={`block text-[12.5px] font-semibold text-content ${onMinimize ? "pr-7" : ""}`}>An agent wrote a reply: send it?</span>
       <span className="mt-1 block text-[11.5px] text-content/55">
         From {from} to {editing ? "" : draft.to}
       </span>

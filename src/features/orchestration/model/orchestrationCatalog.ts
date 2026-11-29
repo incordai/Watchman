@@ -5,11 +5,13 @@
 
 import { HARNESSES } from "../../sessions/model/session";
 import { modelEffortSetting, modelsFor, type AgentModel } from "../../sessions/model/models";
+import { incodeEffortLevels } from "../../../integrations/harness/core/backgroundEffort";
 import {
   isHarnessAvailable,
   probeHarnessAvailability,
 } from "../../../integrations/harness/core/availability";
 import { refreshHarnessCatalogs, workRefusalOf } from "../../../integrations/harness/core/registry";
+import { apiSourcesSnapshot } from "../../settings/model/apiSources";
 import { validateOrchestrationSettings, type OrchestrationChoice } from "./orchestrationPlan";
 import { roleChoice, roleChoices, type RoleChoice } from "./orchestratorRoles";
 import { SUBAGENT_LIMIT_DEFAULT, fetchSubagentLimit } from "../../settings/model/subagentLimit";
@@ -45,7 +47,31 @@ export function roleAsChoice(
   catalog: (harness: HarnessId) => Pick<AgentModel, "id" | "nativeId" | "name" | "settings">[],
 ): OrchestrationChoice | null {
   if (!role || !role.model) return null;
-  const model = catalog(role.harness).find((entry) => entry.id === role.model || entry.nativeId === role.model);
+  let model = catalog(role.harness).find((entry) => entry.id === role.model || entry.nativeId === role.model);
+  if (!model && role.harness === "incode" && catalog === modelsFor && role.model.includes("::")) {
+    const hit = apiSourcesSnapshot()
+      .flatMap((source) => source.models)
+      .find((entry) => entry.value === role.model);
+    const effortLevels = incodeEffortLevels();
+    model = {
+      id: `incode:${role.model}`,
+      nativeId: role.model,
+      name: hit?.label ?? role.model,
+      ...(effortLevels.length
+        ? {
+            settings: [
+              {
+                id: "effort",
+                label: "Effort",
+                kind: "select" as const,
+                value: "default",
+                options: ["default", ...effortLevels].map((value) => ({ value, label: value })),
+              },
+            ],
+          }
+        : {}),
+    };
+  }
   if (!model) return null;
   const setting = role.effort ? modelEffortSetting(model as AgentModel) : undefined;
   return {
@@ -72,8 +98,9 @@ export function leadModelFor(
   harness: HarnessId,
   installed: readonly HarnessId[],
   catalog: (harness: HarnessId) => Pick<AgentModel, "id" | "nativeId" | "name" | "settings">[],
+  sessionModel: string | null = null,
 ): OrchestrationChoice | null {
-  const role = roleChoice("planner", installed, harness);
+  const role = roleChoice("planner", installed, harness, sessionModel);
   return role && role.harness === harness ? roleAsChoice(role, catalog) : null;
 }
 
@@ -87,7 +114,7 @@ export function leadSwitchFor(
   installed: readonly HarnessId[],
   catalog: (harness: HarnessId) => Pick<AgentModel, "id" | "nativeId" | "name" | "settings">[],
 ): { model: string; name: string; modelSettings: Record<string, string> } | null {
-  const lead = leadModelFor(session.harness, installed, catalog);
+  const lead = leadModelFor(session.harness, installed, catalog, session.model);
   if (!lead) return null;
   const modelSettings = { ...(session.modelSettings ?? {}), ...(lead.modelSettings ?? {}) };
   const same = lead.model === session.model && Object.entries(modelSettings).every(([key, value]) => session.modelSettings?.[key] === value);
@@ -103,7 +130,11 @@ export function leadSwitchHere(session: { harness: HarnessId; model: string; mod
  * Discover worker choices only when the user sends an orchestration request. `lead`: the agent the lead runs on,
  * whose own setup of the roles the card takes (the owner, 2026-11-19: each CLI keeps its own).
  */
-export async function discoverOrchestrationSettings(lead: HarnessId | null = null, runtimeMode: RuntimeMode | null = null) {
+export async function discoverOrchestrationSettings(
+  lead: HarnessId | null = null,
+  runtimeMode: RuntimeMode | null = null,
+  leadModel: string | null = null,
+) {
   await probeHarnessAvailability();
   const available = HARNESSES.filter(isHarnessAvailable);
   await refreshHarnessCatalogs(available);
@@ -124,7 +155,7 @@ export async function discoverOrchestrationSettings(lead: HarnessId | null = nul
   // starts there and offers no more. The engine's default when it cannot say.
   const limit = (await fetchSubagentLimit().catch(() => SUBAGENT_LIMIT_DEFAULT)).value;
   // The owner's roles for this lead (Settings › Agents › Orchestrator), as catalog entries the lead is told to use.
-  const roles = roleChoices(installed, lead);
+  const roles = roleChoices(installed, lead, leadModel);
   return validateOrchestrationSettings({
     maxWorkers: limit,
     workerLimit: limit,

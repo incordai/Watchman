@@ -90,6 +90,8 @@ export interface JobsState {
   status: JobsStatus | null;
   /** Null from an engine that does not report it. */
   runsOn: JobsRunsOn | null;
+  /** What the engine resolved the title job actually runs on now (`{ agent, model }`), or null from an older engine. */
+  resolved: { agent: string; model: string } | null;
 }
 
 const RUNS_ON_KINDS = ["engine", "engine_then_agents", "agents", "skip", "as_saved"] as const;
@@ -177,6 +179,12 @@ export function parseJobs(body: unknown): JobsState {
     locks,
     status: parseJobsStatus(root.status),
     runsOn: parseRunsOn(root.runs_on),
+    resolved: (() => {
+      if (root.resolved === undefined || root.resolved === null) return null;
+      const r = record(root.resolved);
+      const agent = str(r.agent).trim();
+      return agent ? { agent, model: str(r.model).trim() } : null;
+    })(),
   };
 }
 

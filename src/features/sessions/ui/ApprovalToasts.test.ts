@@ -345,4 +345,19 @@ describe("a question's card", () => {
     expect(visibleRequests()).toHaveLength(1);
     expect(document.querySelector("[data-question-form]")).toBeNull();
   });
+
+  // Fails if approval/question popups lack a Minimize (−) button or cannot restore from their footer chip.
+  it("minimizes a question card to its own chip and restores it on click", async () => {
+    await act(async () => render([questionNotice("work")], { onQuestionReply }));
+    expect(visibleRequests()).toHaveLength(1);
+    const minimize = document.querySelector<HTMLButtonElement>("button[aria-label='Minimize']")!;
+    expect(minimize).not.toBeNull();
+    act(() => minimize.click());
+    expect(visibleRequests()).toHaveLength(0);
+    const chip = document.querySelector<HTMLButtonElement>("[data-minimized-chip]")!;
+    expect(chip).not.toBeNull();
+    expect(chip.textContent).toContain("Question");
+    act(() => chip.click());
+    expect(visibleRequests()).toHaveLength(1);
+  });
 });

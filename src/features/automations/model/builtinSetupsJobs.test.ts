@@ -8,6 +8,7 @@ import { setHarnessAvailability, type HarnessAvailability } from "../../../integ
 import { resetHarnessModelOverlays, setHarnessModels } from "../../sessions/model/models";
 import { parseJobs, type JobsRunsOn } from "../../memory/model/backgroundAgents";
 import {
+  engineJobs as toEngineJobs,
   jobsAutomaticChoice,
   jobsDefaultChoice,
   mergeEngineSetups,
@@ -73,6 +74,30 @@ describe("the Automations list row of the background jobs", () => {
   it("leaves a job the owner pinned to one agent as it is", () => {
     const [row] = mergeEngineSetups([], engineJobs(agents, "codex"));
     expect(row!.harness).toBe("codex");
+  });
+
+  it("uses the engine's resolved background-job tier over a stale local record", () => {
+    const staleOpus: BuiltinSetup = {
+      kind: "jobs",
+      project: "",
+      harness: "incode",
+      model: "incode:anthropic::claude-opus-5-5",
+      modelSettings: {},
+      enabled: true,
+      trigger: "Between sessions",
+    };
+    const state = parseJobs({
+      settings: { mode: "local", agent: "incode", local_model: "" },
+      runs_on: { kind: "as_saved", agents: [] },
+      resolved: { agent: "incode", model: "anthropic::claude-haiku-5-5" },
+    });
+    const [row] = mergeEngineSetups([staleOpus], {
+      proxy: null,
+      auditor: null,
+      jobs: toEngineJobs(state, "Between sessions"),
+    });
+    expect(row!.harness).toBe("incode");
+    expect(row!.model).toBe("anthropic::claude-haiku-5-5");
   });
 });
 

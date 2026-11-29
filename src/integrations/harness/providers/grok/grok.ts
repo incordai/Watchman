@@ -164,30 +164,40 @@ export async function steerGrokTurn(_input: SteerTurnInput): Promise<void> {
   throw new Error("Grok Build does not support steering an in-flight turn");
 }
 
+/**
+ * Topic: live approval and question responder status
+ * Reports whether a live pending Grok approval existed to receive the decision.
+ */
 export function respondGrokApproval(
   sessionId: string,
   requestId: number,
   decision: ApprovalDecision,
   decidedBy?: ApprovalDecider,
-) {
+): boolean {
   const live = liveByThread.get(sessionId);
   const resolve = live?.approvals.get(requestId);
-  if (!live || !resolve) return;
+  if (!live || !resolve) return false;
   noteDecidedBy(live, requestId, decidedBy);
   resolve(decision);
+  return true;
 }
 
+/**
+ * Topic: live approval and question responder status
+ * Reports whether a live pending Grok question existed to receive the reply.
+ */
 export function respondGrokQuestion(
   sessionId: string,
   requestId: number,
   reply: UserQuestionReply,
   decidedBy?: ApprovalDecider,
-) {
+): boolean {
   const live = liveByThread.get(sessionId);
   const resolve = live?.questions.get(requestId);
-  if (!live || !resolve) return;
+  if (!live || !resolve) return false;
   noteDecidedBy(live, requestId, decidedBy);
   resolve(reply);
+  return true;
 }
 
 export async function cancelGrokTurn(sessionId: string): Promise<void> {

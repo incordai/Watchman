@@ -409,6 +409,11 @@ fn resolve(raw: Raw, machine: &Machine) -> EngineConfig {
             // names none: then no task is priced.
             "model_ratings": raw.watchman.get("model_ratings").cloned().unwrap_or(Value::Null),
             "model_prices": raw.watchman.get("model_prices").cloned().unwrap_or(Value::Null),
+            // Every company's model at four levels (auditor, coder/proxy, reader, background/titles; the owner,
+            // 2026-11-27): `providers::setup_sources::SetupSources::model_tiers`, read by `providers::incode::models`
+            // so unpinned background jobs on an API route run at each job's own tier instead of falling back to the
+            // active session's model.
+            "model_tiers": raw.watchman.get("model_tiers").cloned().unwrap_or(Value::Null),
         }),
         watchman: raw.watchman.clone(),
         env: raw

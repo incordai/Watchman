@@ -8,9 +8,9 @@ import { watchman } from "../../../../src-tauri/memory-engine.json";
 import { cleanEffort, cleanModel, tierModel } from "../../providers/model/subagentPrefs";
 import type { HarnessId } from "../../sessions/model/session";
 import { activeCli } from "../../providers/model/activeCli";
-import { apiLevelModel, incodeRunsOn, levelEffort, type ModelLevel } from "../../providers/model/apiServiceTiers";
+import { apiLevelModel, incodeRunsOn, levelEffort, routeOf, type ModelLevel } from "../../providers/model/apiServiceTiers";
 import { incodeEffortLevels } from "../../../integrations/harness/core/backgroundEffort";
-import { incodeModelValue } from "../../providers/model/incodeFollow";
+import { INCODE_DRIVES, incodeModelValue } from "../../providers/model/incodeFollow";
 import { modelsFor } from "../../sessions/model/models";
 import { resolveSpecModel } from "../../../integrations/harness/core/modelNewest";
 
@@ -89,7 +89,15 @@ const ROLE_LEVEL: Record<OrchestratorRole, ModelLevel> = { planner: "auditor", b
  * API every role said Opus): on an API service, that service's tier for the role; on a CLI it follows, that CLI's own row,
  * as Incode's model value. The Incode row's effort either way. Null when neither names a model.
  */
-function incodeRoleDefault(role: OrchestratorRole, effort: string): RoleChoice | null {
+function incodeRoleDefault(role: OrchestratorRole, effort: string, sessionModel: string | null = null): RoleChoice | null {
+  const native = sessionModel?.startsWith("incode:") ? sessionModel.slice("incode:".length) : (sessionModel ?? "");
+  const sessionRoute = routeOf(native);
+  const drivenValues = Object.values(INCODE_DRIVES) as string[];
+  if (sessionRoute && !drivenValues.includes(sessionRoute)) {
+    const model = apiLevelModel(sessionRoute, ROLE_LEVEL[role], native) || native;
+    const level = levelEffort(ROLE_LEVEL[role], incodeEffortLevels());
+    return { harness: "incode", model, effort: level || effort };
+  }
   const on = incodeRunsOn();
   if (!on) return null;
   if (!on.cli) {
@@ -108,11 +116,11 @@ function incodeRoleDefault(role: OrchestratorRole, effort: string): RoleChoice |
 }
 
 /** `role`'s default on `harness` (when the owner picks that agent for it), or null where the config has none. */
-export function roleDefaultFor(role: OrchestratorRole, harness: HarnessId): RoleChoice | null {
+export function roleDefaultFor(role: OrchestratorRole, harness: HarnessId, sessionModel: string | null = null): RoleChoice | null {
   const row = config[harness]?.[role];
   if (!row) return null;
   if (harness === "incode") {
-    const own = incodeRoleDefault(role, cleanEffort(row.effort));
+    const own = incodeRoleDefault(role, cleanEffort(row.effort), sessionModel);
     if (own) return own;
   }
   const model = tierModel(harness, row.model);
@@ -174,12 +182,17 @@ export function leadAgents(installed: readonly HarnessId[]): HarnessId[] {
  * `role`'s default for an orchestration led by `lead`: the lead's own agent's row (its planner always runs there), else
  * the first preferred agent installed ([`defaultRoleChoice`]). With no lead, the preferred order alone.
  */
-export function leadDefault(role: OrchestratorRole, installed: readonly HarnessId[], lead: HarnessId | null = null): RoleChoice | null {
+export function leadDefault(
+  role: OrchestratorRole,
+  installed: readonly HarnessId[],
+  lead: HarnessId | null = null,
+  sessionModel: string | null = null,
+): RoleChoice | null {
   // With no lead given, the ACTIVE CLI (the last the owner picked in a composer) leads (the owner, 2026-11-22): the roles start
   // from its own row of the config, as for any lead, rather than from the first agent of each role's `prefer` list.
   lead ??= activeCli();
   if (lead && installed.includes(lead)) {
-    const own = roleDefaultFor(role, lead);
+    const own = roleDefaultFor(role, lead, sessionModel);
     if (own) return own;
     if (role === "planner") return null;
   }
@@ -191,19 +204,28 @@ export function leadDefault(role: OrchestratorRole, installed: readonly HarnessI
  * `installed`, else the choice kept before there was one per lead, else the default ([`leadDefault`]). The planner is
  * the lead, so a planner on another agent than the lead is not taken. Null when no installed agent can take the role.
  */
-export function roleChoice(role: OrchestratorRole, installed: readonly HarnessId[], lead: HarnessId | null = null): RoleChoice | null {
+export function roleChoice(
+  role: OrchestratorRole,
+  installed: readonly HarnessId[],
+  lead: HarnessId | null = null,
+  sessionModel: string | null = null,
+): RoleChoice | null {
   const saved = readSaved();
   const usable = (choice: RoleChoice | undefined) =>
     choice && installed.includes(choice.harness) && (role !== "planner" || !lead || choice.harness === lead) ? choice : null;
-  return usable(lead ? saved.byLead[lead]?.[role] : undefined) ?? usable(saved.shared[role]) ?? leadDefault(role, installed, lead);
+  return usable(lead ? saved.byLead[lead]?.[role] : undefined) ?? usable(saved.shared[role]) ?? leadDefault(role, installed, lead, sessionModel);
 }
 
 /** Every role's model for an orchestration led by `lead` ([`roleChoice`]). */
-export function roleChoices(installed: readonly HarnessId[], lead: HarnessId | null = null): Record<OrchestratorRole, RoleChoice | null> {
+export function roleChoices(
+  installed: readonly HarnessId[],
+  lead: HarnessId | null = null,
+  sessionModel: string | null = null,
+): Record<OrchestratorRole, RoleChoice | null> {
   return {
-    planner: roleChoice("planner", installed, lead),
-    builder: roleChoice("builder", installed, lead),
-    reader: roleChoice("reader", installed, lead),
+    planner: roleChoice("planner", installed, lead, sessionModel),
+    builder: roleChoice("builder", installed, lead, sessionModel),
+    reader: roleChoice("reader", installed, lead, sessionModel),
   };
 }
 

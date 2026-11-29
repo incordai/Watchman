@@ -321,7 +321,7 @@ type Props = {
   worktreeRemoved?: boolean;
   onManageWorktrees?: () => void;
   onNewTerminal?: () => void;
-  onModelChange: (harness: HarnessId, model: string) => void;
+  onModelChange: (harness: HarnessId, model: string, userPick?: boolean) => void;
   onModelSettingsChange?: (settings: Record<string, string>) => void;
   onRuntimeModeChange: (mode: RuntimeMode) => void;
   onQuoteRequestConsumed?: (id: number) => void;
@@ -930,7 +930,7 @@ export function Composer({
     }
     if (appliedLead.current === leadModel) return;
     appliedLead.current = leadModel;
-    onModelChange(harness, leadModel);
+    onModelChange(harness, leadModel, false);
   }, [orchestrationActive, leadModel, harness, onModelChange]);
 
   /** Turning a mode off also drops its leading command from the text. */

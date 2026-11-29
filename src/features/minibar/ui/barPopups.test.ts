@@ -46,9 +46,12 @@ describe("the popups above the bar", () => {
     expect(shown.more).toBe(2);
   });
 
-  it("shows only the proxy's latest two replies", () => {
+  it("shows only the proxy's latest two replies and hides replies set aside via Minimize", () => {
     const replies = ["1", "2", "3"].map((id) => ({ id, title: `Reply ${id}`, body: "" }));
     expect(barPopups(status({ replies }), none, none).replies.map((reply) => reply.id)).toEqual(["2", "3"]);
+    const tucked = barPopups(status({ replies }), none, new Set(["3"]));
+    expect(tucked.replies.map((reply) => reply.id)).toEqual(["1", "2"]);
+    expect(tucked.more).toBe(1);
   });
 });
 

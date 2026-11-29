@@ -47,13 +47,16 @@ export function barPopups(
   const open = <T,>(items: T[], id: (item: T) => string) => items.filter((item) => !answered.has(id(item)));
   const asks = open(status.asks, (ask) => ask.key);
   const cards = open(status.cards, (card) => card.card.token);
+  const openReplies = open(status.replies, (reply) => reply.id);
   const ask = asks.find((item) => !setAside.has(item.key));
   const card = cards.find((item) => !setAside.has(item.card.token));
+  const visibleReplies = openReplies.filter((reply) => !setAside.has(reply.id)).slice(-REPLIES_SHOWN);
+  const hiddenReplies = openReplies.filter((reply) => setAside.has(reply.id)).length;
   return {
     ask,
     card,
-    replies: open(status.replies, (reply) => reply.id).slice(-REPLIES_SHOWN),
-    more: asks.length + cards.length - (ask ? 1 : 0) - (card ? 1 : 0),
+    replies: visibleReplies,
+    more: asks.length + cards.length - (ask ? 1 : 0) - (card ? 1 : 0) + hiddenReplies,
   };
 }
 
@@ -85,16 +88,19 @@ export function BarPopups({
                 {reply.body}
               </span>
             </span>
-            <button
-              type="button"
-              className="shrink-0 rounded-md bg-content/10 px-2 py-0.5 text-[11px] text-content/70 hover:bg-content/20"
-              onClick={() => {
-                onAnswered(reply.id);
-                answer({ kind: "reply-dismissed", id: reply.id });
-              }}
-            >
-              Dismiss
-            </button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                className="shrink-0 rounded-md bg-content/10 px-2 py-0.5 text-[11px] text-content/70 hover:bg-content/20"
+                onClick={() => {
+                  onAnswered(reply.id);
+                  answer({ kind: "reply-dismissed", id: reply.id });
+                }}
+              >
+                Dismiss
+              </button>
+              <MinimizeButton onMinimize={() => onSetAside(reply.id)} />
+            </div>
           </div>
         </article>
       ))}

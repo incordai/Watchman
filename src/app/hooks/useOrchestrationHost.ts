@@ -326,9 +326,11 @@ export function useOrchestrationHost(input: OrchestrationHostInput) {
           (session) => session.id === task.sessionId,
         );
         if (existing) {
+          const sameLead = existing.orchestrationLeadId === run.leadId;
           if (
-            existing.harness !== task.harness ||
-            existing.model !== task.model ||
+            (!sameLead &&
+              (existing.harness !== task.harness ||
+                existing.model !== task.model)) ||
             !sameProjectPath(existing.cwd, projectCwd) ||
             (!existing.worktreeRemoved &&
               !sameProjectPath(sessionWorkCwd(existing), checkoutCwd))
@@ -340,6 +342,8 @@ export function useOrchestrationHost(input: OrchestrationHostInput) {
           // change mid-run: auto stays auto, supervised asks the lead.
           const synced = {
             ...existing,
+            harness: task.harness,
+            model: task.model,
             cwd: projectCwd,
             worktreeCwd: sameProjectPath(projectCwd, checkoutCwd)
               ? undefined
@@ -360,6 +364,7 @@ export function useOrchestrationHost(input: OrchestrationHostInput) {
         const restored = await getSession(task.sessionId);
         if (
           restored &&
+          restored.orchestrationLeadId !== run.leadId &&
           (restored.harness !== task.harness || restored.model !== task.model)
         )
           throw new Error(

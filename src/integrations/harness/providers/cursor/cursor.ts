@@ -169,30 +169,40 @@ export async function steerCursorTurn(input: SteerTurnInput): Promise<void> {
   }
 }
 
+/**
+ * Topic: live approval and question responder status
+ * Reports whether a live pending Cursor approval existed to receive the decision.
+ */
 export function respondCursorApproval(
   sessionId: string,
   requestId: number,
   decision: ApprovalDecision,
   decidedBy?: ApprovalDecider,
-) {
+): boolean {
   const live = liveByThread.get(sessionId);
   const resolve = live?.approvals.get(requestId);
-  if (!live || !resolve) return;
+  if (!live || !resolve) return false;
   noteDecidedBy(live, requestId, decidedBy);
   resolve(decision);
+  return true;
 }
 
+/**
+ * Topic: live approval and question responder status
+ * Reports whether a live pending Cursor question existed to receive the reply.
+ */
 export function respondCursorQuestion(
   sessionId: string,
   requestId: number,
   reply: UserQuestionReply,
   decidedBy?: ApprovalDecider,
-) {
+): boolean {
   const live = liveByThread.get(sessionId);
   const resolve = live?.questions.get(requestId);
-  if (!live || !resolve) return;
+  if (!live || !resolve) return false;
   noteDecidedBy(live, requestId, decidedBy);
   resolve(reply);
+  return true;
 }
 
 /** Abort the in-flight prompt without tearing down the ACP session. */

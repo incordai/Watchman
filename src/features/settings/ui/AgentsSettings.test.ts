@@ -205,11 +205,18 @@ describe("the Agents page", () => {
     expect(row("roadmap-continuation").textContent).toContain("the memory engine did not answer");
   });
 
-  it("lets the user drag AI reply token and turn sliders from 30K up to Unlimited", async () => {
+  it("lets the user drag AI reply token and turn sliders from 30K up to Max", async () => {
     await clickTab("Tokens & limits");
-    expect(row("incode-max-tokens").textContent).toContain("50K");
+    expect(row("incode-max-tokens").textContent).toContain("30K · 50K · 100K · Max");
     const slider = row("incode-max-tokens").querySelector<HTMLInputElement>('input[type="range"]')!;
     expect(slider).toBeTruthy();
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(slider, "1");
+      slider.dispatchEvent(new Event("input", { bubbles: true }));
+      slider.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(loadIncodeTokenLimits().maxTokens).toBe(50_000);
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
       setter?.call(slider, "3");
@@ -217,6 +224,6 @@ describe("the Agents page", () => {
       slider.dispatchEvent(new Event("change", { bubbles: true }));
     });
     expect(loadIncodeTokenLimits().maxTokens).toBe(0);
-    expect(row("incode-max-tokens").textContent).toContain("Unlimited");
+    expect(row("incode-max-tokens").textContent).toContain("Max");
   });
 });

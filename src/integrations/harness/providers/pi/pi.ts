@@ -9,6 +9,7 @@ import {
   compactContext,
   forgetSession,
   respondApproval,
+  respondQuestion,
   rewindLastTurn,
   sendTurn,
   setPiBinaryResolver as setFlavorBinaryResolver,
@@ -16,6 +17,7 @@ import {
   stopSession,
 } from "./piFamily";
 import { PI_FLAVOR } from "./piFlavor";
+import type { UserQuestionReply } from "../../../../features/sessions/model/userQuestion";
 import type {
   ApprovalDecider,
   ApprovalDecision,
@@ -49,13 +51,30 @@ export function steerPiTurn(input: SteerTurnInput): Promise<void> {
   return steerTurn(PI_FLAVOR, input);
 }
 
+/**
+ * Topic: live approval and question responder status
+ * Forwards Pi approval decisions and returns whether a live pending request accepted it.
+ */
 export function respondPiApproval(
   sessionId: string,
   requestId: number,
   decision: ApprovalDecision,
   decidedBy?: ApprovalDecider,
-): void {
-  respondApproval(PI_FLAVOR, sessionId, requestId, decision, decidedBy);
+): boolean {
+  return respondApproval(PI_FLAVOR, sessionId, requestId, decision, decidedBy);
+}
+
+/**
+ * Topic: live approval and question responder status
+ * Forwards Pi question replies and returns whether a live pending question accepted it.
+ */
+export function respondPiQuestion(
+  sessionId: string,
+  requestId: number,
+  reply: UserQuestionReply,
+  decidedBy?: ApprovalDecider,
+): boolean {
+  return respondQuestion(PI_FLAVOR, sessionId, requestId, reply, decidedBy);
 }
 
 export function cancelPiTurn(sessionId: string): Promise<void> {

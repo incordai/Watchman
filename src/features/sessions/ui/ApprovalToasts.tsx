@@ -5,6 +5,7 @@
 
 import { useState } from "react";
 import { createPortal } from "react-dom";
+import { useDecisionFooterSlot } from "../../../app/shell/decisionFooterSlot";
 import { allowsProjectNotification } from "../../notifications/model/notificationPreferences";
 import { knownNotificationProject } from "../../notifications/model/notificationProjects";
 import { useProjectNotificationPreferences } from "../../notifications/hooks/useProjectNotificationPreferences";
@@ -21,6 +22,11 @@ import {
 import { hasVisual } from "../model/questionVisuals";
 import { retireNotice } from "../../notifications/model/noticePlace";
 import { NoticeDetails } from "../../../shared/ui/NoticeDetails";
+import {
+  MinimizeButton,
+  MinimizedChipRow,
+  type MinimizedChipSpec,
+} from "../../../shared/ui/NoticeMinimize";
 import type { UserQuestionPrompt, UserQuestionReply } from "../model/userQuestion";
 import { LAYER } from "../../../shared/lib/layers";
 import { HarnessIcon } from "./HarnessIcon";
@@ -68,35 +74,69 @@ export function ApprovalToasts({
 }: Props) {
   useProjectNotificationPreferences();
   const layer = useNoticeLayer();
+  const footerSlot = useDecisionFooterSlot();
+  const [tucked, setTucked] = useState<ReadonlySet<string>>(() => new Set());
   if (notices.length === 0 || !layer) return null;
 
-  return createPortal(
-    <div {...noticeGroup("approval")}>
-      {notices.map((notice) => {
-        const key = `${notice.sessionId}:${notice.kind}:${notice.requestId}`;
-        // A permission request is answered only here, so the owner's
-        // notification switches never hide it; they still quiet a question,
-        // whose form is also in the transcript.
-        return notice.kind === "approval" ? (
-          <ApprovalToastCard
-            key={key}
-            notice={notice}
-            onFocusSession={onFocusSession}
-            onApproval={onApproval}
-          />
-        ) : (
-          <ProjectQuestionToast
-            key={key}
-            notice={notice}
-            onFocusSession={onFocusSession}
-            onApproval={onApproval}
-            onQuestionReply={onQuestionReply}
-            onQuestionInteraction={onQuestionInteraction}
-          />
-        );
-      })}
-    </div>,
-    layer,
+  const keyOf = (notice: Notice) => `${notice.sessionId}:${notice.kind}:${notice.requestId}`;
+  const tuckedNotices = notices.filter((notice) => tucked.has(keyOf(notice)));
+  const shownNotices = notices.filter((notice) => !tucked.has(keyOf(notice)));
+  const tuck = (key: string) => setTucked((prev) => new Set(prev).add(key));
+  const untuck = (key: string) =>
+    setTucked((prev) => {
+      const next = new Set(prev);
+      next.delete(key);
+      return next;
+    });
+  const chips: MinimizedChipSpec[] = tuckedNotices.map((notice) => {
+    const key = keyOf(notice);
+    const title = sessionDisplayTitle(notice.session.title, notice.session.harness);
+    return {
+      key,
+      label: notice.kind === "question" ? "Question" : "Approval",
+      title: `${title}: ${notice.label}`,
+      urgent: true,
+      onRestore: () => untuck(key),
+    };
+  });
+
+  return (
+    <>
+      {footerSlot && chips.length > 0 ? createPortal(<MinimizedChipRow items={chips} />, footerSlot) : null}
+      {shownNotices.length > 0 || (!footerSlot && chips.length > 0)
+        ? createPortal(
+            <div {...noticeGroup("approval")}>
+              {shownNotices.map((notice) => {
+                const key = keyOf(notice);
+                // A permission request is answered only here, so the owner's
+                // notification switches never hide it; they still quiet a question,
+                // whose form is also in the transcript.
+                return notice.kind === "approval" ? (
+                  <ApprovalToastCard
+                    key={key}
+                    notice={notice}
+                    onFocusSession={onFocusSession}
+                    onApproval={onApproval}
+                    onMinimize={() => tuck(key)}
+                  />
+                ) : (
+                  <ProjectQuestionToast
+                    key={key}
+                    notice={notice}
+                    onFocusSession={onFocusSession}
+                    onApproval={onApproval}
+                    onQuestionReply={onQuestionReply}
+                    onQuestionInteraction={onQuestionInteraction}
+                    onMinimize={() => tuck(key)}
+                  />
+                );
+              })}
+              {footerSlot ? null : <MinimizedChipRow items={chips} />}
+            </div>,
+            layer,
+          )
+        : null}
+    </>
   );
 }
 
@@ -106,6 +146,7 @@ function ProjectQuestionToast(props: {
   onApproval: Props["onApproval"];
   onQuestionReply: Props["onQuestionReply"];
   onQuestionInteraction: Props["onQuestionInteraction"];
+  onMinimize: () => void;
 }) {
   const path = props.notice.session.cwd;
   // The keyed gate stays mounted even while hidden. Resuming notifications
@@ -131,12 +172,14 @@ function ApprovalToastCard({
   onApproval,
   onQuestionReply,
   onQuestionInteraction,
+  onMinimize,
 }: {
   notice: Notice;
   onFocusSession: (sessionId: string) => void;
   onApproval: Props["onApproval"];
   onQuestionReply?: Props["onQuestionReply"];
   onQuestionInteraction?: Props["onQuestionInteraction"];
+  onMinimize: () => void;
 }) {
   const { session, label, requestId } = notice;
   const title = sessionDisplayTitle(session.title, session.harness);
@@ -156,6 +199,7 @@ function ApprovalToastCard({
         onFocusSession={onFocusSession}
         onQuestionReply={onQuestionReply!}
         onQuestionInteraction={onQuestionInteraction}
+        onMinimize={onMinimize}
       />
     );
   }
@@ -169,37 +213,42 @@ function ApprovalToastCard({
       }`}
       role="status"
     >
-      <button
-        type="button"
-        onClick={() => onFocusSession(session.id)}
-        className="flex w-full shrink-0 flex-col gap-2 px-3.5 py-3 text-left hover:bg-content/5"
-      >
-        <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px] font-semibold uppercase tracking-wide">
-          <span className="text-content/55">
-            {notice.kind === "question" ? "Question" : "Approval"}
+      <div className="relative shrink-0">
+        <button
+          type="button"
+          onClick={() => onFocusSession(session.id)}
+          className="flex w-full flex-col gap-2 px-3.5 py-3 text-left hover:bg-content/5"
+        >
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-1 pr-7 text-[10.5px] font-semibold uppercase tracking-wide">
+            <span className="text-content/55">
+              {notice.kind === "question" ? "Question" : "Approval"}
+            </span>
+            <span className="rounded bg-amber-400/15 px-1.5 py-0.5 text-amber-300">
+              Your call
+            </span>
+            <span className="ml-auto font-normal normal-case tracking-normal text-content/40">
+              {[harness, projectName(session.cwd)].join(" · ")}
+            </span>
           </span>
-          <span className="rounded bg-amber-400/15 px-1.5 py-0.5 text-amber-300">
-            Your call
+          <span className="flex min-w-0 items-center gap-2">
+            <HarnessIcon harness={session.harness} className="size-4 shrink-0" />
+            <span className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-snug text-content">
+              {title}
+            </span>
           </span>
-          <span className="ml-auto font-normal normal-case tracking-normal text-content/40">
-            {[harness, projectName(session.cwd)].join(" · ")}
+          <span className="line-clamp-3 text-[12px] leading-relaxed text-content/70">
+            {label}
           </span>
+          {notice.kind === "approval" ? (
+            <span className="text-[12px] leading-relaxed text-content/60">
+              {harness} is waiting for you to allow this or not.
+            </span>
+          ) : null}
+        </button>
+        <span className="absolute top-2.5 right-2.5">
+          <MinimizeButton onMinimize={onMinimize} />
         </span>
-        <span className="flex min-w-0 items-center gap-2">
-          <HarnessIcon harness={session.harness} className="size-4 shrink-0" />
-          <span className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-snug text-content">
-            {title}
-          </span>
-        </span>
-        <span className="line-clamp-3 text-[12px] leading-relaxed text-content/70">
-          {label}
-        </span>
-        {notice.kind === "approval" ? (
-          <span className="text-[12px] leading-relaxed text-content/60">
-            {harness} is waiting for you to allow this or not.
-          </span>
-        ) : null}
-      </button>
+      </div>
       {/* The file, command or search it is about is code: behind "Show details", closed until clicked.
           Outside the card's button, so opening it never opens the chat. */}
       {detail && detail !== label ? (
@@ -263,12 +312,14 @@ function VisualQuestionDialog({
   onFocusSession,
   onQuestionReply,
   onQuestionInteraction,
+  onMinimize,
 }: {
   session: Session;
   prompt: UserQuestionPrompt;
   onFocusSession: (sessionId: string) => void;
   onQuestionReply: NonNullable<Props["onQuestionReply"]>;
   onQuestionInteraction?: Props["onQuestionInteraction"];
+  onMinimize: () => void;
 }) {
   const [later, setLater] = useState(false);
   if (later) return null;
@@ -300,6 +351,7 @@ function VisualQuestionDialog({
           <button type="button" className={SECONDARY} onClick={() => setLater(true)}>
             Later
           </button>
+          <MinimizeButton onMinimize={onMinimize} />
         </div>
         <div className="flex min-h-0 flex-1 flex-col border-t border-stroke pt-1.5" data-question-card>
           <QuestionForm

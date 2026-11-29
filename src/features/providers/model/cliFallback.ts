@@ -72,16 +72,17 @@ export function classifyFailure(harness: HarnessId, text: string): FallbackFailu
   if (
     has(low, [
       "refresh token was revoked", "authentication_failed", "failed to authenticate", "invalid api key", "permission_denied",
-      "(code 403)", "disabled in this account", "error authenticating", "authentication cancelled", "opening authentication page",
-      "unauthorized", "session was not created with authentication info", "(401)",
+      "(code 403)", "disabled in this account", "does not have access", "error authenticating", "authentication cancelled",
+      "opening authentication page", "unauthorized", "session was not created with authentication info", "(401)",
     ])
   ) {
     return found("auth_failed");
   }
   if (
     has(low, [
-      "logged out", "log out and sign in", "not logged in", "not signed in", "please log in", "please sign in", "sign in again",
-      "needs to be authenticated", "not authenticated", "authentication required", "no authentication", "run `claude`", "/login",
+      "logged out", "log out and sign in", "not logged in", "not signed in", "please log in", "please login", "login again",
+      "please sign in", "sign in again", "needs to be authenticated", "not authenticated", "authentication required",
+      "no authentication", "run `claude`", "/login",
     ])
   ) {
     return found("logged_out");
@@ -90,7 +91,7 @@ export function classifyFailure(harness: HarnessId, text: string): FallbackFailu
     has(low, [
       "usage limit", "usage_limit", "hit your limit", "hit a rate limit", "rate limit", "rate-limit", "weekly limit", "5-hour limit",
       "five-hour limit", "limit reached", "quota", "resource_exhausted", "(code 429)", "too many requests", "premium request",
-      "out of credit", "insufficient_quota", "credit balance",
+      "out of credit", "insufficient_quota", "credit balance", "payment is past due", "pay or renew", "can't use your", "cannot use your",
     ])
   ) {
     const account = has(low, ["workspace_member_usage_limit", "usage_limit_reached"]) && !low.includes("limit for ");
