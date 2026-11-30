@@ -55,6 +55,7 @@ import { SessionPane } from "../../sessions/ui/SessionPane";
 import type { TranscriptPool } from "../../sessions/ui/TranscriptPool";
 import type { SessionFolderTarget } from "../../sessions/model/sessionFolders";
 import type { Worktree } from "../../source-control/model/worktrees";
+import type { ProviderAccountProvider } from "../../providers/model/providerAccounts";
 
 type Shared = {
   workspaceSwitchingSessionId?: string;
@@ -128,6 +129,11 @@ type Shared = {
   onUsageLimitResumeAtReset: (sessionId: string, enabled: boolean) => void;
   onUsageLimitDismiss: (sessionId: string) => void;
   onUsageLimitAccountChange?: (sessionId: string, accountId: string) => void;
+  onProviderAccountChange?: (
+    sessionId: string,
+    provider: ProviderAccountProvider,
+    accountId: string,
+  ) => void;
   onInboxCardDismiss?: (sessionId: string) => void;
   onLinkedWorkItemUpdateCardDismiss?: (sessionId: string) => void;
   onNoteCardDismiss?: (sessionId: string) => void;
@@ -249,6 +255,7 @@ function PaneTreeComponent({
   onUsageLimitResumeAtReset,
   onUsageLimitDismiss,
   onUsageLimitAccountChange,
+  onProviderAccountChange,
   onInboxCardDismiss,
   onLinkedWorkItemUpdateCardDismiss,
   onNoteCardDismiss,
@@ -519,6 +526,7 @@ function PaneTreeComponent({
                 onUsageLimitResumeAtReset={onUsageLimitResumeAtReset}
                 onUsageLimitDismiss={onUsageLimitDismiss}
                 onUsageLimitAccountChange={onUsageLimitAccountChange}
+                onProviderAccountChange={onProviderAccountChange}
                 onInboxCardDismiss={onInboxCardDismiss}
                 onLinkedWorkItemUpdateCardDismiss={
                   onLinkedWorkItemUpdateCardDismiss

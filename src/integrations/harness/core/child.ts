@@ -9,6 +9,7 @@ import {
   runtimeProviderBinaryPath,
   type ConfigurableBinaryProvider,
 } from "../../../features/providers/model/providerBinaryPaths";
+import type { ProviderAccountProvider } from "../../../features/providers/model/providerAccounts";
 import type { PromptPart } from "./types";
 
 /**
@@ -321,7 +322,7 @@ export async function spawnChild(
   command: string,
   args: string[],
   cwd: string,
-  account?: { provider: "claude" | "codex"; id: string },
+  account?: { provider: ProviderAccountProvider; id: string },
   binaryProvider?: SpawnBinaryProvider,
   /**
    * Subagents off for an agent with no switch of its own (agy; `subagentPrefs.ts`). `chatHome`: a Chat page agy
@@ -651,6 +652,7 @@ export function execChild(
   cwd?: string,
   binaryProvider?: SpawnBinaryProvider,
   binaryPathOverride?: string | null,
+  account?: { provider: ProviderAccountProvider; id: string },
 ): Promise<string> {
   const binaryPath =
     binaryPathOverride === undefined && binaryProvider
@@ -662,5 +664,6 @@ export function execChild(
     cwd,
     binaryProvider,
     binaryPath,
+    ...(account ? { account } : {}),
   });
 }

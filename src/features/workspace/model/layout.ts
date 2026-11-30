@@ -89,6 +89,8 @@ export type FilePaneTab = {
   terminal?: boolean;
   /** A terminal agent's catalog id (terminal_agents.rs): the tab runs that CLI. */
   terminalAgent?: string;
+  /** Optional provider account id for a terminal agent (e.g., antigravity profile sign-in). */
+  terminalAccountId?: string;
   /**
    * The Watchman session whose agent opened this terminal (`agentTools.ts`
    * terminal.open). Saved with the tab, so after a restart the agent still
@@ -341,16 +343,21 @@ export function newTerminalFile(
     ...(projectCwd && projectCwd !== cwd ? { projectCwd } : {}),
     terminal: true,
     ...(agent ? { terminalAgent: agent.id } : {}),
+    ...(agent?.accountId ? { terminalAccountId: agent.accountId } : {}),
   };
 }
 
 /** A terminal agent picked to run in a new terminal tab. */
-export type TerminalAgentChoice = { id: string; label: string };
+export type TerminalAgentChoice = { id: string; label: string; accountId?: string };
 
 /** The agent a terminal tab runs, named by its tab title. */
 export function terminalAgentOf(file: FilePaneTab): TerminalAgentChoice | undefined {
   return file.terminal && file.terminalAgent
-    ? { id: file.terminalAgent, label: file.path }
+    ? {
+        id: file.terminalAgent,
+        label: file.path,
+        ...(file.terminalAccountId ? { accountId: file.terminalAccountId } : {}),
+      }
     : undefined;
 }
 

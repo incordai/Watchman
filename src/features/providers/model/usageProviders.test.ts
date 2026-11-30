@@ -35,8 +35,10 @@ describe("usageProvidersFor", () => {
 });
 
 describe("usageAccountFor", () => {
-  it("is the session's own account for that CLI's sessions", () => {
+  it("is the session's own account for that CLI's sessions, including Antigravity", () => {
     expect(usageAccountFor("claude", { harness: "claude", providerAccountId: "account-2" }, "picked")).toBe("account-2");
+    expect(usageAccountFor("antigravity", { harness: "antigravity", providerAccountId: "account-agy" }, "picked")).toBe("account-agy");
+    expect(usageAccountFor("opencode", { harness: "opencode", providerAccountId: "account-x" }, "picked")).toBe("default");
   });
 
   // incode starts its CLIs with no account folder (`incode.ts` spawnChild), so

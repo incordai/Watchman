@@ -28,6 +28,7 @@ import type { NoteComposerCard } from "../../notes";
 import type { SessionFolderTarget } from "../model/sessionFolders";
 import type { WorkingAgent } from "../model/workingAgents";
 import type { LastTurnRecall } from "../model/editLastTurn";
+import type { ProviderAccountProvider } from "../../providers/model/providerAccounts";
 
 export type ComposerCacheInfo = {
   warm: boolean;
@@ -136,6 +137,10 @@ export type ComposerProps = {
   onUsageLimitDismiss?: () => void;
   onUsageLimitAccountChange?: (accountId: string) => void;
   providerAccountId?: string;
+  onProviderAccountChange?: (
+    provider: ProviderAccountProvider,
+    accountId: string,
+  ) => void;
   onOpenFile?: (path: string) => void;
   onDraftChange?: (text: string) => void;
   onRecallLastTurnReady?: (recall: () => void) => void;

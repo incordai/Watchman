@@ -74,8 +74,8 @@ function raiseUsageLimit(live: CliLive): void {
 const STDERR_TAIL = 20;
 
 const liveByThread = new Map<string, CliLive>();
-/** The conversation each thread continues, kept across respawns and restarts. */
-const resumeByThread = new Map<string, string>();
+/** The conversation each thread continues, kept across respawns and restarts (scoped to its account). */
+const resumeByThread = new Map<string, { conversationId: string; providerAccountId: string }>();
 // Bumped by every cancel/stop/forget: work captured before it retires quietly.
 const cancelEpoch = new Map<string, number>();
 let childSeq = 0;
@@ -184,10 +184,17 @@ export async function forgetAgyCliSession(sessionId: string): Promise<void> {
   await stopAgyCliSession(sessionId);
 }
 
-export function bindAgyCliSession(threadId: string, conversationId: string): void {
+export function bindAgyCliSession(
+  threadId: string,
+  conversationId: string,
+  providerAccountId?: string,
+): void {
   const id = conversationId.trim();
   if (!threadId || !isAgyConversationId(id)) return;
-  resumeByThread.set(threadId, id);
+  resumeByThread.set(threadId, {
+    conversationId: id,
+    providerAccountId: providerAccountId ?? "default",
+  });
 }
 
 /** Tear down exactly this generation, quietly: its exit is not reported. */
@@ -210,9 +217,15 @@ async function ensureLive(
   if (existing && !existing.closed && sameAgyCliConfig(existing.config, config)) {
     return existing;
   }
-  // Model, mode and folder are fixed at launch: a change respawns the
-  // process, which continues the conversation from `resumeByThread`.
-  if (existing) await retire(existing);
+  // Model, mode, account and folder are fixed at launch: a change respawns the
+  // process, which continues the conversation from `resumeByThread` when the
+  // account stayed the same.
+  if (existing) {
+    if (existing.config.providerAccountId !== config.providerAccountId) {
+      resumeByThread.delete(input.sessionId);
+    }
+    await retire(existing);
+  }
   const { path } = await resolveAgyCliBinary();
   if (cancelled()) return null;
   return startLive(input, config, path, cancelled);
@@ -224,7 +237,10 @@ function handleAgyStdout(live: CliLive, line: string) {
   if (read.conversationId && read.conversationId !== live.conversationId) {
     const first = live.conversationId == null;
     live.conversationId = read.conversationId;
-    resumeByThread.set(live.threadId, read.conversationId);
+    resumeByThread.set(live.threadId, {
+      conversationId: read.conversationId,
+      providerAccountId: live.config.providerAccountId,
+    });
     live.onEvent({ type: "session.providerBound", providerSessionId: read.conversationId });
     // An unknown `--conversation` is not an error to agy: it warns on
     // stderr and starts a new one (live, agy 1.2.13), so say so here.
@@ -274,7 +290,12 @@ async function startLive(
   path: string,
   cancelled: () => boolean,
 ): Promise<CliLive | null> {
-  const resumedFrom = resumeByThread.get(input.sessionId);
+  const resume = resumeByThread.get(input.sessionId);
+  const resumedFrom =
+    resume && resume.providerAccountId === config.providerAccountId
+      ? resume.conversationId
+      : undefined;
+  if (resume && !resumedFrom) resumeByThread.delete(input.sessionId);
   const live: CliLive = {
     threadId: input.sessionId,
     childKey: `${input.sessionId}#agy${childSeq++}`,
@@ -305,7 +326,7 @@ async function startLive(
       path,
       agyCliArgs(config, resumedFrom),
       input.cwd,
-      undefined,
+      { provider: "antigravity", id: config.providerAccountId },
       "agy",
       // A sandboxed worker: harness.rs starts this same agy through insbx, or refuses.
       { ...antigravitySpawnOptions(input.sessionId, resumedFrom), ...(config.sandboxed ? { sandboxed: true } : {}) },

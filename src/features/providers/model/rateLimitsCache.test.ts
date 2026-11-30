@@ -30,9 +30,9 @@ vi.mock("./rateLimitsFetch", () => ({
     calls.push("opencode");
     return snapshot("opencode", 30);
   },
-  fetchAntigravityRateLimits: async () => {
-    calls.push("antigravity");
-    return snapshot("antigravity", 6);
+  fetchAntigravityRateLimits: async (accountId = "default") => {
+    calls.push(`antigravity:${accountId}`);
+    return snapshot("antigravity", accountId === "account-work" ? 42 : 6);
   },
 }));
 
@@ -45,18 +45,29 @@ afterEach(() => {
 
 // `loadRateLimits` picks the fetcher by provider; Antigravity used to fall
 // through to the last branch, OpenCode Go's.
-it("loads Antigravity's usage from its own fetcher and caches it under its key", async () => {
+it("loads Antigravity's usage from its own fetcher and caches it per account", async () => {
   const loaded = await loadRateLimits("antigravity");
-  expect(calls).toEqual(["antigravity"]);
+  expect(calls).toEqual(["antigravity:default"]);
   expect(loaded.session?.usedPercent).toBe(6);
   expect(getCachedRateLimits("antigravity").session?.usedPercent).toBe(6);
   expect(getCachedRateLimits("opencode").status).toBe("idle");
 
   // Cached: a second load asks nobody; a forced one asks again.
   await loadRateLimits("antigravity");
-  expect(calls).toEqual(["antigravity"]);
+  expect(calls).toEqual(["antigravity:default"]);
   await loadRateLimits("antigravity", "default", true);
-  expect(calls).toEqual(["antigravity", "antigravity"]);
+  expect(calls).toEqual(["antigravity:default", "antigravity:default"]);
+
+  // Named account caches separately and forwards accountId.
+  const work = await loadRateLimits("antigravity", "account-work");
+  expect(work.session?.usedPercent).toBe(42);
+  expect(getCachedRateLimits("antigravity", "account-work").session?.usedPercent).toBe(42);
+  expect(getCachedRateLimits("antigravity", "default").session?.usedPercent).toBe(6);
+  expect(calls).toEqual([
+    "antigravity:default",
+    "antigravity:default",
+    "antigravity:account-work",
+  ]);
 });
 
 it("still sends the others to their own fetchers", async () => {

@@ -115,13 +115,15 @@ describe("agy CLI launch", () => {
     expect(agyCliArgs(config(), "--dangerously-skip-permissions")).not.toContain("--conversation");
   });
 
-  it("treats a model, mode or folder change as a new launch", () => {
+  it("treats a model, mode, account or folder change as a new launch", () => {
     expect(sameAgyCliConfig(config(), config())).toBe(true);
     expect(sameAgyCliConfig(config(), config({ model: "antigravity:claude-sonnet-4-6" }))).toBe(false);
     expect(sameAgyCliConfig(config(), config({ model: "antigravity:gemini-3.8-flash-low" }))).toBe(false);
     expect(sameAgyCliConfig(config(), config({ runtimeMode: "full-access" }))).toBe(false);
     expect(sameAgyCliConfig(config(), config({ intent: "plan" }))).toBe(false);
     expect(sameAgyCliConfig(config(), config({ cwd: "D:\\other" }))).toBe(false);
+    expect(sameAgyCliConfig(config(), config({ providerAccountId: "account-work" }))).toBe(false);
+    expect(sameAgyCliConfig(config({ providerAccountId: "default" }), config())).toBe(true);
   });
 });
 

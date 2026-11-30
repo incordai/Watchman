@@ -12,6 +12,7 @@ const child = vi.hoisted(() => ({
     command: string;
     args: string[];
     cwd: string;
+    account?: unknown;
     provider?: string;
     options?: { sandboxed?: boolean };
   }[],
@@ -29,11 +30,11 @@ vi.mock("../../core/child", () => ({
     command: string,
     args: string[],
     cwd: string,
-    _account: unknown,
+    account: unknown,
     provider?: string,
     options?: { sandboxed?: boolean },
   ) => {
-    child.spawns.push({ id, command, args, cwd, provider, options });
+    child.spawns.push({ id, command, args, cwd, account, provider, options });
   },
   writeChild: async (id: string, line: string) => {
     child.writes.push({ id, line });
@@ -256,7 +257,24 @@ describe("Antigravity through the agy CLI", () => {
     ]);
     feed(INIT(), RESULT());
     await second;
+  });
 
+  it("passes providerAccountId to spawnChild and respawns fresh without old conversation on account switch", async () => {
+    const { input } = session();
+    const first = sendAgyCliTurn(input({ providerAccountId: "default" }));
+    await settle();
+    expect(lastSpawn().account).toEqual({ provider: "antigravity", id: "default" });
+    feed(INIT(), RESULT());
+    await first;
+    const firstChild = lastSpawn().id;
+
+    const second = sendAgyCliTurn(input({ providerAccountId: "account-work" }));
+    await settle();
+    expect(child.kills).toContain(firstChild);
+    expect(lastSpawn().account).toEqual({ provider: "antigravity", id: "account-work" });
+    expect(lastSpawn().args).not.toContain("--conversation");
+    feed(INIT("cca10479-df7e-4834-a4f0-53c7eaaf6ffb"), RESULT("cca10479-df7e-4834-a4f0-53c7eaaf6ffb"));
+    await second;
   });
 
   // SPEC CHANGED 2026-11-27 (the owner: "hi" was refused on a chat and the whiteboard; "supervised is for the agents,

@@ -22,7 +22,8 @@ import { releaseNotesForVersion } from "../model/releaseNotes";
 import { newWorkspaceSession } from "../model/newWorkspaceSession";
 import { sameProjectPath } from "../../features/projects/model/recents";
 import {
-  DEFAULT_PROVIDER_ACCOUNT_ID,
+  defaultProviderAccountId,
+  selectProviderAccount,
   type ProviderAccountProvider,
 } from "../../features/providers/model/providerAccounts";
 import {
@@ -50,18 +51,34 @@ function useAccountAndWhatsNewCallbacks(
   nav: WorkspacePinAndNav,
   activeId: string | undefined,
 ) {
-  const onSelectProviderAccount = useCallback(
-    (provider: ProviderAccountProvider, accountId: string) => {
-      const current = core.sessionsRef.current.find((s) => s.id === activeId);
-      if (!current || current.harness !== provider) return;
-      const currentId = current.providerAccountId ?? DEFAULT_PROVIDER_ACCOUNT_ID;
-      if (currentId === accountId) return;
+  const onSelectSessionProviderAccount = useCallback(
+    (
+      sessionId: string,
+      provider: ProviderAccountProvider,
+      accountId: string,
+    ) => {
+      const current = core.sessionsRef.current.find((s) => s.id === sessionId);
+      if (!current) return;
+      if (current.harness !== provider) {
+        selectProviderAccount(provider, current.cwd, accountId);
+        return;
+      }
+      const currentId =
+        current.providerAccountId ?? defaultProviderAccountId(provider);
+      if (currentId === accountId && current.providerAccountId === accountId) {
+        return;
+      }
       if (current.usageLimit && !current.busy) {
         void core.usageLimitAccountChangeRef.current?.(current.id, accountId);
         return;
       }
-      if (current.blocks.length === 0 && !current.busy) {
-        chooseSessionAccount(core.sessionsRef, core.setSessions, current.id, accountId);
+      if (!current.busy) {
+        chooseSessionAccount(
+          core.sessionsRef,
+          core.setSessions,
+          current.id,
+          accountId,
+        );
         return;
       }
       const session = {
@@ -75,12 +92,23 @@ function useAccountAndWhatsNewCallbacks(
         providerAccountId: accountId,
       };
       const tab = newTab(session.id);
-      updateSessionState(core.sessionsRef, core.setSessions, (sessions) => [...sessions, session]);
+      updateSessionState(core.sessionsRef, core.setSessions, (sessions) => [
+        ...sessions,
+        session,
+      ]);
       nav.appendTab(tab, current.cwd);
       nav.setActiveTabId(tab.id);
       core.setComposerFocused(true);
     },
-    [activeId, core, nav],
+    [core, nav],
+  );
+
+  const onSelectProviderAccount = useCallback(
+    (provider: ProviderAccountProvider, accountId: string) => {
+      if (!activeId) return;
+      onSelectSessionProviderAccount(activeId, provider, accountId);
+    },
+    [activeId, onSelectSessionProviderAccount],
   );
 
   const onOpenWhatsNew = useCallback(
@@ -97,7 +125,11 @@ function useAccountAndWhatsNewCallbacks(
     [core.setWhatsNewVersion],
   );
 
-  return { onSelectProviderAccount, onOpenWhatsNew };
+  return {
+    onSelectProviderAccount,
+    onSelectSessionProviderAccount,
+    onOpenWhatsNew,
+  };
 }
 
 export function useWorkspaceSessionCreators(opts: {

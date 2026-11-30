@@ -74,6 +74,16 @@ import {
 } from "../../providers/model/incordCredits";
 import { getAllRateLimits, subscribeRateLimits } from "../../providers/model/rateLimitsCache";
 import {
+  DEFAULT_PROVIDER_ACCOUNT_ID,
+  providerAccountLabel,
+  providerAccounts,
+  selectedProviderAccountId,
+  selectProviderAccount,
+  subscribeProviderAccounts,
+  supportsProviderAccounts,
+  type ProviderAccountProvider,
+} from "../../providers/model/providerAccounts";
+import {
   HARNESSES,
   HARNESS_TITLE,
   selectableHarnesses,
@@ -82,6 +92,7 @@ import {
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
 import { LAYER } from "../../../shared/lib/layers";
 import { ApiCompanyIcon, apiRouteOf, HarnessIcon } from "./HarnessIcon";
+import { ModelFlyoutAccountBar } from "./ModelFlyoutAccountBar";
 import { Popover } from "../../../shared/ui/Popover";
 import { MOD } from "../../../platform/tauri/platform";
 import { keybindingPressed } from "../../settings/model/settings";
@@ -92,6 +103,11 @@ type Props = {
   model: string;
   values: Record<string, string>;
   project?: string;
+  providerAccountId?: string;
+  onProviderAccountChange?: (
+    provider: ProviderAccountProvider,
+    accountId: string,
+  ) => void;
   hideSettings?: boolean;
   allowedHarnesses?: readonly HarnessId[];
   harnessAvailable?: (id: HarnessId) => boolean;
@@ -301,10 +317,12 @@ function useModelPickerSubscriptions() {
   const rateLimits = useSyncExternalStore(subscribeRateLimits, getAllRateLimits, getAllRateLimits);
   const creditsVersion = useSyncExternalStore(subscribeCredits, getCreditsRevision, getCreditsRevision);
   const standingVersion = useSyncExternalStore(subscribeStanding, getStandingRevision, getStandingRevision);
+  const [accountsVersion, setAccountsVersion] = useState(0);
+  useEffect(() => subscribeProviderAccounts(() => setAccountsVersion((v) => v + 1)), []);
   void rateLimits;
   void creditsVersion;
   void standingVersion;
-  return { catalogVersion, availabilityVersion, visibilityVersion, projectVersion };
+  return { catalogVersion, availabilityVersion, visibilityVersion, projectVersion, accountsVersion };
 }
 
 function filterVisiblePickerModels(
@@ -560,6 +578,7 @@ function ModelPickerTriggerButton({
   buttonRef,
   current,
   values,
+  accountLabel,
   hideSettings,
   open,
   recentOpen,
@@ -569,6 +588,7 @@ function ModelPickerTriggerButton({
   buttonRef: RefObject<HTMLButtonElement | null>;
   current: AgentModel;
   values: Record<string, string>;
+  accountLabel?: string;
   hideSettings: boolean;
   open: boolean;
   recentOpen: boolean;
@@ -583,6 +603,7 @@ function ModelPickerTriggerButton({
     current.harness === "claude" ? current.name.replace(/^Claude /, "") : current.name;
   const triggerTitle = [
     HARNESS_TITLE[current.harness],
+    accountLabel,
     current.provider?.name,
     current.name,
     triggerEffortLabel,
@@ -609,7 +630,7 @@ function ModelPickerTriggerButton({
         onOpenRecent();
       }}
       onClick={onToggle}
-      className={`flex h-6.5 max-w-40 items-center gap-1 rounded-md px-1.5 ${
+      className={`flex h-6.5 ${accountLabel ? "max-w-56" : "max-w-40"} items-center gap-1 rounded-md px-1.5 ${
         open ? "bg-selection text-content" : "bg-selection text-content hover:bg-selection-hover"
       }`}
     >
@@ -617,6 +638,14 @@ function ModelPickerTriggerButton({
       <span className="min-w-0 truncate text-[11px]">{triggerModelName}</span>
       {triggerEffortLabel ? (
         <span className="shrink-0 text-[11px] text-content/50">{triggerEffortLabel}</span>
+      ) : null}
+      {accountLabel ? (
+        <span
+          data-model-trigger-account
+          className="max-w-16 shrink-0 truncate rounded bg-content/[0.08] px-1 text-[10px] text-content/55"
+        >
+          {accountLabel}
+        </span>
       ) : null}
       <ChevronDown
         className={`size-3 shrink-0 text-content/50 ${open ? "rotate-180" : ""}`}
@@ -792,6 +821,7 @@ function RecentModelsPopover({
   recentActive,
   currentId,
   harnessAvailable,
+  accountIdFor,
   onDismiss,
   onActive,
   onPick,
@@ -802,6 +832,7 @@ function RecentModelsPopover({
   recentActive: number;
   currentId: string;
   harnessAvailable: (id: HarnessId) => boolean;
+  accountIdFor: (harness: HarnessId) => string;
   onDismiss: () => void;
   onActive: (index: number) => void;
   onPick: (item: AgentModel) => void;
@@ -824,7 +855,11 @@ function RecentModelsPopover({
       {recentMenu.models.map((item, index) => {
         const selected = item.id === currentId;
         const highlighted = index === recentActive;
-        const disabledReason = modelDisabledReason(item, harnessAvailable);
+        const disabledReason = modelDisabledReason(
+          item,
+          harnessAvailable,
+          accountIdFor(item.harness),
+        );
         const disabled = Boolean(disabledReason);
         return (
           <button
@@ -953,7 +988,10 @@ function ModelAndSettingsMenu({
           harnessAvailable={harnessAvailable}
           tab={s.visibleTab}
           models={s.visibleModels}
+          currentHarness={s.current.harness}
           currentId={s.current.id}
+          accountIdFor={s.accountIdFor}
+          onSelectAccount={s.selectAccountForTab}
           active={s.activeModel}
           query={s.query}
           favorites={s.favorites}
@@ -1063,7 +1101,8 @@ function useModelPickerCatalogData({
  */
 function useModelPickerState(props: Props) {
   const {
-    harness, model, values, project, hideSettings = false, allowedHarnesses,
+    harness, model, values, project, providerAccountId, onProviderAccountChange,
+    hideSettings = false, allowedHarnesses,
     harnessAvailable = isHarnessAvailable, hotkeys = false,
     onChange, onSettingsChange, onClose,
   } = props;
@@ -1088,6 +1127,33 @@ function useModelPickerState(props: Props) {
   });
   currentRef.current = catalog.current;
 
+  const accountIdFor = (targetHarness: HarnessId): string => {
+    if (!supportsProviderAccounts(targetHarness)) return DEFAULT_PROVIDER_ACCOUNT_ID;
+    if (targetHarness === harness && providerAccountId) return providerAccountId;
+    return selectedProviderAccountId(targetHarness, project);
+  };
+  const selectAccountForTab = (
+    provider: ProviderAccountProvider,
+    accountId: string,
+  ) => {
+    if (onProviderAccountChange) {
+      onProviderAccountChange(provider, accountId);
+      if (provider !== harness) {
+        selectProviderAccount(provider, project, accountId);
+      }
+    } else {
+      selectProviderAccount(provider, project, accountId);
+    }
+  };
+  const triggerAccountLabel =
+    supportsProviderAccounts(catalog.current.harness) &&
+    providerAccounts(catalog.current.harness).length > 1
+      ? providerAccountLabel(
+          catalog.current.harness,
+          accountIdFor(catalog.current.harness),
+        )
+      : undefined;
+
   const dismiss = (restore: boolean) => {
     setOpen(false);
     recent.setRecentMenu(null);
@@ -1096,7 +1162,7 @@ function useModelPickerState(props: Props) {
   };
   const setSetting = (setting: ModelSetting, value: string) => onSettingsChange({ ...values, [setting.id]: value });
   const pickModel = (item: AgentModel) => {
-    if (modelDisabledReason(item, harnessAvailable) !== null) return;
+    if (modelDisabledReason(item, harnessAvailable, accountIdFor(item.harness)) !== null) return;
     onChange(item.harness, item.id);
     dismiss(true);
   };
@@ -1138,6 +1204,7 @@ function useModelPickerState(props: Props) {
     open, setOpen, openRef, active, setActive, activeModel, setActiveModel,
     activeSetting, setActiveSetting, submenu, setSubmenu, activeRow, setActiveRow,
     query, setQuery, favorites, recent, ...catalog,
+    accountIdFor, selectAccountForTab, triggerAccountLabel,
     dismiss, setSetting, pickModel, pickSetting, toggleFavorite, selectTab, showEntrySubmenu, moveEntry,
   };
 }
@@ -1157,6 +1224,7 @@ export function ModelPicker(props: Props) {
         buttonRef={button}
         current={s.current}
         values={values}
+        accountLabel={s.triggerAccountLabel}
         hideSettings={hideSettings}
         open={s.open}
         recentOpen={s.recent.recentMenu != null}
@@ -1179,7 +1247,10 @@ export function ModelPicker(props: Props) {
           harnessAvailable={harnessAvailable}
           tab={s.visibleTab}
           models={s.visibleModels}
+          currentHarness={s.current.harness}
           currentId={s.current.id}
+          accountIdFor={s.accountIdFor}
+          onSelectAccount={s.selectAccountForTab}
           active={s.activeModel}
           query={s.query}
           favorites={s.favorites}
@@ -1209,6 +1280,7 @@ export function ModelPicker(props: Props) {
           recentActive={s.recent.recentActive}
           currentId={s.current.id}
           harnessAvailable={harnessAvailable}
+          accountIdFor={s.accountIdFor}
           onDismiss={() => s.recent.setRecentMenu(null)}
           onActive={s.recent.setRecentActive}
           onPick={s.pickModel}
@@ -1750,7 +1822,10 @@ type ModelFlyoutProps = {
   harnessAvailable: (id: HarnessId) => boolean;
   tab: ModelPickerTab;
   models: AgentModel[];
+  currentHarness: HarnessId;
   currentId: string;
+  accountIdFor: (harness: HarnessId) => string;
+  onSelectAccount: (provider: ProviderAccountProvider, accountId: string) => void;
   active: number;
   query: string;
   favorites: string[];
@@ -1817,6 +1892,7 @@ function ModelFlyoutResultsList({
   safeActive,
   favorites,
   harnessAvailable,
+  accountIdFor,
   activeRef,
   onActive,
   onPick,
@@ -1831,6 +1907,7 @@ function ModelFlyoutResultsList({
   safeActive: number;
   favorites: string[];
   harnessAvailable: (id: HarnessId) => boolean;
+  accountIdFor: (harness: HarnessId) => string;
   activeRef: RefObject<HTMLButtonElement | null>;
   onActive: (index: number) => void;
   onPick: (model: AgentModel) => void;
@@ -1864,7 +1941,11 @@ function ModelFlyoutResultsList({
                 selected={item.id === currentId}
                 highlighted={index === safeActive}
                 favorited={favorites.includes(item.id)}
-                disabledReason={modelDisabledReason(item, harnessAvailable)}
+                disabledReason={modelDisabledReason(
+                  item,
+                  harnessAvailable,
+                  accountIdFor(item.harness),
+                )}
                 activeRef={activeRef}
                 onActive={onActive}
                 onPick={onPick}
@@ -1900,7 +1981,8 @@ function useModelFlyoutDisplay(tab: ModelPickerTab, models: AgentModel[], active
 function ModelFlyout(props: ModelFlyoutProps) {
   const {
     anchor, side = "right", autoFocusSearch = false, onDismiss, harnesses, harnessAvailable,
-    tab, models, currentId, active, query, favorites, searchRef,
+    tab, models, currentHarness, currentId, accountIdFor, onSelectAccount,
+    active, query, favorites, searchRef,
     onQuery, onSelectTab, onActive, onPick, onToggleFavorite,
   } = props;
   const lockOverscroll = useLockOverscroll<HTMLDivElement>();
@@ -1956,6 +2038,14 @@ function ModelFlyout(props: ModelFlyoutProps) {
             }
           />
         </label>
+        {tab !== "favorites" && supportsProviderAccounts(tab) ? (
+          <ModelFlyoutAccountBar
+            provider={tab}
+            activeAccountId={accountIdFor(tab)}
+            activeModel={tab === currentHarness ? currentId : undefined}
+            onSelectAccount={(accountId) => onSelectAccount(tab, accountId)}
+          />
+        ) : null}
         {showCompanyIcons && companies.length > 1 ? (
           <ModelFlyoutCompanyBar
             companies={companies}
@@ -1976,6 +2066,7 @@ function ModelFlyout(props: ModelFlyoutProps) {
           safeActive={safeActive}
           favorites={favorites}
           harnessAvailable={harnessAvailable}
+          accountIdFor={accountIdFor}
           activeRef={activeRef}
           onActive={onActive}
           onPick={onPick}

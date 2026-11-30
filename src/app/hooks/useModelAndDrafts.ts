@@ -34,6 +34,11 @@ import {
 } from "../../features/sessions/model/models";
 import { setActiveCli } from "../../features/providers/model/activeCli";
 import {
+  sameProviderAccountId,
+  selectedProviderAccountId,
+  supportsProviderAccounts,
+} from "../../features/providers/model/providerAccounts";
+import {
   discardDraftSessionRecord,
   shouldPersistSession,
   type SessionSummary,
@@ -115,25 +120,46 @@ export function useModelAndDrafts(input: ModelAndDraftsInput) {
       setSessions((prev) =>
         prev.map((s) => {
           if (s.id !== sessionId) return s;
-          const next = withHarnessChoice(
+          const nextBase = withHarnessChoice(
             s,
             harness,
             resolved.id,
             modelSettings,
           );
+          const pickedAccountId =
+            s.harness !== harness && supportsProviderAccounts(harness)
+              ? selectedProviderAccountId(harness, s.cwd)
+              : undefined;
+          const next =
+            pickedAccountId !== undefined
+              ? { ...nextBase, providerAccountId: pickedAccountId }
+              : nextBase;
           if (plan.kind === "arm") {
             return { ...next, pendingSwitch: plan.pending };
           }
           if (plan.kind === "revert") {
+            if (
+              pickedAccountId === undefined ||
+              sameProviderAccountId(
+                pickedAccountId,
+                plan.restoreProviderAccountId,
+              )
+            ) {
+              return {
+                ...next,
+                pendingSwitch: undefined,
+                ...(plan.restoreProviderSessionId
+                  ? { providerSessionId: plan.restoreProviderSessionId }
+                  : { providerSessionId: undefined }),
+                ...(plan.restoreProviderAccountId
+                  ? { providerAccountId: plan.restoreProviderAccountId }
+                  : { providerAccountId: undefined }),
+              };
+            }
             return {
               ...next,
-              pendingSwitch: undefined,
-              ...(plan.restoreProviderSessionId
-                ? { providerSessionId: plan.restoreProviderSessionId }
-                : { providerSessionId: undefined }),
-              ...(plan.restoreProviderAccountId
-                ? { providerAccountId: plan.restoreProviderAccountId }
-                : { providerAccountId: undefined }),
+              providerSessionId: undefined,
+              providerAccountId: pickedAccountId,
             };
           }
           if (plan.kind === "empty") {

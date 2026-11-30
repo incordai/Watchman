@@ -25,8 +25,9 @@ import {
 
 /**
  * One signed-in account under its provider in Settings › Providers › Accounts
- * (`ProviderAccountsSettings.tsx`): its name and kind, usage, and Rename and
- * Remove.
+ * (`ProviderAccountsSettings.tsx`): its name and kind, usage (including per-group
+ * meters for Antigravity), Default badge / Set default, optional Sign in, and
+ * Rename and Remove.
  */
 export function ProviderAccountRow({
   account,
@@ -34,8 +35,11 @@ export function ProviderAccountRow({
   limits,
   now,
   keyMissing,
+  isChosenDefault,
   working,
   removing,
+  onSetDefault,
+  onSignIn,
   onRename,
   onRemove,
 }: {
@@ -45,76 +49,136 @@ export function ProviderAccountRow({
   now: number;
   /** An API-key account whose saved key is gone. */
   keyMissing: boolean;
+  /** Whether this account is currently the provider's chosen default. */
+  isChosenDefault: boolean;
   /** Any account action is running, so the buttons wait. */
   working: boolean;
   /** This account is the one being removed. */
   removing: boolean;
+  onSetDefault: () => void;
+  /** Opens a terminal login flow for providers that sign in interactively (Antigravity). */
+  onSignIn?: () => void;
   onRename: () => void;
   onRemove: () => void;
 }) {
   const apiKey = isApiKeyAccount(account);
   const orgTag = identityOrganizationTag(identity);
+  const hasGroups = Boolean(limits?.groups && limits.groups.length > 0);
   return (
-    <div className="flex h-12 items-center gap-3 border-b border-content/5 px-4 py-2 last:border-b-0">
-      <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate text-[12px] text-content/85">
-            {account.label}
-          </span>
-          {!account.isDefault ? (
-            <span className="shrink-0 rounded bg-content/[0.07] px-1 text-[9px] leading-4 text-content/50">
-              {apiKey ? "API key" : "Subscription"}
+    <div
+      data-provider-account-row={`${account.provider}:${account.id}`}
+      className="border-b border-content/5 last:border-b-0"
+    >
+      <div className="flex min-h-12 items-center gap-3 px-4 py-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate text-[12px] text-content/85">
+              {account.label}
             </span>
-          ) : null}
-          {orgTag ? (
-            <span className="max-w-[8rem] shrink-0 truncate rounded bg-content/[0.07] px-1 text-[9px] leading-4 text-content/50">
-              {orgTag}
-            </span>
-          ) : null}
+            {!account.isDefault ? (
+              <span className="shrink-0 rounded bg-content/[0.07] px-1 text-[9px] leading-4 text-content/50">
+                {apiKey ? "API key" : "Subscription"}
+              </span>
+            ) : null}
+            {orgTag ? (
+              <span className="max-w-[8rem] shrink-0 truncate rounded bg-content/[0.07] px-1 text-[9px] leading-4 text-content/50">
+                {orgTag}
+              </span>
+            ) : null}
+          </div>
+          <AccountRowDetail
+            account={account}
+            apiKey={apiKey}
+            keyMissing={keyMissing}
+            identity={identity}
+            limits={limits}
+            now={now}
+          />
         </div>
-        <AccountRowDetail
-          account={account}
-          apiKey={apiKey}
-          keyMissing={keyMissing}
-          identity={identity}
-          limits={limits}
-          now={now}
-        />
-      </div>
-      <AccountUsageMeters limits={limits} now={now} />
-      <div className="flex w-24 shrink-0 items-center justify-end gap-1">
-        {account.isDefault ? (
-          <span className="mr-1 text-[10px] font-medium uppercase tracking-wide text-content/30">
-            Default
-          </span>
-        ) : null}
-        <button
-          type="button"
-          disabled={working}
-          aria-label={`Rename ${account.label}`}
-          title="Rename account"
-          onClick={onRename}
-          className="grid size-7 place-items-center rounded-md text-content/40 transition-transform duration-150 hover:bg-content/10 hover:text-content active:scale-[0.96] disabled:opacity-35"
-        >
-          <Pencil className="size-3.5" strokeWidth={1.75} />
-        </button>
-        {!account.isDefault ? (
+        {!hasGroups ? <AccountUsageMeters limits={limits} now={now} /> : null}
+        <div className="flex shrink-0 items-center justify-end gap-1.5">
+          {isChosenDefault ? (
+            <span
+              data-default-badge
+              className="rounded bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-accent"
+            >
+              Default
+            </span>
+          ) : (
+            <button
+              type="button"
+              disabled={working}
+              aria-label={`Set ${account.label} as default`}
+              onClick={onSetDefault}
+              className="rounded-md border border-content/10 px-2 py-1 text-[11px] text-content/65 transition-transform duration-150 hover:bg-content/10 hover:text-content active:scale-[0.97] disabled:cursor-default disabled:opacity-35"
+            >
+              Set default
+            </button>
+          )}
+          {onSignIn ? (
+            <button
+              type="button"
+              disabled={working}
+              aria-label={`Sign in ${account.label}`}
+              title="Open Antigravity in terminal to run /login"
+              onClick={onSignIn}
+              className="rounded-md border border-content/10 px-2 py-1 text-[11px] text-content/65 transition-transform duration-150 hover:bg-content/10 hover:text-content active:scale-[0.97] disabled:cursor-default disabled:opacity-35"
+            >
+              Sign in
+            </button>
+          ) : null}
           <button
             type="button"
             disabled={working}
-            aria-label={`Remove ${account.label}`}
-            title="Remove account"
-            onClick={onRemove}
-            className="grid size-7 place-items-center rounded-md text-content/35 transition-transform duration-150 hover:bg-red-400/10 hover:text-red-400 active:scale-[0.96] disabled:opacity-35"
+            aria-label={`Rename ${account.label}`}
+            title="Rename account"
+            onClick={onRename}
+            className="grid size-7 place-items-center rounded-md text-content/40 transition-transform duration-150 hover:bg-content/10 hover:text-content active:scale-[0.96] disabled:opacity-35"
           >
-            {removing ? (
-              <Loader className="size-3.5 animate-spin" />
-            ) : (
-              <Trash2 className="size-3.5" strokeWidth={1.75} />
-            )}
+            <Pencil className="size-3.5" strokeWidth={1.75} />
           </button>
-        ) : null}
+          {!account.isDefault ? (
+            <button
+              type="button"
+              disabled={working}
+              aria-label={`Remove ${account.label}`}
+              title="Remove account"
+              onClick={onRemove}
+              className="grid size-7 place-items-center rounded-md text-content/35 transition-transform duration-150 hover:bg-red-400/10 hover:text-red-400 active:scale-[0.96] disabled:opacity-35"
+            >
+              {removing ? (
+                <Loader className="size-3.5 animate-spin" />
+              ) : (
+                <Trash2 className="size-3.5" strokeWidth={1.75} />
+              )}
+            </button>
+          ) : null}
+        </div>
       </div>
+      {hasGroups && limits?.groups ? (
+        <div className="flex flex-col gap-1.5 px-4 pb-2.5">
+          {limits.groups.map((group) => (
+            <div
+              key={group.label}
+              data-antigravity-usage-group
+              className="flex items-center gap-4"
+            >
+              <span className="min-w-0 flex-1 truncate text-[11px] text-content/50">
+                {group.label}
+              </span>
+              <AccountUsageMeters
+                limits={{
+                  ...limits,
+                  session: group.session,
+                  weekly: group.weekly,
+                  monthly: null,
+                }}
+                now={now}
+              />
+            </div>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }

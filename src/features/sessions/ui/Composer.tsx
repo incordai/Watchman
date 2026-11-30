@@ -374,6 +374,7 @@ function ComposerActionBar({ p, c, refocus }: { p: ComposerProps; c: ComposerIns
       />
       <ComposerModelAndSendToolbar
         harness={p.harness} model={p.model} modelSettings={p.modelSettings ?? {}}
+        providerAccountId={p.providerAccountId}
         allowedModelHarnesses={p.allowedModelHarnesses} modelHarnessAvailable={p.modelHarnessAvailable}
         syncActiveCli={p.syncActiveCli !== false}
         cwd={p.cwd ?? "~"} executionCwd={p.executionCwd} sessionId={p.sessionId}
@@ -384,7 +385,8 @@ function ComposerActionBar({ p, c, refocus }: { p: ComposerProps; c: ComposerIns
         steerable={p.steerable ?? false} alternateHeld={c.modes.alternateHeld}
         planActive={c.modes.planActive} operatorActive={c.modes.operatorActive}
         leadingMode={c.ms.leadingMode} resendEdited={c.recall.resendEdited}
-        onModelChange={p.onModelChange} onModelSettingsChange={p.onModelSettingsChange}
+        onModelChange={p.onModelChange} onProviderAccountChange={p.onProviderAccountChange}
+        onModelSettingsChange={p.onModelSettingsChange}
         onRuntimeModeChange={p.onRuntimeModeChange} onRefocus={refocus}
         exitEditMode={c.recall.exitEditMode} insertDictation={c.recall.insertDictation}
         submitCurrent={(spoken = false, alternate = false) =>

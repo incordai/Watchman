@@ -8,7 +8,7 @@ use std::process::Command;
 
 use tauri::{AppHandle, State};
 
-use super::account_id::{provider_account_dir, provider_account_path};
+use super::account_id::{is_meta_link_or_reparse, provider_account_dir, provider_account_path};
 use super::{HarnessAccount, HarnessHost};
 
 #[tauri::command(async)]
@@ -31,7 +31,24 @@ pub fn provider_account_remove(
         crate::provider_keys::delete_account_key(&provider, &account_id)?;
     }
 
-    let metadata = match std::fs::symlink_metadata(&dir) {
+    if provider == "antigravity" {
+        if let Ok(chat_home) =
+            crate::memory_engine::chat_board::agy_account_chat_home(&app, &account_id)
+        {
+            remove_profile_dir("antigravity", &chat_home)?;
+        }
+    }
+
+    remove_profile_dir(&provider, &dir)
+}
+
+/// Safely remove an account profile directory. For `"antigravity"`, every
+/// symlink and Windows NTFS directory junction inside `dir` (such as
+/// `.gemini/config`, `.ssh`, `.gitconfig`, or a chat home's `.gemini/antigravity-cli`)
+/// is detached BEFORE calling `remove_dir_all`, so deletion can NEVER traverse
+/// into the user's real host home directories.
+pub(crate) fn remove_profile_dir(provider: &str, dir: &Path) -> Result<(), String> {
+    let metadata = match std::fs::symlink_metadata(dir) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => {
@@ -41,17 +58,87 @@ pub fn provider_account_remove(
             ));
         }
     };
-    if metadata.file_type().is_symlink() || metadata.is_file() {
-        std::fs::remove_file(&dir)
-    } else {
-        std::fs::remove_dir_all(&dir)
+    if is_meta_link_or_reparse(&metadata) || metadata.is_file() {
+        return unlink_entry(dir, &metadata).map_err(|error| {
+            format!(
+                "Could not remove the {provider} account directory {}: {error}",
+                dir.display()
+            )
+        });
     }
-    .map_err(|error| {
+    if provider == "antigravity" {
+        detach_links_recursively(dir).map_err(|error| {
+            format!(
+                "Could not detach shared links in the {provider} account directory {}: {error}",
+                dir.display()
+            )
+        })?;
+    }
+    std::fs::remove_dir_all(dir).map_err(|error| {
         format!(
             "Could not remove the {provider} account directory {}: {error}",
             dir.display()
         )
     })
+}
+
+/// Walk `dir` without following symlinks or Windows reparse points (junctions),
+/// detaching every link entry encountered so a subsequent `remove_dir_all` can
+/// never touch linked targets outside `dir`.
+fn detach_links_recursively(dir: &Path) -> std::io::Result<()> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let path = entry.path();
+        let meta = match std::fs::symlink_metadata(&path) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        if is_meta_link_or_reparse(&meta) {
+            unlink_entry(&path, &meta)?;
+        } else if meta.is_dir() {
+            detach_links_recursively(&path)?;
+        }
+    }
+    Ok(())
+}
+
+fn unlink_entry(path: &Path, meta: &std::fs::Metadata) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0010;
+        if (meta.file_attributes() & FILE_ATTRIBUTE_DIRECTORY) != 0 {
+            // On Windows, `remove_dir` removes a directory junction or directory
+            // symlink itself without touching its target's contents.
+            return std::fs::remove_dir(path);
+        }
+        std::fs::remove_file(path)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = meta;
+        std::fs::remove_file(path)
+    }
+}
+
+/// Environment overrides that isolate an Antigravity (`agy`) process to `dir`.
+pub(crate) fn antigravity_account_env(dir: &Path) -> Vec<(&'static str, String)> {
+    let home = dir.to_string_lossy().into_owned();
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let mut env = vec![
+        ("HOME", home.clone()),
+        ("USERPROFILE", home),
+        ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1".to_string()),
+    ];
+    #[cfg(target_os = "linux")]
+    env.push(("DBUS_SESSION_BUS_ADDRESS", String::new()));
+    env
 }
 
 pub(super) fn apply_provider_account(
@@ -106,6 +193,13 @@ fn apply_account_env(cmd: &mut Command, provider: &str, dir: &Path, api_key: Opt
                 .env_remove("OPENAI_API_KEY")
                 .env_remove("CODEX_API_KEY")
                 .env_remove("CODEX_ACCESS_TOKEN");
+        }
+        "antigravity" => {
+            cmd.env("HOME", dir)
+                .env("USERPROFILE", dir)
+                .env("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1");
+            #[cfg(target_os = "linux")]
+            cmd.env("DBUS_SESSION_BUS_ADDRESS", "");
         }
         _ => unreachable!("provider_account_dir validates the provider"),
     }
@@ -174,6 +268,76 @@ mod provider_account_env_tests {
         assert_eq!(env_of(&cmd, "CODEX_API_KEY"), Some(None));
         assert_eq!(env_of(&cmd, "ANTHROPIC_API_KEY"), None);
         assert_eq!(account_api_key("codex", "account-1"), None);
+    }
+
+    #[test]
+    fn antigravity_account_env_isolates_home_and_forces_file_token_storage() {
+        let dir = Path::new("agy-profile");
+        let mut cmd = Command::new("agy");
+        apply_account_env(&mut cmd, "antigravity", dir, None);
+        assert_eq!(env_of(&cmd, "HOME"), Some(Some(dir.as_os_str())));
+        assert_eq!(env_of(&cmd, "USERPROFILE"), Some(Some(dir.as_os_str())));
+        assert_eq!(
+            env_of(&cmd, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"),
+            Some(Some(OsStr::new("1")))
+        );
+        #[cfg(target_os = "linux")]
+        assert_eq!(
+            env_of(&cmd, "DBUS_SESSION_BUS_ADDRESS"),
+            Some(Some(OsStr::new("")))
+        );
+        assert_eq!(account_api_key("antigravity", "account-1"), None);
+    }
+
+    #[test]
+    fn removing_antigravity_profile_preserves_linked_host_files() {
+        let base = std::env::temp_dir().join(format!(
+            "watchman-agy-remove-safety-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let host = base.join("host");
+        let profile = base.join("profile");
+
+        let host_config_file = host.join(".gemini").join("config").join("sentinel.json");
+        let host_ssh_file = host.join(".ssh").join("sentinel_key");
+        let host_gitconfig = host.join(".gitconfig");
+
+        std::fs::create_dir_all(host_config_file.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(host_ssh_file.parent().unwrap()).unwrap();
+        std::fs::write(&host_config_file, "host-config-sentinel").unwrap();
+        std::fs::write(&host_ssh_file, "host-ssh-sentinel").unwrap();
+        std::fs::write(&host_gitconfig, "host-gitconfig-sentinel").unwrap();
+
+        crate::harness::account_id::prepare_antigravity_profile(&profile, &host).unwrap();
+        std::fs::write(
+            profile
+                .join(".gemini")
+                .join("antigravity-cli")
+                .join("antigravity-oauth-token"),
+            "account-secret-token",
+        )
+        .unwrap();
+
+        remove_profile_dir("antigravity", &profile).unwrap();
+
+        assert!(!profile.exists(), "profile directory must be removed");
+        assert_eq!(
+            std::fs::read_to_string(&host_config_file).unwrap(),
+            "host-config-sentinel",
+            "host .gemini/config sentinel file must survive profile removal"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&host_ssh_file).unwrap(),
+            "host-ssh-sentinel",
+            "host .ssh sentinel file must survive profile removal"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&host_gitconfig).unwrap(),
+            "host-gitconfig-sentinel",
+            "host .gitconfig sentinel file must survive profile removal"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// Live: a placeholder key stored for a throwaway account reaches Claude

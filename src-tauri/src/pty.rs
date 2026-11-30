@@ -169,6 +169,16 @@ impl Drop for PtyHost {
     }
 }
 
+struct PtySpawnSpec {
+    id: String,
+    workdir: std::path::PathBuf,
+    program: Program,
+    extra_env: Vec<(&'static str, String)>,
+    cols: u16,
+    rows: u16,
+}
+
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub fn pty_spawn(
     app: AppHandle,
@@ -178,6 +188,7 @@ pub fn pty_spawn(
     cols: u16,
     rows: u16,
     agent: Option<String>,
+    account_id: Option<String>,
 ) -> Result<(), String> {
     // A terminal agent tab runs that CLI in place of the shell; the id picks
     // a catalog entry, never a command line (see terminal_agents.rs).
@@ -185,6 +196,14 @@ pub fn pty_spawn(
         Some(agent) => crate::terminal_agents::launch(agent, default_shell())?,
         None => Program::shell(default_shell()),
     };
+    let mut extra_env: Vec<(&'static str, String)> = Vec::new();
+    if agent.as_deref() == Some("antigravity") {
+        if let Some(dir) =
+            crate::harness::provider_account_dir(&app, "antigravity", account_id.as_deref())?
+        {
+            extra_env = crate::harness::accounts::antigravity_account_env(&dir);
+        }
+    }
     let workdir = working_dir(&cwd);
     let _reservation = crate::worktree_lifecycle::reserve_spawn(&workdir)?;
     if let Some(prev) = host.remove(&id) {
@@ -193,19 +212,28 @@ pub fn pty_spawn(
         close_fd(prev.master_fd);
     }
 
+    let spec = PtySpawnSpec {
+        id,
+        workdir,
+        program,
+        extra_env,
+        cols: cols.max(2),
+        rows: rows.max(2),
+    };
+
     #[cfg(unix)]
     {
-        spawn_unix(app, host, id, workdir, program, cols.max(2), rows.max(2))
+        spawn_unix(app, host, spec)
     }
 
     #[cfg(windows)]
     {
-        spawn_windows(app, host, id, workdir, program, cols.max(2), rows.max(2))
+        spawn_windows(app, host, spec)
     }
 
     #[cfg(not(any(unix, windows)))]
     {
-        let _ = (app, cwd, cols, rows, program);
+        let _ = (app, cwd, spec);
         Err("Terminals are not supported on this platform.".into())
     }
 }
@@ -384,19 +412,20 @@ pub fn pty_kill_all(host: State<'_, PtyHost>) -> Result<(), String> {
 }
 
 #[cfg(unix)]
-fn spawn_unix(
-    app: AppHandle,
-    host: State<PtyHost>,
-    id: String,
-    workdir: std::path::PathBuf,
-    program: Program,
-    cols: u16,
-    rows: u16,
-) -> Result<(), String> {
+fn spawn_unix(app: AppHandle, host: State<PtyHost>, spec: PtySpawnSpec) -> Result<(), String> {
     use std::fs::File;
     use std::os::unix::io::FromRawFd;
     use std::os::unix::process::CommandExt;
     use std::process::Command;
+
+    let PtySpawnSpec {
+        id,
+        workdir,
+        program,
+        extra_env,
+        cols,
+        rows,
+    } = spec;
 
     let (master, slave) = open_pty(cols, rows)?;
     let shell = &program.program;
@@ -417,6 +446,9 @@ fn spawn_unix(
     }
     cmd.env("PWD", &workdir);
     cmd.envs(program.env.iter().copied());
+    for (key, value) in &extra_env {
+        cmd.env(key, value);
+    }
     // The project's secrets reach the terminal's programs by name, as on Windows (`spawn_windows`).
     crate::project_secrets::inject_project(&mut cmd, &crate::project_secrets::project_root(&workdir));
 
@@ -521,16 +553,17 @@ fn spawn_unix(
 }
 
 #[cfg(windows)]
-fn spawn_windows(
-    app: AppHandle,
-    host: State<PtyHost>,
-    id: String,
-    workdir: std::path::PathBuf,
-    program: Program,
-    cols: u16,
-    rows: u16,
-) -> Result<(), String> {
+fn spawn_windows(app: AppHandle, host: State<PtyHost>, spec: PtySpawnSpec) -> Result<(), String> {
     use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+
+    let PtySpawnSpec {
+        id,
+        workdir,
+        program,
+        extra_env,
+        cols,
+        rows,
+    } = spec;
 
     let shell = &program.program;
     let pty_system = native_pty_system();
@@ -560,6 +593,9 @@ fn spawn_windows(
     }
     cmd.env("PWD", workdir.to_string_lossy().as_ref());
     for (key, value) in &program.env {
+        cmd.env(key, value);
+    }
+    for (key, value) in &extra_env {
         cmd.env(key, value);
     }
     // The project's secrets, by name, for what runs in this terminal; what it prints is redacted before an agent reads it

@@ -107,7 +107,7 @@ export function loadRateLimits(
           : provider === "codex"
             ? await fetchCodexRateLimits(accountId)
             : provider === "antigravity"
-              ? await fetchAntigravityRateLimits()
+              ? await fetchAntigravityRateLimits(accountId)
               : await fetchOpencodeGoRateLimits();
       publish(key, result);
       return result;

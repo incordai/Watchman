@@ -6,6 +6,11 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { applyHarnessEvents } from "../../integrations/harness/core/apply";
 import type { HarnessEvent } from "../../integrations/harness/core/types";
+import {
+  defaultProviderAccountId,
+  sameProviderAccountId,
+  supportsProviderAccounts,
+} from "../../features/providers/model/providerAccounts";
 import type { Session } from "../../features/sessions/model/session";
 
 type SessionsRef = RefObject<Session[]>;
@@ -62,8 +67,11 @@ export function applyHarnessBatches(
 
 /**
  * Pin a provider account on one session. Called by `onSelectProviderAccount`
- * in app/App.tsx for a conversation that has not started yet; a usage-limited
- * session switches through `onUsageLimitAccountChange` instead.
+ * in app/App.tsx; when the session already has a live provider thread
+ * (`providerSessionId`), arms `pendingSwitch` so the next turn hands off
+ * cleanly to the new account (or reverts cleanly if switched back before
+ * sending). A usage-limited session switches through
+ * `onUsageLimitAccountChange` instead.
  */
 export function chooseSessionAccount(
   sessionsRef: SessionsRef,
@@ -72,10 +80,45 @@ export function chooseSessionAccount(
   accountId: string,
 ): void {
   updateSessionState(sessionsRef, setSessions, (sessions) =>
-    sessions.map((session) =>
-      session.id === sessionId
-        ? { ...session, providerAccountId: accountId }
-        : session,
-    ),
+    sessions.map((session) => {
+      if (session.id !== sessionId) return session;
+      if (!session.providerSessionId && !session.pendingSwitch) {
+        return { ...session, providerAccountId: accountId };
+      }
+      if (
+        session.pendingSwitch &&
+        session.pendingSwitch.from === session.harness &&
+        sameProviderAccountId(
+          session.pendingSwitch.fromProviderAccountId,
+          accountId,
+        )
+      ) {
+        return {
+          ...session,
+          providerAccountId: accountId,
+          providerSessionId: session.pendingSwitch.fromProviderSessionId,
+          pendingSwitch: undefined,
+        };
+      }
+      const fromAccountId =
+        session.providerAccountId ??
+        (supportsProviderAccounts(session.harness)
+          ? defaultProviderAccountId(session.harness)
+          : undefined);
+      return {
+        ...session,
+        providerAccountId: accountId,
+        providerSessionId: undefined,
+        pendingSwitch: session.pendingSwitch ?? {
+          from: session.harness,
+          fromModel: session.model,
+          fromSettings: session.modelSettings,
+          ...(session.providerSessionId
+            ? { fromProviderSessionId: session.providerSessionId }
+            : {}),
+          ...(fromAccountId ? { fromProviderAccountId: fromAccountId } : {}),
+        },
+      };
+    }),
   );
 }

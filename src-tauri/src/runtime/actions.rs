@@ -165,6 +165,7 @@ fn terminals_open(host: &dyn Host, params: OpenTerminal) -> Result<Opened, RpcEr
         params.cols,
         params.rows,
         None,
+        None,
     )
     .map_err(failed)?;
     Ok(Opened { id: params.id })

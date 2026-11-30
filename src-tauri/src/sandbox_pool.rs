@@ -17,7 +17,7 @@
 //! finds the agent CLIs the same way ([`crate::harness::which_via_login_shell`]); `worktrees.rs` makes the worktrees
 //! this confines.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// How to start a command inside the run pool: `program` (insbx) and the `args` that come before the command itself
 /// (`run`, the writable roots, the credentials to copy, `--`).
@@ -240,21 +240,61 @@ const AGY_KEEP_WRITE: &[&str] = &["~/.gemini/antigravity-cli", "~/.gemini/config
 /// which runs as the user, writes the account the user is already signed in with into that file first (the owner,
 /// 2026-11-26: no second sign-in; Watchman already holds the accounts). The file and the Credential Manager entry have
 /// the same JSON shape (measured: token, auth_method, id_token_email).
+#[cfg(windows)]
 const AGY_SIGNIN_TARGET: &str = "gemini:antigravity";
+#[cfg(windows)]
 const AGY_SIGNIN_FILE: &str = "~/.gemini/antigravity-cli/antigravity-oauth-token";
 const AGY_FILE_MODE: (&str, &str) = ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1");
 
+/// Kept writable folders and `--set-env` variables for a sandboxed agy run:
+/// - Default account (`account_dir == None`): uses host `~/.gemini/antigravity-cli`
+///   and `~/.gemini/config` with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`.
+/// - Named account (`account_dir == Some(dir)`): uses `<dir>/.gemini/antigravity-cli`
+///   and `~/.gemini/config`, and sets `HOME` + `USERPROFILE` to `<dir>` alongside
+///   `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`, so sandboxed workers read that account's
+///   isolated token file instead of host Credential Manager.
+fn agy_launch_spec(account_dir: Option<&Path>) -> (Vec<String>, Vec<(String, String)>) {
+    match account_dir {
+        Some(dir) => {
+            let cli_dir = dir
+                .join(".gemini")
+                .join("antigravity-cli")
+                .to_string_lossy()
+                .into_owned();
+            let dir_str = dir.to_string_lossy().into_owned();
+            let kept = vec![cli_dir, "~/.gemini/config".to_string()];
+            let env = vec![
+                (AGY_FILE_MODE.0.to_string(), AGY_FILE_MODE.1.to_string()),
+                ("HOME".to_string(), dir_str.clone()),
+                ("USERPROFILE".to_string(), dir_str),
+            ];
+            (kept, env)
+        }
+        None => (
+            AGY_KEEP_WRITE.iter().map(|s| s.to_string()).collect(),
+            vec![(AGY_FILE_MODE.0.to_string(), AGY_FILE_MODE.1.to_string())],
+        ),
+    }
+}
+
 /// How to start agy inside the run pool for the worker folder `cwd` (`harness_spawn`, a `sandboxed` spawn), after
-/// writing the user's agy sign-in where the sandboxed agy reads it ([`agy_signin_to_file`]). An error, never an
-/// unconfined start, when the pool is not set up here.
-pub(crate) fn agy_launch(cwd: &str) -> Result<SandboxLaunch, String> {
-    let kept: Vec<String> = AGY_KEEP_WRITE.iter().map(|s| s.to_string()).collect();
-    let launch = launch(cwd, &kept, &[AGY_FILE_MODE])?.ok_or_else(|| {
+/// writing the user's agy sign-in where the sandboxed agy reads it ([`agy_signin_to_file`]) for the default account.
+/// When `account_dir` is `Some(dir)` (a named antigravity account), the worker reads `<dir>/.gemini/antigravity-cli/antigravity-oauth-token`
+/// directly and never touches host Credential Manager. An error, never an unconfined start, when the pool is not set up here.
+pub(crate) fn agy_launch(cwd: &str, account_dir: Option<&Path>) -> Result<SandboxLaunch, String> {
+    let (kept, env_owned) = agy_launch_spec(account_dir);
+    let env_refs: Vec<(&str, &str)> = env_owned
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    let launch = launch(cwd, &kept, &env_refs)?.ok_or_else(|| {
         "The sandbox run pool is not set up on this machine, or does not yet keep writes inside the worker's folders, \
          so this worker's edits were not started."
             .to_string()
     })?;
-    agy_signin_to_file()?;
+    if account_dir.is_none() {
+        agy_signin_to_file()?;
+    }
     Ok(launch)
 }
 
@@ -482,5 +522,29 @@ mod tests {
         );
         assert_eq!(expand_home("D:/x", Some(home)), "D:/x");
         assert_eq!(expand_home("~/.gemini", None), "~/.gemini");
+    }
+
+    #[test]
+    fn named_antigravity_account_uses_isolated_cli_dir_and_home_env() {
+        let profile = Path::new(if cfg!(windows) {
+            r"C:\AppData\provider-accounts\antigravity\acct-2"
+        } else {
+            "/app-data/provider-accounts/antigravity/acct-2"
+        });
+        let (kept, env) = agy_launch_spec(Some(profile));
+        assert!(
+            kept.iter()
+                .any(|p| p.replace('\\', "/").ends_with("acct-2/.gemini/antigravity-cli")),
+            "{kept:?}"
+        );
+        assert!(kept.iter().any(|p| p == "~/.gemini/config"), "{kept:?}");
+        assert!(
+            !kept.iter().any(|p| p == "~/.gemini/antigravity-cli"),
+            "must not grant default host antigravity-cli dir to named account: {kept:?}"
+        );
+        assert!(env.contains(&("AGY_CLI_FORCE_FILE_TOKEN_STORAGE".into(), "1".into())));
+        let profile_str = profile.to_string_lossy().into_owned();
+        assert!(env.contains(&("HOME".into(), profile_str.clone())));
+        assert!(env.contains(&("USERPROFILE".into(), profile_str)));
     }
 }

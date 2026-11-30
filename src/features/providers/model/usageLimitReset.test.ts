@@ -42,12 +42,18 @@ beforeEach(() => {
 
 describe("when a usage limit resets", () => {
   // Fails if agy's spent window is not looked up, or another group's window is taken for the session's.
-  it("is the spent window of the Antigravity session's own model group", async () => {
+  it("is the spent window of the Antigravity session's own model group and account", async () => {
     const gemini: RateLimitGroup = { label: "Gemini Models", session: window(100, 5_000), weekly: window(40, 9_000) };
     const claude: RateLimitGroup = { label: "Claude and GPT models", session: window(100, 7_000), weekly: null };
     mocks.antigravity.mockResolvedValue(limits({ groups: [gemini, claude], session: claude.session, weekly: null }));
-    expect(await usageLimitResetAt({ harness: "antigravity", model: "antigravity:gemini-3.8-flash" })).toBe(5_000);
-    expect(mocks.antigravity).toHaveBeenCalledTimes(1);
+    expect(
+      await usageLimitResetAt({
+        harness: "antigravity",
+        providerAccountId: "account-work",
+        model: "antigravity:gemini-3.8-flash",
+      }),
+    ).toBe(5_000);
+    expect(mocks.antigravity).toHaveBeenCalledWith("account-work");
   });
 
   // Fails if Claude or Codex stop being asked on the session's account.

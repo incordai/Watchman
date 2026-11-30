@@ -22,6 +22,7 @@ import {
   signInProviderAccountWithApiKey,
 } from "../../providers/model/providerAccountCredentials";
 import { clearCachedRateLimits } from "../../providers/model/rateLimitsCache";
+import { requestAgentTerminal } from "../../terminal/model/openAgentTerminal";
 import type {
   AccountEditor,
   AccountEditorHandlers,
@@ -56,7 +57,10 @@ export function useProviderAccountEditor() {
   const submitEditor = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!editor || !editor.label.trim() || working) return;
-    const withApiKey = !editor.accountId && editor.auth === "apiKey";
+    const withApiKey =
+      !editor.accountId &&
+      editor.provider !== "antigravity" &&
+      editor.auth === "apiKey";
     if (withApiKey && !editor.apiKey.trim()) return;
     const key = editor.accountId
       ? `rename:${editor.provider}:${editor.accountId}`
@@ -148,6 +152,19 @@ function confirmRemoveAccount(account: ProviderAccount): Promise<boolean> {
 async function saveAccountEditor(editor: AccountEditor, withApiKey: boolean) {
   if (editor.accountId) {
     renameProviderAccount(editor.provider, editor.accountId, editor.label);
+  } else if (editor.provider === "antigravity") {
+    const account = newProviderAccount(
+      "antigravity",
+      editor.label,
+      "subscription",
+    );
+    saveProviderAccount(account);
+    await registerAccountFolder(account);
+    requestAgentTerminal({
+      id: "antigravity",
+      label: `Antigravity (${account.label})`,
+      accountId: account.id,
+    });
   } else if (withApiKey) {
     const account = newProviderAccount(editor.provider, editor.label, "apiKey");
     try {

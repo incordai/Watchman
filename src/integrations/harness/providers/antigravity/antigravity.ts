@@ -89,6 +89,7 @@ type Live = {
   acp: AcpClient;
   acpSessionId: string;
   cwd: string;
+  providerAccountId: string;
   modelConfigId: string;
   configOptions: SessionConfigOption[];
   muteUpdates: boolean;
@@ -110,6 +111,7 @@ type Live = {
 type Resume = {
   acpSessionId: string;
   cwd: string;
+  providerAccountId: string;
 };
 
 // Bound startup and control requests; a running turn has no wall-clock limit and runs until it settles or the owner stops it.
@@ -341,10 +343,15 @@ export function bindAntigravitySession(
   threadId: string,
   acpSessionId: string,
   cwd: string,
+  providerAccountId?: string,
 ): void {
   const sessionId = acpSessionId.trim();
   if (!threadId || !sessionId || !cwd.trim()) return;
-  resumeByThread.set(threadId, { acpSessionId: sessionId, cwd });
+  resumeByThread.set(threadId, {
+    acpSessionId: sessionId,
+    cwd,
+    providerAccountId: providerAccountId ?? "default",
+  });
 }
 
 /** Terminal settle for a retired transport: stop the clock and release waits. */
@@ -385,9 +392,16 @@ function noteActivity(live: Live): void {
 
 async function ensureLive(input: SendTurnInput, recycle: boolean): Promise<Live> {
   const existing = liveByThread.get(input.sessionId);
+  const accountId = input.providerAccountId ?? "default";
   if (existing) {
     if (!recycle) return existing;
-    if (!existing.stale && existing.cwd === input.cwd) return existing;
+    if (
+      !existing.stale &&
+      existing.cwd === input.cwd &&
+      existing.providerAccountId === accountId
+    ) {
+      return existing;
+    }
   }
   return queueLifecycle(input, recycle);
 }
@@ -402,6 +416,7 @@ async function ensureLive(input: SendTurnInput, recycle: boolean): Promise<Live>
  */
 function queueLifecycle(input: SendTurnInput, recycle: boolean): Promise<Live> {
   const life = sessionEpoch.get(input.sessionId) ?? 0;
+  const accountId = input.providerAccountId ?? "default";
   const prev = lifecycleByThread.get(input.sessionId) ?? Promise.resolve();
   const next = prev.then(async () => {
     if ((sessionEpoch.get(input.sessionId) ?? 0) !== life) {
@@ -410,8 +425,16 @@ function queueLifecycle(input: SendTurnInput, recycle: boolean): Promise<Live> {
     let live = liveByThread.get(input.sessionId);
     if (live) {
       if (!recycle) return live;
-      if (!live.stale && live.cwd === input.cwd) return live;
-      if (live.cwd !== input.cwd) resumeByThread.delete(input.sessionId);
+      if (
+        !live.stale &&
+        live.cwd === input.cwd &&
+        live.providerAccountId === accountId
+      ) {
+        return live;
+      }
+      if (live.cwd !== input.cwd || live.providerAccountId !== accountId) {
+        resumeByThread.delete(input.sessionId);
+      }
       await teardownLive(live);
       live = undefined;
     }
@@ -556,6 +579,7 @@ function buildAntigravityLive(
     acp,
     acpSessionId,
     cwd: input.cwd,
+    providerAccountId: input.providerAccountId ?? "default",
     modelConfigId: extractModelConfigId(configOptions),
     configOptions,
     muteUpdates: didLoad,
@@ -572,9 +596,13 @@ function buildAntigravityLive(
 }
 
 async function startLive(input: SendTurnInput, life: number): Promise<Live> {
+  const accountId = input.providerAccountId ?? "default";
   const resume = resumeByThread.get(input.sessionId);
-  const canLoad = resume != null && resume.cwd === input.cwd;
-  if (resume && resume.cwd !== input.cwd) {
+  const canLoad =
+    resume != null &&
+    resume.cwd === input.cwd &&
+    resume.providerAccountId === accountId;
+  if (resume && !canLoad) {
     resumeByThread.delete(input.sessionId);
   }
 
@@ -605,7 +633,7 @@ async function startLive(input: SendTurnInput, life: number): Promise<Live> {
       path,
       args,
       antigravitySpawnCwd(path, input.cwd),
-      undefined,
+      { provider: "antigravity", id: accountId },
       "antigravity",
       antigravitySpawnOptions(
         input.sessionId,
@@ -638,7 +666,11 @@ async function startLive(input: SendTurnInput, life: number): Promise<Live> {
     const live = buildAntigravityLive(input, childKey, acp, acpSessionId, setup, didLoad);
     liveRef.current = live;
     liveByThread.set(input.sessionId, live);
-    resumeByThread.set(input.sessionId, { acpSessionId, cwd: input.cwd });
+    resumeByThread.set(input.sessionId, {
+      acpSessionId,
+      cwd: input.cwd,
+      providerAccountId: accountId,
+    });
     clearPending();
     live.onEvent({ type: "session.providerBound", providerSessionId: acpSessionId });
     live.onEvent({ type: "session.started" });

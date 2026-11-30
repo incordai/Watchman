@@ -229,10 +229,20 @@ export async function runAntigravityTextPrompt(input: TextPromptInput): Promise<
     );
   });
   try {
-    // Every reply runs in agy's own home, where its sign-in is (the owner on the Mac, 2026-11-17: a home of its own
-    // lost agy's login). A Chat page reply still reaches only the chat's MCP set: agy refuses every MCP tool not on
-    // its own allow list, which the engine writes with the chat's servers.
-    await spawnChild(childId, path, agyTextArgs(input.model, input.modelSettings), input.cwd, undefined, "agy", {});
+    // Every reply runs in agy's own home (or the isolated profile when an
+    // account is chosen), where its sign-in is (the owner on the Mac, 2026-11-17:
+    // a home of its own lost agy's login). A Chat page reply still reaches only
+    // the chat's MCP set: agy refuses every MCP tool not on its own allow list,
+    // which the engine writes with the chat's servers.
+    await spawnChild(
+      childId,
+      path,
+      agyTextArgs(input.model, input.modelSettings),
+      input.cwd,
+      { provider: "antigravity", id: input.providerAccountId ?? "default" },
+      "agy",
+      {},
+    );
     await writeChild(childId, agyUserLine(input.prompt));
     const text = await Promise.race([finished, timeout, ...(abort.promise ? [abort.promise] : [])]);
     if (!text) throw new Error("Antigravity returned an empty reply.");

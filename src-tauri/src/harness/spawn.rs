@@ -96,7 +96,7 @@ pub fn harness_spawn(
     request: Arguments<SpawnRequest>,
 ) -> Result<u32, String> {
     let req = request.0;
-    let (workdir, mut cmd) = prepare_spawn_target(&req)?;
+    let (workdir, mut cmd) = prepare_spawn_target(&app, &req)?;
 
     // FIRST, have the engine wire any agent installed since its last pass, and this
     // one even if it has never run (it is named), so its first session already has
@@ -175,7 +175,7 @@ pub fn harness_spawn(
     Ok(pid)
 }
 
-fn prepare_spawn_target(req: &SpawnRequest) -> Result<(PathBuf, Command), String> {
+fn prepare_spawn_target(app: &AppHandle, req: &SpawnRequest) -> Result<(PathBuf, Command), String> {
     let workdir = expand_home(&req.cwd);
     if !workdir.is_dir() {
         return Err(format!(
@@ -190,6 +190,12 @@ fn prepare_spawn_target(req: &SpawnRequest) -> Result<(PathBuf, Command), String
     ) {
         return Err("harness_spawn: not a resolved harness CLI".to_string());
     }
+    let account_dir = match req.account.as_ref() {
+        Some(account) if account.provider == "antigravity" => {
+            super::provider_account_dir(app, &account.provider, Some(&account.id))?
+        }
+        _ => None,
+    };
     // Decided before anything starts: a sandboxed spawn that cannot be confined is not started at all.
     let cmd = agent_command(
         &req.command,
@@ -197,6 +203,7 @@ fn prepare_spawn_target(req: &SpawnRequest) -> Result<(PathBuf, Command), String
         req.binary_provider.as_deref(),
         req.sandboxed == Some(true),
         &workdir,
+        account_dir.as_deref(),
     )?;
     Ok((workdir, cmd))
 }
@@ -233,7 +240,14 @@ fn configure_spawn_command(
             pool,
         );
     }
-    apply_provider_account(app, cmd, req.account.as_ref())?;
+    let sandboxed_named_antigravity = req.sandboxed == Some(true)
+        && req.account.as_ref().is_some_and(|account| {
+            account.provider == "antigravity"
+                && account.id != super::account_id::DEFAULT_PROVIDER_ACCOUNT_ID
+        });
+    if !sandboxed_named_antigravity {
+        apply_provider_account(app, cmd, req.account.as_ref())?;
+    }
     if req.subagents_off == Some(true) {
         // Settings › Providers › Subagents off, for an agent with no switch of
         // its own (agy): the engine's pre-tool hook, which agy runs with this
@@ -242,10 +256,34 @@ fn configure_spawn_command(
         cmd.env(SUBAGENTS_ENV, "off");
     }
     if req.chat_home == Some(true) && req.binary_provider.as_deref() == Some("agy") {
-        let home = crate::memory_engine::chat_board::agy_chat_home(app)?;
-        std::fs::create_dir_all(&home).map_err(|e| format!("{}: {e}", home.display()))?;
+        let account_dir = match req.account.as_ref() {
+            Some(account) if account.provider == "antigravity" => {
+                super::provider_account_dir(app, &account.provider, Some(&account.id))?
+            }
+            _ => None,
+        };
+        let home = match (req.account.as_ref(), account_dir.as_deref()) {
+            (Some(account), Some(profile_dir)) => {
+                crate::memory_engine::chat_board::prepare_agy_account_chat_home(
+                    app,
+                    &account.id,
+                    profile_dir,
+                )?
+            }
+            _ => {
+                let home = crate::memory_engine::chat_board::agy_chat_home(app)?;
+                std::fs::create_dir_all(&home)
+                    .map_err(|e| format!("{}: {e}", home.display()))?;
+                home
+            }
+        };
         // agy finds its config under the home (os.UserHomeDir: USERPROFILE on Windows, HOME elsewhere).
         cmd.env("HOME", &home).env("USERPROFILE", &home);
+        if account_dir.is_some() {
+            cmd.env("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1");
+            #[cfg(target_os = "linux")]
+            cmd.env("DBUS_SESSION_BUS_ADDRESS", "");
+        }
     }
     // An agent running here is recorded by Watchman, so the engine's hooks stay out of the way
     // (engine `run_log.rs` `watchman_records`, `sessionRunLog.ts`).

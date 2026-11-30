@@ -8,6 +8,7 @@ import {
   clampUsedPercent,
   exhaustedWindowResetAt,
   formatResetDuration,
+  rateLimitsForModel,
   type ProviderRateLimits,
 } from "./rateLimits";
 import {
@@ -48,6 +49,7 @@ export function accountHeadroom(
   limits: ProviderRateLimits | undefined,
   now: number,
 ): number | null {
+  if (limits?.billing === "apiKey") return 100;
   const windows = [limits?.session, limits?.weekly, limits?.monthly].filter(
     (window) => window != null,
   );
@@ -113,22 +115,25 @@ export function bestAlternativeAccount(
   accounts: ProviderAccount[],
   usageFor: (account: ProviderAccount) => ProviderRateLimits | undefined,
   now: number,
+  model?: string,
 ): ProviderAccount | null {
-  return bestAccountAbove(accounts, usageFor, now, LOW_HEADROOM_PERCENT);
+  return bestAccountAbove(accounts, usageFor, now, LOW_HEADROOM_PERCENT, model);
 }
 
 /**
  * Smart fallback account selector: picks the signed-in account with the most remaining
- * allowance, requiring > 4% (>= 5%) left across weekly and session windows and skipping
- * any signed-out / unavailable account.
+ * allowance, requiring > 4% (>= 5%) left across weekly and session windows (or an API-key
+ * account) and skipping any signed-out / unavailable account. When `model` is provided,
+ * evaluates the active model group's windows via `rateLimitsForModel` (for Antigravity).
  */
 export function bestFallbackAccount(
   accounts: ProviderAccount[],
   usageFor: (account: ProviderAccount) => ProviderRateLimits | undefined,
   now: number,
   minHeadroomExclusive = 4,
+  model?: string,
 ): ProviderAccount | null {
-  return bestAccountAbove(accounts, usageFor, now, minHeadroomExclusive);
+  return bestAccountAbove(accounts, usageFor, now, minHeadroomExclusive, model);
 }
 
 function bestAccountAbove(
@@ -136,12 +141,15 @@ function bestAccountAbove(
   usageFor: (account: ProviderAccount) => ProviderRateLimits | undefined,
   now: number,
   floorExclusive: number,
+  model?: string,
 ): ProviderAccount | null {
   let best: { account: ProviderAccount; headroom: number } | null = null;
   for (const account of accounts) {
-    const limits = usageFor(account);
-    if (limits?.status === "unavailable") continue;
-    const headroom = accountHeadroom(limits, now);
+    const rawLimits = usageFor(account);
+    if (!rawLimits || rawLimits.status === "unavailable") continue;
+    const limits = model ? rateLimitsForModel(rawLimits, model) : rawLimits;
+    const headroom =
+      limits.billing === "apiKey" ? 100 : accountHeadroom(limits, now);
     if (headroom == null || headroom <= floorExclusive) continue;
     if (!best || headroom > best.headroom) best = { account, headroom };
   }

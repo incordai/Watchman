@@ -43,6 +43,7 @@ import type { SessionFolder, SessionFolderTarget } from "../model/sessionFolders
 import { SessionFolderPicker } from "./SessionFolderPicker";
 import type { WorkingAgent } from "../model/workingAgents";
 import { setActiveCli } from "../../providers/model/activeCli";
+import type { ProviderAccountProvider } from "../../providers/model/providerAccounts";
 import { ComposerAction, MessageQueue } from "./ComposerMessageQueue";
 
 export function ComposerPreBoxNotices({
@@ -323,6 +324,7 @@ function ComposerModelScrollStrip({
   harness,
   model,
   modelSettings,
+  providerAccountId,
   allowedModelHarnesses,
   modelHarnessAvailable,
   syncActiveCli = true,
@@ -334,6 +336,7 @@ function ComposerModelScrollStrip({
   runtimeMode,
   busy,
   onModelChange,
+  onProviderAccountChange,
   onModelSettingsChange,
   onRuntimeModeChange,
   onRefocus,
@@ -341,6 +344,7 @@ function ComposerModelScrollStrip({
   harness: HarnessId;
   model: string;
   modelSettings: Record<string, string>;
+  providerAccountId?: string;
   allowedModelHarnesses?: readonly HarnessId[];
   modelHarnessAvailable?: (id: HarnessId) => boolean;
   syncActiveCli?: boolean;
@@ -352,6 +356,7 @@ function ComposerModelScrollStrip({
   runtimeMode: RuntimeMode;
   busy: boolean;
   onModelChange: (harness: HarnessId, model: string, userPick?: boolean) => void;
+  onProviderAccountChange?: (provider: ProviderAccountProvider, accountId: string) => void;
   onModelSettingsChange?: (settings: Record<string, string>) => void;
   onRuntimeModeChange: (mode: RuntimeMode) => void;
   onRefocus: () => void;
@@ -378,6 +383,8 @@ function ComposerModelScrollStrip({
           harness={harness}
           model={model}
           values={modelSettings}
+          providerAccountId={providerAccountId}
+          onProviderAccountChange={onProviderAccountChange}
           allowedHarnesses={allowedModelHarnesses}
           harnessAvailable={modelHarnessAvailable}
           project={cwd}
@@ -417,6 +424,7 @@ type ComposerModelAndSendToolbarProps = {
   harness: HarnessId;
   model: string;
   modelSettings: Record<string, string>;
+  providerAccountId?: string;
   allowedModelHarnesses?: readonly HarnessId[];
   modelHarnessAvailable?: (id: HarnessId) => boolean;
   syncActiveCli?: boolean;
@@ -441,6 +449,7 @@ type ComposerModelAndSendToolbarProps = {
   leadingMode: ModeCommandToken | null;
   resendEdited: boolean;
   onModelChange: (harness: HarnessId, model: string, userPick?: boolean) => void;
+  onProviderAccountChange?: (provider: ProviderAccountProvider, accountId: string) => void;
   onModelSettingsChange?: (settings: Record<string, string>) => void;
   onRuntimeModeChange: (mode: RuntimeMode) => void;
   onRefocus: () => void;
@@ -464,6 +473,7 @@ export function ComposerModelAndSendToolbar(props: ComposerModelAndSendToolbarPr
         harness={props.harness}
         model={props.model}
         modelSettings={props.modelSettings}
+        providerAccountId={props.providerAccountId}
         allowedModelHarnesses={props.allowedModelHarnesses}
         modelHarnessAvailable={props.modelHarnessAvailable}
         syncActiveCli={props.syncActiveCli}
@@ -475,6 +485,7 @@ export function ComposerModelAndSendToolbar(props: ComposerModelAndSendToolbarPr
         runtimeMode={props.runtimeMode}
         busy={props.busy}
         onModelChange={props.onModelChange}
+        onProviderAccountChange={props.onProviderAccountChange}
         onModelSettingsChange={props.onModelSettingsChange}
         onRuntimeModeChange={props.onRuntimeModeChange}
         onRefocus={props.onRefocus}

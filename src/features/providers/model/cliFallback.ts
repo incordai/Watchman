@@ -518,10 +518,20 @@ function cliDisabledReason(
   now: number,
 ): ModelDisabledReason | null {
   const standingHold = standingDisabledReason(harness, now);
-  if (standingHold) return standingHold;
   const provider = METERED[harness];
-  if (!provider) return null;
-  const limits = rateLimitsForModel(getCachedRateLimits(provider, accountId), modelId);
+  const limits = provider
+    ? rateLimitsForModel(getCachedRateLimits(provider, accountId), modelId)
+    : null;
+  if (standingHold) {
+    const isMissing = sharedStanding.get(harness)?.reason === "missing";
+    const provenHealthy =
+      !isMissing &&
+      limits != null &&
+      !limits.error &&
+      (limits.billing === "apiKey" ||
+        (limits.status === "ok" && (accountHeadroom(limits, now) ?? 0) > 0));
+    if (!provenHealthy) return standingHold;
+  }
   if (!limits) return null;
   if (limits.error) {
     const errHold = limitsErrorDisabledReason(harness, limits.error);

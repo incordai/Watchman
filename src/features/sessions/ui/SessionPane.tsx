@@ -58,6 +58,7 @@ import {
   type ComposerTurnOptions,
 } from "../model/session";
 import { sessionHasBtwThreads, supportsBtwHarness } from "../model/btw";
+import type { ProviderAccountProvider } from "../../providers/model/providerAccounts";
 import { BtwSheet, useBtwConversation } from "./BtwSheet";
 import { AgentTranscript } from "./AgentTranscript";
 import { OlderBlocks } from "./OlderBlocks";
@@ -179,6 +180,12 @@ type Props = {
   onUsageLimitDismiss: (sessionId: string) => void;
   /** Continue a usage-limited session under another account (App.tsx). */
   onUsageLimitAccountChange?: (sessionId: string, accountId: string) => void;
+  /** Switch a session's provider account from the model selector. */
+  onProviderAccountChange?: (
+    sessionId: string,
+    provider: ProviderAccountProvider,
+    accountId: string,
+  ) => void;
   onInboxCardDismiss?: (sessionId: string) => void;
   onLinkedWorkItemUpdateCardDismiss?: (sessionId: string) => void;
   onNoteCardDismiss?: (sessionId: string) => void;
@@ -274,6 +281,7 @@ export const SessionPane = memo(function SessionPane({
   onUsageLimitResumeAtReset,
   onUsageLimitDismiss,
   onUsageLimitAccountChange,
+  onProviderAccountChange,
   onInboxCardDismiss,
   onLinkedWorkItemUpdateCardDismiss,
   onNoteCardDismiss,
@@ -707,6 +715,12 @@ export const SessionPane = memo(function SessionPane({
       }
       onUsageLimitDismiss={() => onUsageLimitDismiss(session.id)}
       providerAccountId={session.providerAccountId}
+      onProviderAccountChange={
+        onProviderAccountChange
+          ? (provider, accountId) =>
+              onProviderAccountChange(session.id, provider, accountId)
+          : undefined
+      }
       onUsageLimitAccountChange={
         onUsageLimitAccountChange
           ? (accountId) => onUsageLimitAccountChange(session.id, accountId)

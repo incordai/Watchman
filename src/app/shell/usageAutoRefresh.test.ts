@@ -21,7 +21,7 @@ vi.mock("../../features/providers/model/rateLimitsCache", async (importOriginal)
 }));
 
 import { CREDITS_REFRESH_MS, resetIncordCreditsForTest, useIncordCredits } from "../../features/providers/model/incordCredits";
-import { USAGE_AUTO_REFRESH_MS, useUsageJobs, type UsageTarget } from "./useUsageLimits";
+import { USAGE_AUTO_REFRESH_MS, usageTargets, useUsageJobs, type UsageTarget } from "./useUsageLimits";
 
 const TARGETS: UsageTarget[] = [{ provider: "claude", accountId: "default" }];
 
@@ -72,4 +72,33 @@ it("reads the usage and the balances again every 10 minutes, and stops when the 
   await act(async () => vi.advanceTimersByTimeAsync(30 * 60_000));
   expect(engineJson.mock.calls.length).toBe(balancesAfter);
   expect(loadRateLimits.mock.calls.length).toBe(usageAfter);
+});
+
+it("warms usage targets for all configured accounts of active multi-account providers", () => {
+  const targets = usageTargets(
+    { claude: true, codex: false, opencode: false, antigravity: true },
+    {
+      accountId: "account-b",
+      available: true,
+      accounts: [{ id: "default" }, { id: "account-b" }, { id: "account-c" }],
+    },
+    {
+      accountId: "default",
+      available: true,
+      accounts: [{ id: "default" }, { id: "codex-b" }],
+    },
+    {
+      accountId: "agy-work",
+      available: true,
+      accounts: [{ id: "default" }, { id: "agy-work" }, { id: "agy-alt" }],
+    },
+  );
+  expect(targets).toEqual([
+    { provider: "claude", accountId: "account-b" },
+    { provider: "claude", accountId: "default" },
+    { provider: "claude", accountId: "account-c" },
+    { provider: "antigravity", accountId: "agy-work" },
+    { provider: "antigravity", accountId: "default" },
+    { provider: "antigravity", accountId: "agy-alt" },
+  ]);
 });

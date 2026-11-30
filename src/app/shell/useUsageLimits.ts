@@ -30,6 +30,7 @@ import {
 } from "../../features/providers/model/providerAccounts";
 import { registerAccountFolder } from "../../features/providers/model/accountFolders";
 import { usageAccountFor } from "../../features/providers/model/usageProviders";
+import { requestAgentTerminal } from "../../features/terminal/model/openAgentTerminal";
 import type { UsageFooterSession } from "./UsageFooter";
 
 /*
@@ -69,17 +70,49 @@ export function useAccountsVersion(): void {
 
 export type UsageTarget = { provider: RateLimitProvider; accountId: string };
 
-/** The provider accounts the footer reads usage for. */
+export type UsageProviderSelection = {
+  accountId: string;
+  available: boolean;
+  accounts?: readonly { id: string }[];
+};
+
+/**
+ * The provider accounts the footer reads usage for. For active multi-account
+ * providers (`claude`, `codex`, `antigravity`), includes the active account
+ * first plus every other configured account so the shared usage cache stays
+ * warm for instant A → B → C fallback when the active account nears 95-98%.
+ */
 export function usageTargets(
   want: Record<RateLimitProvider, boolean>,
-  claude: { accountId: string; available: boolean },
-  codex: { accountId: string; available: boolean },
+  claude: UsageProviderSelection,
+  codex: UsageProviderSelection,
+  antigravity: UsageProviderSelection = {
+    accountId: "default",
+    available: true,
+  },
 ): UsageTarget[] {
   const targets: UsageTarget[] = [];
-  if (want.claude && claude.available) targets.push({ provider: "claude", accountId: claude.accountId });
-  if (want.codex && codex.available) targets.push({ provider: "codex", accountId: codex.accountId });
+  const addProvider = (
+    provider: ProviderAccountProvider,
+    wanted: boolean,
+    selection: UsageProviderSelection,
+  ) => {
+    if (!wanted) return;
+    const seen = new Set<string>();
+    if (selection.available) {
+      targets.push({ provider, accountId: selection.accountId });
+      seen.add(selection.accountId);
+    }
+    for (const account of selection.accounts ?? []) {
+      if (seen.has(account.id)) continue;
+      seen.add(account.id);
+      targets.push({ provider, accountId: account.id });
+    }
+  };
+  addProvider("claude", want.claude, claude);
+  addProvider("codex", want.codex, codex);
   if (want.opencode) targets.push({ provider: "opencode", accountId: "default" });
-  if (want.antigravity) targets.push({ provider: "antigravity", accountId: "default" });
+  addProvider("antigravity", want.antigravity, antigravity);
   return targets;
 }
 
@@ -204,6 +237,17 @@ export function useAccountActions(
   const addAccount = useCallback(
     async (provider: ProviderAccountProvider, label: string) => {
       const account = newProviderAccount(provider, label);
+      if (provider === "antigravity") {
+        saveProviderAccount(account);
+        void registerAccountFolder(account);
+        selectAccount(provider, account.id);
+        requestAgentTerminal({
+          id: "antigravity",
+          label: `Antigravity (${account.label})`,
+          accountId: account.id,
+        });
+        return account;
+      }
       await loginHarness(provider, account.id);
       saveProviderAccount(account);
       // Incord into the account's own folder, before its first session.
@@ -219,8 +263,12 @@ export function useAccountActions(
 /** Memoised `usageTargets`, stable while what it reads is unchanged. */
 export function useUsageTargets(
   providers: RateLimitProvider[],
-  claude: { accountId: string; available: boolean },
-  codex: { accountId: string; available: boolean },
+  claude: UsageProviderSelection,
+  codex: UsageProviderSelection,
+  antigravity: UsageProviderSelection = {
+    accountId: "default",
+    available: true,
+  },
 ): UsageTarget[] {
   const wantClaude = providers.includes("claude");
   const wantCodex = providers.includes("codex");
@@ -228,13 +276,44 @@ export function useUsageTargets(
   const wantAntigravity = providers.includes("antigravity");
   const { accountId: claudeId, available: claudeOk } = claude;
   const { accountId: codexId, available: codexOk } = codex;
+  const { accountId: agyId, available: agyOk } = antigravity;
+  const claudeIds = (claude.accounts ?? []).map((a) => a.id).join("\0");
+  const codexIds = (codex.accounts ?? []).map((a) => a.id).join("\0");
+  const agyIds = (antigravity.accounts ?? []).map((a) => a.id).join("\0");
   return useMemo(
     () =>
       usageTargets(
         { claude: wantClaude, codex: wantCodex, opencode: wantOpencode, antigravity: wantAntigravity },
-        { accountId: claudeId, available: claudeOk },
-        { accountId: codexId, available: codexOk },
+        {
+          accountId: claudeId,
+          available: claudeOk,
+          accounts: claudeIds ? claudeIds.split("\0").map((id) => ({ id })) : undefined,
+        },
+        {
+          accountId: codexId,
+          available: codexOk,
+          accounts: codexIds ? codexIds.split("\0").map((id) => ({ id })) : undefined,
+        },
+        {
+          accountId: agyId,
+          available: agyOk,
+          accounts: agyIds ? agyIds.split("\0").map((id) => ({ id })) : undefined,
+        },
       ),
-    [claudeId, claudeOk, codexId, codexOk, wantAntigravity, wantClaude, wantCodex, wantOpencode],
+    [
+      agyId,
+      agyIds,
+      agyOk,
+      claudeId,
+      claudeIds,
+      claudeOk,
+      codexId,
+      codexIds,
+      codexOk,
+      wantAntigravity,
+      wantClaude,
+      wantCodex,
+      wantOpencode,
+    ],
   );
 }

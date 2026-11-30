@@ -346,7 +346,14 @@ export function TerminalView({ id, cwd, active, agent, onMetaChange }: Props) {
       .then(() => {
         if (closed) throw new Error("Terminal closed before it started");
         spawnSent = true;
-        return spawnPty(id, cwd, term.cols, term.rows, tabAgent?.id);
+        return spawnPty(
+          id,
+          cwd,
+          term.cols,
+          term.rows,
+          tabAgent?.id,
+          tabAgent?.accountId,
+        );
       })
       .then(() => {
         spawnDone = true;

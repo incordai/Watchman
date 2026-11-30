@@ -604,6 +604,11 @@ function sanitizeFile(raw: unknown): FilePaneTab | null {
     /^[a-z][a-z-]{0,31}$/.test(value.terminalAgent)
       ? { terminalAgent: value.terminalAgent }
       : {}),
+    ...(value.terminal === true &&
+    typeof value.terminalAccountId === "string" &&
+    /^[A-Za-z0-9_-]{1,80}$/.test(value.terminalAccountId)
+      ? { terminalAccountId: value.terminalAccountId }
+      : {}),
     // Which session's agent opened the terminal (`agentTools.ts`): kept so
     // a restart neither strands an agent's terminal nor hands it the owner's.
     ...(value.terminal === true &&

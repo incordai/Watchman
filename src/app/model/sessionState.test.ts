@@ -152,3 +152,33 @@ it("keeps the account and a single copy of streamed output in Strict Mode", () =
   expect(state().sessions[1].blocks).toHaveLength(1);
   expect(state().sessions[1].blocks[0].text).toBe("Still working");
 });
+
+it("arms pendingSwitch when switching accounts on a session with turns and reverts cleanly if switched back", () => {
+  const active: Session = {
+    ...newSession("antigravity", "/repo", "antigravity:gemini-3.8-flash"),
+    id: "agy-live",
+    providerAccountId: "default",
+    providerSessionId: "conv-123",
+  };
+  let sessions = [active];
+  const sessionsRef = { current: sessions };
+  const setSessions = (next: Session[] | ((prev: Session[]) => Session[])) => {
+    sessions = typeof next === "function" ? next(sessions) : next;
+    sessionsRef.current = sessions;
+  };
+
+  chooseSessionAccount(sessionsRef, setSessions, "agy-live", "account-work");
+  expect(sessions[0].providerAccountId).toBe("account-work");
+  expect(sessions[0].providerSessionId).toBeUndefined();
+  expect(sessions[0].pendingSwitch).toMatchObject({
+    from: "antigravity",
+    fromProviderSessionId: "conv-123",
+    fromProviderAccountId: "default",
+  });
+
+  // Switching back before sending restores the thread cleanly.
+  chooseSessionAccount(sessionsRef, setSessions, "agy-live", "default");
+  expect(sessions[0].providerAccountId).toBe("default");
+  expect(sessions[0].providerSessionId).toBe("conv-123");
+  expect(sessions[0].pendingSwitch).toBeUndefined();
+});

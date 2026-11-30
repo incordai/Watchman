@@ -8,6 +8,7 @@ import type { HarnessId } from "../../sessions/model/session";
 
 const ACCOUNTS_KEY = "watchman.providerAccounts.v1";
 const SELECTIONS_KEY = "watchman.providerAccountSelections.v1";
+const DEFAULTS_KEY = "watchman.providerDefaultAccounts.v1";
 const CHANGE_EVENT = "watchman-provider-accounts-changed";
 
 export const DEFAULT_PROVIDER_ACCOUNT_ID = "default";
@@ -28,6 +29,7 @@ export function sameProviderAccountId(
 export const PROVIDER_ACCOUNT_PROVIDERS = [
   "claude",
   "codex",
+  "antigravity",
 ] as const satisfies readonly HarnessId[];
 
 export type ProviderAccountProvider =
@@ -78,6 +80,7 @@ type StoredSelections = Record<
   string,
   Partial<Record<ProviderAccountProvider, string>>
 >;
+type StoredDefaults = Partial<Record<ProviderAccountProvider, string>>;
 
 export function providerAccounts(
   provider: ProviderAccountProvider,
@@ -200,6 +203,12 @@ export function removeProviderAccount(
     else selections[key] = nextSelection;
   }
   writeJson(SELECTIONS_KEY, selections);
+
+  const defaults = readRecord<StoredDefaults>(DEFAULTS_KEY);
+  if (defaults[provider] === accountId) {
+    delete defaults[provider];
+    writeJson(DEFAULTS_KEY, defaults);
+  }
   announceChange();
   return true;
 }
@@ -237,6 +246,57 @@ export function providerAccountExists(
   return providerAccounts(provider).some((account) => account.id === accountId);
 }
 
+export function defaultProviderAccountId(
+  provider: ProviderAccountProvider,
+): string {
+  const defaults = readRecord<StoredDefaults>(DEFAULTS_KEY);
+  const id = defaults[provider];
+  return providerAccounts(provider).some((account) => account.id === id)
+    ? id!
+    : DEFAULT_PROVIDER_ACCOUNT_ID;
+}
+
+export function setDefaultProviderAccount(
+  provider: ProviderAccountProvider,
+  accountId: string,
+): void {
+  if (!providerAccounts(provider).some((account) => account.id === accountId)) {
+    return;
+  }
+  const defaults = readRecord<StoredDefaults>(DEFAULTS_KEY);
+  if (accountId === DEFAULT_PROVIDER_ACCOUNT_ID) {
+    delete defaults[provider];
+  } else {
+    defaults[provider] = accountId;
+  }
+  writeJson(DEFAULTS_KEY, defaults);
+
+  const selections = readRecord<StoredSelections>(SELECTIONS_KEY);
+  let changedSelections = false;
+  for (const [key, selection] of Object.entries(selections)) {
+    if (!isRecord(selection) || !(provider in selection)) continue;
+    const nextSelection = { ...selection };
+    delete nextSelection[provider];
+    if (Object.keys(nextSelection).length === 0) delete selections[key];
+    else selections[key] = nextSelection;
+    changedSelections = true;
+  }
+  if (changedSelections) {
+    writeJson(SELECTIONS_KEY, selections);
+  }
+  announceChange();
+}
+
+export function isDefaultProviderAccount(
+  provider: ProviderAccountProvider,
+  accountId: string | undefined,
+): boolean {
+  return (
+    (accountId ?? DEFAULT_PROVIDER_ACCOUNT_ID) ===
+    defaultProviderAccountId(provider)
+  );
+}
+
 export function selectedProviderAccountId(
   provider: ProviderAccountProvider,
   project: string | undefined,
@@ -245,7 +305,7 @@ export function selectedProviderAccountId(
   const id = selections[selectionKey(project)]?.[provider];
   return providerAccounts(provider).some((account) => account.id === id)
     ? id!
-    : DEFAULT_PROVIDER_ACCOUNT_ID;
+    : defaultProviderAccountId(provider);
 }
 
 export function selectProviderAccount(
@@ -276,7 +336,13 @@ export function providerAccountLabel(
 export function subscribeProviderAccounts(listener: () => void): () => void {
   const local = () => listener();
   const storage = (event: StorageEvent) => {
-    if (event.key === ACCOUNTS_KEY || event.key === SELECTIONS_KEY) listener();
+    if (
+      event.key === ACCOUNTS_KEY ||
+      event.key === SELECTIONS_KEY ||
+      event.key === DEFAULTS_KEY
+    ) {
+      listener();
+    }
   };
   window.addEventListener(CHANGE_EVENT, local);
   window.addEventListener("storage", storage);

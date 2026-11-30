@@ -24,6 +24,7 @@ import {
   accountHeadroom,
   accountStatus,
   bestAlternativeAccount,
+  bestFallbackAccount,
   useProviderAccountUsage,
   type AccountUsage,
 } from "./accountUsage";
@@ -76,6 +77,10 @@ describe("accountHeadroom", () => {
   it("is null without usage windows", () => {
     expect(accountHeadroom(limits(null), now)).toBeNull();
     expect(accountHeadroom(undefined, now)).toBeNull();
+  });
+
+  it("treats an API-key account as 100% available headroom", () => {
+    expect(accountHeadroom(limits(null, null, { billing: "apiKey" }), now)).toBe(100);
   });
 });
 
@@ -165,6 +170,62 @@ describe("bestAlternativeAccount", () => {
         now,
       ),
     ).toBeNull();
+  });
+});
+
+describe("bestFallbackAccount", () => {
+  it("treats API-key accounts as eligible fallback targets with 100% headroom", () => {
+    const usage: Record<string, ProviderRateLimits> = {
+      low: limits(window(97)),
+      api: limits(null, null, { billing: "apiKey" }),
+      sub: limits(window(40)),
+    };
+    expect(
+      bestFallbackAccount(
+        ["low", "sub", "api"].map(account),
+        (entry) => usage[entry.id],
+        now,
+      )?.id,
+    ).toBe("api");
+  });
+
+  it("evaluates the active model group for Antigravity accounts", () => {
+    const agyAccount = (id: string): ProviderAccount => ({
+      id,
+      provider: "antigravity",
+      label: id,
+    });
+    const agyLimits = (geminiUsed: number, claudeUsed: number): ProviderRateLimits =>
+      limits(window(Math.max(geminiUsed, claudeUsed)), null, {
+        provider: "antigravity",
+        groups: [
+          { label: "Gemini Models", session: window(geminiUsed), weekly: null },
+          { label: "Claude and GPT models", session: window(claudeUsed), weekly: null },
+        ],
+      });
+    const usage: Record<string, ProviderRateLimits> = {
+      "acct-b": agyLimits(99, 10), // Gemini exhausted, Claude plenty
+      "acct-c": agyLimits(30, 99), // Gemini plenty, Claude exhausted
+    };
+    const accounts = ["acct-b", "acct-c"].map(agyAccount);
+    expect(
+      bestFallbackAccount(
+        accounts,
+        (entry) => usage[entry.id],
+        now,
+        4,
+        "antigravity:gemini-3.8-flash",
+      )?.id,
+    ).toBe("acct-c");
+    expect(
+      bestFallbackAccount(
+        accounts,
+        (entry) => usage[entry.id],
+        now,
+        4,
+        "antigravity:claude-sonnet-4-6",
+      )?.id,
+    ).toBe("acct-b");
   });
 });
 

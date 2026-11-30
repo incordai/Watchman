@@ -84,7 +84,10 @@ export function useUsageLimitResume(input: UsageLimitResumeInput) {
       )
         return;
       let carried = false;
-      if (session.providerSessionId) {
+      if (
+        session.providerSessionId &&
+        (session.harness === "claude" || session.harness === "codex")
+      ) {
         usageLimitSwitching.current.add(sessionId);
         try {
           await transferHarnessSessionAccount({

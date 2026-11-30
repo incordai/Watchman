@@ -139,8 +139,17 @@ export async function spawnPty(
   rows: number,
   /** A terminal agent's catalog id: that CLI runs in place of the shell. */
   agent?: string,
+  /** Optional provider account id when launching an agent profile (e.g. antigravity). */
+  accountId?: string,
 ): Promise<void> {
-  await invoke("pty_spawn", { id, cwd, cols, rows, agent: agent ?? null });
+  await invoke("pty_spawn", {
+    id,
+    cwd,
+    cols,
+    rows,
+    agent: agent ?? null,
+    ...(accountId ? { accountId } : {}),
+  });
 }
 
 export async function writePty(id: string, data: string): Promise<void> {

@@ -104,9 +104,14 @@ async function workRefusal(runtimeMode: RuntimeMode): Promise<string | null> {
   return refusal && !(await sandboxPoolAvailable()) ? refusal : null;
 }
 
-function bindSession(threadId: string, providerSessionId: string, cwd: string): void {
-  bindAntigravitySession(threadId, providerSessionId, cwd);
-  bindAgyCliSession(threadId, providerSessionId);
+function bindSession(
+  threadId: string,
+  providerSessionId: string,
+  cwd: string,
+  providerAccountId?: string,
+): void {
+  bindAntigravitySession(threadId, providerSessionId, cwd, providerAccountId);
+  bindAgyCliSession(threadId, providerSessionId, providerAccountId);
 }
 
 export const antigravityAdapter: HarnessAdapter = {

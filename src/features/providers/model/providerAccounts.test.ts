@@ -7,7 +7,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_PROVIDER_ACCOUNT_ID,
+  PROVIDER_ACCOUNT_PROVIDERS,
+  defaultProviderAccountId,
   isApiKeyAccount,
+  isDefaultProviderAccount,
   newProviderAccount,
   providerAccountAuth,
   providerAccountLabel,
@@ -18,6 +21,9 @@ import {
   saveProviderAccount,
   selectedProviderAccountId,
   selectProviderAccount,
+  setDefaultProviderAccount,
+  subscribeProviderAccounts,
+  supportsProviderAccounts,
 } from "./providerAccounts";
 
 beforeEach(() => {
@@ -283,5 +289,102 @@ describe("provider account sign-in kind", () => {
       localStorage.getItem("watchman.providerAccounts.v1") ?? "{}",
     );
     for (const entry of stored.claude) expect(entry).not.toHaveProperty("auth");
+  });
+});
+
+describe("antigravity accounts and changeable default account", () => {
+  it("supports antigravity as a multi-account provider", () => {
+    expect(PROVIDER_ACCOUNT_PROVIDERS).toEqual(["claude", "codex", "antigravity"]);
+    expect(supportsProviderAccounts("antigravity")).toBe(true);
+    saveProviderAccount({
+      id: "account-agy-work",
+      provider: "antigravity",
+      label: "Work AGY",
+    });
+    expect(providerAccounts("antigravity").map((a) => a.id)).toEqual([
+      DEFAULT_PROVIDER_ACCOUNT_ID,
+      "account-agy-work",
+    ]);
+  });
+
+  it("persists a changeable default account per provider and uses it when a project has no override", () => {
+    saveProviderAccount({
+      id: "account-work",
+      provider: "claude",
+      label: "Work",
+    });
+    saveProviderAccount({
+      id: "account-alt",
+      provider: "claude",
+      label: "Alt",
+    });
+
+    expect(defaultProviderAccountId("claude")).toBe(DEFAULT_PROVIDER_ACCOUNT_ID);
+    expect(isDefaultProviderAccount("claude", undefined)).toBe(true);
+    expect(isDefaultProviderAccount("claude", "account-work")).toBe(false);
+
+    setDefaultProviderAccount("claude", "account-work");
+    expect(defaultProviderAccountId("claude")).toBe("account-work");
+    expect(isDefaultProviderAccount("claude", "account-work")).toBe(true);
+    expect(isDefaultProviderAccount("claude", DEFAULT_PROVIDER_ACCOUNT_ID)).toBe(false);
+    // Built-in default profile retains isDefault for remove protection.
+    expect(providerAccounts("claude")[0]?.isDefault).toBe(true);
+    expect(providerAccounts("claude")[1]?.isDefault).toBeUndefined();
+
+    // Unconfigured project falls back to chosen default; explicit project override wins.
+    expect(selectedProviderAccountId("claude", "/repo/fresh")).toBe("account-work");
+    selectProviderAccount("claude", "/repo/pinned", "account-alt");
+    expect(selectedProviderAccountId("claude", "/repo/pinned")).toBe("account-alt");
+
+    // Ignores unknown ids.
+    setDefaultProviderAccount("claude", "account-missing");
+    expect(defaultProviderAccountId("claude")).toBe("account-work");
+
+    // Removing the chosen default resets back to built-in default.
+    expect(removeProviderAccount("claude", "account-work")).toBe(true);
+    expect(defaultProviderAccountId("claude")).toBe(DEFAULT_PROVIDER_ACCOUNT_ID);
+    expect(selectedProviderAccountId("claude", "/repo/fresh")).toBe(
+      DEFAULT_PROVIDER_ACCOUNT_ID,
+    );
+  });
+
+  it("clears saved project selections for that provider when setting a new default account", () => {
+    saveProviderAccount({
+      id: "account-work",
+      provider: "claude",
+      label: "Work",
+    });
+    saveProviderAccount({
+      id: "account-alt",
+      provider: "claude",
+      label: "Alt",
+    });
+    saveProviderAccount({
+      id: "codex-work",
+      provider: "codex",
+      label: "Codex Work",
+    });
+
+    selectProviderAccount("claude", "/repo/one", DEFAULT_PROVIDER_ACCOUNT_ID);
+    selectProviderAccount("claude", "/repo/two", "account-alt");
+    selectProviderAccount("codex", "/repo/one", "codex-work");
+
+    setDefaultProviderAccount("claude", "account-work");
+
+    expect(selectedProviderAccountId("claude", "/repo/one")).toBe("account-work");
+    expect(selectedProviderAccountId("claude", "/repo/two")).toBe("account-work");
+    expect(selectedProviderAccountId("codex", "/repo/one")).toBe("codex-work");
+  });
+
+  it("notifies subscribers when default accounts change across windows", () => {
+    const listener = vi.fn();
+    const unsub = subscribeProviderAccounts(listener);
+    window.dispatchEvent(
+      new StorageEvent("storage", {
+        key: "watchman.providerDefaultAccounts.v1",
+      }),
+    );
+    expect(listener).toHaveBeenCalledTimes(1);
+    unsub();
   });
 });

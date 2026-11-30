@@ -49,14 +49,29 @@ import {
   refreshApiCredits,
   resetIncordCreditsForTest,
 } from "../../providers/model/incordCredits";
-import { errorRateLimits, idleRateLimits, unavailableRateLimits } from "../../providers/model/rateLimits";
-import { setCachedRateLimits } from "../../providers/model/rateLimitsCache";
+import {
+  DEFAULT_PROVIDER_ACCOUNT_ID,
+  saveProviderAccount,
+  selectedProviderAccountId,
+} from "../../providers/model/providerAccounts";
+import {
+  apiKeyRateLimits,
+  errorRateLimits,
+  idleRateLimits,
+  parseAntigravityQuota,
+  unavailableRateLimits,
+  type ProviderRateLimits,
+} from "../../providers/model/rateLimits";
+import { clearCachedRateLimits, setCachedRateLimits } from "../../providers/model/rateLimitsCache";
 import { setHarnessModels, type AgentModel } from "../model/models";
 import { ModelPicker } from "./ModelPicker";
 
-const TEST_MODELS: Record<"claude" | "codex" | "incode", AgentModel[]> = {
+const TEST_MODELS: Record<"claude" | "codex" | "antigravity" | "incode", AgentModel[]> = {
   claude: [{ id: "claude-primary", harness: "claude", name: "Claude Primary" }],
   codex: [{ id: "codex-primary", harness: "codex", name: "Codex Primary" }],
+  antigravity: [
+    { id: "antigravity:gemini-3.8-flash", harness: "antigravity", name: "Gemini 3.8 Flash" },
+  ],
   incode: [
     {
       id: "openrouter::vendor/paid-coder",
@@ -186,5 +201,186 @@ describe("ModelPicker visible-but-disabled CLI and API models (zero model calls)
 
     // Never calls the paid model completion endpoint to check provider health.
     expect(engineCalls.some((call) => call.path.includes("/incode/chat"))).toBe(false);
+  });
+});
+
+function subLimits(
+  provider: "claude" | "codex",
+  sessionUsed: number | null,
+  weeklyUsed: number | null,
+): ProviderRateLimits {
+  const resetsAt = Date.now() + 3_600_000;
+  return {
+    provider,
+    session: sessionUsed == null ? null : { usedPercent: sessionUsed, windowMinutes: 300, resetsAt },
+    weekly: weeklyUsed == null ? null : { usedPercent: weeklyUsed, windowMinutes: 10_080, resetsAt },
+    monthly: null,
+    resetCredits: null,
+    updatedAt: Date.now(),
+    error: null,
+    status: "ok",
+  };
+}
+
+describe("ModelPicker per-task account switcher and conditional usage bars", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    clearCachedRateLimits();
+    clearHarnessStandingForTest();
+    setHarnessModels("claude", TEST_MODELS.claude);
+    setHarnessModels("codex", TEST_MODELS.codex);
+    setHarnessModels("antigravity", TEST_MODELS.antigravity);
+    setHarnessModels("incode", TEST_MODELS.incode);
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    if (root) {
+      act(() => root!.unmount());
+      root = null;
+    }
+    container?.remove();
+    container = null;
+    localStorage.clear();
+    clearCachedRateLimits();
+    document.body.innerHTML = "";
+  });
+
+  it("renders conditional 5h/7d bars (hiding 5h when weekly-only), API-key pill, and unlocks models when switching accounts", async () => {
+    saveProviderAccount({ id: "acct-work", provider: "claude", label: "Work" });
+    saveProviderAccount({ id: "acct-api", provider: "claude", label: "API Key", auth: "apiKey" });
+    // Default account exhausted (100% weekly, no 5h window); Work has both 5h and 7d; API Key has apiKey billing.
+    setCachedRateLimits("claude", DEFAULT_PROVIDER_ACCOUNT_ID, subLimits("claude", null, 100));
+    setCachedRateLimits("claude", "acct-work", subLimits("claude", 25, 40));
+    setCachedRateLimits("claude", "acct-api", apiKeyRateLimits("claude"));
+
+    let activeAccountId = DEFAULT_PROVIDER_ACCOUNT_ID;
+    const onChange = vi.fn();
+    const onAccountChange = vi.fn((_provider, nextId: string) => {
+      activeAccountId = nextId;
+    });
+
+    const render = async () => {
+      await act(async () => {
+        root!.render(
+          <ModelPicker
+            harness="claude"
+            model="claude-primary"
+            values={{}}
+            project="/repo/test"
+            providerAccountId={activeAccountId}
+            onProviderAccountChange={onAccountChange}
+            hideSettings
+            allowedHarnesses={["claude", "codex", "antigravity", "incode"]}
+            onChange={onChange}
+            onSettingsChange={() => undefined}
+          />,
+        );
+      });
+    };
+
+    await render();
+    // Trigger shows account pill when > 1 accounts exist.
+    expect(container!.querySelector("[data-model-trigger-account]")?.textContent).toBe(
+      "Default account",
+    );
+
+    const trigger = container!.querySelector<HTMLButtonElement>("button");
+    await act(async () => {
+      trigger!.click();
+    });
+
+    const bar = document.body.querySelector('[data-model-account-bar="claude"]');
+    expect(bar).not.toBeNull();
+
+    // Default account has weekly ONLY -> renders 7d bar, NO 5h bar!
+    const defaultRow = bar!.querySelector<HTMLButtonElement>('[data-account-id="default"]');
+    expect(defaultRow?.querySelector('[data-usage-window="5h"]')).toBeNull();
+    expect(defaultRow?.querySelector('[data-usage-window="7d"]')).not.toBeNull();
+
+    // Work account has both 5h and 7d bars.
+    const workRow = bar!.querySelector<HTMLButtonElement>('[data-account-id="acct-work"]');
+    expect(workRow?.querySelector('[data-usage-window="5h"]')).not.toBeNull();
+    expect(workRow?.querySelector('[data-usage-window="7d"]')).not.toBeNull();
+
+    // API key account shows API key pill.
+    const apiRow = bar!.querySelector<HTMLButtonElement>('[data-account-id="acct-api"]');
+    expect(apiRow?.querySelector("[data-account-api-key]")?.textContent).toBe("API key");
+
+    // On exhausted default account, Claude Primary is disabled.
+    const modelOpt = () =>
+      document.body.querySelector<HTMLButtonElement>('[role="option"]');
+    expect(modelOpt()?.disabled).toBe(true);
+
+    // Clicking Work switches account and unlocks Claude Primary immediately!
+    await act(async () => {
+      workRow!.click();
+    });
+    expect(onAccountChange).toHaveBeenCalledWith("claude", "acct-work");
+    await render();
+    expect(modelOpt()?.disabled).toBe(false);
+    expect(container!.querySelector("[data-model-trigger-account]")?.textContent).toBe("Work");
+
+    await act(async () => {
+      modelOpt()!.click();
+    });
+    expect(onChange).toHaveBeenCalledWith("claude", "claude-primary");
+  });
+
+  it("shows Antigravity account bar with active model group bars and updates project selection when uncontrolled", async () => {
+    saveProviderAccount({ id: "agy-work", provider: "antigravity", label: "AGY Work" });
+    setCachedRateLimits(
+      "antigravity",
+      DEFAULT_PROVIDER_ACCOUNT_ID,
+      parseAntigravityQuota(
+        [
+          "Gemini Models\tFive Hour Limit Remaining\t80%\t2026-10-26T19:20:07Z",
+          "Gemini Models\tWeekly Limit Remaining\t90%\t2026-11-02T14:20:07Z",
+        ].join("\n"),
+      ),
+    );
+    setCachedRateLimits(
+      "antigravity",
+      "agy-work",
+      parseAntigravityQuota(
+        "Gemini Models\tWeekly Limit Remaining\t65%\t2026-11-02T14:20:07Z",
+      ),
+    );
+
+    await act(async () => {
+      root!.render(
+        <ModelPicker
+          harness="antigravity"
+          model="antigravity:gemini-3.8-flash"
+          values={{}}
+          project="/repo/agy"
+          hideSettings
+          allowedHarnesses={["claude", "codex", "antigravity", "incode"]}
+          onChange={() => undefined}
+          onSettingsChange={() => undefined}
+        />,
+      );
+    });
+
+    await act(async () => {
+      container!.querySelector<HTMLButtonElement>("button")!.click();
+    });
+
+    const agyBar = document.body.querySelector('[data-model-account-bar="antigravity"]');
+    expect(agyBar).not.toBeNull();
+    const defaultRow = agyBar!.querySelector<HTMLButtonElement>('[data-account-id="default"]');
+    const workRow = agyBar!.querySelector<HTMLButtonElement>('[data-account-id="agy-work"]');
+    expect(defaultRow?.querySelector('[data-usage-window="5h"]')).not.toBeNull();
+    expect(defaultRow?.querySelector('[data-usage-window="7d"]')).not.toBeNull();
+    expect(workRow?.querySelector('[data-usage-window="5h"]')).toBeNull();
+    expect(workRow?.querySelector('[data-usage-window="7d"]')).not.toBeNull();
+
+    // Uncontrolled click updates project account selection directly.
+    await act(async () => {
+      workRow!.click();
+    });
+    expect(selectedProviderAccountId("antigravity", "/repo/agy")).toBe("agy-work");
   });
 });

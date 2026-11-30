@@ -161,7 +161,9 @@ describe.each(providers)("$id offline ACP transport", (provider) => {
       provider.path,
       provider.args,
       provider.id === "antigravity" ? "/fake/" : "/repo",
-      undefined,
+      provider.id === "antigravity"
+        ? { provider: "antigravity", id: "default" }
+        : undefined,
       provider.id,
       // The chat's stream goes to the session event log, under the Watchman session.
       { eventLog: { agent: "antigravity", sessionId: "thread" } },

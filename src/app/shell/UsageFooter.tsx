@@ -119,11 +119,15 @@ function useFooterUsageData(
   const claude = useProviderUsage("claude", session, project);
   const codex = useProviderUsage("codex", session, project);
   const opencode = useCachedRateLimits("opencode");
-  const antigravity = rateLimitsForModel(
-    useCachedRateLimits("antigravity"),
-    session?.harness === "antigravity" ? session.model : undefined,
-  );
-  const targets = useUsageTargets(providers, claude, codex);
+  const antigravityUsage = useProviderUsage("antigravity", session, project);
+  const antigravity = {
+    ...antigravityUsage,
+    limits: rateLimitsForModel(
+      antigravityUsage.limits,
+      session?.harness === "antigravity" ? session.model : undefined,
+    ),
+  };
+  const targets = useUsageTargets(providers, claude, codex, antigravity);
   const { refreshing, refresh, exclusive } = useUsageJobs(targets);
 
   const viaIncode = session?.harness === "incode";
@@ -136,7 +140,7 @@ function useFooterUsageData(
   const incodeClis: IncodeCliUsage[] = [
     ...(providers.includes("claude") ? [{ provider: "claude" as const, limits: claude.limits }] : []),
     ...(providers.includes("codex") ? [{ provider: "codex" as const, limits: codex.limits }] : []),
-    ...(wantAntigravity ? [{ provider: "antigravity" as const, limits: antigravity }] : []),
+    ...(wantAntigravity ? [{ provider: "antigravity" as const, limits: antigravity.limits }] : []),
   ];
 
   return {
@@ -185,6 +189,7 @@ export function UsageFooter({
       <AccountUsageChips
         claude={{ ...data.claude, shown: providers.includes("claude") }}
         codex={{ ...data.codex, shown: providers.includes("codex") }}
+        antigravity={{ ...data.antigravity, shown: data.wantAntigravity }}
         now={data.now}
         project={project}
         viaIncode={data.viaIncode}
@@ -194,10 +199,8 @@ export function UsageFooter({
       />
       <OtherUsageChips
         opencode={data.showOpencodeChip ? data.opencode : null}
-        antigravity={data.wantAntigravity ? data.antigravity : null}
         now={data.now}
         project={project}
-        viaIncode={data.viaIncode}
       />
       <RefreshUsageButton refreshing={data.refreshing} onRefresh={() => void data.refresh()} />
     </>
@@ -229,13 +232,15 @@ export function UsageFooter({
 type ProviderUsage = ReturnType<typeof useProviderUsage>;
 
 /**
- * Claude's and Codex's chips, each read for its account, with that account's
- * actions: pick or add one, sign in again, and (Codex) spend a reset credit.
- * The jobs run through the footer's one queue (`exclusive`, `useUsageJobs`).
+ * Claude's, Codex's, and Antigravity's chips, each read for its account, with
+ * that account's actions: pick or add one, sign in again, and (Codex) spend a
+ * reset credit. The jobs run through the footer's one queue (`exclusive`,
+ * `useUsageJobs`).
  */
 function AccountUsageChips({
   claude,
   codex,
+  antigravity,
   now,
   project,
   viaIncode,
@@ -245,6 +250,7 @@ function AccountUsageChips({
 }: {
   claude: ProviderUsage & { shown: boolean };
   codex: ProviderUsage & { shown: boolean };
+  antigravity: ProviderUsage & { shown: boolean };
   now: number;
   project?: string;
   viaIncode: boolean;
@@ -288,35 +294,40 @@ function AccountUsageChips({
           onReconnect={reconnectCodex}
         />
       ) : null}
+      {antigravity.shown ? (
+        <UsageProviderChip
+          limits={antigravity.limits}
+          now={now}
+          project={project}
+          presentation={presentationFor(
+            "antigravity",
+            viaIncode,
+            antigravityGroupLabel(antigravity.limits),
+          )}
+          accounts={antigravity.accounts}
+          accountId={antigravity.accountId}
+          onSelectAccount={(accountId) => selectAccount("antigravity", accountId)}
+          onAddAccount={(label) => addAccount("antigravity", label)}
+          onManageAccounts={manage("antigravity")}
+        />
+      ) : null}
     </>
   );
 }
 
-/** The providers read with no account of their own: OpenCode, and Antigravity's one sign-in. */
+/** Providers read with no account of their own (OpenCode). */
 function OtherUsageChips({
   opencode,
-  antigravity,
   now,
   project,
-  viaIncode,
 }: {
   opencode: ProviderRateLimits | null;
-  antigravity: ProviderRateLimits | null;
   now: number;
   project?: string;
-  viaIncode: boolean;
 }) {
   return (
     <>
       {opencode ? <UsageProviderChip limits={opencode} now={now} project={project} /> : null}
-      {antigravity ? (
-        <UsageProviderChip
-          limits={antigravity}
-          now={now}
-          project={project}
-          presentation={presentationFor("antigravity", viaIncode, antigravityGroupLabel(antigravity))}
-        />
-      ) : null}
     </>
   );
 }

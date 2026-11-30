@@ -91,6 +91,7 @@ pub(super) fn agent_command(
     binary_provider: Option<&str>,
     sandboxed: bool,
     workdir: &Path,
+    account_dir: Option<&Path>,
 ) -> Result<Command, String> {
     if !sandboxed {
         let mut cmd = Command::new(command);
@@ -100,7 +101,7 @@ pub(super) fn agent_command(
     if binary_provider != Some("agy") {
         return Err("harness_spawn: only an agy worker runs in the sandbox pool".to_string());
     }
-    let launch = crate::sandbox_pool::agy_launch(&workdir.to_string_lossy())?;
+    let launch = crate::sandbox_pool::agy_launch(&workdir.to_string_lossy(), account_dir)?;
     let mut cmd = Command::new(&launch.program);
     cmd.args(&launch.args).arg(command).args(args);
     Ok(cmd)
@@ -127,11 +128,12 @@ mod agy_resolution_tests {
             Some("claude"),
             false,
             &dir,
+            None,
         )
         .unwrap();
         assert_eq!(plain.get_program(), "/bin/agent");
         assert_eq!(plain.get_args().collect::<Vec<_>>(), ["--x"]);
-        let refused = agent_command("/bin/agent", &[], Some("claude"), true, &dir);
+        let refused = agent_command("/bin/agent", &[], Some("claude"), true, &dir, None);
         assert!(refused.unwrap_err().contains("only an agy worker"));
     }
 
@@ -139,7 +141,14 @@ mod agy_resolution_tests {
     #[cfg(not(windows))]
     #[test]
     fn a_sandboxed_agy_with_no_pool_is_not_started() {
-        let refused = agent_command("/bin/agy", &[], Some("agy"), true, &std::env::temp_dir());
+        let refused = agent_command(
+            "/bin/agy",
+            &[],
+            Some("agy"),
+            true,
+            &std::env::temp_dir(),
+            None,
+        );
         assert!(refused.unwrap_err().contains("not set up"));
     }
 
@@ -149,8 +158,14 @@ mod agy_resolution_tests {
     #[test]
     fn a_sandboxed_agy_runs_through_insbx_with_its_folders() {
         if !crate::sandbox_pool::sandbox_pool_available() {
-            let refused =
-                agent_command("C:/agy.exe", &[], Some("agy"), true, &std::env::temp_dir());
+            let refused = agent_command(
+                "C:/agy.exe",
+                &[],
+                Some("agy"),
+                true,
+                &std::env::temp_dir(),
+                None,
+            );
             assert!(refused.unwrap_err().contains("not set up"));
             return;
         }
@@ -161,6 +176,7 @@ mod agy_resolution_tests {
             Some("agy"),
             true,
             &dir,
+            None,
         )
         .unwrap();
         assert!(
@@ -235,7 +251,7 @@ mod agy_resolution_tests {
         let cmd_exe = r"C:\Windows\System32\cmd.exe";
         // Single quotes: Rust escapes an inner `"` as `\"`, which cmd does not read.
         let args = ["/c".to_string(), "bash -c 'echo git-bash-ok'".to_string()];
-        let mut cmd = agent_command(cmd_exe, &args, Some("agy"), true, &dir).unwrap();
+        let mut cmd = agent_command(cmd_exe, &args, Some("agy"), true, &dir, None).unwrap();
         cmd.current_dir(&dir)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -290,7 +306,7 @@ mod agy_resolution_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let cmd_exe = r"C:\Windows\System32\cmd.exe";
         let args = ["/c".to_string(), "whoami".to_string()];
-        let mut cmd = agent_command(cmd_exe, &args, Some("agy"), true, &dir).unwrap();
+        let mut cmd = agent_command(cmd_exe, &args, Some("agy"), true, &dir, None).unwrap();
         cmd.current_dir(&dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

@@ -39,6 +39,8 @@ export type AgyCliConfig = {
   modelArgs: string[];
   /** Permission and mode flags for the runtime mode and intent. */
   modeArgs: string[];
+  /** Isolated Antigravity account profile id (defaults to `"default"`). */
+  providerAccountId: string;
   /**
    * An orchestration worker's working turn in Supervised or Auto, run inside our sandbox's run pool, which confines its
    * writes to its worktree and agy's own folders (`src-tauri/src/sandbox_pool.rs`; harness.rs `agent_command`).
@@ -89,6 +91,7 @@ export function agyCliConfig(
     cwd: string;
     model: string;
     modelSettings?: Record<string, string>;
+    providerAccountId?: string;
     runtimeMode: RuntimeMode;
     intent?: TurnIntent;
   },
@@ -102,6 +105,7 @@ export function agyCliConfig(
     cwd: input.cwd,
     modelArgs: model ? ["--model", model] : [],
     modeArgs: (sandboxed || owners) && !planning ? ["--mode", "accept-edits"] : agyCliModeArgs(input.runtimeMode, planning),
+    providerAccountId: input.providerAccountId ?? "default",
     sandboxed: sandboxed && !planning,
     ownerDirected: owners,
   };
@@ -109,7 +113,13 @@ export function agyCliConfig(
 
 export function sameAgyCliConfig(a: AgyCliConfig, b: AgyCliConfig): boolean {
   const flags = (config: AgyCliConfig) => [...config.modelArgs, ...config.modeArgs].join("\n");
-  return a.cwd === b.cwd && a.sandboxed === b.sandboxed && a.ownerDirected === b.ownerDirected && flags(a) === flags(b);
+  return (
+    a.cwd === b.cwd &&
+    a.providerAccountId === b.providerAccountId &&
+    a.sandboxed === b.sandboxed &&
+    a.ownerDirected === b.ownerDirected &&
+    flags(a) === flags(b)
+  );
 }
 
 export function isAgyConversationId(id: string | undefined): id is string {

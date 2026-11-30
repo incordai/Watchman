@@ -7,6 +7,7 @@ import { isHarnessAvailable } from "../../../integrations/harness/core/availabil
 import { incodeAgentAndModel } from "../../../integrations/harness/providers/incode/incodeProtocol";
 import { nativeModelId } from "../../sessions/model/models";
 import type { HarnessId } from "../../sessions/model/session";
+import { supportsProviderAccounts } from "./providerAccounts";
 import type { RateLimitProvider } from "./rateLimits";
 
 /**
@@ -61,6 +62,7 @@ export function usageAccountFor(
   session: { harness: HarnessId; providerAccountId?: string } | undefined,
   picked: string,
 ): string {
+  if (!supportsProviderAccounts(provider)) return "default";
   if (session?.harness === provider && session.providerAccountId) return session.providerAccountId;
   if (session?.harness === "incode") return "default";
   return picked;

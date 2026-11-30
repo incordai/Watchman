@@ -3,15 +3,18 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   accountWide,
   allOutCard,
   classifyFailure,
+  clearHarnessStandingForTest,
   fallbackLine,
   fallbackModels,
   fallbackOrder,
+  markHarnessOut,
   markOut,
+  modelDisabledReason,
   nextStep,
   nearLimit,
   nearLimitPrompt,
@@ -22,6 +25,8 @@ import {
   type FallbackReason,
   type Standing,
 } from "./cliFallback";
+import { apiKeyRateLimits, type ProviderRateLimits } from "./rateLimits";
+import { clearCachedRateLimits, setCachedRateLimits } from "./rateLimitsCache";
 import type { HarnessId } from "../../sessions/model/session";
 
 // Each CLI's own text for each reason (the engine's `cli_fallback_tests.rs` holds the same table): Claude's result for the owner's
@@ -265,5 +270,45 @@ describe("the limit's edge", () => {
     const loggedOut: Standing = new Map();
     markOut(loggedOut, "codex", { reason: "logged_out" }, 1_000_000);
     expect(step("claude", "usage_limit", { standing: loggedOut, installed: (id) => id === "codex" })).toBeNull();
+  });
+});
+
+describe("modelDisabledReason per-account standing bypass", () => {
+  afterEach(() => {
+    clearHarnessStandingForTest();
+    clearCachedRateLimits();
+  });
+
+  function claudeLimits(usedPercent: number): ProviderRateLimits {
+    return {
+      provider: "claude",
+      session: { usedPercent, windowMinutes: 300, resetsAt: 2_000_000 },
+      weekly: { usedPercent, windowMinutes: 10_080, resetsAt: 5_000_000 },
+      monthly: null,
+      resetCredits: null,
+      updatedAt: 1_000_000,
+      error: null,
+      status: "ok",
+    };
+  }
+
+  it("does not block a proven-healthy or API-key alternate account with another account's standing hold, while still blocking missing CLI", () => {
+    const now = 1_000_000;
+    const item = { id: "claude:opus", harness: "claude" as const };
+    setCachedRateLimits("claude", "default", claudeLimits(100));
+    setCachedRateLimits("claude", "acct-healthy", claudeLimits(20));
+    setCachedRateLimits("claude", "acct-api", apiKeyRateLimits("claude"));
+
+    markHarnessOut("claude", { reason: "usage_limit" }, now);
+
+    expect(modelDisabledReason(item, () => true, "default", now)?.badge).toBe("Limit reached");
+    expect(modelDisabledReason(item, () => true, "acct-idle", now)?.badge).toBe("Limit reached");
+    expect(modelDisabledReason(item, () => true, "acct-healthy", now)).toBeNull();
+    expect(modelDisabledReason(item, () => true, "acct-api", now)).toBeNull();
+
+    // Missing CLI still blocks every account regardless of cached usage.
+    markHarnessOut("claude", { reason: "missing" }, now);
+    expect(modelDisabledReason(item, () => true, "acct-healthy", now)?.badge).toBe("Not installed");
+    expect(modelDisabledReason(item, () => true, "acct-api", now)?.badge).toBe("Not installed");
   });
 });

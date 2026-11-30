@@ -308,11 +308,12 @@ function buildSessionPaneProps(opts: {
   core: WorkspaceCoreState;
   nav: WorkspacePinAndNav;
   derived: WorkspaceActiveAndStatus;
+  creators: WorkspaceSessionCreators;
   tabAndSession: WorkspaceTabAndSessionHooks;
   turnAndAgent: WorkspaceTurnAndAgentHooks;
   pageNav: ReturnType<typeof usePageNavigation>;
 }) {
-  const { core, nav, derived, tabAndSession, turnAndAgent, pageNav } = opts;
+  const { core, nav, derived, creators, tabAndSession, turnAndAgent, pageNav } = opts;
   return {
     workspaceSwitchingSessionId: nav.workspaceNavigation.pending ? derived.active?.id : undefined,
     recents: core.recents,
@@ -347,6 +348,7 @@ function buildSessionPaneProps(opts: {
     onUsageLimitResumeAtReset: turnAndAgent.onUsageLimitResumeAtReset,
     onUsageLimitDismiss: turnAndAgent.onUsageLimitDismiss,
     onUsageLimitAccountChange: turnAndAgent.onUsageLimitAccountChange,
+    onProviderAccountChange: creators.onSelectSessionProviderAccount,
     onInboxCardDismiss: tabAndSession.onInboxCardDismiss,
     onLinkedWorkItemUpdateCardDismiss: tabAndSession.onLinkedWorkItemUpdateCardDismiss,
     onNoteCardDismiss: tabAndSession.onNoteCardDismiss,
@@ -449,7 +451,15 @@ export function useWorkspacePageAndKeyHooks(opts: {
     showWorkspaceDrawer: pageNav.showWorkspaceDrawer,
     showProjectsDrawer: pageNav.showProjectsDrawer,
   });
-  const sessionPaneProps = buildSessionPaneProps({ core, nav, derived, tabAndSession, turnAndAgent, pageNav });
+  const sessionPaneProps = buildSessionPaneProps({
+    core,
+    nav,
+    derived,
+    creators,
+    tabAndSession,
+    turnAndAgent,
+    pageNav,
+  });
 
   return {
     ...historyAndInbox,

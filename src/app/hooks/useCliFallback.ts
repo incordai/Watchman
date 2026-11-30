@@ -13,11 +13,13 @@ import {
   allOutCard,
   classifyFailure,
   fallbackLine,
+  fallbackModels,
   getSharedStanding,
   headroomOf,
   isApiRouteDepleted,
   isFallbackTargetReady,
   markHarnessOut,
+  MIN_FALLBACK_HEADROOM_PERCENT,
   nearLimit,
   nearLimitPrompt,
   nextStep,
@@ -25,13 +27,21 @@ import {
   type FallbackFailure,
   type FallbackStep,
 } from "../../features/providers/model/cliFallback";
-import { bestFallbackAccount } from "../../features/providers/model/accountUsage";
-import { providerAccounts, type ProviderAccountProvider } from "../../features/providers/model/providerAccounts";
+import { accountHeadroom, bestFallbackAccount } from "../../features/providers/model/accountUsage";
+import {
+  DEFAULT_PROVIDER_ACCOUNT_ID,
+  defaultProviderAccountId,
+  providerAccounts,
+  selectedProviderAccountId,
+  supportsProviderAccounts,
+} from "../../features/providers/model/providerAccounts";
+import { rateLimitsForModel, type ProviderRateLimits } from "../../features/providers/model/rateLimits";
 import { getCachedRateLimits } from "../../features/providers/model/rateLimitsCache";
 import { useApiCredits } from "../../features/providers/model/incordCredits";
 import { CONTINUE_PROMPT } from "../../features/sessions/model/inFlight";
 import { modelsFor, preferredModelSettings, resolveModel } from "../../features/sessions/model/models";
 import type { HarnessId, Session } from "../../features/sessions/model/session";
+import { withUsageLimitAccount } from "../../features/sessions/model/usageLimit";
 import type { Submit } from "../workspaceSubmit";
 import { withHarnessChoice } from "../workspaceSessionModel";
 
@@ -57,13 +67,137 @@ export type CliFallbackInput = {
 /** How long a session's chain of moves is one chain: past it a new failure starts again from the agent it is on. */
 const CHAIN_MS = 10 * 60_000;
 
+type FallbackChain = {
+  at: number;
+  agents: Set<HarnessId>;
+  tried: Set<string>;
+  triedAccounts: Set<string>;
+};
+
+function handoffKey(sessionId: string, accountId: string): string {
+  return `${sessionId}:${accountId}`;
+}
+
+/** The account id a session currently runs under, respecting project selection and provider default. */
+function effectiveAccountId(
+  session: Pick<Session, "harness" | "providerAccountId" | "cwd">,
+): string {
+  if (session.providerAccountId) return session.providerAccountId;
+  return supportsProviderAccounts(session.harness)
+    ? selectedProviderAccountId(session.harness, session.cwd)
+    : DEFAULT_PROVIDER_ACCOUNT_ID;
+}
+
+function bestGroupHeadroom(
+  limits: ProviderRateLimits,
+  now: number,
+): number | null {
+  if (limits.billing === "apiKey") return 100;
+  if (!limits.groups || limits.groups.length === 0) {
+    return accountHeadroom(limits, now);
+  }
+  let best: number | null = null;
+  for (const group of limits.groups) {
+    const left = accountHeadroom(
+      { ...limits, session: group.session, weekly: group.weekly },
+      now,
+    );
+    if (left != null && (best == null || left > best)) best = left;
+  }
+  return best;
+}
+
+function antigravityCrossProviderState(now: number): {
+  active: boolean;
+  headroom: number | null;
+} {
+  const accounts = providerAccounts("antigravity");
+  let anyActive = false;
+  let bestActiveHeadroom: number | null = null;
+  let bestAnyHeadroom: number | null = null;
+  for (const account of accounts) {
+    const limits = getCachedRateLimits("antigravity", account.id);
+    const unavailable =
+      limits.status === "unavailable" ||
+      Boolean(
+        limits.error && classifyFailure("antigravity", limits.error) !== null,
+      );
+    const left = unavailable ? null : bestGroupHeadroom(limits, now);
+    if (left != null && (bestAnyHeadroom == null || left > bestAnyHeadroom)) {
+      bestAnyHeadroom = left;
+    }
+    const active =
+      !unavailable && (left == null || left >= MIN_FALLBACK_HEADROOM_PERCENT);
+    if (active) {
+      anyActive = true;
+      if (
+        left != null &&
+        (bestActiveHeadroom == null || left > bestActiveHeadroom)
+      ) {
+        bestActiveHeadroom = left;
+      }
+    }
+  }
+  return {
+    active: anyActive,
+    headroom: anyActive ? bestActiveHeadroom : bestAnyHeadroom,
+  };
+}
+
+function hasOtherHealthyAntigravityGroup(
+  accountId: string,
+  now: number,
+): boolean {
+  const cached = getCachedRateLimits("antigravity", accountId);
+  if (!cached.groups || cached.groups.length <= 1) return false;
+  return cached.groups.some((group) => {
+    const left = accountHeadroom(
+      { ...cached, session: group.session, weekly: group.weekly },
+      now,
+    );
+    return left == null || left >= MIN_FALLBACK_HEADROOM_PERCENT;
+  });
+}
+
+/**
+ * Best account id to enter for `harness`: prefers the provider's chosen default
+ * account when it is ready and comfortably above `nearLimit`, otherwise picks
+ * the roomiest healthy account across all configured accounts of `harness`.
+ */
+export function bestAccountIdForHarness(
+  harness: HarnessId,
+  now: number,
+  model?: string,
+): string {
+  if (!supportsProviderAccounts(harness)) return DEFAULT_PROVIDER_ACCOUNT_ID;
+  const preferred = defaultProviderAccountId(harness);
+  const preferredReady = isFallbackTargetReady(harness, model, preferred, now);
+  const preferredHeadroom = headroomOf(harness, model, preferred, now);
+  if (preferredReady && !nearLimit(preferredHeadroom)) {
+    return preferred;
+  }
+  const accounts = providerAccounts(harness);
+  const alt = bestFallbackAccount(
+    accounts,
+    (account) => rateLimitsForModel(getCachedRateLimits(harness, account.id), model),
+    now,
+    undefined,
+    model,
+  );
+  return alt?.id ?? preferred;
+}
+
 /** The failure a settled session ended on, with an id that says which one it is; null when it ended on none. */
 export function endedOn(session: Session): { id: string; failure: FallbackFailure } | null {
   if (session.busy || session.worktreeRemoved) return null;
   const limit = session.usageLimit;
   if (limit && !limit.resumeAtReset) {
     const resets = limit.resetsAt != null ? new Date(limit.resetsAt).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : undefined;
-    return { id: `usage:${limit.resetsAt ?? "unknown"}`, failure: { reason: "usage_limit", ...(resets ? { resets } : {}) } };
+    const accountId = effectiveAccountId(session);
+    return {
+      id: `usage:${session.harness}:${accountId}:${limit.resetsAt ?? "unknown"}:${session.blocks.length}`,
+      failure: { reason: "usage_limit", ...(resets ? { resets } : {}) },
+    };
   }
   const last = session.blocks[session.blocks.length - 1];
   if (!last || last.role !== "system" || last.notice !== "error") return null;
@@ -90,8 +224,18 @@ export function fallbackPrompt(session: Session): string {
  * that reads the project's handoff from memory, with no recap from the outgoing agent, which cannot be asked
  * (`skipOutgoingRecap`, as `withUsageLimitAccount` does); the usage-limit notice goes.
  */
-export function withCliFallback(session: Session, harness: HarnessId, model: string, modelSettings: Record<string, string>): Session {
-  const next = { ...withHarnessChoice(session, harness, model, modelSettings), usageLimit: undefined };
+export function withCliFallback(
+  session: Session,
+  harness: HarnessId,
+  model: string,
+  modelSettings: Record<string, string>,
+  providerAccountId?: string,
+): Session {
+  const next = {
+    ...withHarnessChoice(session, harness, model, modelSettings),
+    usageLimit: undefined,
+    ...(providerAccountId !== undefined ? { providerAccountId } : {}),
+  };
   if (session.harness === harness) return next;
   return {
     ...next,
@@ -114,23 +258,52 @@ function modelOf(step: FallbackStep) {
   return (step.model ? resolveSpecModel(step.harness, step.model, models) : null) ?? resolveModel(step.harness);
 }
 
-/** Switch `session` to another signed-in account on the same CLI when one has > 4% (>= 5%) headroom; true when switched. */
-function trySwitchSameProviderAccount(session: Session, now: number, input: CliFallbackInput): boolean {
-  if (session.harness !== "claude" && session.harness !== "codex") return false;
-  const provider: ProviderAccountProvider = session.harness;
-  const currentAcct = session.providerAccountId ?? "default";
-  const others = providerAccounts(provider).filter((a) => a.id !== currentAcct);
-  const alt = bestFallbackAccount(others, (a) => getCachedRateLimits(provider, a.id), now);
+/**
+ * Switch `session` to another healthy account on the same provider (A → B → C)
+ * when one has > 4% (>= 5%) headroom or API-key billing; sets `pendingSwitch`
+ * via `withUsageLimitAccount(..., false)` so the new account receives the
+ * session handoff packet and continues seamlessly.
+ */
+function trySwitchSameProviderAccount(
+  session: Session,
+  currentAcct: string,
+  now: number,
+  input: CliFallbackInput,
+  handoffAsked: Map<string, number>,
+  triedAccounts: ReadonlySet<string>,
+): boolean {
+  if (!supportsProviderAccounts(session.harness)) return false;
+  const provider = session.harness;
+  const others = providerAccounts(provider).filter(
+    (a) => a.id !== currentAcct && !triedAccounts.has(`${provider}:${a.id}`),
+  );
+  if (others.length === 0) return false;
+  const alt = bestFallbackAccount(
+    others,
+    (a) => rateLimitsForModel(getCachedRateLimits(provider, a.id), session.model),
+    now,
+    undefined,
+    session.model,
+  );
   if (!alt) return false;
   const prompt = fallbackPrompt(session);
   const applyAcct = (all: Session[]) =>
     all.map((entry) =>
       entry.id === session.id
-        ? { ...entry, providerAccountId: alt.id, providerSessionId: undefined, usageLimit: undefined }
+        ? {
+            ...withUsageLimitAccount(
+              { ...entry, providerAccountId: currentAcct },
+              alt.id,
+              false,
+            ),
+            usageLimit: undefined,
+          }
         : entry,
     );
   input.sessionsRef.current = applyAcct(input.sessionsRef.current);
   input.setSessions(applyAcct);
+  handoffAsked.delete(handoffKey(session.id, currentAcct));
+  handoffAsked.delete(handoffKey(session.id, alt.id));
   input.enqueueHarnessEvent(session.id, {
     type: "status",
     text: `Switched ${session.harness} to account "${alt.label}" (> 5% quota available) and continuing from the project's handoff.`,
@@ -144,25 +317,33 @@ function edgeOfLimitFor(
   session: Session,
   handoffAsked: Map<string, number>,
   onSubmit: CliFallbackInput["onSubmit"],
+  now = Date.now(),
 ): { id: string; failure: FallbackFailure } | null {
   if (session.busy || session.worktreeRemoved) return null;
   const apiRoute = session.harness === "incode" && session.model.includes("::") ? (session.model.split("::")[0] ?? "") : "";
   const apiDepleted = apiRoute !== "" && isApiRouteDepleted(apiRoute);
-  const headroom = headroomOf(session.harness, session.model, session.providerAccountId ?? "default");
-  const asked = handoffAsked.get(session.id);
+  const accountId = effectiveAccountId(session);
+  const headroom = headroomOf(session.harness, session.model, accountId, now);
+  const key = handoffKey(session.id, accountId);
+  const asked = handoffAsked.get(key);
   if (!nearLimit(headroom) && !apiDepleted) {
-    handoffAsked.delete(session.id);
+    handoffAsked.delete(key);
     return null;
   }
   if (asked === undefined) {
-    handoffAsked.set(session.id, session.blocks.length);
+    handoffAsked.set(key, session.blocks.length);
     onSubmit(session.id, nearLimitPrompt(session.harness, headroom ?? 0), [], { origin: "automated:near_limit_handoff" });
     return null;
   }
   if (session.blocks.length <= asked) return null;
   if (!apiDepleted && !shouldTriggerFallback(headroom)) return null;
-  handoffAsked.delete(session.id);
-  return { id: `edge:${session.harness}:${asked}`, failure: { reason: "usage_limit" } };
+  handoffAsked.delete(key);
+  const reason: FallbackFailure["reason"] =
+    session.harness === "antigravity" &&
+    hasOtherHealthyAntigravityGroup(accountId, now)
+      ? "model_limit"
+      : "usage_limit";
+  return { id: `edge:${session.harness}:${accountId}:${asked}`, failure: { reason } };
 }
 
 /**
@@ -172,26 +353,103 @@ function edgeOfLimitFor(
 export function useCliFallback(input: CliFallbackInput): void {
   const { sessions, sessionsRef, setSessions, enqueueHarnessEvent, flushHarnessEvents, onSubmit } = input;
   const handled = useRef(new Set<string>());
-  const chains = useRef(new Map<string, { at: number; agents: Set<HarnessId>; tried: Set<string> }>());
+  const chains = useRef(new Map<string, FallbackChain>());
   const handoffAsked = useRef(new Map<string, number>());
   const usage = useSyncExternalStore(subscribeRateLimits, getAllRateLimits);
   const apiCredits = useApiCredits();
   useEffect(() => {
     const standing = getSharedStanding();
     for (const session of sessions) {
-      const ended = endedOn(session) ?? edgeOfLimitFor(session, handoffAsked.current, onSubmit);
+      const now = Date.now();
+      const ended = endedOn(session) ?? edgeOfLimitFor(session, handoffAsked.current, onSubmit, now);
       if (!ended) continue;
       const key = `${session.id}:${ended.id}`;
       if (handled.current.has(key)) continue;
       handled.current.add(key);
-      const now = Date.now();
-      if (ended.failure.reason === "usage_limit" && trySwitchSameProviderAccount(session, now, input)) {
+      const held = chains.current.get(session.id);
+      const chain: FallbackChain =
+        held && now - held.at < CHAIN_MS
+          ? held
+          : {
+              at: now,
+              agents: new Set<HarnessId>(),
+              tried: new Set<string>(),
+              triedAccounts: new Set<string>(),
+            };
+      const currentAcct = effectiveAccountId(session);
+      if (supportsProviderAccounts(session.harness)) {
+        chain.triedAccounts.add(`${session.harness}:${currentAcct}`);
+      }
+      const canTrySameProviderAccount =
+        ended.failure.reason === "usage_limit" ||
+        ended.failure.reason === "model_limit" ||
+        ended.failure.reason === "logged_out" ||
+        ended.failure.reason === "token_expired" ||
+        ended.failure.reason === "auth_failed";
+      if (
+        canTrySameProviderAccount &&
+        trySwitchSameProviderAccount(
+          session,
+          currentAcct,
+          now,
+          input,
+          handoffAsked.current,
+          chain.triedAccounts,
+        )
+      ) {
+        chain.at = now;
+        chains.current.set(session.id, chain);
         continue;
       }
       markHarnessOut(session.harness, ended.failure, now);
-      const held = chains.current.get(session.id);
-      const chain = held && now - held.at < CHAIN_MS ? held : { at: now, agents: new Set<HarnessId>(), tried: new Set<string>() };
       chain.tried.add(`${session.harness}:${session.model}`);
+      const stepTried = new Set(chain.tried);
+      const modelsForStep = (harness: HarnessId): string[] => {
+        const base = fallbackModels(harness);
+        if (harness !== "antigravity") return base;
+        const catalog = modelsFor("antigravity");
+        const healthyCatalog = catalog
+          .filter((m) => {
+            const targetAcct =
+              harness === session.harness
+                ? currentAcct
+                : bestAccountIdForHarness("antigravity", now, m.id);
+            return (
+              isFallbackTargetReady("antigravity", m.id, targetAcct, now) &&
+              !nearLimit(headroomOf("antigravity", m.id, targetAcct, now))
+            );
+          })
+          .map((m) => m.id);
+        if (harness !== session.harness) {
+          const healthyBase = base.filter((spec) => {
+            const resolved =
+              resolveSpecModel("antigravity", spec, catalog) ??
+              resolveModel("antigravity");
+            const targetAcct = bestAccountIdForHarness(
+              "antigravity",
+              now,
+              resolved.id,
+            );
+            return (
+              isFallbackTargetReady("antigravity", resolved.id, targetAcct, now) &&
+              !nearLimit(headroomOf("antigravity", resolved.id, targetAcct, now))
+            );
+          });
+          if (healthyBase.length > 0) return healthyBase;
+          if (healthyCatalog.length > 0) return healthyCatalog;
+          return base;
+        }
+        for (const spec of base) {
+          const resolved =
+            resolveSpecModel("antigravity", spec, catalog) ??
+            resolveModel("antigravity");
+          const ready =
+            isFallbackTargetReady("antigravity", resolved.id, currentAcct, now) &&
+            !nearLimit(headroomOf("antigravity", resolved.id, currentAcct, now));
+          if (!ready) stepTried.add(`antigravity:${spec}`);
+        }
+        return [...new Set([...base, ...healthyCatalog])];
+      };
       const step = nextStep({
         current: session.harness,
         model: session.model,
@@ -199,12 +457,21 @@ export function useCliFallback(input: CliFallbackInput): void {
         installed: isHarnessAvailable,
         standing,
         now,
-        tried: chain.tried,
+        models: modelsForStep,
+        tried: stepTried,
         skip: chain.agents,
-        headroom: (harness) => headroomOf(harness, undefined, "default", now),
-        active: (harness) => isFallbackTargetReady(harness, undefined, "default", now),
+        headroom: (harness) =>
+          harness === "antigravity"
+            ? antigravityCrossProviderState(now).headroom
+            : headroomOf(harness, undefined, bestAccountIdForHarness(harness, now), now),
+        active: (harness) =>
+          harness === "antigravity"
+            ? antigravityCrossProviderState(now).active
+            : isFallbackTargetReady(harness, undefined, bestAccountIdForHarness(harness, now), now),
       });
       if (!step) {
+        chain.at = now;
+        chains.current.set(session.id, chain);
         const card = allOutCard(standing);
         reportError("agents:all-out", card.title, { say: card.say, details: card.details });
         continue;
@@ -218,7 +485,18 @@ export function useCliFallback(input: CliFallbackInput): void {
       const settings = preferredModelSettings(model, session.modelSettings);
       const prompt = fallbackPrompt(session);
       const from = session.harness;
-      const apply = (all: Session[]) => all.map((entry) => (entry.id === session.id ? withCliFallback(entry, step.harness, model.id, settings) : entry));
+      const targetAccountId =
+        step.harness === session.harness
+          ? session.providerAccountId
+          : supportsProviderAccounts(step.harness)
+            ? bestAccountIdForHarness(step.harness, now, model.id)
+            : undefined;
+      const apply = (all: Session[]) =>
+        all.map((entry) =>
+          entry.id === session.id
+            ? withCliFallback(entry, step.harness, model.id, settings, targetAccountId)
+            : entry,
+        );
       sessionsRef.current = apply(sessionsRef.current);
       setSessions(apply);
       enqueueHarnessEvent(session.id, { type: "status", text: fallbackLine(from, step.harness, ended.failure.reason, model.name ?? model.id) });

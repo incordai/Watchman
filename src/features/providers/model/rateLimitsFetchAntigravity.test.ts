@@ -9,7 +9,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 // to the watcher and exits, as `harness_spawn` reports a real one.
 const child = vi.hoisted(() => ({
   say: [] as string[],
-  spawned: [] as { path: string; args: string[]; binary?: string }[],
+  spawned: [] as { path: string; args: string[]; account?: unknown; binary?: string }[],
   onLine: undefined as ((line: string) => void) | undefined,
   onExit: undefined as ((code: number | null) => void) | undefined,
 }));
@@ -24,8 +24,8 @@ vi.mock("../../../integrations/harness/core/child", () => ({
     child.onLine = onLine;
     child.onExit = onExit;
   },
-  spawnChild: async (_id: string, path: string, args: string[], _cwd: string, _account: unknown, binary?: string) => {
-    child.spawned.push({ path, args, binary });
+  spawnChild: async (_id: string, path: string, args: string[], _cwd: string, account: unknown, binary?: string) => {
+    child.spawned.push({ path, args, account, binary });
     for (const line of child.say) child.onLine?.(line);
     child.onExit?.(0);
   },
@@ -46,10 +46,33 @@ it("reads agy's own /quota answer into five-hour and weekly windows", async () =
     "Gemini Models\tFive Hour Limit Remaining\t94%\t2026-10-26T19:20:07Z",
   ];
   const limits = await fetchAntigravityRateLimits();
-  expect(child.spawned).toEqual([{ path: "C:\\agy\\agy.exe", args: ["-p", "/quota"], binary: "agy" }]);
+  expect(child.spawned).toEqual([
+    {
+      path: "C:\\agy\\agy.exe",
+      args: ["-p", "/quota"],
+      account: { provider: "antigravity", id: "default" },
+      binary: "agy",
+    },
+  ]);
   expect(limits.status).toBe("ok");
   expect(limits.session?.usedPercent).toBe(6);
   expect(limits.weekly?.usedPercent).toBe(2);
+});
+
+it("forwards a named Antigravity account id to spawnChild", async () => {
+  child.say = [
+    "Gemini Models\tFive Hour Limit Remaining\t80%\t2026-10-26T19:20:07Z",
+  ];
+  const limits = await fetchAntigravityRateLimits("account-work");
+  expect(child.spawned).toEqual([
+    {
+      path: "C:\\agy\\agy.exe",
+      args: ["-p", "/quota"],
+      account: { provider: "antigravity", id: "account-work" },
+      binary: "agy",
+    },
+  ]);
+  expect(limits.session?.usedPercent).toBe(20);
 });
 
 it("says Antigravity is signed out when agy says so", async () => {

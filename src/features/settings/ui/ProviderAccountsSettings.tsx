@@ -8,9 +8,11 @@ import { Plus } from "../../../shared/ui/icons";
 import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
 import { HARNESS_TITLE } from "../../sessions/model/session";
 import {
+  defaultProviderAccountId,
   isApiKeyAccount,
   providerAccounts,
   PROVIDER_ACCOUNT_PROVIDERS,
+  setDefaultProviderAccount,
   subscribeProviderAccounts,
   type ProviderAccount,
   type ProviderAccountProvider,
@@ -29,20 +31,11 @@ import {
   useShowRemainingUsage,
 } from "../model/displayPrefs";
 import {
-  accountStatus,
   accountUsageKey,
   useProviderAccountUsage,
   type AccountUsage,
 } from "../../providers/model/accountUsage";
-import {
-  loadRateLimits,
-  useCachedRateLimits,
-} from "../../providers/model/rateLimitsCache";
-import {
-  AccountStatusLabel,
-  AccountUsageMeters,
-  AccountUsageRefresh,
-} from "../../providers/ui/ProviderAccountUsage";
+import { AccountUsageRefresh } from "../../providers/ui/ProviderAccountUsage";
 import {
   ProviderAccountEditor,
   type AccountEditor,
@@ -56,10 +49,9 @@ import { Group, Row, Toggle } from "./settingsControls";
  * Settings › Providers, its account cards: usage display and privacy, then each
  * provider's isolated sign-ins (`providers/model/providerAccounts.ts`, signed
  * in through the provider's own CLI or an API key kept in the system's
- * credential store), and Antigravity's single account. Shown by the Providers
- * page in `SettingsView.tsx`. Each account row is `ProviderAccountRow.tsx`, the
- * add-or-rename form `ProviderAccountEditor.tsx`, and their actions
- * `useProviderAccountEditor.ts`.
+ * credential store). Shown by the Providers page in `SettingsView.tsx`. Each
+ * account row is `ProviderAccountRow.tsx`, the add-or-rename form
+ * `ProviderAccountEditor.tsx`, and their actions `useProviderAccountEditor.ts`.
  */
 export function UsageDisplaySettings() {
   const showRemainingUsage = useShowRemainingUsage();
@@ -92,72 +84,6 @@ export function UsageDisplaySettings() {
   );
 }
 
-/**
- * Antigravity in Accounts, with ONE account (the owner, 2026-10-26). It keeps
- * its sign-in in a single system entry (Windows Credential Manager
- * `gemini:antigravity`), so a second account in another folder would sign in
- * as the first: there is no Add account. It signs in only from its own screen
- * (`/login`), so Sign in opens it in a Watchman terminal.
- *
- * Its usage is metered per model group, each with a five-hour and a weekly
- * window (`fetchAntigravityRateLimits`, read from `agy -p /quota`): one row of
- * meters per group.
- */
-function AntigravityAccount() {
-  const limits = useCachedRateLimits("antigravity");
-  const [refreshing, setRefreshing] = useState(false);
-  useEffect(() => {
-    void loadRateLimits("antigravity");
-  }, []);
-  const refresh = () => {
-    setRefreshing(true);
-    void loadRateLimits("antigravity", "default", true).finally(() => setRefreshing(false));
-  };
-  const now = Date.now();
-  return (
-    <div data-antigravity-account className="border-b border-content/5 last:border-b-0">
-      <div className="flex items-center gap-4 px-4 py-3.5">
-        <div className="flex min-w-0 flex-1 items-center gap-2.5">
-          <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-content/[0.05] ring-1 ring-inset ring-content/[0.06]">
-            <HarnessIcon harness="antigravity" className="size-4" />
-          </span>
-          <div className="min-w-0">
-            <div className="text-[13px] font-medium text-content">{HARNESS_TITLE.antigravity}</div>
-            <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-content/40">
-              <span className="shrink-0">1 account ·</span>
-              <AccountStatusLabel status={accountStatus(limits, now)} className="min-w-0" />
-            </div>
-          </div>
-        </div>
-        <AccountUsageRefresh usage={{ refreshing, refresh }} />
-        <button
-          type="button"
-          onClick={() => requestAgentTerminal({ id: "antigravity", label: "Antigravity" })}
-          className="flex shrink-0 items-center gap-1.5 rounded-md border border-content/10 px-2.5 py-1 text-[12px] text-content/70 transition-transform duration-150 hover:bg-content/10 hover:text-content active:scale-[0.97]"
-        >
-          Sign in
-        </button>
-      </div>
-      {limits.groups?.map((group) => (
-        <div
-          key={group.label}
-          data-antigravity-usage-group
-          className="flex items-center gap-4 px-4 pb-3 pl-14"
-        >
-          <span className="min-w-0 flex-1 truncate text-[11px] text-content/55">{group.label}</span>
-          <AccountUsageMeters
-            limits={{ ...limits, session: group.session, weekly: group.weekly, monthly: null }}
-            now={now}
-          />
-        </div>
-      ))}
-      <p className="border-t border-content/5 bg-content/[0.015] px-4 py-2 pl-14 text-[10.5px] leading-4 text-content/40">
-        Opens Antigravity in a terminal. Type <code>/login</code> there to sign in or switch.
-      </p>
-    </div>
-  );
-}
-
 export function ProviderAccountsSettings() {
   const [version, setVersion] = useState(0);
   const accounts = useProviderAccountEditor();
@@ -181,7 +107,7 @@ export function ProviderAccountsSettings() {
     <Group
       id="provider-accounts"
       title="Accounts"
-      description="Create isolated sign-ins for providers that support account profiles. Account switching stays available from the usage control in the footer."
+      description="Create isolated sign-ins for providers that support account profiles. Switch accounts per task from the model selector or from the footer."
       action={<AccountUsageRefresh usage={usage} />}
     >
       {PROVIDER_ACCOUNT_PROVIDERS.map((provider) => (
@@ -200,7 +126,6 @@ export function ProviderAccountsSettings() {
           onRemove={(account) => void accounts.removeAccount(account)}
         />
       ))}
-      <AntigravityAccount />
       {accounts.error ? (
         <p
           className="border-t border-content/5 px-4 py-2.5 text-[11px] leading-4 text-red-400"
@@ -241,9 +166,13 @@ function ProviderAccountsSection({
   onRemove: (account: ProviderAccount) => void;
 }) {
   const accounts = providerAccounts(provider);
+  const chosenDefaultId = defaultProviderAccountId(provider);
   const adding = editor?.provider === provider && !editor.accountId;
   return (
-    <div className="border-b border-content/5 last:border-b-0">
+    <div
+      data-provider-accounts-section={provider}
+      className="border-b border-content/5 last:border-b-0"
+    >
       <div className="flex items-center gap-4 px-4 py-3.5">
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
           <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-content/[0.05] ring-1 ring-inset ring-content/[0.06]">
@@ -287,8 +216,20 @@ function ProviderAccountsSection({
               limits={usage.usage[accountUsageKey(account)]}
               now={usage.now}
               keyMissing={isApiKeyAccount(account) && missingKeys.has(account.id)}
+              isChosenDefault={account.id === chosenDefaultId}
               working={Boolean(working)}
               removing={working === `remove:${provider}:${account.id}`}
+              onSetDefault={() => setDefaultProviderAccount(provider, account.id)}
+              onSignIn={
+                provider === "antigravity"
+                  ? () =>
+                      requestAgentTerminal({
+                        id: "antigravity",
+                        label: `Antigravity (${account.label})`,
+                        accountId: account.id,
+                      })
+                  : undefined
+              }
               onRename={() => onRename(account)}
               onRemove={() => onRemove(account)}
             />

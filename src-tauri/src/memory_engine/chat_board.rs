@@ -14,7 +14,7 @@
 //! then wrote no entry): the Chat page then has no board, as before.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use serde_json::Value;
@@ -171,6 +171,78 @@ pub(crate) fn agy_chat_home(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("chat-agents").join("agy"))
 }
 
+/// Per-account Chat page home for a named Antigravity account: keeps the chat's
+/// isolated `.gemini/config/mcp_config.json` while wiring `.gemini/antigravity-cli`
+/// to that account's isolated CLI folder so its OAuth token and settings are used.
+pub(crate) fn agy_account_chat_home(
+    app: &tauri::AppHandle,
+    account_id: &str,
+) -> Result<PathBuf, String> {
+    use tauri::Manager;
+    crate::harness::validate_provider_account("antigravity", account_id)?;
+    Ok(app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("chat-agents")
+        .join("agy-accounts")
+        .join(account_id))
+}
+
+/// Prepare `<acct_chat_home>` for a named Antigravity account's Chat page reply.
+pub(crate) fn prepare_agy_account_chat_home(
+    app: &tauri::AppHandle,
+    account_id: &str,
+    profile_dir: &Path,
+) -> Result<PathBuf, String> {
+    let base = agy_chat_home(app)?;
+    let acct_home = agy_account_chat_home(app, account_id)?;
+    prepare_agy_account_chat_home_in(&base, &acct_home, profile_dir)?;
+    Ok(acct_home)
+}
+
+fn prepare_agy_account_chat_home_in(
+    base_chat_home: &Path,
+    acct_chat_home: &Path,
+    profile_dir: &Path,
+) -> Result<(), String> {
+    let acct_config_dir = acct_chat_home.join(".gemini").join("config");
+    std::fs::create_dir_all(&acct_config_dir)
+        .map_err(|e| format!("{}: {e}", acct_config_dir.display()))?;
+
+    // Mirror the latest chat-scoped MCP config into this account's chat home.
+    let base_mcp = base_chat_home
+        .join(".gemini")
+        .join("config")
+        .join("mcp_config.json");
+    let acct_mcp = acct_config_dir.join("mcp_config.json");
+    if base_mcp.is_file() {
+        let tmp = acct_config_dir.join(format!("mcp_config.json.tmp-{}", std::process::id()));
+        std::fs::copy(&base_mcp, &tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        std::fs::rename(&tmp, &acct_mcp).map_err(|e| format!("{}: {e}", acct_mcp.display()))?;
+    }
+
+    // Point `.gemini/antigravity-cli` at the account profile's isolated CLI dir so
+    // agy reads (and refreshes) that account's token and MCP allow-list directly.
+    let profile_cli = profile_dir.join(".gemini").join("antigravity-cli");
+    let acct_cli = acct_chat_home.join(".gemini").join("antigravity-cli");
+    if profile_cli.is_dir()
+        && !crate::harness::account_id::path_exists_no_follow(&acct_cli)
+        && crate::harness::account_id::link_shared_dir(&acct_cli, &profile_cli).is_err()
+    {
+        // Fallback: copy token + settings into a real dir if linking is unavailable.
+        std::fs::create_dir_all(&acct_cli)
+            .map_err(|e| format!("{}: {e}", acct_cli.display()))?;
+        for name in ["antigravity-oauth-token", "settings.json"] {
+            let src = profile_cli.join(name);
+            if src.is_file() {
+                let _ = std::fs::copy(&src, acct_cli.join(name));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Writes the Chat page agy home's MCP config ([`agy_chat_config`]) whole; answers whether the board is in.
 #[tauri::command]
 pub fn chat_agy_home(app: tauri::AppHandle, http: BTreeMap<String, String>) -> Result<bool, String> {
@@ -313,5 +385,73 @@ mod tests {
             let one: BTreeMap<String, String> = [(name.to_string(), url.to_string())].into();
             assert!(agy_chat_config(&real, &script, &one, &watchman).is_err(), "{name} {url} was taken");
         }
+    }
+
+    #[test]
+    fn named_antigravity_account_chat_home_keeps_chat_mcp_and_account_token() {
+        let root = std::env::temp_dir().join(format!(
+            "watchman-agy-chat-home-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let base_chat = root.join("chat-agents").join("agy");
+        let acct_chat = root.join("chat-agents").join("agy-accounts").join("acct-2");
+        let profile = root.join("provider-accounts").join("antigravity").join("acct-2");
+
+        std::fs::create_dir_all(base_chat.join(".gemini").join("config")).unwrap();
+        std::fs::write(
+            base_chat.join(".gemini").join("config").join("mcp_config.json"),
+            r#"{"mcpServers":{"memory":{"serverUrl":"http://127.0.0.1:9180/v1/memory/mcp"}}}"#,
+        )
+        .unwrap();
+        std::fs::create_dir_all(profile.join(".gemini").join("antigravity-cli")).unwrap();
+        std::fs::write(
+            profile
+                .join(".gemini")
+                .join("antigravity-cli")
+                .join("antigravity-oauth-token"),
+            r#"{"id_token_email":"second@example.com"}"#,
+        )
+        .unwrap();
+
+        prepare_agy_account_chat_home_in(&base_chat, &acct_chat, &profile).unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(
+                acct_chat
+                    .join(".gemini")
+                    .join("config")
+                    .join("mcp_config.json")
+            )
+            .unwrap(),
+            r#"{"mcpServers":{"memory":{"serverUrl":"http://127.0.0.1:9180/v1/memory/mcp"}}}"#
+        );
+        assert_eq!(
+            std::fs::read_to_string(
+                acct_chat
+                    .join(".gemini")
+                    .join("antigravity-cli")
+                    .join("antigravity-oauth-token")
+            )
+            .unwrap(),
+            r#"{"id_token_email":"second@example.com"}"#
+        );
+        assert!(
+            !base_chat
+                .join(".gemini")
+                .join("antigravity-cli")
+                .exists(),
+            "default chat home must remain untouched"
+        );
+
+        crate::harness::accounts::remove_profile_dir("antigravity", &acct_chat).unwrap();
+        assert!(
+            profile
+                .join(".gemini")
+                .join("antigravity-cli")
+                .join("antigravity-oauth-token")
+                .is_file(),
+            "removing account chat home must not delete profile token"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

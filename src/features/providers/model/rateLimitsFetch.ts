@@ -90,16 +90,20 @@ let agyUsageQueue: Promise<unknown> = Promise.resolve();
  * `agy -p /quota` prints them as tab-separated rows without starting a model
  * turn (agy's changelog: read-only slash commands answer in print mode), parsed
  * by `parseAntigravityQuota`. Read through agy itself, so its sign-in never
- * leaves it. One account: agy keeps one sign-in per computer. Probes share
- * one child id, so they run one at a time, like Codex's.
+ * leaves it. Probes share one child id, so they run one at a time, like Codex's.
  */
-export function fetchAntigravityRateLimits(): Promise<ProviderRateLimits> {
-  const run = agyUsageQueue.then(readAntigravityQuota);
+export function fetchAntigravityRateLimits(
+  accountId = "default",
+): Promise<ProviderRateLimits> {
+  if (providerAccountAuth("antigravity", accountId) === "apiKey") {
+    return Promise.resolve(apiKeyRateLimits("antigravity"));
+  }
+  const run = agyUsageQueue.then(() => readAntigravityQuota(accountId));
   agyUsageQueue = run.catch(() => undefined);
   return run;
 }
 
-async function readAntigravityQuota(): Promise<ProviderRateLimits> {
+async function readAntigravityQuota(accountId: string): Promise<ProviderRateLimits> {
   let path: string;
   try {
     path = (await resolveAgyCliBinary()).path;
@@ -115,7 +119,14 @@ async function readAntigravityQuota(): Promise<ProviderRateLimits> {
       watchChild(AGY_USAGE_CHILD_ID, (line) => out.push(line), resolve, (line) => err.push(line));
       timer = setTimeout(() => reject(new Error("Antigravity usage timed out")), AGY_USAGE_TIMEOUT_MS);
     });
-    await spawnChild(AGY_USAGE_CHILD_ID, path, ["-p", "/quota"], await homeDir(), undefined, "agy");
+    await spawnChild(
+      AGY_USAGE_CHILD_ID,
+      path,
+      ["-p", "/quota"],
+      await homeDir(),
+      { provider: "antigravity", id: accountId },
+      "agy",
+    );
     await exited;
   } catch (error) {
     return errorRateLimits("antigravity", error instanceof Error ? error.message : String(error));

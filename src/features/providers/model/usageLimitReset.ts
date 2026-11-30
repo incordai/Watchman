@@ -11,8 +11,8 @@ import { fetchAntigravityRateLimits, fetchClaudeRateLimits, fetchCodexRateLimits
 const LOOKUPS: Partial<Record<HarnessId, (accountId?: string) => Promise<ProviderRateLimits>>> = {
   claude: fetchClaudeRateLimits,
   codex: fetchCodexRateLimits,
-  // agy has no accounts; its windows are per model group (`rateLimitsForModel`). Parity row 3, 2026-11-17.
-  antigravity: () => fetchAntigravityRateLimits(),
+  // agy windows are per account and per model group (`rateLimitsForModel`).
+  antigravity: fetchAntigravityRateLimits,
 };
 
 /** Whether `harness`'s provider can be asked when its usage limit resets. */

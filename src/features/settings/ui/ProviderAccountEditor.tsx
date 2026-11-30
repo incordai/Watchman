@@ -43,8 +43,14 @@ const ACCOUNT_AUTH_CHOICES: { auth: ProviderAccountAuth; label: string }[] = [
 const EDITOR_INPUT_CLASS =
   "h-full w-full bg-transparent px-2.5 text-[12px] text-content outline-none placeholder:text-content/25 disabled:opacity-50";
 
-function submitLabel(withApiKey: boolean, adding: boolean, working: boolean) {
+function submitLabel(
+  withApiKey: boolean,
+  adding: boolean,
+  working: boolean,
+  isAntigravity: boolean,
+) {
   if (withApiKey) return working ? "Saving key…" : "Add with key";
+  if (adding && isAntigravity) return working ? "Creating profile…" : "Add & sign in";
   if (adding) return working ? "Waiting for browser…" : "Sign in and add";
   return "Save";
 }
@@ -63,13 +69,18 @@ export function ProviderAccountEditor({
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 }) {
   const adding = !editor.accountId;
-  const withApiKey = adding && editor.auth === "apiKey";
+  const isAntigravity = editor.provider === "antigravity";
+  const withApiKey = adding && !isAntigravity && editor.auth === "apiKey";
   return (
     <form
       className={`border-b border-content/5 px-4 py-2 last:border-b-0 ${adding ? "" : "flex h-12 items-center"}`}
       onSubmit={onSubmit}
     >
-      {adding ? (
+      {adding && isAntigravity ? (
+        <p className="mb-2 text-[10.5px] leading-4 text-content/45">
+          Opens Antigravity in a terminal — run <code>/login</code> there to sign in to this isolated account.
+        </p>
+      ) : adding ? (
         <AccountAuthChoice
           editor={editor}
           working={working}
@@ -133,7 +144,7 @@ export function ProviderAccountEditor({
           className="btn btn-primary btn-xs ml-1"
         >
           {working ? <Loader className="size-3 animate-spin" /> : null}
-          {submitLabel(withApiKey, adding, working)}
+          {submitLabel(withApiKey, adding, working, isAntigravity)}
         </button>
       </div>
     </form>
