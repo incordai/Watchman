@@ -22,6 +22,7 @@ import {
 import { CONTINUE_PROMPT } from "../../features/sessions/model/inFlight";
 import { clearError, reportError, reportInfo } from "../../features/notifications/model/errorNotices";
 import { sessionDisplayTitle, type Session } from "../../features/sessions/model/session";
+import { availableAutoLaunchSlots, refreshSubagentLimit } from "../../features/settings/model/subagentLimit";
 import { isWebClient } from "../../platform/web/mode";
 import type { Submit } from "../workspaceSubmit";
 
@@ -61,6 +62,8 @@ function resumeDeadAgent(input: IdleWatchInput, sessionId: string, reason: strin
       if (!config || !watchesAgent(config, [session.memoryLink?.project, session.cwd])) return;
       // The owner may have typed meanwhile; their turn wins.
       if (!watched(input.sessionsRef.current.find((entry) => entry.id === sessionId))) return;
+      await refreshSubagentLimit();
+      if (availableAutoLaunchSlots(input.sessionsRef.current) <= 0) return;
       const verdict = resumeVerdict(input.agentResumes.current, sessionId, Date.now());
       if (!verdict.resume) {
         reportError(
@@ -116,11 +119,15 @@ async function wakeIdleLeads(input: IdleWatchInput) {
   if (!due.length) return;
   const config = await fetchProxyConfig().catch(() => null);
   if (!config) return;
+  await refreshSubagentLimit();
+  let slots = availableAutoLaunchSlots(input.sessionsRef.current);
   for (const { session, owed } of due) {
+    if (slots <= 0) break;
     if (!watchesAgent(config, [session.memoryLink?.project, session.cwd])) continue;
     // The owner may have typed meanwhile; their turn wins.
     if (!watched(input.sessionsRef.current.find((entry) => entry.id === session.id))) continue;
     noteLeadWoken(session.id, owed.key);
+    slots -= 1;
     input.enqueueHarnessEvent(session.id, {
       type: "status",
       text: `The orchestration run waits on this lead (${owed.tasks.map((task) => task.title).join(", ")}). Waking it with the run's own words.`,

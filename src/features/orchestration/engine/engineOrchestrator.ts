@@ -9,6 +9,7 @@ import { syncIncodeSessionEnv } from "../../../integrations/harness/providers/in
 import { pendingApprovalForSession } from "../../notifications/model/approvalToast";
 import { fetchEngineProjectFolders } from "../../projects/model/engineProjects";
 import { loadIncodeTokenLimits } from "../../settings/model/incodeTokenLimits";
+import { cachedSubagentLimit, fetchSubagentLimit } from "../../settings/model/subagentLimit";
 import type { Session } from "../../sessions/model/session";
 import type { UserQuestionReply } from "../../sessions/model/userQuestion";
 import {
@@ -128,8 +129,6 @@ const TEXT_TAIL = 20_000;
 const RETRY_MS = [1_000, 2_000, 5_000, 10_000, 15_000];
 /** How often a fact is tried before it is given up and logged. */
 const FACT_ATTEMPTS = 5;
-/** How often Watchman resumes, by itself, a run paused because it was not there, before the Resume button is the owner's. */
-const SELF_RESUME_TRIES = 3;
 const ENVELOPE_TAG = "\n\n<watchman_orchestration>";
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -298,10 +297,8 @@ export class EngineOrchestrator {
   private staleBefore = new Map<string, number>();
   /** Per run, each loop to start again once its current one ends (a resume while it drains). */
   private refollow = new Map<string, Partial<Record<LoopKind, number>>>();
-  /** Per lead, the times Watchman resumed its run by itself since the run was last active ([`resumeByItself`]). */
+  /** Per lead, whether we already logged that its paused run awaits owner Resume. */
   private selfResumes = new Map<string, number>();
-  /** Leads whose run Watchman is resuming by itself now. */
-  private selfResuming = new Set<string>();
   /** Leads whose local control CLI grant (`WATCHMAN_CONTROL_TOKEN`) is enabled in this process. */
   private grantedLeads = new Set<string>();
   private readonly hostId: string;
@@ -430,6 +427,23 @@ export class EngineOrchestrator {
   }
 
   /**
+   * Enforce the owner's `subagents.max_running` setting (default 2) globally across all active
+   * orchestration runs so launching or resuming one project never pushes total workers past the cap.
+   */
+  private async resolveAllowedWorkers(leadId: string, requested: number): Promise<number> {
+    const limit = (await fetchSubagentLimit().catch(() => ({ value: cachedSubagentLimit() }))).value;
+    const otherActiveWorkers = this.runs
+      .filter((run) => run.leadId !== leadId && run.status === "active")
+      .reduce((count, run) => count + run.tasks.filter(activeTask).length, 0);
+    if (otherActiveWorkers >= limit) {
+      throw new Error(
+        `Sub-agent limit reached: ${otherActiveWorkers} worker(s) are already running across active projects and the limit is ${limit} (Settings › Agents). Next step: wait for a running worker to finish or stop another project's run before starting or resuming this one.`,
+      );
+    }
+    return Math.max(1, Math.min(requested, limit - otherActiveWorkers));
+  }
+
+  /**
    * Start the run of an engine proposal the user confirmed. The engine sends
    * the lead's confirm turn and the first workers as intents; nothing is
    * submitted from here.
@@ -440,12 +454,18 @@ export class EngineOrchestrator {
     if (proposal.status !== "ready") throw new Error("Review a completed proposal before starting");
     const lead = this.host?.session(leadId);
     if (!lead) throw new Error("The orchestration lead is unavailable");
+    if (!proposal.tasks.length || proposal.tasks.some((task) => !task.id?.trim() || !task.title?.trim() || !task.prompt?.trim())) {
+      throw new Error(
+        "Cannot start orchestration without allocated tasks: every sub-agent working in a worktree requires an assigned task (id, title, and prompt). Next step: have the lead allocate tasks to each worker in the plan before starting.",
+      );
+    }
     const checkout = lead.worktreeCwd ?? lead.cwd;
-    // The card as the user left it, edits included.
+    const effectiveMaxWorkers = await this.resolveAllowedWorkers(leadId, proposal.settings.maxWorkers);
+    // The card as the user left it, edits included, clamped to the global sub-agent limit.
     await this.engine.edit(planned.proposalId, {
       cwd: planned.project,
       tasks: proposal.tasks,
-      max_workers: proposal.settings.maxWorkers,
+      max_workers: effectiveMaxWorkers,
     });
     const cli = await this.store.enable(leadId, checkout);
     this.grantedLeads.add(leadId);
@@ -499,6 +519,7 @@ export class EngineOrchestrator {
     const link = run?.engine;
     if (!run || !link) throw new Error("This orchestration isn't run by the memory engine");
     if (run.status !== "paused") throw new Error("Only a paused run can be resumed");
+    const effectiveMaxWorkers = await this.resolveAllowedWorkers(leadId, maxWorkers);
     const oldLeadId = run.leadId !== leadId ? run.leadId : undefined;
     if (oldLeadId) {
       await this.store.enable(leadId, checkout, oldLeadId);
@@ -509,7 +530,7 @@ export class EngineOrchestrator {
     await this.engine.resume(
       link.runId,
       this.hostBody(leadId, link.project, {
-        max_workers: maxWorkers,
+        max_workers: effectiveMaxWorkers,
         ...(options?.allowCurrentTurn ? { lead_busy: false } : {}),
         ...(loadIncodeTokenLimits().maxTokens === 0 ? { unlimited_budget: true } : {}),
       }),
@@ -528,23 +549,6 @@ export class EngineOrchestrator {
     }
     await this.adopt(view, link);
     this.follow(leadId, rev);
-  }
-
-  /**
-   * RESUME BY ITSELF a run paused only because Watchman was not there (`resumesByItself`; the owner, 2026-11-22: "in
-   * the first runs it always retried to resume"). The same `resume` as the sidebar's button, asked by `sync` once the
-   * lead is back and idle. At most {@link SELF_RESUME_TRIES} tries per pause, so an engine that keeps refusing (a lead
-   * moved to another checkout) leaves the run with its notice and Resume button instead of being asked for ever.
-   */
-  private resumeByItself(leadId: string, maxWorkers: number) {
-    const tries = this.selfResumes.get(leadId) ?? 0;
-    if (this.selfResuming.has(leadId) || tries >= SELF_RESUME_TRIES) return;
-    this.selfResuming.add(leadId);
-    this.selfResumes.set(leadId, tries + 1);
-    logOrchestration({ event: "orchestration.self_resume", detail: `lead=${leadId} try=${tries + 1} of ${SELF_RESUME_TRIES}` });
-    void this.resume(leadId, maxWorkers)
-      .catch((error: unknown) => console.error("Could not resume the orchestration run by itself", leadId, error))
-      .finally(() => this.selfResuming.delete(leadId));
   }
 
   /**
@@ -832,6 +836,11 @@ export class EngineOrchestrator {
     p: Extract<Intent, { kind: "start_worker" }>["payload"],
   ): Promise<IntentOutcome> {
     const known = run.tasks.find((task) => task.id === p.task_id);
+    if (!p.task_id?.trim() || !known || !known.title?.trim()) {
+      throw new Error(
+        `Cannot launch a sub-agent in a worktree without an allocated task (task_id="${p.task_id ?? ""}"). Next step: allocate a task to this worker on the orchestration plan / Task Board before launching it.`,
+      );
+    }
     if (!host.choices().some((choice) => choice.harness === p.harness && choice.models.some((model) => model.id === p.model)))
       throw new Error("The assigned harness/model is no longer available. Review this task before retrying.");
     const task: OrchestrationTask = {
@@ -998,7 +1007,15 @@ export class EngineOrchestrator {
       this.report(run.leadId, { fact: "turn_settled", session_id: run.leadId, status: "completed" });
     }
     if (run.status === "active") this.selfResumes.delete(run.leadId);
-    if (lead && !lead.busy && resumesByItself(run)) this.resumeByItself(run.leadId, run.maxWorkers);
+    // Never silently auto-resume paused orchestration runs across projects on startup:
+    // LeadRunNotice shows Resume / Stop run so the owner chooses which project to resume.
+    if (lead && !lead.busy && resumesByItself(run) && !this.selfResumes.has(run.leadId)) {
+      this.selfResumes.set(run.leadId, 1);
+      logOrchestration({
+        event: "orchestration.awaiting_owner_resume",
+        detail: `lead=${run.leadId} project=${run.cwd} maxWorkers=${run.maxWorkers}`,
+      });
+    }
   }
 
   private syncWorkerInputs(run: OrchestrationRun) {

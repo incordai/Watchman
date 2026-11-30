@@ -6,10 +6,12 @@
 import {
   useCallback,
   useEffect,
+  useRef,
   type Dispatch,
   type MutableRefObject,
   type SetStateAction,
 } from "react";
+import { ask } from "@tauri-apps/plugin-dialog";
 import {
   applyHarnessEvent,
   canCompactHarnessContext,
@@ -48,6 +50,15 @@ import {
   turnUserRequest,
 } from "../../features/sessions/model/secondOpinion";
 import { CONTINUE_PROMPT, canAutoContinue } from "../../features/sessions/model/inFlight";
+import { replaceInFlightSessions } from "../../features/sessions/data/sessionStore";
+import {
+  availableAutoLaunchSlots,
+  cachedSubagentLimit,
+  fetchSubagentLimit,
+  SUBAGENT_LIMIT_DEFAULT,
+} from "../../features/settings/model/subagentLimit";
+import { isWebClient } from "../../platform/web/mode";
+import { projectName } from "../../shared/lib/paths";
 import {
   selectedProviderAccountId,
   supportsProviderAccounts,
@@ -388,32 +399,110 @@ function executeCompactContext(
   return true;
 }
 
+export function buildResumeInterruptedPrompt(
+  targets: readonly Session[],
+  limit: number,
+): string {
+  const projects = [...new Set(targets.map((s) => projectName(s.cwd) || s.cwd))];
+  const shown = projects.slice(0, 4).join(", ");
+  const extra = projects.length > 4 ? ` and ${projects.length - 4} more` : "";
+  const count = targets.length;
+  const noun = count === 1 ? "1 interrupted session" : `${count} interrupted sessions`;
+  return `Watchman found ${noun} from before it closed (${shown}${extra}). Resume now? At most ${limit} will run at once (Settings › Agents).`;
+}
+
 function useAutoContinueSessions(
   sessions: Session[],
   sessionsRef: MutableRefObject<Session[]>,
   onSubmit: HandoffAndCompactInput["onSubmit"],
 ): void {
+  const promptedIds = useRef(new Set<string>());
+  const approvedQueue = useRef<string[]>([]);
+  const limitRef = useRef(cachedSubagentLimit());
+  const askingRef = useRef(false);
+
+  const drainApprovedQueue = useCallback(() => {
+    if (approvedQueue.current.length === 0) return;
+    let slots = availableAutoLaunchSlots(sessionsRef.current, limitRef.current);
+    while (slots > 0 && approvedQueue.current.length > 0) {
+      const nextId = approvedQueue.current.shift()!;
+      const session = sessionsRef.current.find((entry) => entry.id === nextId);
+      if (!session || !canAutoContinue(session) || !isLiveHarness(session.harness)) {
+        continue;
+      }
+      slots -= 1;
+      onSubmit(nextId, CONTINUE_PROMPT, [], { origin: "automated:auto_continue" });
+    }
+  }, [onSubmit, sessionsRef]);
+
   const autoContinueKey = sessions
-    .filter((session) => canAutoContinue(session) && isLiveHarness(session.harness))
+    .filter(
+      (session) =>
+        canAutoContinue(session) &&
+        isLiveHarness(session.harness) &&
+        !promptedIds.current.has(session.id),
+    )
     .map((session) => session.id)
     .join("\n");
 
+  const busyCount = sessions.reduce((count, s) => count + (s.busy ? 1 : 0), 0);
+
   useEffect(() => {
-    if (!autoContinueKey) return;
+    drainApprovedQueue();
+  }, [busyCount, drainApprovedQueue]);
+
+  useEffect(() => {
+    if (!autoContinueKey || isWebClient() || askingRef.current) return;
     const ids = autoContinueKey.split("\n");
-    // Delay past React StrictMode's dev remount so Continue is not claimed
-    // against a discarded tree (sessionStorage also survives Vite reloads).
     const timer = window.setTimeout(() => {
-      for (const id of ids) {
-        const session = sessionsRef.current.find((entry) => entry.id === id);
-        if (!session || !canAutoContinue(session) || !isLiveHarness(session.harness)) {
-          continue;
+      if (askingRef.current) return;
+      const targets = ids
+        .map((id) => sessionsRef.current.find((entry) => entry.id === id))
+        .filter(
+          (session): session is Session =>
+            !!session &&
+            canAutoContinue(session) &&
+            isLiveHarness(session.harness) &&
+            !promptedIds.current.has(session.id),
+        );
+      if (targets.length === 0) return;
+      for (const session of targets) promptedIds.current.add(session.id);
+      askingRef.current = true;
+      void (async () => {
+        try {
+          const limit = (await fetchSubagentLimit().catch(() => SUBAGENT_LIMIT_DEFAULT)).value;
+          limitRef.current = limit;
+          const approved = await ask(buildResumeInterruptedPrompt(targets, limit), {
+            title: "Watchman",
+            kind: "info",
+            okLabel: "Resume",
+            cancelLabel: "Leave paused",
+          }).catch(() => false);
+          if (!approved) {
+            appLog(
+              "session.auto_continue",
+              `declined count=${targets.length} sessions=${targets.map((s) => s.id).join(",")}`,
+            );
+            await replaceInFlightSessions([]).catch(() => undefined);
+            return;
+          }
+          appLog(
+            "session.auto_continue",
+            `approved count=${targets.length} limit=${limit}`,
+          );
+          for (const session of targets) {
+            if (!approvedQueue.current.includes(session.id)) {
+              approvedQueue.current.push(session.id);
+            }
+          }
+          drainApprovedQueue();
+        } finally {
+          askingRef.current = false;
         }
-        onSubmit(id, CONTINUE_PROMPT, [], { origin: "automated:auto_continue" });
-      }
+      })();
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [autoContinueKey, onSubmit, sessionsRef]);
+  }, [autoContinueKey, drainApprovedQueue, sessionsRef]);
 }
 
 export function useHandoffAndCompact(input: HandoffAndCompactInput) {

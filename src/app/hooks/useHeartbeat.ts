@@ -18,15 +18,21 @@ import {
   subscribeAgentSettings,
 } from "../../features/settings/model/agentSettings";
 import {
+  availableAutoLaunchSlots,
+  refreshSubagentLimit,
+} from "../../features/settings/model/subagentLimit";
+import {
   HEARTBEAT_ORIGIN,
   heartbeatBeat,
   newBeatMemory,
   raiseStallCard,
+  summarizeUncommittedCode,
   type BeatAction,
   type BeatFacts,
   type BeatMemory,
 } from "../../features/sessions/model/heartbeat";
 import { sessionWorkCwd, type Session } from "../../features/sessions/model/session";
+import { gitDiffFiles } from "../../platform/tauri/fs";
 import { isWebClient } from "../../platform/web/mode";
 import { lastAssistantTextInTurn } from "../workspaceSessionModel";
 import type { Submit } from "../workspaceSubmit";
@@ -66,6 +72,10 @@ export function liveBeatFacts(minutes: number, openedAt: number, cards: BeatFact
       ).catch(() => null),
     continuedAt: roadmapContinuedAt,
     awaitingLead: (session) => orchestrator.awaitingLead(session.id).catch(() => null),
+    uncommitted: (session) =>
+      gitDiffFiles(sessionWorkCwd(session))
+        .then(summarizeUncommittedCode)
+        .catch(() => null),
   };
 }
 
@@ -80,11 +90,14 @@ export async function carryOut(
   send: HeartbeatInput["onSubmit"],
   raise: typeof raiseStallCard = raiseStallCard,
 ): Promise<void> {
+  let slots = availableAutoLaunchSlots(sessions());
   for (const action of actions) {
     if (action.kind === "nudge") {
+      if (slots <= 0) continue;
       const session = sessions().find((entry) => entry.id === action.sessionId);
       if (!session || session.busy) continue;
       if (action.reasons.some((reason) => reason.kind === "roadmap")) noteRoadmapContinue(session.id);
+      slots -= 1;
       send(session.id, action.prompt, [], { origin: HEARTBEAT_ORIGIN });
       continue;
     }
@@ -108,6 +121,7 @@ export function useHeartbeat(input: HeartbeatInput): void {
       if (running) return;
       running = true;
       try {
+        await refreshSubagentLimit();
         const sessions = () => inputRef.current.sessionsRef.current;
         const cards = await fetchDecidedCards().catch(() => []);
         const actions = await heartbeatBeat(memory.current, sessions(), liveBeatFacts(minutes, openedAt.current, cards));

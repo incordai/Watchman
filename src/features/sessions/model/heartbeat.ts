@@ -9,6 +9,7 @@ import type { OwnerCard } from "../../memory/model/ownerConsole";
 import { engineContinues, type TurnEndAnswer } from "../../projects/model/roadmapFlow";
 import type { EngineAwaitingLead } from "../../orchestration/engine/orchEngine";
 import { canTakePrompt, leadAtWork, leadOwedFor, noteLeadWoken, progressMark } from "./agentWatch";
+import { wasTurnInterrupted } from "./inFlight";
 import { HARNESS_TITLE, sessionDisplayTitle, type Block, type HarnessId, type Session } from "./session";
 
 /*
@@ -73,6 +74,101 @@ export const STALL_BEATS = 2;
 
 /** The card's source on the owner's console. */
 export const HEARTBEAT_CARD_SOURCE = "heartbeat";
+export const HEARTBEAT_COMMIT_CARD_SOURCE = "heartbeat-commit";
+
+/**
+ * Minimum changed lines across real source code files before heartbeat considers uncommitted work
+ * "sufficient" to ask the owner whether to commit (never a trivial 1-line tweak or log/lockfile).
+ */
+export const MIN_UNCOMMITTED_CODE_LINES = 5;
+
+const IGNORED_PATH_PARTS = [
+  "/.incord/",
+  "/node_modules/",
+  "/target/",
+  "/dist/",
+  "/build/",
+  "/.git/",
+  "/.backups/",
+];
+
+const IGNORED_BASENAMES = new Set([
+  "package-lock.json",
+  "cargo.lock",
+  "pnpm-lock.yaml",
+  "yarn.lock",
+  "bun.lockb",
+]);
+
+const CODE_EXTENSIONS = new Set([
+  ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs",
+  ".rs", ".py", ".go", ".java", ".kt", ".swift",
+  ".c", ".cc", ".cpp", ".h", ".hpp", ".cs",
+  ".rb", ".php", ".vue", ".svelte", ".sql", ".sh",
+  ".css", ".scss", ".html", ".toml", ".yaml", ".yml", ".json",
+]);
+
+/** True when `filePath` is a real code/config source file (excluding lockfiles, docs, logs, and build artifacts). */
+export function isCodeFilePath(filePath: string): boolean {
+  const normalized = filePath.replace(/\\/g, "/").toLowerCase();
+  const padded = normalized.startsWith("/") ? normalized : `/${normalized}`;
+  if (IGNORED_PATH_PARTS.some((part) => padded.includes(part))) return false;
+  const base = normalized.split("/").pop() ?? normalized;
+  if (!base || IGNORED_BASENAMES.has(base)) return false;
+  const dot = base.lastIndexOf(".");
+  if (dot <= 0) return false;
+  return CODE_EXTENSIONS.has(base.slice(dot));
+}
+
+export type UncommittedCodeSummary = {
+  codeFiles: number;
+  codeLines: number;
+  sampleFiles: string[];
+};
+
+export function summarizeUncommittedCode(
+  diff: { files?: readonly { relative?: string; path: string; additions: number; deletions: number }[] } | null | undefined,
+): UncommittedCodeSummary {
+  const files = diff?.files ?? [];
+  let codeFiles = 0;
+  let codeLines = 0;
+  const sampleFiles: string[] = [];
+  for (const file of files) {
+    const rel = file.relative || file.path;
+    if (!isCodeFilePath(rel)) continue;
+    codeFiles += 1;
+    codeLines += Math.max(0, file.additions) + Math.max(0, file.deletions);
+    if (sampleFiles.length < 4) sampleFiles.push(rel);
+  }
+  return { codeFiles, codeLines, sampleFiles };
+}
+
+export function hasSufficientUncommittedCode(summary: UncommittedCodeSummary | null | undefined): boolean {
+  return Boolean(summary && summary.codeFiles > 0 && summary.codeLines >= MIN_UNCOMMITTED_CODE_LINES);
+}
+
+/** Owner card asking whether to commit sufficient uncommitted code changes (`Commit` / `No`). */
+export function commitPromptCard(
+  session: Pick<Session, "id" | "title" | "harness" | "cwd" | "providerSessionId">,
+  summary: UncommittedCodeSummary,
+): StallCard {
+  const name = sessionDisplayTitle(session.title, session.harness);
+  const files = summary.sampleFiles.join(", ");
+  return {
+    title: `Commit ${summary.codeFiles} changed code file${summary.codeFiles === 1 ? "" : "s"} in "${name}"?`,
+    detail: [
+      `project: ${session.cwd}`,
+      `Uncommitted code changes are ready (${summary.codeLines} changed lines across ${summary.codeFiles} code file${summary.codeFiles === 1 ? "" : "s"}${files ? `: ${files}` : ""}).`,
+      "Approve (Commit) to ask the agent to commit these changes, or Reject (No) to leave them uncommitted.",
+    ].join("\n"),
+    severity: 2,
+    source: HEARTBEAT_COMMIT_CARD_SOURCE,
+    project: session.cwd,
+    cwd: session.cwd,
+    session_id: session.providerSessionId ?? "",
+    dedup_key: `heartbeat-commit:${session.id}:${summary.codeFiles}:${summary.codeLines}`,
+  };
+}
 
 export type Reason =
   | { kind: "job-finished"; key: string; title: string; failed: boolean }
@@ -304,7 +400,8 @@ function watchable(session: Session): boolean {
     !session.orchestrationLeadId &&
     !session.worktreeRemoved &&
     !awaitingPlanApproval(session) &&
-    !ownerStopped(session.id)
+    !ownerStopped(session.id) &&
+    !wasTurnInterrupted(session)
   );
 }
 
@@ -345,6 +442,13 @@ export type BeatFacts = {
    * leads no active run, a run with nothing waiting, or an engine that cannot be asked.
    */
   awaitingLead: (session: Session) => Promise<EngineAwaitingLead | null>;
+  /**
+   * Uncommitted code-file diff summary for this session's working copy. When present:
+   * - sufficient uncommitted code changes (>= MIN_UNCOMMITTED_CODE_LINES) raise a Commit/No owner card;
+   * - once committed (no sufficient uncommitted code changes) and no jobs/cards/lead work remain,
+   *   heartbeat stops instead of re-nudging a finished/stopped project.
+   */
+  uncommitted?: (session: Session) => Promise<UncommittedCodeSummary | null>;
 };
 
 export type BeatAction =
@@ -398,17 +502,30 @@ export async function heartbeatBeat(
       continue;
     }
     const reasons = [...backgroundJobReasons(session), ...answeredCardReasons(session, facts.cards, sinceSecs)];
-    const lastContinue = facts.continuedAt(session.id);
-    const justContinued = lastContinue !== undefined && facts.now - lastContinue < intervalMs;
-    if (facts.continuation && !engineContinues(session.harness) && !justContinued) {
-      // "ask" or "allow" gives no reason: on "ask" the engine's loop guard has raised its own card.
-      const roadmap = roadmapReason(await facts.roadmap(session), mark);
-      if (roadmap) reasons.push(roadmap);
+    const uncommitted = facts.uncommitted ? await facts.uncommitted(session).catch(() => null) : undefined;
+    const hasSufficientCode = hasSufficientUncommittedCode(uncommitted);
+    if (hasSufficientCode && uncommitted) {
+      const commitKey = `${session.id}|commit:${uncommitted.codeFiles}:${uncommitted.codeLines}`;
+      if (!memory.nudged.has(commitKey)) {
+        memory.nudged.add(commitKey);
+        actions.push({ kind: "card", sessionId: session.id, card: commitPromptCard(session, uncommitted) });
+      }
     }
     // An orchestration lead whose run waits on it, whatever its harness: one wake per state, shared with the idle watch.
     const lead = leadOwedFor(session.id, await facts.awaitingLead(session), facts.now);
     const leadWoken = !!lead?.woken;
     if (lead) reasons.push(leadReason(lead.owed));
+    const lastContinue = facts.continuedAt(session.id);
+    const justContinued = lastContinue !== undefined && facts.now - lastContinue < intervalMs;
+    // Heartbeat is only for a working agent mid-task: once uncommitted code is committed (clean checkout
+    // or trivial <5-line change) and no background jobs, answered cards, or lead work remain, heartbeat stops.
+    const mayContinueRoadmap =
+      facts.uncommitted === undefined || uncommitted === null || hasSufficientCode || reasons.length > 0;
+    if (mayContinueRoadmap && facts.continuation && !engineContinues(session.harness) && !justContinued) {
+      // "ask" or "allow" gives no reason: on "ask" the engine's loop guard has raised its own card.
+      const roadmap = roadmapReason(await facts.roadmap(session), mark);
+      if (roadmap) reasons.push(roadmap);
+    }
     if (!reasons.length) {
       memory.stall.delete(session.id);
       continue;

@@ -64,4 +64,106 @@ describe("carrying out a beat", () => {
       [`heartbeat:${stuck.id}`, card.title, card.detail],
     ]);
   });
+
+  it("respects the sub-agent concurrency cap when multiple idle sessions are due a nudge", async () => {
+    const { setCachedSubagentLimitForTest } = await import("../../features/settings/model/subagentLimit");
+    setCachedSubagentLimitForTest(2);
+    const busy = idle({ busy: true });
+    const a = idle();
+    const b = idle();
+    const send = vi.fn();
+    await carryOut(
+      [
+        { kind: "nudge", sessionId: a.id, prompt: "nudge A", reasons: [] },
+        { kind: "nudge", sessionId: b.id, prompt: "nudge B", reasons: [] },
+      ],
+      () => [busy, a, b],
+      send,
+    );
+    // 1 already busy + limit 2 => at most 1 nudge dispatched.
+    expect(send.mock.calls).toHaveLength(1);
+    expect(send.mock.calls[0]?.[0]).toBe(a.id);
+  });
+
+  it("asks owner Commit/No on sufficient uncommitted code changes, ignores 1-line tweaks, and stops after commit", async () => {
+    const {
+      heartbeatBeat,
+      newBeatMemory,
+      summarizeUncommittedCode,
+      hasSufficientUncommittedCode,
+      HEARTBEAT_COMMIT_CARD_SOURCE,
+    } = await import("../../features/sessions/model/heartbeat");
+
+    // 1-line trivial edit or non-code file is NOT sufficient.
+    const trivial = summarizeUncommittedCode({
+      files: [
+        { path: "src/app.ts", relative: "src/app.ts", additions: 1, deletions: 0 },
+        { path: "README.md", relative: "README.md", additions: 40, deletions: 0 },
+        { path: "package-lock.json", relative: "package-lock.json", additions: 200, deletions: 50 },
+      ],
+    });
+    expect(trivial.codeFiles).toBe(1);
+    expect(trivial.codeLines).toBe(1);
+    expect(hasSufficientUncommittedCode(trivial)).toBe(false);
+
+    // >= 5 changed lines across code files IS sufficient.
+    const substantial = summarizeUncommittedCode({
+      files: [{ path: "src/app.ts", relative: "src/app.ts", additions: 8, deletions: 2 }],
+    });
+    expect(hasSufficientUncommittedCode(substantial)).toBe(true);
+
+    const now = Date.now();
+    const working = idle({
+      blocks: [{ id: "u1", role: "user", text: "implement feature", startedAt: now }],
+    });
+
+    // Clean / committed checkout: heartbeat stops (no roadmap nudge, no commit card).
+    const cleanActions = await heartbeatBeat(newBeatMemory(), [working], {
+      now,
+      minutes: 10,
+      openedAt: now - 1_000,
+      cards: [],
+      continuation: true,
+      roadmap: async () => ({ action: "continue", reason: "Roadmap not done", milestone: "m1" }),
+      continuedAt: () => undefined,
+      awaitingLead: async () => null,
+      uncommitted: async () => ({ codeFiles: 0, codeLines: 0, sampleFiles: [] }),
+    });
+    expect(cleanActions).toEqual([]);
+
+    // Sufficient uncommitted code changes: raises ONE Commit/No owner card.
+    const mem = newBeatMemory();
+    const dirtyActions = await heartbeatBeat(mem, [working], {
+      now,
+      minutes: 10,
+      openedAt: now - 1_000,
+      cards: [],
+      continuation: false,
+      roadmap: async () => null,
+      continuedAt: () => undefined,
+      awaitingLead: async () => null,
+      uncommitted: async () => substantial,
+    });
+    expect(dirtyActions).toHaveLength(1);
+    expect(dirtyActions[0]?.kind).toBe("card");
+    if (dirtyActions[0]?.kind === "card") {
+      expect(dirtyActions[0].card.source).toBe(HEARTBEAT_COMMIT_CARD_SOURCE);
+      expect(dirtyActions[0].card.detail).toContain("Approve (Commit)");
+      expect(dirtyActions[0].card.detail).toContain("Reject (No)");
+    }
+
+    // Repeating beat with identical uncommitted diff does not spam a second card.
+    const secondDirty = await heartbeatBeat(mem, [working], {
+      now: now + 600_000,
+      minutes: 10,
+      openedAt: now - 1_000,
+      cards: [],
+      continuation: false,
+      roadmap: async () => null,
+      continuedAt: () => undefined,
+      awaitingLead: async () => null,
+      uncommitted: async () => substantial,
+    });
+    expect(secondDirty).toEqual([]);
+  });
 });

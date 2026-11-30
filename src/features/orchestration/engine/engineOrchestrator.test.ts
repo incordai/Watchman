@@ -507,14 +507,10 @@ describe("the engine's Orchestrator, executed by Watchman", () => {
     expect(f.saved.get("lead")?.tasks[0]?.result).toBe("Settings done");
   });
 
-  // THE OWNER, 2026-11-22: "in the first runs it always retried to resume"; "agents never stop". A run the engine held
-  // because it lost sight of Watchman is resumed by Watchman itself, with no click, once its lead is there and idle.
-  it("resumes by itself a run held only because Watchman was gone", async () => {
+  // Paused runs (even those paused because Watchman stopped) must NOT silently auto-resume across
+  // projects on startup: they stay paused until the owner clicks Resume in LeadRunNotice.
+  it("leaves a run paused while Watchman was gone for the owner to resume instead of auto-starting", async () => {
     const f = await started();
-    f.fake.engine.resume.mockImplementationOnce(async () => {
-      f.fake.show(runView({ status: "active", tasks: [taskView({ status: "running" })] }));
-      return { ok: true };
-    });
     f.fake.show(
       runView({
         status: "paused",
@@ -522,8 +518,11 @@ describe("the engine's Orchestrator, executed by Watchman", () => {
         tasks: [taskView({ status: "interrupted" })],
       }),
     );
-    await vi.waitFor(() => expect(f.fake.engine.resume).toHaveBeenCalledTimes(1));
-    await vi.waitFor(() => expect(f.manager.run("lead")?.status).toBe("active"));
+    await vi.waitFor(() => expect(f.manager.run("lead")?.status).toBe("paused"));
+    f.manager.sync();
+    await new Promise((done) => setTimeout(done, 50));
+    expect(f.fake.engine.resume).not.toHaveBeenCalled();
+    expect(f.manager.run("lead")?.status).toBe("paused");
   });
 
   it("leaves a run paused for another reason to the owner", async () => {
@@ -534,35 +533,46 @@ describe("the engine's Orchestrator, executed by Watchman", () => {
     expect(f.fake.engine.resume).not.toHaveBeenCalled();
   });
 
-  it("stops resuming by itself after three refusals, leaving the Resume button to the owner", async () => {
+  it("refuses launching a worktree worker without an allocated task and clamps maxWorkers to the subagentLimit", async () => {
+    const { setCachedSubagentLimitForTest } = await import("../../settings/model/subagentLimit");
+    setCachedSubagentLimitForTest(2);
     const f = await started();
-    f.fake.engine.resume.mockRejectedValue(new Error("Return the lead to its original checkout before resuming orchestration"));
-    f.fake.show(
-      runView({
-        status: "paused",
-        lastPauseReason: "Watchman stopped while the orchestration run was active.",
-        tasks: [taskView({ status: "interrupted" })],
-      }),
+    // Requesting 3 workers on resume is clamped to the default subagentLimit (2).
+    f.fake.show(runView({ status: "paused", tasks: [taskView({ status: "interrupted" })] }));
+    await vi.waitFor(() => expect(f.manager.run("lead")?.status).toBe("paused"));
+    f.fake.engine.resume.mockImplementationOnce(async () => {
+      f.fake.show(runView({ status: "active", tasks: [taskView({ status: "running" })] }));
+      return { ok: true };
+    });
+    await f.manager.resume("lead", 3);
+    expect(f.fake.engine.resume).toHaveBeenCalledWith(
+      "r1",
+      expect.objectContaining({ max_workers: 2 }),
     );
-    await vi.waitFor(() => expect(f.fake.engine.resume).toHaveBeenCalledTimes(1));
-    // A sync once the refusal has settled tries again (one asked while a try is in flight does nothing), three in all.
-    for (const tries of [2, 3]) {
-      await vi.waitFor(() => {
-        f.manager.sync();
-        expect(f.fake.engine.resume).toHaveBeenCalledTimes(tries);
-      });
-    }
-    // No fourth: every later sync, after the third refusal has settled, leaves the run to the owner.
-    await expect(
-      vi.waitFor(
-        () => {
-          f.manager.sync();
-          expect(f.fake.engine.resume.mock.calls.length).toBeGreaterThan(3);
-        },
-        { timeout: 300 },
+
+    // An unallocated worker start_worker intent (empty task_id) must be refused with a Next step guide.
+    f.fake.push({
+      kind: "start_worker",
+      payload: {
+        task_id: "",
+        dispatch_id: "d-bad",
+        session_id: "w-bad",
+        harness: "codex",
+        model: "codex:test",
+        files: ["src/a.ts"],
+        workspace_policy: "isolated-child",
+      },
+    });
+    await vi.waitFor(() =>
+      expect(f.fake.engine.done).toHaveBeenCalledWith(
+        expect.any(String),
+        "/repo",
+        expect.objectContaining({
+          ok: false,
+          error: expect.stringContaining("without an allocated task"),
+        }),
       ),
-    ).rejects.toThrow();
-    expect(f.manager.run("lead")?.status).toBe("paused");
+    );
   });
 
   // The owner's design, step 8: when everything matches, the sub-agents are cleared. Once, when the run turns finished.

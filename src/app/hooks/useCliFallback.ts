@@ -38,7 +38,9 @@ import {
 import { rateLimitsForModel, type ProviderRateLimits } from "../../features/providers/model/rateLimits";
 import { getCachedRateLimits } from "../../features/providers/model/rateLimitsCache";
 import { useApiCredits } from "../../features/providers/model/incordCredits";
-import { CONTINUE_PROMPT } from "../../features/sessions/model/inFlight";
+import { CONTINUE_PROMPT, wasTurnInterrupted } from "../../features/sessions/model/inFlight";
+import { ownerStopped } from "../../features/sessions/model/heartbeat";
+import { availableAutoLaunchSlots, refreshSubagentLimit } from "../../features/settings/model/subagentLimit";
 import { modelsFor, preferredModelSettings, resolveModel } from "../../features/sessions/model/models";
 import type { HarnessId, Session } from "../../features/sessions/model/session";
 import { withUsageLimitAccount } from "../../features/sessions/model/usageLimit";
@@ -71,9 +73,43 @@ export type CliFallbackInput = {
 
 /** How long a session's chain of moves is one chain: past it a new failure starts again from the agent it is on. */
 const CHAIN_MS = 10 * 60_000;
+/** Hard ceiling on automated fallback hops per session within one chain window, preventing runaway model cycling. */
+const MAX_FALLBACK_HOPS = 6;
+
+const NEAR_LIMIT_PROMPT_RE = /has about \d+% of its usage limit left, so this session moves to the next model after this turn/i;
+
+function hasRealUserTurn(session: Pick<Session, "blocks">): boolean {
+  return session.blocks.some((block) => block.role === "user" && !block.draft);
+}
+
+function lastUserBlock(session: Pick<Session, "blocks">): Session["blocks"][number] | undefined {
+  for (let i = session.blocks.length - 1; i >= 0; i -= 1) {
+    const block = session.blocks[i];
+    if (block && block.role === "user" && !block.draft) return block;
+  }
+  return undefined;
+}
+
+/**
+ * True when a session was restored from an earlier Watchman run and has not run a turn since this
+ * window mounted: booting Watchman must never auto-launch fallback or near-limit handoffs on old
+ * idle tabs across projects.
+ */
+function isStaleRestoredSession(
+  session: Pick<Session, "id" | "blocks">,
+  mountedAt: number,
+  activeSinceMount: ReadonlySet<string>,
+): boolean {
+  if (activeSinceMount.has(session.id)) return false;
+  const lastUser = lastUserBlock(session);
+  if (!lastUser) return false;
+  const at = lastUser.startedAt ?? lastUser.sentAt;
+  return typeof at === "number" && at < mountedAt;
+}
 
 type FallbackChain = {
   at: number;
+  hops: number;
   agents: Set<HarnessId>;
   tried: Set<string>;
   triedAccounts: Set<string>;
@@ -343,8 +379,19 @@ function edgeOfLimitFor(
   handoffAsked: Map<string, number>,
   onSubmit: CliFallbackInput["onSubmit"],
   now = Date.now(),
+  onHandoffSubmitted?: () => void,
 ): { id: string; failure: FallbackFailure } | null {
-  if (session.busy || session.worktreeRemoved) return null;
+  if (
+    session.busy ||
+    session.worktreeRemoved ||
+    session.inboxAsk ||
+    ownerStopped(session.id) ||
+    wasTurnInterrupted(session) ||
+    !session.providerSessionId ||
+    !hasRealUserTurn(session)
+  ) {
+    return null;
+  }
   const apiRoute = session.harness === "incode" && session.model.includes("::") ? (session.model.split("::")[0] ?? "") : "";
   const apiDepleted = apiRoute !== "" && isApiRouteDepleted(apiRoute);
   const accountId = effectiveAccountId(session);
@@ -356,7 +403,12 @@ function edgeOfLimitFor(
     return null;
   }
   if (asked === undefined) {
+    const lastUser = lastUserBlock(session);
+    if (lastUser && NEAR_LIMIT_PROMPT_RE.test(lastUser.text)) {
+      return null;
+    }
     handoffAsked.set(key, session.blocks.length);
+    onHandoffSubmitted?.();
     onSubmit(session.id, nearLimitPrompt(session.harness, headroom ?? 0), [], { origin: "automated:near_limit_handoff" });
     return null;
   }
@@ -380,14 +432,44 @@ export function useCliFallback(input: CliFallbackInput): void {
   const handled = useRef(new Set<string>());
   const chains = useRef(new Map<string, FallbackChain>());
   const handoffAsked = useRef(new Map<string, number>());
+  const activeSinceMount = useRef(new Set<string>());
+  const mountedAt = useRef(Date.now());
   const usage = useSyncExternalStore(subscribeRateLimits, getAllRateLimits);
   const apiCredits = useApiCredits();
   useEffect(() => {
-    const standing = getSharedStanding();
+    void refreshSubagentLimit();
+  }, []);
+  useEffect(() => {
     for (const session of sessions) {
+      if (session.busy) activeSinceMount.current.add(session.id);
+    }
+    const standing = getSharedStanding();
+    let slots = availableAutoLaunchSlots(sessionsRef.current);
+    for (const session of sessions) {
+      if (
+        session.busy ||
+        session.worktreeRemoved ||
+        session.inboxAsk ||
+        ownerStopped(session.id) ||
+        wasTurnInterrupted(session)
+      ) {
+        continue;
+      }
+      if (isStaleRestoredSession(session, mountedAt.current, activeSinceMount.current)) {
+        const preExisting = endedOn(session);
+        if (preExisting) handled.current.add(`${session.id}:${preExisting.id}`);
+        continue;
+      }
+      if (slots <= 0) break;
       const now = Date.now();
-      const ended = endedOn(session) ?? edgeOfLimitFor(session, handoffAsked.current, onSubmit, now);
-      if (!ended) continue;
+      let handoffSent = false;
+      const ended =
+        endedOn(session) ??
+        edgeOfLimitFor(session, handoffAsked.current, onSubmit, now, () => {
+          handoffSent = true;
+          slots -= 1;
+        });
+      if (handoffSent || !ended) continue;
       const key = `${session.id}:${ended.id}`;
       if (handled.current.has(key)) continue;
       handled.current.add(key);
@@ -397,10 +479,14 @@ export function useCliFallback(input: CliFallbackInput): void {
           ? held
           : {
               at: now,
+              hops: 0,
               agents: new Set<HarnessId>(),
               tried: new Set<string>(),
               triedAccounts: new Set<string>(),
             };
+      if (chain.hops >= MAX_FALLBACK_HOPS) {
+        continue;
+      }
       const currentAcct = effectiveAccountId(session);
       if (supportsProviderAccounts(session.harness)) {
         chain.triedAccounts.add(`${session.harness}:${currentAcct}`);
@@ -423,6 +509,8 @@ export function useCliFallback(input: CliFallbackInput): void {
         )
       ) {
         chain.at = now;
+        chain.hops += 1;
+        slots -= 1;
         chains.current.set(session.id, chain);
         continue;
       }
@@ -506,6 +594,7 @@ export function useCliFallback(input: CliFallbackInput): void {
       chain.tried.add(`${step.harness}:${step.model ?? ""}`);
       chain.tried.add(`${step.harness}:${model.id}`);
       chain.at = now;
+      chain.hops += 1;
       chains.current.set(session.id, chain);
       const settings = preferredModelSettings(model, session.modelSettings);
       const prompt = fallbackPrompt(session);
@@ -551,6 +640,7 @@ export function useCliFallback(input: CliFallbackInput): void {
           },
         });
       }
+      slots -= 1;
       onSubmit(session.id, prompt, [], { origin: "automated:cli_fallback" });
     }
   }, [sessions, usage, apiCredits]);

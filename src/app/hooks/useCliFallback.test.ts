@@ -27,6 +27,10 @@ import {
 } from "../../features/providers/model/cliFallback";
 import { setHarnessModels } from "../../features/sessions/model/models";
 import { setHarnessAvailability } from "../../integrations/harness/core/availabilityState";
+import { markTurnInterrupted } from "../../features/sessions/model/inFlight";
+import { noteOwnerSpoke, noteOwnerStop } from "../../features/sessions/model/heartbeat";
+import { setCachedSubagentLimitForTest } from "../../features/settings/model/subagentLimit";
+import { nearLimitPrompt } from "../../features/providers/model/cliFallback";
 import {
   bestAccountIdForHarness,
   endedOn,
@@ -635,5 +639,102 @@ describe("useCliFallback same-company A -> B -> C and cross-provider fallback", 
     expect(harness.current().providerAccountId).toBe("acct-b");
     expect(harness.submitted).toHaveLength(2);
     expect(harness.submitted[1]?.origin).toBe("automated:near_limit_handoff");
+  });
+
+  it("never triggers near-limit handoff on blank, stale restored, interrupted, or owner-stopped tabs, and caps launches at subagentLimit", () => {
+    setCachedSubagentLimitForTest(2);
+    setCachedRateLimits("antigravity", DEFAULT_PROVIDER_ACCOUNT_ID, agyGroupLimits(99, 99));
+    setCachedRateLimits("claude", DEFAULT_PROVIDER_ACCOUNT_ID, limitsAt("claude", 95));
+
+    const blankTab = session({
+      harness: "antigravity",
+      model: "antigravity:gemini-3.8-flash",
+      providerSessionId: undefined,
+      blocks: [],
+    });
+    const staleTab = session({
+      harness: "antigravity",
+      model: "antigravity:gemini-3.8-flash",
+      providerSessionId: "old-ps",
+      blocks: [
+        block("user", "old request from yesterday", { startedAt: Date.now() - 60_000 }),
+        block("assistant", "done"),
+      ],
+    });
+    const interruptedTab = markTurnInterrupted(
+      session({
+        harness: "antigravity",
+        model: "antigravity:gemini-3.8-flash",
+        providerSessionId: "int-ps",
+        blocks: [block("user", "active work"), block("assistant", "halfway")],
+      }),
+    );
+    const alreadyHandedOff = session({
+      harness: "antigravity",
+      model: "antigravity:gemini-3.8-flash",
+      providerSessionId: "ho-ps",
+      blocks: [block("user", nearLimitPrompt("antigravity", 1)), block("assistant", "saved")],
+    });
+    const stoppedTab = session({
+      harness: "claude",
+      model: "claude:opus",
+      providerSessionId: "stop-ps",
+      blocks: [block("user", "stop me"), block("assistant", "working")],
+    });
+    noteOwnerStop(stoppedTab.id);
+
+    // Three eligible active sessions — concurrency limit is 2, so at most 2 may be submitted.
+    const active1 = session({
+      harness: "claude",
+      model: "claude:opus",
+      providerSessionId: "ps-1",
+      blocks: [block("user", "task 1"), block("assistant", "step 1")],
+    });
+    const active2 = session({
+      harness: "claude",
+      model: "claude:opus",
+      providerSessionId: "ps-2",
+      blocks: [block("user", "task 2"), block("assistant", "step 1")],
+    });
+    const active3 = session({
+      harness: "claude",
+      model: "claude:opus",
+      providerSessionId: "ps-3",
+      blocks: [block("user", "task 3"), block("assistant", "step 1")],
+    });
+
+    const submitted: Array<{ sessionId: string; text: string; origin?: string }> = [];
+    const initial = [
+      blankTab,
+      staleTab,
+      interruptedTab,
+      alreadyHandedOff,
+      stoppedTab,
+      active1,
+      active2,
+      active3,
+    ];
+    function MultiHarness() {
+      const [sessions, setSessions] = useState<Session[]>(initial);
+      const sessionsRef = useRef(sessions);
+      sessionsRef.current = sessions;
+      useCliFallback({
+        sessions,
+        sessionsRef,
+        setSessions,
+        enqueueHarnessEvent: () => {},
+        flushHarnessEvents: () => {},
+        onSubmit: (sessionId, text, _attachments, options) => {
+          submitted.push({ sessionId, text, origin: options?.origin });
+        },
+      });
+      return null;
+    }
+
+    act(() => root.render(createElement(MultiHarness)));
+    noteOwnerSpoke(stoppedTab.id);
+
+    expect(submitted.map((entry) => entry.sessionId)).toEqual([active1.id, active2.id]);
+    expect(submitted.every((entry) => entry.origin === "automated:near_limit_handoff")).toBe(true);
   });
 });
