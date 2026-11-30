@@ -3,7 +3,10 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { engineKnowsFolder } from "../../projects/model/engineProjects";
+import { engineKnowsFolder, registerEngineProject } from "../../projects/model/engineProjects";
+import { ensureOnce } from "../../projects/model/projectRepository";
+import { looksLikeProject } from "../../projects/model/recents";
+import { folderKind } from "../../projects/model/startNotice";
 import type { HarnessId } from "../../sessions/model/session";
 import type {
   Difficulty,
@@ -29,7 +32,17 @@ import { logOrchestration, proposalLine } from "./orchLog";
  * The engine plans for `cwd`, or this says why not, as the card's error: a folder in no project has no memory and no
  * orchestration (the owner, 2026-11-18: a session needs its project's folder).
  */
-export async function requireEnginePlanning(cwd: string, knows = engineKnowsFolder): Promise<void> {
+export async function requireEnginePlanning(
+  cwd: string,
+  knows = engineKnowsFolder,
+  register: (folder: string) => Promise<unknown> = registerEngineProject,
+  ensureRepo: (folder: string) => Promise<unknown> = async (folder) => {
+    const kind = await folderKind(folder);
+    if (kind?.kind === "existing") {
+      await ensureOnce(folder).catch(() => undefined);
+    }
+  },
+): Promise<void> {
   let known: boolean;
   try {
     known = await knows(cwd);
@@ -37,6 +50,15 @@ export async function requireEnginePlanning(cwd: string, knows = engineKnowsFold
     throw new Error(
       `The memory engine could not be reached to plan this (${reason instanceof Error ? reason.message : String(reason)}). Start it and try again.`,
     );
+  }
+  if (!known && knows === engineKnowsFolder && looksLikeProject(cwd)) {
+    try {
+      await register(cwd);
+      await ensureRepo(cwd);
+      known = await knows(cwd);
+    } catch {
+      // Fall through to the explicit message below if registration is refused (e.g. Desktop/Downloads).
+    }
   }
   if (!known)
     throw new Error(
@@ -168,7 +190,11 @@ export async function openEngineProposal(
 }
 
 /** The engine's card, as Watchman's. */
-export function proposalFromEngine(draft: OrchestrationProposal, card: EngineProposal): OrchestrationProposal {
+export function proposalFromEngine(
+  draft: OrchestrationProposal,
+  card: EngineProposal,
+  rawResponse?: string,
+): OrchestrationProposal {
   if (card.status === "ready")
     return {
       ...draft,
@@ -185,7 +211,7 @@ export function proposalFromEngine(draft: OrchestrationProposal, card: EnginePro
   return {
     ...draft,
     status: "invalid",
-    response: undefined,
+    response: rawResponse?.trim() || card.response_tail || undefined,
     error:
       card.error ??
       (card.status === "planning"
@@ -207,21 +233,25 @@ export async function completeEngineProposal(
 ): Promise<OrchestrationProposal> {
   const link = draft.engine;
   if (!link) throw new Error("This proposal wasn't planned by the memory engine");
+  let finalText = response;
   let answer = await engine.respond(link.proposalId, { cwd: link.project, can_repair: canRepair(), text: response });
   if (answer.repair_prompt) {
-    answer = canRepair()
-      ? await engine.respond(link.proposalId, {
-          cwd: link.project,
-          can_repair: false,
-          text: await repair(answer.repair_prompt),
-        })
-      : await engine.respond(link.proposalId, {
-          cwd: link.project,
-          can_repair: false,
-          error: "The repair turn was cancelled.",
-        });
+    if (canRepair()) {
+      finalText = await repair(answer.repair_prompt);
+      answer = await engine.respond(link.proposalId, {
+        cwd: link.project,
+        can_repair: false,
+        text: finalText,
+      });
+    } else {
+      answer = await engine.respond(link.proposalId, {
+        cwd: link.project,
+        can_repair: false,
+        error: "The repair turn was cancelled.",
+      });
+    }
   }
-  return proposalFromEngine(draft, answer.proposal);
+  return proposalFromEngine(draft, answer.proposal, finalText);
 }
 
 /** A planning turn that failed: the engine's card ends with that error, not waiting forever. */

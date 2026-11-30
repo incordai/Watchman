@@ -273,11 +273,12 @@ export function expiryAction(
   now: number,
   done: ReadonlySet<string>,
   setting: "handoff" | "compact" | "off",
+  isOrchestrationLead: (sessionId: string) => boolean = () => false,
 ): { spell: string; action: "clear" | "compact" } | null {
   if (setting === "off") return null;
   const spell = compactDue(session, now, done);
   if (spell == null) return null;
-  const stays = !!(session.orchestrationLeadId || session.inboxAsk);
+  const stays = !!(session.orchestrationLeadId || session.inboxAsk || isOrchestrationLead(session.id));
   return { spell, action: setting === "handoff" && !stays ? "clear" : "compact" };
 }
 
@@ -286,7 +287,7 @@ export function expiryAction(
  * off and clear now (`onClearAtExpiry`) and which to compact
  * (`onCompactContext`). Each is marked in `done`, so an idle spell is acted on
  * once. A clear needs an agent that can write the handoff (`isLive`); one that
- * cannot is compacted instead. Pulled out of App.tsx so the timer's own
+ * cannot is compacted instead (when `canCompact` holds). Pulled out of App.tsx so the timer's own
  * decision is tested (the owner, 2026-10-25: it was never seen to clear).
  */
 export function expirySweep(
@@ -295,13 +296,19 @@ export function expirySweep(
   done: Set<string>,
   setting: "handoff" | "compact" | "off",
   isLive: (harness: Session["harness"]) => boolean,
+  canCompact: (harness: Session["harness"]) => boolean = () => true,
+  isOrchestrationLead: (sessionId: string) => boolean = () => false,
 ): { clear: string[]; compact: string[] } {
   const out = { clear: [] as string[], compact: [] as string[] };
   for (const session of sessions) {
-    const due = expiryAction(session, now, done, setting);
+    const due = expiryAction(session, now, done, setting, isOrchestrationLead);
     if (due == null) continue;
     done.add(due.spell);
-    (due.action === "clear" && isLive(session.harness) ? out.clear : out.compact).push(session.id);
+    if (due.action === "clear" && isLive(session.harness)) {
+      out.clear.push(session.id);
+    } else if (canCompact(session.harness)) {
+      out.compact.push(session.id);
+    }
   }
   return out;
 }
@@ -321,6 +328,7 @@ export function expiryPlan(
   /** Can this agent write the handoff (`registry.ts` isLiveHarness)? Else it is compacted, as `expirySweep` does. */
   live: boolean,
   clock: (at: number) => string = (at) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+  isOrchestrationLead: (sessionId: string) => boolean = () => false,
 ): string | null {
   const times = cacheTimes(session);
   if (!times || now >= times.lastUsedAt + times.ttlMs) return null;
@@ -329,7 +337,7 @@ export function expiryPlan(
   if ((session.context?.used ?? 0) < LARGE_CONTEXT_TOKENS) {
     return `Left as is: under ${Math.round(LARGE_CONTEXT_TOKENS / 1000)}k tokens of context`;
   }
-  const stays = !!(session.orchestrationLeadId || session.inboxAsk);
+  const stays = !!(session.orchestrationLeadId || session.inboxAsk || isOrchestrationLead(session.id));
   const verb = setting === "handoff" && !stays && live ? "Hands off and clears" : "Compacts";
   return `${verb} at ${clock(times.lastUsedAt + times.ttlMs - COMPACT_BEFORE_MS)} if still idle`;
 }
@@ -365,6 +373,7 @@ export function restartsCold(
   session: Session,
   now: number,
   sent: object = {},
+  isOrchestrationLead: (sessionId: string) => boolean = () => false,
 ): { idleMinutes: number; tokens: number } | null {
   // Only a message the owner typed in the composer (`Composer.tsx` submit):
   // it carries nothing but its turn mode and Research. Any other submit option
@@ -381,7 +390,7 @@ export function restartsCold(
     ([key, value]) =>
       OWNER_TYPED_OPTIONS.has(key) || value === undefined || value === false || (key === "origin" && fromComposer),
   );
-  if (!typed || session.orchestrationLeadId) return null;
+  if (!typed || session.orchestrationLeadId || isOrchestrationLead(session.id)) return null;
   return coldSend(session, now);
 }
 
@@ -591,6 +600,7 @@ export function guardTick(
   setting: "handoff" | "compact" | "off",
   isLive: (harness: Session["harness"]) => boolean,
   canCompact: (harness: Session["harness"]) => boolean,
+  isOrchestrationLead: (sessionId: string) => boolean = () => false,
 ): GuardStep[] {
   const tokensOf = (id: string) => sessions.find((s) => s.id === id)?.context?.used ?? 0;
   const steps: GuardStep[] = [];
@@ -614,7 +624,7 @@ export function guardTick(
     const step = left(session);
     if (step) steps.push(step);
   }
-  const due = expirySweep(sessions, now, done, setting, isLive);
+  const due = expirySweep(sessions, now, done, setting, isLive, canCompact, isOrchestrationLead);
   for (const id of due.clear) {
     steps.push({ id, action: "clear", tokens: tokensOf(id), reason: "the cache is about to expire: handoff saved, context cleared", trigger: "expiry" });
   }

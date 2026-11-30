@@ -29,6 +29,12 @@ export class OrchestratorRouter {
   run(id: string): OrchestrationRun | undefined {
     return this.engine.run(id);
   }
+  activeRun(id: string): OrchestrationRun | undefined {
+    return this.engine.activeRun(id);
+  }
+  pausedInCheckout(checkoutCwd: string): OrchestrationRun | undefined {
+    return this.engine.pausedInCheckout(checkoutCwd);
+  }
   forSession(id: string): OrchestrationRun | undefined {
     return this.engine.forSession(id);
   }
@@ -44,10 +50,9 @@ export class OrchestratorRouter {
   async recoverUnfinished() {
     await this.engine.recoverUnfinished();
   }
-  /** Resume a paused run (the sidebar's Resume or `orchestration.propose`). */
-  resume(leadId: string, maxWorkers: number) {
-    if (!this.engine.run(leadId)) return Promise.reject(new Error("This session has no orchestration run to resume."));
-    return this.engine.resume(leadId, maxWorkers);
+  /** Resume a paused run (the sidebar's Resume, `orchestration.propose`, or lead handover). */
+  resume(leadId: string, maxWorkers: number, options?: { allowCurrentTurn?: boolean }) {
+    return this.engine.resume(leadId, maxWorkers, options);
   }
   /** Resume a paused run (the sidebar's Resume). */
   start(leadId: string, maxWorkers: number) {
@@ -58,8 +63,8 @@ export class OrchestratorRouter {
       return Promise.reject(new Error("This card was not planned by the memory engine. Plan it again to start it."));
     return this.engine.startApproved(leadId, proposal);
   }
-  submissionError(id: string, managed = false): string | null {
-    return this.engine.submissionError(id, managed);
+  submissionError(id: string, managed = false, requestedIntent?: string): string | null {
+    return this.engine.submissionError(id, managed, requestedIntent);
   }
   prompt(id: string, prompt: string): string {
     return this.engine.prompt(id, prompt);

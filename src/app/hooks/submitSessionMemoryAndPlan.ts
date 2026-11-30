@@ -34,17 +34,73 @@ import {
   announceStart,
   folderKind,
 } from "../../features/projects/model/startNotice";
+import { registerEngineProject } from "../../features/projects/model/engineProjects";
+import { roadmapStatus } from "../../features/projects/model/roadmapFlow";
 import type {
   LiveTurnExecutionContext,
   TurnRunState,
 } from "./submitSessionTypes";
 
+function dropDraftProposalCard(ctx: LiveTurnExecutionContext, state: TurnRunState) {
+  const pid = state.proposalId;
+  state.proposalDraft = undefined;
+  state.proposalId = undefined;
+  if (!pid) return;
+  ctx.input.setSessions((prev) =>
+    prev.map((s) =>
+      s.id === ctx.v.sessionId
+        ? { ...s, blocks: s.blocks.filter((b) => b.id !== pid) }
+        : s,
+    ),
+  );
+}
+
+async function tryAdoptOrResumePausedRun(
+  ctx: LiveTurnExecutionContext,
+  state: TurnRunState,
+): Promise<boolean> {
+  const { v, input } = ctx;
+  const paused =
+    orchestrator.run(v.sessionId)?.status === "paused"
+      ? orchestrator.run(v.sessionId)
+      : state.proposalDraft
+        ? orchestrator.pausedInCheckout(state.workCwd)
+        : undefined;
+  if (!paused) return false;
+  dropDraftProposalCard(ctx, state);
+  try {
+    await orchestrator.resume(v.sessionId, paused.maxWorkers, { allowCurrentTurn: true });
+    return true;
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    input.enqueueHarnessEvent(v.sessionId, {
+      type: "status",
+      text: `Could not auto-resume the paused orchestration run (${detail}); continuing turn on the lead.`,
+    });
+    input.flushHarnessEvents();
+    return true;
+  }
+}
+
 async function openEnginePlanForTurn(
   ctx: LiveTurnExecutionContext,
   state: TurnRunState,
   prompt: string,
-): Promise<string | null> {
+): Promise<{ kind: "planned"; prompt: string } | { kind: "interactive_setup" } | null> {
   const { v, input, gen } = ctx;
+  if (!v.stage) {
+    const kind = await folderKind(state.workCwd);
+    if (input.turnGen.current.get(v.sessionId) !== gen) return null;
+    if (kind?.kind === "new") {
+      await registerEngineProject(v.current.cwd).catch(() => undefined);
+      const view = await roadmapStatus(state.workCwd);
+      if (input.turnGen.current.get(v.sessionId) !== gen) return null;
+      if (!view?.setupDone || view.milestones.length === 0) {
+        dropDraftProposalCard(ctx, state);
+        return { kind: "interactive_setup" };
+      }
+    }
+  }
   await requireEnginePlanning(v.current.cwd);
   if (input.turnGen.current.get(v.sessionId) !== gen || !state.proposalDraft) return null;
   const opened = await openEngineProposal(state.proposalDraft, prompt);
@@ -57,7 +113,7 @@ async function openEnginePlanForTurn(
     });
     input.flushHarnessEvents();
   }
-  return opened.prompt;
+  return { kind: "planned", prompt: opened.prompt };
 }
 
 async function loadProjectMemoryForPlanTurn(
@@ -124,14 +180,18 @@ export async function preparePromptAndPlanMemory(
       console.error("Could not save the approved plan to memory", error),
     );
   }
+  await tryAdoptOrResumePausedRun(ctx, state);
   const planTurn = !state.proposalDraft && v.intent === "plan" && !v.rawCommand;
   if (state.proposalDraft) {
-    const enginePlanPrompt = await openEnginePlanForTurn(ctx, state, prompt);
-    if (enginePlanPrompt === null) return null;
+    const enginePlan = await openEnginePlanForTurn(ctx, state, prompt);
+    if (enginePlan === null) return null;
+    if (enginePlan.kind === "interactive_setup") {
+      return { prepared, prompt, turnPrompt: prompt, planTurn: false };
+    }
     const researchNote = v.options?.orchestrationResearch
       ? researchMoreNote(v.options.orchestrationResearch)
       : "";
-    const turnPrompt = [enginePlanPrompt, researchNote].filter(Boolean).join("\n\n");
+    const turnPrompt = [enginePlan.prompt, researchNote].filter(Boolean).join("\n\n");
     return { prepared, prompt, turnPrompt, planTurn };
   }
   if (planTurn) {
@@ -201,7 +261,7 @@ async function primeRegularSessionMemory(
 function shouldPrimeRegularMemory(ctx: LiveTurnExecutionContext): boolean {
   const { v, input } = ctx;
   if (v.rawCommand || v.current.inboxAsk || v.operatorMatched) return false;
-  if (v.current.orchestrationLeadId || orchestrator.run(v.sessionId)) return false;
+  if (v.current.orchestrationLeadId || orchestrator.activeRun(v.sessionId)) return false;
   return input.memoryPrimed.current.needs(v.sessionId, v.current.harness);
 }
 

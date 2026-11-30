@@ -187,6 +187,7 @@ export type EngineProposal = {
   /** The engine's own task shape: read with `engineProposal.ts` `taskFromEngine`. */
   tasks?: unknown[];
   error?: string | null;
+  response_tail?: string | null;
   /** The settings the card was planned with: the catalog the engine rated, and the bars (`engineProposal.ts`). */
   settings?: EngineRatedSettings;
   /** The scores and prices that changed since the last plan, one line each. */

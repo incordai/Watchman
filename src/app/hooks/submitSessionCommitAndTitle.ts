@@ -31,6 +31,7 @@ import { resolveLinkedWorkItem } from "../../features/sessions/model/sessionWork
 import { dequeueQueuedMessage } from "../../features/sessions/model/messageQueue";
 import { displayAttachments } from "../../features/sessions/model/attachments";
 import { SECOND_OPINION_TITLE } from "../../features/sessions/model/secondOpinion";
+import { looksLikeProject } from "../../features/projects/model/recents";
 import type { OrchestrationProposal } from "../../features/orchestration/model/orchestrationPlan";
 import {
   userTurnCards,
@@ -68,7 +69,7 @@ function buildTurnBlockMetadata(
 
 export function prepareTurnDisplayAndProposal(v: ValidatedSubmitTurn) {
   const trimmedCwd = v.current.cwd.trim();
-  const noProjectFolder = !trimmedCwd || trimmedCwd === "~";
+  const noProjectFolder = !trimmedCwd || !looksLikeProject(trimmedCwd);
   const proposalId =
     v.intent === "orchestrate" && !noProjectFolder ? crypto.randomUUID() : undefined;
   const proposalDraft: OrchestrationProposal | undefined = proposalId

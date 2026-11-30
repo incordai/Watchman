@@ -45,7 +45,7 @@ function isStandardAgentTurn(ctx: LiveTurnExecutionContext, state: TurnRunState)
       !state.proposalDraft &&
       !v.current.inboxAsk &&
       !v.current.orchestrationLeadId &&
-      !orchestrator.run(v.sessionId),
+      !orchestrator.activeRun(v.sessionId),
   );
 }
 

@@ -619,4 +619,14 @@ describe("the guard's statements and log", () => {
     expect(coldCompactDue(session(HOUR, 1_000, { id: "tiny", cacheUsedAt: 0 }), back, "handoff", true, new Set())).toBeNull();
     expect(coldCompactDue(idleBig(), 10 * MIN, "handoff", true, new Set())).toBeNull();
   });
+
+  it("never clears or cold-restarts an active/paused orchestration lead, and skips compact when unsupported", () => {
+    const lead = idleBig({ id: "lead-1" });
+    const isLead = (id: string) => id === "lead-1";
+    expect(restartsCold(lead, 90 * MIN, { origin: "owner", intent: "orchestrate", modeDefault: true }, isLead)).toBeNull();
+    const stepsWithCompact = guardTick([lead], DUE_AT, new Set(), "handoff", live, () => true, isLead);
+    expect(stepsWithCompact.map((s) => s.action)).toEqual(["compact"]);
+    const stepsWithoutCompact = guardTick([lead], DUE_AT, new Set(), "handoff", live, () => false, isLead);
+    expect(stepsWithoutCompact).toEqual([]);
+  });
 });

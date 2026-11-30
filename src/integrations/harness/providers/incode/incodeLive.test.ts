@@ -10,7 +10,8 @@ const spawns: { id: string; args: string[]; cwd: string }[] = [];
 const killed: string[] = [];
 let onLine: ((line: string) => void) | undefined;
 
-vi.mock("../../core/child", () => ({
+vi.mock("../../core/child", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../core/child")>()),
   resolveIncodeBinary: async () => ({ path: "/fake/incode" }),
   spawnChild: async (id: string, _path: string, args: string[], cwd: string) => {
     spawns.push({ id, args, cwd });

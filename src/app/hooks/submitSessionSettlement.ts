@@ -87,14 +87,30 @@ function finalizeProposalOrPlan(
   providerFailed: boolean,
 ): Session {
   if (state.proposalDraft && state.proposalId) {
+    const rawText = (state.nativeProposalText || state.proposalText).trim();
     const resolvedProposal =
       state.completedProposal && !providerFailed && state.buildSucceeded
         ? state.completedProposal
         : failedProposal(
             state.proposalDraft,
             state.controlOutcome.error ?? "The lead could not finish planning.",
-            state.nativeProposalText || state.proposalText,
+            rawText,
           );
+    // If the planner asked a question (`AskUserQuestion` or prose ending in `?`) without emitting a plan card,
+    // surface the assistant's reply directly in the thread so the owner can answer it naturally.
+    const askedInsteadOfPlan =
+      !providerFailed &&
+      resolvedProposal.status === "invalid" &&
+      !rawText.includes("<watchman_orchestration_plan>") &&
+      (sessionNeedsInput(stopped) || /[?？]\s*$/.test(rawText));
+    if (askedInsteadOfPlan && rawText) {
+      return {
+        ...stopped,
+        blocks: stopped.blocks.map((b) =>
+          b.id === state.proposalId ? { id: b.id, role: "assistant", text: rawText } : b,
+        ),
+      };
+    }
     return withOrchestrationProposal(stopped, state.proposalId, resolvedProposal);
   }
   if (ctx.v.intent === "plan" && !state.nativePlanSeen && !providerFailed) {
@@ -131,7 +147,7 @@ function maybeContinueRoadmapAndSaveMemory(
   workOk: boolean,
 ) {
   const { v } = ctx;
-  const inOrch = Boolean(finished.orchestrationLeadId || orchestrator.run(v.sessionId));
+  const inOrch = Boolean(finished.orchestrationLeadId || orchestrator.activeRun(v.sessionId));
   const canContinueRoadmap =
     !waitsOnOwner &&
     workOk &&
@@ -143,7 +159,7 @@ function maybeContinueRoadmapAndSaveMemory(
   if (canContinueRoadmap) {
     void continueRoadmap(finished, sessionWorkCwd(finished), lastAssistantTextInTurn(finished));
   }
-  if (workOk && !orchestrator.run(v.sessionId)) {
+  if (workOk && !orchestrator.activeRun(v.sessionId)) {
     void saveSessionTurn(finished).catch((error: unknown) =>
       console.error("Could not save the turn to memory", error),
     );

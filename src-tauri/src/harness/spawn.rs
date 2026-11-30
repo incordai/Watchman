@@ -225,10 +225,12 @@ fn configure_spawn_command(
         prefer_git_bash(cmd);
     }
     if command_basename(&req.command) == "incode" {
+        let pool = !crate::control::has_control_grant(app, &req.session_id)
+            && crate::sandbox_pool::sandbox_pool_available();
         apply_incode_host_env(
             cmd,
             crate::web_reader::reader_path(app).as_deref(),
-            crate::sandbox_pool::sandbox_pool_available(),
+            pool,
         );
     }
     apply_provider_account(app, cmd, req.account.as_ref())?;

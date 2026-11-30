@@ -5,6 +5,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type { HarnessEvent } from "../../../integrations/harness/core/types";
+import { syncIncodeSessionEnv } from "../../../integrations/harness/providers/incode/incode";
 import { pendingApprovalForSession } from "../../notifications/model/approvalToast";
 import { fetchEngineProjectFolders } from "../../projects/model/engineProjects";
 import { loadIncodeTokenLimits } from "../../settings/model/incodeTokenLimits";
@@ -68,7 +69,7 @@ export type EngineStore = {
   load(id: string): Promise<OrchestrationRun | null>;
   unfinished(): Promise<string[]>;
   /** Grants the lead its control CLI; returns the CLI's path. */
-  enable(leadId: string, cwd: string): Promise<string>;
+  enable(leadId: string, cwd: string, replaceSessionId?: string): Promise<string>;
   disable(leadId: string): Promise<void>;
   saveToken(runId: string, token: string): Promise<void>;
   forgetToken(runId: string): Promise<void>;
@@ -85,8 +86,22 @@ const storage: EngineStore = {
     return raw ? normalizeOrchestrationRun(JSON.parse(raw) as OrchestrationRun) : null;
   },
   unfinished: () => invoke<string[]>("control_unfinished"),
-  enable: (sessionId, cwd) => invoke("control_enable", { sessionId, cwd }),
-  disable: (sessionId) => invoke("control_disable", { sessionId }),
+  enable: async (sessionId, cwd, replaceSessionId) => {
+    const cli = await invoke<string>("control_enable", {
+      sessionId,
+      cwd,
+      ...(replaceSessionId ? { replaceSessionId } : {}),
+    });
+    if (replaceSessionId && replaceSessionId !== sessionId) {
+      await syncIncodeSessionEnv(replaceSessionId).catch(() => undefined);
+    }
+    await syncIncodeSessionEnv(sessionId).catch(() => undefined);
+    return cli;
+  },
+  disable: async (sessionId) => {
+    await invoke("control_disable", { sessionId });
+    await syncIncodeSessionEnv(sessionId).catch(() => undefined);
+  },
   saveToken: (runId, token) => invoke("orch_run_token_save", { runId, token }),
   forgetToken: (runId) => invoke("orch_run_token_forget", { runId }),
   action: (runId, body) => invoke("orch_run_action", { runId, body }),
@@ -314,10 +329,25 @@ export class EngineOrchestrator {
   run(id: string) {
     return this.runs.find((run) => run.leadId === id);
   }
+  activeRun(id: string) {
+    return this.runs.find(
+      (run) => run.leadId === id && (run.status === "active" || run.status === "paused"),
+    );
+  }
+  pausedInCheckout(checkoutCwd: string) {
+    return this.runs.find(
+      (run) => run.status === "paused" && sameCheckout(orchestrationCheckoutCwd(run), checkoutCwd),
+    );
+  }
   forSession(id: string) {
     return this.runs.find(
       (run) => run.leadId === id || run.tasks.some((task) => task.sessionId === id),
     );
+  }
+  private stopLoops(leadId: string) {
+    for (const loop of Object.values(this.loops.get(leadId) ?? {})) loop?.abort.abort();
+    this.loops.delete(leadId);
+    this.refollow.delete(leadId);
   }
   private emit() {
     for (const listener of this.listeners) listener();
@@ -330,15 +360,31 @@ export class EngineOrchestrator {
 
   /** Keep the engine's latest view of a run, here and on disk. */
   private async adopt(view: EngineRunView, link: OrchestrationEngineLink) {
-    const previous = this.run(view.leadSessionId);
+    const previous =
+      this.runs.find((run) => run.engine?.runId === link.runId) ?? this.run(view.leadSessionId);
     const base = previous
       ? { cwd: previous.cwd, workspace: previous.workspace ?? workspaceIdentity(previous.cwd, view.checkout), cli: previous.cli }
       : { cwd: link.project, workspace: workspaceIdentity(link.project, view.checkout), cli: "" };
     const next = mirrorOf(view, link, previous, base, this.workspaces);
+    const reboundFrom = previous && previous.leadId !== next.leadId ? previous : undefined;
+    if (reboundFrom) {
+      this.grantedLeads.delete(reboundFrom.leadId);
+      this.stopLoops(reboundFrom.leadId);
+    }
     this.runs = previous
-      ? this.runs.map((run) => (run.leadId === next.leadId ? next : run))
+      ? [
+          ...this.runs.filter(
+            (run) => run.leadId !== previous.leadId && run.leadId !== next.leadId,
+          ),
+          next,
+        ]
       : [...this.runs, next];
     this.emit();
+    if (reboundFrom) {
+      await this.store
+        .save({ ...reboundFrom, status: "stopped", error: "Transferred to replacement lead session." })
+        .catch(() => undefined);
+    }
     // The run just finished: its workers are cleared (the owner's design, step 8), once.
     if (previous && previous.status !== "finished" && next.status === "finished")
       void this.host?.clearWorkers(next).catch((error: unknown) => console.error("Could not clear the run's workers", error));
@@ -370,7 +416,7 @@ export class EngineOrchestrator {
       lead_checkout_cwd: checkout,
       ...(lead.branch ? { branch: lead.branch } : {}),
       catalog: this.host.choices(),
-      lead_busy: !!lead.busy,
+      lead_busy: extra.lead_busy ?? !!lead.busy,
       busy_sessions: this.host
         .sessions()
         .filter((session) => session.id !== leadId && session.busy)
@@ -444,16 +490,30 @@ export class EngineOrchestrator {
     this.follow(leadId, rev);
   }
 
-  /** Resume a paused engine run (the sidebar's Resume or `watchman control resume`). */
-  async resume(leadId: string, maxWorkers: number) {
-    const run = this.run(leadId);
-    const link = this.link(leadId);
-    if (run?.status !== "paused") throw new Error("Only a paused run can be resumed");
+  /** Resume a paused engine run (the sidebar's Resume, `watchman control resume`, or lead handover). */
+  async resume(leadId: string, maxWorkers: number, options?: { allowCurrentTurn?: boolean }) {
     const lead = this.host?.session(leadId);
     if (!lead) throw new Error("The orchestration lead is unavailable");
-    await this.store.enable(leadId, lead.worktreeCwd ?? lead.cwd);
+    const checkout = lead.worktreeCwd ?? lead.cwd;
+    const run = this.run(leadId) ?? this.pausedInCheckout(checkout);
+    const link = run?.engine;
+    if (!run || !link) throw new Error("This orchestration isn't run by the memory engine");
+    if (run.status !== "paused") throw new Error("Only a paused run can be resumed");
+    const oldLeadId = run.leadId !== leadId ? run.leadId : undefined;
+    if (oldLeadId) {
+      await this.store.enable(leadId, checkout, oldLeadId);
+    } else {
+      await this.store.enable(leadId, checkout);
+    }
     this.grantedLeads.add(leadId);
-    await this.engine.resume(link.runId, this.hostBody(leadId, link.project, { max_workers: maxWorkers }));
+    await this.engine.resume(
+      link.runId,
+      this.hostBody(leadId, link.project, {
+        max_workers: maxWorkers,
+        ...(options?.allowCurrentTurn ? { lead_busy: false } : {}),
+        ...(loadIncodeTokenLimits().maxTokens === 0 ? { unlimited_budget: true } : {}),
+      }),
+    );
     let { run: view, rev } = await this.engine.run(link.runId, link.project);
     if (view.budgetHold && loadIncodeTokenLimits().maxTokens === 0) {
       await this.store
@@ -461,7 +521,7 @@ export class EngineOrchestrator {
           cwd: link.project,
           request_id: `unlimited-budget-${link.runId}-${rev}`,
           action: "budget",
-          input: { continue: true },
+          input: { continue: true, unlimited: true },
         })
         .catch(() => undefined);
       ({ run: view, rev } = await this.engine.run(link.runId, link.project));
@@ -571,11 +631,23 @@ export class EngineOrchestrator {
       return;
     }
     await Promise.all(
-      folders.map((cwd) =>
-        this.engine.runs(cwd).catch((error: unknown) =>
-          console.error("Could not list the orchestration runs of", cwd, error),
-        ),
-      ),
+      folders.map(async (cwd) => {
+        try {
+          const listed = await this.engine.runs(cwd);
+          for (const item of listed?.runs ?? []) {
+            if (item.status !== "active" && item.status !== "paused") continue;
+            if (this.runs.some((r) => r.engine?.runId === item.run_id)) continue;
+            const detail = await this.engine.run(item.run_id, cwd);
+            const leadId = detail.run.leadSessionId;
+            await this.hydrate(leadId);
+            if (!this.runs.some((r) => r.engine?.runId === item.run_id)) {
+              await this.adopt(detail.run, { runId: item.run_id, project: cwd, envelope: "" });
+            }
+          }
+        } catch (error) {
+          console.error("Could not list the orchestration runs of", cwd, error);
+        }
+      }),
     );
   }
 
@@ -804,6 +876,14 @@ export class EngineOrchestrator {
     };
   }
 
+  private async awaitIdleForSubmit(host: OrchestrationHost, leadId: string, sessionId: string) {
+    if (!host.session(sessionId)?.busy) return;
+    const deadline = Date.now() + 15_000;
+    while (host.session(sessionId)?.busy && Date.now() < deadline && this.run(leadId)?.status === "active") {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+  }
+
   private async perform(leadId: string, intent: Intent): Promise<IntentOutcome> {
     const host = this.host;
     if (!host) throw new Error("Watchman isn't ready to run agents yet");
@@ -817,6 +897,7 @@ export class EngineOrchestrator {
       case "submit": {
         const { session_id, text, dispatch_id } = intent.payload;
         const lead = !dispatch_id && session_id === leadId;
+        await this.awaitIdleForSubmit(host, leadId, session_id);
         if (lead) this.leadTurns.set(leadId, "engine");
         host.submit(session_id, text, (outcome) => {
           if (lead) this.leadTurns.delete(leadId);
@@ -1020,10 +1101,11 @@ export class EngineOrchestrator {
     return `${prompt}${run.engine.envelope}`;
   }
 
-  submissionError(id: string, managed = false): string | null {
+  submissionError(id: string, managed = false, requestedIntent?: string): string | null {
     if (managed) return null;
     const session = this.host?.session(id);
     if (!session) return null;
+    const checkout = session.worktreeCwd ?? session.cwd;
     const own = this.forSession(id);
     if (own && own.leadId !== id && (own.status === "active" || own.tasks.some(activeTask)))
       return "This worker is managed by the orchestrator. Send instructions through its lead or stop the run first.";
@@ -1031,15 +1113,24 @@ export class EngineOrchestrator {
       (run) =>
         (run.status === "active" || run.tasks.some(activeTask)) &&
         run.leadId !== id &&
-        sameCheckout(orchestrationCheckoutCwd(run), session.worktreeCwd ?? session.cwd),
+        sameCheckout(orchestrationCheckoutCwd(run), checkout),
     );
     if (other) return "This checkout has an active orchestrator. Stop that run before starting independent work.";
+    const otherPaused = this.runs.find(
+      (run) =>
+        run.status === "paused" &&
+        run.leadId !== id &&
+        sameCheckout(orchestrationCheckoutCwd(run), checkout),
+    );
+    if (otherPaused && requestedIntent === "default") {
+      return "This checkout has a paused orchestration run. Click Resume or Stop run above the composer (or keep Orchestrator on to resume it here).";
+    }
     // A LEAD WHOSE RUN IS PAUSED, STOPPED OR FAILED NEVER BLOCKS THE OWNER (the owner, 2026-11-22: a Codex lead on the Mac had
     // a paused run and the composer refused every message, silently: no `session.submit` was even logged). This line used to
     // say "Resume or stop orchestration before sending the lead another turn" and `useSubmitSession.ts` returned `false`, so
     // the composer restored the draft and said nothing the owner could see. A typed message reaches the lead; the run's state
     // is said in plain words above the composer, with Resume and Stop run (`LeadRunNotice.tsx`).
-    if (own?.status === "active" && !sameCheckout(orchestrationCheckoutCwd(own), session.worktreeCwd ?? session.cwd))
+    if (own?.status === "active" && !sameCheckout(orchestrationCheckoutCwd(own), checkout))
       return "Return the lead to its original project or stop orchestration first.";
     return null;
   }

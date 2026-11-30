@@ -95,7 +95,9 @@ function findAvailableStoredSession(
   options: SubmitOptions | undefined,
   input: SubmitSessionInput,
 ): Session | null {
-  const controlError = orchestrator.submissionError(sessionId, options?.managed);
+  const requestedMode =
+    options?.modeDefault === true ? "orchestrate" : (options?.intent ?? "default");
+  const controlError = orchestrator.submissionError(sessionId, options?.managed, requestedMode);
   if (controlError) {
     input.enqueueHarnessEvent(sessionId, { type: "status", text: controlError });
     input.flushHarnessEvents();
@@ -179,6 +181,9 @@ function resolveSubmitIntentAndLead(
   if (intent !== "orchestrate") return { current, intent };
 
   if (inRun) {
+    if (ownRun?.status === "paused" && ownRun.leadId === sessionId) {
+      return { current, intent: "default" };
+    }
     input.enqueueHarnessEvent(sessionId, {
       type: "status",
       text: "Stop the current orchestration run before preparing another proposal.",
@@ -268,7 +273,7 @@ function buildOperatorAndPromptFields(
     intent !== "default" ||
     Boolean(current.orchestrationLeadId) ||
     Boolean(current.inboxAsk) ||
-    Boolean(orchestrator.run(sessionId));
+    Boolean(orchestrator.activeRun(sessionId));
   if (operatorCommand.matched && forbiddenOperator) {
     input.enqueueHarnessEvent(sessionId, {
       type: "status",

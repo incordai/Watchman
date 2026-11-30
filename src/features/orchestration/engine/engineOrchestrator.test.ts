@@ -632,4 +632,31 @@ describe("the engine's Orchestrator, executed by Watchman", () => {
     expect(errors).toHaveBeenCalledWith("Could not list the memory engine's projects", expect.any(Error));
     errors.mockRestore();
   });
+
+  it("rebinds a paused run onto a replacement lead session on resume and scopes activeRun to live runs", async () => {
+    const f = await started();
+    f.fake.show(runView({ status: "paused", tasks: [taskView({ status: "interrupted" })] }));
+    await vi.waitFor(() => expect(f.manager.run("lead")?.status).toBe("paused"));
+    expect(f.manager.activeRun("lead")?.status).toBe("paused");
+
+    const rotated: Session = { ...newSession("incode", "/repo"), id: "lead-rotated", busy: false };
+    f.sessions.push(rotated);
+    expect(f.manager.pausedInCheckout("/repo")?.leadId).toBe("lead");
+    expect(f.manager.submissionError("lead-rotated", false, "orchestrate")).toBeNull();
+    expect(f.manager.submissionError("lead-rotated", false, "default")).toContain("paused orchestration run");
+
+    f.fake.engine.resume.mockImplementationOnce(async () => {
+      f.fake.show(runView({ status: "active", leadSessionId: "lead-rotated", tasks: [taskView({ status: "running" })] }));
+      return { ok: true };
+    });
+    await f.manager.resume("lead-rotated", 2, { allowCurrentTurn: true });
+    expect(f.store.enable).toHaveBeenCalledWith("lead-rotated", "/repo", "lead");
+    expect(f.manager.run("lead-rotated")?.status).toBe("active");
+    expect(f.manager.run("lead")).toBeUndefined();
+    expect(f.saved.get("lead")?.status).toBe("stopped");
+
+    f.fake.show(runView({ status: "finished", leadSessionId: "lead-rotated", tasks: [taskView({ status: "completed", accepted: true })] }));
+    await vi.waitFor(() => expect(f.manager.run("lead-rotated")?.status).toBe("finished"));
+    expect(f.manager.activeRun("lead-rotated")).toBeUndefined();
+  });
 });

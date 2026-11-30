@@ -23,6 +23,7 @@ import {
 import { isWebClient } from "../../platform/web/mode";
 import { appLog } from "../../shared/appLog";
 import { cacheLog, cacheSavingUsd, guardStatement, guardTick } from "../../features/sessions/model/cacheGuard";
+import { orchestrator } from "../../features/orchestration/model/orchestrator";
 import { canCompactHarnessContext } from "../../integrations/harness/core/registry";
 import { loadCacheExpiryAction } from "../../features/settings/model/settings";
 import type { MemoryPriming } from "../../features/sessions/model/memoryPriming";
@@ -183,7 +184,15 @@ export function useCacheGuard(input: CacheGuardInput): (sessionId: string) => vo
     const timer = window.setInterval(() => {
       // The decisions are `guardTick`'s (the hand-off and clear, the compaction before expiry, the smart
       // compaction, and the sessions left alone), tested there; this logs each and carries it out.
-      for (const step of guardTick(sessionsRef.current, Date.now(), done, loadCacheExpiryAction(), isLiveHarness, canCompactHarnessContext)) {
+      for (const step of guardTick(
+        sessionsRef.current,
+        Date.now(),
+        done,
+        loadCacheExpiryAction(),
+        isLiveHarness,
+        canCompactHarnessContext,
+        (id) => Boolean(orchestrator.activeRun(id)),
+      )) {
         const line = cacheLog(step);
         appLog(line.event, line.detail);
         if (step.action === "left") continue;

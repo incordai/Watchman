@@ -20,7 +20,8 @@ export function effortOf(settings: Record<string, string> | undefined): string {
 
 type Model = { harness: string; model: string; settings?: Record<string, string> };
 
-const who = (m: Model) => `${m.harness}:${m.model} effort=${effortOf(m.settings)}`;
+const who = (m: Model) =>
+  `${m.model.startsWith(`${m.harness}:`) ? m.model : `${m.harness}:${m.model}`} effort=${effortOf(m.settings)}`;
 
 /** A card was opened for a lead: the lead's own model. */
 export function proposalLine(input: { leadId: string; proposalId: string; author: Model }): { event: string; detail: string } {

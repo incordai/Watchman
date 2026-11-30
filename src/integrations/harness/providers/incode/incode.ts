@@ -66,6 +66,7 @@ type Live = {
   cancelled: boolean;
   runtimeMode: RuntimeMode;
   planning: boolean;
+  controlsAgents: boolean;
   onEvent: (event: HarnessEvent) => void;
   approvals: Map<number, (decision: ApprovalDecision) => void>;
   questions: Map<number, (reply: UserQuestionReply) => void>;
@@ -106,6 +107,7 @@ export async function sendIncodeTurn(input: SendTurnInput): Promise<void> {
   live.currentModelId = input.model;
   live.runtimeMode = input.runtimeMode;
   live.planning = input.intent === "plan";
+  live.controlsAgents = Boolean(input.controlsAgents);
   live.turns = live.turns
     .catch(() => undefined)
     .then(async () => {
@@ -133,14 +135,37 @@ export async function sendIncodeTurn(input: SendTurnInput): Promise<void> {
   }
 }
 
+async function readSessionEnv(sessionId: string): Promise<Record<string, string | null> | undefined> {
+  if (!isTauri()) return undefined;
+  return invoke<Record<string, string | null>>("control_session_env", { sessionId }).catch(() => undefined);
+}
+
+/**
+ * Topic: runtime session grant synchronisation
+ * Push updated Watchman control/app/scratch env vars to a live `incode --acp` process immediately
+ * (for example when an orchestration run finishes and revokes `WATCHMAN_CONTROL_TOKEN`).
+ */
+export async function syncIncodeSessionEnv(sessionId: string): Promise<void> {
+  const live = liveByThread.get(sessionId);
+  if (!live) return;
+  const env = await readSessionEnv(sessionId);
+  if (!env) return;
+  await live.acp.notify("_incord/session_env", { sessionId: live.acpSessionId, env }).catch(() => undefined);
+}
+
 export async function steerIncodeTurn(input: SteerTurnInput): Promise<void> {
   const live = liveByThread.get(input.sessionId);
   if (!live) throw new Error("No active turn to steer");
   const blocks = promptBlocks(input.text, input.attachments ?? []);
   if (blocks.length === 0) return;
+  const sessionEnv = await readSessionEnv(input.sessionId);
   await live.acp.notify(
     "_incord/steer",
-    { sessionId: live.acpSessionId, prompt: blocks },
+    {
+      sessionId: live.acpSessionId,
+      prompt: blocks,
+      ...(sessionEnv ? { _meta: { env: sessionEnv } } : {}),
+    },
     input.promptParts,
   );
 }
@@ -287,6 +312,7 @@ function attachIncodeChild(
 }
 
 async function openOrLoadIncodeSession(
+  sessionId: string,
   acp: AcpClient,
   cwd: string,
   canLoad: boolean,
@@ -307,6 +333,9 @@ async function openOrLoadIncodeSession(
     throw incodeStartupError(error);
   }
 
+  const sessionEnv = await readSessionEnv(sessionId);
+  const metaEnv = sessionEnv ? { _meta: { env: sessionEnv } } : {};
+
   let setup: unknown;
   let acpSessionId: string | undefined;
   let didLoad = false;
@@ -315,7 +344,7 @@ async function openOrLoadIncodeSession(
     try {
       setup = await acp.request(
         "session/load",
-        { sessionId: resume.acpSessionId, cwd, mcpServers: [] },
+        { sessionId: resume.acpSessionId, cwd, mcpServers: [], ...metaEnv },
         SESSION_TIMEOUT_MS,
       );
       acpSessionId = incodeSessionId(setup) ?? resume.acpSessionId;
@@ -332,7 +361,7 @@ async function openOrLoadIncodeSession(
     try {
       setup = await acp.request(
         "session/new",
-        { cwd, mcpServers: [] },
+        { cwd, mcpServers: [], ...metaEnv },
         SESSION_TIMEOUT_MS,
       );
     } catch (error) {
@@ -350,6 +379,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
     existing.onEvent = input.onEvent;
     existing.runtimeMode = input.runtimeMode;
     existing.planning = input.intent === "plan";
+    existing.controlsAgents = Boolean(input.controlsAgents);
     return existing;
   }
   if (existing) {
@@ -386,7 +416,14 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
   );
 
   try {
-    const { setup, acpSessionId, didLoad } = await openOrLoadIncodeSession(acp, cwd, canLoad, resume, muteGate);
+    const { setup, acpSessionId, didLoad } = await openOrLoadIncodeSession(
+      input.sessionId,
+      acp,
+      cwd,
+      canLoad,
+      resume,
+      muteGate,
+    );
     const live: Live = {
       subagents: new AcpSubagents(),
       acp,
@@ -399,6 +436,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
       cancelled: false,
       runtimeMode: input.runtimeMode,
       planning,
+      controlsAgents: Boolean(input.controlsAgents),
       onEvent: input.onEvent,
       approvals: new Map(),
       questions: new Map(),
@@ -557,6 +595,15 @@ async function handleRequest(
     .catch(() => undefined);
 }
 
+function isLeadWatchmanControlCall(live: Live, request: ReturnType<typeof permissionRequestFromAcp>): boolean {
+  if (!live.controlsAgents || request.kind !== "execute") return false;
+  const lineText = request.preview?.lines?.map((l) => l.text).join("\n");
+  const text = [request.title, request.preview?.title, request.preview?.query, lineText]
+    .filter(Boolean)
+    .join("\n");
+  return /\bwatchman(?:\.exe)?["']?\s+(?:control|app)\b/i.test(text);
+}
+
 async function handlePermission(
   live: Live,
   id: number,
@@ -580,6 +627,11 @@ async function handlePermission(
       id,
       permissionOptionId(readOnly ? "allow" : "deny", request.optionIds),
     );
+    return;
+  }
+
+  if (isLeadWatchmanControlCall(live, request)) {
+    await respondPermission(live, id, permissionOptionId("allow", request.optionIds));
     return;
   }
 

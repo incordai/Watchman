@@ -552,7 +552,7 @@ export const SessionPane = memo(function SessionPane({
   // agent back to commit its own work, an orchestration's lead commits its workers', and pushing is asked for.
   const composer = (
     <>
-    {session.orchestrationLeadId === session.id ? <LeadRunNotice leadId={session.id} /> : null}
+    {!session.orchestrationLeadId ? <LeadRunNotice leadId={session.id} checkoutCwd={workCwd} /> : null}
     <CacheNotice session={session} onCompact={() => onCompactContext(session.id, { away: true })} />
     {!session.inboxAsk && !session.orchestrationLeadId ? <RoadmapProgress cwd={workCwd} busy={session.busy === true} /> : null}
     <Composer

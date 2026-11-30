@@ -136,7 +136,7 @@ function createTurnEventRouter(
       revealHandoff();
     }
     nudgeOpenEditors(event, state.workCwd);
-    if (!orchestrator.run(v.sessionId)) {
+    if (!orchestrator.activeRun(v.sessionId)) {
       trackSessionEdits(v.sessionId, state.workCwd, event);
     }
     const routed = routePlanOrProposalEvent(event, ctx, state);
@@ -181,7 +181,7 @@ function sendSingleHarnessTurn(
 ) {
   const { v } = ctx;
   const effectiveIntent =
-    v.intent === "orchestrate" ? (ctx.noProjectFolder ? "default" : "plan") : v.intent;
+    v.intent === "orchestrate" ? (state.proposalDraft ? "plan" : "default") : v.intent;
   return sendHarnessTurn({
     harness: v.current.harness,
     sessionId: v.sessionId,
@@ -191,7 +191,7 @@ function sendSingleHarnessTurn(
     providerAccountId: v.providerAccountId,
     runtimeMode: v.current.runtimeMode,
     intent: effectiveIntent,
-    controlsAgents: v.operatorAccess || orchestrator.run(v.sessionId)?.status === "active",
+    controlsAgents: v.operatorAccess || Boolean(orchestrator.activeRun(v.sessionId)),
     appAccess: v.operatorAccess,
     orchestrationWorker: Boolean(v.current.orchestrationLeadId),
     text,
@@ -298,7 +298,7 @@ async function runLiveTurnAsync(ctx: LiveTurnExecutionContext, state: TurnRunSta
   if (!(await prepareTurnHandoffState(ctx, state))) return;
 
   const router = createTurnEventRouter(ctx, state);
-  if (!v.current.inboxAsk && !orchestrator.run(v.sessionId)) {
+  if (!v.current.inboxAsk && !orchestrator.activeRun(v.sessionId)) {
     await beginSessionTurn(v.sessionId, state.workCwd).catch(() => undefined);
   }
   if (input.turnGen.current.get(v.sessionId) !== gen) return;

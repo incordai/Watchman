@@ -5,23 +5,33 @@
 
 import { useState, useSyncExternalStore } from "react";
 import { leadRunNotice } from "../model/leadRunNotice";
+import { sameCheckout } from "../model/orchestration";
+import { orchestrationCheckoutCwd } from "../model/orchestrationState";
 import { orchestrator } from "../model/orchestrator";
 
 /*
  * ABOVE THE LEAD'S COMPOSER (the owner, 2026-11-22): where its orchestration run stands when it is not well, in plain words,
  * with Resume and Stop run. The composer is never blocked by it (`engineOrchestrator.ts` `submissionError`): a message typed
- * meanwhile reaches the lead. Said by `leadRunNotice` for a paused run and for a run with a failed worker.
+ * meanwhile reaches the lead. Said by `leadRunNotice` for a paused run and for a run with a failed worker, including when the
+ * owner opens a replacement/rotated session in the same checkout as a paused run.
  */
-export function LeadRunNotice({ leadId }: { leadId: string }) {
+export function LeadRunNotice({ leadId, checkoutCwd }: { leadId: string; checkoutCwd?: string }) {
   const runs = useSyncExternalStore(orchestrator.subscribe, orchestrator.snapshot, orchestrator.snapshot);
-  const run = runs.find((entry) => entry.leadId === leadId);
+  const run =
+    runs.find((entry) => entry.leadId === leadId) ??
+    (checkoutCwd
+      ? runs.find(
+          (entry) =>
+            entry.status === "paused" && sameCheckout(orchestrationCheckoutCwd(entry), checkoutCwd),
+        )
+      : undefined);
   const notice = leadRunNotice(run);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
   if (!notice || !run) return null;
 
   const stopping = run.tasks.some((task) => task.status === "running" || task.status === "cancelling");
-  const blocker = notice.canResume ? orchestrator.resumeBlocker(leadId) : undefined;
+  const blocker = notice.canResume ? orchestrator.resumeBlocker(leadId, checkoutCwd) : undefined;
   const leadBusy = notice.canResume && orchestrator.resumeLeadBusy(leadId);
   const perform = async (operation: () => Promise<void>) => {
     setPending(true);
@@ -85,7 +95,7 @@ export function LeadRunNotice({ leadId }: { leadId: string }) {
           </button>
         ) : null}
         {notice.canStop ? (
-          <button type="button" data-lead-run-stop className={button} disabled={pending} onClick={() => void perform(() => orchestrator.stopRun(leadId))}>
+          <button type="button" data-lead-run-stop className={button} disabled={pending} onClick={() => void perform(() => orchestrator.stopRun(run.leadId))}>
             Stop run
           </button>
         ) : null}

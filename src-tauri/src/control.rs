@@ -359,6 +359,7 @@ pub fn control_enable(
     host: State<'_, ControlHost>,
     session_id: String,
     cwd: String,
+    replace_session_id: Option<String>,
 ) -> Result<String, String> {
     let cwd = std::fs::canonicalize(crate::fs::expand_home(&cwd)).map_err(|e| e.to_string())?;
     if !cwd.is_dir() {
@@ -369,14 +370,31 @@ pub fn control_enable(
         .inner
         .lock()
         .map_err(|_| "Control service unavailable")?;
-    if let Some((id, _)) = inner
-        .active
-        .iter()
-        .find(|(id, turn)| *id != &session_id && paths_overlap(&turn.cwd, &cwd))
-    {
+    let replacing = replace_session_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty() && *id != session_id);
+    if let Some((id, _)) = inner.active.iter().find(|(id, turn)| {
+        *id != &session_id && Some(id.as_str()) != replacing && paths_overlap(&turn.cwd, &cwd)
+    }) {
         return Err(format!(
             "Another session ({id}) is running in this checkout. Stop it before enabling orchestration."
         ));
+    }
+    let mut inherited_token: Option<String> = None;
+    if let Some(old_id) = replacing {
+        if inner
+            .grants
+            .get(old_id)
+            .is_some_and(|g| g.window == window.label())
+        {
+            inherited_token = inner.grants.remove(old_id).map(|g| g.token);
+        }
+        for parent in inner.workers.values_mut() {
+            if parent == old_id {
+                *parent = session_id.clone();
+            }
+        }
     }
     if inner.grants.values().any(|g| {
         paths_overlap(&g.cwd, &cwd) && (g.session != session_id || g.window != window.label())
@@ -386,11 +404,14 @@ pub fn control_enable(
     // A lead may return to ordinary chat or resume mid-turn without respawning
     // its provider: keep both its app token and any existing control token stable.
     inner.prepare_app_grant(&session_id, window.label(), &cwd);
-    let token = inner
-        .grants
-        .get(&session_id)
-        .filter(|grant| grant.window == window.label())
-        .map(|grant| grant.token.clone())
+    let token = inherited_token
+        .or_else(|| {
+            inner
+                .grants
+                .get(&session_id)
+                .filter(|grant| grant.window == window.label())
+                .map(|grant| grant.token.clone())
+        })
         .unwrap_or_else(|| {
             format!(
                 "{}{}",
@@ -582,6 +603,15 @@ pub fn configure_child(app: &AppHandle, session_id: &str, cmd: &mut Command) {
     };
 }
 
+/// Whether `session_id` currently holds an orchestration control grant (`WATCHMAN_CONTROL_TOKEN`).
+///
+/// Topic: control
+pub(crate) fn has_control_grant(app: &AppHandle, session_id: &str) -> bool {
+    app.try_state::<ControlHost>()
+        .and_then(|host| host.inner.lock().ok().map(|inner| inner.grants.contains_key(session_id)))
+        .unwrap_or(false)
+}
+
 /// Current per-session Watchman grants (`WATCHMAN_CONTROL_*`, `WATCHMAN_APP_*`,
 /// worker `TMPDIR`/`TMP`/`TEMP`) so long-lived `incode --acp` processes receive
 /// newly enabled orchestration credentials before each turn without respawning.
@@ -627,11 +657,18 @@ pub fn control_session_env(
             env.insert("WATCHMAN_APP_TOKEN".into(), Value::Null);
         }
     }
-    if let Some(scratch) = inner.scratch.get(&session_id) {
-        let path = scratch.to_string_lossy().into_owned();
-        env.insert("TMPDIR".into(), Value::String(path.clone()));
-        env.insert("TMP".into(), Value::String(path.clone()));
-        env.insert("TEMP".into(), Value::String(path));
+    match inner.scratch.get(&session_id) {
+        Some(scratch) => {
+            let path = scratch.to_string_lossy().into_owned();
+            env.insert("TMPDIR".into(), Value::String(path.clone()));
+            env.insert("TMP".into(), Value::String(path.clone()));
+            env.insert("TEMP".into(), Value::String(path));
+        }
+        None => {
+            env.insert("TMPDIR".into(), Value::Null);
+            env.insert("TMP".into(), Value::Null);
+            env.insert("TEMP".into(), Value::Null);
+        }
     }
     Ok(env)
 }

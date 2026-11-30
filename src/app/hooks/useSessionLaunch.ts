@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { flushSync } from "react-dom";
 import { restartPrompt, restartsCold } from "../../features/sessions/model/cacheGuard";
+import { orchestrator } from "../../features/orchestration/model/orchestrator";
 import { loadCacheExpiryAction } from "../../features/settings/model/settings";
 import { packetSessionId, readSessionMemory } from "../../features/sessions/model/sessionPacket";
 import { reportError } from "../../features/notifications/model/errorNotices";
@@ -112,7 +113,12 @@ function useOwnerSubmit(
       const cold =
         // "Off" in Settings › Agents means the guard does nothing, a fresh restart included.
         target && !target.busy && !coldRestarted.current.has(target.id) && loadCacheExpiryAction() !== "off"
-          ? restartsCold(target, Date.now(), args[3])
+          ? restartsCold(
+              target,
+              Date.now(),
+              args[3],
+              (id) => Boolean(orchestrator.activeRun(id) || orchestrator.pausedInCheckout(target.worktreeCwd ?? target.cwd)),
+            )
           : null;
       if (target && cold) {
         coldRestarted.current.add(target.id);

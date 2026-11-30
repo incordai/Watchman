@@ -120,7 +120,22 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
       const session = sessionsRef.current.find((entry) => entry.id === sessionId);
       // The owner may have typed meanwhile: their turn wins.
       if (!session || session.busy) return;
-      submitRef.current(sessionId, prompt, [], { origin: ROADMAP_ORIGIN });
+      const lastOwnerTurn = [...session.blocks]
+        .reverse()
+        .find((b) => b.role === "user" && !b.internal);
+      const sessionUsesOrchestrator =
+        lastOwnerTurn?.intent === "orchestrate" ||
+        session.blocks.some((b) => b.orchestration != null);
+      const isDirectSetupOrCommit =
+        /^(Project setup not finished|The owner approved the layout|UNCOMMITTED WORK)/i.test(
+          prompt.trim(),
+        );
+      submitRef.current(sessionId, prompt, [], {
+        origin: ROADMAP_ORIGIN,
+        ...(sessionUsesOrchestrator && !isDirectSetupOrCommit
+          ? { intent: "orchestrate", modeDefault: true }
+          : {}),
+      });
     };
     window.addEventListener(ROADMAP_CONTINUE_EVENT, onContinue);
     return () => window.removeEventListener(ROADMAP_CONTINUE_EVENT, onContinue);
