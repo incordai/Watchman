@@ -49,13 +49,26 @@ export type TaskNode = {
   status?: string;
   owner_agent?: string | null;
   owner_account?: string | null;
+  owner_session_id?: string | null;
+  worktree_path?: string | null;
+  orchestrator_run_id?: string | null;
   deps?: string[];
+  created_at?: string | null;
+  started_at?: string | null;
+  updated_at?: string | null;
+  completed_at?: string | null;
 };
 
 export type TaskState = {
   task_id: string;
   title: string;
   goal?: string;
+  project_id?: string | null;
+  project_root?: string | null;
+  lead_agent?: string | null;
+  lead_account?: string | null;
+  lead_session_id?: string | null;
+  orchestrator_run_id?: string | null;
   stage: TaskStage;
   status: TaskStatus;
   iteration: number;
@@ -91,6 +104,12 @@ export type TaskScratchpadEntry = {
   ts?: string | number;
   agent: string;
   account?: string | null;
+  session_id?: string | null;
+  project_id?: string | null;
+  lead_agent?: string | null;
+  lead_account?: string | null;
+  orchestrator_run_id?: string | null;
+  worktree_path?: string | null;
   kind: TaskScratchpadKind;
   body: string;
   refs?: string[];
@@ -99,10 +118,19 @@ export type TaskScratchpadEntry = {
 export type TaskHandoff = {
   id?: string;
   ts?: string | number;
+  project_id?: string | null;
+  project_root?: string | null;
+  worktree_path?: string | null;
+  lead_agent?: string | null;
+  lead_account?: string | null;
+  lead_session_id?: string | null;
+  orchestrator_run_id?: string | null;
   from_agent: string;
   from_account?: string | null;
+  from_session_id?: string | null;
   to_agent: string;
   to_account?: string | null;
+  to_session_id?: string | null;
   status?: string;
   facts: string[];
   evidence: string[];
@@ -114,8 +142,16 @@ export type TaskHandoff = {
 export type TaskReview = {
   id?: string;
   ts?: string | number;
+  project_id?: string | null;
+  project_root?: string | null;
+  worktree_path?: string | null;
+  lead_agent?: string | null;
+  lead_account?: string | null;
+  lead_session_id?: string | null;
+  orchestrator_run_id?: string | null;
   reviewer_agent: string;
   reviewer_account?: string | null;
+  reviewer_session_id?: string | null;
   verdict: string;
   score: number;
   blocking_issues: string[];
@@ -330,10 +366,32 @@ function parseTaskState(raw: unknown): TaskState | null {
   const rec = record(raw);
   const taskId = asString(rec.task_id).trim();
   if (!taskId) return null;
+  const implAgent =
+    typeof rec.last_implementer_agent === "string"
+      ? rec.last_implementer_agent
+      : typeof rec.implementer_agent === "string"
+        ? rec.implementer_agent
+        : null;
+  const implAccount =
+    typeof rec.last_implementer_account === "string"
+      ? rec.last_implementer_account
+      : typeof rec.implementer_account === "string"
+        ? rec.implementer_account
+        : null;
   return {
     task_id: taskId,
     title: asString(rec.title, taskId),
     ...(typeof rec.goal === "string" ? { goal: rec.goal } : {}),
+    project_id: typeof rec.project_id === "string" ? rec.project_id : null,
+    project_root: typeof rec.project_root === "string" ? rec.project_root : null,
+    lead_agent: typeof rec.lead_agent === "string" ? rec.lead_agent : null,
+    lead_account: typeof rec.lead_account === "string" ? rec.lead_account : null,
+    lead_session_id:
+      typeof rec.lead_session_id === "string" ? rec.lead_session_id : null,
+    orchestrator_run_id:
+      typeof rec.orchestrator_run_id === "string"
+        ? rec.orchestrator_run_id
+        : null,
     stage: asString(rec.stage, "plan") as TaskStage,
     status: asString(rec.status, "active") as TaskStatus,
     iteration: asNumber(rec.iteration, 0),
@@ -346,12 +404,8 @@ function parseTaskState(raw: unknown): TaskState | null {
     active_agent: typeof rec.active_agent === "string" ? rec.active_agent : null,
     active_account:
       typeof rec.active_account === "string" ? rec.active_account : null,
-    implementer_agent:
-      typeof rec.implementer_agent === "string" ? rec.implementer_agent : null,
-    implementer_account:
-      typeof rec.implementer_account === "string"
-        ? rec.implementer_account
-        : null,
+    implementer_agent: implAgent,
+    implementer_account: implAccount,
     ...(Array.isArray(rec.nodes) ? { nodes: rec.nodes as TaskNode[] } : {}),
     updated_at:
       typeof rec.updated_at === "string" || typeof rec.updated_at === "number"
@@ -370,16 +424,33 @@ function parseHandoff(raw: unknown): TaskHandoff | null {
   const toAgent = asString(rec.to_agent);
   const nextAction = asString(rec.requested_next_action);
   if (!fromAgent && !toAgent && !nextAction) return null;
+  const tsVal = rec.ts ?? rec.created_at;
   return {
     ...(typeof rec.id === "string" ? { id: rec.id } : {}),
-    ...(typeof rec.ts === "string" || typeof rec.ts === "number"
-      ? { ts: rec.ts }
+    ...(typeof tsVal === "string" || typeof tsVal === "number"
+      ? { ts: tsVal }
       : {}),
+    project_id: typeof rec.project_id === "string" ? rec.project_id : null,
+    project_root: typeof rec.project_root === "string" ? rec.project_root : null,
+    worktree_path:
+      typeof rec.worktree_path === "string" ? rec.worktree_path : null,
+    lead_agent: typeof rec.lead_agent === "string" ? rec.lead_agent : null,
+    lead_account: typeof rec.lead_account === "string" ? rec.lead_account : null,
+    lead_session_id:
+      typeof rec.lead_session_id === "string" ? rec.lead_session_id : null,
+    orchestrator_run_id:
+      typeof rec.orchestrator_run_id === "string"
+        ? rec.orchestrator_run_id
+        : null,
     from_agent: fromAgent || "unknown",
     from_account:
       typeof rec.from_account === "string" ? rec.from_account : null,
+    from_session_id:
+      typeof rec.from_session_id === "string" ? rec.from_session_id : null,
     to_agent: toAgent || "unknown",
     to_account: typeof rec.to_account === "string" ? rec.to_account : null,
+    to_session_id:
+      typeof rec.to_session_id === "string" ? rec.to_session_id : null,
     ...(typeof rec.status === "string" ? { status: rec.status } : {}),
     facts: asStringList(rec.facts),
     evidence: asStringList(rec.evidence),
@@ -394,14 +465,31 @@ function parseReview(raw: unknown): TaskReview | null {
   const reviewer = asString(rec.reviewer_agent);
   const verdict = asString(rec.verdict);
   if (!reviewer && !verdict) return null;
+  const tsVal = rec.ts ?? rec.created_at;
   return {
     ...(typeof rec.id === "string" ? { id: rec.id } : {}),
-    ...(typeof rec.ts === "string" || typeof rec.ts === "number"
-      ? { ts: rec.ts }
+    ...(typeof tsVal === "string" || typeof tsVal === "number"
+      ? { ts: tsVal }
       : {}),
+    project_id: typeof rec.project_id === "string" ? rec.project_id : null,
+    project_root: typeof rec.project_root === "string" ? rec.project_root : null,
+    worktree_path:
+      typeof rec.worktree_path === "string" ? rec.worktree_path : null,
+    lead_agent: typeof rec.lead_agent === "string" ? rec.lead_agent : null,
+    lead_account: typeof rec.lead_account === "string" ? rec.lead_account : null,
+    lead_session_id:
+      typeof rec.lead_session_id === "string" ? rec.lead_session_id : null,
+    orchestrator_run_id:
+      typeof rec.orchestrator_run_id === "string"
+        ? rec.orchestrator_run_id
+        : null,
     reviewer_agent: reviewer || "reviewer",
     reviewer_account:
       typeof rec.reviewer_account === "string" ? rec.reviewer_account : null,
+    reviewer_session_id:
+      typeof rec.reviewer_session_id === "string"
+        ? rec.reviewer_session_id
+        : null,
     verdict: verdict || "unknown",
     score: asNumber(rec.score, 0),
     blocking_issues: asStringList(rec.blocking_issues),
@@ -1059,14 +1147,37 @@ export function formatTaskBlackboardBlock(snapshot: TaskSnapshot): string {
     `path: .incord/tasks/${state.task_id}/`,
     `stage: ${state.stage} | status: ${state.status} | iteration: ${state.iteration}/${state.max_iterations}`,
   ];
+  if (state.project_id || state.project_root) {
+    lines.push(
+      `project: ${state.project_id ?? "unknown"}${state.project_root ? ` (${state.project_root})` : ""}`,
+    );
+  }
+  if (state.lead_agent || state.orchestrator_run_id) {
+    const leadPart = state.lead_agent
+      ? `lead: ${formatAgentTag(state.lead_agent, state.lead_account)}${state.lead_session_id ? ` [session=${state.lead_session_id}]` : ""}`
+      : "";
+    const runPart = state.orchestrator_run_id
+      ? `orchestrator_run: ${state.orchestrator_run_id}`
+      : "";
+    lines.push([leadPart, runPart].filter(Boolean).join(" | "));
+  }
+  if (state.created_at || state.updated_at) {
+    lines.push(
+      `timestamps: created=${state.created_at ?? "?"} | updated=${state.updated_at ?? "?"}`,
+    );
+  }
   if (state.active_agent) {
     lines.push(
       `active: ${formatAgentTag(state.active_agent, state.active_account)}`,
     );
   }
   if (latest_handoff) {
+    const hoTs = latest_handoff.ts ? ` @ ${latest_handoff.ts}` : "";
+    const hoWt = latest_handoff.worktree_path
+      ? ` [cwd=${latest_handoff.worktree_path}]`
+      : "";
     lines.push(
-      `latest_handoff: ${formatAgentTag(latest_handoff.from_agent, latest_handoff.from_account)} -> ${formatAgentTag(latest_handoff.to_agent, latest_handoff.to_account)}`,
+      `latest_handoff: ${formatAgentTag(latest_handoff.from_agent, latest_handoff.from_account)} -> ${formatAgentTag(latest_handoff.to_agent, latest_handoff.to_account)}${hoTs}${hoWt}`,
     );
     if (latest_handoff.requested_next_action) {
       lines.push(`requested_next_action: ${latest_handoff.requested_next_action}`);
@@ -1117,8 +1228,9 @@ export function formatTaskBlackboardBlock(snapshot: TaskSnapshot): string {
         entry.refs && entry.refs.length > 0
           ? ` [${entry.refs.join(", ")}]`
           : "";
+      const tsTag = entry.ts ? `[${entry.ts}] ` : "";
       lines.push(
-        `  - [${entry.kind}] ${formatAgentTag(entry.agent, entry.account)}: ${entry.body}${refs}`,
+        `  - ${tsTag}[${entry.kind}] ${formatAgentTag(entry.agent, entry.account)}: ${entry.body}${refs}`,
       );
     }
   }

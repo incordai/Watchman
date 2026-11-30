@@ -532,6 +532,31 @@ export function TaskBoardDrawer({
                 </span>
               ) : null}
             </div>
+            {(state.project_id || state.lead_agent || state.orchestrator_run_id || state.updated_at) ? (
+              <div
+                data-task-provenance
+                className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10.5px] text-content/55"
+              >
+                {state.project_id ? (
+                  <span className="font-mono">project: {state.project_id}</span>
+                ) : null}
+                {state.lead_agent ? (
+                  <span>
+                    lead: {agentTag(state.lead_agent, state.lead_account)}
+                  </span>
+                ) : null}
+                {state.orchestrator_run_id ? (
+                  <span className="font-mono">
+                    run: {state.orchestrator_run_id}
+                  </span>
+                ) : null}
+                {state.updated_at ? (
+                  <span className="ml-auto font-mono tabular-nums">
+                    updated {formatTs(state.updated_at)}
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
             {needsDecision ? (
               <div className="flex items-center gap-2 pt-0.5">
                 <button

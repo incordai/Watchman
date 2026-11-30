@@ -515,4 +515,41 @@ describe("structured <task_blackboard> handoff integration", () => {
     expect(handed.text).toContain('<task_blackboard task_id="task-42">');
     expect(handed.text).toContain("Finish drawer tests");
   });
+
+  it("includes project identity, lead identity, orchestrator run, and timestamps in handoff block", () => {
+    const block = formatTaskBlackboardBlock({
+      ...SAMPLE_SNAPSHOT,
+      state: {
+        ...SAMPLE_SNAPSHOT.state,
+        project_id: "watchman-4chw2e",
+        project_root: "/repo/watchman",
+        lead_agent: "claude",
+        lead_account: "pro-a",
+        lead_session_id: "sess-lead-1",
+        orchestrator_run_id: "orch-run-77",
+        created_at: "2026-11-30T18:00:00Z",
+        updated_at: "2026-11-30T18:05:00Z",
+      },
+      latest_handoff: {
+        ...SAMPLE_SNAPSHOT.latest_handoff!,
+        ts: "2026-11-30T18:04:00Z",
+        worktree_path: "/repo/watchman-wt",
+      },
+      scratchpad_tail: [
+        {
+          ...SAMPLE_SNAPSHOT.scratchpad_tail[0]!,
+          ts: "2026-11-30T18:03:00Z",
+        },
+      ],
+    });
+    expect(block).toContain("project: watchman-4chw2e (/repo/watchman)");
+    expect(block).toContain(
+      "lead: claude (pro-a) [session=sess-lead-1] | orchestrator_run: orch-run-77",
+    );
+    expect(block).toContain(
+      "timestamps: created=2026-11-30T18:00:00Z | updated=2026-11-30T18:05:00Z",
+    );
+    expect(block).toContain("@ 2026-11-30T18:04:00Z [cwd=/repo/watchman-wt]");
+    expect(block).toContain("[2026-11-30T18:03:00Z] [fact] claude (default)");
+  });
 });
