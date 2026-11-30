@@ -21,7 +21,22 @@ vi.mock("../../features/providers/model/rateLimitsCache", async (importOriginal)
 }));
 
 import { CREDITS_REFRESH_MS, resetIncordCreditsForTest, useIncordCredits } from "../../features/providers/model/incordCredits";
-import { USAGE_AUTO_REFRESH_MS, usageTargets, useUsageJobs, type UsageTarget } from "./useUsageLimits";
+import {
+  saveProviderAccount,
+} from "../../features/providers/model/providerAccounts";
+import { subscribeProviderAccountIdentities } from "../../features/providers/model/providerAccountIdentity";
+import {
+  emitHarnessAvailability,
+  setHarnessAvailability,
+} from "../../integrations/harness/core/availabilityState";
+import {
+  USAGE_AUTO_REFRESH_MS,
+  usageTargets,
+  useProviderUsage,
+  useUsageJobs,
+  useUsageTargets,
+  type UsageTarget,
+} from "./useUsageLimits";
 
 const TARGETS: UsageTarget[] = [{ provider: "claude", accountId: "default" }];
 
@@ -34,9 +49,32 @@ function Footer() {
 let container: HTMLDivElement;
 let root: Root;
 
+function resetAvailability(patch: Partial<Record<string, boolean>> = {}) {
+  setHarnessAvailability({
+    claude: false,
+    codex: false,
+    incode: false,
+    cursor: false,
+    grok: false,
+    opencode: false,
+    pi: false,
+    omp: false,
+    fx: false,
+    hermes: false,
+    antigravity: false,
+    copilot: false,
+    local: false,
+    api: false,
+    ...patch,
+  });
+  emitHarnessAvailability();
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  localStorage.clear();
+  resetAvailability();
   engineJson.mockClear();
   loadRateLimits.mockClear();
   container = document.createElement("div");
@@ -46,6 +84,8 @@ beforeEach(() => {
 
 afterEach(() => {
   container.remove();
+  localStorage.clear();
+  resetAvailability();
   resetIncordCreditsForTest();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -101,4 +141,56 @@ it("warms usage targets for all configured accounts of active multi-account prov
     { provider: "antigravity", accountId: "default" },
     { provider: "antigravity", accountId: "agy-alt" },
   ]);
+});
+
+it("refreshes every account of every installed provider on the 10-minute heartbeat even when only one provider is in the footer", async () => {
+  saveProviderAccount({ id: "claude-b", provider: "claude", label: "Claude B" });
+  saveProviderAccount({ id: "codex-b", provider: "codex", label: "Codex B" });
+  saveProviderAccount({ id: "marjorie", provider: "antigravity", label: "Marjorie" });
+
+  function SingleProviderFooter() {
+    const claude = useProviderUsage("claude", undefined, "/repo");
+    const codex = useProviderUsage("codex", undefined, "/repo");
+    const antigravity = useProviderUsage("antigravity", undefined, "/repo");
+    // Only Codex is shown in the footer (e.g. active Codex session).
+    const targets = useUsageTargets(["codex"], claude, codex, antigravity);
+    useUsageJobs(targets);
+    return null;
+  }
+
+  const identityNotified = vi.fn();
+  const unsub = subscribeProviderAccountIdentities(identityNotified);
+
+  try {
+    await act(async () => root.render(createElement(SingleProviderFooter)));
+
+    // Startup availability resolves with Claude, Codex, and Antigravity installed.
+    await act(async () => {
+      resetAvailability({ claude: true, codex: true, antigravity: true });
+    });
+
+    loadRateLimits.mockClear();
+    identityNotified.mockClear();
+
+    // Advance 10 minutes: EVERY configured account across all 3 installed providers is force-refreshed,
+    // and identity subscribers are notified!
+    await act(async () => vi.advanceTimersByTimeAsync(USAGE_AUTO_REFRESH_MS));
+
+    expect(identityNotified).toHaveBeenCalledTimes(1);
+    expect(loadRateLimits.mock.calls).toEqual(
+      expect.arrayContaining([
+        ["claude", "default", true],
+        ["claude", "claude-b", true],
+        ["codex", "default", true],
+        ["codex", "codex-b", true],
+        ["antigravity", "default", true],
+        ["antigravity", "marjorie", true],
+      ]),
+    );
+    expect(loadRateLimits.mock.calls).toHaveLength(6);
+
+    await act(async () => root.unmount());
+  } finally {
+    unsub();
+  }
 });

@@ -21,6 +21,10 @@ import {
   removeProviderAccountCredentials,
   signInProviderAccountWithApiKey,
 } from "../../providers/model/providerAccountCredentials";
+import {
+  stopAntigravityAccountLoginWatch,
+  watchAntigravityAccountLogin,
+} from "../../providers/model/antigravityLoginWatch";
 import { clearCachedRateLimits } from "../../providers/model/rateLimitsCache";
 import { requestAgentTerminal } from "../../terminal/model/openAgentTerminal";
 import type {
@@ -85,6 +89,9 @@ export function useProviderAccountEditor() {
     setError(null);
     try {
       await removeProviderAccountCredentials(account.provider, account.id);
+      if (account.provider === "antigravity") {
+        stopAntigravityAccountLoginWatch(account.id);
+      }
       removeProviderAccount(account.provider, account.id);
       clearCachedRateLimits(account.provider, account.id);
       if (
@@ -165,6 +172,7 @@ async function saveAccountEditor(editor: AccountEditor, withApiKey: boolean) {
       label: `Antigravity (${account.label})`,
       accountId: account.id,
     });
+    watchAntigravityAccountLogin(account.id);
   } else if (withApiKey) {
     const account = newProviderAccount(editor.provider, editor.label, "apiKey");
     try {

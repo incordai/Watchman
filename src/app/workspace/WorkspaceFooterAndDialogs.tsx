@@ -3,6 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
+import { useState } from "react";
 import { adminCard } from "../../features/agent-app/model/agentTools";
 import { ConfirmDialog } from "../../features/team/ui/parts";
 import {
@@ -15,6 +16,7 @@ import { FilePicker } from "../../features/files/ui/FilePicker";
 import { DeleteSessionDialog } from "../../features/sessions/ui/DeleteSessionDialog";
 import { UsageFooter } from "../shell/UsageFooter";
 import { TerminalAgentDialog } from "../../features/terminal/ui/TerminalAgentDialog";
+import { TaskBoardDrawer } from "../../features/tasks/ui/TaskBoardDrawer";
 import { looksLikeProject } from "../../features/projects/model/recents";
 import type { AdminAskState } from "./workspaceTypes";
 import type { WorkspaceModel } from "./useWorkspaceController";
@@ -71,7 +73,15 @@ function AdminConfirmDialog({ adminAsk }: { adminAsk: AdminAskState }) {
   );
 }
 
-function WorkspaceFooterBar({ model }: { model: WorkspaceModel }) {
+function WorkspaceFooterBar({
+  model,
+  tasksOpen,
+  onToggleTasks,
+}: {
+  model: WorkspaceModel;
+  tasksOpen: boolean;
+  onToggleTasks: () => void;
+}) {
   const { core, derived, creators, tabAndSession, turnAndAgent, pageAndKeys } = model;
   if (pageAndKeys.phone) {
     return (
@@ -133,6 +143,8 @@ function WorkspaceFooterBar({ model }: { model: WorkspaceModel }) {
       project={derived.active?.cwd ?? core.projectCwd}
       onSelectAccount={creators.onSelectProviderAccount}
       onManageAccounts={() => pageAndKeys.openSettings("providers", "provider-accounts")}
+      onToggleTasks={hasProject && !pageAndKeys.chromeSurfaceOpen ? onToggleTasks : undefined}
+      tasksOpen={tasksOpen}
       {...terminalFooterProps}
     />
   );
@@ -140,9 +152,23 @@ function WorkspaceFooterBar({ model }: { model: WorkspaceModel }) {
 
 export function WorkspaceFooterAndDialogs({ model }: { model: WorkspaceModel }) {
   const { core, derived, browser, creators, tabAndSession, pageAndKeys } = model;
+  const [taskBoardOpen, setTaskBoardOpen] = useState(false);
+  const taskBoardCwd = derived.active?.cwd ?? core.projectCwd;
+  const hasProject = looksLikeProject(taskBoardCwd);
   return (
     <>
-      <WorkspaceFooterBar model={model} />
+      <WorkspaceFooterBar
+        model={model}
+        tasksOpen={taskBoardOpen}
+        onToggleTasks={() => setTaskBoardOpen((open) => !open)}
+      />
+      {taskBoardOpen && hasProject ? (
+        <TaskBoardDrawer
+          open
+          cwd={taskBoardCwd}
+          onClose={() => setTaskBoardOpen(false)}
+        />
+      ) : null}
       {core.filePickerOpen ? (
         <FilePicker
           key={core.filePickerResetToken}

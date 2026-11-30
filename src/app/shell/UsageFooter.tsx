@@ -3,7 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { RefreshCw, Terminal } from "../../shared/ui/icons";
+import { ListBullet, RefreshCw, Terminal } from "../../shared/ui/icons";
 import { FeedbackButton } from "../../features/feedback/ui/FeedbackButton";
 import { SocialLinks } from "../../shared/ui/SocialLinks";
 import { useEffect, useRef, useState } from "react";
@@ -155,6 +155,8 @@ export function UsageFooter({
   project,
   onSelectAccount,
   onManageAccounts,
+  onToggleTasks,
+  tasksOpen = false,
   ...terminalControls
 }: {
   providers: RateLimitProvider[];
@@ -165,6 +167,8 @@ export function UsageFooter({
     accountId: string,
   ) => void;
   onManageAccounts?: (provider: ProviderAccountProvider) => void;
+  onToggleTasks?: () => void;
+  tasksOpen?: boolean;
 } & TerminalControls) {
   const data = useFooterUsageData(providers, session, project);
   const isPi = session?.harness === "pi";
@@ -223,6 +227,21 @@ export function UsageFooter({
       <SocialLinks compact />
       <div className="ml-auto flex shrink-0 items-center gap-2">
         <span ref={setDecisionFooterSlot} className="flex items-center empty:hidden" />
+        {onToggleTasks ? (
+          <button
+            type="button"
+            className={`inline-flex h-5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded px-1.5 hover:bg-content/10 ${
+              tasksOpen ? "text-accent" : "text-content/40 hover:text-content"
+            }`}
+            aria-label="Task blackboard"
+            aria-pressed={tasksOpen}
+            title="Task blackboard"
+            onClick={onToggleTasks}
+          >
+            <ListBullet className="size-3.5" strokeWidth={1.75} aria-hidden />
+            <span>Tasks</span>
+          </button>
+        ) : null}
         <FooterTerminalControls {...terminalControls} />
       </div>
     </footer>

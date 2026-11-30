@@ -41,13 +41,33 @@ export function identityOrganizationTag(
   return /['’]s Organization$/.test(name) ? "Personal" : name;
 }
 
+const IDENTITY_CHANGE_EVENT = "watchman-provider-account-identities-changed";
+const identityListeners = new Set<() => void>();
+
+/** Notify every `useProviderAccountIdentities` subscriber to re-read cached CLI identities. */
+export function notifyProviderAccountIdentitiesChanged(): void {
+  for (const listener of identityListeners) listener();
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(IDENTITY_CHANGE_EVENT));
+  }
+}
+
+export function subscribeProviderAccountIdentities(
+  listener: () => void,
+): () => void {
+  identityListeners.add(listener);
+  return () => {
+    identityListeners.delete(listener);
+  };
+}
+
 export function identityKey(account: ProviderAccount): string {
   return `${account.provider}:${account.id}`;
 }
 
 /**
  * Load identities for `accounts`, keyed by `identityKey`. Re-reads whenever
- * `refreshKey` changes.
+ * `refreshKey` changes or `notifyProviderAccountIdentitiesChanged()` fires.
  */
 export function useProviderAccountIdentities(
   accounts: ProviderAccount[],
@@ -56,7 +76,16 @@ export function useProviderAccountIdentities(
   const [identities, setIdentities] = useState<
     Record<string, ProviderAccountIdentity | null>
   >({});
+  const [revision, setRevision] = useState(0);
   const key = accounts.map(identityKey).join("|");
+
+  useEffect(
+    () =>
+      subscribeProviderAccountIdentities(() =>
+        setRevision((value) => value + 1),
+      ),
+    [],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -75,7 +104,7 @@ export function useProviderAccountIdentities(
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, refreshKey]);
+  }, [key, refreshKey, revision]);
 
   return identities;
 }

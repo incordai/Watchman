@@ -42,6 +42,11 @@ import { CONTINUE_PROMPT } from "../../features/sessions/model/inFlight";
 import { modelsFor, preferredModelSettings, resolveModel } from "../../features/sessions/model/models";
 import type { HarnessId, Session } from "../../features/sessions/model/session";
 import { withUsageLimitAccount } from "../../features/sessions/model/usageLimit";
+import {
+  activeTaskIdForProject,
+  logTaskTrace,
+  writeTaskHandoff,
+} from "../../features/tasks/model/taskBoard";
 import type { Submit } from "../workspaceSubmit";
 import { withHarnessChoice } from "../workspaceSessionModel";
 
@@ -309,6 +314,26 @@ function trySwitchSameProviderAccount(
     text: `Switched ${session.harness} to account "${alt.label}" (> 5% quota available) and continuing from the project's handoff.`,
   });
   input.flushHarnessEvents();
+  const activeTaskId = activeTaskIdForProject(session.cwd);
+  if (activeTaskId) {
+    void writeTaskHandoff(activeTaskId, {
+      cwd: session.cwd,
+      from_agent: session.harness,
+      from_account: currentAcct,
+      to_agent: session.harness,
+      to_account: alt.id,
+      status: "in_progress",
+      requested_next_action: prompt,
+    });
+    void logTaskTrace(activeTaskId, {
+      cwd: session.cwd,
+      event: "account_fallback",
+      agent: session.harness,
+      account: alt.id,
+      model: session.model,
+      detail: { from_account: currentAcct, to_account: alt.id },
+    });
+  }
   input.onSubmit(session.id, prompt, [], { origin: "automated:cli_fallback" });
   return true;
 }
@@ -501,6 +526,31 @@ export function useCliFallback(input: CliFallbackInput): void {
       setSessions(apply);
       enqueueHarnessEvent(session.id, { type: "status", text: fallbackLine(from, step.harness, ended.failure.reason, model.name ?? model.id) });
       flushHarnessEvents();
+      const activeTaskId = activeTaskIdForProject(session.cwd);
+      if (activeTaskId) {
+        const toAccount = targetAccountId ?? DEFAULT_PROVIDER_ACCOUNT_ID;
+        void writeTaskHandoff(activeTaskId, {
+          cwd: session.cwd,
+          from_agent: from,
+          from_account: currentAcct,
+          to_agent: step.harness,
+          to_account: toAccount,
+          status: "in_progress",
+          requested_next_action: prompt,
+        });
+        void logTaskTrace(activeTaskId, {
+          cwd: session.cwd,
+          event: step.sameAgent ? "model_fallback" : "provider_fallback",
+          agent: step.harness,
+          account: toAccount,
+          model: model.id,
+          detail: {
+            from_agent: from,
+            from_account: currentAcct,
+            reason: ended.failure.reason,
+          },
+        });
+      }
       onSubmit(session.id, prompt, [], { origin: "automated:cli_fallback" });
     }
   }, [sessions, usage, apiCredits]);

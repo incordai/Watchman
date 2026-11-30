@@ -3,7 +3,14 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { consumeCodexRateLimitResetCredit } from "../../features/providers/model/rateLimitsFetch";
 import {
   errorRateLimits,
@@ -18,6 +25,13 @@ import {
 } from "../../features/providers/model/rateLimitsCache";
 import { HARNESS_TITLE } from "../../features/sessions/model/session";
 import { loginHarness } from "../../integrations/harness/core/auth";
+import {
+  getHarnessAvailabilitySnapshot,
+  isHarnessAvailable,
+  subscribeHarnessAvailability,
+} from "../../integrations/harness/core/availabilityState";
+import { watchAntigravityAccountLogin } from "../../features/providers/model/antigravityLoginWatch";
+import { notifyProviderAccountIdentitiesChanged } from "../../features/providers/model/providerAccountIdentity";
 import {
   newProviderAccount,
   providerAccountExists,
@@ -159,6 +173,7 @@ export function useUsageJobs(targets: UsageTarget[]) {
   const refresh = useCallback(() => {
     if (inflight.current) return inflight.current;
     setRefreshing(true);
+    notifyProviderAccountIdentitiesChanged();
     const run = Promise.allSettled(targets.map((t) => loadRateLimits(t.provider, t.accountId, true)))
       .then(() => undefined)
       .finally(settle);
@@ -246,6 +261,7 @@ export function useAccountActions(
           label: `Antigravity (${account.label})`,
           accountId: account.id,
         });
+        watchAntigravityAccountLogin(account.id);
         return account;
       }
       await loginHarness(provider, account.id);
@@ -260,7 +276,13 @@ export function useAccountActions(
   return { selectAccount, addAccount };
 }
 
-/** Memoised `usageTargets`, stable while what it reads is unchanged. */
+/**
+ * Memoised `usageTargets`, stable while what it reads is unchanged.
+ * Always includes every shown footer provider PLUS every configured account of
+ * every installed multi-account provider (`claude`, `codex`, `antigravity`), so
+ * the 10-minute heartbeat keeps every account's cache warm even when another
+ * provider is active in the footer.
+ */
 export function useUsageTargets(
   providers: RateLimitProvider[],
   claude: UsageProviderSelection,
@@ -270,20 +292,34 @@ export function useUsageTargets(
     available: true,
   },
 ): UsageTarget[] {
-  const wantClaude = providers.includes("claude");
-  const wantCodex = providers.includes("codex");
+  const availabilityVersion = useSyncExternalStore(
+    subscribeHarnessAvailability,
+    getHarnessAvailabilitySnapshot,
+    getHarnessAvailabilitySnapshot,
+  );
+  const wantClaude = providers.includes("claude") || isHarnessAvailable("claude");
+  const wantCodex = providers.includes("codex") || isHarnessAvailable("codex");
   const wantOpencode = providers.includes("opencode");
-  const wantAntigravity = providers.includes("antigravity");
+  const wantAntigravity =
+    providers.includes("antigravity") || isHarnessAvailable("antigravity");
   const { accountId: claudeId, available: claudeOk } = claude;
   const { accountId: codexId, available: codexOk } = codex;
   const { accountId: agyId, available: agyOk } = antigravity;
-  const claudeIds = (claude.accounts ?? []).map((a) => a.id).join("\0");
-  const codexIds = (codex.accounts ?? []).map((a) => a.id).join("\0");
-  const agyIds = (antigravity.accounts ?? []).map((a) => a.id).join("\0");
+  const claudeAccounts = claude.accounts ?? providerAccounts("claude");
+  const codexAccounts = codex.accounts ?? providerAccounts("codex");
+  const agyAccounts = antigravity.accounts ?? providerAccounts("antigravity");
+  const claudeIds = claudeAccounts.map((a) => a.id).join("\0");
+  const codexIds = codexAccounts.map((a) => a.id).join("\0");
+  const agyIds = agyAccounts.map((a) => a.id).join("\0");
   return useMemo(
     () =>
       usageTargets(
-        { claude: wantClaude, codex: wantCodex, opencode: wantOpencode, antigravity: wantAntigravity },
+        {
+          claude: wantClaude,
+          codex: wantCodex,
+          opencode: wantOpencode,
+          antigravity: wantAntigravity,
+        },
         {
           accountId: claudeId,
           available: claudeOk,
@@ -301,6 +337,7 @@ export function useUsageTargets(
         },
       ),
     [
+      availabilityVersion,
       agyId,
       agyIds,
       agyOk,

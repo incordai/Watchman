@@ -89,10 +89,16 @@ export async function fetchEngine(
   }
 }
 
+export type EngineError = Error & {
+  status?: number;
+  guide?: string;
+};
+
 /**
  * A JSON call to the local engine; `json` makes it a POST unless `method` says
- * otherwise. A refusal keeps the engine's own reason after its status, so the
- * page can say what to fix ("unknown scope …") and not only "answered 400".
+ * otherwise. A refusal keeps the engine's own reason (and any actionable
+ * `guide` / `next_step`) after its status, so callers and AI agents always see
+ * how to recover and not only "answered 400".
  */
 export async function engineJson(
   path: string,
@@ -128,14 +134,33 @@ export async function engineJson(
   if (!response.ok) {
     const text = await response.text().catch(() => "");
     let said = "";
+    let guide = "";
     try {
-      const error = record(JSON.parse(text)).error;
-      said = typeof error === "string" ? error : "";
+      const parsed = record(JSON.parse(text));
+      said = typeof parsed.error === "string" ? parsed.error.trim() : "";
+      const rawGuide =
+        typeof parsed.guide === "string"
+          ? parsed.guide
+          : typeof parsed.next_step === "string"
+            ? parsed.next_step
+            : "";
+      guide = rawGuide.trim();
     } catch {
       said = text.length <= 300 ? text.trim() : "";
     }
-    appLog("engine.refused", `${method} ${path}: ${response.status}${said ? ` ${said}` : ""}`);
-    throw new Error(`memory engine answered ${response.status}${said ? `: ${said}` : ""}`);
+    const detail =
+      guide && !said.toLowerCase().includes(guide.toLowerCase())
+        ? said
+          ? `${said} — Next step: ${guide}`
+          : `Next step: ${guide}`
+        : said;
+    appLog("engine.refused", `${method} ${path}: ${response.status}${detail ? ` ${detail}` : ""}`);
+    const err = new Error(
+      `memory engine answered ${response.status}${detail ? `: ${detail}` : ""}`,
+    ) as EngineError;
+    err.status = response.status;
+    if (guide) err.guide = guide;
+    throw err;
   }
   return response.json();
 }

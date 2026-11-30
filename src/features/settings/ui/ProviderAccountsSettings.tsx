@@ -18,9 +18,11 @@ import {
   type ProviderAccountProvider,
 } from "../../providers/model/providerAccounts";
 import { requestAgentTerminal } from "../../terminal/model/openAgentTerminal";
+import { watchAntigravityAccountLogin } from "../../providers/model/antigravityLoginWatch";
 import { useMissingProviderAccountKeys } from "../../providers/model/providerAccountCredentials";
 import {
   identityKey,
+  notifyProviderAccountIdentitiesChanged,
   useProviderAccountIdentities,
   type ProviderAccountIdentity,
 } from "../../providers/model/providerAccountIdentity";
@@ -108,7 +110,17 @@ export function ProviderAccountsSettings() {
       id="provider-accounts"
       title="Accounts"
       description="Create isolated sign-ins for providers that support account profiles. Switch accounts per task from the model selector or from the footer."
-      action={<AccountUsageRefresh usage={usage} />}
+      action={
+        <AccountUsageRefresh
+          usage={{
+            refreshing: usage.refreshing,
+            refresh: () => {
+              usage.refresh();
+              notifyProviderAccountIdentitiesChanged();
+            },
+          }}
+        />
+      }
     >
       {PROVIDER_ACCOUNT_PROVIDERS.map((provider) => (
         <ProviderAccountsSection
@@ -222,12 +234,14 @@ function ProviderAccountsSection({
               onSetDefault={() => setDefaultProviderAccount(provider, account.id)}
               onSignIn={
                 provider === "antigravity"
-                  ? () =>
+                  ? () => {
                       requestAgentTerminal({
                         id: "antigravity",
                         label: `Antigravity (${account.label})`,
                         accountId: account.id,
-                      })
+                      });
+                      watchAntigravityAccountLogin(account.id);
+                    }
                   : undefined
               }
               onRename={() => onRename(account)}

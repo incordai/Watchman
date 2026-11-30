@@ -84,6 +84,34 @@ it("keeps the engine's own reason when it refuses", async () => {
   );
 });
 
+it("appends actionable guide / next_step from 400/404/409 error bodies", async () => {
+  engineAnswering(404, {
+    error: "task not found",
+    guide: "Call GET /v1/memory/tasks to list active tasks or POST /v1/memory/tasks to create one.",
+  });
+  await expect(engineJson("/v1/memory/tasks/missing")).rejects.toThrow(
+    "memory engine answered 404: task not found — Next step: Call GET /v1/memory/tasks to list active tasks or POST /v1/memory/tasks to create one.",
+  );
+
+  engineAnswering(409, {
+    error: "cannot approve before real functional tests pass",
+    next_step: "Run pending real test rt-2 and POST its result to /v1/memory/tasks/t1/tests.",
+  });
+  let caught: (Error & { status?: number; guide?: string }) | undefined;
+  try {
+    await engineJson("/v1/memory/tasks/t1/state", { json: { action: "approve" } });
+  } catch (err) {
+    caught = err as Error & { status?: number; guide?: string };
+  }
+  expect(caught?.status).toBe(409);
+  expect(caught?.guide).toBe(
+    "Run pending real test rt-2 and POST its result to /v1/memory/tasks/t1/tests.",
+  );
+  expect(caught?.message).toContain(
+    "cannot approve before real functional tests pass — Next step: Run pending real test rt-2 and POST its result to /v1/memory/tasks/t1/tests.",
+  );
+});
+
 it("stops waiting for an engine that doesn't answer", async () => {
   vi.useFakeTimers();
   // An engine that takes the request and never answers, as a stuck one does.

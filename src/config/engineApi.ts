@@ -219,6 +219,30 @@ export const ENGINE_API = {
     skillEnable: "/v1/memory/skills/enable",
     skillCategory: "/v1/memory/skills/category",
     skillProject: "/v1/memory/skills/project",
+    /*
+     * Multi-agent task blackboard (`.incord/tasks/<task_id>/`, engine tasks API):
+     *   GET  tasks(cwd)          → { tasks, count, root, next_step }
+     *   POST tasks()             ← { cwd, task_id?, title, goal, acceptance?, max_iterations?, max_cost_usd?, nodes?, active_agent?, active_account? }
+     *   POST taskRepoMap         ← { cwd } → { path, content, lines, next_step }
+     *   GET  task(id, cwd)       → { state, plan, scratchpad_tail, handoffs, latest_handoff, reviews, latest_review, recent_trace, gates, repo_map_exists, next_step }
+     *   POST taskScratchpad(id)  ← { cwd, agent, account?, kind, body, refs?, mark_implementer? }
+     *   POST taskHandoff(id)     ← { cwd, from_agent, from_account?, to_agent, to_account?, status?, facts?, evidence?, files_touched?, uncertainties?, requested_next_action }
+     *   POST taskReview(id)      ← { cwd, reviewer_agent, reviewer_account?, verdict, score, blocking_issues?, non_blocking_issues?, evidence_checked?, recommended_next_step?, allow_same_agent?, auto_complete? }
+     *   POST taskGate(id)        ← { cwd, agent?, account?, diff_text?, observed_test_count?, checks_passed, summary? }
+     *   POST taskTrace(id)       ← { cwd, run_id?, trace_id?, event, agent?, account?, model?, latency_ms?, tokens?, cost_usd?, detail? }
+     *   POST taskState(id)       ← { cwd, stage?, status?, action?, cost_delta_usd?, active_agent?, active_account?, node_id?, node_status? }
+     */
+    tasks: (cwd?: string) => (cwd ? `/v1/memory/tasks?cwd=${enc(cwd)}` : "/v1/memory/tasks"),
+    taskRepoMap: "/v1/memory/tasks/repo-map",
+    task: (id: string, cwd?: string) =>
+      cwd ? `/v1/memory/tasks/${enc(id)}?cwd=${enc(cwd)}` : `/v1/memory/tasks/${enc(id)}`,
+    taskScratchpad: (id: string) => `/v1/memory/tasks/${enc(id)}/scratchpad`,
+    taskHandoff: (id: string) => `/v1/memory/tasks/${enc(id)}/handoff`,
+    taskReview: (id: string) => `/v1/memory/tasks/${enc(id)}/review`,
+    taskGate: (id: string) => `/v1/memory/tasks/${enc(id)}/gate`,
+    taskTests: (id: string) => `/v1/memory/tasks/${enc(id)}/tests`,
+    taskTrace: (id: string) => `/v1/memory/tasks/${enc(id)}/trace`,
+    taskState: (id: string) => `/v1/memory/tasks/${enc(id)}/state`,
   },
 
   /*

@@ -5,6 +5,11 @@
 
 import { ENGINE_API } from "../../../config/engineApi";
 import { engineJson, record } from "../../memory/model/memoryEngine";
+import {
+  activeTaskIdForProject,
+  formatTaskBlackboardBlock,
+  getTask,
+} from "../../tasks/model/taskBoard";
 import { readSessionMemory, sessionPacketSection, type readSessionPacket } from "./sessionPacket";
 
 /*
@@ -228,6 +233,7 @@ export function freshThreadHandoffSection(input: {
   from?: string;
   note?: string;
   earlier?: string[];
+  taskBlackboard?: string;
 }): string {
   const earlier = (input.earlier ?? []).map((text) => text.trim()).filter(Boolean);
   return [
@@ -237,6 +243,7 @@ export function freshThreadHandoffSection(input: {
       : "",
     input.note?.trim() ?? "",
     sessionPacketSection(input.memory),
+    input.taskBlackboard?.trim() ?? "",
     earlier.length ? `The owner also sent, after the switch and before this message:\n${earlier.join("\n\n")}` : "",
   ]
     .filter(Boolean)
@@ -259,5 +266,16 @@ export async function freshThreadHandoff(input: {
   read?: typeof readSessionPacket;
 }): Promise<{ text: string; problem?: string }> {
   const memory = await readSessionMemory(input);
-  return { text: freshThreadHandoffSection({ ...input, memory }), ...(memory.problem ? { problem: memory.problem } : {}) };
+  let taskBlackboard: string | undefined;
+  const activeTaskId = activeTaskIdForProject(input.cwd);
+  if (activeTaskId) {
+    const snapshot = await getTask(input.cwd, activeTaskId);
+    if (snapshot) {
+      taskBlackboard = formatTaskBlackboardBlock(snapshot);
+    }
+  }
+  return {
+    text: freshThreadHandoffSection({ ...input, memory, taskBlackboard }),
+    ...(memory.problem ? { problem: memory.problem } : {}),
+  };
 }

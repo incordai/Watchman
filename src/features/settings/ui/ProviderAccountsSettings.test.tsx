@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   registerAccountFolder: vi.fn(async () => true),
-  invoke: vi.fn(async () => null),
+  invoke: vi.fn<(...args: unknown[]) => Promise<unknown>>(async () => null),
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
@@ -75,6 +75,7 @@ import {
   clearCachedRateLimits,
   setCachedRateLimits,
 } from "../../providers/model/rateLimitsCache";
+import { stopAllAntigravityLoginWatchesForTest } from "../../providers/model/antigravityLoginWatch";
 import { OPEN_AGENT_TERMINAL_EVENT } from "../../terminal/model/openAgentTerminal";
 import type { TerminalAgentChoice } from "../../workspace/model/layout";
 import { ProviderAccountsSettings } from "./ProviderAccountsSettings";
@@ -93,6 +94,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  stopAllAntigravityLoginWatchesForTest();
   await act(async () => root.unmount());
   container.remove();
   localStorage.clear();
@@ -256,5 +258,46 @@ describe("ProviderAccountsSettings", () => {
     } finally {
       window.removeEventListener(OPEN_AGENT_TERMINAL_EVENT, onTerminal);
     }
+  });
+
+  it("re-reads account identities when clicking the Refresh button", async () => {
+    saveProviderAccount({
+      id: "marjorie",
+      provider: "antigravity",
+      label: "Marjorie",
+    });
+    let signedIn = false;
+    mocks.invoke.mockImplementation(async (cmd: unknown, args: unknown) => {
+      const payload = args as { provider?: string; accountId?: string } | undefined;
+      if (
+        cmd === "provider_account_identity" &&
+        payload?.provider === "antigravity" &&
+        payload?.accountId === "marjorie"
+      ) {
+        return signedIn ? { email: "marjorie@example.com" } : null;
+      }
+      return null;
+    });
+
+    await act(async () => {
+      root.render(<ProviderAccountsSettings />);
+    });
+
+    const row = container.querySelector(
+      '[data-provider-account-row="antigravity:marjorie"]',
+    )!;
+    expect(row.textContent).not.toContain("marjorie@example.com");
+
+    // Sign-in finishes on disk, then user clicks the Refresh button.
+    signedIn = true;
+    const refreshBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Refresh usage limits"]',
+    );
+    expect(refreshBtn).not.toBeNull();
+    await act(async () => {
+      refreshBtn!.click();
+    });
+
+    expect(row.textContent).toContain("marjorie@example.com");
   });
 });
