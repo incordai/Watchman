@@ -4,12 +4,15 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { watchman } from "../../../../src-tauri/memory-engine.json";
-import type { HarnessId } from "../../sessions/model/session";
+import { harnessUnavailableHint } from "../../../integrations/harness/core/availability";
+import { sameWords } from "../../../integrations/harness/providers/copilot/copilotNewest";
+import type { AgentModel } from "../../sessions/model/models";
+import { HARNESS_TITLE, type HarnessId } from "../../sessions/model/session";
 import { accountHeadroom } from "./accountUsage";
+import { INCODE_DRIVES } from "./incodeFollow";
 import { currentApiCredits, currentIncordCredits } from "./incordCredits";
 import { clampUsedPercent, rateLimitsForModel, type RateLimitProvider } from "./rateLimits";
 import { getCachedRateLimits } from "./rateLimitsCache";
-import { sameWords } from "../../../integrations/harness/providers/copilot/copilotNewest";
 
 /*
  * ANY REASON AN AGENT CANNOT GO ON FALLS TO THE NEXT, AND THE SESSION NEVER STOPS (the owner, 2026-11-22, binding). A usage or
@@ -88,10 +91,12 @@ export function classifyFailure(harness: HarnessId, text: string): FallbackFailu
     return found("logged_out");
   }
   if (
+    /\b429\b/.test(low) ||
     has(low, [
       "usage limit", "usage_limit", "hit your limit", "hit a rate limit", "rate limit", "rate-limit", "weekly limit", "5-hour limit",
       "five-hour limit", "limit reached", "quota", "resource_exhausted", "(code 429)", "too many requests", "premium request",
-      "out of credit", "insufficient_quota", "credit balance", "payment is past due", "pay or renew", "can't use your", "cannot use your",
+      "out of credit", "insufficient_quota", "credit balance", "insufficient credits", "insufficient balance",
+      "payment is past due", "pay or renew", "can't use your", "cannot use your",
     ])
   ) {
     const account = has(low, ["workspace_member_usage_limit", "usage_limit_reached"]) && !low.includes("limit for ");
@@ -163,9 +168,59 @@ export function rotation(order: readonly HarnessId[], first: HarnessId): Harness
 /** Which agents just failed for an account-wide reason, and until when: kept while the app runs, so every session sees it. */
 export type Standing = Map<HarnessId, { reason: FallbackReason; until: number; resets?: string }>;
 
+/** Topic: shared CLI availability standing */
+const sharedStanding: Standing = new Map();
+/** Topic: shared CLI availability standing */
+const standingListeners = new Set<() => void>();
+/** Topic: shared CLI availability standing */
+let standingRevision = 0;
+
+/** Topic: shared CLI availability standing */
+function bumpStandingRevision(): void {
+  standingRevision += 1;
+  standingListeners.forEach((listener) => listener());
+}
+
+/**
+ * Topic: shared CLI availability standing
+ * Mark `harness` unavailable in `standing` until its hold window expires when `failure` is account-wide.
+ */
 export function markOut(standing: Standing, harness: HarnessId, failure: FallbackFailure, now: number): void {
   if (!accountWide(failure.reason)) return;
   standing.set(harness, { reason: failure.reason, until: now + HOLD_MS[failure.reason], ...(failure.resets ? { resets: failure.resets } : {}) });
+}
+
+/**
+ * Topic: shared CLI availability standing
+ * Record an account-wide failure in the process-wide standing map and notify UI subscribers (`ModelPicker`, `QuickModelSelector`).
+ */
+export function markHarnessOut(harness: HarnessId, failure: FallbackFailure, now = Date.now()): void {
+  if (!accountWide(failure.reason)) return;
+  markOut(sharedStanding, harness, failure, now);
+  bumpStandingRevision();
+}
+
+/** Topic: shared CLI availability standing */
+export function getSharedStanding(): Standing {
+  return sharedStanding;
+}
+
+/** Topic: shared CLI availability standing */
+export function subscribeStanding(listener: () => void): () => void {
+  standingListeners.add(listener);
+  return () => standingListeners.delete(listener);
+}
+
+/** Topic: shared CLI availability standing */
+export function getStandingRevision(): number {
+  return standingRevision;
+}
+
+/** Topic: shared CLI availability standing */
+export function clearHarnessStandingForTest(): void {
+  sharedStanding.clear();
+  standingRevision = 0;
+  standingListeners.clear();
 }
 
 export type FallbackStep = {
@@ -353,6 +408,175 @@ export function isApiRouteDepleted(route: string): boolean {
     (c) => c.route?.toLowerCase() === clean || c.title.toLowerCase().startsWith(clean),
   );
   return Boolean(match && match.limited && match.left !== null && match.left <= MIN_API_BALANCE_USD);
+}
+
+/**
+ * Topic: visible-but-disabled picker models
+ * Short badge label and full tooltip explaining why a visible model cannot be selected right now.
+ */
+export type ModelDisabledReason = {
+  badge: string;
+  detail: string;
+};
+
+/** Topic: disabled API company reason */
+function apiErrorDisabledReason(title: string, error: string): ModelDisabledReason | null {
+  const low = error.toLowerCase();
+  if (/\b(401|403)\b|unauthorized|invalid api key|authentication/.test(low)) {
+    return { badge: "Key invalid", detail: `${title}: ${error}` };
+  }
+  if (/\b429\b|rate[- ]limit|too many requests/.test(low)) {
+    return { badge: "429 limit", detail: `${title}: ${error}` };
+  }
+  if (
+    /\b402\b|credit balance|insufficient credits|insufficient balance|insufficient_quota|quota exceeded|out of credit|billing/.test(
+      low,
+    )
+  ) {
+    return { badge: "No credits", detail: `${title}: ${error}` };
+  }
+  return null;
+}
+
+/**
+ * Topic: disabled API company reason
+ * Returns the badge and tooltip when an API company route has no key, an invalid key, a 429 rate limit, or $0 balance.
+ */
+export function apiCompanyDisabledReason(route: string): ModelDisabledReason | null {
+  const clean = route.trim().toLowerCase();
+  if (!clean) return null;
+  if (clean === "incord") {
+    const incord = currentIncordCredits();
+    if (incord.status === "no-key") {
+      return { badge: "No key", detail: "Sign in or add an Incord API key in Settings › Providers." };
+    }
+    if (incord.status === "ok" && incord.usd <= MIN_API_BALANCE_USD) {
+      return { badge: "No credits", detail: "Incord API balance is depleted." };
+    }
+  }
+  const match = currentApiCredits().find(
+    (c) => c.route?.toLowerCase() === clean || c.title.toLowerCase().startsWith(clean),
+  );
+  if (!match) return null;
+  if (match.error) {
+    const errReason = apiErrorDisabledReason(match.title, match.error);
+    if (errReason) return errReason;
+  }
+  if (match.limited && match.left !== null && match.left <= MIN_API_BALANCE_USD) {
+    return { badge: "No credits", detail: `${match.title} has $${Math.max(0, match.left).toFixed(2)} remaining.` };
+  }
+  return null;
+}
+
+/** Topic: visible-but-disabled picker models */
+const STANDING_BADGE: Partial<Record<FallbackReason, string>> = {
+  logged_out: "Signed out",
+  token_expired: "Expired",
+  auth_failed: "Auth failed",
+  missing: "Not installed",
+};
+
+/** Topic: visible-but-disabled picker models */
+function standingDisabledReason(harness: HarnessId, now: number): ModelDisabledReason | null {
+  const out = sharedStanding.get(harness);
+  if (!out || out.until <= now) return null;
+  const title = HARNESS_TITLE[harness];
+  const badge = STANDING_BADGE[out.reason];
+  if (badge) {
+    const detail = out.reason === "missing" ? harnessUnavailableHint(harness) : `${title}: ${plainReason(out.reason)}.`;
+    return { badge, detail };
+  }
+  if (out.reason === "usage_limit") {
+    return {
+      badge: "Limit reached",
+      detail: `${title} usage limit is spent${out.resets ? ` (resets ${out.resets})` : ""}.`,
+    };
+  }
+  return null;
+}
+
+/** Topic: visible-but-disabled picker models */
+function limitsErrorDisabledReason(harness: HarnessId, error: string): ModelDisabledReason | null {
+  if (/\b429\b|too many requests|rate[- ]limit/i.test(error)) {
+    return { badge: "429 limit", detail: error };
+  }
+  const classified = classifyFailure(harness, error)?.reason;
+  if (!classified) return null;
+  const badge = STANDING_BADGE[classified];
+  if (badge) return { badge, detail: error };
+  if (classified === "usage_limit" || classified === "model_limit") {
+    return { badge: "Limit reached", detail: error };
+  }
+  return null;
+}
+
+/** Topic: visible-but-disabled picker models */
+function cliDisabledReason(
+  harness: HarnessId,
+  modelId: string | undefined,
+  accountId: string,
+  now: number,
+): ModelDisabledReason | null {
+  const standingHold = standingDisabledReason(harness, now);
+  if (standingHold) return standingHold;
+  const provider = METERED[harness];
+  if (!provider) return null;
+  const limits = rateLimitsForModel(getCachedRateLimits(provider, accountId), modelId);
+  if (!limits) return null;
+  if (limits.error) {
+    const errHold = limitsErrorDisabledReason(harness, limits.error);
+    if (errHold) return errHold;
+  }
+  if (limits.weekly && (limits.weekly.resetsAt == null || limits.weekly.resetsAt > now)) {
+    if (100 - clampUsedPercent(limits.weekly.usedPercent) <= 0) {
+      return { badge: "Limit reached", detail: `${HARNESS_TITLE[harness]} weekly limit is 100% used.` };
+    }
+  }
+  const headroom = accountHeadroom(limits, now);
+  if (headroom != null && headroom <= 0) {
+    return { badge: "Limit reached", detail: `${HARNESS_TITLE[harness]} usage limit is 100% used.` };
+  }
+  return null;
+}
+
+/**
+ * Topic: visible-but-disabled picker models
+ * Returns why `item` cannot be clicked right now (not installed, CLI signed out / 429 / 100% used, or API key invalid / 429 / $0 credits),
+ * or `null` when selectable. Uses cached CLI status and free API balance/passive error state only — NEVER makes a model call.
+ */
+export function modelDisabledReason(
+  item: Pick<AgentModel, "id" | "harness" | "nativeId">,
+  harnessAvailable: (id: HarnessId) => boolean = () => true,
+  accountId = "default",
+  now = Date.now(),
+): ModelDisabledReason | null {
+  if (!harnessAvailable(item.harness)) {
+    return { badge: "Not installed", detail: harnessUnavailableHint(item.harness) };
+  }
+  if (item.harness === "incode" || item.harness === "api") {
+    const raw = (item.nativeId ?? item.id).replace(/^api:/i, "").trim();
+    const sep = raw.indexOf("::");
+    const route = (sep > 0 ? raw.slice(0, sep) : raw).trim().toLowerCase();
+    const modelPart = (sep > 0 ? raw.slice(sep + 2) : "").trim();
+    const drivenCli = (Object.entries(INCODE_DRIVES) as [HarnessId, string][]).find(([, agent]) => agent === route)?.[0];
+    if (drivenCli) {
+      if (!harnessAvailable(drivenCli)) {
+        return { badge: "Not installed", detail: harnessUnavailableHint(drivenCli) };
+      }
+      return cliDisabledReason(drivenCli, modelPart || undefined, accountId, now);
+    }
+    const reason = apiCompanyDisabledReason(route);
+    if (!reason) return null;
+    // Free router models (`:free`) remain usable when a valid key only has $0 prepaid balance and no 429/auth error.
+    if (reason.badge === "No credits" && modelPart.toLowerCase().endsWith(":free")) {
+      const match = currentApiCredits().find(
+        (c) => c.route?.toLowerCase() === route || c.title.toLowerCase().startsWith(route),
+      );
+      if (!match?.error) return null;
+    }
+    return reason;
+  }
+  return cliDisabledReason(item.harness, item.id, accountId, now);
 }
 
 /**

@@ -125,7 +125,22 @@ describe("the owner stopping and speaking again", () => {
 
   // Fails if a longer sentence that merely contains the word stop holds the roadmap, or a plain stop does not.
   it("reads only a short message that is a stop as one", () => {
-    for (const text of ["stop", "Stop.", "please stop", "stop it now", "halt", "STOP!!", "enough"]) expect(isStopMessage(text), text).toBe(true);
+    for (const text of [
+      "stop",
+      "Stop.",
+      "please stop",
+      "stop it now",
+      "halt",
+      "STOP!!",
+      "enough",
+      "pause",
+      "wait",
+      "wait keep it local for now",
+      "keep it local for now",
+      "don't commit yet",
+    ]) {
+      expect(isStopMessage(text), text).toBe(true);
+    }
     for (const text of ["", "don't stop until it's done", "stop the music and add a footer", "stop using tabs", "continue", "keep going, do not stop"]) expect(isStopMessage(text), text).toBe(false);
   });
 });

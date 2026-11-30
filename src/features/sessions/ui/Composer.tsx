@@ -330,6 +330,10 @@ function ComposerEditorSurface({ p, c }: { p: ComposerProps; c: ComposerInstance
   );
 }
 
+/**
+ * Topic: composer toolbar and activeCli sync
+ * Bottom composer action bar wiring attachment triggers, mode toggles, and the model/send toolbar.
+ */
 function ComposerActionBar({ p, c, refocus }: { p: ComposerProps; c: ComposerInstance; refocus: () => void }) {
   const compact = p.compact ?? false;
   const pickStage = (job: StageJob) => {
@@ -371,6 +375,7 @@ function ComposerActionBar({ p, c, refocus }: { p: ComposerProps; c: ComposerIns
       <ComposerModelAndSendToolbar
         harness={p.harness} model={p.model} modelSettings={p.modelSettings ?? {}}
         allowedModelHarnesses={p.allowedModelHarnesses} modelHarnessAvailable={p.modelHarnessAvailable}
+        syncActiveCli={p.syncActiveCli !== false}
         cwd={p.cwd ?? "~"} executionCwd={p.executionCwd} sessionId={p.sessionId}
         controlsBeside={c.modes.controlsBeside} hotkeys={p.hotkeys ?? false} enabled={p.enabled ?? true}
         compact={compact} runtimeMode={p.runtimeMode} busy={p.busy ?? false} disabled={p.disabled ?? false}

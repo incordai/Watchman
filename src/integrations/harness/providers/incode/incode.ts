@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { clearApiRouteError, noteApiRouteError } from "../../../../features/providers/model/incordCredits";
 import { promptBlocks } from "../../../../features/sessions/model/attachments";
 import { modelsFor, nativeModelId } from "../../../../features/sessions/model/models";
 import type { RuntimeMode } from "../../../../features/sessions/model/session";
@@ -501,6 +502,10 @@ async function applyRuntimeMode(
   live.modeId = modeId;
 }
 
+/**
+ * Topic: passive API route failure tracking
+ * Sends one ACP `session/prompt` turn to a live `incode` process and passively records or clears upstream API route errors.
+ */
 async function prompt(live: Live, input: SendTurnInput): Promise<void> {
   try {
     const blocks = promptBlocks(input.text, input.attachments ?? []);
@@ -530,11 +535,15 @@ async function prompt(live: Live, input: SendTurnInput): Promise<void> {
       });
       return;
     }
+    const completedAgent = incodeAgentAndModel(nativeModelId(live.currentModelId)).agent;
+    if (completedAgent) clearApiRouteError(completedAgent);
     live.onEvent({ type: "message.completed" });
     live.onEvent({ type: "reasoning.completed" });
   } catch (error) {
     if (live.cancelled) return;
     const detail = error instanceof Error ? error.message : String(error);
+    const failedAgent = incodeAgentAndModel(nativeModelId(live.currentModelId)).agent;
+    if (failedAgent) noteApiRouteError(failedAgent, detail);
     live.onEvent({ type: "session.error", message: detail });
     throw error;
   }

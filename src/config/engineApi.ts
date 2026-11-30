@@ -291,6 +291,8 @@ export const ENGINE_API = {
      * (engine `providers/incode/credits.rs`). Read by `providers/model/incordCredits.ts` for the footer.
      */
     apiCredits: "/v1/memory/agents/incode/credits",
+    /** POST `{ route, error }`: passive runtime auth/credit/429 error observed on an API session (zero model calls). */
+    apiCreditsFailure: "/v1/memory/agents/incode/credits/failure",
     /**
      * POST `{agent, model, system?, messages: [{role, content}], max_tokens?}` → `{ text, model, usage: { input, output } }`:
      * one chat reply from an API service, asked directly by the engine with the key it holds, without Incode (engine

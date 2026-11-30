@@ -126,9 +126,9 @@ describe("the active CLI", () => {
 
   it("is said by the CLI's own name on every row that follows it, never as 'Default'", () => {
     expect(activeCliWords("Every background job", "Codex")).toBe(
-      "Every background job follows Codex, the last CLI you picked in a conversation or chat, on that CLI's models set here.",
+      "Every background job follows Codex, the last CLI you picked in a session composer, on that CLI's models set here.",
     );
-    expect(activeCliWords("The auditor", null)).toContain("follows the agent you work with until you pick a CLI");
+    expect(activeCliWords("The auditor", null)).toContain("follows the agent you work with until you pick a CLI in a session composer");
     for (const text of [activeCliWords("x", "Claude Code"), activeCliWords("x", null)]) expect(text).not.toMatch(/default/i);
   });
 
@@ -138,15 +138,25 @@ describe("the active CLI", () => {
   });
 });
 
-describe("only a pick in a composer counts", () => {
+describe("only a pick in a session composer counts (never Chat or Settings)", () => {
   const source = (path: string) => readFileSync(path, "utf8");
 
-  // Fails if a composer's picker stops telling the app which CLI the owner chose, or a picker in Settings starts to.
-  it("is set by the session composer's picker, the chat page's and the quick composer's, and by no settings picker", () => {
-    // Each with the model picked, which every job not pinned follows (the owner, 2026-11-27).
-    expect(source("src/features/sessions/ui/Composer.tsx")).toMatch(/setActiveCli\(pickedHarness, pickedModel\);\s*onModelChange\(pickedHarness, pickedModel\)/);
-    expect(source("src/features/chat/ui/ChatPage.tsx")).toMatch(/setActiveCli\(next, nextModel\);\s*reportStorage\(commit/);
-    expect(source("src/features/quick-composer/ui/QuickModelSelector.tsx")).toMatch(/setActiveCli\(item\.harness, item\.id\);\s*onChange\(item\)/);
+  // Fails if a session composer's picker stops telling the app which CLI the owner chose, or Chat / Settings starts to.
+  it("is set by the session composer's picker and the quick composer's, and NEVER by Chat or Settings pickers", () => {
+    expect(source("src/features/sessions/ui/ComposerFloatingPanels.tsx")).toMatch(
+      /if \(syncActiveCli !== false\) setActiveCli\(pickedHarness, pickedModel\);\s*onModelChange\(pickedHarness, pickedModel\)/,
+    );
+    expect(source("src/features/quick-composer/ui/QuickModelSelector.tsx")).toMatch(
+      /setActiveCli\(item\.harness, item\.id\);\s*onChange\(item\)/,
+    );
+    for (const chatComposer of [
+      "src/features/chat/ui/ChatPage.tsx",
+      "src/features/automations/ui/builtin/ConsoleChat.tsx",
+      "src/features/chat/ui/TeamChat.tsx",
+    ]) {
+      expect(source(chatComposer), `${chatComposer} must never overwrite session activeCli`).not.toContain("setActiveCli(");
+      expect(source(chatComposer), `${chatComposer} must opt out of Composer activeCli sync`).toContain("syncActiveCli={false}");
+    }
     for (const settingsPicker of [
       "src/features/automations/ui/builtin/panelParts.tsx",
       "src/features/automations/ui/builtin/ProxyEditor.tsx",
@@ -156,6 +166,6 @@ describe("only a pick in a composer counts", () => {
       expect(source(settingsPicker), `${settingsPicker} chooses a setting, not a CLI to work with`).not.toContain("setActiveCli(");
     }
     // The orchestrator's automatic lead switch (a change Watchman makes) is not a pick.
-    expect(source("src/features/sessions/ui/Composer.tsx")).toMatch(/if \(next\) onModelChange\(next\.harness, next\.model\)/);
+    expect(source("src/features/sessions/ui/useComposerDraftAndModes.ts")).toMatch(/onModelChange\(harness, leadModel, false\)/);
   });
 });

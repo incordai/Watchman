@@ -5,6 +5,7 @@
 
 import { ENGINE_API } from "../../../../config/engineApi";
 import { engineJson } from "../../../../features/memory/model/memoryEngine";
+import { clearApiRouteError, noteApiRouteError } from "../../../../features/providers/model/incordCredits";
 import { apiSourcesSnapshot, shortHeading, type ApiSource } from "../../../../features/settings/model/apiSources";
 import { loadIncodeTokenLimits } from "../../../../features/settings/model/incodeTokenLimits";
 import { EXPLAIN_LIMITS, type ExplainMeta } from "../../../../features/explain/model/explainTool";
@@ -106,11 +107,18 @@ export async function runApiTextPrompt(input: TextPromptInput): Promise<string> 
   const messages = turns.filter((t) => t.role !== "system").map((t) => ({ role: t.role, content: t.content }));
   const { chatMaxTokens } = loadIncodeTokenLimits();
   const maxTokens = chatMaxTokens > 0 ? chatMaxTokens : 128_000;
-  const answer = await engineJson(ENGINE_API.settings.apiChat, {
-    json: { agent: named.agent, model: named.model, ...(system ? { system } : {}), messages, max_tokens: maxTokens },
-    ...(input.signal ? { signal: input.signal } : {}),
-    ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
-  });
+  let answer: unknown;
+  try {
+    answer = await engineJson(ENGINE_API.settings.apiChat, {
+      json: { agent: named.agent, model: named.model, ...(system ? { system } : {}), messages, max_tokens: maxTokens },
+      ...(input.signal ? { signal: input.signal } : {}),
+      ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
+    });
+    clearApiRouteError(named.agent);
+  } catch (error) {
+    noteApiRouteError(named.agent, error instanceof Error ? error.message : String(error));
+    throw error;
+  }
   const raw = replyText(answer);
   if (input.explain) {
     const { text, explains } = extractApiExplains(raw);

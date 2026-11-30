@@ -184,6 +184,7 @@ export function ProxyChat({
         <Composer
           compact
           focused={false}
+          syncActiveCli={false}
           harness={harness}
           model={model}
           modelSettings={modelSettings}

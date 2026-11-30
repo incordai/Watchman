@@ -39,6 +39,19 @@ import {
 import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
 import { setActiveCli } from "../../providers/model/activeCli";
 import {
+  getStandingRevision,
+  modelDisabledReason,
+  subscribeStanding,
+  type ModelDisabledReason,
+} from "../../providers/model/cliFallback";
+import {
+  getCreditsRevision,
+  refreshApiCredits,
+  refreshIncordCredits,
+  subscribeCredits,
+} from "../../providers/model/incordCredits";
+import { getAllRateLimits, subscribeRateLimits } from "../../providers/model/rateLimitsCache";
+import {
   filterQuickModels,
   QUICK_COMPOSER_CATALOG_REQUEST_EVENT,
 } from "../model/quickComposer";
@@ -134,6 +147,13 @@ export function QuickModelSelector({
 }: Props) {
   const catalogVersion = useSyncExternalStore(subscribeModels, getModelSnapshot);
   useSyncExternalStore(subscribePickerVisibility, getPickerVisibilitySnapshot);
+  useSyncExternalStore(subscribeRateLimits, getAllRateLimits, getAllRateLimits);
+  useSyncExternalStore(subscribeCredits, getCreditsRevision, getCreditsRevision);
+  useSyncExternalStore(subscribeStanding, getStandingRevision, getStandingRevision);
+  useEffect(() => {
+    void refreshApiCredits();
+    void refreshIncordCredits();
+  }, []);
   const [tab, setTab] = useState<ModelPickerTab>(model.harness);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -157,7 +177,9 @@ export function QuickModelSelector({
       ...(cfg.canToggleFast && cfg.fast ? { [cfg.fast.id]: defaults[cfg.fast.id] } : {}),
     });
   };
-  const enabled = (item: AgentModel) => availableHarnesses?.includes(item.harness) ?? false;
+  const disabledFor = (item: AgentModel) =>
+    modelDisabledReason(item, (id) => availableHarnesses?.includes(id) ?? false);
+  const enabled = (item: AgentModel) => disabledFor(item) === null;
 
   useQuickSelectorEffects({
     searchRef, listRef, visibleTab, query, catalogVersion, modelId: model.id, favorites, models, active, setActive,
@@ -183,7 +205,8 @@ export function QuickModelSelector({
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <QuickModelListSection
             searchRef={searchRef} listRef={listRef} listId={listId} query={query} visibleTab={visibleTab}
-            models={models} active={active} selectedModelId={model.id} favorites={favorites} enabled={enabled}
+            models={models} active={active} selectedModelId={model.id} favorites={favorites}
+            disabledFor={disabledFor}
             onQueryChange={(q) => { setQuery(q); setActive(0); }}
             onSetActive={setActive} onPick={pick}
             onToggleFavorite={(id) => {
@@ -263,6 +286,10 @@ function QuickProviderTabs({
   );
 }
 
+/**
+ * Topic: visible-but-disabled picker models
+ * Searchable model list for the quick composer, forwarding per-model disabled status to each option row.
+ */
 function QuickModelListSection(props: {
   searchRef: React.RefObject<HTMLInputElement | null>;
   listRef: React.RefObject<HTMLDivElement | null>;
@@ -273,7 +300,7 @@ function QuickModelListSection(props: {
   active: number;
   selectedModelId: string;
   favorites: string[];
-  enabled: (item: AgentModel) => boolean;
+  disabledFor: (item: AgentModel) => ModelDisabledReason | null;
   onQueryChange: (q: string) => void;
   onSetActive: React.Dispatch<React.SetStateAction<number>>;
   onPick: (item: AgentModel) => void;
@@ -331,7 +358,7 @@ function QuickModelListSection(props: {
               selected={item.id === props.selectedModelId}
               showHarness={props.visibleTab === "favorites"}
               isFavorite={favorites.includes(item.id)}
-              enabled={props.enabled(item)}
+              disabledReason={props.disabledFor(item)}
               onHover={() => props.onSetActive(index)}
               onPick={() => props.onPick(item)}
               onToggleFavorite={() => props.onToggleFavorite(item.id)}
@@ -347,6 +374,10 @@ function QuickModelListSection(props: {
   );
 }
 
+/**
+ * Topic: visible-but-disabled picker models
+ * Single model row in the quick composer, kept visible with its reason badge and tooltip when unavailable.
+ */
 function QuickModelOptionRow(props: {
   item: AgentModel;
   index: number;
@@ -355,12 +386,13 @@ function QuickModelOptionRow(props: {
   selected: boolean;
   showHarness: boolean;
   isFavorite: boolean;
-  enabled: boolean;
+  disabledReason: ModelDisabledReason | null;
   onHover: () => void;
   onPick: () => void;
   onToggleFavorite: () => void;
 }) {
-  const { item, index, listId, active, selected, showHarness, isFavorite, enabled } = props;
+  const { item, index, listId, active, selected, showHarness, isFavorite, disabledReason } = props;
+  const enabled = disabledReason === null;
   return (
     <div
       data-index={index}
@@ -368,13 +400,25 @@ function QuickModelOptionRow(props: {
       onMouseEnter={props.onHover}
     >
       <button
-        id={`${listId}-${index}`} type="button" role="option" aria-selected={selected} disabled={!enabled}
-        onMouseDown={(event) => event.preventDefault()} onClick={props.onPick}
-        className="flex min-w-0 flex-1 items-center gap-2 px-2 text-left text-[13px] text-content disabled:opacity-35"
+        id={`${listId}-${index}`}
+        type="button"
+        role="option"
+        aria-selected={selected}
+        disabled={!enabled}
+        title={disabledReason ? `${disabledReason.badge}: ${disabledReason.detail}` : undefined}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={props.onPick}
+        className="flex min-w-0 flex-1 items-center gap-2 px-2 text-left text-[13px] text-content disabled:cursor-not-allowed disabled:opacity-35"
       >
         {showHarness ? <HarnessIcon harness={item.harness} model={item.id} className="size-3.5 shrink-0" /> : null}
         <span className="truncate">{item.name}</span>
-        {item.provider ? <span className="ml-auto truncate text-[11px] text-content/40">{item.provider.name}</span> : null}
+        {disabledReason ? (
+          <span className="ml-auto shrink-0 rounded bg-content/10 px-1.5 py-0.5 text-[10px] font-medium text-content/70">
+            {disabledReason.badge}
+          </span>
+        ) : item.provider ? (
+          <span className="ml-auto truncate text-[11px] text-content/40">{item.provider.name}</span>
+        ) : null}
         {selected ? <Check className="ml-auto size-3.5 shrink-0 text-accent" /> : null}
       </button>
       <button

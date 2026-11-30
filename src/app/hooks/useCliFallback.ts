@@ -13,17 +13,17 @@ import {
   allOutCard,
   classifyFailure,
   fallbackLine,
+  getSharedStanding,
   headroomOf,
   isApiRouteDepleted,
   isFallbackTargetReady,
-  markOut,
+  markHarnessOut,
   nearLimit,
   nearLimitPrompt,
   nextStep,
   shouldTriggerFallback,
   type FallbackFailure,
   type FallbackStep,
-  type Standing,
 } from "../../features/providers/model/cliFallback";
 import { bestFallbackAccount } from "../../features/providers/model/accountUsage";
 import { providerAccounts, type ProviderAccountProvider } from "../../features/providers/model/providerAccounts";
@@ -165,15 +165,19 @@ function edgeOfLimitFor(
   return { id: `edge:${session.harness}:${asked}`, failure: { reason: "usage_limit" } };
 }
 
+/**
+ * Topic: automatic CLI fallback
+ * Watches settled sessions for usage-limit or account failures, records process-wide CLI standing, and switches to the next healthy harness.
+ */
 export function useCliFallback(input: CliFallbackInput): void {
   const { sessions, sessionsRef, setSessions, enqueueHarnessEvent, flushHarnessEvents, onSubmit } = input;
   const handled = useRef(new Set<string>());
-  const standing = useRef<Standing>(new Map());
   const chains = useRef(new Map<string, { at: number; agents: Set<HarnessId>; tried: Set<string> }>());
   const handoffAsked = useRef(new Map<string, number>());
   const usage = useSyncExternalStore(subscribeRateLimits, getAllRateLimits);
   const apiCredits = useApiCredits();
   useEffect(() => {
+    const standing = getSharedStanding();
     for (const session of sessions) {
       const ended = endedOn(session) ?? edgeOfLimitFor(session, handoffAsked.current, onSubmit);
       if (!ended) continue;
@@ -184,7 +188,7 @@ export function useCliFallback(input: CliFallbackInput): void {
       if (ended.failure.reason === "usage_limit" && trySwitchSameProviderAccount(session, now, input)) {
         continue;
       }
-      markOut(standing.current, session.harness, ended.failure, now);
+      markHarnessOut(session.harness, ended.failure, now);
       const held = chains.current.get(session.id);
       const chain = held && now - held.at < CHAIN_MS ? held : { at: now, agents: new Set<HarnessId>(), tried: new Set<string>() };
       chain.tried.add(`${session.harness}:${session.model}`);
@@ -193,7 +197,7 @@ export function useCliFallback(input: CliFallbackInput): void {
         model: session.model,
         failure: ended.failure,
         installed: isHarnessAvailable,
-        standing: standing.current,
+        standing,
         now,
         tried: chain.tried,
         skip: chain.agents,
@@ -201,7 +205,7 @@ export function useCliFallback(input: CliFallbackInput): void {
         active: (harness) => isFallbackTargetReady(harness, undefined, "default", now),
       });
       if (!step) {
-        const card = allOutCard(standing.current);
+        const card = allOutCard(standing);
         reportError("agents:all-out", card.title, { say: card.say, details: card.details });
         continue;
       }

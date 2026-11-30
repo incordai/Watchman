@@ -62,17 +62,57 @@ const CONTINUED_BY_THE_ENGINE_HOOK: readonly HarnessId[] = ["claude", "codex", "
 
 export const engineContinues = (harness: HarnessId): boolean => CONTINUED_BY_THE_ENGINE_HOOK.includes(harness);
 
-/** A message that only asks the agent to stop ("stop", "please stop", "stop it now"). */
+/**
+ * Topic: roadmap stop detection
+ * A message that asks the agent to stop or hold local changes without committing
+ * ("stop", "please stop", "stop it now", "wait", "wait keep it local for now", "don't commit").
+ */
 export function isStopMessage(text: string): boolean {
   const words = text
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s']/gu, " ")
     .split(/\s+/)
     .filter(Boolean);
-  if (words.length === 0 || words.length > 4) return false;
-  const filler = new Set(["please", "pls", "now", "it", "here", "all", "that", "right", "just", "for", "me"]);
-  const rest = words.filter((word) => !filler.has(word));
-  return rest.length === 1 && ["stop", "halt", "cancel", "abort", "enough"].includes(rest[0]);
+  if (words.length === 0 || words.length > 8) return false;
+  const joined = words.join(" ");
+  if (
+    words.includes("until") ||
+    words.includes("unless") ||
+    joined.includes("don't stop") ||
+    joined.includes("do not stop")
+  ) {
+    return false;
+  }
+  if (
+    [
+      "keep it local",
+      "leave it local",
+      "don't commit",
+      "do not commit",
+      "no commit",
+      "without committing",
+    ].some((phrase) => joined.includes(phrase))
+  ) {
+    return true;
+  }
+  const leadIn = new Set(["please", "pls", "ok", "okay", "hey", "just", "now"]);
+  let start = 0;
+  while (start < words.length && leadIn.has(words[start])) start += 1;
+  const rest = words.slice(start);
+  if (rest.length === 0) return false;
+  const first = rest[0];
+  if (
+    (first === "stop" || first === "wait" || first === "hold") &&
+    (rest[1] === "using" || rest.slice(1).includes("and"))
+  ) {
+    return false;
+  }
+  const filler = new Set(["please", "pls", "now", "it", "here", "all", "that", "right", "just", "for", "me", "on"]);
+  const core = rest.filter((word) => !filler.has(word));
+  return (
+    core.length === 1 &&
+    ["stop", "pause", "halt", "cancel", "abort", "enough", "wait", "hold"].includes(core[0])
+  );
 }
 
 const str = (value: unknown): string => (typeof value === "string" ? value : "");

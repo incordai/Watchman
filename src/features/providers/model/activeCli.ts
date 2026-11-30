@@ -12,16 +12,15 @@ import { modelsFor } from "../../sessions/model/models";
 import { cliModelId } from "../../settings/model/resolvedDefaults";
 
 /*
- * THE ACTIVE CLI (the owner, 2026-11-22): the last CLI the owner picks in ANY session or chat composer is the CLI every
- * background job uses: the proxy, the auditor, titles, research, Insi, side questions, background jobs, orchestrator roles,
- * each on that CLI's saved models (`memory-engine.json` and Settings › Agents), so nothing is changed by hand in each place.
- * It is kept on this machine and told to the engine (`POST /v1/memory/settings/active-cli`), whose jobs follow it
- * (`audit::followed_agent`, the titles' `active_first`). Settings shows every row that follows it by the CLI's own name,
- * never "Default" (`useActiveCli`, `activeCliName`).
+ * THE ACTIVE CLI (the owner, 2026-11-22; isolated from Chat on 2026-11-29): the last CLI the owner picks in a SESSION
+ * composer (`Composer.tsx` with `syncActiveCli !== false`, or `QuickModelSelector.tsx`) is the CLI every background job
+ * uses: the proxy, the auditor, titles, research, Insi, side questions, background jobs, orchestrator roles, each on that
+ * CLI's saved models (`memory-engine.json` and Settings › Agents). Picking a model in the Chat window (`ChatPage.tsx`,
+ * `ProxyChat`, `TeamChat`) NEVER changes `activeCli`, and Session picks never move Chat's model.
  *
- * Only a PICK counts: the composer's model picker and its shortcut (`Composer.tsx`), the chat page's (`ChatPage.tsx`), the quick
- * composer's. What Watchman changes by itself (an orchestration's lead, a handoff) never does, and nor does a picker in
- * Settings, which chooses a setting, not a CLI to work with. `local` is the engine's own model, not a CLI.
+ * Only a session PICK counts: the session composer's model picker and the quick composer's. What Watchman changes by
+ * itself (an orchestration's lead, a handoff) never does, and nor does Chat or a picker in Settings. `local` and `api`
+ * (Chat-only direct API replies) are not session CLIs.
  */
 
 const KEY = "watchman.activeCli";
@@ -29,8 +28,9 @@ const KEY = "watchman.activeCli";
 const MODEL_KEY = "watchman.activeModel";
 const listeners = new Set<() => void>();
 
-/** A harness a background job can run on: every one but the engine's own local model. */
-const isCli = (harness: string): harness is HarnessId => harness !== "local" && (HARNESSES as readonly string[]).includes(harness);
+/** A harness a background job can run on: every session CLI (never `local` or Chat-only `api`). */
+const isCli = (harness: string): harness is HarnessId =>
+  harness !== "local" && harness !== "api" && (HARNESSES as readonly string[]).includes(harness);
 
 /** The active CLI, or null before the owner has picked one. */
 export function activeCli(): HarnessId | null {
@@ -139,9 +139,17 @@ export function hydrateActiveCliFromEngine(
   );
 }
 
+/**
+ * Topic: session active CLI
+ * Subscribe to `activeCli` changes, hydrating once from the engine outside Vitest when localStorage is empty.
+ */
 export function subscribeActiveCli(listener: () => void): () => void {
   listeners.add(listener);
-  if (!(import.meta as { env?: { VITEST?: unknown } }).env?.VITEST && !hydrated && activeCli() === null) {
+  const inVitest =
+    (import.meta as { env?: { VITEST?: unknown; MODE?: string } }).env?.VITEST ||
+    (import.meta as { env?: { MODE?: string } }).env?.MODE === "test" ||
+    Boolean((globalThis as { process?: { env?: { VITEST?: string } } }).process?.env?.VITEST);
+  if (!inVitest && !hydrated && activeCli() === null) {
     void hydrateActiveCliFromEngine();
   }
   return () => listeners.delete(listener);

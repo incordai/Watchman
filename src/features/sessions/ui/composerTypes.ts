@@ -37,6 +37,10 @@ export type ComposerCacheInfo = {
   lifetime?: string;
 };
 
+/**
+ * Topic: composer toolbar and activeCli sync
+ * Props configuring a session or Chat `Composer` instance, including `syncActiveCli` isolation.
+ */
 export type ComposerProps = {
   enabled?: boolean;
   focused: boolean;
@@ -48,6 +52,8 @@ export type ComposerProps = {
   disabled?: boolean;
   allowedModelHarnesses?: readonly HarnessId[];
   modelHarnessAvailable?: (id: HarnessId) => boolean;
+  /** Whether picking a model here updates the session-wide `activeCli` followed by Proxy/Auditor/background jobs. Defaults to true; false on Chat pages. */
+  syncActiveCli?: boolean;
   harness: HarnessId;
   model: string;
   modelSettings?: Record<string, string>;

@@ -55,14 +55,116 @@ export function readApiCredits(value: unknown): ApiCredit[] {
   });
 }
 
+/** Topic: passive API route failure tracking */
 let apiCredits: ApiCredit[] = [];
+/** Topic: passive API route failure tracking */
+const runtimeRouteErrors = new Map<string, string>();
+/** Topic: passive API route failure tracking */
+let creditsRevision = 0;
+
+/** Topic: passive API route failure tracking */
+function bumpCreditsRevision(): void {
+  creditsRevision += 1;
+  listeners.forEach((listener) => listener());
+}
+
+/** Topic: passive API route failure tracking */
+function mergeRuntimeErrors(rows: readonly ApiCredit[]): ApiCredit[] {
+  if (runtimeRouteErrors.size === 0) return [...rows];
+  const merged = rows.map((entry) => {
+    const key = entry.route?.toLowerCase();
+    const err = key ? runtimeRouteErrors.get(key) : undefined;
+    return err && !entry.error ? { ...entry, error: err } : entry;
+  });
+  for (const [route, error] of runtimeRouteErrors) {
+    const exists = merged.some(
+      (entry) => entry.route?.toLowerCase() === route || entry.title.toLowerCase().startsWith(route),
+    );
+    if (!exists) {
+      merged.push({ title: route, route, left: null, limited: false, connected: true, error });
+    }
+  }
+  return merged;
+}
+
+/**
+ * Topic: passive API route failure tracking
+ * Whether an upstream API error text indicates an invalid key, depleted credits, or a 429 rate/quota limit.
+ */
+export function isApiAccountOrLimitError(error: string): boolean {
+  const low = error.toLowerCase();
+  return [
+    "401",
+    "402",
+    "403",
+    "429",
+    "unauthorized",
+    "invalid api key",
+    "authentication",
+    "credit balance is too low",
+    "insufficient credits",
+    "insufficient balance",
+    "insufficient_quota",
+    "quota exceeded",
+    "rate limit",
+    "too many requests",
+    "billing",
+  ].some((needle) => low.includes(needle));
+}
+
+/**
+ * Topic: passive API route failure tracking
+ * Record a passive runtime error from a real API request (zero extra model calls) and sync it to the engine.
+ */
+export function noteApiRouteError(route: string, error: string): void {
+  const clean = route.trim().toLowerCase();
+  const detail = error.trim().slice(0, 240);
+  if (!clean || !detail || !isApiAccountOrLimitError(detail)) return;
+  runtimeRouteErrors.set(clean, detail);
+  apiCredits = mergeRuntimeErrors(
+    apiCredits.map((entry) => {
+      if (entry.route?.toLowerCase() === clean || entry.title.toLowerCase().startsWith(clean)) {
+        const { error: _old, ...rest } = entry;
+        return rest;
+      }
+      return entry;
+    }),
+  );
+  bumpCreditsRevision();
+  void engineJson(ENGINE_API.settings.apiCreditsFailure, { json: { route: clean, error: detail } }).catch(() => undefined);
+}
+
+/**
+ * Topic: passive API route failure tracking
+ * Clear a passive runtime error on `route` once a real request succeeds.
+ */
+export function clearApiRouteError(route: string): void {
+  const clean = route.trim().toLowerCase();
+  if (!clean) return;
+  const hadRuntime = runtimeRouteErrors.delete(clean);
+  let cleared = hadRuntime;
+  apiCredits = apiCredits.map((entry) => {
+    if (
+      entry.error &&
+      (entry.route?.toLowerCase() === clean || entry.title.toLowerCase().startsWith(clean))
+    ) {
+      cleared = true;
+      const { error: _removed, ...rest } = entry;
+      return rest;
+    }
+    return entry;
+  });
+  if (!cleared) return;
+  bumpCreditsRevision();
+  void engineJson(ENGINE_API.settings.apiCreditsFailure, { json: { route: clean, error: "" } }).catch(() => undefined);
+}
 
 /** Ask the engine for the API balances again; a failed read keeps the last ones. */
 export function refreshApiCredits(fetch: () => Promise<unknown> = () => engineJson(ENGINE_API.settings.apiCredits)): Promise<void> {
   return fetch().then(
     (value) => {
-      apiCredits = readApiCredits(value);
-      listeners.forEach((listener) => listener());
+      apiCredits = mergeRuntimeErrors(readApiCredits(value));
+      bumpCreditsRevision();
     },
     () => undefined,
   );
@@ -104,7 +206,7 @@ export function refreshIncordCredits(fetch: () => Promise<unknown> = () => engin
         // An unreadable answer does not wipe a balance already shown.
         if (next.status === "unknown" && credits.status === "ok") return;
         credits = next;
-        listeners.forEach((listener) => listener());
+        bumpCreditsRevision();
       },
       () => undefined,
     )
@@ -117,6 +219,22 @@ export function refreshIncordCredits(fetch: () => Promise<unknown> = () => engin
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
+}
+
+/**
+ * Topic: passive API route failure tracking
+ * Subscribe to both Incord and per-route API credit/error changes.
+ */
+export function subscribeCredits(listener: () => void): () => void {
+  return subscribe(listener);
+}
+
+/**
+ * Topic: passive API route failure tracking
+ * Monotonic revision counter for `useSyncExternalStore` consumers such as `ModelPicker`.
+ */
+export function getCreditsRevision(): number {
+  return creditsRevision;
 }
 
 /** The balance, read when `shown` turns on and every [`CREDITS_REFRESH_MS`] while it stays on. */
@@ -149,6 +267,8 @@ export function currentApiCredits(): readonly ApiCredit[] {
 export function resetIncordCreditsForTest(): void {
   credits = { status: "unknown" };
   apiCredits = [];
+  runtimeRouteErrors.clear();
+  creditsRevision = 0;
   inflight = null;
   listeners.clear();
 }

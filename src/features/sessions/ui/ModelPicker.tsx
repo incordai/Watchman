@@ -60,6 +60,20 @@ import {
 } from "../../../integrations/harness/core/availability";
 import { refreshHarnessCatalogs } from "../../../integrations/harness/core/registry";
 import {
+  apiCompanyDisabledReason,
+  getStandingRevision,
+  modelDisabledReason,
+  subscribeStanding,
+  type ModelDisabledReason,
+} from "../../providers/model/cliFallback";
+import {
+  getCreditsRevision,
+  refreshApiCredits,
+  refreshIncordCredits,
+  subscribeCredits,
+} from "../../providers/model/incordCredits";
+import { getAllRateLimits, subscribeRateLimits } from "../../providers/model/rateLimitsCache";
+import {
   HARNESSES,
   HARNESS_TITLE,
   selectableHarnesses,
@@ -263,6 +277,10 @@ function modelGroups(tab: ModelPickerTab, models: AgentModel[]): ModelGroup[] {
   return [...groups.values()];
 }
 
+/**
+ * Topic: visible-but-disabled picker models
+ * Subscribes ModelPicker to catalog, availability, visibility, project provider, rate-limit, API credit, and CLI standing stores.
+ */
 function useModelPickerSubscriptions() {
   const catalogVersion = useSyncExternalStore(subscribeModels, getModelSnapshot, getModelSnapshot);
   const availabilityVersion = useSyncExternalStore(
@@ -280,6 +298,12 @@ function useModelPickerSubscriptions() {
     projectProvidersRevision,
     projectProvidersRevision,
   );
+  const rateLimits = useSyncExternalStore(subscribeRateLimits, getAllRateLimits, getAllRateLimits);
+  const creditsVersion = useSyncExternalStore(subscribeCredits, getCreditsRevision, getCreditsRevision);
+  const standingVersion = useSyncExternalStore(subscribeStanding, getStandingRevision, getStandingRevision);
+  void rateLimits;
+  void creditsVersion;
+  void standingVersion;
   return { catalogVersion, availabilityVersion, visibilityVersion, projectVersion };
 }
 
@@ -385,6 +409,10 @@ function useRecentModelsKeyNav(
   }, [recentActive, recentMenu]);
 }
 
+/**
+ * Topic: visible-but-disabled picker models
+ * Refreshes CLI availability, free API credit endpoints, and harness catalogs when the picker opens.
+ */
 function useModelPickerOpenSync(opts: {
   open: boolean;
   current: AgentModel;
@@ -414,6 +442,8 @@ function useModelPickerOpenSync(opts: {
   useEffect(() => {
     if (!open) return;
     void probeHarnessAvailability();
+    void refreshApiCredits();
+    void refreshIncordCredits();
     void refreshHarnessCatalogs([current.harness], { maxAgeMs: CATALOG_MAX_AGE_MS });
     setTab(coerceModelPickerTab(current.harness, (id) => pickerHarnesses.includes(id)));
     setActive(0);
@@ -751,6 +781,10 @@ function SettingOptionsSubmenu({
   );
 }
 
+/**
+ * Topic: visible-but-disabled picker models
+ * Popover listing recently used models with disabled badges and tooltips when a CLI or API route is unavailable.
+ */
 function RecentModelsPopover({
   anchor,
   recentMenu,
@@ -790,7 +824,8 @@ function RecentModelsPopover({
       {recentMenu.models.map((item, index) => {
         const selected = item.id === currentId;
         const highlighted = index === recentActive;
-        const disabled = !harnessAvailable(item.harness);
+        const disabledReason = modelDisabledReason(item, harnessAvailable);
+        const disabled = Boolean(disabledReason);
         return (
           <button
             key={item.id}
@@ -799,7 +834,7 @@ function RecentModelsPopover({
             role="menuitemradio"
             aria-checked={selected}
             disabled={disabled}
-            title={disabled ? harnessUnavailableHint(item.harness) : undefined}
+            title={disabledReason ? `${disabledReason.badge}: ${disabledReason.detail}` : undefined}
             onMouseDown={(event) => event.preventDefault()}
             onMouseEnter={() => onActive(index)}
             onClick={() => onPick(item)}
@@ -819,6 +854,11 @@ function RecentModelsPopover({
                 {item.provider ? ` · ${item.provider.name}` : ""}
               </span>
             </span>
+            {disabledReason ? (
+              <span className="shrink-0 rounded bg-content/10 px-1.5 py-0.5 text-[10px] font-medium text-content/50">
+                {disabledReason.badge}
+              </span>
+            ) : null}
             {selected ? <Check className="size-3.5 shrink-0 text-content/55" strokeWidth={2} /> : null}
           </button>
         );
@@ -1017,6 +1057,10 @@ function useModelPickerCatalogData({
   return { current, entries, pickerHarnesses, visibleTab, visibleModels };
 }
 
+/**
+ * Topic: visible-but-disabled picker models
+ * Central state hook for ModelPicker, guarding `pickModel` with `modelDisabledReason`.
+ */
 function useModelPickerState(props: Props) {
   const {
     harness, model, values, project, hideSettings = false, allowedHarnesses,
@@ -1052,7 +1096,7 @@ function useModelPickerState(props: Props) {
   };
   const setSetting = (setting: ModelSetting, value: string) => onSettingsChange({ ...values, [setting.id]: value });
   const pickModel = (item: AgentModel) => {
-    if (!harnessAvailable(item.harness)) return;
+    if (modelDisabledReason(item, harnessAvailable) !== null) return;
     onChange(item.harness, item.id);
     dismiss(true);
   };
@@ -1532,6 +1576,10 @@ function handleFlyoutListKeyDown(
   if (item) onPick(item);
 }
 
+/**
+ * Topic: visible-but-disabled picker models
+ * Horizontal API company icon filter bar that dims unavailable routes and surfaces their reason in the tooltip.
+ */
 function ModelFlyoutCompanyBar({
   companies,
   activeCompany,
@@ -1565,24 +1613,32 @@ function ModelFlyoutCompanyBar({
       </button>
       {companies.map((company) => {
         const selected = activeCompany === company.route;
+        const companyDisabled = apiCompanyDisabledReason(company.route);
         return (
           <button
             key={company.route}
             type="button"
             role="tab"
-            title={company.label}
+            title={
+              companyDisabled
+                ? `${company.label} (${companyDisabled.badge}: ${companyDisabled.detail})`
+                : company.label
+            }
             aria-label={company.label}
             aria-selected={selected}
             data-api-company={company.route}
+            data-api-company-unavailable={companyDisabled ? "" : undefined}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => onSelectCompany(selected ? null : company.route)}
             className={`grid size-6.5 shrink-0 place-items-center rounded-md ${
               selected
                 ? "bg-selection-strong text-content"
-                : "text-content/50 hover:bg-content/8 hover:text-content"
+                : companyDisabled
+                  ? "text-content/30 hover:bg-content/8 hover:text-content/60"
+                  : "text-content/50 hover:bg-content/8 hover:text-content"
             }`}
           >
-            <ApiCompanyIcon route={company.route} className="size-3.5" />
+            <ApiCompanyIcon route={company.route} className={`size-3.5 ${companyDisabled ? "opacity-55" : ""}`} />
           </button>
         );
       })}
@@ -1590,6 +1646,10 @@ function ModelFlyoutCompanyBar({
   );
 }
 
+/**
+ * Topic: visible-but-disabled picker models
+ * Single model option row in the picker flyout, kept visible but non-clickable with a reason badge when disabled.
+ */
 function ModelFlyoutOptionRow({
   item,
   index,
@@ -1597,7 +1657,7 @@ function ModelFlyoutOptionRow({
   selected,
   highlighted,
   favorited,
-  disabled,
+  disabledReason,
   activeRef,
   onActive,
   onPick,
@@ -1609,7 +1669,7 @@ function ModelFlyoutOptionRow({
   selected: boolean;
   highlighted: boolean;
   favorited: boolean;
-  disabled: boolean;
+  disabledReason: ModelDisabledReason | null;
   activeRef: RefObject<HTMLButtonElement | null>;
   onActive: (index: number) => void;
   onPick: (model: AgentModel) => void;
@@ -1617,6 +1677,7 @@ function ModelFlyoutOptionRow({
 }) {
   const provenance = item.provider?.name ?? HARNESS_TITLE[item.harness];
   const favLabel = favorited ? "Remove from favorites" : "Add to favorites";
+  const disabled = Boolean(disabledReason);
   return (
     <div
       className={`group flex h-8 items-center rounded-lg px-1 ${
@@ -1633,14 +1694,19 @@ function ModelFlyoutOptionRow({
         type="button"
         role="option"
         aria-selected={selected}
-        aria-label={`${item.name}, ${provenance}`}
+        aria-label={`${item.name}, ${provenance}${disabledReason ? `, ${disabledReason.badge}` : ""}`}
         disabled={disabled}
-        title={disabled ? harnessUnavailableHint(item.harness) : undefined}
+        title={disabledReason ? `${disabledReason.badge}: ${disabledReason.detail}` : undefined}
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => onPick(item)}
         className="flex min-w-0 flex-1 items-center gap-2 px-1.5 text-left text-[13px] disabled:cursor-not-allowed"
       >
         <span className="min-w-0 flex-1 truncate">{item.name}</span>
+        {disabledReason ? (
+          <span className="shrink-0 rounded bg-content/10 px-1.5 py-0.5 text-[10px] font-medium text-content/50">
+            {disabledReason.badge}
+          </span>
+        ) : null}
       </button>
       {tab === "favorites" ? (
         <span className="max-w-24 shrink-0 truncate text-[10px] text-content/40">{provenance}</span>
@@ -1737,6 +1803,10 @@ function ModelFlyoutProviderRail({
   );
 }
 
+/**
+ * Topic: visible-but-disabled picker models
+ * Grouped scrollable model list inside the picker flyout, computing `modelDisabledReason` per option.
+ */
 function ModelFlyoutResultsList({
   lockOverscroll,
   displayedModels,
@@ -1794,7 +1864,7 @@ function ModelFlyoutResultsList({
                 selected={item.id === currentId}
                 highlighted={index === safeActive}
                 favorited={favorites.includes(item.id)}
-                disabled={!harnessAvailable(item.harness)}
+                disabledReason={modelDisabledReason(item, harnessAvailable)}
                 activeRef={activeRef}
                 onActive={onActive}
                 onPick={onPick}

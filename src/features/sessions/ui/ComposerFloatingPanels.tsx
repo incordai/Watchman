@@ -315,12 +315,17 @@ export function ComposerContextCardsAndChips({
   );
 }
 
+/**
+ * Topic: composer toolbar and activeCli sync
+ * Horizontally scrollable model, effort/settings pill, and runtime-access strip; updates `activeCli` only when `syncActiveCli` is enabled.
+ */
 function ComposerModelScrollStrip({
   harness,
   model,
   modelSettings,
   allowedModelHarnesses,
   modelHarnessAvailable,
+  syncActiveCli = true,
   cwd,
   controlsBeside,
   hotkeys,
@@ -338,6 +343,7 @@ function ComposerModelScrollStrip({
   modelSettings: Record<string, string>;
   allowedModelHarnesses?: readonly HarnessId[];
   modelHarnessAvailable?: (id: HarnessId) => boolean;
+  syncActiveCli?: boolean;
   cwd: string;
   controlsBeside: boolean;
   hotkeys: boolean;
@@ -378,7 +384,7 @@ function ComposerModelScrollStrip({
           hideSettings={controlsBeside}
           hotkeys={hotkeys && enabled}
           onChange={(pickedHarness, pickedModel) => {
-            setActiveCli(pickedHarness, pickedModel);
+            if (syncActiveCli !== false) setActiveCli(pickedHarness, pickedModel);
             onModelChange(pickedHarness, pickedModel);
           }}
           onSettingsChange={(settings) => onModelSettingsChange?.(settings)}
@@ -406,12 +412,14 @@ function ComposerModelScrollStrip({
   );
 }
 
+/** Topic: composer toolbar and activeCli sync */
 type ComposerModelAndSendToolbarProps = {
   harness: HarnessId;
   model: string;
   modelSettings: Record<string, string>;
   allowedModelHarnesses?: readonly HarnessId[];
   modelHarnessAvailable?: (id: HarnessId) => boolean;
+  syncActiveCli?: boolean;
   cwd: string;
   executionCwd: string;
   sessionId?: string;
@@ -445,6 +453,10 @@ type ComposerModelAndSendToolbarProps = {
   onStopAgents?: (ids: readonly string[]) => void;
 };
 
+/**
+ * Topic: composer toolbar and activeCli sync
+ * Combines `ComposerModelScrollStrip` with voice dictation and send/stop controls.
+ */
 export function ComposerModelAndSendToolbar(props: ComposerModelAndSendToolbarProps) {
   return (
     <>
@@ -454,6 +466,7 @@ export function ComposerModelAndSendToolbar(props: ComposerModelAndSendToolbarPr
         modelSettings={props.modelSettings}
         allowedModelHarnesses={props.allowedModelHarnesses}
         modelHarnessAvailable={props.modelHarnessAvailable}
+        syncActiveCli={props.syncActiveCli}
         cwd={props.cwd}
         controlsBeside={props.controlsBeside}
         hotkeys={props.hotkeys}

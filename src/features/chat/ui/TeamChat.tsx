@@ -36,6 +36,10 @@ const REACH_NOTE: Record<Exclude<TeamReach, "team">, string> = {
   noChat: "Your team's key doesn't carry chat, so your messages stay here. Turn on chat for it in Settings › Team.",
 };
 
+/**
+ * Topic: standalone Chat controller
+ * Shared team chat view whose composer opts out of session `activeCli` sync.
+ */
 export function TeamChat({
   harness,
   model,
@@ -140,6 +144,7 @@ export function TeamChat({
         <Composer
           compact
           focused={false}
+          syncActiveCli={false}
           harness={harness}
           model={model}
           modelSettings={modelSettings}

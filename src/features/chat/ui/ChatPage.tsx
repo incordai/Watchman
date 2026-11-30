@@ -10,14 +10,12 @@ import { ChatTabs } from "./ChatTabs";
 import { ChatBrowserBar, ChatBrowserPage, ChatListHeaderActions, ChatTopBarActions, ChatTopBarSlot } from "./chatTopBar";
 import { WorkspaceTitleActions } from "../../../app/shell/TitleBarControls";
 import { isHarnessAvailable } from "../../../integrations/harness/core/availability";
-import { setActiveCli, useActiveCli, useActiveModel } from "../../providers/model/activeCli";
-import { INCODE_DRIVES } from "../../providers/model/incodeFollow";
 import { preferredModelId } from "../../sessions/model/models";
 import { DEFAULT_RUNTIME_MODE, type Attachment, type HarnessId } from "../../sessions/model/session";
 import { Composer } from "../../sessions/ui/Composer";
 import { ConfirmDialog, type PendingConfirm } from "../../team/ui/parts";
 import { listMemoryChats, type MemoryChat } from "../model/chatMemory";
-import { workerModel, type ResearchProgress } from "../model/research";
+import { type ResearchProgress } from "../model/research";
 import { ResearchChip, ResearchMenuItem } from "./ChatResearch";
 import { WhiteboardChip, WhiteboardMenuItem } from "../../whiteboard/ui/WhiteboardModeSwitch";
 import { PageShownContext } from "../../../app/shell/KeptOpen";
@@ -78,39 +76,6 @@ import {
 
 // Who the window talks to survives closing and reopening Chat within one run.
 let rememberedTarget: ChatTarget = null;
-
-function useFollowActiveCli(harness: ChatHarness, stateModel: string, access: ChatStoreAccess) {
-  const active = useActiveCli();
-  const activePicked = useActiveModel();
-  useEffect(() => {
-    if (!active) return;
-    if (active === "incode" && activePicked) {
-      const sep = activePicked.indexOf("::");
-      const route = sep > 0 ? activePicked.slice(0, sep).trim() : "";
-      const driven = (Object.entries(INCODE_DRIVES) as [HarnessId, string][]).find(([, agent]) => agent === route)?.[0];
-      if (driven && isChatHarness(driven)) {
-        if (harness === driven) return;
-        const fallback = preferredModelId(driven);
-        access.reportStorage(
-          access.commit((s) => ({ ...s, harness: driven, model: workerModel(driven, fallback).model || fallback })),
-        );
-        return;
-      }
-      if (route) {
-        const apiModel = `api:${activePicked}`;
-        if (harness === "api" && stateModel === apiModel) return;
-        access.reportStorage(access.commit((s) => ({ ...s, harness: "api", model: apiModel })));
-        return;
-      }
-    }
-    if (active === harness || !isChatHarness(active)) return;
-    const fallback = preferredModelId(active);
-    access.reportStorage(
-      access.commit((s) => ({ ...s, harness: active, model: workerModel(active, fallback).model || fallback })),
-    );
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- follows the active CLI/API only, never the chat's own pick
-  }, [active, activePicked]);
-}
 
 function useBrowserScreenshotAttach(
   chatWindow: boolean,
@@ -410,6 +375,10 @@ function useChatCrudActions(params: {
   return { forgetHere, renameChat, deleteChat, removeWorkspaceConfirmed };
 }
 
+/**
+ * Topic: standalone Chat controller
+ * Owns ChatPage's local model/harness state, CRUD actions, and message turns without mutating session `activeCli`.
+ */
 function useChatPageController(params: {
   pageScope: ChatScope;
   extraSystemContext?: ChatPageProps["extraSystemContext"];
@@ -461,10 +430,8 @@ function useChatPageController(params: {
   const model = state.model || preferredModelId(harness);
   const pickModel = (next: HarnessId, nextModel: string) => {
     if (!isChatHarness(next)) return;
-    setActiveCli(next, nextModel);
     access.reportStorage(access.commit((s) => ({ ...s, harness: next, model: nextModel })));
   };
-  useFollowActiveCli(harness, state.model, access);
 
   const activeChat = state.chats.find((c) => c.id === activeChatId) ?? null;
   const [runningChatId, setRunningChatId] = useState<string | null>(null);
@@ -895,6 +862,10 @@ function ChatMainSection(props: {
   );
 }
 
+/**
+ * Topic: standalone Chat controller
+ * Renders the Chat composer with `syncActiveCli={false}` so Chat model picks stay scoped to Chat.
+ */
 function ChatMainComposer(props: {
   ctl: ChatPageController;
   plusMenu: (close: () => void) => ReactNode;
@@ -920,6 +891,7 @@ function ChatMainComposer(props: {
           <Composer
             compact
             focused={false}
+            syncActiveCli={false}
             harness={ctl.harness}
             model={ctl.model}
             modelSettings={ctl.state.modelSettings}
