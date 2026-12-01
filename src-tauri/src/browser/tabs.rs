@@ -358,6 +358,14 @@ pub(crate) fn list() -> Vec<TabInfo> {
     infos(&TABS.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
+/// The last web address recorded for tab `id`, if it exists.
+pub(crate) fn tab_address(id: &str) -> Option<Url> {
+    TABS.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(id)
+        .map(|tab| tab.address.clone())
+}
+
 /// What an agent that named tab `id` is told when there is none: which tabs
 /// there are, so it never ends up driving a different one.
 pub(crate) fn missing_tab(id: &str) -> String {
@@ -433,7 +441,14 @@ struct NewPage<'a> {
 /// Builds tab `id`'s page, `label`, in `owner` and goes to `url`.
 fn build(app: &AppHandle, owner: &tauri::Window, new: NewPage<'_>) -> Result<(), String> {
     let NewPage { label, id, view, area, visible, url } = new;
-    let dir = super::profile_dir(app)?;
+    // When opening a configured social domain, mount that connector's isolated
+    // browser profile (`<app local data>/social-sessions/<site>-<profile>`) and
+    // deterministic macOS data-store identifier so the owner is already signed in.
+    // Cookies are never read, logged, or returned to the frontend or LLM.
+    let (dir, store_id, mounted_site) = match crate::social_login::connector_profile_for_url(app, &url) {
+        Some(connector) => (connector.dir, connector.macos_store_id, Some(connector.site)),
+        None => (super::profile_dir(app)?, MACOS_DATA_STORE, None),
+    };
     let (title_app, title_owner, title_id) =
         (app.clone(), owner.label().to_string(), id.to_string());
     let (load_app, load_owner, load_id) = (app.clone(), owner.label().to_string(), id.to_string());
@@ -446,7 +461,7 @@ fn build(app: &AppHandle, owner: &tauri::Window, new: NewPage<'_>) -> Result<(),
         .transparent(true)
         .initialization_script(OPAQUE_PAGES)
         .initialization_script(super::design_script(false));
-    let mut builder = hardened!(builder, dir, app, label)
+    let mut builder = hardened!(builder, dir, store_id, app, label)
         .on_document_title_changed(move |_, title| {
             if let Some(tab) = TABS.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&title_id) {
                 tab.title = clipped(&title, 300);
@@ -501,7 +516,14 @@ fn build(app: &AppHandle, owner: &tauri::Window, new: NewPage<'_>) -> Result<(),
     }
     crate::app_log::line(
         "browser.page_built",
-        &format!("{id} {label} at {},{} {}x{} zoom={zoom} visible={visible}", rect.x, rect.y, rect.width, rect.height),
+        &format!(
+            "{id} {label} at {},{} {}x{} zoom={zoom} visible={visible} profile={}",
+            rect.x,
+            rect.y,
+            rect.width,
+            rect.height,
+            mounted_site.unwrap_or("default")
+        ),
     );
     super::ensure_poller(app.clone());
     if let Err(error) = webview.navigate(url) {

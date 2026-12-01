@@ -125,6 +125,14 @@ describe("social sites", () => {
   it("warns that signing in lets research read the site as you", () => {
     expect(ACCOUNT_RISK_NOTE).toMatch(/^\* Signing in lets research read this site as you\. The site may limit or lock accounts that look automated\.$/);
   });
+
+  it("includes WhatsApp Web, Telegram Web, and Gmail Web as login-window connectors", () => {
+    for (const site of ["whatsapp", "telegram", "gmail_web"] as const) {
+      expect(SOCIAL_SITES).toContain(site);
+      expect(connectorKind(site).auth).toBe("login-window");
+      expect(connectorKind(site).api).toBeUndefined();
+    }
+  });
 });
 
 describe("uses", () => {

@@ -110,6 +110,9 @@ const THIRD_PARTY: Group[] = [
     files: ["src-tauri/src/social_login.rs"],
     hosts: [
       "accounts.google.com",
+      "mail.google.com",
+      "web.telegram.org",
+      "web.whatsapp.com",
       "www.facebook.com",
       "www.instagram.com",
       "www.linkedin.com",

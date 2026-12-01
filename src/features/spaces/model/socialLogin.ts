@@ -18,7 +18,7 @@ export type { SocialSite };
 /** A profile id the Rust side accepts: a-z, 0-9 and -, at most 64. */
 export function socialProfileId(ownerId: string, site: SocialSite, nonce: string): string {
   const safe = (text: string) => text.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
-  return `${safe(ownerId)}-${site}-${safe(nonce)}`.slice(0, 64).replace(/-+$/, "");
+  return `${safe(ownerId)}-${safe(site)}-${safe(nonce)}`.slice(0, 64).replace(/-+$/, "");
 }
 
 export const openSocialLogin = (site: SocialSite, profile: string) =>

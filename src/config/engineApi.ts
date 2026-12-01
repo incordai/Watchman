@@ -485,6 +485,31 @@ export const ENGINE_API = {
   user: {
     profile: "/v1/memory/user/profile",
   },
+  /*
+   * Personal Assistant User DNA (`dna.redb`), behavioral AI DNA (`ai_dna.redb`),
+   * Data Protection grants, audit log, passive observer, and proactive watchers (engine `api/dna_api.rs`).
+   */
+  dna: {
+    snapshot: "/v1/memory/dna/snapshot",
+    query: "/v1/memory/dna/query",
+    entry: (table: string, id: string, ownerOverride = false) =>
+      `/v1/memory/dna/entry/${enc(table)}/${enc(id)}${ownerOverride ? "?owner_override=true" : ""}`,
+    grants: "/v1/memory/dna/grants",
+    audit: (limit = 50) => `/v1/memory/dna/audit?limit=${limit}`,
+    ai: (category?: string) => (category ? `/v1/memory/dna/ai?category=${enc(category)}` : "/v1/memory/dna/ai"),
+    aiQuery: "/v1/memory/dna/ai/query",
+    aiRefine: "/v1/memory/dna/ai/refine",
+    observeRun: "/v1/memory/dna/observe/run",
+    watchRun: "/v1/memory/dna/watch/run",
+    watchAlerts: (limit = 10) => `/v1/memory/dna/watch/alerts?limit=${limit}`,
+  },
+  /*
+   * Personal Assistant settings: modes, persona blend, global & per-channel kill switches,
+   * quiet hours, daily nudge cap, and proactive watcher toggles (engine `api/dna_api.rs`).
+   */
+  assistant: {
+    settings: "/v1/memory/assistant/settings",
+  },
   /* Teams and their members: the Incord cloud, forwarded by the engine. */
   teams: {
     /** GET lists, POST creates. */

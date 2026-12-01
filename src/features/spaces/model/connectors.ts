@@ -28,7 +28,18 @@ import { agentMailLabel, agentMailProblem, agentMailRequest, blankAgentMail, typ
  * Sites read through the member's own session in a Watchman log-in window
  * (`src-tauri/src/social_login.rs` `SITES` — keep the two lists the same).
  */
-export const SOCIAL_SITES = ["x", "linkedin", "youtube", "instagram", "facebook", "tiktok", "reddit"] as const;
+export const SOCIAL_SITES = [
+  "x",
+  "linkedin",
+  "youtube",
+  "instagram",
+  "facebook",
+  "tiktok",
+  "reddit",
+  "whatsapp",
+  "telegram",
+  "gmail_web",
+] as const;
 export type SocialSite = (typeof SOCIAL_SITES)[number];
 export const isSocialSite = (kind: string): kind is SocialSite => (SOCIAL_SITES as readonly string[]).includes(kind);
 
@@ -142,6 +153,24 @@ export const CONNECTOR_KINDS: readonly ConnectorKindInfo[] = [
       ],
       help: "reddit.com/prefs/apps › create an app of type script; the id is under its name, the secret beside \"secret\".",
     },
+  },
+  {
+    id: "whatsapp",
+    label: "WhatsApp Web",
+    description: "Your chats and messages, through your own WhatsApp Web login.",
+    auth: "login-window",
+  },
+  {
+    id: "telegram",
+    label: "Telegram Web",
+    description: "Your chats, groups and channels, through your own Telegram Web login.",
+    auth: "login-window",
+  },
+  {
+    id: "gmail_web",
+    label: "Gmail Web",
+    description: "Your Gmail inbox and threads, through your own browser login.",
+    auth: "login-window",
   },
 ];
 

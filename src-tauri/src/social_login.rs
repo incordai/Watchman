@@ -97,6 +97,30 @@ const SITES: &[Site] = &[
         session_cookies: &["reddit_session"],
         research_cookies: &["reddit_session"],
     },
+    Site {
+        id: "whatsapp",
+        title: "Log in to WhatsApp Web",
+        login_url: "https://web.whatsapp.com/",
+        home_url: "https://web.whatsapp.com/",
+        session_cookies: &["wa_web_lang_pref"],
+        research_cookies: &[],
+    },
+    Site {
+        id: "telegram",
+        title: "Log in to Telegram Web",
+        login_url: "https://web.telegram.org/k/",
+        home_url: "https://web.telegram.org/",
+        session_cookies: &["stel_ssid", "stel_token"],
+        research_cookies: &[],
+    },
+    Site {
+        id: "gmail_web",
+        title: "Log in to Gmail",
+        login_url: "https://mail.google.com/",
+        home_url: "https://mail.google.com/",
+        session_cookies: &["SID", "HSID", "SSID"],
+        research_cookies: &[],
+    },
 ];
 
 impl Site {
@@ -109,19 +133,146 @@ impl Site {
     }
 }
 
-/// A profile id names one connection's browser profile; only [a-z0-9-] so it is
+/// A profile id names one connection's browser profile; only [a-z0-9_-] so it is
 /// safe both as a window label and as a folder name.
 pub(crate) fn clean_profile(profile: &str) -> Result<String, String> {
     let ok = !profile.is_empty()
         && profile.len() <= 64
         && profile
             .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
     if ok {
         Ok(profile.to_string())
     } else {
-        Err("profile must be 1-64 characters of a-z, 0-9 and -".into())
+        Err("profile must be 1-64 characters of a-z, 0-9, - and _".into())
     }
+}
+
+fn matches_domain(host: &str, domain: &str) -> bool {
+    host == domain
+        || (host.len() > domain.len()
+            && host.ends_with(domain)
+            && host.as_bytes()[host.len() - domain.len() - 1] == b'.')
+}
+
+/// Maps an exact or subdomain host to a known social connector site ID.
+pub(crate) fn site_for_host(host: &str) -> Option<&'static str> {
+    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    if host.is_empty() {
+        return None;
+    }
+    if matches_domain(&host, "x.com") || matches_domain(&host, "twitter.com") {
+        Some("x")
+    } else if matches_domain(&host, "linkedin.com") {
+        Some("linkedin")
+    } else if matches_domain(&host, "reddit.com") {
+        Some("reddit")
+    } else if matches_domain(&host, "web.whatsapp.com") {
+        Some("whatsapp")
+    } else if matches_domain(&host, "web.telegram.org") {
+        Some("telegram")
+    } else if matches_domain(&host, "mail.google.com") {
+        Some("gmail_web")
+    } else if matches_domain(&host, "youtube.com") {
+        Some("youtube")
+    } else if matches_domain(&host, "instagram.com") {
+        Some("instagram")
+    } else if matches_domain(&host, "facebook.com") {
+        Some("facebook")
+    } else if matches_domain(&host, "tiktok.com") {
+        Some("tiktok")
+    } else {
+        None
+    }
+}
+
+/// Deterministic 16-byte WebKit data-store identifier for macOS isolation of one
+/// social connector profile, derived from `b"watchman-social:" + site + ":" + profile`.
+pub(crate) fn macos_store_id(site: &str, profile: &str) -> [u8; 16] {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(b"watchman-social:");
+    hasher.update(site.as_bytes());
+    hasher.update(b":");
+    hasher.update(profile.as_bytes());
+    let digest = hasher.finalize();
+    let mut id = [0u8; 16];
+    id.copy_from_slice(&digest[..16]);
+    id
+}
+
+/// An isolated connector browser profile mounted by Watchman Browser when opening
+/// a configured social domain. Never carries or logs cookies.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ConnectorBrowserProfile {
+    pub site: &'static str,
+    pub profile: String,
+    pub dir: PathBuf,
+    pub macos_store_id: [u8; 16],
+}
+
+/// Resolves the isolated connector browser profile for `url` if `url` is an
+/// http(s) social site with a configured `"login-window"` connector whose
+/// profile directory already exists on disk.
+pub(crate) fn connector_profile_for_url(
+    app: &AppHandle,
+    url: &Url,
+) -> Option<ConnectorBrowserProfile> {
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
+    let host = url.host_str()?;
+    let site_id = site_for_host(host)?;
+    let site = Site::parse(site_id).ok()?;
+    let profile = crate::connectors::login_profile_for_site(app, site_id)?;
+    let profile = clean_profile(&profile).ok()?;
+    let dir = profile_dir(app, site, &profile).ok()?;
+    if !dir.is_dir() {
+        return None;
+    }
+    Some(ConnectorBrowserProfile {
+        site: site.id,
+        macos_store_id: macos_store_id(site.id, &profile),
+        profile,
+        dir,
+    })
+}
+
+/// Checks whether a profile directory has non-empty IndexedDB or Local Storage
+/// data (used by WhatsApp Web and Telegram Web where auth lives in Web Storage).
+fn has_non_empty_web_storage(dir: &std::path::Path) -> bool {
+    fn walk(path: &std::path::Path, inside_storage: bool, depth: usize) -> bool {
+        if depth > 6 {
+            return false;
+        }
+        let Ok(entries) = std::fs::read_dir(path) else {
+            return false;
+        };
+        for entry in entries.flatten() {
+            let entry_path = entry.path();
+            if let Ok(meta) = entry.metadata() {
+                if meta.is_file() {
+                    if inside_storage && meta.len() > 0 {
+                        return true;
+                    }
+                } else if meta.is_dir() {
+                    let name = entry
+                        .file_name()
+                        .to_string_lossy()
+                        .to_ascii_lowercase();
+                    let next_inside = inside_storage
+                        || name == "indexeddb"
+                        || name == "local storage"
+                        || name == "localstorage";
+                    if walk(&entry_path, next_inside, depth + 1) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+    dir.is_dir() && walk(dir, false, 0)
 }
 
 fn label(site: Site, profile: &str) -> String {
@@ -162,6 +313,7 @@ pub async fn social_login_open(
         .title(site.title)
         .inner_size(480.0, 720.0)
         .data_directory(dir)
+        .data_store_identifier(macos_store_id(site.id, &profile))
         // Sign-in can pass through the site's own or a single-sign-on page; only https ever loads.
         .on_navigation(|url| url.scheme() == "https")
         .build()
@@ -186,9 +338,19 @@ pub async fn social_login_status(
     let cookies = window
         .cookies_for_url(home)
         .map_err(|e| format!("could not read the session: {e}"))?;
-    Ok(cookies
+    if cookies
         .iter()
-        .any(|c| site.session_cookies.contains(&c.name()) && !c.value().is_empty()))
+        .any(|c| site.session_cookies.contains(&c.name()) && !c.value().is_empty())
+    {
+        return Ok(true);
+    }
+    // WhatsApp Web and Telegram Web also persist auth in IndexedDB/localStorage.
+    if matches!(site.id, "whatsapp" | "telegram") {
+        if let Ok(dir) = profile_dir(&app, site, &profile) {
+            return Ok(has_non_empty_web_storage(&dir));
+        }
+    }
+    Ok(false)
 }
 
 /// One session cookie, as Inbrowse's `browser_set_cookie` takes it. Never
@@ -237,6 +399,7 @@ pub(crate) async fn research_session_cookies(
         let window = WebviewWindowBuilder::new(app, &hidden, WebviewUrl::External(blank))
             .visible(false)
             .data_directory(dir)
+            .data_store_identifier(macos_store_id(site.id, &profile))
             .build()
             .map_err(|e| format!("could not open the saved log-in: {e}"))?;
         let result = read(&window);
@@ -331,12 +494,97 @@ mod tests {
             &["reddit_session"]
         );
         // Sites research does not read hand nothing over.
-        for site in ["linkedin", "facebook", "instagram", "tiktok", "youtube"] {
+        for site in [
+            "linkedin",
+            "facebook",
+            "instagram",
+            "tiktok",
+            "youtube",
+            "whatsapp",
+            "telegram",
+            "gmail_web",
+        ] {
             assert!(
                 Site::parse(site).unwrap().research_cookies.is_empty(),
                 "{site}"
             );
         }
+    }
+
+    #[test]
+    fn site_for_host_maps_all_ten_sites_and_subdomains_and_rejects_others() {
+        let cases = [
+            ("x.com", Some("x")),
+            ("mobile.x.com", Some("x")),
+            ("twitter.com", Some("x")),
+            ("www.twitter.com", Some("x")),
+            ("linkedin.com", Some("linkedin")),
+            ("www.linkedin.com", Some("linkedin")),
+            ("reddit.com", Some("reddit")),
+            ("old.reddit.com", Some("reddit")),
+            ("web.whatsapp.com", Some("whatsapp")),
+            ("sub.web.whatsapp.com", Some("whatsapp")),
+            ("web.telegram.org", Some("telegram")),
+            ("mail.google.com", Some("gmail_web")),
+            ("youtube.com", Some("youtube")),
+            ("www.youtube.com", Some("youtube")),
+            ("m.youtube.com", Some("youtube")),
+            ("instagram.com", Some("instagram")),
+            ("www.instagram.com", Some("instagram")),
+            ("facebook.com", Some("facebook")),
+            ("m.facebook.com", Some("facebook")),
+            ("tiktok.com", Some("tiktok")),
+            ("www.tiktok.com", Some("tiktok")),
+            // Case-insensitive and trailing dot
+            ("MAIL.GOOGLE.COM.", Some("gmail_web")),
+            ("Web.WhatsApp.Com", Some("whatsapp")),
+            // Non-social or lookalike hosts must not match
+            ("example.com", None),
+            ("notx.com", None),
+            ("evil-linkedin.com", None),
+            ("google.com", None),
+            ("docs.google.com", None),
+            ("whatsapp.com", None),
+            ("telegram.org", None),
+            ("localhost", None),
+            ("", None),
+        ];
+        for (host, expected) in cases {
+            assert_eq!(site_for_host(host), expected, "host={host}");
+        }
+    }
+
+    #[test]
+    fn macos_store_id_is_deterministic_and_isolated_per_site_and_profile() {
+        let a1 = macos_store_id("whatsapp", "conn-1");
+        let a2 = macos_store_id("whatsapp", "conn-1");
+        let b = macos_store_id("whatsapp", "conn-2");
+        let c = macos_store_id("telegram", "conn-1");
+        assert_eq!(a1, a2);
+        assert_ne!(a1, b);
+        assert_ne!(a1, c);
+        assert_ne!(a1, [0u8; 16]);
+    }
+
+    #[test]
+    fn whatsapp_telegram_gmail_web_sites_have_expected_urls_and_cookies() {
+        let wa = Site::parse("whatsapp").unwrap();
+        assert_eq!(wa.title, "Log in to WhatsApp Web");
+        assert_eq!(wa.login_url, "https://web.whatsapp.com/");
+        assert_eq!(wa.home_url, "https://web.whatsapp.com/");
+        assert_eq!(wa.session_cookies, &["wa_web_lang_pref"]);
+
+        let tg = Site::parse("telegram").unwrap();
+        assert_eq!(tg.title, "Log in to Telegram Web");
+        assert_eq!(tg.login_url, "https://web.telegram.org/k/");
+        assert_eq!(tg.home_url, "https://web.telegram.org/");
+        assert_eq!(tg.session_cookies, &["stel_ssid", "stel_token"]);
+
+        let gm = Site::parse("gmail_web").unwrap();
+        assert_eq!(gm.title, "Log in to Gmail");
+        assert_eq!(gm.login_url, "https://mail.google.com/");
+        assert_eq!(gm.home_url, "https://mail.google.com/");
+        assert_eq!(gm.session_cookies, &["SID", "HSID", "SSID"]);
     }
 
     #[test]

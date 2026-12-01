@@ -346,6 +346,108 @@ pub async fn browser_agent_pick(app: AppHandle, id: String, target: Target) -> R
     read_pick_answer(&json).ok_or_else(|| "No such element; read the page again.".to_string())
 }
 
+/// Read-only probe returning the page's current URL, title, and a bounded text
+/// snippet as a JSON string for deterministic CAPTCHA & site-rule checks.
+const PAGE_GUARD_PROBE_SCRIPT: &str = "(function(){try{var t=(document.body&&document.body.innerText||\"\").slice(0,4096);return JSON.stringify({url:String(location.href||\"\").slice(0,2048),title:String(document.title||\"\").slice(0,300),text:t})}catch(e){return null}})()";
+
+#[derive(Debug, Default, Deserialize)]
+struct PageGuardSnapshot {
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    text: String,
+}
+
+fn read_guard_snapshot(eval_result: &str) -> Option<PageGuardSnapshot> {
+    if eval_result.len() > MAX_READ_BYTES {
+        return None;
+    }
+    let inner: String = serde_json::from_str(eval_result).ok()?;
+    let mut snap: PageGuardSnapshot = serde_json::from_str(&inner).ok()?;
+    clip(&mut snap.url, 2048);
+    clip(&mut snap.title, 300);
+    clip(&mut snap.text, 4096);
+    Some(snap)
+}
+
+fn is_local_dev_host(host: &str) -> bool {
+    let lower = host.trim().to_ascii_lowercase();
+    lower == "localhost"
+        || lower.starts_with("127.")
+        || lower == "0.0.0.0"
+        || lower == "[::1]"
+        || lower == "::1"
+}
+
+/// Enforces Doc 22 A3/A4 deterministic CAPTCHA handoff, assisted-only submit
+/// rules, human pacing, and daily submit caps before executing an automated
+/// browser action (`click`, `type`, or `pointer`).
+fn guard_browser_action(
+    app: &AppHandle,
+    id: &str,
+    action: &str,
+    target: &Target,
+) -> Result<(), String> {
+    let current_url = tabs::page(app, id)
+        .and_then(|page| super::address::address_of(&page).ok())
+        .or_else(|| tabs::tab_address(id));
+    if let Some(url) = &current_url {
+        if url.host_str().is_some_and(is_local_dev_host) {
+            return Ok(());
+        }
+    }
+
+    let snapshot = ask(app, id, PAGE_GUARD_PROBE_SCRIPT)
+        .ok()
+        .and_then(|json| read_guard_snapshot(&json));
+
+    let effective_url = snapshot
+        .as_ref()
+        .map(|s| s.url.as_str())
+        .filter(|s| !s.is_empty())
+        .or_else(|| current_url.as_ref().map(|u| u.as_str()))
+        .unwrap_or("");
+    let title = snapshot.as_ref().map(|s| s.title.as_str()).unwrap_or("");
+    let text = snapshot.as_ref().map(|s| s.text.as_str()).unwrap_or("");
+
+    // 1. CAPTCHA / anti-bot gate: immediately halt and hand off to the owner.
+    if let Some(challenge) = super::site_rules::detect_captcha_challenge(effective_url, title, text) {
+        return Err(challenge.format_refusal());
+    }
+
+    // 2. Social site pacing, assisted-only submit, and daily submit cap.
+    let parsed_host = tauri::Url::parse(effective_url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_string))
+        .or_else(|| current_url.as_ref().and_then(|u| u.host_str().map(str::to_string)));
+    let Some(site) = parsed_host
+        .as_deref()
+        .and_then(crate::social_login::site_for_host)
+    else {
+        return Ok(());
+    };
+
+    let mut is_submit = super::site_rules::looks_like_submit_target(action, target);
+    if !is_submit
+        && matches!(action, "click" | "down" | "up")
+        && target.names_element()
+    {
+        if let Some(inspect_script) = command_script("inspect", target, None) {
+            if let Ok(json) = ask(app, id, &inspect_script) {
+                if let Some(PickAnswer::Pick(capture)) = read_pick_answer(&json) {
+                    is_submit = super::site_rules::looks_like_submit_element(&capture.element);
+                }
+            }
+        }
+    }
+
+    super::site_rules::global_guard()
+        .check_and_record(site, is_submit, super::site_rules::now_ms())
+        .map_err(|refusal| refusal.format_refusal())
+}
+
 /// `browser.click` and `browser.type`: one control, named by a [`Target`].
 #[tauri::command]
 pub async fn browser_agent_act(
@@ -364,6 +466,7 @@ pub async fn browser_agent_act(
     // for another picture, or on one a view change is replacing.
     let json = tauri::async_runtime::spawn_blocking(move || {
         let _turn = tabs::turns().enter(&id, ACT_TURN_WAIT).ok_or(BUSY)?;
+        guard_browser_action(&app, &id, &action, &target)?;
         ask(&app, &id, &script)
     })
     .await
@@ -699,6 +802,13 @@ pub async fn browser_agent_pointer(app: AppHandle, id: String, request: PointerR
     let dev = dev_url.as_deref().and_then(|url| super::normalize_url(url).ok());
     tauri::async_runtime::spawn_blocking(move || {
         let _turn = tabs::turns().enter(&id, ACT_TURN_WAIT).ok_or(BUSY)?;
+        let default_target = Target::default();
+        let guard_target = at
+            .as_ref()
+            .map(|spot| &spot.target)
+            .or_else(|| from.as_ref().map(|spot| &spot.target))
+            .unwrap_or(&default_target);
+        guard_browser_action(&app, &id, &action, guard_target)?;
         let result = run_pointer(
             &action,
             at.as_ref(),

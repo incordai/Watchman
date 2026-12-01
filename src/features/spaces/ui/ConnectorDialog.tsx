@@ -15,7 +15,9 @@ import {
   LogIn,
   Mail,
   Reddit,
+  Telegram,
   Tiktok,
+  Whatsapp,
   XLogo,
   Youtube,
 } from "../../../shared/ui/icons";
@@ -65,6 +67,9 @@ export const CONNECTOR_ICONS: Record<ConnectorKind, typeof Mail> = {
   facebook: Facebook,
   tiktok: Tiktok,
   reddit: Reddit,
+  whatsapp: Whatsapp,
+  telegram: Telegram,
+  gmail_web: Mail,
 };
 
 const ERROR_KEY = "connectors:add";

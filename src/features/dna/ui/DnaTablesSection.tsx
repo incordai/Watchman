@@ -1,0 +1,791 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
+import { useState, type FormEvent, type ReactNode } from "react";
+import { ChevronDown, Lock, Plus, Search, Trash2 } from "../../../shared/ui/icons";
+import {
+  deleteDnaEntry,
+  patchDnaEntry,
+  putDnaEntry,
+  type DnaApiError,
+  type DnaEpisodicEvent,
+  type DnaInterestHolding,
+  type DnaLearningTopic,
+  type DnaPlatformVoice,
+  type DnaRelationship,
+  type DnaSnapshot,
+  type DnaTableName,
+} from "../model/dnaEngine";
+
+function slugId(prefix: string, raw: string): string {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return `${prefix}-${cleaned || Date.now().toString(36)}`;
+}
+
+function shortDate(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return iso;
+  return new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+interface DnaTablesSectionProps {
+  snapshot: DnaSnapshot;
+  onRefresh: () => Promise<void> | void;
+}
+
+/**
+ * Collapsible, filterable cards under the User DNA tab for the 5 structured tables
+ * beyond `dna_identity`: Platform Voice, Relationships, Holdings & Watchlist,
+ * Learning Map, and Episodic Stream.
+ */
+export function DnaTablesSection({ snapshot, onRefresh }: DnaTablesSectionProps) {
+  const [filter, setFilter] = useState("");
+  const [openCards, setOpenCards] = useState<ReadonlySet<string>>(
+    () => new Set(["holdings", "learning", "voice", "relationships", "episodic"]),
+  );
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [error, setError] = useState<DnaApiError | null>(null);
+
+  const query = filter.trim().toLowerCase();
+
+  const toggleCard = (id: string) =>
+    setOpenCards((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  async function handleToggleLock(table: DnaTableName, id: string, currentlyLocked: boolean) {
+    setBusyKey(`lock:${table}:${id}`);
+    setError(null);
+    const res = await patchDnaEntry(table, id, { locked_by_owner: !currentlyLocked });
+    setBusyKey(null);
+    if (!res.ok) {
+      setError(res.error);
+      return;
+    }
+    await onRefresh();
+  }
+
+  async function handleDelete(table: DnaTableName, id: string) {
+    setBusyKey(`del:${table}:${id}`);
+    setError(null);
+    const res = await deleteDnaEntry(table, id);
+    setBusyKey(null);
+    if (!res.ok) {
+      setError(res.error);
+      return;
+    }
+    await onRefresh();
+  }
+
+  const voices = snapshot.dna_platform_voice.filter(
+    (v) =>
+      !query ||
+      v.platform.toLowerCase().includes(query) ||
+      (v.handle ?? "").toLowerCase().includes(query) ||
+      v.punctuation_style.toLowerCase().includes(query) ||
+      v.typical_topics.some((t) => t.toLowerCase().includes(query)),
+  );
+
+  const relationships = snapshot.dna_relationships.filter(
+    (r) =>
+      !query ||
+      r.display_name.toLowerCase().includes(query) ||
+      r.relation.toLowerCase().includes(query) ||
+      r.tier.toLowerCase().includes(query) ||
+      r.tone_notes.toLowerCase().includes(query),
+  );
+
+  const holdings = snapshot.dna_interests_holdings.filter(
+    (h) =>
+      !query ||
+      h.symbol.toLowerCase().includes(query) ||
+      h.name.toLowerCase().includes(query) ||
+      h.kind.toLowerCase().includes(query) ||
+      h.status.toLowerCase().includes(query),
+  );
+
+  const learning = snapshot.dna_learning_map.filter(
+    (l) =>
+      !query ||
+      l.topic_id.toLowerCase().includes(query) ||
+      l.domain.toLowerCase().includes(query) ||
+      l.goal.toLowerCase().includes(query) ||
+      l.level.toLowerCase().includes(query),
+  );
+
+  const episodic = snapshot.dna_events_episodic.filter(
+    (e) =>
+      !query ||
+      e.platform.toLowerCase().includes(query) ||
+      e.action_kind.toLowerCase().includes(query) ||
+      e.distilled_signal.toLowerCase().includes(query),
+  );
+
+  return (
+    <div data-dna-tables className="mt-6 flex min-w-0 flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-[13px] font-semibold text-content">Structured DNA Tables</h2>
+          <p className="text-[11.5px] text-content/50">
+            Voice profiles, contacts, market watchlist, learning goals, and observed signals stored locally.
+          </p>
+        </div>
+        <label className="relative flex items-center">
+          <Search aria-hidden className="pointer-events-none absolute left-2.5 size-3.5 text-content/40" />
+          <input
+            type="search"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder="Filter DNA tables…"
+            aria-label="Filter DNA tables"
+            data-dna-tables-filter
+            className="w-48 rounded-md border border-content/15 bg-content/5 py-1 pl-8 pr-2.5 text-[12px] text-content placeholder:text-content/40 focus:border-accent focus:outline-none"
+          />
+        </label>
+      </div>
+
+      {error ? (
+        <div
+          role="alert"
+          data-dna-tables-error
+          className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[12px] text-content"
+        >
+          <div className="font-medium text-rose-400">{error.error}</div>
+          {error.guide ? <div className="mt-0.5 text-content/75">{error.guide}</div> : null}
+          {error.next_step ? <div className="mt-0.5 text-content/60">Next step: {error.next_step}</div> : null}
+        </div>
+      ) : null}
+
+      <CollapsibleTableCard
+        id="holdings"
+        title="Holdings & Watchlist"
+        count={holdings.length}
+        open={openCards.has("holdings")}
+        onToggle={() => toggleCard("holdings")}
+      >
+        <HoldingsQuickAdd
+          busy={busyKey === "add:holding"}
+          onAdd={async (payload, id) => {
+            setBusyKey("add:holding");
+            setError(null);
+            const res = await putDnaEntry("dna_interests_holdings", id, payload, true);
+            setBusyKey(null);
+            if (!res.ok) {
+              setError(res.error);
+              return false;
+            }
+            await onRefresh();
+            return true;
+          }}
+        />
+        {holdings.length === 0 ? (
+          <EmptyTableNote text="No holdings or watchlist items yet. Add BTC, ETH, or a stock above to enable proactive alerts." />
+        ) : (
+          <ul className="divide-y divide-stroke">
+            {holdings.map((item) => (
+              <HoldingRow
+                key={item.id}
+                item={item}
+                busy={busyKey === `lock:dna_interests_holdings:${item.id}` || busyKey === `del:dna_interests_holdings:${item.id}`}
+                onToggleLock={() => handleToggleLock("dna_interests_holdings", item.id, item.locked_by_owner)}
+                onDelete={() => handleDelete("dna_interests_holdings", item.id)}
+              />
+            ))}
+          </ul>
+        )}
+      </CollapsibleTableCard>
+
+      <CollapsibleTableCard
+        id="learning"
+        title="Learning Map"
+        count={learning.length}
+        open={openCards.has("learning")}
+        onToggle={() => toggleCard("learning")}
+      >
+        <LearningQuickAdd
+          busy={busyKey === "add:learning"}
+          onAdd={async (payload, id) => {
+            setBusyKey("add:learning");
+            setError(null);
+            const res = await putDnaEntry("dna_learning_map", id, payload, true);
+            setBusyKey(null);
+            if (!res.ok) {
+              setError(res.error);
+              return false;
+            }
+            await onRefresh();
+            return true;
+          }}
+        />
+        {learning.length === 0 ? (
+          <EmptyTableNote text="No learning tracks recorded yet. Add a topic and goal above for Guide / Teacher mode." />
+        ) : (
+          <ul className="divide-y divide-stroke">
+            {learning.map((topic) => (
+              <LearningRow
+                key={topic.topic_id}
+                topic={topic}
+                busy={busyKey === `lock:dna_learning_map:${topic.topic_id}` || busyKey === `del:dna_learning_map:${topic.topic_id}`}
+                onToggleLock={() => handleToggleLock("dna_learning_map", topic.topic_id, topic.locked_by_owner)}
+                onDelete={() => handleDelete("dna_learning_map", topic.topic_id)}
+              />
+            ))}
+          </ul>
+        )}
+      </CollapsibleTableCard>
+
+      <CollapsibleTableCard
+        id="voice"
+        title="Platform Voice"
+        count={voices.length}
+        open={openCards.has("voice")}
+        onToggle={() => toggleCard("voice")}
+      >
+        {voices.length === 0 ? (
+          <EmptyTableNote text="No platform voice fingerprints observed yet. Run the observer or connect social accounts." />
+        ) : (
+          <ul className="divide-y divide-stroke">
+            {voices.map((voice) => (
+              <VoiceRow
+                key={voice.platform}
+                voice={voice}
+                busy={busyKey === `lock:dna_platform_voice:${voice.platform}` || busyKey === `del:dna_platform_voice:${voice.platform}`}
+                onToggleLock={() => handleToggleLock("dna_platform_voice", voice.platform, voice.locked_by_owner)}
+                onDelete={() => handleDelete("dna_platform_voice", voice.platform)}
+              />
+            ))}
+          </ul>
+        )}
+      </CollapsibleTableCard>
+
+      <CollapsibleTableCard
+        id="relationships"
+        title="Relationships"
+        count={relationships.length}
+        open={openCards.has("relationships")}
+        onToggle={() => toggleCard("relationships")}
+      >
+        {relationships.length === 0 ? (
+          <EmptyTableNote text="No contacts recorded yet. Relationships capture tone, language, and reply policy per person." />
+        ) : (
+          <ul className="divide-y divide-stroke">
+            {relationships.map((rel) => (
+              <RelationshipRow
+                key={rel.contact_id}
+                rel={rel}
+                busy={busyKey === `lock:dna_relationships:${rel.contact_id}` || busyKey === `del:dna_relationships:${rel.contact_id}`}
+                onToggleLock={() => handleToggleLock("dna_relationships", rel.contact_id, rel.locked_by_owner)}
+                onDelete={() => handleDelete("dna_relationships", rel.contact_id)}
+              />
+            ))}
+          </ul>
+        )}
+      </CollapsibleTableCard>
+
+      <CollapsibleTableCard
+        id="episodic"
+        title="Episodic Stream"
+        count={episodic.length}
+        open={openCards.has("episodic")}
+        onToggle={() => toggleCard("episodic")}
+      >
+        {episodic.length === 0 ? (
+          <EmptyTableNote text="No distilled behavioral signals yet. The passive observer records compact owner signals here." />
+        ) : (
+          <ul className="divide-y divide-stroke">
+            {episodic.map((ev) => (
+              <EpisodicRow
+                key={ev.event_id}
+                event={ev}
+                busy={busyKey === `del:dna_events_episodic:${ev.event_id}`}
+                onDelete={() => handleDelete("dna_events_episodic", ev.event_id)}
+              />
+            ))}
+          </ul>
+        )}
+      </CollapsibleTableCard>
+    </div>
+  );
+}
+
+function CollapsibleTableCard({
+  id,
+  title,
+  count,
+  open,
+  onToggle,
+  children,
+}: {
+  id: string;
+  title: string;
+  count: number;
+  open: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <section data-dna-table-card={id} className="min-w-0 rounded-xl border border-content/10">
+      <button
+        type="button"
+        aria-expanded={open}
+        data-dna-table-toggle={id}
+        onClick={onToggle}
+        className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left"
+      >
+        <ChevronDown
+          aria-hidden
+          className={`size-3.5 shrink-0 text-content/45 transition-transform motion-reduce:transition-none ${open ? "" : "-rotate-90"}`}
+        />
+        <span className="min-w-0 flex-1 truncate text-[12.5px] font-semibold text-content">{title}</span>
+        <span className="shrink-0 rounded-full bg-content/5 px-2 py-0.5 text-[11px] tabular-nums text-content/55">
+          {count}
+        </span>
+      </button>
+      {open ? <div className="border-t border-stroke">{children}</div> : null}
+    </section>
+  );
+}
+
+function EmptyTableNote({ text }: { text: string }) {
+  return <p className="px-3 py-3 text-[12px] text-content/45">{text}</p>;
+}
+
+function RowActions({
+  locked,
+  busy,
+  onToggleLock,
+  onDelete,
+  label,
+}: {
+  locked?: boolean;
+  busy: boolean;
+  onToggleLock?: () => void;
+  onDelete: () => void;
+  label: string;
+}) {
+  return (
+    <div className="flex shrink-0 items-center gap-1">
+      {onToggleLock ? (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onToggleLock}
+          aria-label={`${locked ? "Unlock" : "Lock"} ${label}`}
+          title={locked ? "Locked by owner (click to unlock)" : "Lock entry against observer overwrites"}
+          data-dna-lock-btn
+          className={`inline-flex items-center gap-1 rounded px-1.5 py-1 text-[11px] transition-colors ${
+            locked
+              ? "bg-accent/15 text-accent"
+              : "text-content/45 hover:bg-content/5 hover:text-content"
+          }`}
+        >
+          <Lock aria-hidden className="size-3" />
+          <span>{locked ? "Locked" : "Lock"}</span>
+        </button>
+      ) : null}
+      <button
+        type="button"
+        disabled={busy}
+        onClick={onDelete}
+        aria-label={`Delete ${label}`}
+        title="Delete entry (right to forget)"
+        data-dna-delete-btn
+        className="inline-flex items-center rounded p-1 text-content/45 transition-colors hover:bg-rose-500/10 hover:text-rose-400"
+      >
+        <Trash2 aria-hidden className="size-3.5" />
+      </button>
+    </div>
+  );
+}
+
+function HoldingsQuickAdd({
+  busy,
+  onAdd,
+}: {
+  busy: boolean;
+  onAdd: (payload: Record<string, unknown>, id: string) => Promise<boolean>;
+}) {
+  const [symbol, setSymbol] = useState("");
+  const [name, setName] = useState("");
+  const [kind, setKind] = useState("crypto");
+  const [status, setStatus] = useState("holding");
+  const [pct24h, setPct24h] = useState("6");
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    const sym = symbol.trim().toUpperCase();
+    const label = name.trim() || sym;
+    if (!label) return;
+    const pct = Number.parseFloat(pct24h);
+    const id = slugId("hold", sym || label);
+    const ok = await onAdd(
+      {
+        kind,
+        symbol: sym,
+        name: label,
+        status,
+        watch_rules: {
+          pct_move_24h: Number.isFinite(pct) && pct > 0 ? pct : 6,
+          breaking_news_alerts: true,
+        },
+        notify_channels: ["desktop_toast", "os_banner"],
+        cooldown_minutes: 60,
+        source: "owner_edit",
+        locked_by_owner: true,
+      },
+      id,
+    );
+    if (ok) {
+      setSymbol("");
+      setName("");
+    }
+  }
+
+  return (
+    <form
+      onSubmit={submit}
+      data-dna-add-holding-form
+      className="flex flex-wrap items-center gap-2 border-b border-stroke bg-content/[0.02] px-3 py-2"
+    >
+      <input
+        type="text"
+        value={symbol}
+        onChange={(e) => setSymbol(e.target.value)}
+        placeholder="Symbol (BTC, AAPL)"
+        aria-label="Holding symbol"
+        data-dna-holding-symbol
+        className="w-28 rounded-md border border-content/15 bg-content/5 px-2 py-1 text-[12px] text-content placeholder:text-content/40 focus:border-accent focus:outline-none"
+      />
+      <input
+        type="text"
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        placeholder="Name (Bitcoin)"
+        aria-label="Holding name"
+        data-dna-holding-name
+        className="min-w-[120px] flex-1 rounded-md border border-content/15 bg-content/5 px-2 py-1 text-[12px] text-content placeholder:text-content/40 focus:border-accent focus:outline-none"
+      />
+      <select
+        value={kind}
+        onChange={(e) => setKind(e.target.value)}
+        aria-label="Holding kind"
+        className="rounded-md border border-content/15 bg-content/5 px-2 py-1 text-[12px] text-content"
+      >
+        <option value="crypto">Crypto</option>
+        <option value="stock">Stock</option>
+        <option value="etf">ETF</option>
+        <option value="interest">Interest</option>
+      </select>
+      <select
+        value={status}
+        onChange={(e) => setStatus(e.target.value)}
+        aria-label="Holding status"
+        className="rounded-md border border-content/15 bg-content/5 px-2 py-1 text-[12px] text-content"
+      >
+        <option value="holding">Holding</option>
+        <option value="watching">Watching</option>
+      </select>
+      <input
+        type="number"
+        step="0.5"
+        min="0.1"
+        value={pct24h}
+        onChange={(e) => setPct24h(e.target.value)}
+        aria-label="24h alert threshold percent"
+        data-dna-holding-threshold
+        title="Alert threshold (% move in 24h)"
+        className="w-20 rounded-md border border-content/15 bg-content/5 px-2 py-1 text-[12px] text-content focus:border-accent focus:outline-none"
+      />
+      <button
+        type="submit"
+        disabled={busy || (!symbol.trim() && !name.trim())}
+        data-dna-holding-submit
+        className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1 text-[12px] font-medium text-accent-foreground disabled:opacity-45"
+      >
+        <Plus aria-hidden className="size-3.5" />
+        <span>Add</span>
+      </button>
+    </form>
+  );
+}
+
+function HoldingRow({
+  item,
+  busy,
+  onToggleLock,
+  onDelete,
+}: {
+  item: DnaInterestHolding;
+  busy: boolean;
+  onToggleLock: () => void;
+  onDelete: () => void;
+}) {
+  const rules: string[] = [];
+  if (typeof item.watch_rules?.pct_move_1h === "number") rules.push(`1h ≥ ${item.watch_rules.pct_move_1h}%`);
+  if (typeof item.watch_rules?.pct_move_24h === "number") rules.push(`24h ≥ ${item.watch_rules.pct_move_24h}%`);
+  if (typeof item.watch_rules?.price_below_usd === "number") rules.push(`< $${item.watch_rules.price_below_usd}`);
+  if (typeof item.watch_rules?.price_above_usd === "number") rules.push(`> $${item.watch_rules.price_above_usd}`);
+  if (item.watch_rules?.breaking_news_alerts) rules.push("news alerts");
+
+  return (
+    <li data-dna-holding-row={item.id} className="flex items-start justify-between gap-3 px-3 py-2.5">
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {item.symbol ? (
+            <span className="rounded bg-accent/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-accent">
+              {item.symbol}
+            </span>
+          ) : null}
+          <span className="text-[12.5px] font-medium text-content">{item.name}</span>
+          <span className="rounded bg-content/5 px-1.5 py-0.5 text-[10.5px] text-content/55">
+            {item.kind || "asset"} · {item.status}
+          </span>
+        </div>
+        <div className="mt-0.5 text-[11.5px] text-content/55">
+          {rules.length ? `Watch: ${rules.join(" · ")}` : "No price alert thresholds set"}
+          {item.source ? ` · ${item.source}` : ""}
+        </div>
+      </div>
+      <RowActions
+        locked={item.locked_by_owner}
+        busy={busy}
+        onToggleLock={onToggleLock}
+        onDelete={onDelete}
+        label={item.name || item.symbol}
+      />
+    </li>
+  );
+}
+
+function LearningQuickAdd({
+  busy,
+  onAdd,
+}: {
+  busy: boolean;
+  onAdd: (payload: Record<string, unknown>, id: string) => Promise<boolean>;
+}) {
+  const [domain, setDomain] = useState("");
+  const [goal, setGoal] = useState("");
+  const [level, setLevel] = useState("intermediate");
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!domain.trim()) return;
+    const id = slugId("learn", domain);
+    const ok = await onAdd(
+      {
+        domain: domain.trim(),
+        level,
+        goal: goal.trim(),
+        teaching_style: "code-first with concise checks",
+        completed_milestones: [],
+        struggle_points: [],
+        locked_by_owner: true,
+      },
+      id,
+    );
+    if (ok) {
+      setDomain("");
+      setGoal("");
+    }
+  }
+
+  return (
+    <form
+      onSubmit={submit}
+      data-dna-add-learning-form
+      className="flex flex-wrap items-center gap-2 border-b border-stroke bg-content/[0.02] px-3 py-2"
+    >
+      <input
+        type="text"
+        value={domain}
+        onChange={(e) => setDomain(e.target.value)}
+        placeholder="Topic (e.g. Rust Async)"
+        aria-label="Learning topic"
+        data-dna-learning-domain
+        className="w-40 rounded-md border border-content/15 bg-content/5 px-2 py-1 text-[12px] text-content placeholder:text-content/40 focus:border-accent focus:outline-none"
+      />
+      <input
+        type="text"
+        value={goal}
+        onChange={(e) => setGoal(e.target.value)}
+        placeholder="Goal (e.g. Master Pin & Futures)"
+        aria-label="Learning goal"
+        data-dna-learning-goal
+        className="min-w-[140px] flex-1 rounded-md border border-content/15 bg-content/5 px-2 py-1 text-[12px] text-content placeholder:text-content/40 focus:border-accent focus:outline-none"
+      />
+      <select
+        value={level}
+        onChange={(e) => setLevel(e.target.value)}
+        aria-label="Learning level"
+        className="rounded-md border border-content/15 bg-content/5 px-2 py-1 text-[12px] text-content"
+      >
+        <option value="beginner">Beginner</option>
+        <option value="intermediate">Intermediate</option>
+        <option value="advanced">Advanced</option>
+      </select>
+      <button
+        type="submit"
+        disabled={busy || !domain.trim()}
+        data-dna-learning-submit
+        className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1 text-[12px] font-medium text-accent-foreground disabled:opacity-45"
+      >
+        <Plus aria-hidden className="size-3.5" />
+        <span>Add</span>
+      </button>
+    </form>
+  );
+}
+
+function LearningRow({
+  topic,
+  busy,
+  onToggleLock,
+  onDelete,
+}: {
+  topic: DnaLearningTopic;
+  busy: boolean;
+  onToggleLock: () => void;
+  onDelete: () => void;
+}) {
+  return (
+    <li data-dna-learning-row={topic.topic_id} className="flex items-start justify-between gap-3 px-3 py-2.5">
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[12.5px] font-medium text-content">{topic.domain || topic.topic_id}</span>
+          {topic.level ? (
+            <span className="rounded bg-content/5 px-1.5 py-0.5 text-[10.5px] text-content/55">{topic.level}</span>
+          ) : null}
+        </div>
+        {topic.goal ? <div className="mt-0.5 text-[12px] text-content/75">{topic.goal}</div> : null}
+        {topic.teaching_style ? (
+          <div className="mt-0.5 text-[11px] text-content/45">Style: {topic.teaching_style}</div>
+        ) : null}
+      </div>
+      <RowActions
+        locked={topic.locked_by_owner}
+        busy={busy}
+        onToggleLock={onToggleLock}
+        onDelete={onDelete}
+        label={topic.domain || topic.topic_id}
+      />
+    </li>
+  );
+}
+
+function VoiceRow({
+  voice,
+  busy,
+  onToggleLock,
+  onDelete,
+}: {
+  voice: DnaPlatformVoice;
+  busy: boolean;
+  onToggleLock: () => void;
+  onDelete: () => void;
+}) {
+  return (
+    <li data-dna-voice-row={voice.platform} className="flex items-start justify-between gap-3 px-3 py-2.5">
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[12.5px] font-semibold uppercase tracking-wide text-content">{voice.platform}</span>
+          {voice.handle ? <span className="text-[12px] text-content/55">{voice.handle}</span> : null}
+          {voice.languages.length ? (
+            <span className="rounded bg-content/5 px-1.5 py-0.5 text-[10.5px] text-content/55">
+              {voice.languages.join(", ")}
+            </span>
+          ) : null}
+          <span className="text-[11px] text-content/45">
+            avg {voice.avg_chars} chars · {voice.observed_count} samples
+          </span>
+        </div>
+        {voice.punctuation_style ? (
+          <div className="mt-0.5 text-[12px] text-content/75">{voice.punctuation_style}</div>
+        ) : null}
+        <div className="mt-0.5 text-[11px] text-content/45">
+          Formality {Math.round(voice.formality * 100)}% · Directness {Math.round(voice.directness * 100)}% · Emoji{" "}
+          {Math.round(voice.emoji_rate * 100)}%
+        </div>
+      </div>
+      <RowActions
+        locked={voice.locked_by_owner}
+        busy={busy}
+        onToggleLock={onToggleLock}
+        onDelete={onDelete}
+        label={voice.platform}
+      />
+    </li>
+  );
+}
+
+function RelationshipRow({
+  rel,
+  busy,
+  onToggleLock,
+  onDelete,
+}: {
+  rel: DnaRelationship;
+  busy: boolean;
+  onToggleLock: () => void;
+  onDelete: () => void;
+}) {
+  return (
+    <li data-dna-relationship-row={rel.contact_id} className="flex items-start justify-between gap-3 px-3 py-2.5">
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[12.5px] font-medium text-content">{rel.display_name}</span>
+          {rel.relation ? (
+            <span className="rounded bg-content/5 px-1.5 py-0.5 text-[10.5px] text-content/60">{rel.relation}</span>
+          ) : null}
+          {rel.tier ? (
+            <span className="rounded bg-accent/15 px-1.5 py-0.5 text-[10.5px] font-medium text-accent">{rel.tier}</span>
+          ) : null}
+          {rel.language ? <span className="text-[11px] text-content/45">{rel.language}</span> : null}
+          <span className="text-[11px] text-content/45">policy: {rel.reply_policy}</span>
+        </div>
+        {rel.tone_notes ? <div className="mt-0.5 text-[12px] text-content/75">{rel.tone_notes}</div> : null}
+      </div>
+      <RowActions
+        locked={rel.locked_by_owner}
+        busy={busy}
+        onToggleLock={onToggleLock}
+        onDelete={onDelete}
+        label={rel.display_name}
+      />
+    </li>
+  );
+}
+
+function EpisodicRow({
+  event,
+  busy,
+  onDelete,
+}: {
+  event: DnaEpisodicEvent;
+  busy: boolean;
+  onDelete: () => void;
+}) {
+  return (
+    <li data-dna-episodic-row={event.event_id} className="flex items-start justify-between gap-3 px-3 py-2.5">
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-content/50">
+          <span className="rounded bg-content/5 px-1.5 py-0.5 font-medium text-content/75">{event.platform || "chat"}</span>
+          <span>{event.action_kind || "signal"}</span>
+          {event.ts ? <span>· {shortDate(event.ts)}</span> : null}
+        </div>
+        <div className="mt-0.5 text-[12px] text-content/80">{event.distilled_signal}</div>
+      </div>
+      <RowActions busy={busy} onDelete={onDelete} label={event.event_id} />
+    </li>
+  );
+}

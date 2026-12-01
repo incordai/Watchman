@@ -66,6 +66,7 @@ import {
   startChatTurn,
   type ChatStoreAccess,
 } from "./chatPageSend";
+import { AssistantModeBar, usePersonalAssistant } from "./AssistantModeBar";
 
 /*
  * Chat answers come from a model provider's CLI run one-shot and isolated —
@@ -391,7 +392,15 @@ function useChatPageController(params: {
 }) {
   const { pageScope, extraSystemContext, transformPrompt, onActiveChatChange, onTurnSettled, bridgeRef, pageRef, split } = params;
   const { store, state, access } = useChatStoreAccess(pageScope.storeKey, pageScope.errorKey);
-  const scope = useMemo(() => withExtraSystemContext(withGroupMemory(pageScope, state), extraSystemContext), [pageScope, state, extraSystemContext]);
+  const assistant = usePersonalAssistant(pageScope.chatWindow);
+  const combinedExtraSystemContext = useMemo(
+    () => [extraSystemContext?.trim(), assistant.systemContext].filter(Boolean).join("\n\n") || undefined,
+    [extraSystemContext, assistant.systemContext],
+  );
+  const scope = useMemo(
+    () => withExtraSystemContext(withGroupMemory(pageScope, state), combinedExtraSystemContext),
+    [pageScope, state, combinedExtraSystemContext],
+  );
   access.errorKey = (thing: string) => `${scope.errorKey}:${thing}`;
 
   const [activeChatId, setActiveChatId] = useState<string | null>(() => {
@@ -460,7 +469,7 @@ function useChatPageController(params: {
   });
 
   return {
-    state, scope, access, tabCtl, browsing: browserBar?.active != null, sidebarChats, activeChatId, setActiveChatId,
+    state, scope, access, assistant, tabCtl, browsing: browserBar?.active != null, sidebarChats, activeChatId, setActiveChatId,
     activeChat, blocks, busy, harness, model, pickModel, researchOn, setResearchOn, researchProgress,
     wb, profileStatus: profile.status, profileDismissed, setProfileDismissed, draftResetToken, quoteRequest,
     setQuoteRequest, confirm, setConfirm, crud, send, abort, addToChat,
@@ -829,6 +838,13 @@ function ChatMainSection(props: {
       className={`min-h-0 min-w-0 flex-1 flex-col ${(ctl.scope.chatWindow && ctl.tabCtl.target) || ctl.browsing ? "hidden" : "flex"}`}
       aria-label="Conversation"
     >
+      {ctl.scope.chatWindow ? (
+        <AssistantModeBar
+          mode={ctl.assistant.mode}
+          onModeChange={ctl.assistant.setMode}
+          onSettingsChange={ctl.assistant.setSettings}
+        />
+      ) : null}
       <ChatTranscriptArea
         hasActiveChat={Boolean(ctl.activeChat)}
         hasMessages={(ctl.activeChat?.messages.length ?? 0) > 0}

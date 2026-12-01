@@ -57,7 +57,14 @@ pub(crate) fn auth_allowed(kind: &str, auth: &str) -> bool {
             | ("github", "token")
             | ("reddit" | "x", "login-window" | "api")
             | (
-                "linkedin" | "youtube" | "instagram" | "facebook" | "tiktok",
+                "linkedin"
+                    | "youtube"
+                    | "instagram"
+                    | "facebook"
+                    | "tiktok"
+                    | "whatsapp"
+                    | "telegram"
+                    | "gmail_web",
                 "login-window"
             )
     )
@@ -181,6 +188,25 @@ pub(crate) fn all(app: &AppHandle) -> Result<Vec<Record>, String> {
     let path = store_path(app)?;
     let _guard = FILE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     Ok(read_store(&path)?.connectors)
+}
+
+fn first_login_profile(store: &Store, site: &str) -> Option<String> {
+    store.connectors.iter().find_map(|record| {
+        if record.kind == site && record.auth == "login-window" {
+            crate::social_login::clean_profile(&record.profile).ok()
+        } else {
+            None
+        }
+    })
+}
+
+/// Returns the first configured `"login-window"` connector's cleaned `profile`
+/// for `site`, reading `connectors.json` safely without touching secrets or cookies.
+pub(crate) fn login_profile_for_site(app: &AppHandle, site: &str) -> Option<String> {
+    let path = store_path(app).ok()?;
+    let _guard = FILE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let store = read_store(&path).ok()?;
+    first_login_profile(&store, site)
 }
 
 fn clean_id(id: &str) -> Result<&str, String> {
@@ -587,6 +613,12 @@ mod tests {
         assert!(auth_allowed("reddit", "login-window"));
         assert!(auth_allowed("x", "api"));
         assert!(auth_allowed("github", "token"));
+        assert!(auth_allowed("whatsapp", "login-window"));
+        assert!(auth_allowed("telegram", "login-window"));
+        assert!(auth_allowed("gmail_web", "login-window"));
+        assert!(!auth_allowed("whatsapp", "api"));
+        assert!(!auth_allowed("telegram", "token"));
+        assert!(!auth_allowed("gmail_web", "credentials"));
         assert!(!auth_allowed("linkedin", "api"));
         assert!(!auth_allowed("github", "login-window"));
         assert!(!auth_allowed("myspace", "token"));
@@ -595,6 +627,65 @@ mod tests {
             ["REDDIT_CLIENT_ID", "REDDIT_CLIENT_SECRET"]
         );
         assert!(secret_fields("x", "login-window").is_empty());
+        assert!(secret_fields("whatsapp", "login-window").is_empty());
+        assert!(secret_fields("telegram", "login-window").is_empty());
+        assert!(secret_fields("gmail_web", "login-window").is_empty());
+    }
+
+    #[test]
+    fn login_profile_lookup_returns_first_clean_login_window_connector() {
+        let store = Store {
+            connectors: vec![
+                Record {
+                    id: "c1".into(),
+                    kind: "x".into(),
+                    label: "X API".into(),
+                    auth: "api".into(),
+                    profile: String::new(),
+                    config: Map::new(),
+                    created_at: 1,
+                },
+                Record {
+                    id: "c2".into(),
+                    kind: "whatsapp".into(),
+                    label: "WhatsApp bad".into(),
+                    auth: "login-window".into(),
+                    profile: "../escape".into(),
+                    config: Map::new(),
+                    created_at: 2,
+                },
+                Record {
+                    id: "c3".into(),
+                    kind: "whatsapp".into(),
+                    label: "WhatsApp main".into(),
+                    auth: "login-window".into(),
+                    profile: "conn-whatsapp-1".into(),
+                    config: Map::new(),
+                    created_at: 3,
+                },
+                Record {
+                    id: "c4".into(),
+                    kind: "gmail_web".into(),
+                    label: "Gmail".into(),
+                    auth: "login-window".into(),
+                    profile: "conn-gmail_web-2".into(),
+                    config: Map::new(),
+                    created_at: 4,
+                },
+            ],
+            uses: vec![],
+            agent_mail: String::new(),
+        };
+        assert_eq!(
+            first_login_profile(&store, "whatsapp").as_deref(),
+            Some("conn-whatsapp-1")
+        );
+        assert_eq!(
+            first_login_profile(&store, "gmail_web").as_deref(),
+            Some("conn-gmail_web-2")
+        );
+        assert_eq!(first_login_profile(&store, "x"), None);
+        assert_eq!(first_login_profile(&store, "telegram"), None);
     }
 
     #[test]

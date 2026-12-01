@@ -86,11 +86,14 @@ static WINDOW_VIEW: Mutex<(DeviceView, Option<(f64, f64)>)> =
 /// (a bare `window.open()`, about:blank, is never loaded over the page).
 macro_rules! hardened {
     ($builder:expr, $dir:expr, $app:expr, $label:expr) => {{
+        hardened!($builder, $dir, MACOS_DATA_STORE, $app, $label)
+    }};
+    ($builder:expr, $dir:expr, $store_id:expr, $app:expr, $label:expr) => {{
         let popup_app: AppHandle = $app.clone();
         let popup_label: String = $label.to_string();
         $builder
             .data_directory($dir)
-            .data_store_identifier(MACOS_DATA_STORE)
+            .data_store_identifier($store_id)
             .on_navigation(allowed_navigation)
             .on_new_window(move |url, _| {
                 if web_page(&url) {
@@ -116,6 +119,7 @@ pub mod devices;
 pub mod look;
 pub mod page_tools;
 mod sheet;
+pub mod site_rules;
 pub mod snapshot;
 pub mod tabs;
 pub mod tooltip;

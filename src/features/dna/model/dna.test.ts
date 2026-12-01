@@ -17,10 +17,12 @@ import {
   HELIX_STILL_ANGLE,
   helixPairs,
   helixTurn,
+  mergeUserDnaWithSnapshot,
   parseDnaTemplate,
   USER_DNA_TEMPLATE,
   userDna,
 } from "./dna";
+import type { DnaIdentityEntry } from "./dnaEngine";
 
 /*
  * SETTINGS › DNA, step 1 (the owner, 2026-11-23, .incord/plans/dna-page.md): the two templates live in memory-engine.json
@@ -158,6 +160,67 @@ describe("the User DNA", () => {
     for (const state of [{ status: "loading" }, { status: "none" }, { status: "unavailable" }] as ProfileState[]) {
       expect(dnaEntries(userDna(state)).every((entry) => entry.value === null)).toBe(true);
     }
+  });
+
+  it("merges live dna_identity entries by field_id or group.field_id, preserving lock, confidence, and provenance", () => {
+    const workGroup = USER_DNA_TEMPLATE.find((g) => g.id === "work")!;
+    const toolsField = workGroup.fields.find((f) => f.label === "Tools and stack")!;
+    const identityEntries: DnaIdentityEntry[] = [
+      {
+        field_id: "skills",
+        group: "work",
+        value: "Rust, TypeScript, Tauri",
+        confidence: 0.94,
+        locked_by_owner: true,
+        sources: [{ kind: "owner_edit", ref: "watchman/settings/dna", at: "2026-11-30T14:00:00Z" }],
+        created_at: "2026-11-30T14:00:00Z",
+        updated_at: "2026-11-30T14:00:00Z",
+      },
+      {
+        field_id: `${workGroup.id}.${toolsField.id}`,
+        group: workGroup.id,
+        value: "Inmem, Watchman, Redb",
+        confidence: 0.85,
+        locked_by_owner: false,
+        sources: [{ kind: "chat_turn", ref: "personal/conv-1#2", at: "2026-11-29T10:00:00Z" }],
+        created_at: "2026-11-29T10:00:00Z",
+        updated_at: "2026-11-29T10:00:00Z",
+      },
+      {
+        field_id: "place",
+        group: "profile",
+        value: "Old Superseded City",
+        confidence: 0.5,
+        locked_by_owner: false,
+        sources: [],
+        superseded_by: "new-id",
+        created_at: "2026-11-20T00:00:00Z",
+        updated_at: "2026-11-20T00:00:00Z",
+      },
+    ];
+
+    const merged = dnaEntries(userDna(saved, USER_DNA_TEMPLATE, identityEntries));
+    const skills = merged.find((e) => e.id === "skills")!;
+    expect(skills.value).toBe("Rust, TypeScript, Tauri");
+    expect(skills.locked).toBe(true);
+    expect(skills.fromEngine).toBe(true);
+    expect(skills.confidence).toBeCloseTo(0.94);
+    expect(skills.source).toBe("Edited by you");
+    expect(skills.at).toBe(Date.parse("2026-11-30T14:00:00Z"));
+
+    const tools = merged.find((e) => e.id === toolsField.id)!;
+    expect(tools.value).toBe("Inmem, Watchman, Redb");
+    expect(tools.locked).toBe(false);
+    expect(tools.fromEngine).toBe(true);
+    expect(tools.engineFieldId).toBe(`${workGroup.id}.${toolsField.id}`);
+    expect(tools.source).toBe("Observed from chat");
+
+    // Superseded entry is ignored so profile value stays intact.
+    expect(merged.find((e) => e.id === "place")!.value).toBe("Pune");
+
+    // Direct merge helper works identically.
+    const viaHelper = dnaEntries(mergeUserDnaWithSnapshot(userDna(saved), identityEntries));
+    expect(viaHelper.find((e) => e.id === "skills")!.value).toBe("Rust, TypeScript, Tauri");
   });
 });
 

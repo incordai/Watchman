@@ -6,6 +6,7 @@
 import { watchman } from "../../../../src-tauri/memory-engine.json";
 import type { ProfileState, UserProfile } from "../../profile/model/userProfile";
 import { agentBase, type Agent } from "../../spaces/model/spaces";
+import type { DnaIdentityEntry } from "./dnaEngine";
 
 /*
  * SETTINGS › DNA (the owner, 2026-11-23, .incord/plans/dna-page.md, step 1): a User DNA (the owner's whole life, not only work:
@@ -113,15 +114,32 @@ export type DnaEntry = {
   source: string | null;
   /** When the value was set, ms since the epoch; null when Watchman did not keep that date. */
   at: number | null;
+  /** Whether the owner locked this entry against passive observer overwrites. */
+  locked?: boolean;
+  /** True when backed by a live `dna_identity` row in the engine's `dna.redb`. */
+  fromEngine?: boolean;
+  /** Template group id (`profile`, `people`, `travel`, ...) this entry belongs to. */
+  groupId?: string;
+  /** Stored `field_id` in `dna_identity` (e.g. `travel.travel_how` or `travel_how`) when fromEngine is true. */
+  engineFieldId?: string;
+  /** Extraction confidence (0..1) when reported by the DNA engine. */
+  confidence?: number;
 };
 
 /** A group as the page shows it: its fields' entries in template order. */
 export type DnaSection = { id: string; label: string; entries: DnaEntry[] };
 
-const unknown = (field: DnaField): DnaEntry => ({ id: field.id, label: field.label, value: null, source: null, at: null });
+const unknown = (field: DnaField, groupId?: string): DnaEntry => ({
+  id: field.id,
+  label: field.label,
+  value: null,
+  source: null,
+  at: null,
+  ...(groupId ? { groupId } : {}),
+});
 
-const fill = (template: readonly DnaGroup[], entry: (field: DnaField) => DnaEntry): DnaSection[] =>
-  template.map((group) => ({ id: group.id, label: group.label, entries: group.fields.map(entry) }));
+const fill = (template: readonly DnaGroup[], entry: (field: DnaField, group: DnaGroup) => DnaEntry): DnaSection[] =>
+  template.map((group) => ({ id: group.id, label: group.label, entries: group.fields.map((field) => entry(field, group)) }));
 
 const PROFILE_SOURCE = "Your profile (Settings › Profile)";
 
@@ -132,13 +150,86 @@ function profileValue(profile: UserProfile, key: keyof UserProfile): string | nu
   return joined || null;
 }
 
-/** The User DNA: each field the profile names, filled from the saved profile; every other field not known yet. */
-export function userDna(state: ProfileState, template: readonly DnaGroup[] = USER_DNA_TEMPLATE): DnaSection[] {
-  return fill(template, (field) => {
-    if (state.status !== "saved" || !field.from?.startsWith("profile.")) return unknown(field);
+function parseIsoMs(raw: string | undefined | null): number | null {
+  if (!raw || !raw.trim()) return null;
+  const ms = Date.parse(raw);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function identitySourceLabel(entry: DnaIdentityEntry): string {
+  const sources = Array.isArray(entry.sources) ? entry.sources : [];
+  const latest = sources[sources.length - 1];
+  const kind = latest?.kind?.trim().toLowerCase() ?? "";
+  if (kind === "owner_edit" || kind === "owner") return "Edited by you";
+  if (kind === "chat_turn") return "Observed from chat";
+  if (kind === "observer") return "Observed by DNA";
+  if (kind) return `DNA (${kind.replace(/_/g, " ")})`;
+  if (entry.locked_by_owner) return "Edited by you";
+  return "DNA store";
+}
+
+function identityTimestamp(entry: DnaIdentityEntry): number | null {
+  const sources = Array.isArray(entry.sources) ? entry.sources : [];
+  const latest = sources[sources.length - 1];
+  return parseIsoMs(entry.updated_at) ?? parseIsoMs(latest?.at) ?? parseIsoMs(entry.created_at);
+}
+
+/**
+ * Overlay live `dna_identity` rows from Inmem onto User DNA template sections.
+ * Matches `field_id === field.id` or `field_id === "${group.id}.${field.id}"`,
+ * preserving owner lock, confidence, and provenance timestamp so the 3D helix lights up live.
+ */
+export function mergeUserDnaWithSnapshot(
+  sections: readonly DnaSection[],
+  identityEntries: readonly DnaIdentityEntry[],
+): DnaSection[] {
+  if (!identityEntries.length) return sections.map((s) => ({ ...s, entries: [...s.entries] }));
+  const byId = new Map<string, DnaIdentityEntry>();
+  for (const row of identityEntries) {
+    if (!row || row.superseded_by) continue;
+    const fieldId = typeof row.field_id === "string" ? row.field_id.trim() : "";
+    const val = typeof row.value === "string" ? row.value.trim() : "";
+    if (!fieldId || !val) continue;
+    const prev = byId.get(fieldId);
+    if (!prev || (parseIsoMs(row.updated_at) ?? 0) >= (parseIsoMs(prev.updated_at) ?? 0)) {
+      byId.set(fieldId, row);
+    }
+  }
+  if (!byId.size) return sections.map((s) => ({ ...s, entries: [...s.entries] }));
+  return sections.map((section) => ({
+    ...section,
+    entries: section.entries.map((entry) => {
+      const matched = byId.get(`${section.id}.${entry.id}`) ?? byId.get(entry.id);
+      if (!matched) return { ...entry, groupId: entry.groupId ?? section.id };
+      return {
+        ...entry,
+        value: matched.value.trim(),
+        source: identitySourceLabel(matched),
+        at: identityTimestamp(matched),
+        locked: Boolean(matched.locked_by_owner),
+        fromEngine: true,
+        groupId: section.id,
+        engineFieldId: matched.field_id,
+        ...(typeof matched.confidence === "number" ? { confidence: matched.confidence } : {}),
+      };
+    }),
+  }));
+}
+
+/** The User DNA: each field the profile names, filled from the saved profile, overlaid with live `dna_identity` entries when provided. */
+export function userDna(
+  state: ProfileState,
+  template: readonly DnaGroup[] = USER_DNA_TEMPLATE,
+  identityEntries?: readonly DnaIdentityEntry[],
+): DnaSection[] {
+  const base = fill(template, (field, group) => {
+    if (state.status !== "saved" || !field.from?.startsWith("profile.")) return unknown(field, group.id);
     const value = profileValue(state.profile, field.from.slice("profile.".length) as keyof UserProfile);
-    return value === null ? unknown(field) : { id: field.id, label: field.label, value, source: PROFILE_SOURCE, at: state.savedAt ?? null };
+    return value === null
+      ? unknown(field, group.id)
+      : { id: field.id, label: field.label, value, source: PROFILE_SOURCE, at: state.savedAt ?? null, groupId: group.id };
   });
+  return identityEntries?.length ? mergeUserDnaWithSnapshot(base, identityEntries) : base;
 }
 
 /** An Agent DNA: its base and its own instructions where the template names them; every other entry not known yet. */

@@ -3,8 +3,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useId, useState, type ReactNode } from "react";
-import { ChevronDown } from "../../../shared/ui/icons";
+import { useCallback, useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
+import { Check, ChevronDown, Lock, Pencil, Play, RefreshCw, Trash2, X } from "../../../shared/ui/icons";
 import { useUserProfile } from "../../profile/ui/ProfilePage";
 import type { ProfileState } from "../../profile/model/userProfile";
 import { useSpaces } from "../../spaces/ui/spacesStore";
@@ -19,22 +19,39 @@ import {
   type DnaEntry,
   type DnaSection,
 } from "../model/dna";
+import {
+  deleteDnaEntry,
+  EMPTY_DNA_SNAPSHOT,
+  fetchDnaSnapshot,
+  patchDnaEntry,
+  putDnaEntry,
+  runDnaObserver,
+  type DnaApiError,
+  type DnaSnapshot,
+  type ObserveRunReport,
+} from "../model/dnaEngine";
+import { AiDnaPanel } from "./AiDnaPanel";
 import { DnaHelix } from "./DnaHelix";
+import { DnaPrivacyPanel } from "./DnaPrivacyPanel";
+import { DnaTablesSection } from "./DnaTablesSection";
 
 /*
- * SETTINGS › DNA (the owner, 2026-11-23, .incord/plans/dna-page.md step 1): two tabs, "User DNA" and "Agent DNA" (with a
- * picker of Watchman's agents). Each shows its template as an animated double helix, one base pair per field, and beside it the
- * same fields as a plain list with each value, where it came from and when, or "not known yet". The User DNA is the owner's
- * whole life, so its list is shown by GROUP (people, food and drink, travel, ...), each collapsible with its own count.
- * Read-only, and filled only from what Watchman already keeps (model/dna.ts). Behind the Pro gate (`dnaUnlocked`): off, the
- * page is the Pro message and nothing else.
+ * SETTINGS › DNA (Doc 22 Phase 2): live, editable control center with four tabs:
+ * - "User DNA": sticky 3D double helix + editable/lockable/deletable identity groups +
+ *   passive observer trigger + 5 structured DNA tables (Holdings, Learning, Voice, Relationships, Episodic).
+ * - "Agent DNA": per-agent helix & playbook list.
+ * - "AI DNA": downloaded & embedded behavioral exemplars with inline ACE rule refinement.
+ * - "Privacy & Audit": Data Protection Protocol grants (`dna_access_grants`) and live `dna_audit_log`.
+ * Behind the Pro gate (`dnaUnlocked`): off, the page is the Pro message and nothing else.
  */
 
-type Tab = "user" | "agent";
+type Tab = "user" | "agent" | "ai" | "privacy";
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "user", label: "User DNA" },
   { id: "agent", label: "Agent DNA" },
+  { id: "ai", label: "AI DNA" },
+  { id: "privacy", label: "Privacy & Audit" },
 ];
 
 /** `header` is the section's title and description (SettingsView.tsx), shown only while DNA is unlocked. */
@@ -51,7 +68,7 @@ export function DnaPage({ header, unlocked = dnaUnlocked() }: { header?: ReactNo
   return (
     <div data-dna-page className="flex min-w-0 flex-col">
       {header}
-      <div role="tablist" aria-label="Whose DNA" className="mb-5 flex gap-1 border-b border-stroke">
+      <div role="tablist" aria-label="Whose DNA" className="mb-5 flex flex-wrap gap-1 border-b border-stroke">
         {TABS.map((item) => (
           <button
             key={item.id}
@@ -71,7 +88,15 @@ export function DnaPage({ header, unlocked = dnaUnlocked() }: { header?: ReactNo
         ))}
       </div>
       <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-tab-${tab}`} data-dna-panel={tab} className="min-w-0">
-        {tab === "user" ? <UserDna /> : <AgentDna />}
+        {tab === "user" ? (
+          <UserDna />
+        ) : tab === "agent" ? (
+          <AgentDna />
+        ) : tab === "ai" ? (
+          <AiDnaPanel />
+        ) : (
+          <DnaPrivacyPanel />
+        )}
       </div>
     </div>
   );
@@ -80,14 +105,220 @@ export function DnaPage({ header, unlocked = dnaUnlocked() }: { header?: ReactNo
 /** What the User tab says above its fields while the profile is not there to fill them. */
 function profileNote(state: ProfileState): string | null {
   if (state.status === "loading") return "Reading your profile…";
-  if (state.status === "none") return "No profile is saved yet. Fill one in under Settings › Profile and its fields light up here.";
+  if (state.status === "none") return "No profile is saved yet. Fill one in under Settings › Profile or edit any field below.";
   if (state.status === "unavailable") return "This memory engine keeps no profile, so nothing about you is known yet.";
   return null;
 }
 
+function formatObserverSummary(report: ObserveRunReport): string {
+  const parts: string[] = [];
+  if (typeof report.scanned === "number") parts.push(`scanned ${report.scanned}`);
+  if (typeof report.accepted_owner_turns === "number") parts.push(`${report.accepted_owner_turns} owner turns`);
+  if (typeof report.identity_updates === "number" && report.identity_updates > 0) {
+    parts.push(`${report.identity_updates} identity updates`);
+  }
+  const holdings = typeof report.holding_updates === "number" ? report.holding_updates : report.holdings_updates;
+  if (typeof holdings === "number" && holdings > 0) {
+    parts.push(`${holdings} holdings`);
+  }
+  if (typeof report.voice_updates === "number" && report.voice_updates > 0) {
+    parts.push(`${report.voice_updates} voice updates`);
+  }
+  if (typeof report.relationship_updates === "number" && report.relationship_updates > 0) {
+    parts.push(`${report.relationship_updates} contacts`);
+  }
+  if (typeof report.learning_updates === "number" && report.learning_updates > 0) {
+    parts.push(`${report.learning_updates} learning topics`);
+  }
+  if (typeof report.secrets_scrubbed === "number" && report.secrets_scrubbed > 0) {
+    parts.push(`${report.secrets_scrubbed} secrets scrubbed`);
+  }
+  if (report.note) parts.push(report.note);
+  return parts.length ? `Observer run complete: ${parts.join(" · ")}.` : "Observer run complete.";
+}
+
 function UserDna() {
   const profile = useUserProfile();
-  return <DnaView sections={userDna(profile)} whose="Your DNA" note={profileNote(profile)} />;
+  const [snapshot, setSnapshot] = useState<DnaSnapshot>(EMPTY_DNA_SNAPSHOT);
+  const [loadingSnapshot, setLoadingSnapshot] = useState(false);
+  const [observing, setObserving] = useState(false);
+  const [observerNotice, setObserverNotice] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<DnaApiError | null>(null);
+
+  const refreshSnapshot = useCallback(async (signal?: AbortSignal) => {
+    setLoadingSnapshot(true);
+    const res = await fetchDnaSnapshot(signal);
+    if (signal?.aborted) return;
+    setLoadingSnapshot(false);
+    if (res.ok) {
+      setSnapshot(res.data.snapshot);
+    }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void refreshSnapshot(controller.signal);
+    return () => controller.abort();
+  }, [refreshSnapshot]);
+
+  const sections = userDna(profile, undefined, snapshot.dna_identity);
+  const entries = dnaEntries(sections);
+  const known = knownCount(entries);
+  const completionPct = entries.length ? Math.round((known / entries.length) * 100) : 0;
+
+  async function handleRunObserver() {
+    setObserving(true);
+    setActionError(null);
+    setObserverNotice(null);
+    const res = await runDnaObserver();
+    setObserving(false);
+    if (!res.ok) {
+      setActionError(res.error);
+      return;
+    }
+    setObserverNotice(formatObserverSummary(res.data));
+    await refreshSnapshot();
+  }
+
+  async function handleEditSave(entry: DnaEntry, nextValue: string): Promise<boolean> {
+    const trimmed = nextValue.trim();
+    if (!trimmed) return false;
+    setActionError(null);
+    const targetId = entry.engineFieldId ?? entry.id;
+    const res = await putDnaEntry(
+      "dna_identity",
+      targetId,
+      {
+        group: entry.groupId ?? "",
+        value: trimmed,
+        confidence: 1.0,
+        locked_by_owner: entry.locked ?? true,
+        sources: [{ kind: "owner_edit", ref: "watchman/settings/dna", at: new Date().toISOString() }],
+      },
+      true,
+    );
+    if (!res.ok) {
+      setActionError(res.error);
+      return false;
+    }
+    await refreshSnapshot();
+    return true;
+  }
+
+  async function handleToggleLock(entry: DnaEntry) {
+    if (entry.value === null) return;
+    setActionError(null);
+    const targetId = entry.engineFieldId ?? entry.id;
+    const res = entry.fromEngine
+      ? await patchDnaEntry("dna_identity", targetId, { locked_by_owner: !entry.locked })
+      : await putDnaEntry(
+          "dna_identity",
+          targetId,
+          {
+            group: entry.groupId ?? "",
+            value: entry.value,
+            confidence: 1.0,
+            locked_by_owner: true,
+            sources: [{ kind: "owner_edit", ref: "watchman/settings/profile", at: new Date().toISOString() }],
+          },
+          true,
+        );
+    if (!res.ok) {
+      setActionError(res.error);
+      return;
+    }
+    await refreshSnapshot();
+  }
+
+  async function handleDelete(entry: DnaEntry) {
+    setActionError(null);
+    const targetId = entry.engineFieldId ?? entry.id;
+    const res = await deleteDnaEntry("dna_identity", targetId);
+    if (!res.ok) {
+      setActionError(res.error);
+      return;
+    }
+    await refreshSnapshot();
+  }
+
+  return (
+    <div className="flex min-w-0 flex-col gap-4">
+      <div
+        data-dna-action-bar
+        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-content/10 bg-content/[0.02] px-3.5 py-2"
+      >
+        <div className="flex flex-wrap items-center gap-2 text-[12px]">
+          <span
+            data-dna-completion-badge
+            className="rounded-full bg-accent/15 px-2.5 py-0.5 font-medium tabular-nums text-accent"
+          >
+            {completionPct}% complete
+          </span>
+          <span className="text-content/60 tabular-nums">
+            {known} of {entries.length} identity fields known
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={observing}
+            onClick={() => void handleRunObserver()}
+            data-dna-observe-btn
+            className="inline-flex items-center gap-1.5 rounded-md bg-accent px-2.5 py-1 text-[12px] font-medium text-accent-foreground disabled:opacity-50"
+          >
+            <Play aria-hidden className="size-3" />
+            <span>{observing ? "Observing…" : "Run Observer"}</span>
+          </button>
+          <button
+            type="button"
+            disabled={loadingSnapshot}
+            onClick={() => void refreshSnapshot()}
+            data-dna-refresh-btn
+            className="inline-flex items-center gap-1 rounded-md border border-content/15 bg-content/5 px-2.5 py-1 text-[12px] text-content hover:bg-content/10 disabled:opacity-50"
+          >
+            <RefreshCw aria-hidden className={`size-3.5 ${loadingSnapshot ? "animate-spin" : ""}`} />
+            <span>Refresh</span>
+          </button>
+        </div>
+      </div>
+
+      {observerNotice ? (
+        <div
+          role="status"
+          data-dna-observer-status
+          className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-[12px] text-content"
+        >
+          {observerNotice}
+        </div>
+      ) : null}
+
+      {actionError ? (
+        <div
+          role="alert"
+          data-dna-action-error
+          className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[12px] text-content"
+        >
+          <div className="font-medium text-rose-400">{actionError.error}</div>
+          {actionError.guide ? <div className="mt-0.5 text-content/75">{actionError.guide}</div> : null}
+          {actionError.next_step ? (
+            <div className="mt-0.5 text-content/60">Next step: {actionError.next_step}</div>
+          ) : null}
+        </div>
+      ) : null}
+
+      <DnaView
+        sections={sections}
+        whose="Your DNA"
+        note={profileNote(profile)}
+        editable
+        onSaveEntry={handleEditSave}
+        onToggleLock={handleToggleLock}
+        onDeleteEntry={handleDelete}
+      />
+
+      <DnaTablesSection snapshot={snapshot} onRefresh={refreshSnapshot} />
+    </div>
+  );
 }
 
 function AgentDna() {
@@ -130,7 +361,23 @@ function AgentDna() {
  * One DNA: the helix and, beside it (below it on a narrow page), its fields as a list, by group where the template has groups.
  * The helix stays in view while a long list scrolls beside it.
  */
-function DnaView({ sections, whose, note }: { sections: readonly DnaSection[]; whose: string; note: string | null }) {
+function DnaView({
+  sections,
+  whose,
+  note,
+  editable = false,
+  onSaveEntry,
+  onToggleLock,
+  onDeleteEntry,
+}: {
+  sections: readonly DnaSection[];
+  whose: string;
+  note: string | null;
+  editable?: boolean;
+  onSaveEntry?: (entry: DnaEntry, nextValue: string) => Promise<boolean>;
+  onToggleLock?: (entry: DnaEntry) => Promise<void>;
+  onDeleteEntry?: (entry: DnaEntry) => Promise<void>;
+}) {
   const [hovered, setHovered] = useState<number | null>(null);
   const [focused, setFocused] = useState<number | null>(null);
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
@@ -153,6 +400,10 @@ function DnaView({ sections, whose, note }: { sections: readonly DnaSection[]; w
       key={entry.id}
       entry={entry}
       active={active === index}
+      editable={editable}
+      onSaveEntry={onSaveEntry}
+      onToggleLock={onToggleLock}
+      onDeleteEntry={onDeleteEntry}
       onFocus={() => setFocused(index)}
       onBlur={() => setFocused((current) => (current === index ? null : current))}
       onEnter={() => setHovered(index)}
@@ -224,6 +475,10 @@ function DnaView({ sections, whose, note }: { sections: readonly DnaSection[]; w
 function FieldRow({
   entry,
   active,
+  editable,
+  onSaveEntry,
+  onToggleLock,
+  onDeleteEntry,
   onFocus,
   onBlur,
   onEnter,
@@ -231,17 +486,35 @@ function FieldRow({
 }: {
   entry: DnaEntry;
   active: boolean;
+  editable: boolean;
+  onSaveEntry?: (entry: DnaEntry, nextValue: string) => Promise<boolean>;
+  onToggleLock?: (entry: DnaEntry) => Promise<void>;
+  onDeleteEntry?: (entry: DnaEntry) => Promise<void>;
   onFocus: () => void;
   onBlur: () => void;
   onEnter: () => void;
   onLeave: () => void;
 }) {
   const known = entry.value !== null;
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(entry.value ?? "");
+  const [busy, setBusy] = useState(false);
+
+  async function submitEdit(e: FormEvent) {
+    e.preventDefault();
+    if (!onSaveEntry || !draft.trim()) return;
+    setBusy(true);
+    const saved = await onSaveEntry(entry, draft);
+    setBusy(false);
+    if (saved) setEditing(false);
+  }
+
   return (
     <li
       tabIndex={0}
       data-dna-field={entry.id}
       data-known={known}
+      data-locked={entry.locked ? "true" : undefined}
       data-active={active || undefined}
       onFocus={onFocus}
       onBlur={onBlur}
@@ -251,8 +524,110 @@ function FieldRow({
     >
       <span aria-hidden className={`mt-1.5 size-2 shrink-0 rounded-full ${known ? "bg-accent shadow-[0_0_6px_var(--color-accent)]" : "bg-content/20"}`} />
       <div className="min-w-0 flex-1">
-        <div className="text-[12.5px] font-medium text-content">{entry.label}</div>
-        {known ? (
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[12.5px] font-medium text-content">{entry.label}</span>
+            {entry.locked ? (
+              <span
+                data-dna-locked-badge
+                className="inline-flex items-center gap-0.5 rounded bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium text-accent"
+              >
+                <Lock aria-hidden className="size-2.5" />
+                <span>Locked</span>
+              </span>
+            ) : null}
+          </div>
+          {editable && !editing ? (
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                disabled={busy}
+                aria-label={`Edit ${entry.label}`}
+                title="Edit field"
+                data-dna-edit-btn
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setDraft(entry.value ?? "");
+                  setEditing(true);
+                }}
+                className="inline-flex items-center rounded p-1 text-content/45 hover:bg-content/5 hover:text-content"
+              >
+                <Pencil aria-hidden className="size-3.5" />
+              </button>
+              {known && onToggleLock ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-label={`${entry.locked ? "Unlock" : "Lock"} ${entry.label}`}
+                  title={entry.locked ? "Unlock field" : "Lock field against observer overwrites"}
+                  data-dna-lock-btn
+                  onClick={async (e) => {
+                    e.stopPropagation();
+                    setBusy(true);
+                    await onToggleLock(entry);
+                    setBusy(false);
+                  }}
+                  className={`inline-flex items-center rounded p-1 ${
+                    entry.locked ? "bg-accent/15 text-accent" : "text-content/45 hover:bg-content/5 hover:text-content"
+                  }`}
+                >
+                  <Lock aria-hidden className="size-3.5" />
+                </button>
+              ) : null}
+              {entry.fromEngine && onDeleteEntry ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-label={`Delete ${entry.label}`}
+                  title="Delete from DNA store"
+                  data-dna-delete-btn
+                  onClick={async (e) => {
+                    e.stopPropagation();
+                    setBusy(true);
+                    await onDeleteEntry(entry);
+                    setBusy(false);
+                  }}
+                  className="inline-flex items-center rounded p-1 text-content/45 hover:bg-rose-500/10 hover:text-rose-400"
+                >
+                  <Trash2 aria-hidden className="size-3.5" />
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+
+        {editing ? (
+          <form onSubmit={submitEdit} className="mt-1.5 flex items-center gap-1.5">
+            <input
+              type="text"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              aria-label={`Value for ${entry.label}`}
+              data-dna-edit-input
+              autoFocus
+              className="min-w-0 flex-1 rounded-md border border-accent bg-content/5 px-2 py-1 text-[12.5px] text-content focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={busy || !draft.trim()}
+              aria-label={`Save ${entry.label}`}
+              data-dna-save-btn
+              className="inline-flex items-center rounded-md bg-accent p-1.5 text-accent-foreground disabled:opacity-45"
+            >
+              <Check aria-hidden className="size-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              aria-label={`Cancel editing ${entry.label}`}
+              data-dna-cancel-btn
+              onClick={() => setEditing(false)}
+              className="inline-flex items-center rounded-md border border-content/15 p-1.5 text-content/65 hover:text-content"
+            >
+              <X aria-hidden className="size-3.5" />
+            </button>
+          </form>
+        ) : known ? (
           <>
             <div data-dna-value className="mt-0.5 whitespace-pre-wrap break-words text-[12.5px] text-content/80">
               {entry.value}

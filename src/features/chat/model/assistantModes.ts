@@ -1,0 +1,748 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
+import { ENGINE_API } from "../../../config/engineApi";
+import {
+  dnaRequest,
+  fetchDnaSnapshot,
+  type AiDnaExemplar,
+  type DnaApiError,
+  type DnaResult,
+  type DnaSnapshot,
+} from "../../dna/model/dnaEngine";
+import { list, record } from "../../memory/model/memoryEngine";
+
+/*
+ * Personal Assistant Orchestrator modes, Inmem settings/watcher/AI-DNA API client,
+ * and mode-specific system context compiler (Doc 22 Phase 5).
+ *
+ * Strictly gated to personal Chat windows (`chatWindow === true`). Reuses `dnaRequest`
+ * and `ENGINE_API` so offline engines, 404s, and empty responses degrade cleanly.
+ */
+
+export type ChatAssistantMode = "plain" | "assistant" | "guide" | "friend";
+
+export interface AssistantModeMeta {
+  id: ChatAssistantMode;
+  label: string;
+  description: string;
+}
+
+export const CHAT_ASSISTANT_MODES: readonly AssistantModeMeta[] = [
+  { id: "plain", label: "Plain", description: "Direct chat with no assistant orchestration overhead." },
+  { id: "assistant", label: "Assistant", description: "Owner-commanded representative with draft-first approval and platform policy guards." },
+  { id: "guide", label: "Guide", description: "Code-first mentor using your learning map and spaced repetition." },
+  { id: "friend", label: "Friend", description: "Warm natural companion tuned to your persona blend with zero outbound sends." },
+];
+
+export const ASSISTANT_CHANNELS = [
+  "whatsapp",
+  "x",
+  "linkedin",
+  "reddit",
+  "telegram",
+  "email",
+  "calendar",
+] as const;
+
+export type AssistantChannel = (typeof ASSISTANT_CHANNELS)[number];
+
+export interface PersonaBlend {
+  warmth: number;
+  humor: number;
+  directness: number;
+  languages: string[];
+  voice_character?: string | null;
+  tts_speed: number;
+  proactive_checkin_cadence: string;
+}
+
+export interface AssistantSettings {
+  default_mode: ChatAssistantMode;
+  persona_blend: PersonaBlend;
+  kill_all: boolean;
+  killed_channels: string[];
+  quiet_hours_start: string;
+  quiet_hours_end: string;
+  daily_nudge_cap: number;
+  watchers_enabled: Record<string, boolean>;
+  updated_at: string;
+}
+
+export const DEFAULT_ASSISTANT_SETTINGS: AssistantSettings = {
+  default_mode: "assistant",
+  persona_blend: {
+    warmth: 7,
+    humor: 5,
+    directness: 8,
+    languages: ["en"],
+    voice_character: null,
+    tts_speed: 1.0,
+    proactive_checkin_cadence: "daily",
+  },
+  kill_all: false,
+  killed_channels: [],
+  quiet_hours_start: "21:00",
+  quiet_hours_end: "07:00",
+  daily_nudge_cap: 5,
+  watchers_enabled: {
+    markets: true,
+    plans_weather: true,
+    inbox_vip: true,
+    calendar: true,
+    learning: true,
+  },
+  updated_at: "",
+};
+
+export interface WatchAlert {
+  id: string;
+  ts: string;
+  category: string;
+  severity: "info" | "warning" | "urgent" | string;
+  title: string;
+  body: string;
+  symbol?: string | null;
+  dedup_key: string;
+  notify_channels: string[];
+  source: string;
+}
+
+export interface WatcherStatus {
+  last_run_at?: string | null;
+  total_runs: number;
+  total_alerts_fired: number;
+  daily_date: string;
+  daily_nudges_used: number;
+  weather_last_alert_at?: string | null;
+}
+
+export interface WatchAlertsResponse {
+  scope_id: string;
+  count: number;
+  status: WatcherStatus;
+  alerts: WatchAlert[];
+}
+
+export interface WatchSuppressed {
+  dedup_key: string;
+  reason: string;
+}
+
+export interface WatchRunReport {
+  scope_id?: string;
+  evaluated_holdings: number;
+  evaluated_weather: boolean;
+  alerts_fired: number;
+  alerts_suppressed: number;
+  alerts: WatchAlert[];
+  suppressed: WatchSuppressed[];
+  daily_nudges_used: number;
+  daily_nudge_cap: number;
+  ran_at: string;
+}
+
+export interface AiDnaMatch {
+  score: number;
+  exemplar: AiDnaExemplar;
+}
+
+export interface QueryAiDnaParams {
+  situation: string;
+  category?: string;
+  channel?: string;
+  relationship_tier?: string;
+  persona_role?: string;
+  limit?: number;
+}
+
+/** Task-minimal, PII-safe User DNA slice passed into the personal chat prompt compiler. */
+export interface DnaContextSummary {
+  identity?: { field_id: string; group: string; value: string }[];
+  platform_voice?: {
+    platform: string;
+    handle?: string | null;
+    avg_chars: number;
+    languages: string[];
+    formality: number;
+    directness: number;
+    punctuation_style: string;
+    taboo_patterns: string[];
+  }[];
+  relationships?: {
+    contact_id: string;
+    display_name: string;
+    relation: string;
+    tier: string;
+    language: string;
+    tone_notes: string;
+    may_book: boolean;
+    reply_policy: string;
+    owner_only: boolean;
+  }[];
+  holdings?: {
+    symbol: string;
+    name: string;
+    status: string;
+    kind: string;
+  }[];
+  learning_map?: {
+    topic_id: string;
+    domain: string;
+    level: string;
+    goal: string;
+    teaching_style: string;
+    completed_milestones: string[];
+    struggle_points: string[];
+    next_review_at?: string | null;
+  }[];
+  episodic?: {
+    ts: string;
+    platform: string;
+    action_kind: string;
+    distilled_signal: string;
+  }[];
+}
+
+export interface LoadedAssistantContext {
+  settings: AssistantSettings;
+  dnaSummary: DnaContextSummary | null;
+  aiExemplars: AiDnaExemplar[];
+  engineAvailable: boolean;
+  settingsError?: DnaApiError;
+}
+
+function isChatAssistantMode(value: unknown): value is ChatAssistantMode {
+  return value === "plain" || value === "assistant" || value === "guide" || value === "friend";
+}
+
+function clampInt(value: unknown, min: number, max: number, fallback: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(value)));
+}
+
+function str(value: unknown, fallback = ""): string {
+  return typeof value === "string" ? value : fallback;
+}
+
+function num(value: unknown, fallback = 0): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+function stringArray(value: unknown, fallback: readonly string[] = []): string[] {
+  if (!Array.isArray(value)) return [...fallback];
+  return value.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+}
+
+/** Normalizes partial/raw settings JSON from Inmem into a safe, bounded `AssistantSettings`. */
+export function normalizeAssistantSettings(raw: unknown): AssistantSettings | null {
+  const obj = record(raw);
+  const hasKnownKey =
+    "default_mode" in obj ||
+    "persona_blend" in obj ||
+    "kill_all" in obj ||
+    "killed_channels" in obj ||
+    "quiet_hours_start" in obj ||
+    "watchers_enabled" in obj;
+  if (!hasKnownKey) return null;
+
+  const blendRaw = record(obj.persona_blend);
+  const languages = stringArray(blendRaw.languages, DEFAULT_ASSISTANT_SETTINGS.persona_blend.languages);
+  const watchersRaw = record(obj.watchers_enabled);
+  const watchers_enabled: Record<string, boolean> = { ...DEFAULT_ASSISTANT_SETTINGS.watchers_enabled };
+  for (const [key, val] of Object.entries(watchersRaw)) {
+    if (typeof val === "boolean") watchers_enabled[key] = val;
+  }
+
+  return {
+    default_mode: isChatAssistantMode(obj.default_mode)
+      ? obj.default_mode
+      : DEFAULT_ASSISTANT_SETTINGS.default_mode,
+    persona_blend: {
+      warmth: clampInt(blendRaw.warmth, 0, 10, DEFAULT_ASSISTANT_SETTINGS.persona_blend.warmth),
+      humor: clampInt(blendRaw.humor, 0, 10, DEFAULT_ASSISTANT_SETTINGS.persona_blend.humor),
+      directness: clampInt(blendRaw.directness, 0, 10, DEFAULT_ASSISTANT_SETTINGS.persona_blend.directness),
+      languages: languages.length ? languages : ["en"],
+      voice_character: typeof blendRaw.voice_character === "string" ? blendRaw.voice_character : null,
+      tts_speed: typeof blendRaw.tts_speed === "number" && Number.isFinite(blendRaw.tts_speed) ? blendRaw.tts_speed : 1.0,
+      proactive_checkin_cadence:
+        str(blendRaw.proactive_checkin_cadence, DEFAULT_ASSISTANT_SETTINGS.persona_blend.proactive_checkin_cadence) ||
+        "daily",
+    },
+    kill_all: Boolean(obj.kill_all),
+    killed_channels: [...new Set(stringArray(obj.killed_channels).map((c) => c.toLowerCase()))],
+    quiet_hours_start: str(obj.quiet_hours_start, DEFAULT_ASSISTANT_SETTINGS.quiet_hours_start) || "21:00",
+    quiet_hours_end: str(obj.quiet_hours_end, DEFAULT_ASSISTANT_SETTINGS.quiet_hours_end) || "07:00",
+    daily_nudge_cap: clampInt(obj.daily_nudge_cap, 0, 50, DEFAULT_ASSISTANT_SETTINGS.daily_nudge_cap),
+    watchers_enabled,
+    updated_at: str(obj.updated_at, ""),
+  };
+}
+
+function normalizeWatchAlert(raw: unknown): WatchAlert | null {
+  const obj = record(raw);
+  const id = str(obj.id).trim();
+  const title = str(obj.title).trim();
+  if (!id || !title) return null;
+  return {
+    id,
+    ts: str(obj.ts, ""),
+    category: str(obj.category, "general"),
+    severity: str(obj.severity, "info"),
+    title,
+    body: str(obj.body, ""),
+    symbol: typeof obj.symbol === "string" ? obj.symbol : null,
+    dedup_key: str(obj.dedup_key, id),
+    notify_channels: stringArray(obj.notify_channels),
+    source: str(obj.source, "watcher"),
+  };
+}
+
+/** Extracts a compact, PII-safe summary from an owner `DnaSnapshot` (no phone numbers, emails, or holding quantities). */
+export function summarizeDnaSnapshot(snapshot: DnaSnapshot | null | undefined): DnaContextSummary {
+  if (!snapshot) return {};
+  return {
+    identity: snapshot.dna_identity
+      .filter((e) => !e.superseded_by && e.value.trim())
+      .slice(0, 14)
+      .map((e) => ({ field_id: e.field_id, group: e.group, value: e.value.trim() })),
+    platform_voice: snapshot.dna_platform_voice.slice(0, 8).map((v) => ({
+      platform: v.platform,
+      handle: v.handle ?? null,
+      avg_chars: v.avg_chars,
+      languages: v.languages,
+      formality: v.formality,
+      directness: v.directness,
+      punctuation_style: v.punctuation_style,
+      taboo_patterns: v.taboo_patterns,
+    })),
+    relationships: snapshot.dna_relationships.slice(0, 12).map((r) => ({
+      contact_id: r.contact_id,
+      display_name: r.display_name,
+      relation: r.relation,
+      tier: r.tier,
+      language: r.language,
+      tone_notes: r.tone_notes,
+      may_book: r.may_book,
+      reply_policy: r.reply_policy,
+      owner_only: r.owner_only,
+    })),
+    holdings: snapshot.dna_interests_holdings.slice(0, 10).map((h) => ({
+      symbol: h.symbol,
+      name: h.name,
+      status: h.status,
+      kind: h.kind,
+    })),
+    learning_map: snapshot.dna_learning_map.slice(0, 10).map((t) => ({
+      topic_id: t.topic_id,
+      domain: t.domain,
+      level: t.level,
+      goal: t.goal,
+      teaching_style: t.teaching_style,
+      completed_milestones: t.completed_milestones,
+      struggle_points: t.struggle_points,
+      next_review_at: t.next_review_at ?? null,
+    })),
+    episodic: snapshot.dna_events_episodic.slice(0, 6).map((ev) => ({
+      ts: ev.ts,
+      platform: ev.platform,
+      action_kind: ev.action_kind,
+      distilled_signal: ev.distilled_signal,
+    })),
+  };
+}
+
+/** `GET /v1/memory/assistant/settings` — read persisted Personal Assistant settings. */
+export function fetchAssistantSettings(signal?: AbortSignal): Promise<DnaResult<AssistantSettings>> {
+  return dnaRequest(ENGINE_API.assistant.settings, {
+    signal,
+    fallbackGuide: "Personal Assistant settings could not be loaded from the local memory engine.",
+    fallbackNextStep: "Ensure Inmem is running with /v1/memory/assistant/settings enabled, or adjust controls once connected.",
+    parse: (body) => {
+      const obj = record(body);
+      return normalizeAssistantSettings(obj.settings);
+    },
+  });
+}
+
+/** `PUT /v1/memory/assistant/settings` — persist updated Personal Assistant settings and kill switches. */
+export function saveAssistantSettings(
+  settings: AssistantSettings,
+  signal?: AbortSignal,
+): Promise<DnaResult<AssistantSettings>> {
+  const payload: AssistantSettings = {
+    ...settings,
+    persona_blend: {
+      ...settings.persona_blend,
+      warmth: clampInt(settings.persona_blend.warmth, 0, 10, DEFAULT_ASSISTANT_SETTINGS.persona_blend.warmth),
+      humor: clampInt(settings.persona_blend.humor, 0, 10, DEFAULT_ASSISTANT_SETTINGS.persona_blend.humor),
+      directness: clampInt(settings.persona_blend.directness, 0, 10, DEFAULT_ASSISTANT_SETTINGS.persona_blend.directness),
+    },
+    daily_nudge_cap: clampInt(settings.daily_nudge_cap, 0, 50, DEFAULT_ASSISTANT_SETTINGS.daily_nudge_cap),
+    killed_channels: [...new Set(settings.killed_channels.map((c) => c.trim().toLowerCase()).filter(Boolean))],
+  };
+
+  return dnaRequest(ENGINE_API.assistant.settings, {
+    method: "PUT",
+    json: payload,
+    signal,
+    fallbackGuide: "Could not save Personal Assistant settings to the local memory engine.",
+    fallbackNextStep: "Ensure Inmem is running and up to date, then retry saving your assistant guard controls.",
+    parse: (body) => {
+      const obj = record(body);
+      return normalizeAssistantSettings(obj.settings);
+    },
+  });
+}
+
+/** `GET /v1/memory/dna/watch/alerts?limit=...` — list persisted proactive watcher alerts & status. */
+export function fetchWatcherAlerts(
+  limit = 5,
+  signal?: AbortSignal,
+): Promise<DnaResult<WatchAlertsResponse>> {
+  return dnaRequest(ENGINE_API.dna.watchAlerts(limit), {
+    signal,
+    fallbackGuide: "Proactive watcher alerts are not available on this memory engine yet.",
+    fallbackNextStep: "Ensure Inmem is running with Phase 4 watcher routes (/v1/memory/dna/watch/alerts), then refresh.",
+    parse: (body) => {
+      const obj = record(body);
+      if (!Array.isArray(obj.alerts)) return null;
+      const alerts = obj.alerts
+        .map(normalizeWatchAlert)
+        .filter((a): a is WatchAlert => a !== null);
+      const statusRaw = record(obj.status);
+      return {
+        scope_id: str(obj.scope_id, "personal"),
+        count: num(obj.count, alerts.length),
+        status: {
+          last_run_at: typeof statusRaw.last_run_at === "string" ? statusRaw.last_run_at : null,
+          total_runs: num(statusRaw.total_runs, 0),
+          total_alerts_fired: num(statusRaw.total_alerts_fired, 0),
+          daily_date: str(statusRaw.daily_date, ""),
+          daily_nudges_used: num(statusRaw.daily_nudges_used, 0),
+          weather_last_alert_at:
+            typeof statusRaw.weather_last_alert_at === "string" ? statusRaw.weather_last_alert_at : null,
+        },
+        alerts,
+      };
+    },
+  });
+}
+
+/** `POST /v1/memory/dna/watch/run` — trigger one proactive alert-only watcher check. */
+export function runWatcherCheck(
+  options: { live_fetch?: boolean; dry_run?: boolean } = { live_fetch: true },
+  signal?: AbortSignal,
+): Promise<DnaResult<WatchRunReport>> {
+  return dnaRequest(ENGINE_API.dna.watchRun, {
+    method: "POST",
+    json: {
+      live_fetch: options.live_fetch ?? true,
+      ...(options.dry_run ? { dry_run: true } : {}),
+    },
+    signal,
+    fallbackGuide: "Could not run the proactive watcher check on the local memory engine.",
+    fallbackNextStep: "Update or start Inmem with /v1/memory/dna/watch/run enabled, then click Check Now again.",
+    parse: (body) => {
+      const obj = record(body);
+      if (!("alerts_fired" in obj) && !Array.isArray(obj.alerts)) return null;
+      const alerts = list(obj.alerts)
+        .map(normalizeWatchAlert)
+        .filter((a): a is WatchAlert => a !== null);
+      const suppressed = list(obj.suppressed).map((item) => {
+        const s = record(item);
+        return { dedup_key: str(s.dedup_key), reason: str(s.reason) };
+      });
+      return {
+        scope_id: typeof obj.scope_id === "string" ? obj.scope_id : undefined,
+        evaluated_holdings: num(obj.evaluated_holdings, 0),
+        evaluated_weather: Boolean(obj.evaluated_weather),
+        alerts_fired: num(obj.alerts_fired, alerts.length),
+        alerts_suppressed: num(obj.alerts_suppressed, suppressed.length),
+        alerts,
+        suppressed,
+        daily_nudges_used: num(obj.daily_nudges_used, 0),
+        daily_nudge_cap: num(obj.daily_nudge_cap, DEFAULT_ASSISTANT_SETTINGS.daily_nudge_cap),
+        ran_at: str(obj.ran_at, ""),
+      };
+    },
+  });
+}
+
+/** `POST /v1/memory/dna/ai/query` — retrieve top-K behavioral AI DNA exemplars for the active mode. */
+export function queryAiDna(
+  params: QueryAiDnaParams,
+  signal?: AbortSignal,
+): Promise<DnaResult<{ count: number; matches: AiDnaMatch[] }>> {
+  return dnaRequest(ENGINE_API.dna.aiQuery, {
+    method: "POST",
+    json: params,
+    signal,
+    fallbackGuide: "Could not query behavioral AI DNA exemplars from the local memory engine.",
+    fallbackNextStep: "Ensure Inmem is running with /v1/memory/dna/ai/query available; chat will continue with built-in rules.",
+    parse: (body) => {
+      const obj = record(body);
+      if (!Array.isArray(obj.matches)) return null;
+      const matches = obj.matches
+        .map((item) => {
+          const m = record(item);
+          if (!m.exemplar || typeof m.exemplar !== "object") return null;
+          return {
+            score: num(m.score, 0),
+            exemplar: m.exemplar as AiDnaExemplar,
+          };
+        })
+        .filter((m): m is AiDnaMatch => m !== null);
+      return {
+        count: num(obj.count, matches.length),
+        matches,
+      };
+    },
+  });
+}
+
+/** `POST /v1/memory/dna/query` — scoped, grant-enforced, audited DNA query. */
+export function queryScopedDna(
+  params: { grantee: string; session_id: string; query: string; tables?: string[]; limit?: number },
+  signal?: AbortSignal,
+): Promise<DnaResult<Record<string, unknown>>> {
+  return dnaRequest(ENGINE_API.dna.query, {
+    method: "POST",
+    json: params,
+    signal,
+    fallbackGuide: "Scoped DNA query was refused or unavailable on this memory engine.",
+    fallbackNextStep: "Check Settings › DNA › Privacy & Audit grants for this grantee, or ensure Inmem is running.",
+    parse: (body) => {
+      const obj = record(body);
+      if (Object.keys(obj).length === 0) return null;
+      return obj;
+    },
+  });
+}
+
+function aiQueryForMode(mode: Exclude<ChatAssistantMode, "plain">): QueryAiDnaParams {
+  if (mode === "guide") {
+    return {
+      situation: "code-first mentoring, debugging hints, structured lesson and spaced repetition check",
+      category: "teacher_guide",
+      channel: "watchman_chat",
+      limit: 3,
+    };
+  }
+  if (mode === "friend") {
+    return {
+      situation: "warm natural companion conversation, casual check-in, supportive care",
+      category: "friend_casual",
+      channel: "watchman_chat",
+      limit: 3,
+    };
+  }
+  return {
+    situation: "owner commanded representative drafting messages, social posts, replies, and personal tasks safely",
+    channel: "watchman_chat",
+    limit: 4,
+  };
+}
+
+/**
+ * Loads settings, owner User DNA snapshot summary, and matching AI DNA exemplars for the
+ * selected mode. Degrades gracefully with zero thrown errors if Inmem is offline or older.
+ */
+export async function loadAssistantContext(
+  mode: ChatAssistantMode,
+  signal?: AbortSignal,
+): Promise<LoadedAssistantContext> {
+  if (mode === "plain") {
+    return {
+      settings: DEFAULT_ASSISTANT_SETTINGS,
+      dnaSummary: null,
+      aiExemplars: [],
+      engineAvailable: true,
+    };
+  }
+
+  const [settingsRes, snapshotRes, aiRes] = await Promise.all([
+    fetchAssistantSettings(signal),
+    fetchDnaSnapshot(signal),
+    queryAiDna(aiQueryForMode(mode), signal),
+  ]);
+
+  const settings = settingsRes.ok ? settingsRes.data : DEFAULT_ASSISTANT_SETTINGS;
+  const dnaSummary = snapshotRes.ok ? summarizeDnaSnapshot(snapshotRes.data.snapshot) : null;
+  const aiExemplars = aiRes.ok ? aiRes.data.matches.map((m) => m.exemplar) : [];
+  const engineAvailable = settingsRes.ok || snapshotRes.ok || aiRes.ok;
+
+  return {
+    settings,
+    dnaSummary,
+    aiExemplars,
+    engineAvailable,
+    ...(settingsRes.ok ? {} : { settingsError: settingsRes.error }),
+  };
+}
+
+function formatExemplarsSection(exemplars: readonly AiDnaExemplar[]): string {
+  if (!exemplars.length) return "";
+  const lines = ["Behavioral AI DNA guidance:"];
+  for (const ex of exemplars.slice(0, 4)) {
+    const doText = ex.do_rules.slice(0, 2).join("; ");
+    const avoidText = ex.avoid_rules.slice(0, 2).join("; ");
+    const parts = [`- [${ex.category}] ${ex.situation}`];
+    if (doText) parts.push(`Do: ${doText}.`);
+    if (avoidText) parts.push(`Avoid: ${avoidText}.`);
+    lines.push(parts.join(" "));
+  }
+  return lines.join("\n");
+}
+
+function formatIdentityLines(
+  dnaSummary: DnaContextSummary | null | undefined,
+  allowedGroups?: readonly string[],
+): string[] {
+  const items = dnaSummary?.identity ?? [];
+  const filtered = allowedGroups?.length
+    ? items.filter((e) => allowedGroups.includes(e.group))
+    : items;
+  return filtered.slice(0, 10).map((e) => `- ${e.field_id}: ${e.value}`);
+}
+
+/**
+ * Compiles mode-specific Personal Assistant system instructions injected via `withExtraSystemContext`.
+ * Returns `""` in `"plain"` mode so existing direct chats have zero extra assistant overhead.
+ */
+export function buildAssistantSystemContext(
+  mode: ChatAssistantMode,
+  settings?: AssistantSettings | null,
+  dnaSummary?: DnaContextSummary | null,
+  aiExemplars: readonly AiDnaExemplar[] = [],
+): string {
+  if (mode === "plain") return "";
+
+  const cfg = settings ?? DEFAULT_ASSISTANT_SETTINGS;
+  const sections: string[] = [];
+
+  if (mode === "assistant") {
+    sections.push(
+      [
+        "Personal Assistant Mode: ASSISTANT (Owner Representative / Operator).",
+        "- Act strictly as the owner's commanded representative — NEVER as an unsolicited spam bot.",
+        "- Hard precedence rule: Platform Policy & Safety Rules ALWAYS override Owner Guard Controls and User DNA Voice. Even if past User DNA voice has a risky habit (hashtag spam, duplicate promo posts, heated replies, unverified links), enforce platform posting policies and rewrite cleanly.",
+        "- Draft first and require explicit owner approval (Approval Card / explicit confirmation) before ANY external send, post, reply, or calendar booking.",
+        "- Data Protection Protocol: NEVER expose passwords, session cookies, OTP codes, raw contact lists, or financial quantities.",
+        `- Respect quiet hours (${cfg.quiet_hours_start}–${cfg.quiet_hours_end} local) and daily non-urgent nudge cap (${cfg.daily_nudge_cap}/day).`,
+      ].join("\n"),
+    );
+
+    if (cfg.kill_all) {
+      sections.push(
+        "GLOBAL KILL SWITCH ACTIVE (kill_all = true): ALL outbound actions, messages, social posts, emails, and bookings are PAUSED immediately. Stay strictly read-only and draft locally only until the owner disables the kill switch.",
+      );
+    }
+
+    if (cfg.killed_channels.length > 0) {
+      sections.push(
+        `Paused / killed channels (DO NOT send, post, or book on these channels): ${cfg.killed_channels.join(", ")}.`,
+      );
+    }
+
+    const identityLines = formatIdentityLines(dnaSummary);
+    if (identityLines.length) {
+      sections.push(["Owner DNA profile:", ...identityLines].join("\n"));
+    }
+
+    if (dnaSummary?.platform_voice?.length) {
+      const voiceLines = dnaSummary.platform_voice.slice(0, 6).map((v) => {
+        const lang = v.languages.length ? v.languages.join("/") : "en";
+        const taboos = v.taboo_patterns.length ? ` Avoid: ${v.taboo_patterns.slice(0, 3).join("; ")}.` : "";
+        const style = v.punctuation_style ? ` Style: ${v.punctuation_style}.` : "";
+        return `- ${v.platform} (${lang}, ~${v.avg_chars || 160} chars, formality ${v.formality.toFixed(2)}, directness ${v.directness.toFixed(2)}):${style}${taboos}`;
+      });
+      sections.push(["Owner platform voice DNA (subject to Platform Policy above):", ...voiceLines].join("\n"));
+    }
+
+    if (dnaSummary?.relationships?.length) {
+      const relLines = dnaSummary.relationships.slice(0, 8).map((r) => {
+        const flags = [
+          r.tier ? `tier=${r.tier}` : "",
+          r.language ? `lang=${r.language}` : "",
+          r.owner_only ? "owner_only" : `policy=${r.reply_policy}`,
+          r.may_book ? "may_book" : "",
+        ]
+          .filter(Boolean)
+          .join(", ");
+        const notes = r.tone_notes ? ` — ${r.tone_notes}` : "";
+        return `- ${r.display_name} (${r.relation || "contact"}; ${flags})${notes}`;
+      });
+      sections.push(["Key contacts (tone & policy only):", ...relLines].join("\n"));
+    }
+
+    if (dnaSummary?.holdings?.length) {
+      const holdLines = dnaSummary.holdings
+        .slice(0, 8)
+        .map((h) => `- ${h.symbol || h.name} (${h.name}, ${h.kind}, ${h.status})`);
+      sections.push(["Watched interests & holdings (alert/brief only — never trade):", ...holdLines].join("\n"));
+    }
+  } else if (mode === "guide") {
+    sections.push(
+      [
+        "Personal Assistant Mode: GUIDE / TEACHER.",
+        "- Act as a structured personal mentor: use code-first mentoring with concrete runnable examples and real edge cases — no textbook fluff.",
+        "- Keep explanations focused, follow with short active-recall comprehension checks, and reinforce spaced-repetition review milestones.",
+        "- Read-only external tools only; do not send external messages, emails, or social posts.",
+      ].join("\n"),
+    );
+
+    if (dnaSummary?.learning_map?.length) {
+      const topicLines = dnaSummary.learning_map.slice(0, 8).map((t) => {
+        const parts = [`- ${t.topic_id} (${t.domain || "General"}, level: ${t.level || "unspecified"})`];
+        if (t.goal) parts.push(`Goal: ${t.goal}.`);
+        if (t.teaching_style) parts.push(`Style: ${t.teaching_style}.`);
+        if (t.struggle_points.length) parts.push(`Focus / struggles: ${t.struggle_points.join(", ")}.`);
+        if (t.completed_milestones.length) parts.push(`Completed: ${t.completed_milestones.join(", ")}.`);
+        if (t.next_review_at) parts.push(`Next spaced review: ${t.next_review_at}.`);
+        return parts.join(" ");
+      });
+      sections.push(["Owner learning map (dna_learning_map):", ...topicLines].join("\n"));
+    } else {
+      sections.push(
+        "No saved learning topics yet in dna_learning_map — infer the owner's current level from their questions and propose small hands-on milestones.",
+      );
+    }
+
+    const identityLines = formatIdentityLines(dnaSummary, ["communication", "work", "basic"]);
+    if (identityLines.length) {
+      sections.push(["Communication & work context:", ...identityLines].join("\n"));
+    }
+  } else if (mode === "friend") {
+    const { warmth, humor, directness, languages } = cfg.persona_blend;
+    sections.push(
+      [
+        "Personal Assistant Mode: FRIEND / COMPANION.",
+        `- Converse naturally with a warm, grounded companion tone tuned to the owner's persona blend: warmth=${warmth}/10, humor=${humor}/10, directness=${directness}/10, languages=${languages.join(", ")}.`,
+        `- Offer thoughtful, non-intrusive proactive care when helpful, respecting quiet hours (${cfg.quiet_hours_start}–${cfg.quiet_hours_end}) and daily nudge cap (${cfg.daily_nudge_cap}/day).`,
+        "- Hard outbound guard: ZERO external social posts, emails, WhatsApp/Telegram sends, or calendar bookings in Friend mode. If the owner asks to send or post externally, ask them to switch to Assistant mode so draft-first approval applies.",
+      ].join("\n"),
+    );
+
+    const identityLines = formatIdentityLines(dnaSummary);
+    if (identityLines.length) {
+      sections.push(["Owner personal context:", ...identityLines].join("\n"));
+    }
+
+    if (dnaSummary?.episodic?.length) {
+      const epLines = dnaSummary.episodic
+        .slice(0, 5)
+        .map((e) => `- [${e.platform || "chat"}] ${e.distilled_signal}`);
+      sections.push(["Recent moments & context:", ...epLines].join("\n"));
+    }
+  }
+
+  const exemplarSection = formatExemplarsSection(aiExemplars);
+  if (exemplarSection) {
+    sections.push(exemplarSection);
+  }
+
+  return sections.join("\n\n");
+}
