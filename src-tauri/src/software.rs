@@ -63,6 +63,7 @@ pub const SOFTWARE: &[Software] = &[
     Software { id: "claude", name: "Claude Code", purpose: "Runs Claude sessions" },
     Software { id: "codex", name: "Codex", purpose: "Runs Codex sessions" },
     Software { id: "copilot", name: "GitHub Copilot", purpose: "Runs Copilot sessions" },
+    Software { id: "antigravity", name: "Antigravity", purpose: "Runs Antigravity sessions" },
     Software { id: "git", name: "Git", purpose: "Branches, worktrees and history of every project" },
     Software { id: "blender", name: "Blender", purpose: "3D models and scenes" },
 ];
@@ -222,6 +223,8 @@ fn path_of(id: &str) -> Option<std::path::PathBuf> {
         "claude" => crate::harness::resolve_claude(),
         "codex" => crate::harness::resolve_codex(),
         "copilot" => crate::harness::resolve_copilot(),
+        // Prefer `agy` CLI so `--version` returns immediately on Windows and macOS/Linux; fall back to the ACP server.
+        "antigravity" => crate::harness::resolve_agy_cli().or_else(crate::harness::resolve_antigravity),
         "git" => crate::harness::which_via_login_shell("git"),
         "blender" => blender_path(),
         _ => None,
@@ -340,6 +343,7 @@ mod tests {
         assert_eq!(version_of("2.1.330 (Claude Code)").as_deref(), Some("2.1.330"));
         assert_eq!(version_of("codex-cli 0.167.0\n").as_deref(), Some("0.167.0"));
         assert_eq!(version_of("GitHub Copilot CLI 1.0.114.\nRun 'copilot update' to check for updates.").as_deref(), Some("1.0.114"));
+        assert_eq!(version_of("1.5.21\n").as_deref(), Some("1.5.21"));
         assert_eq!(version_of("git version 2.45.1.windows.1").as_deref(), Some("2.45.1"));
         assert_eq!(version_of("Blender 4.2.3 LTS\n\tbuild date: 2026-09-01").as_deref(), Some("4.2.3"));
         assert_eq!(version_of("no number here"), None);
@@ -370,6 +374,12 @@ mod tests {
             let install = install_for("blender", os, TOOLS).unwrap();
             assert_eq!(install.command, None);
             assert!(install.page.starts_with("https://docs.blender.org/"), "{}", install.page);
+        }
+        // Antigravity opens its download page on every OS (no one-line installer command).
+        for os in [Os::Windows, Os::Mac, Os::Linux] {
+            let install = install_for("antigravity", os, TOOLS).unwrap();
+            assert_eq!(install.command, None);
+            assert!(install.page.starts_with("https://antigravity.google/"), "{}", install.page);
         }
         assert!(install_for("nothing-else", Os::Linux, TOOLS).is_none());
     }

@@ -22,6 +22,7 @@ const checks: ServiceChecks = {
   engine: async () => true,
   webReader: async () => false,
   incode: async () => true,
+  insi: async () => true,
 };
 
 const software = (fields: Partial<SoftwareStatus> & { id: string; name: string }): SoftwareStatus => ({
@@ -39,6 +40,7 @@ const SOFTWARE: SoftwareStatus[] = [
   software({ id: "claude", name: "Claude Code", installed: true, version: "2.1.330", path: "C:/bin/claude.exe" }),
   software({ id: "codex", name: "Codex", installCommand: "curl -fsSL https://chatgpt.com/codex/install.sh | sh" }),
   software({ id: "copilot", name: "GitHub Copilot", installCommand: "winget install GitHub.Copilot" }),
+  software({ id: "antigravity", name: "Antigravity", installed: true, version: "1.5.21", path: "C:/bin/agy.exe", installPage: "https://antigravity.google/product/antigravity-cli" }),
   software({ id: "git", name: "Git", installed: true, version: null, note: "It is installed but did not say its version." }),
   software({ id: "blender", name: "Blender", installPage: "https://docs.blender.org/manual/en/latest/getting_started/installing/windows.html" }),
 ];
@@ -100,8 +102,8 @@ describe("ServicesPage", () => {
     expect(hub.textContent).toBe(big.textContent);
     const count = (name: string) => container.querySelector(`[data-services-group="${name}"] h3 [data-group-count]`)?.textContent;
     expect(count("software")).toBe("2 · 1 installed");
-    expect(count("services")).toBe("8 · 2 active");
-    expect(count("providers")).toBe("3 · 1 installed");
+    expect(count("services")).toBe("8 · 3 active");
+    expect(count("providers")).toBe("4 · 2 installed");
   });
 
   // Fails if any item is not the one black folder, or a second kind of box crept in: ONE component at TWO sizes.
@@ -133,7 +135,7 @@ describe("ServicesPage", () => {
     const items = smalls();
     const names = items.map((folder) => folder.querySelector(".wm-front .truncate")?.textContent);
     // Left to right: the software, the services, the AI providers.
-    expect(names).toEqual(["Git", "Blender", ...SERVICE_NAMES, "Claude Code", "Codex", "GitHub Copilot"]);
+    expect(names).toEqual(["Git", "Blender", ...SERVICE_NAMES, "Claude Code", "Codex", "GitHub Copilot", "Antigravity"]);
     expect(new Set(names).size).toBe(names.length);
     expect(container.querySelectorAll("[data-service]")).toHaveLength(SERVICE_NAMES.length);
     expect(container.querySelectorAll("[data-software]")).toHaveLength(SOFTWARE.length);
@@ -144,7 +146,7 @@ describe("ServicesPage", () => {
     expect(group("services").querySelectorAll("[data-service]")).toHaveLength(SERVICE_NAMES.length);
     expect(group("services").querySelectorAll("[data-software]")).toHaveLength(0);
     expect(ids("software")).toEqual(["git", "blender"]);
-    expect(ids("providers")).toEqual(["claude", "codex", "copilot"]);
+    expect(ids("providers")).toEqual(["claude", "codex", "copilot", "antigravity"]);
     expect(group("software").querySelectorAll("[data-service]")).toHaveLength(0);
     expect(group("providers").querySelectorAll("[data-service]")).toHaveLength(0);
     // Each title line: the group's name, then its count (checked in the first test).
@@ -193,7 +195,7 @@ describe("ServicesPage", () => {
   it("flows data (dashes and packets, out and back) only along a connected service's or an installed program's connector", async () => {
     await render();
     const path = (name: string) => container.querySelector<SVGPathElement>(`svg path[data-service-link="${name}"]`)!;
-    for (const name of ["Inmem", "Incode", "Claude Code", "Git"]) {
+    for (const name of ["Inmem", "Incode", "Insi", "Claude Code", "Antigravity", "Git"]) {
       expect(path(name).dataset.flowing, name).toBe("true");
       const dashes = tags(path(name), "animate").find((a) => a.getAttribute("attributeName") === "stroke-dashoffset");
       expect(dashes, `dashes on ${name}`).toBeDefined();
@@ -206,9 +208,9 @@ describe("ServicesPage", () => {
     }
     // Two packets for each live connector, each travelling its path, one out and one back; none for the others.
     const packets = [...container.querySelectorAll("svg circle[data-service-packet]")];
-    expect(packets).toHaveLength(8);
-    expect(packets.filter((p) => p.getAttribute("data-service-packet") === "out")).toHaveLength(4);
-    expect(packets.filter((p) => p.getAttribute("data-service-packet") === "back")).toHaveLength(4);
+    expect(packets).toHaveLength(12);
+    expect(packets.filter((p) => p.getAttribute("data-service-packet") === "out")).toHaveLength(6);
+    expect(packets.filter((p) => p.getAttribute("data-service-packet") === "back")).toHaveLength(6);
     for (const packet of packets) {
       const target = tags(packet, "mpath")[0]?.getAttribute("href")?.slice(1);
       const home = [...container.querySelectorAll("svg path[data-flowing]")].find((p) => p.id === target);
@@ -232,7 +234,7 @@ describe("ServicesPage", () => {
     for (const name of ["animate", "animateMotion", "animateTransform", "mpath"]) expect(tags(container, name), name).toHaveLength(0);
     expect(container.querySelectorAll("circle[data-service-packet]")).toHaveLength(0);
     expect(container.querySelectorAll("svg path[data-service-link]")).toHaveLength(smalls().length);
-    expect(container.querySelectorAll("svg path[data-flowing]")).toHaveLength(4);
+    expect(container.querySelectorAll("svg path[data-flowing]")).toHaveLength(6);
   });
 
   // Fails if an answer that is not a list (a stubbed `invoke` in the settings window's own test, no program to ask) is mapped
@@ -249,9 +251,11 @@ describe("ServicesPage", () => {
     const by = (name: string) => container.querySelector<HTMLElement>(`[data-service="${name}"]`)!;
     expect(by("Inmem").dataset.connected).toBe("true");
     expect(by("Inmem").querySelector("[data-folder-state]")?.textContent).toBe("Connected");
+    expect(by("Insi").dataset.connected).toBe("true");
+    expect(by("Insi").querySelector("[data-folder-state]")?.textContent).toBe("Connected");
     expect(by("Inbrowse").dataset.connected).toBe("false");
     expect(by("Inbrowse").querySelector("[data-folder-state]")?.textContent).toBe("Not connected");
-    expect(container.querySelector('[data-services-group="services"] [data-group-count]')?.textContent).toBe("8 · 2 active");
+    expect(container.querySelector('[data-services-group="services"] [data-group-count]')?.textContent).toBe("8 · 3 active");
   });
 
   it("says on each program's folder whether it is installed and its version, and in full in its tooltip", async () => {
@@ -269,7 +273,7 @@ describe("ServicesPage", () => {
     expect(folder("git").querySelector("[data-software-install]")).toBeNull();
     expect(folder("codex").querySelector("[data-software-install]")).not.toBeNull();
     expect(container.querySelector('[data-services-group="software"] [data-group-count]')?.textContent).toBe("2 · 1 installed");
-    expect(container.querySelector('[data-services-group="providers"] [data-group-count]')?.textContent).toBe("3 · 1 installed");
+    expect(container.querySelector('[data-services-group="providers"] [data-group-count]')?.textContent).toBe("4 · 2 installed");
   });
 
   it("opens a terminal that runs the official command when a missing program is installed, and the page when it gives no command", async () => {

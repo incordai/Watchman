@@ -321,7 +321,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     description:
       "Everything Watchman works with on this machine: the Incord services and whether each is connected, the software and the AI providers and whether each is installed. Data moves along a line only while its service is connected or its program installed.",
     keywords:
-      "services service incord inmem memory incode inbrowse browser inagent insi inveda inlang manthan connected connection status software git blender ai providers claude codex copilot installed",
+      "services service incord inmem memory incode inbrowse browser inagent insi inveda inlang manthan connected connection status software git blender ai providers claude codex copilot antigravity agy installed",
     // The checks read this computer (its engine, its browser, its CLIs); a phone has its own.
     phone: false,
   },

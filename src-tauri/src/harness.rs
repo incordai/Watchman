@@ -48,8 +48,8 @@ pub use resolve::{
 #[cfg(test)]
 pub(crate) use resolve::cli_not_found;
 pub(crate) use resolve::{
-    desktop_harness_binary, is_resolved_harness_binary, resolve_claude, resolve_codex,
-    resolve_copilot,
+    desktop_harness_binary, is_resolved_harness_binary, resolve_agy_cli, resolve_antigravity,
+    resolve_claude, resolve_codex, resolve_copilot,
 };
 pub use spawn::{SpawnRequest, harness_spawn};
 

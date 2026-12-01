@@ -3,6 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
+import { invoke } from "@tauri-apps/api/core";
 import { fetchEngineHealth } from "../../account/model/accountEngine";
 import { webReaderAvailable } from "../../chat/model/webReader";
 import { probeHarnessAvailability } from "../../../integrations/harness/core/availability";
@@ -26,6 +27,8 @@ export type ServiceChecks = {
   webReader: () => Promise<boolean>;
   /** The Incode CLI is installed. */
   incode: () => Promise<boolean>;
+  /** Insi, the bundled intelligent loop & local error server, is running or present beside Watchman. */
+  insi: () => Promise<boolean>;
 };
 
 export type Service = {
@@ -44,7 +47,7 @@ export const SERVICES: readonly Service[] = [
   { id: "incode", name: "Incode", tagline: "Coding harness", check: "incode", whenDown: "Incode is not installed" },
   { id: "inbrowse", name: "Inbrowse", tagline: "Headless browser", check: "webReader", whenDown: "Inbrowse is not on this machine" },
   { id: "inagent", name: "Inagent", tagline: "Agent harness" },
-  { id: "insi", name: "Insi", tagline: "Intelligent loop" },
+  { id: "insi", name: "Insi", tagline: "Intelligent loop", check: "insi", whenDown: "Insi is not on this machine" },
   { id: "inveda", name: "Inveda", tagline: "One-call facts" },
   { id: "inlang", name: "Inlang", tagline: "No-code UI" },
   { id: "manthan", name: "Manthan", tagline: "Smart model API" },
@@ -59,6 +62,10 @@ export const LIVE_CHECKS: ServiceChecks = {
   incode: async () => {
     await probeHarnessAvailability();
     return isHarnessAvailable("incode");
+  },
+  insi: async () => {
+    const status = await invoke<{ running: boolean; insiFound: boolean }>("insi_errors_status");
+    return Boolean(status?.running || status?.insiFound);
   },
 };
 

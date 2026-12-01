@@ -768,6 +768,9 @@
         "page": { "default": "https://github.com/github/copilot-cli" },
         "command": { "windows": "winget install GitHub.Copilot", "default": "curl -fsSL https://gh.io/copilot-install | bash" }
       },
+      "antigravity": {
+        "page": { "default": "https://antigravity.google/product/antigravity-cli" }
+      },
       "git": {
         "page": {
           "windows": "https://git-scm.com/install/windows",

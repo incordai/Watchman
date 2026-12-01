@@ -54,7 +54,6 @@ const STT_RATE: usize = 16_000;
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Kind {
     Document,
-    Image,
     Video,
     Audio,
 }
@@ -254,7 +253,6 @@ pub fn attachment_read(app: AppHandle, path: String) -> Option<AttachmentText> {
     let reader = crate::web_reader::reader_path(&app)?;
     let result = match kind {
         Kind::Document => read_document(&reader, &path),
-        Kind::Image => Ok(None),
         Kind::Video | Kind::Audio => read_media(&reader, file, kind),
     };
     match result {

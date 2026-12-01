@@ -977,7 +977,7 @@ fn resolve_incode() -> Option<PathBuf> {
     first_binary(candidates)
 }
 
-fn resolve_antigravity() -> Option<PathBuf> {
+pub(crate) fn resolve_antigravity() -> Option<PathBuf> {
     // The .par wrapper is a POSIX self-extracting archive — Antigravity ships
     // no Windows ACP binary, so report the provider unavailable there instead
     // of probing paths that can never be executable.
@@ -998,7 +998,7 @@ fn resolve_antigravity() -> Option<PathBuf> {
 
 /// The `agy` CLI: on PATH, or where its installer puts it
 /// (`%LOCALAPPDATA%\agy\bin` on Windows, `~/.local/bin` elsewhere).
-fn resolve_agy_cli() -> Option<PathBuf> {
+pub(crate) fn resolve_agy_cli() -> Option<PathBuf> {
     let mut candidates = Vec::new();
     if let Some(from_shell) = which_via_login_shell("agy") {
         candidates.push(from_shell);

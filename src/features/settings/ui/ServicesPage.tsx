@@ -19,6 +19,7 @@ import {
   Terminal,
   WandSparkles,
   Wrench,
+  Zap,
   type IconComponent,
 } from "../../../shared/ui/icons";
 // The connectors stay still when the person asked for less motion (SMIL does not read the CSS query).
@@ -67,6 +68,7 @@ const SOFTWARE_ICONS: Record<string, IconComponent> = {
   claude: Sparkles,
   codex: Plug,
   copilot: Github,
+  antigravity: Zap,
   git: GitBranch,
   blender: Palette,
 };
