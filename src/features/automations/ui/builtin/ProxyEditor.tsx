@@ -4,24 +4,30 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useEffect, useState } from "react";
-import { Gauge, Inbox, LoaderCircle, Lock, Plus, X } from "../../../../shared/ui/icons";
+import { Gauge, LoaderCircle, Lock, Plus, X } from "../../../../shared/ui/icons";
 import type { RecentProject } from "../../../projects/model/recents";
 import type { HarnessId } from "../../../sessions/model/session";
 import { Switch } from "../../../memory/ui/Switch";
 import {
+  AUTHORITY_HINT,
+  AUTHORITY_LABEL,
+  AUTHORITY_LEVELS,
+  authorityFromDecision,
+  authorityToDecisionPatch,
   briefDecision,
   fetchForwardAll,
   fetchProxyConfig,
   forwardAllOn,
   mergeDecision,
+  notifyProjectAuthority,
   PRD_MAX_CHARS,
-  PROXY_MODES,
   proxyOnFor,
   proxyPerProject,
   SAFE_DECISION,
   sameProject,
   saveProxyConfig,
   setForwardAll,
+  type AuthorityLevel,
   type ProxyBrief,
   type ProxyConfig,
   type ProxyDecision,
@@ -46,7 +52,6 @@ import {
   PanelLoading,
   PanelShell,
   PanelUnavailable,
-  Pill,
   reportUnavailable,
   Row,
   SaveNote,
@@ -92,8 +97,6 @@ interface Draft {
   autoMaxSeverity: number;
   rules: string[];
 }
-
-const SEVERITY_OPTIONS = [1, 2, 3, 4, 5].map((n) => ({ value: String(n), label: String(n) }));
 
 const PROMPT_FIELD =
   "block w-full resize-y bg-transparent px-3 pt-1 pb-2 text-[13px] leading-relaxed text-content outline-none select-text placeholder:text-content/35";
@@ -149,9 +152,8 @@ function decisionModel(
 }
 
 export function proxyTriggerLabel(mode: string, autoMaxSeverity: number): string {
-  if (mode === "decide") return `Decides up to severity ${autoMaxSeverity}`;
-  if (mode === "recommend") return "Recommends on decisions";
-  return "Off";
+  const level = authorityFromDecision(mode, autoMaxSeverity);
+  return level === 0 ? "Off" : AUTHORITY_LABEL[level];
 }
 
 function draftFromBrief(
@@ -269,6 +271,10 @@ async function persistProxySave(draft: Draft, initial: Draft, isNew: boolean): P
   }
   const { decision, next } = buildUpdatedBrief(draft, initial, isNew, fresh);
   await saveProxyConfig(fresh, next);
+  notifyProjectAuthority(
+    draft.project,
+    authorityFromDecision(decision.mode, decision.autoMaxSeverity, draft.paused),
+  );
   if (draft.approveEverything !== initial.approveEverything) {
     await setForwardAll(draft.approveEverything, draft.project);
   }
@@ -527,9 +533,16 @@ function ProxyHeaderActions({
   );
 }
 
+const AUTHORITY_SHORT: Record<AuthorityLevel, string> = {
+  0: "Off",
+  1: "1 · Supervised",
+  2: "2 · Auto-edits",
+  3: "3 · Full access",
+};
+
 function ProxyTriggersSection({
   draft,
-  on,
+  on: _on,
   onRememberMode,
   onPatch,
 }: {
@@ -538,44 +551,53 @@ function ProxyTriggersSection({
   onRememberMode: (mode: string) => void;
   onPatch: (next: Partial<Draft>) => void;
 }) {
-  const modeHint = PROXY_MODES.find((m) => m.value === draft.mode)?.hint;
-  const severityNote = !on
-    ? "turn the proxy on to use it"
-    : draft.mode === "decide"
-      ? "anything more severe, and every PIN-gated item, comes to you"
-      : "not in force: in Recommend every decision still comes to you";
+  const level = authorityFromDecision(draft.mode, draft.autoMaxSeverity, draft.paused);
+  const pickLevel = (nextLevel: AuthorityLevel) => {
+    const patch = authorityToDecisionPatch(nextLevel);
+    if (patch.mode !== "off") onRememberMode(patch.mode);
+    onPatch(patch);
+  };
   return (
     <section>
       <SectionTitle>Triggers</SectionTitle>
       <div className="mt-3 rounded-md border border-content/10">
         <ul className="px-3 py-1.5">
-          <li>
-            <TriggerLine icon={<Inbox className="size-3.5" strokeWidth={1.75} />}>
-              <span>When an agent asks for a decision</span>
-              <Pill
-                label="Decision mode"
-                value={draft.mode}
-                options={PROXY_MODES}
-                onChange={(mode) => {
-                  if (mode !== "off") onRememberMode(mode);
-                  onPatch({ mode });
-                }}
-              />
-              <span className="text-content/35">{modeHint}</span>
-            </TriggerLine>
-          </li>
-          <li>
-            <TriggerLine icon={<Gauge className="size-3.5" strokeWidth={1.75} />}>
-              <span>{draft.mode === "decide" ? "Acts up to severity" : "Would act up to severity"}</span>
-              <Pill
-                label="Severity ceiling"
-                value={String(draft.autoMaxSeverity)}
-                options={SEVERITY_OPTIONS}
-                disabled={!on}
-                onChange={(value) => onPatch({ autoMaxSeverity: Number(value) })}
-              />
-              <span className="text-content/35">{severityNote}</span>
-            </TriggerLine>
+          <li className="py-1.5">
+            <div className="flex flex-wrap items-center gap-2 text-[13px] text-content">
+              <Gauge className="size-3.5 shrink-0 text-content/60" strokeWidth={1.75} />
+              <span className="font-medium">Authority level</span>
+              <div
+                role="radiogroup"
+                aria-label="Project authority level"
+                className="ml-auto inline-flex items-center rounded-md border border-content/12 bg-content/4 p-0.5"
+              >
+                {AUTHORITY_LEVELS.map((step) => {
+                  const active = step === level;
+                  return (
+                    <button
+                      key={step}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => pickLevel(step)}
+                      className={`rounded px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                        active
+                          ? step === 3
+                            ? "bg-amber-500/20 text-amber-300 shadow-xs"
+                            : "bg-selection text-content shadow-xs"
+                          : "text-content/55 hover:text-content"
+                      }`}
+                    >
+                      {AUTHORITY_SHORT[step]}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <p className="mt-1.5 pl-5.5 text-[11px] leading-relaxed text-content/55">
+              <span className="font-medium text-content/80">{AUTHORITY_LABEL[level]}:</span>{" "}
+              {AUTHORITY_HINT[level]}
+            </p>
           </li>
           <li>
             <TriggerLine icon={<Lock className="size-3.5" strokeWidth={1.75} />}>

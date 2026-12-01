@@ -453,3 +453,127 @@ export const forwardAllOn = (projects: ForwardAllProject[], project: string) =>
 
 export const setForwardAll = (on: boolean, project: string) =>
   engineJson(ENGINE_API.guard.enforcement, { json: { forward_all: on, forward_all_project: project } });
+
+/* ── Unified 0..=3 project authority (single source of truth in Inmem) ── */
+
+/**
+ * 0 = Ask me (Proxy Off)
+ * 1 = Proxy 1 · Supervised (reads auto-handled; edits & commands ask you)
+ * 2 = Proxy 2 · Auto-accept edits (reads + edits/routine work; risky commands ask you)
+ * 3 = Proxy 3 · Full access (Proxy decides all confirmable actions against your rules)
+ */
+export type AuthorityLevel = 0 | 1 | 2 | 3;
+
+export const AUTHORITY_LEVELS: readonly AuthorityLevel[] = [0, 1, 2, 3];
+
+export const AUTHORITY_LABEL: Record<AuthorityLevel, string> = {
+  0: "Ask me (Proxy Off)",
+  1: "Proxy 1 · Supervised",
+  2: "Proxy 2 · Auto-accept edits",
+  3: "Proxy 3 · Full access",
+};
+
+export const AUTHORITY_HINT: Record<AuthorityLevel, string> = {
+  0: "Proxy off. Ask you before commands and file changes.",
+  1: "Proxy clears reads & recommends; you approve edits and commands.",
+  2: "Proxy decides edits & routine work; risky commands escalate to you.",
+  3: "Proxy decides all confirmable actions against your rules (always audited).",
+};
+
+export const AUTHORITY_OPTIONS = AUTHORITY_LEVELS.map((level) => ({
+  value: String(level),
+  label: AUTHORITY_LABEL[level],
+  hint: AUTHORITY_HINT[level],
+}));
+
+export function clampAuthorityLevel(raw: unknown): AuthorityLevel {
+  const n = typeof raw === "number" ? Math.round(raw) : Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  if (n === 1) return 1;
+  if (n === 2) return 2;
+  return 3;
+}
+
+export function authorityFromDecision(
+  mode: string,
+  autoMaxSeverity: number,
+  paused?: boolean | null,
+): AuthorityLevel {
+  if (paused === true) return 0;
+  const normalized = mode.trim().toLowerCase();
+  if (!normalized || normalized === "off") return 0;
+  if (normalized === "recommend") return 1;
+  const eff = effectiveSeverity(autoMaxSeverity);
+  if (eff <= 1) return 1;
+  if (eff <= 4) return 2;
+  return 3;
+}
+
+export function authorityToDecisionPatch(level: AuthorityLevel): {
+  mode: string;
+  autoMaxSeverity: number;
+  paused: boolean;
+} {
+  if (level === 0) return { mode: "off", autoMaxSeverity: 0, paused: true };
+  if (level === 1) return { mode: "decide", autoMaxSeverity: 1, paused: false };
+  if (level === 2) return { mode: "decide", autoMaxSeverity: 4, paused: false };
+  return { mode: "decide", autoMaxSeverity: 5, paused: false };
+}
+
+export function authorityToRuntimeMode(
+  level: AuthorityLevel,
+): "supervised" | "auto-accept-edits" | "full-access" {
+  if (level === 2) return "auto-accept-edits";
+  if (level === 3) return "full-access";
+  return "supervised";
+}
+
+export function runtimeModeToAuthority(mode: string): AuthorityLevel {
+  if (mode === "full-access") return 3;
+  if (mode === "auto-accept-edits" || mode === "auto") return 2;
+  return 0;
+}
+
+type AuthorityListener = (project: string, level: AuthorityLevel) => void;
+const authorityListeners = new Set<AuthorityListener>();
+
+export function subscribeProjectAuthority(listener: AuthorityListener): () => void {
+  authorityListeners.add(listener);
+  return () => {
+    authorityListeners.delete(listener);
+  };
+}
+
+export function notifyProjectAuthority(project: string, level: AuthorityLevel): void {
+  for (const listener of authorityListeners) {
+    listener(project, level);
+  }
+}
+
+export async function fetchProjectAuthority(project: string): Promise<AuthorityLevel> {
+  const trimmed = project.trim();
+  if (!trimmed) return 0;
+  const body = record(await engineJson(ENGINE_API.owner.proxyAuthorityFor(trimmed)));
+  return clampAuthorityLevel(body.level);
+}
+
+export async function setProjectAuthority(
+  project: string,
+  level: AuthorityLevel,
+): Promise<{ ok: boolean; level: AuthorityLevel; on: boolean; mode: string }> {
+  const trimmed = project.trim();
+  const clamped = clampAuthorityLevel(level);
+  const body = record(
+    await engineJson(ENGINE_API.owner.proxyAuthority, {
+      json: { project: trimmed, level: clamped },
+    }),
+  );
+  const saved = clampAuthorityLevel(body.level ?? clamped);
+  notifyProjectAuthority(trimmed, saved);
+  return {
+    ok: body.ok !== false,
+    level: saved,
+    on: body.on === true || saved > 0,
+    mode: str(body.mode, saved === 0 ? "off" : "decide"),
+  };
+}

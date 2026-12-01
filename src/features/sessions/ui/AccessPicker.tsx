@@ -22,6 +22,18 @@ import {
   RUNTIME_MODES,
   type RuntimeMode,
 } from "../model/session";
+import {
+  AUTHORITY_HINT,
+  AUTHORITY_LABEL,
+  AUTHORITY_LEVELS,
+  authorityToRuntimeMode,
+  fetchProjectAuthority,
+  runtimeModeToAuthority,
+  sameProject,
+  setProjectAuthority,
+  subscribeProjectAuthority,
+  type AuthorityLevel,
+} from "../../memory/model/proxy";
 import { Popover } from "../../../shared/ui/Popover";
 
 type Props = {
@@ -29,11 +41,13 @@ type Props = {
   onChange: (mode: RuntimeMode) => void;
   onClose?: () => void;
   busy?: boolean;
+  /** Project folder path: when set, authority is read/written directly from Inmem (0 = Proxy Off, 1..3 = Proxy levels). */
+  projectCwd?: string;
   /** Pins the picker to `value`: the other modes show but cannot be chosen, and this says why. */
   lockedNote?: string;
 };
 
-const MENU_WIDTH = 288;
+const MENU_WIDTH = 304;
 
 const ICONS: Record<RuntimeMode, typeof Lock> = {
   supervised: Lock,
@@ -42,21 +56,72 @@ const ICONS: Record<RuntimeMode, typeof Lock> = {
   "full-access": Shield,
 };
 
+const AUTHORITY_ICONS: Record<AuthorityLevel, typeof Lock> = {
+  0: Lock,
+  1: Sparkles,
+  2: Pencil,
+  3: Shield,
+};
+
 export function AccessPicker({
   value,
   onChange,
   onClose,
   busy = false,
+  projectCwd,
   lockedNote,
 }: Props) {
+  const useInmem = Boolean(projectCwd?.trim());
   const [open, setOpen] = useState(false);
+  const [authority, setAuthority] = useState<AuthorityLevel>(() =>
+    runtimeModeToAuthority(value),
+  );
+  const itemCount = useInmem ? AUTHORITY_LEVELS.length : RUNTIME_MODES.length;
   const [active, setActive] = useState(() =>
-    Math.max(0, RUNTIME_MODES.indexOf(value)),
+    useInmem
+      ? AUTHORITY_LEVELS.indexOf(authority)
+      : Math.max(0, RUNTIME_MODES.indexOf(value)),
   );
   const root = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
-  const Icon = ICONS[value];
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
+  useEffect(() => {
+    const cwd = projectCwd?.trim();
+    if (!cwd) return;
+    let alive = true;
+    void fetchProjectAuthority(cwd)
+      .then((level) => {
+        if (!alive) return;
+        setAuthority(level);
+        const derived = authorityToRuntimeMode(level);
+        if (derived !== value) onChangeRef.current(derived);
+      })
+      .catch(() => {
+        // Engine unavailable: keep current local fallback cleanly.
+      });
+    const unsub = subscribeProjectAuthority((proj, level) => {
+      if (!alive || !sameProject(proj, cwd)) return;
+      setAuthority(level);
+      const derived = authorityToRuntimeMode(level);
+      if (derived !== value) onChangeRef.current(derived);
+    });
+    return () => {
+      alive = false;
+      unsub();
+    };
+  }, [projectCwd]);
+
+  const Icon = useInmem ? AUTHORITY_ICONS[authority] : ICONS[value];
+  const triggerLabel = useInmem
+    ? AUTHORITY_LABEL[authority]
+    : RUNTIME_MODE_LABEL[value];
+  const triggerHint = useInmem
+    ? AUTHORITY_HINT[authority]
+    : RUNTIME_MODE_HINT[value];
+  const isFullAccess = useInmem ? authority === 3 : value === "full-access";
 
   const dismiss = (restore: boolean) => {
     setOpen(false);
@@ -65,19 +130,36 @@ export function AccessPicker({
 
   useEffect(() => {
     if (!open) return;
-    setActive(Math.max(0, RUNTIME_MODES.indexOf(value)));
-  }, [open, value]);
+    setActive(
+      useInmem
+        ? Math.max(0, AUTHORITY_LEVELS.indexOf(authority))
+        : Math.max(0, RUNTIME_MODES.indexOf(value)),
+    );
+  }, [open, useInmem, authority, value]);
 
-  const pick = (mode: RuntimeMode) => {
+  const pickMode = (mode: RuntimeMode) => {
     if (lockedNote && mode !== value) return;
     onChange(mode);
+    dismiss(true);
+  };
+
+  const pickAuthority = (level: AuthorityLevel) => {
+    if (lockedNote && level !== authority) return;
+    setAuthority(level);
+    onChange(authorityToRuntimeMode(level));
+    const cwd = projectCwd?.trim();
+    if (cwd) {
+      void setProjectAuthority(cwd, level).catch(() => {
+        // Fail soft if engine restarts mid-click.
+      });
+    }
     dismiss(true);
   };
 
   const onMenuKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setActive((i) => Math.min(RUNTIME_MODES.length - 1, i + 1));
+      setActive((i) => Math.min(itemCount - 1, i + 1));
       return;
     }
     if (e.key === "ArrowUp") {
@@ -87,8 +169,13 @@ export function AccessPicker({
     }
     if (e.key === "Enter") {
       e.preventDefault();
-      const mode = RUNTIME_MODES[active];
-      if (mode) pick(mode);
+      if (useInmem) {
+        const level = AUTHORITY_LEVELS[active];
+        if (level !== undefined) pickAuthority(level);
+      } else {
+        const mode = RUNTIME_MODES[active];
+        if (mode) pickMode(mode);
+      }
     }
   };
 
@@ -97,8 +184,8 @@ export function AccessPicker({
       <button
         type="button"
         data-access-picker-trigger
-        title={`${RUNTIME_MODE_HINT[value]}${busy ? " Changes apply to the next turn." : ""}`}
-        aria-label={RUNTIME_MODE_LABEL[value]}
+        title={`${triggerHint}${busy ? " Changes apply to the next turn." : ""}`}
+        aria-label={triggerLabel}
         aria-expanded={open}
         aria-haspopup="listbox"
         onMouseDown={(e) => e.preventDefault()}
@@ -116,11 +203,11 @@ export function AccessPicker({
         }`}
       >
         <Icon
-          className={`size-3.5 shrink-0 ${value === "full-access" ? "text-amber-400/90" : ""}`}
+          className={`size-3.5 shrink-0 ${isFullAccess ? "text-amber-400/90" : ""}`}
           strokeWidth={1.75}
         />
         <span className="min-w-0 truncate text-[11px]">
-          {RUNTIME_MODE_LABEL[value]}
+          {triggerLabel}
         </span>
         <ChevronDown
           className={`size-3 shrink-0 text-content/50 ${open ? "rotate-180" : ""}`}
@@ -141,44 +228,83 @@ export function AccessPicker({
           onKeyDown={onMenuKey}
           className="p-1"
         >
-          {RUNTIME_MODES.map((mode, index) => {
-            const ModeIcon = ICONS[mode];
-            const selected = mode === value;
-            const highlighted = index === active;
-            const unavailable = Boolean(lockedNote) && !selected;
-            return (
-              <button
-                key={mode}
-                type="button"
-                role="option"
-                aria-selected={selected}
-                aria-disabled={unavailable || undefined}
-                onMouseDown={(e) => e.preventDefault()}
-                onMouseEnter={() => setActive(index)}
-                onClick={() => pick(mode)}
-                className={`flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left ${
-                  unavailable
-                    ? "cursor-default text-content opacity-40"
-                    : highlighted || selected
-                      ? "bg-selection text-content"
-                      : "text-content hover:bg-content/5"
-                }`}
-              >
-                <ModeIcon
-                  className={`mt-0.5 size-3.5 shrink-0 ${mode === "full-access" ? "text-amber-400/90" : "text-content/70"}`}
-                  strokeWidth={1.75}
-                />
-                <span className="min-w-0">
-                  <span className="block text-[13px] font-medium leading-5">
-                    {RUNTIME_MODE_LABEL[mode]}
-                  </span>
-                  <span className="mt-0.5 block text-[11px] leading-4 text-content/50">
-                    {RUNTIME_MODE_HINT[mode]}
-                  </span>
-                </span>
-              </button>
-            );
-          })}
+          {useInmem
+            ? AUTHORITY_LEVELS.map((level, index) => {
+                const ModeIcon = AUTHORITY_ICONS[level];
+                const selected = level === authority;
+                const highlighted = index === active;
+                const unavailable = Boolean(lockedNote) && !selected;
+                return (
+                  <button
+                    key={level}
+                    type="button"
+                    role="option"
+                    aria-selected={selected}
+                    aria-disabled={unavailable || undefined}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onMouseEnter={() => setActive(index)}
+                    onClick={() => pickAuthority(level)}
+                    className={`flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left ${
+                      unavailable
+                        ? "cursor-default text-content opacity-40"
+                        : highlighted || selected
+                          ? "bg-selection text-content"
+                          : "text-content hover:bg-content/5"
+                    }`}
+                  >
+                    <ModeIcon
+                      className={`mt-0.5 size-3.5 shrink-0 ${level === 3 ? "text-amber-400/90" : "text-content/70"}`}
+                      strokeWidth={1.75}
+                    />
+                    <span className="min-w-0">
+                      <span className="block text-[13px] font-medium leading-5">
+                        {AUTHORITY_LABEL[level]}
+                      </span>
+                      <span className="mt-0.5 block text-[11px] leading-4 text-content/50">
+                        {AUTHORITY_HINT[level]}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })
+            : RUNTIME_MODES.map((mode, index) => {
+                const ModeIcon = ICONS[mode];
+                const selected = mode === value;
+                const highlighted = index === active;
+                const unavailable = Boolean(lockedNote) && !selected;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    role="option"
+                    aria-selected={selected}
+                    aria-disabled={unavailable || undefined}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onMouseEnter={() => setActive(index)}
+                    onClick={() => pickMode(mode)}
+                    className={`flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left ${
+                      unavailable
+                        ? "cursor-default text-content opacity-40"
+                        : highlighted || selected
+                          ? "bg-selection text-content"
+                          : "text-content hover:bg-content/5"
+                    }`}
+                  >
+                    <ModeIcon
+                      className={`mt-0.5 size-3.5 shrink-0 ${mode === "full-access" ? "text-amber-400/90" : "text-content/70"}`}
+                      strokeWidth={1.75}
+                    />
+                    <span className="min-w-0">
+                      <span className="block text-[13px] font-medium leading-5">
+                        {RUNTIME_MODE_LABEL[mode]}
+                      </span>
+                      <span className="mt-0.5 block text-[11px] leading-4 text-content/50">
+                        {RUNTIME_MODE_HINT[mode]}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
           {lockedNote ? (
             <p className="px-2 py-1.5 text-[11px] leading-4 text-content/50">{lockedNote}</p>
           ) : null}

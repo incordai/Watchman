@@ -588,7 +588,6 @@ export function linkMemorySession(link: SessionMemoryLink, id: string | undefine
 export const RUNTIME_MODES: RuntimeMode[] = [
   "supervised",
   "auto-accept-edits",
-  "auto",
   "full-access",
 ];
 

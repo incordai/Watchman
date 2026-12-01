@@ -410,6 +410,7 @@ function ComposerModelScrollStrip({
           <AccessPicker
             value={runtimeMode}
             busy={busy}
+            projectCwd={cwd}
             onChange={onRuntimeModeChange}
             onClose={onRefocus}
           />

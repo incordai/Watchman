@@ -451,6 +451,9 @@ export const ENGINE_API = {
      */
     terminalAgents: "/v1/agents/live",
     proxy: "/v1/owner/proxy",
+    /** Unified 0..=3 project authority (0 = Proxy Off / Ask me, 1..3 = Proxy levels). */
+    proxyAuthority: "/v1/owner/proxy/authority",
+    proxyAuthorityFor: (project: string) => `/v1/owner/proxy/authority?project=${enc(project)}`,
     /**
      * The team's chat ("crew" in the engine, owner_feed.rs get/post_owner_team):
      * GET → `{messages: [{id, at (s), by, node, text}]}`, oldest first, the last

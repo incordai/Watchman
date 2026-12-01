@@ -5,12 +5,16 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  authorityFromDecision,
+  authorityToDecisionPatch,
+  authorityToRuntimeMode,
   briefDecision,
   decisionFor,
   docsReadOf,
   forwardAllOn,
   mergeDecision,
   nextRoadmapId,
+  notifyProjectAuthority,
   parseProxyConfig,
   proxyConfigBody,
   proxyOnFor,
@@ -19,6 +23,7 @@ import {
   removals,
   SAFE_DECISION,
   sameProject,
+  subscribeProjectAuthority,
   withProjectProxy,
 } from "./proxy";
 
@@ -317,5 +322,35 @@ describe("switching the proxy for one project", () => {
   it("refuses rather than switch every project on an engine without the switch", () => {
     expect(withProjectProxy(parseProxyConfig(response), "incode", false)).toBeNull();
     expect(withProjectProxy(perProject, "not-watched", false)).toBeNull();
+  });
+});
+
+describe("unified 0..=3 project authority", () => {
+  it("maps decision mode/severity/paused cleanly onto levels 0..=3 and back", () => {
+    expect(authorityFromDecision("off", 4, false)).toBe(0);
+    expect(authorityFromDecision("decide", 5, true)).toBe(0);
+    expect(authorityFromDecision("recommend", 4, false)).toBe(1);
+    expect(authorityFromDecision("decide", 1, false)).toBe(1);
+    expect(authorityFromDecision("decide", 4, false)).toBe(2);
+    expect(authorityFromDecision("decide", 5, false)).toBe(3);
+
+    expect(authorityToDecisionPatch(0)).toEqual({ mode: "off", autoMaxSeverity: 0, paused: true });
+    expect(authorityToDecisionPatch(1)).toEqual({ mode: "decide", autoMaxSeverity: 1, paused: false });
+    expect(authorityToDecisionPatch(2)).toEqual({ mode: "decide", autoMaxSeverity: 4, paused: false });
+    expect(authorityToDecisionPatch(3)).toEqual({ mode: "decide", autoMaxSeverity: 5, paused: false });
+  });
+
+  it("derives CLI runtimeMode from authority level and notifies subscribers", () => {
+    expect(authorityToRuntimeMode(0)).toBe("supervised");
+    expect(authorityToRuntimeMode(1)).toBe("supervised");
+    expect(authorityToRuntimeMode(2)).toBe("auto-accept-edits");
+    expect(authorityToRuntimeMode(3)).toBe("full-access");
+
+    const seen: Array<[string, number]> = [];
+    const unsub = subscribeProjectAuthority((p, l) => seen.push([p, l]));
+    notifyProjectAuthority("D:/Projects/inveda", 3);
+    unsub();
+    notifyProjectAuthority("D:/Projects/inveda", 0);
+    expect(seen).toEqual([["D:/Projects/inveda", 3]]);
   });
 });
