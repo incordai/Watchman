@@ -3,7 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeft,
   Check,
@@ -49,9 +49,13 @@ import { DEFAULT_PORT, type AgentMailDraft, type ServerDraft } from "../model/ag
 import {
   closeSocialLogin,
   forgetSocialLogin,
+  listLoginBrowsers,
   openSocialLogin,
+  preferredLoginBrowser,
+  setPreferredLoginBrowser,
   socialLoginSignedIn,
   socialProfileId,
+  type LoginBrowserOption,
   type SocialSite,
 } from "../model/socialLogin";
 
@@ -524,6 +528,23 @@ function GithubForm({ value, onChange }: { value: GithubDraft; onChange: (value:
   );
 }
 
+function browserLabel(id: string, browsers: readonly LoginBrowserOption[]): string {
+  const found = browsers.find((b) => b.id === id);
+  if (found) return found.label;
+  switch (id) {
+    case "chrome":
+      return "Google Chrome";
+    case "brave":
+      return "Brave Browser";
+    case "edge":
+      return "Microsoft Edge";
+    case "chromium":
+      return "Chromium";
+    default:
+      return "Watchman Built-in WebView";
+  }
+}
+
 function useSocialSessionLogin(
   site: SocialSite,
   label: string,
@@ -531,15 +552,40 @@ function useSocialSessionLogin(
   onSignedIn: () => void,
 ) {
   const [checking, setChecking] = useState(false);
+  const [browsers, setBrowsers] = useState<LoginBrowserOption[]>([
+    { id: "builtin", label: "Watchman Built-in WebView", available: true },
+  ]);
+  const [browser, setBrowserState] = useState<string>(() => preferredLoginBrowser());
+  const [openedNotice, setOpenedNotice] = useState<string | null>(null);
   const errorKey = `connectors:login:${site}`;
+
+  useEffect(() => {
+    let active = true;
+    void listLoginBrowsers().then((list) => {
+      if (active) setBrowsers(list);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const setBrowser = (next: string) => {
+    setBrowserState(next);
+    setPreferredLoginBrowser(next);
+  };
 
   const open = async () => {
     try {
-      await openSocialLogin(site, profile);
+      const used = await openSocialLogin(site, profile, browser);
       clearError(errorKey);
+      if (typeof used === "string" && used.trim()) {
+        setOpenedNotice(`Opened in ${browserLabel(used, browsers)} — sign in there, then click "I've logged in".`);
+      } else {
+        setOpenedNotice(`Opened ${label} log-in window — sign in there, then click "I've logged in".`);
+      }
     } catch (reason) {
       reportError(errorKey, `Couldn't open the ${label} log-in window`, {
-        say: `The ${label} log-in window did not open. Try again in a moment.`,
+        say: `The ${label} log-in window did not open. Try switching the Login browser or try again in a moment.`,
         details: reasonText(reason),
       });
     }
@@ -551,6 +597,7 @@ function useSocialSessionLogin(
       const signedIn = await socialLoginSignedIn(site, profile);
       if (signedIn) {
         clearError(errorKey);
+        setOpenedNotice(null);
         onSignedIn();
         await closeSocialLogin(site, profile);
       } else {
@@ -568,7 +615,7 @@ function useSocialSessionLogin(
     }
   };
 
-  return { checking, open, check };
+  return { checking, browsers, browser, setBrowser, openedNotice, open, check };
 }
 
 function SessionForm({
@@ -583,8 +630,11 @@ function SessionForm({
   const label = connectorKind(site).label;
   const api = connectorKind(site).api;
   const limits = connectorLimits(site, value.way === "api" ? "api" : "login-window");
-  const { checking, open, check } = useSocialSessionLogin(site, label, value.profile, () =>
-    onChange({ ...value, signedIn: true }),
+  const { checking, browsers, browser, setBrowser, openedNotice, open, check } = useSocialSessionLogin(
+    site,
+    label,
+    value.profile,
+    () => onChange({ ...value, signedIn: true }),
   );
 
   return (
@@ -629,6 +679,10 @@ function SessionForm({
           label={label}
           signedIn={value.signedIn}
           checking={checking}
+          browsers={browsers}
+          browser={browser}
+          openedNotice={openedNotice}
+          onBrowserChange={setBrowser}
           onOpen={() => void open()}
           onCheck={() => void check()}
         />
@@ -651,20 +705,33 @@ function SessionLogin({
   label,
   signedIn,
   checking,
+  browsers,
+  browser,
+  openedNotice,
+  onBrowserChange,
   onOpen,
   onCheck,
 }: {
   label: string;
   signedIn: boolean;
   checking: boolean;
+  browsers: readonly LoginBrowserOption[];
+  browser: string;
+  openedNotice: string | null;
+  onBrowserChange: (next: string) => void;
   onOpen: () => void;
   onCheck: () => void;
 }) {
+  const availableExternal = browsers.filter((b) => b.available && b.id !== "builtin");
+  const autoTarget = availableExternal[0]?.label ?? "Watchman Built-in WebView";
+  const validIds = new Set(["auto", "builtin", ...availableExternal.map((b) => b.id)]);
+  const selectValue = validIds.has(browser) ? browser : "auto";
+
   return (
     <>
       <p className="text-[12px] leading-relaxed text-content/60">
-        Log in to {label} in a Watchman window. The session stays in that window on this machine; when it runs out you
-        are asked to log in again.
+        Opens an isolated profile for this {label} account (using Chrome/Brave if installed, or Watchman&apos;s built-in
+        window). Session cookies are saved in your system credential store like API keys and kept across app updates.
       </p>
       {signedIn ? (
         <div className="flex items-center gap-2 text-[12.5px] text-emerald-400">
@@ -672,14 +739,34 @@ function SessionLogin({
           Logged in to {label}
         </div>
       ) : (
-        <div className="flex gap-2">
-          <button type="button" className={SECONDARY_BUTTON} onClick={onOpen}>
-            <LogIn className="size-3.5" />
-            Open {label} log-in
-          </button>
-          <button type="button" className={SECONDARY_BUTTON} disabled={checking} onClick={onCheck}>
-            {checking ? "Checking…" : "I've logged in"}
-          </button>
+        <div className="space-y-2.5">
+          <label className="flex flex-wrap items-center gap-2 text-[12px] text-content/60">
+            <span>Login browser</span>
+            <select
+              data-social-login-browser
+              value={selectValue}
+              onChange={(e) => onBrowserChange(e.target.value)}
+              className="rounded-md border border-content/15 bg-content/5 px-2 py-1 text-[12px] text-content"
+            >
+              <option value="auto">Auto ({autoTarget})</option>
+              {availableExternal.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.label}
+                </option>
+              ))}
+              <option value="builtin">Watchman Built-in WebView</option>
+            </select>
+          </label>
+          <div className="flex gap-2">
+            <button type="button" className={SECONDARY_BUTTON} onClick={onOpen}>
+              <LogIn className="size-3.5" />
+              Open {label} log-in
+            </button>
+            <button type="button" className={SECONDARY_BUTTON} disabled={checking} onClick={onCheck}>
+              {checking ? "Checking…" : "I've logged in"}
+            </button>
+          </div>
+          {openedNotice ? <p className="text-[11.5px] leading-relaxed text-content/65">{openedNotice}</p> : null}
         </div>
       )}
     </>

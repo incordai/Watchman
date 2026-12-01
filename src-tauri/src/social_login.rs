@@ -20,9 +20,229 @@
 //! These windows show remote sites. They get no IPC: the capability files grant
 //! nothing to remote origins, and no initialisation script is injected.
 
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::net::TcpListener;
 use std::path::PathBuf;
+use std::process::{Child, Command};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{LazyLock, Mutex};
+use std::time::Duration;
 
+use keyring_core::Error as KeyError;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder};
+use tungstenite::Message;
+
+const KEYCHAIN_SERVICE: &str = "Watchman connectors";
+const SESSION_BUNDLE_USER: &str = "all-social-sessions";
+const CDP_TIMEOUT: Duration = Duration::from_secs(3);
+const HIDDEN_WEBVIEW_HYDRATE_ATTEMPTS: usize = 10;
+const HIDDEN_WEBVIEW_HYDRATE_DELAY: Duration = Duration::from_millis(150);
+
+#[allow(dead_code)]
+const MACOS_DESKTOP_USER_AGENT: &str =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15";
+#[allow(dead_code)]
+const WINDOWS_DESKTOP_USER_AGENT: &str =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36";
+#[allow(dead_code)]
+const LINUX_DESKTOP_USER_AGENT: &str =
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36";
+
+fn desktop_user_agent() -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        MACOS_DESKTOP_USER_AGENT
+    }
+    #[cfg(target_os = "windows")]
+    {
+        WINDOWS_DESKTOP_USER_AGENT
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        LINUX_DESKTOP_USER_AGENT
+    }
+}
+
+/// A browser Watchman can open for signing in to a social connector.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct LoginBrowserOption {
+    pub id: String,
+    pub label: String,
+    pub available: bool,
+    pub executable: Option<String>,
+}
+
+struct ExternalSession {
+    child: Option<Child>,
+    port: u16,
+    browser_id: String,
+    profile_dir: PathBuf,
+}
+
+static EXTERNAL_SESSIONS: LazyLock<Mutex<HashMap<String, ExternalSession>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+static SESSION_COOKIES_CACHE: LazyLock<Mutex<Option<BTreeMap<String, Vec<SessionCookie>>>>> =
+    LazyLock::new(|| Mutex::new(None));
+static POPUP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn session_bundle_key(site: Site, profile: &str) -> String {
+    format!("{}:{profile}", site.id)
+}
+
+fn find_first_existing(candidates: &[PathBuf]) -> Option<PathBuf> {
+    candidates.iter().find(|p| p.is_file()).cloned()
+}
+
+#[cfg(target_os = "linux")]
+fn find_in_path(names: &[&str]) -> Option<PathBuf> {
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        for name in names {
+            let full = dir.join(name);
+            if full.is_file() {
+                return Some(full);
+            }
+        }
+    }
+    None
+}
+
+fn detect_browser_executable(id: &str) -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let rel = match id {
+            "chrome" => "Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "brave" => "Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+            "edge" => "Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+            "chromium" => "Applications/Chromium.app/Contents/MacOS/Chromium",
+            _ => return None,
+        };
+        let mut candidates = vec![PathBuf::from("/").join(rel)];
+        if let Some(h) = home {
+            candidates.push(h.join(rel));
+        }
+        find_first_existing(&candidates)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let roots: Vec<PathBuf> = ["PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"]
+            .iter()
+            .filter_map(std::env::var_os)
+            .map(PathBuf::from)
+            .collect();
+        let rel = match id {
+            "chrome" => "Google\\Chrome\\Application\\chrome.exe",
+            "brave" => "BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+            "edge" => "Microsoft\\Edge\\Application\\msedge.exe",
+            "chromium" => "Chromium\\Application\\chrome.exe",
+            _ => return None,
+        };
+        let candidates: Vec<PathBuf> = roots.into_iter().map(|r| r.join(rel)).collect();
+        find_first_existing(&candidates)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        match id {
+            "chrome" => find_in_path(&["google-chrome", "google-chrome-stable"]),
+            "brave" => find_in_path(&["brave-browser", "brave"]),
+            "edge" => find_in_path(&["microsoft-edge", "microsoft-edge-stable"]),
+            "chromium" => find_in_path(&["chromium", "chromium-browser"]),
+            _ => None,
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        let _ = id;
+        None
+    }
+}
+
+/// Lists installed Chromium browsers on this machine plus Watchman's Built-in WebView.
+pub(crate) fn detect_login_browsers() -> Vec<LoginBrowserOption> {
+    let specs = [
+        ("chrome", "Google Chrome"),
+        ("brave", "Brave Browser"),
+        ("edge", "Microsoft Edge"),
+        ("chromium", "Chromium"),
+    ];
+    let mut out: Vec<LoginBrowserOption> = specs
+        .into_iter()
+        .map(|(id, label)| {
+            let exe = detect_browser_executable(id);
+            LoginBrowserOption {
+                id: id.to_string(),
+                label: label.to_string(),
+                available: exe.is_some(),
+                executable: exe.map(|p| p.to_string_lossy().into_owned()),
+            }
+        })
+        .collect();
+    out.push(LoginBrowserOption {
+        id: "builtin".to_string(),
+        label: "Watchman Built-in WebView".to_string(),
+        available: true,
+        executable: None,
+    });
+    out
+}
+
+/// Resolves a requested browser choice (`None`, `"auto"`, `"chrome"`, `"builtin"`, etc.)
+/// against the detected browser list. Never fails — falls back cleanly to `"builtin"`.
+fn resolve_browser_choice(
+    requested: Option<&str>,
+    available: &[LoginBrowserOption],
+) -> LoginBrowserOption {
+    let req = requested
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_else(|| "auto".to_string());
+    if req == "builtin" {
+        return available
+            .iter()
+            .find(|b| b.id == "builtin")
+            .cloned()
+            .unwrap_or_else(|| LoginBrowserOption {
+                id: "builtin".to_string(),
+                label: "Watchman Built-in WebView".to_string(),
+                available: true,
+                executable: None,
+            });
+    }
+    if req != "auto" {
+        if let Some(chosen) = available
+            .iter()
+            .find(|b| b.id == req && b.available && b.executable.is_some())
+        {
+            return chosen.clone();
+        }
+    }
+    if let Some(first_ext) = available
+        .iter()
+        .find(|b| b.id != "builtin" && b.available && b.executable.is_some())
+    {
+        return first_ext.clone();
+    }
+    available
+        .iter()
+        .find(|b| b.id == "builtin")
+        .cloned()
+        .unwrap_or_else(|| LoginBrowserOption {
+            id: "builtin".to_string(),
+            label: "Watchman Built-in WebView".to_string(),
+            available: true,
+            executable: None,
+        })
+}
+
+/// Lists login browsers available on this machine for Settings › Connectors.
+#[tauri::command]
+pub fn social_login_browsers() -> Vec<LoginBrowserOption> {
+    detect_login_browsers()
+}
 
 /// A site read through the member's own session.
 #[derive(Clone, Copy)]
@@ -289,40 +509,477 @@ fn profile_dir(app: &AppHandle, site: Site, profile: &str) -> Result<PathBuf, St
         .join(format!("{}-{profile}", site.id)))
 }
 
-/// Opens (or brings forward) the log-in window for one connection.
-#[tauri::command]
-pub async fn social_login_open(
-    app: AppHandle,
-    site: String,
-    profile: String,
+/// Whether a cookie's domain belongs to `site` (handles leading dots and related login domains).
+fn site_cookie_matches(site: Site, cookie_domain: &str) -> bool {
+    let host = cookie_domain
+        .trim()
+        .trim_start_matches('.')
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    if host.is_empty() {
+        return false;
+    }
+    match site.id {
+        "x" => matches_domain(&host, "x.com") || matches_domain(&host, "twitter.com"),
+        "linkedin" => matches_domain(&host, "linkedin.com"),
+        "reddit" => matches_domain(&host, "reddit.com"),
+        "whatsapp" => matches_domain(&host, "whatsapp.com"),
+        "telegram" => matches_domain(&host, "telegram.org"),
+        "gmail_web" => matches_domain(&host, "google.com") || matches_domain(&host, "mail.google.com"),
+        "youtube" => matches_domain(&host, "youtube.com") || matches_domain(&host, "google.com"),
+        "instagram" => matches_domain(&host, "instagram.com"),
+        "facebook" => matches_domain(&host, "facebook.com"),
+        "tiktok" => matches_domain(&host, "tiktok.com"),
+        _ => false,
+    }
+}
+
+/// Filters and deduplicates cookies for `site`, prioritizing session + research cookies
+/// so the persisted credential stays compact on every OS (including Windows Credential Manager).
+fn filter_site_cookies(site: Site, cookies: Vec<SessionCookie>) -> Vec<SessionCookie> {
+    let mut seen = HashSet::new();
+    let mut important = Vec::new();
+    for c in cookies {
+        if c.name.is_empty() || c.value.is_empty() {
+            continue;
+        }
+        if !site_cookie_matches(site, &c.domain) {
+            continue;
+        }
+        let is_key = site.session_cookies.contains(&c.name.as_str())
+            || site.research_cookies.contains(&c.name.as_str());
+        if !is_key {
+            continue;
+        }
+        let dedup = (
+            c.name.clone(),
+            c.domain.trim_start_matches('.').to_ascii_lowercase(),
+            c.path.clone(),
+        );
+        if seen.insert(dedup) {
+            important.push(c);
+        }
+    }
+    important
+}
+
+fn has_session_cookie(site: Site, cookies: &[SessionCookie]) -> bool {
+    cookies.iter().any(|c| {
+        site.session_cookies.contains(&c.name.as_str())
+            && !c.value.is_empty()
+            && site_cookie_matches(site, &c.domain)
+    })
+}
+
+fn read_session_bundle() -> Result<BTreeMap<String, Vec<SessionCookie>>, String> {
+    let mut cached = SESSION_COOKIES_CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(map) = cached.as_ref() {
+        return Ok(map.clone());
+    }
+    let entry = crate::provider_keys::credential(KEYCHAIN_SERVICE, SESSION_BUNDLE_USER)?;
+    let map = match crate::provider_keys::locked(|| entry.get_password()) {
+        Ok(raw) => serde_json::from_str::<BTreeMap<String, Vec<SessionCookie>>>(&raw)
+            .unwrap_or_default(),
+        Err(KeyError::NoEntry) => BTreeMap::new(),
+        Err(e) => return Err(format!("could not read saved social sessions: {e}")),
+    };
+    *cached = Some(map.clone());
+    Ok(map)
+}
+
+fn write_session_bundle(map: &BTreeMap<String, Vec<SessionCookie>>) -> Result<(), String> {
+    let encoded =
+        serde_json::to_string(map).map_err(|e| format!("could not encode social sessions: {e}"))?;
+    let entry = crate::provider_keys::credential(KEYCHAIN_SERVICE, SESSION_BUNDLE_USER)?;
+    crate::provider_keys::save(&entry, &encoded)?;
+    let mut cached = SESSION_COOKIES_CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    *cached = Some(map.clone());
+    Ok(())
+}
+
+/// Saves a connector's session/research cookies in the OS credential store (one bundle item
+/// shared across all social connectors, kept across app updates/reinstalls like API keys).
+fn save_persisted_cookies(site: Site, profile: &str, cookies: &[SessionCookie]) -> Result<(), String> {
+    let filtered = filter_site_cookies(site, cookies.to_vec());
+    if filtered.is_empty() {
+        return Ok(());
+    }
+    let mut map = read_session_bundle().unwrap_or_default();
+    map.insert(session_bundle_key(site, profile), filtered);
+    write_session_bundle(&map)
+}
+
+fn load_persisted_cookies(site: Site, profile: &str) -> Result<Option<Vec<SessionCookie>>, String> {
+    let map = read_session_bundle()?;
+    Ok(map.get(&session_bundle_key(site, profile)).cloned())
+}
+
+fn delete_persisted_cookies(site: Site, profile: &str) {
+    if let Ok(mut map) = read_session_bundle() {
+        if map.remove(&session_bundle_key(site, profile)).is_some() {
+            let _ = write_session_bundle(&map);
+        }
+    }
+}
+
+fn pick_free_loopback_port() -> Result<u16, String> {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .map_err(|e| format!("could not allocate a local debugging port: {e}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|e| format!("could not inspect local port: {e}"))?
+        .port();
+    drop(listener);
+    Ok(port)
+}
+
+/// Parses a Chrome DevTools Protocol `Storage.getCookies` or `Network.getAllCookies`
+/// JSON response into `Vec<SessionCookie>`. Pure for unit testing.
+fn parse_cdp_cookies_response(raw: &str) -> Result<Vec<SessionCookie>, String> {
+    let parsed: Value =
+        serde_json::from_str(raw).map_err(|e| format!("invalid CDP cookie reply: {e}"))?;
+    if let Some(err) = parsed.get("error") {
+        let msg = err
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("CDP command failed");
+        return Err(msg.to_string());
+    }
+    let list = parsed
+        .pointer("/result/cookies")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "CDP reply did not include cookies".to_string())?;
+    let mut out = Vec::with_capacity(list.len());
+    for item in list {
+        let name = item.get("name").and_then(Value::as_str).unwrap_or_default();
+        let value = item.get("value").and_then(Value::as_str).unwrap_or_default();
+        if name.is_empty() || value.is_empty() {
+            continue;
+        }
+        out.push(SessionCookie {
+            name: name.to_string(),
+            value: value.to_string(),
+            domain: item
+                .get("domain")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            path: item
+                .get("path")
+                .and_then(Value::as_str)
+                .unwrap_or("/")
+                .to_string(),
+            secure: item.get("secure").and_then(Value::as_bool).unwrap_or(true),
+            http_only: item
+                .get("httpOnly")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+        });
+    }
+    Ok(out)
+}
+
+fn cdp_ws_url_for_port(port: u16) -> Result<String, String> {
+    let list_url = format!("http://127.0.0.1:{port}/json/list");
+    if let Ok(resp) = ureq::get(&list_url).timeout(CDP_TIMEOUT).call() {
+        if let Ok(text) = resp.into_string() {
+            if let Ok(Value::Array(targets)) = serde_json::from_str::<Value>(&text) {
+                if let Some(ws) = targets
+                    .iter()
+                    .find(|t| t.get("type").and_then(Value::as_str) == Some("page"))
+                    .or_else(|| targets.first())
+                    .and_then(|t| t.get("webSocketDebuggerUrl"))
+                    .and_then(Value::as_str)
+                {
+                    if ws.starts_with("ws://127.0.0.1:") || ws.starts_with("ws://localhost:") {
+                        return Ok(ws.to_string());
+                    }
+                }
+            }
+        }
+    }
+    let version_url = format!("http://127.0.0.1:{port}/json/version");
+    let resp = ureq::get(&version_url)
+        .timeout(CDP_TIMEOUT)
+        .call()
+        .map_err(|e| format!("could not reach the login browser: {e}"))?;
+    let text = resp
+        .into_string()
+        .map_err(|e| format!("could not read login browser version: {e}"))?;
+    let parsed: Value = serde_json::from_str(&text)
+        .map_err(|e| format!("login browser returned invalid metadata: {e}"))?;
+    let ws = parsed
+        .get("webSocketDebuggerUrl")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "login browser did not expose a local debugger socket".to_string())?;
+    if !ws.starts_with("ws://127.0.0.1:") && !ws.starts_with("ws://localhost:") {
+        return Err("refusing non-loopback browser debugger socket".into());
+    }
+    Ok(ws.to_string())
+}
+
+fn cdp_call_cookies(ws_url: &str, method: &str) -> Result<Vec<SessionCookie>, String> {
+    let (mut socket, _) = tungstenite::connect(ws_url)
+        .map_err(|e| format!("could not connect to login browser: {e}"))?;
+    let req = serde_json::json!({ "id": 1, "method": method }).to_string();
+    socket
+        .send(Message::Text(req.into()))
+        .map_err(|e| format!("could not query login browser cookies: {e}"))?;
+    for _ in 0..12 {
+        match socket.read() {
+            Ok(Message::Text(text)) => {
+                let s = text.as_str();
+                if let Ok(v) = serde_json::from_str::<Value>(s) {
+                    if v.get("id").and_then(Value::as_u64) == Some(1) {
+                        let _ = socket.close(None);
+                        return parse_cdp_cookies_response(s);
+                    }
+                }
+            }
+            Ok(Message::Ping(p)) => {
+                let _ = socket.send(Message::Pong(p));
+            }
+            Ok(Message::Close(_)) => break,
+            Ok(_) => continue,
+            Err(e) => return Err(format!("could not read login browser cookies: {e}")),
+        }
+    }
+    let _ = socket.close(None);
+    Err("login browser did not return cookies in time".into())
+}
+
+fn read_cdp_cookies(port: u16) -> Result<Vec<SessionCookie>, String> {
+    let ws_url = cdp_ws_url_for_port(port)?;
+    cdp_call_cookies(&ws_url, "Storage.getCookies")
+        .or_else(|_| cdp_call_cookies(&ws_url, "Network.getAllCookies"))
+}
+
+fn external_session_info(key: &str) -> Option<(u16, String, PathBuf)> {
+    let mut map = EXTERNAL_SESSIONS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut dead = false;
+    let info = if let Some(sess) = map.get_mut(key) {
+        if let Some(child) = sess.child.as_mut() {
+            if matches!(child.try_wait(), Ok(Some(_))) {
+                dead = true;
+            }
+        }
+        if dead {
+            None
+        } else {
+            Some((sess.port, sess.browser_id.clone(), sess.profile_dir.clone()))
+        }
+    } else {
+        None
+    };
+    if dead {
+        map.remove(key);
+    }
+    info
+}
+
+fn close_external_session(key: &str) {
+    let removed = {
+        let mut map = EXTERNAL_SESSIONS.lock().unwrap_or_else(|e| e.into_inner());
+        map.remove(key)
+    };
+    if let Some(mut sess) = removed {
+        if let Ok(ws_url) = cdp_ws_url_for_port(sess.port) {
+            if let Ok((mut sock, _)) = tungstenite::connect(&ws_url) {
+                let _ = sock.send(Message::Text(r#"{"id":2,"method":"Browser.close"}"#.into()));
+                let _ = sock.close(None);
+            }
+        }
+        if let Some(mut child) = sess.child.take() {
+            for _ in 0..8 {
+                if matches!(child.try_wait(), Ok(Some(_))) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(75));
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+fn read_webview_cookies(
+    window: &tauri::WebviewWindow,
+    site: Site,
+    home: &Url,
+) -> Result<Vec<SessionCookie>, String> {
+    let fallback_domain = home.host_str().unwrap_or_default().to_string();
+    let convert = |list: Vec<tauri::webview::Cookie<'static>>| -> Vec<SessionCookie> {
+        list.into_iter()
+            .filter(|c| !c.value().is_empty())
+            .map(|c| SessionCookie {
+                name: c.name().to_string(),
+                value: c.value().to_string(),
+                domain: c
+                    .domain()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| fallback_domain.clone()),
+                path: c.path().unwrap_or("/").to_string(),
+                secure: c.secure().unwrap_or(true),
+                http_only: c.http_only().unwrap_or(true),
+            })
+            .collect()
+    };
+    let mut collected = window
+        .cookies_for_url(home.clone())
+        .map(convert)
+        .unwrap_or_default();
+    if !has_session_cookie(site, &collected) {
+        if let Ok(all) = window.cookies() {
+            let extra = convert(all);
+            collected.extend(extra);
+        }
+    }
+    Ok(collected)
+}
+
+fn popup_prefix(site: Site, profile: &str) -> String {
+    format!("social-popup-{}-{profile}-", site.id)
+}
+
+fn close_site_popups(app: &AppHandle, site: Site, profile: &str) {
+    let prefix = popup_prefix(site, profile);
+    for (win_label, win) in app.webview_windows() {
+        if win_label.starts_with(&prefix) {
+            let _ = win.close();
+        }
+    }
+}
+
+fn open_builtin_login_window(
+    app: &AppHandle,
+    site: Site,
+    profile: &str,
+    dir: PathBuf,
 ) -> Result<(), String> {
-    let site = Site::parse(&site)?;
-    let profile = clean_profile(&profile)?;
-    let label = label(site, &profile);
-    if let Some(window) = app.get_webview_window(&label) {
+    let win_label = label(site, profile);
+    if let Some(window) = app.get_webview_window(&win_label) {
         let _ = window.unminimize();
         window.show().map_err(|e| e.to_string())?;
         window.set_focus().map_err(|e| e.to_string())?;
         return Ok(());
     }
-    let dir = profile_dir(&app, site, &profile)?;
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| format!("could not create the session folder: {e}"))?;
     let url = Url::parse(site.login_url).map_err(|e| e.to_string())?;
-    WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(url))
+    let store_id = macos_store_id(site.id, profile);
+    let ua = desktop_user_agent();
+
+    let popup_app = app.clone();
+    let popup_dir = dir.clone();
+    let popup_site = site;
+    let popup_profile = profile.to_string();
+
+    WebviewWindowBuilder::new(app, &win_label, WebviewUrl::External(url))
         .title(site.title)
-        .inner_size(480.0, 720.0)
+        .inner_size(520.0, 760.0)
+        .user_agent(ua)
         .data_directory(dir)
-        .data_store_identifier(macos_store_id(site.id, &profile))
+        .data_store_identifier(store_id)
         // Sign-in can pass through the site's own or a single-sign-on page; only https ever loads.
         .on_navigation(|url| url.scheme() == "https")
+        // Allow HTTPS OAuth/SSO popups (e.g. "Continue with Google" on LinkedIn/X/Reddit)
+        // inside a linked popup sharing the exact same isolated profile & cookie store.
+        .on_new_window(move |popup_url, _| {
+            if popup_url.scheme() == "https" {
+                let seq = POPUP_SEQ.fetch_add(1, Ordering::Relaxed);
+                let child_label = format!("social-popup-{}-{popup_profile}-{seq}", popup_site.id);
+                let app_clone = popup_app.clone();
+                let dir_clone = popup_dir.clone();
+                let title = format!("{} — Sign in", popup_site.title);
+                std::thread::spawn(move || {
+                    let _ = WebviewWindowBuilder::new(
+                        &app_clone,
+                        &child_label,
+                        WebviewUrl::External(popup_url),
+                    )
+                    .title(title)
+                    .inner_size(500.0, 680.0)
+                    .user_agent(ua)
+                    .data_directory(dir_clone)
+                    .data_store_identifier(store_id)
+                    .on_navigation(|u| u.scheme() == "https")
+                    .build();
+                });
+            }
+            tauri::webview::NewWindowResponse::Deny
+        })
         .build()
         .map_err(|e| format!("could not open the log-in window: {e}"))?;
     Ok(())
 }
 
-/// Whether the member is signed in in that window. Async: on Windows, reading
-/// cookies from a synchronous command deadlocks WebView2 (tauri `cookies` docs).
+/// Opens (or brings forward) the log-in window for one connection using either the
+/// user's selected Chromium browser (isolated profile) or Watchman's Built-in WebView.
+/// Returns the browser ID used (`"chrome"`, `"brave"`, `"edge"`, `"chromium"`, or `"builtin"`).
+#[tauri::command]
+pub async fn social_login_open(
+    app: AppHandle,
+    site: String,
+    profile: String,
+    browser: Option<String>,
+) -> Result<String, String> {
+    let site = Site::parse(&site)?;
+    let profile = clean_profile(&profile)?;
+    let key = label(site, &profile);
+
+    let dir = profile_dir(&app, site, &profile)?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("could not create the session folder: {e}"))?;
+
+    let available = detect_login_browsers();
+    let chosen = resolve_browser_choice(browser.as_deref(), &available);
+
+    if chosen.id != "builtin" {
+        if let Some(exe) = chosen.executable.as_deref() {
+            if let Some((port, active_id, _)) = external_session_info(&key) {
+                if active_id == chosen.id {
+                    let new_tab = format!("http://127.0.0.1:{port}/json/new?{}", site.login_url);
+                    let _ = ureq::put(&new_tab).timeout(CDP_TIMEOUT).call();
+                    return Ok(active_id);
+                }
+                close_external_session(&key);
+            }
+            let chromium_dir = dir.join("chromium");
+            std::fs::create_dir_all(&chromium_dir)
+                .map_err(|e| format!("could not create browser profile folder: {e}"))?;
+            let port = pick_free_loopback_port()?;
+            let mut cmd = Command::new(exe);
+            cmd.arg(format!("--user-data-dir={}", chromium_dir.display()))
+                .arg(format!("--remote-debugging-port={port}"))
+                .arg("--no-first-run")
+                .arg("--no-default-browser-check")
+                .arg("--new-window")
+                .arg(site.login_url);
+            let child = cmd
+                .spawn()
+                .map_err(|e| format!("could not open {}: {e}", chosen.label))?;
+            let mut map = EXTERNAL_SESSIONS.lock().unwrap_or_else(|e| e.into_inner());
+            map.insert(
+                key,
+                ExternalSession {
+                    child: Some(child),
+                    port,
+                    browser_id: chosen.id.clone(),
+                    profile_dir: chromium_dir,
+                },
+            );
+            return Ok(chosen.id);
+        }
+    }
+
+    open_builtin_login_window(&app, site, &profile, dir)?;
+    Ok("builtin".to_string())
+}
+
+/// Whether the member is signed in for that connection. Persists signed-in session
+/// cookies into the OS credential store immediately so app updates never wipe them.
 #[tauri::command]
 pub async fn social_login_status(
     app: AppHandle,
@@ -331,32 +988,63 @@ pub async fn social_login_status(
 ) -> Result<bool, String> {
     let site = Site::parse(&site)?;
     let profile = clean_profile(&profile)?;
-    let window = app
-        .get_webview_window(&label(site, &profile))
-        .ok_or_else(|| "The log-in window is closed. Open it and log in first.".to_string())?;
-    let home = Url::parse(site.home_url).map_err(|e| e.to_string())?;
-    let cookies = window
-        .cookies_for_url(home)
-        .map_err(|e| format!("could not read the session: {e}"))?;
-    if cookies
-        .iter()
-        .any(|c| site.session_cookies.contains(&c.name()) && !c.value().is_empty())
-    {
-        return Ok(true);
+    let key = label(site, &profile);
+
+    // 1. Active external Chrome/Brave/Edge login window (via local CDP).
+    if let Some((port, _, chromium_dir)) = external_session_info(&key) {
+        let cookies = tauri::async_runtime::spawn_blocking(move || read_cdp_cookies(port))
+            .await
+            .map_err(|e| format!("cookie check failed: {e}"))
+            .and_then(|r| r)
+            .unwrap_or_default();
+        if has_session_cookie(site, &cookies) {
+            let _ = save_persisted_cookies(site, &profile, &cookies);
+            return Ok(true);
+        }
+        if matches!(site.id, "whatsapp" | "telegram") && has_non_empty_web_storage(&chromium_dir) {
+            let _ = save_persisted_cookies(site, &profile, &cookies);
+            return Ok(true);
+        }
+        return Ok(false);
     }
-    // WhatsApp Web and Telegram Web also persist auth in IndexedDB/localStorage.
-    if matches!(site.id, "whatsapp" | "telegram") {
-        if let Ok(dir) = profile_dir(&app, site, &profile) {
-            return Ok(has_non_empty_web_storage(&dir));
+
+    // 2. Open Watchman Built-in WebView window.
+    if let Some(window) = app.get_webview_window(&key) {
+        let home = Url::parse(site.home_url).map_err(|e| e.to_string())?;
+        let cookies = read_webview_cookies(&window, site, &home)?;
+        if has_session_cookie(site, &cookies) {
+            let _ = save_persisted_cookies(site, &profile, &cookies);
+            return Ok(true);
+        }
+        if matches!(site.id, "whatsapp" | "telegram") {
+            if let Ok(dir) = profile_dir(&app, site, &profile) {
+                return Ok(has_non_empty_web_storage(&dir));
+            }
+        }
+        return Ok(false);
+    }
+
+    // 3. Closed window: check OS Keychain persisted cookies or saved Web Storage.
+    if let Ok(Some(saved)) = load_persisted_cookies(site, &profile) {
+        if has_session_cookie(site, &saved) {
+            return Ok(true);
         }
     }
-    Ok(false)
+    if matches!(site.id, "whatsapp" | "telegram") {
+        if let Ok(dir) = profile_dir(&app, site, &profile) {
+            if has_non_empty_web_storage(&dir) {
+                return Ok(true);
+            }
+        }
+    }
+    Err("The log-in window is closed. Open it and log in first.".to_string())
 }
 
 /// One session cookie, as Inbrowse's `browser_set_cookie` takes it. Never
 /// serialized toward the frontend: only `research_engine.rs` sends these, to
-/// the memory engine's research store.
-#[derive(Clone)]
+/// the memory engine's research store, and this module persists them inside
+/// the OS credential store.
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
 pub(crate) struct SessionCookie {
     pub name: String,
     pub value: String,
@@ -366,11 +1054,27 @@ pub(crate) struct SessionCookie {
     pub http_only: bool,
 }
 
+fn select_research_cookies(site: Site, cookies: Vec<SessionCookie>) -> Vec<SessionCookie> {
+    let mut seen = HashSet::new();
+    let mut found = Vec::new();
+    for c in cookies {
+        if site.research_cookies.contains(&c.name.as_str())
+            && !c.value.is_empty()
+            && site_cookie_matches(site, &c.domain)
+        {
+            if seen.insert(c.name.clone()) {
+                found.push(c);
+            }
+        }
+    }
+    found
+}
+
 /// The cookies research hands to Inbrowse for one connection (the site's
-/// `research_cookies`), read from its log-in profile at call time. The
-/// connection's own window is used when open; otherwise a hidden window on
-/// the same profile folder is made for the read and destroyed after it, so
-/// the session never leaves its profile except into that one call.
+/// `research_cookies`):
+/// 1. Live open login window (External Chrome/Brave CDP or Built-in WebView)
+/// 2. Persisted OS Keychain bundle (instant, survives every macOS/Windows update)
+/// 3. Fallback hidden WebView with macOS hydration retry (migrates pre-Keychain profiles)
 pub(crate) async fn research_session_cookies(
     app: &AppHandle,
     site: &str,
@@ -381,54 +1085,85 @@ pub(crate) async fn research_session_cookies(
     if site.research_cookies.is_empty() {
         return Err(format!("{} is not read by research.", site.id));
     }
-    let home = Url::parse(site.home_url).map_err(|e| e.to_string())?;
-    let read = |window: &tauri::WebviewWindow| {
-        window
-            .cookies_for_url(home.clone())
-            .map_err(|e| format!("could not read the saved log-in: {e}"))
-    };
-    let cookies = if let Some(window) = app.get_webview_window(&label(site, &profile)) {
-        read(&window)?
-    } else {
-        let dir = profile_dir(app, site, &profile)?;
-        if !dir.is_dir() {
-            return Err("There is no saved log-in for this connection. Log in first.".into());
+    let key = label(site, &profile);
+
+    // 1a. Live external browser session via CDP.
+    if let Some((port, _, _)) = external_session_info(&key) {
+        if let Ok(Ok(cookies)) =
+            tauri::async_runtime::spawn_blocking(move || read_cdp_cookies(port)).await
+        {
+            let found = select_research_cookies(site, cookies.clone());
+            if !found.is_empty() {
+                let _ = save_persisted_cookies(site, &profile, &cookies);
+                return Ok(found);
+            }
         }
-        let hidden = format!("social-read-{}-{profile}", site.id);
-        let blank = Url::parse("about:blank").map_err(|e| e.to_string())?;
-        let window = WebviewWindowBuilder::new(app, &hidden, WebviewUrl::External(blank))
-            .visible(false)
-            .data_directory(dir)
-            .data_store_identifier(macos_store_id(site.id, &profile))
-            .build()
-            .map_err(|e| format!("could not open the saved log-in: {e}"))?;
-        let result = read(&window);
-        let _ = window.destroy();
-        result?
-    };
-    let fallback_domain = home.host_str().unwrap_or_default().to_string();
-    let found: Vec<SessionCookie> = cookies
-        .iter()
-        .filter(|c| site.research_cookies.contains(&c.name()) && !c.value().is_empty())
-        .map(|c| SessionCookie {
-            name: c.name().to_string(),
-            value: c.value().to_string(),
-            domain: c
-                .domain()
-                .map(str::to_string)
-                .unwrap_or_else(|| fallback_domain.clone()),
-            path: c.path().unwrap_or("/").to_string(),
-            secure: c.secure().unwrap_or(true),
-            http_only: c.http_only().unwrap_or(true),
-        })
-        .collect();
+    }
+
+    // 1b. Live Built-in WebView window.
+    let home = Url::parse(site.home_url).map_err(|e| e.to_string())?;
+    if let Some(window) = app.get_webview_window(&key) {
+        let cookies = read_webview_cookies(&window, site, &home)?;
+        let found = select_research_cookies(site, cookies.clone());
+        if !found.is_empty() {
+            let _ = save_persisted_cookies(site, &profile, &cookies);
+            return Ok(found);
+        }
+    }
+
+    // 2. Persisted OS Keychain cookies (survives app updates and closed windows).
+    if let Ok(Some(saved)) = load_persisted_cookies(site, &profile) {
+        let found = select_research_cookies(site, saved);
+        if !found.is_empty() {
+            return Ok(found);
+        }
+    }
+
+    // 3. Legacy profile fallback: hidden WebView with hydration retry loop so macOS
+    // WKWebView has time to load `Cookies.binarycookies` from its WebsiteDataStore.
+    let dir = profile_dir(app, site, &profile)?;
+    if !dir.is_dir() {
+        return Err("There is no saved log-in for this connection. Log in first.".into());
+    }
+    let hidden = format!("social-read-{}-{profile}", site.id);
+    let blank = Url::parse("about:blank").map_err(|e| e.to_string())?;
+    let window = WebviewWindowBuilder::new(app, &hidden, WebviewUrl::External(blank))
+        .visible(false)
+        .user_agent(desktop_user_agent())
+        .data_directory(dir)
+        .data_store_identifier(macos_store_id(site.id, &profile))
+        .build()
+        .map_err(|e| format!("could not open the saved log-in: {e}"))?;
+
+    let mut found = Vec::new();
+    let mut all_read = Vec::new();
+    for attempt in 0..HIDDEN_WEBVIEW_HYDRATE_ATTEMPTS {
+        if let Ok(cookies) = read_webview_cookies(&window, site, &home) {
+            let matched = select_research_cookies(site, cookies.clone());
+            if !matched.is_empty() {
+                found = matched;
+                all_read = cookies;
+                break;
+            }
+        }
+        if attempt + 1 < HIDDEN_WEBVIEW_HYDRATE_ATTEMPTS {
+            let _ = tauri::async_runtime::spawn_blocking(|| {
+                std::thread::sleep(HIDDEN_WEBVIEW_HYDRATE_DELAY);
+            })
+            .await;
+        }
+    }
+    let _ = window.destroy();
+
     if found.is_empty() {
         return Err("The saved log-in has run out. Log in again in Settings › Connectors.".into());
     }
+    let _ = save_persisted_cookies(site, &profile, &all_read);
     Ok(found)
 }
 
-/// Closes the log-in window; the session stays in its profile.
+/// Closes the log-in window (Built-in or external Chromium); harvests & persists any
+/// signed-in cookies into the OS credential store first so they survive app updates.
 #[tauri::command]
 pub async fn social_login_close(
     app: AppHandle,
@@ -437,13 +1172,37 @@ pub async fn social_login_close(
 ) -> Result<(), String> {
     let site = Site::parse(&site)?;
     let profile = clean_profile(&profile)?;
-    if let Some(window) = app.get_webview_window(&label(site, &profile)) {
+    let key = label(site, &profile);
+
+    if let Some((port, _, _)) = external_session_info(&key) {
+        if let Ok(Ok(cookies)) =
+            tauri::async_runtime::spawn_blocking(move || read_cdp_cookies(port)).await
+        {
+            if has_session_cookie(site, &cookies) {
+                let _ = save_persisted_cookies(site, &profile, &cookies);
+            }
+        }
+        let close_key = key.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || close_external_session(&close_key))
+            .await;
+    }
+
+    close_site_popups(&app, site, &profile);
+    if let Some(window) = app.get_webview_window(&key) {
+        if let Ok(home) = Url::parse(site.home_url) {
+            if let Ok(cookies) = read_webview_cookies(&window, site, &home) {
+                if has_session_cookie(site, &cookies) {
+                    let _ = save_persisted_cookies(site, &profile, &cookies);
+                }
+            }
+        }
         window.close().map_err(|e| e.to_string())?;
     }
     Ok(())
 }
 
-/// Forgets a connection's session: closes its window and deletes its profile.
+/// Forgets a connection's session: closes its window, deletes its OS Keychain cookies,
+/// and removes its profile folder.
 #[tauri::command]
 pub async fn social_login_forget(
     app: AppHandle,
@@ -452,9 +1211,16 @@ pub async fn social_login_forget(
 ) -> Result<(), String> {
     let site = Site::parse(&site)?;
     let profile = clean_profile(&profile)?;
-    if let Some(window) = app.get_webview_window(&label(site, &profile)) {
+    let key = label(site, &profile);
+
+    let close_key = key.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || close_external_session(&close_key)).await;
+    close_site_popups(&app, site, &profile);
+    if let Some(window) = app.get_webview_window(&key) {
         let _ = window.destroy();
     }
+    delete_persisted_cookies(site, &profile);
+
     let dir = profile_dir(&app, site, &profile)?;
     match std::fs::remove_dir_all(&dir) {
         Ok(()) => Ok(()),
@@ -606,5 +1372,95 @@ mod tests {
                 site.id
             );
         }
+    }
+
+    #[test]
+    fn detect_login_browsers_always_includes_builtin() {
+        let browsers = detect_login_browsers();
+        let builtin = browsers.iter().find(|b| b.id == "builtin").expect("builtin");
+        assert!(builtin.available);
+        assert!(builtin.executable.is_none());
+    }
+
+    #[test]
+    fn resolve_browser_choice_prefers_external_on_auto_and_honors_builtin() {
+        let list = vec![
+            LoginBrowserOption {
+                id: "chrome".into(),
+                label: "Google Chrome".into(),
+                available: true,
+                executable: Some("/Applications/Google Chrome.app".into()),
+            },
+            LoginBrowserOption {
+                id: "brave".into(),
+                label: "Brave Browser".into(),
+                available: true,
+                executable: Some("/Applications/Brave Browser.app".into()),
+            },
+            LoginBrowserOption {
+                id: "builtin".into(),
+                label: "Watchman Built-in WebView".into(),
+                available: true,
+                executable: None,
+            },
+        ];
+        assert_eq!(resolve_browser_choice(None, &list).id, "chrome");
+        assert_eq!(resolve_browser_choice(Some("auto"), &list).id, "chrome");
+        assert_eq!(resolve_browser_choice(Some("brave"), &list).id, "brave");
+        assert_eq!(resolve_browser_choice(Some("builtin"), &list).id, "builtin");
+        // Unknown or unavailable falls back to auto (first available external).
+        assert_eq!(resolve_browser_choice(Some("edge"), &list).id, "chrome");
+
+        let only_builtin = vec![list[2].clone()];
+        assert_eq!(resolve_browser_choice(Some("auto"), &only_builtin).id, "builtin");
+    }
+
+    #[test]
+    fn site_cookie_matches_handles_subdomains_leading_dots_and_rejects_lookalikes() {
+        let x = Site::parse("x").unwrap();
+        assert!(site_cookie_matches(x, ".x.com"));
+        assert!(site_cookie_matches(x, "twitter.com"));
+        assert!(!site_cookie_matches(x, "notx.com"));
+
+        let li = Site::parse("linkedin").unwrap();
+        assert!(site_cookie_matches(li, ".www.linkedin.com"));
+        assert!(!site_cookie_matches(li, "evil-linkedin.com"));
+
+        let wa = Site::parse("whatsapp").unwrap();
+        assert!(site_cookie_matches(wa, ".web.whatsapp.com"));
+        assert!(site_cookie_matches(wa, ".whatsapp.com"));
+
+        let gm = Site::parse("gmail_web").unwrap();
+        assert!(site_cookie_matches(gm, ".google.com"));
+        assert!(site_cookie_matches(gm, "mail.google.com"));
+    }
+
+    #[test]
+    fn parse_cdp_cookies_response_extracts_and_filters_research_cookies() {
+        let raw = r#"{
+            "id": 1,
+            "result": {
+                "cookies": [
+                    {"name": "auth_token", "value": "tok123", "domain": ".x.com", "path": "/", "secure": true, "httpOnly": true},
+                    {"name": "ct0", "value": "csrf456", "domain": ".x.com", "path": "/", "secure": true, "httpOnly": false},
+                    {"name": "auth_token", "value": "evil", "domain": ".notx.com", "path": "/", "secure": true, "httpOnly": true},
+                    {"name": "guest_id", "value": "g1", "domain": ".x.com", "path": "/", "secure": true, "httpOnly": false}
+                ]
+            }
+        }"#;
+        let all = parse_cdp_cookies_response(raw).expect("valid cdp json");
+        let x = Site::parse("x").unwrap();
+        assert!(has_session_cookie(x, &all));
+        let research = select_research_cookies(x, all.clone());
+        let names: Vec<&str> = research.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, vec!["auth_token", "ct0"]);
+        assert_eq!(research[0].domain, ".x.com");
+    }
+
+    #[test]
+    fn desktop_user_agent_advertises_modern_browser_for_whatsapp() {
+        let ua = desktop_user_agent();
+        assert!(ua.contains("Safari/"), "UA must include Safari/: {ua}");
+        assert!(MACOS_DESKTOP_USER_AGENT.contains("Version/18."));
     }
 }

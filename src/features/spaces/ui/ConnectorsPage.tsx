@@ -18,7 +18,7 @@ import {
   type PendingConfirm,
 } from "../../team/ui/parts";
 import { isSocialSite, listConnectors, removeConnector, testConnector, type Connector } from "../model/connectors";
-import { forgetSocialLogin, openSocialLogin } from "../model/socialLogin";
+import { forgetSocialLogin, openSocialLogin, preferredLoginBrowser } from "../model/socialLogin";
 import { chosenMailService } from "../model/agentMail";
 import { AgentMailCard, AgentMailRowActions, agentMailDescription } from "./AgentMailCard";
 import { CONNECTOR_ICONS, ConnectorDialog } from "./ConnectorDialog";
@@ -85,7 +85,7 @@ function ConnectorRowItem({
             type="button"
             className={SECONDARY_BUTTON}
             disabled={rowBusy}
-            onClick={() => void onAct(c, "Couldn't open the log-in window", () => openSocialLogin(site, c.profile))}
+            onClick={() => void onAct(c, "Couldn't open the log-in window", () => openSocialLogin(site, c.profile, preferredLoginBrowser()))}
           >
             {c.status === "expired" ? "Log in again" : "Open log-in"}
           </button>

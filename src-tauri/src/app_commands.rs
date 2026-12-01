@@ -168,6 +168,7 @@ macro_rules! app_invoke_handler {
             jira::jira_issue_thread,
             jira::jira_issue_comment,
             link_preview::fetch_link_preview,
+            social_login::social_login_browsers,
             social_login::social_login_open,
             browser::browser_open,
             browser::tabs::browser_capability,
