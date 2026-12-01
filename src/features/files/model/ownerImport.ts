@@ -42,6 +42,7 @@ async function postAdopt(body: {
       method: "POST",
       headers: { "content-type": "application/json", ...(await ownerAppKeyHeader()) },
       body: JSON.stringify(body),
+      timeoutMs: 120_000,
     });
   } catch (error) {
     const why = error instanceof Error ? error.message : String(error);

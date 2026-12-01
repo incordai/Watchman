@@ -20,8 +20,10 @@ import {
   isReadableHere,
   mergeAttachments,
   pickAttachments,
+  pickAttachmentsFor,
   readAttachment,
   revokeAttachment,
+  type UploadPreset,
 } from "../model/attachments";
 import { loadReadAttachmentsLocally } from "../../settings/model/displayPrefs";
 import {
@@ -374,9 +376,10 @@ export function useComposerAttachments({
   const attachmentsSupported = harnessSupportsAttachments(harness);
 
   const addAttachments = useCallback(
-    (incoming: Attachment[]) => {
+    (incoming: Attachment[], opts?: { forceRead?: boolean }) => {
       if (!harnessSupportsAttachments(harness) || incoming.length === 0) return;
-      const toRead = loadReadAttachmentsLocally()
+      const shouldRead = opts?.forceRead || loadReadAttachmentsLocally();
+      const toRead = shouldRead
         ? new Set(incoming.filter((f) => isReadableHere(f) && !f.read).map((f) => f.id))
         : new Set<string>();
       const marked = incoming.map((f) => (toRead.has(f.id) ? { ...f, reading: true } : f));
@@ -420,6 +423,15 @@ export function useComposerAttachments({
     });
   };
 
+  const attachFromPreset = (preset: UploadPreset) => {
+    if (!attachmentsSupported) return;
+    void pickAttachmentsFor(preset).then((files) => {
+      // PDF scan, video and audio read locally; images never use OCR (`isReadableHere` excludes images).
+      addAttachments(files, { forceRead: preset !== "image" });
+      ref.current?.focus();
+    });
+  };
+
   return {
     attachments, setAttachments, attachmentsRef, borrowedAttachmentIdsRef,
     attachmentsSupported, pasteError, setPasteError,
@@ -429,5 +441,6 @@ export function useComposerAttachments({
         e, attachmentsSupported, pasteGenerationRef, pasteFlightRef, addAttachments, setPasteError,
       }),
     attachFromPicker,
+    attachFromPreset,
   };
 }

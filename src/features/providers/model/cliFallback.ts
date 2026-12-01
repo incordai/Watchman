@@ -537,6 +537,14 @@ function cliDisabledReason(
     const errHold = limitsErrorDisabledReason(harness, limits.error);
     if (errHold) return errHold;
   }
+  if (limits.status === "unavailable") {
+    const infoOnly = limits.error && /^no\s+\w+\s+usage\s+data$/i.test(limits.error.trim());
+    if (!infoOnly) {
+      const detail = limits.error?.trim() || `${HARNESS_TITLE[harness]} is not signed in or unavailable.`;
+      const signedOut = /sign[- ]?in|log[- ]?(?:in|out)|credential|oauth|auth/i.test(detail);
+      return { badge: signedOut ? "Signed out" : "Unavailable", detail };
+    }
+  }
   if (limits.weekly && (limits.weekly.resetsAt == null || limits.weekly.resetsAt > now)) {
     if (100 - clampUsedPercent(limits.weekly.usedPercent) <= 0) {
       return { badge: "Limit reached", detail: `${HARNESS_TITLE[harness]} weekly limit is 100% used.` };

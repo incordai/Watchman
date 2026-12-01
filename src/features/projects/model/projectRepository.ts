@@ -137,7 +137,9 @@ const LIVE: RepositoryDeps = {
   unstage: (cwd) => invoke<void>("project_repo_unstage", { cwd }),
   adopt: adoptStaged,
   scan: async (cwd) => {
-    const body = record(await engineJson(ENGINE_API.guard.commitScan, { json: { cwd } }));
+    const body = record(
+      await engineJson(ENGINE_API.guard.commitScan, { json: { cwd }, timeoutMs: 120_000 }),
+    );
     const files = list(body.files).filter((file): file is string => typeof file === "string");
     const staged = list(body.staged)
       .map(record)

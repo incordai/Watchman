@@ -66,6 +66,7 @@ async function mount(docks: Dock[], initialTabs: WorkspaceTab[] = []) {
   const tabsRef: MutableRefObject<WorkspaceTab[]> = { current: initialTabs };
   const activeTabIdRef = { current: initialTabs[0]?.id ?? "" };
   const focused = { current: true };
+  const revealed = { count: 0 };
   const input = {
     sessionsRef: { current: [] },
     setSessions: () => undefined,
@@ -97,6 +98,9 @@ async function mount(docks: Dock[], initialTabs: WorkspaceTab[] = []) {
     },
     setComposerFocused: () => undefined,
     setTerminalAgentDialogOpen: () => undefined,
+    onRevealWorkspace: () => {
+      revealed.count += 1;
+    },
   };
   let hook!: ReturnType<typeof useTerminalDock>;
   function Driver() {
@@ -118,9 +122,13 @@ async function mount(docks: Dock[], initialTabs: WorkspaceTab[] = []) {
     newTerminalTab: async () => {
       await act(async () => hook.onNewTerminalTab());
     },
+    newAgentTerminal: async (agent: { id: string; label: string; accountId?: string }) => {
+      await act(async () => hook.onNewAgentTerminal(agent));
+    },
     docks: () => ref.current,
     tabs: () => tabsRef.current,
     activeTabId: () => activeTabIdRef.current,
+    revealed: () => revealed.count,
     focused,
   };
 }
@@ -186,4 +194,18 @@ it("moves a dock terminal to a top bar tab keeping its id, and opens beside the 
 
   await panel.newTerminalTab();
   expect(panel.tabs()).toHaveLength(3);
+});
+
+it("always opens AI login terminals (Antigravity, etc.) in the top bar and redirects to workspace", async () => {
+  const sessionTab = newTab("s-1");
+  const panel = await mount([], [sessionTab]);
+
+  await panel.newAgentTerminal({ id: "antigravity", label: "Antigravity (work)", accountId: "acc-1" });
+  expect(panel.docks()).toEqual([]);
+  expect(panel.tabs()).toHaveLength(2);
+  const topTab = panel.tabs()[1]!;
+  expect(panel.activeTabId()).toBe(topTab.id);
+  expect(topTab.terminalPanes?.[0]?.files[0]?.terminalAgent).toBe("antigravity");
+  expect(topTab.terminalPanes?.[0]?.files[0]?.terminalAccountId).toBe("acc-1");
+  expect(panel.revealed()).toBe(1);
 });

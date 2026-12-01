@@ -518,11 +518,20 @@ export async function pickFolders(title = "Open projects", defaultPath?: string)
   return typeof selected === "string" && selected ? [slash(selected)] : [];
 }
 
-export async function pickFiles(title = "Attach files"): Promise<string[] | null> {
+export type FileDialogFilter = {
+  name: string;
+  extensions: string[];
+};
+
+export async function pickFiles(
+  title = "Attach files",
+  filters?: FileDialogFilter[],
+): Promise<string[] | null> {
   const selected = await open({
     multiple: true,
     directory: false,
     title,
+    ...(filters?.length ? { filters } : {}),
   });
   if (Array.isArray(selected)) {
     const paths = selected

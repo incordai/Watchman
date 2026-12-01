@@ -118,22 +118,22 @@ describe("attachments read on this computer", () => {
     expect(attachmentPathText(file)).toBe(text);
   });
 
-  it("sends an image's text, not its picture, when it has text", async () => {
+  it("never runs OCR on images — always sends them as vision image attachments", async () => {
     invoke.mockImplementation(async (command: string) =>
       command === "attachment_read" ? { kind: "image", text: "Invoice 4417 total 12.00", truncated: true, notes: [] } : "aGVsbG8=",
     );
     const [file] = await prepareAttachments([png()], true);
-    expect(file.data).toBeUndefined();
+    expect(invoke).not.toHaveBeenCalledWith("attachment_read", { path: "/w/shot.png" });
+    expect(file.read).toBeUndefined();
+    expect(file.data).toBe("aGVsbG8=");
     const blocks = promptBlocks("", [file]);
-    expect(blocks.some((b) => b.type === "image")).toBe(false);
-    expect((blocks[1] as { text: string }).text).toContain("the text was long and was cut");
+    expect(blocks.some((b) => b.type === "image")).toBe(true);
   });
 
-  it("keeps the file as it was when nothing could be read, or when reading is off", async () => {
+  it("keeps a document as a file when nothing could be read, or when reading is off", async () => {
     invoke.mockImplementation(async (command: string) => (command === "attachment_read" ? null : "aGVsbG8="));
-    const [unread] = await prepareAttachments([png()], true);
+    const [unread] = await prepareAttachments([pdf()], true);
     expect(unread.read).toBeUndefined();
-    expect(unread.data).toBe("aGVsbG8=");
     invoke.mockClear();
     const [off] = await prepareAttachments([pdf()], false);
     expect(off.read).toBeUndefined();

@@ -4,7 +4,11 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { invoke } from "@tauri-apps/api/core";
-import { basename, pickFiles as pickFilePaths } from "../../../platform/tauri/fs";
+import {
+  basename,
+  pickFiles as pickFilePaths,
+  type FileDialogFilter,
+} from "../../../platform/tauri/fs";
 import { loadReadAttachmentsLocally } from "../../settings/model/displayPrefs";
 import type { Attachment, AttachmentKind, AttachmentRead } from "./session";
 
@@ -243,8 +247,36 @@ function dropMacScreenshotTwins(files: File[]): File[] {
   return files.filter((file) => !unnamedTiff(file));
 }
 
+export type UploadPreset = "video" | "audio" | "image" | "pdf-scan";
+
+const UPLOAD_PRESET_DIALOG: Record<UploadPreset, { title: string; filters: FileDialogFilter[] }> = {
+  video: {
+    title: "Upload video",
+    filters: [{ name: "Video", extensions: ["mp4", "webm", "mkv", "mov", "m4v"] }],
+  },
+  audio: {
+    title: "Upload audio",
+    filters: [{ name: "Audio", extensions: ["m4a", "aac", "wav", "mp3", "ogg", "flac"] }],
+  },
+  image: {
+    title: "Upload image",
+    filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "gif", "bmp"] }],
+  },
+  "pdf-scan": {
+    title: "PDF scan (OCR)",
+    filters: [{ name: "PDF documents", extensions: ["pdf"] }],
+  },
+};
+
 export async function pickAttachments(): Promise<Attachment[]> {
   const paths = await pickFilePaths();
+  if (!paths?.length) return [];
+  return attachmentsFromPaths(paths);
+}
+
+export async function pickAttachmentsFor(preset: UploadPreset): Promise<Attachment[]> {
+  const cfg = UPLOAD_PRESET_DIALOG[preset];
+  const paths = await pickFilePaths(cfg.title, cfg.filters);
   if (!paths?.length) return [];
   return attachmentsFromPaths(paths);
 }
@@ -378,12 +410,14 @@ export function attachmentPath(file: Attachment): string {
 
 /**
  * The files `attachment_read` (src-tauri/src/attachment_read.rs `kind_of`)
- * reads: documents, images, video and the audio Inbrowse decodes. Kept the
- * same as that list, so the input box only shows "Reading…" for these.
+ * reads locally: documents/PDFs (with OCR for scanned PDFs), video and audio.
+ * Images are intentionally excluded (the owner, 2026-12-01: OCR on images is
+ * poor — images must go directly to the model as vision input, while PDF scans
+ * keep OCR). Kept in sync with `kind_of` so the input box only shows "Reading…"
+ * for files that actually read locally.
  */
 const READABLE_EXTENSIONS = new Set([
   "pdf", "docx", "doc", "pptx", "ppt", "odt", "odp", "ods", "xlsx", "xls", "csv", "rtf",
-  "png", "jpg", "jpeg", "webp", "gif", "bmp",
   "mp4", "webm", "mkv", "mov", "m4v",
   "m4a", "aac", "wav",
 ]);

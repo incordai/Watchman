@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("../../../integrations/harness/core/availability", () => ({
   isHarnessAvailable: vi.fn((id: string) => id === "codex" || id === "claude"),
   probeHarnessAvailability: vi.fn(async () => {}),
+  harnessUnavailableHint: vi.fn((id: string) => `${id} is not installed`),
 }));
 vi.mock("../../../integrations/harness/core/registry", () => ({
   refreshHarnessCatalogs: vi.fn(async () => {}),
@@ -18,8 +19,25 @@ vi.mock("../../settings/model/subagentLimit", async (importOriginal) => {
   return { ...real, fetchSubagentLimit: vi.fn(async () => real.SUBAGENT_LIMIT_DEFAULT) };
 });
 vi.mock("./sandboxSetup", () => ({ offerSandboxSetup: vi.fn(async () => false) }));
+vi.mock("../../providers/model/rateLimitsCache", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../providers/model/rateLimitsCache")>();
+  return {
+    ...real,
+    loadRateLimits: vi.fn(async (provider: Parameters<typeof real.getCachedRateLimits>[0], accountId?: string) =>
+      real.getCachedRateLimits(provider, accountId),
+    ),
+  };
+});
+vi.mock("../../providers/model/incordCredits", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../providers/model/incordCredits")>();
+  return {
+    ...real,
+    refreshApiCredits: vi.fn(async () => {}),
+    refreshIncordCredits: vi.fn(async () => {}),
+  };
+});
 import { fetchSubagentLimit } from "../../settings/model/subagentLimit";
-import { discoverOrchestrationSettings, markNearLimit } from "./orchestrationCatalog";
+import { discoverOrchestrationSettings, filterSelectableOrchestrationModels, markNearLimit } from "./orchestrationCatalog";
 import { offerSandboxSetup } from "./sandboxSetup";
 import {
   isHarnessAvailable,
@@ -27,6 +45,10 @@ import {
 } from "../../../integrations/harness/core/availability";
 import { refreshHarnessCatalogs, workRefusalOf } from "../../../integrations/harness/core/registry";
 import { resetHarnessModelOverlays, setHarnessModels } from "../../sessions/model/models";
+import { unavailableRateLimits } from "../../providers/model/rateLimits";
+import { clearCachedRateLimits, setCachedRateLimits } from "../../providers/model/rateLimitsCache";
+import { clearHarnessStandingForTest, markHarnessOut } from "../../providers/model/cliFallback";
+import { noteApiRouteError, resetIncordCreditsForTest } from "../../providers/model/incordCredits";
 
 // The owner, 2026-11-25: in a Supervised session agy (on its CLI) only leads and plans; its editing tasks go to a
 // provider that can ask. Any provider whose adapter refuses a working turn in the mode is left out of the workers.
@@ -84,6 +106,9 @@ describe("workers only on providers that run a working turn in the session's mod
 
 afterEach(() => {
   resetHarnessModelOverlays();
+  clearCachedRateLimits();
+  clearHarnessStandingForTest();
+  resetIncordCreditsForTest();
   vi.clearAllMocks();
   vi.mocked(isHarnessAvailable).mockImplementation(
     (id) => id === "codex" || id === "claude",
@@ -216,5 +241,63 @@ describe("a model near its usage limit is marked for the engine", () => {
     );
     expect(marked.map((c) => c.nearLimit === true)).toEqual([true, false, false, true]);
     expect(marked[1]).toEqual({ harness: "claude", model: "claude:grand", name: "Grand" });
+  });
+});
+
+// The owner, 2026-12-01: never add logged-out, unavailable, credit-depleted, or limit-reached models to the orchestrator.
+describe("logged-out, depleted, and limit-reached models are excluded from orchestration", () => {
+  it("drops logged-out Claude CLI, Incode-driven Claude CLI, and $0-credit API routes from choices and roles", async () => {
+    localStorage.clear();
+    vi.mocked(isHarnessAvailable).mockImplementation((id) => id === "claude" || id === "codex" || id === "incode");
+    setHarnessModels("claude", [
+      { id: "claude:haiku", nativeId: "haiku", harness: "claude", name: "Haiku 5.5" },
+      { id: "claude:sonnet", nativeId: "sonnet", harness: "claude", name: "Sonnet 5.5" },
+    ]);
+    setHarnessModels("codex", [
+      { id: "codex:gpt-6.2-sol", nativeId: "gpt-6.2-sol", harness: "codex", name: "GPT-6.2-Sol" },
+    ]);
+    setHarnessModels("incode", [
+      { id: "incode:claude-code::haiku", nativeId: "claude-code::haiku", harness: "incode", name: "Haiku 5.5" },
+      { id: "incode:anthropic::claude-haiku-5-5", nativeId: "anthropic::claude-haiku-5-5", harness: "incode", name: "Haiku 5.5" },
+      { id: "incode:openrouter::anthropic/claude-haiku-5.5", nativeId: "openrouter::anthropic/claude-haiku-5.5", harness: "incode", name: "Haiku 5.5" },
+      { id: "incode:codex::gpt-6.2-sol", nativeId: "codex::gpt-6.2-sol", harness: "incode", name: "GPT-6.2-Sol" },
+    ]);
+
+    // Claude CLI is logged out; Anthropic & OpenRouter APIs have no credits.
+    setCachedRateLimits("claude", "default", unavailableRateLimits("claude", "Claude not signed in"));
+    noteApiRouteError("anthropic", "400: Your credit balance is too low to access the Anthropic API.");
+    noteApiRouteError("openrouter", "402: Insufficient credits.");
+
+    const { saveRoleChoice } = await import("./orchestratorRoles");
+    saveRoleChoice("codex", "reader", { harness: "claude", model: "haiku", effort: "high" });
+    saveRoleChoice("codex", "builder", { harness: "codex", model: "gpt-6.2-sol", effort: "high" });
+
+    const settings = await discoverOrchestrationSettings("codex");
+    const ids = settings.choices.map((c) => c.model);
+    expect(ids).toContain("codex:gpt-6.2-sol");
+    expect(ids).toContain("incode:codex::gpt-6.2-sol");
+    expect(ids).not.toContain("claude:haiku");
+    expect(ids).not.toContain("claude:sonnet");
+    expect(ids).not.toContain("incode:claude-code::haiku");
+    expect(ids).not.toContain("incode:anthropic::claude-haiku-5-5");
+    expect(ids).not.toContain("incode:openrouter::anthropic/claude-haiku-5.5");
+    // Logged-out reader role is cleared instead of handed to the lead.
+    expect(settings.roles?.reader).toBeUndefined();
+    expect(settings.roles?.builder?.model).toBe("codex:gpt-6.2-sol");
+    localStorage.clear();
+  });
+
+  it("drops models at or below 1% usage headroom and harnesses with an active standing hold", () => {
+    markHarnessOut("claude", { reason: "logged_out" }, Date.now());
+    const kept = filterSelectableOrchestrationModels(
+      [
+        { id: "claude:opus", harness: "claude" as const },
+        { id: "codex:mid", harness: "codex" as const },
+        { id: "antigravity:neon", harness: "antigravity" as const },
+      ],
+      () => true,
+      (_h, m) => (m === "codex:mid" ? 1 : 50),
+    );
+    expect(kept.map((m) => m.id)).toEqual(["antigravity:neon"]);
   });
 });

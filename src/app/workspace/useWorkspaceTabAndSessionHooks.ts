@@ -306,6 +306,20 @@ export function useWorkspaceTabAndSessionHooks(opts: {
     ...buildViewSetters(core),
   });
 
+  const onRevealWorkspace = useCallback(() => {
+    core.setSettingsOpen(false);
+    core.setFilePickerOpen(false);
+    core.setSearchViewOpen(false);
+    core.setInboxViewOpen(false);
+    core.setNotesViewOpen(false);
+    core.setAutomationsViewOpen(false);
+    core.setMemoryViewOpen(false);
+    core.setNetworkViewOpen(false);
+    core.setChatViewOpen(false);
+    core.setDesignViewOpen(false);
+    core.setSpaceSelection(null);
+  }, [core]);
+
   const terminalDock = useTerminalDock({
     sessionsRef: core.sessionsRef, setSessions: core.setSessions, lastPersisted: core.lastPersisted,
     tabsRef: core.tabsRef, setTabs: core.setTabs, activeTab: derived.activeTab,
@@ -316,6 +330,7 @@ export function useWorkspaceTabAndSessionHooks(opts: {
     lastDockSideRef: core.lastDockSideRef, setLastDockSide: core.setLastDockSide,
     setProjectTerminalFocused: core.setProjectTerminalFocused, setComposerFocused: core.setComposerFocused,
     setTerminalAgentDialogOpen: core.setTerminalAgentDialogOpen,
+    onRevealWorkspace,
   });
 
   const tabBar = useTabBarAndDeckNavigation({ core, nav, derived, bridge, openedProjects, openedProjectsRef });

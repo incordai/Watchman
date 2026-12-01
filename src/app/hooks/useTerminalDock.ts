@@ -83,6 +83,8 @@ export type TerminalDockInput = {
   setProjectTerminalFocused: SetFlag;
   setComposerFocused: SetFlag;
   setTerminalAgentDialogOpen: SetFlag;
+  /** Redirects the window back to the main workspace (closing Settings/Chat/etc.) when an AI login terminal opens. */
+  onRevealWorkspace?: () => void;
 };
 
 function openDockTerminalInProject(
@@ -424,9 +426,12 @@ function useTerminalOpenActions(
   const onNewAgentTerminal = useCallback(
     (agent: TerminalAgentChoice) => {
       input.setTerminalAgentDialogOpen(false);
-      onOpenTerminal(gitCwd, false, undefined, agent);
+      // AI login terminals (Antigravity, Claude, Codex, Copilot, etc.) ALWAYS open in the top bar
+      // and redirect the user straight to that terminal tab (owner, 2026-12-01).
+      onOpenTerminal(gitCwd, true, undefined, agent);
+      input.onRevealWorkspace?.();
     },
-    [gitCwd, onOpenTerminal],
+    [gitCwd, input.onRevealWorkspace, onOpenTerminal],
   );
   useEffect(() => {
     const open = (event: Event) => {

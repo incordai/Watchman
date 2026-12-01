@@ -452,6 +452,7 @@ function ComposerBoxFrame({
         draftWorkspace={Boolean(p.draftWorkspace)} workspaceMode={p.workspaceMode}
         resolvedWorktreeBase={c.resolvedWorktreeBase} worktreeRemoved={Boolean(p.worktreeRemoved)}
         cache={p.cache ?? null} context={p.context} compactSupported={Boolean(p.compactSupported)}
+        attachmentsSupported={c.att.attachmentsSupported} onUploadPreset={c.att.attachFromPreset}
         onCwdChange={p.onCwdChange} onNewTerminal={p.onNewTerminal} onBranchChange={p.onBranchChange}
         onWorktreeChange={p.onWorktreeChange} onWorkspaceModeChange={p.onWorkspaceModeChange}
         onWorktreeBaseChange={p.onWorktreeBaseChange} onManageWorktrees={p.onManageWorktrees}

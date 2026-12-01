@@ -60,11 +60,12 @@ pub(crate) enum Kind {
 }
 
 /// A file's kind by its extension, or `None` for one read as it is.
+/// Images intentionally return `None` (owner, 2026-12-01: OCR on images is poor,
+/// so images go directly to the AI as vision input; PDF scans keep OCR via `Kind::Document`).
 pub(crate) fn kind_of(path: &Path) -> Option<Kind> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     Some(match ext.as_str() {
         "pdf" | "docx" | "doc" | "pptx" | "ppt" | "odt" | "odp" | "ods" | "xlsx" | "xls" | "csv" | "rtf" => Kind::Document,
-        "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" => Kind::Image,
         "mp4" | "webm" | "mkv" | "mov" | "m4v" => Kind::Video,
         "m4a" | "aac" | "wav" => Kind::Audio,
         _ => return None,
@@ -253,7 +254,7 @@ pub fn attachment_read(app: AppHandle, path: String) -> Option<AttachmentText> {
     let reader = crate::web_reader::reader_path(&app)?;
     let result = match kind {
         Kind::Document => read_document(&reader, &path),
-        Kind::Image => read_image(&reader, &path),
+        Kind::Image => Ok(None),
         Kind::Video | Kind::Audio => read_media(&reader, file, kind),
     };
     match result {
@@ -270,14 +271,6 @@ fn read_document(reader: &Path, path: &str) -> Result<Option<AttachmentText>, St
     let json = reader_json(reader, &["extract", path], Duration::from_secs(90))?;
     let (text, truncated) = capped(&extract_text(&json));
     Ok((!text.is_empty()).then_some(AttachmentText { kind: Kind::Document, text, truncated, notes: Vec::new(), frames: Vec::new() }))
-}
-
-fn read_image(reader: &Path, path: &str) -> Result<Option<AttachmentText>, String> {
-    let json = reader_json(reader, &["ocr", path], Duration::from_secs(150))?;
-    let (text, truncated) = capped(&ocr_text(&json));
-    // An image with no text in it is only its picture: it goes as it is.
-    Ok((text.chars().filter(|c| c.is_alphanumeric()).count() >= 8)
-        .then_some(AttachmentText { kind: Kind::Image, text, truncated, notes: Vec::new(), frames: Vec::new() }))
 }
 
 /// A video or a recording, read for its WORDS first (the owner, 2026-11-03:

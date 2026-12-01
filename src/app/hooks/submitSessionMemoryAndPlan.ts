@@ -35,6 +35,7 @@ import {
   folderKind,
 } from "../../features/projects/model/startNotice";
 import { registerEngineProject } from "../../features/projects/model/engineProjects";
+import { ensureOnce, repositoryBlocker } from "../../features/projects/model/projectRepository";
 import { roadmapStatus } from "../../features/projects/model/roadmapFlow";
 import type {
   LiveTurnExecutionContext,
@@ -103,6 +104,18 @@ async function openEnginePlanForTurn(
   }
   await requireEnginePlanning(v.current.cwd);
   if (input.turnGen.current.get(v.sessionId) !== gen || !state.proposalDraft) return null;
+  // CHECK PROJECT COMMIT BEFORE ADDING ANY ORCHESTRATOR AGENT (the owner, 2026-12-01):
+  // Ensure the repository has its initial/baseline commit BEFORE launching the read-only lead or proposing workers,
+  // so an imported/uncommitted project never enters orchestration and stalls on "workspace is read-only".
+  const repoOutcome = await ensureOnce(state.workCwd, undefined, true, (waitingMessage) => {
+    input.enqueueHarnessEvent(v.sessionId, { type: "status", text: waitingMessage });
+    input.flushHarnessEvents();
+  });
+  if (input.turnGen.current.get(v.sessionId) !== gen || !state.proposalDraft) return null;
+  const repoBlocker = repositoryBlocker(repoOutcome);
+  if (repoBlocker) {
+    throw new Error(repoBlocker);
+  }
   const opened = await openEngineProposal(state.proposalDraft, prompt);
   if (input.turnGen.current.get(v.sessionId) !== gen) return null;
   state.proposalDraft = opened.proposal;

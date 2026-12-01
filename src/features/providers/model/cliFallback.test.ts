@@ -25,7 +25,7 @@ import {
   type FallbackReason,
   type Standing,
 } from "./cliFallback";
-import { apiKeyRateLimits, type ProviderRateLimits } from "./rateLimits";
+import { apiKeyRateLimits, unavailableRateLimits, type ProviderRateLimits } from "./rateLimits";
 import { clearCachedRateLimits, setCachedRateLimits } from "./rateLimitsCache";
 import type { HarnessId } from "../../sessions/model/session";
 
@@ -310,5 +310,14 @@ describe("modelDisabledReason per-account standing bypass", () => {
     markHarnessOut("claude", { reason: "missing" }, now);
     expect(modelDisabledReason(item, () => true, "acct-healthy", now)?.badge).toBe("Not installed");
     expect(modelDisabledReason(item, () => true, "acct-api", now)?.badge).toBe("Not installed");
+  });
+
+  it("disables unavailable/signed-out CLI accounts while allowing informational 'No Codex usage data'", () => {
+    const now = 1_000_000;
+    setCachedRateLimits("claude", "default", unavailableRateLimits("claude", "No Claude OAuth credentials found"));
+    setCachedRateLimits("codex", "default", unavailableRateLimits("codex", "No Codex usage data"));
+
+    expect(modelDisabledReason({ id: "claude:opus", harness: "claude" }, () => true, "default", now)?.badge).toBe("Signed out");
+    expect(modelDisabledReason({ id: "codex:gpt-6.2-sol", harness: "codex" }, () => true, "default", now)).toBeNull();
   });
 });

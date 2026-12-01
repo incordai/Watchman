@@ -22,6 +22,8 @@ const calls = vi.hoisted(() => ({
   post: [] as unknown[][],
   research: [] as unknown[][],
   turns: [] as string[],
+  ensureRepo: [] as Array<{ cwd: string; baseline: boolean }>,
+  ensureRepoResult: { state: "ready" } as import("../../features/projects/model/projectRepository").RepositoryOutcome,
 }));
 
 vi.mock("../../shared/appLog", () => ({ appLog: () => undefined }));
@@ -66,6 +68,13 @@ vi.mock("../../features/orchestration/model/orchestrationCatalog", async (import
 vi.mock("../../features/projects/model/engineProjects", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../features/projects/model/engineProjects")>()),
   engineKnowsFolder: async () => true,
+}));
+vi.mock("../../features/projects/model/projectRepository", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../features/projects/model/projectRepository")>()),
+  ensureOnce: async (cwd: string, _deps?: unknown, baseline = false) => {
+    calls.ensureRepo.push({ cwd, baseline });
+    return calls.ensureRepoResult;
+  },
 }));
 vi.mock("../../features/memory/model/ownerConsole", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../features/memory/model/ownerConsole")>()),
@@ -304,5 +313,31 @@ describe("Full still runs the whole flow", () => {
     expect(String(calls.propose[0]!.request)).toBe("add a dark mode");
     expect(calls.post).toEqual([]);
     expect(calls.research).toEqual([]);
+    // Repository baseline check runs BEFORE opening the engine proposal / adding any orchestrator agent.
+    expect(calls.ensureRepo).toContainEqual({ cwd: "/work/app", baseline: true });
+  });
+
+  it("checks the project baseline commit BEFORE adding an agent and refuses to open a proposal if blocked", async () => {
+    calls.propose.length = 0;
+    calls.ensureRepo.length = 0;
+    calls.ensureRepoResult = {
+      state: "failed",
+      message: "The commit of repo was not made: uncommitted owner files waiting on adoption card.",
+    };
+    try {
+      const session = inProject();
+      const { submit, sessionsRef } = await mountSend(session);
+      await act(async () => {
+        await submit(session.id, "add a dark mode", [], { ...owner, modeDefault: true });
+      });
+      await settle();
+      expect(calls.ensureRepo).toEqual([{ cwd: "/work/app", baseline: true }]);
+      expect(calls.propose).toEqual([]);
+      const card = sessionsRef.current[0]!.blocks.find((b) => b.orchestration)?.orchestration;
+      expect(card?.status).toBe("invalid");
+      expect(card?.error).toContain("uncommitted owner files");
+    } finally {
+      calls.ensureRepoResult = { state: "ready" };
+    }
   });
 });

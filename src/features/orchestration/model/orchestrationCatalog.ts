@@ -15,9 +15,64 @@ import { apiSourcesSnapshot } from "../../settings/model/apiSources";
 import { validateOrchestrationSettings, type OrchestrationChoice } from "./orchestrationPlan";
 import { roleChoice, roleChoices, type RoleChoice } from "./orchestratorRoles";
 import { SUBAGENT_LIMIT_DEFAULT, fetchSubagentLimit } from "../../settings/model/subagentLimit";
-import { headroomOf, nearLimit } from "../../providers/model/cliFallback";
+import { headroomOf, modelDisabledReason, nearLimit } from "../../providers/model/cliFallback";
+import { refreshApiCredits, refreshIncordCredits } from "../../providers/model/incordCredits";
+import type { RateLimitProvider } from "../../providers/model/rateLimits";
+import { getCachedRateLimits, loadRateLimits } from "../../providers/model/rateLimitsCache";
 import { offerSandboxSetup } from "./sandboxSetup";
 import type { HarnessId, RuntimeMode } from "../../sessions/model/session";
+
+const AVAILABILITY_WARM_TIMEOUT_MS = 4_000;
+
+const METERED_HARNESS: Partial<Record<HarnessId, RateLimitProvider>> = {
+  claude: "claude",
+  codex: "codex",
+  antigravity: "antigravity",
+};
+
+/**
+ * Warm live CLI auth/quota readings and API credit balances once before building the orchestrator catalog so logged-out
+ * CLIs (e.g. Claude) and $0/429 API routes are known before the lead plans. Bounded so offline/slow probes never hang.
+ */
+async function warmProviderAvailability(installed: readonly HarnessId[]): Promise<void> {
+  const tasks: Promise<unknown>[] = [];
+  for (const harness of installed) {
+    const provider = METERED_HARNESS[harness];
+    if (provider && getCachedRateLimits(provider).status === "idle") {
+      tasks.push(loadRateLimits(provider).catch(() => undefined));
+    }
+  }
+  if (installed.includes("incode")) {
+    tasks.push(refreshApiCredits().catch(() => undefined));
+    tasks.push(refreshIncordCredits().catch(() => undefined));
+  }
+  if (tasks.length === 0) return;
+  await Promise.race([
+    Promise.allSettled(tasks),
+    new Promise<void>((resolve) => setTimeout(resolve, AVAILABILITY_WARM_TIMEOUT_MS)),
+  ]);
+}
+
+/**
+ * NEVER GIVE THE ORCHESTRATOR A LOGGED-OUT, UNAVAILABLE, OR LIMIT-REACHED MODEL (the owner, 2026-12-01):
+ * drops any model whose provider/account is signed out, expired, auth-failed, 429 rate-limited, $0-credit,
+ * or at/below the 1% usage limit floor (`nearLimit`), so the lead can never assign a task to it.
+ */
+export function filterSelectableOrchestrationModels<
+  T extends Pick<AgentModel, "id" | "harness" | "nativeId">,
+>(
+  models: readonly T[],
+  harnessAvailable: (id: HarnessId) => boolean = isHarnessAvailable,
+  headroom: (harness: HarnessId, model: string) => number | null = (h, m) => headroomOf(h, m),
+  disabled: (item: Pick<AgentModel, "id" | "harness" | "nativeId">) => unknown = (item) =>
+    modelDisabledReason(item, harnessAvailable),
+): T[] {
+  return models.filter((item) => {
+    if (disabled(item) != null) return false;
+    if (nearLimit(headroom(item.harness, item.id))) return false;
+    return true;
+  });
+}
 
 /**
  * NEVER A PROVIDER NEAR ITS USAGE LIMIT (the owner, 2026-11-23): each catalog model whose provider has 1% or less left of
@@ -151,28 +206,35 @@ export async function discoverOrchestrationSettings(
     if (!(await workRefusalOf("antigravity", runtimeMode))) refused.delete("antigravity");
   }
   const installed = available.filter((h) => !refused.has(h));
+  await warmProviderAvailability(installed);
   // The owner's sub-agent limit, as the engine keeps it (gap 6 of orchestration-check.md): the card
   // starts there and offers no more. The engine's default when it cannot say.
   const limit = (await fetchSubagentLimit().catch(() => SUBAGENT_LIMIT_DEFAULT)).value;
-  // The owner's roles for this lead (Settings › Agents › Orchestrator), as catalog entries the lead is told to use.
+  // Filter out logged-out, unavailable, 429, $0-credit, and limit-reached models before the lead sees the catalog.
+  const selectableModels = filterSelectableOrchestrationModels(
+    installed
+      .filter(isHarnessAvailable)
+      .flatMap((harness) => modelsFor(harness).map((entry) => ({ ...entry, harness }))),
+    isHarnessAvailable,
+  );
+  const selectableKeys = new Set(selectableModels.map((m) => `${m.harness}\0${m.id}`));
+  const usableRole = (choice: OrchestrationChoice | null): OrchestrationChoice | null =>
+    choice && selectableKeys.has(`${choice.harness}\0${choice.model}`) ? choice : null;
+  // The owner's roles for this lead (Settings › Agents › Orchestrator), kept only when their model is actually usable.
   const roles = roleChoices(installed, lead, leadModel);
   return validateOrchestrationSettings({
     maxWorkers: limit,
     workerLimit: limit,
     choices: markNearLimit(
-      installed
-        .filter(isHarnessAvailable)
-        .flatMap((harness) =>
-          modelsFor(harness).map(({ id, name }) => ({
-            harness,
-            model: id,
-            name,
-          })),
-        ),
+      selectableModels.map(({ harness, id, name }) => ({
+        harness,
+        model: id,
+        name,
+      })),
     ),
     roles: {
-      builder: roles.builder && refused.has(roles.builder.harness) ? null : roleAsChoice(roles.builder, modelsFor),
-      reader: roles.reader && refused.has(roles.reader.harness) ? null : roleAsChoice(roles.reader, modelsFor),
+      builder: roles.builder && refused.has(roles.builder.harness) ? null : usableRole(roleAsChoice(roles.builder, modelsFor)),
+      reader: roles.reader && refused.has(roles.reader.harness) ? null : usableRole(roleAsChoice(roles.reader, modelsFor)),
     },
   });
 }

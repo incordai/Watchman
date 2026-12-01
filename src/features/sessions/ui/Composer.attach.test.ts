@@ -85,4 +85,36 @@ describe("a file in a session's box", () => {
     expect(text).toBe("");
     expect(files.map((f: { name: string }) => f.name)).toEqual(["notes.txt"]);
   });
+
+  it("exposes a dedicated top-left upload menu with Video, Audio, Image (no OCR), and PDF scan (OCR)", async () => {
+    act(() =>
+      root.render(
+        createElement(Composer, {
+          focused: true,
+          hideTopBar: true,
+          harness: "claude",
+          model: "claude-sonnet",
+          runtimeMode: "supervised",
+          executionCwd: "/repo",
+          hideProjectPicker: true,
+          hideBranchPicker: true,
+          onFocus: () => {},
+          onCwdChange: () => {},
+          onModelChange: () => {},
+          onRuntimeModeChange: () => {},
+          onSubmit: vi.fn(),
+        }),
+      ),
+    );
+    const trigger = button("Upload media or scan PDF");
+    expect(trigger).toBeTruthy();
+    act(() => trigger!.click());
+    await settle();
+    const menuText = document.querySelector("[data-composer-upload-menu]")?.textContent ?? "";
+    expect(menuText).toContain("Upload video");
+    expect(menuText).toContain("Upload audio");
+    expect(menuText).toContain("Upload image");
+    expect(menuText).toContain("Direct image (no OCR)");
+    expect(menuText).toContain("PDF scan (OCR)");
+  });
 });

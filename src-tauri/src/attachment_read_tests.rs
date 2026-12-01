@@ -15,7 +15,8 @@ use super::*;
 fn a_file_is_read_by_its_kind_and_others_go_as_they_are() {
     assert_eq!(kind_of(Path::new("C:/a/Report.PDF")), Some(Kind::Document));
     assert_eq!(kind_of(Path::new("deck.pptx")), Some(Kind::Document));
-    assert_eq!(kind_of(Path::new("shot.png")), Some(Kind::Image));
+    assert_eq!(kind_of(Path::new("shot.png")), None, "images go straight to vision without OCR");
+    assert_eq!(kind_of(Path::new("photo.jpg")), None, "images go straight to vision without OCR");
     assert_eq!(kind_of(Path::new("talk.mp4")), Some(Kind::Video));
     assert_eq!(kind_of(Path::new("memo.m4a")), Some(Kind::Audio));
     assert_eq!(kind_of(Path::new("main.rs")), None, "code goes to the agent as it is");
