@@ -481,6 +481,9 @@ macro_rules! app_invoke_handler {
             project_logo::save_project_logo,
             project_logo::remove_project_logo,
             project_logo::forget_logo_file,
+            project_sites::project_site_publish,
+            project_sites::project_site_unpublish,
+            project_sites::project_site_tunnel_status,
         ]
     };
 }

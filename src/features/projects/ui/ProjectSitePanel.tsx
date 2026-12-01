@@ -6,6 +6,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { projectName } from "../../../shared/lib/paths";
 import { QrCode } from "../../../shared/ui/QrCode";
+import {
+  tauriSiteCloud,
+  type PublishedSiteStatus,
+  type SiteCloudClient,
+} from "../model/projectSiteCloud";
 import { checkLinkName, saveSiteLink, siteLinkOf, siteLinks, takenLinkNames } from "../model/projectSiteLinks";
 import type { SiteStart } from "../model/projectSite";
 import {
@@ -97,10 +102,72 @@ function useProjectSiteController(folder: string, host: SiteHost) {
  * button that runs it in a Watchman terminal, the link named after the project to open in the Watchman Browser, and
  * the link and QR code for a phone on the same Wi-Fi, with a plain note when the site listens only on this computer.
  */
-export function ProjectSitePanel({ folder, host }: { folder: string; host: SiteHost }) {
+export function ProjectSitePanel({
+  folder,
+  host,
+  cloud = tauriSiteCloud,
+}: {
+  folder: string;
+  host: SiteHost;
+  cloud?: SiteCloudClient;
+}) {
   const { phase, link, setLink, lan, busy, start, restartForPhone } = useProjectSiteController(folder, host);
   const [draft, setDraft] = useState(link.name);
   const [nameError, setNameError] = useState<string | null>(null);
+  const [live, setLive] = useState<PublishedSiteStatus | null>(null);
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const [cloudError, setCloudError] = useState<string | null>(null);
+  const [customDomain, setCustomDomain] = useState("");
+  const [showDomainInput, setShowDomainInput] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void cloud.status(folder).then((st) => {
+      if (!active) return;
+      setLive(st);
+      if (st?.customDomain) {
+        setCustomDomain(st.customDomain);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [cloud, folder]);
+
+  const publishLive = useCallback(
+    async (localPort: number) => {
+      setCloudBusy(true);
+      setCloudError(null);
+      try {
+        const next = await cloud.publish({
+          folder,
+          slug: link.name,
+          localPort,
+          projectName: projectName(folder),
+          customDomain: customDomain.trim() || undefined,
+        });
+        setLive(next);
+      } catch (err) {
+        setCloudError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setCloudBusy(false);
+      }
+    },
+    [cloud, customDomain, folder, link.name],
+  );
+
+  const unpublishLive = useCallback(async () => {
+    setCloudBusy(true);
+    setCloudError(null);
+    try {
+      await cloud.unpublish(folder);
+      setLive(null);
+    } catch (err) {
+      setCloudError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCloudBusy(false);
+    }
+  }, [cloud, folder]);
 
   const rename = () => {
     const checked = checkLinkName(draft, folder, takenLinkNames());
@@ -155,6 +222,18 @@ export function ProjectSitePanel({ folder, host }: { folder: string; host: SiteH
         busy={busy}
         onStart={(s) => void start(s)}
         onRestart={(r) => void restartForPhone(r)}
+        live={live}
+        cloudBusy={cloudBusy}
+        cloudError={cloudError}
+        customDomain={customDomain}
+        showDomainInput={showDomainInput}
+        onCustomDomainChange={(value) => {
+          setCustomDomain(value);
+          setCloudError(null);
+        }}
+        onToggleDomainInput={() => setShowDomainInput((v) => !v)}
+        onPublish={(port) => void publishLive(port)}
+        onUnpublish={() => void unpublishLive()}
       />
     </section>
   );
@@ -169,6 +248,15 @@ function SitePhaseBody({
   busy,
   onStart,
   onRestart,
+  live,
+  cloudBusy,
+  cloudError,
+  customDomain,
+  showDomainInput,
+  onCustomDomainChange,
+  onToggleDomainInput,
+  onPublish,
+  onUnpublish,
 }: {
   phase: Phase;
   linkName: string;
@@ -178,6 +266,15 @@ function SitePhaseBody({
   busy: boolean;
   onStart: (start: SiteStart) => void;
   onRestart: (running: Extract<Phase, { state: "running" }>) => void;
+  live: PublishedSiteStatus | null;
+  cloudBusy: boolean;
+  cloudError: string | null;
+  customDomain: string;
+  showDomainInput: boolean;
+  onCustomDomainChange: (value: string) => void;
+  onToggleDomainInput: () => void;
+  onPublish: (port: number) => void;
+  onUnpublish: () => void;
 }) {
   if (phase.state === "reading") return <p className="text-[12px] text-content/55">Looking at the project…</p>;
   if (phase.state === "unknown") {
@@ -200,6 +297,23 @@ function SitePhaseBody({
             Start the site
           </button>
         </div>
+        {live ? (
+          <CloudSiteSection
+            slug={linkName}
+            localPort={live.localPort}
+            folder={folder}
+            host={host}
+            live={live}
+            busy={cloudBusy}
+            error={cloudError}
+            customDomain={customDomain}
+            showDomainInput={showDomainInput}
+            onCustomDomainChange={onCustomDomainChange}
+            onToggleDomainInput={onToggleDomainInput}
+            onPublish={onPublish}
+            onUnpublish={onUnpublish}
+          />
+        ) : null}
       </>
     );
   }
@@ -234,6 +348,15 @@ function SitePhaseBody({
       folder={folder}
       busy={busy}
       onRestart={() => onRestart(phase)}
+      live={live}
+      cloudBusy={cloudBusy}
+      cloudError={cloudError}
+      customDomain={customDomain}
+      showDomainInput={showDomainInput}
+      onCustomDomainChange={onCustomDomainChange}
+      onToggleDomainInput={onToggleDomainInput}
+      onPublish={onPublish}
+      onUnpublish={onUnpublish}
     />
   );
 }
@@ -246,6 +369,15 @@ function RunningLinks({
   folder,
   busy,
   onRestart,
+  live,
+  cloudBusy,
+  cloudError,
+  customDomain,
+  showDomainInput,
+  onCustomDomainChange,
+  onToggleDomainInput,
+  onPublish,
+  onUnpublish,
 }: {
   phase: Extract<Phase, { state: "running" }>;
   name: string;
@@ -254,6 +386,15 @@ function RunningLinks({
   folder: string;
   busy: boolean;
   onRestart: () => void;
+  live: PublishedSiteStatus | null;
+  cloudBusy: boolean;
+  cloudError: string | null;
+  customDomain: string;
+  showDomainInput: boolean;
+  onCustomDomainChange: (value: string) => void;
+  onToggleDomainInput: () => void;
+  onPublish: (port: number) => void;
+  onUnpublish: () => void;
 }) {
   const links = siteLinks({
     name,
@@ -292,6 +433,155 @@ function RunningLinks({
           </div>
         ) : null}
       </div>
+      <CloudSiteSection
+        slug={name}
+        localPort={phase.port}
+        folder={folder}
+        host={host}
+        live={live}
+        busy={cloudBusy}
+        error={cloudError}
+        customDomain={customDomain}
+        showDomainInput={showDomainInput}
+        onCustomDomainChange={onCustomDomainChange}
+        onToggleDomainInput={onToggleDomainInput}
+        onPublish={onPublish}
+        onUnpublish={onUnpublish}
+      />
     </>
+  );
+}
+
+function CloudSiteSection({
+  slug,
+  localPort,
+  folder,
+  host,
+  live,
+  busy,
+  error,
+  customDomain,
+  showDomainInput,
+  onCustomDomainChange,
+  onToggleDomainInput,
+  onPublish,
+  onUnpublish,
+}: {
+  slug: string;
+  localPort: number;
+  folder: string;
+  host: SiteHost;
+  live: PublishedSiteStatus | null;
+  busy: boolean;
+  error: string | null;
+  customDomain: string;
+  showDomainInput: boolean;
+  onCustomDomainChange: (value: string) => void;
+  onToggleDomainInput: () => void;
+  onPublish: (port: number) => void;
+  onUnpublish: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+
+  const copyLiveUrl = async (url: string) => {
+    try {
+      await navigator.clipboard?.writeText(url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Clipboard unavailable in test/non-secure environments.
+    }
+  };
+
+  if (live) {
+    return (
+      <div data-site-cloud className="flex flex-col gap-2 border-t border-stroke pt-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-content/45">
+            Live public link (Incord Cloud)
+          </span>
+          <span
+            data-site-cloud-badge
+            className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${
+              live.connected ? "text-emerald-400" : "text-amber-400"
+            }`}
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${live.connected ? "bg-emerald-400" : "bg-amber-400"}`}
+            />
+            {live.connected ? "Live" : "Reconnecting…"}
+          </span>
+        </div>
+        <div className="flex items-center gap-3">
+          <QrCode text={live.url} size={96} label={`QR code for ${live.url}`} />
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <code data-site-cloud-url className="break-all font-mono text-[12px] text-content">
+              {live.url}
+            </code>
+            {live.customDomain ? (
+              <p className="text-[11px] leading-snug text-content/60">
+                Custom domain: <code className="font-mono text-content/80">https://{live.customDomain}</code> (point CNAME to{" "}
+                <code className="font-mono">sites.incord.ai</code>)
+              </p>
+            ) : null}
+          </div>
+        </div>
+        {live.lastError && !live.connected ? (
+          <p className="text-[11.5px] text-amber-400">{live.lastError}</p>
+        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className={PRIMARY} onClick={() => void host.openLink(live.url, folder)}>
+            Open live link
+          </button>
+          <button type="button" className={BUTTON} onClick={() => void copyLiveUrl(live.url)}>
+            {copied ? "Copied" : "Copy link"}
+          </button>
+          <button type="button" className={BUTTON} disabled={busy} onClick={onUnpublish}>
+            Stop live link
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div data-site-cloud className="flex flex-col gap-2 border-t border-stroke pt-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] font-semibold uppercase tracking-wide text-content/45">
+          Live public link (Incord Cloud)
+        </span>
+        <button
+          type="button"
+          className="text-[11px] text-content/55 underline-offset-2 hover:text-content hover:underline"
+          onClick={onToggleDomainInput}
+        >
+          {showDomainInput ? "Hide custom domain" : "+ Custom domain"}
+        </button>
+      </div>
+      <p className="text-[12px] leading-relaxed text-content/65">
+        Share anywhere at{" "}
+        <code className="rounded bg-black/25 px-1 font-mono text-content/85">https://{slug}.sites.incord.ai</code> through
+        your Incord account.
+      </p>
+      {showDomainInput ? (
+        <input
+          aria-label="Custom domain"
+          placeholder="Optional custom domain (e.g. app.mydomain.com)"
+          value={customDomain}
+          onChange={(event) => onCustomDomainChange(event.target.value)}
+          className="h-7 w-full rounded-md border border-content/15 bg-transparent px-2 text-[12px] text-content outline-none focus:border-content/35"
+        />
+      ) : null}
+      {error ? (
+        <p role="alert" data-site-cloud-error className="text-[11.5px] text-red-400">
+          {error}
+        </p>
+      ) : null}
+      <div>
+        <button type="button" className={PRIMARY} disabled={busy} onClick={() => onPublish(localPort)}>
+          {busy ? "Publishing…" : "Publish live link"}
+        </button>
+      </div>
+    </div>
   );
 }

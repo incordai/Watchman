@@ -37,27 +37,25 @@ type Props = {
 function DesignWindowHeader({
   besideRail,
   compactRail,
-  inList,
   actions,
   onClose,
   onToggleSidebar,
-  setTabSlot,
 }: {
   besideRail: boolean;
   compactRail: boolean;
-  inList: boolean;
   actions: ComponentProps<typeof WorkspaceTitleActions> | null;
   onClose: () => void;
   onToggleSidebar?: () => void;
-  setTabSlot: (el: HTMLDivElement | null) => void;
 }) {
   return (
     <div className="flex h-10 shrink-0 select-none items-center border-b border-stroke" data-tauri-drag-region="deep">
       {IS_MAC && compactRail ? <div className="w-4 shrink-0" /> : null}
       {IS_MAC && !besideRail ? <div className="w-[78px] shrink-0" /> : null}
       {besideRail ? null : <OverlayNav onBack={onClose} onToggleSidebar={onToggleSidebar} />}
-      <div ref={setTabSlot} data-chat-tab-slot className="flex min-w-0 flex-1 items-center self-stretch" />
-      {inList ? null : <WorkspaceTitleActions {...actions} />}
+      <div className="flex min-w-0 flex-1 items-center gap-2 px-3 text-[13px]">
+        <span className="truncate font-medium text-content">Design</span>
+      </div>
+      {actions ? <WorkspaceTitleActions {...actions} /> : null}
       {IS_MAC ? null : <WindowControls />}
     </div>
   );
@@ -73,31 +71,27 @@ export function DesignView({
   onOpenDesignSettings,
   titleActions,
 }: Props) {
-  const [tabSlot, setTabSlot] = useState<HTMLDivElement | null>(null);
   const [pageActions, setPageActions] = useState<ChatPageActions | null>(null);
   const bridgeRef = useRef<ChatPageBridge | null>(null);
   const studio = useDesignStudioController(cwd, bridgeRef);
 
   const actions = titleActions || pageActions ? { ...titleActions, ...pageActions } : null;
-  const inList = besideRail && !compactRail;
 
   return (
     <div role="region" aria-label="Design" data-app-design className="flex min-h-0 min-w-0 flex-1 flex-col text-content">
       <DesignWindowHeader
         besideRail={besideRail}
         compactRail={compactRail}
-        inList={inList}
         actions={actions}
         onClose={onClose}
         onToggleSidebar={onToggleSidebar}
-        setTabSlot={setTabSlot}
       />
 
       <div className="flex min-h-0 min-w-0 flex-1">
-        <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <ChatTopBarSlot.Provider value={tabSlot}>
+        <main className="flex min-w-0 flex-1 flex-col">
+          <ChatTopBarSlot.Provider value={null}>
             <ChatTopBarActions.Provider value={setPageActions}>
-              <ChatListHeaderActions.Provider value={inList ? actions : null}>
+              <ChatListHeaderActions.Provider value={null}>
                 <ChatBrowserBar.Provider value={null}>
                   <ChatBrowserPage.Provider value={null}>
                     <ChatPage

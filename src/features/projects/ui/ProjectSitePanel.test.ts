@@ -8,6 +8,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { saveSiteLink } from "../model/projectSiteLinks";
+import type { SiteCloudClient } from "../model/projectSiteCloud";
 import type { SiteHost } from "../model/projectSiteRun";
 import { ProjectSitePanel } from "./ProjectSitePanel";
 
@@ -51,8 +52,8 @@ const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve
 const button = (label: string) => [...container.querySelectorAll("button")].find((b) => b.textContent === label);
 const panel = () => container.querySelector("[data-project-site]")!;
 
-async function mount(host: SiteHost, folder = "/work/Recipe Box") {
-  act(() => root.render(createElement(ProjectSitePanel, { folder, host })));
+async function mount(host: SiteHost, folder = "/work/Recipe Box", cloud?: SiteCloudClient) {
+  act(() => root.render(createElement(ProjectSitePanel, { folder, host, cloud })));
   await settle();
 }
 
@@ -178,5 +179,76 @@ describe("the link name the owner chooses", () => {
     expect(container.querySelector("[data-link-name-error]")!.textContent).toBe('"shop" is already the link of shop. Choose another name.');
     rename("my project");
     expect(container.querySelector("[data-link-name-error]")!.textContent).toContain("lowercase letters, numbers and hyphens");
+  });
+});
+
+describe("live public link via Incord Cloud", () => {
+  it("publishes a running site with an optional custom domain, opens the live URL, and stops cleanly", async () => {
+    const cloud: SiteCloudClient = {
+      status: vi.fn(async () => null),
+      publish: vi.fn(async ({ folder, slug, localPort, customDomain }) => ({
+        folder,
+        slug,
+        url: `https://${slug}.sites.incord.ai`,
+        customDomain: customDomain ?? null,
+        localPort,
+        connected: true,
+        lastError: null,
+      })),
+      unpublish: vi.fn(async () => {}),
+    };
+    const { host } = fakeHost(LOCAL_AND_NETWORK);
+    await mount(host, "/work/Recipe Box", cloud);
+    act(() => button("Start the site")!.click());
+    await settle();
+
+    expect(container.querySelector("[data-site-cloud]")!.textContent).toContain("https://recipe-box.sites.incord.ai");
+
+    act(() => button("+ Custom domain")!.click());
+    const domainInput = container.querySelector<HTMLInputElement>('input[aria-label="Custom domain"]')!;
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(domainInput, "recipes.ravi.dev");
+      domainInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    act(() => button("Publish live link")!.click());
+    await settle();
+
+    expect(cloud.publish).toHaveBeenCalledWith({
+      folder: "/work/Recipe Box",
+      slug: "recipe-box",
+      localPort: 5173,
+      projectName: "Recipe Box",
+      customDomain: "recipes.ravi.dev",
+    });
+    expect(container.querySelector("[data-site-cloud-badge]")!.textContent).toContain("Live");
+    expect(container.querySelector("[data-site-cloud-url]")!.textContent).toBe("https://recipe-box.sites.incord.ai");
+    expect(container.querySelector("[data-site-cloud]")!.textContent).toContain("https://recipes.ravi.dev");
+
+    act(() => button("Open live link")!.click());
+    expect(host.openLink).toHaveBeenCalledWith("https://recipe-box.sites.incord.ai", "/work/Recipe Box");
+
+    act(() => button("Stop live link")!.click());
+    await settle();
+    expect(cloud.unpublish).toHaveBeenCalledWith("/work/Recipe Box");
+    expect(button("Publish live link")).toBeDefined();
+  });
+
+  it("shows a clear error when Incord Cloud refuses the publish (e.g. slug taken or signed out)", async () => {
+    const cloud: SiteCloudClient = {
+      status: vi.fn(async () => null),
+      publish: vi.fn(async () => {
+        throw new Error('The site name "recipe-box.sites.incord.ai" is already taken. Choose another link name.');
+      }),
+      unpublish: vi.fn(async () => {}),
+    };
+    await mount(fakeHost(LOCAL_AND_NETWORK).host, "/work/Recipe Box", cloud);
+    act(() => button("Start the site")!.click());
+    await settle();
+    act(() => button("Publish live link")!.click());
+    await settle();
+
+    expect(container.querySelector("[data-site-cloud-error]")!.textContent).toContain("already taken");
   });
 });

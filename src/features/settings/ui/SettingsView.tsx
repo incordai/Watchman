@@ -31,6 +31,7 @@ import {
 import type { Session } from "../../sessions/model/session";
 import { useAppearanceSettings } from "./useAppearanceSettings";
 import { SettingsSearch } from "./SettingsSearch";
+import { SettingsHeaderSlot } from "./settingsHeaderSlot";
 import { renderWorkspaceSettingsSection } from "./SettingsWorkspaceSections";
 import { renderIntegrationSettingsSection } from "./SettingsIntegrationSections";
 
@@ -129,11 +130,13 @@ function SettingsHeaderBar({
   besideRail,
   onRestoreAppearanceDefaults,
   onReveal,
+  setHeaderSlot,
 }: {
   section: SettingsSectionId;
   besideRail: boolean;
   onRestoreAppearanceDefaults: () => void;
   onReveal: (section: SettingsSectionId, settingId: string | null) => void;
+  setHeaderSlot: (el: HTMLDivElement | null) => void;
 }) {
   const description = settingsSectionDescription(section);
   return (
@@ -157,6 +160,12 @@ function SettingsHeaderBar({
             <InfoTooltip text={description} />
           </>
         ) : null}
+        <div
+          ref={setHeaderSlot}
+          data-settings-header-slot
+          data-tauri-drag-region="false"
+          className="flex min-w-0 items-center gap-1.5"
+        />
       </div>
       <div
         className="flex shrink-0 items-center gap-1.5 pr-2"
@@ -196,6 +205,7 @@ export function SettingsView(props: Props) {
   const { revealed, onReveal } = useSettingsRevealAndEscape({
     anchor, section, notificationProjectPath, notificationSettingsRequest, onClose, onSelectSection,
   });
+  const [headerSlot, setHeaderSlot] = useState<HTMLDivElement | null>(null);
   const fullBleedPage =
     section === "skills" ? <SkillsPage key={cwd} cwd={cwd} /> :
     section === "guards" ? <GuardsPage /> :
@@ -208,25 +218,28 @@ export function SettingsView(props: Props) {
         besideRail={besideRail}
         onRestoreAppearanceDefaults={appearance.restoreDefaults}
         onReveal={onReveal}
+        setHeaderSlot={setHeaderSlot}
       />
-      {fullBleedPage ?? (
-        <RevealedSetting.Provider value={revealed}>
-          <div ref={lockOverscroll} className="@container/settings min-h-0 flex-1 overflow-y-auto overscroll-none">
-            <div className="mx-auto w-full max-w-5xl px-5 py-6 pb-16 @min-[560px]/settings:px-8 @min-[560px]/settings:py-8">
-              {renderWorkspaceSettingsSection({
-                section, appearance, cwd, recents, sessions, liveSessions,
-                onRemoveWorktree, onCheckWorktreeRemoval, onDeleteWorktreeSessions,
-                onOpenSession, onArchiveSession, onDeleteSession,
-                onRestoreProject, onDeleteProject, onOpenWhatsNew,
-              }) ??
-                renderIntegrationSettingsSection({
-                  section, cwd, recents, notificationProjectPath,
-                  notificationSettingsRequest, onSelectSection,
-                })}
+      <SettingsHeaderSlot.Provider value={headerSlot}>
+        {fullBleedPage ?? (
+          <RevealedSetting.Provider value={revealed}>
+            <div ref={lockOverscroll} className="@container/settings min-h-0 flex-1 overflow-y-auto overscroll-none">
+              <div className="mx-auto w-full max-w-5xl px-5 py-6 pb-16 @min-[560px]/settings:px-8 @min-[560px]/settings:py-8">
+                {renderWorkspaceSettingsSection({
+                  section, appearance, cwd, recents, sessions, liveSessions,
+                  onRemoveWorktree, onCheckWorktreeRemoval, onDeleteWorktreeSessions,
+                  onOpenSession, onArchiveSession, onDeleteSession,
+                  onRestoreProject, onDeleteProject, onOpenWhatsNew,
+                }) ??
+                  renderIntegrationSettingsSection({
+                    section, cwd, recents, notificationProjectPath,
+                    notificationSettingsRequest, onSelectSection,
+                  })}
+              </div>
             </div>
-          </div>
-        </RevealedSetting.Provider>
-      )}
+          </RevealedSetting.Provider>
+        )}
+      </SettingsHeaderSlot.Provider>
       <VoiceHelpBlob pageId={`settings/${section}`} variant="floating" onNavigateSetting={onReveal} />
     </div>
   );

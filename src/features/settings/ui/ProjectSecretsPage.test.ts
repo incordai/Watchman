@@ -33,6 +33,7 @@ vi.mock("../model/projectSecrets", () => ({
 }));
 
 import { ProjectSecretsPage } from "./ProjectSecretsPage";
+import { SettingsHeaderSlot } from "./settingsHeaderSlot";
 
 function setInput(el: HTMLInputElement, value: string) {
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
@@ -43,6 +44,7 @@ function setInput(el: HTMLInputElement, value: string) {
 
 describe("ProjectSecretsPage", () => {
   let container: HTMLDivElement;
+  let headerSlot: HTMLDivElement;
   let root: Root;
 
   beforeEach(() => {
@@ -56,7 +58,10 @@ describe("ProjectSecretsPage", () => {
     secretsMock.removeCalls = [];
     secretsMock.byFolder.set("/work/alpha", [{ name: "STRIPE_KEY", kind: "api_key", file: "", line: 0 }]);
     secretsMock.byFolder.set("/work/beta", [{ name: "DB_PASSWORD", kind: "password", file: "", line: 0 }]);
+    headerSlot = document.createElement("div");
+    headerSlot.dataset.settingsHeaderSlot = "";
     container = document.createElement("div");
+    document.body.appendChild(headerSlot);
     document.body.appendChild(container);
     root = createRoot(container);
   });
@@ -64,6 +69,7 @@ describe("ProjectSecretsPage", () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+    headerSlot.remove();
     vi.unstubAllGlobals();
   });
 
@@ -73,26 +79,39 @@ describe("ProjectSecretsPage", () => {
     }
   }
 
-  it("renders project names as top-bar tabs and switches full-page secrets cleanly", async () => {
+  it("renders a project dropdown in the Settings header bar (no tabs in the page) and switches full-page secrets cleanly", async () => {
     const recents = [
       { path: "/work/alpha", lastOpened: 2 },
       { path: "/work/beta", lastOpened: 1 },
     ];
     await act(async () => {
-      root.render(createElement(ProjectSecretsPage, { recents }));
+      root.render(
+        createElement(
+          SettingsHeaderSlot.Provider,
+          { value: headerSlot },
+          createElement(ProjectSecretsPage, { recents }),
+        ),
+      );
     });
     await flush();
 
-    const tabs = [...container.querySelectorAll<HTMLButtonElement>("[data-secrets-project-tab]")];
-    expect(tabs.map((t) => t.textContent)).toEqual(["alpha", "beta"]);
-    expect(tabs[0]!.getAttribute("aria-selected")).toBe("true");
+    // No tabs inside the page body; dropdown lives in the Settings top header slot!
+    expect(container.querySelector("[role=tablist]")).toBeNull();
+    expect(container.querySelector("[data-secrets-project-picker]")).toBeNull();
+    const picker = headerSlot.querySelector<HTMLButtonElement>("[data-secrets-project-picker]")!;
+    expect(picker).not.toBeNull();
+    expect(picker.textContent).toContain("alpha");
     expect(container.querySelector('[data-secret-row="STRIPE_KEY"]')).not.toBeNull();
     expect(container.querySelector('[data-secret-row="DB_PASSWORD"]')).toBeNull();
 
-    // Switch to beta in top bar
-    await act(async () => tabs[1]!.click());
+    // Open dropdown in header bar and switch to beta
+    await act(async () => picker.click());
     await flush();
-    expect(tabs[1]!.getAttribute("aria-selected")).toBe("true");
+    const betaOption = document.querySelector<HTMLButtonElement>('[data-secrets-project-option="/work/beta"]')!;
+    expect(betaOption).not.toBeNull();
+    await act(async () => betaOption.click());
+    await flush();
+    expect(picker.textContent).toContain("beta");
     expect(container.querySelector('[data-secret-row="DB_PASSWORD"]')).not.toBeNull();
     expect(container.querySelector('[data-secret-row="STRIPE_KEY"]')).toBeNull();
 

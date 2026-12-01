@@ -265,6 +265,28 @@ fn valid_session(app: &AppHandle, base: &str) -> Result<Option<Session>, String>
     Ok(next)
 }
 
+/// Active Incord cloud gateway origin and fresh OAuth access token for internal
+/// Rust callers (such as `project_sites.rs`). Tokens never leave Rust.
+pub(crate) fn active_credentials(
+    app: &AppHandle,
+    requested_base: Option<&str>,
+) -> Result<(String, String), String> {
+    let base = match requested_base.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => gateway_origin(raw)?,
+        None => load()?
+            .map(|s| s.base)
+            .ok_or_else(|| "Sign in to your Incord account first (Settings › Account).".to_string())?,
+    };
+    let session = valid_session(app, &base)?
+        .ok_or_else(|| "Sign in to your Incord account first (Settings › Account).".to_string())?;
+    Ok((session.base, session.access_token))
+}
+
+/// Human-readable error message from a gateway JSON error body.
+pub(crate) fn gateway_reason_from(body: &Value, status: u16) -> String {
+    gateway_reason(body, status)
+}
+
 /* ── Commands ────────────────────────────────────────────────────────────── */
 
 #[derive(Serialize)]

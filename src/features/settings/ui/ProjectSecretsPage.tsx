@@ -3,13 +3,17 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { ENGINE_API, ENGINE_ORIGIN } from "../../../config/engineApi";
+import { Check, ChevronDown } from "../../../shared/ui/icons";
+import { Popover } from "../../../shared/ui/Popover";
 import { loadRecents, type RecentProject } from "../../projects/model/recents";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
 import { DANGER_BUTTON, INPUT, PRIMARY_BUTTON, SECONDARY_BUTTON } from "../../team/ui/parts";
 import type { ProjectSecret } from "../../agent-app/model/agentTools";
 import { projectSecrets, removeProjectSecret, secretDescription, setProjectSecret } from "../model/projectSecrets";
+import { SettingsHeaderSlot } from "./settingsHeaderSlot";
 
 type ProjectOption = { path: string; name: string };
 
@@ -39,11 +43,95 @@ function mergeProjectOptions(
 }
 
 /**
- * Settings › Secrets: project names sit in a horizontal top bar (no stacked boxes), and the selected project's
- * secrets open full-width below with clean Name and Value controls. Values are write-only in the OS credential
- * store (never shown back to agents or the UI). Rendered by `SettingsIntegrationSections.tsx`.
+ * Compact project dropdown portaled into `SettingsHeaderBar` right beside `Settings / Secrets`
+ * (matching the workspace dropdown in the Sessions/Chat top bar).
+ */
+function ProjectSecretsDropdown({
+  projects,
+  activeProject,
+  onSelect,
+}: {
+  projects: readonly ProjectOption[];
+  activeProject: ProjectOption;
+  onSelect: (path: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
+
+  return (
+    <>
+      <span aria-hidden className="shrink-0 text-content/25">
+        /
+      </span>
+      <button
+        ref={anchor}
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`Project: ${activeProject.name}`}
+        data-secrets-project-picker
+        data-tauri-drag-region="false"
+        onClick={() => setOpen((current) => !current)}
+        className="flex h-7 max-w-52 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-[12.5px] font-medium text-content/85 hover:bg-content/5 hover:text-content"
+      >
+        <span className="min-w-0 truncate">{activeProject.name}</span>
+        <ChevronDown className="size-3.5 shrink-0 text-content/50" />
+      </button>
+      {open ? (
+        <Popover
+          anchor={anchor}
+          side="bottom"
+          align="start"
+          gap={4}
+          width={280}
+          role="menu"
+          aria-label="Projects"
+          onDismiss={() => setOpen(false)}
+          className="p-1"
+        >
+          {projects.map((project) => {
+            const active = project.path === activeProject.path;
+            return (
+              <button
+                key={project.path}
+                type="button"
+                role="menuitemradio"
+                aria-checked={active}
+                data-secrets-project-option={project.path}
+                onClick={() => {
+                  onSelect(project.path);
+                  setOpen(false);
+                }}
+                className="flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-content/5"
+              >
+                <span className="grid size-4 shrink-0 place-items-center text-accent">
+                  {active ? <Check className="size-3.5" /> : null}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[12.5px] font-medium text-content/90">
+                    {project.name}
+                  </span>
+                  <span className="block truncate font-mono text-[10.5px] text-content/45">
+                    {project.path}
+                  </span>
+                </span>
+              </button>
+            );
+          })}
+        </Popover>
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * Settings › Secrets: the project picker lives as a dropdown in `SettingsHeaderBar` right beside the page title
+ * (no stacked boxes and no tabs in the page), and the selected project's secrets open full-width below with clean
+ * Name and Value controls. Values are write-only in the OS credential store (never shown back to agents or the UI).
+ * Rendered by `SettingsIntegrationSections.tsx`.
  */
 export function ProjectSecretsPage({ recents }: { recents?: RecentProject[] } = {}) {
+  const headerSlot = useContext(SettingsHeaderSlot);
   const baseProjects = useMemo<ProjectOption[]>(() => {
     const source = recents && recents.length > 0 ? recents : loadRecents();
     return source.map((p) => ({ path: p.path, name: projectBaseName(p.path) }));
@@ -86,7 +174,6 @@ export function ProjectSecretsPage({ recents }: { recents?: RecentProject[] } = 
   );
 
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
-  const tabId = useId();
   const activeProject =
     projects.find((p) => p.path === selectedPath) ?? projects[0] ?? null;
 
@@ -98,46 +185,23 @@ export function ProjectSecretsPage({ recents }: { recents?: RecentProject[] } = 
     );
   }
 
+  const dropdown = (
+    <ProjectSecretsDropdown
+      projects={projects}
+      activeProject={activeProject}
+      onSelect={setSelectedPath}
+    />
+  );
+
   return (
     <div data-project-secrets-page className="flex w-full min-w-0 flex-col gap-5">
-      <div
-        role="tablist"
-        aria-label="Project secrets"
-        data-secrets-project-tabs
-        className="flex flex-wrap items-center gap-1 border-b border-stroke"
-      >
-        {projects.map((project) => {
-          const active = project.path === activeProject.path;
-          return (
-            <button
-              key={project.path}
-              type="button"
-              role="tab"
-              id={`${tabId}-${project.path}`}
-              aria-selected={active}
-              aria-controls={`${tabId}-panel`}
-              data-secrets-project-tab={project.path}
-              title={project.path}
-              onClick={() => setSelectedPath(project.path)}
-              className={`-mb-px border-b-2 px-3 py-2 text-[13px] transition-colors ${
-                active
-                  ? "border-accent font-medium text-content"
-                  : "border-transparent text-content/55 hover:text-content"
-              }`}
-            >
-              {project.name}
-            </button>
-          );
-        })}
-      </div>
+      {headerSlot ? createPortal(dropdown, headerSlot) : (
+        <div data-secrets-fallback-picker className="flex items-center gap-1.5">
+          {dropdown}
+        </div>
+      )}
 
-      <div
-        role="tabpanel"
-        id={`${tabId}-panel`}
-        aria-labelledby={`${tabId}-${activeProject.path}`}
-        data-secrets-project-panel={activeProject.path}
-        className="min-w-0 w-full"
-      >
+      <div data-secrets-project-panel={activeProject.path} className="min-w-0 w-full">
         <ProjectSecretsPanel key={activeProject.path} folder={activeProject.path} />
       </div>
     </div>

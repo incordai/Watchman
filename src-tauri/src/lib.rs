@@ -72,6 +72,7 @@ mod project_logo;
 mod project_places;
 mod project_repo;
 mod project_secrets;
+mod project_sites;
 mod provider_keys;
 mod provider_session_transfer;
 mod lan;
