@@ -476,6 +476,8 @@ macro_rules! app_invoke_handler {
             insi_errors::insi_errors_status,
             insi_errors::insi_errors_ensure,
             insi_errors::insi_errors_report_frontend,
+            inagent_service::inagent_status,
+            inagent_service::inagent_ensure,
             app_log::app_log,
             install_stamp::install_stamp,
             project_logo::save_project_logo,

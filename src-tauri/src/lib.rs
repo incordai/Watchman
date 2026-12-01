@@ -36,6 +36,7 @@ mod harness;
 mod harness_updates;
 mod host_env;
 mod inbox_media;
+mod inagent_service;
 mod insi_errors;
 mod install_stamp;
 mod integration_tokens;
@@ -165,6 +166,7 @@ pub fn run() {
         .manage(agent_email::AgentEmail::new())
         .manage(window_transfer::WindowTransferState::new())
         .manage(insi_errors::InsiErrorsHost::new())
+        .manage(inagent_service::InagentHost::new())
         .setup(app_setup::setup_app)
         .on_menu_event(|app, event| {
             menu::dispatch(app, event.id().as_ref());

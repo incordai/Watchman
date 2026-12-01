@@ -98,3 +98,24 @@ test('incode is a tool built from source, shipped in every bundle config and sta
   }
   assert.match(readFileSync(join(root, 'scripts', 'build-localtest.mjs'), 'utf8'), /'stage-built-tool\.mjs'\), 'incode'\]/)
 })
+
+test('inagent is a tool built from source, shipped in every bundle config and staged by every build', () => {
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+  const inagent = JSON.parse(readFileSync(join(root, 'src-tauri', 'memory-engine.json'), 'utf8')).tools.inagent
+  assert.equal(inagent.binary, 'inagent')
+  assert.equal(inagent.package, 'inagent-template-personal')
+  assert.equal(inagent.source, '../inagent')
+  assert.equal(inagent.marker.text, 'inagent-personal')
+  const confs = Object.fromEntries(
+    ['tauri.engine.conf.json', 'tauri.engine.macos.conf.json', 'tauri.engine.windows.conf.json'].map((name) => [
+      name,
+      JSON.parse(readFileSync(join(root, 'src-tauri', name), 'utf8')).bundle.externalBin,
+    ]),
+  )
+  assert.deepEqual(missingFromBundle(confs, inagent), [])
+  const scripts = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).scripts
+  for (const build of ['build:linux', 'build:fedora', 'build:windows', 'build:macos']) {
+    assert.match(scripts[build], /npm run stage:inagent/, build)
+  }
+  assert.match(readFileSync(join(root, 'scripts', 'build-localtest.mjs'), 'utf8'), /'stage-built-tool\.mjs'\), 'inagent'\]/)
+})

@@ -27,6 +27,8 @@ export type ServiceChecks = {
   webReader: () => Promise<boolean>;
   /** The Incode CLI is installed. */
   incode: () => Promise<boolean>;
+  /** Inagent, the bundled Personal Assistant service, is running or present beside Watchman. */
+  inagent: () => Promise<boolean>;
   /** Insi, the bundled intelligent loop & local error server, is running or present beside Watchman. */
   insi: () => Promise<boolean>;
 };
@@ -46,7 +48,7 @@ export const SERVICES: readonly Service[] = [
   { id: "inmem", name: "Inmem", tagline: "Agent memory", check: "engine", whenDown: "the memory engine is not answering" },
   { id: "incode", name: "Incode", tagline: "Coding harness", check: "incode", whenDown: "Incode is not installed" },
   { id: "inbrowse", name: "Inbrowse", tagline: "Headless browser", check: "webReader", whenDown: "Inbrowse is not on this machine" },
-  { id: "inagent", name: "Inagent", tagline: "Agent harness" },
+  { id: "inagent", name: "Inagent", tagline: "Agent harness", check: "inagent", whenDown: "Inagent is not on this machine" },
   { id: "insi", name: "Insi", tagline: "Intelligent loop", check: "insi", whenDown: "Insi is not on this machine" },
   { id: "inveda", name: "Inveda", tagline: "One-call facts" },
   { id: "inlang", name: "Inlang", tagline: "No-code UI" },
@@ -62,6 +64,10 @@ export const LIVE_CHECKS: ServiceChecks = {
   incode: async () => {
     await probeHarnessAvailability();
     return isHarnessAvailable("incode");
+  },
+  inagent: async () => {
+    const status = await invoke<{ running: boolean; inagentFound: boolean }>("inagent_status");
+    return Boolean(status?.running || status?.inagentFound);
   },
   insi: async () => {
     const status = await invoke<{ running: boolean; insiFound: boolean }>("insi_errors_status");

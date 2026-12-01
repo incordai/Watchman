@@ -199,6 +199,9 @@ fn on_exit(handle: &tauri::AppHandle) {
     if let Some(errors) = handle.try_state::<crate::insi_errors::InsiErrorsHost>() {
         errors.stop();
     }
+    if let Some(inagent) = handle.try_state::<crate::inagent_service::InagentHost>() {
+        inagent.stop();
+    }
     reap_harness_children(handle);
     crate::runtime::stop(handle);
 }

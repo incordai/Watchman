@@ -22,6 +22,7 @@ const checks: ServiceChecks = {
   engine: async () => true,
   webReader: async () => false,
   incode: async () => true,
+  inagent: async () => true,
   insi: async () => true,
 };
 
@@ -102,7 +103,7 @@ describe("ServicesPage", () => {
     expect(hub.textContent).toBe(big.textContent);
     const count = (name: string) => container.querySelector(`[data-services-group="${name}"] h3 [data-group-count]`)?.textContent;
     expect(count("software")).toBe("2 · 1 installed");
-    expect(count("services")).toBe("8 · 3 active");
+    expect(count("services")).toBe("8 · 4 active");
     expect(count("providers")).toBe("4 · 2 installed");
   });
 
@@ -195,7 +196,7 @@ describe("ServicesPage", () => {
   it("flows data (dashes and packets, out and back) only along a connected service's or an installed program's connector", async () => {
     await render();
     const path = (name: string) => container.querySelector<SVGPathElement>(`svg path[data-service-link="${name}"]`)!;
-    for (const name of ["Inmem", "Incode", "Insi", "Claude Code", "Antigravity", "Git"]) {
+    for (const name of ["Inmem", "Incode", "Inagent", "Insi", "Claude Code", "Antigravity", "Git"]) {
       expect(path(name).dataset.flowing, name).toBe("true");
       const dashes = tags(path(name), "animate").find((a) => a.getAttribute("attributeName") === "stroke-dashoffset");
       expect(dashes, `dashes on ${name}`).toBeDefined();
@@ -208,9 +209,9 @@ describe("ServicesPage", () => {
     }
     // Two packets for each live connector, each travelling its path, one out and one back; none for the others.
     const packets = [...container.querySelectorAll("svg circle[data-service-packet]")];
-    expect(packets).toHaveLength(12);
-    expect(packets.filter((p) => p.getAttribute("data-service-packet") === "out")).toHaveLength(6);
-    expect(packets.filter((p) => p.getAttribute("data-service-packet") === "back")).toHaveLength(6);
+    expect(packets).toHaveLength(14);
+    expect(packets.filter((p) => p.getAttribute("data-service-packet") === "out")).toHaveLength(7);
+    expect(packets.filter((p) => p.getAttribute("data-service-packet") === "back")).toHaveLength(7);
     for (const packet of packets) {
       const target = tags(packet, "mpath")[0]?.getAttribute("href")?.slice(1);
       const home = [...container.querySelectorAll("svg path[data-flowing]")].find((p) => p.id === target);
@@ -234,7 +235,7 @@ describe("ServicesPage", () => {
     for (const name of ["animate", "animateMotion", "animateTransform", "mpath"]) expect(tags(container, name), name).toHaveLength(0);
     expect(container.querySelectorAll("circle[data-service-packet]")).toHaveLength(0);
     expect(container.querySelectorAll("svg path[data-service-link]")).toHaveLength(smalls().length);
-    expect(container.querySelectorAll("svg path[data-flowing]")).toHaveLength(6);
+    expect(container.querySelectorAll("svg path[data-flowing]")).toHaveLength(7);
   });
 
   // Fails if an answer that is not a list (a stubbed `invoke` in the settings window's own test, no program to ask) is mapped
@@ -251,11 +252,13 @@ describe("ServicesPage", () => {
     const by = (name: string) => container.querySelector<HTMLElement>(`[data-service="${name}"]`)!;
     expect(by("Inmem").dataset.connected).toBe("true");
     expect(by("Inmem").querySelector("[data-folder-state]")?.textContent).toBe("Connected");
+    expect(by("Inagent").dataset.connected).toBe("true");
+    expect(by("Inagent").querySelector("[data-folder-state]")?.textContent).toBe("Connected");
     expect(by("Insi").dataset.connected).toBe("true");
     expect(by("Insi").querySelector("[data-folder-state]")?.textContent).toBe("Connected");
     expect(by("Inbrowse").dataset.connected).toBe("false");
     expect(by("Inbrowse").querySelector("[data-folder-state]")?.textContent).toBe("Not connected");
-    expect(container.querySelector('[data-services-group="services"] [data-group-count]')?.textContent).toBe("8 · 3 active");
+    expect(container.querySelector('[data-services-group="services"] [data-group-count]')?.textContent).toBe("8 · 4 active");
   });
 
   it("says on each program's folder whether it is installed and its version, and in full in its tooltip", async () => {

@@ -12,7 +12,7 @@ const checks = (over: Partial<Record<keyof ServiceChecks, boolean | "throws">>):
     if (v === "throws") throw new Error("down");
     return v;
   };
-  return { engine: one("engine"), webReader: one("webReader"), incode: one("incode"), insi: one("insi") };
+  return { engine: one("engine"), webReader: one("webReader"), incode: one("incode"), inagent: one("inagent"), insi: one("insi") };
 };
 
 describe("Settings › Services", () => {
@@ -31,23 +31,25 @@ describe("Settings › Services", () => {
   });
 
   it("says connected only where Watchman's own check says so", async () => {
-    const states = await checkServices(checks({ engine: true, webReader: false, incode: true, insi: true }));
+    const states = await checkServices(checks({ engine: true, webReader: false, incode: true, inagent: true, insi: true }));
     expect(states.inmem.connected).toBe(true);
     expect(states.incode.connected).toBe(true);
+    expect(states.inagent.connected).toBe(true);
     expect(states.insi.connected).toBe(true);
     expect(states.inbrowse.connected).toBe(false);
     expect(states.inbrowse.note).toMatch(/not connected/i);
   });
 
   it("counts a check that fails as not connected, never as connected", async () => {
-    const states = await checkServices(checks({ engine: "throws", insi: "throws" }));
+    const states = await checkServices(checks({ engine: "throws", inagent: "throws", insi: "throws" }));
     expect(states.inmem.connected).toBe(false);
+    expect(states.inagent.connected).toBe(false);
     expect(states.insi.connected).toBe(false);
   });
 
   it("never claims a service Watchman has no connection for yet", async () => {
-    const states = await checkServices(checks({ engine: true, webReader: true, incode: true, insi: true }));
-    for (const id of ["inagent", "inveda", "inlang", "manthan"] as const) {
+    const states = await checkServices(checks({ engine: true, webReader: true, incode: true, inagent: true, insi: true }));
+    for (const id of ["inveda", "inlang", "manthan"] as const) {
       expect(states[id].connected).toBe(false);
       expect(states[id].note).toMatch(/not in watchman yet/i);
     }

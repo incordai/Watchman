@@ -274,6 +274,19 @@
       "fingerprint_files": ["Cargo.toml", "Cargo.lock"],
       "marker": { "name": "incode help line", "text": "autonomous coding harness" }
     },
+    "inagent": {
+      "note": "Inagent (Personal Assistant service, templates/personal) ships beside Watchman so the Assistant service runs locally on 127.0.0.1:9186 and connects to Inmem.",
+      "binary": "inagent",
+      "package": "inagent-template-personal",
+      "source": "../inagent",
+      "source_env": "INAGENT_SRC",
+      "prebuilt_env": "INAGENT_BIN",
+      "force_env": "FORCE_INAGENT_BUILD",
+      "out_dir": "src-tauri/binaries",
+      "fingerprint_dirs": ["crates", "templates/personal"],
+      "fingerprint_files": ["Cargo.toml", "Cargo.lock"],
+      "marker": { "name": "Inagent personal service", "text": "inagent-personal" }
+    },
     "inbrowse": {
       "releases_url": "https://api.github.com/repos/incordai/Inbrowse/releases?per_page=100",
       "checksums_file": "SHA256SUMS",
