@@ -60,6 +60,8 @@ export type ChatThread = {
   createdAt: number;
   updatedAt: number;
   messages: ChatMessage[];
+  /** Local calendar date (`YYYY-MM-DD`) when auto-created as a daily personal assistant chat. */
+  dailyDate?: string;
 };
 
 /**
@@ -213,6 +215,7 @@ export function startChat(
   firstMessage: string,
   now = Date.now(),
   idPrefix = CHAT_ID_PREFIX,
+  dailyDate?: string,
 ): [ChatState, ChatThread] {
   const chat: ChatThread = {
     id: newChatId(idPrefix),
@@ -221,6 +224,7 @@ export function startChat(
     createdAt: now,
     updatedAt: now,
     messages: [],
+    ...(dailyDate ? { dailyDate } : {}),
   };
   const chats = [chat, ...state.chats].slice(0, MAX_LOCAL_CHATS);
   return [{ ...state, chats }, chat];

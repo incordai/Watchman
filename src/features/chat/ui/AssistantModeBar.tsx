@@ -3,20 +3,22 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bell,
   Pause,
   RefreshCw,
   Shield,
   SlidersHorizontal,
+  Sparkles,
   X,
 } from "../../../shared/ui/icons";
 import type { AiDnaExemplar, DnaApiError } from "../../dna/model/dnaEngine";
 import {
   ASSISTANT_CHANNELS,
+  assistantFocusLabel,
   buildAssistantSystemContext,
-  CHAT_ASSISTANT_MODES,
+  classifyAssistantTurn,
   DEFAULT_ASSISTANT_SETTINGS,
   fetchAssistantSettings,
   fetchWatcherAlerts,
@@ -29,12 +31,14 @@ import {
   type DnaContextSummary,
   type WatchAlert,
 } from "../model/assistantModes";
+import { classifyTurnLocally, triggerWatchCollect } from "../model/inagentClient";
 
 /*
- * Personal Assistant Orchestrator top bar, collapsible Guard & Persona Controls drawer,
- * and dismissible Proactive Alerts strip (Doc 22 Phase 5).
+ * Autonomous Personal Assistant top bar, collapsible Guard & Persona Controls drawer,
+ * and dismissible Proactive Alerts strip.
  *
- * Strictly mounted for personal Chat windows (`scope.chatWindow === true`).
+ * Strictly mounted for standalone personal Chat windows (never Design Studio or
+ * agent/company spaces). Modes are auto-routed per turn — no manual mode selector.
  */
 
 const CHANNEL_LABELS: Record<AssistantChannel, string> = {
@@ -53,23 +57,31 @@ const WATCHER_ITEMS: readonly { key: "markets" | "plans_weather"; label: string 
 ];
 
 export interface AssistantModeBarProps {
-  mode: ChatAssistantMode;
-  onModeChange: (mode: ChatAssistantMode) => void;
+  mode?: ChatAssistantMode;
+  /** Detected focus from automatic turn classification (e.g. "learning", "communication", "companion"). */
+  activeFocus?: string | null;
+  /** Optional backwards-compatible callback; manual mode switching is disabled in favor of auto-routing. */
+  onModeChange?: (mode: ChatAssistantMode) => void;
   /** Notified whenever settings are loaded from Inmem or saved by the user. */
   onSettingsChange?: (settings: AssistantSettings) => void;
+  /** Called after "Sync Watch & DNA" completes so the chat feed reloads. */
+  onSyncComplete?: () => void;
   /** Optional initial settings (primarily for controlled tests or pre-seeded state). */
   initialSettings?: AssistantSettings;
 }
 
 /**
- * Manages personal chat assistant mode, live scoped User DNA + AI DNA context,
+ * Manages autonomous personal chat auto-routing, live scoped User DNA + AI DNA context,
  * and compiled system instructions. Completely inert when `enabled === false`.
  */
 export function usePersonalAssistant(enabled: boolean) {
-  const [mode, setMode] = useState<ChatAssistantMode>("plain");
+  const [mode, setMode] = useState<ChatAssistantMode>("assistant");
+  const [focus, setFocus] = useState<string>("general");
+  const [connector, setConnector] = useState<string | null>(null);
   const [settings, setSettings] = useState<AssistantSettings>(DEFAULT_ASSISTANT_SETTINGS);
   const [dnaSummary, setDnaSummary] = useState<DnaContextSummary | null>(null);
   const [aiExemplars, setAiExemplars] = useState<AiDnaExemplar[]>([]);
+  const classifySeq = useRef(0);
 
   useEffect(() => {
     if (!enabled || mode === "plain") return;
@@ -88,7 +100,33 @@ export function usePersonalAssistant(enabled: boolean) {
     [enabled, mode, settings, dnaSummary, aiExemplars],
   );
 
-  return { mode, setMode, settings, setSettings, systemContext };
+  /**
+   * Classifies a user turn synchronously (deterministic local mirror) so the outgoing
+   * turn immediately receives the right scoped system context, then asynchronously
+   * refines with Inagent `/v1/personal/classify`.
+   */
+  const classifyMessage = useCallback(
+    (prompt: string, channel?: string): string => {
+      if (!enabled) return "";
+      const local = classifyTurnLocally(prompt, channel);
+      setMode(local.mode);
+      setFocus(local.focus);
+      setConnector(local.connector ?? null);
+
+      const seq = ++classifySeq.current;
+      void classifyAssistantTurn(prompt, channel).then((remote) => {
+        if (classifySeq.current !== seq) return;
+        setMode(remote.mode);
+        setFocus(remote.focus);
+        setConnector(remote.connector ?? null);
+      });
+
+      return buildAssistantSystemContext(local.mode, settings, dnaSummary, aiExemplars);
+    },
+    [enabled, settings, dnaSummary, aiExemplars],
+  );
+
+  return { mode, setMode, focus, connector, settings, setSettings, systemContext, classifyMessage };
 }
 
 function mergeAlerts(incoming: readonly WatchAlert[], existing: readonly WatchAlert[]): WatchAlert[] {
@@ -408,16 +446,18 @@ function AssistantSettingsDrawer({
 }
 
 /**
- * Compact top bar for the personal Chat window:
- * - Segmented mode switcher (`Plain | Assistant | Guide | Friend`)
+ * Compact top bar for the standalone personal Chat window:
+ * - Autonomous Assistant status pill (`Autonomous · Auto-routing`) + active focus badge
+ * - "Sync Watch & DNA" button calling Inagent `/v1/personal/collect/run` + feed refresh
  * - Kill Switch pill badge when `kill_all` is ON
  * - Proactive Alerts pill + dismissible alert strip with "Check Now"
- * - Collapsible inline Assistant Controls & Kill Switches drawer
+ * - Collapsible inline Guard Controls drawer
  */
 export function AssistantModeBar({
-  mode,
-  onModeChange,
+  mode = "assistant",
+  activeFocus,
   onSettingsChange,
+  onSyncComplete,
   initialSettings,
 }: AssistantModeBarProps) {
   const [settings, setSettings] = useState<AssistantSettings>(
@@ -432,6 +472,8 @@ export function AssistantModeBar({
   const [alertsError, setAlertsError] = useState<DnaApiError | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<DnaApiError | null>(null);
+  const [syncingWatch, setSyncingWatch] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<string | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -451,6 +493,11 @@ export function AssistantModeBar({
   const visibleAlerts = useMemo(
     () => alerts.filter((a) => !dismissedIds.includes(a.id)),
     [alerts, dismissedIds],
+  );
+
+  const focusBadge = useMemo(
+    () => assistantFocusLabel(mode, activeFocus),
+    [mode, activeFocus],
   );
 
   const persistSettings = useCallback(
@@ -514,6 +561,25 @@ export function AssistantModeBar({
     [persistSettings, settings],
   );
 
+  const handleSyncWatchAndDna = useCallback(async () => {
+    setSyncingWatch(true);
+    setSyncStatus(null);
+    const res = await triggerWatchCollect({ source: "watchman_chat" });
+    setSyncingWatch(false);
+    if (res.ok) {
+      const created = res.data.cards_created;
+      setSyncStatus(
+        created > 0
+          ? `Synced (${created} new)`
+          : "Synced",
+      );
+      onSyncComplete?.();
+    } else {
+      setSyncStatus(res.offline ? "Inagent offline" : "Sync failed");
+      onSyncComplete?.();
+    }
+  }, [onSyncComplete]);
+
   const handleCheckNow = useCallback(async () => {
     setCheckingAlerts(true);
     setAlertsError(null);
@@ -543,32 +609,40 @@ export function AssistantModeBar({
   return (
     <div data-assistant-mode-bar className="shrink-0 border-b border-stroke bg-content/[0.02]">
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5">
-        <div
-          role="radiogroup"
-          aria-label="Personal assistant mode"
-          className="inline-flex items-center rounded-lg border border-stroke bg-content/5 p-0.5"
-        >
-          {CHAT_ASSISTANT_MODES.map((item) => {
-            const active = mode === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                title={item.description}
-                data-assistant-mode={item.id}
-                onClick={() => onModeChange(item.id)}
-                className={`rounded-md px-2.5 py-1 text-[11.5px] transition-colors ${
-                  active
-                    ? "bg-accent font-medium text-white"
-                    : "text-content/65 hover:bg-content/5 hover:text-content"
-                }`}
-              >
-                {item.label}
-              </button>
-            );
-          })}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div
+            data-assistant-autonomous-pill
+            className="inline-flex items-center gap-1.5 rounded-full border border-accent/30 bg-accent/10 px-2.5 py-0.5 text-[11.5px] font-medium text-accent"
+          >
+            <Sparkles className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <span>Autonomous · Auto-routing</span>
+          </div>
+
+          {focusBadge ? (
+            <span
+              data-assistant-focus-badge
+              className="inline-flex items-center rounded-full border border-stroke bg-content/5 px-2 py-0.5 text-[11px] font-medium text-content/75"
+            >
+              {focusBadge}
+            </span>
+          ) : null}
+
+          <button
+            type="button"
+            data-assistant-sync-button
+            disabled={syncingWatch}
+            onClick={() => void handleSyncWatchAndDna()}
+            className="inline-flex items-center gap-1 rounded-md border border-stroke bg-content/5 px-2 py-0.5 text-[11px] font-medium text-content/75 transition-colors hover:bg-content/10 hover:text-content disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3 w-3 ${syncingWatch ? "animate-spin" : ""}`} aria-hidden="true" />
+            <span>{syncingWatch ? "Syncing…" : "Sync Watch & DNA"}</span>
+          </button>
+
+          {syncStatus ? (
+            <span data-assistant-sync-status className="text-[11px] text-content/55">
+              {syncStatus}
+            </span>
+          ) : null}
         </div>
 
         <div className="flex items-center gap-1.5">

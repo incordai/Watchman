@@ -317,12 +317,13 @@ describe("Full still runs the whole flow", () => {
     expect(calls.ensureRepo).toContainEqual({ cwd: "/work/app", baseline: true });
   });
 
-  it("checks the project baseline commit BEFORE adding an agent and refuses to open a proposal if blocked", async () => {
+  it("checks the project baseline commit BEFORE adding workers and guides a writable agent to resolve any issue instead of hard-blocking", async () => {
     calls.propose.length = 0;
     calls.ensureRepo.length = 0;
+    calls.turns.length = 0;
     calls.ensureRepoResult = {
       state: "failed",
-      message: "The commit of repo was not made: uncommitted owner files waiting on adoption card.",
+      message: "The commit of repo was not made: .DS_Store is outside the project layout.",
     };
     try {
       const session = inProject();
@@ -333,9 +334,12 @@ describe("Full still runs the whole flow", () => {
       await settle();
       expect(calls.ensureRepo).toEqual([{ cwd: "/work/app", baseline: true }]);
       expect(calls.propose).toEqual([]);
-      const card = sessionsRef.current[0]!.blocks.find((b) => b.orchestration)?.orchestration;
-      expect(card?.status).toBe("invalid");
-      expect(card?.error).toContain("uncommitted owner files");
+      expect(calls.turns).toHaveLength(1);
+      expect(calls.turns[0]).toContain("Repository Setup Guidance");
+      expect(calls.turns[0]).toContain(".DS_Store is outside the project layout");
+      expect(calls.turns[0]).toContain("add a dark mode");
+      const invalidCard = sessionsRef.current[0]!.blocks.find((b) => b.orchestration?.status === "invalid");
+      expect(invalidCard).toBeUndefined();
     } finally {
       calls.ensureRepoResult = { state: "ready" };
     }

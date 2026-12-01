@@ -16,6 +16,7 @@ mod autostart;
 mod azure_devops;
 mod background_work;
 mod browser;
+mod calendar;
 mod chat_background;
 mod chat_workspace;
 mod checkpoint;

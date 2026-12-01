@@ -52,6 +52,8 @@ export type ChatPageProps = {
   onTurnSettled?: () => void;
   /** Imperative bridge allowing host views (such as DesignView) to open/create threads and update draft text. */
   bridgeRef?: MutableRefObject<ChatPageBridge | null>;
+  /** Explicitly disables the Personal Assistant bar, daily auto-rollover, and activity cards (e.g. Design Studio). */
+  disablePersonalAssistant?: boolean;
 };
 
 export function withExtraSystemContext(scope: ChatScope, extraSystemContext?: string): ChatScope {

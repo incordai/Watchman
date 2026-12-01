@@ -83,11 +83,33 @@ async function tryAdoptOrResumePausedRun(
   }
 }
 
+function buildGuidedRepoFixPrompt(originalPrompt: string, repoIssue: string): string {
+  return [
+    "## Repository Setup Guidance (resolve first, then continue the owner's task)",
+    "Watchman tried to create a baseline git commit before launching orchestration workers, and hit this issue:",
+    repoIssue,
+    "",
+    "Do NOT stop or ask the owner to run git commands manually. Fix this directly first:",
+    "1. Run `git status` and inspect the exact files or gate issue named above.",
+    "2. Remove or exclude junk/unwanted files (such as `.DS_Store` or temp files), move misplaced files into an allowed layout folder (or update `.incord/layout.toml` via `inmem layout ask` if they belong at root), or fix any flagged secret/finding.",
+    "3. Commit the clean baseline so `git status` is clean.",
+    "4. Immediately continue with the owner's request below.",
+    "",
+    "## Owner Request",
+    originalPrompt,
+  ].join("\n");
+}
+
 async function openEnginePlanForTurn(
   ctx: LiveTurnExecutionContext,
   state: TurnRunState,
   prompt: string,
-): Promise<{ kind: "planned"; prompt: string } | { kind: "interactive_setup" } | null> {
+): Promise<
+  | { kind: "planned"; prompt: string }
+  | { kind: "interactive_setup" }
+  | { kind: "guided_repo_fix"; prompt: string }
+  | null
+> {
   const { v, input, gen } = ctx;
   if (!v.stage) {
     const kind = await folderKind(state.workCwd);
@@ -105,8 +127,9 @@ async function openEnginePlanForTurn(
   await requireEnginePlanning(v.current.cwd);
   if (input.turnGen.current.get(v.sessionId) !== gen || !state.proposalDraft) return null;
   // CHECK PROJECT COMMIT BEFORE ADDING ANY ORCHESTRATOR AGENT (the owner, 2026-12-01):
-  // Ensure the repository has its initial/baseline commit BEFORE launching the read-only lead or proposing workers,
-  // so an imported/uncommitted project never enters orchestration and stalls on "workspace is read-only".
+  // Ensure the repository has its initial/baseline commit BEFORE launching the read-only lead or proposing workers.
+  // If the baseline commit cannot complete automatically, NEVER hard-block the turn: switch to a writable turn
+  // and guide the agent with the exact steps to clean/fix/commit first, then proceed with the owner's request.
   const repoOutcome = await ensureOnce(state.workCwd, undefined, true, (waitingMessage) => {
     input.enqueueHarnessEvent(v.sessionId, { type: "status", text: waitingMessage });
     input.flushHarnessEvents();
@@ -114,7 +137,16 @@ async function openEnginePlanForTurn(
   if (input.turnGen.current.get(v.sessionId) !== gen || !state.proposalDraft) return null;
   const repoBlocker = repositoryBlocker(repoOutcome);
   if (repoBlocker) {
-    throw new Error(repoBlocker);
+    dropDraftProposalCard(ctx, state);
+    input.enqueueHarnessEvent(v.sessionId, {
+      type: "status",
+      text: "Baseline commit needs cleanup before starting workers — guiding the agent to fix and commit it first.",
+    });
+    input.flushHarnessEvents();
+    return {
+      kind: "guided_repo_fix",
+      prompt: buildGuidedRepoFixPrompt(prompt, repoBlocker),
+    };
   }
   const opened = await openEngineProposal(state.proposalDraft, prompt);
   if (input.turnGen.current.get(v.sessionId) !== gen) return null;
@@ -200,6 +232,9 @@ export async function preparePromptAndPlanMemory(
     if (enginePlan === null) return null;
     if (enginePlan.kind === "interactive_setup") {
       return { prepared, prompt, turnPrompt: prompt, planTurn: false };
+    }
+    if (enginePlan.kind === "guided_repo_fix") {
+      return { prepared, prompt, turnPrompt: enginePlan.prompt, planTurn: false };
     }
     const researchNote = v.options?.orchestrationResearch
       ? researchMoreNote(v.options.orchestrationResearch)

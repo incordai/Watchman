@@ -19,6 +19,7 @@ import { TeamSettingsPage } from "../../team/ui/TeamSettingsPage";
 import { AccountPage } from "../../account/ui/AccountPage";
 import { CompaniesPage } from "../../spaces/ui/CompaniesPage";
 import { ConnectorsPage } from "../../spaces/ui/ConnectorsPage";
+import { ConnectorAssistantPermissions } from "./ConnectorAssistantPermissions";
 import { ResearchSettingsPage } from "./ResearchSettings";
 import { LocalModelsSettings } from "./LocalModelsSettings";
 import { isSettingsSectionShown, type SettingsSectionId } from "../model/settings";
@@ -69,7 +70,12 @@ function renderAccountAndTeamSection(props: IntegrationSectionProps): ReactNode 
     case "account":
       return <AccountPage />;
     case "connectors":
-      return <ConnectorsPage />;
+      return (
+        <div className="space-y-6">
+          <ConnectorAssistantPermissions />
+          <ConnectorsPage />
+        </div>
+      );
     case "companies":
       return (
         <CompaniesPage

@@ -29,9 +29,14 @@ vi.mock("@tauri-apps/api/webviewWindow", () => ({ getCurrentWebviewWindow: noWin
 vi.mock("@tauri-apps/api/webview", () => ({ getCurrentWebview: noWindow }));
 
 const { ChatView } = await import("./ChatView");
+const { ChatPage } = await import("./ChatPage");
+const { DESIGN_WINDOW_SCOPE } = await import("../model/chatScope");
 const { chatStore } = await import("../model/chatStore");
 const { CHAT_STREAM } = await import("../model/chatStream");
+const { dailyChatTitle, localDateKey } = await import("../model/dailyRollover");
 const { invoke } = await import("@tauri-apps/api/core");
+
+const todayTitle = () => dailyChatTitle(localDateKey());
 
 const chat = (id: string, workspaceId: string, title: string, updatedAt: number) => ({
   id,
@@ -97,12 +102,14 @@ const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)))
 
 describe("the chat page in its window", () => {
   // The owner, 2026-10-28: chats as tabs on the top bar, with + and search.
-  it("puts its tabs in the top bar, starting on the new chat", async () => {
+  // Daily auto-rollover automatically creates and selects today's fresh Personal Assistant chat.
+  it("puts its tabs in the top bar, starting on today's auto-rolled daily assistant chat", async () => {
     act(() => root.render(createElement(ChatView, { besideRail: true, onClose: () => {} })));
     await settle();
     const slot = host.querySelector("[data-chat-tab-slot]")!;
     expect(slot.querySelector('[role="tablist"]')).not.toBeNull();
-    expect([...slot.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(["New chat"]);
+    expect([...slot.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual([todayTitle()]);
+    expect(host.querySelector("[data-assistant-mode-bar]")).not.toBeNull();
   });
 
   // The owner, 2026-10-28: the list's line runs up through the top bar, with
@@ -198,13 +205,15 @@ describe("the chat page in its window", () => {
     expect(document.activeElement?.tagName).toBe("INPUT");
   });
 
-  // The owner, 2026-10-28: "by default open the last chat, not new chat".
-  it("opens the most recent chat of the shown workspace by default", async () => {
+  // Daily auto-rollover creates a fresh dated chat on a new day so days never mix,
+  // while older chats remain accessible in the sidebar.
+  it("rolls over to today's fresh daily assistant chat when only earlier days exist", async () => {
     seedChats();
     act(() => root.render(createElement(ChatView, { besideRail: true, onClose: () => {} })));
     await settle();
-    expect(tabTitles()).toEqual(["Latest plan"]);
-    expect(shownTab()).toBe("Latest plan");
+    expect(tabTitles()).toEqual([todayTitle()]);
+    expect(shownTab()).toBe(todayTitle());
+    expect(listed().join()).toContain("Latest plan");
   });
 
   // THE EXPLANATION CARD ON THE CHAT PAGE (the owner, 2026-11-17: the same card in a project's chats and on the
@@ -213,7 +222,9 @@ describe("the chat page in its window", () => {
   it("shows a reply's explanation as the card, from the chat's history, and asks about a scene", async () => {
     seedChats();
     const stored = JSON.parse(localStorage.getItem(chatStore().key)!);
-    stored.chats.find((c: { id: string }) => c.id === "last").messages = [
+    const lastChat = stored.chats.find((c: { id: string }) => c.id === "last");
+    lastChat.dailyDate = localDateKey();
+    lastChat.messages = [
       { id: "u1", role: "user", text: "How does memory work?", at: 1 },
       { id: "a1", role: "assistant", text: "That is the short of it.", at: 2, explains: [{ id: "call-1", sentences: ["The engine keeps notes.", "Agents read them first."], title: "Memory" }] },
     ];
@@ -262,14 +273,14 @@ describe("the chat page in its window", () => {
     )!;
     act(() => team.click());
     await settle();
-    expect(tabTitles()).toEqual(["Latest plan", "Team"]);
+    expect(tabTitles()).toEqual([todayTitle(), "Team"]);
     expect(shownTab()).toBe("Team");
     expect(host.querySelector('section[aria-label="Conversation with your team"]')).not.toBeNull();
 
     act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Close Team"]')!.click());
     await settle();
-    expect(tabTitles()).toEqual(["Latest plan"]);
-    expect(shownTab()).toBe("Latest plan");
+    expect(tabTitles()).toEqual([todayTitle()]);
+    expect(shownTab()).toBe(todayTitle());
     expect(host.querySelector('section[aria-label="Conversation with your team"]')).toBeNull();
   });
 
@@ -299,6 +310,10 @@ describe("the chat page in its window", () => {
 
   it("drops a chat another device deleted: from the list, its tab, and the page", async () => {
     seedChats();
+    const stored = JSON.parse(localStorage.getItem(chatStore().key)!);
+    stored.chats.find((c: { id: string }) => c.id === "last").dailyDate = localDateKey();
+    localStorage.setItem(chatStore().key, JSON.stringify(stored));
+    chatStore().reset();
     act(() => root.render(createElement(ChatView, { besideRail: true, onClose: () => {} })));
     await settle();
     expect(listed().join()).toContain("Latest plan");
@@ -334,5 +349,62 @@ describe("the chat page in its window", () => {
     const orb = box.querySelector<HTMLElement>('[data-voice-help-blob="composer"][data-voice-help-page="chat"]');
     expect(orb).not.toBeNull();
     expect(orb?.classList.contains("vh-orb-composer")).toBe(true);
+  });
+
+  it("never renders AssistantModeBar, AssistantActivityCards, or daily rollover for Design Studio or embedded ChatPage", async () => {
+    const fetchSpy = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          date: localDateKey(),
+          cards: [
+            {
+              id: "c1",
+              kind: "receipt",
+              connector: "whatsapp",
+              status: "sent",
+              title: "Replied on WhatsApp",
+              body: "Hello",
+            },
+          ],
+          earned_autonomy: [],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchSpy);
+
+    // 1. Design Studio scope
+    chatStore(DESIGN_WINDOW_SCOPE.storeKey).reset();
+    act(() => root.render(createElement(ChatPage, { scope: DESIGN_WINDOW_SCOPE })));
+    await settle();
+    expect(host.querySelector("[data-assistant-mode-bar]")).toBeNull();
+    expect(host.querySelector("[data-assistant-activity-cards]")).toBeNull();
+    expect(chatStore(DESIGN_WINDOW_SCOPE.storeKey).load().chats).toEqual([]);
+
+    // 2. Explicit disablePersonalAssistant prop
+    chatStore().reset();
+    localStorage.clear();
+    act(() => root.render(createElement(ChatPage, { disablePersonalAssistant: true })));
+    await settle();
+    expect(host.querySelector("[data-assistant-mode-bar]")).toBeNull();
+    expect(host.querySelector("[data-assistant-activity-cards]")).toBeNull();
+    expect(chatStore().load().chats).toEqual([]);
+
+    // 3. Embedded with aboveTranscript + renderComposer (DesignView pattern)
+    chatStore().reset();
+    localStorage.clear();
+    act(() =>
+      root.render(
+        createElement(ChatPage, {
+          aboveTranscript: createElement("div", { "data-design-stage": "" }, "Stage"),
+          renderComposer: () => createElement("div", { "data-design-composer": "" }, "Composer"),
+        }),
+      ),
+    );
+    await settle();
+    expect(host.querySelector("[data-design-stage]")).not.toBeNull();
+    expect(host.querySelector("[data-assistant-mode-bar]")).toBeNull();
+    expect(host.querySelector("[data-assistant-activity-cards]")).toBeNull();
+    expect(chatStore().load().chats).toEqual([]);
   });
 });

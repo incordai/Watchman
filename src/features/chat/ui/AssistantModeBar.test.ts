@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 // @vitest-environment happy-dom
-import { act, createElement, useState } from "react";
+import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -13,7 +13,12 @@ import {
   type ChatAssistantMode,
   type WatchAlert,
 } from "../model/assistantModes";
-import { AssistantModeBar } from "./AssistantModeBar";
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(async () => null),
+}));
+
+const { AssistantModeBar } = await import("./AssistantModeBar");
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -23,6 +28,7 @@ interface MockAssistantBackend {
   alerts: WatchAlert[];
   watchRunStatus: number;
   watchRunAlerts: WatchAlert[];
+  collectCardsCreated: number;
   calls: { method: string; path: string; body?: unknown }[];
 }
 
@@ -70,6 +76,7 @@ function createBackend(): MockAssistantBackend {
         source: "coingecko",
       },
     ],
+    collectCardsCreated: 3,
     calls: [],
   };
 }
@@ -129,26 +136,35 @@ function installFetch(backend: MockAssistantBackend) {
           ran_at: "2026-11-30T16:15:00Z",
         });
       }
+      if (parsed.pathname === "/v1/personal/collect/run" && method === "POST") {
+        return json({
+          ok: true,
+          collected: 5,
+          cards_created: backend.collectCardsCreated,
+          ran_at: "2026-12-01T16:00:00Z",
+        });
+      }
       return json({ error: "not found" }, 404);
     }),
   );
 }
 
 function Harness({
-  onModeObserved,
+  mode = "assistant",
+  activeFocus,
   onSettingsChange,
+  onSyncComplete,
 }: {
-  onModeObserved?: (mode: ChatAssistantMode) => void;
+  mode?: ChatAssistantMode;
+  activeFocus?: string | null;
   onSettingsChange?: (settings: AssistantSettings) => void;
+  onSyncComplete?: () => void;
 }) {
-  const [mode, setMode] = useState<ChatAssistantMode>("plain");
   return createElement(AssistantModeBar, {
     mode,
-    onModeChange: (next) => {
-      setMode(next);
-      onModeObserved?.(next);
-    },
+    activeFocus,
     onSettingsChange,
+    onSyncComplete,
   });
 }
 
@@ -171,21 +187,42 @@ afterEach(() => {
 });
 
 describe("AssistantModeBar", () => {
-  it("switches across Plain -> Assistant -> Guide -> Friend modes", async () => {
+  it("renders Autonomous auto-routing status pill with active focus badge and NO manual mode selector buttons", async () => {
     const backend = createBackend();
     installFetch(backend);
-    const seen: ChatAssistantMode[] = [];
 
-    act(() => root.render(createElement(Harness, { onModeObserved: (m) => seen.push(m) })));
+    act(() => root.render(createElement(Harness, { mode: "guide", activeFocus: "learning" })));
     await settle();
 
-    expect(host.querySelector('[data-assistant-mode="plain"]')?.getAttribute("aria-checked")).toBe("true");
+    // No manual segmented mode buttons
+    expect(host.querySelector('[role="radiogroup"]')).toBeNull();
+    expect(host.querySelector('[data-assistant-mode="plain"]')).toBeNull();
+    expect(host.querySelector('[data-assistant-mode="assistant"]')).toBeNull();
+    expect(host.querySelector('[data-assistant-mode="guide"]')).toBeNull();
+    expect(host.querySelector('[data-assistant-mode="friend"]')).toBeNull();
 
-    for (const next of ["assistant", "guide", "friend", "plain"] as const) {
-      act(() => host.querySelector<HTMLButtonElement>(`[data-assistant-mode="${next}"]`)!.click());
-      expect(host.querySelector(`[data-assistant-mode="${next}"]`)?.getAttribute("aria-checked")).toBe("true");
-    }
-    expect(seen).toEqual(["assistant", "guide", "friend", "plain"]);
+    // Autonomous status pill + active detected focus badge
+    expect(host.querySelector("[data-assistant-autonomous-pill]")?.textContent).toContain("Autonomous · Auto-routing");
+    expect(host.querySelector("[data-assistant-focus-badge]")?.textContent).toBe("Guide");
+  });
+
+  it("triggers POST /v1/personal/collect/run and refreshes feed when clicking Sync Watch & DNA", async () => {
+    const backend = createBackend();
+    installFetch(backend);
+    const onSyncComplete = vi.fn();
+
+    act(() => root.render(createElement(Harness, { onSyncComplete })));
+    await settle();
+
+    act(() => host.querySelector<HTMLButtonElement>("[data-assistant-sync-button]")!.click());
+    await settle();
+
+    const collectCall = backend.calls.find(
+      (c) => c.method === "POST" && c.path === "/v1/personal/collect/run",
+    );
+    expect(collectCall).toBeDefined();
+    expect(onSyncComplete).toHaveBeenCalledTimes(1);
+    expect(host.querySelector("[data-assistant-sync-status]")?.textContent).toContain("Synced (3 new)");
   });
 
   it("toggles global kill switch and per-channel whatsapp kill switch via PUT /v1/memory/assistant/settings", async () => {

@@ -143,6 +143,10 @@ pub(crate) const SCRATCH_IN_GIT: &[(&str, &str)] = &[
     ("**/.incord/temp/", "Watchman's and its agents' scratch files (project_repo.rs)"),
     ("**/.incord/ALLOW_ONCE", "a one-time approval the engine arms and spends (project_repo.rs)"),
     ("/.incord/worktrees/", "Watchman's worktrees, inside the project (worktrees.rs)"),
+    ("**/.DS_Store", "macOS Finder metadata (project_repo.rs)"),
+    ("**/._*", "macOS AppleDouble resource forks (project_repo.rs)"),
+    ("**/Thumbs.db", "Windows Explorer thumbnail cache (project_repo.rs)"),
+    ("**/desktop.ini", "Windows folder metadata (project_repo.rs)"),
 ];
 
 /// Writes every [`SCRATCH_IN_GIT`] pattern to `root`'s repository exclude file, each once, through the one writer of that
@@ -638,6 +642,7 @@ mod tests {
         std::fs::write(dir.path().join("src").join("site.ts"), "export function page() {}\n").unwrap();
         std::fs::write(dir.path().join("README.md"), "site, imported\n").unwrap();
         std::fs::write(dir.path().join(".env"), "A=1\n").unwrap();
+        std::fs::write(dir.path().join(".DS_Store"), "finder\n").unwrap();
         assert_eq!(prepare_in(dir.path(), false).unwrap().state, "ready", "opening a project leaves its files as they are");
         assert!(staged(dir.path()).iter().all(|f| f != "src/site.ts"), "nothing staged by an open");
         let prepared = prepare_in(dir.path(), true).unwrap();
@@ -647,7 +652,7 @@ mod tests {
         let message = git(dir.path(), &["log", "-1", "--format=%s"]).unwrap();
         assert!(message.starts_with("Baseline"), "{message}");
         let files = staged(dir.path());
-        assert!(files.contains(&"src/site.ts".to_string()) && !files.contains(&".env".to_string()), "{files:?}");
+        assert!(files.contains(&"src/site.ts".to_string()) && !files.contains(&".env".to_string()) && !files.contains(&".DS_Store".to_string()), "{files:?}");
         let status = git(dir.path(), &["status", "--porcelain"]).unwrap();
         assert!(status.trim().is_empty(), "the tree is clean for the workers: {status}");
     }

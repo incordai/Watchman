@@ -353,7 +353,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     description:
       "Sign in once to a database, mailbox, GitHub, X or LinkedIn. Companies use connectors to fill their memory; agents to reach the account.",
     keywords:
-      "connector connectors data source ingest ingestion database sqlite postgres mysql email gmail imap github x twitter linkedin login sign in live sync",
+      "connector connectors data source ingest ingestion database sqlite postgres mysql email gmail imap github x twitter linkedin telegram whatsapp calendar login sign in live sync watch draft reply autonomous assistant permissions",
     // Signing in to X or LinkedIn opens a browser window on the computer
     // (social_login_*, not carried), and a database connector names files
     // and hosts as the computer sees them.
@@ -965,6 +965,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { id: "research-web-search", section: "research", label: "Research web search", keywords: "perplexity exa google brave tavily serpapi jina api key provider paid quota limit" },
   { id: "research-window", section: "research", label: "Research time window", keywords: "days last 30 7 14 90 recent" },
   { id: "research-depth", section: "research", label: "Research depth", keywords: "quick default deep" },
+  {
+    id: "connector-assistant-permissions",
+    section: "connectors",
+    label: "Assistant permissions",
+    keywords:
+      "watch draft reply autonomous assistant whatsapp gmail email x github linkedin telegram calendar permissions earned autonomy auto-reply",
+  },
   {
     id: "follow-up",
     section: "chat",

@@ -13,6 +13,11 @@ import {
   type DnaSnapshot,
 } from "../../dna/model/dnaEngine";
 import { list, record } from "../../memory/model/memoryEngine";
+import {
+  classifyTurn,
+  classifyTurnLocally,
+  type TurnClassification,
+} from "./inagentClient";
 
 /*
  * Personal Assistant Orchestrator modes, Inmem settings/watcher/AI-DNA API client,
@@ -36,6 +41,38 @@ export const CHAT_ASSISTANT_MODES: readonly AssistantModeMeta[] = [
   { id: "guide", label: "Guide", description: "Code-first mentor using your learning map and spaced repetition." },
   { id: "friend", label: "Friend", description: "Warm natural companion tuned to your persona blend with zero outbound sends." },
 ];
+
+/**
+ * Deterministic client-side mirror of Inagent's `/v1/personal/classify` router.
+ * Defaults to `"assistant"` so full scoped DNA and platform guards stay active,
+ * switching to `"guide"` for learning/coding turns and `"friend"` for casual personal turns.
+ */
+export function autoClassifyAssistantMode(prompt: string, channel?: string): ChatAssistantMode {
+  return classifyTurnLocally(prompt, channel).mode;
+}
+
+/**
+ * Async turn router that calls Inagent (`POST /v1/personal/classify`) and falls back
+ * deterministically to `classifyTurnLocally` if Inagent is offline.
+ */
+export function classifyAssistantTurn(
+  prompt: string,
+  channel?: string,
+  signal?: AbortSignal,
+): Promise<TurnClassification> {
+  return classifyTurn(prompt, channel, signal);
+}
+
+/** Human-friendly badge label for the active auto-routed mode & focus. */
+export function assistantFocusLabel(mode: ChatAssistantMode, focus?: string | null): string {
+  const f = (focus ?? "").trim().toLowerCase();
+  if (mode === "guide" || f === "learning") return "Guide";
+  if (mode === "friend" || f === "companion") return "Companion";
+  if (f === "communication") return "Comms";
+  if (f === "planning") return "Planning";
+  if (f === "operator") return "Operator";
+  return "";
+}
 
 export const ASSISTANT_CHANNELS = [
   "whatsapp",

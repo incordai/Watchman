@@ -90,7 +90,7 @@ describe("files in the chat", () => {
     await settle();
     expect(onLeave).toHaveBeenCalledOnce();
     expect(host.querySelector("[data-composer]")?.innerHTML).toContain(SCREENSHOT.name);
-    expect(chatStore().load().chats).toEqual([]);
+    expect(chatStore().load().chats.flatMap((c) => c.messages)).toEqual([]);
     expect(vi.mocked(runHarnessTextPrompt)).not.toHaveBeenCalled();
   });
 
@@ -132,7 +132,7 @@ describe("files in the chat", () => {
     for (let i = 0; i < 4; i++) await settle();
 
     expect(vi.mocked(runHarnessTextPrompt)).not.toHaveBeenCalled();
-    expect(chatStore().load().chats).toEqual([]);
+    expect(chatStore().load().chats.flatMap((c) => c.messages)).toEqual([]);
     expect(host.querySelector("[data-composer]")?.textContent).toContain("plan.txt");
 
     act(() => button("Send")!.click());

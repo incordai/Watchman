@@ -6,7 +6,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AiDnaExemplar, DnaSnapshot } from "../../dna/model/dnaEngine";
 import {
+  assistantFocusLabel,
+  autoClassifyAssistantMode,
   buildAssistantSystemContext,
+  classifyAssistantTurn,
   DEFAULT_ASSISTANT_SETTINGS,
   fetchAssistantSettings,
   fetchWatcherAlerts,
@@ -318,5 +321,34 @@ describe("assistantModes API client", () => {
     expect(loaded.settings).toEqual(DEFAULT_ASSISTANT_SETTINGS);
     expect(loaded.dnaSummary).toBeNull();
     expect(loaded.aiExemplars).toEqual([]);
+  });
+});
+
+describe("autoClassifyAssistantMode and classifyAssistantTurn", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("deterministically auto-routes turns without manual mode buttons", () => {
+    expect(autoClassifyAssistantMode("Reply to Rahul on WhatsApp")).toBe("assistant");
+    expect(autoClassifyAssistantMode("Explain Rust borrow checker lifetimes with an example")).toBe("guide");
+    expect(autoClassifyAssistantMode("Feeling tired today, want to chat about movies?")).toBe("friend");
+    expect(autoClassifyAssistantMode("What should I prioritize today?")).toBe("assistant");
+    expect(assistantFocusLabel("guide", "learning")).toBe("Guide");
+    expect(assistantFocusLabel("friend", "companion")).toBe("Companion");
+    expect(assistantFocusLabel("assistant", "communication")).toBe("Comms");
+    expect(assistantFocusLabel("assistant", "general")).toBe("");
+  });
+
+  it("refines asynchronously via Inagent when available and falls back locally when offline", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => json({ mode: "guide", focus: "learning", confidence: 0.94, reason: "code mentor" })));
+    const remote = await classifyAssistantTurn("Help me debug this async Rust future");
+    expect(remote.mode).toBe("guide");
+    expect(remote.source).toBe("inagent");
+
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));
+    const offline = await classifyAssistantTurn("Send an email to Carlos");
+    expect(offline.mode).toBe("assistant");
+    expect(offline.source).toBe("local_fallback");
   });
 });

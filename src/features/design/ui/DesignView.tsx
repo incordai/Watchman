@@ -97,6 +97,7 @@ export function DesignView({
                     <ChatPage
                       scope={studio.scopeWithPlaceholder}
                       bridgeRef={bridgeRef}
+                      disablePersonalAssistant
                       extraSystemContext={studio.extraContext}
                       onActiveChatChange={studio.handleActiveChatChange}
                       onDraftChange={studio.setDraft}

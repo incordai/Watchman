@@ -3,7 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { START_TABS, closeTab, openBeside, showInTabs, withNewTab, type ChatTab } from "../model/chatTabs";
 import { ChatTabs } from "./ChatTabs";
@@ -28,6 +28,7 @@ import { useReplyOnBar } from "../../minibar/hooks/useChatReplies";
 import {
   addWorkspace,
   CHAT_HARNESSES,
+  CHAT_STORE_KEY,
   chatStore,
   isChatHarness,
   removeChat,
@@ -67,6 +68,8 @@ import {
   type ChatStoreAccess,
 } from "./chatPageSend";
 import { AssistantModeBar, usePersonalAssistant } from "./AssistantModeBar";
+import { AssistantActivityCards } from "./AssistantActivityCards";
+import { chatDateKey, dailyChatTitle, ensureTodayAssistantChat, localDateKey } from "../model/dailyRollover";
 
 /*
  * Chat answers come from a model provider's CLI run one-shot and isolated —
@@ -382,6 +385,7 @@ function useChatCrudActions(params: {
  */
 function useChatPageController(params: {
   pageScope: ChatScope;
+  personalAssistantEnabled: boolean;
   extraSystemContext?: ChatPageProps["extraSystemContext"];
   transformPrompt?: ChatPageProps["transformPrompt"];
   onActiveChatChange?: ChatPageProps["onActiveChatChange"];
@@ -390,9 +394,19 @@ function useChatPageController(params: {
   pageRef: React.RefObject<HTMLDivElement | null>;
   split: ReturnType<typeof usePhoneSplit>;
 }) {
-  const { pageScope, extraSystemContext, transformPrompt, onActiveChatChange, onTurnSettled, bridgeRef, pageRef, split } = params;
+  const {
+    pageScope,
+    personalAssistantEnabled,
+    extraSystemContext,
+    transformPrompt,
+    onActiveChatChange,
+    onTurnSettled,
+    bridgeRef,
+    pageRef,
+    split,
+  } = params;
   const { store, state, access } = useChatStoreAccess(pageScope.storeKey, pageScope.errorKey);
-  const assistant = usePersonalAssistant(pageScope.chatWindow);
+  const assistant = usePersonalAssistant(personalAssistantEnabled);
   const combinedExtraSystemContext = useMemo(
     () => [extraSystemContext?.trim(), assistant.systemContext].filter(Boolean).join("\n\n") || undefined,
     [extraSystemContext, assistant.systemContext],
@@ -405,8 +419,19 @@ function useChatPageController(params: {
 
   const [activeChatId, setActiveChatId] = useState<string | null>(() => {
     const saved = store.load();
-    return saved.chats.filter((c) => c.workspaceId === saved.activeWorkspaceId).sort((a, b) => b.updatedAt - a.updatedAt)[0]?.id ?? null;
+    const workspaceChats = saved.chats.filter((c) => c.workspaceId === saved.activeWorkspaceId);
+    if (personalAssistantEnabled && saved.activeWorkspaceId === saved.workspaces[0]?.id) {
+      const todayKey = localDateKey();
+      const todayTitle = dailyChatTitle(todayKey);
+      const todayChat = workspaceChats.find((c) => c.dailyDate === todayKey || c.title === todayTitle);
+      return todayChat?.id ?? null;
+    }
+    return workspaceChats.sort((a, b) => b.updatedAt - a.updatedAt)[0]?.id ?? null;
   });
+  const [feedRefreshToken, setFeedRefreshToken] = useState(0);
+  const bumpFeedRefresh = useCallback(() => setFeedRefreshToken((n) => n + 1), []);
+  const lastRolloverDate = useRef<string | null>(null);
+  const [carryOverDate, setCarryOverDate] = useState<string | null>(null);
   const browserBar = useContext(ChatBrowserBar);
   const [memoryChats, setMemoryChats] = useChatMemoryList(scope);
   const [busy, setBusy] = useState(false);
@@ -423,6 +448,57 @@ function useChatPageController(params: {
   useEffect(() => () => abort.current?.abort(), []);
 
   const homeWorkspaceId = state.workspaces[0]?.id;
+
+  // Daily auto-rollover for standalone Personal Chat: ensures today's fresh dated chat
+  // exists on open and rolls over automatically across midnight (60s check interval).
+  const runDailyRollover = useCallback(() => {
+    if (!personalAssistantEnabled) return;
+    const current = store.load();
+    const personalWsId = current.workspaces[0]?.id;
+    if (!personalWsId || current.activeWorkspaceId !== personalWsId) return;
+
+    const now = new Date();
+    const todayKey = localDateKey(now);
+    const personalChats = current.chats.filter((c) => c.workspaceId === personalWsId);
+    const result = ensureTodayAssistantChat(
+      personalChats,
+      (dateKey, title, createdAtDate) => {
+        const [next, created] = startChat(
+          current,
+          title,
+          createdAtDate.getTime(),
+          pageScope.idPrefix,
+          dateKey,
+        );
+        access.reportStorage(access.save(next));
+        return created;
+      },
+      now,
+    );
+
+    const dayChanged = lastRolloverDate.current !== todayKey;
+    lastRolloverDate.current = todayKey;
+    setCarryOverDate(result.carryOverDate);
+    if (result.created || dayChanged) {
+      setActiveChatId(result.chat.id);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `store` and `pageScope.idPrefix` are stable for a scope
+  }, [personalAssistantEnabled, store, pageScope.idPrefix]);
+
+  useEffect(() => {
+    if (!personalAssistantEnabled) return;
+    if (state.activeWorkspaceId === homeWorkspaceId && lastRolloverDate.current !== localDateKey()) {
+      runDailyRollover();
+    }
+    const timer = window.setInterval(() => {
+      if (localDateKey() !== lastRolloverDate.current) {
+        runDailyRollover();
+        bumpFeedRefresh();
+      }
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [personalAssistantEnabled, state.activeWorkspaceId, homeWorkspaceId, runDailyRollover, bumpFeedRefresh]);
+
   const openChat = async (id: string) => {
     if (!busy) await openStoredOrMemoryChat({ id, state, homeWorkspaceId, memoryChats, scope, access, setActiveChatId });
   };
@@ -443,6 +519,7 @@ function useChatPageController(params: {
   };
 
   const activeChat = state.chats.find((c) => c.id === activeChatId) ?? null;
+  const selectedChatDate = useMemo(() => chatDateKey(activeChat), [activeChat]);
   const [runningChatId, setRunningChatId] = useState<string | null>(null);
   const runningChat = state.chats.find((c) => c.id === runningChatId) ?? null;
   usePushChat(scope.storeKey, runningChat, live, busy);
@@ -456,20 +533,33 @@ function useChatPageController(params: {
   useChatSyncEffects({ pageScope, scope, state, store, access, busy, runningChatId, forgetHere: crud.forgetHere });
   const blocks = useMemo(() => buildTranscriptBlocks(activeChat, live), [activeChat, live]);
 
-  const send = (raw: string, attached: readonly Attachment[] = []) =>
-    startChatTurn({
-      raw, attached, busy, harness, model, modelSettings: state.modelSettings, activeChat, scope,
+  const send = (raw: string, attached: readonly Attachment[] = []) => {
+    let turnScope = scope;
+    if (personalAssistantEnabled) {
+      const routedSystemContext = assistant.classifyMessage(raw);
+      const mergedExtra =
+        [extraSystemContext?.trim(), routedSystemContext].filter(Boolean).join("\n\n") || undefined;
+      turnScope = withExtraSystemContext(withGroupMemory(pageScope, state), mergedExtra);
+    }
+    return startChatTurn({
+      raw, attached, busy, harness, model, modelSettings: state.modelSettings, activeChat, scope: turnScope,
       researchOn, whiteboardOn: wb.whiteboardOn, newChatWhiteboard: wb.newChatWhiteboard, transformPrompt,
       access, abortRef: abort, setActiveChatId, setNewChatWhiteboard: wb.setNewChatWhiteboard,
-      setRunningChatId, setBusy, setLive, setResearchProgress, onTurnSettled,
+      setRunningChatId, setBusy, setLive, setResearchProgress,
+      onTurnSettled: () => {
+        if (personalAssistantEnabled) bumpFeedRefresh();
+        onTurnSettled?.();
+      },
     });
+  };
   useChatBridgeAndTopBar({
     bridgeRef, activeChatId, onActiveChatChange, scopeIdPrefix: scope.idPrefix, access, pageRef, split,
     showTab: tabCtl.showTab, newChatTab: tabCtl.newChatTab, setActiveChatId, setProfileDismissed, setDraftResetToken, addToChat,
   });
 
   return {
-    state, scope, access, assistant, tabCtl, browsing: browserBar?.active != null, sidebarChats, activeChatId, setActiveChatId,
+    state, scope, access, personalAssistantEnabled, assistant, carryOverDate, selectedChatDate,
+    feedRefreshToken, bumpFeedRefresh, tabCtl, browsing: browserBar?.active != null, sidebarChats, activeChatId, setActiveChatId,
     activeChat, blocks, busy, harness, model, pickModel, researchOn, setResearchOn, researchProgress,
     wb, profileStatus: profile.status, profileDismissed, setProfileDismissed, draftResetToken, quoteRequest,
     setQuoteRequest, confirm, setConfirm, crud, send, abort, addToChat,
@@ -524,12 +614,21 @@ export function ChatPage({
   onDraftChange,
   onTurnSettled,
   bridgeRef,
+  disablePersonalAssistant,
 }: ChatPageProps) {
   const pageRef = useRef<HTMLDivElement>(null);
   const split = usePhoneSplit();
   const browserPage = useContext(ChatBrowserPage);
+  const personalAssistantEnabled = Boolean(
+    pageScope.chatWindow &&
+      !disablePersonalAssistant &&
+      !aboveTranscript &&
+      !renderComposer &&
+      pageScope.storeKey === CHAT_STORE_KEY &&
+      pageScope.errorKey !== "design",
+  );
   const ctl = useChatPageController({
-    pageScope, extraSystemContext, transformPrompt, onActiveChatChange, onTurnSettled, bridgeRef, pageRef, split,
+    pageScope, personalAssistantEnabled, extraSystemContext, transformPrompt, onActiveChatChange, onTurnSettled, bridgeRef, pageRef, split,
   });
 
   return (
@@ -838,12 +937,20 @@ function ChatMainSection(props: {
       className={`min-h-0 min-w-0 flex-1 flex-col ${(ctl.scope.chatWindow && ctl.tabCtl.target) || ctl.browsing ? "hidden" : "flex"}`}
       aria-label="Conversation"
     >
-      {ctl.scope.chatWindow ? (
-        <AssistantModeBar
-          mode={ctl.assistant.mode}
-          onModeChange={ctl.assistant.setMode}
-          onSettingsChange={ctl.assistant.setSettings}
-        />
+      {ctl.personalAssistantEnabled ? (
+        <>
+          <AssistantModeBar
+            mode={ctl.assistant.mode}
+            activeFocus={ctl.assistant.focus}
+            onSettingsChange={ctl.assistant.setSettings}
+            onSyncComplete={ctl.bumpFeedRefresh}
+          />
+          <AssistantActivityCards
+            date={ctl.selectedChatDate}
+            refreshToken={ctl.feedRefreshToken}
+            onAskToDraft={(prompt) => ctl.addToChat(prompt, "plain")}
+          />
+        </>
       ) : null}
       <ChatTranscriptArea
         hasActiveChat={Boolean(ctl.activeChat)}

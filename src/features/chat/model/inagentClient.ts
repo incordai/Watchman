@@ -1,0 +1,731 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
+import { invoke } from "@tauri-apps/api/core";
+
+/*
+ * Typed client for the local Inagent Personal Assistant HTTP service
+ * (`http://127.0.0.1:9186`). Calls the desktop Tauri bridge `inagent_http`
+ * first and falls back to browser `fetch` in web/test environments.
+ *
+ * Every function degrades gracefully when Inagent is offline or returns an
+ * error — no unhandled rejections escape into the Chat UI.
+ */
+
+export const INAGENT_ORIGIN = "http://127.0.0.1:9186";
+const DEFAULT_TIMEOUT_MS = 5_000;
+
+export type PersonalAssistantMode = "plain" | "assistant" | "guide" | "friend";
+
+export interface InagentHttpResponse {
+  status: number;
+  ok: boolean;
+  body: string;
+}
+
+export type InagentResult<T> =
+  | { ok: true; status: number; data: T; source: "inagent" | "local_fallback" }
+  | { ok: false; status: number; error: string; offline: boolean };
+
+export interface TurnClassification {
+  mode: PersonalAssistantMode;
+  focus: string;
+  confidence: number;
+  reason: string;
+  connector?: string | null;
+  needs_approval?: boolean;
+  source: "inagent" | "local_fallback";
+}
+
+export type ActivityCardKind = "receipt" | "draft" | "watch" | "trend" | "calendar";
+
+export type ActivityCardStatus =
+  | "sent"
+  | "scheduled_undo"
+  | "undone"
+  | "pending_approval"
+  | "approved"
+  | "rejected"
+  | "open"
+  | "dismissed"
+  | (string & {});
+
+export interface ActivityCard {
+  id: string;
+  kind: ActivityCardKind;
+  connector: string;
+  status: ActivityCardStatus;
+  title: string;
+  body: string;
+  recipient?: string | null;
+  contact_key?: string | null;
+  timestamp?: string | null;
+  created_at_unix?: number | null;
+  /** Numeric approval queue id used by `POST /v1/personal/approvals/{id}/decide`. */
+  card_id?: number | null;
+  /** Canonical payload SHA-256 hash bound to the approval card. */
+  payload_sha256?: string | null;
+  /** Outbound action id used by `POST /v1/personal/actions/{id}/undo`. */
+  action_id?: string | null;
+  /** Unix epoch seconds until which Undo remains available. */
+  undo_until_unix?: number | null;
+  /** Optional deep link / source URL or calendar event reference. */
+  url?: string | null;
+  meta?: Record<string, unknown>;
+}
+
+export interface EarnedAutonomySuggestion {
+  id: string;
+  connector: string;
+  contact_key: string;
+  contact_name: string;
+  clean_approvals: number;
+  required_approvals: number;
+  current_policy?: string;
+  suggested_policy?: string;
+  reason?: string;
+}
+
+export interface DailyFeedResponse {
+  date: string;
+  cards: ActivityCard[];
+  earned_autonomy: EarnedAutonomySuggestion[];
+}
+
+export interface ApprovalDecisionResponse {
+  card_id: number;
+  decision: "approve" | "reject";
+  status: ActivityCardStatus;
+  action_id?: string | null;
+  undo_until_unix?: number | null;
+  message?: string;
+}
+
+export interface UndoActionResponse {
+  action_id: string;
+  undone: boolean;
+  status: ActivityCardStatus;
+  message?: string;
+}
+
+export interface WatchCollectRunResponse {
+  ok: boolean;
+  collected: number;
+  cards_created: number;
+  dna_signals?: number;
+  ran_at: string;
+  summary?: string;
+}
+
+export interface ConnectorContactRule {
+  contact_key: string;
+  contact_name?: string;
+  policy: string;
+  clean_approvals: number;
+  required_approvals?: number;
+  eligible_for_auto?: boolean;
+}
+
+export interface ConnectorPermission {
+  connector: string;
+  enabled: boolean;
+  default_policy: string;
+  undo_window_seconds?: number;
+  contacts: ConnectorContactRule[];
+}
+
+export interface ConnectorPermissionsResponse {
+  connectors: ConnectorPermission[];
+  earned_autonomy: EarnedAutonomySuggestion[];
+}
+
+export interface PromoteAutonomyResponse {
+  connector: string;
+  contact_key: string;
+  accepted: boolean;
+  new_policy: string;
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function asString(value: unknown, fallback = ""): string {
+  return typeof value === "string" ? value : fallback;
+}
+
+function asNumber(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+function normalizeUnixSeconds(value: unknown): number | null {
+  const n = asNumber(value);
+  if (n === null || n <= 0) return null;
+  return n > 1e12 ? Math.floor(n / 1000) : Math.floor(n);
+}
+
+function isValidMode(value: unknown): value is PersonalAssistantMode {
+  return value === "plain" || value === "assistant" || value === "guide" || value === "friend";
+}
+
+function normalizeCardKind(raw: unknown): ActivityCardKind {
+  const s = asString(raw).trim().toLowerCase();
+  if (s === "receipt" || s === "sent" || s === "action") return "receipt";
+  if (s === "draft" || s === "approval" || s === "pending_approval") return "draft";
+  if (s === "watch" || s === "contact_post" || s === "post") return "watch";
+  if (s === "trend" || s === "radar") return "trend";
+  if (s === "calendar" || s === "event" || s === "meeting") return "calendar";
+  return "watch";
+}
+
+function normalizeActivityCard(raw: unknown, idx: number): ActivityCard | null {
+  const obj = asRecord(raw);
+  if (Object.keys(obj).length === 0) return null;
+
+  const kind = normalizeCardKind(obj.kind ?? obj.type);
+  const cardId = asNumber(obj.card_id ?? obj.approval_id ?? (kind === "draft" ? obj.id : null));
+  const actionId = asString(obj.action_id ?? (kind === "receipt" ? obj.id : "")).trim() || null;
+  const rawId = obj.id ?? obj.action_id ?? obj.card_id ?? `${kind}-${idx}`;
+  const id = String(rawId);
+  const connector = asString(obj.connector ?? obj.platform ?? obj.channel, "email").trim() || "email";
+  const status =
+    asString(obj.status).trim() ||
+    (kind === "draft" ? "pending_approval" : kind === "receipt" ? "sent" : "open");
+  const title = asString(obj.title ?? obj.headline ?? obj.summary_title).trim() || `${connector} ${kind}`;
+  const body = asString(obj.body ?? obj.message ?? obj.draft_body ?? obj.text ?? obj.summary).trim();
+
+  return {
+    id,
+    kind,
+    connector,
+    status,
+    title,
+    body,
+    recipient: asString(obj.recipient ?? obj.contact_name ?? obj.to).trim() || null,
+    contact_key: asString(obj.contact_key ?? obj.contact_id).trim() || null,
+    timestamp: asString(obj.timestamp ?? obj.created_at ?? obj.ts).trim() || null,
+    created_at_unix: normalizeUnixSeconds(obj.created_at_unix ?? obj.ts_unix),
+    card_id: cardId,
+    payload_sha256: asString(obj.payload_sha256 ?? obj.payload_hash).trim() || null,
+    action_id: actionId,
+    undo_until_unix: normalizeUnixSeconds(obj.undo_until_unix ?? obj.undo_deadline_unix),
+    url: asString(obj.url ?? obj.link).trim() || null,
+    meta: asRecord(obj.meta),
+  };
+}
+
+function normalizeEarnedAutonomy(raw: unknown, idx: number): EarnedAutonomySuggestion | null {
+  const obj = asRecord(raw);
+  const connector = asString(obj.connector ?? obj.platform).trim();
+  const contactKey = asString(obj.contact_key ?? obj.contact_id).trim();
+  if (!connector || !contactKey) return null;
+  const cleanApprovals = asNumber(obj.clean_approvals ?? obj.approvals ?? obj.streak) ?? 5;
+  const requiredApprovals = asNumber(obj.required_approvals ?? obj.threshold) ?? 5;
+  return {
+    id: asString(obj.id).trim() || `${connector}:${contactKey}:${idx}`,
+    connector,
+    contact_key: contactKey,
+    contact_name: asString(obj.contact_name ?? obj.display_name, contactKey).trim() || contactKey,
+    clean_approvals: Math.max(0, Math.round(cleanApprovals)),
+    required_approvals: Math.max(1, Math.round(requiredApprovals)),
+    current_policy: asString(obj.current_policy).trim() || undefined,
+    suggested_policy: asString(obj.suggested_policy).trim() || undefined,
+    reason: asString(obj.reason).trim() || undefined,
+  };
+}
+
+function isInagentHttpResponse(value: unknown): value is InagentHttpResponse {
+  if (!value || typeof value !== "object") return false;
+  const obj = value as Partial<InagentHttpResponse>;
+  return typeof obj.status === "number" && typeof obj.body === "string";
+}
+
+function combineSignals(callerSignal?: AbortSignal, timeoutMs = DEFAULT_TIMEOUT_MS): {
+  signal: AbortSignal;
+  cleanup: () => void;
+} {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error("Inagent request timed out")), timeoutMs);
+  const onCallerAbort = () => controller.abort(callerSignal?.reason);
+  if (callerSignal) {
+    if (callerSignal.aborted) {
+      controller.abort(callerSignal.reason);
+    } else {
+      callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+    }
+  }
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      callerSignal?.removeEventListener("abort", onCallerAbort);
+    },
+  };
+}
+
+/**
+ * Low-level HTTP transport for Inagent (`127.0.0.1:9186`).
+ * Tries Tauri `invoke("inagent_http", ...)` first, then falls back to `fetch`.
+ */
+export async function inagentHttp(
+  method: "GET" | "POST" | "PUT" | "DELETE",
+  path: string,
+  payload?: unknown,
+  signal?: AbortSignal,
+): Promise<InagentResult<unknown>> {
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  const bodyText =
+    payload !== undefined && method !== "GET"
+      ? typeof payload === "string"
+        ? payload
+        : JSON.stringify(payload)
+      : null;
+
+  // 1. Try desktop Tauri command `inagent_http` first.
+  if (!signal?.aborted) {
+    try {
+      const invoked = await invoke<InagentHttpResponse>("inagent_http", {
+        method,
+        path: normalizedPath,
+        body: bodyText,
+      });
+      if (isInagentHttpResponse(invoked)) {
+        return parseTransportResponse(invoked.status, invoked.ok ?? (invoked.status >= 200 && invoked.status < 300), invoked.body);
+      }
+    } catch {
+      // Fall through to browser fetch (e.g. non-Tauri runtime or unit tests).
+    }
+  }
+
+  // 2. Browser / test fallback via direct localhost fetch.
+  if (typeof fetch !== "function") {
+    return { ok: false, status: 0, error: "Inagent service unreachable", offline: true };
+  }
+
+  const { signal: combinedSignal, cleanup } = combineSignals(signal);
+  try {
+    const response = await fetch(`${INAGENT_ORIGIN}${normalizedPath}`, {
+      method,
+      headers:
+        bodyText !== null
+          ? { "Content-Type": "application/json", Accept: "application/json" }
+          : { Accept: "application/json" },
+      body: bodyText ?? undefined,
+      signal: combinedSignal,
+    });
+    const text = await response.text();
+    return parseTransportResponse(response.status, response.ok, text);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      status: 0,
+      error: message || "Inagent service unreachable",
+      offline: true,
+    };
+  } finally {
+    cleanup();
+  }
+}
+
+function parseTransportResponse(status: number, ok: boolean, rawBody: string): InagentResult<unknown> {
+  let parsed: unknown = {};
+  if (rawBody.trim().length > 0) {
+    try {
+      parsed = JSON.parse(rawBody);
+    } catch {
+      parsed = { raw: rawBody };
+    }
+  }
+  if (!ok) {
+    const obj = asRecord(parsed);
+    const errText =
+      asString(obj.error).trim() ||
+      asString(obj.message).trim() ||
+      rawBody.trim() ||
+      `Inagent returned HTTP ${status}`;
+    return { ok: false, status, error: errText, offline: status === 0 };
+  }
+  return { ok: true, status, data: parsed, source: "inagent" };
+}
+
+/* ── Deterministic Local Turn Classifier (mirrors Inagent /v1/personal/classify) ── */
+
+const CONNECTOR_PATTERNS: readonly { connector: string; pattern: RegExp }[] = [
+  { connector: "whatsapp", pattern: /\b(whatsapp|wa\b)/i },
+  { connector: "gmail", pattern: /\bgmail\b/i },
+  { connector: "email", pattern: /\b(e-?mail|inbox|mail)\b/i },
+  { connector: "telegram", pattern: /\btelegram\b/i },
+  { connector: "linkedin", pattern: /\blinkedin\b/i },
+  { connector: "github", pattern: /\b(github|pull request|\bpr\b)\b/i },
+  { connector: "x", pattern: /\b(tweet|twitter|post on x|on x\b)\b/i },
+  { connector: "calendar", pattern: /\b(calendar|meeting|schedule|book a slot|reschedule|appointment|invite)\b/i },
+];
+
+const OUTBOUND_OR_OPERATOR_RE =
+  /\b(reply|respond|send|draft|message|dm|post|tweet|email|mail|whatsapp|telegram|linkedin|calendar|schedule|book|reschedule|meeting|remind|reminder|approve|reject|undo|sync|collect|watch|inbox|unread|follow[- ]?up|brief|digest|trend|todo|to-do|task|check my|summarize my)\b/i;
+
+const GUIDE_LEARNING_RE =
+  /\b(teach me|explain|how does|how do i|why does|walk me through|tutorial|lesson|quiz me|flashcard|spaced repetition|debug|debugging|stack ?trace|compiler|borrow checker|lifetime|async\/await|\bpin\b|unpin|algorithm|big[- ]?o|data structure|regex|refactor|optimize|typescript|javascript|rust|python|golang|sql|react|vitest|cargo|unit test|code review|architecture|design pattern|difference between|learn|study|practice|implement)\b/i;
+
+const CODE_SNIPPET_RE = /```|\b(fn\s+\w+|function\s+\w+|const\s+\w+\s*=|SELECT\s+.+\s+FROM)\b/;
+
+const FRIEND_COMPANION_RE =
+  /^\s*(?:hi+|hello+|hey+|hola|yo|namaste|good\s+(?:morning|afternoon|evening|night)|how are you|how's it going|what's up|sup|kya haal(?: hai)?)(?:[\s.,!?]*)$/i;
+
+const FRIEND_PERSONAL_RE =
+  /\b(feeling|feel (?:tired|stressed|anxious|happy|sad|down|great|burnt out|exhausted|lonely|excited)|had a (?:rough|long|great|bad) day|just venting|want to chat|chat with me|movie|movies|watch tonight|weekend plans|recommend a movie|cheer me up|tired today|stressed out)\b/i;
+
+function detectConnector(text: string, channel?: string): string | null {
+  const normalizedChannel = channel?.trim().toLowerCase();
+  if (normalizedChannel && normalizedChannel !== "watchman_chat" && normalizedChannel !== "chat") {
+    return normalizedChannel;
+  }
+  for (const entry of CONNECTOR_PATTERNS) {
+    if (entry.pattern.test(text)) return entry.connector;
+  }
+  return null;
+}
+
+/** Deterministic offline/instant turn classifier matching Inagent's personal router. */
+export function classifyTurnLocally(text: string, channel?: string): TurnClassification {
+  const trimmed = text.trim();
+  const connector = detectConnector(trimmed, channel);
+
+  if (!trimmed) {
+    return {
+      mode: "assistant",
+      focus: "general",
+      confidence: 0.6,
+      reason: "Default autonomous personal assistant context",
+      connector,
+      needs_approval: false,
+      source: "local_fallback",
+    };
+  }
+
+  // 1. Outbound communication, scheduling, or operator tasks always route to Assistant (with guards).
+  if (connector || OUTBOUND_OR_OPERATOR_RE.test(trimmed)) {
+    const focus =
+      connector === "calendar" || /\b(schedule|meeting|book|reschedule|calendar|remind)\b/i.test(trimmed)
+        ? "planning"
+        : connector
+          ? "communication"
+          : "operator";
+    const needsApproval = /\b(send|reply|post|tweet|book|schedule|dm|email|message)\b/i.test(trimmed);
+    return {
+      mode: "assistant",
+      focus,
+      confidence: 0.9,
+      reason: connector ? `Detected ${connector} workflow` : "Detected personal operator task",
+      connector,
+      needs_approval: needsApproval,
+      source: "local_fallback",
+    };
+  }
+
+  // 2. Learning, coding, debugging, and technical explanations route to Guide.
+  if (GUIDE_LEARNING_RE.test(trimmed) || CODE_SNIPPET_RE.test(trimmed)) {
+    return {
+      mode: "guide",
+      focus: "learning",
+      confidence: 0.88,
+      reason: "Detected learning, coding, or debugging prompt",
+      connector: null,
+      needs_approval: false,
+      source: "local_fallback",
+    };
+  }
+
+  // 3. Personal check-ins, feelings, and casual conversation route to Friend (zero outbound).
+  if (FRIEND_COMPANION_RE.test(trimmed) || FRIEND_PERSONAL_RE.test(trimmed)) {
+    return {
+      mode: "friend",
+      focus: "companion",
+      confidence: 0.85,
+      reason: "Detected casual or personal companion turn",
+      connector: null,
+      needs_approval: false,
+      source: "local_fallback",
+    };
+  }
+
+  // 4. Default to Assistant so full scoped DNA & guards stay active.
+  return {
+    mode: "assistant",
+    focus: "general",
+    confidence: 0.65,
+    reason: "Default autonomous personal assistant context",
+    connector: null,
+    needs_approval: false,
+    source: "local_fallback",
+  };
+}
+
+/* ── Public API Methods ───────────────────────────────────────────────────── */
+
+/**
+ * `POST /v1/personal/classify` — classifies a user turn for automatic assistant routing.
+ * Always resolves to a valid `TurnClassification` via deterministic local fallback when offline.
+ */
+export async function classifyTurn(
+  text: string,
+  channel?: string,
+  signal?: AbortSignal,
+): Promise<TurnClassification> {
+  const local = classifyTurnLocally(text, channel);
+  const res = await inagentHttp(
+    "POST",
+    "/v1/personal/classify",
+    { text, ...(channel ? { channel } : {}) },
+    signal,
+  );
+  if (!res.ok) return local;
+
+  const obj = asRecord(res.data);
+  const rawMode = obj.mode ?? obj.assistant_mode ?? obj.route;
+  const mode: PersonalAssistantMode = isValidMode(rawMode) ? rawMode : local.mode;
+  const focus = asString(obj.focus ?? obj.intent ?? obj.category, local.focus).trim() || local.focus;
+  const confidence = asNumber(obj.confidence) ?? local.confidence;
+  const reason = asString(obj.reason, local.reason).trim() || local.reason;
+  const connector = asString(obj.connector ?? obj.channel).trim() || local.connector || null;
+  const needsApproval =
+    typeof obj.needs_approval === "boolean" ? obj.needs_approval : local.needs_approval;
+
+  return {
+    mode,
+    focus,
+    confidence: Math.max(0, Math.min(1, confidence)),
+    reason,
+    connector,
+    needs_approval: needsApproval,
+    source: "inagent",
+  };
+}
+
+/** `GET /v1/personal/feed?date=YYYY-MM-DD` — fetch today's activity, receipt, approval, watch & trend cards. */
+export async function fetchDailyFeed(
+  date: string,
+  signal?: AbortSignal,
+): Promise<InagentResult<DailyFeedResponse>> {
+  const encoded = encodeURIComponent(date);
+  const res = await inagentHttp("GET", `/v1/personal/feed?date=${encoded}`, undefined, signal);
+  if (!res.ok) return res;
+
+  const obj = asRecord(res.data);
+  const rawCards = Array.isArray(obj.cards)
+    ? obj.cards
+    : Array.isArray(obj.items)
+      ? obj.items
+      : Array.isArray(obj.activity_cards)
+        ? obj.activity_cards
+        : [];
+  const rawAutonomy = Array.isArray(obj.earned_autonomy)
+    ? obj.earned_autonomy
+    : Array.isArray(obj.autonomy_suggestions)
+      ? obj.autonomy_suggestions
+      : [];
+
+  const cards = rawCards
+    .map((item, idx) => normalizeActivityCard(item, idx))
+    .filter((card): card is ActivityCard => card !== null);
+  const earned_autonomy = rawAutonomy
+    .map((item, idx) => normalizeEarnedAutonomy(item, idx))
+    .filter((item): item is EarnedAutonomySuggestion => item !== null);
+
+  return {
+    ok: true,
+    status: res.status,
+    source: "inagent",
+    data: {
+      date: asString(obj.date, date) || date,
+      cards,
+      earned_autonomy,
+    },
+  };
+}
+
+/** `POST /v1/personal/approvals/{id}/decide` — approve (optionally with edited body) or reject a draft card. */
+export async function decideApprovalCard(
+  cardId: number,
+  decision: "approve" | "reject",
+  payloadSha256?: string,
+  editedBody?: string,
+  signal?: AbortSignal,
+): Promise<InagentResult<ApprovalDecisionResponse>> {
+  const payload: Record<string, unknown> = { decision };
+  if (payloadSha256) payload.payload_sha256 = payloadSha256;
+  if (editedBody !== undefined) payload.edited_body = editedBody;
+
+  const res = await inagentHttp(
+    "POST",
+    `/v1/personal/approvals/${encodeURIComponent(String(cardId))}/decide`,
+    payload,
+    signal,
+  );
+  if (!res.ok) return res;
+
+  const obj = asRecord(res.data);
+  const status =
+    asString(obj.status).trim() ||
+    (decision === "approve" ? "scheduled_undo" : "rejected");
+
+  return {
+    ok: true,
+    status: res.status,
+    source: "inagent",
+    data: {
+      card_id: asNumber(obj.card_id ?? obj.id) ?? cardId,
+      decision,
+      status,
+      action_id: asString(obj.action_id).trim() || null,
+      undo_until_unix: normalizeUnixSeconds(obj.undo_until_unix),
+      message: asString(obj.message).trim() || undefined,
+    },
+  };
+}
+
+/** `POST /v1/personal/actions/{id}/undo` — cancel/undo a scheduled outbound action within its undo window. */
+export async function undoActionCard(
+  actionId: string,
+  signal?: AbortSignal,
+): Promise<InagentResult<UndoActionResponse>> {
+  const res = await inagentHttp(
+    "POST",
+    `/v1/personal/actions/${encodeURIComponent(actionId)}/undo`,
+    {},
+    signal,
+  );
+  if (!res.ok) return res;
+
+  const obj = asRecord(res.data);
+  const status = asString(obj.status, "undone").trim() || "undone";
+  return {
+    ok: true,
+    status: res.status,
+    source: "inagent",
+    data: {
+      action_id: asString(obj.action_id, actionId) || actionId,
+      undone: typeof obj.undone === "boolean" ? obj.undone : status === "undone",
+      status,
+      message: asString(obj.message).trim() || undefined,
+    },
+  };
+}
+
+/** `POST /v1/personal/collect/run` — trigger a live watch, connector, and DNA collection pass. */
+export async function triggerWatchCollect(
+  payload?: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<InagentResult<WatchCollectRunResponse>> {
+  const res = await inagentHttp("POST", "/v1/personal/collect/run", payload ?? {}, signal);
+  if (!res.ok) return res;
+
+  const obj = asRecord(res.data);
+  return {
+    ok: true,
+    status: res.status,
+    source: "inagent",
+    data: {
+      ok: typeof obj.ok === "boolean" ? obj.ok : true,
+      collected: asNumber(obj.collected ?? obj.items_collected) ?? 0,
+      cards_created: asNumber(obj.cards_created ?? obj.new_cards) ?? 0,
+      dna_signals: asNumber(obj.dna_signals) ?? undefined,
+      ran_at: asString(obj.ran_at, new Date().toISOString()),
+      summary: asString(obj.summary).trim() || undefined,
+    },
+  };
+}
+
+/** `GET /v1/personal/connectors/permissions` — inspect per-connector policies and earned autonomy status. */
+export async function fetchConnectorPermissions(
+  signal?: AbortSignal,
+): Promise<InagentResult<ConnectorPermissionsResponse>> {
+  const res = await inagentHttp("GET", "/v1/personal/connectors/permissions", undefined, signal);
+  if (!res.ok) return res;
+
+  const obj = asRecord(res.data);
+  const rawConnectors = Array.isArray(obj.connectors) ? obj.connectors : [];
+  const connectors: ConnectorPermission[] = rawConnectors
+    .map((item): ConnectorPermission | null => {
+      const c = asRecord(item);
+      const connector = asString(c.connector ?? c.platform).trim();
+      if (!connector) return null;
+      const rawContacts = Array.isArray(c.contacts) ? c.contacts : [];
+      const contacts: ConnectorContactRule[] = rawContacts
+        .map((r): ConnectorContactRule | null => {
+          const rule = asRecord(r);
+          const contactKey = asString(rule.contact_key ?? rule.contact_id).trim();
+          if (!contactKey) return null;
+          return {
+            contact_key: contactKey,
+            contact_name: asString(rule.contact_name ?? rule.display_name).trim() || undefined,
+            policy: asString(rule.policy, "draft_always").trim() || "draft_always",
+            clean_approvals: asNumber(rule.clean_approvals) ?? 0,
+            required_approvals: asNumber(rule.required_approvals) ?? undefined,
+            eligible_for_auto: typeof rule.eligible_for_auto === "boolean" ? rule.eligible_for_auto : undefined,
+          };
+        })
+        .filter((r): r is ConnectorContactRule => r !== null);
+      return {
+        connector,
+        enabled: typeof c.enabled === "boolean" ? c.enabled : true,
+        default_policy: asString(c.default_policy, "draft_always").trim() || "draft_always",
+        undo_window_seconds: asNumber(c.undo_window_seconds) ?? undefined,
+        contacts,
+      };
+    })
+    .filter((c): c is ConnectorPermission => c !== null);
+
+  const rawAutonomy = Array.isArray(obj.earned_autonomy) ? obj.earned_autonomy : [];
+  const earned_autonomy = rawAutonomy
+    .map((item, idx) => normalizeEarnedAutonomy(item, idx))
+    .filter((item): item is EarnedAutonomySuggestion => item !== null);
+
+  return {
+    ok: true,
+    status: res.status,
+    source: "inagent",
+    data: { connectors, earned_autonomy },
+  };
+}
+
+/** `POST /v1/personal/connectors/permissions/promote` — accept or decline an earned autonomy promotion. */
+export async function promoteEarnedAutonomy(
+  connector: string,
+  contactKey: string,
+  accept: boolean,
+  signal?: AbortSignal,
+): Promise<InagentResult<PromoteAutonomyResponse>> {
+  const res = await inagentHttp(
+    "POST",
+    "/v1/personal/connectors/permissions/promote",
+    { connector, contact_key: contactKey, accept },
+    signal,
+  );
+  if (!res.ok) return res;
+
+  const obj = asRecord(res.data);
+  return {
+    ok: true,
+    status: res.status,
+    source: "inagent",
+    data: {
+      connector: asString(obj.connector, connector) || connector,
+      contact_key: asString(obj.contact_key, contactKey) || contactKey,
+      accepted: typeof obj.accepted === "boolean" ? obj.accepted : accept,
+      new_policy:
+        asString(obj.new_policy ?? obj.policy).trim() ||
+        (accept ? "auto_reply_with_undo" : "draft_always"),
+    },
+  };
+}
