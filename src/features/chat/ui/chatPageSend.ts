@@ -9,6 +9,7 @@ import { modelText } from "../model/chatFiles";
 import { deleteMemoryChat, fetchMemoryChat, saveTurns, type MemoryChat } from "../model/chatMemory";
 import { STOPPED_MARK } from "../model/chatPrompt";
 import { sessionTopicId } from "../../memory/model/topicMemory";
+import { withoutReplyTopic } from "../../memory/model/memoryTopic";
 import type { ResearchProgress } from "../model/research";
 import { pageChat, whiteboardMode } from "../../whiteboard/model/whiteboardMode";
 import { usageTotal } from "../model/chatUsage";
@@ -57,15 +58,22 @@ export function buildTranscriptBlocks(
 ): Block[] {
   return (activeChat?.messages ?? []).flatMap((m): Block[] => {
     const explains = (m.explains ?? []).map(({ id, ...explain }) => explainBlock(`${m.id}:${id}`, id, explain));
-    if (m.id === live?.id) return [...explains, { id: m.id, role: m.role, text: live.text, streaming: true }];
+    // The reply's leading `Topic:` line stays in `chatStore` & Inmem for topic filing,
+    // never shown or copied in the Chat transcript (matching Sessions' `withoutReplyTopic`).
+    const visibleText = (raw: string, streaming = false) =>
+      m.role === "assistant" ? withoutReplyTopic(raw, streaming) : raw;
+    if (m.id === live?.id) {
+      return [...explains, { id: m.id, role: m.role, text: visibleText(live.text, true), streaming: true }];
+    }
     const attachments = m.files?.length ? m.files.map(({ text: _text, ...file }) => file) : undefined;
-    if (!m.usage) return [...explains, { id: m.id, role: m.role, text: m.text, attachments }];
+    const text = visibleText(m.text, false);
+    if (!m.usage) return [...explains, { id: m.id, role: m.role, text, attachments }];
     return [
       ...explains,
       {
         id: m.id,
         role: m.role,
-        text: m.text,
+        text,
         attachments,
         startedAt: m.usage.startedAt,
         durationMs: m.usage.durationMs,

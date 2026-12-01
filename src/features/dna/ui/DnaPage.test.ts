@@ -376,14 +376,14 @@ describe("DnaPage", () => {
   const known = () =>
     [...container.querySelectorAll<HTMLElement>("[data-dna-field][data-known=true]")].map((li) => li.dataset.dnaField);
 
-  async function open(tab: "user" | "agent" | "ai" | "privacy") {
+  async function open(tab: "user" | "agent" | "company" | "privacy") {
     await act(async () => container.querySelector<HTMLElement>(`[data-dna-tab="${tab}"]`)!.click());
     await flush(4);
   }
 
-  it("renders all four tabs, User DNA first and chosen, with helix and field list on User and Agent", async () => {
+  it("renders all four tabs (User DNA, Agent DNA, Company DNA, Privacy & Audit), with helix and field list on User and Agent", async () => {
     await render();
-    expect(tabs().map((tab) => tab.textContent)).toEqual(["User DNA", "Agent DNA", "AI DNA", "Privacy & Audit"]);
+    expect(tabs().map((tab) => tab.textContent)).toEqual(["User DNA", "Agent DNA", "Company DNA", "Privacy & Audit"]);
     expect(tabs()[0]!.getAttribute("aria-selected")).toBe("true");
     expect(container.querySelector("[data-dna-helix]")).not.toBeNull();
     expect(container.querySelectorAll("[data-dna-field]")).toHaveLength(USER_FIELDS.length);
@@ -393,6 +393,18 @@ describe("DnaPage", () => {
     expect(container.querySelectorAll("[data-dna-field]")).toHaveLength(6);
     // The agent's playbook is one plain list, with no group headers.
     expect(container.querySelector("[data-dna-group]")).toBeNull();
+    // Shared behavioral playbook is embedded directly inside Agent DNA (no duplicate AI DNA tab).
+    expect(container.querySelector("[data-dna-panel=agent] [data-ai-dna-panel]")).not.toBeNull();
+  });
+
+  it("shows Company DNA as Coming soon", async () => {
+    await render();
+    await open("company");
+    expect(tabs()[2]!.getAttribute("aria-selected")).toBe("true");
+    const panel = container.querySelector("[data-company-dna-coming-soon]")!;
+    expect(panel).not.toBeNull();
+    expect(panel.textContent).toMatch(/Company DNA/i);
+    expect(panel.textContent).toMatch(/Coming soon/i);
   });
 
   // Fails if a field the profile does not hold is shown as known, or a known one is left out.
@@ -553,9 +565,9 @@ describe("DnaPage", () => {
     expect(errEl.textContent).toMatch(/Update Inmem/i);
   });
 
-  it("shows AI DNA exemplars and submits an ACE refinement (POST /v1/memory/dna/ai/refine)", async () => {
+  it("shows shared Agent behavioral playbook exemplars inside Agent DNA and submits an ACE refinement (POST /v1/memory/dna/ai/refine)", async () => {
     await render();
-    await open("ai");
+    await open("agent");
     expect(container.querySelector("[data-ai-dna-panel]")).not.toBeNull();
     expect(container.querySelector('[data-ai-dna-exemplar="care_rain_umbrella"]')).not.toBeNull();
     expect(container.querySelector('[data-ai-dna-exemplar="friend_whatsapp_bilingual"]')).not.toBeNull();

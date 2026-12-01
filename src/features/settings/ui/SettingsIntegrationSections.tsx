@@ -40,9 +40,9 @@ function renderAgentAndProjectSection(props: IntegrationSectionProps): ReactNode
     case "services":
       return <ServicesPage />;
     case "project-sites":
-      return <ProjectSitesPage />;
+      return <ProjectSitesPage recents={props.recents} />;
     case "project-secrets":
-      return <ProjectSecretsPage />;
+      return <ProjectSecretsPage recents={props.recents} />;
     case "design":
       return <DesignModelsSettings />;
     case "research":

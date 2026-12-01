@@ -43,7 +43,23 @@ pub(crate) fn prepare(base: &Path) -> Result<PathBuf, String> {
         }
         Err(e) => return Err(format!("Couldn't check {}: {e}", dir.display())),
     }
+    ensure_copilot_hooks_disabled(&dir);
     Ok(dir)
+}
+
+/// Keeps global coding-session Copilot hooks (`~/.copilot/hooks`) from firing inside Watchman's
+/// isolated chat workspace — otherwise `sessionStart` / `userPromptSubmitted` hooks slow replies
+/// down and instruct Copilot to invoke `bash` mid-answer, which triggers a second duplicate turn.
+fn ensure_copilot_hooks_disabled(chat_dir: &Path) {
+    let settings_dir = chat_dir.join(".github").join("copilot");
+    if std::fs::create_dir_all(&settings_dir).is_err() {
+        return;
+    }
+    let settings_path = settings_dir.join("settings.json");
+    if settings_path.exists() {
+        return;
+    }
+    let _ = std::fs::write(&settings_path, "{\n  \"disableAllHooks\": true\n}\n");
 }
 
 #[tauri::command(async)]
@@ -71,6 +87,9 @@ mod tests {
         assert!(first.is_dir());
         assert_eq!(first, base.join(DIR_NAME));
         assert_eq!(prepare(&base).unwrap(), first);
+        let copilot_settings = first.join(".github").join("copilot").join("settings.json");
+        let raw = std::fs::read_to_string(&copilot_settings).unwrap();
+        assert!(raw.contains("\"disableAllHooks\": true"));
         std::fs::remove_dir_all(&base).unwrap();
     }
 

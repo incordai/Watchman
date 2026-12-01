@@ -26,8 +26,56 @@ use serde::{Deserialize, Serialize};
 /// Where a project keeps its secrets' names (never a value), below its root.
 pub(crate) const INDEX_FILE: &str = ".incord/secrets.json";
 
-/// The credential store's service for project secrets; each entry's user is `<project key>:<NAME>`.
+/// The credential store's service for project secrets; all project secrets share one JSON bundle item
+/// (`BUNDLE_USER`) so a single macOS Keychain Allow covers every secret across updates and reinstalls.
+/// Legacy per-secret entries (`<project key>:<NAME>`) are migrated into the bundle automatically on read.
 const SERVICE: &str = "watchman-project-secrets";
+const BUNDLE_USER: &str = "all-project-secrets";
+static BUNDLE: std::sync::Mutex<Option<std::collections::BTreeMap<String, String>>> =
+    std::sync::Mutex::new(None);
+
+fn bundle_from(text: &str) -> std::collections::BTreeMap<String, String> {
+    serde_json::from_str::<std::collections::BTreeMap<String, String>>(text).unwrap_or_default()
+}
+
+fn secret_slot(root: &Path, name: &str) -> String {
+    format!("{}:{name}", project_key(root))
+}
+
+fn load_bundle() -> Result<std::collections::BTreeMap<String, String>, String> {
+    let mut cached = BUNDLE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(map) = cached.as_ref() {
+        return Ok(map.clone());
+    }
+    let entry = crate::provider_keys::credential(SERVICE, BUNDLE_USER)?;
+    let map = match crate::provider_keys::locked(|| entry.get_password()) {
+        Ok(text) => bundle_from(&text),
+        Err(keyring_core::Error::NoEntry) => std::collections::BTreeMap::new(),
+        Err(e) => {
+            return Err(format!(
+                "The project secrets bundle could not be read from the system store: {e}"
+            ));
+        }
+    };
+    *cached = Some(map.clone());
+    Ok(map)
+}
+
+fn write_bundle(map: std::collections::BTreeMap<String, String>) -> Result<(), String> {
+    let text = serde_json::to_string(&map).map_err(|e| e.to_string())?;
+    let entry = crate::provider_keys::credential(SERVICE, BUNDLE_USER)?;
+    crate::provider_keys::save(&entry, &text)?;
+    *BUNDLE.lock().unwrap_or_else(|e| e.into_inner()) = Some(map);
+    Ok(())
+}
+
+fn drop_legacy_entry(slot: &str) -> Result<(), String> {
+    let legacy = crate::provider_keys::credential(SERVICE, slot)?;
+    crate::provider_keys::locked(|| match legacy.delete_credential() {
+        Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
+        Err(e) => Err(format!("Could not remove legacy secret item: {e}")),
+    })
+}
 
 /// The shortest value taken for a secret: shorter is a word, not a key (the engine's reader, `redact.rs` secret_value).
 const MIN_VALUE: usize = 6;
@@ -91,30 +139,47 @@ fn key_of(root: &Path) -> String {
     Sha256::digest(text.as_bytes()).iter().take(12).map(|b| format!("{b:02x}")).collect()
 }
 
-/// The OS credential store, through `provider_keys` (its one setup, its lock, its confirmed save).
+/// The OS credential store, through `provider_keys` (its one setup, its lock, its confirmed save),
+/// packed into a single Keychain item (`all-project-secrets`) with transparent legacy migration.
 pub(crate) struct Keychain;
 
 impl Store for Keychain {
     fn set(&self, root: &Path, name: &str, value: &str) -> Result<(), String> {
-        let entry = crate::provider_keys::credential(SERVICE, &format!("{}:{name}", project_key(root)))?;
-        crate::provider_keys::save(&entry, value)
+        let slot = secret_slot(root, name);
+        let mut map = load_bundle()?;
+        map.insert(slot.clone(), value.to_string());
+        write_bundle(map)?;
+        let _ = drop_legacy_entry(&slot);
+        Ok(())
     }
 
     fn get(&self, root: &Path, name: &str) -> Result<Option<String>, String> {
-        let entry = crate::provider_keys::credential(SERVICE, &format!("{}:{name}", project_key(root)))?;
-        crate::provider_keys::locked(|| match entry.get_password() {
-            Ok(value) => Ok(Some(value)),
+        let slot = secret_slot(root, name);
+        let mut map = load_bundle()?;
+        if let Some(value) = map.get(&slot) {
+            return Ok(Some(value.clone()));
+        }
+        // Migrate any secret saved the old per-item way into the single bundle.
+        let legacy = crate::provider_keys::credential(SERVICE, &slot)?;
+        match crate::provider_keys::locked(|| legacy.get_password()) {
+            Ok(value) => {
+                map.insert(slot.clone(), value.clone());
+                let _ = write_bundle(map);
+                let _ = drop_legacy_entry(&slot);
+                Ok(Some(value))
+            }
             Err(keyring_core::Error::NoEntry) => Ok(None),
             Err(e) => Err(format!("The secret {name} could not be read from the system store: {e}")),
-        })
+        }
     }
 
     fn delete(&self, root: &Path, name: &str) -> Result<(), String> {
-        let entry = crate::provider_keys::credential(SERVICE, &format!("{}:{name}", project_key(root)))?;
-        crate::provider_keys::locked(|| match entry.delete_credential() {
-            Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
-            Err(e) => Err(format!("The secret {name} could not be removed from the system store: {e}")),
-        })
+        let slot = secret_slot(root, name);
+        let mut map = load_bundle()?;
+        if map.remove(&slot).is_some() {
+            write_bundle(map)?;
+        }
+        drop_legacy_entry(&slot)
     }
 }
 

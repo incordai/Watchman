@@ -90,7 +90,7 @@ export function AiDnaPanel() {
         <div>
           <div className="flex items-center gap-2">
             <Sparkles aria-hidden className="size-4 text-accent" />
-            <h2 className="text-[13.5px] font-semibold text-content">Behavioral AI DNA Playbook</h2>
+            <h2 className="text-[13.5px] font-semibold text-content">Shared Agent Behavioral Playbook</h2>
             {packVersion ? (
               <span className="rounded-full bg-content/5 px-2 py-0.5 text-[11px] text-content/55">
                 pack {packVersion}

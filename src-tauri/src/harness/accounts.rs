@@ -3,13 +3,139 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 
-use tauri::{AppHandle, State};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager, State};
 
-use super::account_id::{is_meta_link_or_reparse, provider_account_dir, provider_account_path};
+use super::account_id::{
+    is_meta_link_or_reparse, provider_account_dir, provider_account_path, validate_provider_account,
+    DEFAULT_PROVIDER_ACCOUNT_ID,
+};
 use super::{HarnessAccount, HarnessHost};
+
+const ACCOUNTS_REGISTRY_FILE: &str = "provider-accounts.json";
+const ACCOUNT_PROVIDERS: [&str; 3] = ["claude", "codex", "antigravity"];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderAccountRecord {
+    pub id: String,
+    pub provider: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderAccountsFile {
+    #[serde(default)]
+    pub accounts: BTreeMap<String, Vec<ProviderAccountRecord>>,
+    #[serde(default)]
+    pub defaults: BTreeMap<String, String>,
+    #[serde(default)]
+    pub selections: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+/// Loads `<app_data_dir>/provider-accounts.json` and reconciles it with any existing
+/// `<app_data_dir>/provider-accounts/<provider>/<account-id>` profile folders on disk.
+/// Ensures multi-account profiles (Claude, Codex, Antigravity) survive app reinstalls
+/// and WebKit localStorage resets without ever being lost.
+pub(crate) fn load_and_reconcile_accounts(app_data_dir: &Path) -> Result<ProviderAccountsFile, String> {
+    let file_path = app_data_dir.join(ACCOUNTS_REGISTRY_FILE);
+    let mut state: ProviderAccountsFile = match std::fs::read_to_string(&file_path) {
+        Ok(raw) => serde_json::from_str(&raw).unwrap_or_default(),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => ProviderAccountsFile::default(),
+        Err(err) => return Err(format!("Could not read {}: {err}", file_path.display())),
+    };
+
+    let mut recovered_any = false;
+    let profiles_root = app_data_dir.join("provider-accounts");
+    for provider in ACCOUNT_PROVIDERS {
+        let provider_dir = profiles_root.join(provider);
+        let Ok(entries) = std::fs::read_dir(&provider_dir) else {
+            continue;
+        };
+        let mut disk_ids: Vec<String> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let meta = std::fs::symlink_metadata(entry.path()).ok()?;
+                if !meta.is_dir() || is_meta_link_or_reparse(&meta) {
+                    return None;
+                }
+                let id = entry.file_name().to_string_lossy().into_owned();
+                if id == DEFAULT_PROVIDER_ACCOUNT_ID {
+                    return None;
+                }
+                validate_provider_account(provider, &id).ok()?;
+                Some(id)
+            })
+            .collect();
+        disk_ids.sort();
+
+        if disk_ids.is_empty() {
+            continue;
+        }
+        let list = state.accounts.entry(provider.to_string()).or_default();
+        for id in disk_ids {
+            if list.iter().any(|existing| existing.id == id) {
+                continue;
+            }
+            let next_num = list
+                .iter()
+                .filter(|existing| existing.id != DEFAULT_PROVIDER_ACCOUNT_ID)
+                .count()
+                + 2;
+            list.push(ProviderAccountRecord {
+                id,
+                provider: provider.to_string(),
+                label: format!("Account {next_num}"),
+                auth: None,
+            });
+            recovered_any = true;
+        }
+    }
+
+    if recovered_any {
+        let _ = save_accounts_file(app_data_dir, &state);
+    }
+    Ok(state)
+}
+
+pub(crate) fn save_accounts_file(
+    app_data_dir: &Path,
+    state: &ProviderAccountsFile,
+) -> Result<(), String> {
+    std::fs::create_dir_all(app_data_dir)
+        .map_err(|err| format!("Could not create {}: {err}", app_data_dir.display()))?;
+    let file_path = app_data_dir.join(ACCOUNTS_REGISTRY_FILE);
+    let tmp_path = app_data_dir.join(format!("{ACCOUNTS_REGISTRY_FILE}.tmp"));
+    let json = serde_json::to_string_pretty(state)
+        .map_err(|err| format!("Could not serialize provider accounts: {err}"))?;
+    std::fs::write(&tmp_path, format!("{json}\n"))
+        .map_err(|err| format!("Could not write {}: {err}", tmp_path.display()))?;
+    std::fs::rename(&tmp_path, &file_path).or_else(|_| {
+        let res = std::fs::write(&file_path, format!("{json}\n"));
+        let _ = std::fs::remove_file(&tmp_path);
+        res.map_err(|err| format!("Could not save {}: {err}", file_path.display()))
+    })
+}
+
+#[tauri::command(async)]
+pub fn provider_accounts_load(app: AppHandle) -> Result<ProviderAccountsFile, String> {
+    let dir = app.path().app_data_dir().map_err(|err| err.to_string())?;
+    load_and_reconcile_accounts(&dir)
+}
+
+#[tauri::command(async)]
+pub fn provider_accounts_save(
+    app: AppHandle,
+    state: ProviderAccountsFile,
+) -> Result<(), String> {
+    let dir = app.path().app_data_dir().map_err(|err| err.to_string())?;
+    save_accounts_file(&dir, &state)
+}
 
 #[tauri::command(async)]
 pub fn provider_account_remove(
@@ -226,6 +352,41 @@ mod provider_account_env_tests {
             .map(|d| d.as_nanos())
             .unwrap_or_default();
         format!("probe-{nanos}")
+    }
+
+    #[test]
+    fn provider_accounts_file_survives_and_recovers_disk_profiles() {
+        let base = std::env::temp_dir().join(format!(
+            "watchman-acct-registry-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let agy_dir = base.join("provider-accounts").join("antigravity");
+        std::fs::create_dir_all(agy_dir.join("account-aaa")).unwrap();
+        std::fs::create_dir_all(agy_dir.join("account-bbb")).unwrap();
+
+        // Even with no JSON file yet (simulating wiped WebKit localStorage on macOS reinstall),
+        // existing isolated profile directories on disk are automatically recovered and persisted.
+        let loaded = load_and_reconcile_accounts(&base).unwrap();
+        let agy = loaded.accounts.get("antigravity").expect("antigravity recovered");
+        assert_eq!(agy.len(), 2);
+        assert_eq!(agy[0].id, "account-aaa");
+        assert_eq!(agy[1].id, "account-bbb");
+        assert!(base.join(ACCOUNTS_REGISTRY_FILE).exists());
+
+        // Custom labels saved to disk are preserved and never duplicated on reload.
+        let mut custom = loaded;
+        custom.accounts.get_mut("antigravity").unwrap()[0].label = "Work Agy".to_string();
+        custom.defaults.insert("antigravity".to_string(), "account-aaa".to_string());
+        save_accounts_file(&base, &custom).unwrap();
+
+        let reloaded = load_and_reconcile_accounts(&base).unwrap();
+        let agy2 = reloaded.accounts.get("antigravity").unwrap();
+        assert_eq!(agy2.len(), 2);
+        assert_eq!(agy2[0].label, "Work Agy");
+        assert_eq!(reloaded.defaults.get("antigravity").map(String::as_str), Some("account-aaa"));
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

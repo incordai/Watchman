@@ -3,6 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
+import { invoke } from "@tauri-apps/api/core";
 import { pathKey } from "../../../shared/lib/paths";
 import type { HarnessId } from "../../sessions/model/session";
 
@@ -398,5 +399,177 @@ function writeJson(key: string, value: unknown): void {
 }
 
 function announceChange(): void {
+  mirrorProviderAccountsToDisk();
   window.dispatchEvent(new Event(CHANGE_EVENT));
+}
+
+export type PersistedProviderAccounts = {
+  accounts?: StoredAccounts;
+  defaults?: StoredDefaults;
+  selections?: StoredSelections;
+};
+
+function isTauriRuntime(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    ("__TAURI_INTERNALS__" in window || "__TAURI__" in window)
+  );
+}
+
+/** Snapshot of localStorage account metadata to mirror into `<app_data_dir>/provider-accounts.json`. */
+function snapshotForDisk(): PersistedProviderAccounts {
+  return {
+    accounts: readRecord<StoredAccounts>(ACCOUNTS_KEY),
+    defaults: readRecord<StoredDefaults>(DEFAULTS_KEY),
+    selections: readRecord<StoredSelections>(SELECTIONS_KEY),
+  };
+}
+
+let suppressDiskMirror = false;
+
+function mirrorProviderAccountsToDisk(): void {
+  if (suppressDiskMirror || !isTauriRuntime()) return;
+  void invoke("provider_accounts_save", { state: snapshotForDisk() }).catch(
+    () => undefined,
+  );
+}
+
+/**
+ * Pure merge of disk-persisted provider accounts (`provider-accounts.json` + recovered
+ * `provider-accounts/<provider>/<account-id>` folders) into the current localStorage state.
+ * Never drops an account present in either store.
+ */
+export function mergePersistedProviderAccounts(
+  disk: PersistedProviderAccounts | null | undefined,
+): { changedLocal: boolean; shouldSaveBackToDisk: boolean } {
+  if (!disk || typeof disk !== "object") {
+    return { changedLocal: false, shouldSaveBackToDisk: false };
+  }
+  const localAccounts = readRecord<StoredAccounts>(ACCOUNTS_KEY);
+  const localDefaults = readRecord<StoredDefaults>(DEFAULTS_KEY);
+  const localSelections = readRecord<StoredSelections>(SELECTIONS_KEY);
+
+  let changedLocal = false;
+  let shouldSaveBackToDisk = false;
+
+  const nextAccounts: StoredAccounts = { ...localAccounts };
+  for (const provider of PROVIDER_ACCOUNT_PROVIDERS) {
+    const localList = Array.isArray(localAccounts[provider])
+      ? localAccounts[provider]!
+      : [];
+    const diskList = Array.isArray(disk.accounts?.[provider])
+      ? disk.accounts![provider]!
+      : [];
+    if (localList.length === 0 && diskList.length === 0) continue;
+
+    const merged: ProviderAccount[] = [];
+    const seen = new Set<string>();
+
+    for (const item of localList) {
+      if (!validAccountId(item?.id)) continue;
+      const label = cleanLabel(item?.label);
+      if (!label || seen.has(item.id)) continue;
+      seen.add(item.id);
+      merged.push(withAuth({ id: item.id, provider, label }, item.auth));
+    }
+
+    const diskIds = new Set<string>();
+    for (const item of diskList) {
+      if (!validAccountId(item?.id)) continue;
+      const label = cleanLabel(item?.label);
+      if (!label) continue;
+      diskIds.add(item.id);
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      merged.push(withAuth({ id: item.id, provider, label }, item.auth));
+      changedLocal = true;
+    }
+
+    for (const item of localList) {
+      if (validAccountId(item?.id) && !diskIds.has(item.id)) {
+        shouldSaveBackToDisk = true;
+      }
+    }
+
+    if (merged.length > 0) {
+      nextAccounts[provider] = merged;
+    }
+  }
+
+  const nextDefaults: StoredDefaults = { ...localDefaults };
+  if (isRecord(disk.defaults)) {
+    for (const provider of PROVIDER_ACCOUNT_PROVIDERS) {
+      const diskDef = disk.defaults[provider];
+      if (!nextDefaults[provider] && typeof diskDef === "string" && validAccountId(diskDef)) {
+        nextDefaults[provider] = diskDef;
+        changedLocal = true;
+      } else if (nextDefaults[provider] && diskDef !== nextDefaults[provider]) {
+        shouldSaveBackToDisk = true;
+      }
+    }
+  }
+
+  const nextSelections: StoredSelections = { ...localSelections };
+  if (isRecord(disk.selections)) {
+    for (const [projectKey, map] of Object.entries(disk.selections)) {
+      if (!isRecord(map)) continue;
+      const current = isRecord(nextSelections[projectKey])
+        ? { ...nextSelections[projectKey] }
+        : {};
+      let touched = false;
+      for (const provider of PROVIDER_ACCOUNT_PROVIDERS) {
+        const diskSel = map[provider];
+        if (!current[provider] && typeof diskSel === "string" && validAccountId(diskSel)) {
+          current[provider] = diskSel;
+          touched = true;
+        }
+      }
+      if (touched) {
+        nextSelections[projectKey] = current;
+        changedLocal = true;
+      }
+    }
+  }
+
+  if (changedLocal) {
+    writeJson(ACCOUNTS_KEY, nextAccounts);
+    writeJson(DEFAULTS_KEY, nextDefaults);
+    writeJson(SELECTIONS_KEY, nextSelections);
+  }
+  return { changedLocal, shouldSaveBackToDisk };
+}
+
+let hydrationPromise: Promise<void> | null = null;
+
+/**
+ * Loads `<app_data_dir>/provider-accounts.json` and reconciles any existing isolated
+ * profile folders on disk (Claude, Codex, Antigravity) into localStorage so reinstalls
+ * or WebKit resets never drop saved multi-account setups.
+ */
+export function hydrateProviderAccountsFromDisk(force = false): Promise<void> {
+  if (!isTauriRuntime()) return Promise.resolve();
+  if (hydrationPromise && !force) return hydrationPromise;
+  const run = invoke<PersistedProviderAccounts>("provider_accounts_load")
+    .then((disk) => {
+      const { changedLocal, shouldSaveBackToDisk } =
+        mergePersistedProviderAccounts(disk);
+      if (changedLocal) {
+        suppressDiskMirror = true;
+        try {
+          window.dispatchEvent(new Event(CHANGE_EVENT));
+        } finally {
+          suppressDiskMirror = false;
+        }
+      }
+      if (shouldSaveBackToDisk) {
+        mirrorProviderAccountsToDisk();
+      }
+    })
+    .catch(() => undefined);
+  hydrationPromise = run;
+  return run;
+}
+
+if (isTauriRuntime()) {
+  void hydrateProviderAccountsFromDisk();
 }

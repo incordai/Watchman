@@ -11,6 +11,7 @@ import {
   defaultProviderAccountId,
   isApiKeyAccount,
   isDefaultProviderAccount,
+  mergePersistedProviderAccounts,
   newProviderAccount,
   providerAccountAuth,
   providerAccountLabel,
@@ -386,5 +387,25 @@ describe("antigravity accounts and changeable default account", () => {
     );
     expect(listener).toHaveBeenCalledTimes(1);
     unsub();
+  });
+
+  it("restores saved antigravity multi-accounts from disk after localStorage is cleared", () => {
+    localStorage.clear();
+    const res = mergePersistedProviderAccounts({
+      accounts: {
+        antigravity: [
+          { id: "account-4d6c51a6", provider: "antigravity", label: "Work Agy" },
+          { id: "account-ec220c39", provider: "antigravity", label: "Personal Agy" },
+        ],
+      },
+      defaults: { antigravity: "account-4d6c51a6" },
+    });
+    expect(res.changedLocal).toBe(true);
+    expect(providerAccounts("antigravity").map((a) => [a.id, a.label])).toEqual([
+      [DEFAULT_PROVIDER_ACCOUNT_ID, "Default account"],
+      ["account-4d6c51a6", "Work Agy"],
+      ["account-ec220c39", "Personal Agy"],
+    ]);
+    expect(defaultProviderAccountId("antigravity")).toBe("account-4d6c51a6");
   });
 });

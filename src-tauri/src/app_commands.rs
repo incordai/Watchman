@@ -345,6 +345,8 @@ macro_rules! app_invoke_handler {
             harness_updates::harness_latest_version,
             harness_updates::harness_update_check_claim,
             harness_updates::harness_update,
+            harness::accounts::provider_accounts_load,
+            harness::accounts::provider_accounts_save,
             harness::accounts::provider_account_remove,
             harness::account_id::provider_account_folder,
             provider_session_transfer::provider_session_transfer,

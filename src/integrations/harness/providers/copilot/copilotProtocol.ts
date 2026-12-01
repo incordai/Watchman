@@ -103,6 +103,24 @@ export function copilotArgs(model: string, effort: string | null): string[] {
   return args;
 }
 
+/**
+ * The arguments Copilot starts with for isolated one-shot text prompts (Chat replies, titles, research planning).
+ * Disables built-in shell/write/MCP tools and custom instructions so a plain Chat turn never invokes coding tools
+ * mid-answer and never triggers a second assistant turn that duplicates the reply.
+ */
+export function copilotTextArgs(model: string, effort: string | null): string[] {
+  return [
+    ...copilotArgs(model, effort),
+    "--available-tools=",
+    "--deny-tool=shell",
+    "--deny-tool=write",
+    "--disable-builtin-mcps",
+    "--no-custom-instructions",
+    "--no-ask-user",
+    "--no-auto-update",
+  ];
+}
+
 /** A model id as a name: `mai-code-2-flash` → `MAI Code 2 Flash`, `gpt-6.2-sol` → `GPT 6.2 Sol`. */
 function displayName(nativeId: string): string {
   const acronyms = /^(gpt|mai)$/i;

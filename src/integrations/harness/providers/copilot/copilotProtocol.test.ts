@@ -13,6 +13,7 @@ import {
   copilotModes,
   copilotSessionId,
   copilotStderrAuthError,
+  copilotTextArgs,
   modelsFromCopilotIds,
 } from "./copilotProtocol";
 
@@ -51,6 +52,33 @@ describe("starting Copilot", () => {
     expect(copilotArgs("auto", "high")).toEqual(["--acp"]);
     expect(copilotArgs("", "low")).toEqual(["--acp"]);
     expect(copilotArgs("default", "high")).toEqual(["--acp"]);
+  });
+
+  it("disables tools, builtin MCPs, and custom instructions on isolated one-shot text prompts", () => {
+    expect(copilotTextArgs("auto", null)).toEqual([
+      "--acp",
+      "--available-tools=",
+      "--deny-tool=shell",
+      "--deny-tool=write",
+      "--disable-builtin-mcps",
+      "--no-custom-instructions",
+      "--no-ask-user",
+      "--no-auto-update",
+    ]);
+    expect(copilotTextArgs("mai-code-2-flash", "high")).toEqual([
+      "--acp",
+      "--model",
+      "mai-code-2-flash",
+      "--reasoning-effort",
+      "high",
+      "--available-tools=",
+      "--deny-tool=shell",
+      "--deny-tool=write",
+      "--disable-builtin-mcps",
+      "--no-custom-instructions",
+      "--no-ask-user",
+      "--no-auto-update",
+    ]);
   });
 
   it("starts with an effort only when it is one Copilot takes", () => {

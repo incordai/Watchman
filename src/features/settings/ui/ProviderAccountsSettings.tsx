@@ -9,6 +9,7 @@ import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
 import { HARNESS_TITLE } from "../../sessions/model/session";
 import {
   defaultProviderAccountId,
+  hydrateProviderAccountsFromDisk,
   isApiKeyAccount,
   providerAccounts,
   PROVIDER_ACCOUNT_PROVIDERS,
@@ -90,10 +91,10 @@ export function ProviderAccountsSettings() {
   const [version, setVersion] = useState(0);
   const accounts = useProviderAccountEditor();
 
-  useEffect(
-    () => subscribeProviderAccounts(() => setVersion((value) => value + 1)),
-    [],
-  );
+  useEffect(() => {
+    void hydrateProviderAccountsFromDisk();
+    return subscribeProviderAccounts(() => setVersion((value) => value + 1));
+  }, []);
 
   const identities = useProviderAccountIdentities(
     PROVIDER_ACCOUNT_PROVIDERS.flatMap(providerAccounts),

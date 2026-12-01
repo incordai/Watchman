@@ -39,18 +39,18 @@ import { DnaTablesSection } from "./DnaTablesSection";
  * SETTINGS › DNA (Doc 22 Phase 2): live, editable control center with four tabs:
  * - "User DNA": sticky 3D double helix + editable/lockable/deletable identity groups +
  *   passive observer trigger + 5 structured DNA tables (Holdings, Learning, Voice, Relationships, Episodic).
- * - "Agent DNA": per-agent helix & playbook list.
- * - "AI DNA": downloaded & embedded behavioral exemplars with inline ACE rule refinement.
+ * - "Agent DNA": per-agent helix & playbook list + shared behavioral playbook exemplars with inline ACE refinement.
+ * - "Company DNA": placeholder (Coming soon) for shared company & department DNA.
  * - "Privacy & Audit": Data Protection Protocol grants (`dna_access_grants`) and live `dna_audit_log`.
  * Behind the Pro gate (`dnaUnlocked`): off, the page is the Pro message and nothing else.
  */
 
-type Tab = "user" | "agent" | "ai" | "privacy";
+type Tab = "user" | "agent" | "company" | "privacy";
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "user", label: "User DNA" },
   { id: "agent", label: "Agent DNA" },
-  { id: "ai", label: "AI DNA" },
+  { id: "company", label: "Company DNA" },
   { id: "privacy", label: "Privacy & Audit" },
 ];
 
@@ -92,8 +92,8 @@ export function DnaPage({ header, unlocked = dnaUnlocked() }: { header?: ReactNo
           <UserDna />
         ) : tab === "agent" ? (
           <AgentDna />
-        ) : tab === "ai" ? (
-          <AiDnaPanel />
+        ) : tab === "company" ? (
+          <CompanyDnaComingSoon />
         ) : (
           <DnaPrivacyPanel />
         )}
@@ -326,34 +326,61 @@ function AgentDna() {
   const [chosen, setChosen] = useState<string | null>(null);
   const pickerId = useId();
   const agent = agents.find((item) => item.id === chosen) ?? agents[0] ?? null;
-  if (!agent) {
-    return (
-      <p data-dna-no-agents className="py-6 text-[13px] text-content/55">
-        You have no agents yet. Make one from the Agents list in the sidebar, and its DNA shows here.
-      </p>
-    );
-  }
   return (
-    <div className="flex min-w-0 flex-col gap-4">
-      <label htmlFor={pickerId} className="flex min-w-0 flex-wrap items-center gap-2 text-[12px] text-content/55">
-        Agent
-        <select
-          id={pickerId}
-          data-dna-agent-picker
-          value={agent.id}
-          onChange={(event) => setChosen(event.target.value)}
-          className="min-w-0 max-w-full rounded-md border border-content/15 bg-content/5 px-2 py-1 text-[13px] text-content"
-        >
-          {agents.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      {/* Keyed by the agent, so the chosen pair of one agent never carries over to the next. */}
-      <DnaView key={agent.id} sections={agentDna(agent)} whose={`${agent.name}'s DNA`} note={null} />
+    <div className="flex min-w-0 flex-col gap-6">
+      {agent ? (
+        <div className="flex min-w-0 flex-col gap-4">
+          <label htmlFor={pickerId} className="flex min-w-0 flex-wrap items-center gap-2 text-[12px] text-content/55">
+            Agent
+            <select
+              id={pickerId}
+              data-dna-agent-picker
+              value={agent.id}
+              onChange={(event) => setChosen(event.target.value)}
+              className="min-w-0 max-w-full rounded-md border border-content/15 bg-content/5 px-2 py-1 text-[13px] text-content"
+            >
+              {agents.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          {/* Keyed by the agent, so the chosen pair of one agent never carries over to the next. */}
+          <DnaView key={agent.id} sections={agentDna(agent)} whose={`${agent.name}'s DNA`} note={null} />
+        </div>
+      ) : (
+        <p data-dna-no-agents className="py-4 text-[13px] text-content/55">
+          You have no custom agents yet. Make one from the Agents list in the sidebar, and its playbook shows here above the shared behavioral playbook.
+        </p>
+      )}
+      <div className="border-t border-stroke pt-5">
+        <AiDnaPanel />
+      </div>
     </div>
+  );
+}
+
+function CompanyDnaComingSoon() {
+  return (
+    <section
+      data-company-dna-coming-soon
+      className="flex min-w-0 flex-col gap-3 rounded-xl border border-content/10 bg-content/[0.02] p-6"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="text-[14px] font-semibold text-content">Company DNA</h2>
+        <span
+          data-company-dna-badge
+          className="rounded-full bg-accent/15 px-2.5 py-0.5 text-[11px] font-medium text-accent"
+        >
+          Coming soon
+        </span>
+      </div>
+      <p className="max-w-xl text-[13px] leading-relaxed text-content/65">
+        Shared organization DNA for companies and departments — brand voice, compliance rules, team playbooks,
+        and per-department memory boundaries — is coming soon.
+      </p>
+    </section>
   );
 }
 

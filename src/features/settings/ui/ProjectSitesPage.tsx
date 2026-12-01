@@ -4,17 +4,20 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useMemo } from "react";
-import { loadRecents } from "../../projects/model/recents";
+import { loadRecents, type RecentProject } from "../../projects/model/recents";
 import { projectSiteHost } from "../../projects/model/projectSiteRun";
 import { ProjectSitePanel } from "../../projects/ui/ProjectSitePanel";
 
 /**
- * Settings › Project sites (project links, phase 1): one small glass panel per project, to run its website, open it by
- * a link named after the project, and open it on a phone on the same Wi-Fi. The terminal, files and browser come from
- * the window (`app/hooks/useProjectSiteHost.ts`).
+ * Settings › Project sites (project links, phase 1): two glass panels side-by-side filling the page, to run each
+ * project's website, open it by a link named after the project, and open it on a phone on the same Wi-Fi. The
+ * terminal, files and browser come from the window (`app/hooks/useProjectSiteHost.ts`).
  */
-export function ProjectSitesPage() {
-  const projects = useMemo(() => loadRecents(), []);
+export function ProjectSitesPage({ recents }: { recents?: RecentProject[] } = {}) {
+  const projects = useMemo(
+    () => (recents && recents.length > 0 ? recents : loadRecents()),
+    [recents],
+  );
   const host = projectSiteHost();
   if (!host) {
     return (
@@ -31,7 +34,10 @@ export function ProjectSitesPage() {
     );
   }
   return (
-    <div data-project-sites className="flex max-w-xl flex-col gap-3">
+    <div
+      data-project-sites
+      className="grid w-full min-w-0 grid-cols-1 gap-4 @min-[700px]/settings:grid-cols-2"
+    >
       {projects.map((project) => (
         <ProjectSitePanel key={project.path} folder={project.path} host={host} />
       ))}
