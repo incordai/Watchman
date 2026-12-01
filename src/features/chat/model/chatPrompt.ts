@@ -51,6 +51,7 @@ function preamble(agentTools: boolean, newsSource: boolean): string {
   return (
     "You are a helpful, knowledgeable assistant in the Watchman chat window. " +
     "Answer the user's latest message directly and conversationally. " +
+    "On multi-turn or long tasks, inspect one file, item, or source at a time (never bulk-reading many files at once) and save key findings incrementally to the scratchpad or memory as you go. " +
     (agentTools ? (newsSource ? NEWS_SOURCE_RULE : "") + OWN_TOOLS : NO_TOOLS) +
     // A bare "imdb.com/calendar" is plain text: only a full link can be opened,
     // and only a link shows its site's icon (sessions/ui/AgentMarkdown.tsx MarkdownLink).
