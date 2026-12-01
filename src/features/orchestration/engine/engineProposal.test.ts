@@ -109,22 +109,31 @@ describe("planning with the engine", () => {
     expect(opened.proposal.engine).toEqual({ proposalId: "p1", project: "/repo" });
   });
 
-  it("hands the lead's answer to the engine, runs the one repair it asks for, and shows its card", async () => {
+  it("hands the lead's answer to the engine, runs guided repairs until ready, and shows its card", async () => {
     const respond = vi
       .fn()
       .mockResolvedValueOnce({ proposal: { proposal_id: "p1", status: "planning" }, repair_prompt: "FIX THE JSON" })
+      .mockResolvedValueOnce({ proposal: { proposal_id: "p1", status: "planning" }, repair_prompt: "FIX THE TEST" })
       .mockResolvedValueOnce({
         proposal: { proposal_id: "p1", status: "ready", title: "Settings", summary: "One worker", tasks: [task] },
       });
-    const repair = vi.fn(async () => "<watchman_proposal>{fixed}</watchman_proposal>");
+    const repair = vi
+      .fn()
+      .mockResolvedValueOnce("<watchman_proposal>{partial}</watchman_proposal>")
+      .mockResolvedValueOnce("<watchman_proposal>{fixed}</watchman_proposal>");
     const engine = { respond } as unknown as OrchEngine;
     const planned = { ...draft, engine: { proposalId: "p1", project: "/repo" } };
     const card = await completeEngineProposal(planned, "not json", repair, () => true, engine);
     expect(respond.mock.calls[0]).toEqual(["p1", { cwd: "/repo", can_repair: true, text: "not json" }]);
-    expect(repair).toHaveBeenCalledWith("FIX THE JSON");
+    expect(repair).toHaveBeenNthCalledWith(1, "FIX THE JSON");
     expect(respond.mock.calls[1]).toEqual([
       "p1",
-      { cwd: "/repo", can_repair: false, text: "<watchman_proposal>{fixed}</watchman_proposal>" },
+      { cwd: "/repo", can_repair: true, text: "<watchman_proposal>{partial}</watchman_proposal>" },
+    ]);
+    expect(repair).toHaveBeenNthCalledWith(2, "FIX THE TEST");
+    expect(respond.mock.calls[2]).toEqual([
+      "p1",
+      { cwd: "/repo", can_repair: true, text: "<watchman_proposal>{fixed}</watchman_proposal>" },
     ]);
     expect(card).toMatchObject({ status: "ready", title: "Settings", tasks: [task], engine: planned.engine });
   });

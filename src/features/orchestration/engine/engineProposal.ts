@@ -220,9 +220,12 @@ export function proposalFromEngine(
   };
 }
 
+const MAX_PROPOSAL_REPAIRS = 3;
+
 /**
- * Hand the lead's answer to the engine; when it asks for its one repair and
- * the turn may go on, run it and hand that in too.
+ * Hand the lead's answer to the engine; when it asks for a guided repair and
+ * the turn may go on, keep guiding it up to `MAX_PROPOSAL_REPAIRS` rounds
+ * instead of stopping after a single validation hiccup.
  */
 export async function completeEngineProposal(
   draft: OrchestrationProposal,
@@ -235,12 +238,14 @@ export async function completeEngineProposal(
   if (!link) throw new Error("This proposal wasn't planned by the memory engine");
   let finalText = response;
   let answer = await engine.respond(link.proposalId, { cwd: link.project, can_repair: canRepair(), text: response });
-  if (answer.repair_prompt) {
+  let attempts = 0;
+  while (answer.repair_prompt && attempts < MAX_PROPOSAL_REPAIRS) {
     if (canRepair()) {
+      attempts += 1;
       finalText = await repair(answer.repair_prompt);
       answer = await engine.respond(link.proposalId, {
         cwd: link.project,
-        can_repair: false,
+        can_repair: attempts < MAX_PROPOSAL_REPAIRS && canRepair(),
         text: finalText,
       });
     } else {
@@ -249,6 +254,7 @@ export async function completeEngineProposal(
         can_repair: false,
         error: "The repair turn was cancelled.",
       });
+      break;
     }
   }
   return proposalFromEngine(draft, answer.proposal, finalText);
