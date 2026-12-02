@@ -111,8 +111,10 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     id: "profile",
     group: "app",
     label: "Profile",
-    description: "Who the AI is talking to: your name, and anything else you'd like every chat and agent to know.",
-    keywords: "profile name about me you personal country city place birthday date of birth job work interests",
+    description:
+      "Your personal profile, local Privacy Shield (what AI actually sees), and Personal Vault for cards, payment links, addresses, and IDs.",
+    keywords:
+      "profile name about me you personal country city place birthday date of birth job work interests privacy vault shield payment card link address passport id what ai sees",
     // Kept by the memory engine, which the phone reaches through the desktop.
     phone: true,
   },

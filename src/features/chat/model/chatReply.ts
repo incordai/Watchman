@@ -26,6 +26,7 @@ import { HARNESS_TITLE, type Attachment, type TurnMetrics, type TurnMetricsPart 
 import { loadChatAgentTools } from "../../settings/model/settings";
 import { interestHeadlines, loadMcpSources } from "../../plugins/model/mcpSources";
 import { loadProfile, profileBlock, profileSnapshot } from "../../profile/model/userProfile";
+import { detokenizeLocal, tokenizeForCloud } from "../../profile/model/privacyVault";
 import { sessionTopicId } from "../../memory/model/topicMemory";
 import { chatRequestBlock } from "./chatRequestRead";
 import { reasonText } from "../../notifications/model/errorNotices";
@@ -47,7 +48,15 @@ import {
 import { NO_NEW_ANSWER, cleanLocalReply, localCannot } from "./localReply";
 import { chatNewsTools, chatToolPlan } from "./chatTools";
 import { chatTopicMemory } from "./chatTopics";
-import { MetricsMeter, READER_NOTE, modelPart, readingSavings, researchParts, type ChatUsage } from "./chatUsage";
+import {
+  MetricsMeter,
+  READER_NOTE,
+  modelPart,
+  readingSavings,
+  researchParts,
+  type ChatAiTrace,
+  type ChatUsage,
+} from "./chatUsage";
 import { chatWorkspaceDir } from "./chatWorkspace";
 import { findingsBlock, research, type ResearchProgress, type ResearchUsage } from "./research";
 import { loadResearchSettings } from "./research/researchSettings";
@@ -111,9 +120,21 @@ export interface ReplyTurn {
   answerMetrics?: TurnMetrics;
   /** The chat's own empty folder the model ran in, once known. */
   cwd?: string;
+  /** Accumulated model thinking/reasoning text (hidden by default, shown via Chat AI View slider). */
+  thinking: string;
+  /** Tool names/titles invoked during this turn. */
+  toolsUsed: string[];
+  /** Captured outbound privacy & prompt preview for the Chat AI View inspector. */
+  aiTrace?: ChatAiTrace;
 }
 
-export const newReplyTurn = (): ReplyTurn => ({ streamed: "", parts: [], webRead: newTally() });
+export const newReplyTurn = (): ReplyTurn => ({
+  streamed: "",
+  parts: [],
+  webRead: newTally(),
+  thinking: "",
+  toolsUsed: [],
+});
 
 /**
  * The files from the +: text read once and kept with the message, so later
@@ -275,6 +296,12 @@ function handleReplyHarnessEvent(
   if ((event.type === "tool.started" || event.type === "tool.updated") && event.explain) {
     hooks.onExplain?.(event.callId, event.explain);
   }
+  if (event.type === "tool.started" && event.title && !event.explain) {
+    if (!turn.toolsUsed.includes(event.title)) turn.toolsUsed.push(event.title);
+  }
+  if (event.type === "reasoning.delta" && event.text) {
+    turn.thinking += event.text;
+  }
   if (event.type === "status" && event.key === "mcp-source") {
     hooks.notice("news-source", "A news source did not connect", event.text);
   }
@@ -331,7 +358,7 @@ async function buildReplyPromptInput(params: {
     requestBlock: await chatRequestBlock(req.text || req.asked, req.scope.save),
     whiteboard: req.whiteboard === true,
   };
-  return { plainFor, prompt };
+  return { plainFor, prompt, privacyProtected: profile.status === "saved" ? profile.privacyProtected !== false : true };
 }
 
 /**
@@ -361,7 +388,7 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
   });
   const reader = tools.localReader ? localWebReader : undefined;
   const findings = req.withResearch ? await researchFindings(req, hooks, turn, cwd, reader) : undefined;
-  const { plainFor, prompt } = await buildReplyPromptInput({
+  const { plainFor, prompt, privacyProtected } = await buildReplyPromptInput({
     req,
     agentTools: tools.agentTools,
     local,
@@ -380,11 +407,28 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
   );
 
   const webTool = tools.webTool;
-  const said = await ask(buildChatPrompt({ ...prompt, findings, tools: webTool ? WEB_TOOL_RULES : undefined }), webTool);
+  let outboundPrompt = buildChatPrompt({ ...prompt, findings, tools: webTool ? WEB_TOOL_RULES : undefined });
+  let tokensProtected: string[] = [];
+  if (!local && privacyProtected) {
+    const masked = await tokenizeForCloud(outboundPrompt);
+    outboundPrompt = masked.text;
+    tokensProtected = masked.tokens_used ?? [];
+  }
+  const promptPreviewSource = !local && privacyProtected ? (await tokenizeForCloud(req.asked)).text : req.asked;
+  turn.aiTrace = {
+    privacyProtected: !local && privacyProtected,
+    tokensProtected,
+    sentProfile: prompt.who || undefined,
+    sentPromptPreview: promptPreviewSource.slice(0, 600),
+  };
+
+  const said = await ask(outboundPrompt, webTool);
   if (local) return cleanOrRetryLocalReply(said, req, ask, plainFor);
 
   const searches = webTool && reader ? searchRequests(said) : null;
-  if (!searches || !reader) return said;
+  if (!searches || !reader) {
+    return privacyProtected ? detokenizeLocal(said) : said;
+  }
   turn.parts[turn.parts.length - 1] = {
     ...turn.parts[turn.parts.length - 1]!,
     label: `Deciding to search the web · ${answerer}`,
@@ -396,7 +440,16 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
   const searched = await runSearches(searches, req.text, reader, progress, turn.webRead);
   turn.parts.push({ label: `Searching and reading the web · ${LOCAL_READER_NAME}`, note: READER_NOTE });
   hooks.onProgress({ stage: "answering" });
-  return ask(buildChatPrompt({ ...prompt, findings: findingsBlock(searched) }), false);
+  let followupPrompt = buildChatPrompt({ ...prompt, findings: findingsBlock(searched) });
+  if (privacyProtected) {
+    const maskedFollowup = await tokenizeForCloud(followupPrompt);
+    followupPrompt = maskedFollowup.text;
+    for (const t of maskedFollowup.tokens_used ?? []) {
+      if (!turn.aiTrace.tokensProtected.includes(t)) turn.aiTrace.tokensProtected.push(t);
+    }
+  }
+  const finalSaid = await ask(followupPrompt, false);
+  return privacyProtected ? detokenizeLocal(finalSaid) : finalSaid;
 }
 
 /**
@@ -457,7 +510,24 @@ export function turnUsage(turn: ReplyTurn, startedAt: number, endedAt: number): 
         perCall: turn.researchUsage.planning,
       })
     : readingSavings({ read: turn.webRead, answer: turn.answerMetrics });
-  return { startedAt, durationMs: endedAt - startedAt, parts: turn.parts, ...(saved ? { saved } : {}) };
+  const aiTrace: ChatAiTrace | undefined =
+    turn.aiTrace || turn.thinking.trim() || turn.toolsUsed.length
+      ? {
+          privacyProtected: turn.aiTrace?.privacyProtected ?? false,
+          tokensProtected: turn.aiTrace?.tokensProtected ?? [],
+          sentProfile: turn.aiTrace?.sentProfile,
+          sentPromptPreview: turn.aiTrace?.sentPromptPreview,
+          thinking: turn.thinking.trim() || undefined,
+          toolsUsed: turn.toolsUsed.length ? [...turn.toolsUsed] : undefined,
+        }
+      : undefined;
+  return {
+    startedAt,
+    durationMs: endedAt - startedAt,
+    parts: turn.parts,
+    ...(saved ? { saved } : {}),
+    ...(aiTrace ? { aiTrace } : {}),
+  };
 }
 
 /**

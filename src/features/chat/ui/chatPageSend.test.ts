@@ -41,4 +41,47 @@ describe("buildTranscriptBlocks", () => {
     });
     expect(streamingBody[2]!.text).toBe("Rain expected at 4 PM.");
   });
+
+  it("hides AI View & Thinking blocks by default and reveals what AI saw when slid open", () => {
+    const thread: ChatThread = {
+      id: "wchat-2",
+      workspaceId: "personal",
+      title: "Booking",
+      createdAt: 1,
+      updatedAt: 2,
+      messages: [
+        {
+          id: "u1",
+          role: "user",
+          text: "Book a flight for me",
+          at: 1,
+          usage: {
+            startedAt: 1,
+            durationMs: 1200,
+            parts: [{ label: "Answer · Gemini" }],
+            aiTrace: {
+              privacyProtected: true,
+              tokensProtected: ["{{OWNER_NAME}}", "{{CARD_1}}"],
+              sentProfile: "## Who you are working with\n{{OWNER_NAME}} · lives in {{OWNER_LOCATION}}",
+              sentPromptPreview: "Book a flight for {{OWNER_NAME}}",
+              thinking: "Checked local vault catalog for payment approval requirement.",
+              toolsUsed: ["profile_ai_view"],
+            },
+          },
+        },
+      ],
+    };
+
+    const hidden = buildTranscriptBlocks(thread, null, false);
+    expect(hidden).toHaveLength(1);
+    expect(hidden.some((b) => b.role === "reasoning")).toBe(false);
+
+    const revealed = buildTranscriptBlocks(thread, null, true);
+    expect(revealed).toHaveLength(2);
+    expect(revealed[1]!.role).toBe("reasoning");
+    expect(revealed[1]!.text).toContain("Privacy Shield: ON");
+    expect(revealed[1]!.text).toContain("{{OWNER_NAME}}");
+    expect(revealed[1]!.text).toContain("{{CARD_1}}");
+    expect(revealed[1]!.text).toContain("Checked local vault catalog");
+  });
 });

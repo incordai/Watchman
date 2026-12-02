@@ -8,6 +8,7 @@ import { LoaderCircle } from "../../../shared/ui/icons";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
 import { EMPTY_PROFILE, loadProfile, profileSnapshot, subscribeProfile, type ProfileState } from "../model/userProfile";
 import { ProfileForm } from "./ProfileForm";
+import { PrivacyVaultPanel } from "./PrivacyVaultPanel";
 import { InfoTooltip } from "../../settings/ui/settingsControls";
 
 /** The shared profile (`userProfile.ts`), read again when a screen asking for it opens. */
@@ -53,6 +54,7 @@ export function ProfilePage() {
           />
         )}
       </div>
+      <PrivacyVaultPanel onChanged={() => void loadProfile(true)} />
     </section>
   );
 }

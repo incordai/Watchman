@@ -52,9 +52,40 @@ export interface ChatStoreAccess {
   errorKey: (thing: string) => string;
 }
 
+function formatAiViewBlock(m: ChatMessage): Block | null {
+  const trace = m.usage?.aiTrace;
+  if (!trace) return null;
+  const lines: string[] = [];
+  const shield = trace.privacyProtected
+    ? trace.tokensProtected.length
+      ? `Privacy Shield: ON · Masked locally: ${trace.tokensProtected.join(", ")}`
+      : "Privacy Shield: ON · No raw PII matched in this message"
+    : "Privacy Shield: Local model / OFF";
+  lines.push(shield);
+  if (trace.sentProfile) {
+    lines.push(`\nProfile sent to AI:\n${trace.sentProfile}`);
+  }
+  if (trace.sentPromptPreview) {
+    lines.push(`\nMessage sent to AI:\n${trace.sentPromptPreview}`);
+  }
+  const steps = [...(m.usage?.parts.map((p) => p.label) ?? []), ...(trace.toolsUsed ?? [])];
+  if (steps.length) {
+    lines.push(`\nSteps & tools used: ${steps.join(" → ")}`);
+  }
+  if (trace.thinking) {
+    lines.push(`\nAI thinking:\n${trace.thinking}`);
+  }
+  return {
+    id: `${m.id}:ai-view`,
+    role: "reasoning",
+    text: lines.join("\n"),
+  };
+}
+
 export function buildTranscriptBlocks(
   activeChat: ChatThread | null,
   live: { id: string; text: string } | null,
+  showAiView = false,
 ): Block[] {
   return (activeChat?.messages ?? []).flatMap((m): Block[] => {
     const explains = (m.explains ?? []).map(({ id, ...explain }) => explainBlock(`${m.id}:${id}`, id, explain));
@@ -68,6 +99,7 @@ export function buildTranscriptBlocks(
     const attachments = m.files?.length ? m.files.map(({ text: _text, ...file }) => file) : undefined;
     const text = visibleText(m.text, false);
     if (!m.usage) return [...explains, { id: m.id, role: m.role, text, attachments }];
+    const aiViewBlock = showAiView ? formatAiViewBlock(m) : null;
     return [
       ...explains,
       {
@@ -81,6 +113,7 @@ export function buildTranscriptBlocks(
         turnMetricsParts: m.usage.parts,
         turnSavings: m.usage.saved,
       },
+      ...(aiViewBlock ? [aiViewBlock] : []),
     ];
   });
 }

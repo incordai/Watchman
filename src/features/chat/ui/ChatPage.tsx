@@ -509,6 +509,7 @@ function useChatPageController(params: {
 
   const [researchOn, setResearchOn] = useState(false);
   const [researchProgress, setResearchProgress] = useState<ResearchProgress | null>(null);
+  const [showAiView, setShowAiView] = useState(false);
   const profile = useUserProfile();
   const [profileDismissed, setProfileDismissed] = useState(false);
   const wb = useChatWhiteboardSync(activeChatId);
@@ -533,7 +534,7 @@ function useChatPageController(params: {
     setActiveChatId, setMemoryChats, setTabs: tabCtl.setTabs, setConfirm,
   });
   useChatSyncEffects({ pageScope, scope, state, store, access, busy, runningChatId, forgetHere: crud.forgetHere });
-  const blocks = useMemo(() => buildTranscriptBlocks(activeChat, live), [activeChat, live]);
+  const blocks = useMemo(() => buildTranscriptBlocks(activeChat, live, showAiView), [activeChat, live, showAiView]);
 
   const send = (raw: string, attached: readonly Attachment[] = []) => {
     let turnScope = scope;
@@ -569,6 +570,7 @@ function useChatPageController(params: {
     state, scope, access, personalAssistantEnabled, assistant, carryOverDate, selectedChatDate,
     feedRefreshToken, bumpFeedRefresh, tabCtl, browsing: browserBar?.active != null, sidebarChats, activeChatId, setActiveChatId,
     activeChat, blocks, busy, harness, model, pickModel, researchOn, setResearchOn, researchProgress,
+    showAiView, setShowAiView,
     wb, profileStatus: profile.status, profileDismissed, setProfileDismissed, draftResetToken, quoteRequest,
     setQuoteRequest, confirm, setConfirm, crud, send, abort, addToChat,
   };
@@ -959,6 +961,32 @@ function ChatMainSection(props: {
             onAskToDraft={(prompt) => ctl.addToChat(prompt, "plain")}
           />
         </>
+      ) : null}
+      {(ctl.activeChat?.messages.length ?? 0) > 0 ? (
+        <div className="flex shrink-0 items-center justify-end gap-2 border-b border-stroke/60 px-3 py-1">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={ctl.showAiView}
+            data-chat-ai-view-toggle
+            onClick={() => ctl.setShowAiView((v) => !v)}
+            className="inline-flex items-center gap-2 rounded-full px-2 py-0.5 text-[11px] text-content/60 transition hover:bg-content/5 hover:text-content/85"
+            title="Slide open to inspect exactly what the AI saw, what privacy tokens were shielded, and what thinking or tools were used"
+          >
+            <span>AI View &amp; Thinking</span>
+            <span
+              className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                ctl.showAiView ? "bg-emerald-500/70" : "bg-content/20"
+              }`}
+            >
+              <span
+                className={`inline-block size-3 rounded-full bg-white shadow transition-transform ${
+                  ctl.showAiView ? "translate-x-3.5" : "translate-x-0.5"
+                }`}
+              />
+            </span>
+          </button>
+        </div>
       ) : null}
       <ChatTranscriptArea
         hasActiveChat={Boolean(ctl.activeChat)}

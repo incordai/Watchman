@@ -180,7 +180,6 @@ export function ProjectSecretsPage({ recents }: { recents?: RecentProject[] } = 
   if (!activeProject) {
     return (
       <div data-project-secrets-page className="flex w-full min-w-0 flex-col gap-5">
-        <PersonalPrivacyVaultCard />
         <p data-project-secrets-empty className="text-[13px] text-content/65">
           Open a project first. Its secrets will be listed here.
         </p>
@@ -204,143 +203,10 @@ export function ProjectSecretsPage({ recents }: { recents?: RecentProject[] } = 
         </div>
       )}
 
-      <PersonalPrivacyVaultCard />
-
       <div data-secrets-project-panel={activeProject.path} className="min-w-0 w-full">
         <ProjectSecretsPanel key={activeProject.path} folder={activeProject.path} />
       </div>
     </div>
-  );
-}
-
-type PrivacyVaultState = {
-  protect_profile_from_cloud: boolean;
-  protect_contacts_from_cloud: boolean;
-  active_tokens: string[];
-};
-
-/**
- * Local-Only Privacy Protection toggle (engine `/v1/memory/privacy/settings`):
- * keeps sensitive profile & contact values strictly on-device and sends opaque
- * tokens (`{{OWNER_NAME}}`, `{{OWNER_LOCATION}}`, `{{OWNER_DOB}}`) to cloud AI.
- */
-function PersonalPrivacyVaultCard() {
-  const [state, setState] = useState<PrivacyVaultState>({
-    protect_profile_from_cloud: true,
-    protect_contacts_from_cloud: true,
-    active_tokens: [],
-  });
-  const [loaded, setLoaded] = useState(false);
-  const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    fetch(`${ENGINE_ORIGIN}${ENGINE_API.privacy.settings}`, { signal: controller.signal })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((body: unknown) => {
-        if (controller.signal.aborted || !body || typeof body !== "object") return;
-        const rec = body as Record<string, unknown>;
-        setState({
-          protect_profile_from_cloud: rec.protect_profile_from_cloud !== false,
-          protect_contacts_from_cloud: rec.protect_contacts_from_cloud !== false,
-          active_tokens: Array.isArray(rec.active_tokens)
-            ? rec.active_tokens.filter((t): t is string => typeof t === "string")
-            : [],
-        });
-        setLoaded(true);
-      })
-      .catch(() => undefined);
-    return () => controller.abort();
-  }, []);
-
-  const updateToggle = async (
-    patch: Partial<Pick<PrivacyVaultState, "protect_profile_from_cloud" | "protect_contacts_from_cloud">>,
-  ) => {
-    const next = { ...state, ...patch };
-    setState(next);
-    setSaving(true);
-    try {
-      const res = await fetch(`${ENGINE_ORIGIN}${ENGINE_API.privacy.settings}`, {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(patch),
-      });
-      if (res.ok) {
-        const body = (await res.json()) as Record<string, unknown>;
-        setState({
-          protect_profile_from_cloud: body.protect_profile_from_cloud !== false,
-          protect_contacts_from_cloud: body.protect_contacts_from_cloud !== false,
-          active_tokens: Array.isArray(body.active_tokens)
-            ? body.active_tokens.filter((t): t is string => typeof t === "string")
-            : next.active_tokens,
-        });
-      }
-    } catch {
-      // Fail soft when engine is offline.
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <section
-      data-privacy-vault-card
-      className="flex w-full min-w-0 flex-col gap-3 rounded-xl border border-stroke bg-content/[0.025] p-4"
-    >
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="text-[13px] font-semibold text-content">
-            Personal Info Privacy Vault
-          </div>
-          <p className="mt-0.5 text-[12px] text-content/60">
-            Sensitive profile and contact fields stay local on this machine — cloud AI only sees opaque tokens like{" "}
-            <span className="font-mono text-content/80">{"{{OWNER_NAME}}"}</span>, restored strictly on-device.
-          </p>
-        </div>
-        <span className="shrink-0 rounded-full bg-content/[0.06] px-2.5 py-0.5 text-[11px] font-medium text-content/70">
-          {state.protect_profile_from_cloud ? "Protected" : "Off"}
-        </span>
-      </div>
-
-      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:gap-5">
-        <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-content/85">
-          <input
-            type="checkbox"
-            data-privacy-toggle-profile
-            checked={state.protect_profile_from_cloud}
-            disabled={saving}
-            onChange={(e) => void updateToggle({ protect_profile_from_cloud: e.target.checked })}
-            className="size-3.5 accent-accent"
-          />
-          <span>Protect profile fields (name, location, DOB)</span>
-        </label>
-        <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-content/85">
-          <input
-            type="checkbox"
-            data-privacy-toggle-contacts
-            checked={state.protect_contacts_from_cloud}
-            disabled={saving}
-            onChange={(e) => void updateToggle({ protect_contacts_from_cloud: e.target.checked })}
-            className="size-3.5 accent-accent"
-          />
-          <span>Protect contact names, emails &amp; phones</span>
-        </label>
-      </div>
-
-      {loaded && state.active_tokens.length > 0 ? (
-        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-          <span className="text-[11px] text-content/50">Active local tokens:</span>
-          {state.active_tokens.map((tok) => (
-            <span
-              key={tok}
-              className="rounded-md bg-content/[0.06] px-2 py-0.5 font-mono text-[11px] text-content/75"
-            >
-              {tok}
-            </span>
-          ))}
-        </div>
-      ) : null}
-    </section>
   );
 }
 

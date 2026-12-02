@@ -17,6 +17,20 @@ import { LOCAL_READER_NAME, type ReadTally } from "./webReader";
  * `TurnMetricsBadge`). Written by ChatPage.tsx; research.ts reports its own.
  */
 
+/** What the AI actually received, thought, and used on one Chat turn (shown when the user slides open AI View). */
+export type ChatAiTrace = {
+  privacyProtected: boolean;
+  tokensProtected: string[];
+  /** Exact tokenized profile block sent to the AI model, if any. */
+  sentProfile?: string;
+  /** Preview of the outbound prompt text sent to the AI model after local tokenization. */
+  sentPromptPreview?: string;
+  /** Thinking / reasoning emitted by the model during this turn. */
+  thinking?: string;
+  /** Tool titles and steps executed during this turn. */
+  toolsUsed?: string[];
+};
+
 export type ChatUsage = {
   /** Epoch ms when the reply was asked for. */
   startedAt: number;
@@ -24,6 +38,8 @@ export type ChatUsage = {
   parts: TurnMetricsPart[];
   /** What reading the web on this machine saved the reply (`readingSavings`). */
   saved?: TurnSavings;
+  /** Hidden-by-default AI transparency trace (what AI saw, thinking, and tools used). */
+  aiTrace?: ChatAiTrace;
 };
 
 /** Rough tokens in a text, as the providers count English prose. */

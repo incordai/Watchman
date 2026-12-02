@@ -665,11 +665,16 @@ export const ENGINE_API = {
     mcp: "/v1/memory/studio/mcp",
   },
 
-  /* Local-Only Privacy Vault & Zero-Knowledge PII Tokenizer (engine `api/privacy_api.rs`). */
+  /* Local-Only Privacy Vault, "What AI Sees" inspector, and Approval-Gated Profile API (engine `api/privacy_api.rs`). */
   privacy: {
     settings: "/v1/memory/privacy/settings",
+    aiView: "/v1/memory/privacy/ai-view",
+    profile: "/v1/memory/privacy/profile",
+    vault: "/v1/memory/privacy/vault",
+    vaultItem: (id: string) => `/v1/memory/privacy/vault/${enc(id)}`,
     tokenize: "/v1/memory/privacy/tokenize",
     detokenize: "/v1/memory/privacy/detokenize",
+    resolve: "/v1/memory/privacy/resolve",
   },
 
   /* This machine's engine and its link to an Incord account. */
