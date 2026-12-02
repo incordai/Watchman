@@ -84,13 +84,35 @@ export async function readSessionPacket(input: {
   budgetTokens?: number;
 }): Promise<SessionPacket | null> {
   const budget = input.budgetTokens ?? SESSION_PACKET_TOKENS;
-  if (input.sessionId) {
-    const own = parseSessionPacket(
-      await engineJson(ENGINE_API.memory.sessionPacket({ sessionId: input.sessionId, cwd: input.cwd }, budget)),
-    );
-    if (own && (own.record || own.handoff)) return own;
+  try {
+    if (input.sessionId) {
+      const own = parseSessionPacket(
+        await engineJson(ENGINE_API.memory.sessionPacket({ sessionId: input.sessionId, cwd: input.cwd }, budget)),
+      );
+      if (own && (own.record || own.handoff)) return own;
+    }
+    return parseSessionPacket(await engineJson(ENGINE_API.memory.sessionPacket({ cwd: input.cwd }, budget)));
+  } catch (packetErr) {
+    // Fast-path fallback: read `/v1/memory/handoff?cwd=...` directly (zero embedding, <5ms)
+    // when `/v1/memory/session/packet` times out on a busy engine, so fallback agents still
+    // receive the project handoff instead of starting blind.
+    try {
+      const handoffBody = record(await engineJson(ENGINE_API.memory.handoff(input.cwd)));
+      const handoff = record(handoffBody.handoff);
+      const text = typeof handoff.text === "string" ? handoff.text.trim() : "";
+      if (text) {
+        return {
+          text,
+          project: typeof handoffBody.project === "string" ? handoffBody.project : "",
+          record: false,
+          handoff: true,
+        };
+      }
+    } catch {
+      // Preserve the original packet error when handoff is also unavailable.
+    }
+    throw packetErr;
   }
-  return parseSessionPacket(await engineJson(ENGINE_API.memory.sessionPacket({ cwd: input.cwd }, budget)));
 }
 
 /**
