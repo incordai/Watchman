@@ -282,10 +282,8 @@ describe("ModelPicker per-task account switcher and conditional usage bars", () 
     };
 
     await render();
-    // Trigger shows account pill when > 1 accounts exist.
-    expect(container!.querySelector("[data-model-trigger-account]")?.textContent).toBe(
-      "Default account",
-    );
+    // Trigger shows ONLY model name + effort (no account pill clutter on the trigger button).
+    expect(container!.querySelector("[data-model-trigger-account]")).toBeNull();
 
     const trigger = container!.querySelector<HTMLButtonElement>("button");
     await act(async () => {
@@ -321,7 +319,7 @@ describe("ModelPicker per-task account switcher and conditional usage bars", () 
     expect(onAccountChange).toHaveBeenCalledWith("claude", "acct-work");
     await render();
     expect(modelOpt()?.disabled).toBe(false);
-    expect(container!.querySelector("[data-model-trigger-account]")?.textContent).toBe("Work");
+    expect(container!.querySelector("[data-model-trigger-account]")).toBeNull();
 
     await act(async () => {
       modelOpt()!.click();

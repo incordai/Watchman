@@ -630,7 +630,7 @@ function ModelPickerTriggerButton({
         onOpenRecent();
       }}
       onClick={onToggle}
-      className={`flex h-6.5 ${accountLabel ? "max-w-56" : "max-w-40"} items-center gap-1 rounded-md px-1.5 ${
+      className={`flex h-6.5 max-w-44 items-center gap-1 rounded-md px-1.5 ${
         open ? "bg-selection text-content" : "bg-selection text-content hover:bg-selection-hover"
       }`}
     >
@@ -638,14 +638,6 @@ function ModelPickerTriggerButton({
       <span className="min-w-0 truncate text-[11px]">{triggerModelName}</span>
       {triggerEffortLabel ? (
         <span className="shrink-0 text-[11px] text-content/50">{triggerEffortLabel}</span>
-      ) : null}
-      {accountLabel ? (
-        <span
-          data-model-trigger-account
-          className="max-w-16 shrink-0 truncate rounded bg-content/[0.08] px-1 text-[10px] text-content/55"
-        >
-          {accountLabel}
-        </span>
       ) : null}
       <ChevronDown
         className={`size-3 shrink-0 text-content/50 ${open ? "rotate-180" : ""}`}

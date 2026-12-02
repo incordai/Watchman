@@ -3,7 +3,6 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useSyncExternalStore } from "react";
 import {
   backgroundCatalogModel,
   backgroundEffortFor,
@@ -11,19 +10,9 @@ import {
 } from "../../../integrations/harness/core/backgroundEffort";
 import { refreshHarnessCatalogs } from "../../../integrations/harness/core/registry";
 import { modelEffortSetting, modelsFor } from "../../sessions/model/models";
-import { resolvedEffortLabel, resolvedModelName } from "../model/resolvedDefaults";
+import { isModelSpec, resolvedEffortLabel, resolvedModelName } from "../model/resolvedDefaults";
 import { HARNESS_TITLE, type HarnessId } from "../../sessions/model/session";
 import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
-import {
-  providerAccounts,
-  supportsProviderAccounts,
-} from "../../providers/model/providerAccounts";
-import {
-  setSlotProviderAccountId,
-  slotProviderAccountId,
-  slotProviderAccountsRevision,
-  subscribeSlotProviderAccounts,
-} from "../../providers/model/slotAccounts";
 import { LOCAL_EFFORTS, LOCAL_TAB } from "./CliTabs";
 import { Row, Select } from "./settingsControls";
 
@@ -123,15 +112,12 @@ export function JobModelRow({
   /** A new choice: a new agent comes with that agent's default model and no effort of its own. */
   onChange: (next: JobChoice) => void;
 }) {
-  useSyncExternalStore(
-    subscribeSlotProviderAccounts,
-    slotProviderAccountsRevision,
-    slotProviderAccountsRevision,
-  );
   const models = modelsFor(choice.harness);
   const name = label.toLowerCase();
-  const jobSlot = `job:${id}`;
-  const acctProvider = supportsProviderAccounts(choice.harness) ? choice.harness : null;
+  const savedUnlisted =
+    choice.model &&
+    !isModelSpec(choice.model) &&
+    !models.some((model) => model.id === choice.model);
   return (
     <Row id={id} label={label} description={description}>
       <Select
@@ -149,14 +135,12 @@ export function JobModelRow({
       />
       <Select
         label={`Model for ${name}`}
-        value={choice.model || DEFAULT}
+        value={choice.model && !isModelSpec(choice.model) ? choice.model : DEFAULT}
         onOpen={() => void refreshHarnessCatalogs([choice.harness], { force: true })}
         options={[
-          // The model the agent runs on when none is chosen, by name (`resolvedDefaults.ts`), never the word "default".
-          { value: DEFAULT, label: resolvedModelName(models, "", "this agent's own model") },
+          { value: DEFAULT, label: resolvedModelName(models, choice.model, HARNESS_TITLE[choice.harness]) },
           ...models.map((model) => ({ value: model.id, label: model.name })),
-          // A saved model the list no longer has still shows as chosen.
-          ...(choice.model && !models.some((model) => model.id === choice.model) ? [{ value: choice.model, label: choice.model }] : []),
+          ...(savedUnlisted ? [{ value: choice.model, label: choice.model }] : []),
         ]}
         onChange={(value) => onChange({ ...choice, model: value === DEFAULT ? "" : value })}
       />
@@ -166,17 +150,6 @@ export function JobModelRow({
         options={jobEffortOptions(choice.harness, choice.model, choice.effort)}
         onChange={(value) => onChange({ ...choice, effort: value === DEFAULT ? "" : value })}
       />
-      {acctProvider ? (
-        <Select
-          label={`Account for ${name}`}
-          value={slotProviderAccountId(jobSlot, acctProvider)}
-          onChange={(accountId) => setSlotProviderAccountId(jobSlot, acctProvider, accountId)}
-          options={providerAccounts(acctProvider).map((acct) => ({
-            value: acct.id,
-            label: acct.label,
-          }))}
-        />
-      ) : null}
     </Row>
   );
 }

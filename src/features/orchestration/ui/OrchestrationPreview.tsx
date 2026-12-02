@@ -40,7 +40,6 @@ import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
 import { ModelFlyoutAccountBar } from "../../sessions/ui/ModelFlyoutAccountBar";
 import {
   DEFAULT_PROVIDER_ACCOUNT_ID,
-  providerAccounts,
   selectedProviderAccountId,
   supportsProviderAccounts,
 } from "../../providers/model/providerAccounts";
@@ -236,12 +235,6 @@ function AssignmentModel({
     else pick(choice, assignmentSettingsFor(choice, selected, task.modelSettings));
   };
   const showSubmenu = Boolean(open && inEffort && activeRow && activeChoice && findModel(activeChoice.model)?.harness === activeChoice.harness && effort);
-  const accountBadge =
-    supportsProviderAccounts(task.harness) &&
-    task.providerAccountId &&
-    task.providerAccountId !== DEFAULT_PROVIDER_ACCOUNT_ID
-      ? (providerAccounts(task.harness).find((a) => a.id === task.providerAccountId)?.label ?? null)
-      : null;
 
   return (
     <div className="relative min-w-0">
@@ -260,9 +253,7 @@ function AssignmentModel({
       >
         <HarnessIcon harness={task.harness} className="size-3.5 shrink-0" />
         <span className="truncate">
-          {selected?.name ?? task.model}{selectedEffortLabel ? ` · ${selectedEffortLabel}` : ""} ·{" "}
-          {choiceSource({ harness: task.harness, model: task.model, name: selected?.name ?? task.model })}
-          {accountBadge ? ` · ${accountBadge}` : ""}
+          {selected?.name ?? task.model}{selectedEffortLabel ? ` · ${selectedEffortLabel}` : ""}
         </span>
         <ChevronDown className="size-3 shrink-0" />
       </button>

@@ -69,7 +69,7 @@ describe("what the settings file says", () => {
     // /btw is a side chat, not coding: low effort (the owner, 2026-11-11; it was high).
     expect([watchman.btw_defaults.claude.effort, watchman.btw_defaults.codex.effort]).toEqual(["low", "low"]);
     const fallback = watchman.title_model_default.fallback;
-    expect([fallback.claude, fallback.codex, fallback.antigravity]).toEqual(["haiku", "newest:luna", "newest:flash"]);
+    expect([fallback.claude, fallback.codex, fallback.antigravity]).toEqual(["haiku", "newest:luna", "newest:hydrogen"]);
   });
 });
 

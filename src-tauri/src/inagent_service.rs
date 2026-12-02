@@ -97,6 +97,91 @@ fn resolve_inagent_binary() -> Option<PathBuf> {
     direct.is_file().then_some(direct)
 }
 
+/// Pass Watchman's app-data directory, sibling `web-reader` binary, and saved connector
+/// credentials (GitHub token, IMAP email mailbox, X bearer token) into the child `inagent`
+/// process environment so Personal Assistant can watch them live without writing secrets to disk.
+fn inject_watchman_connector_env(app: &AppHandle, inagent_bin: &PathBuf, cmd: &mut Command) {
+    if let Ok(app_dir) = app.path().app_local_data_dir() {
+        cmd.env("WATCHMAN_APP_DATA_DIR", &app_dir);
+    }
+    if let Some(dir) = inagent_bin.parent() {
+        let wr_name = if cfg!(windows) {
+            "web-reader.exe"
+        } else {
+            "web-reader"
+        };
+        let wr = dir.join(wr_name);
+        if wr.is_file() {
+            cmd.env("WATCHMAN_WEB_READER_BIN", wr);
+        }
+    }
+    let Ok(records) = crate::connectors::all(app) else {
+        return;
+    };
+    let mut github_set = false;
+    let mut email_set = false;
+    let mut x_set = false;
+    for rec in records {
+        match (rec.kind.as_str(), rec.auth.as_str()) {
+            ("github", "token") if !github_set => {
+                if let Ok(tok) = crate::connectors::secret(&rec.id, "GITHUB_TOKEN") {
+                    if !tok.trim().is_empty() {
+                        cmd.env("GITHUB_TOKEN", tok.trim());
+                        github_set = true;
+                    }
+                }
+            }
+            ("email", "credentials") if !email_set => {
+                let host = rec
+                    .config
+                    .get("host")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .unwrap_or("");
+                let username = rec
+                    .config
+                    .get("username")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .unwrap_or("");
+                if !host.is_empty() && !username.is_empty() {
+                    if let Ok(pass) = crate::connectors::secret(&rec.id, "EMAIL_APP_PASSWORD") {
+                        if !pass.trim().is_empty() {
+                            let port = rec
+                                .config
+                                .get("port")
+                                .and_then(|v| v.as_u64())
+                                .unwrap_or(993);
+                            let folder = rec
+                                .config
+                                .get("folder")
+                                .and_then(|v| v.as_str())
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or("INBOX");
+                            cmd.env("INAGENT_IMAP_HOST", host)
+                                .env("INAGENT_IMAP_PORT", port.to_string())
+                                .env("INAGENT_IMAP_USERNAME", username)
+                                .env("INAGENT_IMAP_FOLDER", folder)
+                                .env("INAGENT_IMAP_PASSWORD", pass.trim());
+                            email_set = true;
+                        }
+                    }
+                }
+            }
+            ("x", "api") if !x_set => {
+                if let Ok(tok) = crate::connectors::secret(&rec.id, "X_BEARER_TOKEN") {
+                    if !tok.trim().is_empty() {
+                        cmd.env("X_BEARER_TOKEN", tok.trim());
+                        x_set = true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Start `inagent serve` in the background if nothing is listening yet.
 pub(crate) fn init(app: &AppHandle) {
     let handle = app.clone();
@@ -155,6 +240,7 @@ pub(crate) fn ensure_running(app: &AppHandle) -> Result<InagentStatus, String> {
             cmd.env("INMEM_API_KEY", key);
         }
     }
+    inject_watchman_connector_env(app, &bin, &mut cmd);
     crate::hide_window_console(&mut cmd);
 
     let child = cmd

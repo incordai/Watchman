@@ -31,12 +31,19 @@ import { newestCopilotModel } from "../providers/copilot/copilotNewest";
 
 /** What starts a "newest of this family" entry. */
 export const NEWEST_PREFIX = "newest:";
+export const TOP_PREFIX = "top:";
 
-/** `"luna"` for `"newest:luna"`; null for any other entry. */
+/** `"luna"` for `"newest:luna"` or `"top:luna"`; null for any other entry. */
 export function newestFamilyOf(spec: string): string | null {
   const trimmed = spec.trim();
-  if (!trimmed.toLowerCase().startsWith(NEWEST_PREFIX)) return null;
-  const family = trimmed.slice(NEWEST_PREFIX.length).trim().toLowerCase();
+  const lower = trimmed.toLowerCase();
+  const prefix = lower.startsWith(NEWEST_PREFIX)
+    ? NEWEST_PREFIX
+    : lower.startsWith(TOP_PREFIX)
+      ? TOP_PREFIX
+      : null;
+  if (!prefix) return null;
+  const family = trimmed.slice(prefix.length).trim().toLowerCase();
   return family === "" ? null : family;
 }
 

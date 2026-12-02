@@ -52,9 +52,18 @@ export function lowestEffort(levels: readonly string[]): string | null {
  */
 export function backgroundCatalogModel(harness: HarnessId, chosen?: string): AgentModel | undefined {
   const models = modelsFor(harness);
-  if (chosen) return models.find((model) => model.id === chosen);
+  if (chosen) {
+    return (
+      models.find((model) => model.id === chosen || model.nativeId === chosen) ??
+      resolveSpecModel(harness, chosen, models) ??
+      undefined
+    );
+  }
   const tier = textDefault(harness).model;
-  return tier ? (resolveSpecModel(harness, tier, models) ?? undefined) : undefined;
+  const fromTier = tier ? (resolveSpecModel(harness, tier, models) ?? undefined) : undefined;
+  if (fromTier) return fromTier;
+  if (harness === "copilot" || harness === "incode") return undefined;
+  return models.find((model) => Boolean(modelEffortSetting(model))) ?? models[0];
 }
 
 /**

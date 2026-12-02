@@ -231,40 +231,75 @@ impl CheckpointStore {
         // mixture of before/after states if the app stopped during a previous
         // application; both are safe and make this operation idempotent.
         let mut already_applied = 0;
+        let mut states: Vec<(String, (FileState, Option<u32>), (FileState, Option<u32>))> =
+            Vec::with_capacity(changed.len());
         for relative in &changed {
             if path_contains_symlink(&to_root, relative) {
                 return Err(format!(
                     "Cannot integrate {relative}: the target path contains a symbolic link. The worker worktree was kept."
                 ));
             }
-            let before = manifest
-                .files
-                .get(relative)
-                .copied()
-                .ok_or_else(|| format!("Missing original snapshot for {relative}"))?;
-            let after = manifest
-                .after
-                .get(relative)
-                .copied()
-                .ok_or_else(|| format!("Missing worker snapshot for {relative}"))?;
+            let (before_state, after_state) =
+                match (manifest.files.get(relative).copied(), manifest.after.get(relative).copied())
+                {
+                    (Some(before), Some(after))
+                        if before != SnapshotKind::Skipped && after != SnapshotKind::Skipped =>
+                    {
+                        let stored_before = stored_snapshot(&dir, relative, before, false);
+                        let stored_after = stored_snapshot(&dir, relative, after, true);
+                        let live_after = worktree_snapshot(&from_root, relative);
+                        if is_package_lockfile(relative) && live_after != stored_after {
+                            (stored_before, live_after)
+                        } else {
+                            (stored_before, stored_after)
+                        }
+                    }
+                    _ if is_package_lockfile(relative) => (
+                        git_head_snapshot(&from_root, relative),
+                        worktree_snapshot(&from_root, relative),
+                    ),
+                    (None, _) => {
+                        return Err(format!("Missing original snapshot for {relative}"));
+                    }
+                    (_, None) => {
+                        return Err(format!("Missing worker snapshot for {relative}"));
+                    }
+                    _ => {
+                        return Err(format!(
+                            "Cannot safely integrate {relative}: this file type or size cannot be checkpointed. The worker worktree was kept."
+                        ));
+                    }
+                };
             let target = worktree_snapshot(&to_root, relative);
-            let before_state = stored_snapshot(&dir, relative, before, false);
-            let after_state = stored_snapshot(&dir, relative, after, true);
-            if target == after_state {
+            let matches_after = if is_package_lockfile(relative) {
+                same_lockfile_state(&target.0, &after_state.0)
+            } else {
+                target == after_state
+            };
+            let matches_before = if is_package_lockfile(relative) {
+                same_lockfile_state(&target.0, &before_state.0)
+            } else {
+                target == before_state
+            };
+            if matches_after {
                 already_applied += 1;
-            } else if target != before_state {
+            } else if !matches_before {
                 return Err(format!(
                     "Cannot integrate {relative}: the lead checkout changed since this worker started. The worker worktree was kept."
                 ));
             }
+            states.push((relative.clone(), before_state, after_state));
         }
 
-        for relative in &changed {
-            let after = manifest.after.get(relative).copied().unwrap();
-            let target = worktree_snapshot(&to_root, relative);
-            let after_state = stored_snapshot(&dir, relative, after, true);
-            if target != after_state {
-                write_state(&to_root, relative, after_state.0, after_state.1)?;
+        for (relative, _before_state, after_state) in states {
+            let target = worktree_snapshot(&to_root, &relative);
+            let same = if is_package_lockfile(&relative) {
+                target.0 == after_state.0
+            } else {
+                target == after_state
+            };
+            if !same {
+                write_state(&to_root, &relative, after_state.0, after_state.1)?;
             }
         }
         Ok(CheckpointApplyResult {
@@ -735,9 +770,82 @@ pub async fn session_checkpoint_keep(
     .map_err(|e| e.to_string())?
 }
 
+/// Package-manager lockfiles routinely rewritten by build/test commands (`cargo`, `npm`,
+/// `pnpm`, `yarn`, `uv`, `poetry`, `go`, etc.) inside an isolated worker worktree without
+/// going through a structured `edit_file` tool hook.
+fn is_package_lockfile(relative: &str) -> bool {
+    let base = relative.rsplit('/').next().unwrap_or(relative);
+    matches!(
+        base,
+        "Cargo.lock"
+            | "package-lock.json"
+            | "npm-shrinkwrap.json"
+            | "pnpm-lock.yaml"
+            | "yarn.lock"
+            | "bun.lock"
+            | "bun.lockb"
+            | "uv.lock"
+            | "poetry.lock"
+            | "Pipfile.lock"
+            | "pdm.lock"
+            | "go.sum"
+            | "Gemfile.lock"
+            | "composer.lock"
+            | "Podfile.lock"
+            | "Package.resolved"
+            | "flake.lock"
+            | "mix.lock"
+            | "pubspec.lock"
+            | "gradle.lockfile"
+            | "packages.lock.json"
+    )
+}
+
+fn same_lockfile_state(a: &FileState, b: &FileState) -> bool {
+    if a == b {
+        return true;
+    }
+    match (a, b) {
+        (FileState::Contents(lhs), FileState::Contents(rhs)) => {
+            let norm = |bytes: &[u8]| -> Vec<u8> {
+                let mut out = Vec::with_capacity(bytes.len());
+                let mut i = 0;
+                while i < bytes.len() {
+                    if bytes[i] == b'\r' && i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+                        i += 1;
+                        continue;
+                    }
+                    out.push(bytes[i]);
+                    i += 1;
+                }
+                out
+            };
+            norm(lhs) == norm(rhs)
+        }
+        _ => false,
+    }
+}
+
+fn git_head_snapshot(root: &Path, relative: &str) -> (FileState, Option<u32>) {
+    let spec = format!("HEAD:{relative}");
+    let mut command = Command::new("git");
+    crate::hide_window_console(&mut command);
+    match command
+        .arg("-C")
+        .arg(root)
+        .args(["show", &spec])
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+    {
+        Ok(out) if out.status.success() => (FileState::Contents(out.stdout), None),
+        _ => (FileState::Missing, None),
+    }
+}
+
 /// Reconstruct the worker-owned delta and reject anything that was not
-/// captured at a structured tool boundary. This is stricter than the review
-/// UI because cleanup must never discard an ambiguous edit.
+/// captured at a structured tool boundary (with a safe allowance for
+/// tool-managed package lockfiles inside the isolated worker worktree).
 fn verified_worker_delta(
     dir: &Path,
     root: &Path,
@@ -755,21 +863,33 @@ fn verified_worker_delta(
         ));
     }
 
+    let mut changed = Vec::new();
     let current_dirty: BTreeSet<String> = git_diff_files_for(root)
         .files
         .into_iter()
         .map(|file| file.relative)
         .collect();
-    if let Some(relative) = current_dirty
-        .iter()
-        .find(|relative| !manifest.files.contains_key(*relative))
-    {
-        return Err(format!(
-            "Cannot safely integrate {relative}: its change was not captured for this worker. The worker worktree was kept."
-        ));
+    for relative in &current_dirty {
+        if manifest.files.contains_key(relative) {
+            continue;
+        }
+        if !is_package_lockfile(relative) {
+            return Err(format!(
+                "Cannot safely integrate {relative}: its change was not captured for this worker. The worker worktree was kept."
+            ));
+        }
+        if path_contains_symlink(root, relative) {
+            return Err(format!(
+                "Cannot safely integrate {relative}: the worker path contains a symbolic link. The worker worktree was kept."
+            ));
+        }
+        let head_state = git_head_snapshot(root, relative);
+        let live_state = worktree_snapshot(root, relative);
+        if live_state.0 != head_state.0 {
+            changed.push(relative.clone());
+        }
     }
 
-    let mut changed = Vec::new();
     for (relative, before) in &manifest.files {
         if path_contains_symlink(root, relative) {
             return Err(format!(
@@ -777,6 +897,14 @@ fn verified_worker_delta(
             ));
         }
         if *before == SnapshotKind::Skipped {
+            if is_package_lockfile(relative) {
+                let head_state = git_head_snapshot(root, relative);
+                let live_state = worktree_snapshot(root, relative);
+                if live_state.0 != head_state.0 {
+                    changed.push(relative.clone());
+                }
+                continue;
+            }
             return Err(format!(
                 "Cannot safely integrate {relative}: this file type or size cannot be checkpointed. The worker worktree was kept."
             ));
@@ -794,12 +922,26 @@ fn verified_worker_delta(
                 .copied()
                 .ok_or_else(|| format!("Missing worker snapshot for {relative}"))?;
             if after == SnapshotKind::Skipped {
+                if is_package_lockfile(relative) {
+                    let live_state = worktree_snapshot(root, relative);
+                    if live_state.0 != before_state.0 {
+                        changed.push(relative.clone());
+                    }
+                    continue;
+                }
                 return Err(format!(
                     "Cannot safely integrate {relative}: this file type or size cannot be checkpointed. The worker worktree was kept."
                 ));
             }
             let after_state = stored_snapshot(dir, relative, after, true);
-            if worktree_snapshot(root, relative) != after_state {
+            let live_state = worktree_snapshot(root, relative);
+            if live_state != after_state {
+                if is_package_lockfile(relative) {
+                    if live_state.0 != before_state.0 {
+                        changed.push(relative.clone());
+                    }
+                    continue;
+                }
                 return Err(format!(
                     "Cannot safely integrate {relative}: it changed after the worker checkpoint. The worker worktree was kept."
                 ));
@@ -808,12 +950,17 @@ fn verified_worker_delta(
                 changed.push(relative.clone());
             }
         } else if worktree_snapshot(root, relative) != before_state {
+            if is_package_lockfile(relative) {
+                changed.push(relative.clone());
+                continue;
+            }
             return Err(format!(
                 "Cannot safely integrate {relative}: its change was not attributed to this worker. The worker worktree was kept."
             ));
         }
     }
     changed.sort();
+    changed.dedup();
     Ok(changed)
 }
 
@@ -2002,7 +2149,7 @@ mod tests {
         }
         let source_path = source.0.to_string_lossy().into_owned();
         let target_path = target.0.to_string_lossy().into_owned();
-        if !git(&source.0, &["clone", &source_path, &target_path]) {
+        if !git(&source.0, &["clone", "-c", "core.autocrlf=false", &source_path, &target_path]) {
             return;
         }
         std::fs::write(source.0.join("a.txt"), "user baseline\n").unwrap();
@@ -2038,7 +2185,7 @@ mod tests {
         }
         let source_path = source.0.to_string_lossy().into_owned();
         let target_path = target.0.to_string_lossy().into_owned();
-        if !git(&source.0, &["clone", &source_path, &target_path]) {
+        if !git(&source.0, &["clone", "-c", "core.autocrlf=false", &source_path, &target_path]) {
             return;
         }
         let from = source.0.to_string_lossy().into_owned();
@@ -2067,6 +2214,45 @@ mod tests {
             .apply("worker", &from, &to)
             .unwrap_err()
             .contains("not captured"));
+    }
+
+    #[test]
+    fn isolated_worker_integration_applies_tool_updated_cargo_lock_safely() {
+        let source = tmp("apply-lock-source");
+        let target = tmp("apply-lock-target");
+        if !init_git_commit(&source.0, &[("Cargo.toml", "v=1\n"), ("Cargo.lock", "old-lock\n")]) {
+            return;
+        }
+        let source_path = source.0.to_string_lossy().into_owned();
+        let target_path = target.0.to_string_lossy().into_owned();
+        if !git(&source.0, &["clone", "-c", "core.autocrlf=false", &source_path, &target_path]) {
+            return;
+        }
+        let from = source.0.to_string_lossy().into_owned();
+        let to = target.0.to_string_lossy().into_owned();
+        let (_root, store) = store();
+
+        store.ensure("worker", &from).unwrap();
+        store.prepare("worker", &from, &["Cargo.toml".into()]).unwrap();
+        std::fs::write(source.0.join("Cargo.toml"), "v=2\n").unwrap();
+        store.capture("worker", &from, &["Cargo.toml".into()]).unwrap();
+        // Simulate `cargo test` rewriting Cargo.lock directly without an edit_file hook.
+        std::fs::write(source.0.join("Cargo.lock"), "new-lock-from-cargo\n").unwrap();
+
+        let applied = store.apply("worker", &from, &to).unwrap();
+        assert_eq!(applied.files, ["Cargo.lock", "Cargo.toml"]);
+        assert_eq!(
+            std::fs::read_to_string(target.0.join("Cargo.lock")).unwrap(),
+            "new-lock-from-cargo\n"
+        );
+        // Retry stays idempotent.
+        let retry = store.apply("worker", &from, &to).unwrap();
+        assert_eq!(retry.already_applied, 2);
+
+        // If lead checkout ALSO edited Cargo.lock differently, conflict protection still blocks it.
+        std::fs::write(target.0.join("Cargo.lock"), "lead-edited-lock\n").unwrap();
+        let conflict = store.apply("worker", &from, &to).unwrap_err();
+        assert!(conflict.contains("lead checkout changed"));
     }
 
     #[test]

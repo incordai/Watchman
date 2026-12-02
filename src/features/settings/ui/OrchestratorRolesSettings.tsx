@@ -12,7 +12,7 @@ import {
 } from "../../../integrations/harness/core/availability";
 import { refreshHarnessCatalogs } from "../../../integrations/harness/core/registry";
 import { getModelSnapshot, modelsFor, subscribeModels } from "../../sessions/model/models";
-import type { HarnessId } from "../../sessions/model/session";
+import { HARNESS_TITLE, type HarnessId } from "../../sessions/model/session";
 import {
   leadAgents,
   leadDefault,
@@ -27,20 +27,9 @@ import {
   type OrchestratorRole,
   type RoleChoice,
 } from "../../orchestration/model/orchestratorRoles";
-import { resolvedEffortLabel, resolvedModelName } from "../model/resolvedDefaults";
+import { isModelSpec, resolvedEffortLabel, resolvedModelName } from "../model/resolvedDefaults";
 import { Row, Select } from "./settingsControls";
 import { subagentEffortOptions } from "./SubagentSettings";
-import {
-  providerAccounts,
-  subscribeProviderAccounts,
-  supportsProviderAccounts,
-} from "../../providers/model/providerAccounts";
-import {
-  setSlotProviderAccountId,
-  slotProviderAccountId,
-  slotProviderAccountsRevision,
-  subscribeSlotProviderAccounts,
-} from "../../providers/model/slotAccounts";
 
 /*
  * Settings › Agents › Orchestrator, the roles (the owner, 2026-11-17, docs/Watchman Orchestrator design, question 1):
@@ -101,10 +90,14 @@ function RoleRow({
   // The model this role runs on by default on the chosen agent (the config's row, `roleDefaultFor`).
   const roleModelDefault = roleDefaultFor(role, choice.harness)?.model ?? "";
   const chosenModel = models.find((model) => cliModelId(model) === choice.model);
-  const named = chosenModel?.name ?? (choice.model || resolvedModelName(models, roleModelDefault, "the agent's own model"));
+  const named = chosenModel?.name ?? resolvedModelName(models, choice.model || roleModelDefault, HARNESS_TITLE[choice.harness]);
   // The level by name, never the word "default" (`resolvedDefaults.ts`).
   const effort = `${choice.effort || resolvedEffortLabel(chosenModel)} effort`;
-  const acctProvider = supportsProviderAccounts(choice.harness) ? choice.harness : null;
+  const savedUnlisted =
+    choice.model &&
+    !isModelSpec(choice.model) &&
+    choice.model !== roleModelDefault &&
+    !models.some((model) => cliModelId(model) === choice.model);
   return (
     <Row
       // One lead's rows show at a time, so the role alone names the row (the settings search index's id).
@@ -114,7 +107,7 @@ function RoleRow({
     >
       <Select
         label={`Model for the ${text.label.toLowerCase()}`}
-        value={choice.model === roleModelDefault ? DEFAULT : choice.model || DEFAULT}
+        value={choice.model === roleModelDefault || isModelSpec(choice.model) ? DEFAULT : choice.model || DEFAULT}
         onOpen={() => void refreshHarnessCatalogs([choice.harness], { force: true })}
         onChange={(value) => {
           // The role's default model on this agent, keeping the effort chosen.
@@ -122,13 +115,9 @@ function RoleRow({
           save({ harness: choice.harness, model, effort: choice.effort });
         }}
         options={[
-          // The model this role runs on when none is chosen, by name: "Opus" for Claude's planner (`resolvedDefaults.ts`).
-          { value: DEFAULT, label: resolvedModelName(models, roleModelDefault, "Auto") },
+          { value: DEFAULT, label: resolvedModelName(models, roleModelDefault, HARNESS_TITLE[choice.harness]) },
           ...models.map((model) => ({ value: cliModelId(model), label: model.name })),
-          // A saved model the catalog no longer lists still shows as chosen.
-          ...(choice.model && choice.model !== roleModelDefault && !models.some((model) => cliModelId(model) === choice.model)
-            ? [{ value: choice.model, label: choice.model }]
-            : []),
+          ...(savedUnlisted ? [{ value: choice.model, label: choice.model }] : []),
         ]}
       />
       <Select
@@ -137,19 +126,6 @@ function RoleRow({
         onChange={(value) => save({ ...choice, effort: value === DEFAULT ? "" : value })}
         options={subagentEffortOptions(models, choice.model, fallback?.model ?? "", choice.effort)}
       />
-      {acctProvider ? (
-        <Select
-          label={`Account for the ${text.label.toLowerCase()}`}
-          value={slotProviderAccountId(`role:${lead}:${role}`, acctProvider)}
-          onChange={(accountId) =>
-            setSlotProviderAccountId(`role:${lead}:${role}`, acctProvider, accountId)
-          }
-          options={providerAccounts(acctProvider).map((acct) => ({
-            value: acct.id,
-            label: acct.label,
-          }))}
-        />
-      ) : null}
     </Row>
   );
 }
@@ -162,8 +138,6 @@ export function OrchestratorRoles() {
   useRoleChoicesVersion();
   useSyncExternalStore(subscribeModels, getModelSnapshot, getModelSnapshot);
   useSyncExternalStore(subscribeHarnessAvailability, getHarnessAvailabilitySnapshot, getHarnessAvailabilitySnapshot);
-  useSyncExternalStore(subscribeSlotProviderAccounts, slotProviderAccountsRevision, slotProviderAccountsRevision);
-  useSyncExternalStore(subscribeProviderAccounts, () => providerAccounts("antigravity").length + providerAccounts("codex").length + providerAccounts("claude").length, () => 0);
   const installed = [...new Set(ORCHESTRATOR_ROLES.flatMap((role) => roleAgents(role)))].filter((harness) => isHarnessAvailable(harness));
   const leads = leadAgents(installed);
   // The lead picked last, kept with the roles, so the page opens on the setup the owner was working on.

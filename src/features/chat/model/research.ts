@@ -214,19 +214,17 @@ function incodeResearch(models: readonly AgentModel[]): { cli: HarnessId | null;
 }
 
 export function researchDefaultLabel(harness: HarnessId): string {
+  const models = modelsFor(harness);
   if (harness === "incode") {
-    const follow = incodeResearch(modelsFor("incode"));
-    if (!follow.cli) return "no agent CLI Incode can run is installed";
-    // The model's name alone (the owner, 2026-11-27: "just show the model name").
-    return follow.name || HARNESS_TITLE[follow.cli];
+    const follow = incodeResearch(models);
+    if (!follow.cli) return HARNESS_TITLE[harness];
+    return follow.name || models[0]?.name || HARNESS_TITLE[follow.cli];
   }
   const tier = readOnlyDefault(harness);
-  if (!tier.model && runsOnSessionModel(harness)) return "the session's own model";
-  if (!tier.model) return "the provider's small, fast model";
-  const listed = resolveSpecModel(harness, tier.model, modelsFor(harness));
-  // The effort research runs at by default is the lowest the model offers (`workerModel`; the owner, 2026-11-20).
-  const levels = (listed ? modelEffortSetting(listed)?.options : undefined)?.map((option) => option.value) ?? [];
-  return [listed?.name ?? tier.model, lowestEffort(levels)].filter(Boolean).join(", ");
+  const listed = tier.model ? resolveSpecModel(harness, tier.model, models) : null;
+  if (listed) return listed.name;
+  const small = models.find((m) => SMALL_MODEL.test(`${m.name} ${m.nativeId ?? ""} ${m.id}`));
+  return small?.name ?? models[0]?.name ?? HARNESS_TITLE[harness];
 }
 
 export function planPrompt(question: string, context: string, known: string[] = []): string {

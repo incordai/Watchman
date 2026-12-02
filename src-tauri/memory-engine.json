@@ -343,17 +343,18 @@
       "$comment": "What a provider's sub-agents run on when the owner has chosen nothing in Settings > Providers > Subagents (src/features/providers/model/subagentPrefs.ts). The owner's choice always wins. Chosen 2026-11-07 from each CLI's own model list: the newest strong model at high effort. agy has no entry: its sub-agents and search agents always run on the session's own model and mode (the owner, 2026-11-07: the same mode for all of them, no separate setting). NEWEST OF A FAMILY, NEVER AN OLD ONE (the owner, standing rule, 2026-11-10), as a plain string, since the engine reads `{ model: String, effort: String }` and refuses the whole settings file for an object: Claude's own family alias (`sonnet`, `haiku`, `opus`), which the Claude CLI resolves to its newest; `newest:<family>` (Codex `newest:sol`), resolved against that agent's live model list by the engine and by Watchman (src/integrations/harness/core/modelNewest.ts); any other string is a model pinned by the owner.",
       "claude": { "model": "sonnet", "effort": "high" },
       "codex": { "model": "newest:sol", "effort": "high" },
+      "antigravity": { "model": "newest:hydrogen", "effort": "low" },
       "read_only": {
         "$comment": "Research and read-only workers (search, read, summarise for the lead): a fast, cheaper model at high effort (the owner, 2026-11-07). The owner's choice still wins. The newest of the family, written as above.",
         "claude": { "model": "haiku", "effort": "high" },
         "codex": { "model": "newest:luna", "effort": "high" },
-        "antigravity": { "model": "newest:flash", "effort": "low" }
+        "antigravity": { "model": "newest:hydrogen", "effort": "low" }
       },
       "text": {
         "$comment": "Short text jobs (a session title, a commit message, a side question) for an agent whose text runner takes a model and effort (src/integrations/harness/providers/codex/codexText.ts; Claude's titles and git helpers: claude/claudeText.ts textRunSettings): the newest Luna and Haiku at LOW effort (the owner, 2026-11-10: short jobs use low; 2026-11-11: titles never at medium or high; the research tier above stays high). The newest of the family, written as above.",
         "claude": { "model": "haiku", "effort": "low" },
         "codex": { "model": "newest:luna", "effort": "low" },
-        "antigravity": { "model": "newest:flash", "effort": "low" }
+        "antigravity": { "model": "newest:hydrogen", "effort": "low" }
       }
     },
     "orchestrator_roles": {
@@ -389,7 +390,7 @@
         "$comment": "Plain models only (the owner, 2026-11-23): Gemini 4 Neon, the strongest, plans; Gemini 4 Hydrogen, good on the benchmarks at half Neon's price, is the coding worker; Gemini 3.8 Flash reads and does the other jobs. The Orchestrator models agy lists (gemini-pro-orchestrator-neon, gemini-pro-orchestrator-g1-pro) are Gemini's own whole planning system, not a model for Watchman's orchestrator to plan with, so no role uses them.",
         "planner": { "model": "newest:neon", "effort": "high" },
         "builder": { "model": "newest:hydrogen", "effort": "high" },
-        "reader": { "model": "newest:flash", "effort": "low" }
+        "reader": { "model": "newest:hydrogen", "effort": "low" }
       }
     },
     "model_tiers": {
@@ -434,7 +435,7 @@
       "companies": {
         "openai": { "auditor": "newest:astra|newest:gpt pro|newest:o3", "coder": "newest:sol|newest:gpt|newest:codex", "reader": "newest:luna|newest:gpt mini", "background": "newest:nano|newest:gpt nano|newest:gpt mini" },
         "anthropic": { "auditor": "newest:opus", "coder": "newest:sonnet", "reader": "newest:haiku", "background": "newest:haiku" },
-        "google": { "auditor": "newest:carbon|newest:gemini pro", "coder": "newest:neon|newest:gemini pro", "reader": "newest:hydrogen|newest:gemini flash", "background": "newest:flash lite|newest:gemini flash" },
+        "google": { "auditor": "newest:carbon|newest:gemini pro", "coder": "newest:neon|newest:gemini pro", "reader": "newest:hydrogen|newest:gemini flash", "background": "newest:hydrogen|newest:flash lite|newest:gemini flash" },
         "deepseek": { "auditor": "newest:deepseek pro|newest:deepseek reasoner|newest:deepseek r1|newest:deepseek", "coder": "newest:deepseek flash|newest:deepseek chat|newest:deepseek v3|newest:deepseek", "reader": "newest:deepseek flash|newest:deepseek chat|newest:deepseek v3|newest:deepseek", "background": "newest:deepseek flash|newest:deepseek chat|newest:deepseek" },
         "alibaba": { "auditor": "newest:qwen max|newest:qwen plus", "coder": "newest:qwen max|newest:qwen coder|newest:qwen plus", "reader": "newest:qwen flash|newest:qwen turbo", "background": "newest:qwen flash|newest:qwen turbo" },
         "xai": { "auditor": "newest:grok", "coder": "newest:grok build|newest:grok code|newest:grok", "reader": "newest:grok 4 3|newest:grok mini|newest:grok", "background": "newest:grok non reasoning|newest:grok mini|newest:grok" },
@@ -454,7 +455,7 @@
       "$comment": "What a /btw side question runs on when the owner has chosen nothing in Settings > Providers > Side questions (src/features/sessions/model/btwPrefs.ts): a side chat over the conversation, not coding, so the cheap model at LOW effort (the owner, 2026-11-11: \"/btw is only normal chat, not coding\"; it was high, 2026-11-07). The model picked in the /btw sheet still wins for that question. Agents not listed ask on the turn's own model. The newest of the family, written as under `subagent_defaults`.",
       "claude": { "model": "haiku", "effort": "low" },
       "codex": { "model": "newest:luna", "effort": "low" },
-      "antigravity": { "model": "newest:flash", "effort": "low" }
+      "antigravity": { "model": "newest:hydrogen", "effort": "low" }
     },
     "audit_defaults": {
       "$comment": "What the code auditor runs on when the owner has chosen nothing (the owner, 2026-11-17: every agent equal, the strongest available, never a hard-coded claude/opus). `order` is the agents strongest first: the first one installed runs (the engine's `audit::auditor_choice`); an agent the owner chose runs while it is installed. `models` gives each agent's model specs strongest first, the first one the agent's live list resolves is used: `opus` is Claude's own alias (its CLI picks the newest Opus), `newest:sol` the newest Sol of Codex's list, `top:<family>` agy's newest version of a family at its highest level (agy names the level in the model id). None resolving: the CLI's own default. `proxy_models`: the PROXY's own model specs per agent, written the same way, when the owner saved none (the owner, 2026-11-23: on Gemini the auditor runs Neon, the proxy Hydrogen; on Claude the auditor runs Opus, the proxy Sonnet; on Codex the auditor runs Sol, the proxy Terra, else Luna, the cheaper models; on Copilot the proxy runs MAI's fast model); an agent not listed, or none of whose specs resolves, runs the proxy on the CLI's own default, NEVER the auditor's model (the owner, 2026-11-23: the proxy ran on the auditor's Neon and Sol; the engine's `audit::proxy_model`, which logs it). The engine reads this block from the setup file (`providers::setup_sources::AuditDefaults`).",
@@ -576,7 +577,7 @@
         "$comment": "The cheapest model of each agent, by harness, as a plain string and the newest of its family (the owner, standing rule, 2026-11-10): `haiku` is Claude's own alias, which its CLI resolves to the newest Haiku (claude-haiku-5-5 answered on 2026-11-07); `newest:luna` is the newest Luna of Codex's live list (gpt-6-luna answered on 2026-11-10); `newest:flash` is the newest Flash of agy's list at its lowest effort, the `-low` variant (`agy models`, read 2026-11-10: gemini-3.8-flash-high|medium|low). Any other string is a model the owner pinned. The engine reads this map too and resolves the same strings.",
         "claude": "haiku",
         "codex": "newest:luna",
-        "antigravity": "newest:flash"
+        "antigravity": "newest:hydrogen"
       }
     },
     "default_models": {
@@ -589,12 +590,13 @@
       "fx": "fx:zai/glm-5.2-fast",
       "hermes": "hermes:default",
       "copilot": "newest:mai-code",
-      "antigravity": "antigravity:gemini-3.8-flash-high",
+      "antigravity": "newest:hydrogen",
       "local": "local:incord-mini"
     },
     "default_model_fallbacks": {
       "$comment": "The catalogue id an agent starts on when its `default_models` entry is `newest:<family>` and its live list (or its seed list before that) holds none of that family (src/features/sessions/model/models.ts settingsDefaultModelId). Copilot: Auto, for an account that lists none of Copilot's own named models (a free account refuses one by name; the owner, 2026-11-23).",
-      "copilot": "copilot:auto"
+      "copilot": "copilot:auto",
+      "antigravity": "antigravity:gemini-4-hydrogen"
     },
     "preferred_models": {
       "$comment": "The native model ids an agent prefers for its default, best first: the first one its live model list holds wins over `default_models` (src/features/sessions/model/models.ts pickDefaultId).",
@@ -607,8 +609,8 @@
       "$comment": "The moving family aliases an agent's CLI takes as --model (src/features/sessions/model/models.ts resolveModel keeps one as an alias until the CLI lists it).",
       "claude": ["opus", "sonnet", "haiku"]
     },
-    "research_small_model_words": ["haiku", "mini", "nano", "flash", "lite", "luna"],
-    "background_quick_model_words": ["haiku", "mini", "flash", "lite", "fast", "luna"],
+    "research_small_model_words": ["haiku", "mini", "nano", "hydrogen", "flash", "lite", "luna"],
+    "background_quick_model_words": ["haiku", "mini", "hydrogen", "flash", "lite", "fast", "luna"],
     "inbrowse_plugin": {
       "id": "inbrowse@inbrowse",
       "name": "inbrowse",

@@ -32,6 +32,7 @@ import {
   DEFAULT_PROVIDER_ACCOUNT_ID,
   defaultProviderAccountId,
   providerAccounts,
+  selectProviderAccount,
   selectedProviderAccountId,
   supportsProviderAccounts,
 } from "../../features/providers/model/providerAccounts";
@@ -343,6 +344,9 @@ function trySwitchSameProviderAccount(
     );
   input.sessionsRef.current = applyAcct(input.sessionsRef.current);
   input.setSessions(applyAcct);
+  // Keep subagents, BTW, research, and background jobs on the exact same fallback account as main.
+  selectProviderAccount(provider, session.cwd, alt.id);
+  selectProviderAccount(provider, undefined, alt.id);
   handoffAsked.delete(handoffKey(session.id, currentAcct));
   handoffAsked.delete(handoffKey(session.id, alt.id));
   input.enqueueHarnessEvent(session.id, {
@@ -613,6 +617,10 @@ export function useCliFallback(input: CliFallbackInput): void {
         );
       sessionsRef.current = apply(sessionsRef.current);
       setSessions(apply);
+      if (targetAccountId && supportsProviderAccounts(step.harness)) {
+        selectProviderAccount(step.harness, session.cwd, targetAccountId);
+        selectProviderAccount(step.harness, undefined, targetAccountId);
+      }
       enqueueHarnessEvent(session.id, { type: "status", text: fallbackLine(from, step.harness, ended.failure.reason, model.name ?? model.id) });
       flushHarnessEvents();
       const activeTaskId = activeTaskIdForProject(session.cwd);

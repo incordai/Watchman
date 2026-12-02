@@ -31,7 +31,7 @@ import {
 } from "../../sessions/model/models";
 import { HARNESS_TITLE } from "../../sessions/model/session";
 import { modelForSpec } from "../../providers/model/apiServiceTiers";
-import { resolvedEffortLabel, resolvedModelName } from "../model/resolvedDefaults";
+import { isModelSpec, resolvedEffortLabel, resolvedModelName } from "../model/resolvedDefaults";
 import {
   saveSubagentPref,
   SUBAGENT_PROVIDERS,
@@ -39,16 +39,6 @@ import {
   useSubagentPref,
   type SubagentProvider,
 } from "../../providers/model/subagentPrefs";
-import {
-  providerAccounts,
-  supportsProviderAccounts,
-} from "../../providers/model/providerAccounts";
-import {
-  setSlotProviderAccountId,
-  slotProviderAccountId,
-  slotProviderAccountsRevision,
-  subscribeSlotProviderAccounts,
-} from "../../providers/model/slotAccounts";
 import { Group, Row, Select, Toggle } from "./settingsControls";
 
 const DEFAULT = "default";
@@ -97,16 +87,13 @@ function describe(provider: SubagentProvider, title: string, enabled: boolean, p
 }
 
 function ProviderSubagents({ provider }: { provider: SubagentProvider }) {
-  useSyncExternalStore(
-    subscribeSlotProviderAccounts,
-    slotProviderAccountsRevision,
-    slotProviderAccountsRevision,
-  );
   const pref = useSubagentPref(provider);
   const models = modelsFor(provider);
   const title = HARNESS_TITLE[provider];
-  const choose = subagentModelChoice(provider);
-  const slot = `subagent:${provider}`;
+  const savedUnlisted =
+    pref.model &&
+    !isModelSpec(pref.model) &&
+    !models.some((model) => cliModelId(model) === pref.model);
   return (
     <Row
       // One tab shows at a time (`SubagentSettings`), so the row has one id the settings search finds.
@@ -119,43 +106,28 @@ function ProviderSubagents({ provider }: { provider: SubagentProvider }) {
         on={pref.enabled}
         onChange={(enabled) => saveSubagentPref(provider, { ...pref, enabled })}
       />
-      {/* Model, then effort: the order every model setting has (the owner, 2026-11-27: one kind of setting everywhere). */}
-      {pref.enabled && choose ? (
+      {/* Every provider shows only Model Name + High/Low effort, identical to the main station. */}
+      {pref.enabled ? (
         <Select
           label={`Model for ${title} subagents`}
-          value={pref.model || DEFAULT}
+          value={pref.model && !isModelSpec(pref.model) ? pref.model : DEFAULT}
           onChange={(value) => saveSubagentPref(provider, { ...pref, model: value === DEFAULT ? "" : value })}
           onOpen={() => {
             if (isHarnessAvailable(provider)) void refreshHarnessCatalogs([provider], { force: true });
           }}
           options={[
-            // The model the provider runs on when none is chosen, by name (`resolvedDefaults.ts`), never "default".
-            { value: DEFAULT, label: resolvedModelName(models, "", "Auto") },
+            { value: DEFAULT, label: resolvedModelName(models, pref.model, title) },
             ...models.map((model) => ({ value: cliModelId(model), label: model.name })),
-            // A saved model the catalog no longer lists still shows as chosen.
-            ...(pref.model && !models.some((model) => cliModelId(model) === pref.model)
-              ? [{ value: pref.model, label: pref.model }]
-              : []),
+            ...(savedUnlisted ? [{ value: pref.model, label: pref.model }] : []),
           ]}
         />
       ) : null}
-      {pref.enabled && choose ? (
+      {pref.enabled ? (
         <Select
           label={`Effort for ${title} subagents`}
           value={pref.effort || DEFAULT}
           onChange={(value) => saveSubagentPref(provider, { ...pref, effort: value === DEFAULT ? "" : value })}
           options={subagentEffortOptions(models, pref.model, defaultModelId(provider), pref.effort)}
-        />
-      ) : null}
-      {pref.enabled && supportsProviderAccounts(provider) ? (
-        <Select
-          label={`Account for ${title} subagents`}
-          value={slotProviderAccountId(slot, provider)}
-          onChange={(accountId) => setSlotProviderAccountId(slot, provider, accountId)}
-          options={providerAccounts(provider).map((acct) => ({
-            value: acct.id,
-            label: acct.label,
-          }))}
         />
       ) : null}
     </Row>
@@ -194,7 +166,7 @@ function IncodeSubagentRow({
         value={value}
         onOpen={() => void refreshApiSources()}
         options={[
-          { value: DEFAULT, label: `${title}'s main model` },
+          { value: DEFAULT, label: models[0]?.label ?? title },
           ...models.map((m) => ({ value: m.value, label: m.label, ...(m.group ? { group: m.group } : {}) })),
           ...(showUnlisted ? [{ value, label: sub }] : []),
         ]}

@@ -117,7 +117,7 @@ describe("workerModel", () => {
   // (`subagent_defaults.read_only.antigravity`, the newest Flash) at the lowest effort. Only agy's own built-in helpers stay on
   // the session's model; research workers are Watchman's runs, started with a model. With no Flash listed, the session's own
   // model, as before; a model named in Settings › Research still wins.
-  it("runs agy research on the newest Gemini Flash from the settings file, else the session's own model", () => {
+  it("runs agy research on the newest Gemini Hydrogen from the settings file, else the session's own model", () => {
     catalog.antigravity.push({ id: "antigravity:gemini-4-neon", nativeId: "gemini-4-neon", name: "Gemini 4 Neon", harness: "antigravity" });
     expect(workerModel("antigravity", "antigravity:gemini-4-neon")).toEqual({
       model: "antigravity:gemini-4-neon",
@@ -126,14 +126,14 @@ describe("workerModel", () => {
       small: false,
     });
     catalog.antigravity.push({
-      id: "antigravity:gemini-3.8-flash-listed",
-      nativeId: "gemini-3.8-flash",
-      name: "Gemini 3.8 Flash",
+      id: "antigravity:gemini-4-hydrogen-listed",
+      nativeId: "gemini-4-hydrogen",
+      name: "Gemini 4 Hydrogen",
       harness: "antigravity",
       settings: [effort(["high", "medium", "low"])],
     });
     expect(workerModel("antigravity", "antigravity:gemini-4-neon")).toMatchObject({
-      model: "antigravity:gemini-3.8-flash-listed",
+      model: "antigravity:gemini-4-hydrogen-listed",
       modelSettings: { effort: "low" },
       small: true,
     });
@@ -142,25 +142,19 @@ describe("workerModel", () => {
     });
   });
 
-  // Spec change, owner 2026-11-10: the research tier is the NEWEST of its family (Claude's `haiku`
-  // alias, Codex's `newest:luna`, memory-engine.json `subagent_defaults.read_only`), no longer a fixed
-  // id, so a Codex tier model exists only once Codex's list holds a Luna. These two tests read the
-  // tier from the file and list a Luna for Codex first.
+  // Spec change, owner 2026-12-02: every model selector shows ONLY the model name (never ", low",
+  // never raw "newest:", never prose placeholders); the effort dropdown sits beside it.
   it("names in Settings the default each provider really runs on", () => {
     const claude = readOnlyDefault("claude");
-    // SPEC CHANGED (owner 2026-11-20): the default effort named is the lowest the model offers, no longer the tier's high.
-    expect(researchDefaultLabel("claude")).toBe(claude.model);
+    expect(researchDefaultLabel("claude")).toBe("Claude Haiku 4.5");
     catalog.claude.push({ id: `claude:${claude.model}`, nativeId: claude.model, name: "Claude Research Tier", harness: "claude", settings: [effort(["high", "low"])] });
-    expect(researchDefaultLabel("claude")).toBe("Claude Research Tier, low");
-    // Codex's list holds no Luna yet: the tier has no model to name.
-    expect(researchDefaultLabel("codex")).toBe("the provider's small, fast model");
+    expect(researchDefaultLabel("claude")).toBe("Claude Research Tier");
+    expect(researchDefaultLabel("codex")).toBe("GPT-5.5");
     catalog.codex.push({ id: "codex:gpt-6-luna", nativeId: "gpt-6-luna", name: "GPT-6 Luna", harness: "codex", settings: [effort(["high", "medium", "low"])] });
     expect(readOnlyDefault("codex").model).toBe("gpt-6-luna");
-    expect(researchDefaultLabel("codex")).toBe("GPT-6 Luna, low");
-    // agy's tier is the newest Flash (the owner, 2026-11-23); with none listed by its native id, the session's own model.
-    expect(researchDefaultLabel("antigravity")).toBe("the session's own model");
-    catalog.antigravity.push({ id: "antigravity:gemini-3.8-flash-n", nativeId: "gemini-3.8-flash", name: "Gemini 3.8 Flash", harness: "antigravity", settings: [effort(["high", "low"])] });
-    expect(researchDefaultLabel("antigravity")).toBe("Gemini 3.8 Flash, low");
+    expect(researchDefaultLabel("codex")).toBe("GPT-6 Luna");
+    catalog.antigravity.push({ id: "antigravity:gemini-4-hydrogen-n", nativeId: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen", harness: "antigravity", settings: [effort(["high", "low"])] });
+    expect(researchDefaultLabel("antigravity")).toBe("Gemini 4 Hydrogen");
   });
 
   it("takes the settings file's research model over a name match when the provider lists it", () => {

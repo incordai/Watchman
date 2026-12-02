@@ -15,15 +15,35 @@ import { modelEffortSetting, type AgentModel } from "../../sessions/model/models
 /** A catalog entry's CLI id, as the engine and the settings store it. */
 export const cliModelId = (model: { id: string; nativeId?: string }): string => model.nativeId ?? model.id;
 
+/** True when `value` is an internal config spec (`newest:<family>` or `top:<family>`), never user-facing text. */
+export function isModelSpec(value: string): boolean {
+  const lower = value.trim().toLowerCase();
+  return lower.startsWith("newest:") || lower.startsWith("top:");
+}
+
 /**
  * The name of the model a default resolves to: the entry of `models` whose CLI or catalog id is `preferred`, else the first
- * of the list (the agent's own first model), else `unnamed`: never the word "Default", never blank.
+ * of the list (the agent's own first model), else `unnamed`: never the word "Default", never raw `newest:`/`top:`, never blank.
  */
 export function resolvedModelName(models: readonly Pick<AgentModel, "id" | "nativeId" | "name">[], preferred: string, unnamed: string): string {
-  const found = models.find((model) => preferred !== "" && (cliModelId(model) === preferred || model.id === preferred));
+  const trimmed = preferred.trim();
+  const found = models.find((model) => trimmed !== "" && (cliModelId(model) === trimmed || model.id === trimmed));
+  if (found) return found.name;
+  // Never leak raw `newest:<family>` or `top:<family>` config tokens into any UI selector.
+  if (isModelSpec(trimmed)) {
+    const family = trimmed.slice(trimmed.indexOf(":") + 1).trim().toLowerCase();
+    const byFamily = family
+      ? models.find(
+          (model) =>
+            model.name.toLowerCase().includes(family) ||
+            (model.nativeId ?? model.id).toLowerCase().includes(family),
+        )
+      : undefined;
+    return byFamily?.name ?? models[0]?.name ?? unnamed;
+  }
   // A named default the list does not hold is said by its own name, never as the list's first model (the owner,
   // 2026-11-27: Z.ai picked, the planner showed another company's Opus).
-  if (preferred !== "") return found?.name ?? preferred.split("::").pop() ?? preferred;
+  if (trimmed !== "") return trimmed.split("::").pop() ?? trimmed;
   return models[0]?.name ?? unnamed;
 }
 

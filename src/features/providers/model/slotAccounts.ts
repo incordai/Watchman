@@ -5,7 +5,6 @@
 
 import {
   DEFAULT_PROVIDER_ACCOUNT_ID,
-  providerAccountExists,
   selectedProviderAccountId,
   type ProviderAccountProvider,
 } from "./providerAccounts";
@@ -61,27 +60,24 @@ export function slotProviderAccountsRevision(): number {
 }
 
 /**
- * Returns the explicit account pinned to `slotKey` for `provider` (e.g. Proxy, Auditor,
- * background job, orchestrator role, subagent, or proposal task), or falls back to the
- * project/global selected account when unset or deleted.
+ * All slots (Subagents, BTW, Research, Proxy, Auditor, Orchestrator, Background jobs)
+ * inherit the active provider account selected on the main station — if main is on
+ * account XYZ or falls back to account #2, every slot follows the exact same account.
  */
 export function slotProviderAccountId(
-  slotKey: string,
+  _slotKey: string,
   provider: ProviderAccountProvider,
   fallbackCwd?: string,
 ): string {
-  const saved = readMap()[keyOf(slotKey, provider)];
-  if (saved && providerAccountExists(provider, saved)) return saved;
   return selectedProviderAccountId(provider, fallbackCwd) || DEFAULT_PROVIDER_ACCOUNT_ID;
 }
 
-/** Returns only an explicitly saved slot override (if still valid), or undefined. */
+/** Per-slot overrides are disabled so every role follows the main selected account. */
 export function explicitSlotProviderAccountId(
-  slotKey: string,
-  provider: ProviderAccountProvider,
+  _slotKey: string,
+  _provider: ProviderAccountProvider,
 ): string | undefined {
-  const saved = readMap()[keyOf(slotKey, provider)];
-  return saved && providerAccountExists(provider, saved) ? saved : undefined;
+  return undefined;
 }
 
 export function setSlotProviderAccountId(

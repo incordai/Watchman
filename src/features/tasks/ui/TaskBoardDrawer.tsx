@@ -348,7 +348,7 @@ export function TaskBoardDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/35 backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex justify-end bg-black/45 p-3 backdrop-blur-[2px]"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -357,7 +357,7 @@ export function TaskBoardDrawer({
         role="dialog"
         aria-label="Task blackboard"
         data-task-board-drawer
-        className="flex h-full w-full max-w-[540px] flex-col border-l border-stroke bg-surface text-content shadow-2xl"
+        className="liquid-glass flex h-full w-full max-w-[540px] flex-col overflow-hidden rounded-2xl bg-[color-mix(in_srgb,var(--color-background-base)_86%,transparent)] text-content shadow-2xl"
       >
         {/* Top bar */}
         <div className="flex items-center gap-2 border-b border-stroke px-3.5 py-2.5">
@@ -436,7 +436,7 @@ export function TaskBoardDrawer({
               value={newTitle}
               onChange={(event) => setNewTitle(event.target.value)}
               placeholder="Task title"
-              className="w-full rounded-md border border-content/10 bg-surface px-2.5 py-1.5 text-[12px] text-content outline-none focus:border-accent"
+              className="w-full rounded-md border border-content/10 bg-content/[0.07] px-2.5 py-1.5 text-[12px] text-content outline-none focus:border-accent"
             />
             <textarea
               required
@@ -444,14 +444,14 @@ export function TaskBoardDrawer({
               value={newGoal}
               onChange={(event) => setNewGoal(event.target.value)}
               placeholder="Goal & expected outcome"
-              className="w-full rounded-md border border-content/10 bg-surface px-2.5 py-1.5 text-[12px] text-content outline-none focus:border-accent"
+              className="w-full rounded-md border border-content/10 bg-content/[0.07] px-2.5 py-1.5 text-[12px] text-content outline-none focus:border-accent"
             />
             <textarea
               rows={2}
               value={newAcceptance}
               onChange={(event) => setNewAcceptance(event.target.value)}
               placeholder="Acceptance criteria (one per line, optional)"
-              className="w-full rounded-md border border-content/10 bg-surface px-2.5 py-1.5 text-[11.5px] text-content outline-none focus:border-accent"
+              className="w-full rounded-md border border-content/10 bg-content/[0.07] px-2.5 py-1.5 text-[11.5px] text-content outline-none focus:border-accent"
             />
             <div className="flex justify-end gap-2">
               <button
@@ -705,7 +705,7 @@ function ScratchpadTab({
             onChange={(event) =>
               onKindChange(event.target.value as TaskScratchpadKind)
             }
-            className="rounded-md border border-content/10 bg-surface px-2 py-1 text-[11.5px] text-content outline-none focus:border-accent"
+            className="rounded-md border border-content/10 bg-content/[0.07] px-2 py-1 text-[11.5px] text-content outline-none focus:border-accent"
           >
             {SCRATCHPAD_KINDS.map((option) => (
               <option key={option} value={option}>
@@ -724,7 +724,7 @@ function ScratchpadTab({
             value={body}
             onChange={(event) => onBodyChange(event.target.value)}
             placeholder="Write a note, decision, or blocker…"
-            className="min-w-0 flex-1 rounded-md border border-content/10 bg-surface px-2.5 py-1.5 text-[12px] text-content outline-none focus:border-accent"
+            className="min-w-0 flex-1 rounded-md border border-content/10 bg-content/[0.07] px-2.5 py-1.5 text-[12px] text-content outline-none focus:border-accent"
           />
           <button
             type="submit"

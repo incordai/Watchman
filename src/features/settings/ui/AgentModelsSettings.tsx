@@ -43,7 +43,7 @@ import {
   subscribeApiSources,
   type ApiSource,
 } from "../model/apiSources";
-import { resolvedModelName } from "../model/resolvedDefaults";
+import { isModelSpec, resolvedModelName } from "../model/resolvedDefaults";
 import { BackgroundEffortSelect } from "./JobModelRow";
 import { Group, Row, Select } from "./settingsControls";
 import { ActiveCliNote, activeCliWords } from "./ActiveCliNote";
@@ -142,9 +142,16 @@ function apiJobDefaultName(source: ApiSource, job: EngineJob): string {
   return source.models.find((m) => m.value === value)?.label ?? source.models[0]?.label ?? source.title;
 }
 
-/** The name of the model `spec` resolves to on `cli`, else the spec as it is. */
-const specName = (cli: HarnessId, spec: string) =>
-  spec ? (resolveSpecModel(cli, spec, modelsFor(cli))?.name ?? modelName(cli, spec)) : resolvedModelName(modelsFor(cli), "", "Auto");
+/** The name of the model `spec` resolves to on `cli`, never raw `newest:`/`top:` tokens. */
+const specName = (cli: HarnessId, spec: string) => {
+  const list = modelsFor(cli);
+  if (spec) {
+    const resolved = resolveSpecModel(cli, spec, list);
+    if (resolved) return resolved.name;
+    return resolvedModelName(list, spec, backgroundCatalogModel(cli)?.name ?? HARNESS_TITLE[cli]);
+  }
+  return resolvedModelName(list, "", backgroundCatalogModel(cli)?.name ?? HARNESS_TITLE[cli]);
+};
 
 /**
  * WHAT A JOB ROW WITH NO MODEL PINNED RUNS ON, BY ITS NAME ALONE (the owner, 2026-11-27: "just show the model name"), the
@@ -216,14 +223,14 @@ function EngineJobRow({
     <Row id={`job-model-${job}`} label={label} description={`${description}${note}`}>
       <Select
         label={`${label} model on ${HARNESS_TITLE[cli]}`}
-        value={chosen.model || DEFAULT}
+        value={chosen.model && !isModelSpec(chosen.model) ? chosen.model : DEFAULT}
         onOpen={() => void refreshHarnessCatalogs([cli], { force: true })}
         options={[
-          // With none pinned the job follows the model in use, shown by name, never the word "default" (`followLabel`);
-          // any model below pins it.
           { value: DEFAULT, label: followLabel(cli, job, models, active, picked) },
           ...list.map((model) => ({ value: cliId(model), label: model.name })),
-          ...(chosen.model && !listed ? [{ value: chosen.model, label: chosen.model }] : []),
+          ...(chosen.model && !listed && !isModelSpec(chosen.model)
+            ? [{ value: chosen.model, label: chosen.model }]
+            : []),
         ]}
         onChange={(value) => {
           const model = value === DEFAULT ? "" : value;
@@ -235,7 +242,7 @@ function EngineJobRow({
       <BackgroundEffortSelect
         label={`${label} effort on ${HARNESS_TITLE[cli]}`}
         harness={cli}
-        modelId={listed?.id ?? ""}
+        modelId={listed?.id ?? backgroundCatalogModel(cli)?.id ?? ""}
         saved={chosen.effort}
         onChange={(effort) => onSave(job, agent, { model: chosen.model, effort })}
       />

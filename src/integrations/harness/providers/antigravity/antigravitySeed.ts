@@ -11,9 +11,22 @@ import type { AgentModel } from "../../../../features/sessions/model/models";
  */
 export const ANTIGRAVITY_SEED_MODELS: AgentModel[] = [
   {
-    id: "antigravity:gemini-3.8-flash-high",
+    id: "antigravity:gemini-4-hydrogen",
     harness: "antigravity",
-    name: "Gemini 3.8 Flash (High)",
-    nativeId: "gemini-3.8-flash-high",
+    name: "Gemini 4 Hydrogen",
+    nativeId: "gemini-4-hydrogen",
+    settings: [
+      {
+        id: "effort",
+        label: "Effort",
+        kind: "select",
+        value: "high",
+        options: [
+          { value: "high", label: "High" },
+          { value: "medium", label: "Medium" },
+          { value: "low", label: "Low" },
+        ],
+      },
+    ],
   },
 ];
