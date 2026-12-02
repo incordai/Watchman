@@ -863,7 +863,21 @@ export class EngineOrchestrator {
     host: OrchestrationHost,
     p: Extract<Intent, { kind: "start_worker" }>["payload"],
   ): Promise<IntentOutcome> {
-    const known = run.tasks.find((task) => task.id === p.task_id);
+    let activeRun = run;
+    let known = activeRun.tasks.find((task) => task.id === p.task_id);
+    // Dynamic `control delegate` emits `start_worker` on the `/intents` stream in parallel
+    // with `/wait`; refresh the run snapshot from the engine before refusing an unseen taskId.
+    if (p.task_id?.trim() && (!known || !known.title?.trim()) && activeRun.engine) {
+      try {
+        const fresh = await this.engine.run(activeRun.engine.runId, activeRun.engine.project);
+        await this.adopt(fresh.run, activeRun.engine);
+        this.sync();
+        activeRun = this.run(activeRun.leadId) ?? activeRun;
+        known = activeRun.tasks.find((task) => task.id === p.task_id);
+      } catch {
+        // Fall through to the strict allocated-task guard below if the engine cannot confirm it.
+      }
+    }
     if (!p.task_id?.trim() || !known || !known.title?.trim()) {
       throw new Error(
         `Cannot launch a sub-agent in a worktree without an allocated task (task_id="${p.task_id ?? ""}"). Next step: allocate a task to this worker on the orchestration plan / Task Board before launching it.`,
@@ -893,10 +907,10 @@ export class EngineOrchestrator {
       workspacePolicy: p.workspace_policy,
       workspace: p.retained_workspace ? fromEngineWorkspace(p.retained_workspace) : known?.workspace,
     };
-    const prepared = await host.createWorker(run, task);
+    const prepared = await host.createWorker(activeRun, task);
     logOrchestration(
       workerLine({
-        runId: run.engine?.runId ?? run.leadId,
+        runId: activeRun.engine?.runId ?? activeRun.leadId,
         taskId: p.task_id,
         sessionId: p.session_id,
         worker: { harness: p.harness, model: p.model, settings: p.model_settings },

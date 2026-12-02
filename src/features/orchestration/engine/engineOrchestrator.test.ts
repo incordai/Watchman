@@ -669,4 +669,30 @@ describe("the engine's Orchestrator, executed by Watchman", () => {
     await vi.waitFor(() => expect(f.manager.run("lead-rotated")?.status).toBe("finished"));
     expect(f.manager.activeRun("lead-rotated")).toBeUndefined();
   });
+
+  it("refreshes the run snapshot when start_worker arrives before /wait adopts a dynamically delegated task", async () => {
+    const f = await started();
+    const delegated = taskView({ taskId: "t-dyn", sessionId: "w-dyn", title: "Fix M0 watch checks", files: ["src"] });
+    // Simulate `/intents` winning the race ahead of `/wait`: `engine.run` already knows `t-dyn`,
+    // while `manager.run("lead")` still only has `t1`.
+    f.fake.engine.run.mockResolvedValueOnce({
+      run: runView({ tasks: [taskView(), delegated] }),
+      rev: 99,
+    });
+    f.fake.push({
+      kind: "start_worker",
+      payload: {
+        task_id: "t-dyn",
+        session_id: "w-dyn",
+        harness: "codex",
+        model: "codex:test",
+        files: ["src"],
+        workspace_policy: "worktree",
+      },
+    });
+    await vi.waitFor(() =>
+      expect(f.fake.done.some((entry) => entry.outcome.ok && f.host.createWorker.mock.calls.some(([, t]) => t.id === "t-dyn"))).toBe(true),
+    );
+    expect(f.manager.run("lead")?.tasks.some((t) => t.id === "t-dyn")).toBe(true);
+  });
 });
