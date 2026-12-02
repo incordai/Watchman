@@ -17,7 +17,11 @@ import { orchestrator } from "../model/orchestrator";
  */
 export function LeadRunNotice({ leadId, checkoutCwd }: { leadId: string; checkoutCwd?: string }) {
   const runs = useSyncExternalStore(orchestrator.subscribe, orchestrator.snapshot, orchestrator.snapshot);
+  // Prefer the lead's live active run over any older paused/stopped entry so resuming or starting
+  // a run immediately clears a stale paused banner.
   const run =
+    runs.find((entry) => entry.leadId === leadId && entry.status === "active") ??
+    runs.find((entry) => entry.leadId === leadId && entry.status === "paused") ??
     runs.find((entry) => entry.leadId === leadId) ??
     (checkoutCwd
       ? runs.find(
@@ -28,7 +32,10 @@ export function LeadRunNotice({ leadId, checkoutCwd }: { leadId: string; checkou
   const notice = leadRunNotice(run);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
-  if (!notice || !run) return null;
+  const [dismissedKey, setDismissedKey] = useState<string | null>(null);
+  const failedCount = run ? run.tasks.filter((t) => t.status === "failed").length : 0;
+  const noticeKey = run && notice ? `${run.leadId}:${run.status}:${notice.state}:${failedCount}:${run.error ?? ""}` : "";
+  if (!notice || !run || (dismissedKey !== null && dismissedKey === noticeKey)) return null;
 
   const stopping = run.tasks.some((task) => task.status === "running" || task.status === "cancelling");
   const blocker = notice.canResume ? orchestrator.resumeBlocker(leadId, checkoutCwd) : undefined;
@@ -97,6 +104,16 @@ export function LeadRunNotice({ leadId, checkoutCwd }: { leadId: string; checkou
         {notice.canStop ? (
           <button type="button" data-lead-run-stop className={button} disabled={pending} onClick={() => void perform(() => orchestrator.stopRun(run.leadId))}>
             Stop run
+          </button>
+        ) : null}
+        {notice.state !== "paused" ? (
+          <button
+            type="button"
+            data-lead-run-dismiss
+            className={button}
+            onClick={() => setDismissedKey(noticeKey)}
+          >
+            Dismiss
           </button>
         ) : null}
       </div>
