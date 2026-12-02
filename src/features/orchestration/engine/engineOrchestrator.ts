@@ -5,7 +5,10 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type { HarnessEvent } from "../../../integrations/harness/core/types";
+import { refreshAgyCliControlEnv } from "../../../integrations/harness/providers/antigravity/antigravityCli";
 import { syncIncodeSessionEnv } from "../../../integrations/harness/providers/incode/incode";
+import { supportsProviderAccounts } from "../../providers/model/providerAccounts";
+import { orchTaskAccountSlotKey, setSlotProviderAccountId } from "../../providers/model/slotAccounts";
 import { pendingApprovalForSession } from "../../notifications/model/approvalToast";
 import { fetchEngineProjectFolders } from "../../projects/model/engineProjects";
 import { loadIncodeTokenLimits } from "../../settings/model/incodeTokenLimits";
@@ -93,15 +96,29 @@ const storage: EngineStore = {
       cwd,
       ...(replaceSessionId ? { replaceSessionId } : {}),
     });
+    // Preflight invariant: NEVER allow engine.approve/resume to spawn subagents unless the Lead's
+    // control credentials (`WATCHMAN_CONTROL_ENDPOINT` + `WATCHMAN_CONTROL_TOKEN`) are verified live.
+    const env = await invoke<Record<string, unknown>>("control_session_env", { sessionId });
+    const endpoint = typeof env?.WATCHMAN_CONTROL_ENDPOINT === "string" ? env.WATCHMAN_CONTROL_ENDPOINT.trim() : "";
+    const token = typeof env?.WATCHMAN_CONTROL_TOKEN === "string" ? env.WATCHMAN_CONTROL_TOKEN.trim() : "";
+    if (!endpoint || !token) {
+      await invoke("control_disable", { sessionId }).catch(() => undefined);
+      throw new Error(
+        "Watchman could not verify Lead control credentials (WATCHMAN_CONTROL_ENDPOINT / WATCHMAN_CONTROL_TOKEN). Subagents were NOT started.",
+      );
+    }
     if (replaceSessionId && replaceSessionId !== sessionId) {
       await syncIncodeSessionEnv(replaceSessionId).catch(() => undefined);
+      await refreshAgyCliControlEnv(replaceSessionId).catch(() => undefined);
     }
     await syncIncodeSessionEnv(sessionId).catch(() => undefined);
+    await refreshAgyCliControlEnv(sessionId).catch(() => undefined);
     return cli;
   },
   disable: async (sessionId) => {
     await invoke("control_disable", { sessionId });
     await syncIncodeSessionEnv(sessionId).catch(() => undefined);
+    await refreshAgyCliControlEnv(sessionId).catch(() => undefined);
   },
   saveToken: (runId, token) => invoke("orch_run_token_save", { runId, token }),
   forgetToken: (runId) => invoke("orch_run_token_forget", { runId }),
@@ -462,9 +479,11 @@ export class EngineOrchestrator {
     const checkout = lead.worktreeCwd ?? lead.cwd;
     const effectiveMaxWorkers = await this.resolveAllowedWorkers(leadId, proposal.settings.maxWorkers);
     // The card as the user left it, edits included, clamped to the global sub-agent limit.
+    // Strip client-only `providerAccountId` before sending to the engine schema, and persist it per run task below.
+    const engineTasks = proposal.tasks.map(({ providerAccountId: _acct, ...rest }) => rest);
     await this.engine.edit(planned.proposalId, {
       cwd: planned.project,
-      tasks: proposal.tasks,
+      tasks: engineTasks,
       max_workers: effectiveMaxWorkers,
     });
     const cli = await this.store.enable(leadId, checkout);
@@ -484,6 +503,15 @@ export class EngineOrchestrator {
       throw error;
     }
     await this.store.saveToken(started.run_id, started.run_token);
+    for (const task of proposal.tasks) {
+      if (task.providerAccountId && supportsProviderAccounts(task.harness)) {
+        setSlotProviderAccountId(
+          orchTaskAccountSlotKey(started.run_id, task.title),
+          task.harness,
+          task.providerAccountId,
+        );
+      }
+    }
     logOrchestration(
       runLine({
         leadId,

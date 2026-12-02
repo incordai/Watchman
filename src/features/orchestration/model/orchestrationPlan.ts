@@ -101,6 +101,8 @@ export type ProposedTask = {
   harness: HarnessId;
   model: string;
   modelSettings?: Record<string, string>;
+  /** Optional provider account override picked on the Proposal Card (e.g. a second Antigravity/Codex/Claude account). */
+  providerAccountId?: string;
   files: string[];
   dependsOn: string[];
   /**

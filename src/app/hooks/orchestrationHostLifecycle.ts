@@ -39,6 +39,8 @@ import {
 } from "../../features/sessions/model/models";
 import { sessionChildHarnesses } from "../../features/sessions/model/handoff";
 import { inheritedMemoryLink } from "../../features/sessions/model/sessionMemory";
+import { supportsProviderAccounts } from "../../features/providers/model/providerAccounts";
+import { explicitSlotProviderAccountId, orchTaskAccountSlotKey } from "../../features/providers/model/slotAccounts";
 import {
   applySessionCheckpoint,
   flushSessionCheckpoint,
@@ -157,6 +159,7 @@ async function syncExistingWorkerSession(
 
 function buildFreshOrRestoredWorkerBase(
   restored: Session | null,
+  run: OrchestrationRun,
   task: OrchestrationTask,
   lead: Session,
   projectCwd: string,
@@ -164,6 +167,13 @@ function buildFreshOrRestoredWorkerBase(
   branch: string | undefined,
 ): Session {
   const inMainCheckout = sameProjectPath(projectCwd, checkoutCwd);
+  const taskAccountId =
+    run.engine?.runId && supportsProviderAccounts(task.harness)
+      ? explicitSlotProviderAccountId(
+          orchTaskAccountSlotKey(run.engine.runId, task.title),
+          task.harness,
+        )
+      : undefined;
   if (restored) {
     return {
       ...restored,
@@ -173,11 +183,13 @@ function buildFreshOrRestoredWorkerBase(
       branch: inMainCheckout ? undefined : branch,
       worktreeRemoved: false,
       runtimeMode: lead.runtimeMode,
+      ...(taskAccountId ? { providerAccountId: taskAccountId } : {}),
     };
   }
   const fresh: Session = {
     ...newSession(task.harness, projectCwd, task.model, lead.runtimeMode),
     ...(inMainCheckout ? {} : { worktreeCwd: checkoutCwd, branch }),
+    ...(taskAccountId ? { providerAccountId: taskAccountId } : {}),
     ...(task.modelSettings
       ? {
           modelSettings: mergeModelSettings(
@@ -223,7 +235,7 @@ async function createWorkerForHost(
     );
   }
   const base = buildFreshOrRestoredWorkerBase(
-    restored, task, lead, projectCwd, checkoutCwd, workspace.branch,
+    restored, run, task, lead, projectCwd, checkoutCwd, workspace.branch,
   );
   const memoryLink = base.memoryLink ?? inheritedMemoryLink(lead);
   const worker: Session = {

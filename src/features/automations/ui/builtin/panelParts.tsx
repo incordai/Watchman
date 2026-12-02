@@ -3,7 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useLockOverscroll } from "../../../../shared/hooks/useLockOverscroll";
 import { LoaderCircle, MessageSquare, MoreHorizontal, Trash2 } from "../../../../shared/ui/icons";
 import { Popover } from "../../../../shared/ui/Popover";
@@ -14,6 +14,13 @@ import { ToggleSwitch } from "../ToggleSwitch";
 import { ModelPicker } from "../../../sessions/ui/ModelPicker";
 import { AccessPicker } from "../../../sessions/ui/AccessPicker";
 import type { HarnessId } from "../../../sessions/model/session";
+import { supportsProviderAccounts } from "../../../providers/model/providerAccounts";
+import {
+  setSlotProviderAccountId,
+  slotProviderAccountId,
+  slotProviderAccountsRevision,
+  subscribeSlotProviderAccounts,
+} from "../../../providers/model/slotAccounts";
 import { ENGINE_HARNESSES } from "../../model/builtinSetups";
 import type { EngineGuideline } from "../../model/engineGuidelines";
 import { MEMORY_ENGINE_ORIGIN } from "../../../memory/model/memoryEngine";
@@ -316,6 +323,7 @@ export function PickerBar({
   model,
   modelSettings,
   project,
+  slotKey,
   label,
   checker,
   harnesses = ENGINE_HARNESSES,
@@ -326,6 +334,8 @@ export function PickerBar({
   model: string;
   modelSettings: Record<string, string>;
   project: string;
+  /** Stable slot key so Proxy / Auditor / each background job can keep its own provider account. */
+  slotKey?: string;
   /** Names the main model when a second one sits beside it. */
   label?: string;
   /** What the built-in can run on; the engine's agent CLIs unless it says more. */
@@ -334,6 +344,15 @@ export function PickerBar({
   onChange: (harness: HarnessId, model: string) => void;
   onSettingsChange: (settings: Record<string, string>) => void;
 }) {
+  useSyncExternalStore(
+    subscribeSlotProviderAccounts,
+    slotProviderAccountsRevision,
+    slotProviderAccountsRevision,
+  );
+  const resolvedSlot = slotKey ?? `builtin:${label ?? "default"}:${project || "global"}`;
+  const activeAccountId = supportsProviderAccounts(harness)
+    ? slotProviderAccountId(resolvedSlot, harness, project || undefined)
+    : undefined;
   const tag = (text: string) => <span className="px-1 text-[11px] text-content/40">{text}</span>;
   return (
     <div className="flex items-center gap-1 px-2 pb-2">
@@ -344,6 +363,10 @@ export function PickerBar({
           model={model}
           values={modelSettings}
           project={project || undefined}
+          providerAccountId={activeAccountId}
+          onProviderAccountChange={(provider, accountId) =>
+            setSlotProviderAccountId(resolvedSlot, provider, accountId)
+          }
           allowedHarnesses={harnesses}
           onChange={onChange}
           onSettingsChange={onSettingsChange}
@@ -356,6 +379,14 @@ export function PickerBar({
               model={checker.model}
               values={modelSettings}
               project={project || undefined}
+              providerAccountId={
+                supportsProviderAccounts(harness)
+                  ? slotProviderAccountId(`${resolvedSlot}:checker`, harness, project || undefined)
+                  : undefined
+              }
+              onProviderAccountChange={(provider, accountId) =>
+                setSlotProviderAccountId(`${resolvedSlot}:checker`, provider, accountId)
+              }
               allowedHarnesses={[harness]}
               hideSettings
               onChange={(_, next) => checker.onChange(next)}

@@ -231,8 +231,13 @@ fn configure_spawn_command(
     if req.sandboxed == Some(true) {
         prefer_git_bash(cmd);
     }
+    let control_session_id = req
+        .event_log
+        .as_ref()
+        .and_then(|log| log.session_id.as_deref())
+        .unwrap_or(&req.session_id);
     if command_basename(&req.command) == "incode" {
-        let pool = !crate::control::has_control_grant(app, &req.session_id)
+        let pool = !crate::control::has_control_grant(app, control_session_id)
             && crate::sandbox_pool::sandbox_pool_available();
         apply_incode_host_env(
             cmd,
@@ -289,7 +294,7 @@ fn configure_spawn_command(
     // (engine `run_log.rs` `watchman_records`, `sessionRunLog.ts`).
     cmd.env(RECORDED_BY_ENV, "watchman");
 
-    crate::control::configure_child(app, &req.session_id, cmd);
+    crate::control::configure_child(app, control_session_id, cmd);
     Ok(())
 }
 

@@ -275,7 +275,8 @@ describe("logged-out, depleted, and limit-reached models are excluded from orche
     const settings = await discoverOrchestrationSettings("codex");
     const ids = settings.choices.map((c) => c.model);
     expect(ids).toContain("codex:gpt-6.2-sol");
-    expect(ids).toContain("incode:codex::gpt-6.2-sol");
+    // Leading with a native CLI (Codex, not Incode) must NOT expose duplicate Incode CLI wrappers.
+    expect(ids).not.toContain("incode:codex::gpt-6.2-sol");
     expect(ids).not.toContain("claude:haiku");
     expect(ids).not.toContain("claude:sonnet");
     expect(ids).not.toContain("incode:claude-code::haiku");
@@ -284,7 +285,41 @@ describe("logged-out, depleted, and limit-reached models are excluded from orche
     // Logged-out reader role is cleared instead of handed to the lead.
     expect(settings.roles?.reader).toBeUndefined();
     expect(settings.roles?.builder?.model).toBe("codex:gpt-6.2-sol");
+
+    // Leading with Incode DOES include usable Incode CLI wrappers (while still excluding logged-out Claude).
+    const incodeLed = await discoverOrchestrationSettings("incode");
+    const incodeIds = incodeLed.choices.map((c) => c.model);
+    expect(incodeIds).toContain("incode:codex::gpt-6.2-sol");
+    expect(incodeIds).not.toContain("incode:claude-code::haiku");
     localStorage.clear();
+  });
+
+  it("never leaks incode:antigravity wrappers when antigravity is refused by runtimeMode or lead is antigravity CLI", async () => {
+    vi.mocked(isHarnessAvailable).mockImplementation(
+      (id) => id === "codex" || id === "antigravity" || id === "incode",
+    );
+    setHarnessModels("antigravity", [
+      { id: "antigravity:gemini-4-argon", nativeId: "gemini-4-argon", harness: "antigravity", name: "Gemini 4 Argon" },
+    ]);
+    setHarnessModels("incode", [
+      { id: "incode:antigravity::gemini-4-argon", nativeId: "antigravity::gemini-4-argon", harness: "incode", name: "Gemini 4 Argon" },
+      { id: "incode:zai::glm-5", nativeId: "zai::glm-5", harness: "incode", name: "GLM-5" },
+    ]);
+    vi.mocked(workRefusalOf).mockImplementation(async (h, mode) =>
+      h === "antigravity" && mode === "supervised" ? "cannot ask before it edits" : null,
+    );
+
+    // Supervised mode refuses antigravity -> neither native antigravity nor incode:antigravity leaks, even when lead is incode.
+    const supIncode = await discoverOrchestrationSettings("incode", "supervised");
+    expect(supIncode.choices.map((c) => c.model)).not.toContain("antigravity:gemini-4-argon");
+    expect(supIncode.choices.map((c) => c.model)).not.toContain("incode:antigravity::gemini-4-argon");
+    expect(supIncode.choices.map((c) => c.model)).toContain("incode:zai::glm-5");
+
+    // Full access with Antigravity CLI lead -> native antigravity Gemini IS shown, duplicate incode:antigravity is NOT shown, API models stay.
+    const fullAgy = await discoverOrchestrationSettings("antigravity", "full-access");
+    expect(fullAgy.choices.map((c) => c.model)).toContain("antigravity:gemini-4-argon");
+    expect(fullAgy.choices.map((c) => c.model)).not.toContain("incode:antigravity::gemini-4-argon");
+    expect(fullAgy.choices.map((c) => c.model)).toContain("incode:zai::glm-5");
   });
 
   it("drops models at or below 1% usage headroom and harnesses with an active standing hold", () => {

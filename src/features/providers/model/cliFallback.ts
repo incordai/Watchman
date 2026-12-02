@@ -558,6 +558,24 @@ function cliDisabledReason(
 }
 
 /**
+ * If `model` is an Incode CLI wrapper (`incode:antigravity::...`, `incode:codex::...`, `incode:claude-code::...`,
+ * or the bare native id `antigravity::...`), returns the driven CLI harness and inner model id. Null for API routes.
+ */
+export function incodeDrivenTarget(
+  model: string | undefined,
+): { cli: HarnessId; modelPart: string } | null {
+  if (!model) return null;
+  const raw = model.replace(/^(?:incode|api):/i, "").trim();
+  const sep = raw.indexOf("::");
+  const route = (sep > 0 ? raw.slice(0, sep) : raw).trim().toLowerCase();
+  const modelPart = (sep > 0 ? raw.slice(sep + 2) : "").trim();
+  const cli = (Object.entries(INCODE_DRIVES) as [HarnessId, string][]).find(
+    ([, agent]) => agent === route,
+  )?.[0];
+  return cli ? { cli, modelPart } : null;
+}
+
+/**
  * Topic: visible-but-disabled picker models
  * Returns why `item` cannot be clicked right now (not installed, CLI signed out / 429 / 100% used, or API key invalid / 429 / $0 credits),
  * or `null` when selectable. Uses cached CLI status and free API balance/passive error state only — NEVER makes a model call.
@@ -572,16 +590,16 @@ export function modelDisabledReason(
     return { badge: "Not installed", detail: harnessUnavailableHint(item.harness) };
   }
   if (item.harness === "incode" || item.harness === "api") {
-    const raw = (item.nativeId ?? item.id).replace(/^api:/i, "").trim();
+    const raw = (item.nativeId ?? item.id).replace(/^(?:incode|api):/i, "").trim();
     const sep = raw.indexOf("::");
     const route = (sep > 0 ? raw.slice(0, sep) : raw).trim().toLowerCase();
     const modelPart = (sep > 0 ? raw.slice(sep + 2) : "").trim();
-    const drivenCli = (Object.entries(INCODE_DRIVES) as [HarnessId, string][]).find(([, agent]) => agent === route)?.[0];
-    if (drivenCli) {
-      if (!harnessAvailable(drivenCli)) {
-        return { badge: "Not installed", detail: harnessUnavailableHint(drivenCli) };
+    const driven = incodeDrivenTarget(item.nativeId ?? item.id);
+    if (driven) {
+      if (!harnessAvailable(driven.cli)) {
+        return { badge: "Not installed", detail: harnessUnavailableHint(driven.cli) };
       }
-      return cliDisabledReason(drivenCli, modelPart || undefined, accountId, now);
+      return cliDisabledReason(driven.cli, driven.modelPart || undefined, accountId, now);
     }
     const reason = apiCompanyDisabledReason(route);
     if (!reason) return null;
@@ -628,6 +646,12 @@ const METERED: Partial<Record<HarnessId, RateLimitProvider>> = { claude: "claude
  * session's handoff-before-the-limit (`app/hooks/useCliFallback.ts`) and by every short job before it starts (`underLimit`).
  */
 export function headroomOf(harness: HarnessId, model: string | undefined, accountId = "default", now = Date.now()): number | null {
+  if (harness === "incode") {
+    const driven = incodeDrivenTarget(model);
+    if (driven) {
+      return headroomOf(driven.cli, driven.modelPart || undefined, accountId, now);
+    }
+  }
   const provider = METERED[harness];
   if (!provider) return null;
   return accountHeadroom(rateLimitsForModel(getCachedRateLimits(provider, accountId), model), now);

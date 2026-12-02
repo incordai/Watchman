@@ -140,4 +140,23 @@ describe("the session.submit log line", () => {
   it("keeps a message to a working agent a plain turn", () => {
     expect(resolveSubmitMode(base({ session: { ...idle(), busy: true } }))).toEqual({ intent: "default", reason: "busy" });
   });
+
+  // Talk, questions, research, and feasibility discussions belong directly to the Lead — never subagents.
+  it.each([
+    "let's talk more about zero-embedding feasibility",
+    "research if we can remove embeddings and tell me pros and cons",
+    "why did the lead stop? check the logs",
+    "can we discuss the architecture first, don't build yet",
+    "hi",
+  ])("keeps discussion/research '%s' on the Lead instead of spawning subagents", (text) => {
+    expect(resolveSubmitMode(base({ text }))).toEqual({ intent: "default", reason: "talk" });
+  });
+
+  it.each([
+    "implement the zero-embedding retrieval engine across src/",
+    "fix the login bug and add unit tests",
+    "build the new settings panel",
+  ])("routes concrete build request '%s' to orchestrate", (text) => {
+    expect(resolveSubmitMode(base({ text }))).toEqual({ intent: "orchestrate", reason: "default" });
+  });
 });

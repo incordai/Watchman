@@ -158,6 +158,7 @@ function applyDraftAndEditedResend(
 
 function resolveSubmitIntentAndLead(
   sessionId: string,
+  text: string,
   current: Session,
   options: SubmitOptions | undefined,
   input: SubmitSessionInput,
@@ -171,6 +172,8 @@ function resolveSubmitIntentAndLead(
     session: current,
     inRun,
     replyAsked: pendingReplyQuestion(current) != null,
+    text,
+    stage: options?.orchestrationStage,
   });
   const firstPass = !options?.projectLocationReady;
   if (firstPass) {
@@ -314,7 +317,7 @@ export function validateAndPrepareSubmitTurn(
   if (!storedCurrent) return null;
   const draftAndResend = applyDraftAndEditedResend(storedCurrent, options);
   if (!draftAndResend) return null;
-  const modeResolved = resolveSubmitIntentAndLead(sessionId, draftAndResend.current, options, input);
+  const modeResolved = resolveSubmitIntentAndLead(sessionId, text, draftAndResend.current, options, input);
   if (!modeResolved) return null;
   const { current, intent } = modeResolved;
   const cardsAndPlan = validatePlanQueueAndCards(current, intent, text, attachments, options);

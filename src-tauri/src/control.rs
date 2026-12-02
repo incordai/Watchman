@@ -580,6 +580,13 @@ pub fn window_closed(app: &AppHandle, label: &str) {
     };
 }
 
+/// Strip generation-scoped child suffixes (e.g. `<session>#agy0`, `<session>#0`) so
+/// orchestration control grants and worker scratch folders always resolve to the
+/// Watchman session id.
+pub(crate) fn canonical_session_id(session_id: &str) -> &str {
+    session_id.split('#').next().unwrap_or(session_id)
+}
+
 pub fn configure_child(app: &AppHandle, session_id: &str, cmd: &mut Command) {
     cmd.env_remove("WATCHMAN_CONTROL_ENDPOINT")
         .env_remove("WATCHMAN_CONTROL_TOKEN")
@@ -588,16 +595,17 @@ pub fn configure_child(app: &AppHandle, session_id: &str, cmd: &mut Command) {
     let Some(host) = app.try_state::<ControlHost>() else {
         return;
     };
+    let key = canonical_session_id(session_id);
     if let Ok(inner) = host.inner.lock() {
-        if let Some(grant) = inner.grants.get(session_id) {
+        if let Some(grant) = inner.grants.get(key) {
             cmd.env("WATCHMAN_CONTROL_ENDPOINT", &host.endpoint)
                 .env("WATCHMAN_CONTROL_TOKEN", &grant.token);
         }
-        if let Some(grant) = inner.app_grants.get(session_id) {
+        if let Some(grant) = inner.app_grants.get(key) {
             cmd.env("WATCHMAN_APP_ENDPOINT", &host.endpoint)
                 .env("WATCHMAN_APP_TOKEN", &grant.token);
         }
-        if let Some(scratch) = inner.scratch.get(session_id) {
+        if let Some(scratch) = inner.scratch.get(key) {
             configure_worker_scratch(cmd, scratch);
         }
     };
@@ -607,8 +615,9 @@ pub fn configure_child(app: &AppHandle, session_id: &str, cmd: &mut Command) {
 ///
 /// Topic: control
 pub(crate) fn has_control_grant(app: &AppHandle, session_id: &str) -> bool {
+    let key = canonical_session_id(session_id);
     app.try_state::<ControlHost>()
-        .and_then(|host| host.inner.lock().ok().map(|inner| inner.grants.contains_key(session_id)))
+        .and_then(|host| host.inner.lock().ok().map(|inner| inner.grants.contains_key(key)))
         .unwrap_or(false)
 }
 
@@ -624,8 +633,9 @@ pub fn control_session_env(
         .inner
         .lock()
         .map_err(|_| "Control service unavailable")?;
+    let key = canonical_session_id(&session_id);
     let mut env = serde_json::Map::new();
-    match inner.grants.get(&session_id) {
+    match inner.grants.get(key) {
         Some(grant) => {
             env.insert(
                 "WATCHMAN_CONTROL_ENDPOINT".into(),
@@ -641,7 +651,7 @@ pub fn control_session_env(
             env.insert("WATCHMAN_CONTROL_TOKEN".into(), Value::Null);
         }
     }
-    match inner.app_grants.get(&session_id) {
+    match inner.app_grants.get(key) {
         Some(grant) => {
             env.insert(
                 "WATCHMAN_APP_ENDPOINT".into(),
@@ -1107,5 +1117,15 @@ mod tests {
         assert!(paths_overlap("/repo", "/repo/src"));
         assert!(paths_overlap("/repo/src", "/repo"));
         assert!(!paths_overlap("/repo", "/repo2"));
+    }
+
+    #[test]
+    fn canonical_session_id_strips_generation_suffixes() {
+        assert_eq!(
+            canonical_session_id("6e672e35-b91e-4596-bccd-0b1c41ffc66f#agy0"),
+            "6e672e35-b91e-4596-bccd-0b1c41ffc66f"
+        );
+        assert_eq!(canonical_session_id("lead-1#0"), "lead-1");
+        assert_eq!(canonical_session_id("plain-session"), "plain-session");
     }
 }

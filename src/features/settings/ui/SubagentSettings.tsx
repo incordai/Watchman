@@ -39,6 +39,16 @@ import {
   useSubagentPref,
   type SubagentProvider,
 } from "../../providers/model/subagentPrefs";
+import {
+  providerAccounts,
+  supportsProviderAccounts,
+} from "../../providers/model/providerAccounts";
+import {
+  setSlotProviderAccountId,
+  slotProviderAccountId,
+  slotProviderAccountsRevision,
+  subscribeSlotProviderAccounts,
+} from "../../providers/model/slotAccounts";
 import { Group, Row, Select, Toggle } from "./settingsControls";
 
 const DEFAULT = "default";
@@ -87,10 +97,16 @@ function describe(provider: SubagentProvider, title: string, enabled: boolean, p
 }
 
 function ProviderSubagents({ provider }: { provider: SubagentProvider }) {
+  useSyncExternalStore(
+    subscribeSlotProviderAccounts,
+    slotProviderAccountsRevision,
+    slotProviderAccountsRevision,
+  );
   const pref = useSubagentPref(provider);
   const models = modelsFor(provider);
   const title = HARNESS_TITLE[provider];
   const choose = subagentModelChoice(provider);
+  const slot = `subagent:${provider}`;
   return (
     <Row
       // One tab shows at a time (`SubagentSettings`), so the row has one id the settings search finds.
@@ -129,6 +145,17 @@ function ProviderSubagents({ provider }: { provider: SubagentProvider }) {
           value={pref.effort || DEFAULT}
           onChange={(value) => saveSubagentPref(provider, { ...pref, effort: value === DEFAULT ? "" : value })}
           options={subagentEffortOptions(models, pref.model, defaultModelId(provider), pref.effort)}
+        />
+      ) : null}
+      {pref.enabled && supportsProviderAccounts(provider) ? (
+        <Select
+          label={`Account for ${title} subagents`}
+          value={slotProviderAccountId(slot, provider)}
+          onChange={(accountId) => setSlotProviderAccountId(slot, provider, accountId)}
+          options={providerAccounts(provider).map((acct) => ({
+            value: acct.id,
+            label: acct.label,
+          }))}
         />
       ) : null}
     </Row>

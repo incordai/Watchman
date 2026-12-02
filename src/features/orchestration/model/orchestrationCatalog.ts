@@ -15,7 +15,7 @@ import { apiSourcesSnapshot } from "../../settings/model/apiSources";
 import { validateOrchestrationSettings, type OrchestrationChoice } from "./orchestrationPlan";
 import { roleChoice, roleChoices, type RoleChoice } from "./orchestratorRoles";
 import { SUBAGENT_LIMIT_DEFAULT, fetchSubagentLimit } from "../../settings/model/subagentLimit";
-import { headroomOf, modelDisabledReason, nearLimit } from "../../providers/model/cliFallback";
+import { headroomOf, incodeDrivenTarget, modelDisabledReason, nearLimit } from "../../providers/model/cliFallback";
 import { refreshApiCredits, refreshIncordCredits } from "../../providers/model/incordCredits";
 import type { RateLimitProvider } from "../../providers/model/rateLimits";
 import { getCachedRateLimits, loadRateLimits } from "../../providers/model/rateLimitsCache";
@@ -211,10 +211,23 @@ export async function discoverOrchestrationSettings(
   // starts there and offers no more. The engine's default when it cannot say.
   const limit = (await fetchSubagentLimit().catch(() => SUBAGENT_LIMIT_DEFAULT)).value;
   // Filter out logged-out, unavailable, 429, $0-credit, and limit-reached models before the lead sees the catalog.
+  // Also exclude Incode's CLI-wrapper duplicates (`incode:antigravity::*`, `incode:codex::*`, `incode:claude-code::*`)
+  // whenever the lead is a native CLI (not Incode) or the wrapped CLI itself was refused by `runtimeMode`.
   const selectableModels = filterSelectableOrchestrationModels(
     installed
       .filter(isHarnessAvailable)
-      .flatMap((harness) => modelsFor(harness).map((entry) => ({ ...entry, harness }))),
+      .flatMap((harness) =>
+        modelsFor(harness)
+          .filter((entry) => {
+            if (harness !== "incode") return true;
+            const driven = incodeDrivenTarget(entry.nativeId ?? entry.id);
+            if (!driven) return true;
+            if (refused.has(driven.cli)) return false;
+            if (lead && lead !== "incode") return false;
+            return true;
+          })
+          .map((entry) => ({ ...entry, harness })),
+      ),
     isHarnessAvailable,
   );
   const selectableKeys = new Set(selectableModels.map((m) => `${m.harness}\0${m.id}`));

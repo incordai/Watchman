@@ -3,6 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
+import { useSyncExternalStore } from "react";
 import {
   backgroundCatalogModel,
   backgroundEffortFor,
@@ -13,6 +14,16 @@ import { modelEffortSetting, modelsFor } from "../../sessions/model/models";
 import { resolvedEffortLabel, resolvedModelName } from "../model/resolvedDefaults";
 import { HARNESS_TITLE, type HarnessId } from "../../sessions/model/session";
 import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
+import {
+  providerAccounts,
+  supportsProviderAccounts,
+} from "../../providers/model/providerAccounts";
+import {
+  setSlotProviderAccountId,
+  slotProviderAccountId,
+  slotProviderAccountsRevision,
+  subscribeSlotProviderAccounts,
+} from "../../providers/model/slotAccounts";
 import { LOCAL_EFFORTS, LOCAL_TAB } from "./CliTabs";
 import { Row, Select } from "./settingsControls";
 
@@ -112,8 +123,15 @@ export function JobModelRow({
   /** A new choice: a new agent comes with that agent's default model and no effort of its own. */
   onChange: (next: JobChoice) => void;
 }) {
+  useSyncExternalStore(
+    subscribeSlotProviderAccounts,
+    slotProviderAccountsRevision,
+    slotProviderAccountsRevision,
+  );
   const models = modelsFor(choice.harness);
   const name = label.toLowerCase();
+  const jobSlot = `job:${id}`;
+  const acctProvider = supportsProviderAccounts(choice.harness) ? choice.harness : null;
   return (
     <Row id={id} label={label} description={description}>
       <Select
@@ -148,6 +166,17 @@ export function JobModelRow({
         options={jobEffortOptions(choice.harness, choice.model, choice.effort)}
         onChange={(value) => onChange({ ...choice, effort: value === DEFAULT ? "" : value })}
       />
+      {acctProvider ? (
+        <Select
+          label={`Account for ${name}`}
+          value={slotProviderAccountId(jobSlot, acctProvider)}
+          onChange={(accountId) => setSlotProviderAccountId(jobSlot, acctProvider, accountId)}
+          options={providerAccounts(acctProvider).map((acct) => ({
+            value: acct.id,
+            label: acct.label,
+          }))}
+        />
+      ) : null}
     </Row>
   );
 }

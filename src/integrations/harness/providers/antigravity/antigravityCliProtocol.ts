@@ -51,6 +51,11 @@ export type AgyCliConfig = {
    * supervised itself, agy works as the owner tells it, its edits accepted, as in its own CLI (`sendAgyCliTurn`).
    */
   ownerDirected: boolean;
+  /**
+   * Whether this session currently holds an orchestration control grant (`WATCHMAN_CONTROL_TOKEN`).
+   * A flip respawns `agy` with `--conversation` so the child inherits the newly granted/revoked env.
+   */
+  controlsAgents: boolean;
 };
 
 /**
@@ -94,6 +99,7 @@ export function agyCliConfig(
     providerAccountId?: string;
     runtimeMode: RuntimeMode;
     intent?: TurnIntent;
+    controlsAgents?: boolean;
   },
   sandboxed = false,
   ownerDirected = false,
@@ -108,6 +114,7 @@ export function agyCliConfig(
     providerAccountId: input.providerAccountId ?? "default",
     sandboxed: sandboxed && !planning,
     ownerDirected: owners,
+    controlsAgents: Boolean(input.controlsAgents),
   };
 }
 
@@ -118,6 +125,7 @@ export function sameAgyCliConfig(a: AgyCliConfig, b: AgyCliConfig): boolean {
     a.providerAccountId === b.providerAccountId &&
     a.sandboxed === b.sandboxed &&
     a.ownerDirected === b.ownerDirected &&
+    a.controlsAgents === b.controlsAgents &&
     flags(a) === flags(b)
   );
 }

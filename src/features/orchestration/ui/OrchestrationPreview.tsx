@@ -12,7 +12,7 @@ import {
   useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
-import { HARNESS_TITLE, type Block } from "../../sessions/model/session";
+import { HARNESS_TITLE, type Block, type HarnessId } from "../../sessions/model/session";
 import {
   formatEstimate,
   formatUsd,
@@ -37,6 +37,13 @@ import { LAYER } from "../../../shared/lib/layers";
 import { OrchestrationActions } from "./OrchestrationActions";
 import { ensureOnce, repositoryBlocker } from "../../projects/model/projectRepository";
 import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
+import { ModelFlyoutAccountBar } from "../../sessions/ui/ModelFlyoutAccountBar";
+import {
+  DEFAULT_PROVIDER_ACCOUNT_ID,
+  providerAccounts,
+  selectedProviderAccountId,
+  supportsProviderAccounts,
+} from "../../providers/model/providerAccounts";
 import { Popover } from "../../../shared/ui/Popover";
 import {
   Check,
@@ -168,20 +175,37 @@ function AssignmentModel({
 }: {
   task: ProposedTask;
   choices: OrchestrationChoice[];
-  onChange(choice: OrchestrationChoice, modelSettings: Record<string, string>): void;
+  onChange(
+    choice: OrchestrationChoice,
+    modelSettings: Record<string, string>,
+    providerAccountId?: string,
+  ): void;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [tab, setTab] = useState<HarnessId>(task.harness);
   const [active, setActive] = useState(0);
   const [effortActive, setEffortActive] = useState(0);
   const [inEffort, setInEffort] = useState(false);
   const [activeRow, setActiveRow] = useState<HTMLButtonElement | null>(null);
+  const [pendingAccounts, setPendingAccounts] = useState<Record<string, string>>({});
   const anchor = useRef<HTMLButtonElement>(null);
   const search = useRef<HTMLInputElement>(null);
+
+  // Ordered distinct companies (harnesses) present in this card's allowed catalog.
+  const tabs: HarnessId[] = [];
+  for (const choice of choices) {
+    if (!tabs.includes(choice.harness)) tabs.push(choice.harness);
+  }
+  const activeTab: HarnessId = tabs.includes(tab) ? tab : (tabs[0] ?? task.harness);
+  const trimmedQuery = query.trim().toLowerCase();
   const selected = choices.find((choice) => choice.harness === task.harness && choice.model === task.model);
-  const matches = choices.filter((choice) =>
-    `${choice.name} ${choice.model} ${choiceSource(choice)}`.toLowerCase().includes(query.trim().toLowerCase()),
-  );
+  // Typing searches across all companies; empty query shows only the selected company tab (same as main ModelPicker).
+  const matches = trimmedQuery
+    ? choices.filter((choice) =>
+        `${choice.name} ${choice.model} ${choiceSource(choice)}`.toLowerCase().includes(trimmedQuery),
+      )
+    : choices.filter((choice) => choice.harness === activeTab);
   const activeChoice = matches[active];
   const effort = activeChoice ? effortForAssignmentChoice(activeChoice) : undefined;
   const selectedEffortValue = resolveSelectedEffortValue(effort, activeChoice, selected, task.modelSettings);
@@ -189,10 +213,20 @@ function AssignmentModel({
   const selectedEffortLabel =
     selectedModel?.harness === selected?.harness ? modelEffortLabel(selectedModel!, task.modelSettings) : undefined;
 
+  const accountFor = (harness: HarnessId): string => {
+    if (!supportsProviderAccounts(harness)) return DEFAULT_PROVIDER_ACCOUNT_ID;
+    if (pendingAccounts[harness]) return pendingAccounts[harness];
+    if (harness === task.harness && task.providerAccountId) return task.providerAccountId;
+    return selectedProviderAccountId(harness, undefined);
+  };
+
   useAssignmentModelEffects({ open, search, activeRow, effort, selectedEffortValue, setEffortActive });
 
-  const pick = (choice: OrchestrationChoice, modelSettings: Record<string, string>) => {
-    onChange(choice, modelSettings);
+  const pick = (choice: OrchestrationChoice, modelSettings: Record<string, string>, acctOverride?: string) => {
+    const resolvedAcct = supportsProviderAccounts(choice.harness)
+      ? (acctOverride ?? accountFor(choice.harness))
+      : undefined;
+    onChange(choice, modelSettings, resolvedAcct);
     setOpen(false);
     setInEffort(false);
     anchor.current?.focus();
@@ -202,24 +236,49 @@ function AssignmentModel({
     else pick(choice, assignmentSettingsFor(choice, selected, task.modelSettings));
   };
   const showSubmenu = Boolean(open && inEffort && activeRow && activeChoice && findModel(activeChoice.model)?.harness === activeChoice.harness && effort);
+  const accountBadge =
+    supportsProviderAccounts(task.harness) &&
+    task.providerAccountId &&
+    task.providerAccountId !== DEFAULT_PROVIDER_ACCOUNT_ID
+      ? (providerAccounts(task.harness).find((a) => a.id === task.providerAccountId)?.label ?? null)
+      : null;
 
   return (
     <div className="relative min-w-0">
       <button
         type="button" ref={anchor} aria-label={`Model for ${task.title}`} aria-expanded={open}
-        onClick={() => { setQuery(""); setActive(selected ? choices.indexOf(selected) : 0); setInEffort(false); setOpen(!open); }}
+        onClick={() => {
+          setQuery("");
+          setTab(task.harness);
+          const tabMatches = choices.filter((c) => c.harness === task.harness);
+          const idx = selected ? tabMatches.indexOf(selected) : 0;
+          setActive(idx >= 0 ? idx : 0);
+          setInEffort(false);
+          setOpen(!open);
+        }}
         className="flex h-7 max-w-full items-center gap-1.5 rounded-md bg-content/5 px-2 text-[11px] text-content/60 hover:bg-content/10 hover:text-content"
       >
         <HarnessIcon harness={task.harness} className="size-3.5 shrink-0" />
         <span className="truncate">
           {selected?.name ?? task.model}{selectedEffortLabel ? ` · ${selectedEffortLabel}` : ""} ·{" "}
           {choiceSource({ harness: task.harness, model: task.model, name: selected?.name ?? task.model })}
+          {accountBadge ? ` · ${accountBadge}` : ""}
         </span>
         <ChevronDown className="size-3 shrink-0" />
       </button>
       {open ? (
         <AssignmentModelPopover
-          anchor={anchor} searchRef={search} query={query} matches={matches} active={active} inEffort={inEffort} selected={selected}
+          anchor={anchor} searchRef={search} query={query} tabs={tabs} activeTab={activeTab}
+          matches={matches} active={active} inEffort={inEffort} selected={selected}
+          activeAccountId={accountFor(activeTab)}
+          onSelectTab={(nextTab) => { setTab(nextTab); setQuery(""); setActive(0); setInEffort(false); }}
+          onSelectAccount={(accountId) => {
+            setPendingAccounts((prev) => ({ ...prev, [activeTab]: accountId }));
+            // If switching account on the task's current company, apply immediately without closing or changing model.
+            if (activeTab === task.harness && selected) {
+              onChange(selected, task.modelSettings ?? {}, accountId);
+            }
+          }}
           onDismiss={() => { setOpen(false); setInEffort(false); }}
           onQueryChange={(q) => { setQuery(q); setActive(0); setInEffort(false); }}
           onSearchKey={(event) => handleAssignmentSearchKey({
@@ -247,10 +306,15 @@ function AssignmentModelPopover(props: {
   anchor: React.RefObject<HTMLButtonElement | null>;
   searchRef: React.RefObject<HTMLInputElement | null>;
   query: string;
+  tabs: HarnessId[];
+  activeTab: HarnessId;
+  activeAccountId: string;
   matches: OrchestrationChoice[];
   active: number;
   inEffort: boolean;
   selected: OrchestrationChoice | undefined;
+  onSelectTab: (tab: HarnessId) => void;
+  onSelectAccount: (accountId: string) => void;
   onDismiss: () => void;
   onQueryChange: (q: string) => void;
   onSearchKey: (e: ReactKeyboardEvent<HTMLInputElement>) => void;
@@ -259,69 +323,127 @@ function AssignmentModelPopover(props: {
   setActiveRow: (el: HTMLButtonElement | null) => void;
 }) {
   const listOverscroll = useLockOverscroll<HTMLDivElement>();
+  const searching = props.query.trim().length > 0;
+  const showAccountBar = !searching && supportsProviderAccounts(props.activeTab);
+  // Group models by sub-provider heading when browsing Incode API services so users don't scroll a flat dump.
+  const showGroupHeadings = !searching && props.activeTab === "incode";
+  let lastHeading = "";
+
   return (
     <Popover
       anchor={props.anchor}
       side="bottom"
       align="start"
-      width={260}
-      maxHeight={320}
+      width={340}
+      maxHeight={360}
       ignore="[data-assignment-model-target]"
       onDismiss={props.onDismiss}
       data-model-picker
       data-assignment-model-target
-      className="flex flex-col overflow-hidden"
+      className="flex overflow-hidden"
     >
-      <label className="flex shrink-0 items-center gap-2 border-b border-stroke px-3 py-2.5 text-content/50">
-        <Search className="size-3.5 shrink-0" strokeWidth={1.75} />
-        <input
-          ref={props.searchRef}
-          type="text"
-          aria-label="Search assignment models"
-          placeholder="Search models or harnesses…"
-          spellCheck={false}
-          autoComplete="off"
-          value={props.query}
-          onChange={(event) => props.onQueryChange(event.target.value)}
-          onKeyDown={props.onSearchKey}
-          className="min-w-0 flex-1 bg-transparent text-[13px] text-content outline-none placeholder:text-content/40"
-        />
-      </label>
-      <div
-        ref={listOverscroll}
-        role="listbox"
-        aria-label="Assignment models"
-        className="min-h-0 flex-1 overflow-y-auto overscroll-none p-1"
-      >
-        {props.matches.map((choice, index) => {
-          const hasEffort = Boolean(effortForAssignmentChoice(choice)?.options.length);
-          return (
-            <button
-              key={`${choice.harness}:${choice.model}`}
-              ref={index === props.active ? props.setActiveRow : undefined}
-              type="button"
-              role="option"
-              aria-selected={choice === props.selected}
-              aria-haspopup={hasEffort ? "menu" : undefined}
-              aria-expanded={index === props.active && props.inEffort}
-              onMouseDown={(event) => event.preventDefault()}
-              onMouseEnter={() => props.onHoverRow(index, choice)}
-              onClick={() => props.onClickRow(index, choice)}
-              className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left ${
-                index === props.active ? "bg-selection" : ""
-              }`}
-            >
-              <HarnessIcon harness={choice.harness} className="size-4 shrink-0" />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-[13px] leading-tight text-content">{choice.name}</span>
-                <span className="mt-0.5 block truncate text-[11px] leading-tight text-content/45">{choiceSource(choice)}</span>
-              </span>
-              {choice === props.selected ? <Check className="size-3.5 shrink-0 text-content/55" strokeWidth={2} /> : null}
-              {hasEffort ? <ChevronRight className="size-3.5 shrink-0 text-content/40" strokeWidth={1.75} /> : null}
-            </button>
-          );
-        })}
-        {!props.matches.length ? <p className="px-2 py-3 text-[12px] text-content/45">No matching models</p> : null}
+      {props.tabs.length > 1 ? (
+        <div
+          role="tablist"
+          aria-label="Companies"
+          aria-orientation="vertical"
+          className="flex shrink-0 flex-col gap-1 border-r border-stroke bg-content/[0.02] p-1.5"
+        >
+          {props.tabs.map((harness) => {
+            const isSelected = !searching && harness === props.activeTab;
+            return (
+              <button
+                key={harness}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                aria-label={HARNESS_TITLE[harness]}
+                title={HARNESS_TITLE[harness]}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => props.onSelectTab(harness)}
+                className={`flex size-8 items-center justify-center rounded-md transition-colors ${
+                  isSelected
+                    ? "bg-selection text-content"
+                    : "text-content/55 hover:bg-content/8 hover:text-content"
+                }`}
+              >
+                <HarnessIcon harness={harness} className="size-4" />
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <label className="flex shrink-0 items-center gap-2 border-b border-stroke px-3 py-2 text-content/50">
+          <Search className="size-3.5 shrink-0" strokeWidth={1.75} />
+          <input
+            ref={props.searchRef}
+            type="text"
+            aria-label="Search assignment models"
+            placeholder={`Search ${searching ? "all companies" : HARNESS_TITLE[props.activeTab]}…`}
+            spellCheck={false}
+            autoComplete="off"
+            value={props.query}
+            onChange={(event) => props.onQueryChange(event.target.value)}
+            onKeyDown={props.onSearchKey}
+            className="min-w-0 flex-1 bg-transparent text-[13px] text-content outline-none placeholder:text-content/40"
+          />
+        </label>
+        {showAccountBar && supportsProviderAccounts(props.activeTab) ? (
+          <ModelFlyoutAccountBar
+            provider={props.activeTab}
+            activeAccountId={props.activeAccountId}
+            activeModel={props.selected?.harness === props.activeTab ? props.selected.model : undefined}
+            onSelectAccount={props.onSelectAccount}
+          />
+        ) : null}
+        <div
+          ref={listOverscroll}
+          role="listbox"
+          aria-label="Assignment models"
+          className="min-h-0 flex-1 overflow-y-auto overscroll-none p-1"
+        >
+          {props.matches.map((choice, index) => {
+            const hasEffort = Boolean(effortForAssignmentChoice(choice)?.options.length);
+            const subHeading = showGroupHeadings ? (findModel(choice.model)?.provider?.name ?? "") : "";
+            const renderHeading = Boolean(subHeading && subHeading !== lastHeading);
+            if (subHeading) lastHeading = subHeading;
+            return (
+              <div key={`${choice.harness}:${choice.model}`}>
+                {renderHeading ? (
+                  <div className="px-2 pb-0.5 pt-2 text-[10px] font-medium uppercase tracking-wider text-content/40">
+                    {subHeading}
+                  </div>
+                ) : null}
+                <button
+                  ref={index === props.active ? props.setActiveRow : undefined}
+                  type="button"
+                  role="option"
+                  aria-selected={choice === props.selected}
+                  aria-haspopup={hasEffort ? "menu" : undefined}
+                  aria-expanded={index === props.active && props.inEffort}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onMouseEnter={() => props.onHoverRow(index, choice)}
+                  onClick={() => props.onClickRow(index, choice)}
+                  className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left ${
+                    index === props.active ? "bg-selection" : ""
+                  }`}
+                >
+                  <HarnessIcon harness={choice.harness} className="size-4 shrink-0" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] leading-tight text-content">{choice.name}</span>
+                    {searching ? (
+                      <span className="mt-0.5 block truncate text-[11px] leading-tight text-content/45">{choiceSource(choice)}</span>
+                    ) : null}
+                  </span>
+                  {choice === props.selected ? <Check className="size-3.5 shrink-0 text-content/55" strokeWidth={2} /> : null}
+                  {hasEffort ? <ChevronRight className="size-3.5 shrink-0 text-content/40" strokeWidth={1.75} /> : null}
+                </button>
+              </div>
+            );
+          })}
+          {!props.matches.length ? <p className="px-2 py-3 text-[12px] text-content/45">No matching models</p> : null}
+        </div>
       </div>
     </Popover>
   );
@@ -772,8 +894,13 @@ function ProposedTaskRow(props: {
             <AssignmentModel
               task={task}
               choices={choices}
-              onChange={(choice, modelSettings) =>
-                onChange({ harness: choice.harness, model: choice.model, modelSettings })
+              onChange={(choice, modelSettings, providerAccountId) =>
+                onChange({
+                  harness: choice.harness,
+                  model: choice.model,
+                  modelSettings,
+                  ...(providerAccountId !== undefined ? { providerAccountId } : {}),
+                })
               }
             />
           ) : (

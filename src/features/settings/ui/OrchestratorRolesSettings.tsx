@@ -30,6 +30,17 @@ import {
 import { resolvedEffortLabel, resolvedModelName } from "../model/resolvedDefaults";
 import { Row, Select } from "./settingsControls";
 import { subagentEffortOptions } from "./SubagentSettings";
+import {
+  providerAccounts,
+  subscribeProviderAccounts,
+  supportsProviderAccounts,
+} from "../../providers/model/providerAccounts";
+import {
+  setSlotProviderAccountId,
+  slotProviderAccountId,
+  slotProviderAccountsRevision,
+  subscribeSlotProviderAccounts,
+} from "../../providers/model/slotAccounts";
 
 /*
  * Settings › Agents › Orchestrator, the roles (the owner, 2026-11-17, docs/Watchman Orchestrator design, question 1):
@@ -93,6 +104,7 @@ function RoleRow({
   const named = chosenModel?.name ?? (choice.model || resolvedModelName(models, roleModelDefault, "the agent's own model"));
   // The level by name, never the word "default" (`resolvedDefaults.ts`).
   const effort = `${choice.effort || resolvedEffortLabel(chosenModel)} effort`;
+  const acctProvider = supportsProviderAccounts(choice.harness) ? choice.harness : null;
   return (
     <Row
       // One lead's rows show at a time, so the role alone names the row (the settings search index's id).
@@ -125,6 +137,19 @@ function RoleRow({
         onChange={(value) => save({ ...choice, effort: value === DEFAULT ? "" : value })}
         options={subagentEffortOptions(models, choice.model, fallback?.model ?? "", choice.effort)}
       />
+      {acctProvider ? (
+        <Select
+          label={`Account for the ${text.label.toLowerCase()}`}
+          value={slotProviderAccountId(`role:${lead}:${role}`, acctProvider)}
+          onChange={(accountId) =>
+            setSlotProviderAccountId(`role:${lead}:${role}`, acctProvider, accountId)
+          }
+          options={providerAccounts(acctProvider).map((acct) => ({
+            value: acct.id,
+            label: acct.label,
+          }))}
+        />
+      ) : null}
     </Row>
   );
 }
@@ -137,6 +162,8 @@ export function OrchestratorRoles() {
   useRoleChoicesVersion();
   useSyncExternalStore(subscribeModels, getModelSnapshot, getModelSnapshot);
   useSyncExternalStore(subscribeHarnessAvailability, getHarnessAvailabilitySnapshot, getHarnessAvailabilitySnapshot);
+  useSyncExternalStore(subscribeSlotProviderAccounts, slotProviderAccountsRevision, slotProviderAccountsRevision);
+  useSyncExternalStore(subscribeProviderAccounts, () => providerAccounts("antigravity").length + providerAccounts("codex").length + providerAccounts("claude").length, () => 0);
   const installed = [...new Set(ORCHESTRATOR_ROLES.flatMap((role) => roleAgents(role)))].filter((harness) => isHarnessAvailable(harness));
   const leads = leadAgents(installed);
   // The lead picked last, kept with the roles, so the page opens on the setup the owner was working on.

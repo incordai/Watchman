@@ -26,6 +26,8 @@ export type SubmitReason =
   | "answer"
   /** The default stepped aside: the agent is mid-turn, so the message steers or queues behind that turn. */
   | "busy"
+  /** The default stepped aside: discussion, questions, research, or feasibility talk stay with the lead directly (no subagents). */
+  | "talk"
   /** A /btw side question: it never starts a turn of the session (`BtwSheet.tsx`). */
   | "btw"
   /** Watchman sent it on its own (a continue, a queued turn, a heartbeat): the default is the owner's. */
@@ -55,6 +57,43 @@ export function awaitsOwnerAnswer(
 }
 
 /**
+ * TALK, QUESTIONS, RESEARCH & FEASIBILITY STAY WITH THE LEAD (the owner, 2026-12-01):
+ * A conversational, analytical, or research request ("let's talk more", "check feasibility",
+ * "why did it fail?", "research if we can do X", "explain this", "check the logs") must be
+ * answered directly by the Lead in chat instead of spawning a multi-subagent proposal card.
+ * Only explicit build/edit/execution requests (or an explicit `/orchestrator` / stage pick)
+ * auto-trigger orchestration proposals.
+ */
+const EXPLICIT_NO_SUBAGENTS = /\b(do not|don't|dont|no)\s+(build|code|edit|change|start|spawn|run)\b|\b(just\s+(talk|chat|discuss|explain|check|answer|research)|talk\s+more|no\s+sub-?agents?)\b/i;
+
+const BUILD_ACTION_VERB =
+  /\b(build|implement|create|write|add|fix|refactor|migrate|update|upgrade|integrate|wire|ship|deploy|install|remove|delete|replace|rewrite|redesign|convert|generate|make\s+the\s+change|code\s+it|do\s+all|go\s+ahead\s+and\s+(?:build|fix|implement|do)|execute|run\s+workers?)\b/i;
+
+const TALK_OR_RESEARCH_CUE =
+  /\b(talk|chat|discuss|discussion|brainstorm|research|feasibility|feasible|analyze|analyse|analysis|investigate|explore|explain|describe|compare|comparison|pros?\s+and\s+cons?|trade-?offs?|opinion|thoughts?|what\s+do\s+you\s+think|tell\s+me|let'?s\s+talk|check\s+(?:the\s+)?(?:log|logs|if|whether|why|how|status)|look\s+(?:at|into)|review\s+(?:this|the)|audit|summarize|summarise|overview|elaborate|clarify|understand|how\s+does|how\s+do|how\s+can|why\s+is|why\s+did|why\s+does|what\s+is|what\s+are|what\s+work\s+is\s+left|can\s+we|could\s+we|should\s+we|would\s+it|is\s+it\s+possible)\b/i;
+
+const SHORT_CHAT_ONLY = /^(?:hi|hello|hey|yo|ok|okay|thanks|thank you|yes|no|sure|cool|nice|got it|continue|go on|more|elaborate|why|how|what)\b[.!?]*$/i;
+
+const LEAD_IN_TALK_OR_RESEARCH =
+  /^(?:(?:please|ok|okay|hey|hi|so|now|first|before\s+we\s+\w+)\s+)*(?:let'?s\s+)?(?:talk|chat|discuss|brainstorm|research|analyze|analyse|investigate|explore|explain|describe|compare|check\s+(?:the\s+)?(?:log|logs|if|whether|why|how|status)|look\s+(?:at|into)|tell\s+me|what|why|how|can\s+we|could\s+we|should\s+we|would\s+it|is\s+it)\b/i;
+
+export function isLeadTalkOrResearch(text: string | undefined): boolean {
+  const trimmed = text?.trim() ?? "";
+  if (!trimmed) return false;
+  if (EXPLICIT_NO_SUBAGENTS.test(trimmed)) return true;
+  if (SHORT_CHAT_ONLY.test(trimmed)) return true;
+  // Leading inquiry/research/discussion intent wins even when the topic mentions a change ("research if we can remove X").
+  if (LEAD_IN_TALK_OR_RESEARCH.test(trimmed) && !/\b(and\s+then\s+(?:build|implement|fix)|go\s+ahead\s+and\s+(?:build|fix|implement|do))\b/i.test(trimmed)) {
+    return true;
+  }
+  const endsWithQuestion = trimmed.endsWith("?");
+  const hasTalkCue = TALK_OR_RESEARCH_CUE.test(trimmed) || endsWithQuestion;
+  if (!hasTalkCue) return false;
+  // If the owner asked to talk/research/question WITHOUT asking to build/edit code, keep it on the Lead.
+  return !BUILD_ACTION_VERB.test(trimmed);
+}
+
+/**
  * What a submitted message becomes. `requested` is the intent the caller asked for; `modeDefault` is
  * set only by the session composer when the owner chose no mode of the message. Called by
  * `useSubmitSession.ts` for every submit; the sibling rules it keeps live there (an explicit
@@ -70,6 +109,10 @@ export function resolveSubmitMode(input: {
   inRun: boolean;
   /** `pendingReplyQuestion(session)` found a question ending the last reply. */
   replyAsked: boolean;
+  /** Raw text typed by the owner (used in default mode to keep talk/research on the Lead). */
+  text?: string;
+  /** Explicit orchestration stage button chosen by the owner (e.g. "build", "plan"). */
+  stage?: string;
 }): SubmitMode {
   const { requested, modeDefault, fromOwner, session } = input;
   if (!modeDefault) {
@@ -83,6 +126,10 @@ export function resolveSubmitMode(input: {
   if (awaitsOwnerAnswer(session, input.replyAsked)) return { intent: "default", reason: "answer" };
   // A word to the agent that is working (steer, or queued behind its turn) is not a new request to plan.
   if (session.busy) return { intent: "default", reason: "busy" };
+  // Talk, questions, research, and feasibility discussions belong directly to the Lead — not subagents.
+  if (!input.stage && isLeadTalkOrResearch(input.text)) {
+    return { intent: "default", reason: "talk" };
+  }
   return { intent: "orchestrate", reason: "default" };
 }
 

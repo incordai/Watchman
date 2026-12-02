@@ -57,6 +57,8 @@ type CliLive = {
   stderr: string[];
   /** The last turn's spent quota is already raised (`raiseUsageLimit`). */
   limitRaised: boolean;
+  /** Orchestration control env changed since spawn; respawn before the next turn. */
+  staleEnv: boolean;
 };
 
 /**
@@ -179,6 +181,22 @@ export async function stopAgyCliSession(sessionId: string): Promise<void> {
   if (live) await retire(live);
 }
 
+/**
+ * Refresh the OS environment of a persistent `agy` process after orchestration control
+ * credentials (`WATCHMAN_CONTROL_ENDPOINT`/`WATCHMAN_CONTROL_TOKEN`) are enabled or revoked.
+ * Retires immediately when idle (preserving `resumeByThread` so the next turn resumes `--conversation`),
+ * or flags `staleEnv` if mid-turn so the next turn respawns cleanly without aborting the active turn.
+ */
+export async function refreshAgyCliControlEnv(sessionId: string): Promise<void> {
+  const live = liveByThread.get(sessionId);
+  if (!live || live.closed) return;
+  if (!live.turn) {
+    await retire(live);
+  } else {
+    live.staleEnv = true;
+  }
+}
+
 export async function forgetAgyCliSession(sessionId: string): Promise<void> {
   resumeByThread.delete(sessionId);
   await stopAgyCliSession(sessionId);
@@ -214,7 +232,7 @@ async function ensureLive(
 ): Promise<CliLive | null> {
   const config = agyCliConfig(input, sandboxed, ownerDirected);
   const existing = liveByThread.get(input.sessionId);
-  if (existing && !existing.closed && sameAgyCliConfig(existing.config, config)) {
+  if (existing && !existing.closed && !existing.staleEnv && sameAgyCliConfig(existing.config, config)) {
     return existing;
   }
   // Model, mode, account and folder are fixed at launch: a change respawns the
@@ -307,6 +325,7 @@ async function startLive(
     closed: false,
     stderr: [],
     limitRaised: false,
+    staleEnv: false,
   };
 
   watchChild(
