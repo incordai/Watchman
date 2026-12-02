@@ -393,11 +393,15 @@ function parseTransportResponse(status: number, ok: boolean, rawBody: string): I
   }
   if (!ok) {
     const obj = asRecord(parsed);
-    const errText =
+    const baseErr =
       asString(obj.error).trim() ||
       asString(obj.message).trim() ||
       rawBody.trim() ||
       `Inagent returned HTTP ${status}`;
+    const guide = asString(obj.guide).trim();
+    const nextStep = asString(obj.next_step).trim();
+    const hint = [guide, nextStep].filter(Boolean).join(" ");
+    const errText = hint && !baseErr.includes(guide) ? `${baseErr} — ${hint}` : baseErr;
     return { ok: false, status, error: errText, offline: status === 0 };
   }
   return { ok: true, status, data: parsed, source: "inagent" };

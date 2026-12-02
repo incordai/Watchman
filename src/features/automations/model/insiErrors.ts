@@ -150,8 +150,12 @@ async function errorServerJson(path: string, init?: RequestInit & { json?: unkno
       const text = await response.text().catch(() => "");
       let msg = text.trim();
       try {
-        const err = rec(JSON.parse(text)).error;
-        if (typeof err === "string" && err) msg = err;
+        const parsed = rec(JSON.parse(text));
+        const err = str(parsed.error).trim();
+        const guide = str(parsed.guide).trim();
+        if (err && guide) msg = `${err} — ${guide}`;
+        else if (err) msg = err;
+        else if (guide) msg = guide;
       } catch {
         // Keep plain text message.
       }
