@@ -409,6 +409,11 @@ export const orchEngine = {
       signal,
     }),
 
+  wake: (runId: string) =>
+    call<{ ok: boolean; run_id: string; wake_seq: number }>(ENGINE_API.orch.wake(runId), {
+      method: "POST",
+    }),
+
   remove: (runId: string, cwd: string) =>
     call<{ ok: boolean }>(ENGINE_API.orch.run(runId, cwd), { method: "DELETE" }),
 

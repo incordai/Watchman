@@ -29,6 +29,8 @@ import {
   followUpBehaviorFor,
   preferredFollowUp,
 } from "../../features/sessions/model/followUpSend";
+import { orchestrator } from "../../features/orchestration/model/orchestrator";
+import { orchEngine } from "../../features/orchestration/engine/orchEngine";
 import { pathKey } from "../../shared/lib/paths";
 import {
   submitAfterProjectSync,
@@ -40,7 +42,17 @@ import type {
   ValidatedSubmitTurn,
 } from "./submitSessionTypes";
 
+function wakeWaitingLead(v: ValidatedSubmitTurn): void {
+  if (v.options?.origin !== "owner") return;
+  const run = orchestrator.activeRun(v.sessionId);
+  if (!run || run.leadId !== v.sessionId || !run.engine?.runId) return;
+  void orchEngine.wake(run.engine.runId).catch(() => {
+    // Fail soft if engine is offline or run already settled.
+  });
+}
+
 function enqueueBusyFollowUp(v: ValidatedSubmitTurn, input: SubmitSessionInput): true {
+  wakeWaitingLead(v);
   input.setSessions((prev) =>
     prev.map((s) =>
       s.id === v.sessionId
@@ -70,6 +82,7 @@ function enqueueBusyFollowUp(v: ValidatedSubmitTurn, input: SubmitSessionInput):
 }
 
 function steerBusyFollowUp(v: ValidatedSubmitTurn, input: SubmitSessionInput): true {
+  wakeWaitingLead(v);
   input.dismissNoticesForContinuedSession(v.sessionId);
   const visible = displayAttachments(v.attachments);
   const cards = userTurnCards(v.noteCard);

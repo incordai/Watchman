@@ -620,6 +620,8 @@ export const ENGINE_API = {
     run: (id: string, cwd: string) => `/v1/orch/runs/${enc(id)}?cwd=${enc(cwd)}`,
     wait: (id: string, cwd: string, rev: number, timeoutS: number) =>
       `/v1/orch/runs/${enc(id)}/wait?cwd=${enc(cwd)}&rev=${rev}&timeout_s=${timeoutS}`,
+    /** Wake a lead blocked in `control wait` so it can immediately answer an owner message without disturbing workers. */
+    wake: (id: string) => `/v1/orch/runs/${enc(id)}/wake`,
     actions: (id: string) => `/v1/orch/runs/${enc(id)}/actions`,
     pause: (id: string) => `/v1/orch/runs/${enc(id)}/pause`,
     resume: (id: string) => `/v1/orch/runs/${enc(id)}/resume`,
