@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { ENGINE_API } from "../../../config/engineApi";
+import { INAGENT_ORIGIN } from "../../chat/model/inagentClient";
 import { fetchEngine, list, record } from "../../memory/model/memoryEngine";
 
 /*
@@ -621,8 +622,23 @@ export function refineAiDna(
   });
 }
 
-/** `POST /v1/memory/dna/observe/run` — trigger one passive DNA observer pass (handles 404 gracefully). */
-export function runDnaObserver(signal?: AbortSignal): Promise<DnaResult<ObserveRunReport>> {
+/**
+ * Trigger a live connector sync in Inagent (Gmail IMAP + WhatsApp Web + X + GitHub -> DNA)
+ * followed by `POST /v1/memory/dna/observe/run` on Inmem.
+ */
+export async function runDnaObserver(signal?: AbortSignal): Promise<DnaResult<ObserveRunReport>> {
+  // Best-effort trigger of Inagent's connector sync (Gmail, WhatsApp, X, GitHub) so clicking
+  // "Run observer" pulls fresh contacts and owner messages from every connected channel.
+  try {
+    await fetch(`${INAGENT_ORIGIN}/v1/personal/scheduler/trigger`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+      signal,
+    });
+  } catch {
+    // Fail-soft when Inagent is offline; still run Inmem's local observer below.
+  }
   return dnaRequest(ENGINE_API.dna.observeRun, {
     method: "POST",
     json: {},

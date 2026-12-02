@@ -3,7 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { ENGINE_API } from "../../../config/engineApi";
+import { CLOUD_WEB_ORIGIN, ENGINE_API } from "../../../config/engineApi";
 import { fetchEngine } from "../../memory/model/memoryEngine";
 
 export type CryptoChainId = "bnb" | "eth" | "polygon" | "base";
@@ -314,8 +314,8 @@ export async function getWalletConnectClient(projectId: string): Promise<WcSignC
       metadata: {
         name: "Watchman by Incord",
         description: "Non-custodial AI crypto payments approved on your mobile wallet",
-        url: "https://incord.ai",
-        icons: ["https://incord.ai/favicon.ico"],
+        url: CLOUD_WEB_ORIGIN,
+        icons: [`${CLOUD_WEB_ORIGIN}/favicon.ico`],
       },
     });
     cachedClient = client;

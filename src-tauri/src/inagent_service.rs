@@ -201,15 +201,74 @@ pub(crate) fn restart(app: &AppHandle) {
     init(app);
 }
 
+fn has_watchman_email_credentials(app: &AppHandle) -> bool {
+    let Ok(records) = crate::connectors::all(app) else {
+        return false;
+    };
+    records.iter().any(|rec| {
+        rec.kind == "email"
+            && rec.auth == "credentials"
+            && crate::connectors::secret(&rec.id, "EMAIL_APP_PASSWORD")
+                .is_ok_and(|p| !p.trim().is_empty())
+    })
+}
+
+fn running_inagent_missing_imap(app: &AppHandle) -> bool {
+    if !has_watchman_email_credentials(app) {
+        return false;
+    }
+    let url = format!("{DEFAULT_ORIGIN}/v1/personal/connectors/live/status");
+    let Ok(resp) = ureq::get(&url).timeout(Duration::from_millis(600)).call() else {
+        return false;
+    };
+    let Ok(body) = resp.into_string() else {
+        return false;
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&body) else {
+        return false;
+    };
+    val.pointer("/connectors/gmail/imap_ready")
+        .and_then(|v| v.as_bool())
+        == Some(false)
+}
+
+fn stop_unmanaged_inagent() {
+    #[cfg(unix)]
+    {
+        let _ = Command::new("pkill")
+            .args(["-f", "inagent serve"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    #[cfg(windows)]
+    {
+        let mut cmd = Command::new("taskkill");
+        cmd.args(["/F", "/IM", "inagent.exe"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        crate::hide_window_console(&mut cmd);
+        let _ = cmd.status();
+    }
+    thread::sleep(Duration::from_millis(300));
+}
+
 pub(crate) fn ensure_running(app: &AppHandle) -> Result<InagentStatus, String> {
     if health_ok() {
-        return Ok(InagentStatus {
-            running: true,
-            origin: DEFAULT_ORIGIN.to_string(),
-            managed: false,
-            inagent_found: resolve_inagent_binary().is_some(),
-            error: None,
-        });
+        if running_inagent_missing_imap(app) {
+            if let Some(host) = app.try_state::<InagentHost>() {
+                host.stop();
+            }
+            stop_unmanaged_inagent();
+        } else {
+            return Ok(InagentStatus {
+                running: true,
+                origin: DEFAULT_ORIGIN.to_string(),
+                managed: false,
+                inagent_found: resolve_inagent_binary().is_some(),
+                error: None,
+            });
+        }
     }
 
     let Some(bin) = resolve_inagent_binary() else {

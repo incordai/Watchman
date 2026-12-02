@@ -144,6 +144,23 @@ const THIRD_PARTY: Group[] = [
     files: ["src/features/chat/model/chatPrompt.ts"],
     hosts: ["www.imdb.com"],
   },
+  {
+    why: "public EVM block explorers and mobile wallet WalletConnect deep-link hosts (BNB, ETH, Polygon, Base)",
+    files: ["src/features/profile/model/cryptoPayments.ts"],
+    hosts: [
+      "bscscan.com",
+      "etherscan.io",
+      "polygonscan.com",
+      "basescan.org",
+      "link.trustwallet.com",
+      "metamask.app.link",
+    ],
+  },
+  {
+    why: "placeholder example in Settings › Profile › Personal Vault for a payment link",
+    files: ["src/features/profile/model/privacyVault.ts"],
+    hosts: ["buy.stripe.com"],
+  },
 ];
 
 const isReserved = (host: string): boolean =>
