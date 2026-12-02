@@ -165,10 +165,6 @@ fn is_env_name(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
 }
 
-fn entry(provider: &str, name: &str) -> Result<Entry, String> {
-    credential(SERVICE, &format!("{provider}:{name}"))
-}
-
 /// Whether the platform's credential store could be set up at all. When it
 /// can't, nothing can have been saved in it during this run or any other.
 pub(crate) fn store_available() -> bool {
@@ -203,62 +199,28 @@ pub(crate) fn saved_key(provider: &str, name: &str) -> Result<Option<String>, St
 /// key, one by one): the keys are one JSON map in one item (`SERVICE`, account `BUNDLE_USER`), read once per run and kept here,
 /// so one Allow covers them all. A key saved the old way, one item each, moves into it the first time it is read.
 const BUNDLE_USER: &str = "all-keys";
-static BUNDLE: Mutex<Option<BTreeMap<String, String>>> = Mutex::new(None);
+const VAULT_NS: &str = "provider_keys";
+const ACCOUNT_VAULT_NS: &str = "provider_account_keys";
 
 /// The map an item's text holds; anything unreadable is an empty map. Pure.
+#[cfg(test)]
 fn bundle_from(text: &str) -> BTreeMap<String, String> {
     serde_json::from_str::<BTreeMap<String, String>>(text).unwrap_or_default()
 }
 
 fn bundle() -> Result<BTreeMap<String, String>, String> {
-    let mut cached = BUNDLE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(map) = cached.as_ref() {
-        return Ok(map.clone());
-    }
-    let entry = credential(SERVICE, BUNDLE_USER)?;
-    let map = match locked(|| entry.get_password()) {
-        Ok(text) => bundle_from(&text),
-        Err(Error::NoEntry) => BTreeMap::new(),
-        Err(e) => return Err(e.to_string()),
-    };
-    *cached = Some(map.clone());
-    Ok(map)
+    let _ = crate::vault::migrate_legacy_json_bundle_once(VAULT_NS, SERVICE, BUNDLE_USER);
+    crate::vault::list_namespace(VAULT_NS)
 }
 
 fn write_bundle(map: BTreeMap<String, String>) -> Result<(), String> {
-    let text = serde_json::to_string(&map).map_err(|e| e.to_string())?;
-    save(&credential(SERVICE, BUNDLE_USER)?, &text)?;
-    *BUNDLE.lock().unwrap_or_else(|e| e.into_inner()) = Some(map);
-    Ok(())
-}
-
-/// Delete the item a key had of its own, the old way; one that is not there is fine.
-fn drop_old_item(provider: &str, name: &str) -> Result<(), String> {
-    let old = entry(provider, name)?;
-    match locked(|| old.delete_credential()) {
-        Ok(()) | Err(Error::NoEntry) => Ok(()),
-        Err(e) => Err(format!("Couldn't remove the old key item: {e}")),
-    }
+    crate::vault::replace_namespace(VAULT_NS, map)
 }
 
 fn stored(provider: &str, name: &str) -> Result<Option<String>, String> {
     let slot = format!("{provider}:{name}");
-    let mut map = bundle()?;
-    if let Some(value) = map.get(&slot) {
-        return Ok(Some(value.clone()));
-    }
-    // Saved the old way: moved into the one item, then its own item deleted, so it is never asked for again.
-    let old = entry(provider, name)?;
-    match locked(|| old.get_password()) {
-        Ok(value) => {
-            map.insert(slot, value.clone());
-            write_bundle(map)?;
-            drop_old_item(provider, name)?;
-            Ok(Some(value))
-        }
-        Err(Error::NoEntry) => Ok(None),
-        Err(e) => Err(e.to_string()),
-    }
+    let _ = crate::vault::migrate_legacy_json_bundle_once(VAULT_NS, SERVICE, BUNDLE_USER);
+    crate::vault::get_or_migrate(VAULT_NS, &slot, SERVICE, &slot)
 }
 
 #[derive(Serialize)]
@@ -300,7 +262,6 @@ pub fn provider_key_set(provider: String, name: String, value: String) -> Result
     let mut map = bundle()?;
     map.insert(format!("{provider}:{name}"), value.to_string());
     write_bundle(map)?;
-    drop_old_item(&provider, &name)?;
     share_after_change(&provider);
     Ok(())
 }
@@ -308,11 +269,9 @@ pub fn provider_key_set(provider: String, name: String, value: String) -> Result
 #[tauri::command(async)]
 pub fn provider_key_delete(provider: String, name: String) -> Result<(), String> {
     allowed(&provider, &name)?;
-    let mut map = bundle()?;
-    if map.remove(&format!("{provider}:{name}")).is_some() {
-        write_bundle(map).map_err(|e| format!("Couldn't remove the key: {e}"))?;
-    }
-    drop_old_item(&provider, &name)?;
+    let slot = format!("{provider}:{name}");
+    crate::vault::delete_with_legacy(VAULT_NS, &slot, SERVICE, &slot)
+        .map_err(|e| format!("Couldn't remove the key: {e}"))?;
     share_after_change(&provider);
     Ok(())
 }
@@ -369,9 +328,7 @@ pub fn incode_keys_engine_sync() -> Result<(), String> {
     share_incode_keys()
 }
 
-/// The store entry for one account's API key. Only Claude accounts keep one
-/// here; Codex keeps an account's key in that account's own profile.
-fn account_entry(provider: &str, account_id: &str) -> Result<Entry, String> {
+fn validate_account_key_provider(provider: &str, account_id: &str) -> Result<String, String> {
     crate::harness::validate_provider_account(provider, account_id)?;
     if provider != "claude" {
         return Err(format!(
@@ -379,17 +336,13 @@ fn account_entry(provider: &str, account_id: &str) -> Result<Entry, String> {
         ));
     }
     STORE.as_ref().map_err(Clone::clone)?;
-    Entry::new(SERVICE, &format!("account:{provider}:{account_id}")).map_err(|e| e.to_string())
+    Ok(format!("account:{provider}:{account_id}"))
 }
 
 /// The API key saved for this account, if it runs on one.
 pub(crate) fn account_key(provider: &str, account_id: &str) -> Result<Option<String>, String> {
-    let entry = account_entry(provider, account_id)?;
-    match locked(|| entry.get_password()) {
-        Ok(value) => Ok(Some(value)),
-        Err(Error::NoEntry) => Ok(None),
-        Err(e) => Err(e.to_string()),
-    }
+    let slot = validate_account_key_provider(provider, account_id)?;
+    crate::vault::get_or_migrate(ACCOUNT_VAULT_NS, &slot, SERVICE, &slot)
 }
 
 #[tauri::command(async)]
@@ -399,7 +352,8 @@ pub fn provider_account_key_set(
     key: String,
 ) -> Result<(), String> {
     let key = clean_key(&key)?;
-    save(&account_entry(&provider, &account_id)?, key)
+    let slot = validate_account_key_provider(&provider, &account_id)?;
+    crate::vault::set(ACCOUNT_VAULT_NS, &slot, key)
 }
 
 /// Whether this account has a saved key. Never the key.
@@ -421,11 +375,9 @@ pub(crate) fn delete_account_key(provider: &str, account_id: &str) -> Result<(),
     if STORE.is_err() {
         return Ok(());
     }
-    let entry = account_entry(provider, account_id)?;
-    match locked(|| entry.delete_credential()) {
-        Ok(()) | Err(Error::NoEntry) => Ok(()),
-        Err(e) => Err(format!("Couldn't remove this account's API key: {e}")),
-    }
+    let slot = validate_account_key_provider(provider, account_id)?;
+    crate::vault::delete_with_legacy(ACCOUNT_VAULT_NS, &slot, SERVICE, &slot)
+        .map_err(|e| format!("Couldn't remove this account's API key: {e}"))
 }
 
 /// Put `provider`'s saved keys into the environment of its CLI. A saved key

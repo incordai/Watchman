@@ -28,7 +28,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
-use keyring_core::Error as KeyError;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder};
@@ -578,12 +577,15 @@ fn read_session_bundle() -> Result<BTreeMap<String, Vec<SessionCookie>>, String>
     if let Some(map) = cached.as_ref() {
         return Ok(map.clone());
     }
-    let entry = crate::provider_keys::credential(KEYCHAIN_SERVICE, SESSION_BUNDLE_USER)?;
-    let map = match crate::provider_keys::locked(|| entry.get_password()) {
-        Ok(raw) => serde_json::from_str::<BTreeMap<String, Vec<SessionCookie>>>(&raw)
+    let map = match crate::vault::get_or_migrate(
+        "social_sessions",
+        SESSION_BUNDLE_USER,
+        KEYCHAIN_SERVICE,
+        SESSION_BUNDLE_USER,
+    )? {
+        Some(raw) => serde_json::from_str::<BTreeMap<String, Vec<SessionCookie>>>(&raw)
             .unwrap_or_default(),
-        Err(KeyError::NoEntry) => BTreeMap::new(),
-        Err(e) => return Err(format!("could not read saved social sessions: {e}")),
+        None => BTreeMap::new(),
     };
     *cached = Some(map.clone());
     Ok(map)
@@ -592,8 +594,7 @@ fn read_session_bundle() -> Result<BTreeMap<String, Vec<SessionCookie>>, String>
 fn write_session_bundle(map: &BTreeMap<String, Vec<SessionCookie>>) -> Result<(), String> {
     let encoded =
         serde_json::to_string(map).map_err(|e| format!("could not encode social sessions: {e}"))?;
-    let entry = crate::provider_keys::credential(KEYCHAIN_SERVICE, SESSION_BUNDLE_USER)?;
-    crate::provider_keys::save(&entry, &encoded)?;
+    crate::vault::set("social_sessions", SESSION_BUNDLE_USER, &encoded)?;
     let mut cached = SESSION_COOKIES_CACHE
         .lock()
         .unwrap_or_else(|e| e.into_inner());

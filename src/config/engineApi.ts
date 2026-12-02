@@ -665,6 +665,13 @@ export const ENGINE_API = {
     mcp: "/v1/memory/studio/mcp",
   },
 
+  /* Local-Only Privacy Vault & Zero-Knowledge PII Tokenizer (engine `api/privacy_api.rs`). */
+  privacy: {
+    settings: "/v1/memory/privacy/settings",
+    tokenize: "/v1/memory/privacy/tokenize",
+    detokenize: "/v1/memory/privacy/detokenize",
+  },
+
   /* This machine's engine and its link to an Incord account. */
   account: {
     health: "/v1/memory/health",

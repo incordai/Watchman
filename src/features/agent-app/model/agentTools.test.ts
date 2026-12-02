@@ -146,12 +146,13 @@ describe("agent tools", () => {
   // owner sends): email.read and email.draft_reply are new, so thirty-one. There is no send tool.
   // SPEC CHANGED 2026-11-23 (the owner: agents use a project's secrets but never see them): secret.hide and secret.list are
   // new, so thirty-three (`control_cli.rs` lists them too). There is no tool that gives a value.
-  it("names the same thirty-three actions as the CLI", () => {
+  it("names the same thirty-four actions as the CLI", () => {
     expect([...AGENT_TOOL_ACTIONS].sort()).toEqual(
       [
         "research",
         "secret.hide",
         "secret.list",
+        "secret.request",
         "email.new",
         "email.wait",
         "email.delete",

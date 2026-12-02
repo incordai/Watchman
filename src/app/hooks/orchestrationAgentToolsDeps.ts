@@ -16,6 +16,7 @@ import {
   type HiddenSecret,
   type PointerAnswer,
   type ProjectSecret,
+  type RequestedSecret,
   type ShellState,
   type Watched,
 } from "../../features/agent-app/model/agentTools";
@@ -266,6 +267,15 @@ export function buildAgentToolDeps(input: OrchestrationHostInput): AgentToolDeps
     secrets: {
       hide: (cwd, file, line) => invoke<HiddenSecret>("project_secret_hide", { cwd, file, line }),
       list: (cwd) => invoke<ProjectSecret[]>("project_secrets_list", { cwd }),
+      request: (cwd, name, opts) =>
+        invoke<RequestedSecret>("project_secret_request", {
+          cwd,
+          name,
+          kind: opts?.kind,
+          file: opts?.file,
+          line: opts?.line,
+          reason: opts?.reason,
+        }),
     },
     redact: async (cwd, answer) =>
       answer === undefined

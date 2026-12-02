@@ -6159,6 +6159,7 @@ dependencies = [
  "png",
  "portable-pty",
  "raw-window-handle",
+ "ring",
  "rusqlite",
  "sentry",
  "serde",

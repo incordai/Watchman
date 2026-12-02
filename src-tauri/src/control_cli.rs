@@ -147,7 +147,7 @@ const APP_ACTIONS: [&str; 13] = [
 /// terminal or run as administrator first passes the memory engine's guard
 /// (`agent_tools.rs`). Every agent is told about them by that file's
 /// `watchmanToolsInstructions`, sent from `src/app/App.tsx` submitSession.
-pub const TOOL_ACTIONS: [&str; 33] = [
+pub const TOOL_ACTIONS: [&str; 34] = [
     // Research for a coding agent (`agentResearch.ts`, served by the memory
     // engine): library comparison, current versions and licences.
     "research",
@@ -155,6 +155,7 @@ pub const TOOL_ACTIONS: [&str; 33] = [
     // seen (`project_secrets.rs`; the owner, 2026-11-23). No tool gives a value.
     "secret.hide",
     "secret.list",
+    "secret.request",
     // An email inbox for a login or auth test: a Mailpit on this machine for the owner's own app, or a
     // real internet address (`agent_email`, `agentTools.ts`; the owner, 2026-11-22).
     "email.new",
@@ -470,6 +471,13 @@ A project's secrets (passwords, API keys, tokens) — you USE them, never SEE th
                   config) is refused and left as it is: report it.
   secret.list    {}  The project's secrets: "name", "kind" and where each is
                   read. Never a value: no tool gives one.
+  secret.request {"name":"STRIPE_API_KEY","reason":"Needed to call Stripe"}
+                  Declare a secret env var the project needs (adds it to
+                  .incord/secrets.json and .env.example with no value) and
+                  checks whether the owner already set it in Settings > Secrets.
+                  Never ask the owner to paste a secret in chat; tell them to
+                  enter it in Settings > Secrets, then read it via process.env /
+                  os.environ / std::env::var in your Watchman terminal.
                   Your Watchman terminal in the project gets each secret in
                   its environment by name; your own shell does not. Run what
                   needs a secret (a test, a build, a dev server) in your
@@ -888,6 +896,7 @@ fn validate_tool(action: &str, input: &Value) -> Result<(), String> {
         // `line` is a number, checked below.
         "secret.hide" => (&["file"], &["line"]),
         "secret.list" => (&[], &[]),
+        "secret.request" => (&["name"], &["kind", "file", "line", "reason"]),
         _ => return Err(format!("Unknown action: {action}")),
     };
     if action == "secret.hide" && !object.get("line").and_then(Value::as_u64).is_some_and(|n| n >= 1) {

@@ -31,50 +31,19 @@ pub(crate) const INDEX_FILE: &str = ".incord/secrets.json";
 /// Legacy per-secret entries (`<project key>:<NAME>`) are migrated into the bundle automatically on read.
 const SERVICE: &str = "watchman-project-secrets";
 const BUNDLE_USER: &str = "all-project-secrets";
-static BUNDLE: std::sync::Mutex<Option<std::collections::BTreeMap<String, String>>> =
-    std::sync::Mutex::new(None);
-
-fn bundle_from(text: &str) -> std::collections::BTreeMap<String, String> {
-    serde_json::from_str::<std::collections::BTreeMap<String, String>>(text).unwrap_or_default()
-}
+const VAULT_NS: &str = "project_secrets";
 
 fn secret_slot(root: &Path, name: &str) -> String {
     format!("{}:{name}", project_key(root))
 }
 
 fn load_bundle() -> Result<std::collections::BTreeMap<String, String>, String> {
-    let mut cached = BUNDLE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(map) = cached.as_ref() {
-        return Ok(map.clone());
-    }
-    let entry = crate::provider_keys::credential(SERVICE, BUNDLE_USER)?;
-    let map = match crate::provider_keys::locked(|| entry.get_password()) {
-        Ok(text) => bundle_from(&text),
-        Err(keyring_core::Error::NoEntry) => std::collections::BTreeMap::new(),
-        Err(e) => {
-            return Err(format!(
-                "The project secrets bundle could not be read from the system store: {e}"
-            ));
-        }
-    };
-    *cached = Some(map.clone());
-    Ok(map)
+    let _ = crate::vault::migrate_legacy_json_bundle_once(VAULT_NS, SERVICE, BUNDLE_USER);
+    crate::vault::list_namespace(VAULT_NS)
 }
 
 fn write_bundle(map: std::collections::BTreeMap<String, String>) -> Result<(), String> {
-    let text = serde_json::to_string(&map).map_err(|e| e.to_string())?;
-    let entry = crate::provider_keys::credential(SERVICE, BUNDLE_USER)?;
-    crate::provider_keys::save(&entry, &text)?;
-    *BUNDLE.lock().unwrap_or_else(|e| e.into_inner()) = Some(map);
-    Ok(())
-}
-
-fn drop_legacy_entry(slot: &str) -> Result<(), String> {
-    let legacy = crate::provider_keys::credential(SERVICE, slot)?;
-    crate::provider_keys::locked(|| match legacy.delete_credential() {
-        Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
-        Err(e) => Err(format!("Could not remove legacy secret item: {e}")),
-    })
+    crate::vault::replace_namespace(VAULT_NS, map)
 }
 
 /// The shortest value taken for a secret: shorter is a word, not a key (the engine's reader, `redact.rs` secret_value).
@@ -90,6 +59,15 @@ pub(crate) struct Secret {
     /// Where the code reads it, relative to the project.
     pub(crate) file: String,
     pub(crate) line: usize,
+}
+
+/// What `secret.request` answers: the normalized env var name, its kind, and whether
+/// the owner already saved a value for it in Settings › Secrets (never the value itself).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct Requested {
+    pub(crate) name: String,
+    pub(crate) kind: String,
+    pub(crate) already_set: bool,
 }
 
 /// What `secret.hide` answers: the secret, and whether it is in git history (moving it out of the code does not remove it
@@ -149,37 +127,18 @@ impl Store for Keychain {
         let mut map = load_bundle()?;
         map.insert(slot.clone(), value.to_string());
         write_bundle(map)?;
-        let _ = drop_legacy_entry(&slot);
         Ok(())
     }
 
     fn get(&self, root: &Path, name: &str) -> Result<Option<String>, String> {
         let slot = secret_slot(root, name);
-        let mut map = load_bundle()?;
-        if let Some(value) = map.get(&slot) {
-            return Ok(Some(value.clone()));
-        }
-        // Migrate any secret saved the old per-item way into the single bundle.
-        let legacy = crate::provider_keys::credential(SERVICE, &slot)?;
-        match crate::provider_keys::locked(|| legacy.get_password()) {
-            Ok(value) => {
-                map.insert(slot.clone(), value.clone());
-                let _ = write_bundle(map);
-                let _ = drop_legacy_entry(&slot);
-                Ok(Some(value))
-            }
-            Err(keyring_core::Error::NoEntry) => Ok(None),
-            Err(e) => Err(format!("The secret {name} could not be read from the system store: {e}")),
-        }
+        let _ = crate::vault::migrate_legacy_json_bundle_once(VAULT_NS, SERVICE, BUNDLE_USER);
+        crate::vault::get_or_migrate(VAULT_NS, &slot, SERVICE, &slot)
     }
 
     fn delete(&self, root: &Path, name: &str) -> Result<(), String> {
         let slot = secret_slot(root, name);
-        let mut map = load_bundle()?;
-        if map.remove(&slot).is_some() {
-            write_bundle(map)?;
-        }
-        drop_legacy_entry(&slot)
+        crate::vault::delete_with_legacy(VAULT_NS, &slot, SERVICE, &slot)
     }
 }
 
@@ -577,6 +536,98 @@ pub async fn project_secrets_hide_found(cwd: String, found: Vec<FoundLine>) -> R
             }
         }
         Ok(done)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// `secret.request {name, kind?, file?, line?, reason?}`: declare a secret the project needs
+/// (registered in `.incord/secrets.json` + `.env.example` with no value, `.env`/`.env.local` in
+/// `.gitignore`) and report whether the owner has already set it in Settings › Secrets.
+/// Never returns a secret value.
+pub(crate) fn request(
+    store: &dyn Store,
+    root: &Path,
+    raw_name: &str,
+    kind: Option<&str>,
+    file: Option<&str>,
+    line: Option<usize>,
+) -> Result<Requested, String> {
+    let name = secret_name(raw_name);
+    if name.is_empty() {
+        return Err("secret.request needs a valid environment variable name (e.g. STRIPE_API_KEY)".into());
+    }
+    let resolved_kind = kind
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| kind_of(&name).to_string());
+    let rel_file = file
+        .map(|f| f.replace('\\', "/").trim().to_string())
+        .filter(|f| !f.is_empty() && !f.split('/').any(|p| p == "..") && !Path::new(f).is_absolute())
+        .unwrap_or_default();
+    let line_no = if rel_file.is_empty() { 0 } else { line.unwrap_or(0) };
+
+    let mut index = list(root);
+    if !index.iter().any(|s| s.name == name) {
+        index.push(Secret {
+            name: name.clone(),
+            kind: resolved_kind.clone(),
+            file: rel_file,
+            line: line_no,
+        });
+        write_index(root, &index)?;
+    }
+    let _ = ensure_line(&root.join(".env.example"), &format!("{name}="));
+    let _ = ensure_line(&root.join(".gitignore"), ".env");
+    let _ = ensure_line(&root.join(".gitignore"), ".env.local");
+    let already_set = store.get(root, &name)?.is_some();
+    Ok(Requested {
+        name,
+        kind: resolved_kind,
+        already_set,
+    })
+}
+
+/// `secret.request` from an agent (`agentTools.ts`): registers the secret name in
+/// `.incord/secrets.json` + `.env.example` (never a value) and returns whether the owner
+/// already saved it in Settings › Secrets.
+#[tauri::command]
+pub async fn project_secret_request(
+    cwd: String,
+    name: String,
+    kind: Option<String>,
+    file: Option<String>,
+    line: Option<usize>,
+    reason: Option<String>,
+) -> Result<Requested, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = project_root(Path::new(&cwd));
+        let req = request(
+            &Keychain,
+            &root,
+            &name,
+            kind.as_deref(),
+            file.as_deref(),
+            line,
+        )?;
+        if !req.already_set {
+            let why = reason
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("required by the project");
+            crate::app_log::line(
+                "secrets",
+                &format!(
+                    "agent requested secret {} for {} ({}) — add in Settings > Secrets",
+                    req.name,
+                    root.display(),
+                    why
+                ),
+            );
+        }
+        Ok(req)
     })
     .await
     .map_err(|e| e.to_string())?

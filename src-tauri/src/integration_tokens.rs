@@ -22,11 +22,10 @@ use std::io::ErrorKind;
 use std::path::Path;
 use std::sync::Mutex;
 
-use keyring_core::Error;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
-use crate::provider_keys::{credential, locked, save, store_available};
+use crate::provider_keys::store_available;
 
 const SERVICE: &str = "Watchman integration tokens";
 
@@ -54,18 +53,16 @@ pub(crate) fn read(name: &str) -> Result<Option<String>, String> {
     if !store_available() {
         return Ok(None);
     }
-    let entry = credential(SERVICE, name)?;
-    match locked(|| entry.get_password()) {
-        Ok(token) if token.trim().is_empty() => Ok(None),
-        Ok(token) => Ok(Some(token)),
-        Err(Error::NoEntry) => Ok(None),
-        Err(e) => Err(format!("Couldn't read the saved {name} token: {e}")),
+    match crate::vault::get_or_migrate("integration_tokens", name, SERVICE, name)? {
+        Some(token) if token.trim().is_empty() => Ok(None),
+        Some(token) => Ok(Some(token)),
+        None => Ok(None),
     }
 }
 
 /// Save `token` for `name`, confirming the store kept it.
 pub(crate) fn write(name: &str, token: &str) -> Result<(), String> {
-    save(&credential(SERVICE, name)?, token)
+    crate::vault::set("integration_tokens", name, token)
 }
 
 /// Forget the token saved for `name`; none saved is not an error.
@@ -73,11 +70,7 @@ fn delete(name: &str) -> Result<(), String> {
     if !store_available() {
         return Ok(());
     }
-    let entry = credential(SERVICE, name)?;
-    match locked(|| entry.delete_credential()) {
-        Ok(()) | Err(Error::NoEntry) => Ok(()),
-        Err(e) => Err(format!("Couldn't remove the saved {name} token: {e}")),
-    }
+    crate::vault::delete_with_legacy("integration_tokens", name, SERVICE, name)
 }
 
 /// The settings at `path` with their token filled in, or `None` when nothing

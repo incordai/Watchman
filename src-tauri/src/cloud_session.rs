@@ -22,12 +22,9 @@
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use keyring_core::Error as StoreError;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
-
-use crate::provider_keys::{credential, locked, save};
 
 const SERVICE: &str = "Watchman cloud account";
 const USER: &str = "session";
@@ -169,26 +166,22 @@ fn imported_session(raw: &str) -> Option<Session> {
 /* ── The store ───────────────────────────────────────────────────────────── */
 
 fn load() -> Result<Option<Session>, String> {
-    let entry = credential(SERVICE, USER)?;
-    match locked(|| entry.get_password()) {
+    match crate::vault::get_or_migrate("cloud_session", USER, SERVICE, USER)? {
         // A damaged entry is not a session: treat it as signed out.
-        Ok(text) => Ok(serde_json::from_str(&text).ok()),
-        Err(StoreError::NoEntry) => Ok(None),
-        Err(e) => Err(format!("Couldn't read the Incord sign-in: {e}")),
+        Some(text) => Ok(serde_json::from_str(&text).ok()),
+        None => Ok(None),
     }
 }
 
 fn store(app: Option<&AppHandle>, session: Option<&Session>) -> Result<(), String> {
-    let entry = credential(SERVICE, USER)?;
     match session {
         Some(session) => {
             let text = serde_json::to_string(session).map_err(|e| e.to_string())?;
-            save(&entry, &text)?;
+            crate::vault::set("cloud_session", USER, &text)?;
         }
-        None => match locked(|| entry.delete_credential()) {
-            Ok(()) | Err(StoreError::NoEntry) => {}
-            Err(e) => return Err(format!("Couldn't forget the Incord sign-in: {e}")),
-        },
+        None => {
+            crate::vault::delete_with_legacy("cloud_session", USER, SERVICE, USER)?;
+        }
     }
     if let Some(app) = app {
         let _ = app.emit(CHANGED_EVENT, ());

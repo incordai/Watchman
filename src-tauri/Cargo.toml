@@ -28,6 +28,7 @@ serde.workspace = true
 serde_json.workspace = true
 tokio = { version = "1", features = ["sync"] }
 sha2 = "0.10"
+ring = "0.17"
 unicode-normalization = "0.1"
 uuid = { version = "1", features = ["v4"] }
 base64 = "0.22"

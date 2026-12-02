@@ -255,6 +255,7 @@ macro_rules! app_invoke_handler {
             incode_settings::incode_token_limits,
             incode_settings::incode_token_limits_set,
             project_secrets::project_secret_hide,
+            project_secrets::project_secret_request,
             project_secrets::project_secrets_list,
             project_secrets::project_secrets_redact,
             project_secrets::project_secrets_hide_found,

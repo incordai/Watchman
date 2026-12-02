@@ -28,12 +28,9 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use keyring_core::Error as KeyError;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tauri::{AppHandle, Manager};
-
-use crate::provider_keys::{credential, locked, save};
 
 const SERVICE: &str = "Watchman connectors";
 const FILE: &str = "connectors.json";
@@ -309,17 +306,19 @@ pub(crate) fn choose_agent_mail(app: &AppHandle, id: &str) -> Result<(), String>
     })
 }
 
-fn entry(id: &str, field: &str) -> Result<keyring_core::Entry, String> {
-    credential(SERVICE, &format!("{id}:{field}"))
+const VAULT_NS: &str = "connectors";
+
+fn vault_slot(id: &str, field: &str) -> String {
+    format!("{id}:{field}")
 }
 
 /// One secret of a connector, for the Rust code that makes its request. Never
 /// returned by a command.
 pub(crate) fn secret(id: &str, field: &str) -> Result<String, String> {
-    let entry = entry(id, field)?;
-    match locked(|| entry.get_password()) {
-        Ok(value) => Ok(value),
-        Err(KeyError::NoEntry) => {
+    let slot = vault_slot(id, field);
+    match crate::vault::get_or_migrate(VAULT_NS, &slot, SERVICE, &slot) {
+        Ok(Some(value)) => Ok(value),
+        Ok(None) => {
             Err("This connector's saved sign-in is missing. Remove it and add it again.".into())
         }
         Err(_) => Err("The system credential store could not be read.".into()),
@@ -328,9 +327,8 @@ pub(crate) fn secret(id: &str, field: &str) -> Result<String, String> {
 
 fn forget_secrets(id: &str, kind: &str, auth: &str) {
     for field in secret_fields(kind, auth) {
-        if let Ok(entry) = entry(id, field) {
-            let _ = locked(|| entry.delete_credential());
-        }
+        let slot = vault_slot(id, field);
+        let _ = crate::vault::delete_with_legacy(VAULT_NS, &slot, SERVICE, &slot);
     }
 }
 
@@ -393,7 +391,7 @@ pub fn connector_create(
             .and_then(Value::as_str)
             .unwrap_or("")
             .trim();
-        if let Err(e) = save(&entry(&id, field)?, value) {
+        if let Err(e) = crate::vault::set(VAULT_NS, &vault_slot(&id, field), value) {
             forget_secrets(&id, &kind, &auth);
             return Err(e);
         }

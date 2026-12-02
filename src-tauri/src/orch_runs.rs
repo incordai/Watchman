@@ -19,10 +19,9 @@
 use std::io::Read;
 use std::time::Duration;
 
-use keyring_core::Error;
 use serde_json::Value;
 
-use crate::provider_keys::{credential, locked, save, store_available};
+use crate::provider_keys::store_available;
 
 const SERVICE: &str = "Watchman orchestration runs";
 /// The engine holds an action up to 25 s (`MAX_HOLD_S`); the control server
@@ -57,11 +56,9 @@ fn saved_token(id: &str) -> Result<String, String> {
     if !store_available() {
         return Err("This computer has no credential store, so the run's token wasn't kept".into());
     }
-    let entry = credential(SERVICE, id)?;
-    match locked(|| entry.get_password()) {
-        Ok(token) => run_token(&token).map(str::to_string),
-        Err(Error::NoEntry) => Err("This run's token isn't saved on this computer; the run can only be read here".into()),
-        Err(e) => Err(format!("Couldn't read the run's token: {e}")),
+    match crate::vault::get_or_migrate("orch_runs", id, SERVICE, id)? {
+        Some(token) => run_token(&token).map(str::to_string),
+        None => Err("This run's token isn't saved on this computer; the run can only be read here".into()),
     }
 }
 
@@ -69,7 +66,7 @@ fn saved_token(id: &str) -> Result<String, String> {
 #[tauri::command]
 pub fn orch_run_token_save(run_id: String, token: String) -> Result<(), String> {
     let id = self::run_id(&run_id)?;
-    save(&credential(SERVICE, id)?, run_token(&token)?)
+    crate::vault::set("orch_runs", id, run_token(&token)?)
 }
 
 /// Forget `run_id`'s token, once its run is deleted. None saved is not an error.
@@ -79,11 +76,7 @@ pub fn orch_run_token_forget(run_id: String) -> Result<(), String> {
     if !store_available() {
         return Ok(());
     }
-    let entry = credential(SERVICE, id)?;
-    match locked(|| entry.delete_credential()) {
-        Ok(()) | Err(Error::NoEntry) => Ok(()),
-        Err(e) => Err(format!("Couldn't remove the run's token: {e}")),
-    }
+    crate::vault::delete_with_legacy("orch_runs", id, SERVICE, id)
 }
 
 /// One action of `run_id`'s lead (`POST /v1/orch/runs/{id}/actions`), with

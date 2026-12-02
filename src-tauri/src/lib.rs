@@ -77,6 +77,7 @@ mod project_secrets;
 mod project_sites;
 mod provider_keys;
 mod provider_session_transfer;
+mod vault;
 mod lan;
 mod pty;
 #[cfg(target_os = "macos")]
