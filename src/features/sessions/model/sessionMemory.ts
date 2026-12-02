@@ -410,7 +410,7 @@ export function lastTurn(session: Pick<Session, "blocks">): SavedTurn[] | null {
  * once (stable ids); a failure throws and what was not sent goes with the next turn.
  */
 export async function saveSessionTurn(session: Session): Promise<boolean> {
-  if (session.inboxAsk || session.orchestrationLeadId || isInFullLog(session.harness)) return false;
+  if (session.inboxAsk || isInFullLog(session.harness)) return false;
   const saved = await saveSessionToMemory(session);
   // Thrown, so the caller reports it; what was not sent stays unsent and goes
   // with the next turn (and with the X, which will not close the chat without it).

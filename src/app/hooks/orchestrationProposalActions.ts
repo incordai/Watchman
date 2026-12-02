@@ -230,9 +230,10 @@ export function useOrchestrationWorkerAndProposalActions(input: OrchestrationHos
     () => ({
       selectedId: inspectedWorkerId,
       inspect: setInspectedWorkerId,
+      sessions: input.sessions,
       openDetails: onOpenWorkerDetails,
     }),
-    [inspectedWorkerId, onOpenWorkerDetails],
+    [inspectedWorkerId, input.sessions, onOpenWorkerDetails],
   );
 
   const updateOrchestrationCard = useCallback(

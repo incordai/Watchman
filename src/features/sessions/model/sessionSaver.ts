@@ -198,8 +198,9 @@ export function saveSessionToMemory(session: Session, timeoutMs: number = SAVE_C
     // An agent in the full log reaches memory from the desktop's log, not from here.
     // No engine call, no gate.
     if (isInFullLog(session.harness)) return { saved: true, sent: 0 };
-    // Orchestration workers and inbox asks are not saved as chats of their own.
-    if (session.inboxAsk || session.orchestrationLeadId) return { saved: true, sent: 0 };
+    // Inbox asks are one-off UI cards; orchestration workers ARE saved so Memory
+    // captures every sub-agent's work under the project.
+    if (session.inboxAsk) return { saved: true, sent: 0 };
     if (session.olderBlocks) {
       return { saved: false, reason: "Only part of this chat is loaded here, so all of it cannot be saved yet." };
     }

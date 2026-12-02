@@ -5,7 +5,7 @@
 
 import { createContext } from "react";
 import type { OrchestrationProposal } from "../model/orchestrationPlan";
-import type { HarnessId } from "../../sessions/model/session";
+import type { HarnessId, Session } from "../../sessions/model/session";
 
 export type OrchestrationWorkerDetail = {
   sessionId: string;
@@ -15,14 +15,16 @@ export type OrchestrationWorkerDetail = {
 };
 
 /**
- * The lead's sidebar card lists workers. Approvals still go to the lead, not
- * to the user; `openDetails` is the one way to watch a worker's transcript.
+ * The lead's sidebar card and main terminal panel list workers.
+ * `sessions` gives the main terminal live read-only access to every worker's streaming blocks.
  */
 export const OrchestrationWorkers = createContext<{
   selectedId: string | null;
   inspect(sessionId: string | null): void;
+  /** Live sessions currently loaded in the workspace (used to stream worker activity in the main terminal). */
+  sessions?: readonly Session[];
   /**
-   * Open this worker beside its lead, for when the card's model line is not
+   * Open this worker beside its lead, for when the inline live feed is not
    * enough. Absent wherever the card renders without a workspace behind it.
    */
   openDetails?(worker: OrchestrationWorkerDetail): void;

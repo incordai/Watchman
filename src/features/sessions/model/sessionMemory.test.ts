@@ -521,9 +521,8 @@ describe("saving a finished turn", () => {
     expect(body.messages.at(-1).client_msg_id).toBe(`${SESSION_ID_PREFIX}s1:a2`);
   });
 
-  it("saves nothing for an orchestration's session, or for an agent in the full log, on any account", async () => {
+  it("saves orchestration worker turns to memory, while skipping agents already in the full log", async () => {
     fetchMock.mockClear();
-    expect(await saveSessionTurn(session({ orchestrationLeadId: "lead" }))).toBe(false);
     expect(await saveSessionTurn(session({ harness: "claude" }))).toBe(false);
     expect(await saveSessionTurn(session({ id: "s-named", harness: "claude", providerAccountId: "work" }))).toBe(false);
     expect(fetchMock).not.toHaveBeenCalled();
@@ -531,8 +530,9 @@ describe("saving a finished turn", () => {
     // too (`accountFolders.ts` installs them into its folder); it was its default account only.
     expect(engineHooksReach({ harness: "claude", providerAccountId: "work" })).toBe(true);
     expect(engineHooksReach({ harness: "claude", providerAccountId: undefined })).toBe(true);
-    // An agent that is not in the full log is still saved by Watchman.
-    fetchMock.mockResolvedValue(new Response(JSON.stringify({ ingested: 5 })));
+    // An agent that is not in the full log (including orchestration workers) is saved by Watchman.
+    fetchMock.mockImplementation(() => Promise.resolve(new Response(JSON.stringify({ ingested: 5 }))));
+    expect(await saveSessionTurn(session({ id: "s-worker", orchestrationLeadId: "lead", harness: UNLISTED }))).toBe(true);
     expect(await saveSessionTurn(session({ id: "s-unlisted", harness: UNLISTED }))).toBe(true);
   });
 

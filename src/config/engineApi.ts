@@ -675,6 +675,14 @@ export const ENGINE_API = {
     tokenize: "/v1/memory/privacy/tokenize",
     detokenize: "/v1/memory/privacy/detokenize",
     resolve: "/v1/memory/privacy/resolve",
+    /** Non-custodial Web3 wallets (BNB/ETH/Polygon/Base) & AI-prepared payments pushed to mobile wallets. */
+    crypto: "/v1/memory/privacy/crypto",
+    cryptoConfig: "/v1/memory/privacy/crypto/config",
+    cryptoWallets: "/v1/memory/privacy/crypto/wallets",
+    cryptoWallet: (id: string) => `/v1/memory/privacy/crypto/wallets/${encodeURIComponent(id)}`,
+    cryptoPrepare: "/v1/memory/privacy/crypto/prepare",
+    cryptoRequests: "/v1/memory/privacy/crypto/requests",
+    cryptoRequestStatus: (id: string) => `/v1/memory/privacy/crypto/requests/${encodeURIComponent(id)}/status`,
   },
 
   /* This machine's engine and its link to an Incord account. */

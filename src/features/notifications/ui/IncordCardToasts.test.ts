@@ -214,6 +214,26 @@ describe("decision cards over the app", () => {
     expect(document.body.textContent).not.toContain("Agent waiting");
   });
 
+  it("auto-opens the originating terminal session when a popup card expires", async () => {
+    engine.pending = [
+      {
+        ...card("t-auto-open", "D:/Projects/small-poll", "Approve command", 2),
+        session_id: "cli-exp-1",
+      },
+    ];
+    const onOpenSession = vi.fn();
+    const sessions = [
+      { id: "s-exp", providerSessionId: "cli-exp-1", title: "Poll chat", harness: "claude", cwd: "D:/Projects/small-poll", blocks: [] },
+    ] as unknown as Session[];
+    await act(async () =>
+      root.render(createElement(Fragment, null, createElement(NoticeStack), createElement(IncordCardToasts, { sessions, onOpenSession }))),
+    );
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(onOpenSession).not.toHaveBeenCalled();
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 2600)));
+    expect(onOpenSession).toHaveBeenCalledWith("s-exp");
+  });
+
   const minimizeFront = async () => {
     const button = document.body.querySelector<HTMLButtonElement>('article:not([hidden]) button[aria-label="Minimize"]');
     expect(button, "the front card's −").not.toBeNull();

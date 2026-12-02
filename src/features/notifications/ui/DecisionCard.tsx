@@ -41,8 +41,10 @@ import { NoticeDetails } from "../../../shared/ui/NoticeDetails";
  * (`automations/ui/builtin/ConsoleChat.tsx`).
  */
 
-// The accent orange, not yellow (unreadable on the light theme) or green (the owner, 2026-10-29).
-const SEVERITY_TONE = ["text-content/45", "text-content/45", "text-content/45", "text-accent", "text-accent", "text-red-400"];
+// Unified 3-level authority display matching `owner_web.rs` (`authority_level` 1..=3).
+const LEVEL_TONE = ["text-content/45", "text-content/55", "text-accent", "text-red-400"];
+const cardAuthorityLevel = (severity: number): number =>
+  severity >= 5 ? 3 : severity >= 2 ? 2 : 1;
 
 /** The countdown ticks each second, as the engine's deadline is in seconds. */
 const CLOCK_MS = 1000;
@@ -296,7 +298,9 @@ function DecisionCardHeader(props: {
       <div
         className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px] font-semibold uppercase tracking-wide ${hasMinimize ? "pr-7" : ""}`}
       >
-        <span className={SEVERITY_TONE[Math.min(5, Math.max(1, card.severity))]}>Sev {card.severity || "?"}</span>
+        <span className={LEVEL_TONE[cardAuthorityLevel(card.severity)]}>
+          Level {cardAuthorityLevel(card.severity)}
+        </span>
         <span className="text-content/55">{cardKind(card)}</span>
         <span
           className={

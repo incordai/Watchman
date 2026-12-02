@@ -58,6 +58,8 @@ interface ProxyReply {
 
 /** Notices this window has already read aloud: a repeat of one updates its card and says nothing. */
 const spoken = new Set<string>();
+/** Expired cards whose originating terminal has already been auto-opened so each card opens once. */
+const autoOpenedOnExpiry = new Set<string>();
 
 /**
  * Incord's decision cards that no Watchman session is showing — guard
@@ -390,7 +392,13 @@ export function IncordCardToasts({
                     hide(card.token);
                     loadCards();
                   }}
-                  onExpired={() => hide(card.token)}
+                  onExpired={() => {
+                    hide(card.token);
+                    if (!autoOpenedOnExpiry.has(card.token)) {
+                      autoOpenedOnExpiry.add(card.token);
+                      originOf(card)?.onOpen();
+                    }
+                  }}
                   onMinimize={() => tuck(card.token)}
                 />
               ))}

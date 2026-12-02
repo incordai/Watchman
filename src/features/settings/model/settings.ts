@@ -112,9 +112,9 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     group: "app",
     label: "Profile",
     description:
-      "Your personal profile, local Privacy Shield (what AI actually sees), and Personal Vault for cards, payment links, addresses, and IDs.",
+      "Your personal profile, local Privacy Shield (what AI actually sees), Personal Vault, and non-custodial Web3 crypto wallets (BNB, ETH, Polygon, Base).",
     keywords:
-      "profile name about me you personal country city place birthday date of birth job work interests privacy vault shield payment card link address passport id what ai sees",
+      "profile name about me you personal country city place birthday date of birth job work interests privacy vault shield payment card link address passport id what ai sees crypto web3 wallet walletconnect trust metamask bnb eth polygon base",
     // Kept by the memory engine, which the phone reaches through the desktop.
     phone: true,
   },

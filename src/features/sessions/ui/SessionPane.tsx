@@ -64,6 +64,7 @@ import { AgentTranscript } from "./AgentTranscript";
 import { OlderBlocks } from "./OlderBlocks";
 import { CacheNotice, useMinuteClock } from "./CacheNotice";
 import { LeadRunNotice } from "../../orchestration/ui/LeadRunNotice";
+import { LiveWorkersTerminalPanel } from "../../orchestration/ui/LiveWorkersTerminalPanel";
 import { cacheDot } from "../model/cacheGuard";
 import { sessionWaitStatus } from "../model/waitStatus";
 import { PooledTranscript, type TranscriptPool } from "./TranscriptPool";
@@ -561,6 +562,7 @@ export const SessionPane = memo(function SessionPane({
   const composer = (
     <>
     {!session.orchestrationLeadId ? <LeadRunNotice leadId={session.id} checkoutCwd={workCwd} /> : null}
+    {!session.orchestrationLeadId ? <LiveWorkersTerminalPanel leadId={session.id} /> : null}
     <CacheNotice session={session} onCompact={() => onCompactContext(session.id, { away: true })} />
     {!session.inboxAsk && !session.orchestrationLeadId ? <RoadmapProgress cwd={workCwd} busy={session.busy === true} /> : null}
     <Composer

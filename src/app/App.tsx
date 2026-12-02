@@ -3,8 +3,9 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { Suspense } from "react";
+import { Suspense, useEffect } from "react";
 import { registerBuiltinHarnesses } from "../integrations/harness";
+import { startCryptoPaymentWatcher } from "../features/profile/model/cryptoPayments";
 import type { AppProps } from "./workspace/workspaceTypes";
 import { useWorkspaceController } from "./workspace/useWorkspaceController";
 import { WorkspaceShell } from "./workspace/WorkspaceShell";
@@ -26,5 +27,6 @@ export default function App(props: AppProps) {
 
 function Workspace(props: AppProps) {
   const model = useWorkspaceController(props);
+  useEffect(() => startCryptoPaymentWatcher(), []);
   return <WorkspaceShell model={model} />;
 }

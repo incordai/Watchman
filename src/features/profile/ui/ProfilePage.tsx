@@ -9,6 +9,7 @@ import { clearError, reasonText, reportError } from "../../notifications/model/e
 import { EMPTY_PROFILE, loadProfile, profileSnapshot, subscribeProfile, type ProfileState } from "../model/userProfile";
 import { ProfileForm } from "./ProfileForm";
 import { PrivacyVaultPanel } from "./PrivacyVaultPanel";
+import { CryptoPaymentsCard } from "./CryptoPaymentsCard";
 import { InfoTooltip } from "../../settings/ui/settingsControls";
 
 /** The shared profile (`userProfile.ts`), read again when a screen asking for it opens. */
@@ -36,7 +37,7 @@ export function ProfilePage() {
         <h2 className="text-[13px] font-semibold text-content">About you</h2>
         <InfoTooltip text="Every chat, agent and voice reply knows who is asking: it calls you by your name and fits its answers to you. Only your name is needed. It is kept in your memory and goes in front of each AI turn as one short line." />
       </div>
-      <div className="rounded-xl border border-content/10 bg-content/3 p-4">
+      <div className="rounded-md border border-content/10 bg-content/3 p-4">
         {state.status === "loading" ? (
           <p className="flex items-center gap-2 text-[12px] text-content/50">
             <LoaderCircle className="size-3.5 animate-spin" />
@@ -54,6 +55,7 @@ export function ProfilePage() {
           />
         )}
       </div>
+      <CryptoPaymentsCard onChanged={() => void loadProfile(true)} />
       <PrivacyVaultPanel onChanged={() => void loadProfile(true)} />
     </section>
   );

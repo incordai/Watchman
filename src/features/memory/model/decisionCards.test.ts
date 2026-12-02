@@ -67,9 +67,13 @@ describe("whose move it is", () => {
     expect(moveLabel({ source: "guard", proxyReviewed: false, round: 0 }, false)).toBe("Your call");
   });
 
-  it("is the owner's after the proxy escalates, and on the proxy's own posts", () => {
+  it("is the owner's after the proxy escalates, and on owner-only sources like commit-integration and payments", () => {
     expect(cardMove({ source: "forward", proxyReviewed: true, round: 0 }, true)).toBe("owner");
     expect(cardMove({ source: "proxy", proxyReviewed: false, round: 0 }, true)).toBe("owner");
+    for (const source of ["commit-integration", "commit-adopt", "commit-hooks", "privacy_vault", "crypto_payment"]) {
+      expect(cardMove({ source, proxyReviewed: false, round: 0 }, true)).toBe("owner");
+      expect(moveLabel({ source, proxyReviewed: false, round: 0 }, true)).toBe("Your call");
+    }
   });
 
   it("names the proxy and agent exchange with its round", () => {

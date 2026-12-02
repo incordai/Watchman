@@ -25,7 +25,27 @@ const KINDS: Record<string, string> = {
   agent: "Agent asks you",
   handoff: "Handoff",
   "proxy-ask": "Proxy asks you",
+  "commit-integration": "Commits to review",
+  "commit-adopt": "Files to adopt",
+  "commit-hooks": "Commit hooks",
+  privacy_vault: "Vault unlock",
+  crypto_payment: "Crypto payment",
 };
+
+/**
+ * Sources the engine's proxy (`guard/proxy.rs` `is_own`) intentionally NEVER reviews
+ * because only the owner may decide them. Showing "Proxy is on it" on these cards made
+ * them look stuck waiting on the proxy forever.
+ */
+export const OWNER_ONLY_SOURCES: ReadonlySet<string> = new Set([
+  "proxy",
+  "proxy-ask",
+  "commit-adopt",
+  "commit-integration",
+  "commit-hooks",
+  "privacy_vault",
+  "crypto_payment",
+]);
 
 /**
  * The proxy's question to the owner (`guard/proxy_question.rs`, source `proxy-ask`): raised by the proxy itself, so it
@@ -58,7 +78,7 @@ type MoveFields = Pick<OwnerCard, "source" | "proxyReviewed" | "round">;
  * proxy chat (`automations/ui/builtin/ConsoleChat.tsx`).
  */
 export function cardMove(card: MoveFields, proxyWatching: boolean): CardMove {
-  if (!card.proxyReviewed && card.source !== "proxy" && card.source !== PROXY_ASK && proxyWatching) return "proxy";
+  if (!card.proxyReviewed && !OWNER_ONLY_SOURCES.has(card.source) && proxyWatching) return "proxy";
   if (card.proxyReviewed && card.round > 0) return "exchange";
   return "owner";
 }

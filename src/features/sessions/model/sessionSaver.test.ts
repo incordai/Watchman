@@ -250,10 +250,10 @@ describe("saveSessionToMemory: the gate's answer", () => {
     expect(asked).toHaveLength(0);
   });
 
-  it("does not save an orchestration worker's chat, and has nothing to wait for", async () => {
+  it("saves an orchestration worker's chat to memory so sub-agent work is captured", async () => {
     const asked = engine();
-    expect(await saveSessionToMemory(chat([user("u1", "Fix it")], { orchestrationLeadId: "lead" }))).toEqual({ saved: true, sent: 0 });
-    expect(asked).toHaveLength(0);
+    expect(await saveSessionToMemory(chat([user("u1", "Fix it")], { id: "worker-1", orchestrationLeadId: "lead" }))).toEqual({ saved: true, sent: 1 });
+    expect(asked).toHaveLength(1);
   });
 
   it("keeps every request under the engine's body limit: chunks are cut by size as well as by count", async () => {
