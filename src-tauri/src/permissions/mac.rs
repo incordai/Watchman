@@ -204,7 +204,9 @@ pub(super) fn prompt(kind: Kind, dir: &Path) -> Result<(), String> {
         }
         Kind::Location => {
             prompted::mark(dir, kind)?;
-            open_settings(kind)?;
+            if !ask_location() {
+                open_settings(kind)?;
+            }
         }
         Kind::Documents => {
             prompted::mark(dir, kind)?;
@@ -277,6 +279,35 @@ fn ask_microphone() {
     unsafe {
         let _: () = msg_send![class, requestAccessForMediaType: &*audio, completionHandler: &*done];
     }
+}
+
+/// Trigger macOS's native CoreLocation permission prompt so Watchman is registered in
+/// System Settings › Privacy & Security › Location Services (macOS has no "+" button there).
+/// Keeps one `CLLocationManager` alive for the process so macOS does not dismiss the dialog early.
+fn ask_location() -> bool {
+    let Some(class) = AnyClass::get(c"CLLocationManager") else {
+        return false;
+    };
+    let status: i32 = unsafe { msg_send![class, authorizationStatus] };
+    // Only trigger the native prompt when NotDetermined (0). If Denied/Restricted (1/2),
+    // return false so the caller opens System Settings directly where Watchman is now listed.
+    if status != 0 {
+        return false;
+    }
+    static LOCATION_MGR: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    let mgr_ptr = *LOCATION_MGR.get_or_init(|| unsafe {
+        let obj: *mut objc2::runtime::AnyObject = msg_send![class, new];
+        obj as usize
+    });
+    if mgr_ptr == 0 {
+        return false;
+    }
+    let mgr = mgr_ptr as *mut objc2::runtime::AnyObject;
+    unsafe {
+        let _: () = msg_send![mgr, requestWhenInUseAuthorization];
+        let _: () = msg_send![mgr, startUpdatingLocation];
+    }
+    true
 }
 
 /// Read CoreLocation authorization status without prompting.

@@ -864,6 +864,8 @@ fn dev_bundle_plist(app_name: &str) -> Vec<u8> {
 	<string>Watchman reads contacts only when you allow Contacts in Watchman Permissions so the assistant recognizes people you message.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Watchman accesses your photo gallery only when you allow Gallery in Watchman Permissions for media posts and design work.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>Watchman uses your location only when allowed in Watchman Permissions for local weather and time context.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Watchman uses your location only when allowed in Watchman Permissions for local weather and time context.</string>
 	<key>NSHighResolutionCapable</key>
