@@ -356,6 +356,55 @@ describe("useCliFallback same-company A -> B -> C and cross-provider fallback", 
     expect(harness.submitted.at(-1)?.origin).toBe("automated:cli_fallback");
   });
 
+  it("switches accounts immediately at 98% without wasting a handoff turn, even when busy workers fill auto-launch slots", () => {
+    addAccounts("antigravity", ["agy-b"]);
+    setCachedRateLimits("antigravity", DEFAULT_PROVIDER_ACCOUNT_ID, agyGroupLimits(98, 98));
+    setCachedRateLimits("antigravity", "agy-b", agyGroupLimits(10, 10));
+
+    // Simulate 2 busy sibling workers filling the default subagent limit (slots === 0).
+    const busy1 = session({ id: "busy-1", busy: true });
+    const busy2 = session({ id: "busy-2", busy: true });
+    const target = session({
+      id: "inveda-lead",
+      harness: "antigravity",
+      model: "antigravity:gemini-4-hydrogen",
+      providerAccountId: DEFAULT_PROVIDER_ACCOUNT_ID,
+      providerSessionId: "agy-sess-1",
+      blocks: [block("user", "continue inveda"), block("assistant", "step done")],
+    });
+    const submitted: Array<{ id: string; text: string; origin?: string }> = [];
+    let currentSessions = [busy1, busy2, target];
+    const sessionsRef = { current: currentSessions };
+    const setSessions = (next: Session[] | ((all: Session[]) => Session[])) => {
+      currentSessions = typeof next === "function" ? next(currentSessions) : next;
+      sessionsRef.current = currentSessions;
+    };
+    const root = document.createElement("div");
+    const reactRoot = createRoot(root);
+    function Harness({ list }: { list: Session[] }) {
+      useCliFallback({
+        sessions: list,
+        sessionsRef,
+        setSessions,
+        enqueueHarnessEvent: () => {},
+        flushHarnessEvents: () => {},
+        onSubmit: (id, text, _att, opts) => {
+          submitted.push({ id, text, origin: opts?.origin });
+        },
+      });
+      return null;
+    }
+    act(() => {
+      reactRoot.render(createElement(Harness, { list: currentSessions }));
+    });
+    const updated = currentSessions.find((s) => s.id === "inveda-lead");
+    expect(updated?.providerAccountId).toBe("agy-b");
+    expect(submitted.at(-1)?.origin).toBe("automated:cli_fallback");
+    act(() => {
+      reactRoot.unmount();
+    });
+  });
+
   it("chains Codex A -> B -> C on usageLimit even without resetsAt", () => {
     addAccounts("codex", ["codex-b", "codex-c"]);
     setCachedRateLimits("codex", DEFAULT_PROVIDER_ACCOUNT_ID, limitsAt("codex", 100));

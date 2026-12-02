@@ -37,6 +37,8 @@ import {
   selectedProviderAccountId,
   supportsProviderAccounts,
 } from "../../features/providers/model/providerAccounts";
+import { headroomOf, shouldTriggerFallback } from "../../features/providers/model/cliFallback";
+import { bestAccountIdForHarness } from "./useCliFallback";
 import {
   isStopMessage,
   roadmapOwnerMessage,
@@ -246,9 +248,21 @@ function resolveProviderAccountForTurn(
   input: SubmitSessionInput,
 ): { ok: true; providerAccountId?: string } | { ok: false } {
   const accountProvider = supportsProviderAccounts(current.harness) ? current.harness : undefined;
-  const providerAccountId = accountProvider
+  let providerAccountId = accountProvider
     ? (current.providerAccountId ?? selectedProviderAccountId(accountProvider, current.cwd))
     : undefined;
+  // On a fresh turn (no bound providerSessionId yet), never launch onto an account already at
+  // >= 97% (<= 3% left) or 100% exhausted — pick the healthiest sibling account automatically.
+  if (accountProvider && !current.providerSessionId && providerAccountId) {
+    const now = Date.now();
+    const left = headroomOf(accountProvider, current.model, providerAccountId, now);
+    if (shouldTriggerFallback(left)) {
+      const better = bestAccountIdForHarness(accountProvider, now, current.model);
+      if (better && better !== providerAccountId) {
+        providerAccountId = better;
+      }
+    }
+  }
   if (accountProvider && providerAccountId && !providerAccountExists(accountProvider, providerAccountId)) {
     input.enqueueHarnessEvent(sessionId, {
       type: "session.error",

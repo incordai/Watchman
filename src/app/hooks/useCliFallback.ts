@@ -8,7 +8,7 @@ import { getAllRateLimits, subscribeRateLimits } from "../../features/providers/
 import { isHarnessAvailable } from "../../integrations/harness/core/availability";
 import { resolveSpecModel } from "../../integrations/harness/core/modelNewest";
 import type { HarnessEvent } from "../../integrations/harness";
-import { reportError } from "../../features/notifications/model/errorNotices";
+import { clearError, reportError } from "../../features/notifications/model/errorNotices";
 import {
   allOutCard,
   classifyFailure,
@@ -330,20 +330,39 @@ function trySwitchSameProviderAccount(
   if (!alt) return false;
   const prompt = fallbackPrompt(session);
   const applyAcct = (all: Session[]) =>
-    all.map((entry) =>
-      entry.id === session.id
-        ? {
-            ...withUsageLimitAccount(
-              { ...entry, providerAccountId: currentAcct },
-              alt.id,
-              false,
-            ),
-            usageLimit: undefined,
-          }
-        : entry,
-    );
+    all.map((entry) => {
+      if (entry.id === session.id) {
+        return {
+          ...withUsageLimitAccount(
+            { ...entry, providerAccountId: currentAcct },
+            alt.id,
+            false,
+          ),
+          usageLimit: undefined,
+        };
+      }
+      // Cascade the account switch to any sibling/worker sessions in the same project pinned
+      // to the exhausted account so no worker stays stranded or raises a quota popup.
+      if (
+        entry.harness === provider &&
+        entry.cwd === session.cwd &&
+        effectiveAccountId(entry) === currentAcct &&
+        !entry.busy
+      ) {
+        return {
+          ...withUsageLimitAccount(
+            { ...entry, providerAccountId: currentAcct },
+            alt.id,
+            false,
+          ),
+          usageLimit: undefined,
+        };
+      }
+      return entry;
+    });
   input.sessionsRef.current = applyAcct(input.sessionsRef.current);
   input.setSessions(applyAcct);
+  clearError("agents:all-out");
   // Keep subagents, BTW, research, and background jobs on the exact same fallback account as main.
   selectProviderAccount(provider, session.cwd, alt.id);
   selectProviderAccount(provider, undefined, alt.id);
@@ -406,17 +425,21 @@ function edgeOfLimitFor(
     handoffAsked.delete(key);
     return null;
   }
-  if (asked === undefined) {
-    const lastUser = lastUserBlock(session);
-    if (lastUser && NEAR_LIMIT_PROMPT_RE.test(lastUser.text)) {
-      return null;
-    }
+  const lastUser = lastUserBlock(session);
+  if (asked === undefined && lastUser && NEAR_LIMIT_PROMPT_RE.test(lastUser.text)) {
+    return null;
+  }
+  // At >= 98% used (<= 2% left, including 98% / 99% / 100%) or depleted API balance,
+  // switch IMMEDIATELY without burning the remaining 1-2% sending a new handoff prompt
+  // to the dying account. Between 95% and 97% (3%-5% left), ask for a graceful handoff turn first.
+  const atImmediateSwitch = apiDepleted || (headroom != null && headroom <= 2);
+  if (!atImmediateSwitch && asked === undefined) {
     handoffAsked.set(key, session.blocks.length);
     onHandoffSubmitted?.();
     onSubmit(session.id, nearLimitPrompt(session.harness, headroom ?? 0), [], { origin: "automated:near_limit_handoff" });
     return null;
   }
-  if (session.blocks.length <= asked) return null;
+  if (!atImmediateSwitch && (asked === undefined || session.blocks.length <= asked)) return null;
   if (!apiDepleted && !shouldTriggerFallback(headroom)) return null;
   handoffAsked.delete(key);
   const reason: FallbackFailure["reason"] =
@@ -424,7 +447,7 @@ function edgeOfLimitFor(
     hasOtherHealthyAntigravityGroup(accountId, now)
       ? "model_limit"
       : "usage_limit";
-  return { id: `edge:${session.harness}:${accountId}:${asked}`, failure: { reason } };
+  return { id: `edge:${session.harness}:${accountId}:${asked ?? session.blocks.length}`, failure: { reason } };
 }
 
 /**
@@ -464,8 +487,14 @@ export function useCliFallback(input: CliFallbackInput): void {
         if (preExisting) handled.current.add(`${session.id}:${preExisting.id}`);
         continue;
       }
-      if (slots <= 0) break;
       const now = Date.now();
+      const accountIdNow = effectiveAccountId(session);
+      const headroomNow = headroomOf(session.harness, session.model, accountIdNow, now);
+      const failedOrCritical =
+        endedOn(session) !== null || (headroomNow != null && headroomNow <= 2);
+      // Never let the subagent launch cap (`slots <= 0`) strand an already-failed (429/limit)
+      // or >= 98% exhausted session on a dead account while sibling workers are running.
+      if (slots <= 0 && !failedOrCritical) continue;
       let handoffSent = false;
       const ended =
         endedOn(session) ??
@@ -610,13 +639,27 @@ export function useCliFallback(input: CliFallbackInput): void {
             ? bestAccountIdForHarness(step.harness, now, model.id)
             : undefined;
       const apply = (all: Session[]) =>
-        all.map((entry) =>
-          entry.id === session.id
-            ? withCliFallback(entry, step.harness, model.id, settings, targetAccountId)
-            : entry,
-        );
+        all.map((entry) => {
+          if (entry.id === session.id) {
+            return withCliFallback(entry, step.harness, model.id, settings, targetAccountId);
+          }
+          // Cascade provider/model fallback to any settled sibling workers in the same project
+          // stranded on the same exhausted (harness, account) so they resume with handoff instead of a quota popup.
+          if (
+            entry.orchestrationLeadId &&
+            entry.cwd === session.cwd &&
+            entry.harness === from &&
+            effectiveAccountId(entry) === currentAcct &&
+            !entry.busy &&
+            (entry.usageLimit || endedOn(entry) !== null)
+          ) {
+            return withCliFallback(entry, step.harness, model.id, settings, targetAccountId);
+          }
+          return entry;
+        });
       sessionsRef.current = apply(sessionsRef.current);
       setSessions(apply);
+      clearError("agents:all-out");
       if (targetAccountId && supportsProviderAccounts(step.harness)) {
         selectProviderAccount(step.harness, session.cwd, targetAccountId);
         selectProviderAccount(step.harness, undefined, targetAccountId);

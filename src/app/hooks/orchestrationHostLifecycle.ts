@@ -41,6 +41,8 @@ import { sessionChildHarnesses } from "../../features/sessions/model/handoff";
 import { inheritedMemoryLink } from "../../features/sessions/model/sessionMemory";
 import { supportsProviderAccounts } from "../../features/providers/model/providerAccounts";
 import { explicitSlotProviderAccountId, orchTaskAccountSlotKey } from "../../features/providers/model/slotAccounts";
+import { headroomOf, shouldTriggerFallback } from "../../features/providers/model/cliFallback";
+import { bestAccountIdForHarness } from "./useCliFallback";
 import {
   applySessionCheckpoint,
   flushSessionCheckpoint,
@@ -167,13 +169,26 @@ function buildFreshOrRestoredWorkerBase(
   branch: string | undefined,
 ): Session {
   const inMainCheckout = sameProjectPath(projectCwd, checkoutCwd);
-  const taskAccountId =
+  const explicitAccountId =
     run.engine?.runId && supportsProviderAccounts(task.harness)
       ? explicitSlotProviderAccountId(
           orchTaskAccountSlotKey(run.engine.runId, task.title),
           task.harness,
         )
       : undefined;
+  const now = Date.now();
+  // Never spawn a worker onto an account already at >= 97% (<= 3% left) or 100% exhausted:
+  // automatically pick the healthiest sibling account on the same provider.
+  const taskAccountId = supportsProviderAccounts(task.harness)
+    ? (() => {
+        const candidate = explicitAccountId ?? restored?.providerAccountId;
+        if (candidate) {
+          const left = headroomOf(task.harness, task.model, candidate, now);
+          if (!shouldTriggerFallback(left)) return candidate;
+        }
+        return bestAccountIdForHarness(task.harness, now, task.model);
+      })()
+    : explicitAccountId;
   if (restored) {
     return {
       ...restored,
