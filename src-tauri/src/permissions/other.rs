@@ -8,16 +8,43 @@
 
 use std::path::Path;
 
-use super::{Kind, State};
+use super::{granted_store, Kind, State};
 
+/// Linux and other non-macOS/Windows devices: assistant capabilities are managed
+/// in ONE unified app allow list (`permissions-allowed`), without OS TCC popups.
 pub(super) fn kinds() -> &'static [Kind] {
-    &[]
+    &[
+        Kind::Calendar,
+        Kind::Contacts,
+        Kind::Photos,
+        Kind::Documents,
+        Kind::Location,
+        Kind::Weather,
+    ]
 }
 
-pub(super) fn probe(_kind: Kind, _dir: &Path) -> (State, Option<&'static str>) {
-    (State::NotNeeded, None)
+pub(super) fn probe(kind: Kind, dir: &Path) -> (State, Option<&'static str>) {
+    match kind {
+        Kind::Calendar
+        | Kind::Contacts
+        | Kind::Photos
+        | Kind::Documents
+        | Kind::Location
+        | Kind::Weather => (
+            if granted_store::is_allowed(dir, kind) {
+                State::Granted
+            } else {
+                State::NotDetermined
+            },
+            None,
+        ),
+        _ => (State::NotNeeded, None),
+    }
 }
 
-pub(super) fn prompt(_kind: Kind, _dir: &Path) -> Result<(), String> {
+pub(super) fn prompt(kind: Kind, dir: &Path) -> Result<(), String> {
+    if kinds().contains(&kind) {
+        return granted_store::allow(dir, kind);
+    }
     Err("This system has no permission to ask for.".into())
 }

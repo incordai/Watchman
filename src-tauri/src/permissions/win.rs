@@ -29,35 +29,71 @@ use windows_sys::Win32::System::Registry::{
     RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ,
 };
 
-use super::{consent_state, Kind, State};
+use super::{consent_state, granted_store, Kind, State};
 
 const CONSENT: &str =
     r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone";
+const CALENDAR_CONSENT: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\appointments";
+const CONTACTS_CONSENT: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\contacts";
+const PHOTOS_CONSENT: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\picturesLibrary";
+const DOCUMENTS_CONSENT: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\documentsLibrary";
+const LOCATION_CONSENT: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location";
 
 const ELEVATED_NOTE: &str = "Windows needs no permission for this. Windows of programs run as administrator stay out of reach unless Watchman itself runs as administrator.";
 
 pub(super) fn kinds() -> &'static [Kind] {
-    &[Kind::Microphone, Kind::Accessibility, Kind::ScreenRecording]
+    &[
+        Kind::Microphone,
+        Kind::Accessibility,
+        Kind::ScreenRecording,
+        Kind::Calendar,
+        Kind::Contacts,
+        Kind::Photos,
+        Kind::Documents,
+        Kind::Location,
+        Kind::Weather,
+    ]
 }
 
-pub(super) fn probe(kind: Kind, _dir: &Path) -> (State, Option<&'static str>) {
+pub(super) fn probe(kind: Kind, dir: &Path) -> (State, Option<&'static str>) {
     match kind {
-        Kind::Microphone => (microphone(), None),
+        Kind::Microphone => (read_consent(CONSENT), None),
+        Kind::Calendar => (read_consent(CALENDAR_CONSENT), None),
+        Kind::Contacts => (read_consent(CONTACTS_CONSENT), None),
+        Kind::Photos => (read_consent(PHOTOS_CONSENT), None),
+        Kind::Documents => (read_consent(DOCUMENTS_CONSENT), None),
+        Kind::Location => (read_consent(LOCATION_CONSENT), None),
         Kind::Accessibility => (State::NotNeeded, Some(ELEVATED_NOTE)),
         Kind::ScreenRecording | Kind::Automation => (State::NotNeeded, None),
+        Kind::Weather => (
+            if granted_store::is_allowed(dir, Kind::Weather) {
+                State::Granted
+            } else {
+                State::NotDetermined
+            },
+            None,
+        ),
     }
 }
 
-/// Never called on Windows: no state here is `NotDetermined`, so no button
-/// is a Prompt. Refuses plainly if a caller tries.
-pub(super) fn prompt(_kind: Kind, _dir: &Path) -> Result<(), String> {
+/// On Windows, OS-managed switches open Settings directly, while app-level
+/// allow-list items (`Weather`) are granted immediately in one click.
+pub(super) fn prompt(kind: Kind, dir: &Path) -> Result<(), String> {
+    if kind == Kind::Weather {
+        return granted_store::allow(dir, Kind::Weather);
+    }
     Err("Windows does not ask a desktop program for this; open its settings page instead.".into())
 }
 
-fn microphone() -> State {
-    let account = read(HKEY_CURRENT_USER, CONSENT);
-    let desktop = read(HKEY_CURRENT_USER, &format!(r"{CONSENT}\NonPackaged"));
-    let machine = read(HKEY_LOCAL_MACHINE, CONSENT);
+fn read_consent(subkey: &str) -> State {
+    let account = read(HKEY_CURRENT_USER, subkey);
+    let desktop = read(HKEY_CURRENT_USER, &format!(r"{subkey}\NonPackaged"));
+    let machine = read(HKEY_LOCAL_MACHINE, subkey);
     consent_state(&[account.as_deref(), desktop.as_deref(), machine.as_deref()])
 }
 

@@ -65,17 +65,28 @@ pub enum Kind {
     ScreenRecording,
     Microphone,
     Automation,
+    Calendar,
+    Contacts,
+    Photos,
+    Documents,
+    Location,
+    Weather,
 }
 
-#[cfg(any(target_os = "macos", test))]
 impl Kind {
-    /// The name kept in the "already asked" file.
-    fn key(self) -> &'static str {
+    /// The name kept in the "already asked" / "allowed" files.
+    pub(crate) fn key(self) -> &'static str {
         match self {
             Kind::Accessibility => "accessibility",
             Kind::ScreenRecording => "screen_recording",
             Kind::Microphone => "microphone",
             Kind::Automation => "automation",
+            Kind::Calendar => "calendar",
+            Kind::Contacts => "contacts",
+            Kind::Photos => "photos",
+            Kind::Documents => "documents",
+            Kind::Location => "location",
+            Kind::Weather => "weather",
         }
     }
 }
@@ -156,7 +167,28 @@ pub(crate) fn settings_url(kind: Kind, mac: bool) -> Option<&'static str> {
         (true, Kind::Automation) => {
             Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")
         }
+        (true, Kind::Calendar) => {
+            Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars")
+        }
+        (true, Kind::Contacts) => {
+            Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Contacts")
+        }
+        (true, Kind::Photos) => {
+            Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Photos")
+        }
+        (true, Kind::Documents) => {
+            Some("x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")
+        }
+        (true, Kind::Location) => {
+            Some("x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices")
+        }
+        (true, Kind::Weather) => None,
         (false, Kind::Microphone) => Some("ms-settings:privacy-microphone"),
+        (false, Kind::Calendar) => Some("ms-settings:privacy-calendar"),
+        (false, Kind::Contacts) => Some("ms-settings:privacy-contacts"),
+        (false, Kind::Photos) => Some("ms-settings:privacy-pictures"),
+        (false, Kind::Documents) => Some("ms-settings:privacy-documents"),
+        (false, Kind::Location) => Some("ms-settings:privacy-location"),
         (false, _) => None,
     }
 }
@@ -276,6 +308,54 @@ pub(crate) mod prompted {
         std::fs::rename(&partial, dir.join(FILE))
             .map_err(|e| format!("cannot write {}: {e}", dir.join(FILE).display()))
     }
+}
+
+/// App-managed allow-list flags (e.g. `weather` live location/weather context) kept
+/// beside `permissions-asked` so the user manages every assistant permission in ONE list.
+pub(crate) mod granted_store {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    const FILE: &str = "permissions-allowed";
+
+    pub(crate) fn read(dir: &Path) -> BTreeSet<String> {
+        std::fs::read_to_string(dir.join(FILE))
+            .map(|text| {
+                text.lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn is_allowed(dir: &Path, kind: Kind) -> bool {
+        read(dir).contains(kind.key())
+    }
+
+    pub(crate) fn allow(dir: &Path, kind: Kind) -> Result<(), String> {
+        let mut kinds = read(dir);
+        if !kinds.insert(kind.key().to_string()) {
+            return Ok(());
+        }
+        std::fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
+        let body: String = kinds.iter().map(|k| format!("{k}\n")).collect();
+        let partial = dir.join(format!("{FILE}.partial"));
+        std::fs::write(&partial, body)
+            .map_err(|e| format!("cannot write {}: {e}", partial.display()))?;
+        std::fs::rename(&partial, dir.join(FILE))
+            .map_err(|e| format!("cannot write {}: {e}", dir.join(FILE).display()))
+    }
+}
+
+/// Check whether `kind` is currently granted without triggering any OS prompt.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn is_granted(app: &AppHandle, kind: Kind) -> bool {
+    let Ok(dir) = data_dir(app) else {
+        return false;
+    };
+    matches!(platform::probe(kind, &dir).0, State::Granted | State::NotNeeded)
 }
 
 fn data_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
@@ -406,6 +486,11 @@ mod tests {
             (Kind::ScreenRecording, "Privacy_ScreenCapture"),
             (Kind::Microphone, "Privacy_Microphone"),
             (Kind::Automation, "Privacy_Automation"),
+            (Kind::Calendar, "Privacy_Calendars"),
+            (Kind::Contacts, "Privacy_Contacts"),
+            (Kind::Photos, "Privacy_Photos"),
+            (Kind::Documents, "Privacy_FilesAndFolders"),
+            (Kind::Location, "Privacy_LocationServices"),
         ];
         for (kind, pane) in want {
             let url = settings_url(kind, true).unwrap();
@@ -414,17 +499,39 @@ mod tests {
                 format!("x-apple.systempreferences:com.apple.preference.security?{pane}")
             );
         }
+        assert_eq!(settings_url(Kind::Weather, true), None);
     }
 
     #[test]
-    fn windows_has_a_page_for_the_microphone_and_none_for_what_it_does_not_need() {
+    fn windows_has_a_page_for_the_microphone_and_location_and_none_for_what_it_does_not_need() {
         assert_eq!(
             settings_url(Kind::Microphone, false),
             Some("ms-settings:privacy-microphone")
         );
+        assert_eq!(
+            settings_url(Kind::Calendar, false),
+            Some("ms-settings:privacy-calendar")
+        );
+        assert_eq!(
+            settings_url(Kind::Contacts, false),
+            Some("ms-settings:privacy-contacts")
+        );
+        assert_eq!(
+            settings_url(Kind::Photos, false),
+            Some("ms-settings:privacy-pictures")
+        );
+        assert_eq!(
+            settings_url(Kind::Documents, false),
+            Some("ms-settings:privacy-documents")
+        );
+        assert_eq!(
+            settings_url(Kind::Location, false),
+            Some("ms-settings:privacy-location")
+        );
         assert_eq!(settings_url(Kind::Accessibility, false), None);
         assert_eq!(settings_url(Kind::ScreenRecording, false), None);
         assert_eq!(settings_url(Kind::Automation, false), None);
+        assert_eq!(settings_url(Kind::Weather, false), None);
     }
 
     #[test]
@@ -483,14 +590,24 @@ mod tests {
     fn on_windows_only_the_microphone_can_be_blocked() {
         let kinds = platform::kinds();
         assert!(kinds.contains(&Kind::Microphone));
+        assert!(kinds.contains(&Kind::Calendar));
+        assert!(kinds.contains(&Kind::Contacts));
+        assert!(kinds.contains(&Kind::Photos));
+        assert!(kinds.contains(&Kind::Documents));
+        assert!(kinds.contains(&Kind::Location));
+        assert!(kinds.contains(&Kind::Weather));
         assert!(!kinds.contains(&Kind::Automation));
         let dir = scratch("win");
         for entry in status(&dir) {
-            if entry.kind != Kind::Microphone {
+            if matches!(entry.kind, Kind::Accessibility | Kind::ScreenRecording) {
                 assert_eq!(entry.state, State::NotNeeded);
                 assert_eq!(entry.next, Step::None);
             }
         }
+        // Granting Weather flips it to Granted in the unified allow list without OS popups.
+        let outcome = request(Kind::Weather, &dir).expect("weather allow");
+        assert_eq!(outcome.entry.state, State::Granted);
+        assert_eq!(outcome.entry.next, Step::None);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

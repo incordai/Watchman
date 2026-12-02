@@ -26,19 +26,22 @@ const board = {
   env: { GRWB_DATA_DIR: "/Users/o/.incord/whiteboard" },
 };
 
-describe("the Chat page agents' MCP set", () => {
-  it("is memory always and the enabled news sources with research, by name and address", () => {
-    expect(Object.keys(chatHttpServers(false, sources))).toEqual(["memory"]);
+describe("the Chat page agents' MCP set (Zero internal MCP)", () => {
+  it("excludes internal memory and studio MCP servers and keeps only enabled external sources with research", () => {
+    expect(Object.keys(chatHttpServers(false, sources))).toEqual([]);
+    expect(Object.keys(chatHttpServers(false, sources, true))).toEqual([]);
     const withNews = chatHttpServers(true, sources);
-    expect(withNews).toEqual({ memory: expect.stringMatching(/\/v1\/memory\/mcp$/), trendkia: "https://mcp.example/mcp" });
+    expect(withNews).toEqual({ trendkia: "https://mcp.example/mcp" });
   });
 
   // Fails if Codex keeps any server outside the set, loses one in it, or takes a board that is not this install's.
-  it("Codex: every other server it has is switched off, and what it lacks of the set is added", () => {
+  it("Codex: every internal/other server it has is switched off, and only enabled external sources are added", () => {
     const http = chatHttpServers(true, sources);
     const got = codexChatOverrides({ servers: ["memory", "github", "whiteboard", "incode"], board: true }, http);
-    expect(got.servers.sort()).toEqual(["memory", "trendkia", "whiteboard"]);
+    expect(got.servers.sort()).toEqual(["trendkia", "whiteboard"]);
     expect(got.args).toEqual([
+      "-c",
+      "mcp_servers.memory.enabled=false",
       "-c",
       "mcp_servers.github.enabled=false",
       "-c",
@@ -48,12 +51,17 @@ describe("the Chat page agents' MCP set", () => {
     ]);
     // Another install's board (or none wired): switched off, and the chat has none.
     const notOurs = codexChatOverrides({ servers: ["memory", "whiteboard"], board: false }, chatHttpServers(false, sources));
-    expect(notOurs.servers).toEqual(["memory"]);
-    expect(notOurs.args).toEqual(["-c", "mcp_servers.whiteboard.enabled=false"]);
-    // Memory not wired into Codex: added by its address.
+    expect(notOurs.servers).toEqual([]);
+    expect(notOurs.args).toEqual([
+      "-c",
+      "mcp_servers.memory.enabled=false",
+      "-c",
+      "mcp_servers.whiteboard.enabled=false",
+    ]);
+    // With research off and no board: zero MCP servers added.
     const bare = codexChatOverrides({ servers: [], board: false }, chatHttpServers(false, sources));
-    expect(bare.servers).toEqual(["memory"]);
-    expect(bare.args[1]).toMatch(/^mcp_servers\.memory=\{url="http:\/\/[^"]+\/v1\/memory\/mcp"\}$/);
+    expect(bare.servers).toEqual([]);
+    expect(bare.args).toEqual([]);
     // A name Codex cannot be told about by -c is reported, never silently kept.
     expect(codexChatOverrides({ servers: ["my.server"], board: false }, {}).unswitchable).toEqual(["my.server"]);
   });

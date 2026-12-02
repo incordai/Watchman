@@ -527,6 +527,7 @@ fn run_jxa_with_timeout(
 
 #[tauri::command]
 pub(crate) async fn calendar_list_events(
+    app: tauri::AppHandle,
     date: Option<String>,
     days: Option<u32>,
 ) -> Result<Vec<CalendarEvent>, String> {
@@ -535,6 +536,10 @@ pub(crate) async fn calendar_list_events(
 
     #[cfg(target_os = "macos")]
     {
+        // Never pop up an unsolicited macOS Calendar TCC prompt outside Settings › Permissions.
+        if !crate::permissions::is_granted(&app, crate::permissions::Kind::Calendar) {
+            return Ok(Vec::new());
+        }
         let env_vars = build_list_env(&window);
         tauri::async_runtime::spawn_blocking(move || {
             let stdout = run_jxa_with_timeout(JXA_LIST_EVENTS_SCRIPT, &env_vars, JXA_TIMEOUT)?;
@@ -546,7 +551,7 @@ pub(crate) async fn calendar_list_events(
 
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = window;
+        let _ = (&app, window);
         Ok(Vec::new())
     }
 }

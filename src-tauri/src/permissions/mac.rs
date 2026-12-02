@@ -54,7 +54,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, Bool};
 use objc2_foundation::NSString;
 
-use super::{automation_state, av_state, open_settings, prompted, yes_no_state, Kind, State};
+use super::{automation_state, av_state, granted_store, open_settings, prompted, yes_no_state, Kind, State};
 
 type CFTypeRef = *const c_void;
 
@@ -68,6 +68,9 @@ struct AEDesc {
 #[link(name = "ApplicationServices", kind = "framework")]
 #[link(name = "CoreFoundation", kind = "framework")]
 #[link(name = "AVFoundation", kind = "framework")]
+#[link(name = "CoreLocation", kind = "framework")]
+#[link(name = "Contacts", kind = "framework")]
+#[link(name = "Photos", kind = "framework")]
 unsafe extern "C" {
     fn AXIsProcessTrusted() -> u8;
     fn AXIsProcessTrustedWithOptions(options: CFTypeRef) -> u8;
@@ -101,6 +104,7 @@ unsafe extern "C" {
 }
 
 const SYSTEM_EVENTS: &str = "com.apple.systemevents";
+const APPLE_CALENDAR: &str = "com.apple.iCal";
 /// `typeApplicationBundleID` ('bund') and `typeWildCard` ('****').
 const TYPE_BUNDLE_ID: u32 = u32::from_be_bytes(*b"bund");
 const TYPE_WILDCARD: u32 = u32::from_be_bytes(*b"****");
@@ -110,13 +114,21 @@ const MEDIA_AUDIO: &str = "soun";
 /// busy or frozen System Events can stall the system's answer for good.
 const AUTOMATION_READ_WAIT: Duration = Duration::from_millis(1500);
 
-/// The order the window lists them in.
+/// The order the window lists them in — one unified Allow List for all desktop
+/// and assistant capabilities (including Calendar, Contacts, Gallery/Photos,
+/// Documents, Location/Geo, and Weather).
 pub(super) fn kinds() -> &'static [Kind] {
     &[
         Kind::Microphone,
         Kind::Accessibility,
         Kind::ScreenRecording,
         Kind::Automation,
+        Kind::Calendar,
+        Kind::Contacts,
+        Kind::Photos,
+        Kind::Documents,
+        Kind::Location,
+        Kind::Weather,
     ]
 }
 
@@ -134,7 +146,19 @@ pub(super) fn probe(kind: Kind, dir: &Path) -> (State, Option<&'static str>) {
             yes_no_state(granted, prompted::was(dir, kind))
         }
         Kind::Microphone => av_state(microphone_status()),
-        Kind::Automation => read_automation(),
+        Kind::Automation => read_automation_for(SYSTEM_EVENTS),
+        Kind::Calendar => read_automation_for(APPLE_CALENDAR),
+        Kind::Contacts => contacts_state(dir),
+        Kind::Photos => photos_state(dir),
+        Kind::Documents => documents_state(dir),
+        Kind::Location => location_state(dir),
+        Kind::Weather => {
+            if granted_store::is_allowed(dir, Kind::Weather) {
+                State::Granted
+            } else {
+                State::NotDetermined
+            }
+        }
     };
     (state, None)
 }
@@ -155,11 +179,46 @@ pub(super) fn prompt(kind: Kind, dir: &Path) -> Result<(), String> {
         }
         Kind::Microphone => ask_microphone(),
         Kind::Automation => {
-            if ask_automation() == State::Denied {
+            if ask_automation_for(SYSTEM_EVENTS) == State::Denied {
                 // Refused before, so the system showed nothing: the page is
                 // the only way left to turn it on.
                 open_settings(kind)?;
             }
+        }
+        Kind::Calendar => {
+            if ask_automation_for(APPLE_CALENDAR) == State::Denied {
+                open_settings(kind)?;
+            }
+        }
+        Kind::Contacts => {
+            prompted::mark(dir, kind)?;
+            if !ask_contacts() {
+                open_settings(kind)?;
+            }
+        }
+        Kind::Photos => {
+            prompted::mark(dir, kind)?;
+            if !ask_photos() {
+                open_settings(kind)?;
+            }
+        }
+        Kind::Location => {
+            prompted::mark(dir, kind)?;
+            open_settings(kind)?;
+        }
+        Kind::Documents => {
+            prompted::mark(dir, kind)?;
+            // Touch ~/Documents once so macOS registers Watchman under Files & Folders, or open Settings if blocked.
+            if let Ok(home) = std::env::var("HOME") {
+                if std::fs::read_dir(std::path::Path::new(&home).join("Documents")).is_err() {
+                    open_settings(kind)?;
+                }
+            } else {
+                open_settings(kind)?;
+            }
+        }
+        Kind::Weather => {
+            granted_store::allow(dir, Kind::Weather)?;
         }
     }
     Ok(())
@@ -220,10 +279,97 @@ fn ask_microphone() {
     }
 }
 
-/// One call to the system about System Events: `ask` shows its dialog when
+/// Read CoreLocation authorization status without prompting.
+fn location_state(dir: &Path) -> State {
+    let Some(class) = AnyClass::get(c"CLLocationManager") else {
+        return yes_no_state(false, prompted::was(dir, Kind::Location));
+    };
+    // SAFETY: `authorizationStatus` is a class method on `CLLocationManager` returning CLAuthorizationStatus (i32).
+    let status: i32 = unsafe { msg_send![class, authorizationStatus] };
+    match status {
+        3 | 4 => State::Granted,
+        1 | 2 => State::Denied,
+        0 => yes_no_state(false, prompted::was(dir, Kind::Location)),
+        _ => State::Unknown,
+    }
+}
+
+/// Read Contacts authorization without prompting.
+fn contacts_state(dir: &Path) -> State {
+    let Some(class) = AnyClass::get(c"CNContactStore") else {
+        return yes_no_state(false, prompted::was(dir, Kind::Contacts));
+    };
+    // CNEntityTypeContacts = 0
+    let status: isize = unsafe { msg_send![class, authorizationStatusForEntityType: 0isize] };
+    av_state(status)
+}
+
+/// Request Contacts access via CNContactStore when NotDetermined. Returns true if triggered.
+fn ask_contacts() -> bool {
+    let Some(class) = AnyClass::get(c"CNContactStore") else {
+        return false;
+    };
+    let status: isize = unsafe { msg_send![class, authorizationStatusForEntityType: 0isize] };
+    if status != 0 {
+        return false;
+    }
+    let done = RcBlock::new(|_granted: Bool, _err: *mut objc2::runtime::AnyObject| {});
+    unsafe {
+        let store: *mut objc2::runtime::AnyObject = msg_send![class, new];
+        if store.is_null() {
+            return false;
+        }
+        let _: () = msg_send![store, requestAccessForEntityType: 0isize, completionHandler: &*done];
+        let _: () = msg_send![store, release];
+    }
+    true
+}
+
+/// Read Photos / Gallery authorization without prompting.
+fn photos_state(dir: &Path) -> State {
+    let Some(class) = AnyClass::get(c"PHPhotoLibrary") else {
+        return yes_no_state(false, prompted::was(dir, Kind::Photos));
+    };
+    let status: isize = unsafe { msg_send![class, authorizationStatus] };
+    match status {
+        3 | 4 => State::Granted,
+        1 | 2 => State::Denied,
+        0 => yes_no_state(false, prompted::was(dir, Kind::Photos)),
+        _ => State::Unknown,
+    }
+}
+
+/// Request Photos / Gallery access via PHPhotoLibrary when NotDetermined. Returns true if triggered.
+fn ask_photos() -> bool {
+    let Some(class) = AnyClass::get(c"PHPhotoLibrary") else {
+        return false;
+    };
+    let status: isize = unsafe { msg_send![class, authorizationStatus] };
+    if status != 0 {
+        return false;
+    }
+    let done = RcBlock::new(|_status: isize| {});
+    unsafe {
+        let _: () = msg_send![class, requestAuthorization: &*done];
+    }
+    true
+}
+
+/// Check Documents folder access without triggering a macOS TCC prompt before the user clicks Allow.
+fn documents_state(dir: &Path) -> State {
+    if !prompted::was(dir, Kind::Documents) {
+        return State::NotDetermined;
+    }
+    let ok = std::env::var("HOME")
+        .ok()
+        .is_some_and(|h| std::fs::read_dir(std::path::Path::new(&h).join("Documents")).is_ok());
+    yes_no_state(ok, true)
+}
+
+/// One call to the system about `bundle_id`: `ask` shows its dialog when
 /// the person was never asked, and then waits for the answer.
-fn determine_automation(ask: bool) -> i32 {
-    let id = SYSTEM_EVENTS.as_bytes();
+fn determine_automation_for(bundle_id: &str, ask: bool) -> i32 {
+    let id = bundle_id.as_bytes();
     let mut target = AEDesc {
         descriptor_type: 0,
         data_handle: std::ptr::null_mut(),
@@ -251,38 +397,41 @@ fn determine_automation(ask: bool) -> i32 {
     }
 }
 
-/// Automation's state, read without asking and without waiting forever. One
-/// read at a time: a stalled read is left to finish on its own, and the
-/// polls in the meantime say unknown instead of piling up behind it.
-fn read_automation() -> State {
-    static READING: AtomicBool = AtomicBool::new(false);
-    if READING.swap(true, Ordering::SeqCst) {
+/// Automation's state for `bundle_id`, read without asking and without waiting forever.
+fn read_automation_for(bundle_id: &'static str) -> State {
+    static READING_EVENTS: AtomicBool = AtomicBool::new(false);
+    static READING_CAL: AtomicBool = AtomicBool::new(false);
+    let flag = if bundle_id == APPLE_CALENDAR {
+        &READING_CAL
+    } else {
+        &READING_EVENTS
+    };
+    if flag.swap(true, Ordering::SeqCst) {
         return State::Unknown;
     }
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let state = automation_state(determine_automation(false));
-        READING.store(false, Ordering::SeqCst);
+        let state = automation_state(determine_automation_for(bundle_id, false));
+        flag.store(false, Ordering::SeqCst);
         let _ = tx.send(state);
     });
     rx.recv_timeout(AUTOMATION_READ_WAIT)
         .unwrap_or(State::Unknown)
 }
 
-/// Automation's ask. System Events must be running for the system to answer
-/// (`-600` otherwise), so it is started hidden first and the ask retried
-/// while it comes up. Waits for the person to answer.
-fn ask_automation() -> State {
+/// Automation's ask for `bundle_id`. The target app must be running for the system
+/// to answer (`-600` otherwise), so it is started hidden first and the ask retried.
+fn ask_automation_for(bundle_id: &str) -> State {
     let _ = std::process::Command::new("/usr/bin/open")
-        .args(["-g", "-b", SYSTEM_EVENTS])
+        .args(["-g", "-b", bundle_id])
         .status();
-    let mut status = determine_automation(true);
+    let mut status = determine_automation_for(bundle_id, true);
     for _ in 0..10 {
         if status != -600 {
             break;
         }
         std::thread::sleep(Duration::from_millis(300));
-        status = determine_automation(true);
+        status = determine_automation_for(bundle_id, true);
     }
     automation_state(status)
 }

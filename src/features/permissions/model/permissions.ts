@@ -20,7 +20,17 @@ import { invoke } from "@tauri-apps/api/core";
  */
 
 /** The names `permissions.rs` sends and takes (its `Kind`, snake_case). */
-export type PermissionKind = "accessibility" | "screen_recording" | "microphone" | "automation";
+export type PermissionKind =
+  | "accessibility"
+  | "screen_recording"
+  | "microphone"
+  | "automation"
+  | "calendar"
+  | "contacts"
+  | "photos"
+  | "documents"
+  | "location"
+  | "weather";
 
 /** Its `State`. "not_needed" is a permission this system has no switch for. */
 export type PermissionState = "granted" | "denied" | "not_determined" | "not_needed" | "unknown";
@@ -67,6 +77,30 @@ export const PERMISSION_COPY: Record<PermissionKind, { title: string; why: strin
   automation: {
     title: "Automation (System Events)",
     why: "Lets an agent control apps such as Finder through System Events.",
+  },
+  calendar: {
+    title: "Calendar",
+    why: "Lets the assistant check your schedule and book events you approve (Apple Calendar on Mac, Windows Calendar on Windows).",
+  },
+  contacts: {
+    title: "Contacts",
+    why: "Lets the assistant recognize known people and addresses locally without exposing raw details to cloud AI.",
+  },
+  photos: {
+    title: "Gallery & Photos",
+    why: "Lets the assistant attach or edit images from your gallery when you ask to post or design.",
+  },
+  documents: {
+    title: "Documents & Files",
+    why: "Lets the assistant read and organize files in your Documents folder when requested.",
+  },
+  location: {
+    title: "Location (Geo)",
+    why: "Lets Watchman use your local region for timezone, date, and local context.",
+  },
+  weather: {
+    title: "Weather & Local Context",
+    why: "Lets the assistant include live local weather and time updates in your daily brief and chat.",
   },
 };
 

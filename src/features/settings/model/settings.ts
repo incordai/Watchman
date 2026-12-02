@@ -171,7 +171,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     description:
       "What this computer makes you allow before Watchman can use the microphone, work other apps, or see the screen.",
     keywords:
-      "permission allow privacy microphone accessibility screen recording automation system events security macos windows",
+      "permission allow privacy microphone accessibility screen recording automation system events calendar contacts photos gallery documents files location geo weather security macos windows",
     // The computer's own system switches, read and asked for by the desktop app
     // (`permissions_status`, not carried by the bridge).
     phone: false,

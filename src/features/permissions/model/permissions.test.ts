@@ -79,8 +79,18 @@ describe("Enable all", () => {
       entry("accessibility", "granted", "none"),
       entry("screen_recording", "not_determined", "prompt"),
       entry("automation", "not_determined", "prompt"),
+      entry("calendar", "not_determined", "prompt"),
+      entry("location", "not_determined", "prompt"),
+      entry("weather", "not_determined", "prompt"),
     ];
-    expect(enableAllPlan(list)).toEqual(["microphone", "screen_recording", "automation"]);
+    expect(enableAllPlan(list)).toEqual([
+      "microphone",
+      "screen_recording",
+      "automation",
+      "calendar",
+      "location",
+      "weather",
+    ]);
   });
 
   it("opens only the first refused page, so the rest are not buried behind it", () => {

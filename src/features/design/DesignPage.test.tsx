@@ -97,16 +97,14 @@ describe("Design Studio catalog and MCP harness wiring", () => {
     expect(DESIGN_CATEGORIES[2]!.subTypes.map((s) => s.id)).toEqual(["3d", "audio"]);
   });
 
-  it("mounts the dedicated studio MCP server across Chat/Design harness providers", () => {
+  it("uses Zero internal MCP for Chat/Design harness providers (direct local REST API instead)", () => {
     expect(chatHttpServers(false, [], false).studio).toBeUndefined();
-    expect(chatHttpServers(false, [], true).studio).toContain("/v1/memory/studio/mcp");
+    expect(chatHttpServers(false, [], true).studio).toBeUndefined();
+    expect(chatHttpServers(false, [], true).memory).toBeUndefined();
 
     const claudeCfg = textSettings("default", undefined, "plan", false, false, [], false, true, null, true);
-    expect(claudeCfg.allowedTools).toContain("mcp__studio__*");
-    expect(claudeCfg.mcpServers?.studio).toEqual({
-      type: "http",
-      url: expect.stringContaining("/v1/memory/studio/mcp"),
-    });
+    expect(claudeCfg.mcpServers?.studio).toBeUndefined();
+    expect(claudeCfg.mcpServers?.memory).toBeUndefined();
     expect(claudeCfg.permissionMode).toBeUndefined();
   });
 });

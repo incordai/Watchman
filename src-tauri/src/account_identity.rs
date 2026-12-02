@@ -189,6 +189,11 @@ fn read_antigravity_os_credential() -> Option<String> {
 
 #[cfg(target_os = "macos")]
 fn read_antigravity_os_credential() -> Option<String> {
+    // Never shell out to `security find-generic-password` for third-party app Keychain items
+    // by default — doing so triggers unsolicited macOS Keychain password prompts on launch/reinstall.
+    if std::env::var("WATCHMAN_READ_EXTERNAL_KEYCHAIN").ok().as_deref() != Some("1") {
+        return None;
+    }
     use std::io::Read as _;
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};

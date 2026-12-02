@@ -93,8 +93,8 @@ function SetupSheet({ onClose }: { onClose: () => void }) {
           <div className="min-w-0 flex-1">
             <h2 className="text-[15px] font-semibold text-content">Set up Watchman</h2>
             <p className="mt-1 text-[12.5px] leading-relaxed text-content/55">
-              These let Watchman listen, work other apps and see the screen. None is required, and you can change them
-              later in Settings › Permissions.
+              One place to allow voice, screen, app control, calendar, contacts, gallery, documents, location, and
+              weather. None is required, and you can change them anytime in Settings › Permissions.
             </p>
           </div>
           <button

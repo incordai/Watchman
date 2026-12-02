@@ -3,27 +3,21 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { ENGINE_API } from "../../../config/engineApi";
-import { MEMORY_ENGINE_ORIGIN } from "../../memory/model/memoryEngine";
 import { mcpServerName, type McpSource } from "../../plugins/model/mcpSources";
 
 /*
- * ONE MCP SET FOR EVERY CHAT PAGE AGENT (the owner, 2026-11-17: one platform, every agent gets exactly the same).
- * A Chat page reply has Watchman Whiteboard (`whiteboard`, the engine's own entry for that agent, only when it runs
- * this install's board: src-tauri memory_engine/chat_board.rs), the engine's `memory` (for explain), and with research
- * the enabled news sources, and nothing else:
- * - Claude: its --strict-mcp-config list (`claudeText.ts` textSettings);
- * - Codex: every other server it has switched off for the reply ([`codexChatOverrides`], `codexText.ts`);
- * - agy: a home of its own whose MCP config holds exactly these (`antigravityText.ts`, chat_board.rs chat_agy_home).
+ * ZERO INTERNAL MCP FOR CHAT PAGE AGENTS:
+ * Internal Incord services (`memory` and `studio`) are reached over direct local REST APIs
+ * (`/v1/memory/tools/{name}`, `/v1/memory/studio/*`, `inmem tool <name>`) — never mounted as MCP servers.
+ * `chatHttpServers` only passes explicit user-enabled external third-party MCP sources (when research is on).
  */
 
 /** The board's server name in every agent (the engine's providers::whiteboard NAME). */
 export const CHAT_BOARD_SERVER = "whiteboard";
 
-/** The address servers of a Chat page reply, by name: the engine's memory, optional studio MCP, and with research the enabled news sources. */
-export function chatHttpServers(research: boolean, sources: readonly McpSource[], studio = false): Record<string, string> {
-  const servers: Record<string, string> = { memory: `${MEMORY_ENGINE_ORIGIN}${ENGINE_API.account.mcp}` };
-  if (studio) servers.studio = `${MEMORY_ENGINE_ORIGIN}${ENGINE_API.studio.mcp}`;
+/** External HTTP MCP servers of a Chat page reply: user-enabled external sources when research is on (zero internal MCP). */
+export function chatHttpServers(research: boolean, sources: readonly McpSource[], _studio = false): Record<string, string> {
+  const servers: Record<string, string> = {};
   if (!research) return servers;
   for (const source of sources) {
     const name = mcpServerName(source.id);

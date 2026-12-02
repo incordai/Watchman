@@ -41,8 +41,6 @@ import type { Attachment, TurnIntent } from "../../../../features/sessions/model
 import type { HarnessEvent } from "../../core/types";
 import { mergeStream } from "../../core/streamText";
 import { explainField } from "../../../../features/explain/model/explainTool";
-import { MEMORY_ENGINE_ORIGIN } from "../../../../features/memory/model/memoryEngine";
-import { ENGINE_API } from "../../../../config/engineApi";
 import { loadMcpSources, mcpServerName, type McpSource } from "../../../../features/plugins/model/mcpSources";
 
 const TEXT_CHILD_ID = "watchman-claude-text";
@@ -102,8 +100,6 @@ export type ChatBoardServer = Extract<ClaudeMcpServer, { type: "stdio" }>;
 
 /** The board's tools as Claude names them (its server is `whiteboard` in every agent, Inmem providers::whiteboard). */
 const BOARD_TOOLS = "mcp__whiteboard__*";
-/** Design Studio media tools (`studio` HTTP MCP server on the local engine). */
-const STUDIO_TOOLS = "mcp__studio__*";
 
 /**
  * The board for a Chat page reply: this install's board as the engine wired it into Claude, or null when there is
@@ -176,23 +172,21 @@ let turns: Promise<void> = Promise.resolve();
 
 function extraTextToolsAndServers(
   tools: ReturnType<typeof textTools>,
-  withExplain: boolean,
+  _withExplain: boolean,
   withBoard: ChatBoardServer | null,
-  withStudio: boolean,
+  _withStudio: boolean,
 ) {
-  if (!withExplain && !withStudio) return {};
+  // Zero internal MCP: `memory` and `studio` are called via direct local REST APIs
+  // (`/v1/memory/tools/{name}`, `/v1/memory/studio/*`) rather than mounted as MCP servers.
+  if (!withBoard) return {};
   return {
     allowedTools: [
       ...(tools.allowedTools ?? []),
-      ...(withExplain ? [EXPLAIN_TOOL] : []),
-      ...(withBoard ? [BOARD_TOOLS] : []),
-      ...(withStudio ? [STUDIO_TOOLS] : []),
+      BOARD_TOOLS,
     ],
     mcpServers: {
       ...tools.mcpServers,
-      ...(withExplain ? { memory: { type: "http" as const, url: `${MEMORY_ENGINE_ORIGIN}${ENGINE_API.account.mcp}` } } : {}),
-      ...(withBoard ? { whiteboard: withBoard } : {}),
-      ...(withStudio ? { studio: { type: "http" as const, url: `${MEMORY_ENGINE_ORIGIN}${ENGINE_API.studio.mcp}` } } : {}),
+      whiteboard: withBoard,
     },
   };
 }
@@ -264,9 +258,6 @@ function drawingTools(tools: ReturnType<typeof textTools>): ReturnType<typeof te
     maxTurns: tools.maxTurns === undefined ? undefined : Math.max(tools.maxTurns, BOARD_MAX_TURNS),
   };
 }
-
-/** The engine's explain tool as Claude names it (`features/explain/model/explainTool.ts`). */
-const EXPLAIN_TOOL = "mcp__memory__explain";
 
 /**
  * What a text run may use. A read-only side question may read files and search to answer, so it gets no turn

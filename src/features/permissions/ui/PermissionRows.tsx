@@ -4,7 +4,19 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import type { ReactNode } from "react";
-import { Check, Keyboard, Mic, Monitor, Terminal } from "../../../shared/ui/icons";
+import {
+  Check,
+  Clock,
+  FolderOpen,
+  Globe,
+  ImagePlus,
+  Keyboard,
+  Mic,
+  Monitor,
+  Sun,
+  Terminal,
+  Users,
+} from "../../../shared/ui/icons";
 import {
   allowLabel,
   PERMISSION_COPY,
@@ -26,6 +38,12 @@ const ICONS: Record<PermissionKind, ReactNode> = {
   accessibility: <Keyboard className="size-4" />,
   screen_recording: <Monitor className="size-4" />,
   automation: <Terminal className="size-4" />,
+  calendar: <Clock className="size-4" />,
+  contacts: <Users className="size-4" />,
+  photos: <ImagePlus className="size-4" />,
+  documents: <FolderOpen className="size-4" />,
+  location: <Globe className="size-4" />,
+  weather: <Sun className="size-4" />,
 };
 
 export function PermissionRows({
