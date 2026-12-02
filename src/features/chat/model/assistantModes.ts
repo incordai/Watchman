@@ -16,6 +16,10 @@ import { list, record } from "../../memory/model/memoryEngine";
 import {
   classifyTurn,
   classifyTurnLocally,
+  type ActivityCard,
+  type DraftSocialActionRequest,
+  type LiveSystemContext,
+  type SystemCalendarEvent,
   type TurnClassification,
 } from "./inagentClient";
 
@@ -646,6 +650,72 @@ function formatIdentityLines(
 }
 
 /**
+ * Detects explicit owner-commanded outbound post/reply/draft instructions in Personal Chat
+ * so Watchman can immediately queue a policy-checked Approval Card in Inagent alongside the reply.
+ * Returns `null` for ordinary questions, summaries, or casual conversation.
+ */
+export function detectOutboundDraftCommand(prompt: string): DraftSocialActionRequest | null {
+  const trimmed = prompt.trim();
+  if (!trimmed || trimmed.length < 8) return null;
+
+  const hasActionVerb =
+    /\b(post|tweet|send|reply|draft|write a (?:post|tweet|reply|message|email)|compose)\b/i.test(
+      trimmed,
+    );
+  if (!hasActionVerb) return null;
+
+  const isReply = /\b(reply|respond|follow[- ]?up)\b/i.test(trimmed);
+
+  // Extract explicit email recipient if present.
+  const emailMatch = trimmed.match(/\b([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})\b/);
+  const toNameMatch = trimmed.match(
+    /\b(?:to|for)\s+([A-Z][A-Za-z0-9._-]*(?:\s+[A-Z][A-Za-z0-9._-]*)?)\b/,
+  );
+
+  if (/\b(tweet|twitter|post on x|on x\b|x post)\b/i.test(trimmed)) {
+    return {
+      platform: "x",
+      owner_prompt: trimmed,
+      is_reply: isReply,
+      target: "timeline",
+    };
+  }
+  if (/\b(whatsapp|wa\b)\b/i.test(trimmed)) {
+    const target = toNameMatch?.[1]?.trim();
+    return {
+      platform: "whatsapp",
+      owner_prompt: trimmed,
+      is_reply: isReply,
+      ...(target ? { target, contact_name: target } : {}),
+    };
+  }
+  if (/\b(gmail|e-?mail|mail)\b/i.test(trimmed)) {
+    const target = emailMatch?.[1] ?? toNameMatch?.[1]?.trim();
+    return {
+      platform: "email",
+      owner_prompt: trimmed,
+      is_reply: isReply,
+      ...(target ? { target, contact_name: toNameMatch?.[1]?.trim() ?? target } : {}),
+    };
+  }
+  if (/\blinkedin\b/i.test(trimmed)) {
+    return {
+      platform: "linkedin",
+      owner_prompt: trimmed,
+      is_reply: isReply,
+    };
+  }
+  if (/\breddit\b/i.test(trimmed)) {
+    return {
+      platform: "reddit",
+      owner_prompt: trimmed,
+      is_reply: isReply,
+    };
+  }
+  return null;
+}
+
+/**
  * Compiles mode-specific Personal Assistant system instructions injected via `withExtraSystemContext`.
  * Returns `""` in `"plain"` mode so existing direct chats have zero extra assistant overhead.
  */
@@ -654,11 +724,51 @@ export function buildAssistantSystemContext(
   settings?: AssistantSettings | null,
   dnaSummary?: DnaContextSummary | null,
   aiExemplars: readonly AiDnaExemplar[] = [],
+  dailyFeedCards: readonly ActivityCard[] = [],
+  liveContext?: LiveSystemContext | null,
+  calendarEvents: readonly SystemCalendarEvent[] = [],
 ): string {
   if (mode === "plain") return "";
 
   const cfg = settings ?? DEFAULT_ASSISTANT_SETTINGS;
   const sections: string[] = [];
+
+  // Always provide exact live local Date, Day, Time, Timezone, Weather & Upcoming Calendar.
+  try {
+    const now = new Date();
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "local";
+    const dateStr = now.toLocaleDateString(undefined, {
+      weekday: "long",
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+    });
+    const timeStr = now.toLocaleTimeString(undefined, {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    const envLines = [`- Local date & time: ${dateStr}, ${timeStr} (${tz})`];
+    if (liveContext?.weather && (liveContext.weather.temp_c || liveContext.weather.condition)) {
+      const w = liveContext.weather;
+      envLines.push(
+        `- Local weather: ${w.temp_c}°C (feels like ${w.feels_like_c}°C), ${w.condition}, humidity ${w.humidity_pct}%, wind ${w.wind_kmph} km/h`,
+      );
+    }
+    envLines.push(
+      "- Live Research sources available: Web, X, Reddit, Hacker News, GitHub (via Watchman Research / Inmem `/v1/memory/research`).",
+    );
+    sections.push(["Live system clock, weather & tools:", ...envLines].join("\n"));
+  } catch {
+    // Ignore Intl errors in restricted runtimes.
+  }
+
+  if (calendarEvents.length > 0) {
+    const calLines = calendarEvents.slice(0, 8).map((ev) => {
+      const loc = ev.location ? ` @ ${ev.location}` : "";
+      return `- ${ev.startIso} → ${ev.endIso} · ${ev.title} (${ev.calendarName})${loc}`;
+    });
+    sections.push(["Upcoming system calendar events (next 7 days):", ...calLines].join("\n"));
+  }
 
   if (mode === "assistant") {
     sections.push(
@@ -720,6 +830,20 @@ export function buildAssistantSystemContext(
         .slice(0, 8)
         .map((h) => `- ${h.symbol || h.name} (${h.name}, ${h.kind}, ${h.status})`);
       sections.push(["Watched interests & holdings (alert/brief only — never trade):", ...holdLines].join("\n"));
+    }
+
+    if (dailyFeedCards.length > 0) {
+      const feedLines = dailyFeedCards.slice(0, 10).map((c) => {
+        const who = c.recipient ? ` [${c.recipient}]` : "";
+        const snippet = c.body ? ` — ${c.body.slice(0, 140)}` : "";
+        return `- [${c.connector}/${c.kind}/${c.status}]${who} ${c.title}${snippet}`;
+      });
+      sections.push(
+        [
+          "Live inbox & today's activity feed (synced by Inagent from connected Gmail/WhatsApp/X/GitHub — use this to answer inbox questions and reference pending approval cards):",
+          ...feedLines,
+        ].join("\n"),
+      );
     }
   } else if (mode === "guide") {
     sections.push(

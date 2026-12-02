@@ -69,6 +69,8 @@ import {
 } from "./chatPageSend";
 import { AssistantModeBar, usePersonalAssistant } from "./AssistantModeBar";
 import { AssistantActivityCards } from "./AssistantActivityCards";
+import { detectOutboundDraftCommand } from "../model/assistantModes";
+import { draftSocialAction } from "../model/inagentClient";
 import { chatDateKey, dailyChatTitle, ensureTodayAssistantChat, localDateKey } from "../model/dailyRollover";
 
 /*
@@ -540,6 +542,12 @@ function useChatPageController(params: {
       const mergedExtra =
         [extraSystemContext?.trim(), routedSystemContext].filter(Boolean).join("\n\n") || undefined;
       turnScope = withExtraSystemContext(withGroupMemory(pageScope, state), mergedExtra);
+      const draftCmd = detectOutboundDraftCommand(raw);
+      if (draftCmd) {
+        void draftSocialAction(draftCmd).then((res) => {
+          if (res.ok) bumpFeedRefresh();
+        });
+      }
     }
     return startChatTurn({
       raw, attached, busy, harness, model, modelSettings: state.modelSettings, activeChat, scope: turnScope,

@@ -418,6 +418,7 @@ pub fn connector_create(
         Ok(())
     })
     .inspect_err(|_| forget_secrets(&id, &kind, &auth))?;
+    crate::inagent_service::restart(&app);
     Ok(id)
 }
 
@@ -437,8 +438,9 @@ pub async fn connector_remove(app: AppHandle, id: String) -> Result<(), String> 
     if let Some(record) = removed {
         forget_secrets(&record.id, &record.kind, &record.auth);
         if record.auth == "login-window" && !record.profile.is_empty() {
-            crate::social_login::social_login_forget(app, record.kind, record.profile).await?;
+            crate::social_login::social_login_forget(app.clone(), record.kind, record.profile).await?;
         }
+        crate::inagent_service::restart(&app);
     }
     Ok(())
 }

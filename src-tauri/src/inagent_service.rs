@@ -104,7 +104,9 @@ fn inject_watchman_connector_env(app: &AppHandle, inagent_bin: &PathBuf, cmd: &m
     if let Ok(app_dir) = app.path().app_local_data_dir() {
         cmd.env("WATCHMAN_APP_DATA_DIR", &app_dir);
     }
-    if let Some(dir) = inagent_bin.parent() {
+    if let Some(wr) = crate::web_reader::reader_path(app) {
+        cmd.env("WATCHMAN_WEB_READER_BIN", wr);
+    } else if let Some(dir) = inagent_bin.parent() {
         let wr_name = if cfg!(windows) {
             "web-reader.exe"
         } else {
@@ -188,6 +190,15 @@ pub(crate) fn init(app: &AppHandle) {
     thread::spawn(move || {
         let _ = ensure_running(&handle);
     });
+}
+
+/// Restart the managed `inagent` background service so newly added/removed Watchman
+/// connectors (Gmail IMAP, GitHub, WhatsApp, X) take effect immediately without restarting Watchman.
+pub(crate) fn restart(app: &AppHandle) {
+    if let Some(host) = app.try_state::<InagentHost>() {
+        host.stop();
+    }
+    init(app);
 }
 
 pub(crate) fn ensure_running(app: &AppHandle) -> Result<InagentStatus, String> {

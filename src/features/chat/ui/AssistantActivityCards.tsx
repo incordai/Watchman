@@ -226,7 +226,13 @@ function DraftApprovalCardRow({
                   : "border border-emerald-500/35 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
             }`}
           >
-            {isPending ? "Pending approval" : card.status === "rejected" ? "Rejected" : "Approved"}
+            {isPending
+              ? "Pending approval"
+              : card.status === "rejected"
+                ? "Rejected"
+                : card.status === "sent"
+                  ? "Sent"
+                  : "Approved"}
           </span>
           {timeText ? <span className="text-[10.5px] text-content/45">{timeText}</span> : null}
         </div>
@@ -498,6 +504,18 @@ export function AssistantActivityCards({
       if (!res.ok) {
         setCardErrors((prev) => ({ ...prev, [card.id]: res.error }));
         return;
+      }
+
+      if (
+        decision === "approve" &&
+        res.data.dispatch_result &&
+        !res.data.dispatch_result.dispatched &&
+        res.data.dispatch_result.note
+      ) {
+        setCardErrors((prev) => ({
+          ...prev,
+          [card.id]: res.data.dispatch_result?.note ?? "",
+        }));
       }
 
       setCards((prev) =>

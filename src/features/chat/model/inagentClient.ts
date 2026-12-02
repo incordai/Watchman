@@ -94,6 +94,13 @@ export interface DailyFeedResponse {
   earned_autonomy: EarnedAutonomySuggestion[];
 }
 
+export interface OutboundDispatchFeedback {
+  connector: string;
+  dispatched: boolean;
+  external_id?: string | null;
+  note?: string;
+}
+
 export interface ApprovalDecisionResponse {
   card_id: number;
   decision: "approve" | "reject";
@@ -101,6 +108,44 @@ export interface ApprovalDecisionResponse {
   action_id?: string | null;
   undo_until_unix?: number | null;
   message?: string;
+  dispatch_result?: OutboundDispatchFeedback | null;
+}
+
+export interface DraftSocialActionRequest {
+  platform: "x" | "whatsapp" | "email" | "linkedin" | "reddit" | "github" | "telegram";
+  owner_prompt: string;
+  is_reply?: boolean;
+  target?: string;
+  subject?: string;
+  contact_name?: string;
+  draft_text?: string;
+}
+
+export interface LiveSystemWeather {
+  temp_c: string;
+  feels_like_c: string;
+  condition: string;
+  humidity_pct: string;
+  wind_kmph: string;
+}
+
+export interface LiveSystemContext {
+  unix_now: number;
+  utc_date: string;
+  day_of_week: string;
+  weather: LiveSystemWeather | null;
+  research_sources: string[];
+  calendar_supported: boolean;
+}
+
+export interface SystemCalendarEvent {
+  id: string;
+  title: string;
+  startIso: string;
+  endIso: string;
+  calendarName: string;
+  location?: string | null;
+  source?: string;
 }
 
 export interface UndoActionResponse {
@@ -578,6 +623,17 @@ export async function decideApprovalCard(
   const status =
     asString(obj.status).trim() ||
     (decision === "approve" ? "scheduled_undo" : "rejected");
+  const rawDispatch = obj.dispatch_result && typeof obj.dispatch_result === "object"
+    ? asRecord(obj.dispatch_result)
+    : null;
+  const dispatch_result: OutboundDispatchFeedback | null = rawDispatch
+    ? {
+        connector: asString(rawDispatch.connector).trim(),
+        dispatched: Boolean(rawDispatch.dispatched),
+        external_id: asString(rawDispatch.external_id).trim() || null,
+        note: asString(rawDispatch.note).trim() || undefined,
+      }
+    : null;
 
   return {
     ok: true,
@@ -590,6 +646,99 @@ export async function decideApprovalCard(
       action_id: asString(obj.action_id).trim() || null,
       undo_until_unix: normalizeUnixSeconds(obj.undo_until_unix),
       message: asString(obj.message).trim() || undefined,
+      dispatch_result,
+    },
+  };
+}
+
+export interface DraftSocialActionResponse {
+  ok: boolean;
+  outcome: string;
+  draft_text?: string;
+  card_id?: number | null;
+  activity_id?: string | null;
+}
+
+/** `GET /v1/personal/context/live` — fetch live weather, date/day, and research capabilities. */
+export async function fetchLiveSystemContext(
+  signal?: AbortSignal,
+): Promise<InagentResult<LiveSystemContext>> {
+  const res = await inagentHttp("GET", "/v1/personal/context/live", undefined, signal);
+  if (!res.ok) return res;
+  const obj = asRecord(res.data);
+  const w = obj.weather && typeof obj.weather === "object" ? asRecord(obj.weather) : null;
+  return {
+    ok: true,
+    status: res.status,
+    source: "inagent",
+    data: {
+      unix_now: asNumber(obj.unix_now) ?? Math.floor(Date.now() / 1000),
+      utc_date: asString(obj.utc_date),
+      day_of_week: asString(obj.day_of_week),
+      weather: w
+        ? {
+            temp_c: asString(w.temp_c),
+            feels_like_c: asString(w.feels_like_c),
+            condition: asString(w.condition),
+            humidity_pct: asString(w.humidity_pct),
+            wind_kmph: asString(w.wind_kmph),
+          }
+        : null,
+      research_sources: Array.isArray(obj.research_sources)
+        ? obj.research_sources.filter((s): s is string => typeof s === "string")
+        : ["web", "x", "reddit"],
+      calendar_supported: Boolean(obj.calendar_supported),
+    },
+  };
+}
+
+/** Read upcoming events from the native macOS Apple Calendar via Watchman's JXA bridge. */
+export async function fetchSystemCalendarEvents(days = 7): Promise<SystemCalendarEvent[]> {
+  try {
+    const raw = await invoke<unknown>("calendar_list_events", { days });
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .map((item): SystemCalendarEvent | null => {
+        const rec = asRecord(item);
+        const title = asString(rec.title).trim();
+        if (!title) return null;
+        return {
+          id: asString(rec.id),
+          title,
+          startIso: asString(rec.startIso ?? rec.start_iso),
+          endIso: asString(rec.endIso ?? rec.end_iso),
+          calendarName: asString(rec.calendarName ?? rec.calendar_name, "Calendar"),
+          location: asString(rec.location).trim() || null,
+          source: asString(rec.source, "apple_calendar"),
+        };
+      })
+      .filter((e): e is SystemCalendarEvent => e !== null);
+  } catch {
+    return [];
+  }
+}
+export async function draftSocialAction(
+  payload: DraftSocialActionRequest,
+  signal?: AbortSignal,
+): Promise<InagentResult<DraftSocialActionResponse>> {
+  const res = await inagentHttp(
+    "POST",
+    "/v1/personal/draft/social",
+    { commanded_by_owner: true, ...payload },
+    signal,
+  );
+  if (!res.ok) return res;
+  const obj = asRecord(res.data);
+  return {
+    ok: true,
+    status: res.status,
+    source: "inagent",
+    data: {
+      ok: Boolean(obj.ok ?? true),
+      outcome: asString(obj.outcome, "ready_for_card"),
+      draft_text: asString(obj.draft_text).trim() || undefined,
+      card_id: asNumber(obj.card_id),
+      activity_id: asString(obj.activity_id).trim() || null,
     },
   };
 }

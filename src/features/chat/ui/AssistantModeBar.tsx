@@ -31,7 +31,17 @@ import {
   type DnaContextSummary,
   type WatchAlert,
 } from "../model/assistantModes";
-import { classifyTurnLocally, triggerWatchCollect } from "../model/inagentClient";
+import {
+  classifyTurnLocally,
+  fetchDailyFeed,
+  fetchLiveSystemContext,
+  fetchSystemCalendarEvents,
+  triggerWatchCollect,
+  type ActivityCard,
+  type LiveSystemContext,
+  type SystemCalendarEvent,
+} from "../model/inagentClient";
+import { localDateKey } from "../model/dailyRollover";
 
 /*
  * Autonomous Personal Assistant top bar, collapsible Guard & Persona Controls drawer,
@@ -81,6 +91,9 @@ export function usePersonalAssistant(enabled: boolean) {
   const [settings, setSettings] = useState<AssistantSettings>(DEFAULT_ASSISTANT_SETTINGS);
   const [dnaSummary, setDnaSummary] = useState<DnaContextSummary | null>(null);
   const [aiExemplars, setAiExemplars] = useState<AiDnaExemplar[]>([]);
+  const [dailyFeedCards, setDailyFeedCards] = useState<ActivityCard[]>([]);
+  const [liveContext, setLiveContext] = useState<LiveSystemContext | null>(null);
+  const [calendarEvents, setCalendarEvents] = useState<SystemCalendarEvent[]>([]);
   const classifySeq = useRef(0);
 
   useEffect(() => {
@@ -92,12 +105,35 @@ export function usePersonalAssistant(enabled: boolean) {
       setDnaSummary(loaded.dnaSummary);
       setAiExemplars(loaded.aiExemplars);
     });
+    void fetchDailyFeed(localDateKey(), controller.signal).then((res) => {
+      if (controller.signal.aborted || !res.ok) return;
+      setDailyFeedCards(res.data.cards);
+    });
+    void fetchLiveSystemContext(controller.signal).then((res) => {
+      if (controller.signal.aborted || !res.ok) return;
+      setLiveContext(res.data);
+    });
+    void fetchSystemCalendarEvents(7).then((events) => {
+      if (controller.signal.aborted) return;
+      setCalendarEvents(events);
+    });
     return () => controller.abort();
   }, [enabled, mode]);
 
   const systemContext = useMemo(
-    () => (enabled ? buildAssistantSystemContext(mode, settings, dnaSummary, aiExemplars) : ""),
-    [enabled, mode, settings, dnaSummary, aiExemplars],
+    () =>
+      enabled
+        ? buildAssistantSystemContext(
+            mode,
+            settings,
+            dnaSummary,
+            aiExemplars,
+            dailyFeedCards,
+            liveContext,
+            calendarEvents,
+          )
+        : "",
+    [enabled, mode, settings, dnaSummary, aiExemplars, dailyFeedCards, liveContext, calendarEvents],
   );
 
   /**
@@ -121,9 +157,17 @@ export function usePersonalAssistant(enabled: boolean) {
         setConnector(remote.connector ?? null);
       });
 
-      return buildAssistantSystemContext(local.mode, settings, dnaSummary, aiExemplars);
+      return buildAssistantSystemContext(
+        local.mode,
+        settings,
+        dnaSummary,
+        aiExemplars,
+        dailyFeedCards,
+        liveContext,
+        calendarEvents,
+      );
     },
-    [enabled, settings, dnaSummary, aiExemplars],
+    [enabled, settings, dnaSummary, aiExemplars, dailyFeedCards, liveContext, calendarEvents],
   );
 
   return { mode, setMode, focus, connector, settings, setSettings, systemContext, classifyMessage };
