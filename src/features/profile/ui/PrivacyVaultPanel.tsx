@@ -162,7 +162,7 @@ export function PrivacyVaultPanel({ onChanged }: { onChanged?: () => void }) {
           <Shield className="size-3.5 text-content/60" />
           <h2 className="text-[13px] font-semibold text-content">Privacy Shield &amp; Personal Vault</h2>
         </div>
-        <div className="rounded-xl border border-content/10 bg-content/3 p-4 text-[12px] text-content/55">
+        <div className="rounded-md border border-content/10 bg-content/3 p-4 text-[12px] text-content/55">
           Update the local memory engine to manage your local-only Privacy Shield and Personal Vault.
         </div>
       </section>
@@ -181,7 +181,7 @@ export function PrivacyVaultPanel({ onChanged }: { onChanged?: () => void }) {
             type="button"
             disabled={saving}
             onClick={() => void toggleContacts()}
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition active:scale-[0.97] ${
               view.protect_contacts_from_cloud
                 ? "border-emerald-500/35 bg-emerald-500/12 text-emerald-300"
                 : "border-content/15 bg-content/5 text-content/60"
@@ -193,7 +193,7 @@ export function PrivacyVaultPanel({ onChanged }: { onChanged?: () => void }) {
             type="button"
             disabled={saving}
             onClick={() => void toggleMaster()}
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition active:scale-[0.97] ${
               view.protect_profile_from_cloud
                 ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
                 : "border-content/15 bg-content/5 text-content/60"
@@ -206,24 +206,24 @@ export function PrivacyVaultPanel({ onChanged }: { onChanged?: () => void }) {
       </div>
 
       {/* Live side-by-side comparison: Your Device vs What Cloud AI Sees */}
-      <div className="grid gap-3 rounded-xl border border-content/10 bg-content/3 p-4 md:grid-cols-2">
-        <div className="rounded-lg border border-content/10 bg-background-base/40 p-3">
+      <div className="grid gap-3 rounded-md border border-stroke bg-content/[0.025] p-4 md:grid-cols-2">
+        <div className="rounded-sm border border-stroke bg-background-base/40 p-3">
           <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-content/60">
             <span>Stored Locally on Your Device</span>
-            <span className="rounded bg-content/10 px-1.5 py-0.5 text-[10px]">Private</span>
+            <span className="rounded-sm bg-content/10 px-1.5 py-0.5 text-[10px]">Private</span>
           </div>
           <p className="font-mono text-[11.5px] leading-relaxed text-content/85 break-words">
             {view.local_profile_line || "No profile saved yet."}
           </p>
         </div>
 
-        <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 p-3">
+        <div className="rounded-sm border border-emerald-500/25 bg-emerald-500/5 p-3">
           <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-emerald-300">
             <span className="inline-flex items-center gap-1">
               <Eye className="size-3" />
               Exact Text Sent to Cloud AI
             </span>
-            <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px]">
+            <span className="rounded-sm bg-emerald-500/15 px-1.5 py-0.5 text-[10px] tabular-nums">
               {view.active_tokens.length} token{view.active_tokens.length === 1 ? "" : "s"} shielded
             </span>
           </div>
@@ -246,7 +246,7 @@ export function PrivacyVaultPanel({ onChanged }: { onChanged?: () => void }) {
                   type="button"
                   disabled={saving || !view.protect_profile_from_cloud}
                   onClick={() => void toggleField(f.id)}
-                  className={`rounded-full border px-2.5 py-0.5 text-[11px] transition ${
+                  className={`rounded-sm border px-2 py-0.5 text-[11px] transition active:scale-[0.97] ${
                     active && view.protect_profile_from_cloud
                       ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-200"
                       : "border-content/15 bg-content/5 text-content/55"
@@ -261,7 +261,7 @@ export function PrivacyVaultPanel({ onChanged }: { onChanged?: () => void }) {
         </div>
 
         {/* Live test box */}
-        <div className="md:col-span-2 border-t border-content/10 pt-3">
+        <div className="md:col-span-2 border-t border-stroke pt-3">
           <div className="mb-1.5 text-[11px] text-content/60">
             Verify live: type any message containing your name, city, card, or link to see what the cloud AI receives
           </div>
@@ -271,18 +271,18 @@ export function PrivacyVaultPanel({ onChanged }: { onChanged?: () => void }) {
               value={sampleInput}
               onChange={(e) => setSampleInput(e.target.value)}
               placeholder="e.g. Book a hotel for me in my city using my saved card"
-              className="flex-1 rounded-lg border border-content/15 bg-background-base/50 px-2.5 py-1.5 text-[12px] text-content outline-none focus:border-emerald-500/50"
+              className="flex-1 rounded-sm border border-content/15 bg-background-base/50 px-2.5 py-1.5 text-[12px] text-content outline-none focus:border-emerald-500/50"
             />
             <button
               type="button"
               onClick={() => void onTestSample()}
-              className="btn btn-sm"
+              className="btn btn-xs active:scale-[0.97]"
             >
               Preview AI View
             </button>
           </div>
           {sampleMasked !== null ? (
-            <div className="mt-2 rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-2.5 text-[11.5px]">
+            <div className="mt-2 rounded-sm border border-emerald-500/20 bg-emerald-500/5 p-2.5 text-[11.5px]">
               <div className="font-mono text-emerald-200">{sampleMasked}</div>
               <div className="mt-1 text-[10.5px] text-content/55">
                 {sampleTokens.length
@@ -295,7 +295,7 @@ export function PrivacyVaultPanel({ onChanged }: { onChanged?: () => void }) {
       </div>
 
       {/* Personal Vault: Payment Cards, Payment Links, Addresses, Gov IDs, Business, Family Contacts */}
-      <div className="rounded-xl border border-content/10 bg-content/3 p-4">
+      <div className="rounded-md border border-stroke bg-content/[0.025] p-4">
         <div className="mb-2 flex items-center justify-between">
           <div>
             <h3 className="text-[12.5px] font-semibold text-content">
@@ -310,22 +310,22 @@ export function PrivacyVaultPanel({ onChanged }: { onChanged?: () => void }) {
         </div>
 
         {view.vault_catalog.length > 0 ? (
-          <ul className="mb-4 divide-y divide-content/10 rounded-lg border border-content/10 bg-background-base/30">
+          <ul className="mb-4 divide-y divide-stroke rounded-sm border border-stroke bg-background-base/30">
             {view.vault_catalog.map((item) => (
               <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[12px]">
                 <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium text-content">{item.label}</span>
-                    <span className="rounded bg-content/10 px-1.5 py-0.5 font-mono text-[10.5px] text-content/75">
+                    <span className="font-mono text-[10.5px] text-content/65">
                       {item.token}
                     </span>
-                    <span className="rounded bg-content/8 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-content/55">
+                    <span className="text-[10px] font-semibold uppercase tracking-wide text-content/45">
                       {item.category.replace("_", " ")}
                     </span>
                     {item.requires_owner_approval ? (
-                      <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300">
+                      <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-amber-400">
                         <Lock className="size-2.5" />
-                        Owner approval required
+                        Owner approval
                       </span>
                     ) : null}
                   </div>
@@ -338,7 +338,7 @@ export function PrivacyVaultPanel({ onChanged }: { onChanged?: () => void }) {
                   disabled={saving}
                   onClick={() => void onDeleteItem(item.id)}
                   aria-label={`Remove ${item.label}`}
-                  className="rounded p-1 text-content/45 hover:bg-content/10 hover:text-red-400"
+                  className="rounded-sm p-1 text-content/45 hover:bg-content/10 hover:text-red-400"
                 >
                   <Trash2 className="size-3.5" />
                 </button>
@@ -351,7 +351,7 @@ export function PrivacyVaultPanel({ onChanged }: { onChanged?: () => void }) {
           </p>
         )}
 
-        <form onSubmit={(e) => void onAddItem(e)} className="grid gap-2.5 border-t border-content/10 pt-3 sm:grid-cols-2">
+        <form onSubmit={(e) => void onAddItem(e)} className="grid gap-2.5 border-t border-stroke pt-3 sm:grid-cols-2">
           <label className="block text-[11px] text-content/60">
             Category
             <select
@@ -362,7 +362,7 @@ export function PrivacyVaultPanel({ onChanged }: { onChanged?: () => void }) {
                 const info = VAULT_CATEGORIES.find((c) => c.id === next);
                 if (info) setRequireApproval(info.defaultApproval);
               }}
-              className="mt-1 w-full rounded-lg border border-content/15 bg-background-base/60 px-2.5 py-1.5 text-[12px] text-content outline-none"
+              className="mt-1 w-full rounded-sm border border-content/15 bg-background-base/60 px-2.5 py-1.5 text-[12px] text-content outline-none"
             >
               {VAULT_CATEGORIES.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -379,7 +379,7 @@ export function PrivacyVaultPanel({ onChanged }: { onChanged?: () => void }) {
               value={label}
               onChange={(e) => setLabel(e.target.value)}
               placeholder={activeCategory.placeholderLabel}
-              className="mt-1 w-full rounded-lg border border-content/15 bg-background-base/60 px-2.5 py-1.5 text-[12px] text-content outline-none"
+              className="mt-1 w-full rounded-sm border border-content/15 bg-background-base/60 px-2.5 py-1.5 text-[12px] text-content outline-none"
             />
           </label>
 
@@ -390,7 +390,7 @@ export function PrivacyVaultPanel({ onChanged }: { onChanged?: () => void }) {
               value={value}
               onChange={(e) => setValue(e.target.value)}
               placeholder={activeCategory.placeholderValue}
-              className="mt-1 w-full rounded-lg border border-content/15 bg-background-base/60 px-2.5 py-1.5 text-[12px] text-content outline-none"
+              className="mt-1 w-full rounded-sm border border-content/15 bg-background-base/60 px-2.5 py-1.5 text-[12px] text-content outline-none"
             />
           </label>
 
@@ -401,7 +401,7 @@ export function PrivacyVaultPanel({ onChanged }: { onChanged?: () => void }) {
               value={token}
               onChange={(e) => setToken(e.target.value)}
               placeholder="e.g. CARD_VISA_1 or PAY_LINK_1"
-              className="mt-1 w-full rounded-lg border border-content/15 bg-background-base/60 px-2.5 py-1.5 font-mono text-[12px] text-content outline-none"
+              className="mt-1 w-full rounded-sm border border-content/15 bg-background-base/60 px-2.5 py-1.5 font-mono text-[12px] text-content outline-none"
             />
           </label>
 
@@ -414,7 +414,7 @@ export function PrivacyVaultPanel({ onChanged }: { onChanged?: () => void }) {
               />
               Require Owner Approval Card before local unlock/autofill
             </label>
-            <button type="submit" disabled={saving} className="btn btn-primary btn-sm inline-flex items-center gap-1">
+            <button type="submit" disabled={saving} className="btn btn-primary btn-xs inline-flex items-center gap-1 active:scale-[0.97]">
               <Plus className="size-3.5" />
               Add to Local Vault
             </button>

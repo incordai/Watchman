@@ -89,19 +89,26 @@ function buildAskToDraftPrompt(card: ActivityCard): string {
   return `Draft a ${brand} reply to "${card.title}"${card.body ? ` (${card.body})` : ""}.`;
 }
 
-function ConnectorPill({ connector }: { connector: string }) {
+function ConnectorLogo({ connector }: { connector: string }) {
   const brandId = normalizeConnectorBrand(connector);
   const meta = CONNECTOR_BRAND_META[brandId];
   return (
     <span
-      data-connector-pill={brandId}
-      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-medium ${meta.badgeBgClass} ${meta.accentClass}`}
+      data-connector-logo={brandId}
+      title={meta.label}
+      aria-label={meta.label}
+      className={`inline-flex shrink-0 items-center ${meta.accentClass}`}
     >
-      <ConnectorBrandIcon brand={connector} className="size-3.5 shrink-0" />
-      <span>{meta.label}</span>
+      <ConnectorBrandIcon brand={connector} className="size-4 shrink-0" />
     </span>
   );
 }
+
+const CARD_SURFACE = "liquid-glass relative overflow-hidden rounded-md border border-stroke";
+const CARD_BODY = "flex flex-col gap-1.5 px-3.5 py-3";
+const CARD_FOOTER = "flex flex-wrap items-center gap-1.5 border-t border-stroke px-3.5 py-2";
+const PRIMARY_BTN = "btn btn-primary btn-xs active:scale-[0.97]";
+const SECONDARY_BTN = "btn btn-xs active:scale-[0.97]";
 
 function ReceiptCardRow({
   card,
@@ -121,62 +128,65 @@ function ReceiptCardRow({
   const canUndo = card.status === "scheduled_undo" && remaining > 0 && Boolean(card.action_id || card.id);
   const timeText = formatCardTimestamp(card);
 
-  const statusBadge =
+  const statusTone =
     card.status === "undone"
-      ? { label: "Undone", cls: "bg-content/10 text-content/65" }
+      ? { label: "Undone", cls: "text-content/50" }
       : canUndo
-        ? { label: `Sending in ${formatCountdown(remaining)}`, cls: "border border-amber-500/35 bg-amber-500/15 text-amber-600 dark:text-amber-400" }
-        : { label: "Sent", cls: "border border-emerald-500/35 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400" };
+        ? { label: `Sending in ${formatCountdown(remaining)}`, cls: "text-accent" }
+        : { label: "Sent", cls: "text-emerald-500 dark:text-emerald-400" };
 
   return (
     <article
       data-activity-card={card.id}
       data-activity-kind="receipt"
       data-activity-status={card.status}
-      className="rounded-lg border border-stroke bg-content/[0.03] px-3 py-2 text-[12px]"
+      className={CARD_SURFACE}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-          <ConnectorPill connector={card.connector} />
-          <span className="font-medium text-content truncate">{card.title}</span>
-        </div>
-        <div className="flex items-center gap-1.5 shrink-0">
+      <div className={CARD_BODY}>
+        <div className="flex items-center gap-2 text-[10.5px] font-semibold uppercase tracking-wide">
+          <ConnectorLogo connector={card.connector} />
           <span
             data-receipt-status={card.id}
-            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-medium ${statusBadge.cls}`}
+            className={`inline-flex items-center gap-1 tabular-nums ${statusTone.cls}`}
           >
             {canUndo ? <Clock className="h-3 w-3" aria-hidden="true" /> : null}
-            <span>{statusBadge.label}</span>
+            <span>{statusTone.label}</span>
           </span>
-          {timeText ? <span className="text-[10.5px] text-content/45">{timeText}</span> : null}
+          {timeText ? (
+            <span className="ml-auto font-normal normal-case tracking-normal text-content/40 tabular-nums">
+              {timeText}
+            </span>
+          ) : null}
         </div>
+
+        <h3 className="text-[13px] font-semibold leading-snug text-content">{card.title}</h3>
+
+        {card.body ? (
+          <p className="whitespace-pre-wrap text-[12px] leading-relaxed text-content/75 select-text">
+            {card.body}
+          </p>
+        ) : null}
+
+        {error ? (
+          <p data-card-error={card.id} className="text-[11px] text-red-400">
+            {error}
+          </p>
+        ) : null}
       </div>
 
-      {card.body ? (
-        <p className="mt-1.5 whitespace-pre-wrap rounded-md bg-content/[0.04] px-2.5 py-1.5 text-[11.5px] leading-snug text-content/85">
-          {card.body}
-        </p>
-      ) : null}
-
       {canUndo ? (
-        <div className="mt-2 flex items-center justify-end gap-2">
+        <div className={CARD_FOOTER}>
           <button
             type="button"
             data-card-undo={card.id}
             disabled={busy}
             onClick={() => onUndo(card)}
-            className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-700 hover:bg-amber-500/20 disabled:opacity-50 dark:text-amber-300"
+            className={`${SECONDARY_BTN} inline-flex items-center gap-1 tabular-nums`}
           >
             <Undo2 className="h-3 w-3" aria-hidden="true" />
             <span>{busy ? "Undoing…" : `Undo (${formatCountdown(remaining)})`}</span>
           </button>
         </div>
-      ) : null}
-
-      {error ? (
-        <p data-card-error={card.id} className="mt-1.5 text-[11px] text-red-500">
-          {error}
-        </p>
       ) : null}
     </article>
   );
@@ -203,78 +213,67 @@ function DraftApprovalCardRow({
   const isPending = card.status === "pending_approval";
   const timeText = formatCardTimestamp(card);
 
+  const statusLabel = isPending
+    ? "Your move"
+    : card.status === "rejected"
+      ? "Rejected"
+      : card.status === "sent"
+        ? "Sent"
+        : "Approved";
+
+  const statusTone = isPending
+    ? "text-accent"
+    : card.status === "rejected"
+      ? "text-content/50"
+      : "text-emerald-500 dark:text-emerald-400";
+
   return (
     <article
       data-activity-card={card.id}
       data-activity-kind="draft"
       data-activity-status={card.status}
-      className="rounded-lg border border-accent/35 bg-accent/[0.04] px-3 py-2 text-[12px]"
+      className={CARD_SURFACE}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-          <ConnectorPill connector={card.connector} />
-          <span className="font-medium text-content truncate">{card.title}</span>
-        </div>
-        <div className="flex items-center gap-1.5 shrink-0">
-          <span
-            data-draft-status={card.id}
-            className={`rounded-full px-2 py-0.5 text-[10.5px] font-medium ${
-              isPending
-                ? "border border-accent/40 bg-accent/15 text-accent"
-                : card.status === "rejected"
-                  ? "bg-content/10 text-content/60"
-                  : "border border-emerald-500/35 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
-            }`}
-          >
-            {isPending
-              ? "Pending approval"
-              : card.status === "rejected"
-                ? "Rejected"
-                : card.status === "sent"
-                  ? "Sent"
-                  : "Approved"}
+      <div className={CARD_BODY}>
+        <div className="flex items-center gap-2 text-[10.5px] font-semibold uppercase tracking-wide">
+          <ConnectorLogo connector={card.connector} />
+          <span className="text-content/55">Draft</span>
+          <span data-draft-status={card.id} className={statusTone}>
+            {statusLabel}
           </span>
-          {timeText ? <span className="text-[10.5px] text-content/45">{timeText}</span> : null}
+          {timeText ? (
+            <span className="ml-auto font-normal normal-case tracking-normal text-content/40 tabular-nums">
+              {timeText}
+            </span>
+          ) : null}
         </div>
+
+        <h3 className="text-[13px] font-semibold leading-snug text-content">{card.title}</h3>
+
+        {editing && isPending ? (
+          <textarea
+            data-card-edit-input={card.id}
+            aria-label={`Edit draft for ${card.title}`}
+            value={draftText}
+            onChange={(e) => setDraftText(e.target.value)}
+            rows={3}
+            className="w-full rounded-sm border border-content/15 bg-transparent px-2.5 py-1.5 text-[12px] leading-relaxed text-content outline-none focus:border-content/35"
+          />
+        ) : card.body ? (
+          <p className="whitespace-pre-wrap text-[12px] leading-relaxed text-content/75 select-text">
+            {draftText}
+          </p>
+        ) : null}
+
+        {error ? (
+          <p data-card-error={card.id} className="text-[11px] text-red-400">
+            {error}
+          </p>
+        ) : null}
       </div>
 
-      {editing && isPending ? (
-        <textarea
-          data-card-edit-input={card.id}
-          aria-label={`Edit draft for ${card.title}`}
-          value={draftText}
-          onChange={(e) => setDraftText(e.target.value)}
-          rows={3}
-          className="mt-1.5 w-full rounded-md border border-stroke bg-surface px-2.5 py-1.5 text-[12px] text-content focus:border-accent focus:outline-none"
-        />
-      ) : card.body ? (
-        <p className="mt-1.5 whitespace-pre-wrap rounded-md bg-content/[0.04] px-2.5 py-1.5 text-[11.5px] leading-snug text-content/85">
-          {draftText}
-        </p>
-      ) : null}
-
       {isPending ? (
-        <div className="mt-2 flex flex-wrap items-center justify-end gap-1.5">
-          <button
-            type="button"
-            data-card-edit-toggle={card.id}
-            disabled={busy}
-            onClick={() => setEditing((v) => !v)}
-            className="inline-flex items-center gap-1 rounded-md border border-stroke bg-content/5 px-2 py-1 text-[11px] font-medium text-content/75 hover:bg-content/10 hover:text-content disabled:opacity-50"
-          >
-            <PenLine className="h-3 w-3" aria-hidden="true" />
-            <span>{editing ? "Done editing" : "Edit"}</span>
-          </button>
-          <button
-            type="button"
-            data-card-reject={card.id}
-            disabled={busy}
-            onClick={() => onDecide(card, "reject")}
-            className="inline-flex items-center gap-1 rounded-md border border-stroke bg-content/5 px-2.5 py-1 text-[11px] font-medium text-content/75 hover:bg-content/10 hover:text-content disabled:opacity-50"
-          >
-            <X className="h-3 w-3" aria-hidden="true" />
-            <span>Reject</span>
-          </button>
+        <div className={CARD_FOOTER}>
           <button
             type="button"
             data-card-approve={card.id}
@@ -284,18 +283,32 @@ function DraftApprovalCardRow({
               const editedBody = trimmed !== card.body.trim() ? trimmed : undefined;
               onDecide(card, "approve", editedBody);
             }}
-            className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1 text-[11px] font-medium text-white hover:opacity-90 disabled:opacity-50"
+            className={`${PRIMARY_BTN} inline-flex items-center gap-1`}
           >
             <Check className="h-3 w-3" aria-hidden="true" />
             <span>{busy ? "Sending…" : "Approve & Send"}</span>
           </button>
+          <button
+            type="button"
+            data-card-edit-toggle={card.id}
+            disabled={busy}
+            onClick={() => setEditing((v) => !v)}
+            className={`${SECONDARY_BTN} inline-flex items-center gap-1`}
+          >
+            <PenLine className="h-3 w-3" aria-hidden="true" />
+            <span>{editing ? "Done" : "Edit"}</span>
+          </button>
+          <button
+            type="button"
+            data-card-reject={card.id}
+            disabled={busy}
+            onClick={() => onDecide(card, "reject")}
+            className={`${SECONDARY_BTN} inline-flex items-center gap-1`}
+          >
+            <X className="h-3 w-3" aria-hidden="true" />
+            <span>Reject</span>
+          </button>
         </div>
-      ) : null}
-
-      {error ? (
-        <p data-card-error={card.id} className="mt-1.5 text-[11px] text-red-500">
-          {error}
-        </p>
       ) : null}
     </article>
   );
@@ -319,40 +332,41 @@ function WatchTrendCalendarCardRow({
       data-activity-card={card.id}
       data-activity-kind={card.kind}
       data-activity-status={card.status}
-      className="rounded-lg border border-stroke bg-content/[0.03] px-3 py-2 text-[12px]"
+      className={CARD_SURFACE}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-          <ConnectorPill connector={card.connector} />
-          <span className="rounded bg-content/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-content/70">
-            {kindLabel}
-          </span>
-          <span className="font-medium text-content truncate">{card.title}</span>
-        </div>
-        <div className="flex items-center gap-1.5 shrink-0">
-          {timeText ? <span className="text-[10.5px] text-content/45">{timeText}</span> : null}
+      <div className={CARD_BODY}>
+        <div className="flex items-center gap-2 text-[10.5px] font-semibold uppercase tracking-wide">
+          <ConnectorLogo connector={card.connector} />
+          <span className="text-content/55">{kindLabel}</span>
+          {timeText ? (
+            <span className="ml-auto font-normal normal-case tracking-normal text-content/40 tabular-nums">
+              {timeText}
+            </span>
+          ) : null}
           <button
             type="button"
             data-card-dismiss={card.id}
             aria-label={`Dismiss ${card.title}`}
             onClick={() => onDismiss(card.id)}
-            className="rounded p-0.5 text-content/45 hover:bg-content/10 hover:text-content"
+            className={`${timeText ? "" : "ml-auto"} rounded-sm p-0.5 text-content/40 hover:bg-content/10 hover:text-content`}
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </div>
+
+        <h3 className="text-[13px] font-semibold leading-snug text-content">{card.title}</h3>
+
+        {card.body ? (
+          <p className="text-[12px] leading-relaxed text-content/75 select-text">{card.body}</p>
+        ) : null}
       </div>
 
-      {card.body ? (
-        <p className="mt-1 text-[11.5px] leading-snug text-content/75">{card.body}</p>
-      ) : null}
-
-      <div className="mt-2 flex flex-wrap items-center justify-end gap-1.5">
+      <div className={CARD_FOOTER}>
         <button
           type="button"
           data-card-ask-draft={card.id}
           onClick={() => onAskToDraft?.(buildAskToDraftPrompt(card))}
-          className="inline-flex items-center gap-1 rounded-md border border-accent/35 bg-accent/10 px-2.5 py-1 text-[11px] font-medium text-accent hover:bg-accent/20"
+          className={`${SECONDARY_BTN} inline-flex items-center gap-1`}
         >
           <Sparkles className="h-3 w-3" aria-hidden="true" />
           <span>Ask assistant to draft</span>
@@ -372,45 +386,46 @@ function EarnedAutonomyBanner({
   onDecide: (suggestion: EarnedAutonomySuggestion, accept: boolean) => void;
 }) {
   return (
-    <div
+    <article
       data-earned-autonomy={suggestion.id}
-      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent/30 bg-accent/[0.06] px-3 py-2 text-[12px]"
+      className={CARD_SURFACE}
       role="region"
       aria-label={`Earned autonomy suggestion for ${suggestion.contact_name}`}
     >
-      <div className="flex flex-wrap items-center gap-2 min-w-0">
-        <ConnectorPill connector={suggestion.connector} />
-        <div className="min-w-0">
-          <div className="font-medium text-content">
-            {suggestion.contact_name} — {suggestion.clean_approvals}/{suggestion.required_approvals} clean approvals
-          </div>
-          <div className="text-[11px] text-content/65">
-            {suggestion.reason || "Promote to auto-reply with an undo countdown window, or keep requiring draft approval."}
-          </div>
+      <div className={CARD_BODY}>
+        <div className="flex items-center gap-2 text-[10.5px] font-semibold uppercase tracking-wide">
+          <ConnectorLogo connector={suggestion.connector} />
+          <span className="text-accent">Auto-reply eligible</span>
         </div>
+        <h3 className="text-[13px] font-semibold leading-snug text-content">
+          {suggestion.contact_name} — {suggestion.clean_approvals}/{suggestion.required_approvals} clean approvals
+        </h3>
+        <p className="text-[12px] leading-relaxed text-content/70">
+          {suggestion.reason || "Promote to auto-reply with an undo countdown window, or keep requiring draft approval."}
+        </p>
       </div>
 
-      <div className="flex items-center gap-1.5 shrink-0">
-        <button
-          type="button"
-          data-autonomy-keep-draft={suggestion.id}
-          disabled={busy}
-          onClick={() => onDecide(suggestion, false)}
-          className="rounded-md border border-stroke bg-content/5 px-2 py-1 text-[11px] font-medium text-content/75 hover:bg-content/10 hover:text-content disabled:opacity-50"
-        >
-          Keep Draft
-        </button>
+      <div className={CARD_FOOTER}>
         <button
           type="button"
           data-autonomy-promote={suggestion.id}
           disabled={busy}
           onClick={() => onDecide(suggestion, true)}
-          className="rounded-md bg-accent px-2.5 py-1 text-[11px] font-medium text-white hover:opacity-90 disabled:opacity-50"
+          className={PRIMARY_BTN}
         >
           Promote to Auto-Reply
         </button>
+        <button
+          type="button"
+          data-autonomy-keep-draft={suggestion.id}
+          disabled={busy}
+          onClick={() => onDecide(suggestion, false)}
+          className={SECONDARY_BTN}
+        >
+          Keep Draft
+        </button>
       </div>
-    </div>
+    </article>
   );
 }
 
@@ -593,35 +608,34 @@ export function AssistantActivityCards({
     <section
       data-assistant-activity-cards
       aria-label="Daily assistant activity"
-      className="max-h-[44%] shrink-0 overflow-y-auto border-b border-stroke bg-content/[0.015] px-3 py-2"
+      className="max-h-[44%] shrink-0 overflow-y-auto border-b border-stroke/70 px-4 py-2.5"
     >
-      <div className="flex items-center justify-between gap-2">
-        <button
-          type="button"
-          data-activity-cards-toggle
-          aria-expanded={!collapsed}
-          onClick={() => setCollapsed((v) => !v)}
-          className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-content/75 hover:text-content"
-        >
-          <span>Activity · {date}</span>
-          <span className="rounded-full bg-content/10 px-1.5 py-0.5 text-[10px] font-semibold text-content/75">
-            {totalCount}
-          </span>
-          {pendingApprovalsCount > 0 ? (
-            <span className="rounded-full bg-accent/15 px-1.5 py-0.5 text-[10px] font-semibold text-accent">
-              {pendingApprovalsCount} pending
-            </span>
-          ) : null}
-          {collapsed ? (
-            <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-          ) : (
-            <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
-          )}
-        </button>
-      </div>
+      <div className="mx-auto w-full max-w-4xl">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            data-activity-cards-toggle
+            aria-expanded={!collapsed}
+            onClick={() => setCollapsed((v) => !v)}
+            className="inline-flex items-center gap-1.5 text-[11px] font-medium text-content/60 hover:text-content"
+          >
+            <span>Activity · {date}</span>
+            <span className="text-[10.5px] font-semibold text-content/45 tabular-nums">({totalCount})</span>
+            {pendingApprovalsCount > 0 ? (
+              <span className="text-[10.5px] font-semibold text-accent tabular-nums">
+                · {pendingApprovalsCount} pending
+              </span>
+            ) : null}
+            {collapsed ? (
+              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+          </button>
+        </div>
 
-      {!collapsed ? (
-        <div className="mt-2 flex flex-col gap-2">
+        {!collapsed ? (
+          <div className="mt-2 flex w-full max-w-[26rem] flex-col gap-2">
           {earnedAutonomy.map((suggestion) => (
             <EarnedAutonomyBanner
               key={suggestion.id}
@@ -666,8 +680,9 @@ export function AssistantActivityCards({
               />
             );
           })}
-        </div>
-      ) : null}
+          </div>
+        ) : null}
+      </div>
     </section>
   );
 }

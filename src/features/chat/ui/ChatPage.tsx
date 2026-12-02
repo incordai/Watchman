@@ -963,24 +963,24 @@ function ChatMainSection(props: {
         </>
       ) : null}
       {(ctl.activeChat?.messages.length ?? 0) > 0 ? (
-        <div className="flex shrink-0 items-center justify-end gap-2 border-b border-stroke/60 px-3 py-1">
+        <div className="flex shrink-0 items-center justify-end gap-2 border-b border-stroke/60 px-4 py-1">
           <button
             type="button"
             role="switch"
             aria-checked={ctl.showAiView}
             data-chat-ai-view-toggle
             onClick={() => ctl.setShowAiView((v) => !v)}
-            className="inline-flex items-center gap-2 rounded-full px-2 py-0.5 text-[11px] text-content/60 transition hover:bg-content/5 hover:text-content/85"
+            className="inline-flex items-center gap-2 rounded-sm px-2 py-0.5 text-[11px] text-content/60 transition hover:bg-content/5 hover:text-content/85 active:scale-[0.97]"
             title="Slide open to inspect exactly what the AI saw, what privacy tokens were shielded, and what thinking or tools were used"
           >
             <span>AI View &amp; Thinking</span>
             <span
-              className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
-                ctl.showAiView ? "bg-emerald-500/70" : "bg-content/20"
+              className={`relative inline-flex h-4 w-7 items-center rounded-sm transition-colors ${
+                ctl.showAiView ? "bg-emerald-500/75" : "bg-content/20"
               }`}
             >
               <span
-                className={`inline-block size-3 rounded-full bg-white shadow transition-transform ${
+                className={`inline-block size-3 rounded-[2px] bg-white shadow transition-transform ${
                   ctl.showAiView ? "translate-x-3.5" : "translate-x-0.5"
                 }`}
               />
