@@ -22,6 +22,7 @@ import {
 } from "../../../integrations/harness/core/availability";
 import { ProviderKeysSettings } from "../../providers/ui/ProviderKeysSettings";
 import { ApiFallbackSettings } from "../../providers/ui/ApiFallbackSettings";
+import { ApiKeyPoolCard } from "../../providers/ui/ApiKeyPoolCard";
 import { refreshHarnessCatalogs } from "../../../integrations/harness/core/registry";
 import {
   getModelSnapshot,
@@ -160,11 +161,14 @@ function providerPageTabs(
     {
       id: "keys",
       label: "API keys",
-      description: "API keys stored in the system credential store and fallback routing.",
-      settingIds: ["provider-keys", "api-fallback"],
+      description: "Multi-key Gemini, OpenAI/ChatGPT, and free API pools with serial 429 fallback, plus system credential keys.",
+      settingIds: ["api-key-pool", "provider-keys", "api-fallback"],
       content: (
         <>
-          <ProviderKeysSettings />
+          <ApiKeyPoolCard />
+          <div className="pt-6">
+            <ProviderKeysSettings />
+          </div>
           <div className="pt-6">
             <ApiFallbackSettings />
           </div>

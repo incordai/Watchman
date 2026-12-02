@@ -114,8 +114,8 @@ export function ProviderKeysSettings() {
 
   return (
     <Card
-      title="API keys"
-      description="For provider CLIs that call API models. Kept in your system's credential store and passed only to that CLI when Watchman starts it — never to Claude Code or Codex, where an API key would replace your subscription sign-in. Applies from the next session."
+      title="CLI Environment Keys (System Keychain)"
+      description="Optional single-variable environment keys kept in your OS credential store for CLI launchers (never injected into Claude Code or Codex, where an API key would override your subscription sign-in). For multi-key Gemini, OpenAI/ChatGPT, Free/Paid pools and serial 429 fallback across Incode, Inagent, Insi, and Chat, use the Global API Keys pool above."
     >
       {loaded === null ? (
         <Block>

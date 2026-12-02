@@ -323,6 +323,15 @@ export const ENGINE_API = {
      * `providers/incode/chat.rs`). Called by `harness/providers/api/apiText.ts` for the Chat page.
      */
     apiChat: "/v1/memory/agents/incode/chat",
+    /** Multi-key API pool (Gemini, OpenAI/ChatGPT, OpenRouter, Anthropic, Z.ai) with Free/Paid RPM & RPD tracking and serial fallback. */
+    apiPool: "/v1/memory/agents/api-pool",
+    apiPoolConfig: "/v1/memory/agents/api-pool/config",
+    apiPoolKeys: "/v1/memory/agents/api-pool/keys",
+    apiPoolKey: (id: string) => `/v1/memory/agents/api-pool/keys/${enc(id)}`,
+    apiPoolKeyReset: (id: string) => `/v1/memory/agents/api-pool/keys/${enc(id)}/reset`,
+    apiPoolChat: "/v1/memory/agents/api-pool/chat",
+    apiPoolTranslate: "/v1/memory/agents/api-pool/translate",
+    apiPoolGeminiLiveSession: "/v1/memory/agents/api-pool/gemini-live/session",
     audit: "/v1/memory/settings/audit",
     /** POST {folder}: run Insi on one project now (engine `guard/insi_runner.rs`). */
     insiRun: "/v1/memory/insi/run",

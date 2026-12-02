@@ -253,9 +253,9 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     group: "agents",
     label: "Providers",
     description:
-      "Provider accounts, agent CLIs Watchman can drive, and the model new sessions start with.",
+      "Provider accounts, agent CLIs Watchman can drive, multi-key Gemini/OpenAI/free API pools with serial fallback, and the model new sessions start with.",
     keywords:
-      "account sign in login model harness claude codex gemini cli default hooks",
+      "account sign in login model harness claude codex gemini openai chatgpt api key pool free paid rpm rpd daily limit 429 serial fallback openrouter anthropic zai cli default hooks",
     // Accounts, keys and CLI paths belong to the computer the agents run on:
     // provider_key_set, provider_account_* and the CLI paths are not carried
     // (the bridge reads the desktop's paths so a phone never steers them).
