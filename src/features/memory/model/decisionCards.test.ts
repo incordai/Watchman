@@ -76,6 +76,12 @@ describe("whose move it is", () => {
     }
   });
 
+  it("lets Level 3 Proxy handle commit-integration autonomously until it escalates", () => {
+    expect(cardMove({ source: "commit-integration", proxyReviewed: false, round: 0 }, true, 3)).toBe("proxy");
+    expect(cardMove({ source: "commit-integration", proxyReviewed: true, round: 0 }, true, 3)).toBe("owner");
+    expect(cardMove({ source: "commit-integration", proxyReviewed: false, round: 0 }, true, 2)).toBe("owner");
+  });
+
   it("names the proxy and agent exchange with its round", () => {
     expect(moveLabel({ source: "continuation", proxyReviewed: true, round: 2 }, true)).toBe("Proxy ↔ agent · 2/4");
   });

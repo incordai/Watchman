@@ -58,17 +58,43 @@ const plainLine = (line: string) => line.trim().replace(/[*`_]/g, "").replace(/^
  */
 export function withoutReplyTopic(reply: string, streaming = false): string {
   const lines = reply.split(/\r?\n/);
-  let read = 0;
-  for (let i = 0; i < lines.length && read < REPLY_TOPIC_LINES; i += 1) {
-    if (!lines[i]!.trim()) continue;
-    read += 1;
-    const plain = plainLine(lines[i]!);
+  const out: string[] = [];
+  let inFence = false;
+  let nonBlankSeen = 0;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    const trimmed = line.trim();
+    if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
+      inFence = !inFence;
+      out.push(line);
+      continue;
+    }
+    if (inFence) {
+      out.push(line);
+      continue;
+    }
+    if (!trimmed) {
+      out.push(line);
+      continue;
+    }
+    nonBlankSeen += 1;
+    const plain = plainLine(line);
     const last = i === lines.length - 1;
-    // Still arriving: "To", "Topic", "Topic:" as the reply's last line so far.
-    if (streaming && last && read === 1 && plain.length > 0 && "topic:".startsWith(plain.toLowerCase())) return "";
-    if (!/^topic\s*:/i.test(plain)) continue;
-    const after = i + 1 < lines.length && !lines[i + 1]!.trim() ? i + 2 : i + 1;
-    return [...lines.slice(0, i), ...lines.slice(after)].join("\n");
+    // Still arriving: "To", "Topic", "Topic:" as the reply's first line so far.
+    if (streaming && last && nonBlankSeen === 1 && plain.length > 0 && "topic:".startsWith(plain.toLowerCase())) {
+      return "";
+    }
+    // Hide standalone `Topic: <name>` metadata lines anywhere in the UI (kept in raw storage for background memory).
+    if (/^topic\s*:\s*\S/i.test(plain) || (nonBlankSeen <= REPLY_TOPIC_LINES && /^topic\s*:/i.test(plain))) {
+      // Also drop one immediately following blank line so removing Topic: leaves no awkward gap.
+      if (i + 1 < lines.length && !lines[i + 1]!.trim()) {
+        i += 1;
+      }
+      continue;
+    }
+    out.push(line);
   }
-  return reply;
+
+  return out.join("\n").replace(/^\n+/, "");
 }

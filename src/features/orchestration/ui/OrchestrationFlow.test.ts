@@ -891,10 +891,11 @@ describe("orchestration composer and card", () => {
       );
     }
     await act(async () => root.render(createElement(LeadPane)));
-    // Agents live on the sidebar card now; nothing narrows the lead's pane.
+    // SPEC CHANGED 2026-12-03 (the owner: active working sub-agents render inline inside the lead's
+    // transcript with no separate box/sidebar rail narrowing the pane; stopped/queued ones stay hidden).
     expect(container.querySelector("[data-orchestration-agents]")).toBeNull();
     expect(container.textContent).toContain("I am coordinating the work.");
-    expect(container.textContent).not.toContain("UI worker");
+    expect(container.textContent).toContain("UI worker");
     expect(open).not.toHaveBeenCalled();
     const composer = container.querySelector("textarea")!;
     await input(composer, "Ask the UI worker to check keyboard navigation.");

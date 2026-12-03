@@ -225,6 +225,8 @@ type Props = {
   ) => void;
   /** Session-level output shown after the latest reply and before its action row. */
   latestTurnAccessory?: ReactNode;
+  /** Inline content rendered inside the same transcript scroll stream (e.g. active subagents or Chat activity cards). */
+  inlineFooter?: ReactNode;
   /** False while another tab is in front; local transcript state is retained. */
   visible?: boolean;
   /** Kept mounted after its pane closed. Showing it again counts as a new visit. */
@@ -263,6 +265,7 @@ function AgentTranscriptComponent({
   onRevealReady,
   onNavigateReady,
   latestTurnAccessory,
+  inlineFooter,
 
   visible = true,
   parked = false,
@@ -1110,6 +1113,11 @@ function AgentTranscriptComponent({
             </div>
           );
         })}
+        {inlineFooter ? (
+          <div className="flow-root pb-2">
+            {inlineFooter}
+          </div>
+        ) : null}
       </div>
       {onAddToChat || onSaveSelectionNote ? (
         <TranscriptSelectionMenu
@@ -3364,7 +3372,7 @@ function ActivityNoteRow({
       </button>
       {open ? (
         <div className="min-w-0 pb-2">
-          <AgentMarkdown text={block.text} cwd={cwd} onOpenFile={onOpenFile} />
+          <AgentMarkdown text={withoutReplyTopic(block.text)} cwd={cwd} onOpenFile={onOpenFile} />
         </div>
       ) : null}
     </div>

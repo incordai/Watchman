@@ -43,8 +43,11 @@ const PROVIDER_LABELS: Record<ApiPoolProviderId, string> = {
   gemini: "Google Gemini API",
   openai: "OpenAI / ChatGPT API",
   openrouter: "OpenRouter",
-  anthropic: "Anthropic",
+  anthropic: "Anthropic (Claude)",
   zai: "Z.ai",
+  fal: "Fal.ai (LLM · Image · Video · Audio)",
+  runware: "Runware (LLM · Image · Video · Audio)",
+  atlascloud: "Atlas Cloud (LLM · Image · Video · Audio)",
 };
 
 const PROVIDER_KEY_HINTS: Record<ApiPoolProviderId, string> = {
@@ -53,6 +56,9 @@ const PROVIDER_KEY_HINTS: Record<ApiPoolProviderId, string> = {
   openrouter: "sk-or-v1-…",
   anthropic: "sk-ant-…",
   zai: "Z.ai API key",
+  fal: "fal_… (Fal.ai API key)",
+  runware: "Runware API key",
+  atlascloud: "Atlas Cloud API key",
 };
 
 function formatContext(tokens: number): string {
@@ -234,6 +240,9 @@ export function ApiKeyPoolCard() {
       { id: "openrouter" as const, name: PROVIDER_LABELS.openrouter },
       { id: "anthropic" as const, name: PROVIDER_LABELS.anthropic },
       { id: "zai" as const, name: PROVIDER_LABELS.zai },
+      { id: "fal" as const, name: PROVIDER_LABELS.fal },
+      { id: "runware" as const, name: PROVIDER_LABELS.runware },
+      { id: "atlascloud" as const, name: PROVIDER_LABELS.atlascloud },
     ];
     return list.map((p) => ({ value: p.id, label: p.name }));
   }, [pool]);
@@ -430,7 +439,7 @@ export function ApiKeyPoolCard() {
             </div>
           ) : pool.keys.length === 0 ? (
             <div className="rounded-md border border-content/10 px-3 py-2.5 text-xs text-content/55">
-              No pooled keys yet. Add one or more Gemini, OpenAI (ChatGPT), OpenRouter, Anthropic, or Z.ai keys above to enable automatic serial fallback and rate-limit protection.
+              No pooled keys yet. Add one or more Gemini, OpenAI (ChatGPT), OpenRouter, Anthropic (Claude), Z.ai, Fal.ai, Runware, or Atlas Cloud keys above to enable automatic serial fallback and rate-limit protection across LLM, Image, Video, and Audio.
             </div>
           ) : (
             <div className="space-y-1.5">
@@ -570,6 +579,9 @@ export function ApiKeyPoolCard() {
                 { id: "openrouter", label: "OpenRouter" },
                 { id: "anthropic", label: "Anthropic" },
                 { id: "zai", label: "Z.ai" },
+                { id: "fal", label: "Fal.ai" },
+                { id: "runware", label: "Runware" },
+                { id: "atlascloud", label: "Atlas Cloud" },
               ].map((tab) => (
                 <button
                   key={tab.id}

@@ -11,8 +11,6 @@ import {
 } from "../../../shared/ui/ConnectorBrandIcon";
 import {
   Check,
-  ChevronDown,
-  ChevronUp,
   Clock,
   PenLine,
   Sparkles,
@@ -440,7 +438,6 @@ export function AssistantActivityCards({
   const [dismissedIds, setDismissedIds] = useState<string[]>([]);
   const [busyIds, setBusyIds] = useState<Record<string, boolean>>({});
   const [cardErrors, setCardErrors] = useState<Record<string, string>>({});
-  const [collapsed, setCollapsed] = useState(true);
   const [nowSec, setNowSec] = useState<number>(() => nowUnix());
 
   const loadFeed = useCallback(
@@ -490,11 +487,6 @@ export function AssistantActivityCards({
     }, 1000);
     return () => window.clearInterval(timer);
   }, [hasActiveCountdown, nowUnix]);
-
-  const pendingApprovalsCount = useMemo(
-    () => visibleCards.filter((c) => c.kind === "draft" && c.status === "pending_approval").length,
-    [visibleCards],
-  );
 
   const handleDecideApproval = useCallback(
     async (card: ActivityCard, decision: "approve" | "reject", editedBody?: string) => {
@@ -605,88 +597,55 @@ export function AssistantActivityCards({
   if (totalCount === 0) return null;
 
   return (
-    <section
+    <div
       data-assistant-activity-cards
-      aria-label="Daily assistant activity"
-      className={
-        collapsed
-          ? "shrink-0 border-b border-stroke/70 px-4 py-1.5"
-          : "max-h-[36%] shrink-0 overflow-y-auto border-b border-stroke/70 px-4 py-2.5"
-      }
+      aria-label={`Activity for ${date}`}
+      className="flex w-full flex-col gap-2 px-4 py-2"
     >
-      <div className="mx-auto w-full max-w-4xl">
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            data-activity-cards-toggle
-            aria-expanded={!collapsed}
-            onClick={() => setCollapsed((v) => !v)}
-            className="inline-flex items-center gap-1.5 text-[11px] font-medium text-content/60 hover:text-content"
-          >
-            <span>Activity · {date}</span>
-            <span className="text-[10.5px] font-semibold text-content/45 tabular-nums">({totalCount})</span>
-            {pendingApprovalsCount > 0 ? (
-              <span className="text-[10.5px] font-semibold text-accent tabular-nums">
-                · {pendingApprovalsCount} pending
-              </span>
-            ) : null}
-            {collapsed ? (
-              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-            ) : (
-              <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
-          </button>
-        </div>
+      {earnedAutonomy.map((suggestion) => (
+        <EarnedAutonomyBanner
+          key={suggestion.id}
+          suggestion={suggestion}
+          busy={Boolean(busyIds[suggestion.id])}
+          onDecide={(s, accept) => void handlePromoteAutonomy(s, accept)}
+        />
+      ))}
 
-        {!collapsed ? (
-          <div className="mt-2 grid w-full grid-cols-1 gap-2 md:grid-cols-2">
-          {earnedAutonomy.map((suggestion) => (
-            <EarnedAutonomyBanner
-              key={suggestion.id}
-              suggestion={suggestion}
-              busy={Boolean(busyIds[suggestion.id])}
-              onDecide={(s, accept) => void handlePromoteAutonomy(s, accept)}
+      {visibleCards.map((card) => {
+        if (card.kind === "receipt") {
+          return (
+            <ReceiptCardRow
+              key={card.id}
+              card={card}
+              nowSec={nowSec}
+              busy={Boolean(busyIds[card.id])}
+              error={cardErrors[card.id]}
+              onUndo={(c) => void handleUndoAction(c)}
             />
-          ))}
-
-          {visibleCards.map((card) => {
-            if (card.kind === "receipt") {
-              return (
-                <ReceiptCardRow
-                  key={card.id}
-                  card={card}
-                  nowSec={nowSec}
-                  busy={Boolean(busyIds[card.id])}
-                  error={cardErrors[card.id]}
-                  onUndo={(c) => void handleUndoAction(c)}
-                />
-              );
-            }
-            if (card.kind === "draft") {
-              return (
-                <DraftApprovalCardRow
-                  key={card.id}
-                  card={card}
-                  busy={Boolean(busyIds[card.id])}
-                  error={cardErrors[card.id]}
-                  onDecide={(c, decision, editedBody) =>
-                    void handleDecideApproval(c, decision, editedBody)
-                  }
-                />
-              );
-            }
-            return (
-              <WatchTrendCalendarCardRow
-                key={card.id}
-                card={card}
-                onAskToDraft={onAskToDraft}
-                onDismiss={handleDismissCard}
-              />
-            );
-          })}
-          </div>
-        ) : null}
-      </div>
-    </section>
+          );
+        }
+        if (card.kind === "draft") {
+          return (
+            <DraftApprovalCardRow
+              key={card.id}
+              card={card}
+              busy={Boolean(busyIds[card.id])}
+              error={cardErrors[card.id]}
+              onDecide={(c, decision, editedBody) =>
+                void handleDecideApproval(c, decision, editedBody)
+              }
+            />
+          );
+        }
+        return (
+          <WatchTrendCalendarCardRow
+            key={card.id}
+            card={card}
+            onAskToDraft={onAskToDraft}
+            onDismiss={handleDismissCard}
+          />
+        );
+      })}
+    </div>
   );
 }

@@ -6,7 +6,15 @@
 import { ENGINE_API } from "../../../config/engineApi";
 import { fetchEngine } from "../../memory/model/memoryEngine";
 
-export type ApiPoolProviderId = "gemini" | "openai" | "openrouter" | "anthropic" | "zai";
+export type ApiPoolProviderId =
+  | "gemini"
+  | "openai"
+  | "openrouter"
+  | "anthropic"
+  | "zai"
+  | "fal"
+  | "runware"
+  | "atlascloud";
 
 export type ApiKeyTier = "free" | "paid";
 

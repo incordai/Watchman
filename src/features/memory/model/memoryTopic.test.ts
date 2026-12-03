@@ -56,10 +56,10 @@ describe("a reply as the owner sees it", () => {
     }
   });
 
-  it("leaves a reply with no Topic line, or one past its first lines, as it is", () => {
+  it("hides standalone Topic metadata lines anywhere outside code fences while keeping normal prose untouched", () => {
     expect(withoutReplyTopic("Done.\n\nAll tests pass.")).toBe("Done.\n\nAll tests pass.");
-    const late = "One.\nTwo.\nThree.\nTopic: late";
-    expect(withoutReplyTopic(late)).toBe(late);
+    expect(withoutReplyTopic("One.\nTwo.\nThree.\nTopic: late")).toBe("One.\nTwo.\nThree.");
+    expect(withoutReplyTopic("```\nTopic: inside code\n```")).toBe("```\nTopic: inside code\n```");
     expect(withoutReplyTopic("The topical cream helps.")).toBe("The topical cream helps.");
   });
 

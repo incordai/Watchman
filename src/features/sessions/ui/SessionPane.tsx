@@ -562,7 +562,6 @@ export const SessionPane = memo(function SessionPane({
   const composer = (
     <>
     {!session.orchestrationLeadId ? <LeadRunNotice leadId={session.id} checkoutCwd={workCwd} /> : null}
-    {!session.orchestrationLeadId ? <LiveWorkersTerminalPanel leadId={session.id} /> : null}
     <CacheNotice session={session} onCompact={() => onCompactContext(session.id, { away: true })} />
     {!session.inboxAsk && !session.orchestrationLeadId ? <RoadmapProgress cwd={workCwd} busy={session.busy === true} /> : null}
     <Composer
@@ -963,6 +962,11 @@ export const SessionPane = memo(function SessionPane({
                         onOpenDiff={onOpenDiff}
                       />
                     )
+                  }
+                  inlineFooter={
+                    !session.orchestrationLeadId ? (
+                      <LiveWorkersTerminalPanel leadId={session.id} />
+                    ) : undefined
                   }
                 />
               </PooledTranscript>

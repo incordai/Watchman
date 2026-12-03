@@ -35,6 +35,7 @@ export function OrchestrationSidebarAgents({
   );
   const [error, setError] = useState<string>();
   const [pending, setPending] = useState(false);
+  const [showInactive, setShowInactive] = useState(false);
   // Rows expand independently, so several agents can be watched side by side.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -79,6 +80,15 @@ export function OrchestrationSidebarAgents({
   const done = summary.tasks.filter(
     (task) => task.status === "completed",
   ).length;
+  const activeTasks = summary.tasks.filter(
+    (task) => task.status === "running" || !!task.needsInput,
+  );
+  // While a run is live with active workers, show ONLY working agents by default (hide cancelled/stopped/queued/done behind a toggle).
+  const filterToWorking = summary.live && activeTasks.length > 0 && !showInactive;
+  const visibleTasks = filterToWorking
+    ? activeTasks
+    : summary.tasks.filter((task) => showInactive || task.status !== "cancelled");
+  const hiddenCount = summary.tasks.length - visibleTasks.length;
   const action =
     "rounded px-1.5 py-0.5 text-[11px] text-content/55 hover:bg-content/10 hover:text-content disabled:opacity-35";
   // Sits inside an already-lit row, so it needs its own surface to read as a
@@ -89,11 +99,35 @@ export function OrchestrationSidebarAgents({
     <div className="relative mt-1.5">
       <div className="mb-0.5 px-0.5 flex items-center justify-between text-[11px] text-content/45">
         <span>
-          {summary.tasks.length}{" "}
-          {summary.tasks.length === 1 ? "agent" : "agents"}
+          {summary.live && activeTasks.length > 0
+            ? `${activeTasks.length} working`
+            : `${visibleTasks.length} ${visibleTasks.length === 1 ? "agent" : "agents"}`}
         </span>
-        <span className="tabular-nums">
-          {done}/{summary.tasks.length} done
+        <span className="flex items-center gap-2 tabular-nums">
+          <span>{done}/{summary.tasks.length} done</span>
+          {hiddenCount > 0 ? (
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                setShowInactive(true);
+              }}
+              className="text-[10.5px] text-content/45 underline-offset-2 hover:text-content hover:underline"
+            >
+              +{hiddenCount} more
+            </button>
+          ) : showInactive && summary.live && activeTasks.length > 0 ? (
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                setShowInactive(false);
+              }}
+              className="text-[10.5px] text-content/45 underline-offset-2 hover:text-content hover:underline"
+            >
+              Working only
+            </button>
+          ) : null}
         </span>
       </div>
       {/*
@@ -110,7 +144,7 @@ export function OrchestrationSidebarAgents({
         onPointerDown={(event) => event.stopPropagation()}
         onClick={(event) => event.stopPropagation()}
       >
-        {summary.tasks.map((task) => {
+        {visibleTasks.map((task) => {
           // Something waiting on an answer opens itself; it cannot be missed.
           const open = expanded.has(task.sessionId) || !!task.needsInput;
           const live = run?.tasks.find(

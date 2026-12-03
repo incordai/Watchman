@@ -361,6 +361,15 @@ export function proxyWatches(config: Pick<ProxyConfig, "briefs">, project: strin
   return briefOn(config.briefs.find((b) => sameProject(b.project, project)));
 }
 
+/** The project's effective Proxy authority level (0..=3), or 0 when not covered / paused. */
+export function proxyAuthorityFor(config: Pick<ProxyConfig, "briefs">, project: string): AuthorityLevel {
+  if (!project.trim()) return 0;
+  const brief = config.briefs.find((b) => sameProject(b.project, project));
+  if (!brief) return 0;
+  const decision = briefDecision(brief);
+  return authorityFromDecision(decision.mode, decision.autoMaxSeverity, brief.paused);
+}
+
 /**
  * Whether a project's brief has its idle watch on (`watchAgent`), named by its
  * engine project id or its folder (`agentWatch.ts`, wired in `App.tsx`).

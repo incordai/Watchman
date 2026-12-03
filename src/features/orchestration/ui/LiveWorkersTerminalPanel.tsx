@@ -4,65 +4,56 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useContext, useMemo, useState, useSyncExternalStore } from "react";
-import { Check, ChevronDown, ChevronRight, CircleAlert } from "../../../shared/ui/icons";
+import { ChevronRight } from "../../../shared/ui/icons";
+import { Shimmer } from "../../../shared/ui/Shimmer";
+import { withoutReplyTopic } from "../../memory/model/memoryTopic";
+import { ProjectMascot } from "../../projects/ui/ProjectMascot";
 import { findModel } from "../../sessions/model/models";
+import { proseSummary, toolCallLabel } from "../../sessions/model/transcriptActivity";
 import type { Block, Session } from "../../sessions/model/session";
-import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
-import { TerminalSpinner } from "../../sessions/ui/TerminalSpinner";
 import { orchestrator } from "../model/orchestrator";
-import { laneOf, LANE_LABEL } from "../model/workerLanes";
+import { laneOf } from "../model/workerLanes";
 import { OrchestrationWorkers } from "./OrchestrationActions";
 
-type FeedLine = {
+type ReadableStep = {
   id: string;
-  kind: "tool" | "assistant" | "status";
   label: string;
-  detail?: string;
-  running?: boolean;
+  running: boolean;
 };
 
-function recentWorkerLines(worker: Session | undefined, limit = 8): FeedLine[] {
+/**
+ * Extract only clean, human-readable progress lines for an actively working sub-agent:
+ * never dumps raw code blocks, raw thinking, task IDs, or background `Topic:` metadata.
+ */
+function readableWorkerSteps(worker: Session | undefined, limit = 5): ReadableStep[] {
   if (!worker) return [];
-  const lines: FeedLine[] = [];
+  const steps: ReadableStep[] = [];
   for (const block of worker.blocks as readonly Block[]) {
+    if (block.role === "reasoning" || block.role === "user" || block.role === "system") continue;
     if (block.role === "tool" && block.tool) {
-      const title = block.tool.title?.trim() || block.tool.kind || "tool";
       const status = (block.tool.status ?? "").toLowerCase();
       const running = status === "" || status === "running" || status === "in_progress" || status === "pending";
-      const detail = block.tool.detail?.trim() || block.text?.trim() || undefined;
-      lines.push({
-        id: block.id,
-        kind: "tool",
-        label: title,
-        detail: detail ? detail.split("\n")[0]?.slice(0, 140) : undefined,
-        running,
-      });
+      const label = toolCallLabel(block, worker.cwd).trim();
+      if (!label || label.toLowerCase() === "working") continue;
+      steps.push({ id: block.id, label, running });
     } else if (block.role === "assistant" && block.text.trim()) {
-      const firstLine = block.text
-        .trim()
-        .split("\n")
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .slice(-2)
-        .join(" · ")
-        .slice(0, 180);
-      if (firstLine) {
-        lines.push({
+      const summary = proseSummary(withoutReplyTopic(block.text, block.streaming === true));
+      if (summary) {
+        steps.push({
           id: block.id,
-          kind: "assistant",
-          label: firstLine,
+          label: summary.length > 140 ? `${summary.slice(0, 139).trimEnd()}…` : summary,
           running: block.streaming === true,
         });
       }
     }
   }
-  return lines.slice(-limit);
+  return steps.slice(-limit);
 }
 
 /**
- * Live inline sub-agent activity feed inside the lead's main terminal (`SessionPane.tsx`).
- * Streams every active worker's live tool calls and output directly in the main pane so
- * running sub-agents are never hidden in the sidebar while the lead terminal looks idle.
+ * Inline active sub-agents inside the session transcript itself (matching Claude's
+ * inline `SubagentRow` + hopping `ProjectMascot` UI — no separate box, no slider,
+ * and ONLY showing actively working agents, never stopped/cancelled/queued ones).
  */
 export function LiveWorkersTerminalPanel({ leadId }: { leadId: string }) {
   const runs = useSyncExternalStore(
@@ -71,11 +62,12 @@ export function LiveWorkersTerminalPanel({ leadId }: { leadId: string }) {
     orchestrator.snapshot,
   );
   const workers = useContext(OrchestrationWorkers);
-  const [collapsedPanel, setCollapsedPanel] = useState(false);
-  const [toggledWorkers, setToggledWorkers] = useState<Record<string, boolean>>({});
+  const [expandedWorkers, setExpandedWorkers] = useState<Record<string, boolean>>({});
 
   const run = useMemo(
-    () => runs.find((entry) => entry.leadId === leadId),
+    () =>
+      runs.find((entry) => entry.leadId === leadId && entry.status === "active") ??
+      runs.find((entry) => entry.leadId === leadId),
     [runs, leadId],
   );
 
@@ -89,148 +81,92 @@ export function LiveWorkersTerminalPanel({ leadId }: { leadId: string }) {
 
   if (!run || run.tasks.length === 0) return null;
 
-  const runningCount = run.tasks.filter(
-    (t) => t.status === "running" || t.status === "cancelling",
-  ).length;
-  const doneCount = run.tasks.filter((t) => t.status === "completed").length;
-
-  // Hide automatically once every task settled and the run is finished, unless the user left one expanded.
-  const runActive =
-    run.status === "active" ||
-    run.status === "paused" ||
-    runningCount > 0;
-  if (!runActive && Object.values(toggledWorkers).every((v) => !v)) {
-    return null;
-  }
+  // Show ONLY actively working sub-agents — never stopped, cancelled, queued, or completed ones.
+  const activeTasks = run.tasks.filter((t) => t.status === "running");
+  if (activeTasks.length === 0) return null;
 
   return (
     <div
       data-live-workers-terminal={leadId}
-      className="liquid-glass mb-2 rounded-md border border-content/12 text-[12px] text-content"
+      className="flex min-w-0 flex-col px-4 py-1"
     >
-      <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-content/10">
-        <button
-          type="button"
-          onClick={() => setCollapsedPanel((v) => !v)}
-          className="flex min-w-0 items-center gap-1.5 text-left text-[11px] font-medium text-content/85 hover:text-content"
-        >
-          {collapsedPanel ? (
-            <ChevronRight className="size-3.5 text-content/50" />
-          ) : (
-            <ChevronDown className="size-3.5 text-content/50" />
-          )}
-          {runningCount > 0 ? (
-            <TerminalSpinner className="inline-block w-3 text-center text-[11px] text-accent" />
-          ) : null}
-          <span>
-            Sub-agents live in terminal ({runningCount} working · {doneCount}/{run.tasks.length} done)
-          </span>
-        </button>
-        <span className="text-[10px] text-content/45">Recorded to memory</span>
-      </div>
+      {activeTasks.map((task) => {
+        const workerSession = sessionMap.get(task.sessionId);
+        const lane = laneOf({ status: task.status }, workerSession);
+        const steps = readableWorkerSteps(workerSession);
+        const latestStep = steps[steps.length - 1]?.label || lane.lastStep || "Working";
+        const modelName = findModel(task.model)?.name ?? task.model;
+        const open = Boolean(expandedWorkers[task.sessionId]);
 
-      {!collapsedPanel && (
-        <div className="divide-y divide-content/10 max-h-64 overflow-y-auto">
-          {run.tasks.map((task) => {
-            const workerSession = sessionMap.get(task.sessionId);
-            const lane = laneOf({ status: task.status }, workerSession);
-            const isWorking = task.status === "running" || task.status === "cancelling";
-            const isOpen = toggledWorkers[task.sessionId] ?? isWorking;
-            const lines = recentWorkerLines(workerSession);
-            const modelName = findModel(task.model)?.name ?? task.model;
-            const statusTone =
-              task.status === "failed" || task.status === "blocked" || task.status === "interrupted"
-                ? "text-amber-400"
-                : isWorking
-                  ? "text-accent"
-                  : task.status === "completed"
-                    ? "text-emerald-400"
-                    : "text-content/45";
+        return (
+          <div key={task.sessionId} className="flex min-w-0 flex-col">
+            <div className="group -mx-1.5 flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 transition-colors duration-200 hover:bg-content/8">
+              <button
+                type="button"
+                aria-expanded={open}
+                aria-label={open ? `Hide ${task.title}'s work` : `Show ${task.title}'s work`}
+                onClick={() =>
+                  setExpandedWorkers((prev) => ({
+                    ...prev,
+                    [task.sessionId]: !open,
+                  }))
+                }
+                className="flex min-w-0 flex-1 items-center gap-2 text-left"
+              >
+                <ProjectMascot
+                  project={task.title}
+                  active
+                  className="size-3.5 shrink-0 text-content/75"
+                />
+                <span className="flex min-w-0 flex-1 items-baseline gap-2">
+                  <Shimmer className="min-w-0 flex-1 truncate font-sans text-sm" duration={1.6}>
+                    {task.title}
+                  </Shimmer>
+                  <span className="hidden sm:flex min-w-0 max-w-[55%] shrink-0 items-baseline gap-2 font-sans text-[12px] text-content/40">
+                    {modelName ? <span className="truncate">{modelName}</span> : null}
+                    <span className="truncate">{latestStep}</span>
+                  </span>
+                </span>
+                <ChevronRight
+                  className={`size-3.5 shrink-0 text-content/35 transition-transform duration-200 group-hover:text-content/60 ${
+                    open ? "rotate-90" : ""
+                  }`}
+                  strokeWidth={1.75}
+                />
+              </button>
+              {workers.openDetails ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    workers.openDetails?.({
+                      sessionId: task.sessionId,
+                      leadId,
+                      title: task.title,
+                      harness: task.harness,
+                    })
+                  }
+                  className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-content/50 transition hover:bg-content/10 hover:text-content"
+                >
+                  Open
+                </button>
+              ) : null}
+            </div>
 
-            return (
-              <div key={task.sessionId} className="px-3 py-2">
-                <div className="flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setToggledWorkers((prev) => ({
-                        ...prev,
-                        [task.sessionId]: !isOpen,
-                      }))
-                    }
-                    className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+            {open && steps.length > 0 ? (
+              <div className="ml-5 flex min-w-0 flex-col gap-0.5 border-l border-content/10 pl-3 pb-1.5 pt-0.5">
+                {steps.map((step) => (
+                  <div
+                    key={step.id}
+                    className="truncate font-sans text-[12.5px] leading-snug text-content/60"
                   >
-                    <HarnessIcon harness={task.harness} className="size-3.5 shrink-0 opacity-80" />
-                    <span className="truncate text-[12px] font-medium text-content">
-                      {task.title}
-                    </span>
-                    <span className="hidden sm:inline truncate text-[10px] text-content/45">
-                      · {modelName}
-                    </span>
-                  </button>
-
-                  <div className="flex shrink-0 items-center gap-2">
-                    <span className={`inline-flex items-center gap-1 text-[10px] font-medium ${statusTone}`}>
-                      {task.status === "failed" || task.status === "blocked" || task.status === "interrupted" ? (
-                        <CircleAlert className="size-3" />
-                      ) : isWorking ? (
-                        <TerminalSpinner className="inline-block w-3 text-center text-[10px] text-accent" />
-                      ) : task.status === "completed" ? (
-                        <Check className="size-3" />
-                      ) : null}
-                      <span>{LANE_LABEL[lane.state]}</span>
-                    </span>
-                    {workers.openDetails && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          workers.openDetails?.({
-                            sessionId: task.sessionId,
-                            leadId,
-                            title: task.title,
-                            harness: task.harness,
-                          })
-                        }
-                        className="btn btn-xs"
-                      >
-                        Open tab
-                      </button>
-                    )}
+                    {step.label}
                   </div>
-                </div>
-
-                {isOpen && (
-                  <div className="mt-1.5 rounded-sm border border-content/10 bg-surface/70 px-2.5 py-1.5 font-mono text-[11px] leading-relaxed">
-                    {task.error ? (
-                      <div className="text-red-400">{task.error}</div>
-                    ) : lines.length > 0 ? (
-                      <div className="space-y-1">
-                        {lines.map((line) => (
-                          <div key={line.id} className="flex items-start gap-1.5 text-content/80">
-                            <span className={`shrink-0 ${line.kind === "tool" ? "text-accent" : "text-content/45"}`}>
-                              {line.kind === "tool" ? (line.running ? "▸" : "✓") : "·"}
-                            </span>
-                            <div className="min-w-0 flex-1 break-words">
-                              <span>{line.label}</span>
-                              {line.detail ? (
-                                <span className="ml-1.5 text-content/45">{line.detail}</span>
-                              ) : null}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="text-content/45">
-                        {lane.lastStep || (isWorking ? "Worker running — waiting for next tool output…" : "Queued to start.")}
-                      </div>
-                    )}
-                  </div>
-                )}
+                ))}
               </div>
-            );
-          })}
-        </div>
-      )}
+            ) : null}
+          </div>
+        );
+      })}
     </div>
   );
 }

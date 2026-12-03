@@ -19,6 +19,7 @@ import {
   resolveWorkspacePath,
 } from "../../../shared/lib/paths";
 import { INTERRUPT_MESSAGE } from "./inFlight";
+import { withoutReplyTopic } from "../../memory/model/memoryTopic";
 import type { Block, ToolPreview } from "./session";
 import { allModels } from "./models";
 import { watchmanWorkSummary } from "./watchmanToolCall";
@@ -192,9 +193,9 @@ export function hasReadableText(text: string): boolean {
   return /[^\s\p{P}]/u.test(text);
 }
 
-/** First paragraph of a folded prose block, stripped to one plain line. */
+/** First paragraph of a folded prose block, stripped to one plain line (never showing background `Topic:` lines). */
 export function proseSummary(text: string): string {
-  const body = text.replace(/```[\s\S]*?(?:```|$)/g, " ");
+  const body = withoutReplyTopic(text).replace(/```[\s\S]*?(?:```|$)/g, " ");
   const paragraph =
     body
       .split(/\n\s*\n/)

@@ -13,7 +13,7 @@ import { decideCard, fetchPendingCards, type OwnerCard } from "../../memory/mode
 import { cardKind, cardMove, expiresIn, pastDeadline, PROXY_ASK, timeLeftShare } from "../../memory/model/decisionCards";
 import { clearError, reasonText, reportError } from "../model/errorNotices";
 import { forgetDecision } from "../../voice/model/voiceDecisions";
-import { fetchProxyConfig, proxyWatches, type ProxyConfig } from "../../memory/model/proxy";
+import { fetchProxyConfig, proxyAuthorityFor, proxyWatches, type ProxyConfig } from "../../memory/model/proxy";
 import { raisedByWatchman } from "../../memory/model/proxyReview";
 import { readCardAloud, readNotificationAloud } from "../../voice/model/notificationSpeech";
 import { allowsProjectNotification, type NotificationSubject } from "../model/notificationPreferences";
@@ -114,6 +114,7 @@ export function IncordCardToasts({
       .catch(() => undefined);
   }, []);
   const watching = (card: OwnerCard) => proxyWatches(proxy, card.project);
+  const levelOf = (card: OwnerCard) => proxyAuthorityFor(proxy, card.project);
   // A card the engine holds for the proxy is the proxy's alone until it hands it over: exactly the engine's held cards,
   // never a guess from the proxy's settings here (`OwnerCard.held`; the owner's Mac, 2026-11-23: the owner answered such
   // cards before the proxy could; the review of proxy-first, 2026-11-24: the guess hid cards the engine had announced).
@@ -211,7 +212,7 @@ export function IncordCardToasts({
     // The owner's calls first, then what the proxy is still deciding; oldest first within each.
     .sort(
       (a, b) =>
-        Number(cardMove(a, watching(a)) === "proxy") - Number(cardMove(b, watching(b)) === "proxy") ||
+        Number(cardMove(a, watching(a), levelOf(a)) === "proxy") - Number(cardMove(b, watching(b), levelOf(b)) === "proxy") ||
         a.createdAt - b.createdAt,
     );
   // A minimized card leaves the shared stack for its own chip in the footer.
@@ -250,7 +251,7 @@ export function IncordCardToasts({
    * screen.
    */
   const cardVoice = (card: OwnerCard) => {
-    if (cardMove(card, watching(card)) === "proxy") return { proxyHandles: true };
+    if (cardMove(card, watching(card), levelOf(card)) === "proxy") return { proxyHandles: true };
     if (card.questions.length > 0 || card.source === PROXY_ASK || card.pinRequired) return {};
     return {
       answer: (decision: "allow" | "deny") => {
@@ -273,12 +274,12 @@ export function IncordCardToasts({
 
   // A card that becomes the owner's call is announced once, and read aloud once when that is on.
   const ownerTokens = visible
-    .filter((card) => cardMove(card, watching(card)) !== "proxy")
+    .filter((card) => cardMove(card, watching(card), levelOf(card)) !== "proxy")
     .map((card) => card.token)
     .join(",");
   useEffect(() => {
     for (const card of visible) {
-      if (cardMove(card, watching(card)) === "proxy") continue;
+      if (cardMove(card, watching(card), levelOf(card)) === "proxy") continue;
       void announceIncord(
         `card:${card.token}`,
         { title: "Watchman", subtitle: `${cardKind(card)} · decision needed`, body: card.title },
@@ -304,7 +305,7 @@ export function IncordCardToasts({
   // One chip per minimized card or reply; a click brings that one back.
   const chips = [
     ...tuckedCards.map((card) => {
-      const yours = cardMove(card, watching(card)) !== "proxy";
+      const yours = cardMove(card, watching(card), levelOf(card)) !== "proxy";
       return (
         <FooterChip
           key={card.token}

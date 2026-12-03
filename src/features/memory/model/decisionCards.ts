@@ -47,6 +47,11 @@ export const OWNER_ONLY_SOURCES: ReadonlySet<string> = new Set([
   "crypto_payment",
 ]);
 
+/** Sources that Proxy handles autonomously when its project authority is Level 3. */
+export const LEVEL3_PROXY_SOURCES: ReadonlySet<string> = new Set([
+  "commit-integration",
+]);
+
 /**
  * The proxy's question to the owner (`guard/proxy_question.rs`, source `proxy-ask`): raised by the proxy itself, so it
  * never reviews it, and answered with one of its choices or in the owner's own words, the answer going back to the
@@ -77,8 +82,11 @@ type MoveFields = Pick<OwnerCard, "source" | "proxyReviewed" | "round">;
  * Callers: `notifications/ui/DecisionCard.tsx`, `IncordCardToasts.tsx` and the
  * proxy chat (`automations/ui/builtin/ConsoleChat.tsx`).
  */
-export function cardMove(card: MoveFields, proxyWatching: boolean): CardMove {
-  if (!card.proxyReviewed && !OWNER_ONLY_SOURCES.has(card.source) && proxyWatching) return "proxy";
+export function cardMove(card: MoveFields, proxyWatching: boolean, proxyLevel = 0): CardMove {
+  const ownerOnly =
+    OWNER_ONLY_SOURCES.has(card.source) &&
+    !(proxyLevel >= 3 && LEVEL3_PROXY_SOURCES.has(card.source));
+  if (!card.proxyReviewed && !ownerOnly && proxyWatching) return "proxy";
   if (card.proxyReviewed && card.round > 0) return "exchange";
   return "owner";
 }

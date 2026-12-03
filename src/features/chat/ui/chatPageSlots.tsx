@@ -93,6 +93,7 @@ export function ChatTranscriptArea({
   blurb,
   aboveTranscript,
   afterTranscript,
+  inlineCards,
   onAddToChat,
 }: {
   hasActiveChat: boolean;
@@ -107,6 +108,8 @@ export function ChatTranscriptArea({
   blurb: string;
   aboveTranscript?: ReactNode;
   afterTranscript?: ReactNode;
+  /** Daily assistant cards rendered natively inline inside the SAME scrollable Chat window. */
+  inlineCards?: ReactNode;
   onAddToChat: (text: string) => void;
 }) {
   const showTranscript = hasActiveChat && (hasMessages || !aboveTranscript);
@@ -139,14 +142,20 @@ export function ChatTranscriptArea({
             harness={harness}
             model={model}
             modelSettings={modelSettings}
+            inlineFooter={inlineCards}
             onAddToChat={onAddToChat}
           />
         </div>
       ) : !aboveTranscript ? (
-        <div className="grid h-full flex-1 place-items-center px-6">
-          <div className="max-w-md text-center">
-            <h1 className="text-[20px] font-semibold text-content">{heading}</h1>
-            <p className="mt-2 text-[12.5px] leading-relaxed text-content/45">{blurb}</p>
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-4">
+          {inlineCards ? (
+            <div className="mx-auto w-full max-w-4xl">{inlineCards}</div>
+          ) : null}
+          <div className="grid flex-1 place-items-center px-2 py-6">
+            <div className="max-w-md text-center">
+              <h1 className="text-[20px] font-semibold text-content">{heading}</h1>
+              <p className="mt-2 text-[12.5px] leading-relaxed text-content/45">{blurb}</p>
+            </div>
           </div>
         </div>
       ) : null}

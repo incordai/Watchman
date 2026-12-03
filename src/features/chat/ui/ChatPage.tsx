@@ -948,19 +948,12 @@ function ChatMainSection(props: {
       aria-label="Conversation"
     >
       {ctl.personalAssistantEnabled ? (
-        <>
-          <AssistantModeBar
-            mode={ctl.assistant.mode}
-            activeFocus={ctl.assistant.focus}
-            onSettingsChange={ctl.assistant.setSettings}
-            onSyncComplete={ctl.bumpFeedRefresh}
-          />
-          <AssistantActivityCards
-            date={ctl.selectedChatDate}
-            refreshToken={ctl.feedRefreshToken}
-            onAskToDraft={(prompt) => ctl.addToChat(prompt, "plain")}
-          />
-        </>
+        <AssistantModeBar
+          mode={ctl.assistant.mode}
+          activeFocus={ctl.assistant.focus}
+          onSettingsChange={ctl.assistant.setSettings}
+          onSyncComplete={ctl.bumpFeedRefresh}
+        />
       ) : null}
       {(ctl.activeChat?.messages.length ?? 0) > 0 ? (
         <div className="flex shrink-0 items-center justify-end gap-2 border-b border-stroke/60 px-4 py-1">
@@ -1001,6 +994,15 @@ function ChatMainSection(props: {
         blurb={ctl.scope.blurb}
         aboveTranscript={props.aboveTranscript}
         afterTranscript={props.afterTranscript}
+        inlineCards={
+          ctl.personalAssistantEnabled ? (
+            <AssistantActivityCards
+              date={ctl.selectedChatDate}
+              refreshToken={ctl.feedRefreshToken}
+              onAskToDraft={(prompt) => ctl.addToChat(prompt, "plain")}
+            />
+          ) : undefined
+        }
         onAddToChat={(text) => ctl.addToChat(text, "quote")}
       />
       {showProfile ? (

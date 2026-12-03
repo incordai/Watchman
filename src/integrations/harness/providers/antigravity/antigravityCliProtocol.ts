@@ -287,16 +287,18 @@ export class AgyCliTranslator {
     const status = step.state === "DONE" ? "completed" : "in_progress";
     return subagents.flatMap((sub) => {
       const subId = `agy-sub-${sub.conversation_id ?? `${id}-${sub.type_name ?? "agent"}`}`;
-      const lines = [
-        sub.role ? `Role: ${sub.role}` : null,
-        sub.conversation_id ? `Conversation: ${sub.conversation_id}` : null,
-        sub.log_uri ? `Log: ${sub.log_uri}` : null,
-      ].filter((value): value is string => value != null);
+      const displayName = sub.role?.trim() || sub.type_name?.trim() || "Subagent";
+      const brief = sub.role?.trim() || "";
+      // Emit as a real subagent (`kind: "agent"`) so AgentTranscript renders it
+      // inline with the pixel SubagentMascot — never dumping raw Conversation UUIDs or file log URIs.
       return this.tool(subId, {
-        title: `Sub-agent: ${sub.type_name ?? "agent"}`,
-        kind: "think",
+        title: displayName,
+        kind: "agent",
         status,
-        ...(lines.length ? { content: [{ type: "content", content: { type: "text", text: lines.join("\n") } }] } : {}),
+        rawInput: {
+          subagent_type: sub.type_name ?? "agent",
+          description: brief || displayName,
+        },
       });
     });
   }
