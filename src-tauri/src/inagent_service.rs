@@ -161,11 +161,17 @@ fn inject_watchman_connector_env(app: &AppHandle, inagent_bin: &PathBuf, cmd: &m
                                 .map(str::trim)
                                 .filter(|s| !s.is_empty())
                                 .unwrap_or("INBOX");
+                            let clean_pass: String = if host.to_ascii_lowercase().contains("gmail")
+                            {
+                                pass.chars().filter(|c| !c.is_whitespace()).collect()
+                            } else {
+                                pass.trim().to_string()
+                            };
                             cmd.env("INAGENT_IMAP_HOST", host)
                                 .env("INAGENT_IMAP_PORT", port.to_string())
                                 .env("INAGENT_IMAP_USERNAME", username)
                                 .env("INAGENT_IMAP_FOLDER", folder)
-                                .env("INAGENT_IMAP_PASSWORD", pass.trim());
+                                .env("INAGENT_IMAP_PASSWORD", clean_pass);
                             email_set = true;
                         }
                     }

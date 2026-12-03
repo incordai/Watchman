@@ -478,6 +478,96 @@ pub async fn connector_test(app: AppHandle, id: String) -> Result<TestResult, St
                 Err(why) => bad(why),
             }
         }
+        ("whatsapp", "login-window") => {
+            #[cfg(target_os = "macos")]
+            {
+                if let Ok(home) = std::env::var("HOME") {
+                    let wa_db = PathBuf::from(home)
+                        .join("Library/Group Containers/group.net.whatsapp.WhatsApp.shared/ChatStorage.sqlite");
+                    if wa_db.is_file() {
+                        return ok(format!(
+                            "{} is connected via local WhatsApp Desktop.",
+                            record.label
+                        ));
+                    }
+                }
+            }
+            match app.path().app_local_data_dir() {
+                Ok(dir) => {
+                    let chrom = dir
+                        .join("social-sessions")
+                        .join(format!("whatsapp-{}", record.profile.trim()))
+                        .join("chromium");
+                    let has_session = std::fs::read_dir(&chrom)
+                        .ok()
+                        .and_then(|mut it| it.next())
+                        .is_some();
+                    if has_session {
+                        ok(format!(
+                            "{} browser session is saved. If chats don't sync, install WhatsApp Desktop or re-scan QR in the login window.",
+                            record.label
+                        ))
+                    } else {
+                        bad(format!(
+                            "{} is not signed in yet — open the login window to scan QR or install WhatsApp Desktop.",
+                            record.label
+                        ))
+                    }
+                }
+                Err(e) => bad(format!("Could not check WhatsApp session: {e}")),
+            }
+        }
+        ("email", "credentials") => {
+            let host = record
+                .config
+                .get("host")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let username = record
+                .config
+                .get("username")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let has_pass = secret(&record.id, "EMAIL_APP_PASSWORD")
+                .map(|p| !p.trim().is_empty())
+                .unwrap_or(false);
+            #[allow(unused_mut)]
+            let mut apple_mail_ready = false;
+            #[cfg(target_os = "macos")]
+            {
+                if let Ok(home) = std::env::var("HOME") {
+                    let mail_root = PathBuf::from(home).join("Library/Mail");
+                    if let Ok(rd) = std::fs::read_dir(&mail_root) {
+                        apple_mail_ready = rd.flatten().any(|e| {
+                            e.file_name()
+                                .to_str()
+                                .is_some_and(|n| n.starts_with('V'))
+                                && e.path().join("MailData/Envelope Index").is_file()
+                        });
+                    }
+                }
+            }
+            if apple_mail_ready {
+                ok(format!(
+                    "{} is connected via local Apple Mail (zero IMAP password issues).",
+                    record.label
+                ))
+            } else if host.is_empty() || username.is_empty() || !has_pass {
+                bad(format!(
+                    "{} is missing IMAP host, username, or app password.",
+                    record.label
+                ))
+            } else {
+                ok(format!(
+                    "{} IMAP credentials are saved ({host}).",
+                    record.label
+                ))
+            }
+        }
         (_, "login-window") => ok(format!("{}'s log-in is kept in its window.", record.label)),
         ("github", "token") | ("reddit", "api") => {
             let record = record.clone();

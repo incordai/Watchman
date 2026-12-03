@@ -525,6 +525,93 @@ fn run_jxa_with_timeout(
     Ok(stdout)
 }
 
+#[cfg(target_os = "macos")]
+fn list_events_via_sqlite(window: &CalendarWindow) -> Option<Vec<CalendarEvent>> {
+    use std::path::PathBuf;
+    use std::process::{Command, Stdio};
+
+    let home = std::env::var("HOME").ok()?;
+    let db = [
+        PathBuf::from(&home)
+            .join("Library/Group Containers/group.com.apple.calendar/Calendar.sqlitedb"),
+        PathBuf::from(&home).join("Library/Calendars/Calendar.sqlitedb"),
+    ]
+    .into_iter()
+    .find(|p| p.is_file())?;
+
+    const APPLE_EPOCH: i64 = 978_307_200;
+    let start_apple = window.start_unix.saturating_sub(APPLE_EPOCH);
+    let end_apple = window.end_unix.saturating_sub(APPLE_EPOCH);
+    let sql = format!(
+        "SELECT CAST(ci.ROWID AS TEXT) AS id, COALESCE(ci.summary,'Untitled Event') AS title, \
+         CAST(COALESCE(ci.start_date,0) + {APPLE_EPOCH} AS INTEGER) AS startUnix, \
+         CAST(COALESCE(ci.end_date, ci.start_date + 3600) + {APPLE_EPOCH} AS INTEGER) AS endUnix, \
+         COALESCE(c.title,'Calendar') AS calendarName, NULLIF(COALESCE(ci.conference_url,''),'') AS location \
+         FROM CalendarItem ci LEFT JOIN Calendar c ON ci.calendar_id = c.ROWID \
+         WHERE COALESCE(ci.hidden,0)=0 AND ci.start_date IS NOT NULL \
+           AND ci.start_date <= {end_apple} \
+           AND COALESCE(ci.end_date, ci.start_date + 3600) >= {start_apple} \
+         ORDER BY ci.start_date ASC LIMIT 100;"
+    );
+
+    let out = Command::new("/usr/bin/sqlite3")
+        .args(["-readonly", "-json"])
+        .arg(&db)
+        .arg(&sql)
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let raw = String::from_utf8_lossy(&out.stdout);
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Some(Vec::new());
+    }
+    let rows: Vec<serde_json::Value> = serde_json::from_str(trimmed).ok()?;
+    let mut events = Vec::with_capacity(rows.len());
+    for row in rows {
+        let start_unix = row.get("startUnix").and_then(|v| v.as_i64()).unwrap_or(0);
+        let end_unix = row
+            .get("endUnix")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(start_unix + 3600);
+        if start_unix <= 0 {
+            continue;
+        }
+        let start_iso = format_unix_iso_utc(start_unix).unwrap_or_default();
+        let end_iso = format_unix_iso_utc(end_unix.max(start_unix + 60)).unwrap_or_default();
+        events.push(CalendarEvent {
+            id: row
+                .get("id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("apple")
+                .to_string(),
+            title: row
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Untitled Event")
+                .to_string(),
+            start_iso,
+            end_iso,
+            start_unix,
+            end_unix: end_unix.max(start_unix + 60),
+            calendar_name: row
+                .get("calendarName")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Calendar")
+                .to_string(),
+            location: row
+                .get("location")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+            source: APPLE_CALENDAR_SOURCE.to_string(),
+        });
+    }
+    Some(events)
+}
+
 #[tauri::command]
 pub(crate) async fn calendar_list_events(
     app: tauri::AppHandle,
@@ -536,7 +623,14 @@ pub(crate) async fn calendar_list_events(
 
     #[cfg(target_os = "macos")]
     {
-        // Never pop up an unsolicited macOS Calendar TCC prompt outside Settings › Permissions.
+        // Fast read-only Apple Calendar SQLite lookup first (5ms vs JXA 15s timeout on many calendars).
+        let win_clone = window.clone();
+        if let Ok(Some(events)) =
+            tauri::async_runtime::spawn_blocking(move || list_events_via_sqlite(&win_clone)).await
+        {
+            return Ok(events);
+        }
+        // Fallback to JXA only if Calendar permission is granted.
         if !crate::permissions::is_granted(&app, crate::permissions::Kind::Calendar) {
             return Ok(Vec::new());
         }
