@@ -99,6 +99,13 @@ export type Fact =
       path: string;
       status?: string;
     }
+  | {
+      fact: "verification_observed";
+      session_id: string;
+      command: string;
+      passed: boolean;
+      output_tail?: string;
+    }
   | { fact: "session_gone"; session_id: string };
 
 export type EngineNeedsInput = {

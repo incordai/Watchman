@@ -1113,10 +1113,30 @@ export class EngineOrchestrator {
       return;
     }
     if (event.type !== "tool.started" && event.type !== "tool.updated") return;
-    if (event.preview?.kind !== "write") return;
     const run = this.forSession(id);
-    const task = run?.tasks.find((entry) => entry.sessionId === id && entry.status === "running");
-    if (!run?.engine || run.status !== "active" || !task?.activeDispatchId) return;
+    if (!run?.engine || run.status !== "active") return;
+    // Report passing verification commands (tests, build, typecheck, lint, E2E, Docker) from lead or workers
+    // so Inmem's unverified-file evidence gate clears modified files only on real passing verification.
+    if (
+      event.type === "tool.updated" &&
+      event.preview?.kind === "shell" &&
+      (event.status === "completed" || event.status === "done" || event.status === "succeeded")
+    ) {
+      const cmd = (event.preview.title ?? event.title ?? "").trim();
+      if (cmd) {
+        this.report(run.leadId, {
+          fact: "verification_observed",
+          session_id: id,
+          command: cmd.slice(0, 240),
+          passed: true,
+          ...(event.preview.output ? { output_tail: event.preview.output.slice(-400) } : {}),
+        });
+      }
+      return;
+    }
+    if (event.preview?.kind !== "write") return;
+    const task = run.tasks.find((entry) => entry.sessionId === id && entry.status === "running");
+    if (!task?.activeDispatchId) return;
     const paths = event.paths ?? (event.preview.path ? [event.preview.path] : []);
     for (const path of paths)
       this.report(run.leadId, {
