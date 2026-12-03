@@ -166,9 +166,14 @@ function providerPageTabs(
       content: (
         <>
           <ApiKeyPoolCard />
-          <div className="pt-6">
-            <ProviderKeysSettings />
-          </div>
+          <details className="mt-6 rounded-xl border border-content/10 bg-content/[0.02] px-4 py-3">
+            <summary className="cursor-pointer select-none text-[12.5px] font-medium text-content/75 hover:text-content">
+              Advanced: Legacy CLI Keychain, Media Keys (Fal) &amp; Custom Endpoints
+            </summary>
+            <div className="pt-4">
+              <ProviderKeysSettings />
+            </div>
+          </details>
           <div className="pt-6">
             <ApiFallbackSettings />
           </div>

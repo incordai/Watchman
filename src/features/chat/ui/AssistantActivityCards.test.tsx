@@ -151,6 +151,12 @@ describe("AssistantActivityCards", () => {
     );
     await settle();
 
+    // Starts collapsed so the Chat transcript keeps full screen height by default; expand to inspect cards.
+    const toggle = host.querySelector<HTMLButtonElement>('[data-activity-cards-toggle]')!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    act(() => toggle.click());
+    await settle();
+
     // Real brand icons rendered for WhatsApp, Gmail, X, GitHub, Google Calendar
     expect(host.querySelector('[data-connector-icon="whatsapp"]')).not.toBeNull();
     expect(host.querySelector('[data-connector-icon="gmail"]')).not.toBeNull();

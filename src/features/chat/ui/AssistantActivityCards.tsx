@@ -440,7 +440,7 @@ export function AssistantActivityCards({
   const [dismissedIds, setDismissedIds] = useState<string[]>([]);
   const [busyIds, setBusyIds] = useState<Record<string, boolean>>({});
   const [cardErrors, setCardErrors] = useState<Record<string, string>>({});
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(true);
   const [nowSec, setNowSec] = useState<number>(() => nowUnix());
 
   const loadFeed = useCallback(
@@ -608,7 +608,11 @@ export function AssistantActivityCards({
     <section
       data-assistant-activity-cards
       aria-label="Daily assistant activity"
-      className="max-h-[44%] shrink-0 overflow-y-auto border-b border-stroke/70 px-4 py-2.5"
+      className={
+        collapsed
+          ? "shrink-0 border-b border-stroke/70 px-4 py-1.5"
+          : "max-h-[36%] shrink-0 overflow-y-auto border-b border-stroke/70 px-4 py-2.5"
+      }
     >
       <div className="mx-auto w-full max-w-4xl">
         <div className="flex items-center gap-2">
@@ -635,7 +639,7 @@ export function AssistantActivityCards({
         </div>
 
         {!collapsed ? (
-          <div className="mt-2 flex w-full max-w-[26rem] flex-col gap-2">
+          <div className="mt-2 grid w-full grid-cols-1 gap-2 md:grid-cols-2">
           {earnedAutonomy.map((suggestion) => (
             <EarnedAutonomyBanner
               key={suggestion.id}

@@ -32,6 +32,11 @@ import { clearError, reasonText, reportError } from "../../notifications/model/e
 import { announceVoiceStatus } from "./useVoiceStatus";
 import { VoiceAvatarSetting } from "./VoiceAvatarSetting";
 import { TeachVoiceModal } from "./TeachVoiceModal";
+import {
+  fetchApiPool,
+  updateApiPoolConfig,
+  type ApiPoolSnapshot,
+} from "../../providers/model/apiKeyPool";
 
 const preferencesSnapshot = () => JSON.stringify(loadVoicePreferences());
 
@@ -186,6 +191,59 @@ function RepliesSection({
   );
 }
 
+function GoogleCloudVoiceCard({
+  pool,
+  onToggleGeminiTts,
+}: {
+  pool: ApiPoolSnapshot | null;
+  onToggleGeminiTts: (on: boolean) => void;
+}) {
+  const services = pool?.google_voice_services ?? [];
+  return (
+    <Card
+      title="Google Realtime Voice, STT, TTS & Live (Auto Local Fallback)"
+      description="Uses your free or paid Gemini API keys from Settings › Providers › API keys first, rotating across keys and automatically falling back to local on-device Incord STT/TTS when quota hits or offline."
+    >
+      <SettingRow
+        label="Prefer Gemini Cloud TTS (with local fallback)"
+        description="Speaks replies with fast studio-quality Gemini Cloud TTS when a Gemini key is ready, and silently falls back to local Incord-TTS when free daily/RPM limits are reached or offline."
+      >
+        <Switch
+          label="Prefer Gemini Cloud TTS with local fallback"
+          on={pool?.prefer_gemini_tts ?? true}
+          onChange={onToggleGeminiTts}
+        />
+      </SettingRow>
+      {services.length === 0 ? (
+        <SettingRow
+          label="Google Live / STT / TTS status"
+          description="Waiting for the Incord memory engine to report Gemini Voice services."
+        />
+      ) : (
+        services.map((svc) => (
+          <SettingRow
+            key={svc.id}
+            label={`${svc.name} (${svc.model})`}
+            description={`${svc.use_case ? `${svc.use_case} ` : ""}Free: ${svc.free_limit} · Fallback: ${svc.fallback}`}
+          >
+            <span
+              className={`rounded-sm px-2 py-0.5 text-[11px] font-medium ${
+                svc.ready
+                  ? "bg-emerald-500/15 text-emerald-400"
+                  : "bg-content/10 text-content/55"
+              }`}
+            >
+              {svc.ready
+                ? `Ready (${svc.active_keys} Gemini key${svc.active_keys === 1 ? "" : "s"})`
+                : "Add Gemini key (Local fallback active)"}
+            </span>
+          </SettingRow>
+        ))
+      )}
+    </Card>
+  );
+}
+
 /**
  * Settings › Voice: where each model the Incord engine keeps stands (the
  * engine downloads them itself, in the background, so there is nothing to
@@ -193,6 +251,7 @@ function RepliesSection({
  */
 export function VoicePage() {
   const [status, setStatus] = useState<VoiceStatus | null>(null);
+  const [apiPool, setApiPool] = useState<ApiPoolSnapshot | null>(null);
   /** The engine did not answer: there is no state to show until it does. */
   const [unreachable, setUnreachable] = useState(false);
   const [teaching, setTeaching] = useState(false);
@@ -203,6 +262,7 @@ export function VoicePage() {
   const engineVoices = useEngineVoices();
 
   useEffect(() => {
+    void fetchApiPool().then(setApiPool).catch(() => undefined);
     void fetchVoiceStatus()
       .then((next) => {
         setStatus(next);
@@ -222,6 +282,13 @@ export function VoicePage() {
     if (status) announceVoiceStatus();
   }, [status?.installed]);
 
+  const handleToggleGeminiTts = (on: boolean) => {
+    if (apiPool) setApiPool({ ...apiPool, prefer_gemini_tts: on });
+    void updateApiPoolConfig({ prefer_gemini_tts: on }).then((next) => {
+      if (next) setApiPool(next);
+    });
+  };
+
   return (
     <>
       <SettingsTabs
@@ -230,19 +297,22 @@ export function VoicePage() {
           {
             id: "models",
             label: "Models",
-            description: "The Incord engine downloads its models by itself, one at a time, in the background. There is nothing to press: this shows where each one stands.",
+            description: "Google Realtime Voice, STT, TTS & Live (Free API with automatic local fallback) plus on-device Incord voice models.",
             content: (
-              <Card
-                title="Models"
-                description="The Incord engine downloads its models by itself, one at a time, in the background. There is nothing to press: this shows where each one stands."
-              >
-                <SettingRow label="Microphone" description={modelDescription(status, unreachable)}>
-                  {!status ? (
-                    unreachable ? null : <LoaderCircle className="size-4 animate-spin text-content/45" />
-                  ) : null}
-                </SettingRow>
-                <EngineModelRows Row={SettingRow} onSpeechReady={announceVoiceStatus} />
-              </Card>
+              <div className="space-y-6">
+                <GoogleCloudVoiceCard pool={apiPool} onToggleGeminiTts={handleToggleGeminiTts} />
+                <Card
+                  title="Local on-device models (offline fallback)"
+                  description="The Incord engine downloads its local STT and TTS models by itself, one at a time, in the background. They take over automatically whenever Google free limits hit or you are offline."
+                >
+                  <SettingRow label="Microphone" description={modelDescription(status, unreachable)}>
+                    {!status ? (
+                      unreachable ? null : <LoaderCircle className="size-4 animate-spin text-content/45" />
+                    ) : null}
+                  </SettingRow>
+                  <EngineModelRows Row={SettingRow} onSpeechReady={announceVoiceStatus} />
+                </Card>
+              </div>
             ),
           },
           {
@@ -254,8 +324,13 @@ export function VoicePage() {
           {
             id: "replies",
             label: "Replies",
-            description: "Hear the open conversation's replies. Long replies are summarized; code and paths are left on screen. Approval requests and decisions have their own voice, under Settings › General › Spoken notifications.",
-            content: <RepliesSection prefs={prefs} voices={voices} engineVoices={engineVoices} />,
+            description: "Hear the open conversation's replies with Gemini Cloud TTS or local Incord voice fallback.",
+            content: (
+              <div className="space-y-6">
+                <RepliesSection prefs={prefs} voices={voices} engineVoices={engineVoices} />
+                <GoogleCloudVoiceCard pool={apiPool} onToggleGeminiTts={handleToggleGeminiTts} />
+              </div>
+            ),
           },
           {
             id: "voice-mode",
