@@ -22,6 +22,7 @@ import { forgetSocialLogin, openSocialLogin, preferredLoginBrowser } from "../mo
 import { chosenMailService } from "../model/agentMail";
 import { AgentMailCard, AgentMailRowActions, agentMailDescription } from "./AgentMailCard";
 import { CONNECTOR_ICONS, ConnectorDialog } from "./ConnectorDialog";
+import { CloudOAuthAndWhatsAppCard } from "./CloudOAuthAndWhatsAppCard";
 import { SettingsTabs } from "../../settings/ui/settingsControls";
 import { GithubConnect } from "../../automations/ui/builtin/GithubConnect";
 
@@ -260,6 +261,7 @@ export function ConnectorsPage() {
             description: CONNECTORS_DESC,
             content: (
               <div className="space-y-4">
+                <CloudOAuthAndWhatsAppCard />
                 <GithubConnect />
                 <ConnectorsListCard
                   connectors={connectors}
