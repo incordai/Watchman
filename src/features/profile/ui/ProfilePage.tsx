@@ -8,6 +8,7 @@ import { LoaderCircle } from "../../../shared/ui/icons";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
 import { EMPTY_PROFILE, loadProfile, profileSnapshot, subscribeProfile, type ProfileState } from "../model/userProfile";
 import { ProfileForm } from "./ProfileForm";
+import { ProfilePeopleCard } from "./ProfilePeopleCard";
 import { PrivacyVaultPanel } from "./PrivacyVaultPanel";
 import { CryptoPaymentsCard } from "./CryptoPaymentsCard";
 import { InfoTooltip } from "../../settings/ui/settingsControls";
@@ -55,6 +56,7 @@ export function ProfilePage() {
           />
         )}
       </div>
+      <ProfilePeopleCard />
       <CryptoPaymentsCard onChanged={() => void loadProfile(true)} />
       <PrivacyVaultPanel onChanged={() => void loadProfile(true)} />
     </section>

@@ -18,6 +18,14 @@ import {
   type DnaSnapshot,
   type DnaTableName,
 } from "../model/dnaEngine";
+import {
+  RELATIONSHIP_GROUPS,
+  isAssignedRelation,
+  normalizeRelationValue,
+  relationCategory,
+  tierForRelation,
+  type RelationshipCategoryId,
+} from "../model/relationshipCatalog";
 
 function slugId(prefix: string, raw: string): string {
   const cleaned = raw
@@ -52,6 +60,7 @@ export function DnaTablesSection({ snapshot, onRefresh }: DnaTablesSectionProps)
   );
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [error, setError] = useState<DnaApiError | null>(null);
+  const [relCategoryFilter, setRelCategoryFilter] = useState<"all" | RelationshipCategoryId | "unassigned">("all");
 
   const query = filter.trim().toLowerCase();
 
@@ -67,6 +76,22 @@ export function DnaTablesSection({ snapshot, onRefresh }: DnaTablesSectionProps)
     setBusyKey(`lock:${table}:${id}`);
     setError(null);
     const res = await patchDnaEntry(table, id, { locked_by_owner: !currentlyLocked });
+    setBusyKey(null);
+    if (!res.ok) {
+      setError(res.error);
+      return;
+    }
+    await onRefresh();
+  }
+
+  async function handleUpdateRelation(rel: DnaRelationship, nextRelation: string) {
+    setBusyKey(`rel:${rel.contact_id}`);
+    setError(null);
+    const res = await patchDnaEntry("dna_relationships", rel.contact_id, {
+      relation: nextRelation,
+      tier: tierForRelation(nextRelation),
+      locked_by_owner: true,
+    });
     setBusyKey(null);
     if (!res.ok) {
       setError(res.error);
@@ -96,14 +121,18 @@ export function DnaTablesSection({ snapshot, onRefresh }: DnaTablesSectionProps)
       v.typical_topics.some((t) => t.toLowerCase().includes(query)),
   );
 
-  const relationships = snapshot.dna_relationships.filter(
-    (r) =>
+  const relationships = snapshot.dna_relationships.filter((r) => {
+    const matchesSearch =
       !query ||
       r.display_name.toLowerCase().includes(query) ||
       r.relation.toLowerCase().includes(query) ||
       r.tier.toLowerCase().includes(query) ||
-      r.tone_notes.toLowerCase().includes(query),
-  );
+      r.tone_notes.toLowerCase().includes(query);
+    if (!matchesSearch) return false;
+    if (relCategoryFilter === "all") return true;
+    if (relCategoryFilter === "unassigned") return !isAssignedRelation(r.relation);
+    return isAssignedRelation(r.relation) && relationCategory(r.relation) === relCategoryFilter;
+  });
 
   const holdings = snapshot.dna_interests_holdings.filter(
     (h) =>
@@ -275,15 +304,45 @@ export function DnaTablesSection({ snapshot, onRefresh }: DnaTablesSectionProps)
         open={openCards.has("relationships")}
         onToggle={() => toggleCard("relationships")}
       >
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-stroke px-3 py-2 text-[11px]">
+          {(
+            [
+              ["all", "All"],
+              ["family", "Family"],
+              ["friends", "Friends"],
+              ["business", "Business"],
+              ["services", "Home & Services"],
+              ["unassigned", "Unassigned"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setRelCategoryFilter(id)}
+              className={`rounded-full px-2 py-0.5 transition-colors ${
+                relCategoryFilter === id
+                  ? "bg-accent text-accent-foreground font-medium"
+                  : "bg-content/5 text-content/65 hover:bg-content/10"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         {relationships.length === 0 ? (
-          <EmptyTableNote text="No contacts recorded yet. Relationships capture tone, language, and reply policy per person." />
+          <EmptyTableNote text="No matching contacts in this category yet. Select a relationship on any contact to add them to your Profile." />
         ) : (
           <ul className="divide-y divide-stroke">
             {relationships.map((rel) => (
               <RelationshipRow
                 key={rel.contact_id}
                 rel={rel}
-                busy={busyKey === `lock:dna_relationships:${rel.contact_id}` || busyKey === `del:dna_relationships:${rel.contact_id}`}
+                busy={
+                  busyKey === `rel:${rel.contact_id}` ||
+                  busyKey === `lock:dna_relationships:${rel.contact_id}` ||
+                  busyKey === `del:dna_relationships:${rel.contact_id}`
+                }
+                onChangeRelation={(nextRelation) => void handleUpdateRelation(rel, nextRelation)}
                 onToggleLock={() => handleToggleLock("dna_relationships", rel.contact_id, rel.locked_by_owner)}
                 onDelete={() => handleDelete("dna_relationships", rel.contact_id)}
               />
@@ -731,22 +790,42 @@ function VoiceRow({
 function RelationshipRow({
   rel,
   busy,
+  onChangeRelation,
   onToggleLock,
   onDelete,
 }: {
   rel: DnaRelationship;
   busy: boolean;
+  onChangeRelation: (nextRelation: string) => void;
   onToggleLock: () => void;
   onDelete: () => void;
 }) {
+  const normVal = normalizeRelationValue(rel.relation);
+  const hasKnownOption = RELATIONSHIP_GROUPS.some((g) => g.options.some((o) => o.value === normVal));
   return (
     <li data-dna-relationship-row={rel.contact_id} className="flex items-start justify-between gap-3 px-3 py-2.5">
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-[12.5px] font-medium text-content">{rel.display_name}</span>
-          {rel.relation ? (
-            <span className="rounded bg-content/5 px-1.5 py-0.5 text-[10.5px] text-content/60">{rel.relation}</span>
-          ) : null}
+          <select
+            aria-label={`Relationship for ${rel.display_name}`}
+            data-dna-relationship-select={rel.contact_id}
+            value={normVal}
+            disabled={busy}
+            onChange={(e) => onChangeRelation(e.target.value)}
+            className="rounded border border-content/15 bg-panel px-1.5 py-0.5 text-[11px] text-content focus:border-accent focus:outline-none disabled:opacity-50"
+          >
+            {!hasKnownOption ? <option value={normVal}>{rel.relation}</option> : null}
+            {RELATIONSHIP_GROUPS.map((group) => (
+              <optgroup key={group.id} label={group.label}>
+                {group.options.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
           {rel.tier ? (
             <span className="rounded bg-accent/15 px-1.5 py-0.5 text-[10.5px] font-medium text-accent">{rel.tier}</span>
           ) : null}
