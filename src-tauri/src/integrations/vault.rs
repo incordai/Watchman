@@ -151,7 +151,7 @@ fn read_machine_id() -> String {
             .ok()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
-            .unwrap_or_else(|_| std::env::var("HOME").unwrap_or_else(|_| "linux-local".into()))
+            .unwrap_or_else(|| std::env::var("HOME").unwrap_or_else(|_| "linux-local".into()))
     }
     #[cfg(target_os = "windows")]
     {

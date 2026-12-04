@@ -6,6 +6,11 @@
 import { lowestEffort, backgroundEffortFor } from "../../../integrations/harness/core/backgroundEffort";
 import { resolveSpecModel } from "../../../integrations/harness/core/modelNewest";
 import { canRunHarnessTextPrompt, runHarnessTextPrompt } from "../../../integrations/harness/core/registry";
+import {
+  nextChatFallbackAccountId,
+  resolveChatProviderAccountId,
+  shouldRetryChatOnSiblingAccount,
+} from "./chatAccount";
 import { modelEffortSetting, modelsFor, nativeModelId, preferredModelId } from "../../sessions/model/models";
 import { isHarnessAvailable } from "../../../integrations/harness/core/availability";
 import { underLimit } from "../../providers/model/cliFallback";
@@ -440,19 +445,33 @@ export async function research(opts: {
     byReader: !!reader,
     ...(reader ? { read: tally, tasks: researched } : {}),
   });
-  const run = (prompt: string, researchFlag: boolean) =>
-    runHarnessTextPrompt({
-      onEvent: (researchFlag ? reading : planning).onEvent,
-      harness,
-      cwd: opts.cwd,
-      model: nativeModelId(worker.model) || undefined,
-      modelSettings: worker.modelSettings,
-      intent: "plan",
-      research: researchFlag,
-      prompt,
-      timeoutMs: opts.timeoutMs,
-      signal: opts.signal,
-    });
+  const run = async (prompt: string, researchFlag: boolean) => {
+    const triedAccounts = new Set<string>();
+    let accountId = resolveChatProviderAccountId(harness, worker.model);
+    for (;;) {
+      if (accountId) triedAccounts.add(accountId);
+      try {
+        return await runHarnessTextPrompt({
+          onEvent: (researchFlag ? reading : planning).onEvent,
+          harness,
+          cwd: opts.cwd,
+          providerAccountId: accountId,
+          model: nativeModelId(worker.model) || undefined,
+          modelSettings: worker.modelSettings,
+          intent: "plan",
+          research: researchFlag,
+          prompt,
+          timeoutMs: opts.timeoutMs,
+          signal: opts.signal,
+        });
+      } catch (err) {
+        if (opts.signal.aborted || !shouldRetryChatOnSiblingAccount(harness, err)) throw err;
+        const fallbackAccountId = nextChatFallbackAccountId(harness, triedAccounts, worker.model);
+        if (!fallbackAccountId) throw err;
+        accountId = fallbackAccountId;
+      }
+    }
+  };
 
   opts.onProgress({ stage: "planning", worker: worker.name });
   const plan = parsePlan(await run(planPrompt(opts.question, opts.context, known), false));

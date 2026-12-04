@@ -93,9 +93,13 @@ pub fn sandbox_pool_can_set_up() -> bool {
 #[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
 #[serde(tag = "outcome", rename_all = "lowercase")]
 pub enum SetupOutcome {
+    #[cfg(any(windows, test))]
     Ready,
+    #[cfg(any(windows, test))]
     Declined,
-    Failed { detail: String },
+    Failed {
+        detail: String,
+    },
 }
 
 /// The run accounts the setup makes: enough for the orchestrator's workers at once.
@@ -489,6 +493,10 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&SetupOutcome::Ready).unwrap(),
             r#"{"outcome":"ready"}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&SetupOutcome::Declined).unwrap(),
+            r#"{"outcome":"declined"}"#
         );
         assert_eq!(
             serde_json::to_string(&SetupOutcome::Failed { detail: "x".into() }).unwrap(),

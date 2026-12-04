@@ -59,6 +59,11 @@ import {
   type ChatUsage,
 } from "./chatUsage";
 import { chatWorkspaceDir } from "./chatWorkspace";
+import {
+  nextChatFallbackAccountId,
+  resolveChatProviderAccountId,
+  shouldRetryChatOnSiblingAccount,
+} from "./chatAccount";
 import { findingsBlock, research, type ResearchProgress, type ResearchUsage } from "./research";
 import { loadResearchSettings } from "./research/researchSettings";
 import { LOCAL_READER_NAME, localWebReader, newTally, webReaderAvailable, type ReadTally } from "./webReader";
@@ -264,11 +269,15 @@ function createModelCaller(
     const meter = new MetricsMeter();
     turn.streamed = "";
     const startedAt = Date.now();
-    appLog(`chat.${harness}`, `start model=${nativeModelId(model) || "default"}`);
-    try {
-      const answer = await runHarnessTextPrompt({
+    const runWithAccount = (providerAccountId: string | undefined) => {
+      appLog(
+        `chat.${harness}`,
+        `start model=${nativeModelId(model) || "default"}${providerAccountId ? ` account=${providerAccountId}` : ""}`,
+      );
+      return runHarnessTextPrompt({
         harness,
         cwd,
+        providerAccountId,
         model: nativeModelId(model) || undefined,
         modelSettings: req.modelSettings,
         intent: "plan",
@@ -283,6 +292,25 @@ function createModelCaller(
         signal,
         onEvent: (event: HarnessEvent) => handleReplyHarnessEvent(event, meter, local, holdSearch, hooks, turn),
       });
+    };
+    const triedAccounts = new Set<string>();
+    let accountId = resolveChatProviderAccountId(harness, model);
+    try {
+      let answer = "";
+      for (;;) {
+        if (accountId) triedAccounts.add(accountId);
+        try {
+          answer = await runWithAccount(accountId);
+          break;
+        } catch (err) {
+          if (signal.aborted || !shouldRetryChatOnSiblingAccount(harness, err)) throw err;
+          const fallbackAccountId = nextChatFallbackAccountId(harness, triedAccounts, model);
+          if (!fallbackAccountId) throw err;
+          turn.streamed = "";
+          appLog(`chat.${harness}`, `retry account=${fallbackAccountId} after=${oneLine(reasonText(err), 160)}`);
+          accountId = fallbackAccountId;
+        }
+      }
       const finalText = answer.trim() ? answer : turn.streamed;
       appLog(`chat.${harness}`, `done ms=${Date.now() - startedAt} chars=${finalText.length}`);
       return finalText;
