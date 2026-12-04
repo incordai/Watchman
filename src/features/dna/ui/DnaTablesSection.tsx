@@ -20,12 +20,14 @@ import {
 } from "../model/dnaEngine";
 import {
   RELATIONSHIP_GROUPS,
+  formatRelationLabel,
   isAssignedRelation,
   normalizeRelationValue,
   relationCategory,
   tierForRelation,
   type RelationshipCategoryId,
 } from "../model/relationshipCatalog";
+import { readMediaSharingPolicy, writeMediaSharingPolicy } from "../model/dna";
 
 function slugId(prefix: string, raw: string): string {
   const cleaned = raw
@@ -84,12 +86,63 @@ export function DnaTablesSection({ snapshot, onRefresh }: DnaTablesSectionProps)
     await onRefresh();
   }
 
+  async function syncPeopleIdentity(nextRelationships: readonly DnaRelationship[]) {
+    const family = nextRelationships
+      .filter((r) => isAssignedRelation(r.relation) && relationCategory(r.relation) === "family")
+      .map((r) => `${r.display_name} (${formatRelationLabel(r.relation)})`);
+    const friends = nextRelationships
+      .filter((r) => isAssignedRelation(r.relation) && relationCategory(r.relation) === "friends")
+      .map((r) => `${r.display_name} (${formatRelationLabel(r.relation)})`);
+    const now = new Date().toISOString();
+    await Promise.all([
+      family.length
+        ? putDnaEntry("dna_identity", "people.family", {
+            group: "people",
+            value: family.join(", "),
+            confidence: 0.95,
+            locked_by_owner: false,
+            sources: [{ kind: "relationships", ref: "watchman/dna/relationships", at: now }],
+          })
+        : Promise.resolve(null),
+      friends.length
+        ? putDnaEntry("dna_identity", "people.friends", {
+            group: "people",
+            value: friends.join(", "),
+            confidence: 0.95,
+            locked_by_owner: false,
+            sources: [{ kind: "relationships", ref: "watchman/dna/relationships", at: now }],
+          })
+        : Promise.resolve(null),
+    ]);
+  }
+
   async function handleUpdateRelation(rel: DnaRelationship, nextRelation: string) {
     setBusyKey(`rel:${rel.contact_id}`);
     setError(null);
     const res = await patchDnaEntry("dna_relationships", rel.contact_id, {
       relation: nextRelation,
       tier: tierForRelation(nextRelation),
+      locked_by_owner: true,
+    });
+    if (!res.ok) {
+      setBusyKey(null);
+      setError(res.error);
+      return;
+    }
+    const updated = snapshot.dna_relationships.map((r) =>
+      r.contact_id === rel.contact_id ? { ...r, relation: nextRelation, tier: tierForRelation(nextRelation) } : r,
+    );
+    await syncPeopleIdentity(updated).catch(() => undefined);
+    setBusyKey(null);
+    await onRefresh();
+  }
+
+  async function handleUpdateMediaSharing(rel: DnaRelationship, nextPolicy: "allow" | "ask" | "deny") {
+    setBusyKey(`rel:${rel.contact_id}`);
+    setError(null);
+    const nextNotes = writeMediaSharingPolicy(rel.tone_notes, nextPolicy);
+    const res = await patchDnaEntry("dna_relationships", rel.contact_id, {
+      tone_notes: nextNotes,
       locked_by_owner: true,
     });
     setBusyKey(null);
@@ -343,6 +396,7 @@ export function DnaTablesSection({ snapshot, onRefresh }: DnaTablesSectionProps)
                   busyKey === `del:dna_relationships:${rel.contact_id}`
                 }
                 onChangeRelation={(nextRelation) => void handleUpdateRelation(rel, nextRelation)}
+                onChangeMediaSharing={(nextPolicy) => void handleUpdateMediaSharing(rel, nextPolicy)}
                 onToggleLock={() => handleToggleLock("dna_relationships", rel.contact_id, rel.locked_by_owner)}
                 onDelete={() => handleDelete("dna_relationships", rel.contact_id)}
               />
@@ -791,17 +845,26 @@ function RelationshipRow({
   rel,
   busy,
   onChangeRelation,
+  onChangeMediaSharing,
   onToggleLock,
   onDelete,
 }: {
   rel: DnaRelationship;
   busy: boolean;
   onChangeRelation: (nextRelation: string) => void;
+  onChangeMediaSharing: (nextPolicy: "allow" | "ask" | "deny") => void;
   onToggleLock: () => void;
   onDelete: () => void;
 }) {
   const normVal = normalizeRelationValue(rel.relation);
   const hasKnownOption = RELATIONSHIP_GROUPS.some((g) => g.options.some((o) => o.value === normVal));
+  const mediaPolicy = readMediaSharingPolicy(rel.tone_notes);
+  const channelNames = Object.keys(rel.channels ?? {}).filter((c) => c.trim().length > 0);
+  const displayNotes = (rel.tone_notes ?? "")
+    .split("|")
+    .map((p) => p.trim())
+    .filter((p) => p && !/^media_sharing\s*:/i.test(p))
+    .join(" · ");
   return (
     <li data-dna-relationship-row={rel.contact_id} className="flex items-start justify-between gap-3 px-3 py-2.5">
       <div className="min-w-0 flex-1">
@@ -826,13 +889,30 @@ function RelationshipRow({
               </optgroup>
             ))}
           </select>
+          <select
+            aria-label={`Media sharing for ${rel.display_name}`}
+            data-dna-media-sharing-select={rel.contact_id}
+            value={mediaPolicy}
+            disabled={busy}
+            onChange={(e) => onChangeMediaSharing(e.target.value as "allow" | "ask" | "deny")}
+            className="rounded border border-content/15 bg-panel px-1.5 py-0.5 text-[11px] text-content/80 focus:border-accent focus:outline-none disabled:opacity-50"
+          >
+            <option value="ask">Media: Ask</option>
+            <option value="allow">Media: Allow</option>
+            <option value="deny">Media: Deny</option>
+          </select>
+          {channelNames.map((ch) => (
+            <span key={ch} className="rounded bg-content/8 px-1.5 py-0.5 text-[10.5px] text-content/70">
+              {ch}
+            </span>
+          ))}
           {rel.tier ? (
             <span className="rounded bg-accent/15 px-1.5 py-0.5 text-[10.5px] font-medium text-accent">{rel.tier}</span>
           ) : null}
           {rel.language ? <span className="text-[11px] text-content/45">{rel.language}</span> : null}
           <span className="text-[11px] text-content/45">policy: {rel.reply_policy}</span>
         </div>
-        {rel.tone_notes ? <div className="mt-0.5 text-[12px] text-content/75">{rel.tone_notes}</div> : null}
+        {displayNotes ? <div className="mt-0.5 text-[12px] text-content/75">{displayNotes}</div> : null}
       </div>
       <RowActions
         locked={rel.locked_by_owner}

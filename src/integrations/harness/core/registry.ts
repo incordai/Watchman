@@ -69,6 +69,13 @@ export type TextPromptInput = {
   explain?: boolean;
   /** A Design page reply: mounts the engine's Studio MCP server (`/v1/memory/studio/mcp`) for media creation. */
   studio?: boolean;
+  /**
+   * Assistant chat tools mode: lets direct API models (Z.AI, OpenAI, Anthropic,
+   * OpenRouter, etc.) run through Incode's native tool-calling runtime with safe
+   * read/web/memory/plugin tools (`personal.*`, `whiteboard.*`, `inbrowse.*`,
+   * `trendkia.*`) while strictly blocking shell/file mutations.
+   */
+  assistantTools?: boolean;
   prompt: string;
   /**
    * The conversation as plain turns, for a provider that takes them as they

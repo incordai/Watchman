@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useCallback, useEffect, useState } from "react";
-import { fetchDnaSnapshot, patchDnaEntry, type DnaRelationship } from "../../dna/model/dnaEngine";
+import { fetchDnaSnapshot, patchDnaEntry, putDnaEntry, type DnaRelationship } from "../../dna/model/dnaEngine";
 import {
   RELATIONSHIP_GROUPS,
   formatRelationLabel,
@@ -51,15 +51,46 @@ export function ProfilePeopleCard() {
 
   async function handleRelationChange(rel: DnaRelationship, nextRelation: string) {
     setBusyId(rel.contact_id);
+    const nextTier = tierForRelation(nextRelation);
     const res = await patchDnaEntry("dna_relationships", rel.contact_id, {
       relation: nextRelation,
-      tier: tierForRelation(nextRelation),
+      tier: nextTier,
       locked_by_owner: true,
     });
-    setBusyId(null);
     if (res.ok) {
+      const updated = people.map((p) =>
+        p.contact_id === rel.contact_id ? { ...p, relation: nextRelation, tier: nextTier } : p,
+      );
+      const family = updated
+        .filter((r) => isAssignedRelation(r.relation) && relationCategory(r.relation) === "family")
+        .map((r) => `${r.display_name} (${formatRelationLabel(r.relation)})`);
+      const friends = updated
+        .filter((r) => isAssignedRelation(r.relation) && relationCategory(r.relation) === "friends")
+        .map((r) => `${r.display_name} (${formatRelationLabel(r.relation)})`);
+      const now = new Date().toISOString();
+      await Promise.all([
+        family.length
+          ? putDnaEntry("dna_identity", "people.family", {
+              group: "people",
+              value: family.join(", "),
+              confidence: 0.95,
+              locked_by_owner: false,
+              sources: [{ kind: "relationships", ref: "watchman/profile/people", at: now }],
+            })
+          : Promise.resolve(null),
+        friends.length
+          ? putDnaEntry("dna_identity", "people.friends", {
+              group: "people",
+              value: friends.join(", "),
+              confidence: 0.95,
+              locked_by_owner: false,
+              sources: [{ kind: "relationships", ref: "watchman/profile/people", at: now }],
+            })
+          : Promise.resolve(null),
+      ]).catch(() => undefined);
       await load();
     }
+    setBusyId(null);
   }
 
   if (!loaded) return null;

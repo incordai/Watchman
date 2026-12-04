@@ -31,8 +31,8 @@ export const LOCAL_HISTORY_CHARS = 8_000;
 /** What the reply can do for itself: the agent's own web tools (chatTools.ts), Watchman's HTTP tools, or nothing. */
 const NO_TOOLS = "You cannot run tools or read files here; if something needs them, say so. ";
 const WATCHMAN_HTTP_TOOLS =
-  "Watchman connects you to live local tools over HTTP in this chat (Email, Calendar, WhatsApp, Whiteboard, and web search when provided below). " +
-  "Use any live data or fenced tool blocks provided below directly — never claim you lack tools or access for capabilities Watchman provides here. ";
+  "Watchman connects you to live local tools over HTTP and Incode's assistant toolbox in this chat (Email, Calendar, WhatsApp, Whiteboard, Deep Multi-Source Research, Tracked Interests/Watchlist, WebSearch, WebFetch, and Memory/Recall). " +
+  "Use any native tools, live data, or fenced tool blocks provided below directly — never claim you lack tools or access for capabilities Watchman provides here. ";
 const OWN_TOOLS =
   "You can search the web and read web pages with your own tools: use them for anything current, " +
   "recent or that you are not sure of, instead of answering from memory, and cite the pages you used. ";

@@ -17,7 +17,8 @@ import { eventsFromAcpUpdate } from "../grok/grokProtocol";
 export type IncodePermissionMode =
   | "read-only"
   | "workspace-write"
-  | "danger-full-access";
+  | "danger-full-access"
+  | "prompt";
 
 /** One choice of an incode select, with the heading it is listed under when incode groups them. */
 export type IncodeChoice = ModelSettingChoice & { group?: string };
@@ -369,6 +370,85 @@ export function incodeDenyPermission(params: unknown): {
   return reject
     ? { outcome: { outcome: "selected", optionId: String(reject.optionId) } }
     : { outcome: { outcome: "cancelled" } };
+}
+
+/**
+ * Safe tool prefixes & names allowed automatically when Watchman Assistant drives
+ * an API or CLI model through `incode --acp -p prompt`: web search/fetch, file/doc
+ * inspection, memory/recall, and pooled engine plugins (`personal.*`, `whiteboard.*`,
+ * `inbrowse.*`, `trendkia.*`). Shell execution, file edits, git writes, and acting
+ * desktop automation remain strictly denied.
+ */
+const ASSISTANT_SAFE_TOOLS = new Set([
+  "Read",
+  "LS",
+  "Glob",
+  "Grep",
+  "Outline",
+  "Skill",
+  "WebSearch",
+  "WebFetch",
+  "Screenshot",
+  "TodoWrite",
+  "PluginTools",
+  "remember",
+  "forget",
+  "recall_index",
+  "recall_get",
+  "recall_timeline",
+  "search_knowledge",
+  "brief_read",
+]);
+
+const ASSISTANT_SAFE_PLUGIN_PREFIXES = [
+  "personal.",
+  "whiteboard.",
+  "inbrowse.",
+  "trendkia.",
+];
+
+function extractToolNameFromTitle(title: string): string {
+  const first = title.trim().split(/[\s—–-]+/, 1)[0] ?? "";
+  return first.trim();
+}
+
+/**
+ * Permission decider for Watchman Assistant turns running over `incode --acp -p prompt`:
+ * auto-approves safe read/web/memory/personal/whiteboard/inbrowse tools and rejects
+ * everything destructive (`Bash`, `Write`, `Edit`, `ApplyPatch`, `Agent`, unknown plugins).
+ */
+export function incodeAssistantPermission(params: unknown): {
+  outcome: { outcome: "selected"; optionId: string } | { outcome: "cancelled" };
+} {
+  const rec = asRecord(params);
+  const toolCall = asRecord(rec?.toolCall ?? rec?.tool_call);
+  const title = typeof toolCall?.title === "string" ? toolCall.title : "";
+  const rawInput = asRecord(toolCall?.rawInput ?? toolCall?.raw_input);
+  const toolName = extractToolNameFromTitle(title);
+
+  let allowed = ASSISTANT_SAFE_TOOLS.has(toolName);
+  if (!allowed && toolName === "PluginCall") {
+    const pluginTool =
+      typeof rawInput?.tool === "string"
+        ? rawInput.tool.trim().toLowerCase()
+        : typeof rawInput?.name === "string"
+          ? rawInput.name.trim().toLowerCase()
+          : "";
+    allowed = ASSISTANT_SAFE_PLUGIN_PREFIXES.some((prefix) => pluginTool.startsWith(prefix));
+  }
+
+  if (!allowed) return incodeDenyPermission(params);
+
+  const options = rec?.options;
+  const allowOpt = Array.isArray(options)
+    ? options.map(asRecord).find((option) => {
+        const kind = typeof option?.kind === "string" ? option.kind : "";
+        return kind.startsWith("allow") && typeof option?.optionId === "string";
+      })
+    : undefined;
+  return allowOpt
+    ? { outcome: { outcome: "selected", optionId: String(allowOpt.optionId) } }
+    : incodeDenyPermission(params);
 }
 
 /** `~` and `~/…` resolved against the home directory; incode needs an absolute cwd. */

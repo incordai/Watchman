@@ -6,7 +6,8 @@
 import { watchman } from "../../../../src-tauri/memory-engine.json";
 import type { ProfileState, UserProfile } from "../../profile/model/userProfile";
 import { agentBase, type Agent } from "../../spaces/model/spaces";
-import type { DnaIdentityEntry } from "./dnaEngine";
+import type { DnaIdentityEntry, DnaRelationship, DnaSnapshot } from "./dnaEngine";
+import { formatRelationLabel, isAssignedRelation, relationCategory } from "./relationshipCatalog";
 
 /*
  * SETTINGS › DNA (the owner, 2026-11-23, .incord/plans/dna-page.md, step 1): a User DNA (the owner's whole life, not only work:
@@ -216,11 +217,142 @@ export function mergeUserDnaWithSnapshot(
   }));
 }
 
-/** The User DNA: each field the profile names, filled from the saved profile, overlaid with live `dna_identity` entries when provided. */
+/** Extract media sharing preference (`allow` | `ask` | `deny`) from a relationship's `tone_notes`. */
+export function readMediaSharingPolicy(toneNotes: string | undefined | null): "allow" | "ask" | "deny" {
+  const m = /\bmedia_sharing\s*:\s*(allow|ask|deny)\b/i.exec(toneNotes ?? "");
+  return m ? (m[1]!.toLowerCase() as "allow" | "ask" | "deny") : "ask";
+}
+
+/** Update or append `media_sharing: <policy>` inside `tone_notes` without losing other notes. */
+export function writeMediaSharingPolicy(
+  toneNotes: string | undefined | null,
+  policy: "allow" | "ask" | "deny",
+): string {
+  const parts = (toneNotes ?? "")
+    .split("|")
+    .map((p) => p.trim())
+    .filter((p) => p && !/^media_sharing\s*:/i.test(p));
+  parts.push(`media_sharing: ${policy}`);
+  return parts.join(" | ");
+}
+
+function formatRelationshipEntry(rel: DnaRelationship): string {
+  const role = formatRelationLabel(rel.relation);
+  const channels = Object.keys(rel.channels ?? {})
+    .map((c) => c.trim())
+    .filter(Boolean);
+  const chanTag = channels.length ? ` · ${channels.join("/")}` : "";
+  const media = readMediaSharingPolicy(rel.tone_notes);
+  const mediaTag = media === "allow" ? " · media OK" : media === "deny" ? " · no media" : "";
+  return `${rel.display_name} (${role}${chanTag}${mediaTag})`;
+}
+
+function latestIsoMs(isos: readonly (string | null | undefined)[]): number | null {
+  let max: number | null = null;
+  for (const iso of isos) {
+    const ms = parseIsoMs(iso);
+    if (ms !== null && (max === null || ms > max)) max = ms;
+  }
+  return max;
+}
+
+/**
+ * Derive live User DNA fields from interconnected structured tables (`dna_relationships`,
+ * `dna_platform_voice`, `dna_interests_holdings`, `dna_learning_map`) so tagging contacts
+ * in Email/WhatsApp/Profile/Chat or tracking interests immediately lights up the 30-field
+ * helix and completion counter instead of staying stuck at 6/30.
+ */
+export function deriveStructuredUserDnaFields(snapshot: DnaSnapshot): Map<string, { value: string; source: string; at: number | null }> {
+  const derived = new Map<string, { value: string; source: string; at: number | null }>();
+
+  const rels = Array.isArray(snapshot.dna_relationships) ? snapshot.dna_relationships : [];
+  const family = rels.filter((r) => isAssignedRelation(r.relation) && relationCategory(r.relation) === "family");
+  if (family.length) {
+    derived.set("people.family", {
+      value: family.map(formatRelationshipEntry).join(", "),
+      source: "Connected relationships (Email / WhatsApp / Chat)",
+      at: latestIsoMs(family.map((r) => r.updated_at)),
+    });
+  }
+  const friends = rels.filter((r) => isAssignedRelation(r.relation) && relationCategory(r.relation) === "friends");
+  if (friends.length) {
+    derived.set("people.friends", {
+      value: friends.map(formatRelationshipEntry).join(", "),
+      source: "Connected relationships (Email / WhatsApp / Chat)",
+      at: latestIsoMs(friends.map((r) => r.updated_at)),
+    });
+  }
+  const business = rels.filter((r) => isAssignedRelation(r.relation) && relationCategory(r.relation) === "business");
+  if (business.length) {
+    derived.set("work.work_style", {
+      value: `Collaborates with ${business.map(formatRelationshipEntry).join(", ")}`,
+      source: "Connected work relationships",
+      at: latestIsoMs(business.map((r) => r.updated_at)),
+    });
+  }
+
+  const voices = Array.isArray(snapshot.dna_platform_voice) ? snapshot.dna_platform_voice : [];
+  if (voices.length) {
+    const platforms = [...new Set(voices.map((v) => v.platform).filter(Boolean))];
+    const langs = [...new Set(voices.flatMap((v) => v.languages ?? []).filter(Boolean))];
+    const avgDirect = voices.reduce((s, v) => s + (Number(v.directness) || 0), 0) / voices.length;
+    const avgFormal = voices.reduce((s, v) => s + (Number(v.formality) || 0), 0) / voices.length;
+    const styleBits = [
+      avgDirect >= 0.6 ? "direct" : "conversational",
+      avgFormal >= 0.6 ? "formal" : "casual",
+      langs.length ? `languages: ${langs.join(", ")}` : "",
+      platforms.length ? `across ${platforms.join(", ")}` : "",
+    ].filter(Boolean);
+    derived.set("communication.talk_style", {
+      value: styleBits.join(" · "),
+      source: "Observed platform voice",
+      at: latestIsoMs(voices.map((v) => v.updated_at)),
+    });
+  }
+
+  const interests = Array.isArray(snapshot.dna_interests_holdings) ? snapshot.dna_interests_holdings : [];
+  if (interests.length) {
+    const names = interests
+      .map((item) => (item.symbol ? `${item.name} (${item.symbol})` : item.name))
+      .filter((s) => s.trim().length > 0);
+    if (names.length) {
+      derived.set("hobbies.hobbies", {
+        value: names.join(", "),
+        source: "Tracked interests & watchlist",
+        at: latestIsoMs(interests.map((i) => i.updated_at)),
+      });
+    }
+  }
+
+  const learning = Array.isArray(snapshot.dna_learning_map) ? snapshot.dna_learning_map : [];
+  if (learning.length) {
+    const skills = learning.map((t) => (t.level ? `${t.domain} (${t.level})` : t.domain)).filter(Boolean);
+    if (skills.length) {
+      derived.set("work.skills", {
+        value: skills.join(", "),
+        source: "Learning map",
+        at: latestIsoMs(learning.map((t) => t.updated_at)),
+      });
+    }
+  }
+
+  return derived;
+}
+
+function isDnaSnapshot(value: readonly DnaIdentityEntry[] | DnaSnapshot | undefined): value is DnaSnapshot {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value) && "dna_identity" in value);
+}
+
+/**
+ * The User DNA: each field the profile names, filled from the saved profile, overlaid with
+ * live `dna_identity` entries AND (when a full `DnaSnapshot` is provided) interconnected
+ * structured tables (`dna_relationships`, `dna_platform_voice`, `dna_interests_holdings`,
+ * `dna_learning_map`).
+ */
 export function userDna(
   state: ProfileState,
   template: readonly DnaGroup[] = USER_DNA_TEMPLATE,
-  identityEntries?: readonly DnaIdentityEntry[],
+  identityOrSnapshot?: readonly DnaIdentityEntry[] | DnaSnapshot,
 ): DnaSection[] {
   const base = fill(template, (field, group) => {
     if (state.status !== "saved" || !field.from?.startsWith("profile.")) return unknown(field, group.id);
@@ -229,7 +361,36 @@ export function userDna(
       ? unknown(field, group.id)
       : { id: field.id, label: field.label, value, source: PROFILE_SOURCE, at: state.savedAt ?? null, groupId: group.id };
   });
-  return identityEntries?.length ? mergeUserDnaWithSnapshot(base, identityEntries) : base;
+  const snapshot = isDnaSnapshot(identityOrSnapshot) ? identityOrSnapshot : null;
+  const identityEntries = snapshot ? snapshot.dna_identity : Array.isArray(identityOrSnapshot) ? identityOrSnapshot : undefined;
+  const withIdentity = identityEntries?.length ? mergeUserDnaWithSnapshot(base, identityEntries) : base;
+  if (!snapshot) {
+    return withIdentity;
+  }
+  const derived = deriveStructuredUserDnaFields(snapshot);
+  if (!derived.size) return withIdentity;
+  return withIdentity.map((section) => ({
+    ...section,
+    entries: section.entries.map((entry) => {
+      if (entry.locked) return entry;
+      const key = `${section.id}.${entry.id}`;
+      const match = derived.get(key);
+      if (!match) return entry;
+      // Always prefer live interconnected relationships for people.family / people.friends
+      // unless the owner explicitly locked a manual override; for other fields, fill when blank.
+      const isPeopleField = key === "people.family" || key === "people.friends";
+      if (!isPeopleField && entry.value !== null) return entry;
+      return {
+        ...entry,
+        value: match.value,
+        source: match.source,
+        at: match.at,
+        fromEngine: true,
+        groupId: section.id,
+        engineFieldId: key,
+      };
+    }),
+  }));
 }
 
 /** An Agent DNA: its base and its own instructions where the template names them; every other entry not known yet. */

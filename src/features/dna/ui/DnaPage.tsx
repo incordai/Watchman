@@ -161,7 +161,7 @@ function UserDna() {
     return () => controller.abort();
   }, [refreshSnapshot]);
 
-  const sections = userDna(profile, undefined, snapshot.dna_identity);
+  const sections = userDna(profile, undefined, snapshot);
   const entries = dnaEntries(sections);
   const known = knownCount(entries);
   const completionPct = entries.length ? Math.round((known / entries.length) * 100) : 0;

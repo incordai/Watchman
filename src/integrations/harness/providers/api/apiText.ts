@@ -3,6 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
+import { isTauri } from "@tauri-apps/api/core";
 import { ENGINE_API } from "../../../../config/engineApi";
 import { engineJson } from "../../../../features/memory/model/memoryEngine";
 import { clearApiRouteError, noteApiRouteError } from "../../../../features/providers/model/incordCredits";
@@ -10,7 +11,9 @@ import { apiSourcesSnapshot, shortHeading, type ApiSource } from "../../../../fe
 import { loadIncodeTokenLimits } from "../../../../features/settings/model/incodeTokenLimits";
 import { EXPLAIN_LIMITS, type ExplainMeta } from "../../../../features/explain/model/explainTool";
 import type { AgentModel } from "../../../../features/sessions/model/models";
+import { appLog } from "../../../../shared/appLog";
 import type { TextPromptInput } from "../../core/registry";
+import { runIncodeAssistantPrompt } from "../incode/incodeText";
 
 /*
  * THE API SERVICES IN CHAT, WITHOUT INCODE (the owner, 2026-11-27: "Incode is code, not chat; but the API models can chat
@@ -98,6 +101,35 @@ export async function runApiTextPrompt(input: TextPromptInput): Promise<string> 
   const value = input.model?.trim() || apiChatModels(apiSourcesSnapshot())[0]?.nativeId || "";
   const named = apiAgentAndModel(value);
   if (!named) throw new Error("No API service with a saved key is listed: add one in Settings › Providers › API keys.");
+
+  // When Assistant tools are enabled on desktop, drive the API model through Incode's
+  // native tool-calling runtime (`incode --acp -p prompt`) so Z.AI / OpenAI / Anthropic /
+  // OpenRouter models get real native tool calls (WebSearch, WebFetch, Read, Memory,
+  // PluginTools/PluginCall -> personal.*, whiteboard.*, inbrowse.*, trendkia.*).
+  // Falls back transparently to direct `/v1/settings/api-chat` if Incode isn't installed
+  // or fails before emitting text.
+  if (input.assistantTools && isTauri() && !input.messages?.length) {
+    let emittedText = false;
+    try {
+      const toolReply = await runIncodeAssistantPrompt({
+        ...input,
+        model: value,
+        onEvent: (ev) => {
+          if (ev.type === "message.delta" && ev.text.trim()) emittedText = true;
+          input.onEvent?.(ev);
+        },
+      });
+      if (toolReply.trim()) {
+        clearApiRouteError(named.agent);
+        return toolReply;
+      }
+    } catch (err) {
+      if (input.signal?.aborted || emittedText) throw err;
+      const msg = err instanceof Error ? err.message : String(err);
+      appLog("chat.api_incode_fallback", `${value}: ${msg.slice(0, 200)}`);
+    }
+  }
+
   const turns = input.messages?.length ? input.messages : [{ role: "user" as const, content: input.prompt }];
   // The system words go in the engine's own field; the service gets only the user's and its own turns.
   const baseSystem = turns.filter((t) => t.role === "system").map((t) => t.content).join("\n\n");

@@ -23,6 +23,7 @@ import {
   expandIncodeCwd,
   INCODE_EFFORT_OPTION,
   incodeAgentAndModel,
+  incodeAssistantPermission,
   incodeConfigChanges,
   incodeDenyPermission,
   incodeReplyText,
@@ -30,6 +31,7 @@ import {
   incodeSpawnArgs,
   readIncodeConfigOptions,
 } from "./incodeProtocol";
+import { eventsFromAcpUpdate } from "../grok/grokProtocol";
 
 /*
  * One-shot replies over incode's ACP server: one `incode --acp -p read-only`
@@ -63,11 +65,10 @@ function directApiModel(input: TextPromptInput): string | null {
   return null;
 }
 
-export async function runIncodeTextPrompt(input: TextPromptInput): Promise<string> {
-  const apiModel = directApiModel(input);
-  if (apiModel) {
-    return runApiTextPrompt({ ...input, model: apiModel });
-  }
+async function runIncodeAcpPrompt(
+  input: TextPromptInput,
+  mode: "read-only" | "prompt",
+): Promise<string> {
   const [{ path }, home] = await Promise.all([resolveIncodeBinary(), homeDir()]);
   const cwd = expandIncodeCwd(input.cwd, home);
   const childId = `watchman-incode-text-${++nextId}`;
@@ -78,6 +79,15 @@ export async function runIncodeTextPrompt(input: TextPromptInput): Promise<strin
   const acp = new AcpClient(childId, {
     onNotification: (method, params) => {
       if (method !== "session/update") return;
+      if (mode === "prompt") {
+        for (const event of eventsFromAcpUpdate(params)) {
+          if (event.type === "message.delta") {
+            output += event.text;
+          }
+          input.onEvent?.(event);
+        }
+        return;
+      }
       const text = incodeReplyText(params);
       if (!text) return;
       output += text;
@@ -86,7 +96,10 @@ export async function runIncodeTextPrompt(input: TextPromptInput): Promise<strin
     onRequest: (id, method, params) => {
       const response =
         method === "session/request_permission"
-          ? acp.respond(id, incodeDenyPermission(params))
+          ? acp.respond(
+              id,
+              mode === "prompt" ? incodeAssistantPermission(params) : incodeDenyPermission(params),
+            )
           : acp.respondError(id, {
               code: -32601,
               message: `Method not found: ${method}`,
@@ -112,7 +125,7 @@ export async function runIncodeTextPrompt(input: TextPromptInput): Promise<strin
   );
 
   const reply = async (): Promise<string> => {
-    await spawnChild(childId, path, incodeSpawnArgs("read-only"), cwd, undefined, "incode");
+    await spawnChild(childId, path, incodeSpawnArgs(mode), cwd, undefined, "incode");
     await acp.request(
       "initialize",
       {
@@ -177,6 +190,28 @@ export async function runIncodeTextPrompt(input: TextPromptInput): Promise<strin
     unwatchChild(childId);
     await killChild(childId).catch(() => undefined);
   }
+}
+
+export async function runIncodeTextPrompt(input: TextPromptInput): Promise<string> {
+  if (input.assistantTools) {
+    return runIncodeAcpPrompt(input, "prompt");
+  }
+  const apiModel = directApiModel(input);
+  if (apiModel) {
+    return runApiTextPrompt({ ...input, model: apiModel });
+  }
+  return runIncodeAcpPrompt(input, "read-only");
+}
+
+/**
+ * Runs an Assistant Chat turn through Incode's native tool-calling runtime
+ * (`incode --acp -p prompt`), giving API models (Z.AI, OpenAI, Anthropic,
+ * OpenRouter, etc.) native access to WebSearch, WebFetch, Screenshot, Read,
+ * Memory/Recall, and pooled Inmem plugins (`personal.*`, `whiteboard.*`,
+ * `inbrowse.*`, `trendkia.*`) while strictly blocking Bash/file mutations.
+ */
+export async function runIncodeAssistantPrompt(input: TextPromptInput): Promise<string> {
+  return runIncodeAcpPrompt(input, "prompt");
 }
 
 /** Stops every reply still running. */

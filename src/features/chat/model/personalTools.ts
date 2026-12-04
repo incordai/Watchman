@@ -20,6 +20,14 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { engineJson } from "../../memory/model/memoryEngine";
+import { writeMediaSharingPolicy, readMediaSharingPolicy } from "../../dna/model/dna";
+import {
+  formatRelationLabel,
+  isAssignedRelation,
+  normalizeRelationValue,
+  relationCategory,
+  tierForRelation,
+} from "../../dna/model/relationshipCatalog";
 import {
   draftSocialAction,
   fetchSystemCalendarEvents,
@@ -35,10 +43,22 @@ export interface PersonalToolNeeds {
   email: boolean;
   whatsapp: boolean;
   feed: boolean;
+  research: boolean;
+  interests: boolean;
+  relationships: boolean;
+  mediaSharing: boolean;
 }
 
 export interface WatchmanActionCall {
-  tool: "draft_reply" | "email_cleanup" | "sync_inbox" | "create_calendar_event";
+  tool:
+    | "draft_reply"
+    | "email_cleanup"
+    | "sync_inbox"
+    | "create_calendar_event"
+    | "track_interest"
+    | "remove_interest"
+    | "deep_research"
+    | "set_relationship";
   args: Record<string, unknown>;
 }
 
@@ -59,20 +79,128 @@ const WHATSAPP_RE =
 const FEED_RE =
   /\b(?:notifications?|alerts?|pending\s+(?:drafts?|approvals?)|activity\s+feed|personal\s+feed|any\s+updates?\s+(?:from|in)\s+(?:my\s+)?(?:inbox|mail|whatsapp|calendar))\b/i;
 
+const RESEARCH_RE =
+  /\b(?:deep\s+)?(?:rese?arch|reserch|investigate|latest\s+(?:news|updates?|developments?)\s+(?:on|about)|what(?:'s| is)\s+(?:new|happening|trending)\s+(?:with|in|on)|look\s+up\s+.+\s+on\s+(?:reddit|x|twitter|hn|hacker\s*news|github|youtube))\b/i;
+
+const INTEREST_RE =
+  /\b(?:i(?:'m| am)\s+interest(?:ed|ing)\s+in|my\s+interests?|watch\s*list|keep\s+me\s+updated|stay\s+updated\s+on|track\s+(?:this|that|updates?|news|price|my\s+interest)|add\s+.+\s+to\s+(?:my\s+)?(?:interests?|watch\s*list)|stop\s+tracking|untrack|remove\s+.+\s+from\s+(?:my\s+)?(?:interests?|watch\s*list))\b/i;
+
+const RELATIONSHIP_RE =
+  /\b(?:my\s+(?:wife|husband|spouse|partner|mother|mom|mummy|father|dad|daughter|son|brother|sister|family|aunt|uncle|cousin|friend|best\s+friend|close\s+friend|business\s+partner|colleague|coworker|boss|manager|client|driver|cleaner|house\s+cleaner|doctor|lawyer)|(?:is|as)\s+my\s+(?:wife|husband|spouse|partner|mother|mom|father|dad|daughter|son|brother|sister|family|friend|colleague|business\s+partner|boss|client|driver|cleaner|doctor)|relati\w*ships?|my\s+(?:family|friends|contacts|key\s+people)|tag\s+\w+\s+as)\b/i;
+
+const MEDIA_SHARING_RE =
+  /\b(?:media\s+shar\w*|(?:allow|block|don'?t|never)?\s*(?:shar(?:e|ing)|send(?:ing)?|forward(?:ing)?)\s+(?:my\s+|family\s+)?(?:photos?|pictures?|pics?|images?|videos?|media|files?)\s+(?:with|to))\b/i;
+
 /** Detects which live personal data sources a chat message is asking about (typo-tolerant). */
 export function detectPersonalToolNeeds(message: string): PersonalToolNeeds {
   const text = message.trim();
-  if (text.length < 4) return { calendar: false, email: false, whatsapp: false, feed: false };
+  if (text.length < 4) {
+    return {
+      calendar: false,
+      email: false,
+      whatsapp: false,
+      feed: false,
+      research: false,
+      interests: false,
+      relationships: false,
+      mediaSharing: false,
+    };
+  }
   return {
     calendar: CALENDAR_RE.test(text),
     email: EMAIL_RE.test(text),
     whatsapp: WHATSAPP_RE.test(text),
     feed: FEED_RE.test(text),
+    research: RESEARCH_RE.test(text),
+    interests: INTEREST_RE.test(text),
+    relationships: RELATIONSHIP_RE.test(text),
+    mediaSharing: MEDIA_SHARING_RE.test(text),
   };
 }
 
 export function hasAnyPersonalToolNeed(needs: PersonalToolNeeds): boolean {
-  return needs.calendar || needs.email || needs.whatsapp || needs.feed;
+  return (
+    needs.calendar ||
+    needs.email ||
+    needs.whatsapp ||
+    needs.feed ||
+    needs.research ||
+    needs.interests ||
+    needs.relationships ||
+    needs.mediaSharing
+  );
+}
+
+export interface DetectedChatRelationshipSignal {
+  displayName: string;
+  relation?: string;
+  mediaSharing?: "allow" | "ask" | "deny";
+}
+
+const KNOWN_RELATION_WORDS =
+  "wife|husband|spouse|partner|mother|mom|mummy|father|dad|daughter|son|brother|sister|aunt|uncle|cousin|best\\s+friend|close\\s+friend|friend|business\\s+partner|colleague|coworker|manager|boss|client|house\\s+cleaner|cleaner|driver|doctor|lawyer";
+
+const NAME_IS_REL_RE = new RegExp(
+  `\\b([A-Z][a-z]{1,24}(?:\\s+[A-Z][a-z]{1,24})?)\\s+is\\s+(?:my|our)\\s+(${KNOWN_RELATION_WORDS})\\b`,
+);
+const MY_REL_IS_NAME_RE = new RegExp(
+  `\\b(?:my|our)\\s+(${KNOWN_RELATION_WORDS})(?:'s\\s+name)?\\s+is\\s+([A-Z][a-z]{1,24}(?:\\s+[A-Z][a-z]{1,24})?)\\b`,
+  "i",
+);
+const TAG_AS_REL_RE = new RegExp(
+  `\\btag\\s+([A-Z][a-z]{1,24}(?:\\s+[A-Z][a-z]{1,24})?)\\s+as\\s+(?:my\\s+)?(${KNOWN_RELATION_WORDS})\\b`,
+  "i",
+);
+const MEDIA_POLICY_WITH_RE =
+  /\b(don'?t\s+share|never\s+share|no\s+media\s+sharing|block\s+media|ask\s+before\s+sharing|allow\s+(?:sharing\s+)?(?:photos?|pictures?|videos?|media)|share\s+(?:family\s+)?(?:photos?|pictures?|videos?|media))\b[^.\n]{0,40}\b(?:with|to)\s+([A-Z][a-z]{1,24}(?:\s+[A-Z][a-z]{1,24})?)/i;
+
+/**
+ * Deterministically detects explicit relationship statements ("Priya is my wife",
+ * "my brother is Rahul", "tag Sam as friend") and media-sharing preferences
+ * ("allow sharing photos with Priya", "don't share media with Alex") from a chat message.
+ */
+export function detectChatRelationshipAndMedia(message: string): DetectedChatRelationshipSignal | null {
+  const text = message.trim();
+  if (text.length < 6) return null;
+
+  let displayName = "";
+  let relation: string | undefined;
+  let mediaSharing: "allow" | "ask" | "deny" | undefined;
+
+  const m1 = NAME_IS_REL_RE.exec(text);
+  const m2 = !m1 ? MY_REL_IS_NAME_RE.exec(text) : null;
+  const m3 = !m1 && !m2 ? TAG_AS_REL_RE.exec(text) : null;
+  if (m1) {
+    displayName = m1[1]!.trim();
+    relation = normalizeRelationValue(m1[2]!);
+  } else if (m2) {
+    relation = normalizeRelationValue(m2[1]!);
+    displayName = m2[2]!.trim();
+  } else if (m3) {
+    displayName = m3[1]!.trim();
+    relation = normalizeRelationValue(m3[2]!);
+  }
+
+  const mm = MEDIA_POLICY_WITH_RE.exec(text);
+  if (mm) {
+    const verb = mm[1]!.toLowerCase();
+    mediaSharing =
+      verb.includes("don") || verb.includes("never") || verb.includes("no ") || verb.includes("block")
+        ? "deny"
+        : verb.includes("ask")
+          ? "ask"
+          : "allow";
+    if (!displayName) {
+      displayName = mm[2]!.trim();
+    }
+  } else if (displayName && /\b(?:allow|can|ok\s+to)\s+shar\w*\s+(?:photos?|videos?|media)\b/i.test(text)) {
+    mediaSharing = "allow";
+  } else if (displayName && /\b(?:don'?t|never|no)\s+shar\w*\s+(?:photos?|videos?|media)\b/i.test(text)) {
+    mediaSharing = "deny";
+  }
+
+  if (!displayName || (!relation && !mediaSharing)) return null;
+  return { displayName, ...(relation ? { relation } : {}), ...(mediaSharing ? { mediaSharing } : {}) };
 }
 
 interface EpisodicItem {
@@ -154,29 +282,122 @@ async function fetchAllFeedCards(signal?: AbortSignal): Promise<ActivityCard[]> 
   }
 }
 
-async function fetchEpisodicEvents(signal?: AbortSignal): Promise<EpisodicItem[]> {
+export interface TrackedInterestItem {
+  id: string;
+  kind?: string;
+  symbol?: string;
+  name: string;
+  status?: string;
+  watch_rules?: { breaking_news_alerts?: boolean };
+}
+
+export interface WatchAlertItem {
+  title?: string;
+  summary?: string;
+  topic?: string;
+  ts?: string;
+  created_at?: string;
+}
+
+export interface ResearchRowItem {
+  source?: string;
+  title?: string;
+  url?: string;
+  summary?: string;
+  date?: string;
+}
+
+export interface TrackedRelationshipItem {
+  contact_id: string;
+  display_name: string;
+  relation: string;
+  tier?: string;
+  channels?: Record<string, string>;
+  tone_notes?: string;
+  reply_policy?: string;
+}
+
+async function fetchDnaPersonalSlice(signal?: AbortSignal): Promise<{
+  episodic: EpisodicItem[];
+  interests: TrackedInterestItem[];
+  relationships: TrackedRelationshipItem[];
+}> {
   try {
     const raw = (await engineJson("/v1/memory/dna/snapshot", { signal, timeoutMs: 6_000 })) as {
-      snapshot?: { dna_events_episodic?: unknown };
+      snapshot?: {
+        dna_events_episodic?: unknown;
+        dna_interests_holdings?: unknown;
+        dna_relationships?: unknown;
+      };
       dna_events_episodic?: unknown;
+      dna_interests_holdings?: unknown;
+      dna_relationships?: unknown;
     };
-    const list = raw?.snapshot?.dna_events_episodic ?? raw?.dna_events_episodic;
-    return Array.isArray(list) ? (list as EpisodicItem[]) : [];
+    const ep = raw?.snapshot?.dna_events_episodic ?? raw?.dna_events_episodic;
+    const ints = raw?.snapshot?.dna_interests_holdings ?? raw?.dna_interests_holdings;
+    const rels = raw?.snapshot?.dna_relationships ?? raw?.dna_relationships;
+    return {
+      episodic: Array.isArray(ep) ? (ep as EpisodicItem[]) : [],
+      interests: Array.isArray(ints) ? (ints as TrackedInterestItem[]) : [],
+      relationships: Array.isArray(rels) ? (rels as TrackedRelationshipItem[]) : [],
+    };
+  } catch {
+    return { episodic: [], interests: [], relationships: [] };
+  }
+}
+
+async function fetchWatchAlerts(signal?: AbortSignal): Promise<WatchAlertItem[]> {
+  try {
+    const raw = (await engineJson("/v1/memory/dna/watch/alerts?limit=8", { signal, timeoutMs: 5_000 })) as {
+      alerts?: unknown;
+    };
+    return Array.isArray(raw?.alerts) ? (raw.alerts as WatchAlertItem[]) : [];
   } catch {
     return [];
   }
+}
+
+async function fetchQuickResearch(query: string, signal?: AbortSignal): Promise<ResearchRowItem[]> {
+  try {
+    const cleanQuery = query.replace(/\s+/g, " ").trim().slice(0, 220);
+    if (!cleanQuery) return [];
+    const raw = (await engineJson("/v1/memory/research", {
+      json: { source: "auto", query: cleanQuery, limit: 8, days: 30 },
+      signal,
+      timeoutMs: 12_000,
+    })) as { rows?: unknown; items?: unknown; results?: unknown };
+    const list = raw?.rows ?? raw?.items ?? raw?.results;
+    return Array.isArray(list) ? (list as ResearchRowItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function slugInterestId(name: string): string {
+  const slug = name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+  return slug ? `interest:${slug}` : "interest-item";
 }
 
 export interface PersonalContextDeps {
   fetchCalendar?: (days: number) => Promise<SystemCalendarEvent[]>;
   fetchFeed?: (signal?: AbortSignal) => Promise<ActivityCard[]>;
   fetchEpisodic?: (signal?: AbortSignal) => Promise<EpisodicItem[]>;
+  fetchInterests?: (signal?: AbortSignal) => Promise<TrackedInterestItem[]>;
+  fetchRelationships?: (signal?: AbortSignal) => Promise<TrackedRelationshipItem[]>;
+  fetchWatchAlerts?: (signal?: AbortSignal) => Promise<WatchAlertItem[]>;
+  fetchResearch?: (query: string, signal?: AbortSignal) => Promise<ResearchRowItem[]>;
 }
 
 /**
- * Fetches live local Email, Calendar, WhatsApp, and Feed context over pure HTTP
- * + native Calendar bridge so EVERY model (Z.AI API, OpenAI, Anthropic, Claude,
- * Codex, Antigravity, Local) has real-time access with zero MCP.
+ * Fetches live local Email, Calendar, WhatsApp, Research, Tracked Interests, Relationships
+ * (with media sharing rules), and Feed context over pure HTTP + native Calendar bridge so
+ * EVERY model (Z.AI API, OpenAI, Anthropic, Claude, Codex, Antigravity, Incode) has
+ * real-time interconnected access with zero MCP.
  */
 export async function fetchPersonalContextBlock(
   message: string,
@@ -186,18 +407,58 @@ export async function fetchPersonalContextBlock(
   const needs = detectPersonalToolNeeds(message);
   if (!hasAnyPersonalToolNeed(needs)) return "";
 
-  const needFeedOrEpisodic = needs.email || needs.whatsapp || needs.feed || needs.calendar;
-  const [calendarEvents, feedCards, episodic] = await Promise.all([
+  const needFeed = needs.email || needs.whatsapp || needs.feed || needs.calendar;
+  const needRel = needs.relationships || needs.mediaSharing;
+  const needDna = needs.email || needs.whatsapp || needs.calendar || needs.interests || needRel;
+  const useCombinedDna = needDna && !deps.fetchEpisodic && !deps.fetchInterests && !deps.fetchRelationships;
+  const combinedDnaPromise = useCombinedDna ? fetchDnaPersonalSlice(signal) : Promise.resolve(null);
+
+  const [
+    calendarEvents,
+    feedCards,
+    combinedDna,
+    customEpisodic,
+    customInterests,
+    customRelationships,
+    watchAlerts,
+    researchRows,
+  ] = await Promise.all([
     needs.calendar
       ? (deps.fetchCalendar ?? fetchSystemCalendarEvents)(14).catch(() => [] as SystemCalendarEvent[])
       : Promise.resolve([] as SystemCalendarEvent[]),
-    needFeedOrEpisodic
+    needFeed
       ? (deps.fetchFeed ?? fetchAllFeedCards)(signal).catch(() => [] as ActivityCard[])
       : Promise.resolve([] as ActivityCard[]),
-    needs.email || needs.whatsapp || needs.calendar
-      ? (deps.fetchEpisodic ?? fetchEpisodicEvents)(signal).catch(() => [] as EpisodicItem[])
+    combinedDnaPromise,
+    !useCombinedDna && (needs.email || needs.whatsapp || needs.calendar)
+      ? (deps.fetchEpisodic
+          ? deps.fetchEpisodic(signal)
+          : fetchDnaPersonalSlice(signal).then((d) => d.episodic)
+        ).catch(() => [] as EpisodicItem[])
       : Promise.resolve([] as EpisodicItem[]),
+    !useCombinedDna && needs.interests
+      ? (deps.fetchInterests
+          ? deps.fetchInterests(signal)
+          : fetchDnaPersonalSlice(signal).then((d) => d.interests)
+        ).catch(() => [] as TrackedInterestItem[])
+      : Promise.resolve([] as TrackedInterestItem[]),
+    !useCombinedDna && needRel
+      ? (deps.fetchRelationships
+          ? deps.fetchRelationships(signal)
+          : fetchDnaPersonalSlice(signal).then((d) => d.relationships)
+        ).catch(() => [] as TrackedRelationshipItem[])
+      : Promise.resolve([] as TrackedRelationshipItem[]),
+    needs.interests
+      ? (deps.fetchWatchAlerts ?? fetchWatchAlerts)(signal).catch(() => [] as WatchAlertItem[])
+      : Promise.resolve([] as WatchAlertItem[]),
+    needs.research
+      ? (deps.fetchResearch ?? fetchQuickResearch)(message, signal).catch(() => [] as ResearchRowItem[])
+      : Promise.resolve([] as ResearchRowItem[]),
   ]);
+
+  const episodic = combinedDna ? combinedDna.episodic : customEpisodic;
+  const interests = combinedDna ? combinedDna.interests : customInterests;
+  const relationships = combinedDna ? combinedDna.relationships : customRelationships;
   const sortedEpisodic = [...episodic].sort((a, b) => episodicTimestampMs(b) - episodicTimestampMs(a));
 
   const sections: string[] = [
@@ -292,13 +553,70 @@ export async function fetchPersonalContextBlock(
     }
   }
 
+  if (needs.interests) {
+    const lines = interests.slice(0, 15).map((item) => {
+      const sym = item.symbol ? ` (${item.symbol})` : "";
+      const alerts = item.watch_rules?.breaking_news_alerts ? " · auto-updates ON" : "";
+      return `- [${item.kind || "topic"} / ${item.status || "watching"}] ${item.name}${sym} [id: ${item.id}]${alerts}`;
+    });
+    if (lines.length > 0) {
+      sections.push(`Tracked Interests & Watchlist (User DNA):\n${lines.join("\n")}`);
+    } else {
+      sections.push("Tracked Interests & Watchlist (User DNA): 0 saved interests yet. Save any interest the user mentions using track_interest.");
+    }
+    if (watchAlerts.length > 0) {
+      const alertLines = watchAlerts.slice(0, 6).map((a) => {
+        const when = formatWhen(a.ts ?? a.created_at);
+        const head = a.title || a.topic || "Watch Alert";
+        const body = (a.summary || "").replace(/\s+/g, " ").trim().slice(0, 180);
+        return `- [Interest Update${when ? ` · ${when}` : ""}] ${head}${body ? ` — ${body}` : ""}`;
+      });
+      sections.push(`Recent Proactive Interest Updates:\n${alertLines.join("\n")}`);
+    }
+  }
+
+  if (needs.research) {
+    if (researchRows.length > 0) {
+      const rLines = researchRows.slice(0, 8).map((r) => {
+        const src = r.source ? `[${r.source}] ` : "";
+        const dt = r.date ? ` (${r.date})` : "";
+        const title = r.title || "Result";
+        const url = r.url ? ` — ${r.url}` : "";
+        const sum = (r.summary || "").replace(/\s+/g, " ").trim().slice(0, 180);
+        return `- ${src}${title}${dt}${url}${sum ? ` · ${sum}` : ""}`;
+      });
+      sections.push(`Live Multi-Source Research Results (Web / X / Reddit / HN / GitHub via Inmem):\n${rLines.join("\n")}`);
+    } else {
+      sections.push("Live Multi-Source Research: 0 rows returned from quick auto-research; you may also use WebSearch / PluginCall personal.deep_research if available.");
+    }
+  }
+
+  if (needRel) {
+    if (relationships.length > 0) {
+      const relLines = relationships.slice(0, 20).map((r) => {
+        const chans = Object.keys(r.channels ?? {}).filter(Boolean);
+        const chanText = chans.length ? ` · channels: ${chans.join(", ")}` : "";
+        const media = readMediaSharingPolicy(r.tone_notes);
+        return `- ${r.display_name} (${formatRelationLabel(r.relation)}, tier: ${r.tier || "normal"}, media_sharing: ${media}${chanText})`;
+      });
+      sections.push(`Connected Relationships & Media Sharing Rules (Email / WhatsApp / Chat DNA):\n${relLines.join("\n")}`);
+    } else {
+      sections.push(
+        "Connected Relationships & Media Sharing Rules: 0 tagged relationships yet. If the user names a relationship or media-sharing rule, save it using set_relationship.",
+      );
+    }
+  }
+
   sections.push(
     [
-      "If the user explicitly asks to draft a reply, sync their inbox/calendar now, clean up/trash/archive emails, or create a calendar event, you may include ONE fenced ```watchman``` JSON-lines block (executed via Watchman's fast local HTTP API and stripped before display):",
+      "If the user asks to sync their inbox/calendar, draft a reply, clean up emails, create a calendar event, save/remove a tracked interest, or update a contact's relationship/media-sharing rule, you may include ONE fenced ```watchman``` JSON-lines block (executed via Watchman's fast local HTTP API and stripped before display):",
       "```watchman",
       '{"tool":"sync_inbox","args":{}}',
       '{"tool":"draft_reply","args":{"platform":"email","target":"person@example.com","subject":"Re: ...","draft_text":"..."}}',
       '{"tool":"create_calendar_event","args":{"title":"Meeting","start_iso":"2026-12-05T10:00:00Z","end_iso":"2026-12-05T11:00:00Z"}}',
+      '{"tool":"track_interest","args":{"name":"AI Agents","kind":"topic","breaking_news_alerts":true}}',
+      '{"tool":"remove_interest","args":{"id":"interest:ai-agents"}}',
+      '{"tool":"set_relationship","args":{"display_name":"Priya","relation":"wife","channel":"whatsapp","media_sharing":"allow"}}',
       "```",
     ].join("\n"),
   );
@@ -312,6 +630,10 @@ const ALLOWED_ACTIONS = new Set<WatchmanActionCall["tool"]>([
   "email_cleanup",
   "sync_inbox",
   "create_calendar_event",
+  "track_interest",
+  "remove_interest",
+  "deep_research",
+  "set_relationship",
 ]);
 
 function parseActionObj(raw: unknown): WatchmanActionCall | null {
@@ -400,6 +722,69 @@ export async function runWatchmanActionCalls(
           location: typeof call.args.location === "string" ? call.args.location : undefined,
           notes: typeof call.args.notes === "string" ? call.args.notes : undefined,
         });
+      } else if (call.tool === "track_interest") {
+        const name = String(call.args.name ?? "").trim();
+        if (!name) throw new Error("track_interest requires a non-empty name");
+        const id =
+          typeof call.args.id === "string" && call.args.id.trim()
+            ? call.args.id.trim()
+            : slugInterestId(name);
+        await engineJson(`/v1/memory/dna/entry/dna_interests_holdings/${encodeURIComponent(id)}`, {
+          method: "PUT",
+          json: {
+            id,
+            kind: typeof call.args.kind === "string" && call.args.kind.trim() ? call.args.kind.trim() : "topic",
+            symbol: typeof call.args.symbol === "string" ? call.args.symbol.trim() : "",
+            name,
+            status: typeof call.args.status === "string" && call.args.status.trim() ? call.args.status.trim() : "watching",
+            watch_rules: {
+              breaking_news_alerts: call.args.breaking_news_alerts !== false,
+            },
+            notify_channels: ["chat"],
+            cooldown_minutes: 60,
+            source: "assistant_chat",
+            locked_by_owner: false,
+          },
+          signal: opts.signal,
+          timeoutMs: 6_000,
+        });
+      } else if (call.tool === "remove_interest") {
+        const rawId = String(call.args.id ?? call.args.name ?? "").trim();
+        if (!rawId) throw new Error("remove_interest requires id or name");
+        const id = rawId.startsWith("interest:") ? rawId : slugInterestId(rawId);
+        await engineJson(`/v1/memory/dna/entry/dna_interests_holdings/${encodeURIComponent(id)}`, {
+          method: "DELETE",
+          signal: opts.signal,
+          timeoutMs: 6_000,
+        });
+      } else if (call.tool === "deep_research") {
+        const query = String(call.args.query ?? "").trim();
+        if (!query) throw new Error("deep_research requires query");
+        await engineJson("/v1/memory/research", {
+          json: {
+            source: typeof call.args.source === "string" ? call.args.source : "auto",
+            query,
+            limit: typeof call.args.limit === "number" ? call.args.limit : 8,
+            days: typeof call.args.days === "number" ? call.args.days : 30,
+          },
+          signal: opts.signal,
+          timeoutMs: 15_000,
+        });
+      } else if (call.tool === "set_relationship") {
+        await upsertInterconnectedRelationship(
+          {
+            displayName: String(call.args.display_name ?? call.args.displayName ?? "").trim(),
+            relation: typeof call.args.relation === "string" ? call.args.relation : undefined,
+            channel: typeof call.args.channel === "string" ? call.args.channel : undefined,
+            handle: typeof call.args.handle === "string" ? call.args.handle : undefined,
+            mediaSharing:
+              call.args.media_sharing === "allow" || call.args.media_sharing === "ask" || call.args.media_sharing === "deny"
+                ? call.args.media_sharing
+                : undefined,
+            notes: typeof call.args.notes === "string" ? call.args.notes : undefined,
+          },
+          opts.signal,
+        );
       }
       executed.push(label);
     } catch (reason) {
@@ -410,4 +795,138 @@ export async function runWatchmanActionCalls(
     }
   }
   return { executed, failed };
+}
+
+/**
+ * Upserts a contact relationship & media sharing preference into `dna_relationships`
+ * AND automatically syncs `people.family` / `people.friends` into `dna_identity` so
+ * Chat, Email, WhatsApp, Profile, and the 30-field User DNA Helix stay interconnected.
+ */
+export async function upsertInterconnectedRelationship(
+  input: {
+    displayName: string;
+    relation?: string;
+    channel?: string;
+    handle?: string;
+    mediaSharing?: "allow" | "ask" | "deny";
+    notes?: string;
+  },
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const displayName = input.displayName.trim();
+  if (!displayName) return false;
+
+  const { relationships } = await fetchDnaPersonalSlice(signal);
+  const existing = relationships.find((r) => r.display_name.toLowerCase() === displayName.toLowerCase());
+  const contactId =
+    existing?.contact_id ||
+    `contact:${displayName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 48)}`;
+  const relation = input.relation ? normalizeRelationValue(input.relation) : existing?.relation || "contact";
+  const tier = tierForRelation(relation);
+  const channels: Record<string, string> = { ...(existing?.channels ?? {}) };
+  if (input.channel?.trim()) {
+    channels[input.channel.trim().toLowerCase()] = input.handle?.trim() || displayName;
+  } else if (!Object.keys(channels).length) {
+    channels.chat = displayName;
+  }
+  let toneNotes = existing?.tone_notes ?? "";
+  if (input.notes?.trim()) {
+    const clean = input.notes.trim();
+    if (!toneNotes.toLowerCase().includes(clean.toLowerCase())) {
+      toneNotes = toneNotes ? `${toneNotes} | ${clean}` : clean;
+    }
+  }
+  if (input.mediaSharing) {
+    toneNotes = writeMediaSharingPolicy(toneNotes, input.mediaSharing);
+  }
+
+  await engineJson(`/v1/memory/dna/entry/dna_relationships/${encodeURIComponent(contactId)}`, {
+    method: "PUT",
+    json: {
+      contact_id: contactId,
+      display_name: displayName,
+      relation,
+      tier,
+      channels,
+      tone_notes: toneNotes,
+      reply_policy: existing?.reply_policy || "draft_always",
+      locked_by_owner: true,
+    },
+    signal,
+    timeoutMs: 6_000,
+  });
+
+  const merged = [
+    ...relationships.filter((r) => r.contact_id !== contactId),
+    { contact_id: contactId, display_name: displayName, relation, tier, channels, tone_notes: toneNotes },
+  ];
+  const family = merged
+    .filter((r) => isAssignedRelation(r.relation) && relationCategory(r.relation) === "family")
+    .map((r) => `${r.display_name} (${formatRelationLabel(r.relation)})`);
+  const friends = merged
+    .filter((r) => isAssignedRelation(r.relation) && relationCategory(r.relation) === "friends")
+    .map((r) => `${r.display_name} (${formatRelationLabel(r.relation)})`);
+  const now = new Date().toISOString();
+  await Promise.all([
+    family.length
+      ? engineJson("/v1/memory/dna/entry/dna_identity/people.family", {
+          method: "PUT",
+          json: {
+            group: "people",
+            value: family.join(", "),
+            confidence: 0.95,
+            locked_by_owner: false,
+            sources: [{ kind: "chat_turn", ref: "watchman/chat/relationships", at: now }],
+          },
+          signal,
+          timeoutMs: 5_000,
+        })
+      : Promise.resolve(null),
+    friends.length
+      ? engineJson("/v1/memory/dna/entry/dna_identity/people.friends", {
+          method: "PUT",
+          json: {
+            group: "people",
+            value: friends.join(", "),
+            confidence: 0.95,
+            locked_by_owner: false,
+            sources: [{ kind: "chat_turn", ref: "watchman/chat/relationships", at: now }],
+          },
+          signal,
+          timeoutMs: 5_000,
+        })
+      : Promise.resolve(null),
+  ]).catch(() => undefined);
+  return true;
+}
+
+/**
+ * Passively detects relationship statements & media-sharing rules from any Chat message
+ * (including when photos/media are attached) and updates User DNA in the background.
+ */
+export async function syncChatDetectedRelationshipAndMedia(
+  message: string,
+  hasMediaAttachments: boolean,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const detected = detectChatRelationshipAndMedia(message);
+  if (!detected) return false;
+  try {
+    return await upsertInterconnectedRelationship(
+      {
+        displayName: detected.displayName,
+        relation: detected.relation,
+        channel: "chat",
+        mediaSharing: detected.mediaSharing ?? (hasMediaAttachments ? "allow" : undefined),
+        notes: hasMediaAttachments ? "shared media in chat" : undefined,
+      },
+      signal,
+    );
+  } catch {
+    return false;
+  }
 }

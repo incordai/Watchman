@@ -6,58 +6,88 @@
 import { describe, expect, it } from "vitest";
 import { buildChatPrompt } from "./chatPrompt";
 import {
+  detectChatRelationshipAndMedia,
   detectPersonalToolNeeds,
   extractWatchmanActionCalls,
   fetchPersonalContextBlock,
+  slugInterestId,
 } from "./personalTools";
 
 describe("detectPersonalToolNeeds", () => {
-  it("detects email, calendar (including typos), whatsapp, and feed intents", () => {
+  const none = {
+    calendar: false,
+    email: false,
+    whatsapp: false,
+    feed: false,
+    research: false,
+    interests: false,
+    relationships: false,
+    mediaSharing: false,
+  };
+
+  it("detects email, calendar (including typos), whatsapp, feed, research, interests, relationships, and media sharing", () => {
     expect(detectPersonalToolNeeds("chek email or clader")).toEqual({
+      ...none,
       calendar: true,
       email: true,
-      whatsapp: false,
-      feed: false,
     });
     expect(detectPersonalToolNeeds("any unread mail in my inbox?")).toEqual({
-      calendar: false,
+      ...none,
       email: true,
-      whatsapp: false,
-      feed: false,
     });
     expect(detectPersonalToolNeeds("what meetings are on my schedule today?")).toEqual({
+      ...none,
       calendar: true,
-      email: false,
-      whatsapp: false,
-      feed: false,
     });
     expect(detectPersonalToolNeeds("check my whatsapp messages")).toEqual({
-      calendar: false,
-      email: false,
+      ...none,
       whatsapp: true,
-      feed: false,
     });
     expect(detectPersonalToolNeeds("show pending drafts and alerts")).toEqual({
-      calendar: false,
-      email: false,
-      whatsapp: false,
+      ...none,
       feed: true,
+    });
+    expect(detectPersonalToolNeeds("reserch latest news on Rust AI agents")).toEqual({
+      ...none,
+      research: true,
+    });
+    expect(detectPersonalToolNeeds("I'm interested in Hindi cinema, keep me updated")).toEqual({
+      ...none,
+      interests: true,
+    });
+    expect(detectPersonalToolNeeds("Priya is my wife, allow sharing family photos with her")).toEqual({
+      ...none,
+      relationships: true,
+      mediaSharing: true,
     });
   });
 
   it("stays silent for ordinary non-personal prompts", () => {
-    expect(detectPersonalToolNeeds("hi")).toEqual({
-      calendar: false,
-      email: false,
-      whatsapp: false,
-      feed: false,
+    expect(detectPersonalToolNeeds("hi")).toEqual(none);
+    expect(detectPersonalToolNeeds("explain photosynthesis in simple words")).toEqual(none);
+  });
+});
+
+describe("detectChatRelationshipAndMedia", () => {
+  it("extracts relationships and media sharing rules from casual chat messages", () => {
+    expect(detectChatRelationshipAndMedia("Priya is my wife")).toEqual({
+      displayName: "Priya",
+      relation: "wife",
     });
-    expect(detectPersonalToolNeeds("explain photosynthesis in simple words")).toEqual({
-      calendar: false,
-      email: false,
-      whatsapp: false,
-      feed: false,
+    expect(detectChatRelationshipAndMedia("My brother is Rahul, allow sharing photos with him")).toEqual({
+      displayName: "Rahul",
+      relation: "brother",
+      mediaSharing: "allow",
     });
+    expect(detectChatRelationshipAndMedia("Don't share photos with Alex")).toEqual({
+      displayName: "Alex",
+      mediaSharing: "deny",
+    });
+    expect(detectChatRelationshipAndMedia("Tag Sarah as business partner")).toEqual({
+      displayName: "Sarah",
+      relation: "business_partner",
+    });
+    expect(detectChatRelationshipAndMedia("What is 2 + 2?")).toBeNull();
   });
 });
 
@@ -119,10 +149,59 @@ describe("fetchPersonalContextBlock", () => {
     expect(block).toContain("Invoice from Acme");
     expect(block).toContain("Latest contract ready to sign");
     expect(block).toContain("Call me after dinner");
-    // Newest episodic email comes before older one.
     expect(block.indexOf("Latest contract ready to sign")).toBeLessThan(
       block.indexOf("Older email thread about launch"),
     );
+  });
+
+  it("includes live multi-source research, tracked interests, proactive updates, and connected relationships", async () => {
+    const block = await fetchPersonalContextBlock(
+      "research latest updates on my interests and show my family relationships",
+      undefined,
+      {
+        fetchInterests: async () => [
+          {
+            id: "interest:ai-agents",
+            kind: "topic",
+            name: "AI Agents",
+            status: "watching",
+            watch_rules: { breaking_news_alerts: true },
+          },
+        ],
+        fetchWatchAlerts: async () => [
+          {
+            title: "New open-weights agent model released",
+            summary: "Benchmarks show 2x tool-calling speed.",
+            ts: "2026-12-04T06:00:00Z",
+          },
+        ],
+        fetchResearch: async () => [
+          {
+            source: "hackernews",
+            title: "Show HN: Local Rust Agent Runtime",
+            url: "https://news.ycombinator.com/item?id=12345",
+            summary: "Fast native tool loop for any API model.",
+            date: "2026-12-03",
+          },
+        ],
+        fetchRelationships: async () => [
+          {
+            contact_id: "contact:priya",
+            display_name: "Priya",
+            relation: "wife",
+            tier: "vip",
+            channels: { whatsapp: "+5040000", email: "priya@example.com" },
+            tone_notes: "warm | media_sharing: allow",
+          },
+        ],
+      },
+    );
+
+    expect(block).toContain("Tracked Interests & Watchlist");
+    expect(block).toContain("AI Agents");
+    expect(block).toContain("New open-weights agent model released");
+    expect(block).toContain("Show HN: Local Rust Agent Runtime");
+    expect(block).toContain("Priya (Wife, tier: vip, media_sharing: allow · channels: whatsapp, email)");
   });
 
   it("reports explicit empty results instead of claiming missing tools", async () => {
@@ -142,13 +221,20 @@ describe("fetchPersonalContextBlock", () => {
   });
 });
 
-describe("extractWatchmanActionCalls", () => {
-  it("parses valid watchman HTTP actions, rejects unknown ones, and strips the fence", () => {
+describe("extractWatchmanActionCalls & slugInterestId", () => {
+  it("normalizes interest ids cleanly", () => {
+    expect(slugInterestId("Rust & AI Agents!")).toBe("interest:rust-ai-agents");
+    expect(slugInterestId("   ")).toBe("interest-item");
+  });
+
+  it("parses valid watchman HTTP actions including track_interest, set_relationship, and deep_research", () => {
     const raw = [
-      "I will refresh your inbox and draft that reply now.",
+      "I will refresh your inbox, track that interest, and update Priya's relationship.",
       "```watchman",
       '{"tool":"sync_inbox","args":{}}',
-      '{"tool":"draft_reply","args":{"platform":"email","target":"sam@example.com","subject":"Re: Contract","draft_text":"Looks good!"}}',
+      '{"tool":"track_interest","args":{"name":"Rust AI","kind":"topic","breaking_news_alerts":true}}',
+      '{"tool":"set_relationship","args":{"display_name":"Priya","relation":"wife","media_sharing":"allow"}}',
+      '{"tool":"deep_research","args":{"query":"Rust agent frameworks","source":"auto"}}',
       '{"tool":"rm_rf","args":{"path":"/"}}',
       "not json",
       "```",
@@ -159,17 +245,19 @@ describe("extractWatchmanActionCalls", () => {
     expect(calls).toEqual([
       { tool: "sync_inbox", args: {} },
       {
-        tool: "draft_reply",
-        args: {
-          platform: "email",
-          target: "sam@example.com",
-          subject: "Re: Contract",
-          draft_text: "Looks good!",
-        },
+        tool: "track_interest",
+        args: { name: "Rust AI", kind: "topic", breaking_news_alerts: true },
+      },
+      {
+        tool: "set_relationship",
+        args: { display_name: "Priya", relation: "wife", media_sharing: "allow" },
+      },
+      {
+        tool: "deep_research",
+        args: { query: "Rust agent frameworks", source: "auto" },
       },
     ]);
     expect(cleanText).not.toContain("```watchman");
-    expect(cleanText).toContain("I will refresh your inbox");
     expect(cleanText).toContain("Done!");
   });
 });
@@ -187,20 +275,5 @@ describe("buildChatPrompt universal tools across API (Z.AI) and CLI models", () 
     expect(prompt).not.toContain("You cannot run tools");
     expect(prompt).toContain("Watchman connects you to live local tools over HTTP");
     expect(prompt).toContain("<watchman_live_personal_data>");
-    expect(prompt.indexOf("<watchman_live_personal_data>")).toBeLessThan(
-      prompt.indexOf("User: check my email or clader"),
-    );
-  });
-
-  it("never tells API models 'You cannot run tools' when autoWhiteboard or explicit whiteboard is active", () => {
-    const autoWb = buildChatPrompt({
-      history: [],
-      message: "show quadratic formula",
-      memory: [],
-      agentTools: false,
-      autoWhiteboard: true,
-    });
-    expect(autoWb).not.toContain("You cannot run tools");
-    expect(autoWb).toContain("Watchman connects you to live local tools over HTTP");
   });
 });

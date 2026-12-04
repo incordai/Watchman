@@ -68,6 +68,7 @@ import {
   extractWatchmanActionCalls,
   fetchPersonalContextBlock,
   runWatchmanActionCalls,
+  syncChatDetectedRelationshipAndMedia,
 } from "./personalTools";
 import type { ExplainMeta } from "../../explain/model/explainTool";
 
@@ -272,6 +273,7 @@ function createModelCaller(
         modelSettings: req.modelSettings,
         intent: "plan",
         research: agentTools,
+        assistantTools: !local && harness === "api" && loadChatAgentTools(),
         explain: true,
         studio: scope.errorKey === "design",
         prompt,
@@ -368,6 +370,9 @@ async function buildReplyPromptInput(params: {
         }).catch(() => null)
       : Promise.resolve(null),
     !local ? fetchPersonalContextBlock(req.text || req.asked, req.signal).catch(() => "") : Promise.resolve(""),
+    req.scope.chatWindow
+      ? syncChatDetectedRelationshipAndMedia(req.text || req.asked, req.images.length > 0, req.signal).catch(() => false)
+      : Promise.resolve(false),
   ]);
   const indexedDnaLines: string[] = [];
   const rawDnaResults = indexedDnaRes?.ok ? (indexedDnaRes.data as { results?: unknown }).results : null;
