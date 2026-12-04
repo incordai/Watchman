@@ -100,7 +100,7 @@ fn resolve_inagent_binary() -> Option<PathBuf> {
 /// Pass Watchman's app-data directory, sibling `web-reader` binary, and saved connector
 /// credentials (GitHub token, IMAP email mailbox, X bearer token) into the child `inagent`
 /// process environment so Personal Assistant can watch them live without writing secrets to disk.
-fn inject_watchman_connector_env(app: &AppHandle, inagent_bin: &PathBuf, cmd: &mut Command) {
+fn inject_watchman_connector_env(app: &AppHandle, inagent_bin: &std::path::Path, cmd: &mut Command) {
     if let Ok(app_dir) = app.path().app_local_data_dir() {
         cmd.env("WATCHMAN_APP_DATA_DIR", &app_dir);
     }

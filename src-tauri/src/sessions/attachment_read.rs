@@ -18,6 +18,7 @@
 //!     text on its frames, and its sound as 16 kHz WAV, transcribed by the
 //!     engine's speech-to-text (`POST /v1/memory/stt/transcribe`, at most 30 s
 //!     a call, so in [`CHUNK_SECS`] pieces).
+//!
 //! Anything else, or anything that fails, answers `None` and the file goes to
 //! the agent as before. Called by `sessions/model/attachments.ts`
 //! `prepareAttachments` when Settings › Sessions "Read attachments on this

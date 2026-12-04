@@ -256,15 +256,13 @@ fn unlink_entry(path: &Path, meta: &std::fs::Metadata) -> std::io::Result<()> {
 /// Environment overrides that isolate an Antigravity (`agy`) process to `dir`.
 pub(crate) fn antigravity_account_env(dir: &Path) -> Vec<(&'static str, String)> {
     let home = dir.to_string_lossy().into_owned();
-    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
-    let mut env = vec![
+    vec![
         ("HOME", home.clone()),
         ("USERPROFILE", home),
         ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1".to_string()),
-    ];
-    #[cfg(target_os = "linux")]
-    env.push(("DBUS_SESSION_BUS_ADDRESS", String::new()));
-    env
+        #[cfg(target_os = "linux")]
+        ("DBUS_SESSION_BUS_ADDRESS", String::new()),
+    ]
 }
 
 pub(super) fn apply_provider_account(

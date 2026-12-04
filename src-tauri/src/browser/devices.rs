@@ -251,7 +251,7 @@ mod tests {
     fn the_command_serves_the_whole_list_with_the_fields_the_menu_reads() {
         let served = browser_devices();
         assert_eq!(served.len(), CATALOG.len());
-        let json = serde_json::to_value(&served[0]).unwrap();
+        let json = serde_json::to_value(served[0]).unwrap();
         for field in ["id", "name", "kind", "width", "height", "pixelRatio", "userAgent", "touch", "safeTop", "safeBottom", "source"] {
             assert!(json.get(field).is_some(), "{field}");
         }

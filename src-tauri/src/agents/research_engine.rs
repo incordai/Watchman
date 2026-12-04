@@ -85,10 +85,13 @@ fn cookie_json(c: &SessionCookie) -> Value {
     json!({ "name": c.name, "value": c.value, "domain": c.domain, "path": c.path, "secure": c.secure, "httpOnly": c.http_only })
 }
 
+/// Reads one saved API key for `(store, var)` from the OS credential store.
+pub(crate) type KeyLookup<'a> = &'a dyn Fn(&str, &str) -> Result<Option<String>, String>;
+
 /// The body for the engine and what it says, from `saved` (a store and a variable → the saved value) and the
 /// connectors' `access`. Pure, so the test can hold it.
 pub(crate) fn body(
-    saved: &dyn Fn(&str, &str) -> Result<Option<String>, String>,
+    saved: KeyLookup<'_>,
     access: Access,
 ) -> (Map<String, Value>, SyncReport) {
     let mut out = Map::new();

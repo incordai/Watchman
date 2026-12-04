@@ -22,7 +22,7 @@ export const emailHost: AgentToolsHost["email"] = {
   remove: (sessionId, id) => invoke<void>("agent_email_delete", { sessionId, id }),
   // The owner's addresses: the native side checks the role against the owner's switches (`agent_email/provider.rs`).
   read: (role, address, id) => invoke<EmailRead>("agent_email_read", { role, address, id: id ?? null }),
-  draft: (sessionId, role, draft) => invoke<{ status: string; card: string }>("agent_email_draft", { sessionId, role, ...draft }),
+  draft: (sessionId, role, draft) => invoke<{ status: string; card: string }>("agent_email_draft", { sessionId, role, draft }),
 };
 
 /**

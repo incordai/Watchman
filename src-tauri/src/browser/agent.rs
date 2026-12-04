@@ -316,7 +316,7 @@ pub async fn browser_agent_read(app: AppHandle, id: String) -> Result<PageRead, 
 #[serde(untagged)]
 pub enum PickAnswer {
     Ambiguous { ambiguous: Ambiguity },
-    Pick(DesignCapture),
+    Pick(Box<DesignCapture>),
 }
 
 /// What an eval of `inspect()` returned (a JSON string): a pick, or candidates.
@@ -331,7 +331,7 @@ pub fn read_pick_answer(eval_result: &str) -> Option<PickAnswer> {
             return Some(PickAnswer::Ambiguous { ambiguous: found });
         }
     }
-    read_pick(eval_result).map(PickAnswer::Pick)
+    read_pick(eval_result).map(|pick| PickAnswer::Pick(Box::new(pick)))
 }
 
 /// `browser.pick`: what the element picker gives for a pick, for one element

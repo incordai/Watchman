@@ -352,6 +352,7 @@ pub(crate) fn validate_create_event(
 }
 
 /// Builds environment variables passed to the static JXA list script.
+#[cfg(target_os = "macos")]
 pub(crate) fn build_list_env(window: &CalendarWindow) -> Vec<(String, String)> {
     vec![
         ("WATCHMAN_CAL_START_ISO".to_string(), window.start_iso.clone()),
@@ -368,6 +369,7 @@ pub(crate) fn build_list_env(window: &CalendarWindow) -> Vec<(String, String)> {
 }
 
 /// Builds environment variables passed to the static JXA create-event script.
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn build_create_env(params: &CreateEventParams) -> Vec<(String, String)> {
     vec![
         ("WATCHMAN_CAL_TITLE".to_string(), params.title.clone()),
@@ -400,6 +402,7 @@ pub(crate) fn build_create_env(params: &CreateEventParams) -> Vec<(String, Strin
 }
 
 /// Parses JSON array stdout from JXA into sorted [`CalendarEvent`] records.
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn parse_events_json(raw: &str) -> Result<Vec<CalendarEvent>, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -422,6 +425,7 @@ pub(crate) fn parse_events_json(raw: &str) -> Result<Vec<CalendarEvent>, String>
 }
 
 /// Parses a single JSON [`CalendarEvent`] returned by JXA creation.
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn parse_single_event_json(raw: &str) -> Result<CalendarEvent, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {

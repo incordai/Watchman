@@ -230,8 +230,9 @@ impl CheckpointStore {
         // Preflight every path before writing any of them. A retry may see a
         // mixture of before/after states if the app stopped during a previous
         // application; both are safe and make this operation idempotent.
+        type PathSnapshot = (FileState, Option<u32>);
         let mut already_applied = 0;
-        let mut states: Vec<(String, (FileState, Option<u32>), (FileState, Option<u32>))> =
+        let mut states: Vec<(String, PathSnapshot, PathSnapshot)> =
             Vec::with_capacity(changed.len());
         for relative in &changed {
             if path_contains_symlink(&to_root, relative) {

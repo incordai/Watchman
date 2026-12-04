@@ -83,13 +83,22 @@ fn every_switch_starts_off_and_a_refused_agent_learns_nothing() {
     assert!(may(&services, "info@mail.example", "admin", Want::Read).is_err());
 }
 
+fn draft_input(from: &str, to: &str, subject: &str, body: &str) -> DraftInput {
+    DraftInput {
+        from: from.into(),
+        to: to.into(),
+        subject: subject.into(),
+        body: body.into(),
+    }
+}
+
 #[test]
 fn a_draft_is_kept_for_the_owner_and_nothing_is_sent_until_the_owner_says_send() {
     let services = [record("server", server_config())];
     let drafts = Drafts::default();
     // An agent without "can reply" cannot even make a draft.
-    assert!(drafts.write(&services, "s1", "orchestrator", "support@mail.example", "x@client.example", "Re: hi", "Hello").is_err());
-    let draft = drafts.write(&services, "s1", "session", "info@mail.example", "x@client.example", "Re: your question", "Hello,\nthanks.").unwrap();
+    assert!(drafts.write(&services, "s1", "orchestrator", &draft_input("support@mail.example", "x@client.example", "Re: hi", "Hello")).is_err());
+    let draft = drafts.write(&services, "s1", "session", &draft_input("info@mail.example", "x@client.example", "Re: your question", "Hello,\nthanks.")).unwrap();
     assert_eq!((draft.from.as_str(), draft.from_name.as_str(), draft.connector.as_str()), ("info@mail.example", "Info", "c1"));
     assert_eq!(drafts.waiting().len(), 1);
 
@@ -124,7 +133,7 @@ fn a_draft_is_kept_for_the_owner_and_nothing_is_sent_until_the_owner_says_send()
     assert!(decide(&drafts, &draft.id, "send", DraftEdit::default(), sender(true)).is_err());
 
     // Discard sends nothing.
-    let other = drafts.write(&services, "s1", "session", "info@mail.example", "y@client.example", "Re: x", "Body").unwrap();
+    let other = drafts.write(&services, "s1", "session", &draft_input("info@mail.example", "y@client.example", "Re: x", "Body")).unwrap();
     let before = sent.load(Ordering::SeqCst);
     assert_eq!(decide(&drafts, &other.id, "discard", DraftEdit::default(), sender(true)).unwrap().1, "discarded");
     assert_eq!(sent.load(Ordering::SeqCst), before);
@@ -134,9 +143,9 @@ fn a_draft_is_kept_for_the_owner_and_nothing_is_sent_until_the_owner_says_send()
 fn a_draft_with_header_tricks_is_refused() {
     let services = [record("server", server_config())];
     let drafts = Drafts::default();
-    assert!(drafts.write(&services, "s1", "session", "info@mail.example", "x@client.example\r\nBcc: all@client.example", "s", "b").is_err());
-    assert!(drafts.write(&services, "s1", "session", "info@mail.example", "x@client.example", "Hi\r\nBcc: all@client.example", "b").is_err());
-    assert!(drafts.write(&services, "s1", "session", "info@mail.example", "x@client.example", "Hi", "  ").is_err());
+    assert!(drafts.write(&services, "s1", "session", &draft_input("info@mail.example", "x@client.example\r\nBcc: all@client.example", "s", "b")).is_err());
+    assert!(drafts.write(&services, "s1", "session", &draft_input("info@mail.example", "x@client.example", "Hi\r\nBcc: all@client.example", "b")).is_err());
+    assert!(drafts.write(&services, "s1", "session", &draft_input("info@mail.example", "x@client.example", "Hi", "  ")).is_err());
 }
 
 #[test]

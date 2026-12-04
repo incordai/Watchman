@@ -159,7 +159,6 @@ fn terminals_open(host: &dyn Host, params: OpenTerminal) -> Result<Opened, RpcEr
     }
     crate::pty::pty_spawn(
         app.clone(),
-        terminals,
         params.id.clone(),
         params.cwd,
         params.cols,

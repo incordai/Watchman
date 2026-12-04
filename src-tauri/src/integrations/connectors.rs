@@ -535,22 +535,26 @@ pub async fn connector_test(app: AppHandle, id: String) -> Result<TestResult, St
             let has_pass = secret(&record.id, "EMAIL_APP_PASSWORD")
                 .map(|p| !p.trim().is_empty())
                 .unwrap_or(false);
-            #[allow(unused_mut)]
-            let mut apple_mail_ready = false;
-            #[cfg(target_os = "macos")]
-            {
-                if let Ok(home) = std::env::var("HOME") {
-                    let mail_root = PathBuf::from(home).join("Library/Mail");
-                    if let Ok(rd) = std::fs::read_dir(&mail_root) {
-                        apple_mail_ready = rd.flatten().any(|e| {
-                            e.file_name()
-                                .to_str()
-                                .is_some_and(|n| n.starts_with('V'))
-                                && e.path().join("MailData/Envelope Index").is_file()
-                        });
-                    }
+            let apple_mail_ready = {
+                #[cfg(target_os = "macos")]
+                {
+                    std::env::var("HOME")
+                        .ok()
+                        .and_then(|home| std::fs::read_dir(PathBuf::from(home).join("Library/Mail")).ok())
+                        .is_some_and(|rd| {
+                            rd.flatten().any(|e| {
+                                e.file_name()
+                                    .to_str()
+                                    .is_some_and(|n| n.starts_with('V'))
+                                    && e.path().join("MailData/Envelope Index").is_file()
+                            })
+                        })
                 }
-            }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    false
+                }
+            };
             if apple_mail_ready {
                 ok(format!(
                     "{} is connected via local Apple Mail (zero IMAP password issues).",

@@ -25,6 +25,7 @@
 //!   schedule; the plugin waits for it, [`waits_for_the_program`]);
 //! - installed from the bundled copy: moved to GitHub, once, when it can be
 //!   reached ([`switch_to_github`]); otherwise left as it is.
+//!
 //! GitHub being slow or down never takes the plugin away: every GitHub step has
 //! a time limit, and what is installed stays installed. A plugin installed from
 //! GitHub is never moved back to the bundled copy; the bundled copy is only for a

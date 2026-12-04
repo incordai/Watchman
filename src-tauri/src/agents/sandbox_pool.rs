@@ -190,7 +190,7 @@ fn run_elevated(insbx: &std::path::Path, log: &std::path::Path) -> Elevated {
         info.lpVerb = verb.as_ptr();
         info.lpFile = file.as_ptr();
         info.lpParameters = params.as_ptr();
-        info.nShow = SW_HIDE as i32;
+        info.nShow = SW_HIDE;
         if ShellExecuteExW(&mut info) == 0 {
             let error = GetLastError();
             return if error == ERROR_CANCELLED {

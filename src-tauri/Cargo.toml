@@ -29,7 +29,6 @@ serde_json.workspace = true
 tokio = { version = "1", features = ["sync"] }
 sha2 = "0.10"
 ring = "0.17"
-unicode-normalization = "0.1"
 uuid = { version = "1", features = ["v4"] }
 base64 = "0.22"
 tauri-plugin-dialog = "2"
@@ -80,6 +79,7 @@ objc2-foundation = { version = "0.3", features = ["NSGeometry", "NSError", "NSSt
 objc2-user-notifications = { version = "0.3.2", features = ["UNUserNotificationCenter", "UNNotification", "UNNotificationAction", "UNNotificationCategory", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSettings", "UNNotificationSound", "block2"] }
 raw-window-handle = "0.6"
 tauri-plugin-global-shortcut = "2"
+unicode-normalization = "0.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 notify-rust = "4.18"

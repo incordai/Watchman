@@ -71,7 +71,7 @@ pub fn contact_sheet(pictures: &[Vec<u8>]) -> Result<Vec<u8>, String> {
     let sheet_h = down as u32 * cell_h + (down as u32 - 1) * GAP;
     // The gaps are dark, so the edge of each frame is plain.
     let mut sheet = vec![0u8; sheet_w as usize * sheet_h as usize * 4];
-    for pixel in sheet.chunks_exact_mut(4) {
+    for pixel in sheet.as_chunks_mut::<4>().0 {
         pixel.copy_from_slice(&[24, 24, 24, 255]);
     }
     for (index, frame) in frames.iter().enumerate() {

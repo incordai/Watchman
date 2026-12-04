@@ -178,11 +178,9 @@ struct PtySpawnSpec {
     rows: u16,
 }
 
-#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub fn pty_spawn(
     app: AppHandle,
-    host: State<PtyHost>,
     id: String,
     cwd: String,
     cols: u16,
@@ -190,6 +188,7 @@ pub fn pty_spawn(
     agent: Option<String>,
     account_id: Option<String>,
 ) -> Result<(), String> {
+    let host = app.state::<PtyHost>();
     // A terminal agent tab runs that CLI in place of the shell; the id picks
     // a catalog entry, never a command line (see terminal_agents.rs).
     let program = match agent.as_deref() {
@@ -223,12 +222,12 @@ pub fn pty_spawn(
 
     #[cfg(unix)]
     {
-        spawn_unix(app, host, spec)
+        spawn_unix(app.clone(), host, spec)
     }
 
     #[cfg(windows)]
     {
-        spawn_windows(app, host, spec)
+        spawn_windows(app.clone(), host, spec)
     }
 
     #[cfg(not(any(unix, windows)))]

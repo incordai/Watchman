@@ -18,6 +18,7 @@
 //!     turn, the process dies) never gets its `item/completed`, and its text would otherwise
 //!     be lost.
 //!   - `assistant_text`, `reasoning`, `tool_result`: the finished item, whole.
+//!
 //! A reader takes, for each `message_id`, the finished row when there is one and otherwise the
 //! deltas of that id joined in `seq` order. Reading both would count the text twice.
 //!

@@ -358,6 +358,7 @@ fn inject_with(store: &dyn Store, root: &Path, mut set: impl FnMut(&str, &str)) 
 }
 
 /// A command Watchman starts in the project at `root` gets each of its secrets as an environment variable, by name, set now.
+#[cfg(any(unix, test))]
 pub(crate) fn inject(store: &dyn Store, cmd: &mut std::process::Command, root: &Path) -> Vec<(String, String)> {
     inject_with(store, root, |name, value| {
         cmd.env(name, value);
@@ -367,6 +368,7 @@ pub(crate) fn inject(store: &dyn Store, cmd: &mut std::process::Command, root: &
 /// The app's own for a macOS or Linux terminal (`pty.rs` spawn_unix): [`inject`] from the OS credential store, and the engine
 /// told the values (at most every [`RESYNC`], off this thread) so it redacts what the terminal's output puts in front of an
 /// agent or into memory.
+#[cfg(unix)]
 pub(crate) fn inject_project(cmd: &mut std::process::Command, root: &Path) {
     let found = inject(&Keychain, cmd, root);
     share_soon(root, found);
@@ -471,6 +473,7 @@ pub(crate) fn redact_values(text: &str, values: &[(String, String)]) -> String {
 }
 
 /// What Watchman shows an agent of the project at `root` (a terminal read, a tool's answer): redacted for its secrets.
+#[cfg(test)]
 pub(crate) fn redact(store: &dyn Store, root: &Path, text: &str) -> String {
     redact_values(text, &values(store, root))
 }

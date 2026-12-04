@@ -33,7 +33,7 @@ use std::process::Command;
 use std::collections::BTreeMap;
 use std::sync::{LazyLock, Mutex};
 
-use keyring_core::{Entry, Error};
+use keyring_core::Entry;
 use serde::Serialize;
 
 const SERVICE: &str = "Watchman provider keys";
@@ -55,24 +55,6 @@ pub(crate) fn locked<T>(op: impl FnOnce() -> T) -> T {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     op()
-}
-
-/// Save `value` and confirm the store kept it, so a lost write is reported
-/// rather than shown as saved.
-pub(crate) fn save(entry: &Entry, value: &str) -> Result<(), String> {
-    locked(|| {
-        entry
-            .set_password(value)
-            .map_err(|e| format!("Couldn't save the key: {e}"))?;
-        match entry.get_password() {
-            Ok(read) if read == value => Ok(()),
-            Ok(_) | Err(Error::NoEntry) => Err(
-                "Couldn't save the key: the system credential store did not keep it. Try again."
-                    .into(),
-            ),
-            Err(e) => Err(format!("Couldn't confirm the key was saved: {e}")),
-        }
-    })
 }
 
 /// The platform's credential store as keyring-core's default, set up once.

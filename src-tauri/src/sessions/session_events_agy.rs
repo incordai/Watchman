@@ -18,6 +18,7 @@
 //!     no cancel message, only a kill) never gets its `result`.
 //!   - `usage` (or `error`, `interrupt`): the turn's `result`, which holds `result.response`
 //!     whole and the turn's token numbers.
+//!
 //! A reader takes `result.response` of the `message_id` when its `result` is there and the
 //! fragments joined in `seq` order when it is not; reading both counts the text twice. When agy
 //! streamed nothing, the `result` is the only row of the reply.

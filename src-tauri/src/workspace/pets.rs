@@ -120,7 +120,7 @@ fn installed_in(dir: &Path) -> Vec<InstalledPet> {
             (meta.id == id && sheet.is_file()).then(|| InstalledPet { sheet_path: sheet.to_string_lossy().into_owned(), ..meta })
         })
         .collect();
-    pets.sort_by(|a, b| a.display_name.to_lowercase().cmp(&b.display_name.to_lowercase()));
+    pets.sort_by_key(|a| a.display_name.to_lowercase());
     pets
 }
 
@@ -301,12 +301,12 @@ mod tests {
         write_installed(&dir, &same, b"doro sheet").unwrap();
         let installed = installed_in(&dir);
         assert_eq!(outdated(&installed, &[new.clone(), same.clone()]), vec![new.clone()]);
-        assert!(outdated(&installed, &[same.clone()]).is_empty(), "no longer offered: left alone");
+        assert!(outdated(&installed, std::slice::from_ref(&same)).is_empty(), "no longer offered: left alone");
         // A pet.json with no hash (downloaded before it was kept): the sheet on disk decides.
         std::fs::write(dir.join("dario").join("pet.json"), r#"{"id":"dario","displayName":"Dario","description":""}"#).unwrap();
         let installed = installed_in(&dir);
         assert!(installed.iter().any(|p| p.id == "dario" && p.sha256.is_empty()));
-        assert_eq!(outdated(&installed, &[new.clone()]), vec![new]);
+        assert_eq!(outdated(&installed, std::slice::from_ref(&new)), vec![new]);
         assert!(outdated(&installed, &[old]).is_empty(), "the sheet on disk is the catalog's");
     }
 

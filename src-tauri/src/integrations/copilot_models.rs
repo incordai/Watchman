@@ -56,7 +56,7 @@ pub(crate) fn available_in(root: &Path) -> Vec<String> {
         .map(|entry| entry.path().join("events.jsonl"))
         .filter_map(|events| std::fs::metadata(&events).and_then(|m| m.modified()).ok().map(|at| (at, events)))
         .collect();
-    sessions.sort_by(|a, b| b.0.cmp(&a.0));
+    sessions.sort_by_key(|a| std::cmp::Reverse(a.0));
     sessions
         .into_iter()
         .take(SESSIONS_READ)

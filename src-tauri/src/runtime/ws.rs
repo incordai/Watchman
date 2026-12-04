@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
-use tungstenite::handshake::server::{ErrorResponse, Request, Response};
+use tungstenite::handshake::server::{Callback, ErrorResponse, Request, Response};
 use tungstenite::http::StatusCode;
 use tungstenite::protocol::frame::coding::CloseCode;
 use tungstenite::protocol::{CloseFrame, WebSocketConfig};
@@ -188,35 +188,47 @@ fn handshake_websocket(
         return None;
     }
     let browser_refused = web::check_browser(&head, site);
-    let mut remote = !stream
+    let remote = !stream
         .peer_addr()
         .map(|peer| peer.ip().is_loopback())
         .unwrap_or(false);
-    let check = |request: &Request, reply: Response| -> Result<Response, ErrorResponse> {
-        // Through a reverse proxy every connection comes from loopback; the
-        // proxy's forwarding header is what says it came from elsewhere.
-        if FORWARDING_HEADERS
-            .iter()
-            .any(|name| request.headers().contains_key(*name))
-        {
-            remote = true;
+    struct HandshakeCheck {
+        browser_refused: Option<&'static str>,
+        over_capacity: bool,
+        remote: bool,
+    }
+    impl Callback for &mut HandshakeCheck {
+        fn on_request(self, request: &Request, reply: Response) -> Result<Response, ErrorResponse> {
+            // Through a reverse proxy every connection comes from loopback; the
+            // proxy's forwarding header is what says it came from elsewhere.
+            if FORWARDING_HEADERS
+                .iter()
+                .any(|name| request.headers().contains_key(*name))
+            {
+                self.remote = true;
+            }
+            if let Some(why) = self.browser_refused {
+                return Err(refuse(StatusCode::FORBIDDEN, why));
+            }
+            if self.over_capacity {
+                return Err(refuse(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "Watchman is busy; retry shortly",
+                ));
+            }
+            Ok(reply)
         }
-        if let Some(why) = browser_refused {
-            return Err(refuse(StatusCode::FORBIDDEN, why));
-        }
-        if over_capacity {
-            return Err(refuse(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Watchman is busy; retry shortly",
-            ));
-        }
-        Ok(reply)
+    }
+    let mut check = HandshakeCheck {
+        browser_refused,
+        over_capacity,
+        remote,
     };
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_REQUEST_BYTES))
         .max_frame_size(Some(MAX_REQUEST_BYTES));
-    let socket = accept_hdr_with_config(stream, check, Some(config)).ok()?;
-    Some((socket, remote))
+    let socket = accept_hdr_with_config(stream, &mut check, Some(config)).ok()?;
+    Some((socket, check.remote))
 }
 
 fn close_reason(

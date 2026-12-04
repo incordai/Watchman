@@ -391,6 +391,7 @@ pub struct DependencyLink {
 ///   * the lockfile is the same in both (byte for byte; the package.json when the project has no lockfile): the packages
 ///     installed from it are exactly the ones the worktree's code asks for, so nothing needs installing, and
 ///   * git ignores `node_modules` in the worktree, so the link is not a change the worker could commit.
+///
 /// Anything else is said in `reason`, with the install command the project's own lockfile names, for the lead to put at the
 /// start of the worker's brief. Chosen over running an install here, which would run the repository's own install scripts
 /// with no one to approve them, and over copying, which is slow and large; the cost is that the worker shares the folder with

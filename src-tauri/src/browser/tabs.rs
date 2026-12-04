@@ -597,9 +597,8 @@ pub async fn browser_tab_open(
     .await
     .map_err(|e| e.to_string())?
     // A page that fails to open said why only to the tab's own corner; the log keeps it.
-    .map_err(|why: String| {
-        crate::app_log::line("browser.tab_open_failed", &why);
-        why
+    .inspect_err(|why| {
+        crate::app_log::line("browser.tab_open_failed", why);
     })
 }
 

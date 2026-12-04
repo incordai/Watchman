@@ -270,13 +270,15 @@ fn is_hop_by_hop(name: &str) -> bool {
     )
 }
 
+type ForwardedHttpResponse = (u16, Vec<(String, String)>, Vec<u8>);
+
 fn forward_local_http(
     local_port: u16,
     method: &str,
     path: &str,
     headers: &[(String, String)],
     body: &[u8],
-) -> Result<(u16, Vec<(String, String)>, Vec<u8>), String> {
+) -> Result<ForwardedHttpResponse, String> {
     let safe_path = if path.starts_with('/') {
         path.to_string()
     } else {

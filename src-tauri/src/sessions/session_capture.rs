@@ -477,9 +477,10 @@ fn read_batch(
         count: 0,
         bytes: 0,
     };
-    for index in start..seqs.len().min(start + max_events) {
+    for (offset, seq) in seqs[start..seqs.len().min(start + max_events)].iter().enumerate() {
+        let index = start + offset;
         let row = statement
-            .query_row(params![session_id, seqs[index]], |row| {
+            .query_row(params![session_id, seq], |row| {
                 let at_ms: i64 = row.get(0)?;
                 let kind: String = row.get(1)?;
                 let origin: Option<String> = row.get(2)?;
@@ -951,7 +952,7 @@ fn run_pass(
                 }
             }
         }
-        if slow && !running && state.delete_check.get(id).map_or(true, |until| *until <= now) {
+        if slow && !running && state.delete_check.get(id).is_none_or(|until| *until <= now) {
             match delete_when_captured(store, engine, id, running, settings.keep_days * DAY_MS, now_millis()) {
                 Ok(Some(_)) => {
                     state.clean.remove(id);

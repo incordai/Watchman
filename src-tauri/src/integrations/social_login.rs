@@ -39,13 +39,13 @@ const CDP_TIMEOUT: Duration = Duration::from_secs(3);
 const HIDDEN_WEBVIEW_HYDRATE_ATTEMPTS: usize = 10;
 const HIDDEN_WEBVIEW_HYDRATE_DELAY: Duration = Duration::from_millis(150);
 
-#[allow(dead_code)]
+#[cfg(any(target_os = "macos", test))]
 const MACOS_DESKTOP_USER_AGENT: &str =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15";
-#[allow(dead_code)]
+#[cfg(target_os = "windows")]
 const WINDOWS_DESKTOP_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36";
-#[allow(dead_code)]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const LINUX_DESKTOP_USER_AGENT: &str =
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36";
 
@@ -82,7 +82,9 @@ struct ExternalSession {
 
 static EXTERNAL_SESSIONS: LazyLock<Mutex<HashMap<String, ExternalSession>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
-static SESSION_COOKIES_CACHE: LazyLock<Mutex<Option<BTreeMap<String, Vec<SessionCookie>>>>> =
+type SessionCookiesBySite = BTreeMap<String, Vec<SessionCookie>>;
+
+static SESSION_COOKIES_CACHE: LazyLock<Mutex<Option<SessionCookiesBySite>>> =
     LazyLock::new(|| Mutex::new(None));
 static POPUP_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -1062,10 +1064,9 @@ fn select_research_cookies(site: Site, cookies: Vec<SessionCookie>) -> Vec<Sessi
         if site.research_cookies.contains(&c.name.as_str())
             && !c.value.is_empty()
             && site_cookie_matches(site, &c.domain)
+            && seen.insert(c.name.clone())
         {
-            if seen.insert(c.name.clone()) {
-                found.push(c);
-            }
+            found.push(c);
         }
     }
     found

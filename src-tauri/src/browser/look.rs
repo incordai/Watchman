@@ -225,7 +225,7 @@ fn look_in(app: &AppHandle, id: &str, request: &LookRequest) -> Result<Looked, S
     if let Some(select) = select {
         let script = super::agent::command_script("inspect", select, None).ok_or("Not a browser action.")?;
         match ask(app, id, &script).ok().and_then(|answer| read_pick_answer(&answer)) {
-            Some(PickAnswer::Pick(pick)) => looked.element = Some(pick),
+            Some(PickAnswer::Pick(pick)) => looked.element = Some(*pick),
             Some(PickAnswer::Ambiguous { ambiguous }) => {
                 looked.ambiguous = Some(ambiguous);
                 looked.notes.push("Several elements fit select; name one by its ref (or a more exact text, role and name) and look again.".to_string());

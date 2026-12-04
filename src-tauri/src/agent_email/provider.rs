@@ -441,10 +441,12 @@ pub async fn agent_email_read(app: AppHandle, state: State<'_, AgentEmail>, role
 
 /* ── The owner's Inbox: every listed address's mail ─────────────────────── */
 
+type AddressCacheEntry = (u64, Vec<Listed>, Option<String>);
+
 /// What the owner's Inbox last saw of each address: when (the clock's ms), the messages, and the last error.
 #[derive(Default)]
 pub(crate) struct AddressCache {
-    seen: Mutex<HashMap<String, (u64, Vec<Listed>, Option<String>)>>,
+    seen: Mutex<HashMap<String, AddressCacheEntry>>,
 }
 
 /// One owner address as the Inbox shows it.
@@ -564,13 +566,23 @@ fn one_line(text: &str, max: usize, what: &str) -> Result<String, String> {
     Ok(text.to_string())
 }
 
+/// Message fields for an agent email draft kept for the owner's review.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftInput {
+    pub from: String,
+    pub to: String,
+    pub subject: String,
+    pub body: String,
+}
+
 impl Drafts {
-    /// Keeps a draft from an agent that may reply from `from`. Nothing is sent.
-    pub(crate) fn write(&self, services: &[Record], session: &str, role: &str, from: &str, to: &str, subject: &str, body: &str) -> Result<Draft, String> {
-        let (record, entry) = may(services, from, role, Want::Reply)?;
-        let to = wire::clean_address(to.trim())?.to_string();
-        let subject = one_line(subject, SUBJECT_MAX, "The subject")?;
-        if body.trim().is_empty() || body.chars().count() > BODY_MAX {
+    /// Keeps a draft from an agent that may reply from `input.from`. Nothing is sent.
+    pub(crate) fn write(&self, services: &[Record], session: &str, role: &str, input: &DraftInput) -> Result<Draft, String> {
+        let (record, entry) = may(services, &input.from, role, Want::Reply)?;
+        let to = wire::clean_address(input.to.trim())?.to_string();
+        let subject = one_line(&input.subject, SUBJECT_MAX, "The subject")?;
+        if input.body.trim().is_empty() || input.body.chars().count() > BODY_MAX {
             return Err(format!("The body must have text, at most {BODY_MAX} characters"));
         }
         let draft = Draft {
@@ -582,7 +594,7 @@ impl Drafts {
             from_name: entry.name.clone(),
             to,
             subject,
-            body: body.to_string(),
+            body: input.body.clone(),
             created_ms: super::wall_ms(),
         };
         let mut waiting = self.waiting.lock().map_err(|_| "The drafts are unavailable".to_string())?;
@@ -670,13 +682,10 @@ pub async fn agent_email_draft(
     state: State<'_, AgentEmail>,
     session_id: String,
     role: String,
-    from: String,
-    to: String,
-    subject: String,
-    body: String,
+    draft: DraftInput,
 ) -> Result<Value, String> {
     let (_, saved) = connectors::agent_mail(&app)?;
-    let draft = state.drafts.write(&saved, &session_id, &role, &from, &to, &subject, &body)?;
+    let draft = state.drafts.write(&saved, &session_id, &role, &draft)?;
     log("draft", &draft);
     let _ = app.emit(DRAFT_EVENT, &draft);
     Ok(json!({ "status": "waiting for the owner", "card": draft.id }))

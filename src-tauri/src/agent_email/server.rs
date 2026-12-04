@@ -57,7 +57,7 @@ pub(crate) fn list_to(settings: &ServerSettings, address: &str) -> Result<Vec<Li
             Listed { id: uid.to_string(), from: head.from, subject: head.subject, at_ms: super::parse::time_ms(&head.date) }
         })
         .collect();
-    listed.sort_by(|a, b| b.id.parse::<u32>().unwrap_or(0).cmp(&a.id.parse::<u32>().unwrap_or(0)));
+    listed.sort_by_key(|a| std::cmp::Reverse(a.id.parse::<u32>().unwrap_or(0)));
     Ok(listed)
 }
 

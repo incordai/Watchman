@@ -110,7 +110,7 @@ impl Api {
             .filter(|row| safe_id(&text(row, "id")).is_ok())
             .map(|row| Listed { id: text(row, "id"), from: text(row, "from"), subject: text(row, "subject"), at_ms: super::parse::time_ms(&text(row, "created_at")) })
             .collect();
-        listed.sort_by(|a, b| b.at_ms.cmp(&a.at_ms));
+        listed.sort_by_key(|a| std::cmp::Reverse(a.at_ms));
         Ok(listed)
     }
 

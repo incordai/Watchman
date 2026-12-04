@@ -30,6 +30,7 @@
 //!   - `assistant_text_delta`, `reasoning_delta`: one row per delta, in order.
 //!   - `assistant_text`, `reasoning`: the part as sent whole (1.x: every `part.updated` snapshot,
 //!     the last of an id the fullest; 2.x: the `.ended` event).
+//!
 //! A reader takes, for each `message_id`, the last whole row when there is one and otherwise the
 //! deltas joined in `seq` order. A part that is cut off never gets its end, so its deltas are the
 //! only record of it.
@@ -61,7 +62,7 @@ pub(crate) fn http_line(method: &str, url: &str, body: Option<&str>) -> String {
         Some(at) => &rest[at..],
         None => "/",
     };
-    let path = path.split(|c: char| c == '?' || c == '#').next().unwrap_or(path);
+    let path = path.split(['?', '#']).next().unwrap_or(path);
     let body = body.map(|body| {
         serde_json::from_str::<Value>(body).unwrap_or_else(|_| Value::String(body.to_string()))
     });

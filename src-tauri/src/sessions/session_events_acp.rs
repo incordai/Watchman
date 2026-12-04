@@ -19,6 +19,7 @@
 //!     is then in `message_id` and changes between messages.
 //!   - An agent that sends a whole message (`agent_message`, `agent_thought`) has it stored as
 //!     `assistant_text` and `reasoning`.
+//!
 //! A tool call is a `tool_call` row, and each `tool_call_update` is a `tool_call` row while it
 //! is running and a `tool_result` row once its status is completed, failed or cancelled; every
 //! one holds the call's full content. A call that arrives already complete is still a

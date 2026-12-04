@@ -85,7 +85,7 @@ fn real_internet_inbox_is_made_waited_on_and_removed() {
     let took = clock.now_ms() - started;
     println!("waited {took} ms, found {got:?}");
     assert!(got.is_none());
-    assert!(took >= 4_000 && took <= 20_000, "paced looks inside the cap: {took} ms");
+    assert!((4_000..=20_000).contains(&took), "paced looks inside the cap: {took} ms");
 
     let deleting = clock.now_ms();
     inbox.delete(clock.now_ms() + 60_000).expect("the inbox is removed");

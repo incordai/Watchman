@@ -617,7 +617,7 @@ enum Msg {
         /// Who wrote each part of a prompt Watchman sent; empty for what the agent wrote.
         marks: Vec<PromptPart>,
     },
-    Note(NewEvent),
+    Note(Box<NewEvent>),
     Flush(Sender<()>),
     Forget {
         session_id: String,
@@ -706,7 +706,7 @@ impl Writer {
                     });
                 }
             }
-            Msg::Note(event) => self.pending.push(event),
+            Msg::Note(event) => self.pending.push(*event),
             Msg::Flush(ack) => self.acks.push(ack),
             Msg::Forget { session_id, token } => {
                 if self.sources.get(&session_id).is_some_and(|source| source.token == token) {
@@ -959,11 +959,11 @@ pub fn session_events_note(note: EventNote) -> Result<(), String> {
     let mut draft = EventDraft::new(kind, Direction::App, now_millis(), &payload);
     draft.provider_session_id = note.provider_session_id.filter(|id| !id.trim().is_empty());
     let log = LOG.get().ok_or("The session event log is not running")?;
-    log.send(Msg::Note(NewEvent {
+    log.send(Msg::Note(Box::new(NewEvent {
         session_id: note.session_id,
         agent: note.agent,
         draft,
-    }));
+    })));
     Ok(())
 }
 

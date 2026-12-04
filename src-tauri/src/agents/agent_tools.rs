@@ -428,20 +428,20 @@ pub struct AdminRun {
 
 /// The OS an elevated run is built for: each has its own prompt and shell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Os {
+pub(crate) enum Platform {
     Windows,
     MacOs,
     Linux,
 }
 
-impl Os {
+impl Platform {
     fn current() -> Result<Self, String> {
         if cfg!(windows) {
-            Ok(Os::Windows)
+            Ok(Platform::Windows)
         } else if cfg!(target_os = "macos") {
-            Ok(Os::MacOs)
+            Ok(Platform::MacOs)
         } else if cfg!(target_os = "linux") {
-            Ok(Os::Linux)
+            Ok(Platform::Linux)
         } else {
             Err("Running as administrator is not supported on this platform.".into())
         }
@@ -542,13 +542,13 @@ fn windows_powershell() -> String {
 
 /// Whether `program` may start an elevated run on `os`: an absolute path that
 /// exists, and on Linux the root-owned setuid pkexec, or the run is refused.
-fn trusted_helper(os: Os, program: &str) -> Result<(), String> {
+fn trusted_helper(os: Platform, program: &str) -> Result<(), String> {
     let path = Path::new(program);
     if !path.is_absolute() || !path.is_file() {
         return Err(format!("The system's administrator prompt ({program}) is not installed here, so nothing was run."));
     }
     #[cfg(unix)]
-    if os == Os::Linux {
+    if os == Platform::Linux {
         use std::os::unix::fs::MetadataExt;
         let meta = std::fs::metadata(path).map_err(|e| format!("Could not check {program}: {e}"))?;
         if meta.uid() != 0 || meta.mode() & 0o4000 == 0 {
@@ -570,11 +570,11 @@ pub(crate) struct Launch {
 /// The process that runs `command` in `cwd` elevated on `os`. The command is
 /// inline every time: one argv element for pkexec and osascript, base64 inside
 /// the encoded script on Windows. `out` is Windows' output file.
-pub(crate) fn elevation_launch(os: Os, command: &str, cwd: &str, out: &Path) -> Launch {
+pub(crate) fn elevation_launch(os: Platform, command: &str, cwd: &str, out: &Path) -> Launch {
     match os {
         // -EncodedCommand: the launcher reaches PowerShell exactly, with no
         // command-line quoting rules in between.
-        Os::Windows => Launch {
+        Platform::Windows => Launch {
             program: windows_powershell(),
             args: vec![
                 "-NoProfile".into(),
@@ -589,7 +589,7 @@ pub(crate) fn elevation_launch(os: Os, command: &str, cwd: &str, out: &Path) -> 
                 encoded_powershell(&windows_elevated_script(command, cwd, out)),
             )],
         },
-        Os::MacOs => Launch {
+        Platform::MacOs => Launch {
             program: "/usr/bin/osascript".into(),
             args: vec![
                 "-e".into(),
@@ -604,7 +604,7 @@ pub(crate) fn elevation_launch(os: Os, command: &str, cwd: &str, out: &Path) -> 
             ],
             env: Vec::new(),
         },
-        Os::Linux => Launch {
+        Platform::Linux => Launch {
             program: LINUX_PKEXEC
                 .iter()
                 .find(|p| Path::new(p).is_file())
@@ -627,11 +627,11 @@ pub(crate) fn elevation_launch(os: Os, command: &str, cwd: &str, out: &Path) -> 
 /// on Windows, AppleScript's "User canceled" (-128) on macOS, and pkexec's 126
 /// (dialog dismissed) or 127 (not authorized) on Linux; the runner itself only
 /// ever exits 0 or 97 there.
-pub(crate) fn prompt_declined(os: Os, code: Option<i32>, stdout: &str, stderr: &str) -> bool {
+pub(crate) fn prompt_declined(os: Platform, code: Option<i32>, stdout: &str, stderr: &str) -> bool {
     match os {
-        Os::Windows => stdout.contains(CANCELLED_MARK),
-        Os::MacOs => stderr.contains("-128"),
-        Os::Linux => matches!(code, Some(126 | 127)),
+        Platform::Windows => stdout.contains(CANCELLED_MARK),
+        Platform::MacOs => stderr.contains("-128"),
+        Platform::Linux => matches!(code, Some(126 | 127)),
     }
 }
 
@@ -683,7 +683,7 @@ fn not_started(finished: &Finished) -> String {
     )
 }
 
-fn run_elevated(os: Os, command: &str, cwd: &str, out: &Path) -> Result<AdminRun, String> {
+fn run_elevated(os: Platform, command: &str, cwd: &str, out: &Path) -> Result<AdminRun, String> {
     let launch = elevation_launch(os, command, cwd, out);
     trusted_helper(os, &launch.program)?;
     let mut cmd = Command::new(&launch.program);
@@ -705,7 +705,7 @@ fn run_elevated(os: Os, command: &str, cwd: &str, out: &Path) -> Result<AdminRun
         return Err(OWNER_DECLINED.into());
     }
     let (exit_code, output) = match os {
-        Os::Windows => {
+        Platform::Windows => {
             if !out.exists() {
                 return Err(not_started(&finished));
             }
@@ -718,7 +718,7 @@ fn run_elevated(os: Os, command: &str, cwd: &str, out: &Path) -> Result<AdminRun
                 }
             }
         }
-        Os::MacOs | Os::Linux => match posix_result(&finished.stdout) {
+        Platform::MacOs | Platform::Linux => match posix_result(&finished.stdout) {
             Some((code, output)) => (Some(code), output),
             None if finished.code == Some(97) => {
                 return Err(format!("The administrator run could not enter {cwd}."))
@@ -752,10 +752,10 @@ pub fn agent_run_admin(command: String, cwd: String, approved_digest: String) ->
     // The canonical folder the owner's card showed (`agent_resolve_cwd`),
     // still resolving to itself.
     let cwd = approved_folder(&cwd)?;
-    let os = Os::current()?;
+    let os = Platform::current()?;
     // Defence in depth: the text launched is the text the owner saw.
     approved_command(&command, &approved_digest)?;
-    if os == Os::Windows {
+    if os == Platform::Windows {
         let dir = fresh_output_dir()?;
         let result = run_elevated(os, &command, &cwd, &dir.join("output.txt"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -953,15 +953,15 @@ mod tests {
     /// (security review, 2026-10-24: a planted helper could fake the prompt).
     #[test]
     fn an_elevation_helper_must_be_the_systems_own_by_absolute_path() {
-        for os in [Os::Windows, Os::MacOs, Os::Linux] {
+        for os in [Platform::Windows, Platform::MacOs, Platform::Linux] {
             assert!(trusted_helper(os, "pkexec").is_err(), "a bare name on {os:?}");
             assert!(trusted_helper(os, "powershell.exe").is_err(), "a bare name on {os:?}");
             assert!(trusted_helper(os, "./bin/pkexec").is_err(), "a relative path on {os:?}");
         }
         let missing = std::env::temp_dir().join("watchman-no-such-helper").join("pkexec");
-        assert!(trusted_helper(Os::Linux, &missing.to_string_lossy()).is_err());
+        assert!(trusted_helper(Platform::Linux, &missing.to_string_lossy()).is_err());
         #[cfg(windows)]
-        assert!(trusted_helper(Os::Windows, &windows_powershell()).is_ok(), "the real system PowerShell is accepted");
+        assert!(trusted_helper(Platform::Windows, &windows_powershell()).is_ok(), "the real system PowerShell is accepted");
     }
 
     /// Fails if the command reaches pkexec or osascript as anything but its
@@ -969,7 +969,7 @@ mod tests {
     #[test]
     fn posix_launches_carry_the_command_inline_as_one_argument() {
         let cwd = "/work/it's; $(rm -rf /)";
-        let linux = elevation_launch(Os::Linux, NASTY, cwd, Path::new(""));
+        let linux = elevation_launch(Platform::Linux, NASTY, cwd, Path::new(""));
         assert!(LINUX_PKEXEC.contains(&linux.program.as_str()), "pkexec by fixed path, never PATH: {}", linux.program);
         assert_eq!(
             linux.args,
@@ -980,7 +980,7 @@ mod tests {
         );
         assert!(linux.env.is_empty());
 
-        let mac = elevation_launch(Os::MacOs, NASTY, cwd, Path::new(""));
+        let mac = elevation_launch(Platform::MacOs, NASTY, cwd, Path::new(""));
         assert_eq!(mac.program, "/usr/bin/osascript");
         assert_eq!(mac.args[mac.args.len() - 3..], [POSIX_RUNNER.to_string(), cwd.to_string(), NASTY.to_string()]);
         // The AppleScript itself is fixed text: no command, folder or path in it.
@@ -999,7 +999,7 @@ mod tests {
     fn the_windows_command_round_trips_inside_the_encoded_script() {
         let out = Path::new(r"C:\Users\A B\Temp\watchman-admin-1\output.txt");
         let cwd = r"C:\it's ‘odd’; $(x)";
-        let launch = elevation_launch(Os::Windows, NASTY, cwd, out);
+        let launch = elevation_launch(Platform::Windows, NASTY, cwd, out);
         assert!(
             // Drive-rooted by its text, not by `Path::is_absolute`, which says no to a
             // Windows path when this test runs on a Mac or Linux host.
@@ -1049,13 +1049,13 @@ mod tests {
 
     #[test]
     fn a_refused_prompt_is_told_apart_from_a_failed_command() {
-        assert!(prompt_declined(Os::Windows, Some(1), CANCELLED_MARK, ""));
-        assert!(!prompt_declined(Os::Windows, Some(1), "", ""));
-        assert!(prompt_declined(Os::MacOs, Some(1), "", "execution error: User canceled. (-128)"));
-        assert!(!prompt_declined(Os::MacOs, Some(0), "", ""));
-        assert!(prompt_declined(Os::Linux, Some(126), "", ""));
-        assert!(prompt_declined(Os::Linux, Some(127), "", ""));
-        assert!(!prompt_declined(Os::Linux, Some(0), "", ""));
+        assert!(prompt_declined(Platform::Windows, Some(1), CANCELLED_MARK, ""));
+        assert!(!prompt_declined(Platform::Windows, Some(1), "", ""));
+        assert!(prompt_declined(Platform::MacOs, Some(1), "", "execution error: User canceled. (-128)"));
+        assert!(!prompt_declined(Platform::MacOs, Some(0), "", ""));
+        assert!(prompt_declined(Platform::Linux, Some(126), "", ""));
+        assert!(prompt_declined(Platform::Linux, Some(127), "", ""));
+        assert!(!prompt_declined(Platform::Linux, Some(0), "", ""));
     }
 
     #[test]

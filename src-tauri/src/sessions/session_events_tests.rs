@@ -573,11 +573,11 @@ fn a_note_is_stored_as_a_handoff() {
     let payload = json!({ "from": "claude", "to": "codex" }).to_string();
     let mut draft = EventDraft::new(kind::HANDOFF, Direction::App, 9_000, &payload);
     draft.provider_session_id = Some(CLAUDE_FIRST.to_string());
-    writer.handle(Msg::Note(NewEvent {
+    writer.handle(Msg::Note(Box::new(NewEvent {
         session_id: S1.to_string(),
         agent: "claude".to_string(),
         draft,
-    }));
+    })));
     writer.flush(&conn).unwrap();
     let page = read_after(&conn, S1, 0, 10).unwrap();
     assert_eq!(page.events.len(), 1);

@@ -24,6 +24,7 @@
 //!     message that follows holds the same result and is a `system` row, as is
 //!     `tool_execution_start`, which the assistant's message already named.
 //!   - `message_start` and `message_end` of the owner's prompt, which Pi echoes back, are `replay`.
+//!
 //! Omp's `custom` messages (an advisor's notes, an extension's) are `system` rows.
 //!
 //! IDS AND TIMES: Pi puts no id on its lines, so no row has an event id; `message_id` is the

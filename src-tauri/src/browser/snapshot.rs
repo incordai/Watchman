@@ -38,6 +38,7 @@
 //!     of that picture in Rust ([`crop_png`], by the Retina ratio of the picture
 //!     to the viewport). So on macOS only the part on screen can be drawn, and
 //!     the answer's `note` says when some of it was not.
+//!
 //! Linux (WebKitGTK `get_snapshot`) has no code yet: the call says so plainly
 //! and the agent still has `browser.read`.
 //!

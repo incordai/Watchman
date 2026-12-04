@@ -120,5 +120,5 @@ fn looks_at_a_mailbox_no_more_often_than_every_few_seconds_and_less_often_as_it_
     assert_eq!(poll_pause(0), POLL_FIRST_MS);
     assert!(poll_pause(1) > poll_pause(0));
     assert_eq!(poll_pause(50), POLL_MAX_MS);
-    assert!(POLL_FIRST_MS >= 3_000, "no tight polling");
+    const { assert!(POLL_FIRST_MS >= 3_000, "no tight polling") };
 }

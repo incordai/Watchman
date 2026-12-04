@@ -68,13 +68,16 @@ pub(crate) struct Login {
 }
 
 /// What a connection reads from and writes to.
+#[cfg(test)]
 pub(crate) trait Stream: Read + Write + Send {}
+#[cfg(test)]
 impl<T: Read + Write + Send> Stream for T {}
 
 enum Link {
     Tcp(TcpStream),
     Tls(Box<rustls::StreamOwned<rustls::ClientConnection, TcpStream>>),
     /// Scripted, for tests.
+    #[cfg(test)]
     Other(Box<dyn Stream>),
 }
 
@@ -83,6 +86,7 @@ impl Read for Link {
         match self {
             Link::Tcp(s) => s.read(buf),
             Link::Tls(s) => s.read(buf),
+            #[cfg(test)]
             Link::Other(s) => s.read(buf),
         }
     }
@@ -93,6 +97,7 @@ impl Write for Link {
         match self {
             Link::Tcp(s) => s.write(buf),
             Link::Tls(s) => s.write(buf),
+            #[cfg(test)]
             Link::Other(s) => s.write(buf),
         }
     }
@@ -100,6 +105,7 @@ impl Write for Link {
         match self {
             Link::Tcp(s) => s.flush(),
             Link::Tls(s) => s.flush(),
+            #[cfg(test)]
             Link::Other(s) => s.flush(),
         }
     }
@@ -180,6 +186,7 @@ impl Conn {
     fn upgrade(&mut self) -> Result<(), String> {
         let reader = self.reader.take().ok_or_else(|| "the connection is closed".to_string())?;
         // A scripted stream has its whole script read ahead; it stays as it is.
+        #[cfg(test)]
         if matches!(reader.get_ref(), Link::Other(_)) {
             self.reader = Some(reader);
             return Ok(());
@@ -192,7 +199,9 @@ impl Conn {
                 self.reader = Some(BufReader::new(secure(tcp, &self.host)?));
                 Ok(())
             }
-            Link::Tls(_) | Link::Other(_) => Err("the connection is already secure".into()),
+            Link::Tls(_) => Err("the connection is already secure".into()),
+            #[cfg(test)]
+            Link::Other(_) => Err("the connection is already secure".into()),
         }
     }
 
