@@ -699,6 +699,15 @@ export class EngineOrchestrator {
     this.emit();
     await this.store.disable(leadId).catch(() => undefined);
     await this.store.save(gone).catch(console.error);
+    // Clean up every cancelled/failed subagent's worktree immediately when a run stops.
+    const host = this.host;
+    if (host) {
+      await Promise.allSettled(
+        gone.tasks
+          .filter((task) => task.workspace?.kind === "worktree" && (task.status === "cancelled" || task.status === "failed"))
+          .map((task) => host.cleanupWorker(gone, task, true)),
+      );
+    }
   }
 
   // ── following a run ───────────────────────────────────────────────────────

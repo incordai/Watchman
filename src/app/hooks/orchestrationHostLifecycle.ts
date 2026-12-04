@@ -356,15 +356,19 @@ async function cleanupWorkerForHost(
   const listed = await listWorktrees(leadCheckout);
   const workerTree = listed.worktrees.find((tree) => pathKey(tree.path) === pathKey(path));
   const exists = Boolean(workerTree);
-  if (!exists && onlyIfUnchanged) return false;
+  const failedOrCancelled = task.status === "failed" || task.status === "cancelled";
+  if (!exists && onlyIfUnchanged && !failedOrCancelled) return false;
   const leadTree = listed.worktrees.find((tree) => sameProjectPath(tree.path, leadCheckout));
-  if (exists && (!workerTree || !leadTree || workerTree.head !== leadTree.head)) {
+  if (!failedOrCancelled && exists && (!workerTree || !leadTree || workerTree.head !== leadTree.head)) {
     if (onlyIfUnchanged) return false;
     throw new Error(
       "The worker or lead branch moved before cleanup. The worker worktree was kept for manual review.",
     );
   }
-  if (onlyIfUnchanged) {
+  if (failedOrCancelled) {
+    // Subagent failure/cancellation cleanup responsibility: always remove the failed worktree & temp branch
+    // so failed subagents never leave orphaned worktrees behind on any project.
+  } else if (onlyIfUnchanged) {
     if (!(await sessionCheckpointCleanupSafe(task.sessionId, path))) return false;
   } else if (exists) {
     await applySessionCheckpoint(task.sessionId, path, leadCheckout);

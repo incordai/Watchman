@@ -205,6 +205,47 @@ export function finishedAgentWorktrees(
   );
 }
 
+/**
+ * How long an abandoned/failed orchestrator subagent worktree (`mc/orch-*`) not owned
+ * by any active/paused orchestration run may sit idle before global auto-cleanup prunes it.
+ */
+export const STALE_ORCH_WORKTREE_IDLE_MS = 30 * 60_000;
+
+/** Whether `tree` is an orchestrator subagent worktree (`mc/orch-*` branch or `/.incord/worktrees/mc-orch-` path). */
+export function isOrchestrationWorktree(tree: Pick<Worktree, "path" | "branch" | "isMain">): boolean {
+  if (tree.isMain) return false;
+  if (tree.branch?.startsWith("mc/orch-")) return true;
+  return pathKey(tree.path).includes("/.incord/worktrees/mc-orch-");
+}
+
+/**
+ * Stale/failed orchestrator subagent worktrees (`mc-orch-*`) across any project that are NOT
+ * owned by any active/paused orchestration run and have no busy session working inside them.
+ * Used by the global sweep in `useWorktreeRemoval.ts` so failed or orphaned subagent worktrees
+ * never pile up on any project.
+ */
+export function staleOrchestrationWorktrees(
+  trees: readonly Worktree[],
+  sessions: readonly Pick<Session, "cwd" | "worktreeCwd" | "worktreeRemoved" | "busy">[],
+  activeOrchestrationPaths: ReadonlySet<string>,
+  now: number = Date.now(),
+): Worktree[] {
+  return trees.filter((tree) => {
+    if (!isOrchestrationWorktree(tree) || tree.locked) return false;
+    const key = pathKey(tree.path);
+    if (activeOrchestrationPaths.has(key)) return false;
+    const hasBusySession = sessions.some(
+      (session) =>
+        session.busy &&
+        !session.worktreeRemoved &&
+        isEqualOrInside(sessionWorkCwd(session), tree.path),
+    );
+    if (hasBusySession) return false;
+    if (tree.missing || tree.prunable || tree.dirty === false) return true;
+    return tree.lastActive !== undefined && now - tree.lastActive >= STALE_ORCH_WORKTREE_IDLE_MS;
+  });
+}
+
 export async function removeWorktree(
   cwd: string,
   path: string,

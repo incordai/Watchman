@@ -12,6 +12,8 @@ import {
   assertWorktreeFilesClosed,
   worktreeSessionIds,
   worktreeMovedNote,
+  STALE_ORCH_WORKTREE_IDLE_MS,
+  staleOrchestrationWorktrees,
   type Worktree,
 } from "./worktrees";
 
@@ -226,4 +228,62 @@ describe("sessions kept after worktree deletion", () => {
       expect(selected.providerSessionId).toBeUndefined();
     },
   );
+});
+
+describe("staleOrchestrationWorktrees", () => {
+  const NOW = 1_800_000_000_000;
+  const baseTree = {
+    head: "abc1234",
+    isMain: false,
+    locked: false,
+    prunable: false,
+    missing: false,
+    dirty: true,
+    merged: false,
+    unarchivedSessionIds: [],
+  };
+
+  it("prunes idle failed/abandoned mc/orch-* worktrees while keeping active or busy ones", () => {
+    const trees = [
+      { ...baseTree, path: "/repo", branch: "main", isMain: true, lastActive: NOW - 999_999_999 },
+      {
+        ...baseTree,
+        path: "/repo/.incord/worktrees/mc-orch-stale",
+        branch: "mc/orch-stale",
+        lastActive: NOW - STALE_ORCH_WORKTREE_IDLE_MS - 1_000,
+      },
+      {
+        ...baseTree,
+        path: "/repo/.incord/worktrees/mc-orch-clean",
+        branch: "mc/orch-clean",
+        dirty: false,
+        lastActive: NOW - 1_000,
+      },
+      {
+        ...baseTree,
+        path: "/repo/.incord/worktrees/mc-orch-active",
+        branch: "mc/orch-active",
+        lastActive: NOW - STALE_ORCH_WORKTREE_IDLE_MS - 1_000,
+      },
+      {
+        ...baseTree,
+        path: "/repo/.incord/worktrees/mc-orch-busy",
+        branch: "mc/orch-busy",
+        lastActive: NOW - STALE_ORCH_WORKTREE_IDLE_MS - 1_000,
+      },
+      {
+        ...baseTree,
+        path: "/repo/.incord/worktrees/mc-orch-recent",
+        branch: "mc/orch-recent",
+        lastActive: NOW - 5 * 60_000,
+      },
+      { ...baseTree, path: "/repo-wt/user-branch", branch: "feat/manual", lastActive: NOW - 999_999_999 },
+    ];
+    const active = new Set(["/repo/.incord/worktrees/mc-orch-active"]);
+    const sessions = [
+      { cwd: "/repo", worktreeCwd: "/repo/.incord/worktrees/mc-orch-busy", busy: true },
+    ];
+    const picked = staleOrchestrationWorktrees(trees, sessions, active, NOW).map((t) => t.branch);
+    expect(picked).toEqual(["mc/orch-stale", "mc/orch-clean"]);
+  });
 });

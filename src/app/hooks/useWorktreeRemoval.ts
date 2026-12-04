@@ -43,11 +43,14 @@ import {
   finishedAgentWorktrees,
   listWorktrees,
   mergeWorktree,
+  removeOrchestrationWorktree,
   removeWorktree,
   reviewWorktreeMerge,
+  staleOrchestrationWorktrees,
   worktreeSessionIds,
   type Worktree,
 } from "../../features/source-control/model/worktrees";
+import { orchestrator } from "../../features/orchestration/model/orchestrator";
 import {
   worktreeCommitMessage,
   type WorktreeActions,
@@ -399,6 +402,24 @@ async function sweepFinishedProjectWorktrees(
         await onRemoveWorktree(project, tree.path, false, true);
       } catch (error) {
         console.warn(`Kept finished worktree ${tree.path}:`, error);
+      }
+    }
+    // Global auto-cleanup for stale/failed orchestrator subagent worktrees (`mc-orch-*`) across every project.
+    const activeOrchPaths = new Set<string>();
+    for (const run of orchestrator.snapshot()) {
+      if (run.status !== "active" && run.status !== "paused") continue;
+      for (const task of run.tasks) {
+        if (task.workspace?.kind === "worktree" && task.workspace.checkoutCwd) {
+          activeOrchPaths.add(pathKey(task.workspace.checkoutCwd));
+        }
+      }
+    }
+    for (const tree of staleOrchestrationWorktrees(trees, sessionsRef.current, activeOrchPaths)) {
+      if (isStopped()) return;
+      try {
+        await removeOrchestrationWorktree(project, tree.path);
+      } catch (error) {
+        console.warn(`Kept stale orchestration worktree ${tree.path}:`, error);
       }
     }
   }
