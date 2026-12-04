@@ -352,14 +352,12 @@ export function GreetingDotArt({
   return (
     <div
       data-greeting-dot-art={slot}
-      className={`flex items-center gap-3 rounded-lg border border-stroke/80 bg-content/[0.025] ${
-        compact ? "px-2.5 py-2" : "px-3 py-2.5"
-      }`}
+      className={`flex items-center gap-3 ${compact ? "py-1" : "py-1.5"}`}
     >
       <div
         ref={hostRef}
-        className={`relative shrink-0 overflow-hidden rounded-md border border-stroke/60 bg-content/[0.03] ${
-          compact ? "h-[64px] w-[96px]" : "h-[78px] w-[116px]"
+        className={`relative shrink-0 overflow-hidden ${
+          compact ? "h-[58px] w-[88px]" : "h-[72px] w-[108px]"
         }`}
       >
         <canvas

@@ -333,9 +333,9 @@ function ConnectorLogo({ connector }: { connector: string }) {
   );
 }
 
-const CARD_SURFACE = "liquid-glass relative overflow-hidden rounded-md border border-stroke";
-const CARD_BODY = "flex flex-col gap-1.5 px-3.5 py-3";
-const CARD_FOOTER = "flex flex-wrap items-center gap-1.5 border-t border-stroke px-3.5 py-2";
+const CARD_SURFACE = "relative border-l-2 border-content/15 pl-3 py-1";
+const CARD_BODY = "flex flex-col gap-1.5";
+const CARD_FOOTER = "mt-1.5 flex flex-wrap items-center gap-1.5";
 const PRIMARY_BTN = "btn btn-primary btn-xs active:scale-[0.97]";
 const SECONDARY_BTN = "btn btn-xs active:scale-[0.97]";
 

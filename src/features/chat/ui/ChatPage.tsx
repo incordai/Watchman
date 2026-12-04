@@ -1124,6 +1124,32 @@ function ChatMainSection(props: {
     onAskToDraft,
     onActivityLoaded,
   });
+  const combinedTimeline = useMemo(() => {
+    const needsOnboarding =
+      ctl.personalAssistantEnabled &&
+      ctl.assistant.settingsLoaded &&
+      !ctl.assistant.settings.onboarding_completed;
+    if (!needsOnboarding) return inlineTimeline;
+    const onboardingItem = {
+      id: "assistant-onboarding-inline",
+      timestampMs: 0,
+      node: (
+        <AssistantOnboardingCard
+          ownerName={ctl.assistant.ownerName}
+          settings={ctl.assistant.settings}
+          onSettingsSaved={ctl.assistant.setSettings}
+        />
+      ),
+    };
+    return [onboardingItem, ...inlineTimeline];
+  }, [
+    ctl.personalAssistantEnabled,
+    ctl.assistant.settingsLoaded,
+    ctl.assistant.settings,
+    ctl.assistant.ownerName,
+    ctl.assistant.setSettings,
+    inlineTimeline,
+  ]);
   const showProfile = profileCardShown(
     ctl.profileStatus,
     ctl.profileDismissed,
@@ -1177,22 +1203,9 @@ function ChatMainSection(props: {
         modelSettings={ctl.state.modelSettings}
         heading={ctl.scope.heading}
         blurb={ctl.scope.blurb}
-        aboveTranscript={
-          <>
-            {ctl.personalAssistantEnabled &&
-            ctl.assistant.settingsLoaded &&
-            !ctl.assistant.settings.onboarding_completed ? (
-              <AssistantOnboardingCard
-                ownerName={ctl.assistant.ownerName}
-                settings={ctl.assistant.settings}
-                onSettingsSaved={ctl.assistant.setSettings}
-              />
-            ) : null}
-            {props.aboveTranscript}
-          </>
-        }
+        aboveTranscript={props.aboveTranscript}
         afterTranscript={props.afterTranscript}
-        inlineTimeline={inlineTimeline}
+        inlineTimeline={combinedTimeline}
         onAddToChat={(text) => ctl.addToChat(text, "quote")}
       />
       {showProfile ? (

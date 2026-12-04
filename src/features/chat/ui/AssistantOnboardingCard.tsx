@@ -79,9 +79,9 @@ export function AssistantOnboardingCard({
     <section
       data-assistant-onboarding
       aria-label="Meet your personal assistant"
-      className="mx-auto mb-3 w-full max-w-2xl rounded-xl border border-stroke bg-content/[0.03] px-4 py-3.5 text-[13px] leading-relaxed text-content shadow-sm"
+      className="w-full py-2 text-[13px] leading-relaxed text-content"
     >
-      <div className="mb-2 flex items-center justify-between gap-2">
+      <div className="mb-1.5 flex items-center justify-between gap-2">
         <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-accent">
           <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
           <span>{confirmedName ? confirmedName : "Personal Assistant"}</span>
@@ -116,25 +116,22 @@ export function AssistantOnboardingCard({
           </p>
 
           {apps.length > 0 ? (
-            <div data-onboarding-connected-apps className="flex flex-wrap items-center gap-2 pt-0.5">
+            <div data-onboarding-connected-apps className="flex flex-wrap items-center gap-3 pt-0.5 text-[12px]">
               {apps.map((app) => (
-                <div
-                  key={app.id}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-stroke bg-content/[0.04] px-2.5 py-1 text-[11.5px]"
-                >
+                <span key={app.id} className="inline-flex items-center gap-1.5">
                   <ConnectorBrandIcon brand={app.id} className="size-3.5 shrink-0" />
                   <span className="font-medium text-content">{app.label}</span>
-                  <span className="inline-flex items-center gap-0.5 text-[10.5px] font-medium text-emerald-500 dark:text-emerald-400">
+                  <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-emerald-500 dark:text-emerald-400">
                     <Check className="h-3 w-3" aria-hidden="true" />
                     <span>Connected</span>
                   </span>
-                </div>
+                </span>
               ))}
             </div>
           ) : null}
 
           <form
-            className="flex flex-wrap items-center gap-2 border-t border-stroke/60 pt-2.5"
+            className="flex flex-wrap items-center gap-2 pt-1"
             onSubmit={(e) => {
               e.preventDefault();
               if (!saving) void commitName(nameDraft);

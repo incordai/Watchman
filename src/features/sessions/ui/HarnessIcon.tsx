@@ -17,8 +17,8 @@ import opencode from "../../../assets/providers/opencode.svg";
 import pi from "../../../assets/providers/pi.svg";
 import antigravity from "../../../assets/providers/antigravity.svg";
 import api from "../../../assets/providers/api.svg";
-import apiZai from "../../../assets/providers/api-zai.svg";
-import apiOpenrouter from "../../../assets/providers/api-openrouter.svg";
+import apiZai from "../../../assets/providers/zai.svg";
+import apiOpenrouter from "../../../assets/providers/openrouter-color.svg";
 import openai from "../../../assets/providers/openai.svg";
 import gemini from "../../../assets/providers/gemini.svg";
 import fal from "../../../assets/providers/fal.svg";
@@ -188,6 +188,55 @@ export function apiRouteOf(model: string | undefined): string {
   return at > 0 ? value.slice(0, at).toLowerCase() : "";
 }
 
+/**
+ * Crisp inline `<svg fill="currentColor">` vectors for monochrome API provider marks.
+ * Rendering directly as inline SVG avoids Safari/macOS WKWebView `mask-image` failures
+ * on Vite-inlined `data:image/svg+xml` URLs so OpenAI/ChatGPT, Z.ai, OpenRouter, Fal,
+ * xAI, Ollama, and Moonshot always stay sharp in both light and dark themes.
+ */
+const INLINE_MONO_PROVIDER_PATHS: Record<string, ReactNode> = {
+  openai: (
+    <path
+      fillRule="evenodd"
+      d="M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z"
+    />
+  ),
+  zai: (
+    <path
+      fillRule="evenodd"
+      d="M12.105 2L9.927 4.953H.653L2.83 2h9.276zM23.254 19.048L21.078 22h-9.242l2.174-2.952h9.244zM24 2L9.264 22H0L14.736 2H24z"
+    />
+  ),
+  openrouter: (
+    <path
+      fillRule="evenodd"
+      d="M16.804 1.957l7.22 4.105v.087L16.73 10.21l.017-2.117-.821-.03c-1.059-.028-1.611.002-2.268.11-1.064.175-2.038.577-3.147 1.352L8.345 11.03c-.284.195-.495.336-.68.455l-.515.322-.397.234.385.23.53.338c.476.314 1.17.796 2.701 1.866 1.11.775 2.083 1.177 3.147 1.352l.3.045c.694.091 1.375.094 2.825.033l.022-2.159 7.22 4.105v.087L16.589 22l.014-1.862-.635.022c-1.386.042-2.137.002-3.138-.162-1.694-.28-3.26-.926-4.881-2.059l-2.158-1.5a21.997 21.997 0 00-.755-.498l-.467-.28a55.927 55.927 0 00-.76-.43C2.908 14.73.563 14.116 0 14.116V9.888l.14.004c.564-.007 2.91-.622 3.809-1.124l1.016-.58.438-.274c.428-.28 1.072-.726 2.686-1.853 1.621-1.133 3.186-1.78 4.881-2.059 1.152-.19 1.974-.213 3.814-.138l.02-1.907z"
+    />
+  ),
+  fal: (
+    <path
+      fillRule="evenodd"
+      clipRule="evenodd"
+      d="M15.2 2.2c.5 0 .93.36 1.02.86.6 3.24 2.9 5.54 6.14 6.14.5.09.86.52.86 1.02v3.56c0 .5-.36.93-.86 1.02-3.24.6-5.54 2.9-6.14 6.14-.09.5-.52.86-1.02.86H8.8c-.5 0-.93-.36-1.02-.86-.6-3.24-2.9-5.54-6.14-6.14A1.03 1.03 0 0 1 .78 13.78v-3.56c0-.5.36-.93.86-1.02 3.24-.6 5.54-2.9 6.14-6.14.09-.5.52-.86 1.02-.86h6.4ZM12 7.2a4.8 4.8 0 1 0 0 9.6 4.8 4.8 0 0 0 0-9.6Z"
+    />
+  ),
+  xai: (
+    <path
+      fillRule="evenodd"
+      d="M6.469 8.776L16.512 23h-4.464L2.005 8.776H6.47zm-.004 7.9l2.233 3.164L6.467 23H2l4.465-6.324zM22 2.582V23h-3.659V7.764L22 2.582zM22 1l-9.952 14.095-2.233-3.163L17.533 1H22z"
+    />
+  ),
+  ollama: (
+    <path d="M8.5 2.5c-1.1 0-2 1-2 2.4v3.4c-1.3.9-2.2 2.4-2.2 4.2v4.3c0 2.6 2.1 4.7 4.7 4.7h6c2.6 0 4.7-2.1 4.7-4.7v-4.3c0-1.8-.9-3.3-2.2-4.2V4.9c0-1.4-.9-2.4-2-2.4s-2 .9-2 2.2v1.9h-3V4.7c0-1.3-.9-2.2-2-2.2Zm.7 9.8a1.2 1.2 0 1 1 0 2.4 1.2 1.2 0 0 1 0-2.4Zm5.6 0a1.2 1.2 0 1 1 0 2.4 1.2 1.2 0 0 1 0-2.4Zm-4.4 4.2c.6.6 2.6.6 3.2 0 .3-.3.9-.3 1.1.1.3.4.2.9-.2 1.2-1.2 1-3.8 1-5 0-.4-.3-.5-.8-.2-1.2.2-.4.8-.4 1.1-.1Z" />
+  ),
+  moonshot: (
+    <>
+      <path d="M19.8 14.9A8.5 8.5 0 0 1 9.1 4.2a.7.7 0 0 0-.9-.9 9.5 9.5 0 1 0 12.5 12.5.7.7 0 0 0-.9-.9Z" />
+      <circle cx="17.2" cy="6.8" r="1.8" />
+    </>
+  ),
+};
+
 /** Distinct logo for any API provider route or CLI driven by Incode or the Global API Key Pool. */
 export function ApiCompanyIcon({ route, className = "size-3.5" }: { route: string; className?: string }) {
   const resolved = resolveApiCompanyMark(route);
@@ -207,6 +256,21 @@ export function ApiCompanyIcon({ route, className = "size-3.5" }: { route: strin
     );
   }
   if (resolved.kind === "mono") {
+    const inlineSvg = INLINE_MONO_PROVIDER_PATHS[resolved.id];
+    if (inlineSvg) {
+      return (
+        <svg
+          viewBox="0 0 24 24"
+          fill="currentColor"
+          aria-hidden="true"
+          data-harness-icon="api"
+          data-api-provider-icon={resolved.id}
+          className={`block shrink-0 ${className}`}
+        >
+          {inlineSvg}
+        </svg>
+      );
+    }
     return <MaskIcon mark={resolved.src} harness="api" providerId={resolved.id} className={className} />;
   }
   if (resolved.kind === "monogram") {
@@ -254,11 +318,11 @@ function MaskIcon({
       <span
         className="block size-[72%] bg-current"
         style={{
-          maskImage: `url(${mark})`,
+          maskImage: `url("${mark}")`,
           maskPosition: "center",
           maskRepeat: "no-repeat",
           maskSize: "contain",
-          WebkitMaskImage: `url(${mark})`,
+          WebkitMaskImage: `url("${mark}")`,
           WebkitMaskPosition: "center",
           WebkitMaskRepeat: "no-repeat",
           WebkitMaskSize: "contain",
@@ -302,12 +366,12 @@ export function HarnessIcon({
   /** The model, for an agent whose models come from several services (the API services): each shows its own mark. */
   model?: string;
 }) {
-  if (harness === "api") {
+  if (harness === "api" || harness === "incode") {
     const route = apiRouteOf(model);
     if (route) return <ApiCompanyIcon route={route} className={className} />;
     return (
       <img
-        src={api}
+        src={harness === "api" ? api : HARNESS_ICONS.incode}
         alt=""
         draggable={false}
         data-harness-icon={harness}
