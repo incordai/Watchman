@@ -110,7 +110,7 @@ mod tests {
 
     #[test]
     fn the_list_covers_every_board_game() {
-        let source = include_str!("../../src/features/terminal/arcade/gridGames.ts");
+        let source = include_str!("../../../src/features/terminal/arcade/gridGames.ts");
         let ids: Vec<&str> = source
             .split("id: \"")
             .skip(1)

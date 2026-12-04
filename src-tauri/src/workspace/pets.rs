@@ -30,7 +30,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::downloads::{self, write_whole, GallerySettings};
 
-const SETTINGS: &str = include_str!("../pet-gallery.json");
+const SETTINGS: &str = include_str!("../../pet-gallery.json");
 
 fn settings() -> &'static GallerySettings {
     static LOADED: OnceLock<GallerySettings> = OnceLock::new();

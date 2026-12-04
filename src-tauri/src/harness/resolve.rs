@@ -1020,7 +1020,7 @@ pub(crate) fn resolve_agy_cli() -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-#[path = "../harness_claude_tests.rs"]
+#[path = "harness_claude_tests.rs"]
 mod claude_pick_tests;
 
 #[cfg(test)]

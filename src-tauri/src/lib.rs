@@ -3,127 +3,241 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-mod account_identity;
-mod agent_email;
-mod agent_tools;
+// ── Desktop app shell, OS integration, lifecycle, windows ────────────────────
+#[path = "app/app_commands.rs"]
 mod app_commands;
+#[path = "app/app_lifecycle.rs"]
 mod app_lifecycle;
+#[path = "app/app_log.rs"]
 mod app_log;
+#[path = "app/app_setup.rs"]
 mod app_setup;
-mod agents_live;
-mod agents_live_codex;
+#[path = "app/autostart.rs"]
 mod autostart;
-mod azure_devops;
+#[path = "app/background_work.rs"]
 mod background_work;
-mod browser;
-mod calendar;
-mod chat_background;
-mod chat_workspace;
-mod checkpoint;
-mod cloud_session;
-mod codex_api_login;
-mod connectors;
-mod control;
-pub mod control_cli;
+#[path = "app/crash_log.rs"]
 mod crash_log;
-mod cursor_store;
-mod external_editor;
-mod fs;
+#[path = "app/game_window.rs"]
 mod game_window;
-mod minibar;
-mod gitlab;
-mod copilot_models;
-mod harness;
-mod harness_updates;
+#[path = "app/host_env.rs"]
 mod host_env;
-mod inbox_media;
-mod inagent_service;
-mod insi_errors;
+#[path = "app/install_stamp.rs"]
 mod install_stamp;
-mod integration_tokens;
-mod jira;
-mod linear;
-mod link_preview;
 #[cfg(target_os = "macos")]
+#[path = "app/macos.rs"]
 mod macos;
 #[cfg(target_os = "macos")]
+#[path = "app/macos_background.rs"]
 mod macos_background;
+#[path = "app/menu.rs"]
+mod menu;
+#[path = "app/minibar.rs"]
+mod minibar;
+#[path = "app/notifications.rs"]
+mod notifications;
+#[path = "app/open_files.rs"]
+mod open_files;
+#[path = "app/pasteboard.rs"]
+mod pasteboard;
+#[path = "app/reaper.rs"]
+mod reaper;
+#[path = "app/screen_fit.rs"]
+mod screen_fit;
+#[path = "app/shutdown_guard.rs"]
+mod shutdown_guard;
+#[path = "app/single_app.rs"]
+pub mod single_app;
+#[path = "app/software.rs"]
+mod software;
+#[cfg(target_os = "windows")]
+#[path = "app/tray.rs"]
+mod tray;
+#[path = "app/window.rs"]
+mod window;
+#[path = "app/window_transfer.rs"]
+mod window_transfer;
+#[cfg(windows)]
+#[path = "app/windows.rs"]
+mod windows;
+
+// ── Agents, harness orchestration, terminals, tools & local services ─────────
+#[path = "agents/agent_memory.rs"]
+mod agent_memory;
+#[path = "agents/agent_tools.rs"]
+mod agent_tools;
+#[path = "agents/agents_live.rs"]
+mod agents_live;
+#[path = "agents/agents_live_codex.rs"]
+mod agents_live_codex;
+#[path = "agents/control.rs"]
+mod control;
+#[path = "agents/control_cli.rs"]
+pub mod control_cli;
+#[path = "agents/harness_updates.rs"]
+mod harness_updates;
+#[path = "agents/inagent_service.rs"]
+mod inagent_service;
+#[path = "agents/inbrowse_plugin.rs"]
+mod inbrowse_plugin;
+#[path = "agents/incode_settings.rs"]
+mod incode_settings;
+#[path = "agents/insi_errors.rs"]
+mod insi_errors;
+#[path = "agents/mcp_sources.rs"]
+mod mcp_sources;
+#[path = "agents/orch_runs.rs"]
+mod orch_runs;
+#[path = "agents/pty.rs"]
+mod pty;
+#[path = "agents/research_engine.rs"]
+mod research_engine;
+#[path = "agents/sandbox_pool.rs"]
+mod sandbox_pool;
+#[path = "agents/terminal_agents.rs"]
+mod terminal_agents;
+#[path = "agents/terminal_history.rs"]
+mod terminal_history;
+#[path = "agents/web_reader.rs"]
+mod web_reader;
+
+// ── Sessions, live chats, event logs & attachments ───────────────────────────
+#[path = "sessions/attachment_read.rs"]
+mod attachment_read;
+#[path = "sessions/chats_live.rs"]
+mod chats_live;
+#[path = "sessions/cloud_session.rs"]
+mod cloud_session;
+#[path = "sessions/provider_session_transfer.rs"]
+mod provider_session_transfer;
+#[path = "sessions/session_capture.rs"]
+mod session_capture;
+#[path = "sessions/session_events.rs"]
+mod session_events;
+#[path = "sessions/session_events_acp.rs"]
+mod session_events_acp;
+#[path = "sessions/session_events_agy.rs"]
+mod session_events_agy;
+#[path = "sessions/session_events_claude.rs"]
+mod session_events_claude;
+#[path = "sessions/session_events_codex.rs"]
+mod session_events_codex;
+#[path = "sessions/session_events_common.rs"]
+mod session_events_common;
+#[path = "sessions/session_events_opencode.rs"]
+mod session_events_opencode;
+#[path = "sessions/session_events_pi.rs"]
+mod session_events_pi;
+#[path = "sessions/session_files.rs"]
+mod session_files;
+#[path = "sessions/sessions_live.rs"]
+mod sessions_live;
+
+// ── Projects, git worktrees, checkpoints, filesystem & search ────────────────
+#[path = "projects/checkpoint.rs"]
+mod checkpoint;
+#[path = "projects/downloads.rs"]
+mod downloads;
+#[path = "projects/external_editor.rs"]
+mod external_editor;
+#[path = "projects/fs.rs"]
+mod fs;
+#[path = "projects/project_logo.rs"]
+mod project_logo;
+#[path = "projects/project_places.rs"]
+mod project_places;
+#[path = "projects/project_repo.rs"]
+mod project_repo;
+#[path = "projects/project_secrets.rs"]
+mod project_secrets;
+#[path = "projects/project_sites.rs"]
+mod project_sites;
+#[path = "projects/search.rs"]
+mod search;
+#[path = "projects/worktree_include.rs"]
+mod worktree_include;
+#[path = "projects/worktree_lifecycle.rs"]
+mod worktree_lifecycle;
+#[path = "projects/worktree_setup.rs"]
+mod worktree_setup;
+#[path = "projects/worktrees.rs"]
+mod worktrees;
+
+// ── External integrations, accounts, auth, trackers, vault & LAN ─────────────
+#[path = "integrations/account_identity.rs"]
+mod account_identity;
+#[path = "integrations/azure_devops.rs"]
+mod azure_devops;
+#[path = "integrations/calendar.rs"]
+mod calendar;
+#[path = "integrations/codex_api_login.rs"]
+mod codex_api_login;
+#[path = "integrations/connectors.rs"]
+mod connectors;
+#[path = "integrations/copilot_models.rs"]
+mod copilot_models;
+#[path = "integrations/cursor_store.rs"]
+mod cursor_store;
+#[path = "integrations/gitlab.rs"]
+mod gitlab;
+#[path = "integrations/inbox_media.rs"]
+mod inbox_media;
+#[path = "integrations/integration_tokens.rs"]
+mod integration_tokens;
+#[path = "integrations/jira.rs"]
+mod jira;
+#[path = "integrations/lan.rs"]
+mod lan;
+#[path = "integrations/linear.rs"]
+mod linear;
+#[path = "integrations/link_preview.rs"]
+mod link_preview;
+#[path = "integrations/oauth_loopback.rs"]
+mod oauth_loopback;
+#[path = "integrations/pi_usage.rs"]
+mod pi_usage;
+#[path = "integrations/provider_keys.rs"]
+mod provider_keys;
+#[path = "integrations/rate_limits.rs"]
+mod rate_limits;
+#[path = "integrations/reminders.rs"]
+mod reminders;
+#[path = "integrations/social_calls.rs"]
+mod social_calls;
+#[path = "integrations/social_login.rs"]
+mod social_login;
+#[path = "integrations/vault.rs"]
+mod vault;
+
+// ── Personal workspace, notes, themes, pets & voice characters ───────────────
+#[path = "workspace/chat_background.rs"]
+mod chat_background;
+#[path = "workspace/chat_workspace.rs"]
+mod chat_workspace;
+#[path = "workspace/notes.rs"]
+mod notes;
+#[path = "workspace/pets.rs"]
+mod pets;
+#[path = "workspace/voice_characters.rs"]
+mod voice_characters;
+
+// ── Multi-file subsystems (own folders at crate root) ────────────────────────
+mod agent_email;
+mod browser;
+mod claude_plugins;
+mod harness;
 pub mod memory_engine;
 /// Which step of starting the engine is in, for the loading screen; it sits with the
 /// engine's files and is declared here, beside `memory_engine`, which it reads.
 #[path = "memory_engine/boot_status.rs"]
 mod memory_engine_boot_status;
-mod menu;
-mod notes;
-mod notifications;
-mod oauth_loopback;
-mod attachment_read;
-mod claude_plugins;
-mod inbrowse_plugin;
-mod incode_settings;
-mod mcp_sources;
-mod downloads;
-mod pets;
-mod voice_characters;
-mod open_files;
-mod orch_runs;
-mod pasteboard;
 mod permissions;
-mod pi_usage;
-mod project_logo;
-mod project_places;
-mod project_repo;
-mod project_secrets;
-mod project_sites;
-mod provider_keys;
-mod provider_session_transfer;
-mod vault;
-mod lan;
-mod pty;
 #[cfg(target_os = "macos")]
 mod quick_composer;
-mod rate_limits;
-mod reaper;
-mod reminders;
 pub mod runtime;
-mod sandbox_pool;
-mod screen_fit;
-mod search;
-mod session_capture;
-mod session_events;
-mod session_events_acp;
-mod session_events_agy;
-mod session_events_claude;
-mod session_events_codex;
-mod session_events_common;
-mod session_events_opencode;
-mod session_events_pi;
-mod session_files;
 mod session_store;
-mod sessions_live;
-mod shutdown_guard;
-pub mod single_app;
-mod chats_live;
-mod social_login;
-mod software;
-mod terminal_agents;
-mod terminal_history;
 #[cfg(test)]
 mod test_dir;
-#[cfg(target_os = "windows")]
-mod tray;
-mod web_reader;
-mod agent_memory;
-mod research_engine;
-mod social_calls;
-mod window;
-mod window_transfer;
-#[cfg(windows)]
-mod windows;
-mod worktree_include;
-mod worktree_lifecycle;
-mod worktree_setup;
-mod worktrees;
 
 // Phase 1 seam: spawn / kill harness children per Watchman thread.
 // Adapters own the protocol; this host only supervises processes.

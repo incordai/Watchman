@@ -191,7 +191,7 @@ describe("install stamp", () => {
   it("is checked by the main window before anything else starts", () => {
     const main = readFileSync(new URL("../../main.tsx", import.meta.url), "utf8");
     expect(main).toMatch(/settleInstallStamp\(\)\.then\(\(reloading\) => \{\s*if \(!reloading\) bootDesktop\(\);/);
-    const rust = readFileSync(new URL("../../../src-tauri/src/lib.rs", import.meta.url), "utf8");
+    const rust = readFileSync(new URL("../../../src-tauri/src/app/app_commands.rs", import.meta.url), "utf8");
     expect(rust).toContain("install_stamp::install_stamp,");
   });
 });

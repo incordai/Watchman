@@ -34,7 +34,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::downloads::{self, write_whole, GallerySettings};
 
-const SETTINGS: &str = include_str!("../character-gallery.json");
+const SETTINGS: &str = include_str!("../../character-gallery.json");
 /// What the errors call the gallery.
 const GALLERY: &str = "the character gallery";
 /// Never offered, whatever a catalog lists (the owner, 2026-10-31): sora-yellow's

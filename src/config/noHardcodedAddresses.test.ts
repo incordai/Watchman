@@ -47,11 +47,11 @@ const THIRD_PARTY: Group[] = [
   {
     why: "the code hosts and trackers the owner connects (GitHub, GitLab, Azure DevOps, Linear, Jira): their APIs and the pages and images they serve",
     files: [
-      "src-tauri/src/fs.rs",
-      "src-tauri/src/social_calls.rs",
-      "src-tauri/src/gitlab.rs",
-      "src-tauri/src/azure_devops.rs",
-      "src-tauri/src/linear.rs",
+      "src-tauri/src/projects/fs.rs",
+      "src-tauri/src/integrations/social_calls.rs",
+      "src-tauri/src/integrations/gitlab.rs",
+      "src-tauri/src/integrations/azure_devops.rs",
+      "src-tauri/src/integrations/linear.rs",
       "src-tauri/src/runtime/web.rs",
       "src/features/inbox/model/githubTasks.ts",
       "src/features/inbox/model/inboxMedia.ts",
@@ -81,12 +81,16 @@ const THIRD_PARTY: Group[] = [
   },
   {
     why: "the AI vendors' own usage and identity endpoints, read for the owner's account",
-    files: ["src-tauri/src/rate_limits.rs", "src-tauri/src/pi_usage.rs", "src-tauri/src/account_identity.rs"],
+    files: [
+      "src-tauri/src/integrations/rate_limits.rs",
+      "src-tauri/src/integrations/pi_usage.rs",
+      "src-tauri/src/integrations/account_identity.rs",
+    ],
     hosts: ["api.anthropic.com", "chatgpt.com", "opencode.ai", "api.openai.com"],
   },
   {
     why: "the web search and page-reading providers the owner chooses between, and their sign-up pages",
-    files: ["src-tauri/src/web_reader.rs", "src/features/chat/model/research/webProviders.ts"],
+    files: ["src-tauri/src/agents/web_reader.rs", "src/features/chat/model/research/webProviders.ts"],
     hosts: [
       "api.exa.ai",
       "docs.exa.ai",
@@ -107,7 +111,7 @@ const THIRD_PARTY: Group[] = [
   },
   {
     why: "the social sites' own sign-in pages, opened in the app's browser so the owner can sign in",
-    files: ["src-tauri/src/social_login.rs"],
+    files: ["src-tauri/src/integrations/social_login.rs"],
     hosts: [
       "accounts.google.com",
       "mail.google.com",
@@ -399,9 +403,9 @@ describe("no address of ours is written into the code", () => {
     const ts = ['const a = "https://real.net/x"; // https://in-a-comment.net', "const b = `https://${host}/v1`;", "/* https://block.net */"].join("\n");
     expect(addressesIn(codeOnly(ts, false))).toEqual([[1, "real.net"]]);
     // The exceptions are by file and by host: the same host elsewhere is refused.
-    expect(allowedBecause("src-tauri/src/linear.rs", "api.linear.app")).not.toBeNull();
+    expect(allowedBecause("src-tauri/src/integrations/linear.rs", "api.linear.app")).not.toBeNull();
     expect(allowedBecause("src-tauri/src/other.rs", "api.linear.app")).toBeNull();
-    expect(allowedBecause("src-tauri/src/linear.rs", "api.incord.ai")).toBeNull();
+    expect(allowedBecause("src-tauri/src/integrations/linear.rs", "api.incord.ai")).toBeNull();
     expect(allowedBecause("src/features/inbox/model/inboxMedia.ts", "raw.githubusercontent.com")).not.toBeNull();
   });
 });
