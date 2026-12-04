@@ -57,7 +57,7 @@ const DRAW_TOOL = /^(?:draw_|write_answer$|edit_items$|delete_items$)/;
  * or coding questions pay zero prompt or board overhead.
  */
 const EXPLICIT_BOARD_RE =
-  /\b(?:whiteboard\b|on the board\b|on a board\b|draw(?:\s+me|\s+a|\s+an|\s+the)?\b|sketch(?:\s+me|\s+a|\s+an)?\b|diagram(?:\s+of|\s+for|\s+how)?\b|flowchart\b|flow\s*chart\b|mind\s*map\b|venn\s*diagram\b|block\s*diagram\b|sequence\s*diagram\b|architecture\s*diagram\b|er\s*diagram\b|org\s*chart\b|gantt\b|plot\s+(?:y\s*=|f\(|the\s+(?:graph|curve|function)\b|a\s+(?:graph|chart|plot)\b)|graph\s+(?:of\b|the\s+function\b|y\s*=|f\()|visualize\b|visualise\b|illustrate(?:\s+this|\s+how|\s+the)?\b|3d\s+(?:chart|plot|graph|surface)\b|circuit\s+diagram\b|molecular\s+structure\b|draw\s+molecule\b|geometry\s+construction\b|timeline\s+of\b|f[ao]rmul[ae]s?\b|equation\b|equations\b|theorem\b|derivation\b|derive\b|quadratic\b|trigonomet\w*\b|algebra\w*\b|calculus\b|multip[li]+c\w*\b|derivative\s+of\b|integral\s+of\b|integrate\b|differentiate\b)/i;
+  /\b(?:whiteboard\b|on the board\b|on a board\b|draw(?:\s+me|\s+a|\s+an|\s+the)?\b|sketch(?:\s+me|\s+a|\s+an)?\b|diagram(?:\s+of|\s+for|\s+how)?\b|flowchart\b|flow\s*chart\b|mind\s*map\b|venn\s*diagram\b|block\s*diagram\b|sequence\s*diagram\b|architecture\s*diagram\b|er\s*diagram\b|org\s*chart\b|gantt\b|plot\s+(?:y\s*=|f\(|the\s+(?:graph|curve|function)\b|a\s+(?:graph|chart|plot)\b)|graph\s+(?:of\b|the\s+function\b|y\s*=|f\()|visualize\b|visualise\b|illustrate(?:\s+this|\s+how|\s+the)?\b|3d\s+(?:chart|plot|graph|surface)\b|circuit\b|molecular\s+structure\b|molecule\b|geometry\b|timeline\b|hist(?:ory|ry)\s+(?:of|timeline)\b|water\s+cycle\b|carbon\s+cycle\b|life\s+cycle\b|photosynthesis\b|mitosis\b|meiosis\b|anatomy\b|parts\s+of\s+(?:a|an|the)\b|map\s+of\b|musical\s+(?:scale|chord|notes?|staff)\b|f[ao]rmul[ae]s?\b|equation\b|equations\b|theorem\b|derivation\b|derive\b|quadratic\b|trigonomet\w*\b|algebra\w*\b|calculus\b|multip[li]+c\w*\b|fraction\w*\b|pythagor\w*\b|derivative\s+of\b|integral\s+of\b|integrate\b|differentiate\b|science\s+(?:diagram|cycle|experiment|process|concept)\b|physics\s+(?:f[ao]rmul|law|concept|problem)\b|chemistry\s+(?:f[ao]rmul|reaction|equation|structure)\b)/i;
 
 const TEACH_VISUAL_RE =
   /\b(?:teach\s+me\b|explain\b.*\b(?:visually|with\s+a\s+(?:diagram|chart|graph|drawing|visual|whiteboard)|step[\s-]by[\s-]step)\b|walk\s+me\s+through\b.*\bvisually\b|show\s+me\b.*\b(?:visually|on\s+the\s+board|step[\s-]by[\s-]step\s+(?:math|equation|proof|derivation|solution))\b|solve\s+(?:for\s+[a-z]\b|[0-9a-z(][^?\n]{0,60}[=+\-*/^]|.*\b(?:step[\s-]by[\s-]step|with\s+working|graphically|visually)\b))/i;
@@ -91,7 +91,7 @@ export function whiteboardApiProtocolHint(explicitMode: boolean): string {
   const example = [
     "```whiteboard",
     '{"tool":"open_board","args":{}}',
-    '{"tool":"draw_mermaid","args":{"code":"flowchart LR\\n  A[Start] --> B[End]","say":"Here is the flow."}}',
+    '{"tool":"draw_mermaid","args":{"source":"flowchart LR\\n  A[Start] --> B[End]","say":["Start here.","Finish at the end."]}}',
     "```",
   ].join("\n");
 
