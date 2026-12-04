@@ -18,7 +18,9 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
-use crate::session_events::{clean_origin, kind, prompt_kind, Direction, EventDraft, PromptPart, Usage, UNMARKED};
+use crate::session_events::{
+    clean_origin, kind, prompt_kind, Direction, EventDraft, PromptPart, Usage, UNMARKED,
+};
 
 /// A JSON null to hand back for a field that is not there, so a path of lookups needs no
 /// `Option` at every step.
@@ -62,7 +64,8 @@ impl LineState {
         if self.parts.len() >= MAX_REMEMBERED {
             self.parts.clear();
         }
-        self.parts.insert(part_id.to_string(), part_type.to_string());
+        self.parts
+            .insert(part_id.to_string(), part_type.to_string());
     }
 
     pub(crate) fn remember_child(&mut self, session_id: &str) {
@@ -91,7 +94,10 @@ pub(crate) fn field<'a>(value: &'a Value, key: &str) -> &'a Value {
 
 /// A string field that is not empty.
 pub(crate) fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
-    value.get(key).and_then(Value::as_str).filter(|text| !text.is_empty())
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
 }
 
 /// A whole number, also when the agent wrote it as a float.
@@ -122,7 +128,9 @@ pub(crate) fn id_key(value: &Value) -> Option<String> {
 /// A time in the agent's own words: an RFC 3339 string, or a number of milliseconds or seconds.
 pub(crate) fn stamp_ms(stamp: &Value) -> Option<i64> {
     if let Some(text) = stamp.as_str() {
-        let date = time::OffsetDateTime::parse(text, &time::format_description::well_known::Rfc3339).ok()?;
+        let date =
+            time::OffsetDateTime::parse(text, &time::format_description::well_known::Rfc3339)
+                .ok()?;
         return i64::try_from(date.unix_timestamp_nanos() / 1_000_000).ok();
     }
     let value = stamp.as_f64()?;
@@ -130,7 +138,11 @@ pub(crate) fn stamp_ms(stamp: &Value) -> Option<i64> {
         return None;
     }
     // Below 10^11 it is seconds (that is year 5138 in milliseconds).
-    Some(if value < 1e11 { (value * 1000.0) as i64 } else { value as i64 })
+    Some(if value < 1e11 {
+        (value * 1000.0) as i64
+    } else {
+        value as i64
+    })
 }
 
 const TIME_KEYS: [&str; 8] = [
@@ -147,13 +159,20 @@ const TIME_KEYS: [&str; 8] = [
 /// The event's own time, from the first of `places` (the line's parts, nearest first) that
 /// carries one under a name the agents use for it.
 pub(crate) fn time_ms(places: &[&Value]) -> Option<i64> {
-    places
-        .iter()
-        .find_map(|place| TIME_KEYS.iter().find_map(|key| place.get(key).and_then(stamp_ms)))
+    places.iter().find_map(|place| {
+        TIME_KEYS
+            .iter()
+            .find_map(|key| place.get(key).and_then(stamp_ms))
+    })
 }
 
 /// A draft of a line the agent wrote, with the time it carried or else the time it was received.
-pub(crate) fn received(kind: &'static str, raw: &str, received_ms: i64, at: Option<i64>) -> EventDraft {
+pub(crate) fn received(
+    kind: &'static str,
+    raw: &str,
+    received_ms: i64,
+    at: Option<i64>,
+) -> EventDraft {
     let mut draft = EventDraft::new(kind, Direction::In, at.unwrap_or(received_ms), raw);
     if at.is_some() {
         draft.at_source = "stream";
@@ -180,10 +199,25 @@ pub(crate) fn usage_of(value: Option<&Value>) -> Usage {
         return Usage::default();
     };
     Usage {
-        input: first_number(value, &["inputTokens", "input_tokens", "promptTokens", "prompt_tokens", "input"]),
+        input: first_number(
+            value,
+            &[
+                "inputTokens",
+                "input_tokens",
+                "promptTokens",
+                "prompt_tokens",
+                "input",
+            ],
+        ),
         output: first_number(
             value,
-            &["outputTokens", "output_tokens", "completionTokens", "completion_tokens", "output"],
+            &[
+                "outputTokens",
+                "output_tokens",
+                "completionTokens",
+                "completion_tokens",
+                "output",
+            ],
         ),
         cache_read: first_number(
             value,
@@ -221,7 +255,12 @@ pub(crate) fn other_session(state: &LineState, line_session: Option<&str>) -> Op
 /// What Watchman wrote to an agent that is not a prompt: a request, an interrupt, an answer.
 /// An answer carries who gave it when the write says (`owner` at the prompt, or `proxy`); only
 /// prompts are presumed automated.
-pub(crate) fn sent_draft(kind: &'static str, raw: &str, received_ms: i64, marks: &[PromptPart]) -> EventDraft {
+pub(crate) fn sent_draft(
+    kind: &'static str,
+    raw: &str,
+    received_ms: i64,
+    marks: &[PromptPart],
+) -> EventDraft {
     let mut draft = EventDraft::new(kind, Direction::Out, received_ms, raw);
     if let [only] = marks {
         draft.origin = Some(clean_origin(&only.origin));
@@ -252,7 +291,12 @@ pub(crate) fn sent_prompts(raw: &str, received_ms: i64, marks: &[PromptPart]) ->
                     let part_text = part.text.as_deref().filter(|text| !text.is_empty())?;
                     let origin = clean_origin(&part.origin);
                     let payload = serde_json::json!({ "text": part_text }).to_string();
-                    let mut draft = EventDraft::new(prompt_kind(&origin), Direction::Out, received_ms, &payload);
+                    let mut draft = EventDraft::new(
+                        prompt_kind(&origin),
+                        Direction::Out,
+                        received_ms,
+                        &payload,
+                    );
                     draft.origin = Some(origin);
                     draft.text = Some(part_text.to_string());
                     Some(draft)
@@ -276,7 +320,11 @@ const MAX_SUMMARY: usize = 4_000;
 pub(crate) fn gather_text(value: &Value) -> Option<String> {
     let found = match value {
         Value::String(text) => text.clone(),
-        Value::Array(items) => items.iter().filter_map(gather_text).collect::<Vec<_>>().join("\n"),
+        Value::Array(items) => items
+            .iter()
+            .filter_map(gather_text)
+            .collect::<Vec<_>>()
+            .join("\n"),
         Value::Object(map) => match map.get("text") {
             Some(Value::String(text)) => text.clone(),
             _ => map.get("content").and_then(gather_text).unwrap_or_default(),
@@ -302,7 +350,11 @@ pub(crate) fn tool_summary(name: &str, input: &Value) -> String {
         Value::String(text) => text.clone(),
         other => other.to_string(),
     };
-    let mut summary = if given.is_empty() { name.to_string() } else { format!("{name} {given}") };
+    let mut summary = if given.is_empty() {
+        name.to_string()
+    } else {
+        format!("{name} {given}")
+    };
     if summary.len() > MAX_SUMMARY {
         let mut end = MAX_SUMMARY;
         while !summary.is_char_boundary(end) {

@@ -13,13 +13,14 @@ import settings from "../../src-tauri/memory-engine.json";
  * 2026-11-24). Change both together.
  */
 const ENGINE_TESTED = {
-  order: ["claude", "codex", "antigravity"],
-  models: { claude: ["opus"], codex: ["newest:sol"], antigravity: ["top:neon", "top:hydrogen"] },
+  order: ["claude", "codex", "antigravity", "incode"],
+  models: { claude: ["opus"], codex: ["newest:sol"], antigravity: ["top:neon", "top:hydrogen"], incode: ["opus"] },
   proxy_models: {
     claude: ["sonnet"],
     codex: ["newest:terra", "newest:luna"],
     copilot: ["newest:mai-code-flash"],
     antigravity: ["top:hydrogen", "top:flash"],
+    incode: ["sonnet"],
   },
 };
 

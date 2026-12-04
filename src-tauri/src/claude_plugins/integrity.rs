@@ -89,7 +89,10 @@ fn root_refs(text: &str, out: &mut BTreeSet<String>) {
     for var in ROOT_VARS {
         let mut rest = text;
         while let Some(at) = rest.find(var) {
-            let quote = rest[..at].chars().last().filter(|c| *c == '"' || *c == '\'');
+            let quote = rest[..at]
+                .chars()
+                .last()
+                .filter(|c| *c == '"' || *c == '\'');
             let after = &rest[at + var.len()..];
             rest = after;
             // `$CLAUDE_PLUGIN_ROOT_X` is another variable.
@@ -308,7 +311,10 @@ pub(crate) trait Fixer {
 /// Checks every install; reinstalls only the broken ones, after one backup,
 /// and checks each again. One still broken afterwards is `RepairFailed` with
 /// the CLI's reason, or what is still missing.
-pub(crate) fn check_and_repair(records: &[InstalledRecord], fixer: &mut impl Fixer) -> Vec<PluginHealth> {
+pub(crate) fn check_and_repair(
+    records: &[InstalledRecord],
+    fixer: &mut impl Fixer,
+) -> Vec<PluginHealth> {
     let mut health: Vec<PluginHealth> = records
         .iter()
         .map(|record| {
@@ -390,7 +396,11 @@ mod tests {
     }
 
     fn whole_plugin(root: &Path) {
-        write(root, ".claude-plugin/plugin.json", r#"{"name":"security-guidance"}"#);
+        write(
+            root,
+            ".claude-plugin/plugin.json",
+            r#"{"name":"security-guidance"}"#,
+        );
         write(root, "hooks/hooks.json", &hooks_json());
         write(root, "hooks/sg-python.sh", "#!/bin/sh\n");
         write(root, "hooks/security_reminder_hook.py", "print()\n");
@@ -400,7 +410,11 @@ mod tests {
     fn a_complete_plugin_is_whole() {
         let dir = TestDir::new("plugin-whole");
         whole_plugin(&dir);
-        write(&dir, ".mcp.json", r#"{"mcpServers":{"x":{"command":"node","args":["${CLAUDE_PLUGIN_ROOT}/server.js"]}}}"#);
+        write(
+            &dir,
+            ".mcp.json",
+            r#"{"mcpServers":{"x":{"command":"node","args":["${CLAUDE_PLUGIN_ROOT}/server.js"]}}}"#,
+        );
         write(&dir, "server.js", "1");
         assert_eq!(check_plugin(&dir), Vec::<String>::new());
     }
@@ -418,7 +432,10 @@ mod tests {
         let dir = TestDir::new("plugin-empty");
         whole_plugin(&dir);
         write(&dir, "hooks/security_reminder_hook.py", "");
-        assert_eq!(check_plugin(&dir), ["hooks/security_reminder_hook.py (empty)"]);
+        assert_eq!(
+            check_plugin(&dir),
+            ["hooks/security_reminder_hook.py (empty)"]
+        );
     }
 
     #[test]
@@ -443,7 +460,11 @@ mod tests {
                          "${CLAUDE_PLUGIN_ROOT}/bin/${PLATFORM}/run", "$CLAUDE_PLUGIN_ROOT_OTHER/x"]}}})
             .to_string(),
         );
-        write(&root, ".claude-plugin/plugin.json", r#"{"commands":"./../../commands"}"#);
+        write(
+            &root,
+            ".claude-plugin/plugin.json",
+            r#"{"commands":"./../../commands"}"#,
+        );
         assert_eq!(check_plugin(&root), Vec::<String>::new());
     }
 
@@ -455,7 +476,11 @@ mod tests {
             ".claude-plugin/plugin.json",
             r#"{"hooks":"./config/hooks.json","commands":["./commands/a.md"],"agents":"./agents/"}"#,
         );
-        write(&dir, "config/hooks.json", r#"{"hooks":{"Stop":[{"hooks":[{"command":"$CLAUDE_PLUGIN_ROOT/stop.sh"}]}]}}"#);
+        write(
+            &dir,
+            "config/hooks.json",
+            r#"{"hooks":{"Stop":[{"hooks":[{"command":"$CLAUDE_PLUGIN_ROOT/stop.sh"}]}]}}"#,
+        );
         write(&dir, "commands/a.md", "# a");
         std::fs::create_dir_all(dir.join("agents")).unwrap();
         assert_eq!(check_plugin(&dir), ["stop.sh"]);
@@ -475,7 +500,11 @@ mod tests {
             ]
         }});
         let records = installed_records(&file);
-        assert_eq!(records.len(), 2, "a record with no installPath names nothing to check");
+        assert_eq!(
+            records.len(),
+            2,
+            "a record with no installPath names nothing to check"
+        );
         let glass = records.iter().find(|r| r.scope == "project").unwrap();
         assert_eq!(glass.id, "liquid-glass@liquid-glass-skills");
         assert_eq!(glass.project_path.as_deref(), Some("/p/chat"));
@@ -515,7 +544,11 @@ mod tests {
 
     impl Fixer for FakeFixer {
         fn check(&self, record: &InstalledRecord) -> Vec<String> {
-            self.missing.borrow().get(&record.id).cloned().unwrap_or_default()
+            self.missing
+                .borrow()
+                .get(&record.id)
+                .cloned()
+                .unwrap_or_default()
         }
         fn backup(&mut self) -> Result<(), String> {
             self.backups += 1;
@@ -594,7 +627,10 @@ mod tests {
         let health = check_and_repair(&[record("broken@m")], &mut fixer);
         assert_eq!(
             (health[0].status, health[0].reason.as_deref()),
-            (HealthStatus::RepairFailed, Some("Plugin not found in marketplace"))
+            (
+                HealthStatus::RepairFailed,
+                Some("Plugin not found in marketplace")
+            )
         );
     }
 

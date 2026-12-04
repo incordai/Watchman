@@ -363,7 +363,10 @@ fn resolve(raw: Raw, machine: &Machine) -> EngineConfig {
         models: raw
             .models
             .iter()
-            .map(|m| Model { url: m.url.replace("{model_base_url}", &raw.model_base_url), ..m.clone() })
+            .map(|m| Model {
+                url: m.url.replace("{model_base_url}", &raw.model_base_url),
+                ..m.clone()
+            })
             .collect(),
         setup_file: path(&raw.setup_file),
         setup_sources: serde_json::json!({

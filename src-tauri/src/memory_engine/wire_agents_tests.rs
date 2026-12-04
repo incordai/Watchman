@@ -22,14 +22,20 @@ fn engine_answering(status: &'static str) -> (String, mpsc::Receiver<String>) {
     let origin = format!("http://{}", listener.local_addr().unwrap());
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let Ok((mut socket, _)) = listener.accept() else { return };
+        let Ok((mut socket, _)) = listener.accept() else {
+            return;
+        };
         let mut seen = Vec::new();
         let mut chunk = [0u8; 1024];
         // The head, then as many body bytes as its Content-Length says.
         let wanted = |seen: &[u8]| {
             let at = seen.windows(4).position(|w| w == b"\r\n\r\n")?;
             let head = String::from_utf8_lossy(&seen[..at]).to_ascii_lowercase();
-            let length = head.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0);
+            let length = head
+                .lines()
+                .find_map(|l| l.strip_prefix("content-length:"))
+                .and_then(|v| v.trim().parse::<usize>().ok())
+                .unwrap_or(0);
             Some(at + 4 + length)
         };
         while !matches!(wanted(&seen), Some(end) if seen.len() >= end) {
@@ -38,7 +44,10 @@ fn engine_answering(status: &'static str) -> (String, mpsc::Receiver<String>) {
                 Ok(n) => seen.extend_from_slice(&chunk[..n]),
             }
         }
-        let _ = socket.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}").as_bytes());
+        let _ = socket.write_all(
+            format!("HTTP/1.1 {status}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}")
+                .as_bytes(),
+        );
         let _ = tx.send(String::from_utf8_lossy(&seen).into_owned());
     });
     (origin, rx)
@@ -47,11 +56,26 @@ fn engine_answering(status: &'static str) -> (String, mpsc::Receiver<String>) {
 #[test]
 fn the_ask_is_a_post_to_the_engines_heal_route_with_its_key() {
     let (origin, request) = engine_answering("200 OK");
-    assert!(ask_engine_to_wire_agents(&origin, Some("k-engine"), Duration::from_secs(5), None));
+    assert!(ask_engine_to_wire_agents(
+        &origin,
+        Some("k-engine"),
+        Duration::from_secs(5),
+        None
+    ));
     let head = request.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert!(head.starts_with("POST /v1/memory/agents/heal HTTP/1.1"), "{head}");
-    assert!(head.to_ascii_lowercase().contains("authorization: bearer k-engine"), "{head}");
-    assert!(head.ends_with("{}"), "an unnamed start sends an empty body: {head}");
+    assert!(
+        head.starts_with("POST /v1/memory/agents/heal HTTP/1.1"),
+        "{head}"
+    );
+    assert!(
+        head.to_ascii_lowercase()
+            .contains("authorization: bearer k-engine"),
+        "{head}"
+    );
+    assert!(
+        head.ends_with("{}"),
+        "an unnamed start sends an empty body: {head}"
+    );
 }
 
 /// A named start carries the agent's id in the body, so the engine may make that
@@ -59,10 +83,18 @@ fn the_ask_is_a_post_to_the_engines_heal_route_with_its_key() {
 #[test]
 fn a_named_start_carries_the_agents_id_in_the_body() {
     let (origin, request) = engine_answering("200 OK");
-    assert!(ask_engine_to_wire_agents(&origin, Some("k-engine"), Duration::from_secs(5), Some("fx")));
+    assert!(ask_engine_to_wire_agents(
+        &origin,
+        Some("k-engine"),
+        Duration::from_secs(5),
+        Some("fx")
+    ));
     let seen = request.recv_timeout(Duration::from_secs(5)).unwrap();
-    let (_, body) = seen.split_once("\r\n\r\n").expect("a request has a head and a body");
-    let body: serde_json::Value = serde_json::from_str(body).unwrap_or_else(|e| panic!("body is JSON ({e}): {seen}"));
+    let (_, body) = seen
+        .split_once("\r\n\r\n")
+        .expect("a request has a head and a body");
+    let body: serde_json::Value =
+        serde_json::from_str(body).unwrap_or_else(|e| panic!("body is JSON ({e}): {seen}"));
     assert_eq!(body, serde_json::json!({ "agent": "fx" }), "{seen}");
 }
 
@@ -74,19 +106,41 @@ fn an_engine_that_is_not_up_or_refuses_changes_nothing_and_is_quick() {
         format!("http://{}", l.local_addr().unwrap())
     };
     let started = Instant::now();
-    assert!(!ask_engine_to_wire_agents(&closed, None, Duration::from_secs(3), None));
-    assert!(started.elapsed() < Duration::from_secs(3), "a session start must not wait on an engine that is down");
+    assert!(!ask_engine_to_wire_agents(
+        &closed,
+        None,
+        Duration::from_secs(3),
+        None
+    ));
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "a session start must not wait on an engine that is down"
+    );
     // Up but refusing: still just `false`, no panic.
     let (origin, _request) = engine_answering("500 Internal Server Error");
-    assert!(!ask_engine_to_wire_agents(&origin, None, Duration::from_secs(5), None));
+    assert!(!ask_engine_to_wire_agents(
+        &origin,
+        None,
+        Duration::from_secs(5),
+        None
+    ));
 }
 
 #[test]
 fn starts_close_together_share_one_ask() {
     assert!(wire_agents_due(0, 1), "the first start asks");
-    assert!(!wire_agents_due(1_000, 1_000 + WIRE_AGENTS_GAP_MS - 1), "a start right after one does not ask again");
-    assert!(wire_agents_due(1_000, 1_000 + WIRE_AGENTS_GAP_MS), "a later start does, so an agent installed meanwhile is found");
-    assert!(wire_agents_due(5_000, 1_000), "a clock that went back asks rather than never");
+    assert!(
+        !wire_agents_due(1_000, 1_000 + WIRE_AGENTS_GAP_MS - 1),
+        "a start right after one does not ask again"
+    );
+    assert!(
+        wire_agents_due(1_000, 1_000 + WIRE_AGENTS_GAP_MS),
+        "a later start does, so an agent installed meanwhile is found"
+    );
+    assert!(
+        wire_agents_due(5_000, 1_000),
+        "a clock that went back asks rather than never"
+    );
 }
 
 /// THE ASK COMES BEFORE THE LAUNCH: the order is what makes an agent's first
@@ -95,7 +149,9 @@ fn starts_close_together_share_one_ask() {
 #[test]
 fn harness_spawn_asks_before_it_launches() {
     let src = include_str!("../harness/spawn.rs");
-    let spawn = src.find("pub fn harness_spawn(").expect("harness_spawn is there");
+    let spawn = src
+        .find("pub fn harness_spawn(")
+        .expect("harness_spawn is there");
     let body = &src[spawn..];
     let ask = body
         .find("wire_agents_before_start(req.binary_provider.as_deref())")
@@ -103,5 +159,8 @@ fn harness_spawn_asks_before_it_launches() {
     let launch = body
         .find("spawn_managed(&mut cmd)")
         .expect("harness_spawn launches the agent");
-    assert!(ask < launch, "the ask must come before the agent is launched");
+    assert!(
+        ask < launch,
+        "the ask must come before the agent is launched"
+    );
 }

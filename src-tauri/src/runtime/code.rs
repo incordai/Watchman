@@ -323,7 +323,9 @@ mod tests {
     use std::process::Command;
 
     fn call(name: &str, params: Value) -> Result<Value, RpcError> {
-        Registry::new(all()).unwrap().call(&TestHost::new(), name, params)
+        Registry::new(all())
+            .unwrap()
+            .call(&TestHost::new(), name, params)
     }
 
     fn temp_dir(name: &str) -> std::path::PathBuf {
@@ -387,7 +389,10 @@ mod tests {
         .unwrap();
         assert_eq!(bytes["base64"], json!("AJ+Slg=="));
 
-        let missing = call("files.read", json!({ "path": dir.join("gone.txt").to_string_lossy() }));
+        let missing = call(
+            "files.read",
+            json!({ "path": dir.join("gone.txt").to_string_lossy() }),
+        );
         assert_eq!(missing.unwrap_err().code, ErrorCode::Internal);
         let extra = call("files.list", json!({ "path": path, "all": true }));
         assert_eq!(extra.unwrap_err().code, ErrorCode::InvalidParams);
@@ -415,17 +420,33 @@ mod tests {
 
         let token = data.join("runtime.json").to_string_lossy().to_string();
         refused(call("files.read", json!({ "path": token })));
-        refused(call("files.preview", json!({ "path": token, "maxLines": 5 })));
+        refused(call(
+            "files.preview",
+            json!({ "path": token, "maxLines": 5 }),
+        ));
         refused(call("files.readBinary", json!({ "path": token })));
-        refused(call("files.list", json!({ "path": data.to_string_lossy() })));
-        refused(call("files.projectFiles", json!({ "cwd": data.to_string_lossy() })));
+        refused(call(
+            "files.list",
+            json!({ "path": data.to_string_lossy() }),
+        ));
+        refused(call(
+            "files.projectFiles",
+            json!({ "cwd": data.to_string_lossy() }),
+        ));
         // Round about, and in another case, it is the same file.
         if cfg!(any(windows, target_os = "macos")) {
             let upper = data.join("RUNTIME.JSON").to_string_lossy().to_string();
             refused(call("files.read", json!({ "path": upper })));
         }
-        let around = home.join("app-data").join("..").join("app-data").join("runtime.json");
-        refused(call("files.read", json!({ "path": around.to_string_lossy() })));
+        let around = home
+            .join("app-data")
+            .join("..")
+            .join("app-data")
+            .join("runtime.json");
+        refused(call(
+            "files.read",
+            json!({ "path": around.to_string_lossy() }),
+        ));
         let cwd = home.to_string_lossy().to_string();
         refused(call(
             "git.fileDiff",
@@ -438,8 +459,13 @@ mod tests {
 
         // The rest of the home folder reads as before.
         let notes = home.join("notes.txt").to_string_lossy().to_string();
-        assert_eq!(call("files.read", json!({ "path": notes })).unwrap(), json!("mine\n"));
-        let listed = call("files.list", json!({ "path": cwd })).unwrap().to_string();
+        assert_eq!(
+            call("files.read", json!({ "path": notes })).unwrap(),
+            json!("mine\n")
+        );
+        let listed = call("files.list", json!({ "path": cwd }))
+            .unwrap()
+            .to_string();
         assert!(listed.contains("notes.txt"), "{listed}");
         let _ = std::fs::remove_dir_all(home);
     }
@@ -474,7 +500,10 @@ mod tests {
         let history = call("git.history", json!({ "cwd": cwd, "limit": 5 })).unwrap();
         let commits = history["commits"].as_array().unwrap();
         assert_eq!(commits.len(), 1);
-        assert_eq!(call("git.headMessage", json!({ "cwd": cwd })).unwrap(), json!("Add a"));
+        assert_eq!(
+            call("git.headMessage", json!({ "cwd": cwd })).unwrap(),
+            json!("Add a")
+        );
 
         let sha = commits[0]["sha"].as_str().unwrap().to_string();
         let files = call("git.commitFiles", json!({ "cwd": cwd, "sha": sha })).unwrap();

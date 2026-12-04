@@ -61,7 +61,9 @@ pub fn effective(setup_sources: &Value) -> Choices {
 /// by `choose` before it touches any file.
 fn check(model: &str, value: &str) -> Result<(), String> {
     if Q4_ONLY_MODELS.contains(&model) {
-        return Err(format!("Only the q4 version of {model} ships, so there is nothing to choose."));
+        return Err(format!(
+            "Only the q4 version of {model} ships, so there is nothing to choose."
+        ));
     }
     if model != "speech" {
         return Err(format!("There is no switch for \"{model}\"."));

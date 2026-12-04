@@ -12,7 +12,9 @@
 use serde_json::Value;
 
 use crate::session_events::{clean_origin, kind, Direction, EventDraft, PromptPart, Usage};
-use crate::session_events_common::{field, fill_text, gather_text, join_text, sent_prompts, some_text, tool_summary};
+use crate::session_events_common::{
+    field, fill_text, gather_text, join_text, sent_prompts, some_text, tool_summary,
+};
 
 /// The kind and the columns of one line, or None for a line that is not logged: `keep_alive`,
 /// which says nothing, and `stream_event`, the token-by-token partial messages whose text and
@@ -20,7 +22,12 @@ use crate::session_events_common::{field, fill_text, gather_text, join_text, sen
 ///
 /// A line Watchman sent is one event, or one per part when `marks` says its text was written by
 /// different hands (the owner's words with a memory packet before them): see `classify_sent`.
-pub(crate) fn classify(direction: Direction, raw: &str, received_ms: i64, marks: &[PromptPart]) -> Vec<EventDraft> {
+pub(crate) fn classify(
+    direction: Direction,
+    raw: &str,
+    received_ms: i64,
+    marks: &[PromptPart],
+) -> Vec<EventDraft> {
     match direction {
         Direction::Out => classify_sent(raw, received_ms, marks),
         _ => classify_received(raw, received_ms).into_iter().collect(),
@@ -39,7 +46,10 @@ fn parse(raw: &str) -> Option<Value> {
 
 /// A string field that is not empty.
 fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
-    value.get(key).and_then(Value::as_str).filter(|text| !text.is_empty())
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
 }
 
 fn number(value: &Value, key: &str) -> Option<i64> {
@@ -55,9 +65,12 @@ fn content(rec: &Value) -> &[Value] {
 }
 
 fn blocks_of<'a>(rec: &'a Value, types: &'a [&'a str]) -> impl Iterator<Item = &'a Value> + 'a {
-    content(rec)
-        .iter()
-        .filter(move |block| block.get("type").and_then(Value::as_str).is_some_and(|t| types.contains(&t)))
+    content(rec).iter().filter(move |block| {
+        block
+            .get("type")
+            .and_then(Value::as_str)
+            .is_some_and(|t| types.contains(&t))
+    })
 }
 
 const TOOL_USE_BLOCKS: [&str; 3] = ["tool_use", "server_tool_use", "mcp_tool_use"];
@@ -67,7 +80,9 @@ const TOOL_USE_BLOCKS: [&str; 3] = ["tool_use", "server_tool_use", "mcp_tool_use
 fn stream_time_ms(rec: &Value) -> Option<i64> {
     let stamp = rec.get("timestamp")?;
     if let Some(text) = stamp.as_str() {
-        let date = time::OffsetDateTime::parse(text, &time::format_description::well_known::Rfc3339).ok()?;
+        let date =
+            time::OffsetDateTime::parse(text, &time::format_description::well_known::Rfc3339)
+                .ok()?;
         return i64::try_from(date.unix_timestamp_nanos() / 1_000_000).ok();
     }
     let value = stamp.as_f64()?;
@@ -75,7 +90,11 @@ fn stream_time_ms(rec: &Value) -> Option<i64> {
         return None;
     }
     // Below 10^11 it is seconds (that is year 5138 in milliseconds).
-    Some(if value < 1e11 { (value * 1000.0) as i64 } else { value as i64 })
+    Some(if value < 1e11 {
+        (value * 1000.0) as i64
+    } else {
+        value as i64
+    })
 }
 
 fn usage_of(usage: Option<&Value>) -> Usage {
@@ -94,7 +113,9 @@ fn usage_of(usage: Option<&Value>) -> Usage {
 /// `sessionIdFromMessage`): not a hook's line and not a sub-agent's, which can carry an id of
 /// their own that is not the conversation's.
 fn provider_session_id(rec: &Value) -> Option<String> {
-    if text(rec, "type") == Some("system") && text(rec, "subtype").is_some_and(|s| s.starts_with("hook_")) {
+    if text(rec, "type") == Some("system")
+        && text(rec, "subtype").is_some_and(|s| s.starts_with("hook_"))
+    {
         return None;
     }
     if text(rec, "parent_tool_use_id").is_some() {
@@ -109,7 +130,12 @@ fn classify_received(raw: &str, received_ms: i64) -> Option<EventDraft> {
         if raw.trim().is_empty() {
             return None;
         }
-        return Some(EventDraft::new(kind::OTHER, Direction::In, received_ms, raw));
+        return Some(EventDraft::new(
+            kind::OTHER,
+            Direction::In,
+            received_ms,
+            raw,
+        ));
     };
     let line_type = text(&rec, "type").unwrap_or("");
     if line_type == "keep_alive" || line_type == "stream_event" {
@@ -118,7 +144,9 @@ fn classify_received(raw: &str, received_ms: i64) -> Option<EventDraft> {
     let (kind, tool_use_id) = if rec.get("isReplay").and_then(Value::as_bool) == Some(true) {
         // Sent again when a session is resumed; the first time it was logged as what it was.
         (kind::REPLAY, None)
-    } else if line_type == "user" && rec.get("isCompactSummary").and_then(Value::as_bool) == Some(true) {
+    } else if line_type == "user"
+        && rec.get("isCompactSummary").and_then(Value::as_bool) == Some(true)
+    {
         // Claude's own summary of the conversation, which it writes back as a user-role line:
         // not something the owner said.
         (kind::COMPACTION_SUMMARY, None)
@@ -160,14 +188,20 @@ fn event_text(line_type: &str, rec: &Value) -> Option<String> {
             for block in content(rec) {
                 let block_type = text(block, "type").unwrap_or("");
                 if TOOL_USE_BLOCKS.contains(&block_type) {
-                    parts.push(tool_summary(text(block, "name").unwrap_or("tool"), field(block, "input")));
+                    parts.push(tool_summary(
+                        text(block, "name").unwrap_or("tool"),
+                        field(block, "input"),
+                    ));
                 } else if let Some(said) = text(block, "text").or_else(|| text(block, "thinking")) {
                     parts.push(said.to_string());
                 }
             }
             join_text(parts)
         }
-        "user" => rec.get("message").and_then(|message| message.get("content")).and_then(gather_text),
+        "user" => rec
+            .get("message")
+            .and_then(|message| message.get("content"))
+            .and_then(gather_text),
         "result" => some_text(text(rec, "result")),
         _ => None,
     }
@@ -189,7 +223,10 @@ fn kind_of(line_type: &str, rec: &Value) -> (&'static str, Option<String>) {
             if blocks_of(rec, &["text"]).next().is_some() {
                 return (kind::ASSISTANT_TEXT, None);
             }
-            if blocks_of(rec, &["thinking", "redacted_thinking"]).next().is_some() {
+            if blocks_of(rec, &["thinking", "redacted_thinking"])
+                .next()
+                .is_some()
+            {
                 return (kind::REASONING, None);
             }
             (kind::ASSISTANT_TEXT, None)
@@ -205,7 +242,14 @@ fn kind_of(line_type: &str, rec: &Value) -> (&'static str, Option<String>) {
             let interrupted = content(rec).iter().any(|block| {
                 text(block, "text").is_some_and(|t| t.starts_with("[Request interrupted by user"))
             });
-            (if interrupted { kind::INTERRUPT } else { kind::SYSTEM }, None)
+            (
+                if interrupted {
+                    kind::INTERRUPT
+                } else {
+                    kind::SYSTEM
+                },
+                None,
+            )
         }
         "result" => (result_kind(rec), None),
         "system" => {
@@ -213,7 +257,10 @@ fn kind_of(line_type: &str, rec: &Value) -> (&'static str, Option<String>) {
             let tool = text(rec, "tool_use_id").map(str::to_string);
             let kind = match subtype {
                 _ if subtype.starts_with("compact") => kind::COMPACTION,
-                "task_started" | "task_progress" | "task_updated" | "task_notification"
+                "task_started"
+                | "task_progress"
+                | "task_updated"
+                | "task_notification"
                 | "background_tasks_changed" => kind::SUBAGENT,
                 "api_retry" => kind::ERROR,
                 _ => kind::SYSTEM,
@@ -221,7 +268,10 @@ fn kind_of(line_type: &str, rec: &Value) -> (&'static str, Option<String>) {
             (kind, tool)
         }
         "tool_progress" => (kind::SYSTEM, text(rec, "tool_use_id").map(str::to_string)),
-        "control_request" | "sdk_control_request" | "control_response" | "control_cancel_request"
+        "control_request"
+        | "sdk_control_request"
+        | "control_response"
+        | "control_cancel_request"
         | "rate_limit_event" => (kind::SYSTEM, None),
         _ => (kind::OTHER, None),
     }
@@ -230,7 +280,9 @@ fn kind_of(line_type: &str, rec: &Value) -> (&'static str, Option<String>) {
 /// A turn's closing line is its usage; one that ended in a stop or a failure says so instead
 /// (`claudeProtocol.ts` `turnStatusFromResult`). The usage is on the row either way.
 fn result_kind(rec: &Value) -> &'static str {
-    if text(rec, "subtype") == Some("success") && rec.get("is_error").and_then(Value::as_bool) != Some(true) {
+    if text(rec, "subtype") == Some("success")
+        && rec.get("is_error").and_then(Value::as_bool) != Some(true)
+    {
         return kind::USAGE;
     }
     let terminal = text(rec, "terminal_reason").unwrap_or("");
@@ -246,7 +298,10 @@ fn result_kind(rec: &Value) -> &'static str {
                 .to_lowercase()
         })
         .unwrap_or_default();
-    if terminal == "aborted_tools" || terminal == "aborted_streaming" || errors.contains("interrupt") {
+    if terminal == "aborted_tools"
+        || terminal == "aborted_streaming"
+        || errors.contains("interrupt")
+    {
         kind::INTERRUPT
     } else {
         kind::ERROR
@@ -267,7 +322,10 @@ fn classify_sent(raw: &str, received_ms: i64, marks: &[PromptPart]) -> Vec<Event
     let provider = provider_session_id(&rec);
     let drafts = if text(&rec, "type") == Some("user") {
         let mut drafts = sent_prompts(raw, received_ms, marks);
-        let said = rec.get("message").and_then(|message| message.get("content")).and_then(gather_text);
+        let said = rec
+            .get("message")
+            .and_then(|message| message.get("content"))
+            .and_then(gather_text);
         fill_text(&mut drafts, said);
         drafts
     } else {
@@ -286,10 +344,17 @@ fn classify_sent(raw: &str, received_ms: i64, marks: &[PromptPart]) -> Vec<Event
 /// A request or an answer Watchman sent. An answer (a permission decision, an option chosen)
 /// carries who gave it when the write says: `owner` at the prompt, or `proxy`, which answers as
 /// the owner. An answer that does not say has no origin; only prompts are presumed automated.
-fn classify_sent_request(rec: &Value, raw: &str, received_ms: i64, marks: &[PromptPart]) -> EventDraft {
+fn classify_sent_request(
+    rec: &Value,
+    raw: &str,
+    received_ms: i64,
+    marks: &[PromptPart],
+) -> EventDraft {
     let kind = match text(rec, "type").unwrap_or("") {
         "control_request" => {
-            let subtype = rec.get("request").and_then(|request| text(request, "subtype"));
+            let subtype = rec
+                .get("request")
+                .and_then(|request| text(request, "subtype"));
             if subtype == Some("interrupt") {
                 kind::INTERRUPT
             } else {

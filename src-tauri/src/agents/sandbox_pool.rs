@@ -32,7 +32,10 @@ pub struct SandboxLaunch {
 fn resolve_insbx() -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     let exe = format!("insbx{}", std::env::consts::EXE_SUFFIX);
-    if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)) {
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(PathBuf::from))
+    {
         candidates.push(dir.join(&exe));
     }
     if let Some(found) = crate::harness::which_via_login_shell("insbx") {
@@ -174,8 +177,12 @@ fn setup_command_line(insbx: &std::path::Path, log: &std::path::Path) -> String 
 #[cfg(windows)]
 fn run_elevated(insbx: &std::path::Path, log: &std::path::Path) -> Elevated {
     use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_CANCELLED};
-    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE};
-    use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, WaitForSingleObject, INFINITE,
+    };
+    use windows_sys::Win32::UI::Shell::{
+        ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
     let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
     let verb = wide("runas");
@@ -196,11 +203,15 @@ fn run_elevated(insbx: &std::path::Path, log: &std::path::Path) -> Elevated {
             return if error == ERROR_CANCELLED {
                 Elevated::Declined
             } else {
-                Elevated::Failed(format!("Windows could not start the setup (error {error})."))
+                Elevated::Failed(format!(
+                    "Windows could not start the setup (error {error})."
+                ))
             };
         }
         if info.hProcess.is_null() {
-            return Elevated::Failed("Windows started the setup but gave no way to wait for it.".into());
+            return Elevated::Failed(
+                "Windows started the setup but gave no way to wait for it.".into(),
+            );
         }
         WaitForSingleObject(info.hProcess, INFINITE);
         let mut code = 0u32;
@@ -212,7 +223,9 @@ fn run_elevated(insbx: &std::path::Path, log: &std::path::Path) -> Elevated {
 
 #[cfg(not(windows))]
 fn run_elevated(_insbx: &std::path::Path, _log: &std::path::Path) -> Elevated {
-    Elevated::Failed("The sandbox run pool is for Windows; on this system agy asks before its edits.".into())
+    Elevated::Failed(
+        "The sandbox run pool is for Windows; on this system agy asks before its edits.".into(),
+    )
 }
 
 /// Whether `insbx check`'s report names the run pool for the filesystem with nothing writable beyond the run's roots.
@@ -304,10 +317,15 @@ pub(crate) fn agy_launch(cwd: &str, account_dir: Option<&Path>) -> Result<Sandbo
 #[cfg(windows)]
 fn agy_signin_to_file() -> Result<(), String> {
     use std::sync::Mutex;
-    use windows_sys::Win32::Security::Credentials::{CredFree, CredReadW, CREDENTIALW, CRED_TYPE_GENERIC};
+    use windows_sys::Win32::Security::Credentials::{
+        CredFree, CredReadW, CREDENTIALW, CRED_TYPE_GENERIC,
+    };
     static SIGNIN_LOCK: Mutex<()> = Mutex::new(());
     let _guard = SIGNIN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let target: Vec<u16> = AGY_SIGNIN_TARGET.encode_utf16().chain(std::iter::once(0)).collect();
+    let target: Vec<u16> = AGY_SIGNIN_TARGET
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
     let mut cred: *mut CREDENTIALW = std::ptr::null_mut();
     // SAFETY: a NUL-terminated target; on success `cred` is freed with CredFree below, after its blob is copied.
     let blob = unsafe {
@@ -315,7 +333,8 @@ fn agy_signin_to_file() -> Result<(), String> {
             return Ok(());
         }
         let c = &*cred;
-        let bytes = std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize).to_vec();
+        let bytes =
+            std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize).to_vec();
         CredFree(cred.cast());
         bytes
     };
@@ -341,7 +360,11 @@ fn agy_signin_to_file() -> Result<(), String> {
 /// and the main repository's `.git` (a worktree's commits are written there), the agent's own `kept` folders (`~/`
 /// expanded) as kept roots, and `env` set for the command alone. `None` when the pool is not available here
 /// ([`sandbox_pool_available`]).
-fn launch(cwd: &str, kept: &[String], env: &[(&str, &str)]) -> Result<Option<SandboxLaunch>, String> {
+fn launch(
+    cwd: &str,
+    kept: &[String],
+    env: &[(&str, &str)],
+) -> Result<Option<SandboxLaunch>, String> {
     if !sandbox_pool_available() {
         return Ok(None);
     }
@@ -351,7 +374,10 @@ fn launch(cwd: &str, kept: &[String], env: &[(&str, &str)]) -> Result<Option<San
     if let Some(common) = git_common_dir(cwd) {
         roots.push(common);
     }
-    let kept: Vec<String> = kept.iter().map(|folder| expand_home(folder, home.as_deref())).collect();
+    let kept: Vec<String> = kept
+        .iter()
+        .map(|folder| expand_home(folder, home.as_deref()))
+        .collect();
     Ok(Some(SandboxLaunch {
         program: insbx.to_string_lossy().into_owned(),
         args: launch_args(&roots, &kept, env),
@@ -454,7 +480,10 @@ mod tests {
     /// The outcome reaches TypeScript as `{ outcome, detail? }`.
     #[test]
     fn the_outcome_serializes_with_its_tag() {
-        assert_eq!(serde_json::to_string(&SetupOutcome::Ready).unwrap(), r#"{"outcome":"ready"}"#);
+        assert_eq!(
+            serde_json::to_string(&SetupOutcome::Ready).unwrap(),
+            r#"{"outcome":"ready"}"#
+        );
         assert_eq!(
             serde_json::to_string(&SetupOutcome::Failed { detail: "x".into() }).unwrap(),
             r#"{"outcome":"failed","detail":"x"}"#
@@ -533,8 +562,9 @@ mod tests {
         });
         let (kept, env) = agy_launch_spec(Some(profile));
         assert!(
-            kept.iter()
-                .any(|p| p.replace('\\', "/").ends_with("acct-2/.gemini/antigravity-cli")),
+            kept.iter().any(|p| p
+                .replace('\\', "/")
+                .ends_with("acct-2/.gemini/antigravity-cli")),
             "{kept:?}"
         );
         assert!(kept.iter().any(|p| p == "~/.gemini/config"), "{kept:?}");

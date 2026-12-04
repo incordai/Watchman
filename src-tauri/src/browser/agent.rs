@@ -83,7 +83,10 @@ fn present(value: &Option<String>) -> bool {
 impl Target {
     /// Whether it names an element: a number, a selector, text, or role and name.
     pub fn names_element(&self) -> bool {
-        self.number.is_some() || present(&self.selector) || present(&self.text) || (present(&self.role) && present(&self.name))
+        self.number.is_some()
+            || present(&self.selector)
+            || present(&self.text)
+            || (present(&self.role) && present(&self.name))
     }
 
     /// What `design.js` is given: the number, the selector and `{text, role, name}`
@@ -97,23 +100,39 @@ impl Target {
     fn locator_parts(&self) -> (String, String, String) {
         let literal = |value: Value| value.to_string();
         let number = literal(self.number.map_or(Value::Null, Value::from));
-        let selector = literal(self.selector.as_deref().filter(|_| present(&self.selector)).map_or(Value::Null, Value::from));
+        let selector = literal(
+            self.selector
+                .as_deref()
+                .filter(|_| present(&self.selector))
+                .map_or(Value::Null, Value::from),
+        );
         let mut by = Vec::new();
-        for (key, value) in [("text", &self.text), ("role", &self.role), ("name", &self.name)] {
+        for (key, value) in [
+            ("text", &self.text),
+            ("role", &self.role),
+            ("name", &self.name),
+        ] {
             if present(value) {
-                by.push(format!("\"{key}\":{}", literal(Value::from(value.as_deref().unwrap_or_default()))));
+                by.push(format!(
+                    "\"{key}\":{}",
+                    literal(Value::from(value.as_deref().unwrap_or_default()))
+                ));
             }
         }
-        let by = if by.is_empty() { "null".to_string() } else { format!("{{{}}}", by.join(",")) };
+        let by = if by.is_empty() {
+            "null".to_string()
+        } else {
+            format!("{{{}}}", by.join(","))
+        };
         (number, selector, by)
     }
 
     /// The target as an agent may give it. `rect` only where a picture takes one.
     pub fn check(&self, allow_rect: bool) -> Result<(), String> {
         let bounded = |value: &Option<String>, name: &str, max: usize| match value {
-            Some(text) if text.trim().is_empty() || text.chars().count() > max => {
-                Err(format!("{name} must be a non-empty string under {max} characters"))
-            }
+            Some(text) if text.trim().is_empty() || text.chars().count() > max => Err(format!(
+                "{name} must be a non-empty string under {max} characters"
+            )),
             _ => Ok(()),
         };
         bounded(&self.selector, "selector", 1000)?;
@@ -131,8 +150,15 @@ impl Target {
                 return Err("Give an element or a rect, not both.".into());
             }
             let sizes = [rect.x, rect.y, rect.width, rect.height];
-            if sizes.iter().any(|value| !value.is_finite()) || rect.width <= 0.0 || rect.height <= 0.0 || rect.x < 0.0 || rect.y < 0.0 {
-                return Err("rect needs x and y of zero or more, and a width and height above zero".into());
+            if sizes.iter().any(|value| !value.is_finite())
+                || rect.width <= 0.0
+                || rect.height <= 0.0
+                || rect.x < 0.0
+                || rect.y < 0.0
+            {
+                return Err(
+                    "rect needs x and y of zero or more, and a width and height above zero".into(),
+                );
             }
             return Ok(());
         }
@@ -186,7 +212,10 @@ pub fn read_ambiguity(said: &Value) -> Option<Ambiguity> {
 /// The error text a command gives when several elements fit: `ambiguous:` and
 /// the candidates. `agentTools.ts` turns it back into a structured answer.
 pub fn ambiguous_error(found: &Ambiguity) -> String {
-    format!("{AMBIGUOUS}{}", serde_json::to_string(found).unwrap_or_default())
+    format!(
+        "{AMBIGUOUS}{}",
+        serde_json::to_string(found).unwrap_or_default()
+    )
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
@@ -242,7 +271,12 @@ pub fn read_page(eval_result: &str) -> Option<PageRead> {
         }
         if let Some(rect) = element.rect.as_mut() {
             let finite = |value: f64| if value.is_finite() { value } else { 0.0 };
-            *rect = Rect { x: finite(rect.x), y: finite(rect.y), width: finite(rect.width), height: finite(rect.height) };
+            *rect = Rect {
+                x: finite(rect.x),
+                y: finite(rect.y),
+                width: finite(rect.width),
+                height: finite(rect.height),
+            };
         }
     }
     Some(page)
@@ -273,7 +307,12 @@ pub(crate) fn ask(app: &AppHandle, id: &str, script: &str) -> Result<String, Str
 }
 
 /// [`ask`] with its own time to answer.
-pub(crate) fn ask_within(app: &AppHandle, id: &str, script: &str, wait: Duration) -> Result<String, String> {
+pub(crate) fn ask_within(
+    app: &AppHandle,
+    id: &str,
+    script: &str,
+    wait: Duration,
+) -> Result<String, String> {
     let page = tabs::page(app, id).ok_or_else(|| tabs::missing_tab(id))?;
     let (send, answer) = mpsc::channel();
     page.eval_with_callback(script, move |json| {
@@ -293,7 +332,10 @@ fn short_answer(json: &str) -> String {
             Some(listed) => serde_json::from_str::<Value>(listed)
                 .ok()
                 .and_then(|said| read_ambiguity(&said))
-                .map_or_else(|| "More than one element fits; say which.".to_string(), |found| ambiguous_error(&found)),
+                .map_or_else(
+                    || "More than one element fits; say which.".to_string(),
+                    |found| ambiguous_error(&found),
+                ),
             None => text.chars().take(MAX_SHORT_ANSWER).collect(),
         },
         _ => "The page did not answer; it may still be loading.".to_string(),
@@ -337,7 +379,11 @@ pub fn read_pick_answer(eval_result: &str) -> Option<PickAnswer> {
 /// `browser.pick`: what the element picker gives for a pick, for one element
 /// named by a [`Target`].
 #[tauri::command]
-pub async fn browser_agent_pick(app: AppHandle, id: String, target: Target) -> Result<PickAnswer, String> {
+pub async fn browser_agent_pick(
+    app: AppHandle,
+    id: String,
+    target: Target,
+) -> Result<PickAnswer, String> {
     target.check(false)?;
     let script = command_script("inspect", &target, None).ok_or("Not a browser action.")?;
     let json = tauri::async_runtime::spawn_blocking(move || ask(&app, &id, &script))
@@ -413,7 +459,8 @@ fn guard_browser_action(
     let text = snapshot.as_ref().map(|s| s.text.as_str()).unwrap_or("");
 
     // 1. CAPTCHA / anti-bot gate: immediately halt and hand off to the owner.
-    if let Some(challenge) = super::site_rules::detect_captcha_challenge(effective_url, title, text) {
+    if let Some(challenge) = super::site_rules::detect_captcha_challenge(effective_url, title, text)
+    {
         return Err(challenge.format_refusal());
     }
 
@@ -421,7 +468,11 @@ fn guard_browser_action(
     let parsed_host = tauri::Url::parse(effective_url)
         .ok()
         .and_then(|u| u.host_str().map(str::to_string))
-        .or_else(|| current_url.as_ref().and_then(|u| u.host_str().map(str::to_string)));
+        .or_else(|| {
+            current_url
+                .as_ref()
+                .and_then(|u| u.host_str().map(str::to_string))
+        });
     let Some(site) = parsed_host
         .as_deref()
         .and_then(crate::social_login::site_for_host)
@@ -430,10 +481,7 @@ fn guard_browser_action(
     };
 
     let mut is_submit = super::site_rules::looks_like_submit_target(action, target);
-    if !is_submit
-        && matches!(action, "click" | "down" | "up")
-        && target.names_element()
-    {
+    if !is_submit && matches!(action, "click" | "down" | "up") && target.names_element() {
         if let Some(inspect_script) = command_script("inspect", target, None) {
             if let Ok(json) = ask(app, id, &inspect_script) {
                 if let Some(PickAnswer::Pick(capture)) = read_pick_answer(&json) {
@@ -461,7 +509,8 @@ pub async fn browser_agent_act(
     if action != "click" && action != "type" {
         return Err("Not a browser action.".into());
     }
-    let script = command_script(&action, &target, text.as_deref()).ok_or("browser.type needs the text to type.")?;
+    let script = command_script(&action, &target, text.as_deref())
+        .ok_or("browser.type needs the text to type.")?;
     // In the tab's turn: a click must not land on a page laid out as a device
     // for another picture, or on one a view change is replacing.
     let json = tauri::async_runtime::spawn_blocking(move || {
@@ -531,7 +580,9 @@ impl Spot {
         let point = self.point()?;
         match (point, self.target.names_element()) {
             (Some(_), true) => Err("Give an element or x and y, not both.".into()),
-            (None, false) => Err("Give an element (ref, selector, text, or role and name) or x and y.".into()),
+            (None, false) => {
+                Err("Give an element (ref, selector, text, or role and name) or x and y.".into())
+            }
             (None, true) => self.target.check(false),
             (Some(_), false) => Ok(()),
         }
@@ -549,7 +600,11 @@ impl Spot {
             step["selector"] = target.selector.clone().into();
         }
         let mut by = serde_json::Map::new();
-        for (key, value) in [("text", &target.text), ("role", &target.role), ("name", &target.name)] {
+        for (key, value) in [
+            ("text", &target.text),
+            ("role", &target.role),
+            ("name", &target.name),
+        ] {
             if present(value) {
                 by.insert(key.to_string(), value.clone().into());
             }
@@ -569,7 +624,10 @@ impl Spot {
 #[derive(Debug, PartialEq)]
 enum PointerSaid {
     /// Where it happened.
-    At { x: f64, y: f64 },
+    At {
+        x: f64,
+        y: f64,
+    },
     Ambiguous(Ambiguity),
     Failed(String),
 }
@@ -592,7 +650,10 @@ fn read_pointer(eval_result: &str) -> PointerSaid {
     if let Some(error) = said.get("error").and_then(Value::as_str) {
         return PointerSaid::Failed(error.chars().take(MAX_SHORT_ANSWER).collect());
     }
-    match (said.get("x").and_then(Value::as_f64), said.get("y").and_then(Value::as_f64)) {
+    match (
+        said.get("x").and_then(Value::as_f64),
+        said.get("y").and_then(Value::as_f64),
+    ) {
         (Some(x), Some(y)) if x.is_finite() && y.is_finite() => PointerSaid::At { x, y },
         _ => PointerSaid::Failed(SILENT_PAGE.into()),
     }
@@ -639,18 +700,33 @@ pub struct DragShape {
 
 impl DragShape {
     fn check(&self) -> Result<(), String> {
-        if self.steps.is_some_and(|steps| !(1..=MAX_DRAG_STEPS).contains(&steps)) {
-            return Err(format!("steps must be a whole number from 1 to {MAX_DRAG_STEPS}"));
+        if self
+            .steps
+            .is_some_and(|steps| !(1..=MAX_DRAG_STEPS).contains(&steps))
+        {
+            return Err(format!(
+                "steps must be a whole number from 1 to {MAX_DRAG_STEPS}"
+            ));
         }
         if self.hold.is_some_and(|hold| hold > MAX_PAUSE_MS) {
             return Err(format!("hold must be at most {MAX_PAUSE_MS} ms"));
         }
-        if self.duration.is_some_and(|duration| duration == 0 || duration > MAX_PAUSE_MS) {
+        if self
+            .duration
+            .is_some_and(|duration| duration == 0 || duration > MAX_PAUSE_MS)
+        {
             return Err(format!("duration must be from 1 to {MAX_PAUSE_MS} ms"));
         }
-        let sound = |point: &Point| point.x.is_finite() && point.y.is_finite() && (0.0..=MAX_POINT).contains(&point.x) && (0.0..=MAX_POINT).contains(&point.y);
+        let sound = |point: &Point| {
+            point.x.is_finite()
+                && point.y.is_finite()
+                && (0.0..=MAX_POINT).contains(&point.x)
+                && (0.0..=MAX_POINT).contains(&point.y)
+        };
         if self.path.len() > MAX_PATH || !self.path.iter().all(sound) {
-            return Err(format!("path is at most {MAX_PATH} points, each x and y of zero or more"));
+            return Err(format!(
+                "path is at most {MAX_PATH} points, each x and y of zero or more"
+            ));
         }
         Ok(())
     }
@@ -658,7 +734,10 @@ impl DragShape {
 
 /// Where `fraction` (0 to 1) of the way along `route` is, by its length: a drag's moves are spread evenly along it.
 fn along(route: &[(f64, f64)], fraction: f64) -> (f64, f64) {
-    let lengths: Vec<f64> = route.windows(2).map(|pair| (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1)).collect();
+    let lengths: Vec<f64> = route
+        .windows(2)
+        .map(|pair| (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1))
+        .collect();
     let total: f64 = lengths.iter().sum();
     if total <= 0.0 {
         return route[0];
@@ -666,7 +745,11 @@ fn along(route: &[(f64, f64)], fraction: f64) -> (f64, f64) {
     let mut left = fraction.clamp(0.0, 1.0) * total;
     for (index, length) in lengths.iter().enumerate() {
         if left <= *length || index == lengths.len() - 1 {
-            let t = if *length > 0.0 { (left / length).min(1.0) } else { 1.0 };
+            let t = if *length > 0.0 {
+                (left / length).min(1.0)
+            } else {
+                1.0
+            };
             let (a, b) = (route[index], route[index + 1]);
             return (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
         }
@@ -699,7 +782,8 @@ pub fn run_pointer(
     pause: &mut dyn FnMut(Duration),
 ) -> Result<String, String> {
     shape.check()?;
-    let mut step = |value: Value| -> Result<PointerSaid, String> { Ok(read_pointer(&send(&value)?)) };
+    let mut step =
+        |value: Value| -> Result<PointerSaid, String> { Ok(read_pointer(&send(&value)?)) };
     let round = |value: f64| value.round() as i64;
     let at_point = |kind: &str, x: f64, y: f64| serde_json::json!({ "type": kind, "x": x, "y": y });
     let hold = Duration::from_millis(shape.hold.unwrap_or(0));
@@ -717,7 +801,12 @@ pub fn run_pointer(
             if action == "click" {
                 pause(hold);
                 step(at_point("up", x, y))?;
-                return Ok(format!("ok: clicked at {},{} held {} ms", round(x), round(y), hold.as_millis()));
+                return Ok(format!(
+                    "ok: clicked at {},{} held {} ms",
+                    round(x),
+                    round(y),
+                    hold.as_millis()
+                ));
             }
             Ok(format!("ok: pointer {action} at {},{}", round(x), round(y)))
         }
@@ -729,8 +818,14 @@ pub fn run_pointer(
             } else if shape.path.is_empty() {
                 return Err("A drag needs to, or a path to follow.".into());
             }
-            let count = shape.steps.unwrap_or_else(|| shape.duration.map_or(DRAG_STEPS, |ms| ((ms / 16) as u32).clamp(1, MAX_DRAG_STEPS)));
-            let gap = shape.duration.map_or(STEP_PAUSE, |ms| Duration::from_millis(ms / u64::from(count)));
+            let count = shape.steps.unwrap_or_else(|| {
+                shape
+                    .duration
+                    .map_or(DRAG_STEPS, |ms| ((ms / 16) as u32).clamp(1, MAX_DRAG_STEPS))
+            });
+            let gap = shape.duration.map_or(STEP_PAUSE, |ms| {
+                Duration::from_millis(ms / u64::from(count))
+            });
             let mut route = vec![match step(from.step("where"))? {
                 PointerSaid::At { x, y } => (x, y),
                 other => return Ok(not_done(other)),
@@ -794,12 +889,26 @@ pub fn run_pointer(
 /// With `watch`, the pictures over time start the moment the action ends, in the same turn, so a
 /// shot's motion is seen from its first frame (`snapshot::watch_in_turn`).
 #[tauri::command]
-pub async fn browser_agent_pointer(app: AppHandle, id: String, request: PointerRequest) -> Result<PointerAnswer, String> {
-    let PointerRequest { action, at, from, to, shape, watch, dev_url } = request;
+pub async fn browser_agent_pointer(
+    app: AppHandle,
+    id: String,
+    request: PointerRequest,
+) -> Result<PointerAnswer, String> {
+    let PointerRequest {
+        action,
+        at,
+        from,
+        to,
+        shape,
+        watch,
+        dev_url,
+    } = request;
     if let Some(watch) = &watch {
         watch.plan()?;
     }
-    let dev = dev_url.as_deref().and_then(|url| super::normalize_url(url).ok());
+    let dev = dev_url
+        .as_deref()
+        .and_then(|url| super::normalize_url(url).ok());
     tauri::async_runtime::spawn_blocking(move || {
         let _turn = tabs::turns().enter(&id, ACT_TURN_WAIT).ok_or(BUSY)?;
         let default_target = Target::default();
@@ -818,7 +927,11 @@ pub async fn browser_agent_pointer(app: AppHandle, id: String, request: PointerR
             &mut |step| ask(&app, &id, &pointer_script(step)),
             &mut std::thread::sleep,
         )?;
-        let mut answer = PointerAnswer { result, watched: None, watch_error: None };
+        let mut answer = PointerAnswer {
+            result,
+            watched: None,
+            watch_error: None,
+        };
         // Only after an action that was done: a refused one has nothing to watch.
         if let (Some(watch), true) = (watch, answer.result.starts_with("ok")) {
             match super::snapshot::watch_in_turn(&app, &id, &watch, dev.as_ref()) {
@@ -870,11 +983,17 @@ mod tests {
     use serde_json::json;
 
     fn by_selector(selector: &str) -> Target {
-        Target { selector: Some(selector.to_string()), ..Target::default() }
+        Target {
+            selector: Some(selector.to_string()),
+            ..Target::default()
+        }
     }
 
     fn by_text(text: &str) -> Target {
-        Target { text: Some(text.to_string()), ..Target::default() }
+        Target {
+            text: Some(text.to_string()),
+            ..Target::default()
+        }
     }
 
     #[test]
@@ -913,25 +1032,43 @@ mod tests {
         .to_string();
         let page = read_page(&serde_json::to_string(&read).unwrap()).unwrap();
         assert_eq!(page.elements[0].role.as_deref(), Some("textbox"));
-        assert_eq!(page.elements[0].rect, Some(Rect { x: 10.0, y: 20.0, width: 200.0, height: 24.0 }));
+        assert_eq!(
+            page.elements[0].rect,
+            Some(Rect {
+                x: 10.0,
+                y: 20.0,
+                width: 200.0,
+                height: 24.0
+            })
+        );
         assert_eq!(page.elements[1].rect, None);
         let said = serde_json::to_value(&page.elements[0]).unwrap();
         assert_eq!(said["rect"]["width"], 200.0);
     }
 
     fn at(x: f64, y: f64) -> Spot {
-        Spot { x: Some(x), y: Some(y), ..Spot::default() }
+        Spot {
+            x: Some(x),
+            y: Some(y),
+            ..Spot::default()
+        }
     }
 
     fn on(selector: &str) -> Spot {
-        Spot { target: by_selector(selector), ..Spot::default() }
+        Spot {
+            target: by_selector(selector),
+            ..Spot::default()
+        }
     }
 
     /// A page that answers each pointer step as `design.js` does: where it happened, as the string
     /// the webview hands back; the steps it was sent are kept.
     fn page_says(sent: &mut Vec<Value>, step: &Value) -> Result<String, String> {
         sent.push(step.clone());
-        let (x, y) = match (step.get("x").and_then(Value::as_f64), step.get("y").and_then(Value::as_f64)) {
+        let (x, y) = match (
+            step.get("x").and_then(Value::as_f64),
+            step.get("y").and_then(Value::as_f64),
+        ) {
             (Some(x), Some(y)) => (x, y),
             _ => (150.0, 80.0),
         };
@@ -949,17 +1086,43 @@ mod tests {
             None,
             Some(&at(100.0, 200.0)),
             Some(&at(300.0, 200.0)),
-            &DragShape { steps: Some(4), ..DragShape::default() },
+            &DragShape {
+                steps: Some(4),
+                ..DragShape::default()
+            },
             &mut |step| page_says(&mut sent, step),
             &mut |wait| pauses.push(wait),
         )
         .unwrap();
-        assert_eq!(said, "ok: dragged from 100,200 to 300,200 in 4 moves, held 0 ms");
-        let kinds: Vec<&str> = sent.iter().map(|step| step["type"].as_str().unwrap()).collect();
-        assert_eq!(kinds, ["where", "where", "down", "move", "move", "move", "move", "up"]);
-        let xs: Vec<f64> = sent.iter().skip(3).map(|step| step["x"].as_f64().unwrap()).collect();
+        assert_eq!(
+            said,
+            "ok: dragged from 100,200 to 300,200 in 4 moves, held 0 ms"
+        );
+        let kinds: Vec<&str> = sent
+            .iter()
+            .map(|step| step["type"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            kinds,
+            ["where", "where", "down", "move", "move", "move", "move", "up"]
+        );
+        let xs: Vec<f64> = sent
+            .iter()
+            .skip(3)
+            .map(|step| step["x"].as_f64().unwrap())
+            .collect();
         assert_eq!(xs, [150.0, 200.0, 250.0, 300.0, 300.0]);
-        assert_eq!(pauses, [STEP_PAUSE, STEP_PAUSE, STEP_PAUSE, STEP_PAUSE, Duration::ZERO], "a frame between moves, no hold");
+        assert_eq!(
+            pauses,
+            [
+                STEP_PAUSE,
+                STEP_PAUSE,
+                STEP_PAUSE,
+                STEP_PAUSE,
+                Duration::ZERO
+            ],
+            "a frame between moves, no hold"
+        );
     }
 
     /// A shot is made like a user: pressed on the ball, dragged back along a path, held while the power
@@ -974,21 +1137,57 @@ mod tests {
             hold: Some(1500),
             duration: Some(400),
         };
-        let said = run_pointer("drag", None, Some(&at(100.0, 100.0)), None, &shape, &mut |step| page_says(&mut sent, step), &mut |wait| pauses.push(wait))
-            .unwrap();
-        assert_eq!(said, "ok: dragged from 100,100 to 100,300 in 4 moves, held 1500 ms");
-        let ys: Vec<f64> = sent.iter().skip(1).map(|step| step["y"].as_f64().unwrap()).collect();
+        let said = run_pointer(
+            "drag",
+            None,
+            Some(&at(100.0, 100.0)),
+            None,
+            &shape,
+            &mut |step| page_says(&mut sent, step),
+            &mut |wait| pauses.push(wait),
+        )
+        .unwrap();
+        assert_eq!(
+            said,
+            "ok: dragged from 100,100 to 100,300 in 4 moves, held 1500 ms"
+        );
+        let ys: Vec<f64> = sent
+            .iter()
+            .skip(1)
+            .map(|step| step["y"].as_f64().unwrap())
+            .collect();
         // The press, four moves along the path, and the release where it ended.
         assert_eq!(ys, [100.0, 150.0, 200.0, 250.0, 300.0, 300.0]);
         assert_eq!(sent.last().unwrap()["type"], "up");
         let gap = Duration::from_millis(100);
-        assert_eq!(pauses, [gap, gap, gap, gap, Duration::from_millis(1500)], "the moves over the 400 ms, then the hold");
+        assert_eq!(
+            pauses,
+            [gap, gap, gap, gap, Duration::from_millis(1500)],
+            "the moves over the 400 ms, then the hold"
+        );
 
         // A path through a corner is followed by its length, ending at `to`.
         let mut corner = Vec::new();
-        let shape = DragShape { steps: Some(2), path: vec![Point { x: 100.0, y: 0.0 }], ..DragShape::default() };
-        run_pointer("drag", None, Some(&at(0.0, 0.0)), Some(&at(100.0, 100.0)), &shape, &mut |step| page_says(&mut corner, step), &mut |_| {}).unwrap();
-        let moves: Vec<(f64, f64)> = corner.iter().filter(|s| s["type"] == "move").map(|s| (s["x"].as_f64().unwrap(), s["y"].as_f64().unwrap())).collect();
+        let shape = DragShape {
+            steps: Some(2),
+            path: vec![Point { x: 100.0, y: 0.0 }],
+            ..DragShape::default()
+        };
+        run_pointer(
+            "drag",
+            None,
+            Some(&at(0.0, 0.0)),
+            Some(&at(100.0, 100.0)),
+            &shape,
+            &mut |step| page_says(&mut corner, step),
+            &mut |_| {},
+        )
+        .unwrap();
+        let moves: Vec<(f64, f64)> = corner
+            .iter()
+            .filter(|s| s["type"] == "move")
+            .map(|s| (s["x"].as_f64().unwrap(), s["y"].as_f64().unwrap()))
+            .collect();
         assert_eq!(moves, [(100.0, 0.0), (100.0, 100.0)]);
     }
 
@@ -1002,13 +1201,19 @@ mod tests {
             Some(&at(40.0, 50.0)),
             None,
             None,
-            &DragShape { hold: Some(800), ..DragShape::default() },
+            &DragShape {
+                hold: Some(800),
+                ..DragShape::default()
+            },
             &mut |step| page_says(&mut sent, step),
             &mut |wait| pauses.push(wait),
         )
         .unwrap();
         assert_eq!(said, "ok: clicked at 40,50 held 800 ms");
-        let kinds: Vec<&str> = sent.iter().map(|step| step["type"].as_str().unwrap()).collect();
+        let kinds: Vec<&str> = sent
+            .iter()
+            .map(|step| step["type"].as_str().unwrap())
+            .collect();
         assert_eq!(kinds, ["down", "up"]);
         assert_eq!(sent[1], json!({ "type": "up", "x": 40.0, "y": 50.0 }));
         assert_eq!(pauses, [Duration::from_millis(800)]);
@@ -1017,23 +1222,60 @@ mod tests {
     #[test]
     fn a_drag_between_elements_asks_where_each_is_and_names_it_as_a_literal() {
         let mut sent = Vec::new();
-        let one = DragShape { steps: Some(1), ..DragShape::default() };
-        run_pointer("drag", None, Some(&on("#ball")), Some(&on("#pocket")), &one, &mut |step| page_says(&mut sent, step), &mut |_| {}).unwrap();
+        let one = DragShape {
+            steps: Some(1),
+            ..DragShape::default()
+        };
+        run_pointer(
+            "drag",
+            None,
+            Some(&on("#ball")),
+            Some(&on("#pocket")),
+            &one,
+            &mut |step| page_says(&mut sent, step),
+            &mut |_| {},
+        )
+        .unwrap();
         assert_eq!(sent[0], json!({ "type": "where", "selector": "#ball" }));
         assert_eq!(sent[1], json!({ "type": "where", "selector": "#pocket" }));
-        let named = Spot { target: Target { role: Some("button".into()), name: Some("Go".into()), ..Target::default() }, ..Spot::default() };
-        assert_eq!(named.step("down"), json!({ "type": "down", "by": { "role": "button", "name": "Go" } }));
+        let named = Spot {
+            target: Target {
+                role: Some("button".into()),
+                name: Some("Go".into()),
+                ..Target::default()
+            },
+            ..Spot::default()
+        };
+        assert_eq!(
+            named.step("down"),
+            json!({ "type": "down", "by": { "role": "button", "name": "Go" } })
+        );
         let quoted = on("\"),alert(1),(\"").step("down");
         let script = pointer_script(&quoted);
-        assert!(script.contains(r#""selector":"\"),alert(1),(\"""#), "{script}");
-        assert!(script.contains("d.pointer({") && script.ends_with("catch(e){return null}})()"), "{script}");
+        assert!(
+            script.contains(r#""selector":"\"),alert(1),(\"""#),
+            "{script}"
+        );
+        assert!(
+            script.contains("d.pointer({") && script.ends_with("catch(e){return null}})()"),
+            "{script}"
+        );
     }
 
     #[test]
     fn a_single_step_is_one_call_and_says_where_it_was() {
         let mut sent = Vec::new();
         for action in ["down", "move", "up"] {
-            let said = run_pointer(action, Some(&at(12.4, 30.6)), None, None, &DragShape::default(), &mut |step| page_says(&mut sent, step), &mut |_| {}).unwrap();
+            let said = run_pointer(
+                action,
+                Some(&at(12.4, 30.6)),
+                None,
+                None,
+                &DragShape::default(),
+                &mut |step| page_says(&mut sent, step),
+                &mut |_| {},
+            )
+            .unwrap();
             assert_eq!(said, format!("ok: pointer {action} at 12,31"));
         }
         assert_eq!(sent.len(), 3);
@@ -1049,12 +1291,18 @@ mod tests {
             None,
             Some(&at(1.0, 1.0)),
             Some(&at(9.0, 9.0)),
-            &DragShape { steps: Some(5), ..DragShape::default() },
+            &DragShape {
+                steps: Some(5),
+                ..DragShape::default()
+            },
             &mut |step| {
                 sent.push(step["type"].as_str().unwrap().to_string());
                 let moves = sent.iter().filter(|kind| *kind == "move").count();
                 if step["type"] == "move" && moves == 2 {
-                    return Ok(serde_json::to_string(&json!({ "error": "That point is outside the page's view." }).to_string()).unwrap());
+                    return Ok(serde_json::to_string(
+                        &json!({ "error": "That point is outside the page's view." }).to_string(),
+                    )
+                    .unwrap());
                 }
                 Ok(serde_json::to_string(&json!({ "x": 1.0, "y": 1.0 }).to_string()).unwrap())
             },
@@ -1090,56 +1338,216 @@ mod tests {
     }
 
     fn by_text_spot(text: &str) -> Spot {
-        Spot { target: by_text(text), ..Spot::default() }
+        Spot {
+            target: by_text(text),
+            ..Spot::default()
+        }
     }
 
     #[test]
     fn a_pointer_action_is_checked_before_it_is_sent() {
-        fn run(action: &str, at: Option<&Spot>, from: Option<&Spot>, to: Option<&Spot>, shape: DragShape) -> Result<String, String> {
-            run_pointer(action, at, from, to, &shape, &mut |_| panic!("nothing should be sent"), &mut |_| {})
+        fn run(
+            action: &str,
+            at: Option<&Spot>,
+            from: Option<&Spot>,
+            to: Option<&Spot>,
+            shape: DragShape,
+        ) -> Result<String, String> {
+            run_pointer(
+                action,
+                at,
+                from,
+                to,
+                &shape,
+                &mut |_| panic!("nothing should be sent"),
+                &mut |_| {},
+            )
         }
         let none = DragShape::default;
-        assert!(run("down", None, None, None, none()).is_err(), "where is needed");
-        assert!(run("down", Some(&Spot::default()), None, None, none()).is_err(), "an element or a point");
-        assert!(run("down", Some(&Spot { x: Some(5.0), ..Spot::default() }), None, None, none()).is_err(), "x without y");
+        assert!(
+            run("down", None, None, None, none()).is_err(),
+            "where is needed"
+        );
+        assert!(
+            run("down", Some(&Spot::default()), None, None, none()).is_err(),
+            "an element or a point"
+        );
+        assert!(
+            run(
+                "down",
+                Some(&Spot {
+                    x: Some(5.0),
+                    ..Spot::default()
+                }),
+                None,
+                None,
+                none()
+            )
+            .is_err(),
+            "x without y"
+        );
         assert!(run("down", Some(&at(f64::NAN, 1.0)), None, None, none()).is_err());
         assert!(run("down", Some(&at(-1.0, 1.0)), None, None, none()).is_err());
-        let both = Spot { x: Some(1.0), y: Some(1.0), ..on("#a") };
-        assert!(run("down", Some(&both), None, None, none()).is_err(), "both an element and a point");
-        assert!(run("drag", None, Some(&at(1.0, 1.0)), None, none()).is_err(), "a drag needs an end or a path");
-        let steps = |steps| DragShape { steps: Some(steps), ..none() };
-        assert!(run("drag", None, Some(&at(1.0, 1.0)), Some(&at(2.0, 2.0)), steps(0)).is_err());
-        assert!(run("drag", None, Some(&at(1.0, 1.0)), Some(&at(2.0, 2.0)), steps(61)).is_err());
+        let both = Spot {
+            x: Some(1.0),
+            y: Some(1.0),
+            ..on("#a")
+        };
+        assert!(
+            run("down", Some(&both), None, None, none()).is_err(),
+            "both an element and a point"
+        );
+        assert!(
+            run("drag", None, Some(&at(1.0, 1.0)), None, none()).is_err(),
+            "a drag needs an end or a path"
+        );
+        let steps = |steps| DragShape {
+            steps: Some(steps),
+            ..none()
+        };
+        assert!(run(
+            "drag",
+            None,
+            Some(&at(1.0, 1.0)),
+            Some(&at(2.0, 2.0)),
+            steps(0)
+        )
+        .is_err());
+        assert!(run(
+            "drag",
+            None,
+            Some(&at(1.0, 1.0)),
+            Some(&at(2.0, 2.0)),
+            steps(61)
+        )
+        .is_err());
         let to = Some(&at(2.0, 2.0));
-        assert!(run("drag", None, Some(&at(1.0, 1.0)), to, DragShape { hold: Some(5001), ..none() }).is_err());
-        assert!(run("drag", None, Some(&at(1.0, 1.0)), to, DragShape { duration: Some(0), ..none() }).is_err());
-        assert!(run("drag", None, Some(&at(1.0, 1.0)), to, DragShape { duration: Some(5001), ..none() }).is_err());
+        assert!(run(
+            "drag",
+            None,
+            Some(&at(1.0, 1.0)),
+            to,
+            DragShape {
+                hold: Some(5001),
+                ..none()
+            }
+        )
+        .is_err());
+        assert!(run(
+            "drag",
+            None,
+            Some(&at(1.0, 1.0)),
+            to,
+            DragShape {
+                duration: Some(0),
+                ..none()
+            }
+        )
+        .is_err());
+        assert!(run(
+            "drag",
+            None,
+            Some(&at(1.0, 1.0)),
+            to,
+            DragShape {
+                duration: Some(5001),
+                ..none()
+            }
+        )
+        .is_err());
         let far = vec![Point { x: -1.0, y: 0.0 }];
-        assert!(run("drag", None, Some(&at(1.0, 1.0)), to, DragShape { path: far, ..none() }).is_err());
+        assert!(run(
+            "drag",
+            None,
+            Some(&at(1.0, 1.0)),
+            to,
+            DragShape {
+                path: far,
+                ..none()
+            }
+        )
+        .is_err());
         let long = vec![Point { x: 1.0, y: 1.0 }; MAX_PATH + 1];
-        assert!(run("drag", None, Some(&at(1.0, 1.0)), to, DragShape { path: long, ..none() }).is_err());
-        assert!(run("down", Some(&at(1.0, 1.0)), None, None, DragShape { hold: Some(10), ..none() }).is_err(), "hold is for a click or a drag");
+        assert!(run(
+            "drag",
+            None,
+            Some(&at(1.0, 1.0)),
+            to,
+            DragShape {
+                path: long,
+                ..none()
+            }
+        )
+        .is_err());
+        assert!(
+            run(
+                "down",
+                Some(&at(1.0, 1.0)),
+                None,
+                None,
+                DragShape {
+                    hold: Some(10),
+                    ..none()
+                }
+            )
+            .is_err(),
+            "hold is for a click or a drag"
+        );
         assert!(run("fling", Some(&at(1.0, 1.0)), None, None, none()).is_err());
     }
 
     #[test]
     fn the_pages_answer_to_a_pointer_step_is_read_and_bounded() {
         let said = |value: Value| read_pointer(&serde_json::to_string(&value.to_string()).unwrap());
-        assert_eq!(said(json!({ "ok": true, "x": 3.5, "y": 4.0 })), PointerSaid::At { x: 3.5, y: 4.0 });
-        assert_eq!(said(json!({ "error": "x".repeat(900) })), PointerSaid::Failed("x".repeat(MAX_SHORT_ANSWER)));
-        assert!(matches!(said(json!({ "ok": true })), PointerSaid::Failed(_)));
-        assert_eq!(read_pointer("null"), PointerSaid::Failed(SILENT_PAGE.into()));
-        assert_eq!(read_pointer(&serde_json::to_string(&"x".repeat(MAX_READ_BYTES)).unwrap()), PointerSaid::Failed(SILENT_PAGE.into()));
+        assert_eq!(
+            said(json!({ "ok": true, "x": 3.5, "y": 4.0 })),
+            PointerSaid::At { x: 3.5, y: 4.0 }
+        );
+        assert_eq!(
+            said(json!({ "error": "x".repeat(900) })),
+            PointerSaid::Failed("x".repeat(MAX_SHORT_ANSWER))
+        );
+        assert!(matches!(
+            said(json!({ "ok": true })),
+            PointerSaid::Failed(_)
+        ));
+        assert_eq!(
+            read_pointer("null"),
+            PointerSaid::Failed(SILENT_PAGE.into())
+        );
+        assert_eq!(
+            read_pointer(&serde_json::to_string(&"x".repeat(MAX_READ_BYTES)).unwrap()),
+            PointerSaid::Failed(SILENT_PAGE.into())
+        );
     }
 
     #[test]
     fn what_an_agent_types_cannot_become_page_code() {
         let script = command_script("type", &by_selector("#q"), Some("\"),alert(1),(\"")).unwrap();
-        assert!(script.contains(r##"d.type(null,"#q","\"),alert(1),(\"",null)"##), "{script}");
-        let click = command_script("click", &Target { number: Some(3), ..Target::default() }, None).unwrap();
+        assert!(
+            script.contains(r##"d.type(null,"#q","\"),alert(1),(\"",null)"##),
+            "{script}"
+        );
+        let click = command_script(
+            "click",
+            &Target {
+                number: Some(3),
+                ..Target::default()
+            },
+            None,
+        )
+        .unwrap();
         assert!(click.contains("d.click(3,null,null)"));
         assert!(command_script("eval", &Target::default(), None).is_none());
-        assert!(command_script("type", &Target { number: Some(1), ..Target::default() }, None).is_none());
+        assert!(command_script(
+            "type",
+            &Target {
+                number: Some(1),
+                ..Target::default()
+            },
+            None
+        )
+        .is_none());
     }
 
     /// FAILS if an agent's words reach the page as code: the text, role and name
@@ -1148,11 +1556,23 @@ mod tests {
     fn text_role_and_name_are_literals_too() {
         let evil = "\"});alert(1);({\"";
         let script = command_script("click", &by_text(evil), None).unwrap();
-        assert!(script.contains(r##"d.click(null,null,{"text":"\"});alert(1);({\""})"##), "{script}");
-        let role = Target { role: Some("button".into()), name: Some("Save".into()), ..Target::default() };
-        assert!(command_script("inspect", &role, None).unwrap().contains(r#"d.inspect(null,null,{"role":"button","name":"Save"})"#));
+        assert!(
+            script.contains(r##"d.click(null,null,{"text":"\"});alert(1);({\""})"##),
+            "{script}"
+        );
+        let role = Target {
+            role: Some("button".into()),
+            name: Some("Save".into()),
+            ..Target::default()
+        };
+        assert!(command_script("inspect", &role, None)
+            .unwrap()
+            .contains(r#"d.inspect(null,null,{"role":"button","name":"Save"})"#));
         let typed = command_script("type", &by_text("Email"), Some("a@b.c")).unwrap();
-        assert!(typed.contains(r#"d.type(null,null,"a@b.c",{"text":"Email"})"#), "{typed}");
+        assert!(
+            typed.contains(r#"d.type(null,null,"a@b.c",{"text":"Email"})"#),
+            "{typed}"
+        );
     }
 
     /// FAILS if a field the CLI and the window each check is let through here.
@@ -1160,8 +1580,19 @@ mod tests {
     fn a_target_needs_an_element_and_keeps_to_its_bounds() {
         assert!(by_selector("#save").check(false).is_ok());
         assert!(by_text("Save").check(false).is_ok());
-        assert!(Target { number: Some(2), ..Target::default() }.check(false).is_ok());
-        assert!(Target { role: Some("button".into()), name: Some("Save".into()), ..Target::default() }.check(false).is_ok());
+        assert!(Target {
+            number: Some(2),
+            ..Target::default()
+        }
+        .check(false)
+        .is_ok());
+        assert!(Target {
+            role: Some("button".into()),
+            name: Some("Save".into()),
+            ..Target::default()
+        }
+        .check(false)
+        .is_ok());
         for bad in [
             Target::default(),
             by_selector("  "),
@@ -1169,9 +1600,19 @@ mod tests {
             by_text(&"x".repeat(301)),
             by_selector(&"x".repeat(1001)),
             // A role has no meaning without the name, and a name none without the role.
-            Target { role: Some("button".into()), ..Target::default() },
-            Target { name: Some("Save".into()), ..Target::default() },
-            Target { role: Some("b".repeat(41)), name: Some("Save".into()), ..Target::default() },
+            Target {
+                role: Some("button".into()),
+                ..Target::default()
+            },
+            Target {
+                name: Some("Save".into()),
+                ..Target::default()
+            },
+            Target {
+                role: Some("b".repeat(41)),
+                name: Some("Save".into()),
+                ..Target::default()
+            },
         ] {
             assert!(bad.check(false).is_err(), "{bad:?}");
         }
@@ -1179,26 +1620,65 @@ mod tests {
 
     #[test]
     fn a_rect_is_for_pictures_and_stands_alone() {
-        let rect = |x: f64, y: f64, width: f64, height: f64| Target { rect: Some(Rect { x, y, width, height }), ..Target::default() };
+        let rect = |x: f64, y: f64, width: f64, height: f64| Target {
+            rect: Some(Rect {
+                x,
+                y,
+                width,
+                height,
+            }),
+            ..Target::default()
+        };
         assert!(rect(0.0, 10.0, 200.0, 100.0).check(true).is_ok());
-        assert!(rect(0.0, 10.0, 200.0, 100.0).check(false).is_err(), "a click has no use for one");
-        for bad in [rect(0.0, 0.0, 0.0, 10.0), rect(0.0, 0.0, 10.0, -1.0), rect(-1.0, 0.0, 5.0, 5.0), rect(f64::NAN, 0.0, 5.0, 5.0), rect(0.0, f64::INFINITY, 5.0, 5.0)] {
+        assert!(
+            rect(0.0, 10.0, 200.0, 100.0).check(false).is_err(),
+            "a click has no use for one"
+        );
+        for bad in [
+            rect(0.0, 0.0, 0.0, 10.0),
+            rect(0.0, 0.0, 10.0, -1.0),
+            rect(-1.0, 0.0, 5.0, 5.0),
+            rect(f64::NAN, 0.0, 5.0, 5.0),
+            rect(0.0, f64::INFINITY, 5.0, 5.0),
+        ] {
             assert!(bad.check(true).is_err(), "{bad:?}");
         }
-        let both = Target { rect: Some(Rect { x: 0.0, y: 0.0, width: 5.0, height: 5.0 }), selector: Some("#a".into()), ..Target::default() };
+        let both = Target {
+            rect: Some(Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 5.0,
+                height: 5.0,
+            }),
+            selector: Some("#a".into()),
+            ..Target::default()
+        };
         assert!(both.check(true).is_err());
     }
 
     #[test]
     fn a_target_comes_from_the_windows_camel_case_fields() {
-        let target: Target = serde_json::from_value(json!({ "ref": 3, "selector": null, "text": "Save", "rect": null })).unwrap();
-        assert_eq!(target, Target { number: Some(3), text: Some("Save".into()), ..Target::default() });
+        let target: Target = serde_json::from_value(
+            json!({ "ref": 3, "selector": null, "text": "Save", "rect": null }),
+        )
+        .unwrap();
+        assert_eq!(
+            target,
+            Target {
+                number: Some(3),
+                text: Some("Save".into()),
+                ..Target::default()
+            }
+        );
     }
 
     #[test]
     fn a_short_answer_is_the_scripts_own_words_only() {
         assert_eq!(short_answer("\"ok\""), "ok");
-        assert_eq!(short_answer(&serde_json::to_string(&"z".repeat(1000)).unwrap()).len(), MAX_SHORT_ANSWER);
+        assert_eq!(
+            short_answer(&serde_json::to_string(&"z".repeat(1000)).unwrap()).len(),
+            MAX_SHORT_ANSWER
+        );
         assert!(short_answer("null").contains("did not answer"));
         assert!(short_answer("{\"a\":1}").contains("did not answer"));
     }
@@ -1210,14 +1690,21 @@ mod tests {
         let candidates: Vec<Value> = (1..=12)
             .map(|n| json!({ "ref": n, "tag": "button", "text": "t".repeat(200), "rect": { "x": 1, "y": 2, "width": 3, "height": 4 } }))
             .collect();
-        let said = format!("{AMBIGUOUS}{}", json!({ "count": 12, "candidates": candidates }));
+        let said = format!(
+            "{AMBIGUOUS}{}",
+            json!({ "count": 12, "candidates": candidates })
+        );
         let answer = short_answer(&serde_json::to_string(&said).unwrap());
-        let listed: Ambiguity = serde_json::from_str(answer.strip_prefix(AMBIGUOUS).unwrap()).unwrap();
+        let listed: Ambiguity =
+            serde_json::from_str(answer.strip_prefix(AMBIGUOUS).unwrap()).unwrap();
         assert_eq!(listed.count, 12);
         assert_eq!(listed.candidates.len(), MAX_CANDIDATES);
         assert_eq!(listed.candidates[0].text.chars().count(), 81);
         assert_eq!(listed.candidates[7].number, 8);
-        assert!(short_answer(&serde_json::to_string(&format!("{AMBIGUOUS}nonsense")).unwrap()).contains("More than one"));
+        assert!(
+            short_answer(&serde_json::to_string(&format!("{AMBIGUOUS}nonsense")).unwrap())
+                .contains("More than one")
+        );
     }
 
     #[test]

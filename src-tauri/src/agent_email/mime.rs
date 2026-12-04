@@ -32,9 +32,15 @@ type Headers = Vec<(String, String)>;
 pub(crate) fn parse(raw: &[u8]) -> Parsed {
     let (headers, body) = split(raw);
     let mut parsed = Parsed {
-        from: header(&headers, "from").map(decode_words).unwrap_or_default(),
-        subject: header(&headers, "subject").map(decode_words).unwrap_or_default(),
-        date: header(&headers, "date").map(|d| d.trim().to_string()).unwrap_or_default(),
+        from: header(&headers, "from")
+            .map(decode_words)
+            .unwrap_or_default(),
+        subject: header(&headers, "subject")
+            .map(decode_words)
+            .unwrap_or_default(),
+        date: header(&headers, "date")
+            .map(|d| d.trim().to_string())
+            .unwrap_or_default(),
         ..Parsed::default()
     };
     walk(&headers, body, 0, &mut parsed);
@@ -45,9 +51,15 @@ pub(crate) fn parse(raw: &[u8]) -> Parsed {
 pub(crate) fn parse_headers(raw: &[u8]) -> Parsed {
     let (headers, _) = split(raw);
     Parsed {
-        from: header(&headers, "from").map(decode_words).unwrap_or_default(),
-        subject: header(&headers, "subject").map(decode_words).unwrap_or_default(),
-        date: header(&headers, "date").map(|d| d.trim().to_string()).unwrap_or_default(),
+        from: header(&headers, "from")
+            .map(decode_words)
+            .unwrap_or_default(),
+        subject: header(&headers, "subject")
+            .map(decode_words)
+            .unwrap_or_default(),
+        date: header(&headers, "date")
+            .map(|d| d.trim().to_string())
+            .unwrap_or_default(),
         ..Parsed::default()
     }
 }
@@ -81,7 +93,10 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 }
 
 fn header<'a>(headers: &'a Headers, name: &str) -> Option<&'a str> {
-    headers.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str())
+    headers
+        .iter()
+        .find(|(n, _)| n == name)
+        .map(|(_, v)| v.as_str())
 }
 
 /// `type/subtype` lowercased and its parameters (names lowercased, quotes removed).
@@ -90,13 +105,21 @@ fn content_type(value: &str) -> (String, Vec<(String, String)>) {
     let mime = parts.next().unwrap_or("").trim().to_ascii_lowercase();
     let params = parts
         .filter_map(|p| p.split_once('='))
-        .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().trim_matches('"').to_string()))
+        .map(|(k, v)| {
+            (
+                k.trim().to_ascii_lowercase(),
+                v.trim().trim_matches('"').to_string(),
+            )
+        })
         .collect();
     (mime, params)
 }
 
 fn param<'a>(params: &'a [(String, String)], name: &str) -> Option<&'a str> {
-    params.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+    params
+        .iter()
+        .find(|(k, _)| k == name)
+        .map(|(_, v)| v.as_str())
 }
 
 /// Fills `out` with the first text/plain and text/html parts of this part.
@@ -105,9 +128,12 @@ fn walk(headers: &Headers, body: &[u8], depth: usize, out: &mut Parsed) {
         return;
     }
     let (mime, params) = content_type(header(headers, "content-type").unwrap_or("text/plain"));
-    let attachment = header(headers, "content-disposition").is_some_and(|d| d.trim().to_ascii_lowercase().starts_with("attachment"));
+    let attachment = header(headers, "content-disposition")
+        .is_some_and(|d| d.trim().to_ascii_lowercase().starts_with("attachment"));
     if mime.starts_with("multipart/") {
-        let Some(boundary) = param(&params, "boundary").filter(|b| !b.is_empty()) else { return };
+        let Some(boundary) = param(&params, "boundary").filter(|b| !b.is_empty()) else {
+            return;
+        };
         for part in parts(body, boundary) {
             let (part_headers, part_body) = split(part);
             walk(&part_headers, part_body, depth + 1, out);
@@ -117,7 +143,10 @@ fn walk(headers: &Headers, body: &[u8], depth: usize, out: &mut Parsed) {
     if attachment {
         return;
     }
-    let encoding = header(headers, "content-transfer-encoding").unwrap_or("7bit").trim().to_ascii_lowercase();
+    let encoding = header(headers, "content-transfer-encoding")
+        .unwrap_or("7bit")
+        .trim()
+        .to_ascii_lowercase();
     let charset = param(&params, "charset").unwrap_or("utf-8");
     if mime == "text/plain" && out.text.is_empty() {
         out.text = text_of(&decode_transfer(body, &encoding), charset);
@@ -136,7 +165,10 @@ fn parts<'a>(body: &'a [u8], boundary: &str) -> Vec<&'a [u8]> {
     let mut start: Option<usize> = None;
     let mut at = 0;
     while at <= body.len() {
-        let end = body[at..].iter().position(|&b| b == b'\n').map_or(body.len(), |p| at + p);
+        let end = body[at..]
+            .iter()
+            .position(|&b| b == b'\n')
+            .map_or(body.len(), |p| at + p);
         let line = String::from_utf8_lossy(&body[at..end]);
         let line = line.trim_end_matches('\r');
         if line.starts_with(&open) {
@@ -164,8 +196,15 @@ fn parts<'a>(body: &'a [u8], boundary: &str) -> Vec<&'a [u8]> {
 fn decode_transfer(body: &[u8], encoding: &str) -> Vec<u8> {
     match encoding {
         "base64" => {
-            let clean: Vec<u8> = body.iter().copied().filter(|b| !b.is_ascii_whitespace()).collect();
-            base64::engine::general_purpose::STANDARD.decode(&clean).or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(&clean)).unwrap_or_default()
+            let clean: Vec<u8> = body
+                .iter()
+                .copied()
+                .filter(|b| !b.is_ascii_whitespace())
+                .collect();
+            base64::engine::general_purpose::STANDARD
+                .decode(&clean)
+                .or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(&clean))
+                .unwrap_or_default()
         }
         "quoted-printable" => quoted_printable(body, false),
         _ => body.to_vec(),
@@ -180,18 +219,16 @@ fn quoted_printable(input: &[u8], underscore: bool) -> Vec<u8> {
         match input[i] {
             b'=' if input[i + 1..].starts_with(b"\r\n") => i += 3,
             b'=' if input[i + 1..].starts_with(b"\n") => i += 2,
-            b'=' => {
-                match (hex(input.get(i + 1)), hex(input.get(i + 2))) {
-                    (Some(h), Some(l)) => {
-                        out.push(h * 16 + l);
-                        i += 3;
-                    }
-                    _ => {
-                        out.push(b'=');
-                        i += 1;
-                    }
+            b'=' => match (hex(input.get(i + 1)), hex(input.get(i + 2))) {
+                (Some(h), Some(l)) => {
+                    out.push(h * 16 + l);
+                    i += 3;
                 }
-            }
+                _ => {
+                    out.push(b'=');
+                    i += 1;
+                }
+            },
             b'_' if underscore => {
                 out.push(b' ');
                 i += 1;
@@ -206,13 +243,16 @@ fn quoted_printable(input: &[u8], underscore: bool) -> Vec<u8> {
 }
 
 fn hex(byte: Option<&u8>) -> Option<u8> {
-    byte.and_then(|b| (*b as char).to_digit(16)).map(|d| d as u8)
+    byte.and_then(|b| (*b as char).to_digit(16))
+        .map(|d| d as u8)
 }
 
 /// Bytes in `charset` as text: UTF-8 and ASCII as they are, Latin-1 and Windows-1252 byte by byte, anything else read as UTF-8.
 fn text_of(bytes: &[u8], charset: &str) -> String {
     match charset.trim().to_ascii_lowercase().as_str() {
-        "iso-8859-1" | "latin1" | "latin-1" | "windows-1252" | "cp1252" => bytes.iter().map(|&b| b as char).collect(),
+        "iso-8859-1" | "latin1" | "latin-1" | "windows-1252" | "cp1252" => {
+            bytes.iter().map(|&b| b as char).collect()
+        }
         _ => String::from_utf8_lossy(bytes).into_owned(),
     }
 }
@@ -252,7 +292,10 @@ fn encoded_word(text: &str) -> Option<(String, &str)> {
         return None;
     }
     let bytes = match encoding.to_ascii_lowercase().as_str() {
-        "b" => base64::engine::general_purpose::STANDARD.decode(data).or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(data)).ok()?,
+        "b" => base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(data))
+            .ok()?,
         "q" => quoted_printable(data.as_bytes(), true),
         _ => return None,
     };

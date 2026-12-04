@@ -16,7 +16,10 @@ fn limit() -> Arc<Mutex<MailboxRateLimit>> {
 
 fn opening_replies() -> Vec<Result<super::super::http::Reply, String>> {
     vec![
-        reply(200, json!({ "hydra:member": [{ "id": "d1", "domain": "inbox.example", "isActive": true, "isPrivate": false }] })),
+        reply(
+            200,
+            json!({ "hydra:member": [{ "id": "d1", "domain": "inbox.example", "isActive": true, "isPrivate": false }] }),
+        ),
         reply(201, json!({ "id": "acc-1", "address": "x" })),
         reply(200, json!({ "token": "jwt-secret-value", "id": "acc-1" })),
     ]
@@ -33,29 +36,62 @@ fn makes_an_inbox_from_the_domain_account_and_token_calls() {
     let calls = script.calls();
     assert_eq!(calls.len(), 3);
     assert_eq!(calls[0], "GET https://mail.example/domains");
-    assert!(calls[1].starts_with("POST https://mail.example/accounts "), "{}", calls[1]);
-    assert!(calls[2].starts_with("POST https://mail.example/token "), "{}", calls[2]);
-    assert!(inbox.address().starts_with("wm-") && inbox.address().ends_with("@inbox.example"), "{}", inbox.address());
-    assert!(!calls[2].contains("signed in"), "the token call is the one that gets the token");
+    assert!(
+        calls[1].starts_with("POST https://mail.example/accounts "),
+        "{}",
+        calls[1]
+    );
+    assert!(
+        calls[2].starts_with("POST https://mail.example/token "),
+        "{}",
+        calls[2]
+    );
+    assert!(
+        inbox.address().starts_with("wm-") && inbox.address().ends_with("@inbox.example"),
+        "{}",
+        inbox.address()
+    );
+    assert!(
+        !calls[2].contains("signed in"),
+        "the token call is the one that gets the token"
+    );
 }
 
 #[test]
 fn the_address_and_every_error_hold_no_password_or_token() {
     let (script, clock) = (ScriptedHttp::new(opening_replies()), FakeClock::new());
     let inbox = open(&script, &clock);
-    let password = script.calls()[1].split("\"password\":\"").nth(1).and_then(|rest| rest.split('"').next()).expect("the password was sent to the service").to_string();
+    let password = script.calls()[1]
+        .split("\"password\":\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("the password was sent to the service")
+        .to_string();
     assert!(password.len() >= 32);
     assert!(!inbox.address().contains(&password));
 
     let refused = ScriptedHttp::new(vec![
         opening_replies().remove(0),
-        reply(422, json!({ "hydra:description": "address: This value is already used." })),
+        reply(
+            422,
+            json!({ "hydra:description": "address: This value is already used." }),
+        ),
     ]);
-    let error = Internet::open_at(refused.clone(), FakeClock::new(), limit(), BASE).err().expect("refused");
+    let error = Internet::open_at(refused.clone(), FakeClock::new(), limit(), BASE)
+        .err()
+        .expect("refused");
     let sent = refused.calls()[1].clone();
-    let sent_password = sent.split("\"password\":\"").nth(1).and_then(|rest| rest.split('"').next()).unwrap().to_string();
+    let sent_password = sent
+        .split("\"password\":\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .unwrap()
+        .to_string();
     assert!(!error.contains(&sent_password), "{error}");
-    assert!(error.contains("HTTP 422") && error.contains("already used"), "{error}");
+    assert!(
+        error.contains("HTTP 422") && error.contains("already used"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -64,24 +100,35 @@ fn an_id_that_would_change_a_path_is_refused() {
         opening_replies().remove(0),
         reply(201, json!({ "id": "../../accounts/other" })),
     ]);
-    let error = Internet::open_at(script, FakeClock::new(), limit(), BASE).err().expect("refused");
+    let error = Internet::open_at(script, FakeClock::new(), limit(), BASE)
+        .err()
+        .expect("refused");
     assert!(error.contains("id that cannot be used"), "{error}");
 }
 
 #[test]
 fn uses_a_domain_that_is_active_and_not_private() {
     let script = ScriptedHttp::new(vec![
-        reply(200, json!([{ "domain": "off.example", "isActive": false }, { "domain": "private.example", "isActive": true, "isPrivate": true }, { "domain": "good.example", "isActive": true }])),
+        reply(
+            200,
+            json!([{ "domain": "off.example", "isActive": false }, { "domain": "private.example", "isActive": true, "isPrivate": true }, { "domain": "good.example", "isActive": true }]),
+        ),
         reply(201, json!({ "id": "a" })),
         reply(200, json!({ "token": "t" })),
     ]);
-    assert!(Internet::open_at(script, FakeClock::new(), limit(), BASE).unwrap().address().ends_with("@good.example"));
+    assert!(Internet::open_at(script, FakeClock::new(), limit(), BASE)
+        .unwrap()
+        .address()
+        .ends_with("@good.example"));
 }
 
 #[test]
 fn says_so_when_the_service_has_no_domain() {
     let script = ScriptedHttp::new(vec![reply(200, json!({ "hydra:member": [] }))]);
-    assert!(Internet::open_at(script, FakeClock::new(), limit(), BASE).err().unwrap().contains("no domain"));
+    assert!(Internet::open_at(script, FakeClock::new(), limit(), BASE)
+        .err()
+        .unwrap()
+        .contains("no domain"));
 }
 
 #[test]
@@ -89,14 +136,26 @@ fn finds_the_message_that_matches_and_reads_it_whole() {
     let (script, clock) = (ScriptedHttp::new(opening_replies()), FakeClock::new());
     let mut inbox = open(&script, &clock);
     let more = ScriptedHttp::new(vec![
-        reply(200, json!({ "hydra:member": [
+        reply(
+            200,
+            json!({ "hydra:member": [
             { "id": "m2", "from": { "address": "news@other.example", "name": "News" }, "subject": "Weekly" },
             { "id": "m1", "from": { "address": "no-reply@app.example", "name": "App" }, "subject": "Verify your email" }
-        ] })),
-        reply(200, json!({ "id": "m1", "from": { "address": "no-reply@app.example", "name": "App" }, "subject": "Verify your email", "text": "Code: 246810", "html": ["<p>Code: 246810</p>"] })),
+        ] }),
+        ),
+        reply(
+            200,
+            json!({ "id": "m1", "from": { "address": "no-reply@app.example", "name": "App" }, "subject": "Verify your email", "text": "Code: 246810", "html": ["<p>Code: 246810</p>"] }),
+        ),
     ]);
     inbox.http = more.clone();
-    let got = inbox.look(&Filter::new(Some("app.example".into()), Some("verify".into())), u64::MAX).unwrap().expect("found");
+    let got = inbox
+        .look(
+            &Filter::new(Some("app.example".into()), Some("verify".into())),
+            u64::MAX,
+        )
+        .unwrap()
+        .expect("found");
     assert_eq!(got.subject, "Verify your email");
     assert_eq!(got.from, "App <no-reply@app.example>");
     assert_eq!(got.text, "Code: 246810");
@@ -112,10 +171,16 @@ fn an_empty_inbox_or_no_match_is_nothing_yet_not_an_error() {
     let mut inbox = open(&script, &clock);
     inbox.http = ScriptedHttp::new(vec![
         reply(200, json!({ "hydra:member": [] })),
-        reply(200, json!({ "hydra:member": [{ "id": "m", "from": { "address": "a@x.example" }, "subject": "Hello" }] })),
+        reply(
+            200,
+            json!({ "hydra:member": [{ "id": "m", "from": { "address": "a@x.example" }, "subject": "Hello" }] }),
+        ),
     ]);
     assert!(inbox.look(&Filter::default(), u64::MAX).unwrap().is_none());
-    assert!(inbox.look(&Filter::new(None, Some("reset".into())), u64::MAX).unwrap().is_none());
+    assert!(inbox
+        .look(&Filter::new(None, Some("reset".into())), u64::MAX)
+        .unwrap()
+        .is_none());
 }
 
 #[test]
@@ -123,9 +188,16 @@ fn waits_out_a_429_in_seconds_and_tries_again() {
     let (script, clock) = (ScriptedHttp::new(opening_replies()), FakeClock::new());
     let mut inbox = open(&script, &clock);
     let before = clock.total_slept();
-    inbox.http = ScriptedHttp::new(vec![reply(429, json!(null)), reply(200, json!({ "hydra:member": [] }))]);
+    inbox.http = ScriptedHttp::new(vec![
+        reply(429, json!(null)),
+        reply(200, json!({ "hydra:member": [] })),
+    ]);
     assert!(inbox.look(&Filter::default(), u64::MAX).unwrap().is_none());
-    assert!(clock.total_slept() - before >= REFUSAL_WAIT_FIRST_MS, "waited {} ms", clock.total_slept() - before);
+    assert!(
+        clock.total_slept() - before >= REFUSAL_WAIT_FIRST_MS,
+        "waited {} ms",
+        clock.total_slept() - before
+    );
 }
 
 #[test]
@@ -136,8 +208,15 @@ fn gives_up_with_a_reason_after_four_refusals_in_a_row() {
     let more = ScriptedHttp::new(refusals);
     inbox.http = more.clone();
     let error = inbox.look(&Filter::default(), u64::MAX).unwrap_err();
-    assert!(error.contains("429") && error.contains("try again later"), "{error}");
-    assert_eq!(more.calls().len(), REFUSALS_MAX as usize, "no call after the last refusal");
+    assert!(
+        error.contains("429") && error.contains("try again later"),
+        "{error}"
+    );
+    assert_eq!(
+        more.calls().len(),
+        REFUSALS_MAX as usize,
+        "no call after the last refusal"
+    );
 }
 
 #[test]
@@ -155,7 +234,11 @@ fn does_not_call_when_the_rate_limit_would_push_the_call_past_the_wait() {
 #[test]
 fn reads_the_services_policy_header_without_failing_a_call() {
     let script = ScriptedHttp::new(vec![
-        reply_with_policy(200, "10; w=60", json!({ "hydra:member": [{ "domain": "inbox.example" }] })),
+        reply_with_policy(
+            200,
+            "10; w=60",
+            json!({ "hydra:member": [{ "domain": "inbox.example" }] }),
+        ),
         reply_with_policy(201, "not a policy", json!({ "id": "a" })),
         reply(200, json!({ "token": "t" })),
     ]);
@@ -170,7 +253,10 @@ fn deletes_the_account_with_the_inbox_signed_in_and_counts_a_gone_account_as_del
         let more = ScriptedHttp::new(vec![reply(status, json!(null))]);
         inbox.http = more.clone();
         inbox.delete(u64::MAX).unwrap();
-        assert_eq!(more.calls(), vec!["DELETE https://mail.example/accounts/acc-1 [signed in]"]);
+        assert_eq!(
+            more.calls(),
+            vec!["DELETE https://mail.example/accounts/acc-1 [signed in]"]
+        );
     }
 }
 
@@ -187,6 +273,11 @@ fn a_refused_delete_is_an_error_the_caller_can_report() {
 fn a_dead_connection_is_said_without_the_address_of_the_inbox() {
     let (script, clock) = (ScriptedHttp::new(opening_replies()), FakeClock::new());
     let mut inbox = open(&script, &clock);
-    inbox.http = ScriptedHttp::new(vec![Err("no answer from the mailbox service: Dns Failed".into())]);
-    assert!(inbox.look(&Filter::default(), u64::MAX).unwrap_err().contains("no answer"));
+    inbox.http = ScriptedHttp::new(vec![Err(
+        "no answer from the mailbox service: Dns Failed".into()
+    )]);
+    assert!(inbox
+        .look(&Filter::default(), u64::MAX)
+        .unwrap_err()
+        .contains("no answer"));
 }

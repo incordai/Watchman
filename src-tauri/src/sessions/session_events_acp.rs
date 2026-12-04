@@ -45,8 +45,8 @@ use serde_json::Value;
 
 use crate::session_events::{kind, Direction, EventDraft, PromptPart};
 use crate::session_events_common::{
-    field, fill_text, gather_text, id_key, other_line, other_session, parse, received, sent_draft, sent_prompts,
-    some_text, text, time_ms, tool_summary, usage_of, LineState,
+    field, fill_text, gather_text, id_key, other_line, other_session, parse, received, sent_draft,
+    sent_prompts, some_text, text, time_ms, tool_summary, usage_of, LineState,
 };
 
 pub(crate) fn classify(
@@ -58,7 +58,9 @@ pub(crate) fn classify(
 ) -> Vec<EventDraft> {
     match direction {
         Direction::Out => classify_sent(raw, received_ms, marks, state),
-        _ => classify_received(raw, received_ms, state).into_iter().collect(),
+        _ => classify_received(raw, received_ms, state)
+            .into_iter()
+            .collect(),
     }
 }
 
@@ -85,7 +87,12 @@ fn classify_received(raw: &str, received_ms: i64, state: &mut LineState) -> Opti
 /// terminal): the answer is what Watchman sends back.
 fn agent_request(rec: &Value, raw: &str, received_ms: i64) -> EventDraft {
     let params = field(rec, "params");
-    let mut draft = received(kind::SYSTEM, raw, received_ms, time_ms(&[params, field(params, "_meta")]));
+    let mut draft = received(
+        kind::SYSTEM,
+        raw,
+        received_ms,
+        time_ms(&[params, field(params, "_meta")]),
+    );
     draft.tool_use_id = text(field(params, "toolCall"), "toolCallId")
         .or_else(|| text(params, "toolCallId"))
         .map(str::to_string);
@@ -118,7 +125,13 @@ fn response(rec: &Value, raw: &str, received_ms: i64, state: &mut LineState) -> 
     draft
 }
 
-fn notification(method: &str, rec: &Value, raw: &str, received_ms: i64, state: &LineState) -> EventDraft {
+fn notification(
+    method: &str,
+    rec: &Value,
+    raw: &str,
+    received_ms: i64,
+    state: &LineState,
+) -> EventDraft {
     match method {
         "session/update" => session_update(rec, raw, received_ms, state),
         "cursor/task" => received(kind::SUBAGENT, raw, received_ms, None),
@@ -129,8 +142,16 @@ fn notification(method: &str, rec: &Value, raw: &str, received_ms: i64, state: &
 
 fn session_update(rec: &Value, raw: &str, received_ms: i64, state: &LineState) -> EventDraft {
     let params = field(rec, "params");
-    let update = params.get("update").filter(|update| update.is_object()).unwrap_or(params);
-    let at = time_ms(&[update, field(update, "_meta"), params, field(params, "_meta")]);
+    let update = params
+        .get("update")
+        .filter(|update| update.is_object())
+        .unwrap_or(params);
+    let at = time_ms(&[
+        update,
+        field(update, "_meta"),
+        params,
+        field(params, "_meta"),
+    ]);
     let tool = text(update, "toolCallId")
         .or_else(|| text(update, "tool_call_id"))
         .or_else(|| text(field(update, "toolCall"), "toolCallId"))
@@ -171,7 +192,9 @@ fn session_update(rec: &Value, raw: &str, received_ms: i64, state: &LineState) -
     };
 
     let mut draft = received(row_kind, raw, received_ms, at);
-    draft.message_id = text(update, "messageId").or_else(|| text(update, "message_id")).map(str::to_string);
+    draft.message_id = text(update, "messageId")
+        .or_else(|| text(update, "message_id"))
+        .map(str::to_string);
     draft.tool_use_id = tool;
     if update_kind == "usage_update" {
         draft.usage = usage_of(update.get("usage").or(Some(update)));
@@ -182,17 +205,22 @@ fn session_update(rec: &Value, raw: &str, received_ms: i64, state: &LineState) -
             gather_text(field(update, "content")).or_else(|| some_text(text(update, "text")))
         }
         kind::TOOL_CALL => {
-            let name = text(update, "title").or_else(|| text(update, "kind")).unwrap_or("tool");
-            let given = [field(update, "rawInput"), field(update, "raw_input"), field(update, "input")]
-                .into_iter()
-                .find(|value| !value.is_null())
-                .unwrap_or(&Value::Null)
-                .clone();
+            let name = text(update, "title")
+                .or_else(|| text(update, "kind"))
+                .unwrap_or("tool");
+            let given = [
+                field(update, "rawInput"),
+                field(update, "raw_input"),
+                field(update, "input"),
+            ]
+            .into_iter()
+            .find(|value| !value.is_null())
+            .unwrap_or(&Value::Null)
+            .clone();
             Some(tool_summary(name, &given))
         }
-        kind::TOOL_RESULT | kind::TOOL_RESULT_DELTA => {
-            gather_text(field(update, "content")).or_else(|| gather_text(field(update, "rawOutput")))
-        }
+        kind::TOOL_RESULT | kind::TOOL_RESULT_DELTA => gather_text(field(update, "content"))
+            .or_else(|| gather_text(field(update, "rawOutput"))),
         _ => None,
     };
     draft
@@ -201,7 +229,12 @@ fn session_update(rec: &Value, raw: &str, received_ms: i64, state: &LineState) -
 /// What Watchman wrote to the agent: a prompt (to start a turn, or to steer a running one), a
 /// cancel, a request to load or resume a session, an answer to something the agent asked.
 /// The agent does not echo a prompt as a prompt, so this is where it is logged.
-fn classify_sent(raw: &str, received_ms: i64, marks: &[PromptPart], state: &mut LineState) -> Vec<EventDraft> {
+fn classify_sent(
+    raw: &str,
+    received_ms: i64,
+    marks: &[PromptPart],
+    state: &mut LineState,
+) -> Vec<EventDraft> {
     let Some(rec) = parse(raw) else {
         return Vec::new();
     };

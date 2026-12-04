@@ -505,7 +505,9 @@ fn intercept_minimize(window: &Window) {
     let Some(ns_window) = ns_window(window) else {
         return;
     };
-    let Some(button) = ns_window.standardWindowButton(objc2_app_kit::NSWindowButton::MiniaturizeButton) else {
+    let Some(button) =
+        ns_window.standardWindowButton(objc2_app_kit::NSWindowButton::MiniaturizeButton)
+    else {
         return;
     };
     let target = MinimizeTarget::alloc().set_ivars(MinimizeTargetIvars {

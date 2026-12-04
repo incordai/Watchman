@@ -192,7 +192,12 @@ pub(crate) fn device_log_parts(line: &LogLine) -> Result<(String, String), RpcEr
     if event.is_empty() {
         return Err(RpcError::new(ErrorCode::InvalidParams, "event is empty"));
     }
-    let detail: String = line.detail.chars().filter(|c| !c.is_control()).take(DEVICE_LOG_CHARS).collect();
+    let detail: String = line
+        .detail
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(DEVICE_LOG_CHARS)
+        .collect();
     Ok((format!("device.{event}"), detail))
 }
 
@@ -202,12 +207,19 @@ mod device_log_tests {
 
     #[test]
     fn a_device_line_is_one_short_line_under_its_own_name() {
-        let line = LogLine { event: "notify.input\n<x>".into(), detail: format!("outcome=cue_refused\r\n{}", "y".repeat(900)) };
+        let line = LogLine {
+            event: "notify.input\n<x>".into(),
+            detail: format!("outcome=cue_refused\r\n{}", "y".repeat(900)),
+        };
         let (event, detail) = device_log_parts(&line).unwrap();
         assert_eq!(event, "device.notify.inputx");
         assert!(!detail.contains('\n') && !detail.contains('\r'));
         assert_eq!(detail.chars().count(), DEVICE_LOG_CHARS);
-        assert!(device_log_parts(&LogLine { event: "<>".into(), detail: String::new() }).is_err());
+        assert!(device_log_parts(&LogLine {
+            event: "<>".into(),
+            detail: String::new()
+        })
+        .is_err());
     }
 }
 
@@ -376,8 +388,11 @@ fn providers_claude_usage(
     params: Account,
 ) -> Result<crate::rate_limits::ClaudeUsageFetch, RpcError> {
     let app = app(host)?.clone();
-    tauri::async_runtime::block_on(crate::rate_limits::fetch_claude_usage(app, params.account_id))
-        .map_err(failed)
+    tauri::async_runtime::block_on(crate::rate_limits::fetch_claude_usage(
+        app,
+        params.account_id,
+    ))
+    .map_err(failed)
 }
 
 #[derive(Deserialize)]
@@ -529,8 +544,15 @@ mod tests {
             json!(crate::default_cwd_path())
         );
         // No window has chosen agent paths here, and a device can't choose them.
-        assert_eq!(call(&host, "agents.binaryPaths", json!({})).unwrap(), json!({}));
-        let set = call(&host, "agents.binaryPaths", json!({ "paths": { "codex": "/x" } }));
+        assert_eq!(
+            call(&host, "agents.binaryPaths", json!({})).unwrap(),
+            json!({})
+        );
+        let set = call(
+            &host,
+            "agents.binaryPaths",
+            json!({ "paths": { "codex": "/x" } }),
+        );
         assert_eq!(set.unwrap_err().code, ErrorCode::InvalidParams);
 
         let unknown = call(&host, "agents.locate", json!({ "agent": "nope" }));
@@ -553,14 +575,21 @@ mod tests {
         let status = call(&host, "linear.status", json!({}));
         assert_eq!(status.unwrap_err().code, ErrorCode::Unavailable);
         for (name, params) in [
-            ("providers.accountIdentity", json!({ "provider": "claude", "accountId": "default" })),
+            (
+                "providers.accountIdentity",
+                json!({ "provider": "claude", "accountId": "default" }),
+            ),
             ("providers.claudeUsage", json!({ "accountId": "default" })),
         ] {
             let error = call(&host, name, params).unwrap_err();
             assert_eq!(error.code, ErrorCode::Unavailable, "{name}");
         }
         // Only a gateway address is checked; anything else is refused.
-        let gateway = call(&host, "cloud.sessionStatus", json!({ "base": "not an address" }));
+        let gateway = call(
+            &host,
+            "cloud.sessionStatus",
+            json!({ "base": "not an address" }),
+        );
         assert_eq!(gateway.unwrap_err().code, ErrorCode::Internal);
         let unknown = call(&host, "providers.keysStatus", json!({ "provider": "nope" }));
         assert_eq!(unknown.unwrap_err().code, ErrorCode::Internal);
@@ -572,15 +601,22 @@ mod tests {
         let writes = |name: &str| all().into_iter().find(|m| m.name == name).unwrap().writes;
         assert!(!writes("cloud.get"));
         assert!(writes("cloud.call"));
-        let get = json!({ "base": "https://gateway.example", "path": "/v1/teams", "method": "DELETE" });
-        assert_eq!(call(&host, "cloud.get", get).unwrap_err().code, ErrorCode::InvalidParams);
+        let get =
+            json!({ "base": "https://gateway.example", "path": "/v1/teams", "method": "DELETE" });
+        assert_eq!(
+            call(&host, "cloud.get", get).unwrap_err().code,
+            ErrorCode::InvalidParams
+        );
 
         // Media comes only from GitHub's hosts: anything else is refused before
         // a request is made, the desktop's own network included.
-        for url in ["http://127.0.0.1:9180/v1/memory", "https://example.com/a.png", "file:///etc/hosts"] {
+        for url in [
+            "http://127.0.0.1:9180/v1/memory",
+            "https://example.com/a.png",
+            "file:///etc/hosts",
+        ] {
             let error = call(&host, "github.media", json!({ "url": url })).unwrap_err();
             assert_eq!(error.code, ErrorCode::Internal, "{url}");
         }
     }
-
 }

@@ -105,14 +105,17 @@ fn work_merged(root: &Path, commit: &str, target: &str) -> Option<bool> {
     }
     let base = git(root, &["merge-base", target, commit]).ok()?;
     let files = |from: &str| {
-        git(root, &["diff", "--name-only", "-z", "--no-renames", from, commit])
-            .ok()
-            .map(|text| {
-                text.split('\0')
-                    .filter(|file| !file.is_empty())
-                    .map(str::to_owned)
-                    .collect::<std::collections::HashSet<_>>()
-            })
+        git(
+            root,
+            &["diff", "--name-only", "-z", "--no-renames", from, commit],
+        )
+        .ok()
+        .map(|text| {
+            text.split('\0')
+                .filter(|file| !file.is_empty())
+                .map(str::to_owned)
+                .collect::<std::collections::HashSet<_>>()
+        })
     };
     let changed = files(base.trim())?;
     let still_different = files(target)?;
@@ -125,10 +128,18 @@ fn work_merged(root: &Path, commit: &str, target: &str) -> Option<bool> {
 fn last_active(path: &Path) -> Option<u64> {
     let link = std::fs::read_to_string(path.join(".git")).ok()?;
     let admin = PathBuf::from(link.strip_prefix("gitdir:")?.trim());
-    let admin = if admin.is_absolute() { admin } else { path.join(admin) };
+    let admin = if admin.is_absolute() {
+        admin
+    } else {
+        path.join(admin)
+    };
     ["index", "HEAD", "logs/HEAD"]
         .iter()
-        .filter_map(|name| std::fs::metadata(admin.join(name)).and_then(|m| m.modified()).ok())
+        .filter_map(|name| {
+            std::fs::metadata(admin.join(name))
+                .and_then(|m| m.modified())
+                .ok()
+        })
         .max()?
         .duration_since(std::time::UNIX_EPOCH)
         .ok()
@@ -238,7 +249,11 @@ const WORKTREES_DIR: &str = ".incord/worktrees";
 /// once, so the worktrees inside the project are never a change git shows, a commit takes, or the engine's code index reads
 /// (it asks git what is ignored, `code_index/ignored.rs`). Called by `create` before the first worktree is added.
 fn keep_worktrees_out_of_git(main: &Path) -> Result<(), String> {
-    exclude_in_git(main, &format!("/{WORKTREES_DIR}/"), "Watchman's worktrees, inside the project (worktrees.rs)")
+    exclude_in_git(
+        main,
+        &format!("/{WORKTREES_DIR}/"),
+        "Watchman's worktrees, inside the project (worktrees.rs)",
+    )
 }
 
 /// Adds `line` (a pattern, with `why` as its comment) to the repository's OWN exclude file (`.git/info/exclude` of the
@@ -247,7 +262,11 @@ fn keep_worktrees_out_of_git(main: &Path) -> Result<(), String> {
 pub(crate) fn exclude_in_git(dir: &Path, line: &str, why: &str) -> Result<(), String> {
     let common = git(dir, &["rev-parse", "--git-common-dir"])?;
     let common = PathBuf::from(common.trim());
-    let common = if common.is_absolute() { common } else { dir.join(common) };
+    let common = if common.is_absolute() {
+        common
+    } else {
+        dir.join(common)
+    };
     let exclude = common.join("info").join("exclude");
     let text = std::fs::read_to_string(&exclude).unwrap_or_default();
     if text.lines().any(|existing| existing.trim() == line) {
@@ -256,7 +275,11 @@ pub(crate) fn exclude_in_git(dir: &Path, line: &str, why: &str) -> Result<(), St
     if let Some(parent) = exclude.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    let sep = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
+    let sep = if text.is_empty() || text.ends_with('\n') {
+        ""
+    } else {
+        "\n"
+    };
     std::fs::write(&exclude, format!("{text}{sep}# {why}\n{line}\n")).map_err(|e| e.to_string())
 }
 
@@ -268,20 +291,34 @@ pub fn git_worktrees(cwd: String, store: State<'_, SessionStore>) -> Result<Work
     let (main_path, main_head) = (PathBuf::from(&main.path), main.head.clone());
     {
         let conn = store.lock_conn()?;
-        let found: Vec<Vec<(String, bool)>> =
-            worktrees.iter().map(|tree| sessions_in(&conn, Path::new(&tree.path))).collect::<Result<_, _>>()?;
-        let paths: Vec<PathBuf> = worktrees.iter().map(|tree| PathBuf::from(&tree.path)).collect();
+        let found: Vec<Vec<(String, bool)>> = worktrees
+            .iter()
+            .map(|tree| sessions_in(&conn, Path::new(&tree.path)))
+            .collect::<Result<_, _>>()?;
+        let paths: Vec<PathBuf> = worktrees
+            .iter()
+            .map(|tree| PathBuf::from(&tree.path))
+            .collect();
         for (i, tree) in worktrees.iter_mut().enumerate() {
             // A session belongs to the deepest working copy holding it: the worktrees live inside the project
             // (`default_root`), so the main copy holds a worker's folder too and must not count its sessions.
             let inner: std::collections::HashSet<&String> = paths
                 .iter()
                 .enumerate()
-                .filter(|(j, other)| *j != i && *other != &paths[i] && contains_working_dir(&paths[i], other))
+                .filter(|(j, other)| {
+                    *j != i && *other != &paths[i] && contains_working_dir(&paths[i], other)
+                })
                 .flat_map(|(j, _)| found[j].iter().map(|(id, _)| id))
                 .collect();
-            let own: Vec<&(String, bool)> = found[i].iter().filter(|(id, _)| !inner.contains(id)).collect();
-            tree.unarchived_session_ids = own.iter().filter(|(_, archived)| !archived).map(|(id, _)| id.clone()).collect();
+            let own: Vec<&(String, bool)> = found[i]
+                .iter()
+                .filter(|(id, _)| !inner.contains(id))
+                .collect();
+            tree.unarchived_session_ids = own
+                .iter()
+                .filter(|(_, archived)| !archived)
+                .map(|(id, _)| id.clone())
+                .collect();
             tree.session_ids = own.into_iter().map(|(id, _)| id.clone()).collect();
         }
     }
@@ -582,7 +619,8 @@ fn no_first_commit(root: &Path) -> Option<String> {
 }
 
 /// What a worker's worktree asked for before the first commit is refused with ([`no_first_commit`]).
-const FIRST_COMMIT_FIRST: &str = "This repository has no commit yet, and every worker's worktree is \
+const FIRST_COMMIT_FIRST: &str =
+    "This repository has no commit yet, and every worker's worktree is \
     made from its last commit: make the first commit first (the documents, .incord/layout.toml and \
     the layout's folders), then start the workers again.";
 
@@ -1032,7 +1070,9 @@ fn unlink_untracked_links(path: &Path) -> Result<(), String> {
                 if !tracked.contains(&relative) {
                     std::fs::remove_file(&entry_path)
                         .or_else(|_| std::fs::remove_dir(&entry_path))
-                        .map_err(|e| format!("Could not unlink {relative} before removing the worktree: {e}"))?;
+                        .map_err(|e| {
+                            format!("Could not unlink {relative} before removing the worktree: {e}")
+                        })?;
                 }
             } else if meta.is_dir() {
                 pending.push(entry_path);
@@ -1051,7 +1091,11 @@ fn remove(root: &Path, path: &Path, force: bool) -> Result<(), String> {
     if tree_path.is_dir() {
         // Refuse before unlinking anything, so a refused removal changes nothing.
         if !force
-            && !git(tree_path, &["status", "--porcelain", "--untracked-files=normal"])?.is_empty()
+            && !git(
+                tree_path,
+                &["status", "--porcelain", "--untracked-files=normal"],
+            )?
+            .is_empty()
         {
             return Err("This worktree has uncommitted or untracked changes.".into());
         }
@@ -1378,12 +1422,34 @@ mod tests {
         let root = repo.0.join("repo");
         let tree = create(&root, "mc/test", "main", false).unwrap();
         let inside = root.join(".incord").join("worktrees");
-        assert!(contains_working_dir(&inside, Path::new(&tree.path)), "{} is not in {}", tree.path, inside.display());
-        assert!(!repo.0.join("repo-worktrees").exists(), "nothing beside the project");
-        assert_eq!(git(&root, &["status", "--porcelain", "--untracked-files=all"]).unwrap().trim(), "", "the project's git shows no change");
+        assert!(
+            contains_working_dir(&inside, Path::new(&tree.path)),
+            "{} is not in {}",
+            tree.path,
+            inside.display()
+        );
+        assert!(
+            !repo.0.join("repo-worktrees").exists(),
+            "nothing beside the project"
+        );
+        assert_eq!(
+            git(&root, &["status", "--porcelain", "--untracked-files=all"])
+                .unwrap()
+                .trim(),
+            "",
+            "the project's git shows no change"
+        );
         create(&root, "mc/second", "main", false).unwrap();
-        let exclude = std::fs::read_to_string(root.join(".git").join("info").join("exclude")).unwrap();
-        assert_eq!(exclude.lines().filter(|line| line.trim() == "/.incord/worktrees/").count(), 1, "{exclude}");
+        let exclude =
+            std::fs::read_to_string(root.join(".git").join("info").join("exclude")).unwrap();
+        assert_eq!(
+            exclude
+                .lines()
+                .filter(|line| line.trim() == "/.incord/worktrees/")
+                .count(),
+            1,
+            "{exclude}"
+        );
     }
 
     #[test]
@@ -1395,7 +1461,15 @@ mod tests {
             git_checked(dir, &["add", name]).unwrap();
             git_checked(
                 dir,
-                &["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", name],
+                &[
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.com",
+                    "commit",
+                    "-m",
+                    name,
+                ],
             )
             .unwrap();
         };
@@ -1408,7 +1482,16 @@ mod tests {
         commit(&root, "main-work");
         git_checked(
             &root,
-            &["-c", "user.name=Test", "-c", "user.email=test@example.com", "merge", "--no-commit", "--no-ff", "side"],
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.com",
+                "merge",
+                "--no-commit",
+                "--no-ff",
+                "side",
+            ],
         )
         .unwrap();
         assert!(git(&root, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_ok());
@@ -1484,7 +1567,11 @@ mod tests {
         assert_eq!(is_ancestor(&root, &head(path), &head(&root)), Some(false));
         assert_eq!(work_merged(&root, &head(path), &head(&root)), Some(true));
         assert!(last_active(path).is_some());
-        assert_eq!(last_active(&root), None, "the main checkout has no linked state");
+        assert_eq!(
+            last_active(&root),
+            None,
+            "the main checkout has no linked state"
+        );
 
         // More work on the branch that is not in the main branch: not finished.
         commit(path, "a", "agent three");
@@ -1522,7 +1609,15 @@ mod tests {
         git_checked(&root, &["add", ".gitignore"]).unwrap();
         git_checked(
             &root,
-            &["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "ignore"],
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.com",
+                "commit",
+                "-m",
+                "ignore",
+            ],
         )
         .unwrap();
         let shared = repo.0.join("shared-node-modules");
@@ -1531,7 +1626,11 @@ mod tests {
         let tree = create(&root, "worktree-agent-2", "main", false).unwrap();
         let path = Path::new(&tree.path);
         link_dir(&shared, &path.join("node_modules"));
-        assert!(path.join("node_modules").join("pkg").join("index.js").exists());
+        assert!(path
+            .join("node_modules")
+            .join("pkg")
+            .join("index.js")
+            .exists());
 
         remove(&root, path, false).unwrap();
 
@@ -1787,8 +1886,7 @@ mod tests {
         let error = create_seeded(&root, "mc/orch-firstworker").unwrap_err();
         assert!(error.contains("make the first commit first"), "{error}");
         assert!(error.contains("no commit yet"), "{error}");
-        let branches =
-            git(&root, &["branch", "--list", "mc/orch-firstworker"]).unwrap_or_default();
+        let branches = git(&root, &["branch", "--list", "mc/orch-firstworker"]).unwrap_or_default();
         assert!(branches.trim().is_empty(), "no branch was made: {branches}");
         let siblings: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
@@ -1800,7 +1898,11 @@ mod tests {
             vec![std::ffi::OsString::from("repo")],
             "no worktree folder was made"
         );
-        assert_eq!(no_first_commit(&dir), None, "a folder that is no repository");
+        assert_eq!(
+            no_first_commit(&dir),
+            None,
+            "a folder that is no repository"
+        );
 
         // Once committed, the same worker starts.
         git_checked(&root, &["add", "."]).unwrap();

@@ -44,13 +44,23 @@ fn takes_the_text_and_html_parts_of_a_multipart_message_and_skips_attachments() 
 
 #[test]
 fn a_header_fetch_gives_sender_subject_and_date() {
-    let got = parse_headers(b"Subject: =?utf-8?B?UmVzZXQ=?=\r\nFrom: Acme <help@acme.example>\r\n\r\n");
-    assert_eq!((got.from.as_str(), got.subject.as_str()), ("Acme <help@acme.example>", "Reset"));
+    let got =
+        parse_headers(b"Subject: =?utf-8?B?UmVzZXQ=?=\r\nFrom: Acme <help@acme.example>\r\n\r\n");
+    assert_eq!(
+        (got.from.as_str(), got.subject.as_str()),
+        ("Acme <help@acme.example>", "Reset")
+    );
 }
 
 #[test]
 fn a_broken_message_reads_as_what_can_be_read_and_never_panics() {
-    for raw in [&b""[..], b"no headers at all", b"Content-Type: multipart/mixed\r\n\r\nno boundary", b"Content-Transfer-Encoding: base64\r\n\r\n!!!", b"Subject: =?x?Q?=Z"] {
+    for raw in [
+        &b""[..],
+        b"no headers at all",
+        b"Content-Type: multipart/mixed\r\n\r\nno boundary",
+        b"Content-Transfer-Encoding: base64\r\n\r\n!!!",
+        b"Subject: =?x?Q?=Z",
+    ] {
         let _ = parse(raw);
     }
     let deep = "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n".repeat(20);

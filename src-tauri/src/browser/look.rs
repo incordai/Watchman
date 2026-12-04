@@ -27,8 +27,12 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 
-use super::agent::{ask, read_page, read_pick_answer, Ambiguity, PageRead, PickAnswer, Target, AMBIGUOUS};
-use super::page_tools::{console_of, poll, wait_for, wait_time, ConsoleEntry, ConsoleLog, WaitFor, Waited};
+use super::agent::{
+    ask, read_page, read_pick_answer, Ambiguity, PageRead, PickAnswer, Target, AMBIGUOUS,
+};
+use super::page_tools::{
+    console_of, poll, wait_for, wait_time, ConsoleEntry, ConsoleLog, WaitFor, Waited,
+};
 use super::snapshot::{take, Ask, Moment, Shot};
 use super::tabs::{self, DeviceView};
 use super::DesignCapture;
@@ -41,7 +45,8 @@ pub(crate) const LOOK_WAIT_MAX: Duration = Duration::from_secs(10);
 /// after a picture, then reading and the console (each [`ANSWER`]).
 const LOOK_AFTER: Duration = Duration::from_secs(20);
 /// The longest a look runs: what `control.rs` reply_timeout waits for.
-pub(crate) const LOOK_WORST: Duration = Duration::from_secs(LOOK_BUDGET.as_secs() + LOOK_AFTER.as_secs());
+pub(crate) const LOOK_WORST: Duration =
+    Duration::from_secs(LOOK_BUDGET.as_secs() + LOOK_AFTER.as_secs());
 /// How long a page that was already open gets to finish loading; a page just
 /// opened gets [`OPENED_WAIT`], since its tab may not have a page yet.
 const LOAD_WAIT: Duration = Duration::from_secs(6);
@@ -66,7 +71,13 @@ pub fn summarise(log: &ConsoleLog) -> LookConsole {
     LookConsole {
         error_count: log.error_count,
         warning_count: log.warning_count,
-        errors: log.entries.iter().filter(|entry| entry.is_error()).take(LOOK_ERRORS).cloned().collect(),
+        errors: log
+            .entries
+            .iter()
+            .filter(|entry| entry.is_error())
+            .take(LOOK_ERRORS)
+            .cloned()
+            .collect(),
     }
 }
 
@@ -121,7 +132,11 @@ pub fn check(select: Option<&Target>, wait: Option<&WaitFor>) -> Result<(), Stri
 /// of them; where it cannot (macOS: `snapshot.rs`) only the view the tab is in, so a
 /// look that asks for several draws that one, as it is, and says what it left out
 /// rather than failing with no picture at all.
-pub fn drawable(asked: &[DeviceView], shown: DeviceView, can_lay_out: bool) -> (Vec<DeviceView>, Option<String>) {
+pub fn drawable(
+    asked: &[DeviceView],
+    shown: DeviceView,
+    can_lay_out: bool,
+) -> (Vec<DeviceView>, Option<String>) {
     if can_lay_out || asked.is_empty() {
         return (asked.to_vec(), None);
     }
@@ -133,16 +148,24 @@ pub fn drawable(asked: &[DeviceView], shown: DeviceView, can_lay_out: bool) -> (
         "On macOS a picture shows the page in the view the tab is in now ({}); the other views asked for were left out. browser.view changes the tab's view.",
         serde_json::to_value(shown).ok().and_then(|name| name.as_str().map(str::to_string)).unwrap_or_default()
     );
-    let kept = if asked.contains(&shown) { vec![shown] } else { Vec::new() };
+    let kept = if asked.contains(&shown) {
+        vec![shown]
+    } else {
+        Vec::new()
+    };
     (kept, Some(note))
 }
 
 /// The page finished loading, or `until` came first.
 pub(crate) fn wait_loaded(app: &AppHandle, id: &str, until: Instant) -> bool {
     poll(until, LOAD_POLL, || {
-        let on_web_page = tabs::page(app, id).is_some_and(|page| super::address::address_of(&page).is_ok_and(|url| super::web_page(&url)));
+        let on_web_page = tabs::page(app, id).is_some_and(|page| {
+            super::address::address_of(&page).is_ok_and(|url| super::web_page(&url))
+        });
         on_web_page
-            && ask(app, id, READY_SCRIPT).is_ok_and(|answer| serde_json::from_str::<String>(&answer).is_ok_and(|state| state == "complete"))
+            && ask(app, id, READY_SCRIPT).is_ok_and(|answer| {
+                serde_json::from_str::<String>(&answer).is_ok_and(|state| state == "complete")
+            })
     })
 }
 
@@ -186,7 +209,15 @@ impl LookRequest {
 
 /// Tab `id`'s look.
 fn look_in(app: &AppHandle, id: &str, request: &LookRequest) -> Result<Looked, String> {
-    let LookRequest { views, select, full, wait_for: wait, wait_ms, read, opened } = request;
+    let LookRequest {
+        views,
+        select,
+        full,
+        wait_for: wait,
+        wait_ms,
+        read,
+        opened,
+    } = request;
     let (select, full, read, opened) = (select.as_ref(), *full, *read, *opened);
     let started = Instant::now();
     let deadline = started + LOOK_BUDGET;
@@ -202,12 +233,21 @@ fn look_in(app: &AppHandle, id: &str, request: &LookRequest) -> Result<Looked, S
         let from = Instant::now();
         let satisfied = wait_for(app, id, what, wait_until(from, deadline, *wait_ms));
         if !satisfied {
-            notes.push("What wait_for names was not on the page in time; the page is shown as it is.".to_string());
+            notes.push(
+                "What wait_for names was not on the page in time; the page is shown as it is."
+                    .to_string(),
+            );
         }
-        Waited { satisfied, waited_ms: from.elapsed().as_millis() as u64 }
+        Waited {
+            satisfied,
+            waited_ms: from.elapsed().as_millis() as u64,
+        }
     });
     let here = tabs::list().into_iter().find(|tab| tab.id == id);
-    let (url, title, view) = here.map_or((String::new(), String::new(), DeviceView::default()), |tab| (tab.url, tab.title, tab.view));
+    let (url, title, view) = here.map_or(
+        (String::new(), String::new(), DeviceView::default()),
+        |tab| (tab.url, tab.title, tab.view),
+    );
     let mut looked = Looked {
         tab: id.to_string(),
         url,
@@ -223,33 +263,52 @@ fn look_in(app: &AppHandle, id: &str, request: &LookRequest) -> Result<Looked, S
     };
 
     if let Some(select) = select {
-        let script = super::agent::command_script("inspect", select, None).ok_or("Not a browser action.")?;
-        match ask(app, id, &script).ok().and_then(|answer| read_pick_answer(&answer)) {
+        let script =
+            super::agent::command_script("inspect", select, None).ok_or("Not a browser action.")?;
+        match ask(app, id, &script)
+            .ok()
+            .and_then(|answer| read_pick_answer(&answer))
+        {
             Some(PickAnswer::Pick(pick)) => looked.element = Some(*pick),
             Some(PickAnswer::Ambiguous { ambiguous }) => {
                 looked.ambiguous = Some(ambiguous);
                 looked.notes.push("Several elements fit select; name one by its ref (or a more exact text, role and name) and look again.".to_string());
                 return Ok(looked);
             }
-            None => return Err("No such element for select; nothing visible matches it.".to_string()),
+            None => {
+                return Err("No such element for select; nothing visible matches it.".to_string())
+            }
         }
     }
 
     let (views, cannot) = drawable(views, looked.view, cfg!(not(target_os = "macos")));
     looked.notes.extend(cannot);
-    let want = Ask { full, target: select, moment: Moment::Now, deadline };
+    let want = Ask {
+        full,
+        target: select,
+        moment: Moment::Now,
+        deadline,
+    };
     match take(app, id, &views, want) {
         Ok(shots) => looked.pictures = shots,
         Err(why) if why.starts_with(AMBIGUOUS) => {
-            looked.notes.push("Several elements fit select; name one by its ref and look again.".to_string());
+            looked.notes.push(
+                "Several elements fit select; name one by its ref and look again.".to_string(),
+            );
         }
         Err(why) => looked.notes.push(format!("No picture: {why}")),
     }
     if read {
-        let script = super::agent::command_script("read", &Target::default(), None).ok_or("Not a browser action.")?;
-        match ask(app, id, &script).ok().and_then(|answer| read_page(&answer)) {
+        let script = super::agent::command_script("read", &Target::default(), None)
+            .ok_or("Not a browser action.")?;
+        match ask(app, id, &script)
+            .ok()
+            .and_then(|answer| read_page(&answer))
+        {
             Some(page) => looked.page = Some(page),
-            None => looked.notes.push("The page's text could not be read; it may still be loading.".to_string()),
+            None => looked
+                .notes
+                .push("The page's text could not be read; it may still be loading.".to_string()),
         }
     }
     match console_of(app, id) {
@@ -262,7 +321,11 @@ fn look_in(app: &AppHandle, id: &str, request: &LookRequest) -> Result<Looked, S
 /// `browser.look`. The element and wait are checked first
 /// ([`LookRequest::check`]); a tab that is not there is named, with the ones that are.
 #[tauri::command]
-pub async fn browser_agent_look(app: AppHandle, id: String, request: LookRequest) -> Result<Looked, String> {
+pub async fn browser_agent_look(
+    app: AppHandle,
+    id: String,
+    request: LookRequest,
+) -> Result<Looked, String> {
     request.check()?;
     tauri::async_runtime::spawn_blocking(move || look_in(&app, &id, &request))
         .await
@@ -276,17 +339,26 @@ mod tests {
     use serde_json::json;
 
     fn entry(level: &str, text: &str) -> ConsoleEntry {
-        ConsoleEntry { level: level.into(), text: text.into() }
+        ConsoleEntry {
+            level: level.into(),
+            text: text.into(),
+        }
     }
 
     /// FAILS if the console is given whole (a page can log without end), a
     /// warning is counted as an error, or the counts are of the listed few.
     #[test]
     fn the_console_is_the_counts_and_the_first_few_errors() {
-        let mut entries: Vec<ConsoleEntry> = (0..15).map(|n| entry("error", &format!("e{n}"))).collect();
+        let mut entries: Vec<ConsoleEntry> =
+            (0..15).map(|n| entry("error", &format!("e{n}"))).collect();
         entries.insert(2, entry("warn", "careful"));
         entries.insert(3, entry("exception", "boom"));
-        let log = ConsoleLog { error_count: 16, warning_count: 1, dropped: 0, entries };
+        let log = ConsoleLog {
+            error_count: 16,
+            warning_count: 1,
+            dropped: 0,
+            entries,
+        };
         let summary = summarise(&log);
         assert_eq!((summary.error_count, summary.warning_count), (16, 1));
         assert_eq!(summary.errors.len(), LOOK_ERRORS);
@@ -301,26 +373,65 @@ mod tests {
     fn a_look_and_its_wait_are_bounded() {
         let now = Instant::now();
         let deadline = now + LOOK_BUDGET;
-        assert_eq!(wait_until(now, deadline, None), now + Duration::from_secs(10));
-        assert_eq!(wait_until(now, deadline, Some(3_000)), now + Duration::from_secs(3));
-        assert_eq!(wait_until(now, deadline, Some(600_000)), now + LOOK_WAIT_MAX);
+        assert_eq!(
+            wait_until(now, deadline, None),
+            now + Duration::from_secs(10)
+        );
+        assert_eq!(
+            wait_until(now, deadline, Some(3_000)),
+            now + Duration::from_secs(3)
+        );
+        assert_eq!(
+            wait_until(now, deadline, Some(600_000)),
+            now + LOOK_WAIT_MAX
+        );
         let nearly_over = now + Duration::from_secs(2);
-        assert_eq!(wait_until(now, nearly_over, Some(8_000)), nearly_over, "never past what is left");
+        assert_eq!(
+            wait_until(now, nearly_over, Some(8_000)),
+            nearly_over,
+            "never past what is left"
+        );
         assert!(LOOK_WORST > LOOK_BUDGET + 3 * ANSWER);
         assert!(LOOK_WAIT_MAX < LOOK_BUDGET);
     }
 
     #[test]
     fn what_is_asked_of_a_look_is_checked_before_the_page_is() {
-        let by_text = Target { text: Some("Save".into()), ..Target::default() };
+        let by_text = Target {
+            text: Some("Save".into()),
+            ..Target::default()
+        };
         assert!(check(Some(&by_text), None).is_ok());
         assert!(check(None, None).is_ok());
-        assert!(check(None, Some(&WaitFor { selector: Some("#ready".into()), text: None })).is_ok());
-        assert!(check(Some(&Target::default()), None).is_err(), "select must name something");
-        let rect = Target { rect: Some(super::super::Rect { x: 0.0, y: 0.0, width: 5.0, height: 5.0 }), ..Target::default() };
-        assert!(check(Some(&rect), None).unwrap_err().contains("browser.snapshot"));
+        assert!(check(
+            None,
+            Some(&WaitFor {
+                selector: Some("#ready".into()),
+                text: None
+            })
+        )
+        .is_ok());
+        assert!(
+            check(Some(&Target::default()), None).is_err(),
+            "select must name something"
+        );
+        let rect = Target {
+            rect: Some(super::super::Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 5.0,
+                height: 5.0,
+            }),
+            ..Target::default()
+        };
+        assert!(check(Some(&rect), None)
+            .unwrap_err()
+            .contains("browser.snapshot"));
         assert!(check(None, Some(&WaitFor::default())).is_err());
-        let both = WaitFor { selector: Some("#a".into()), text: Some("b".into()) };
+        let both = WaitFor {
+            selector: Some("#a".into()),
+            text: Some("b".into()),
+        };
         assert!(check(None, Some(&both)).is_err());
     }
 
@@ -330,7 +441,10 @@ mod tests {
     fn where_views_cannot_be_laid_out_a_look_draws_the_tabs_own_and_says_what_it_left_out() {
         use DeviceView::{Desktop, Ipad, Phone};
         // Windows: every view asked for.
-        assert_eq!(drawable(&[Phone, Ipad, Desktop], Desktop, true), (vec![Phone, Ipad, Desktop], None));
+        assert_eq!(
+            drawable(&[Phone, Ipad, Desktop], Desktop, true),
+            (vec![Phone, Ipad, Desktop], None)
+        );
         // macOS, nothing asked: the page as it is. The tab's own view alone: that.
         assert_eq!(drawable(&[], Phone, false), (vec![], None));
         assert_eq!(drawable(&[Phone], Phone, false), (vec![Phone], None));
@@ -338,7 +452,10 @@ mod tests {
         let (kept, note) = drawable(&[Phone, Ipad, Desktop], Phone, false);
         assert_eq!(kept, vec![Phone]);
         let note = note.unwrap();
-        assert!(note.contains("(phone)") && note.contains("browser.view"), "{note}");
+        assert!(
+            note.contains("(phone)") && note.contains("browser.view"),
+            "{note}"
+        );
         // None of them the tab's own: the page as it is, and the same note.
         let (kept, note) = drawable(&[Ipad], Desktop, false);
         assert!(kept.is_empty() && note.unwrap().contains("(desktop)"));
@@ -360,9 +477,20 @@ mod tests {
         assert_eq!(request.wait_ms, Some(4000));
         assert!(request.read && request.opened);
         assert!(request.check().is_ok());
-        let both = LookRequest { full: true, ..request };
+        let both = LookRequest {
+            full: true,
+            ..request
+        };
         assert!(both.check().unwrap_err().contains("whole page"));
-        assert!(LookRequest { full: true, ..LookRequest::default() }.check().is_ok(), "the whole page alone is fine");
+        assert!(
+            LookRequest {
+                full: true,
+                ..LookRequest::default()
+            }
+            .check()
+            .is_ok(),
+            "the whole page alone is fine"
+        );
         assert!(serde_json::from_value::<LookRequest>(json!({ "views": ["tv"] })).is_err());
     }
 
@@ -378,15 +506,28 @@ mod tests {
             element: None,
             ambiguous: None,
             page: None,
-            console: Some(LookConsole { error_count: 1, warning_count: 0, errors: vec![entry("error", "boom")] }),
-            waited: Some(Waited { satisfied: false, waited_ms: 10_000 }),
+            console: Some(LookConsole {
+                error_count: 1,
+                warning_count: 0,
+                errors: vec![entry("error", "boom")],
+            }),
+            waited: Some(Waited {
+                satisfied: false,
+                waited_ms: 10_000,
+            }),
             notes: vec!["No picture: Pictures of a page aren't available on Linux".into()],
         };
         let said = serde_json::to_value(&looked).unwrap();
         assert_eq!(said["view"], "phone");
         assert_eq!(said["console"]["errorCount"], 1);
-        assert_eq!(said["console"]["errors"][0], json!({ "level": "error", "text": "boom" }));
-        assert_eq!(said["waited"], json!({ "satisfied": false, "waitedMs": 10000 }));
+        assert_eq!(
+            said["console"]["errors"][0],
+            json!({ "level": "error", "text": "boom" })
+        );
+        assert_eq!(
+            said["waited"],
+            json!({ "satisfied": false, "waitedMs": 10000 })
+        );
         for left_out in ["pictures", "element", "ambiguous", "page"] {
             assert!(said.get(left_out).is_none(), "{left_out}");
         }

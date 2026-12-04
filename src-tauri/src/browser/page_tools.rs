@@ -62,15 +62,24 @@ pub struct WaitFor {
 impl WaitFor {
     /// Exactly one of selector and text, bounded.
     pub fn check(&self) -> Result<(), String> {
-        let given = |value: &Option<String>| value.as_deref().is_some_and(|text| !text.trim().is_empty());
+        let given =
+            |value: &Option<String>| value.as_deref().is_some_and(|text| !text.trim().is_empty());
         match (given(&self.selector), given(&self.text)) {
             (true, false) | (false, true) => {}
             _ => return Err("Give one of selector or text to wait for.".into()),
         }
-        if self.selector.as_deref().is_some_and(|text| text.chars().count() > 1000) {
+        if self
+            .selector
+            .as_deref()
+            .is_some_and(|text| text.chars().count() > 1000)
+        {
             return Err("selector must be under 1000 characters".into());
         }
-        if self.text.as_deref().is_some_and(|text| text.chars().count() > 300) {
+        if self
+            .text
+            .as_deref()
+            .is_some_and(|text| text.chars().count() > 300)
+        {
             return Err("text must be under 300 characters".into());
         }
         Ok(())
@@ -110,12 +119,16 @@ pub fn poll(until: Instant, every: Duration, mut done: impl FnMut() -> bool) -> 
 /// between two documents answers with an error: asked again, not given up on.
 pub(crate) fn wait_for(app: &AppHandle, id: &str, what: &WaitFor, until: Instant) -> bool {
     let script = what.script();
-    poll(until, WAIT_POLL, || ask(app, id, &script).is_ok_and(|answer| is_present(&answer)))
+    poll(until, WAIT_POLL, || {
+        ask(app, id, &script).is_ok_and(|answer| is_present(&answer))
+    })
 }
 
 /// A wait's time: what was asked, from a tenth of a second to [`WAIT_MAX`].
 pub fn wait_time(asked_ms: Option<u64>) -> Duration {
-    asked_ms.map_or(WAIT_DEFAULT, Duration::from_millis).clamp(WAIT_MIN, WAIT_MAX)
+    asked_ms
+        .map_or(WAIT_DEFAULT, Duration::from_millis)
+        .clamp(WAIT_MIN, WAIT_MAX)
 }
 
 #[derive(Debug, Serialize)]
@@ -143,7 +156,10 @@ pub async fn browser_agent_wait(
     tauri::async_runtime::spawn_blocking(move || {
         let started = Instant::now();
         let satisfied = wait_for(&app, &id, &what, started + wait_time(timeout_ms));
-        Waited { satisfied, waited_ms: started.elapsed().as_millis() as u64 }
+        Waited {
+            satisfied,
+            waited_ms: started.elapsed().as_millis() as u64,
+        }
     })
     .await
     .map_err(|e| e.to_string())
@@ -198,14 +214,19 @@ pub fn read_console(eval_result: &str) -> Option<ConsoleLog> {
         clip(&mut entry.text, MAX_MESSAGE);
     }
     log.error_count = log.entries.iter().filter(|entry| entry.is_error()).count() as u32;
-    log.warning_count = log.entries.iter().filter(|entry| entry.level == "warn").count() as u32;
+    log.warning_count = log
+        .entries
+        .iter()
+        .filter(|entry| entry.level == "warn")
+        .count() as u32;
     Some(log)
 }
 
 /// Tab `id`'s console since its page loaded.
 pub(crate) fn console_of(app: &AppHandle, id: &str) -> Result<ConsoleLog, String> {
     let answer = ask(app, id, CONSOLE_SCRIPT)?;
-    read_console(&answer).ok_or_else(|| "The page did not give its console; it may still be loading.".to_string())
+    read_console(&answer)
+        .ok_or_else(|| "The page did not give its console; it may still be loading.".to_string())
 }
 
 /// `browser.console`: the console's messages since the page loaded.
@@ -251,7 +272,8 @@ var s=JSON.stringify(v);return s===undefined?\"undefined\":s}}catch(e){{return \
 
 /// What a script gave, from the webview's answer to [`eval_script`], bounded.
 pub fn read_eval(answer: &str) -> String {
-    let mut value: String = serde_json::from_str(answer).unwrap_or_else(|_| "The page did not answer.".to_string());
+    let mut value: String =
+        serde_json::from_str(answer).unwrap_or_else(|_| "The page did not answer.".to_string());
     clip(&mut value, MAX_VALUE);
     value
 }
@@ -272,9 +294,13 @@ pub async fn browser_agent_eval(
     dev_url: Option<String>,
 ) -> Result<Evaluated, String> {
     if script.trim().is_empty() || script.len() > MAX_SCRIPT {
-        return Err(format!("script must be a non-empty string under {MAX_SCRIPT} bytes"));
+        return Err(format!(
+            "script must be a non-empty string under {MAX_SCRIPT} bytes"
+        ));
     }
-    let dev = dev_url.as_deref().and_then(|url| super::normalize_url(url).ok());
+    let dev = dev_url
+        .as_deref()
+        .and_then(|url| super::normalize_url(url).ok());
     tauri::async_runtime::spawn_blocking(move || {
         // In the tab's turn: a script must not run on a page laid out for a picture.
         let _turn = tabs::turns()
@@ -286,7 +312,9 @@ pub async fn browser_agent_eval(
             return Err(NEEDS_APPROVAL.to_string());
         }
         let run = eval_script(&script, &url.origin().ascii_serialization());
-        ask_within(&app, &id, &run, EVAL_ANSWER).map(|answer| Evaluated { value: read_eval(&answer) })
+        ask_within(&app, &id, &run, EVAL_ANSWER).map(|answer| Evaluated {
+            value: read_eval(&answer),
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -341,16 +369,28 @@ mod tests {
     #[test]
     fn the_projects_dev_url_counts_as_local_by_its_origin_only() {
         let dev = url("http://192.168.1.5:5173/");
-        assert!(local_page(&url("http://192.168.1.5:5173/other/page?x=1"), Some(&dev)));
-        assert!(!local_page(&url("http://192.168.1.5:9999/"), Some(&dev)), "another port is another server");
-        assert!(!local_page(&url("https://192.168.1.5:5173/"), Some(&dev)), "another scheme is another origin");
+        assert!(local_page(
+            &url("http://192.168.1.5:5173/other/page?x=1"),
+            Some(&dev)
+        ));
+        assert!(
+            !local_page(&url("http://192.168.1.5:9999/"), Some(&dev)),
+            "another port is another server"
+        );
+        assert!(
+            !local_page(&url("https://192.168.1.5:5173/"), Some(&dev)),
+            "another scheme is another origin"
+        );
         assert!(!local_page(&url("http://192.168.1.6:5173/"), Some(&dev)));
         assert!(!local_page(&url("https://example.com/"), Some(&dev)));
     }
 
     #[test]
     fn what_a_refused_script_says_names_the_owner_and_runs_nothing() {
-        assert!(NEEDS_APPROVAL.contains("owner's approval") && NEEDS_APPROVAL.contains("Nothing was run"));
+        assert!(
+            NEEDS_APPROVAL.contains("owner's approval")
+                && NEEDS_APPROVAL.contains("Nothing was run")
+        );
     }
 
     /// FAILS if the script's own words can end the literal they sit in, or it
@@ -359,20 +399,31 @@ mod tests {
     fn a_script_goes_in_as_a_literal_and_only_for_the_origin_checked() {
         let run = eval_script("1+1\"),alert(1),(\"", "http://localhost:5173");
         assert!(run.contains(r#"(0,eval)("1+1\"),alert(1),(\"")"#), "{run}");
-        assert!(run.contains(r#"location.origin!=="http://localhost:5173""#), "{run}");
+        assert!(
+            run.contains(r#"location.origin!=="http://localhost:5173""#),
+            "{run}"
+        );
         assert!(run.starts_with("(function(){try{") && run.ends_with("})()"));
     }
 
     #[test]
     fn a_value_comes_back_bounded() {
         assert_eq!(read_eval("\"42\""), "42");
-        assert_eq!(read_eval(&serde_json::to_string(&"x".repeat(50_000)).unwrap()).chars().count(), MAX_VALUE + 1);
+        assert_eq!(
+            read_eval(&serde_json::to_string(&"x".repeat(50_000)).unwrap())
+                .chars()
+                .count(),
+            MAX_VALUE + 1
+        );
         assert_eq!(read_eval("not json"), "The page did not answer.");
     }
 
     #[test]
     fn what_to_wait_for_is_one_thing_and_bounded() {
-        let one = |selector: Option<&str>, text: Option<&str>| WaitFor { selector: selector.map(str::to_string), text: text.map(str::to_string) };
+        let one = |selector: Option<&str>, text: Option<&str>| WaitFor {
+            selector: selector.map(str::to_string),
+            text: text.map(str::to_string),
+        };
         assert!(one(Some("#ready"), None).check().is_ok());
         assert!(one(None, Some("Saved")).check().is_ok());
         for bad in [
@@ -386,8 +437,13 @@ mod tests {
             assert!(bad.check().is_err(), "{bad:?}");
         }
         let script = one(Some("#a\"),alert(1),(\""), None).script();
-        assert!(script.contains(r##"d.present("#a\"),alert(1),(\"",null)"##), "{script}");
-        assert!(one(None, Some("Done")).script().contains(r#"d.present(null,"Done")"#));
+        assert!(
+            script.contains(r##"d.present("#a\"),alert(1),(\"",null)"##),
+            "{script}"
+        );
+        assert!(one(None, Some("Done"))
+            .script()
+            .contains(r#"d.present(null,"Done")"#));
     }
 
     #[test]
@@ -405,14 +461,25 @@ mod tests {
     #[test]
     fn polling_stops_when_it_is_answered_or_the_time_is_up() {
         let mut asked = 0;
-        assert!(poll(Instant::now() + Duration::from_secs(5), Duration::from_millis(1), || {
-            asked += 1;
-            asked == 3
-        }));
+        assert!(poll(
+            Instant::now() + Duration::from_secs(5),
+            Duration::from_millis(1),
+            || {
+                asked += 1;
+                asked == 3
+            }
+        ));
         assert_eq!(asked, 3);
         let started = Instant::now();
-        assert!(!poll(started + Duration::from_millis(60), Duration::from_millis(5), || false));
-        assert!(started.elapsed() >= Duration::from_millis(60) && started.elapsed() < Duration::from_secs(2));
+        assert!(!poll(
+            started + Duration::from_millis(60),
+            Duration::from_millis(5),
+            || false
+        ));
+        assert!(
+            started.elapsed() >= Duration::from_millis(60)
+                && started.elapsed() < Duration::from_secs(2)
+        );
         let mut looked = 0;
         assert!(!poll(Instant::now(), Duration::from_millis(5), || {
             looked += 1;
@@ -429,7 +496,9 @@ mod tests {
     /// own claim, or an unknown level passes as an error.
     #[test]
     fn a_console_comes_back_bounded_and_counted_here() {
-        let mut entries: Vec<Value> = (0..80).map(|n| json!({ "level": "error", "text": format!("e{n}") })).collect();
+        let mut entries: Vec<Value> = (0..80)
+            .map(|n| json!({ "level": "error", "text": format!("e{n}") }))
+            .collect();
         entries[0] = json!({ "level": "warn", "text": "w".repeat(500) });
         entries[1] = json!({ "level": "exception", "text": "boom" });
         entries[2] = json!({ "level": "alert(1)", "text": "odd" });
@@ -446,7 +515,10 @@ mod tests {
 
     #[test]
     fn an_exception_is_an_error_and_a_warning_is_not() {
-        let entry = |level: &str| ConsoleEntry { level: level.into(), text: String::new() };
+        let entry = |level: &str| ConsoleEntry {
+            level: level.into(),
+            text: String::new(),
+        };
         assert!(entry("error").is_error() && entry("exception").is_error());
         assert!(!entry("warn").is_error());
     }

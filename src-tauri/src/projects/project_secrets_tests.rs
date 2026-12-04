@@ -16,7 +16,11 @@ struct Folder(std::path::PathBuf);
 
 impl Folder {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("watchman-secrets-{name}-{}-{}", std::process::id(), uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!(
+            "watchman-secrets-{name}-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
         std::fs::create_dir_all(&dir).unwrap();
         Self(dir)
     }
@@ -29,8 +33,18 @@ impl Drop for Folder {
 }
 
 fn git(dir: &std::path::Path, args: &[&str]) {
-    let out = std::process::Command::new("git").arg("-C").arg(dir).args(["-c", "user.name=Test", "-c", "user.email=test@localhost"]).args(args).output().unwrap();
-    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.name=Test", "-c", "user.email=test@localhost"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 /// An imported project with a key hard-coded in a committed config file.
@@ -38,7 +52,11 @@ fn project() -> Folder {
     let folder = Folder::new("project");
     let root = &folder.0;
     std::fs::create_dir_all(root.join("src")).unwrap();
-    std::fs::write(root.join("src/config.js"), format!("const API_KEY = \"{KEY}\";\nmodule.exports = {{ API_KEY }};\n")).unwrap();
+    std::fs::write(
+        root.join("src/config.js"),
+        format!("const API_KEY = \"{KEY}\";\nmodule.exports = {{ API_KEY }};\n"),
+    )
+    .unwrap();
     git(root, &["init", "-q", "-b", "main"]);
     git(root, &["add", "-A"]);
     git(root, &["commit", "-q", "-m", "imported"]);
@@ -49,7 +67,14 @@ fn project() -> Folder {
 /// code, the example file and the ignore file.
 fn everything(root: &std::path::Path, answers: &[String]) -> String {
     let read = |p: &str| std::fs::read_to_string(root.join(p)).unwrap_or_default();
-    [answers.join("\n"), read("src/config.js"), read(".env.example"), read(".gitignore"), read(INDEX_FILE)].join("\n")
+    [
+        answers.join("\n"),
+        read("src/config.js"),
+        read(".env.example"),
+        read(".gitignore"),
+        read(INDEX_FILE),
+    ]
+    .join("\n")
 }
 
 /// THE WHOLE TOOL ON AN IMPORTED PROJECT: `secret.hide` moves the key into the store, the code reads `process.env.API_KEY`,
@@ -62,22 +87,56 @@ fn a_hidden_key_is_gone_from_the_code_and_in_no_answer() {
     let root = &folder.0;
     let store = MemoryStore::default();
     let hidden = hide(&store, root, "src/config.js", 1).expect("the key is hidden");
-    assert_eq!((hidden.name.as_str(), hidden.kind.as_str(), hidden.rotate), ("API_KEY", "api_key", true), "{hidden:?}");
+    assert_eq!(
+        (hidden.name.as_str(), hidden.kind.as_str(), hidden.rotate),
+        ("API_KEY", "api_key", true),
+        "{hidden:?}"
+    );
     let code = std::fs::read_to_string(root.join("src/config.js")).unwrap();
-    assert!(code.starts_with("const API_KEY = process.env.API_KEY;"), "{code}");
-    assert!(std::fs::read_to_string(root.join(".env.example")).unwrap().lines().any(|l| l == "API_KEY="));
+    assert!(
+        code.starts_with("const API_KEY = process.env.API_KEY;"),
+        "{code}"
+    );
+    assert!(std::fs::read_to_string(root.join(".env.example"))
+        .unwrap()
+        .lines()
+        .any(|l| l == "API_KEY="));
     let ignore = std::fs::read_to_string(root.join(".gitignore")).unwrap();
-    assert!(ignore.lines().any(|l| l == ".env") && ignore.lines().any(|l| l == ".env.local"), "{ignore}");
-    assert_eq!(store.get(root, "API_KEY").unwrap().as_deref(), Some(KEY), "the store holds the value");
+    assert!(
+        ignore.lines().any(|l| l == ".env") && ignore.lines().any(|l| l == ".env.local"),
+        "{ignore}"
+    );
+    assert_eq!(
+        store.get(root, "API_KEY").unwrap().as_deref(),
+        Some(KEY),
+        "the store holds the value"
+    );
 
     let listed = list(root);
-    assert_eq!(listed.iter().map(|s| (s.name.as_str(), s.kind.as_str())).collect::<Vec<_>>(), [("API_KEY", "api_key")]);
-    let answers = [serde_json::to_string(&hidden).unwrap(), serde_json::to_string(&listed).unwrap()];
+    assert_eq!(
+        listed
+            .iter()
+            .map(|s| (s.name.as_str(), s.kind.as_str()))
+            .collect::<Vec<_>>(),
+        [("API_KEY", "api_key")]
+    );
+    let answers = [
+        serde_json::to_string(&hidden).unwrap(),
+        serde_json::to_string(&listed).unwrap(),
+    ];
     let all = everything(root, &answers);
-    assert!(!all.contains(KEY) && !all.contains("sk-live"), "the value is where an agent reads: {all}");
+    assert!(
+        !all.contains(KEY) && !all.contains("sk-live"),
+        "the value is where an agent reads: {all}"
+    );
 
     // Hiding again finds nothing to hide on that line, and says so.
-    assert!(hide(&store, root, "src/config.js", 1).unwrap_err().contains("no secret"), "the line holds no value now");
+    assert!(
+        hide(&store, root, "src/config.js", 1)
+            .unwrap_err()
+            .contains("no secret"),
+        "the line holds no value now"
+    );
 }
 
 /// A COMMAND WATCHMAN STARTS IN THE PROJECT GETS THE SECRET IN ITS ENVIRONMENT, by name, and what it prints is redacted for
@@ -101,9 +160,15 @@ fn a_command_in_the_project_gets_the_secret_and_its_output_is_redacted() {
     inject(&store, &mut cmd, root);
     let out = cmd.output().unwrap();
     let printed = String::from_utf8_lossy(&out.stdout).to_string();
-    assert!(printed.contains(KEY), "the command got the secret in its environment: {printed}");
+    assert!(
+        printed.contains(KEY),
+        "the command got the secret in its environment: {printed}"
+    );
     let seen = redact(&store, root, &printed);
-    assert!(!seen.contains(KEY) && seen.contains("[secret:API_KEY]"), "{seen}");
+    assert!(
+        !seen.contains(KEY) && seen.contains("[secret:API_KEY]"),
+        "{seen}"
+    );
 }
 
 /// EACH STACK READS THE ENVIRONMENT ITS OWN WAY, and a file that cannot is refused, never half-rewritten: the line keeps its
@@ -111,21 +176,68 @@ fn a_command_in_the_project_gets_the_secret_and_its_output_is_redacted() {
 #[test]
 fn each_stack_reads_the_environment_its_own_way() {
     let cases = [
-        ("app.ts", "export const apiKey = 'abc123def456';", "export const apiKey = process.env.API_KEY;", "API_KEY"),
-        ("client.ts", "const apiKey: string = \"abc123def456\";", "const apiKey: string = process.env.API_KEY;", "API_KEY"),
-        ("settings.py", "DB_PASSWORD = \"hunter2hunter2\"", "DB_PASSWORD = os.environ[\"DB_PASSWORD\"]", "DB_PASSWORD"),
-        ("config.rb", "API_TOKEN = 'tok_123456789'", "API_TOKEN = ENV[\"API_TOKEN\"]", "API_TOKEN"),
-        ("index.php", "$client_secret = \"cs_live_abcdef\";", "$client_secret = getenv('CLIENT_SECRET');", "CLIENT_SECRET"),
-        ("deploy.sh", "export DEPLOY_TOKEN=abc123def456", "export DEPLOY_TOKEN=\"${DEPLOY_TOKEN}\"", "DEPLOY_TOKEN"),
+        (
+            "app.ts",
+            "export const apiKey = 'abc123def456';",
+            "export const apiKey = process.env.API_KEY;",
+            "API_KEY",
+        ),
+        (
+            "client.ts",
+            "const apiKey: string = \"abc123def456\";",
+            "const apiKey: string = process.env.API_KEY;",
+            "API_KEY",
+        ),
+        (
+            "settings.py",
+            "DB_PASSWORD = \"hunter2hunter2\"",
+            "DB_PASSWORD = os.environ[\"DB_PASSWORD\"]",
+            "DB_PASSWORD",
+        ),
+        (
+            "config.rb",
+            "API_TOKEN = 'tok_123456789'",
+            "API_TOKEN = ENV[\"API_TOKEN\"]",
+            "API_TOKEN",
+        ),
+        (
+            "index.php",
+            "$client_secret = \"cs_live_abcdef\";",
+            "$client_secret = getenv('CLIENT_SECRET');",
+            "CLIENT_SECRET",
+        ),
+        (
+            "deploy.sh",
+            "export DEPLOY_TOKEN=abc123def456",
+            "export DEPLOY_TOKEN=\"${DEPLOY_TOKEN}\"",
+            "DEPLOY_TOKEN",
+        ),
     ];
     for (file, line, want, name) in cases {
         let got = rewrite(file, line).unwrap_or_else(|e| panic!("{file}: {e}"));
-        assert_eq!((got.line.as_str(), got.name.as_str()), (want, name), "{file}");
-        assert!(!got.line.contains(&got.value), "{file}: the value is left in the line");
+        assert_eq!(
+            (got.line.as_str(), got.name.as_str()),
+            (want, name),
+            "{file}"
+        );
+        assert!(
+            !got.line.contains(&got.value),
+            "{file}: the value is left in the line"
+        );
     }
-    assert!(rewrite("settings.yaml", "api_key: abc123def456").is_err(), "a file that cannot read the environment is refused");
-    assert!(rewrite("app.js", "const token = 'abc';").is_err(), "a value too short to be a secret is not one");
-    assert_eq!(rewrite(".env", "DB_PASSWORD=hunter2hunter2").unwrap().line, "", "an env file's line is moved out whole");
+    assert!(
+        rewrite("settings.yaml", "api_key: abc123def456").is_err(),
+        "a file that cannot read the environment is refused"
+    );
+    assert!(
+        rewrite("app.js", "const token = 'abc';").is_err(),
+        "a value too short to be a secret is not one"
+    );
+    assert_eq!(
+        rewrite(".env", "DB_PASSWORD=hunter2hunter2").unwrap().line,
+        "",
+        "an env file's line is moved out whole"
+    );
     assert_eq!(secret_name("apiKey"), "API_KEY");
     assert_eq!(secret_name("client_secret"), "CLIENT_SECRET");
 }
@@ -141,27 +253,68 @@ fn the_baseline_hides_every_found_line_and_leaves_what_it_cannot() {
     std::fs::write(root.join("settings.py"), "DEBUG = True\nDB_PASSWORD = \"hunter2hunter2\"\nNAME = \"shop\"\nAPI_TOKEN = 'tok_123456789'\n").unwrap();
     std::fs::write(root.join("app.yaml"), "api_key: abc123def456\n").unwrap();
     git(root, &["init", "-q", "-b", "main"]);
-    let found = [("settings.py", 2), ("settings.py", 4), ("app.yaml", 1)].map(|(file, line)| FoundLine { file: file.into(), line, name: None, left: None });
+    let found =
+        [("settings.py", 2), ("settings.py", 4), ("app.yaml", 1)].map(|(file, line)| FoundLine {
+            file: file.into(),
+            line,
+            name: None,
+            left: None,
+        });
     let store = MemoryStore::default();
     let done = hide_found(&store, root, &found);
-    let named: Vec<(&str, usize, Option<&str>)> = done.iter().map(|f| (f.file.as_str(), f.line, f.name.as_deref())).collect();
-    assert_eq!(named, [("app.yaml", 1, None), ("settings.py", 4, Some("API_TOKEN")), ("settings.py", 2, Some("DB_PASSWORD"))]);
-    assert!(done[0].left.as_deref().is_some_and(|why| why.contains("cannot read the environment")), "{done:?}");
+    let named: Vec<(&str, usize, Option<&str>)> = done
+        .iter()
+        .map(|f| (f.file.as_str(), f.line, f.name.as_deref()))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            ("app.yaml", 1, None),
+            ("settings.py", 4, Some("API_TOKEN")),
+            ("settings.py", 2, Some("DB_PASSWORD"))
+        ]
+    );
+    assert!(
+        done[0]
+            .left
+            .as_deref()
+            .is_some_and(|why| why.contains("cannot read the environment")),
+        "{done:?}"
+    );
     let py = std::fs::read_to_string(root.join("settings.py")).unwrap();
     assert_eq!(py, "import os\nDEBUG = True\nDB_PASSWORD = os.environ[\"DB_PASSWORD\"]\nNAME = \"shop\"\nAPI_TOKEN = os.environ[\"API_TOKEN\"]\n");
-    assert_eq!(std::fs::read_to_string(root.join("app.yaml")).unwrap(), "api_key: abc123def456\n", "a left line is unchanged");
-    assert_eq!(store.get(root, "API_TOKEN").unwrap().as_deref(), Some("tok_123456789"));
-    assert_eq!(store.get(root, "DB_PASSWORD").unwrap().as_deref(), Some("hunter2hunter2"));
+    assert_eq!(
+        std::fs::read_to_string(root.join("app.yaml")).unwrap(),
+        "api_key: abc123def456\n",
+        "a left line is unchanged"
+    );
+    assert_eq!(
+        store.get(root, "API_TOKEN").unwrap().as_deref(),
+        Some("tok_123456789")
+    );
+    assert_eq!(
+        store.get(root, "DB_PASSWORD").unwrap().as_deref(),
+        Some("hunter2hunter2")
+    );
 }
 
 /// REDACTION KNOWS EXACTLY THE STORED VALUES: each is replaced by its name wherever it appears; text without one is left as
 /// it is. Fails if a value survives or other text is changed.
 #[test]
 fn redaction_replaces_each_stored_value_by_its_name() {
-    let values = vec![("API_KEY".to_string(), KEY.to_string()), ("DB_PASSWORD".to_string(), "hunter2hunter2".to_string())];
+    let values = vec![
+        ("API_KEY".to_string(), KEY.to_string()),
+        ("DB_PASSWORD".to_string(), "hunter2hunter2".to_string()),
+    ];
     let text = format!("connecting with {KEY} and hunter2hunter2, twice: {KEY}");
-    assert_eq!(redact_values(&text, &values), "connecting with [secret:API_KEY] and [secret:DB_PASSWORD], twice: [secret:API_KEY]");
-    assert_eq!(redact_values("nothing secret here", &values), "nothing secret here");
+    assert_eq!(
+        redact_values(&text, &values),
+        "connecting with [secret:API_KEY] and [secret:DB_PASSWORD], twice: [secret:API_KEY]"
+    );
+    assert_eq!(
+        redact_values("nothing secret here", &values),
+        "nothing secret here"
+    );
 }
 
 /// AN ENCODED VALUE IS REDACTED TOO: a command that prints a secret as base64 (alone, or inside a longer encoding such as an
@@ -175,16 +328,30 @@ fn an_encoded_value_is_redacted_too() {
     let values = vec![("DB_PASSWORD".to_string(), value.to_string())];
     let hex: String = value.bytes().map(|b| format!("{b:02x}")).collect();
     // Each printed text, and how many of its characters are a prefix's own (not the value's).
-    let mut printed = vec![(STANDARD.encode(value), 0), (URL_SAFE_NO_PAD.encode(value), 0), (hex.clone(), 0), (hex.to_ascii_uppercase(), 0), ("p%40ss%2Fw0rd%2Bkey%3F%3Dxyz".to_string(), 0)];
+    let mut printed = vec![
+        (STANDARD.encode(value), 0),
+        (URL_SAFE_NO_PAD.encode(value), 0),
+        (hex.clone(), 0),
+        (hex.to_ascii_uppercase(), 0),
+        ("p%40ss%2Fw0rd%2Bkey%3F%3Dxyz".to_string(), 0),
+    ];
     for prefix in ["u", "us", "user:"] {
-        printed.push((STANDARD.encode(format!("{prefix}{value}")), (prefix.len() * 8).div_ceil(6)));
+        printed.push((
+            STANDARD.encode(format!("{prefix}{value}")),
+            (prefix.len() * 8).div_ceil(6),
+        ));
     }
     for (text, own) in printed {
         let seen = redact_values(&format!("Authorization: Basic {text}"), &values);
         assert!(seen.contains("[secret:DB_PASSWORD]"), "{text} -> {seen}");
-        let left = seen.trim_start_matches("Authorization: Basic ").replace("[secret:DB_PASSWORD]", "");
+        let left = seen
+            .trim_start_matches("Authorization: Basic ")
+            .replace("[secret:DB_PASSWORD]", "");
         // At most the character mixing the prefix's bits with the value's at each end, beyond the prefix's own.
-        assert!(left.trim_end_matches('=').len() <= own + 2, "more than the edges of {text} survives: {seen}");
+        assert!(
+            left.trim_end_matches('=').len() <= own + 2,
+            "more than the edges of {text} survives: {seen}"
+        );
     }
 }
 
@@ -194,9 +361,16 @@ fn an_encoded_value_is_redacted_too() {
 /// injects a project's secrets again.
 #[test]
 fn an_agent_cli_gets_no_project_secret() {
-    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/harness/env.rs")).unwrap();
-    let start = source.find("pub(crate) fn prepare_child(").expect("prepare_child is in harness/env.rs");
+    let source =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/harness/env.rs"))
+            .unwrap();
+    let start = source
+        .find("pub(crate) fn prepare_child(")
+        .expect("prepare_child is in harness/env.rs");
     // Its body ends at the first closing brace in the first column (a checkout may end lines with CR LF).
     let body = &source[start..start + source[start..].find("\n}").expect("its body ends")];
-    assert!(!body.contains("project_secrets::inject"), "prepare_child injects the project's secrets into an agent CLI:\n{body}");
+    assert!(
+        !body.contains("project_secrets::inject"),
+        "prepare_child injects the project's secrets into an agent CLI:\n{body}"
+    );
 }

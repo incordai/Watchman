@@ -231,7 +231,11 @@ fn parse_naive_iso_datetime(raw: &str) -> Option<i64> {
         return None;
     }
     let time = Time::from_hms(hour, minute, second).ok()?;
-    Some(PrimitiveDateTime::new(date, time).assume_utc().unix_timestamp())
+    Some(
+        PrimitiveDateTime::new(date, time)
+            .assume_utc()
+            .unix_timestamp(),
+    )
 }
 
 /// Parses an ISO-8601 date (`YYYY-MM-DD`) or timestamp (RFC 3339 or naive UTC) into Unix seconds.
@@ -273,7 +277,9 @@ pub(crate) fn resolve_window(
     days: Option<u32>,
     now_unix: i64,
 ) -> Result<CalendarWindow, String> {
-    let clamped_days = days.unwrap_or(DEFAULT_WINDOW_DAYS).clamp(1, MAX_WINDOW_DAYS);
+    let clamped_days = days
+        .unwrap_or(DEFAULT_WINDOW_DAYS)
+        .clamp(1, MAX_WINDOW_DAYS);
     let start_unix = match date.map(str::trim).filter(|s| !s.is_empty()) {
         Some(raw) => parse_iso_timestamp(raw)?,
         None => {
@@ -334,7 +340,9 @@ pub(crate) fn validate_create_event(
     if let Some(ref v) = location {
         validate_no_nul("location", v)?;
     }
-    let notes = notes.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let notes = notes
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     if let Some(ref v) = notes {
         validate_no_nul("notes", v)?;
     }
@@ -355,7 +363,10 @@ pub(crate) fn validate_create_event(
 #[cfg(target_os = "macos")]
 pub(crate) fn build_list_env(window: &CalendarWindow) -> Vec<(String, String)> {
     vec![
-        ("WATCHMAN_CAL_START_ISO".to_string(), window.start_iso.clone()),
+        (
+            "WATCHMAN_CAL_START_ISO".to_string(),
+            window.start_iso.clone(),
+        ),
         ("WATCHMAN_CAL_END_ISO".to_string(), window.end_iso.clone()),
         (
             "WATCHMAN_CAL_START_UNIX".to_string(),
@@ -694,7 +705,10 @@ mod tests {
     fn parses_iso_dates_and_timestamps() {
         // YYYY-MM-DD -> UTC midnight
         let midnight = parse_iso_timestamp("2026-12-01").expect("date parses");
-        assert_eq!(format_unix_iso_utc(midnight).unwrap(), "2026-12-01T00:00:00Z");
+        assert_eq!(
+            format_unix_iso_utc(midnight).unwrap(),
+            "2026-12-01T00:00:00Z"
+        );
 
         // RFC 3339 with Z
         let utc = parse_iso_timestamp("2026-12-01T15:30:00Z").expect("rfc3339 Z parses");
@@ -709,8 +723,18 @@ mod tests {
         assert_eq!(naive, utc);
 
         // Invalid inputs rejected cleanly
-        for bad in ["", "   ", "2026-13-01", "2026-02-30", "not-a-date", "2026/12/01"] {
-            assert!(parse_iso_timestamp(bad).is_err(), "expected error for {bad:?}");
+        for bad in [
+            "",
+            "   ",
+            "2026-13-01",
+            "2026-02-30",
+            "not-a-date",
+            "2026/12/01",
+        ] {
+            assert!(
+                parse_iso_timestamp(bad).is_err(),
+                "expected error for {bad:?}"
+            );
         }
     }
 

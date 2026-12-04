@@ -106,7 +106,10 @@ pub struct CaptchaChallenge {
 
 impl CaptchaChallenge {
     pub fn format_refusal(&self) -> String {
-        format!("{}: {} Next step: {}", self.code, self.guide, self.next_step)
+        format!(
+            "{}: {} Next step: {}",
+            self.code, self.guide, self.next_step
+        )
     }
 }
 
@@ -244,7 +247,10 @@ pub struct SiteRuleRefusal {
 
 impl SiteRuleRefusal {
     pub fn format_refusal(&self) -> String {
-        format!("{}: {} Next step: {}", self.code, self.message, self.next_step)
+        format!(
+            "{}: {} Next step: {}",
+            self.code, self.message, self.next_step
+        )
     }
 }
 
@@ -402,12 +408,7 @@ fn label_looks_like_submit(raw: &str) -> bool {
         return true;
     }
     const PREFIX_SUBMITS: [&str; 6] = [
-        "send ",
-        "post ",
-        "publish ",
-        "submit ",
-        "reply ",
-        "comment ",
+        "send ", "post ", "publish ", "submit ", "reply ", "comment ",
     ];
     PREFIX_SUBMITS.iter().any(|p| text.starts_with(p))
 }

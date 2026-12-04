@@ -43,10 +43,12 @@ describe("the one orchestrator, the engine's", () => {
     await router.cancelTask("lead-worker", "t");
     expect(e.cancelTask).toHaveBeenCalledWith("lead-worker", "t");
     await router.start("lead", 2);
-    expect(e.resume).toHaveBeenCalledWith("lead", 2);
+    expect(e.resume).toHaveBeenCalledWith("lead", 2, undefined);
+    await router.resume("lead", 2, { allowCurrentTurn: true });
+    expect(e.resume).toHaveBeenCalledWith("lead", 2, { allowCurrentTurn: true });
   });
 
-  it("starts only a card the engine planned, and says why otherwise", async () => {
+  it("starts only a card the engine planned, and delegates resume validation to the engine", async () => {
     const e = engine([]);
     const router = new OrchestratorRouter(e as unknown as EngineOrchestrator);
     const card = { status: "ready" } as OrchestrationProposal;
@@ -54,7 +56,9 @@ describe("the one orchestrator, the engine's", () => {
     const planned = { ...card, engine: { proposalId: "p1", project: "/repo" } };
     await router.startApproved("lead", planned);
     expect(e.startApproved).toHaveBeenCalledWith("lead", planned);
-    await expect(router.start("nobody", 2)).rejects.toThrow("no orchestration run to resume");
+    e.resume.mockRejectedValueOnce(new Error("This orchestration isn't run by the memory engine"));
+    await expect(router.start("nobody", 2)).rejects.toThrow("isn't run by the memory engine");
+    expect(e.resume).toHaveBeenCalledWith("nobody", 2, undefined);
   });
 
   it("shows the engine's runs, and tells a listener when they change", () => {

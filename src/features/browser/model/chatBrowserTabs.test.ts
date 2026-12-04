@@ -101,14 +101,16 @@ describe("the Chat page's browser tabs", () => {
     expect(opensInChat(false, "agent", true)).toBe(false);
   });
 
-  it("is wired in App.tsx: the route, the Chat tabs beside the chat, and a log line for where each opening went", () => {
-    const app = readFileSync(new URL("../../../app/App.tsx", import.meta.url), "utf8");
-    expect(app).toContain("opensInChat(chatViewOpenRef.current, request ? openingOrigin(request) : null, Boolean(request))");
-    expect(app).toContain("openInChat(chatBrowserRef.current, url,");
-    expect(app).toContain("in=chat ${opening.how}");
-    expect(app).toContain("in=project new");
-    expect(app).toContain("<ChatBrowserPanel");
-    expect(app).toContain("visible={chatViewOpen}");
+  it("is wired in workspace browser hooks and surfaces: the route, the Chat tabs beside the chat, and a log line for where each opening went", () => {
+    const hook = readFileSync(new URL("../../../app/workspace/useWorkspaceBrowserAndCapture.ts", import.meta.url), "utf8");
+    const surfaces = readFileSync(new URL("../../../app/workspace/WorkspacePageSurfaces.tsx", import.meta.url), "utf8");
+    expect(hook).toContain("opensInChat(chatViewOpen, request ? openingOrigin(request) : null, Boolean(request))");
+    expect(hook).toContain("shouldOpenInChatBrowser(place, core.chatViewOpenRef.current, request)");
+    expect(hook).toContain("openInChat(core.chatBrowserRef.current, url,");
+    expect(hook).toContain("in=chat ${opening.how}");
+    expect(hook).toContain("in=project new");
+    expect(surfaces).toContain("<ChatBrowserPanel");
+    expect(surfaces).toContain("visible={core.chatViewOpen}");
     const link = readFileSync(new URL("./openLink.ts", import.meta.url), "utf8");
     expect(link).toContain('askForBrowserTab(link, "link")');
   });

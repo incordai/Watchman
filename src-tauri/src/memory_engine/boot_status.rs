@@ -40,7 +40,12 @@ pub(crate) fn read_boot(path: &Path, now: SystemTime) -> Option<serde_json::Valu
 /// recently (`src/app/engineGate.ts` askEngineBoot).
 #[tauri::command]
 pub fn memory_engine_boot() -> Option<serde_json::Value> {
-    read_boot(&crate::memory_engine::settings().log_file.with_file_name(BOOT_FILE), SystemTime::now())
+    read_boot(
+        &crate::memory_engine::settings()
+            .log_file
+            .with_file_name(BOOT_FILE),
+        SystemTime::now(),
+    )
 }
 
 #[cfg(test)]
@@ -85,7 +90,9 @@ mod tests {
 
     #[test]
     fn no_file_and_a_damaged_file_say_nothing() {
-        let missing = std::env::temp_dir().join("watchman-boot-status-none").join(BOOT_FILE);
+        let missing = std::env::temp_dir()
+            .join("watchman-boot-status-none")
+            .join(BOOT_FILE);
         assert!(read_boot(&missing, at(1)).is_none());
         let (_broken, broken) = file("broken", "{not json");
         assert!(read_boot(&broken, at(1)).is_none());

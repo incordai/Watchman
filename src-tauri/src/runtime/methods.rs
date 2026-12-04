@@ -380,7 +380,10 @@ mod tests {
     #[test]
     fn the_automation_methods_are_gone() {
         let host = TestHost::new();
-        assert_eq!(call(&host, "sessions.listLinked", json!({})).unwrap(), json!([]));
+        assert_eq!(
+            call(&host, "sessions.listLinked", json!({})).unwrap(),
+            json!([])
+        );
         for gone in [
             "automations.list",
             "automations.runs",
@@ -389,8 +392,14 @@ mod tests {
             "automations.runNow",
             "automations.updateRun",
         ] {
-            assert!(call(&host, gone, json!({})).is_err(), "{gone} is still served");
-            assert!(all().iter().all(|m| m.name != gone), "{gone} is still listed");
+            assert!(
+                call(&host, gone, json!({})).is_err(),
+                "{gone} is still served"
+            );
+            assert!(
+                all().iter().all(|m| m.name != gone),
+                "{gone} is still listed"
+            );
         }
     }
 

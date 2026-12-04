@@ -44,10 +44,21 @@ fn in_session() -> LineState {
     }
 }
 
-fn sent_http(method: &str, url: &str, body: Option<Value>, marks: &[PromptPart]) -> Vec<EventDraft> {
+fn sent_http(
+    method: &str,
+    url: &str,
+    body: Option<Value>,
+    marks: &[PromptPart],
+) -> Vec<EventDraft> {
     let body = body.map(|body| body.to_string());
     let raw = http_line(method, url, body.as_deref());
-    classify_with(Direction::Out, &raw, 6_000, marks, &mut LineState::default())
+    classify_with(
+        Direction::Out,
+        &raw,
+        6_000,
+        marks,
+        &mut LineState::default(),
+    )
 }
 
 /// A 1.x turn: the owner's message and its echoed text, the reply as deltas and then whole parts,
@@ -68,7 +79,11 @@ fn a_turn_of_the_first_generation_is_classified() {
         &mut state,
         json!({ "type": "message.part.updated", "properties": { "part": { "id": "prt_u", "messageID": "msg_u", "sessionID": SESSION, "type": "text", "text": "fix it" } } }),
     );
-    assert_eq!(echo.kind, kind::REPLAY, "the owner's words coming back are not a reply");
+    assert_eq!(
+        echo.kind,
+        kind::REPLAY,
+        "the owner's words coming back are not a reply"
+    );
 
     one(
         &mut state,
@@ -90,8 +105,15 @@ fn a_turn_of_the_first_generation_is_classified() {
         json!({ "type": "message.part.updated", "properties": { "part": { "id": "prt_t", "messageID": "msg_a", "sessionID": SESSION, "type": "text", "text": "Done.", "time": { "start": 1_700_000_001_000i64, "end": 1_700_000_002_000i64 } } } }),
     );
     assert_eq!(whole.kind, kind::ASSISTANT_TEXT);
-    assert_eq!(whole.message_id.as_deref(), Some("prt_t"), "the delta and the whole part share an id");
-    assert_eq!((whole.at_ms, whole.at_source), (1_700_000_002_000, "stream"));
+    assert_eq!(
+        whole.message_id.as_deref(),
+        Some("prt_t"),
+        "the delta and the whole part share an id"
+    );
+    assert_eq!(
+        (whole.at_ms, whole.at_source),
+        (1_700_000_002_000, "stream")
+    );
 
     let thought_part = one(
         &mut state,
@@ -112,9 +134,11 @@ fn a_turn_of_the_first_generation_is_classified() {
     assert_eq!(call.tool_use_id.as_deref(), Some("call_1"));
 
     let big = "q".repeat(200_000);
-    let raw = line(json!({ "type": "message.part.updated", "properties": { "part": {
+    let raw = line(
+        json!({ "type": "message.part.updated", "properties": { "part": {
         "id": "prt_c", "messageID": "msg_a", "sessionID": SESSION, "type": "tool", "callID": "call_1", "tool": "bash",
-        "state": { "status": "completed", "input": { "command": "ls" }, "output": big } } } }));
+        "state": { "status": "completed", "input": { "command": "ls" }, "output": big } } } }),
+    );
     let result = classify_with(Direction::In, &raw, 5_000, &[], &mut state).remove(0);
     assert_eq!(result.kind, kind::TOOL_RESULT);
     assert_eq!(result.tool_use_id.as_deref(), Some("call_1"));
@@ -132,7 +156,12 @@ fn a_turn_of_the_first_generation_is_classified() {
     assert_eq!(finished.model.as_deref(), Some("test-model"));
     assert_eq!(finished.message_id.as_deref(), Some("msg_a"));
     assert_eq!(
-        (finished.usage.input, finished.usage.output, finished.usage.cache_read, finished.usage.cache_creation),
+        (
+            finished.usage.input,
+            finished.usage.output,
+            finished.usage.cache_read,
+            finished.usage.cache_creation
+        ),
         (Some(120), Some(30), Some(80), Some(10))
     );
     assert_eq!(finished.at_ms, 1_700_000_003_000);
@@ -142,7 +171,10 @@ fn a_turn_of_the_first_generation_is_classified() {
         json!({ "type": "message.updated", "properties": { "info": { "id": "msg_b", "sessionID": SESSION, "role": "assistant", "error": { "name": "ApiError" } } } }),
     );
     assert_eq!(errored.kind, kind::ERROR);
-    let failed = one(&mut state, json!({ "type": "session.error", "properties": { "sessionID": SESSION, "error": { "message": "x" } } }));
+    let failed = one(
+        &mut state,
+        json!({ "type": "session.error", "properties": { "sessionID": SESSION, "error": { "message": "x" } } }),
+    );
     assert_eq!(failed.kind, kind::ERROR);
 }
 
@@ -171,27 +203,46 @@ fn a_turn_of_the_second_generation_is_classified() {
         json!({ "type": "session.reasoning.delta", "data": { "sessionID": SESSION, "assistantMessageID": "am_1", "ordinal": 1, "delta": "x" } }),
     );
     assert_eq!(thought.kind, kind::REASONING_DELTA);
-    assert_eq!(thought.event_uid, None, "an id too short to be an event's is not used");
+    assert_eq!(
+        thought.event_uid, None,
+        "an id too short to be an event's is not used"
+    );
 
     let called = one(
         &mut state,
         json!({ "type": "session.tool.called", "data": { "sessionID": SESSION, "assistantMessageID": "am_1", "id": "tool_1", "name": "bash", "input": { "command": "ls" } } }),
     );
-    assert_eq!((called.kind, called.tool_use_id.as_deref()), (kind::TOOL_CALL, Some("tool_1")));
+    assert_eq!(
+        (called.kind, called.tool_use_id.as_deref()),
+        (kind::TOOL_CALL, Some("tool_1"))
+    );
     let success = one(
         &mut state,
         json!({ "type": "session.tool.success", "data": { "sessionID": SESSION, "id": "tool_1", "content": [{ "type": "text", "text": "a.txt" }] } }),
     );
-    assert_eq!((success.kind, success.tool_use_id.as_deref()), (kind::TOOL_RESULT, Some("tool_1")));
+    assert_eq!(
+        (success.kind, success.tool_use_id.as_deref()),
+        (kind::TOOL_RESULT, Some("tool_1"))
+    );
 
     let step_end = one(
         &mut state,
         json!({ "type": "session.step.ended", "data": { "sessionID": SESSION, "assistantMessageID": "am_1", "tokens": { "input": 50, "output": 9, "cache": { "read": 20, "write": 0 } } } }),
     );
     assert_eq!(step_end.kind, kind::USAGE);
-    assert_eq!((step_end.usage.input, step_end.usage.output, step_end.usage.cache_read), (Some(50), Some(9), Some(20)));
+    assert_eq!(
+        (
+            step_end.usage.input,
+            step_end.usage.output,
+            step_end.usage.cache_read
+        ),
+        (Some(50), Some(9), Some(20))
+    );
 
-    let interrupted = one(&mut state, json!({ "type": "session.execution.interrupted", "data": { "sessionID": SESSION } }));
+    let interrupted = one(
+        &mut state,
+        json!({ "type": "session.execution.interrupted", "data": { "sessionID": SESSION } }),
+    );
     assert_eq!(interrupted.kind, kind::INTERRUPT);
 }
 
@@ -207,9 +258,20 @@ fn only_this_chats_sessions_are_kept() {
         &mut state,
         json!({ "type": "message.part.updated", "properties": { "part": { "id": "p", "messageID": "m", "sessionID": STRANGER, "type": "text", "text": "private" } } }),
     );
-    assert!(other.is_empty(), "another session's event is not this chat's");
-    assert!(received(&mut state, json!({ "type": "server.heartbeat", "properties": {} })).is_empty());
-    assert!(received(&mut state, json!({ "type": "file.watcher.updated", "properties": { "file": "a.txt" } })).is_empty());
+    assert!(
+        other.is_empty(),
+        "another session's event is not this chat's"
+    );
+    assert!(received(
+        &mut state,
+        json!({ "type": "server.heartbeat", "properties": {} })
+    )
+    .is_empty());
+    assert!(received(
+        &mut state,
+        json!({ "type": "file.watcher.updated", "properties": { "file": "a.txt" } })
+    )
+    .is_empty());
 
     let unrelated = received(
         &mut state,
@@ -264,16 +326,33 @@ fn what_watchman_asks_the_server_is_classified_by_its_marks() {
     assert_eq!(parsed["http"]["path"], "/session/ses_1/prompt_async");
     assert_eq!(parsed["http"]["body"]["parts"][0]["text"], "fix it");
     assert!(!raw.contains("secret") && !raw.contains("Authorization"));
-    assert!(http_line("GET", "http://localhost/x", None).contains("null"), "a request without a body says so");
+    assert!(
+        http_line("GET", "http://localhost/x", None).contains("null"),
+        "a request without a body says so"
+    );
 
     let url = "http://127.0.0.1:4096/session/ses_1/prompt_async";
     let body = Some(json!({ "parts": [{ "type": "text", "text": "fix it" }] }));
     let owner = sent_http("POST", url, body.clone(), &[mark("owner", None)]);
-    assert_eq!((owner[0].kind, owner[0].origin.as_deref()), (kind::USER_PROMPT, Some("owner")));
+    assert_eq!(
+        (owner[0].kind, owner[0].origin.as_deref()),
+        (kind::USER_PROMPT, Some("owner"))
+    );
     let unmarked = sent_http("POST", url, body.clone(), &[]);
-    assert_eq!((unmarked[0].kind, unmarked[0].origin.as_deref()), (kind::AUTOMATED_PROMPT, Some("automated:unmarked")));
-    let proxy = sent_http("POST", "http://127.0.0.1:4096/api/session/ses_1/prompt", body, &[mark("proxy", None)]);
-    assert_eq!((proxy[0].kind, proxy[0].origin.as_deref()), (kind::USER_PROMPT, Some("proxy")));
+    assert_eq!(
+        (unmarked[0].kind, unmarked[0].origin.as_deref()),
+        (kind::AUTOMATED_PROMPT, Some("automated:unmarked"))
+    );
+    let proxy = sent_http(
+        "POST",
+        "http://127.0.0.1:4096/api/session/ses_1/prompt",
+        body,
+        &[mark("proxy", None)],
+    );
+    assert_eq!(
+        (proxy[0].kind, proxy[0].origin.as_deref()),
+        (kind::USER_PROMPT, Some("proxy"))
+    );
 
     let compact = sent_http(
         "POST",
@@ -286,7 +365,12 @@ fn what_watchman_asks_the_server_is_classified_by_its_marks() {
         (kind::AUTOMATED_PROMPT, Some("automated:compaction"))
     );
 
-    let abort = sent_http("POST", "http://127.0.0.1:4096/session/ses_1/abort", Some(json!({})), &[]);
+    let abort = sent_http(
+        "POST",
+        "http://127.0.0.1:4096/session/ses_1/abort",
+        Some(json!({})),
+        &[],
+    );
     assert_eq!(abort[0].kind, kind::INTERRUPT);
 
     for who in ["owner", "proxy"] {
@@ -296,8 +380,19 @@ fn what_watchman_asks_the_server_is_classified_by_its_marks() {
             Some(json!({ "reply": "once" })),
             &[mark(who, None)],
         );
-        assert_eq!((answer[0].kind, answer[0].origin.as_deref()), (kind::SYSTEM, Some(who)));
+        assert_eq!(
+            (answer[0].kind, answer[0].origin.as_deref()),
+            (kind::SYSTEM, Some(who))
+        );
     }
-    let nobody = sent_http("POST", "http://127.0.0.1:4096/permission/per_1/reply", Some(json!({ "reply": "once" })), &[]);
-    assert_eq!(nobody[0].origin, None, "an answer nobody named has no origin");
+    let nobody = sent_http(
+        "POST",
+        "http://127.0.0.1:4096/permission/per_1/reply",
+        Some(json!({ "reply": "once" })),
+        &[],
+    );
+    assert_eq!(
+        nobody[0].origin, None,
+        "an answer nobody named has no origin"
+    );
 }

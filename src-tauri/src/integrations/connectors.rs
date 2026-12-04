@@ -268,14 +268,26 @@ pub(crate) fn agent_mail(app: &AppHandle) -> Result<(String, Vec<Record>), Strin
     let path = store_path(app)?;
     let _guard = FILE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let store = read_store(&path)?;
-    let saved: Vec<Record> = store.connectors.into_iter().filter(|c| c.kind == AGENT_MAIL).collect();
-    let chosen = if saved.iter().any(|c| c.id == store.agent_mail) { store.agent_mail } else { String::new() };
+    let saved: Vec<Record> = store
+        .connectors
+        .into_iter()
+        .filter(|c| c.kind == AGENT_MAIL)
+        .collect();
+    let chosen = if saved.iter().any(|c| c.id == store.agent_mail) {
+        store.agent_mail
+    } else {
+        String::new()
+    };
     Ok((chosen, saved))
 }
 
 /// Replaces an `agent_mail` connector's public settings (its addresses and who may use them), checked as on creation. Its
 /// secrets are not touched.
-pub(crate) fn set_agent_mail_config(app: &AppHandle, id: &str, config: Map<String, Value>) -> Result<(), String> {
+pub(crate) fn set_agent_mail_config(
+    app: &AppHandle,
+    id: &str,
+    config: Map<String, Value>,
+) -> Result<(), String> {
     clean_id(id)?;
     with_store(app, |store| {
         let record = store
@@ -283,8 +295,14 @@ pub(crate) fn set_agent_mail_config(app: &AppHandle, id: &str, config: Map<Strin
             .iter_mut()
             .find(|c| c.id == id && c.kind == AGENT_MAIL)
             .ok_or_else(|| "That mail service no longer exists.".to_string())?;
-        if let Some(field) = config.keys().find(|k| SECRET_WORDS.iter().any(|w| k.to_ascii_lowercase().contains(w))) {
-            return Err(format!("\"{field}\" is a secret and is kept apart from the settings."));
+        if let Some(field) = config.keys().find(|k| {
+            SECRET_WORDS
+                .iter()
+                .any(|w| k.to_ascii_lowercase().contains(w))
+        }) {
+            return Err(format!(
+                "\"{field}\" is a secret and is kept apart from the settings."
+            ));
         }
         crate::agent_email::check_settings(&record.auth, &config)?;
         record.config = config;
@@ -298,7 +316,12 @@ pub(crate) fn choose_agent_mail(app: &AppHandle, id: &str) -> Result<(), String>
         clean_id(id)?;
     }
     with_store(app, |store| {
-        if !id.is_empty() && !store.connectors.iter().any(|c| c.id == id && c.kind == AGENT_MAIL) {
+        if !id.is_empty()
+            && !store
+                .connectors
+                .iter()
+                .any(|c| c.id == id && c.kind == AGENT_MAIL)
+        {
             return Err("That mail service no longer exists.".into());
         }
         store.agent_mail = id.to_string();
@@ -438,7 +461,8 @@ pub async fn connector_remove(app: AppHandle, id: String) -> Result<(), String> 
     if let Some(record) = removed {
         forget_secrets(&record.id, &record.kind, &record.auth);
         if record.auth == "login-window" && !record.profile.is_empty() {
-            crate::social_login::social_login_forget(app.clone(), record.kind, record.profile).await?;
+            crate::social_login::social_login_forget(app.clone(), record.kind, record.profile)
+                .await?;
         }
         crate::inagent_service::restart(&app);
     }
@@ -540,12 +564,12 @@ pub async fn connector_test(app: AppHandle, id: String) -> Result<TestResult, St
                 {
                     std::env::var("HOME")
                         .ok()
-                        .and_then(|home| std::fs::read_dir(PathBuf::from(home).join("Library/Mail")).ok())
+                        .and_then(|home| {
+                            std::fs::read_dir(PathBuf::from(home).join("Library/Mail")).ok()
+                        })
                         .is_some_and(|rd| {
                             rd.flatten().any(|e| {
-                                e.file_name()
-                                    .to_str()
-                                    .is_some_and(|n| n.starts_with('V'))
+                                e.file_name().to_str().is_some_and(|n| n.starts_with('V'))
                                     && e.path().join("MailData/Envelope Index").is_file()
                             })
                         })

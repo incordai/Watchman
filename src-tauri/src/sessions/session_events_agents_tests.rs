@@ -27,7 +27,13 @@ fn register(writer: &mut Writer, key: &str, agent: &str, provider: Option<&str>)
     });
 }
 
-fn feed(writer: &mut Writer, key: &str, direction: Direction, value: Value, marks: Vec<PromptPart>) {
+fn feed(
+    writer: &mut Writer,
+    key: &str,
+    direction: Direction,
+    value: Value,
+    marks: Vec<PromptPart>,
+) {
     writer.handle(Msg::Line {
         session_id: key.to_string(),
         direction,
@@ -54,7 +60,17 @@ fn rows(conn: &Connection, session: &str) -> Vec<StoredEvent> {
 #[test]
 fn every_agent_with_a_plain_name_is_logged() {
     for agent in [
-        "claude", "codex", "antigravity", "cursor", "grok", "hermes", "incode", "fx", "opencode", "pi", "omp",
+        "claude",
+        "codex",
+        "antigravity",
+        "cursor",
+        "grok",
+        "hermes",
+        "incode",
+        "fx",
+        "opencode",
+        "pi",
+        "omp",
         "a_future_agent",
     ] {
         assert!(supports(agent), "{agent} is logged");
@@ -75,8 +91,20 @@ fn a_codex_run_is_stored_under_its_thread() {
     let mut writer = Writer::new();
     register(&mut writer, SESSION, "codex", None);
 
-    feed(&mut writer, SESSION, Direction::Out, json!({ "id": 1, "method": "thread/start", "params": {} }), vec![]);
-    feed(&mut writer, SESSION, Direction::In, json!({ "id": 1, "result": { "thread": { "id": THREAD, "turns": [] } } }), vec![]);
+    feed(
+        &mut writer,
+        SESSION,
+        Direction::Out,
+        json!({ "id": 1, "method": "thread/start", "params": {} }),
+        vec![],
+    );
+    feed(
+        &mut writer,
+        SESSION,
+        Direction::In,
+        json!({ "id": 1, "result": { "thread": { "id": THREAD, "turns": [] } } }),
+        vec![],
+    );
     feed(
         &mut writer,
         SESSION,
@@ -101,12 +129,27 @@ fn a_codex_run_is_stored_under_its_thread() {
 
     let events = rows(&conn, SESSION);
     let kinds: Vec<&str> = events.iter().map(|e| e.kind.as_str()).collect();
-    assert_eq!(kinds, vec!["system", "system", "user_prompt", "assistant_text", "assistant_text"]);
+    assert_eq!(
+        kinds,
+        vec![
+            "system",
+            "system",
+            "user_prompt",
+            "assistant_text",
+            "assistant_text"
+        ]
+    );
     assert!(events.iter().all(|e| e.agent == "codex"));
-    assert_eq!(events[0].provider_session_id, "", "the thread is not known until its answer");
+    assert_eq!(
+        events[0].provider_session_id, "",
+        "the thread is not known until its answer"
+    );
     assert!(events[1..].iter().all(|e| e.provider_session_id == THREAD));
     assert_eq!(events[2].origin.as_deref(), Some("owner"));
-    assert_eq!(events[4].parent_tool_use_id.as_deref(), Some("other-thread"));
+    assert_eq!(
+        events[4].parent_tool_use_id.as_deref(),
+        Some("other-thread")
+    );
     assert!(events.iter().all(|e| e.at_ms > 0));
 }
 
@@ -125,14 +168,35 @@ fn what_a_run_learns_persists_between_its_lines_and_is_its_own() {
                 "params": { "sessionId": "acp-1", "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": text } } } })
     };
 
-    feed(&mut writer, "s-a", Direction::Out, json!({ "jsonrpc": "2.0", "id": 4, "method": "session/load", "params": { "sessionId": "acp-1" } }), vec![]);
+    feed(
+        &mut writer,
+        "s-a",
+        Direction::Out,
+        json!({ "jsonrpc": "2.0", "id": 4, "method": "session/load", "params": { "sessionId": "acp-1" } }),
+        vec![],
+    );
     feed(&mut writer, "s-a", Direction::In, chunk("old"), vec![]);
-    feed(&mut writer, "s-b", Direction::In, chunk("another run's chunk"), vec![]);
-    feed(&mut writer, "s-a", Direction::In, json!({ "jsonrpc": "2.0", "id": 4, "result": {} }), vec![]);
+    feed(
+        &mut writer,
+        "s-b",
+        Direction::In,
+        chunk("another run's chunk"),
+        vec![],
+    );
+    feed(
+        &mut writer,
+        "s-a",
+        Direction::In,
+        json!({ "jsonrpc": "2.0", "id": 4, "result": {} }),
+        vec![],
+    );
     feed(&mut writer, "s-a", Direction::In, chunk("new"), vec![]);
     writer.flush(&conn).unwrap();
 
-    let a: Vec<(String, String)> = rows(&conn, "s-a").into_iter().map(|e| (e.agent, e.kind)).collect();
+    let a: Vec<(String, String)> = rows(&conn, "s-a")
+        .into_iter()
+        .map(|e| (e.agent, e.kind))
+        .collect();
     assert_eq!(
         a,
         vec![
@@ -144,7 +208,10 @@ fn what_a_run_learns_persists_between_its_lines_and_is_its_own() {
     );
     let b = rows(&conn, "s-b");
     assert_eq!(b.len(), 1);
-    assert_eq!(b[0].kind, "assistant_text_delta", "another run's load does not make this one's lines history");
+    assert_eq!(
+        b[0].kind, "assistant_text_delta",
+        "another run's load does not make this one's lines history"
+    );
     assert_eq!(b[0].agent, "cursor");
 }
 
@@ -163,23 +230,51 @@ fn a_generation_key_logs_under_the_watchman_session() {
         session_id: "session-one#0".to_string(),
         log_session_id: SESSION.to_string(),
     });
-    feed(&mut writer, "session-one#0", Direction::Out, json!({ "event": "user", "message": { "content": "ping" } }), owner());
-    feed(&mut writer, "session-one#0", Direction::In, json!({ "event": "init", "conversation_id": "conv-1" }), vec![]);
+    feed(
+        &mut writer,
+        "session-one#0",
+        Direction::Out,
+        json!({ "event": "user", "message": { "content": "ping" } }),
+        owner(),
+    );
+    feed(
+        &mut writer,
+        "session-one#0",
+        Direction::In,
+        json!({ "event": "init", "conversation_id": "conv-1" }),
+        vec![],
+    );
 
     register(&mut writer, "session-one#1", "antigravity", Some("conv-1"));
     writer.handle(Msg::LogAs {
         session_id: "session-one#1".to_string(),
         log_session_id: SESSION.to_string(),
     });
-    feed(&mut writer, "session-one#1", Direction::Out, json!({ "event": "user", "message": { "content": "pong" } }), owner());
+    feed(
+        &mut writer,
+        "session-one#1",
+        Direction::Out,
+        json!({ "event": "user", "message": { "content": "pong" } }),
+        owner(),
+    );
     writer.flush(&conn).unwrap();
 
     assert!(rows(&conn, "session-one#0").is_empty());
     let events = rows(&conn, SESSION);
-    assert_eq!(events.iter().map(|e| e.seq).collect::<Vec<_>>(), vec![1, 2, 3]);
     assert_eq!(
-        events.iter().map(|e| (e.kind.as_str(), e.provider_session_id.as_str())).collect::<Vec<_>>(),
-        vec![("user_prompt", ""), ("system", "conv-1"), ("user_prompt", "conv-1")]
+        events.iter().map(|e| e.seq).collect::<Vec<_>>(),
+        vec![1, 2, 3]
+    );
+    assert_eq!(
+        events
+            .iter()
+            .map(|e| (e.kind.as_str(), e.provider_session_id.as_str()))
+            .collect::<Vec<_>>(),
+        vec![
+            ("user_prompt", ""),
+            ("system", "conv-1"),
+            ("user_prompt", "conv-1")
+        ]
     );
 }
 
@@ -199,18 +294,41 @@ fn an_agent_without_a_classifier_is_kept_whole() {
         at_ms: 7_000,
         marks: vec![],
     });
-    feed(&mut writer, SESSION, Direction::Out, json!({ "text": "hi" }), owner());
-    feed(&mut writer, SESSION, Direction::Out, json!({ "text": "unmarked" }), vec![]);
+    feed(
+        &mut writer,
+        SESSION,
+        Direction::Out,
+        json!({ "text": "hi" }),
+        owner(),
+    );
+    feed(
+        &mut writer,
+        SESSION,
+        Direction::Out,
+        json!({ "text": "unmarked" }),
+        vec![],
+    );
     writer.flush(&conn).unwrap();
 
     let events = rows(&conn, SESSION);
     assert_eq!(
-        events.iter().map(|e| (e.kind.as_str(), e.origin.as_deref())).collect::<Vec<_>>(),
-        vec![("other", None), ("user_prompt", Some("owner")), ("other", None)]
+        events
+            .iter()
+            .map(|e| (e.kind.as_str(), e.origin.as_deref()))
+            .collect::<Vec<_>>(),
+        vec![
+            ("other", None),
+            ("user_prompt", Some("owner")),
+            ("other", None)
+        ]
     );
     assert_eq!(events[0].payload, "{\"anything\":1}");
     assert!(events.iter().all(|e| e.agent == "a_future_agent"));
-    assert_eq!(events[1].text.as_deref(), Some("{\"text\":\"hi\"}"), "without a classifier the text is the line");
+    assert_eq!(
+        events[1].text.as_deref(),
+        Some("{\"text\":\"hi\"}"),
+        "without a classifier the text is the line"
+    );
 }
 
 /// A log table made before the `text` column gets it, keeping its rows; a new one has it; the text
@@ -238,11 +356,21 @@ fn the_text_column_is_added_to_an_old_table_and_stored() {
     draft.text = Some("hello".to_string());
     append(
         &conn,
-        &[NewEvent { session_id: "s".to_string(), agent: "codex".to_string(), draft }],
+        &[NewEvent {
+            session_id: "s".to_string(),
+            agent: "codex".to_string(),
+            draft,
+        }],
     )
     .unwrap();
     let events = rows(&conn, "s");
     assert_eq!(events.len(), 2);
-    assert_eq!((events[0].text.clone(), events[0].payload.as_str()), (None, "{}"));
-    assert_eq!((events[1].text.as_deref(), events[1].payload.as_str()), (Some("hello"), "{\"raw\":1}"));
+    assert_eq!(
+        (events[0].text.clone(), events[0].payload.as_str()),
+        (None, "{}")
+    );
+    assert_eq!(
+        (events[1].text.as_deref(), events[1].payload.as_str()),
+        (Some("hello"), "{\"raw\":1}")
+    );
 }

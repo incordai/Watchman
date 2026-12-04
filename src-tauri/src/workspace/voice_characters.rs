@@ -149,7 +149,9 @@ fn is_png(bytes: &[u8]) -> bool {
 /// cannot: offline, or a picture taken down. A character with no picture is left out.
 /// Called by the window (`characterDownloads.ts` `characterPictures`).
 #[tauri::command(async)]
-pub fn voice_character_pictures(app: AppHandle) -> Result<std::collections::HashMap<String, String>, String> {
+pub fn voice_character_pictures(
+    app: AppHandle,
+) -> Result<std::collections::HashMap<String, String>, String> {
     use base64::Engine as _;
     let dir = app
         .path()
@@ -162,7 +164,11 @@ pub fn voice_character_pictures(app: AppHandle) -> Result<std::collections::Hash
     // fetch per picture that would each wait out the timeout (the review, 2026-11-11).
     let reachable = match gallery.fetch_catalog::<Catalog>(GALLERY) {
         Ok(catalog) => {
-            wanted.extend(offered(catalog).iter().filter_map(|c| Some((c.id.clone(), picture_of(c)?))));
+            wanted.extend(
+                offered(catalog)
+                    .iter()
+                    .filter_map(|c| Some((c.id.clone(), picture_of(c)?))),
+            );
             true
         }
         Err(_) => false,
@@ -172,7 +178,10 @@ pub fn voice_character_pictures(app: AppHandle) -> Result<std::collections::Hash
         if let Ok(entries) = std::fs::read_dir(&dir) {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().into_owned();
-                if let Some(id) = name.strip_suffix(".png").filter(|id| valid_id(id) && *id != BUILT_IN.0) {
+                if let Some(id) = name
+                    .strip_suffix(".png")
+                    .filter(|id| valid_id(id) && *id != BUILT_IN.0)
+                {
                     wanted.push((id.to_string(), name.clone()));
                 }
             }
@@ -197,7 +206,13 @@ pub fn voice_character_pictures(app: AppHandle) -> Result<std::collections::Hash
                 _ => continue,
             },
         };
-        pictures.insert(id, format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes)));
+        pictures.insert(
+            id,
+            format!(
+                "data:image/png;base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(&bytes)
+            ),
+        );
     }
     Ok(pictures)
 }
@@ -431,7 +446,13 @@ mod tests {
         assert_eq!(picture_of(&c).as_deref(), Some("mei.png"));
         c.picture = Some("mie.png".into());
         assert_eq!(picture_of(&c).as_deref(), Some("mie.png"));
-        for bad in ["../secret.png", "pics/mie.png", "mie.jpg", "Mie.png", ".png"] {
+        for bad in [
+            "../secret.png",
+            "pics/mie.png",
+            "mie.jpg",
+            "Mie.png",
+            ".png",
+        ] {
             c.picture = Some(bad.into());
             assert_eq!(picture_of(&c), None, "{bad}");
         }

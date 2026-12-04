@@ -14,7 +14,9 @@ use serde::{Deserialize, Serialize};
 use tauri::window::Color;
 #[cfg(target_os = "windows")]
 use tauri::window::{Effect, EffectsBuilder};
-use tauri::{AppHandle, Emitter, EventTarget, Manager, WebviewWindow, WebviewWindowBuilder, Window};
+use tauri::{
+    AppHandle, Emitter, EventTarget, Manager, WebviewWindow, WebviewWindowBuilder, Window,
+};
 
 /// A window by label, whether or not it holds Watchman Browser tabs. Use this,
 /// not `get_webview_window`, for a workspace window: one with a browser tab has

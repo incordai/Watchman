@@ -440,14 +440,23 @@ describe.each(providers)("$id offline ACP transport", (provider) => {
     }
   });
 
-  it("recycles a prompt that outlives the hard timeout and resumes once", async () => {
+  it("never kills a prompt past 30 minutes and recycles to resume once after a prompt error", async () => {
     vi.useFakeTimers();
     try {
       const turn = provider.send(input);
       await flush();
-      const outcome = turn.then(() => "resolved").catch((e: Error) => e.message);
-      await vi.advanceTimersByTimeAsync(31 * 60_000);
-      await expect(outcome).resolves.toMatch(/timed out/);
+      let settled = false;
+      void turn.then(() => { settled = true; }, () => { settled = true; });
+      await vi.advanceTimersByTimeAsync(45 * 60_000);
+      expect(settled).toBe(false);
+      expect(mock.kill).not.toHaveBeenCalled();
+      const promptReq = [...mock.sent].reverse().find((m) => m.method === "session/prompt")!;
+      childListener()(JSON.stringify({
+        jsonrpc: "2.0",
+        id: promptReq.id,
+        error: { code: -32000, message: "prompt failed" },
+      }));
+      await expect(turn).rejects.toThrow(/prompt failed/);
     } finally {
       vi.useRealTimers();
     }

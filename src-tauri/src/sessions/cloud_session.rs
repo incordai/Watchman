@@ -266,9 +266,9 @@ pub(crate) fn active_credentials(
 ) -> Result<(String, String), String> {
     let base = match requested_base.map(str::trim).filter(|s| !s.is_empty()) {
         Some(raw) => gateway_origin(raw)?,
-        None => load()?
-            .map(|s| s.base)
-            .ok_or_else(|| "Sign in to your Incord account first (Settings › Account).".to_string())?,
+        None => load()?.map(|s| s.base).ok_or_else(|| {
+            "Sign in to your Incord account first (Settings › Account).".to_string()
+        })?,
     };
     let session = valid_session(app, &base)?
         .ok_or_else(|| "Sign in to your Incord account first (Settings › Account).".to_string())?;
@@ -569,12 +569,21 @@ mod tests {
             serde_json::json!({ "name": "Ravi", "email": "owner@example.test", "message": "It crashed", "website": "" })
         );
         assert!(contact_body("", "", "text").is_err(), "an email is needed");
-        assert!(contact_body("", "a@b.test", "   ").is_err(), "a message is needed");
+        assert!(
+            contact_body("", "a@b.test", "   ").is_err(),
+            "a message is needed"
+        );
         let long = "x".repeat(CONTACT_MAX_MESSAGE + 1);
-        assert!(contact_body("", "a@b.test", &long).is_err(), "a message over the cap");
+        assert!(
+            contact_body("", "a@b.test", &long).is_err(),
+            "a message over the cap"
+        );
         assert!(contact_body(&"n".repeat(CONTACT_MAX_NAME + 1), "a@b.test", "m").is_err());
         assert!(contact_body("", &"e".repeat(CONTACT_MAX_EMAIL + 1), "m").is_err());
-        assert!(contact_body("", "a@b.test", &"x".repeat(CONTACT_MAX_MESSAGE)).is_ok(), "the cap itself fits");
+        assert!(
+            contact_body("", "a@b.test", &"x".repeat(CONTACT_MAX_MESSAGE)).is_ok(),
+            "the cap itself fits"
+        );
     }
 
     #[test]

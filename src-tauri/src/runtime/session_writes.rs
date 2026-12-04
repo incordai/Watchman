@@ -120,13 +120,17 @@ fn failed(error: String) -> RpcError {
 /// A device that was sent the session in part (`session_pages.rs`) says how
 /// many older blocks it was not sent, `olderBlocks`; its save is made whole
 /// from the stored session first, so it never drops history it never had.
-fn sessions_upsert(host: &dyn Host, mut params: serde_json::Value) -> Result<SessionSummary, RpcError> {
+fn sessions_upsert(
+    host: &dyn Host,
+    mut params: serde_json::Value,
+) -> Result<SessionSummary, RpcError> {
     let older = params
         .as_object_mut()
         .and_then(|fields| fields.remove("olderBlocks"))
         .and_then(|n| n.as_u64())
         .unwrap_or(0) as usize;
-    let mut session: SessionUpsert = serde_json::from_value(params).map_err(|e| invalid(e.to_string()))?;
+    let mut session: SessionUpsert =
+        serde_json::from_value(params).map_err(|e| invalid(e.to_string()))?;
     validate_id(&session.id, "session").map_err(invalid)?;
     let stored = {
         let conn = host.session_store()?.lock_conn().map_err(failed)?;

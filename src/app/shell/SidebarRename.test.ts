@@ -961,7 +961,7 @@ describe("sidebar orchestration card", () => {
       expect(
         card().querySelector("[data-session-select] [data-orchestration-icon]"),
       ).toBeNull();
-      expect(card().textContent).toContain("3 agents");
+      expect(card().textContent).toContain("2 working");
       expect(card().textContent).toContain("1/3 done");
       expect(card().textContent).toContain("Build settings");
       expect(card().textContent).toContain("Needs input");
@@ -993,9 +993,11 @@ describe("sidebar orchestration card", () => {
           .querySelector('[data-orchestration-agent="worker-a"] button')
           ?.getAttribute("title"),
       ).toContain("codex:worker-a");
+      // Only active/working subagents render inline; finished ones fold into "+1 more".
       expect(
         card().querySelectorAll("[data-orchestration-agent]"),
-      ).toHaveLength(3);
+      ).toHaveLength(2);
+      expect(card().textContent).toContain("+1 more");
       const normal = container.querySelector<HTMLElement>(
         '[data-session-card="unrelated"]',
       )!;

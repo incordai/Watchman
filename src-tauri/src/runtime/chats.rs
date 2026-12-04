@@ -34,7 +34,8 @@ struct Push {
 }
 
 fn chats_push(host: &dyn Host, params: Push) -> Result<(), RpcError> {
-    crate::chats_live::checked(&params.chat, &params.origin).map_err(|e| RpcError::new(ErrorCode::InvalidParams, e))?;
+    crate::chats_live::checked(&params.chat, &params.origin)
+        .map_err(|e| RpcError::new(ErrorCode::InvalidParams, e))?;
     crate::chats_live::push(app(host)?, &params.chat, &params.origin)
         .map_err(|e| RpcError::new(ErrorCode::Unavailable, e))
 }

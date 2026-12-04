@@ -93,7 +93,14 @@ fn port_field(config: &Map<String, Value>, key: &str) -> Result<u16, String> {
         Some(Value::String(s)) => s.trim().parse().ok(),
         _ => None,
     };
-    port.filter(|p| (1..=65_535).contains(p)).map(|p| p as u16).ok_or_else(|| format!("The {} port must be a number from 1 to 65535.", key.split('_').next().unwrap_or("").to_uppercase()))
+    port.filter(|p| (1..=65_535).contains(p))
+        .map(|p| p as u16)
+        .ok_or_else(|| {
+            format!(
+                "The {} port must be a number from 1 to 65535.",
+                key.split('_').next().unwrap_or("").to_uppercase()
+            )
+        })
 }
 
 /// A server's name: letters, digits, dots and dashes, as DNS allows.
@@ -101,8 +108,14 @@ fn clean_host(host: &str, what: &str) -> Result<String, String> {
     let ok = !host.is_empty()
         && host.len() <= 253
         && host.contains('.')
-        && host.split('.').all(|label| !label.is_empty() && label.len() <= 63 && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') && !label.starts_with('-'));
-    ok.then(|| host.to_ascii_lowercase()).ok_or_else(|| format!("Enter the {what} server's name, like mail.example.com."))
+        && host.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+                && !label.starts_with('-')
+        });
+    ok.then(|| host.to_ascii_lowercase())
+        .ok_or_else(|| format!("Enter the {what} server's name, like mail.example.com."))
 }
 
 fn clean_user(user: &str, what: &str) -> Result<String, String> {
@@ -113,34 +126,57 @@ fn clean_user(user: &str, what: &str) -> Result<String, String> {
 }
 
 fn domain_of(address: &str) -> String {
-    address.rsplit_once('@').map(|(_, d)| d.to_ascii_lowercase()).unwrap_or_default()
+    address
+        .rsplit_once('@')
+        .map(|(_, d)| d.to_ascii_lowercase())
+        .unwrap_or_default()
 }
 
 /// The addresses a connection lists, each checked: a valid address on `domain`, a short one-line name, known roles only.
-pub(crate) fn owner_addresses(config: &Map<String, Value>, domain: &str) -> Result<Vec<OwnerAddress>, String> {
-    let Some(list) = config.get("addresses") else { return Ok(Vec::new()) };
-    let list: Vec<OwnerAddress> = serde_json::from_value(list.clone()).map_err(|_| "The address list could not be read.".to_string())?;
+pub(crate) fn owner_addresses(
+    config: &Map<String, Value>,
+    domain: &str,
+) -> Result<Vec<OwnerAddress>, String> {
+    let Some(list) = config.get("addresses") else {
+        return Ok(Vec::new());
+    };
+    let list: Vec<OwnerAddress> = serde_json::from_value(list.clone())
+        .map_err(|_| "The address list could not be read.".to_string())?;
     if list.len() > ADDRESSES_MAX {
-        return Err(format!("A connection can list at most {ADDRESSES_MAX} addresses."));
+        return Err(format!(
+            "A connection can list at most {ADDRESSES_MAX} addresses."
+        ));
     }
     let mut seen = Vec::new();
     for entry in &list {
         let address = wire::clean_address(entry.address.trim())?.to_ascii_lowercase();
         if domain_of(&address) != domain {
-            return Err(format!("{address} is not on this connection's domain ({domain})."));
+            return Err(format!(
+                "{address} is not on this connection's domain ({domain})."
+            ));
         }
         if seen.contains(&address) {
             return Err(format!("{address} is listed twice."));
         }
         seen.push(address);
-        if entry.name.chars().count() > NAME_MAX || entry.name.contains(['\r', '\n', '<', '>', '"']) {
-            return Err(format!("The name for {} must be one short line.", entry.address));
+        if entry.name.chars().count() > NAME_MAX || entry.name.contains(['\r', '\n', '<', '>', '"'])
+        {
+            return Err(format!(
+                "The name for {} must be one short line.",
+                entry.address
+            ));
         }
         if let Some(role) = entry.access.keys().find(|r| !ROLES.contains(&r.as_str())) {
             return Err(format!("{role:?} is not a kind of Watchman agent."));
         }
     }
-    Ok(list.into_iter().map(|e| OwnerAddress { address: e.address.trim().to_ascii_lowercase(), ..e }).collect())
+    Ok(list
+        .into_iter()
+        .map(|e| OwnerAddress {
+            address: e.address.trim().to_ascii_lowercase(),
+            ..e
+        })
+        .collect())
 }
 
 /// The domain a connection's addresses must be on.
@@ -155,12 +191,14 @@ fn connection_domain(auth: &str, config: &Map<String, Value>) -> String {
 pub(crate) fn check_settings(auth: &str, config: &Map<String, Value>) -> Result<(), String> {
     match auth {
         "server" => {
-            wire::clean_address(text_field(config, "address")).map_err(|_| "Enter the mailbox's email address.".to_string())?;
+            wire::clean_address(text_field(config, "address"))
+                .map_err(|_| "Enter the mailbox's email address.".to_string())?;
             for side in ["smtp", "imap"] {
                 let what = side.to_uppercase();
                 clean_host(text_field(config, &format!("{side}_host")), &what)?;
                 port_field(config, &format!("{side}_port"))?;
-                Security::parse(text_field(config, &format!("{side}_security"))).map_err(|_| format!("Choose TLS or STARTTLS for {what}."))?;
+                Security::parse(text_field(config, &format!("{side}_security")))
+                    .map_err(|_| format!("Choose TLS or STARTTLS for {what}."))?;
                 clean_user(text_field(config, &format!("{side}_user")), &what)?;
             }
             let folder = text_field(config, "folder");
@@ -172,7 +210,8 @@ pub(crate) fn check_settings(auth: &str, config: &Map<String, Value>) -> Result<
             clean_host(text_field(config, "domain"), "receiving").map_err(|_| "Enter the receiving domain, like abc123.resend.app or your own verified domain.".to_string())?;
             let account = text_field(config, "account_email");
             if !account.is_empty() {
-                wire::clean_address(account).map_err(|_| "The account's email is not a valid address.".to_string())?;
+                wire::clean_address(account)
+                    .map_err(|_| "The account's email is not a valid address.".to_string())?;
             }
         }
         other => return Err(format!("{other} is not an agent mail service.")),
@@ -195,10 +234,20 @@ fn server_settings(record: &Record) -> Result<ServerSettings, String> {
     Ok(ServerSettings {
         address: wire::clean_address(text_field(c, "address"))?.to_string(),
         smtp: door("smtp")?,
-        smtp_login: Login { user: text_field(c, "smtp_user").to_string(), password: connectors::secret(&record.id, "SMTP_PASSWORD")? },
+        smtp_login: Login {
+            user: text_field(c, "smtp_user").to_string(),
+            password: connectors::secret(&record.id, "SMTP_PASSWORD")?,
+        },
         imap: door("imap")?,
-        imap_login: Login { user: text_field(c, "imap_user").to_string(), password: connectors::secret(&record.id, "IMAP_PASSWORD")? },
-        folder: if folder.is_empty() { "INBOX".into() } else { folder.to_string() },
+        imap_login: Login {
+            user: text_field(c, "imap_user").to_string(),
+            password: connectors::secret(&record.id, "IMAP_PASSWORD")?,
+        },
+        folder: if folder.is_empty() {
+            "INBOX".into()
+        } else {
+            folder.to_string()
+        },
     })
 }
 
@@ -268,43 +317,104 @@ pub fn agent_mail_choose(app: AppHandle, id: String) -> Result<(), String> {
 #[tauri::command(async)]
 pub fn agent_mail_update(app: AppHandle, id: String, addresses: Value) -> Result<(), String> {
     let (_, saved) = connectors::agent_mail(&app)?;
-    let record = saved.into_iter().find(|r| r.id == id).ok_or("That mail service no longer exists.")?;
+    let record = saved
+        .into_iter()
+        .find(|r| r.id == id)
+        .ok_or("That mail service no longer exists.")?;
     let mut config = record.config.clone();
     config.insert("addresses".into(), addresses);
     connectors::set_agent_mail_config(&app, &id, config)
 }
 
 /// mail.tm: makes a real inbox and removes it.
-pub(crate) fn test_mail_tm(http: Arc<dyn Http>, clock: Arc<dyn Clock>, limit: Arc<Mutex<super::mailbox_rate_limit::MailboxRateLimit>>) -> Result<String, String> {
+pub(crate) fn test_mail_tm(
+    http: Arc<dyn Http>,
+    clock: Arc<dyn Clock>,
+    limit: Arc<Mutex<super::mailbox_rate_limit::MailboxRateLimit>>,
+) -> Result<String, String> {
     let mut inbox = super::internet::Internet::open(http, Arc::clone(&clock), limit)?;
     let address = inbox.address().to_string();
     inbox.delete(clock.now_ms() + 60_000)?;
-    Ok(format!("mail.tm works: a test inbox ({address}) was made and removed."))
+    Ok(format!(
+        "mail.tm works: a test inbox ({address}) was made and removed."
+    ))
 }
 
 /// This machine's Mailpit: a message sent to a new inbox comes back, and the inbox is removed.
-pub(crate) fn test_local(http: Arc<dyn Http>, clock: Arc<dyn Clock>, server: &super::local_server::LocalServer) -> Result<String, String> {
+pub(crate) fn test_local(
+    http: Arc<dyn Http>,
+    clock: Arc<dyn Clock>,
+    server: &super::local_server::LocalServer,
+) -> Result<String, String> {
     let mut inbox = super::local::Local::open(http, Arc::clone(&clock), server)?;
-    let smtp = inbox.smtp_address().ok_or("The local mail server has no address to send to")?.to_string();
-    let (host, port) = smtp.rsplit_once(':').ok_or("The local mail server's address is not host:port")?;
-    let door = Door { host: host.to_string(), port: port.parse().map_err(|_| "The local mail server's port is not a number".to_string())?, security: Security::Plain };
+    let smtp = inbox
+        .smtp_address()
+        .ok_or("The local mail server has no address to send to")?
+        .to_string();
+    let (host, port) = smtp
+        .rsplit_once(':')
+        .ok_or("The local mail server's address is not host:port")?;
+    let door = Door {
+        host: host.to_string(),
+        port: port
+            .parse()
+            .map_err(|_| "The local mail server's port is not a number".to_string())?,
+        security: Security::Plain,
+    };
     let to = inbox.address().to_string();
     let from = format!("watchman-test@{}", domain_of(&to));
-    wire::send(&door, None, &Outgoing { from: &from, from_name: "Watchman", to: &to, subject: "Watchman test", body: "A test from Watchman's email settings." })?;
-    let got = super::wait_for_message(&mut inbox, &Filter::new(None, Some("Watchman test".into())), 15, clock.as_ref());
+    wire::send(
+        &door,
+        None,
+        &Outgoing {
+            from: &from,
+            from_name: "Watchman",
+            to: &to,
+            subject: "Watchman test",
+            body: "A test from Watchman's email settings.",
+        },
+    )?;
+    let got = super::wait_for_message(
+        &mut inbox,
+        &Filter::new(None, Some("Watchman test".into())),
+        15,
+        clock.as_ref(),
+    );
     let _ = inbox.delete(clock.now_ms() + 10_000);
     match got? {
-        Some(_) => Ok("The mail server on this machine works: a test message went in and came back.".into()),
-        None => Err("The local mail server took the test message but did not show it within 15 seconds.".into()),
+        Some(_) => Ok(
+            "The mail server on this machine works: a test message went in and came back.".into(),
+        ),
+        None => Err(
+            "The local mail server took the test message but did not show it within 15 seconds."
+                .into(),
+        ),
     }
 }
 
 /// The owner's mail server: SMTP sends to a new "+" address of the mailbox, IMAP finds it, and it is removed.
-pub(crate) fn test_server(settings: Arc<ServerSettings>, clock: &dyn Clock) -> Result<String, String> {
+pub(crate) fn test_server(
+    settings: Arc<ServerSettings>,
+    clock: &dyn Clock,
+) -> Result<String, String> {
     let mut inbox = server::ServerInbox::open(Arc::clone(&settings))?;
     let to = inbox.address().to_string();
-    server::send(&settings, &Outgoing { from: &settings.address, from_name: "Watchman", to: &to, subject: "Watchman test", body: "A test from Watchman's email settings. It is removed once it arrives." })?;
-    let got = super::wait_for_message(&mut inbox, &Filter::new(None, Some("Watchman test".into())), TEST_WAIT_SECS, clock)?;
+    server::send(
+        &settings,
+        &Outgoing {
+            from: &settings.address,
+            from_name: "Watchman",
+            to: &to,
+            subject: "Watchman test",
+            body: "A test from Watchman's email settings. It is removed once it arrives.",
+        },
+    )?;
+    let got = super::wait_for_message(
+        &mut inbox,
+        &Filter::new(None, Some("Watchman test".into())),
+        TEST_WAIT_SECS,
+        clock,
+    )?;
     let _ = inbox.delete(clock.now_ms() + 30_000);
     match got {
         Some(_) => Ok("Your mail server works: a test message went out by SMTP and came back by IMAP, and was removed.".into()),
@@ -320,8 +430,14 @@ pub(crate) async fn test_saved(app: &AppHandle, record: &Record) -> Result<Strin
     let state = app.state::<AgentEmail>();
     let clock = Arc::clone(&state.clock);
     match backend_of(record, &state)? {
-        Backend::Server(settings) => tauri::async_runtime::spawn_blocking(move || test_server(settings, clock.as_ref())).await.map_err(|e| e.to_string())?,
-        Backend::Resend(api) => tauri::async_runtime::spawn_blocking(move || api.test()).await.map_err(|e| e.to_string())?,
+        Backend::Server(settings) => {
+            tauri::async_runtime::spawn_blocking(move || test_server(settings, clock.as_ref()))
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        Backend::Resend(api) => tauri::async_runtime::spawn_blocking(move || api.test())
+            .await
+            .map_err(|e| e.to_string())?,
         _ => Err("Not a service that can be tested here.".into()),
     }
 }
@@ -329,16 +445,27 @@ pub(crate) async fn test_saved(app: &AppHandle, record: &Record) -> Result<Strin
 /// The test of a built-in service, which keeps no connector: "mailtm" (makes and removes an inbox) or "local" (this machine's
 /// Mailpit, a message round trip). A saved service is tested by `connector_test`.
 #[tauri::command]
-pub async fn agent_mail_test(state: State<'_, AgentEmail>, id: String) -> Result<connectors::TestResult, String> {
+pub async fn agent_mail_test(
+    state: State<'_, AgentEmail>,
+    id: String,
+) -> Result<connectors::TestResult, String> {
     let clock = Arc::clone(&state.clock);
     let answer = match id.as_str() {
         "mailtm" => {
             let limit = Arc::clone(&state.internet_limit);
-            tauri::async_runtime::spawn_blocking(move || test_mail_tm(Arc::new(UreqHttp), clock, limit)).await.map_err(|e| e.to_string())?
+            tauri::async_runtime::spawn_blocking(move || {
+                test_mail_tm(Arc::new(UreqHttp), clock, limit)
+            })
+            .await
+            .map_err(|e| e.to_string())?
         }
         "local" => {
             let server = Arc::clone(&state.server);
-            tauri::async_runtime::spawn_blocking(move || test_local(Arc::new(UreqHttp), clock, &server)).await.map_err(|e| e.to_string())?
+            tauri::async_runtime::spawn_blocking(move || {
+                test_local(Arc::new(UreqHttp), clock, &server)
+            })
+            .await
+            .map_err(|e| e.to_string())?
         }
         _ => Err("Not a built-in mail service.".into()),
     };
@@ -356,22 +483,44 @@ pub(crate) enum Want {
 
 /// The one refusal for an address an agent may not use, the same whether it exists or not.
 fn closed(address: &str, want: Want) -> String {
-    let what = if want == Want::Read { "read" } else { "reply from" };
+    let what = if want == Want::Read {
+        "read"
+    } else {
+        "reply from"
+    };
     format!("No email address {address:?} is open to this agent to {what}. The owner opens an address to an agent in Settings › Connectors › Email for agents.")
 }
 
 /// The connection and address `role` may use `address` of for `want`; refused alike when it is not listed or not open to it.
-pub(crate) fn may<'a>(services: &'a [Record], address: &str, role: &str, want: Want) -> Result<(&'a Record, OwnerAddress), String> {
+pub(crate) fn may<'a>(
+    services: &'a [Record],
+    address: &str,
+    role: &str,
+    want: Want,
+) -> Result<(&'a Record, OwnerAddress), String> {
     let address = address.trim().to_ascii_lowercase();
     if !ROLES.contains(&role) {
         return Err(closed(&address, want));
     }
     for record in services {
-        let Ok(listed) = owner_addresses(&record.config, &connection_domain(&record.auth, &record.config)) else { continue };
+        let Ok(listed) = owner_addresses(
+            &record.config,
+            &connection_domain(&record.auth, &record.config),
+        ) else {
+            continue;
+        };
         if let Some(entry) = listed.into_iter().find(|a| a.address == address) {
             let access = entry.access_of(role);
-            let open = if want == Want::Read { access.read } else { access.reply };
-            return if open { Ok((record, entry)) } else { Err(closed(&address, want)) };
+            let open = if want == Want::Read {
+                access.read
+            } else {
+                access.reply
+            };
+            return if open {
+                Ok((record, entry))
+            } else {
+                Err(closed(&address, want))
+            };
         }
     }
     Err(closed(&address, want))
@@ -393,7 +542,16 @@ impl AddressMail for ServerMail {
         server::open_uid(&self.0, id)
     }
     fn send(&self, from: &OwnerAddress, to: &str, subject: &str, body: &str) -> Result<(), String> {
-        server::send(&self.0, &Outgoing { from: &from.address, from_name: &from.name, to, subject, body })
+        server::send(
+            &self.0,
+            &Outgoing {
+                from: &from.address,
+                from_name: &from.name,
+                to,
+                subject,
+                body,
+            },
+        )
     }
 }
 
@@ -406,7 +564,9 @@ impl AddressMail for ResendMail {
         self.0.open(id)
     }
     fn send(&self, from: &OwnerAddress, to: &str, subject: &str, body: &str) -> Result<(), String> {
-        self.0.send(&from.address, &from.name, to, subject, body).map(|_| ())
+        self.0
+            .send(&from.address, &from.name, to, subject, body)
+            .map(|_| ())
     }
 }
 
@@ -421,7 +581,13 @@ fn mail_of(record: &Record, state: &AgentEmail) -> Result<Box<dyn AddressMail + 
 /// `email.read` for an owner address: its messages (no id), or one message read for the agent (with an id). Only for a role the
 /// address is open to; the agent's role is what its window says it is (`agentTools.ts` emailRole), never the agent's own word.
 #[tauri::command]
-pub async fn agent_email_read(app: AppHandle, state: State<'_, AgentEmail>, role: String, address: String, id: Option<String>) -> Result<Value, String> {
+pub async fn agent_email_read(
+    app: AppHandle,
+    state: State<'_, AgentEmail>,
+    role: String,
+    address: String,
+    id: Option<String>,
+) -> Result<Value, String> {
     let (_, saved) = connectors::agent_mail(&app)?;
     let (record, _) = may(&saved, &address, &role, Want::Read)?;
     let mail = mail_of(record, &state)?;
@@ -464,21 +630,34 @@ pub(crate) struct AddressView {
 
 /// Every address listed on every saved connection, with its messages: the owner sees them all, whatever the agents may.
 #[tauri::command]
-pub async fn agent_mail_inbox(app: AppHandle, state: State<'_, AgentEmail>) -> Result<Vec<AddressView>, String> {
+pub async fn agent_mail_inbox(
+    app: AppHandle,
+    state: State<'_, AgentEmail>,
+) -> Result<Vec<AddressView>, String> {
     let (_, saved) = connectors::agent_mail(&app)?;
     let mut work = Vec::new();
     for record in &saved {
-        let Ok(listed) = owner_addresses(&record.config, &connection_domain(&record.auth, &record.config)) else { continue };
+        let Ok(listed) = owner_addresses(
+            &record.config,
+            &connection_domain(&record.auth, &record.config),
+        ) else {
+            continue;
+        };
         if listed.is_empty() {
             continue;
         }
-        let service = if record.auth == "resend" { "Resend" } else { "Your mail server" };
-        let mail: Result<Arc<dyn AddressMail + Send + Sync>, String> = match backend_of(record, &state) {
-            Ok(Backend::Server(settings)) => Ok(Arc::new(ServerMail(settings))),
-            Ok(Backend::Resend(api)) => Ok(Arc::new(ResendMail(api))),
-            Ok(_) => Err("Not an agent mail service.".into()),
-            Err(why) => Err(why),
+        let service = if record.auth == "resend" {
+            "Resend"
+        } else {
+            "Your mail server"
         };
+        let mail: Result<Arc<dyn AddressMail + Send + Sync>, String> =
+            match backend_of(record, &state) {
+                Ok(Backend::Server(settings)) => Ok(Arc::new(ServerMail(settings))),
+                Ok(Backend::Resend(api)) => Ok(Arc::new(ResendMail(api))),
+                Ok(_) => Err("Not an agent mail service.".into()),
+                Err(why) => Err(why),
+            };
         work.push((record.id.clone(), service, listed, mail));
     }
     let cache = Arc::clone(&state.addresses_seen);
@@ -489,11 +668,24 @@ pub async fn agent_mail_inbox(app: AppHandle, state: State<'_, AgentEmail>) -> R
         for (connector, service, listed, mail) in work {
             for entry in listed {
                 let key = format!("{connector}:{}", entry.address);
-                let due = cache.seen.lock().map(|seen| seen.get(&key).is_none_or(|(at, _, _)| now.saturating_sub(*at) >= ADDRESS_REFRESH_MS)).unwrap_or(false);
+                let due = cache
+                    .seen
+                    .lock()
+                    .map(|seen| {
+                        seen.get(&key)
+                            .is_none_or(|(at, _, _)| now.saturating_sub(*at) >= ADDRESS_REFRESH_MS)
+                    })
+                    .unwrap_or(false);
                 if due {
-                    let fresh = mail.as_ref().map_err(Clone::clone).and_then(|m| m.list(&entry.address));
+                    let fresh = mail
+                        .as_ref()
+                        .map_err(Clone::clone)
+                        .and_then(|m| m.list(&entry.address));
                     if let Ok(mut seen) = cache.seen.lock() {
-                        let old = seen.remove(&key).map(|(_, messages, _)| messages).unwrap_or_default();
+                        let old = seen
+                            .remove(&key)
+                            .map(|(_, messages, _)| messages)
+                            .unwrap_or_default();
                         let value = match fresh {
                             Ok(messages) => (now, messages, None),
                             Err(error) => (now, old, Some(error)),
@@ -501,8 +693,20 @@ pub async fn agent_mail_inbox(app: AppHandle, state: State<'_, AgentEmail>) -> R
                         seen.insert(key.clone(), value);
                     }
                 }
-                let (messages, error) = cache.seen.lock().ok().and_then(|seen| seen.get(&key).map(|(_, m, e)| (m.clone(), e.clone()))).unwrap_or_default();
-                views.push(AddressView { connector: connector.clone(), service: service.to_string(), address: entry.address, name: entry.name, messages, error });
+                let (messages, error) = cache
+                    .seen
+                    .lock()
+                    .ok()
+                    .and_then(|seen| seen.get(&key).map(|(_, m, e)| (m.clone(), e.clone())))
+                    .unwrap_or_default();
+                views.push(AddressView {
+                    connector: connector.clone(),
+                    service: service.to_string(),
+                    address: entry.address,
+                    name: entry.name,
+                    messages,
+                    error,
+                });
             }
         }
         views
@@ -513,14 +717,28 @@ pub async fn agent_mail_inbox(app: AppHandle, state: State<'_, AgentEmail>) -> R
 
 /// One message of an owner address, opened for the owner as plain text (never HTML).
 #[tauri::command]
-pub async fn agent_mail_open(app: AppHandle, state: State<'_, AgentEmail>, connector: String, id: String) -> Result<Opened, String> {
+pub async fn agent_mail_open(
+    app: AppHandle,
+    state: State<'_, AgentEmail>,
+    connector: String,
+    id: String,
+) -> Result<Opened, String> {
     let (_, saved) = connectors::agent_mail(&app)?;
-    let record = saved.iter().find(|r| r.id == connector).ok_or("That mail service no longer exists.")?;
+    let record = saved
+        .iter()
+        .find(|r| r.id == connector)
+        .ok_or("That mail service no longer exists.")?;
     let mail = mail_of(record, &state)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let message = mail.open(id.trim())?.ok_or("That message is no longer there")?;
+        let message = mail
+            .open(id.trim())?
+            .ok_or("That message is no longer there")?;
         let read = Received::of(&message);
-        Ok(Opened { from: read.from, subject: read.subject, text: read.text })
+        Ok(Opened {
+            from: read.from,
+            subject: read.subject,
+            text: read.text,
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -561,7 +779,9 @@ pub(crate) struct Drafts {
 fn one_line(text: &str, max: usize, what: &str) -> Result<String, String> {
     let text = text.trim();
     if text.is_empty() || text.chars().count() > max || text.contains(['\r', '\n']) {
-        return Err(format!("{what} must be one line of at most {max} characters"));
+        return Err(format!(
+            "{what} must be one line of at most {max} characters"
+        ));
     }
     Ok(text.to_string())
 }
@@ -578,12 +798,20 @@ pub struct DraftInput {
 
 impl Drafts {
     /// Keeps a draft from an agent that may reply from `input.from`. Nothing is sent.
-    pub(crate) fn write(&self, services: &[Record], session: &str, role: &str, input: &DraftInput) -> Result<Draft, String> {
+    pub(crate) fn write(
+        &self,
+        services: &[Record],
+        session: &str,
+        role: &str,
+        input: &DraftInput,
+    ) -> Result<Draft, String> {
         let (record, entry) = may(services, &input.from, role, Want::Reply)?;
         let to = wire::clean_address(input.to.trim())?.to_string();
         let subject = one_line(&input.subject, SUBJECT_MAX, "The subject")?;
         if input.body.trim().is_empty() || input.body.chars().count() > BODY_MAX {
-            return Err(format!("The body must have text, at most {BODY_MAX} characters"));
+            return Err(format!(
+                "The body must have text, at most {BODY_MAX} characters"
+            ));
         }
         let draft = Draft {
             id: format!("draft-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]),
@@ -597,9 +825,14 @@ impl Drafts {
             body: input.body.clone(),
             created_ms: super::wall_ms(),
         };
-        let mut waiting = self.waiting.lock().map_err(|_| "The drafts are unavailable".to_string())?;
+        let mut waiting = self
+            .waiting
+            .lock()
+            .map_err(|_| "The drafts are unavailable".to_string())?;
         if waiting.len() >= DRAFTS_MAX {
-            return Err(format!("{DRAFTS_MAX} drafts are already waiting for the owner"));
+            return Err(format!(
+                "{DRAFTS_MAX} drafts are already waiting for the owner"
+            ));
         }
         waiting.push(draft.clone());
         Ok(draft)
@@ -611,8 +844,14 @@ impl Drafts {
 
     /// Takes draft `id` out of the waiting ones: the owner decided.
     pub(crate) fn take(&self, id: &str) -> Result<Draft, String> {
-        let mut waiting = self.waiting.lock().map_err(|_| "The drafts are unavailable".to_string())?;
-        let at = waiting.iter().position(|d| d.id == id).ok_or("That draft is no longer waiting")?;
+        let mut waiting = self
+            .waiting
+            .lock()
+            .map_err(|_| "The drafts are unavailable".to_string())?;
+        let at = waiting
+            .iter()
+            .position(|d| d.id == id)
+            .ok_or("That draft is no longer waiting")?;
         Ok(waiting.remove(at))
     }
 
@@ -626,7 +865,13 @@ impl Drafts {
 
 /// The owner's decision on a draft: "send" (with the owner's edit, if any) through `mail`, or "discard". Only the window calls this,
 /// on the owner's click; no agent tool reaches it.
-pub(crate) fn decide(drafts: &Drafts, id: &str, decision: &str, edit: DraftEdit, mail: impl FnOnce(&Draft) -> Result<Box<dyn AddressMailSend>, String>) -> Result<(Draft, &'static str), String> {
+pub(crate) fn decide(
+    drafts: &Drafts,
+    id: &str,
+    decision: &str,
+    edit: DraftEdit,
+    mail: impl FnOnce(&Draft) -> Result<Box<dyn AddressMailSend>, String>,
+) -> Result<(Draft, &'static str), String> {
     let mut draft = drafts.take(id)?;
     match decision {
         "discard" => Ok((draft, "discarded")),
@@ -664,14 +909,21 @@ pub(crate) trait AddressMailSend {
 struct SendThrough(Box<dyn AddressMail + Send>);
 impl AddressMailSend for SendThrough {
     fn send(&self, draft: &Draft) -> Result<(), String> {
-        let from = OwnerAddress { address: draft.from.clone(), name: draft.from_name.clone(), access: HashMap::new() };
+        let from = OwnerAddress {
+            address: draft.from.clone(),
+            name: draft.from_name.clone(),
+            access: HashMap::new(),
+        };
         self.0.send(&from, &draft.to, &draft.subject, &draft.body)
     }
 }
 
 /// The draft and what happened to it, in the app's log (`app_log.rs`); never a password or key (a draft holds none).
 fn log(what: &str, draft: &Draft) {
-    crate::app_log::line(&format!("agent_mail.{what}"), &json!({ "draft": draft }).to_string());
+    crate::app_log::line(
+        &format!("agent_mail.{what}"),
+        &json!({ "draft": draft }).to_string(),
+    );
 }
 
 /// `email.draft_reply`: an agent's reply, kept as a draft for the owner. Nothing is sent: the window shows the draft as a card,
@@ -699,29 +951,46 @@ pub async fn agent_mail_drafts(state: State<'_, AgentEmail>) -> Result<Vec<Draft
 
 /// The owner's Send or Discard on a draft card.
 #[tauri::command]
-pub async fn agent_mail_decide(app: AppHandle, state: State<'_, AgentEmail>, id: String, decision: String, edit: Option<DraftEdit>) -> Result<(), String> {
+pub async fn agent_mail_decide(
+    app: AppHandle,
+    state: State<'_, AgentEmail>,
+    id: String,
+    decision: String,
+    edit: Option<DraftEdit>,
+) -> Result<(), String> {
     let (_, saved) = connectors::agent_mail(&app)?;
     let drafts = Arc::clone(&state.drafts);
     let made: Result<Box<dyn AddressMail + Send>, String> = {
         // The connection is found before the blocking send: the draft names it.
         let waiting = drafts.waiting();
-        match waiting.iter().find(|d| d.id == id).and_then(|d| saved.iter().find(|r| r.id == d.connector)) {
+        match waiting
+            .iter()
+            .find(|d| d.id == id)
+            .and_then(|d| saved.iter().find(|r| r.id == d.connector))
+        {
             Some(record) => mail_of(record, &state),
             None => Err("The draft's mail service no longer exists".into()),
         }
     };
     let edit = edit.unwrap_or_default();
     let draft_id = id.clone();
-    let decided = tauri::async_runtime::spawn_blocking(move || decide(&drafts, &id, &decision, edit, move |_| made.map(|m| Box::new(SendThrough(m)) as Box<dyn AddressMailSend>)))
-        .await
-        .map_err(|e| e.to_string())?;
+    let decided = tauri::async_runtime::spawn_blocking(move || {
+        decide(&drafts, &id, &decision, edit, move |_| {
+            made.map(|m| Box::new(SendThrough(m)) as Box<dyn AddressMailSend>)
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?;
     match decided {
         Ok((draft, what)) => {
             log(what, &draft);
             Ok(())
         }
         Err(why) => {
-            crate::app_log::line("agent_mail.not_sent", &json!({ "draft": draft_id, "why": why }).to_string());
+            crate::app_log::line(
+                "agent_mail.not_sent",
+                &json!({ "draft": draft_id, "why": why }).to_string(),
+            );
             Err(why)
         }
     }

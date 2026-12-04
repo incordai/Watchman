@@ -252,7 +252,10 @@ fn an_older_watchman_engine_is_replaced_after_an_upgrade() {
 /// is kept running and stamped, never stopped.
 #[test]
 fn the_engine_an_update_already_started_is_kept_and_stamped_not_restarted() {
-    let older = Stamp { engine: ours().engine, sha256: "b".repeat(64) };
+    let older = Stamp {
+        engine: ours().engine,
+        sha256: "b".repeat(64),
+    };
     let fake = Fake {
         up: RefCell::new(true),
         stamp: RefCell::new(Some(older.clone())),
@@ -261,7 +264,11 @@ fn the_engine_an_update_already_started_is_kept_and_stamped_not_restarted() {
         ..Fake::default()
     };
     run(&fake, Some(ours()));
-    assert!(!fake.calls().contains(&"stop"), "the running engine is ours: {:?}", fake.calls());
+    assert!(
+        !fake.calls().contains(&"stop"),
+        "the running engine is ours: {:?}",
+        fake.calls()
+    );
     assert!(!fake.calls().contains(&"install"), "{:?}", fake.calls());
     assert_eq!(*fake.stamp.borrow(), Some(ours()));
 
@@ -274,7 +281,11 @@ fn the_engine_an_update_already_started_is_kept_and_stamped_not_restarted() {
         ..Fake::default()
     };
     run(&other, Some(ours()));
-    assert!(other.calls().starts_with(&["register", "stop", "install"]), "{:?}", other.calls());
+    assert!(
+        other.calls().starts_with(&["register", "stop", "install"]),
+        "{:?}",
+        other.calls()
+    );
 }
 
 #[test]
@@ -383,7 +394,11 @@ fn a_failed_install_stops_before_starting_anything() {
         ..Fake::default()
     };
     let (status, _) = run(&fake, Some(ours()));
-    assert_eq!(fake.calls(), ["install"], "no service is registered for an engine that cannot be prepared");
+    assert_eq!(
+        fake.calls(),
+        ["install"],
+        "no service is registered for an engine that cannot be prepared"
+    );
     assert_eq!(status.stage, Stage::Error);
     assert!(status.message.contains("checksum mismatch"));
 }
@@ -396,16 +411,32 @@ fn a_failed_install_stops_before_starting_anything() {
 /// FAILS if `register` runs before `install` on a machine with no engine.
 #[test]
 fn the_service_is_registered_only_after_install_has_written_the_config() {
-    let fresh = Fake { start_brings_up: true, ..Fake::default() };
+    let fresh = Fake {
+        start_brings_up: true,
+        ..Fake::default()
+    };
     run(&fresh, Some(ours()));
     let calls = fresh.calls();
-    let at = |name: &str| calls.iter().position(|c| *c == name).unwrap_or_else(|| panic!("{name} not called: {calls:?}"));
+    let at = |name: &str| {
+        calls
+            .iter()
+            .position(|c| *c == name)
+            .unwrap_or_else(|| panic!("{name} not called: {calls:?}"))
+    };
     assert!(at("install") < at("register"), "{calls:?}");
     assert!(at("register") < at("start_supervised"), "{calls:?}");
 
-    let running = Fake { up: RefCell::new(true), stamp: RefCell::new(Some(ours())), ..Fake::default() };
+    let running = Fake {
+        up: RefCell::new(true),
+        stamp: RefCell::new(Some(ours())),
+        ..Fake::default()
+    };
     run(&running, Some(ours()));
-    assert_eq!(running.calls().first(), Some(&"register"), "a running engine keeps its service registered first");
+    assert_eq!(
+        running.calls().first(),
+        Some(&"register"),
+        "a running engine keeps its service registered first"
+    );
 }
 
 #[test]
@@ -460,13 +491,20 @@ fn install_output_is_kept_to_the_newest_lines() {
 struct TestLog(std::path::PathBuf);
 impl TestLog {
     fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("watchman-host-test-{}-{name}.log", std::process::id()));
+        let path = std::env::temp_dir().join(format!(
+            "watchman-host-test-{}-{name}.log",
+            std::process::id()
+        ));
         let _ = std::fs::remove_file(&path);
         crate::app_log::TEST_PATH.with(|p| *p.borrow_mut() = Some(path.clone()));
         TestLog(path)
     }
     fn lines(&self) -> Vec<String> {
-        std::fs::read_to_string(&self.0).unwrap_or_default().lines().map(str::to_string).collect()
+        std::fs::read_to_string(&self.0)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
     }
 }
 impl Drop for TestLog {
@@ -481,26 +519,44 @@ impl Drop for TestLog {
 #[test]
 fn every_install_line_and_the_stages_are_in_watchman_log() {
     let log = TestLog::new("install");
-    let fake = Fake { start_brings_up: true, ..Fake::default() };
+    let fake = Fake {
+        start_brings_up: true,
+        ..Fake::default()
+    };
     run(&fake, Some(ours()));
     let lines = log.lines();
     assert!(
-        lines.iter().any(|l| l.contains(" engine.output model already present, skipping")),
+        lines
+            .iter()
+            .any(|l| l.contains(" engine.output model already present, skipping")),
         "{lines:?}"
     );
-    assert!(lines.iter().any(|l| l.contains(" engine.stage Preparing the memory engine")), "{lines:?}");
-    assert!(lines.iter().all(|l| !l.contains("engine.error")), "{lines:?}");
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains(" engine.stage Preparing the memory engine")),
+        "{lines:?}"
+    );
+    assert!(
+        lines.iter().all(|l| !l.contains("engine.error")),
+        "{lines:?}"
+    );
 }
 
 /// FAILS if a failed install is not in the log with its reason.
 #[test]
 fn a_failed_install_is_in_watchman_log_as_an_error() {
     let log = TestLog::new("failed");
-    let fake = Fake { install_fails: true, ..Fake::default() };
+    let fake = Fake {
+        install_fails: true,
+        ..Fake::default()
+    };
     run(&fake, Some(ours()));
     let lines = log.lines();
     assert!(
-        lines.iter().any(|l| l.contains(" engine.error ") && l.contains("checksum mismatch")),
+        lines
+            .iter()
+            .any(|l| l.contains(" engine.error ") && l.contains("checksum mismatch")),
         "{lines:?}"
     );
 }

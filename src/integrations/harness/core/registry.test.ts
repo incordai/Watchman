@@ -254,11 +254,11 @@ describe("harness registry", () => {
     expect(adapter.generateCommitMessage).toBeUndefined();
   });
 
-  it("registers Incord Code as a live ACP harness that cannot steer", () => {
+  it("registers Incord Code as a live ACP harness that can steer", () => {
     registerBuiltinHarnesses();
     expect(isLiveHarness("incode")).toBe(true);
     const adapter = listHarnesses().find((adapter) => adapter.id === "incode")!;
-    expect(adapter.canSteer).toBe(false);
+    expect(adapter.canSteer).toBe(true);
     expect(adapter.bindSession).toBeTypeOf("function");
     expect(adapter.refreshCatalog).toBeTypeOf("function");
     expect(adapter.compactContext).toBeUndefined();

@@ -15,7 +15,6 @@ use tauri::State;
 use crate::dirs_home;
 use crate::fs::expand_home;
 
-use super::HarnessHost;
 use super::env::{configured_binary_name_eq, existing_binary, which_via_login_shell};
 use super::exec::{exec_capture, exec_output};
 #[cfg(windows)]
@@ -24,6 +23,7 @@ use super::resolve_probes::{
     agy_beside, codex_exe_in_package, first_binary, first_binary_matching, is_cursor_agent,
     is_fx_agent, is_grok_agent, is_omp_agent, is_pi_coding_agent,
 };
+use super::HarnessHost;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1297,10 +1297,11 @@ mod resolve_unit_tests {
             Some(&codex_path)
         ));
         assert!(resolve_harness_binary_override("codex", &opencode.to_string_lossy()).is_err());
-        assert!(
-            resolve_harness_binary_override("opencode", &dir.join("missing").to_string_lossy())
-                .is_err()
-        );
+        assert!(resolve_harness_binary_override(
+            "opencode",
+            &dir.join("missing").to_string_lossy()
+        )
+        .is_err());
         assert!(resolve_harness_binary_override("codex", "codex").is_err());
         assert!(resolve_harness_binary_override("codex", &decoy.to_string_lossy()).is_err());
         assert!(

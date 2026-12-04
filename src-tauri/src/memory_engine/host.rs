@@ -163,7 +163,14 @@ pub fn ensure(
         // The first install runs for minutes: every step it takes and every failure is in
         // `watchman.log`, not only in the window (live 2026-11-12: 21 min of install left
         // only `app.start`).
-        crate::app_log::line(if stage == Stage::Error { "engine.error" } else { "engine.stage" }, &message);
+        crate::app_log::line(
+            if stage == Stage::Error {
+                "engine.error"
+            } else {
+                "engine.stage"
+            },
+            &message,
+        );
         status.stage = stage;
         status.message = message;
         report(status);
@@ -224,7 +231,9 @@ pub fn ensure(
         && ops.running_sha256(IDENTITY_WAIT_SECS).as_deref() == Some(bundled.sha256.as_str())
     {
         if let Err(e) = ops.write_stamp(&bundled) {
-            status.problems.push(format!("Watchman could not record which engine is running: {e}"));
+            status.problems.push(format!(
+                "Watchman could not record which engine is running: {e}"
+            ));
         }
     }
     if up && ops.read_stamp().as_ref() != Some(&bundled) {

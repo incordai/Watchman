@@ -189,10 +189,14 @@ fn engine_route(path: &str) -> Result<&str, RpcError> {
         return Err(invalid("not a plain route"));
     }
     if route == STREAM {
-        return Err(invalid("the live stream comes as the owner topic (events.subscribe)"));
+        return Err(invalid(
+            "the live stream comes as the owner topic (events.subscribe)",
+        ));
     }
     if route == NOTIFICATIONS {
-        return Err(invalid("notifications come as the notifications topic (events.subscribe)"));
+        return Err(invalid(
+            "notifications come as the notifications topic (events.subscribe)",
+        ));
     }
     Ok(path)
 }
@@ -249,7 +253,10 @@ fn engine_request(host: &dyn Host, request: Request) -> Result<Reply, RpcError> 
     );
     if let Some(content_type) = request.content_type.as_deref() {
         if content_type.len() > 200 || content_type.chars().any(|c| c.is_ascii_control()) {
-            return Err(RpcError::new(ErrorCode::InvalidParams, "contentType is not a media type"));
+            return Err(RpcError::new(
+                ErrorCode::InvalidParams,
+                "contentType is not a media type",
+            ));
         }
         call = call.set("Content-Type", content_type);
     }
@@ -273,7 +280,12 @@ fn engine_request(host: &dyn Host, request: Request) -> Result<Reply, RpcError> 
         .into_reader()
         .take(MAX_BODY + 1)
         .read_to_end(&mut bytes)
-        .map_err(|e| RpcError::new(ErrorCode::Unavailable, format!("reading the engine's answer: {e}")))?;
+        .map_err(|e| {
+            RpcError::new(
+                ErrorCode::Unavailable,
+                format!("reading the engine's answer: {e}"),
+            )
+        })?;
     if bytes.len() as u64 > MAX_BODY {
         return Err(RpcError::new(
             ErrorCode::TooLarge,
@@ -301,7 +313,11 @@ pub fn forward_owner_stream(hub: Arc<Hub>, origin: String) {
     forward(
         hub,
         origin,
-        Stream { path: STREAM, topic: OWNER_TOPIC, event: OWNER_STREAM_EVENT },
+        Stream {
+            path: STREAM,
+            topic: OWNER_TOPIC,
+            event: OWNER_STREAM_EVENT,
+        },
     );
 }
 
@@ -314,7 +330,11 @@ pub fn forward_notifications(hub: Arc<Hub>, origin: String) {
     forward(
         hub,
         origin,
-        Stream { path: NOTIFICATIONS, topic: NOTIFICATIONS_TOPIC, event: NOTIFICATIONS_EVENT },
+        Stream {
+            path: NOTIFICATIONS,
+            topic: NOTIFICATIONS_TOPIC,
+            event: NOTIFICATIONS_EVENT,
+        },
     );
 }
 
@@ -412,7 +432,9 @@ mod tests {
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let served = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
             let mut asked = Vec::new();
             let mut chunk = [0u8; 4096];
             loop {
@@ -422,7 +444,11 @@ mod tests {
                 if let Some(head) = text.find("\r\n\r\n") {
                     let length = text[..head]
                         .lines()
-                        .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0)))
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(|v| v.trim().parse::<usize>().unwrap_or(0))
+                        })
                         .unwrap_or(0);
                     if asked.len() >= head + 4 + length {
                         break;
@@ -444,7 +470,9 @@ mod tests {
     }
 
     fn call(host: &TestHost, params: Value) -> Result<Value, RpcError> {
-        Registry::new(all()).unwrap().call(host, "engine.request", params)
+        Registry::new(all())
+            .unwrap()
+            .call(host, "engine.request", params)
     }
 
     fn body(reply: &Value) -> String {
@@ -468,7 +496,10 @@ mod tests {
         assert_eq!(reply["contentType"], "application/json");
         assert_eq!(body(&reply), r#"{"rules":[]}"#);
         let asked = served.join().unwrap();
-        assert!(asked.starts_with("GET /v1/memory/rules/manage?top_k=3 HTTP/1.1"), "{asked}");
+        assert!(
+            asked.starts_with("GET /v1/memory/rules/manage?top_k=3 HTTP/1.1"),
+            "{asked}"
+        );
     }
 
     #[test]
@@ -479,12 +510,19 @@ mod tests {
         host.engine_key = Some("box-key-123".into());
         call(&host, json!({ "method": "GET", "path": "/v1/owner/feed" })).unwrap();
         let asked = served.join().unwrap().to_ascii_lowercase();
-        assert!(asked.contains("authorization: bearer box-key-123\r\n"), "{asked}");
+        assert!(
+            asked.contains("authorization: bearer box-key-123\r\n"),
+            "{asked}"
+        );
 
         let (origin, served) = engine(200, "{}");
         let mut desktop = TestHost::new();
         desktop.engine_origin = Some(origin);
-        call(&desktop, json!({ "method": "GET", "path": "/v1/owner/feed" })).unwrap();
+        call(
+            &desktop,
+            json!({ "method": "GET", "path": "/v1/owner/feed" }),
+        )
+        .unwrap();
         let asked = served.join().unwrap().to_ascii_lowercase();
         assert!(!asked.contains("authorization"), "{asked}");
     }
@@ -524,7 +562,10 @@ mod tests {
         assert_eq!(reply["status"], 409);
         assert_eq!(body(&reply), r#"{"error":"taken"}"#);
         let asked = served.join().unwrap();
-        assert!(asked.starts_with("POST /v1/memory/registry/spaces"), "{asked}");
+        assert!(
+            asked.starts_with("POST /v1/memory/registry/spaces"),
+            "{asked}"
+        );
         assert!(asked.ends_with(r#"{"name":"Ops"}"#), "{asked}");
     }
 
@@ -544,7 +585,11 @@ mod tests {
             let error = call(&host, json!({ "method": "GET", "path": path })).unwrap_err();
             assert_eq!(error.code, ErrorCode::InvalidParams, "{path}");
         }
-        let error = call(&host, json!({ "method": "TRACE", "path": "/v1/memory/health" })).unwrap_err();
+        let error = call(
+            &host,
+            json!({ "method": "TRACE", "path": "/v1/memory/health" }),
+        )
+        .unwrap_err();
         assert_eq!(error.code, ErrorCode::InvalidParams);
         // An orchestration run is read, never driven, from a device.
         for (method, path) in [
@@ -560,7 +605,11 @@ mod tests {
         // An engine that isn't there is said so, not a crash.
         let mut host = TestHost::new();
         host.engine_origin = Some("http://127.0.0.1:9".into());
-        let error = call(&host, json!({ "method": "GET", "path": "/v1/memory/health" })).unwrap_err();
+        let error = call(
+            &host,
+            json!({ "method": "GET", "path": "/v1/memory/health" }),
+        )
+        .unwrap_err();
         assert_eq!(error.code, ErrorCode::Unavailable);
     }
 
@@ -569,10 +618,17 @@ mod tests {
         let (origin, served) = engine(200, r#"{"run":{"runId":"r1"},"rev":3}"#);
         let mut host = TestHost::new();
         host.engine_origin = Some(origin);
-        let reply = call(&host, json!({ "method": "GET", "path": "/v1/orch/runs/r1?cwd=%2Frepo" })).unwrap();
+        let reply = call(
+            &host,
+            json!({ "method": "GET", "path": "/v1/orch/runs/r1?cwd=%2Frepo" }),
+        )
+        .unwrap();
         assert_eq!(reply["status"], 200);
         assert_eq!(body(&reply), r#"{"run":{"runId":"r1"},"rev":3}"#);
-        assert!(served.join().unwrap().starts_with("GET /v1/orch/runs/r1?cwd=%2Frepo HTTP/1.1"));
+        assert!(served
+            .join()
+            .unwrap()
+            .starts_with("GET /v1/orch/runs/r1?cwd=%2Frepo HTTP/1.1"));
     }
 
     #[test]
@@ -610,8 +666,9 @@ mod tests {
         let (_, phone) = host.devices.add("phone", Access::Full).unwrap();
         let registry = Registry::new(all()).unwrap();
         let ask = |token: &str, params: Value| {
-            let line = json!({"id": "1", "token": token, "method": "engine.request", "params": params})
-                .to_string();
+            let line =
+                json!({"id": "1", "token": token, "method": "engine.request", "params": params})
+                    .to_string();
             dispatch(&line, Some("secret"), &registry, &host)
         };
         let read = json!({ "method": "GET", "path": "/v1/memory/rules/manage" });
@@ -671,15 +728,25 @@ mod tests {
         });
         let hub = Hub::default();
         let (_, rx) = hub.subscribe(vec![NOTIFICATIONS_TOPIC.into()]).unwrap();
-        let stream = Stream { path: NOTIFICATIONS, topic: NOTIFICATIONS_TOPIC, event: NOTIFICATIONS_EVENT };
+        let stream = Stream {
+            path: NOTIFICATIONS,
+            topic: NOTIFICATIONS_TOPIC,
+            event: NOTIFICATIONS_EVENT,
+        };
         stream_once(&hub, &origin, &stream).unwrap();
-        assert!(served.join().unwrap().starts_with(&format!("GET {NOTIFICATIONS} ")));
+        assert!(served
+            .join()
+            .unwrap()
+            .starts_with(&format!("GET {NOTIFICATIONS} ")));
         let got: Vec<Value> = rx.try_iter().collect();
         assert_eq!(got.len(), 1, "{got:?}");
         assert_eq!(got[0]["event"], NOTIFICATIONS_EVENT);
         assert_eq!(got[0]["topic"], "notifications");
         assert_eq!(got[0]["payload"]["event"], "notification");
-        assert_eq!(got[0]["payload"]["data"], "{\"kind\":\"proxy_reply\",\"id\":\"n1\"}");
+        assert_eq!(
+            got[0]["payload"]["data"],
+            "{\"kind\":\"proxy_reply\",\"id\":\"n1\"}"
+        );
     }
 
     #[test]
@@ -687,13 +754,23 @@ mod tests {
         let host = TestHost::new();
         let error = call(&host, json!({ "method": "GET", "path": NOTIFICATIONS })).unwrap_err();
         assert_eq!(error.code, ErrorCode::InvalidParams);
-        assert!(error.message.contains("notifications topic"), "{}", error.message);
+        assert!(
+            error.message.contains("notifications topic"),
+            "{}",
+            error.message
+        );
     }
 
     #[test]
     fn takes_only_a_loopback_engine_address() {
-        assert_eq!(loopback("http://127.0.0.1:9180").as_deref(), Some("http://127.0.0.1:9180"));
-        assert_eq!(loopback("http://localhost:9180/").as_deref(), Some("http://localhost:9180"));
+        assert_eq!(
+            loopback("http://127.0.0.1:9180").as_deref(),
+            Some("http://127.0.0.1:9180")
+        );
+        assert_eq!(
+            loopback("http://localhost:9180/").as_deref(),
+            Some("http://localhost:9180")
+        );
         assert_eq!(loopback("http://192.168.1.4:9180"), None);
         assert_eq!(loopback("https://127.0.0.1:9180"), None);
         assert_eq!(loopback("http://127.0.0.1:9180/v1"), None);

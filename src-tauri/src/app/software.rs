@@ -60,12 +60,36 @@ pub struct Software {
 
 /// In the order the page lists them.
 pub const SOFTWARE: &[Software] = &[
-    Software { id: "claude", name: "Claude Code", purpose: "Runs Claude sessions" },
-    Software { id: "codex", name: "Codex", purpose: "Runs Codex sessions" },
-    Software { id: "copilot", name: "GitHub Copilot", purpose: "Runs Copilot sessions" },
-    Software { id: "antigravity", name: "Antigravity", purpose: "Runs Antigravity sessions" },
-    Software { id: "git", name: "Git", purpose: "Branches, worktrees and history of every project" },
-    Software { id: "blender", name: "Blender", purpose: "3D models and scenes" },
+    Software {
+        id: "claude",
+        name: "Claude Code",
+        purpose: "Runs Claude sessions",
+    },
+    Software {
+        id: "codex",
+        name: "Codex",
+        purpose: "Runs Codex sessions",
+    },
+    Software {
+        id: "copilot",
+        name: "GitHub Copilot",
+        purpose: "Runs Copilot sessions",
+    },
+    Software {
+        id: "antigravity",
+        name: "Antigravity",
+        purpose: "Runs Antigravity sessions",
+    },
+    Software {
+        id: "git",
+        name: "Git",
+        purpose: "Branches, worktrees and history of every project",
+    },
+    Software {
+        id: "blender",
+        name: "Blender",
+        purpose: "3D models and scenes",
+    },
 ];
 
 pub fn find(id: &str) -> Option<&'static Software> {
@@ -122,7 +146,15 @@ fn lines() -> &'static BTreeMap<String, Lines> {
 fn command_keys(os: Os, tools: Tools) -> Vec<&'static str> {
     match os {
         Os::Windows => vec!["windows", "default"],
-        Os::Mac => vec![if tools.brew { "mac_brew" } else { "mac_no_brew" }, "mac", "default"],
+        Os::Mac => vec![
+            if tools.brew {
+                "mac_brew"
+            } else {
+                "mac_no_brew"
+            },
+            "mac",
+            "default",
+        ],
         Os::Linux => vec![
             match tools.packages {
                 Packages::Apt => "apt",
@@ -177,16 +209,24 @@ fn tools_here() -> Tools {
     } else {
         Packages::None
     };
-    Tools { brew: has("brew"), packages }
+    Tools {
+        brew: has("brew"),
+        packages,
+    }
 }
 
 /// The first version number in what a program printed for `--version`: `2.1.330 (Claude Code)`, `codex-cli 0.167.0`,
 /// `GitHub Copilot CLI 1.0.114.`, `git version 2.45.1.windows.1`, `Blender 4.2.3 LTS`. `None` when it printed none.
 pub fn version_of(output: &str) -> Option<String> {
-    let line = output.lines().map(str::trim).find(|line| line.chars().any(|c| c.is_ascii_digit()))?;
+    let line = output
+        .lines()
+        .map(str::trim)
+        .find(|line| line.chars().any(|c| c.is_ascii_digit()))?;
     let start = line.find(|c: char| c.is_ascii_digit())?;
     let rest = &line[start..];
-    let end = rest.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(rest.len());
+    let end = rest
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .unwrap_or(rest.len());
     let version = rest[..end].trim_end_matches('.');
     (!version.is_empty()).then(|| version.to_string())
 }
@@ -199,10 +239,20 @@ fn blender_path() -> Option<std::path::PathBuf> {
 /// `C:\Program Files\Blender Foundation\Blender 4.2\blender.exe`: the newest folder.
 #[cfg(windows)]
 fn blender_where_installed() -> Option<std::path::PathBuf> {
-    let root = std::env::var_os("ProgramFiles").map(std::path::PathBuf::from)?.join("Blender Foundation");
-    let mut folders: Vec<_> = std::fs::read_dir(root).ok()?.flatten().map(|entry| entry.path()).collect();
+    let root = std::env::var_os("ProgramFiles")
+        .map(std::path::PathBuf::from)?
+        .join("Blender Foundation");
+    let mut folders: Vec<_> = std::fs::read_dir(root)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .collect();
     folders.sort();
-    folders.into_iter().rev().map(|folder| folder.join("blender.exe")).find(|exe| exe.is_file())
+    folders
+        .into_iter()
+        .rev()
+        .map(|folder| folder.join("blender.exe"))
+        .find(|exe| exe.is_file())
 }
 
 #[cfg(target_os = "macos")]
@@ -224,7 +274,9 @@ fn path_of(id: &str) -> Option<std::path::PathBuf> {
         "codex" => crate::harness::resolve_codex(),
         "copilot" => crate::harness::resolve_copilot(),
         // Prefer `agy` CLI so `--version` returns immediately on Windows and macOS/Linux; fall back to the ACP server.
-        "antigravity" => crate::harness::resolve_agy_cli().or_else(crate::harness::resolve_antigravity),
+        "antigravity" => {
+            crate::harness::resolve_agy_cli().or_else(crate::harness::resolve_antigravity)
+        }
         "git" => crate::harness::which_via_login_shell("git"),
         "blender" => blender_path(),
         _ => None,
@@ -257,15 +309,30 @@ fn status_of(software: &'static Software, tools: Tools) -> SoftwareStatus {
     let install = install_for(software.id, current_os(), tools);
     let path = path_of(software.id);
     let (version, note) = match &path {
-        Some(path) => match crate::harness::exec_output(&path.to_string_lossy(), &["--version".to_string()], None, VERSION_WAIT) {
+        Some(path) => match crate::harness::exec_output(
+            &path.to_string_lossy(),
+            &["--version".to_string()],
+            None,
+            VERSION_WAIT,
+        ) {
             Ok(out) => {
-                let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+                let text = format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                );
                 match version_of(&text) {
                     Some(version) => (Some(version), None),
-                    None => (None, Some("It is installed but did not say its version.".to_string())),
+                    None => (
+                        None,
+                        Some("It is installed but did not say its version.".to_string()),
+                    ),
                 }
             }
-            Err(why) => (None, Some(format!("It is installed but did not answer: {why}"))),
+            Err(why) => (
+                None,
+                Some(format!("It is installed but did not answer: {why}")),
+            ),
         },
         None => (None, None),
     };
@@ -286,8 +353,14 @@ fn status_of(software: &'static Software, tools: Tools) -> SoftwareStatus {
 #[tauri::command(async)]
 pub fn software_status() -> Vec<SoftwareStatus> {
     let tools = tools_here();
-    let handles: Vec<_> = SOFTWARE.iter().map(|software| std::thread::spawn(move || status_of(software, tools))).collect();
-    handles.into_iter().filter_map(|handle| handle.join().ok()).collect()
+    let handles: Vec<_> = SOFTWARE
+        .iter()
+        .map(|software| std::thread::spawn(move || status_of(software, tools)))
+        .collect();
+    handles
+        .into_iter()
+        .filter_map(|handle| handle.join().ok())
+        .collect()
 }
 
 /// How the terminal tab `install-<id>` starts: the install command in a shell that stays open afterwards, so what it printed
@@ -300,7 +373,12 @@ pub fn launch_installer(id: &str, shell: (String, Vec<String>)) -> Result<Progra
     }
     let command = install_for(id, current_os(), tools_here())
         .and_then(|install| install.command)
-        .ok_or_else(|| format!("{} has no install command for this system: open its download page instead.", software.name))?;
+        .ok_or_else(|| {
+            format!(
+                "{} has no install command for this system: open its download page instead.",
+                software.name
+            )
+        })?;
     let mut program = installer_program(&command, current_os(), shell);
     program.label = Some(software.name);
     Ok(program)
@@ -313,25 +391,48 @@ pub fn installer_program(command: &str, os: Os, shell: (String, Vec<String>)) ->
     if os == Os::Windows {
         return Program {
             program: "powershell.exe".to_string(),
-            args: vec!["-NoLogo".to_string(), "-NoExit".to_string(), "-Command".to_string(), command.to_string()],
+            args: vec![
+                "-NoLogo".to_string(),
+                "-NoExit".to_string(),
+                "-Command".to_string(),
+                command.to_string(),
+            ],
             raw_args: None,
             env: Vec::new(),
             label: None,
         };
     }
     // The shell is the script's `$0` (fish: `$argv[1]`), so it replaces itself with it once the command is done.
-    let fish = std::path::Path::new(&shell.0).file_stem().and_then(|name| name.to_str()) == Some("fish");
+    let fish = std::path::Path::new(&shell.0)
+        .file_stem()
+        .and_then(|name| name.to_str())
+        == Some("fish");
     let again = if fish { "exec $argv[1]" } else { "exec \"$0\"" };
     let script = format!("{command}; printf '\\n'; {again}");
-    let args = vec!["-l".to_string(), "-i".to_string(), "-c".to_string(), script, shell.0.clone()];
-    Program { program: shell.0, args, raw_args: None, env: Vec::new(), label: None }
+    let args = vec![
+        "-l".to_string(),
+        "-i".to_string(),
+        "-c".to_string(),
+        script,
+        shell.0.clone(),
+    ];
+    Program {
+        program: shell.0,
+        args,
+        raw_args: None,
+        env: Vec::new(),
+        label: None,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const TOOLS: Tools = Tools { brew: true, packages: Packages::Apt };
+    const TOOLS: Tools = Tools {
+        brew: true,
+        packages: Packages::Apt,
+    };
 
     fn command(id: &str, os: Os, tools: Tools) -> Option<String> {
         install_for(id, os, tools).and_then(|install| install.command)
@@ -340,12 +441,28 @@ mod tests {
     /// WHAT EACH PROGRAM PRINTS FOR `--version` IS READ AS ITS VERSION, as the real ones print it.
     #[test]
     fn a_version_is_read_from_what_each_program_prints() {
-        assert_eq!(version_of("2.1.330 (Claude Code)").as_deref(), Some("2.1.330"));
-        assert_eq!(version_of("codex-cli 0.167.0\n").as_deref(), Some("0.167.0"));
-        assert_eq!(version_of("GitHub Copilot CLI 1.0.114.\nRun 'copilot update' to check for updates.").as_deref(), Some("1.0.114"));
+        assert_eq!(
+            version_of("2.1.330 (Claude Code)").as_deref(),
+            Some("2.1.330")
+        );
+        assert_eq!(
+            version_of("codex-cli 0.167.0\n").as_deref(),
+            Some("0.167.0")
+        );
+        assert_eq!(
+            version_of("GitHub Copilot CLI 1.0.114.\nRun 'copilot update' to check for updates.")
+                .as_deref(),
+            Some("1.0.114")
+        );
         assert_eq!(version_of("1.5.21\n").as_deref(), Some("1.5.21"));
-        assert_eq!(version_of("git version 2.45.1.windows.1").as_deref(), Some("2.45.1"));
-        assert_eq!(version_of("Blender 4.2.3 LTS\n\tbuild date: 2026-09-01").as_deref(), Some("4.2.3"));
+        assert_eq!(
+            version_of("git version 2.45.1.windows.1").as_deref(),
+            Some("2.45.1")
+        );
+        assert_eq!(
+            version_of("Blender 4.2.3 LTS\n\tbuild date: 2026-09-01").as_deref(),
+            Some("4.2.3")
+        );
         assert_eq!(version_of("no number here"), None);
         assert_eq!(version_of(""), None);
     }
@@ -354,32 +471,75 @@ mod tests {
     /// documentation gives one for, none where it gives none.
     #[test]
     fn the_install_commands_are_the_projects_own() {
-        assert_eq!(command("claude", Os::Windows, TOOLS).as_deref(), Some("irm https://claude.ai/install.ps1 | iex"));
+        assert_eq!(
+            command("claude", Os::Windows, TOOLS).as_deref(),
+            Some("irm https://claude.ai/install.ps1 | iex")
+        );
         for os in [Os::Mac, Os::Linux] {
-            assert_eq!(command("claude", os, TOOLS).as_deref(), Some("curl -fsSL https://claude.ai/install.sh | bash"));
-            assert_eq!(command("codex", os, TOOLS).as_deref(), Some("curl -fsSL https://chatgpt.com/codex/install.sh | sh"));
-            assert_eq!(command("copilot", os, TOOLS).as_deref(), Some("curl -fsSL https://gh.io/copilot-install | bash"));
+            assert_eq!(
+                command("claude", os, TOOLS).as_deref(),
+                Some("curl -fsSL https://claude.ai/install.sh | bash")
+            );
+            assert_eq!(
+                command("codex", os, TOOLS).as_deref(),
+                Some("curl -fsSL https://chatgpt.com/codex/install.sh | sh")
+            );
+            assert_eq!(
+                command("copilot", os, TOOLS).as_deref(),
+                Some("curl -fsSL https://gh.io/copilot-install | bash")
+            );
         }
         assert_eq!(
             command("codex", Os::Windows, TOOLS).as_deref(),
             Some("powershell -ExecutionPolicy ByPass -c \"irm https://chatgpt.com/codex/install.ps1 | iex\"")
         );
-        assert_eq!(command("copilot", Os::Windows, TOOLS).as_deref(), Some("winget install GitHub.Copilot"));
-        assert_eq!(command("git", Os::Windows, TOOLS).as_deref(), Some("winget install --id Git.Git -e --source winget"));
-        assert_eq!(command("git", Os::Mac, TOOLS).as_deref(), Some("brew install git"));
-        assert_eq!(command("git", Os::Mac, Tools { brew: false, ..TOOLS }).as_deref(), Some("xcode-select --install"));
-        assert_eq!(command("blender", Os::Linux, TOOLS).as_deref(), Some("sudo snap install blender --classic"));
+        assert_eq!(
+            command("copilot", Os::Windows, TOOLS).as_deref(),
+            Some("winget install GitHub.Copilot")
+        );
+        assert_eq!(
+            command("git", Os::Windows, TOOLS).as_deref(),
+            Some("winget install --id Git.Git -e --source winget")
+        );
+        assert_eq!(
+            command("git", Os::Mac, TOOLS).as_deref(),
+            Some("brew install git")
+        );
+        assert_eq!(
+            command(
+                "git",
+                Os::Mac,
+                Tools {
+                    brew: false,
+                    ..TOOLS
+                }
+            )
+            .as_deref(),
+            Some("xcode-select --install")
+        );
+        assert_eq!(
+            command("blender", Os::Linux, TOOLS).as_deref(),
+            Some("sudo snap install blender --classic")
+        );
         // Blender's Windows and macOS pages give a download, not a command: the page opens instead.
         for os in [Os::Windows, Os::Mac] {
             let install = install_for("blender", os, TOOLS).unwrap();
             assert_eq!(install.command, None);
-            assert!(install.page.starts_with("https://docs.blender.org/"), "{}", install.page);
+            assert!(
+                install.page.starts_with("https://docs.blender.org/"),
+                "{}",
+                install.page
+            );
         }
         // Antigravity opens its download page on every OS (no one-line installer command).
         for os in [Os::Windows, Os::Mac, Os::Linux] {
             let install = install_for("antigravity", os, TOOLS).unwrap();
             assert_eq!(install.command, None);
-            assert!(install.page.starts_with("https://antigravity.google/"), "{}", install.page);
+            assert!(
+                install.page.starts_with("https://antigravity.google/"),
+                "{}",
+                install.page
+            );
         }
         assert!(install_for("nothing-else", Os::Linux, TOOLS).is_none());
     }
@@ -387,14 +547,44 @@ mod tests {
     /// GIT ON LINUX IS THE MACHINE'S OWN PACKAGE MANAGER, as Git's page lists each; with none known there is no command.
     #[test]
     fn git_on_linux_uses_the_package_manager_the_machine_has() {
-        let with = |packages| command("git", Os::Linux, Tools { brew: false, packages });
-        assert_eq!(with(Packages::Apt).as_deref(), Some("sudo apt-get install git"));
+        let with = |packages| {
+            command(
+                "git",
+                Os::Linux,
+                Tools {
+                    brew: false,
+                    packages,
+                },
+            )
+        };
+        assert_eq!(
+            with(Packages::Apt).as_deref(),
+            Some("sudo apt-get install git")
+        );
         assert_eq!(with(Packages::Dnf).as_deref(), Some("sudo dnf install git"));
-        assert_eq!(with(Packages::Pacman).as_deref(), Some("sudo pacman -S git"));
-        assert_eq!(with(Packages::Zypper).as_deref(), Some("sudo zypper install git"));
+        assert_eq!(
+            with(Packages::Pacman).as_deref(),
+            Some("sudo pacman -S git")
+        );
+        assert_eq!(
+            with(Packages::Zypper).as_deref(),
+            Some("sudo zypper install git")
+        );
         assert_eq!(with(Packages::Apk).as_deref(), Some("apk add git"));
         assert_eq!(with(Packages::None), None);
-        assert_eq!(install_for("git", Os::Linux, Tools { brew: false, packages: Packages::None }).unwrap().page, "https://git-scm.com/install/linux");
+        assert_eq!(
+            install_for(
+                "git",
+                Os::Linux,
+                Tools {
+                    brew: false,
+                    packages: Packages::None
+                }
+            )
+            .unwrap()
+            .page,
+            "https://git-scm.com/install/linux"
+        );
     }
 
     /// EVERY PIECE OF SOFTWARE HAS A PAGE ON EVERY SYSTEM, whatever it can run.
@@ -402,8 +592,14 @@ mod tests {
     fn every_piece_of_software_has_an_install_page() {
         for software in SOFTWARE {
             for os in [Os::Windows, Os::Mac, Os::Linux] {
-                let install = install_for(software.id, os, TOOLS).unwrap_or_else(|| panic!("{} on {os:?}", software.id));
-                assert!(install.page.starts_with("https://"), "{}: {}", software.id, install.page);
+                let install = install_for(software.id, os, TOOLS)
+                    .unwrap_or_else(|| panic!("{} on {os:?}", software.id));
+                assert!(
+                    install.page.starts_with("https://"),
+                    "{}: {}",
+                    software.id,
+                    install.page
+                );
             }
         }
     }
@@ -412,17 +608,47 @@ mod tests {
     /// one argument, never split or joined with anything else.
     #[test]
     fn the_installer_runs_the_command_and_stays_a_shell() {
-        let windows = installer_program("winget install GitHub.Copilot", Os::Windows, ("cmd.exe".into(), vec![]));
+        let windows = installer_program(
+            "winget install GitHub.Copilot",
+            Os::Windows,
+            ("cmd.exe".into(), vec![]),
+        );
         assert_eq!(windows.program, "powershell.exe");
-        assert_eq!(windows.args, ["-NoLogo", "-NoExit", "-Command", "winget install GitHub.Copilot"]);
+        assert_eq!(
+            windows.args,
+            [
+                "-NoLogo",
+                "-NoExit",
+                "-Command",
+                "winget install GitHub.Copilot"
+            ]
+        );
 
-        let unix = installer_program("curl -fsSL https://claude.ai/install.sh | bash", Os::Mac, ("/bin/zsh".into(), vec!["-l".into()]));
+        let unix = installer_program(
+            "curl -fsSL https://claude.ai/install.sh | bash",
+            Os::Mac,
+            ("/bin/zsh".into(), vec!["-l".into()]),
+        );
         assert_eq!(unix.program, "/bin/zsh");
         assert_eq!(unix.args[..3], ["-l", "-i", "-c"]);
-        assert!(unix.args[3].starts_with("curl -fsSL https://claude.ai/install.sh | bash; "), "{}", unix.args[3]);
-        assert!(unix.args[3].ends_with("exec \"$0\""), "it stays a shell when the command is done");
-        assert_eq!(unix.args[4], "/bin/zsh", "`$0` is the shell, so it replaces itself with it");
-        let fish = installer_program("brew install git", Os::Mac, ("/usr/local/bin/fish".into(), vec![]));
+        assert!(
+            unix.args[3].starts_with("curl -fsSL https://claude.ai/install.sh | bash; "),
+            "{}",
+            unix.args[3]
+        );
+        assert!(
+            unix.args[3].ends_with("exec \"$0\""),
+            "it stays a shell when the command is done"
+        );
+        assert_eq!(
+            unix.args[4], "/bin/zsh",
+            "`$0` is the shell, so it replaces itself with it"
+        );
+        let fish = installer_program(
+            "brew install git",
+            Os::Mac,
+            ("/usr/local/bin/fish".into(), vec![]),
+        );
         assert!(fish.args[3].ends_with("exec $argv[1]"), "{}", fish.args[3]);
     }
 
@@ -431,7 +657,12 @@ mod tests {
     fn an_unknown_id_is_refused() {
         assert!(find("claude").is_some());
         assert!(find("curl | sh").is_none());
-        let refused = launch_installer("curl | sh", ("/bin/sh".into(), vec![])).err().unwrap();
-        assert!(refused.contains("not software Watchman installs"), "{refused}");
+        let refused = launch_installer("curl | sh", ("/bin/sh".into(), vec![]))
+            .err()
+            .unwrap();
+        assert!(
+            refused.contains("not software Watchman installs"),
+            "{refused}"
+        );
     }
 }

@@ -243,7 +243,10 @@ fn migrate_keychain_master_key_once() -> Option<[u8; 32]> {
     Some(key)
 }
 
-fn load_or_create_master_key_in(dir: &Path, allow_keychain_migration: bool) -> Result<[u8; 32], String> {
+fn load_or_create_master_key_in(
+    dir: &Path,
+    allow_keychain_migration: bool,
+) -> Result<[u8; 32], String> {
     let key_path = dir.join(KEY_FILENAME);
     let vault_path = dir.join(VAULT_FILENAME);
     let wrap = machine_wrap_key();
@@ -306,12 +309,18 @@ fn open_map(key: &[u8; 32], bytes: &[u8]) -> Result<BTreeMap<String, String>, St
     let mut in_out = bytes[MAGIC.len() + NONCE_LEN..].to_vec();
     let plaintext = aead_key
         .open_in_place(nonce, Aad::from(MAGIC.as_slice()), &mut in_out)
-        .map_err(|_| "Watchman vault authentication failed (wrong key or tampered file)".to_string())?;
+        .map_err(|_| {
+            "Watchman vault authentication failed (wrong key or tampered file)".to_string()
+        })?;
     serde_json::from_slice::<BTreeMap<String, String>>(plaintext)
         .map_err(|e| format!("Watchman vault payload is invalid JSON: {e}"))
 }
 
-fn write_vault_file(path: &Path, key: &[u8; 32], map: &BTreeMap<String, String>) -> Result<(), String> {
+fn write_vault_file(
+    path: &Path,
+    key: &[u8; 32],
+    map: &BTreeMap<String, String>,
+) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
@@ -351,7 +360,10 @@ fn with_vault<T>(op: impl FnOnce(&mut VaultState) -> Result<T, String>) -> Resul
 /// prompts for old per-service Keychain entries on startup or reinstall.
 /// Set `WATCHMAN_MIGRATE_LEGACY_KEYCHAIN=1` only if explicitly importing old items.
 fn legacy_keychain_migration_enabled() -> bool {
-    std::env::var("WATCHMAN_MIGRATE_LEGACY_KEYCHAIN").ok().as_deref() == Some("1")
+    std::env::var("WATCHMAN_MIGRATE_LEGACY_KEYCHAIN")
+        .ok()
+        .as_deref()
+        == Some("1")
 }
 
 pub(crate) fn get(ns: &str, key: &str) -> Result<Option<String>, String> {
@@ -497,7 +509,10 @@ mod tests {
         let key = generate_master_key().unwrap();
         let mut map = BTreeMap::new();
         map.insert("provider_keys:zai:ZAI_API_KEY".into(), "secret-123".into());
-        map.insert("connectors:email:EMAIL_APP_PASSWORD".into(), "app-pass-xyz".into());
+        map.insert(
+            "connectors:email:EMAIL_APP_PASSWORD".into(),
+            "app-pass-xyz".into(),
+        );
 
         let sealed = seal_map(&key, &map).unwrap();
         assert!(sealed.starts_with(MAGIC));
@@ -519,13 +534,14 @@ mod tests {
 
     #[test]
     fn vault_file_and_wrapped_keyfile_persist_atomically_without_keychain() {
-        let dir = std::env::temp_dir().join(format!(
-            "watchman-vault-test-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("watchman-vault-test-{}", uuid::Uuid::new_v4()));
         let key1 = load_or_create_master_key_in(&dir, false).unwrap();
         let key2 = load_or_create_master_key_in(&dir, false).unwrap();
-        assert_eq!(key1, key2, "vault.key must persist identically across restarts");
+        assert_eq!(
+            key1, key2,
+            "vault.key must persist identically across restarts"
+        );
         assert!(dir.join(KEY_FILENAME).is_file());
 
         let path = dir.join(VAULT_FILENAME);
@@ -534,7 +550,10 @@ mod tests {
         write_vault_file(&path, &key1, &map).unwrap();
 
         let reloaded = read_vault_file(&path, &key2).unwrap();
-        assert_eq!(reloaded.get("privacy:OWNER_NAME").map(String::as_str), Some("Ravi"));
+        assert_eq!(
+            reloaded.get("privacy:OWNER_NAME").map(String::as_str),
+            Some("Ravi")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

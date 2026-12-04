@@ -47,7 +47,13 @@ pub(crate) struct Readiness {
 
 impl Readiness {
     pub(crate) fn new(paths: Vec<String>, overdue_after: Duration) -> Self {
-        Self { total: paths.len(), waiting: Mutex::new(paths), started: Instant::now(), overdue_after, gate: None }
+        Self {
+            total: paths.len(),
+            waiting: Mutex::new(paths),
+            started: Instant::now(),
+            overdue_after,
+            gate: None,
+        }
     }
 
     /// Ask `path` (the health check) first each round, and the rest only once it answers.
@@ -57,7 +63,11 @@ impl Readiness {
     }
 
     pub(crate) fn status(&self) -> ReadyStatus {
-        let waiting = self.waiting.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let waiting = self
+            .waiting
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
         ReadyStatus {
             ready: waiting.is_empty(),
             overdue: !waiting.is_empty() && self.started.elapsed() >= self.overdue_after,
@@ -73,20 +83,35 @@ impl Readiness {
     /// the engine is not serving and the others wait for the next round. Whether
     /// none is left.
     fn ask(&self, answers: &(impl Fn(&str) -> bool + Sync)) -> bool {
-        let asking = self.waiting.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let asking = self
+            .waiting
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
         for path in &asking {
             if answers(path.as_str()) {
-                self.waiting.lock().unwrap_or_else(|p| p.into_inner()).retain(|waiting| waiting != path);
+                self.waiting
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .retain(|waiting| waiting != path);
             } else if self.gate.as_deref() == Some(path.as_str()) {
                 break;
             }
         }
-        self.waiting.lock().unwrap_or_else(|p| p.into_inner()).is_empty()
+        self.waiting
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_empty()
     }
 
     /// Ask until every API has answered 200, with `sleep(every)` between rounds.
     /// Run on its own thread by `memory_engine::init`.
-    pub(crate) fn watch(&self, answers: impl Fn(&str) -> bool + Sync, every: Duration, sleep: impl Fn(Duration)) {
+    pub(crate) fn watch(
+        &self,
+        answers: impl Fn(&str) -> bool + Sync,
+        every: Duration,
+        sleep: impl Fn(Duration),
+    ) {
         while !self.ask(&answers) {
             sleep(every);
         }
@@ -110,13 +135,21 @@ mod tests {
         let r = Readiness::new(paths(&["/a", "/b"]), LONG);
         assert!(!r.status().ready, "control: not ready before anyone asked");
         let slept = AtomicUsize::new(0);
-        r.watch(|_| true, Duration::from_millis(500), |_| {
-            slept.fetch_add(1, Ordering::Relaxed);
-        });
+        r.watch(
+            |_| true,
+            Duration::from_millis(500),
+            |_| {
+                slept.fetch_add(1, Ordering::Relaxed);
+            },
+        );
         let status = r.status();
         assert!(status.ready);
         assert_eq!(status.total, 2);
-        assert_eq!(slept.load(Ordering::Relaxed), 0, "no wait when memory already answers");
+        assert_eq!(
+            slept.load(Ordering::Relaxed),
+            0,
+            "no wait when memory already answers"
+        );
     }
 
     /// NOT READY UNTIL THE LAST API ANSWERS: the health check answering is what
@@ -164,11 +197,18 @@ mod tests {
         assert!(r.ask(&|p: &str| {
             order.lock().unwrap().push(p.to_string());
             // What the window would read between two asks: only the earlier answers are gone.
-            seen_while_asking.lock().unwrap().push(r.status().waiting.len());
+            seen_while_asking
+                .lock()
+                .unwrap()
+                .push(r.status().waiting.len());
             true
         }));
         assert_eq!(*order.lock().unwrap(), ["/a", "/b", "/c"]);
-        assert_eq!(*seen_while_asking.lock().unwrap(), [3, 2, 1], "each answer left the waiting list before the next was asked");
+        assert_eq!(
+            *seen_while_asking.lock().unwrap(),
+            [3, 2, 1],
+            "each answer left the waiting list before the next was asked"
+        );
     }
 
     /// THE HEALTH CHECK GOES FIRST: with the engine not serving, the others would each
@@ -181,7 +221,11 @@ mod tests {
             asked.lock().unwrap().push(p.to_string());
             false
         }));
-        assert_eq!(*asked.lock().unwrap(), ["/health"], "nothing else is asked behind a health check that fails");
+        assert_eq!(
+            *asked.lock().unwrap(),
+            ["/health"],
+            "nothing else is asked behind a health check that fails"
+        );
         assert_eq!(r.status().waiting, ["/health", "/a", "/b"]);
         assert!(r.ask(&|_: &str| true));
         assert!(r.status().ready);
@@ -202,7 +246,10 @@ mod tests {
         let r = Readiness::new(paths(&["/a"]), Duration::ZERO);
         assert!(!r.ask(&|_: &str| false));
         let status = r.status();
-        assert!(status.overdue && !status.ready, "overdue, and still not ready: {status:?}");
+        assert!(
+            status.overdue && !status.ready,
+            "overdue, and still not ready: {status:?}"
+        );
         assert!(r.ask(&|_: &str| true));
         let status = r.status();
         assert!(status.ready && !status.overdue, "ready ends it: {status:?}");

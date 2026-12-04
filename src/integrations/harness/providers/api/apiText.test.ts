@@ -92,14 +92,14 @@ describe("the API services in Chat", () => {
     expect(deltas).toEqual(["Hello"]);
     expect(engine.calls.at(-1)).toEqual([
       "/v1/memory/agents/incode/chat",
-      { agent: "zai", model: "glm-5.3", system: "Be brief.", messages: [{ role: "user", content: "Hi" }] },
+      { agent: "zai", model: "glm-5.3", system: "Be brief.", messages: [{ role: "user", content: "Hi" }], max_tokens: 30_000 },
     ]);
   });
 
   // Fails if a built prompt is not sent as the one user turn, or an empty answer is shown as a reply.
   it("sends a built prompt as one user turn, and an empty answer is an error", async () => {
     await runApiTextPrompt({ cwd: "/chat", model: "openrouter::v/big", prompt: "Built prompt" });
-    expect(engine.calls.at(-1)?.[1]).toEqual({ agent: "openrouter", model: "v/big", messages: [{ role: "user", content: "Built prompt" }] });
+    expect(engine.calls.at(-1)?.[1]).toEqual({ agent: "openrouter", model: "v/big", messages: [{ role: "user", content: "Built prompt" }], max_tokens: 30_000 });
     engine.answer = { text: "  " };
     await expect(runApiTextPrompt({ cwd: "/chat", model: "openrouter::v/big", prompt: "x" })).rejects.toThrow("answered with nothing");
   });

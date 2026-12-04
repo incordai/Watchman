@@ -285,7 +285,11 @@ pub fn windows_removal(cfg: &EngineConfig) -> Removal {
             words(&["schtasks", "/end", "/tn", &o.windows_task]),
             words(&["schtasks", "/delete", "/f", "/tn", &o.windows_task]),
         ],
-        files: vec![o.windows_launcher.clone(), o.windows_hidden_launcher.clone(), o.windows_task_xml.clone()],
+        files: vec![
+            o.windows_launcher.clone(),
+            o.windows_hidden_launcher.clone(),
+            o.windows_task_xml.clone(),
+        ],
     }
 }
 
@@ -298,7 +302,11 @@ pub fn macos_removal(cfg: &EngineConfig, target: &str) -> Removal {
         return Removal::default();
     }
     Removal {
-        commands: vec![words(&["launchctl", "bootout", &format!("{target}/{}", o.macos_label)])],
+        commands: vec![words(&[
+            "launchctl",
+            "bootout",
+            &format!("{target}/{}", o.macos_label),
+        ])],
         files: vec![o.macos_plist.clone()],
     }
 }
@@ -310,7 +318,13 @@ pub fn linux_removal(cfg: &EngineConfig) -> Removal {
         return Removal::default();
     }
     Removal {
-        commands: vec![words(&["systemctl", "--user", "disable", "--now", &o.linux_unit])],
+        commands: vec![words(&[
+            "systemctl",
+            "--user",
+            "disable",
+            "--now",
+            &o.linux_unit,
+        ])],
         files: vec![o.linux_unit_file.clone()],
     }
 }
@@ -338,7 +352,9 @@ fn remove_old(cfg: &EngineConfig) {
     #[cfg(windows)]
     {
         let o = &cfg.old;
-        if !o.windows_task.is_empty() && run("schtasks", &["/query", "/tn", &o.windows_task]).is_ok() {
+        if !o.windows_task.is_empty()
+            && run("schtasks", &["/query", "/tn", &o.windows_task]).is_ok()
+        {
             apply(&windows_removal(cfg));
         }
     }
@@ -397,7 +413,9 @@ pub fn register(cfg: &EngineConfig, engine: &Path) -> Result<(), String> {
         // its stores were repaired as "not closed cleanly" and its models loaded a
         // second time (2026-11-05: starts at 12:35:02 and 12:35:12).
         let on_disk = std::fs::read_to_string(&s.macos_plist).ok();
-        if service_is_current(on_disk.as_deref(), &wanted) && run("launchctl", &["print", &label]).is_ok() {
+        if service_is_current(on_disk.as_deref(), &wanted)
+            && run("launchctl", &["print", &label]).is_ok()
+        {
             return Ok(());
         }
         write(&s.macos_plist, wanted.as_bytes())?;

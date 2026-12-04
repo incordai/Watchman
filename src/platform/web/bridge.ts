@@ -530,7 +530,7 @@ function handleBridgeIncomingMessage(
   call.reject(error.message ?? error.code ?? "request failed");
 }
 
-async function invokeBuiltInBridgeCommand(
+function invokeBuiltInBridgeCommand(
   command: string,
   args: Args,
   listen: (args: Args) => Promise<number>,
@@ -538,26 +538,28 @@ async function invokeBuiltInBridgeCommand(
   callbacks: Map<number, (data: unknown) => void>,
   startedAgents: Set<string>,
   call: (method: string, params: unknown, missingIsNull?: boolean) => Promise<unknown>,
-): Promise<{ handled: true; result: unknown } | { handled: false }> {
+): { handled: true; result: Promise<unknown> } | { handled: false } {
   switch (command) {
     case "plugin:event|listen":
-      return { handled: true, result: await listen(args) };
+      return { handled: true, result: listen(args) };
     case "plugin:event|unlisten":
       listeners.get(String(args.event))?.delete(Number(args.eventId));
-      return { handled: true, result: null };
+      return { handled: true, result: Promise.resolve(null) };
     case "plugin:event|emit":
     case "plugin:event|emit_to": {
       const name = String(args.event);
       for (const id of listeners.get(name) ?? []) {
         callbacks.get(id)?.({ event: name, id, payload: args.payload });
       }
-      return { handled: true, result: null };
+      return { handled: true, result: Promise.resolve(null) };
     }
     case "harness_kill_all": {
       const sessions = [...startedAgents];
       startedAgents.clear();
-      await Promise.allSettled(sessions.map((sessionId) => call("agents.kill", { sessionId })));
-      return { handled: true, result: null };
+      return {
+        handled: true,
+        result: Promise.allSettled(sessions.map((sessionId) => call("agents.kill", { sessionId }))).then(() => null),
+      };
     }
     default:
       return { handled: false };
@@ -727,11 +729,11 @@ export function createBridge(options: BridgeOptions) {
     return handler;
   };
 
-  const invoke = async (command: string, given: Args = {}): Promise<unknown> => {
+  const invoke = (command: string, given: Args = {}): Promise<unknown> => {
     const args = SESSION_COMMANDS.has(command)
       ? { ...given, sessionId: toDesktop(given.sessionId) }
       : given;
-    const builtIn = await invokeBuiltInBridgeCommand(
+    const builtIn = invokeBuiltInBridgeCommand(
       command, args, listen, listeners, callbacks, startedAgents, call,
     );
     if (builtIn.handled) return builtIn.result;

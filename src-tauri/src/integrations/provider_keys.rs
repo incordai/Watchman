@@ -29,8 +29,8 @@
 //! No CLI reads them: `research_engine.rs` reads them (`saved_key`) and copies
 //! them into the memory engine, which makes the requests.
 
-use std::process::Command;
 use std::collections::BTreeMap;
+use std::process::Command;
 use std::sync::{LazyLock, Mutex};
 
 use keyring_core::Entry;
@@ -266,7 +266,10 @@ const ENGINE_INCODE_KEYS: &str = "/v1/memory/agents/incode/keys";
 /// Watchman closed). The body for the engine: every variable Incode's settings name for a key, with the saved key or
 /// null to remove the engine's copy, read by `saved` (a variable to its saved key; `Err` leaves that one out, so the
 /// engine keeps what it had). Pure; [`share_incode_keys`] sends it.
-fn incode_keys_body(names: &[String], saved: &dyn Fn(&str) -> Result<Option<String>, String>) -> serde_json::Value {
+fn incode_keys_body(
+    names: &[String],
+    saved: &dyn Fn(&str) -> Result<Option<String>, String>,
+) -> serde_json::Value {
     let mut body = serde_json::Map::new();
     for name in names {
         match saved(name) {
@@ -276,7 +279,9 @@ fn incode_keys_body(names: &[String], saved: &dyn Fn(&str) -> Result<Option<Stri
             Ok(None) => {
                 body.insert(name.clone(), serde_json::Value::Null);
             }
-            Err(e) => eprintln!("[watchman] {name} for Incode could not be read, so the engine keeps its copy: {e}"),
+            Err(e) => eprintln!(
+                "[watchman] {name} for Incode could not be read, so the engine keeps its copy: {e}"
+            ),
         }
     }
     serde_json::Value::Object(body)
@@ -390,26 +395,40 @@ mod tests {
     #[test]
     fn every_key_is_one_map_in_one_item() {
         let map = bundle_from(r#"{"incode:ZAI_API_KEY":"k1","fx:FX_KEY":"k2"}"#);
-        assert_eq!(map.get("incode:ZAI_API_KEY").map(String::as_str), Some("k1"));
+        assert_eq!(
+            map.get("incode:ZAI_API_KEY").map(String::as_str),
+            Some("k1")
+        );
         assert_eq!(map.len(), 2);
         assert!(bundle_from("not json").is_empty());
         assert!(bundle_from(r#"{"incode:X": 5}"#).is_empty());
         let text = serde_json::to_string(&map).unwrap();
-        assert_eq!(bundle_from(&text), map, "what is written reads back the same");
+        assert_eq!(
+            bundle_from(&text),
+            map,
+            "what is written reads back the same"
+        );
     }
 
     /// Incode's keys go to the engine by name: a saved one with its value, a removed one as null so the engine drops
     /// its copy, and one that cannot be read now not at all, so the engine keeps what it had.
     #[test]
     fn incodes_keys_reach_the_engine_saved_removed_or_left_as_they_were() {
-        let names = vec!["ZAI_API_KEY".to_string(), "OPENROUTER_API_KEY".to_string(), "INCORD_KEY".to_string()];
+        let names = vec![
+            "ZAI_API_KEY".to_string(),
+            "OPENROUTER_API_KEY".to_string(),
+            "INCORD_KEY".to_string(),
+        ];
         let saved = |name: &str| match name {
             "ZAI_API_KEY" => Ok(Some("zk".to_string())),
             "OPENROUTER_API_KEY" => Ok(None),
             _ => Err("locked".to_string()),
         };
         let body = incode_keys_body(&names, &saved);
-        assert_eq!(body, serde_json::json!({"ZAI_API_KEY": "zk", "OPENROUTER_API_KEY": null}));
+        assert_eq!(
+            body,
+            serde_json::json!({"ZAI_API_KEY": "zk", "OPENROUTER_API_KEY": null})
+        );
     }
 
     #[test]
@@ -453,9 +472,20 @@ mod tests {
     /// stop being storable, or a source with no key, or another name, can be.
     #[test]
     fn research_sources_keep_their_two_keys_here() {
-        assert_eq!(key_names("research-semantic-scholar").unwrap(), ["SEMANTIC_SCHOLAR_API_KEY"]);
-        assert_eq!(key_names("research-openalex").unwrap(), ["OPENALEX_API_KEY"]);
-        for keyless in ["research-arxiv", "research-npm", "research-github-repos", "research-nope"] {
+        assert_eq!(
+            key_names("research-semantic-scholar").unwrap(),
+            ["SEMANTIC_SCHOLAR_API_KEY"]
+        );
+        assert_eq!(
+            key_names("research-openalex").unwrap(),
+            ["OPENALEX_API_KEY"]
+        );
+        for keyless in [
+            "research-arxiv",
+            "research-npm",
+            "research-github-repos",
+            "research-nope",
+        ] {
             assert!(key_names(keyless).is_err(), "{keyless}");
         }
         assert!(allowed("research-openalex", "SEMANTIC_SCHOLAR_API_KEY").is_err());

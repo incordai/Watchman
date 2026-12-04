@@ -34,24 +34,22 @@ pub(crate) use env::{
 };
 pub(crate) use exec::{exec_output, exec_output_with_input};
 pub use exec_commands::harness_exec;
-pub use http::{
-    HarnessHttpResponse, HttpLog, harness_http, harness_sse_close, harness_sse_open,
-};
+pub use http::{harness_http, harness_sse_close, harness_sse_open, HarnessHttpResponse, HttpLog};
 pub use io::{harness_kill, harness_write};
 pub(crate) use process_tree::{reap_orphaned_harness_processes, spawn_managed, terminate_all};
-pub use resolve::{
-    harness_free_port, harness_resolve_agy, harness_resolve_antigravity, harness_resolve_claude,
-    harness_resolve_codex, harness_resolve_copilot, harness_resolve_cursor, harness_resolve_fx,
-    harness_resolve_grok, harness_resolve_hermes, harness_resolve_incode, harness_resolve_omp,
-    harness_resolve_opencode, harness_resolve_pi,
-};
 #[cfg(test)]
 pub(crate) use resolve::cli_not_found;
 pub(crate) use resolve::{
     desktop_harness_binary, is_resolved_harness_binary, resolve_agy_cli, resolve_antigravity,
     resolve_claude, resolve_codex, resolve_copilot,
 };
-pub use spawn::{SpawnRequest, harness_spawn};
+pub use resolve::{
+    harness_free_port, harness_resolve_agy, harness_resolve_antigravity, harness_resolve_claude,
+    harness_resolve_codex, harness_resolve_copilot, harness_resolve_cursor, harness_resolve_fx,
+    harness_resolve_grok, harness_resolve_hermes, harness_resolve_incode, harness_resolve_omp,
+    harness_resolve_opencode, harness_resolve_pi,
+};
+pub use spawn::{harness_spawn, SpawnRequest};
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -284,7 +282,11 @@ impl HarnessHost {
         crate::shutdown_guard::changed();
     }
 
-    pub(super) fn insert_sse(&self, session_id: String, live: Arc<LiveSse>) -> Option<Arc<LiveSse>> {
+    pub(super) fn insert_sse(
+        &self,
+        session_id: String,
+        live: Arc<LiveSse>,
+    ) -> Option<Arc<LiveSse>> {
         self.sse
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -362,10 +364,9 @@ mod tests {
         let (epoch, kill_all, _) = host.begin_spawn("s1");
         let (live, child) = live_child();
         let pid = live.pid;
-        assert!(
-            host.install_spawn("s1".into(), epoch, kill_all, live)
-                .is_none()
-        );
+        assert!(host
+            .install_spawn("s1".into(), epoch, kill_all, live)
+            .is_none());
         assert_eq!(host.get("s1").map(|live| live.pid), Some(pid));
         reap(child);
     }
@@ -376,10 +377,9 @@ mod tests {
         let (epoch, kill_all, _) = host.begin_spawn("s1");
         host.kill_session("s1");
         let (live, child) = live_child();
-        assert!(
-            host.install_spawn("s1".into(), epoch, kill_all, live)
-                .is_some()
-        );
+        assert!(host
+            .install_spawn("s1".into(), epoch, kill_all, live)
+            .is_some());
         assert!(host.get("s1").is_none());
         reap(child);
     }
@@ -390,10 +390,9 @@ mod tests {
         let (epoch, kill_all, _) = host.begin_spawn("s1");
         host.kill_all();
         let (live, child) = live_child();
-        assert!(
-            host.install_spawn("s1".into(), epoch, kill_all, live)
-                .is_some()
-        );
+        assert!(host
+            .install_spawn("s1".into(), epoch, kill_all, live)
+            .is_some());
         assert!(host.get("s1").is_none());
         reap(child);
     }
@@ -490,10 +489,9 @@ mod tests {
             let mut child = child;
             let _ = child.wait();
         });
-        assert!(
-            host.install_spawn("s1".into(), epoch, kill_all, live)
-                .is_none()
-        );
+        assert!(host
+            .install_spawn("s1".into(), epoch, kill_all, live)
+            .is_none());
         host.kill_all();
         let alive = tree_alive(pid);
         let _ = waiter.join();

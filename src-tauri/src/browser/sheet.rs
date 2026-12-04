@@ -23,21 +23,33 @@ fn decode(bytes: &[u8]) -> Result<Frame, String> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder.read_info().map_err(|error| error.to_string())?;
-    let size = reader.output_buffer_size().ok_or("The picture has no size.")?;
+    let size = reader
+        .output_buffer_size()
+        .ok_or("The picture has no size.")?;
     let mut pixels = vec![0u8; size];
-    let info = reader.next_frame(&mut pixels).map_err(|error| error.to_string())?;
+    let info = reader
+        .next_frame(&mut pixels)
+        .map_err(|error| error.to_string())?;
     let samples = info.color_type.samples();
     let mut rgba = Vec::with_capacity(info.width as usize * info.height as usize * 4);
     for pixel in pixels[..info.buffer_size()].chunks_exact(samples) {
         match info.color_type {
             png::ColorType::Rgb => rgba.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]),
             png::ColorType::Rgba => rgba.extend_from_slice(pixel),
-            png::ColorType::Grayscale => rgba.extend_from_slice(&[pixel[0], pixel[0], pixel[0], 255]),
-            png::ColorType::GrayscaleAlpha => rgba.extend_from_slice(&[pixel[0], pixel[0], pixel[0], pixel[1]]),
+            png::ColorType::Grayscale => {
+                rgba.extend_from_slice(&[pixel[0], pixel[0], pixel[0], 255])
+            }
+            png::ColorType::GrayscaleAlpha => {
+                rgba.extend_from_slice(&[pixel[0], pixel[0], pixel[0], pixel[1]])
+            }
             png::ColorType::Indexed => return Err("An indexed picture was not expanded.".into()),
         }
     }
-    Ok(Frame { width: info.width, height: info.height, rgba })
+    Ok(Frame {
+        width: info.width,
+        height: info.height,
+        rgba,
+    })
 }
 
 /// How many frames go across: all of a few, four of many.
@@ -55,9 +67,17 @@ fn columns(count: usize) -> usize {
 /// down by a whole number (the average of each block) to at most [`CELL_WIDTH`] across. An error
 /// when there are none, one is not a picture, or they are not all the same size.
 pub fn contact_sheet(pictures: &[Vec<u8>]) -> Result<Vec<u8>, String> {
-    let frames = pictures.iter().map(|bytes| decode(bytes)).collect::<Result<Vec<_>, _>>()?;
-    let first = frames.first().ok_or("There are no pictures to put side by side.")?;
-    if frames.iter().any(|frame| frame.width != first.width || frame.height != first.height) {
+    let frames = pictures
+        .iter()
+        .map(|bytes| decode(bytes))
+        .collect::<Result<Vec<_>, _>>()?;
+    let first = frames
+        .first()
+        .ok_or("There are no pictures to put side by side.")?;
+    if frames
+        .iter()
+        .any(|frame| frame.width != first.width || frame.height != first.height)
+    {
         return Err("The pictures are not all the same size.".into());
     }
     let factor = first.width.div_ceil(CELL_WIDTH).max(1);
@@ -75,7 +95,10 @@ pub fn contact_sheet(pictures: &[Vec<u8>]) -> Result<Vec<u8>, String> {
         pixel.copy_from_slice(&[24, 24, 24, 255]);
     }
     for (index, frame) in frames.iter().enumerate() {
-        let (left, top) = ((index % across) as u32 * (cell_w + GAP), (index / across) as u32 * (cell_h + GAP));
+        let (left, top) = (
+            (index % across) as u32 * (cell_w + GAP),
+            (index / across) as u32 * (cell_h + GAP),
+        );
         for y in 0..cell_h {
             for x in 0..cell_w {
                 let mut sum = [0u32; 4];
@@ -100,7 +123,9 @@ pub fn contact_sheet(pictures: &[Vec<u8>]) -> Result<Vec<u8>, String> {
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
         let mut writer = encoder.write_header().map_err(|error| error.to_string())?;
-        writer.write_image_data(&sheet).map_err(|error| error.to_string())?;
+        writer
+            .write_image_data(&sheet)
+            .map_err(|error| error.to_string())?;
     }
     Ok(out)
 }
@@ -116,7 +141,11 @@ mod tests {
         encoder.set_color(png::ColorType::Rgb);
         encoder.set_depth(png::BitDepth::Eight);
         let pixels: Vec<u8> = (0..width * height).flat_map(|_| rgb).collect();
-        encoder.write_header().unwrap().write_image_data(&pixels).unwrap();
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&pixels)
+            .unwrap();
         out
     }
 
@@ -131,21 +160,35 @@ mod tests {
         let red = [200, 0, 0];
         let green = [0, 200, 0];
         let blue = [0, 0, 200];
-        let sheet = contact_sheet(&[flat(8, 6, red), flat(8, 6, green), flat(8, 6, blue), flat(8, 6, red)]).unwrap();
+        let sheet = contact_sheet(&[
+            flat(8, 6, red),
+            flat(8, 6, green),
+            flat(8, 6, blue),
+            flat(8, 6, red),
+        ])
+        .unwrap();
         let decoded = decode(&sheet).unwrap();
         // Four frames in three columns: 3 across, 2 down, with a gap between.
-        assert_eq!((decoded.width, decoded.height), (3 * 8 + 2 * GAP, 2 * 6 + GAP));
+        assert_eq!(
+            (decoded.width, decoded.height),
+            (3 * 8 + 2 * GAP, 2 * 6 + GAP)
+        );
         assert_eq!(pixel(&sheet, 1, 1), red);
         assert_eq!(pixel(&sheet, 8 + GAP + 1, 1), green);
         assert_eq!(pixel(&sheet, 2 * (8 + GAP) + 1, 1), blue);
         assert_eq!(pixel(&sheet, 1, 6 + GAP + 1), red);
-        assert_eq!(pixel(&sheet, 8 + 1, 1), [24, 24, 24], "a gap between frames");
+        assert_eq!(
+            pixel(&sheet, 8 + 1, 1),
+            [24, 24, 24],
+            "a gap between frames"
+        );
     }
 
     #[test]
     fn a_wide_page_is_cut_down_by_a_whole_number_and_averaged() {
         // 1640 wide: cut to a quarter, 410 across.
-        let sheet = contact_sheet(&[flat(1640, 8, [100, 50, 10]), flat(1640, 8, [100, 50, 10])]).unwrap();
+        let sheet =
+            contact_sheet(&[flat(1640, 8, [100, 50, 10]), flat(1640, 8, [100, 50, 10])]).unwrap();
         let decoded = decode(&sheet).unwrap();
         assert_eq!((decoded.width, decoded.height), (2 * 410 + GAP, 2));
         assert_eq!(pixel(&sheet, 5, 0), [100, 50, 10]);
@@ -154,7 +197,9 @@ mod tests {
     #[test]
     fn it_says_why_when_there_is_nothing_to_put_side_by_side() {
         assert!(contact_sheet(&[]).is_err());
-        assert!(contact_sheet(&[flat(8, 6, [0; 3]), flat(8, 7, [0; 3])]).unwrap_err().contains("same size"));
+        assert!(contact_sheet(&[flat(8, 6, [0; 3]), flat(8, 7, [0; 3])])
+            .unwrap_err()
+            .contains("same size"));
         assert!(contact_sheet(&[b"not a picture".to_vec()]).is_err());
         assert_eq!(columns(1), 1);
         assert_eq!(columns(8), 3);

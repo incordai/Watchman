@@ -61,7 +61,13 @@ pub fn line(event: &str, detail: &str) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) else { return };
+    let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    else {
+        return;
+    };
     let _ = writeln!(file, "{}", format_line(event, detail));
 }
 
@@ -72,7 +78,13 @@ fn format_line(event: &str, detail: &str) -> String {
     let ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64);
-    format!("{} pid={} {} {}", utc(ms), std::process::id(), flat(event), flat(&detail))
+    format!(
+        "{} pid={} {} {}",
+        utc(ms),
+        std::process::id(),
+        flat(event),
+        flat(&detail)
+    )
 }
 
 /// `ms` since the epoch as `YYYY-MM-DDTHH:MM:SS.mmmZ`, the engine log's form.
@@ -109,10 +121,16 @@ mod tests {
 
     #[test]
     fn a_line_is_one_line_with_its_time_pid_and_event() {
-        let l = format_line("engine.fetch_failed", "GET /v1/memory/session/packet\nFailed to fetch");
+        let l = format_line(
+            "engine.fetch_failed",
+            "GET /v1/memory/session/packet\nFailed to fetch",
+        );
         assert!(!l.contains('\n'), "{l}");
         assert!(l.contains(&format!("pid={}", std::process::id())), "{l}");
-        assert!(l.contains(" engine.fetch_failed GET /v1/memory/session/packet Failed to fetch"), "{l}");
+        assert!(
+            l.contains(" engine.fetch_failed GET /v1/memory/session/packet Failed to fetch"),
+            "{l}"
+        );
     }
 
     #[test]

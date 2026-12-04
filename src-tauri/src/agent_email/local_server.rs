@@ -36,7 +36,11 @@ impl Doors {
     /// The `host:port` of the API, for the program's `--listen`; refused unless it is this machine, so a setting can never open the
     /// server to the network.
     pub(crate) fn listen(&self) -> Result<String, String> {
-        let host_port = self.http_address.strip_prefix("http://").unwrap_or(&self.http_address).trim_end_matches('/');
+        let host_port = self
+            .http_address
+            .strip_prefix("http://")
+            .unwrap_or(&self.http_address)
+            .trim_end_matches('/');
         loopback(host_port)?;
         Ok(host_port.to_string())
     }
@@ -50,25 +54,43 @@ impl Doors {
 
 /// `host:port` with a host that is this machine and a port.
 fn loopback(host_port: &str) -> Result<(), String> {
-    let (host, port) = host_port.rsplit_once(':').ok_or_else(|| format!("{host_port:?} is not host:port"))?;
-    if port.parse::<u16>().is_err() || !(host == "127.0.0.1" || host == "localhost" || host == "[::1]") {
-        return Err(format!("the local mail server must listen on this machine only, not {host_port:?}"));
+    let (host, port) = host_port
+        .rsplit_once(':')
+        .ok_or_else(|| format!("{host_port:?} is not host:port"))?;
+    if port.parse::<u16>().is_err()
+        || !(host == "127.0.0.1" || host == "localhost" || host == "[::1]")
+    {
+        return Err(format!(
+            "the local mail server must listen on this machine only, not {host_port:?}"
+        ));
     }
     Ok(())
 }
 
 /// The program's arguments: both doors on this machine, no call to the internet.
 pub(crate) fn arguments(doors: &Doors) -> Result<Vec<String>, String> {
-    Ok(vec!["--listen".into(), doors.listen()?, "--smtp".into(), doors.smtp()?, "--disable-version-check".into()])
+    Ok(vec![
+        "--listen".into(),
+        doors.listen()?,
+        "--smtp".into(),
+        doors.smtp()?,
+        "--disable-version-check".into(),
+    ])
 }
 
 /// The program to run: the one named, else `binary` beside the install (with the OS's suffix).
-pub(crate) fn locate(named: Option<PathBuf>, install_dir: Option<&Path>, binary: &str) -> Option<PathBuf> {
+pub(crate) fn locate(
+    named: Option<PathBuf>,
+    install_dir: Option<&Path>,
+    binary: &str,
+) -> Option<PathBuf> {
     if let Some(path) = named {
         return path.is_file().then_some(path);
     }
     let file = format!("{binary}{}", std::env::consts::EXE_SUFFIX);
-    install_dir.map(|dir| dir.join(file)).filter(|path| path.is_file())
+    install_dir
+        .map(|dir| dir.join(file))
+        .filter(|path| path.is_file())
 }
 
 /// The server this app started, if it had to.
@@ -79,12 +101,29 @@ pub(crate) struct LocalServer {
 
 impl LocalServer {
     /// Makes sure a Mailpit answers at `doors`: one already there is used; otherwise the program is started and waited for.
-    pub(crate) fn ensure(&self, http: &Arc<dyn Http>, clock: &dyn Clock, doors: &Doors, binary: &str) -> Result<(), String> {
-        let up = || http.send(&Request { method: "GET", url: format!("{}/api/v1/info", doors.http_address.trim_end_matches('/')), bearer: None, json: None }).is_ok_and(|reply| reply.status == 200);
+    pub(crate) fn ensure(
+        &self,
+        http: &Arc<dyn Http>,
+        clock: &dyn Clock,
+        doors: &Doors,
+        binary: &str,
+    ) -> Result<(), String> {
+        let up = || {
+            http.send(&Request {
+                method: "GET",
+                url: format!("{}/api/v1/info", doors.http_address.trim_end_matches('/')),
+                bearer: None,
+                json: None,
+            })
+            .is_ok_and(|reply| reply.status == 200)
+        };
         if up() {
             return Ok(());
         }
-        let mut held = self.child.lock().map_err(|_| "The local mail server is unavailable".to_string())?;
+        let mut held = self
+            .child
+            .lock()
+            .map_err(|_| "The local mail server is unavailable".to_string())?;
         if let Some(child) = held.as_mut() {
             if child.try_wait().map_err(|e| e.to_string())?.is_none() {
                 return Self::wait_until(&up, clock);
@@ -92,13 +131,21 @@ impl LocalServer {
             *held = None;
         }
         let arguments = arguments(doors)?;
-        let install_dir = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf));
+        let install_dir = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(Path::to_path_buf));
         let program = locate(std::env::var_os(PATH_ENV).map(PathBuf::from), install_dir.as_deref(), binary)
             .ok_or_else(|| format!("The local mail server (Mailpit) is not installed beside Watchman, and {PATH_ENV} names none: use via \"internet\", or install it"))?;
         let mut command = Command::new(&program);
-        command.args(arguments).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        command
+            .args(arguments)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
         crate::hide_window_console(&mut command);
-        let child = command.spawn().map_err(|e| format!("The local mail server could not be started: {}", e.kind()))?;
+        let child = command
+            .spawn()
+            .map_err(|e| format!("The local mail server could not be started: {}", e.kind()))?;
         *held = Some(child);
         Self::wait_until(&up, clock).inspect_err(|_| {
             if let Some(mut child) = held.take() {

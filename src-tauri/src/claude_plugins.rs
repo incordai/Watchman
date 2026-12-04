@@ -53,8 +53,8 @@ use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter};
 
-use integrity::{check_and_repair, check_plugin, installed_records, Fixer, InstalledRecord};
 pub use integrity::PluginHealth;
+use integrity::{check_and_repair, check_plugin, installed_records, Fixer, InstalledRecord};
 
 const MARKETPLACE: &str = "claude-plugins-official";
 const LIST_TIMEOUT: Duration = Duration::from_secs(60);
@@ -432,7 +432,11 @@ fn reinstall_plan(
                     )
                 })?,
         ),
-        other => return Err(format!("Watchman can't reinstall a plugin installed in the {other} scope.")),
+        other => {
+            return Err(format!(
+                "Watchman can't reinstall a plugin installed in the {other} scope."
+            ))
+        }
     };
     let id = format!("{name}@{marketplace}");
     let id = id.as_str();
@@ -587,7 +591,10 @@ fn maintain(app: &AppHandle) -> (Result<Vec<PluginUpdate>, String>, Vec<PluginHe
             }
         },
         Err(why) => {
-            crate::app_log::line("plugins.inbrowse", &format!("not set up: Claude Code's plugin list was not read: {why}"));
+            crate::app_log::line(
+                "plugins.inbrowse",
+                &format!("not set up: Claude Code's plugin list was not read: {why}"),
+            );
         }
     }
     let list = installed_list();
@@ -831,29 +838,59 @@ mod tests {
 
     #[test]
     fn a_repair_reinstalls_the_same_id_and_scope() {
-        let (cwd, runs) =
-            reinstall_plan(&record("security-guidance@claude-plugins-official", "user", None), false).unwrap();
+        let (cwd, runs) = reinstall_plan(
+            &record("security-guidance@claude-plugins-official", "user", None),
+            false,
+        )
+        .unwrap();
         assert_eq!(cwd, None);
         assert_eq!(
             runs,
             [
-                vec!["plugin", "uninstall", "security-guidance@claude-plugins-official", "--scope", "user", "--keep-data"],
-                vec!["plugin", "install", "security-guidance@claude-plugins-official", "--scope", "user"],
+                vec![
+                    "plugin",
+                    "uninstall",
+                    "security-guidance@claude-plugins-official",
+                    "--scope",
+                    "user",
+                    "--keep-data"
+                ],
+                vec![
+                    "plugin",
+                    "install",
+                    "security-guidance@claude-plugins-official",
+                    "--scope",
+                    "user"
+                ],
             ]
         );
 
         let project = crate::test_dir::TestDir::new("plugin-project");
         let project_path = project.to_string_lossy().into_owned();
         let (cwd, runs) = reinstall_plan(
-            &record("liquid-glass@liquid-glass-skills", "project", Some(&project_path)),
+            &record(
+                "liquid-glass@liquid-glass-skills",
+                "project",
+                Some(&project_path),
+            ),
             true,
         )
         .unwrap();
-        assert_eq!(cwd.as_deref(), Some(project_path.as_str()), "run from the project it belongs to");
+        assert_eq!(
+            cwd.as_deref(),
+            Some(project_path.as_str()),
+            "run from the project it belongs to"
+        );
         assert_eq!(runs[1][4], "project");
         assert_eq!(
             runs[2],
-            ["plugin", "disable", "liquid-glass@liquid-glass-skills", "--scope", "project"],
+            [
+                "plugin",
+                "disable",
+                "liquid-glass@liquid-glass-skills",
+                "--scope",
+                "project"
+            ],
             "a plugin that was off stays off"
         );
     }
@@ -867,7 +904,10 @@ mod tests {
             ("a@m", "project", None),
             ("a@m", "local", Some("/no/such/project/folder")),
         ] {
-            assert!(reinstall_plan(&record(id, scope, project), false).is_err(), "{id} {scope}");
+            assert!(
+                reinstall_plan(&record(id, scope, project), false).is_err(),
+                "{id} {scope}"
+            );
         }
     }
 
@@ -919,12 +959,18 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().starts_with(BACKUP_PREFIX))
             .count();
         assert_eq!(backups, BACKUPS_KEPT);
-        assert!(!dir.join(format!("{BACKUP_PREFIX}1")).exists(), "the oldest goes first");
+        assert!(
+            !dir.join(format!("{BACKUP_PREFIX}1")).exists(),
+            "the oldest goes first"
+        );
         assert!(dir.join("unrelated.json").exists());
         assert!(dir.join("installed_plugins.json").exists());
 
         let empty = crate::test_dir::TestDir::new("plugin-backup-none");
-        assert!(backup_installed(&empty, 1).is_err(), "no record, no backup, no repair");
+        assert!(
+            backup_installed(&empty, 1).is_err(),
+            "no record, no backup, no repair"
+        );
     }
 
     /// Read-only, on this machine's own Claude Code: what the check says of
@@ -936,7 +982,12 @@ mod tests {
         let records = read_installed(&dir);
         assert!(!records.is_empty());
         for record in records {
-            println!("{} [{}] {:?}", record.id, record.scope, check_plugin(&record.install_path));
+            println!(
+                "{} [{}] {:?}",
+                record.id,
+                record.scope,
+                check_plugin(&record.install_path)
+            );
         }
     }
 

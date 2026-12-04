@@ -12,7 +12,9 @@ use serde_json::{json, Value};
 
 /// The first event of a line, for a line that is one event; what Watchman sent unmarked.
 fn classify(direction: Direction, raw: &str, received_ms: i64) -> Option<EventDraft> {
-    classify_with(direction, raw, received_ms, &[]).into_iter().next()
+    classify_with(direction, raw, received_ms, &[])
+        .into_iter()
+        .next()
 }
 
 const SESSION: &str = "00000000-0000-4000-8000-0000000000a1";
@@ -72,7 +74,10 @@ fn a_177184_character_tool_result_is_stored_whole() {
     assert_eq!(draft.payload, raw);
     let stored: Value = serde_json::from_str(&draft.payload).unwrap();
     assert_eq!(
-        stored["message"]["content"][0]["content"].as_str().unwrap().len(),
+        stored["message"]["content"][0]["content"]
+            .as_str()
+            .unwrap()
+            .len(),
         177_184
     );
 }
@@ -116,7 +121,12 @@ fn a_large_write_and_an_edit_keep_their_whole_input() {
 /// FAILS if a line without a time gets none, or a stamped one is given the receive time.
 #[test]
 fn every_event_has_a_time_and_says_where_it_came_from() {
-    let plain = received(&assistant("u1", "m1", json!([{ "type": "text", "text": "hi" }]), None));
+    let plain = received(&assistant(
+        "u1",
+        "m1",
+        json!([{ "type": "text", "text": "hi" }]),
+        None,
+    ));
     assert_eq!(plain.at_ms, RECEIVED);
     assert_eq!(plain.at_source, "received");
 
@@ -156,7 +166,12 @@ fn sub_agent_lines_carry_the_parent_id() {
     assert_eq!(draft.provider_session_id, None);
     assert_eq!(draft.payload, raw);
 
-    let result = received(&tool_result("u-sub-res", "toolu_inner", "found", Some("toolu_parent")));
+    let result = received(&tool_result(
+        "u-sub-res",
+        "toolu_inner",
+        "found",
+        Some("toolu_parent"),
+    ));
     assert_eq!(result.kind, kind::TOOL_RESULT);
     assert_eq!(result.parent_tool_use_id.as_deref(), Some("toolu_parent"));
 
@@ -191,7 +206,12 @@ fn a_compact_boundary_keeps_its_numbers() {
 /// FAILS if a token count, the model or the message id is missing from the row.
 #[test]
 fn usage_is_kept_per_api_call() {
-    let first = received(&assistant("u1", "msg_a", json!([{ "type": "text", "text": "one" }]), None));
+    let first = received(&assistant(
+        "u1",
+        "msg_a",
+        json!([{ "type": "text", "text": "one" }]),
+        None,
+    ));
     assert_eq!(first.message_id.as_deref(), Some("msg_a"));
     assert_eq!(first.model.as_deref(), Some("claude-test-model"));
     assert_eq!(first.usage.input, Some(120));
@@ -233,9 +253,19 @@ fn a_message_takes_the_kind_that_matters_most() {
         None,
     );
     assert_eq!(received(&mixed).kind, kind::TOOL_CALL);
-    let text = assistant("u2", "m2", json!([{ "type": "text", "text": "done" }]), None);
+    let text = assistant(
+        "u2",
+        "m2",
+        json!([{ "type": "text", "text": "done" }]),
+        None,
+    );
     assert_eq!(received(&text).kind, kind::ASSISTANT_TEXT);
-    let thinking = assistant("u3", "m3", json!([{ "type": "thinking", "thinking": "hm" }]), None);
+    let thinking = assistant(
+        "u3",
+        "m3",
+        json!([{ "type": "thinking", "thinking": "hm" }]),
+        None,
+    );
     assert_eq!(received(&thinking).kind, kind::REASONING);
 }
 
@@ -274,10 +304,18 @@ fn only_partial_deltas_and_keep_alives_are_left_out() {
     assert!(classify(Direction::In, "   ", RECEIVED).is_none());
     for subtype in ["init", "status", "api_retry", "hook_started"] {
         let raw = line(json!({ "type": "system", "subtype": subtype, "session_id": SESSION }));
-        assert!(classify(Direction::In, &raw, RECEIVED).is_some(), "{subtype}");
+        assert!(
+            classify(Direction::In, &raw, RECEIVED).is_some(),
+            "{subtype}"
+        );
     }
-    let hook = received(&line(json!({ "type": "system", "subtype": "hook_started", "session_id": "hook-own" })));
-    assert_eq!(hook.provider_session_id, None, "a hook's id is not the conversation's");
+    let hook = received(&line(
+        json!({ "type": "system", "subtype": "hook_started", "session_id": "hook-own" }),
+    ));
+    assert_eq!(
+        hook.provider_session_id, None,
+        "a hook's id is not the conversation's"
+    );
 }
 
 fn sent_prompt(text: &str) -> String {
@@ -288,7 +326,10 @@ fn sent_prompt(text: &str) -> String {
 }
 
 fn mark(origin: &str, text: Option<&str>) -> PromptPart {
-    PromptPart { origin: origin.to_string(), text: text.map(str::to_string) }
+    PromptPart {
+        origin: origin.to_string(),
+        text: text.map(str::to_string),
+    }
 }
 
 /// A prompt that says nothing about who wrote it is never taken for the owner's.
@@ -305,7 +346,11 @@ fn an_unmarked_prompt_is_automated() {
         let drafts = classify_with(Direction::Out, &prompt, RECEIVED, &[mark(odd, None)]);
         assert_eq!(drafts.len(), 1, "{odd}");
         assert_eq!(drafts[0].kind, kind::AUTOMATED_PROMPT, "{odd}");
-        assert_eq!(drafts[0].origin.as_deref(), Some("automated:unmarked"), "{odd}");
+        assert_eq!(
+            drafts[0].origin.as_deref(),
+            Some("automated:unmarked"),
+            "{odd}"
+        );
     }
 }
 
@@ -320,7 +365,12 @@ fn a_marked_prompt_takes_its_origin() {
     assert_eq!(owner[0].origin.as_deref(), Some("owner"));
     assert_eq!(owner[0].payload, prompt);
 
-    let auto = classify_with(Direction::Out, &prompt, RECEIVED, &[mark("automated:compaction", None)]);
+    let auto = classify_with(
+        Direction::Out,
+        &prompt,
+        RECEIVED,
+        &[mark("automated:compaction", None)],
+    );
     assert_eq!(auto[0].kind, kind::AUTOMATED_PROMPT);
     assert_eq!(auto[0].origin.as_deref(), Some("automated:compaction"));
 }
@@ -342,12 +392,30 @@ fn a_prompt_of_several_hands_is_split_by_origin() {
     ];
     let drafts = classify_with(Direction::Out, &prompt, RECEIVED, &marks);
     let kinds: Vec<&str> = drafts.iter().map(|d| d.kind).collect();
-    assert_eq!(kinds, vec!["automated_prompt", "user_prompt", "automated_prompt"]);
-    let origins: Vec<&str> = drafts.iter().map(|d| d.origin.as_deref().unwrap()).collect();
-    assert_eq!(origins, vec!["automated:handoff", "owner", "automated:watchman_instructions"]);
+    assert_eq!(
+        kinds,
+        vec!["automated_prompt", "user_prompt", "automated_prompt"]
+    );
+    let origins: Vec<&str> = drafts
+        .iter()
+        .map(|d| d.origin.as_deref().unwrap())
+        .collect();
+    assert_eq!(
+        origins,
+        vec![
+            "automated:handoff",
+            "owner",
+            "automated:watchman_instructions"
+        ]
+    );
     let texts: Vec<String> = drafts
         .iter()
-        .map(|d| serde_json::from_str::<Value>(&d.payload).unwrap()["text"].as_str().unwrap().to_string())
+        .map(|d| {
+            serde_json::from_str::<Value>(&d.payload).unwrap()["text"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
         .collect();
     assert_eq!(texts, vec![packet, words, tail]);
 
@@ -395,12 +463,18 @@ fn what_watchman_sends_is_logged_as_sent() {
     let interrupt = line(json!({
         "type": "control_request", "request_id": "watchman_4", "request": { "subtype": "interrupt" }
     }));
-    assert_eq!(classify(Direction::Out, &interrupt, RECEIVED).unwrap().kind, kind::INTERRUPT);
+    assert_eq!(
+        classify(Direction::Out, &interrupt, RECEIVED).unwrap().kind,
+        kind::INTERRUPT
+    );
     let answer = line(json!({
         "type": "control_response",
         "response": { "subtype": "success", "request_id": "r1", "response": { "behavior": "allow" } }
     }));
-    assert_eq!(classify(Direction::Out, &answer, RECEIVED).unwrap().kind, kind::SYSTEM);
+    assert_eq!(
+        classify(Direction::Out, &answer, RECEIVED).unwrap().kind,
+        kind::SYSTEM
+    );
 }
 
 fn answer_origin(raw: &str, who: Option<&str>) -> Option<String> {
@@ -434,7 +508,10 @@ fn an_approval_a_verdict_and_a_chosen_option_are_marked_by_who_decided() {
         assert_eq!(answer_origin(raw, Some("owner")).as_deref(), Some("owner"));
         assert_eq!(answer_origin(raw, Some("proxy")).as_deref(), Some("proxy"));
         assert_eq!(answer_origin(raw, None), None);
-        assert_eq!(classify_with(Direction::Out, raw, RECEIVED, &[mark("proxy", None)])[0].kind, kind::SYSTEM);
+        assert_eq!(
+            classify_with(Direction::Out, raw, RECEIVED, &[mark("proxy", None)])[0].kind,
+            kind::SYSTEM
+        );
     }
 }
 
@@ -450,7 +527,10 @@ fn what_the_proxy_says_is_a_user_prompt_marked_proxy() {
     assert_eq!(one[0].origin.as_deref(), Some("proxy"));
 
     let parts = [
-        mark("automated:reply_ask", Some("Your proxy answered your question: ")),
+        mark(
+            "automated:reply_ask",
+            Some("Your proxy answered your question: "),
+        ),
         mark("proxy", Some("Second")),
     ];
     let split = classify_with(Direction::Out, &prompt, RECEIVED, &parts);

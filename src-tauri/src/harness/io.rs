@@ -6,8 +6,8 @@
 use std::io::Write;
 use tauri::State;
 
-use super::HarnessHost;
 use super::process_tree::terminate;
+use super::HarnessHost;
 
 /// A child that stops draining stdin can block `write_all` for minutes, so the
 /// write runs on the blocking pool — never on an async worker or the IPC path,

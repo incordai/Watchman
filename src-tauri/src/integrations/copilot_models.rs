@@ -28,17 +28,31 @@ fn copilot_home() -> Option<PathBuf> {
 /// The newest `availableModels` among `lines` (one session's events), with its timestamp; None when it has none.
 pub(crate) fn newest_available(lines: &str) -> Option<(String, Vec<String>)> {
     let mut found: Option<(String, Vec<String>)> = None;
-    for line in lines.lines().filter(|line| line.contains("\"session.auto_mode_resolved\"")) {
-        let Ok(event) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+    for line in lines
+        .lines()
+        .filter(|line| line.contains("\"session.auto_mode_resolved\""))
+    {
+        let Ok(event) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
         let models: Vec<String> = event
             .pointer("/data/availableModels")
             .and_then(|m| m.as_array())
-            .map(|list| list.iter().filter_map(|m| m.as_str()).map(str::to_string).collect())
+            .map(|list| {
+                list.iter()
+                    .filter_map(|m| m.as_str())
+                    .map(str::to_string)
+                    .collect()
+            })
             .unwrap_or_default();
         if models.is_empty() {
             continue;
         }
-        let at = event.get("timestamp").and_then(|t| t.as_str()).unwrap_or("").to_string();
+        let at = event
+            .get("timestamp")
+            .and_then(|t| t.as_str())
+            .unwrap_or("")
+            .to_string();
         if found.as_ref().is_none_or(|(seen, _)| at > *seen) {
             found = Some((at, models));
         }
@@ -54,7 +68,12 @@ pub(crate) fn available_in(root: &Path) -> Vec<String> {
         .flatten()
         .flatten()
         .map(|entry| entry.path().join("events.jsonl"))
-        .filter_map(|events| std::fs::metadata(&events).and_then(|m| m.modified()).ok().map(|at| (at, events)))
+        .filter_map(|events| {
+            std::fs::metadata(&events)
+                .and_then(|m| m.modified())
+                .ok()
+                .map(|at| (at, events))
+        })
         .collect();
     sessions.sort_by_key(|a| std::cmp::Reverse(a.0));
     sessions
@@ -70,7 +89,9 @@ pub(crate) fn available_in(root: &Path) -> Vec<String> {
 /// The models this machine's Copilot account can use, newest list first found; empty before Copilot has run on Auto.
 #[tauri::command(async)]
 pub fn copilot_available_models() -> Vec<String> {
-    copilot_home().map(|home| available_in(&home.join("session-state"))).unwrap_or_default()
+    copilot_home()
+        .map(|home| available_in(&home.join("session-state")))
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -94,14 +115,20 @@ mod tests {
     /// Across sessions the newest list wins; a folder with none gives nothing.
     #[test]
     fn the_newest_session_list_wins_and_none_gives_nothing() {
-        let root = std::env::temp_dir().join(format!("watchman-copilot-models-{}", uuid::Uuid::new_v4().simple()));
+        let root = std::env::temp_dir().join(format!(
+            "watchman-copilot-models-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
         std::fs::create_dir_all(&root).unwrap();
         assert!(available_in(&root).is_empty());
         let write = |id: &str, text: &str| {
             std::fs::create_dir_all(root.join(id)).unwrap();
             std::fs::write(root.join(id).join("events.jsonl"), text).unwrap();
         };
-        write("a", r#"{"type":"session.auto_mode_resolved","data":{"availableModels":["old-model"]},"timestamp":"2026-11-19T01:00:00.000Z"}"#);
+        write(
+            "a",
+            r#"{"type":"session.auto_mode_resolved","data":{"availableModels":["old-model"]},"timestamp":"2026-11-19T01:00:00.000Z"}"#,
+        );
         write("b", RESOLVED);
         write("c", r#"{"type":"session.start","data":{}}"#);
         assert_eq!(available_in(&root), vec!["mai-code-2-flash"]);

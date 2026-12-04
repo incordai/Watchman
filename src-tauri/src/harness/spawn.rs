@@ -6,7 +6,7 @@
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, ChildStdout, Command, Stdio};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -239,11 +239,7 @@ fn configure_spawn_command(
     if command_basename(&req.command) == "incode" {
         let pool = !crate::control::has_control_grant(app, control_session_id)
             && crate::sandbox_pool::sandbox_pool_available();
-        apply_incode_host_env(
-            cmd,
-            crate::web_reader::reader_path(app).as_deref(),
-            pool,
-        );
+        apply_incode_host_env(cmd, crate::web_reader::reader_path(app).as_deref(), pool);
     }
     let sandboxed_named_antigravity = req.sandboxed == Some(true)
         && req.account.as_ref().is_some_and(|account| {
@@ -277,8 +273,7 @@ fn configure_spawn_command(
             }
             _ => {
                 let home = crate::memory_engine::chat_board::agy_chat_home(app)?;
-                std::fs::create_dir_all(&home)
-                    .map_err(|e| format!("{}: {e}", home.display()))?;
+                std::fs::create_dir_all(&home).map_err(|e| format!("{}: {e}", home.display()))?;
                 home
             }
         };

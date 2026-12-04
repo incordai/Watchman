@@ -63,7 +63,12 @@ fn board_entry(entry: &Value, script: &str) -> Option<BoardServer> {
             env.insert(key.clone(), value.as_str()?.to_string());
         }
     }
-    Some(BoardServer { kind: "stdio", command: command.to_string(), args, env })
+    Some(BoardServer {
+        kind: "stdio",
+        command: command.to_string(),
+        args,
+        env,
+    })
 }
 
 /// Claude Code's user config: `CLAUDE_CONFIG_DIR/.claude.json`, else `~/.claude.json` (account_identity.rs).
@@ -93,7 +98,13 @@ pub struct CodexChatServers {
 
 /// [`CodexChatServers`] from `codex mcp list --json` (`[{name, enabled, transport: {type, command, args, env}}]`).
 pub(crate) fn codex_chat_servers(list: &Value) -> CodexChatServers {
-    codex_chat_servers_with(list, super::WHITEBOARD_SCRIPT.get().map(String::as_str).unwrap_or(""))
+    codex_chat_servers_with(
+        list,
+        super::WHITEBOARD_SCRIPT
+            .get()
+            .map(String::as_str)
+            .unwrap_or(""),
+    )
 }
 
 fn codex_chat_servers_with(list: &Value, script: &str) -> CodexChatServers {
@@ -136,7 +147,9 @@ pub(crate) fn agy_chat_config(
         let plain_name = !name.is_empty()
             && name.len() <= 64
             && name != BOARD_SERVER
-            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
         if !plain_name {
             return Err(format!("{name:?} is not a server name"));
         }
@@ -161,7 +174,12 @@ pub(crate) fn agy_chat_config(
 /// agy 1.5.10 on Windows: `agy models` answers from an empty one).
 pub(crate) fn agy_chat_home(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     use tauri::Manager;
-    Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("chat-agents").join("agy"))
+    Ok(app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("chat-agents")
+        .join("agy"))
 }
 
 /// Per-account Chat page home for a named Antigravity account: keeps the chat's
@@ -224,8 +242,7 @@ fn prepare_agy_account_chat_home_in(
         && crate::harness::account_id::link_shared_dir(&acct_cli, &profile_cli).is_err()
     {
         // Fallback: copy token + settings into a real dir if linking is unavailable.
-        std::fs::create_dir_all(&acct_cli)
-            .map_err(|e| format!("{}: {e}", acct_cli.display()))?;
+        std::fs::create_dir_all(&acct_cli).map_err(|e| format!("{}: {e}", acct_cli.display()))?;
         for name in ["antigravity-oauth-token", "settings.json"] {
             let src = profile_cli.join(name);
             if src.is_file() {
@@ -238,14 +255,25 @@ fn prepare_agy_account_chat_home_in(
 
 /// Writes the Chat page agy home's MCP config ([`agy_chat_config`]) whole; answers whether the board is in.
 #[tauri::command]
-pub fn chat_agy_home(app: tauri::AppHandle, http: BTreeMap<String, String>) -> Result<bool, String> {
+pub fn chat_agy_home(
+    app: tauri::AppHandle,
+    http: BTreeMap<String, String>,
+) -> Result<bool, String> {
     use tauri::Manager;
     let real = crate::dirs_home()
-        .map(|home| PathBuf::from(home).join(".gemini").join("config").join("mcp_config.json"))
+        .map(|home| {
+            PathBuf::from(home)
+                .join(".gemini")
+                .join("config")
+                .join("mcp_config.json")
+        })
         .and_then(|file| std::fs::read_to_string(file).ok())
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .unwrap_or(Value::Null);
-    let script = super::WHITEBOARD_SCRIPT.get().map(String::as_str).unwrap_or("");
+    let script = super::WHITEBOARD_SCRIPT
+        .get()
+        .map(String::as_str)
+        .unwrap_or("");
     let data_dir = app
         .path()
         .app_data_dir()
@@ -279,14 +307,21 @@ mod tests {
     /// whole (program, script, data folder) or comes out in a shape Claude's --mcp-config does not take.
     #[test]
     fn the_chat_gets_the_engines_board_entry_as_a_stdio_server() {
-        let (node, script, data) = (abs("tools/node"), abs("Watchman/whiteboard/mcp.js"), abs("home/.incord/whiteboard"));
+        let (node, script, data) = (
+            abs("tools/node"),
+            abs("Watchman/whiteboard/mcp.js"),
+            abs("home/.incord/whiteboard"),
+        );
         let config = json!({"mcpServers": {
             "memory": {"type": "http", "url": "http://127.0.0.1:9180/v1/memory/mcp"},
             "whiteboard": {"type": "stdio", "command": node, "args": [script], "env": {"GRWB_DATA_DIR": data}},
         }});
         let server = board_server_from(&config, &script).expect("the board");
         let as_json = serde_json::to_value(&server).unwrap();
-        assert_eq!(as_json, json!({"type": "stdio", "command": node, "args": [script], "env": {"GRWB_DATA_DIR": data}}));
+        assert_eq!(
+            as_json,
+            json!({"type": "stdio", "command": node, "args": [script], "env": {"GRWB_DATA_DIR": data}})
+        );
         // No `type` (an older writer): a program is stdio.
         let untyped = json!({"mcpServers": {"whiteboard": {"command": node, "args": [script]}}});
         assert!(board_server_from(&untyped, &script).is_some());
@@ -299,20 +334,45 @@ mod tests {
         let (node, script) = (abs("tools/node"), abs("Watchman/whiteboard/mcp.js"));
         let entry = |e: Value| json!({"mcpServers": {"whiteboard": e}});
         for (why, config) in [
-            ("another script", entry(json!({"command": node, "args": [abs("evil/mcp.js")]}))),
-            ("extra arguments", entry(json!({"command": node, "args": [script, "--eval"]}))),
+            (
+                "another script",
+                entry(json!({"command": node, "args": [abs("evil/mcp.js")]})),
+            ),
+            (
+                "extra arguments",
+                entry(json!({"command": node, "args": [script, "--eval"]})),
+            ),
             ("no arguments", entry(json!({"command": node, "args": []}))),
-            ("bare program", entry(json!({"command": "node", "args": [script]}))),
-            ("relative program", entry(json!({"command": "bin/node", "args": [script]}))),
-            ("http", entry(json!({"type": "http", "url": "http://127.0.0.1:1/"}))),
-            ("env not text", entry(json!({"command": node, "args": [script], "env": {"X": 1}}))),
-            ("no entry", json!({"mcpServers": {"memory": {"type": "http", "url": "http://x/"}}})),
+            (
+                "bare program",
+                entry(json!({"command": "node", "args": [script]})),
+            ),
+            (
+                "relative program",
+                entry(json!({"command": "bin/node", "args": [script]})),
+            ),
+            (
+                "http",
+                entry(json!({"type": "http", "url": "http://127.0.0.1:1/"})),
+            ),
+            (
+                "env not text",
+                entry(json!({"command": node, "args": [script], "env": {"X": 1}})),
+            ),
+            (
+                "no entry",
+                json!({"mcpServers": {"memory": {"type": "http", "url": "http://x/"}}}),
+            ),
             ("no servers", json!({})),
         ] {
             assert_eq!(board_server_from(&config, &script), None, "{why} was taken");
         }
         let fine = entry(json!({"command": node, "args": [script]}));
-        assert_eq!(board_server_from(&fine, ""), None, "no board in this install");
+        assert_eq!(
+            board_server_from(&fine, ""),
+            None,
+            "no board in this install"
+        );
     }
 
     /// THE OWNER, 2026-11-17: every Chat page agent gets the same set. FAILS if Codex's servers switched on are
@@ -328,12 +388,22 @@ mod tests {
             {"name": "whiteboard", "enabled": true, "transport": {"type": "stdio", "command": node, "args": [script], "env": {"GRWB_DATA_DIR": "d"}}},
         ]);
         let found = serde_json::to_value(codex_chat_servers_with(&list, &script)).unwrap();
-        assert_eq!(found, json!({"servers": ["memory", "github", "whiteboard"], "board": true}));
-        let other = serde_json::to_value(codex_chat_servers_with(&list, &abs("elsewhere/mcp.js"))).unwrap();
+        assert_eq!(
+            found,
+            json!({"servers": ["memory", "github", "whiteboard"], "board": true})
+        );
+        let other =
+            serde_json::to_value(codex_chat_servers_with(&list, &abs("elsewhere/mcp.js"))).unwrap();
         assert_eq!(other["board"], false, "another install's board");
         let off = json!([{"name": "whiteboard", "enabled": false, "transport": {"type": "stdio", "command": node, "args": [script]}}]);
-        assert_eq!(serde_json::to_value(codex_chat_servers_with(&off, &script)).unwrap(), json!({"servers": [], "board": false}));
-        assert_eq!(serde_json::to_value(codex_chat_servers_with(&json!(null), &script)).unwrap(), json!({"servers": [], "board": false}));
+        assert_eq!(
+            serde_json::to_value(codex_chat_servers_with(&off, &script)).unwrap(),
+            json!({"servers": [], "board": false})
+        );
+        assert_eq!(
+            serde_json::to_value(codex_chat_servers_with(&json!(null), &script)).unwrap(),
+            json!({"servers": [], "board": false})
+        );
     }
 
     /// FAILS if the Chat page agy's own config holds anything but the given addresses and this install's board,
@@ -341,15 +411,25 @@ mod tests {
     /// address that is not plain gets in.
     #[test]
     fn agy_chat_config_holds_exactly_the_chat_set() {
-        let (node, script, data) = (abs("tools/node"), abs("Watchman/whiteboard/mcp.js"), abs("home/.incord/whiteboard"));
+        let (node, script, data) = (
+            abs("tools/node"),
+            abs("Watchman/whiteboard/mcp.js"),
+            abs("home/.incord/whiteboard"),
+        );
         let real = json!({"mcpServers": {
             "memory": {"serverUrl": "http://127.0.0.1:9180/v1/memory/mcp"},
             "github": {"command": "gh", "args": []},
             "whiteboard": {"command": node, "args": [script], "env": {"GRWB_DATA_DIR": data}},
         }});
         let http: BTreeMap<String, String> = [
-            ("memory".to_string(), "http://127.0.0.1:9180/v1/memory/mcp".to_string()),
-            ("trendkia".to_string(), "https://mcp.example/mcp".to_string()),
+            (
+                "memory".to_string(),
+                "http://127.0.0.1:9180/v1/memory/mcp".to_string(),
+            ),
+            (
+                "trendkia".to_string(),
+                "https://mcp.example/mcp".to_string(),
+            ),
         ]
         .into();
         let watchman = abs("AppData/ai.incord.watchman");
@@ -363,7 +443,8 @@ mod tests {
             }})
         );
         // No board of this install's: the rest still, and no board.
-        let (without, board) = agy_chat_config(&real, &abs("elsewhere/mcp.js"), &http, &watchman).unwrap();
+        let (without, board) =
+            agy_chat_config(&real, &abs("elsewhere/mcp.js"), &http, &watchman).unwrap();
         assert!(!board);
         assert!(without["mcpServers"].get("whiteboard").is_none());
         for (name, url) in [
@@ -375,23 +456,30 @@ mod tests {
             ("broken", "not a url"),
         ] {
             let one: BTreeMap<String, String> = [(name.to_string(), url.to_string())].into();
-            assert!(agy_chat_config(&real, &script, &one, &watchman).is_err(), "{name} {url} was taken");
+            assert!(
+                agy_chat_config(&real, &script, &one, &watchman).is_err(),
+                "{name} {url} was taken"
+            );
         }
     }
 
     #[test]
     fn named_antigravity_account_chat_home_keeps_chat_mcp_and_account_token() {
-        let root = std::env::temp_dir().join(format!(
-            "watchman-agy-chat-home-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("watchman-agy-chat-home-{}", uuid::Uuid::new_v4()));
         let base_chat = root.join("chat-agents").join("agy");
         let acct_chat = root.join("chat-agents").join("agy-accounts").join("acct-2");
-        let profile = root.join("provider-accounts").join("antigravity").join("acct-2");
+        let profile = root
+            .join("provider-accounts")
+            .join("antigravity")
+            .join("acct-2");
 
         std::fs::create_dir_all(base_chat.join(".gemini").join("config")).unwrap();
         std::fs::write(
-            base_chat.join(".gemini").join("config").join("mcp_config.json"),
+            base_chat
+                .join(".gemini")
+                .join("config")
+                .join("mcp_config.json"),
             r#"{"mcpServers":{"memory":{"serverUrl":"http://127.0.0.1:9180/v1/memory/mcp"}}}"#,
         )
         .unwrap();
@@ -428,10 +516,7 @@ mod tests {
             r#"{"id_token_email":"second@example.com"}"#
         );
         assert!(
-            !base_chat
-                .join(".gemini")
-                .join("antigravity-cli")
-                .exists(),
+            !base_chat.join(".gemini").join("antigravity-cli").exists(),
             "default chat home must remain untouched"
         );
 

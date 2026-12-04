@@ -86,7 +86,9 @@ fn goes_to_bar(enabled: bool, workspace_window: bool) -> bool {
 /// Minimize). To the bar when that is on; else the window minimizes as it always did.
 pub(crate) fn minimize_requested(app: &AppHandle, label: &str) {
     let workspace = crate::window::is_workspace_window(label);
-    if goes_to_bar(ENABLED.load(Ordering::Relaxed), workspace) && app.emit_to(label, MINIMIZE_EVENT, ()).is_ok() {
+    if goes_to_bar(ENABLED.load(Ordering::Relaxed), workspace)
+        && app.emit_to(label, MINIMIZE_EVENT, ()).is_ok()
+    {
         return;
     }
     if let Some(window) = crate::window::app_window(app, label) {
@@ -199,7 +201,10 @@ pub async fn minibar_show(
     }
     // A window that has only just come back is not minimized again: its restore animation
     // still says so, and it would go straight back to the bar.
-    let since_back = LAST_BACK.lock().ok().and_then(|last| last.map(|at| at.elapsed()));
+    let since_back = LAST_BACK
+        .lock()
+        .ok()
+        .and_then(|last| last.map(|at| at.elapsed()));
     // (A window that is not minimized, sent here by the owner's own minimize request, is
     // believed at once.)
     if bounced(since_back) && window.is_minimized().unwrap_or(false) {
@@ -229,14 +234,18 @@ pub async fn minibar_show(
         let _ = window.unminimize();
         let w = window.clone();
         let _ = tauri::async_runtime::spawn_blocking(move || {
-            until(75, Duration::from_millis(20), || !w.is_minimized().unwrap_or(false));
+            until(75, Duration::from_millis(20), || {
+                !w.is_minimized().unwrap_or(false)
+            });
             std::thread::sleep(Duration::from_millis(300));
         })
         .await;
     }
     let w = window.clone();
     let hidden_now = tauri::async_runtime::spawn_blocking(move || {
-        until(8, Duration::from_millis(150), || w.hide().is_ok() && !w.is_visible().unwrap_or(false))
+        until(8, Duration::from_millis(150), || {
+            w.hide().is_ok() && !w.is_visible().unwrap_or(false)
+        })
     })
     .await
     .unwrap_or(false);
@@ -306,11 +315,18 @@ pub(crate) fn window_is_back(app: &AppHandle, label: &str) {
     if !crate::window::is_workspace_window(label) {
         return;
     }
-    if GOING.lock().map(|going| going.iter().any(|l| l == label)).unwrap_or(false) {
+    if GOING
+        .lock()
+        .map(|going| going.iter().any(|l| l == label))
+        .unwrap_or(false)
+    {
         return;
     }
     note_back();
-    let close = HIDDEN.lock().map(|mut hidden| bar_closes_when_back(&mut hidden, label)).unwrap_or(false);
+    let close = HIDDEN
+        .lock()
+        .map(|mut hidden| bar_closes_when_back(&mut hidden, label))
+        .unwrap_or(false);
     if close {
         if let Some(bar) = app.get_webview_window(LABEL) {
             let _ = bar.destroy();
@@ -322,7 +338,10 @@ pub(crate) fn window_is_back(app: &AppHandle, label: &str) {
 /// while the bar is up, which only macOS has, so only macOS builds it.
 #[cfg(target_os = "macos")]
 pub(crate) fn has_hidden() -> bool {
-    HIDDEN.lock().map(|hidden| !hidden.is_empty()).unwrap_or(false)
+    HIDDEN
+        .lock()
+        .map(|hidden| !hidden.is_empty())
+        .unwrap_or(false)
 }
 
 /// Brings back the windows hidden for the bar (the main window when none are
@@ -421,20 +440,32 @@ mod tests {
     #[test]
     fn the_bar_closes_when_the_last_hidden_window_is_back() {
         let mut hidden = vec!["main".to_string()];
-        assert!(bar_closes_when_back(&mut hidden, "main"), "the only hidden window is back");
+        assert!(
+            bar_closes_when_back(&mut hidden, "main"),
+            "the only hidden window is back"
+        );
         assert!(hidden.is_empty());
 
         let mut two = vec!["main".to_string(), "w2".to_string()];
-        assert!(!bar_closes_when_back(&mut two, "main"), "another is still hidden");
+        assert!(
+            !bar_closes_when_back(&mut two, "main"),
+            "another is still hidden"
+        );
         assert_eq!(two, ["w2"]);
         assert!(bar_closes_when_back(&mut two, "w2"));
 
         let mut other_in_front = vec!["main".to_string()];
-        assert!(!bar_closes_when_back(&mut other_in_front, "w3"), "a window that was never hidden coming to the front leaves it");
+        assert!(
+            !bar_closes_when_back(&mut other_in_front, "w3"),
+            "a window that was never hidden coming to the front leaves it"
+        );
         assert_eq!(other_in_front, ["main"]);
 
         let mut stray: Vec<String> = Vec::new();
-        assert!(bar_closes_when_back(&mut stray, "main"), "a bar with nothing hidden for it goes");
+        assert!(
+            bar_closes_when_back(&mut stray, "main"),
+            "a bar with nothing hidden for it goes"
+        );
     }
 
     /// A minimize request goes to the bar only when the setting is on and the window is a

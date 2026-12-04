@@ -65,7 +65,8 @@ pub(crate) enum Kind {
 pub(crate) fn kind_of(path: &Path) -> Option<Kind> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     Some(match ext.as_str() {
-        "pdf" | "docx" | "doc" | "pptx" | "ppt" | "odt" | "odp" | "ods" | "xlsx" | "xls" | "csv" | "rtf" => Kind::Document,
+        "pdf" | "docx" | "doc" | "pptx" | "ppt" | "odt" | "odp" | "ods" | "xlsx" | "xls"
+        | "csv" | "rtf" => Kind::Document,
         "mp4" | "webm" | "mkv" | "mov" | "m4v" => Kind::Video,
         "m4a" | "aac" | "wav" => Kind::Audio,
         _ => return None,
@@ -105,7 +106,10 @@ pub(crate) fn capped_to(text: &str, max: usize) -> (String, bool) {
 
 /// `inbrowse extract`'s answer: its `text`.
 pub(crate) fn extract_text(json: &Value) -> String {
-    json.get("text").and_then(Value::as_str).unwrap_or("").to_string()
+    json.get("text")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string()
 }
 
 /// `inbrowse ocr`'s answer: its `text`, or its lines' texts joined.
@@ -115,7 +119,13 @@ pub(crate) fn ocr_text(json: &Value) -> String {
     }
     json.get("lines")
         .and_then(Value::as_array)
-        .map(|lines| lines.iter().filter_map(|l| l.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n"))
+        .map(|lines| {
+            lines
+                .iter()
+                .filter_map(|l| l.get("text").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
         .unwrap_or_default()
 }
 
@@ -132,7 +142,12 @@ pub(crate) struct MediaReport {
 }
 
 pub(crate) fn media_report(json: &Value) -> MediaReport {
-    let list = |key: &str| json.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
+    let list = |key: &str| {
+        json.get(key)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
     let captions = list("captions")
         .iter()
         .filter_map(|c| c.get("text").and_then(Value::as_str).or_else(|| c.as_str()))
@@ -140,18 +155,40 @@ pub(crate) fn media_report(json: &Value) -> MediaReport {
         .filter(|t| !t.is_empty())
         .map(str::to_string)
         .collect();
-    let frame_paths = list("frames").iter().filter_map(|f| f.get("path").and_then(Value::as_str)).map(str::to_string).collect();
-    let audio = json.get("audio").and_then(|a| a.get("path")).and_then(Value::as_str).map(str::to_string);
-    let warnings = list("warnings").iter().filter_map(Value::as_str).map(str::to_string).collect();
-    MediaReport { captions, frame_paths, audio, warnings }
+    let frame_paths = list("frames")
+        .iter()
+        .filter_map(|f| f.get("path").and_then(Value::as_str))
+        .map(str::to_string)
+        .collect();
+    let audio = json
+        .get("audio")
+        .and_then(|a| a.get("path"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let warnings = list("warnings")
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect();
+    MediaReport {
+        captions,
+        frame_paths,
+        audio,
+        warnings,
+    }
 }
 
 /// A 16 kHz mono PCM16 WAV's samples as WAV files of at most [`CHUNK_SECS`]
 /// each, at most [`MAX_AUDIO_SECS`] in all; whether audio was left out.
 pub(crate) fn wav_chunks(wav: &[u8]) -> (Vec<Vec<u8>>, bool) {
     // The `data` chunk's bytes; a header that is not one is read as no audio.
-    let Some(at) = wav.windows(4).position(|w| w == b"data") else { return (Vec::new(), false) };
-    let Some(len) = wav.get(at + 4..at + 8).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize) else {
+    let Some(at) = wav.windows(4).position(|w| w == b"data") else {
+        return (Vec::new(), false);
+    };
+    let Some(len) = wav
+        .get(at + 4..at + 8)
+        .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
+    else {
         return (Vec::new(), false);
     };
     let pcm = &wav[(at + 8).min(wav.len())..(at + 8 + len).min(wav.len())];
@@ -184,14 +221,26 @@ pub(crate) fn wav_of(pcm: &[u8]) -> Vec<u8> {
 
 /// One piece of audio's text from the engine's speech-to-text.
 fn transcribe(wav: Vec<u8>) -> Result<String, String> {
-    let url = format!("{}/v1/memory/stt/transcribe?language=auto", crate::runtime::engine::default_origin());
-    let request = ureq::post(&url).timeout(Duration::from_secs(120)).set("content-type", "audio/wav");
+    let url = format!(
+        "{}/v1/memory/stt/transcribe?language=auto",
+        crate::runtime::engine::default_origin()
+    );
+    let request = ureq::post(&url)
+        .timeout(Duration::from_secs(120))
+        .set("content-type", "audio/wav");
     let answer = crate::runtime::engine::with_key(request, crate::runtime::engine::engine_key())
         .send_bytes(&wav)
         .map_err(|e| format!("speech-to-text: {e}"))?;
-    let body = answer.into_string().map_err(|e| format!("speech-to-text: {e}"))?;
+    let body = answer
+        .into_string()
+        .map_err(|e| format!("speech-to-text: {e}"))?;
     let json: Value = serde_json::from_str(&body).map_err(|e| format!("speech-to-text: {e}"))?;
-    Ok(json.get("text").and_then(Value::as_str).unwrap_or("").trim().to_string())
+    Ok(json
+        .get("text")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string())
 }
 
 /// Runs the bundled reader with `args`, pointed at Watchman's engine for OCR,
@@ -200,10 +249,15 @@ fn reader_json(reader: &Path, args: &[&str], timeout: Duration) -> Result<Value,
     let mut cmd = Command::new(reader);
     // Its error output is kept: "could not read this file" alone named no
     // cause (localtest89, an image read that failed once and not again).
-    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     crate::hide_window_console(&mut cmd);
     crate::web_reader::point_at_engine(&mut cmd);
-    let mut child = cmd.spawn().map_err(|e| format!("couldn't start the reader: {e}"))?;
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("couldn't start the reader: {e}"))?;
     let mut stdout = child.stdout.take().ok_or("the reader gave no output")?;
     let mut stderr = child.stderr.take().ok_or("the reader gave no output")?;
     let reading = std::thread::spawn(move || {
@@ -229,15 +283,25 @@ fn reader_json(reader: &Path, args: &[&str], timeout: Duration) -> Result<Value,
             Err(e) => return Err(e.to_string()),
         }
     }
-    let out = reading.join().map_err(|_| "the reader's output was lost".to_string())?;
+    let out = reading
+        .join()
+        .map_err(|_| "the reader's output was lost".to_string())?;
     let err = erring.join().unwrap_or_default();
     serde_json::from_slice(&out).map_err(|_| {
         let said = String::from_utf8_lossy(&err);
-        let last = said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
+        let last = said
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("")
+            .trim();
         if last.is_empty() {
             "the reader could not read this file".to_string()
         } else {
-            format!("the reader could not read this file: {}", last.chars().take(300).collect::<String>())
+            format!(
+                "the reader could not read this file: {}",
+                last.chars().take(300).collect::<String>()
+            )
         }
     })
 }
@@ -269,7 +333,13 @@ pub fn attachment_read(app: AppHandle, path: String) -> Option<AttachmentText> {
 fn read_document(reader: &Path, path: &str) -> Result<Option<AttachmentText>, String> {
     let json = reader_json(reader, &["extract", path], Duration::from_secs(90))?;
     let (text, truncated) = capped(&extract_text(&json));
-    Ok((!text.is_empty()).then_some(AttachmentText { kind: Kind::Document, text, truncated, notes: Vec::new(), frames: Vec::new() }))
+    Ok((!text.is_empty()).then_some(AttachmentText {
+        kind: Kind::Document,
+        text,
+        truncated,
+        notes: Vec::new(),
+        frames: Vec::new(),
+    }))
 }
 
 /// A video or a recording, read for its WORDS first (the owner, 2026-11-03:
@@ -285,15 +355,31 @@ fn read_media(reader: &Path, file: &Path, kind: Kind) -> Result<Option<Attachmen
     let out = std::env::temp_dir().join(format!("watchman-attachment-{}", uuid::Uuid::new_v4()));
     let mut keep_frames = false;
     let read = (|| {
-        let wav_in = file.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("wav"));
+        let wav_in = file
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("wav"));
         let (report, wav) = if wav_in {
-            let none = MediaReport { captions: Vec::new(), frame_paths: Vec::new(), audio: None, warnings: Vec::new() };
+            let none = MediaReport {
+                captions: Vec::new(),
+                frame_paths: Vec::new(),
+                audio: None,
+                warnings: Vec::new(),
+            };
             (none, std::fs::read(file).ok())
         } else {
             let path = file.to_string_lossy();
             let out_dir = out.to_string_lossy();
             let frames = SILENT_FRAMES.to_string();
-            let args = ["media", "--out-dir", &out_dir, "--max-frames", &frames, "--no-scene-changes", &path];
+            let args = [
+                "media",
+                "--out-dir",
+                &out_dir,
+                "--max-frames",
+                &frames,
+                "--no-scene-changes",
+                &path,
+            ];
             let report = media_report(&reader_json(reader, &args, Duration::from_secs(300))?);
             let wav = report.audio.as_deref().and_then(|p| std::fs::read(p).ok());
             (report, wav)
@@ -311,7 +397,10 @@ fn read_media(reader: &Path, file: &Path, kind: Kind) -> Result<Option<Attachmen
                 parts.push(format!("Speech:\n{}", spoken.join(" ")));
             }
             if cut {
-                notes.push(format!("only the first {} hours of sound were transcribed", MAX_AUDIO_SECS / 3600));
+                notes.push(format!(
+                    "only the first {} hours of sound were transcribed",
+                    MAX_AUDIO_SECS / 3600
+                ));
             }
         }
         if parts.is_empty() && kind == Kind::Video && !report.frame_paths.is_empty() {
@@ -331,10 +420,22 @@ fn read_media(reader: &Path, file: &Path, kind: Kind) -> Result<Option<Attachmen
                 text.push_str(&format!("\n\nText on screen:\n{}", seen.join("\n")));
             }
             keep_frames = true;
-            return Ok(Some(AttachmentText { kind, text, truncated: false, notes, frames: report.frame_paths.clone() }));
+            return Ok(Some(AttachmentText {
+                kind,
+                text,
+                truncated: false,
+                notes,
+                frames: report.frame_paths.clone(),
+            }));
         }
         let (text, truncated) = capped_to(&parts.join("\n\n"), MAX_SPEECH_CHARS);
-        Ok((!text.is_empty()).then_some(AttachmentText { kind, text, truncated, notes, frames: Vec::new() }))
+        Ok((!text.is_empty()).then_some(AttachmentText {
+            kind,
+            text,
+            truncated,
+            notes,
+            frames: Vec::new(),
+        }))
     })();
     // A silent video's frames stay for the turn to send (the system's temp
     // folder, cleared by the system); everything else goes now.
@@ -354,9 +455,15 @@ fn transcribe_all(chunks: Vec<Vec<u8>>) -> (Vec<String>, Option<String>) {
         if batch.is_empty() {
             return (spoken, None);
         }
-        let calls: Vec<_> = batch.into_iter().map(|c| std::thread::spawn(move || transcribe(c))).collect();
+        let calls: Vec<_> = batch
+            .into_iter()
+            .map(|c| std::thread::spawn(move || transcribe(c)))
+            .collect();
         for call in calls {
-            match call.join().unwrap_or_else(|_| Err("speech-to-text: a call stopped".to_string())) {
+            match call
+                .join()
+                .unwrap_or_else(|_| Err("speech-to-text: a call stopped".to_string()))
+            {
                 Ok(text) if !text.is_empty() => spoken.push(text),
                 Ok(_) => {}
                 Err(why) => return (spoken, Some(why)),

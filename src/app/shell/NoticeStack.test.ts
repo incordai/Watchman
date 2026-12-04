@@ -101,8 +101,13 @@ describe("no notice puts itself anywhere", () => {
   it("every card is portalled into the one stack, so the one placement rule covers it", () => {
     const files = cardFiles(join(process.cwd(), "src"));
     // The floating bar is its own window with its own surface; DecisionCard and the chip are children of the
-    // decision group, mounted by IncordCardToasts.
-    const own = ["minibar/ui/BarPopups.tsx", "notifications/ui/DecisionCard.tsx", "app/shell/NoticeStack.tsx"];
+    // decision group, mounted by IncordCardToasts; NoticeMinimize renders minimized footer chips for notice cards.
+    const own = [
+      "minibar/ui/BarPopups.tsx",
+      "notifications/ui/DecisionCard.tsx",
+      "app/shell/NoticeStack.tsx",
+      "shared/ui/NoticeMinimize.tsx",
+    ];
     for (const { file, source } of files) {
       if (own.some((suffix) => file.endsWith(suffix))) continue;
       expect(source, file).toMatch(/noticeGroup\(/);

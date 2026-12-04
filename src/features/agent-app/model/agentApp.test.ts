@@ -456,7 +456,7 @@ describe("agent app commands", () => {
 
   it("inherits the caller's permission mode unless start overrides it", async () => {
     const { source, host } = fixture();
-    source.runtimeMode = "auto";
+    source.runtimeMode = "auto-accept-edits";
     await handleAgentApp(
       source,
       "inherited-mode",
@@ -465,7 +465,7 @@ describe("agent app commands", () => {
       host,
     );
     expect(host.start).toHaveBeenLastCalledWith(
-      expect.objectContaining({ runtimeMode: "auto" }),
+      expect.objectContaining({ runtimeMode: "auto-accept-edits" }),
       "app-lead-inherited-mode",
     );
     await handleAgentApp(

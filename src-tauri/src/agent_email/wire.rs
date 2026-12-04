@@ -115,22 +115,31 @@ fn tls_config() -> Result<Arc<rustls::ClientConfig>, String> {
     static CONFIG: OnceLock<Result<Arc<rustls::ClientConfig>, String>> = OnceLock::new();
     CONFIG
         .get_or_init(|| {
-            let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
-            rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-                .with_safe_default_protocol_versions()
-                .map(|builder| Arc::new(builder.with_root_certificates(roots).with_no_client_auth()))
-                .map_err(|e| format!("secure connections are not available: {e}"))
+            let roots = rustls::RootCertStore {
+                roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+            };
+            rustls::ClientConfig::builder_with_provider(Arc::new(
+                rustls::crypto::ring::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .map(|builder| Arc::new(builder.with_root_certificates(roots).with_no_client_auth()))
+            .map_err(|e| format!("secure connections are not available: {e}"))
         })
         .clone()
 }
 
 /// `tcp` made secret for `host`, the handshake done (so a bad certificate is said here, not at the first read).
 fn secure(tcp: TcpStream, host: &str) -> Result<Link, String> {
-    let name = rustls::pki_types::ServerName::try_from(host.to_string()).map_err(|_| format!("{host} is not a server name"))?;
-    let connection = rustls::ClientConnection::new(tls_config()?, name).map_err(|e| format!("the secure connection to {host} failed: {e}"))?;
+    let name = rustls::pki_types::ServerName::try_from(host.to_string())
+        .map_err(|_| format!("{host} is not a server name"))?;
+    let connection = rustls::ClientConnection::new(tls_config()?, name)
+        .map_err(|e| format!("the secure connection to {host} failed: {e}"))?;
     let mut stream = rustls::StreamOwned::new(connection, tcp);
     while stream.conn.is_handshaking() {
-        stream.conn.complete_io(&mut stream.sock).map_err(|e| format!("the secure connection to {host} failed: {e}"))?;
+        stream
+            .conn
+            .complete_io(&mut stream.sock)
+            .map_err(|e| format!("the secure connection to {host} failed: {e}"))?;
     }
     Ok(Link::Tls(Box::new(stream)))
 }
@@ -154,20 +163,36 @@ impl Conn {
             .ok_or_else(|| format!("{host} could not be found"))?;
         let tcp = TcpStream::connect_timeout(&address, Duration::from_secs(CONNECT_SECS))
             .map_err(|e| format!("{host}:{} could not be reached: {}", door.port, e.kind()))?;
-        tcp.set_read_timeout(Some(Duration::from_secs(IO_SECS))).map_err(|e| e.to_string())?;
-        tcp.set_write_timeout(Some(Duration::from_secs(IO_SECS))).map_err(|e| e.to_string())?;
-        let link = if door.security == Security::Tls { secure(tcp, host)? } else { Link::Tcp(tcp) };
-        Ok(Self { reader: Some(BufReader::new(link)), host: host.to_string(), secrets: Vec::new() })
+        tcp.set_read_timeout(Some(Duration::from_secs(IO_SECS)))
+            .map_err(|e| e.to_string())?;
+        tcp.set_write_timeout(Some(Duration::from_secs(IO_SECS)))
+            .map_err(|e| e.to_string())?;
+        let link = if door.security == Security::Tls {
+            secure(tcp, host)?
+        } else {
+            Link::Tcp(tcp)
+        };
+        Ok(Self {
+            reader: Some(BufReader::new(link)),
+            host: host.to_string(),
+            secrets: Vec::new(),
+        })
     }
 
     /// A connection over `stream`, for tests.
     #[cfg(test)]
     pub(crate) fn scripted(stream: Box<dyn Stream>, host: &str) -> Self {
-        Self { reader: Some(BufReader::new(Link::Other(stream))), host: host.to_string(), secrets: Vec::new() }
+        Self {
+            reader: Some(BufReader::new(Link::Other(stream))),
+            host: host.to_string(),
+            secrets: Vec::new(),
+        }
     }
 
     fn reader(&mut self) -> Result<&mut BufReader<Link>, String> {
-        self.reader.as_mut().ok_or_else(|| "the connection is closed".to_string())
+        self.reader
+            .as_mut()
+            .ok_or_else(|| "the connection is closed".to_string())
     }
 
     /// Words that are never put in an error from here on.
@@ -179,12 +204,18 @@ impl Conn {
 
     /// The server's words, short, with the secrets cut out.
     pub(crate) fn said(&self, text: &str) -> String {
-        scrub(text.trim(), &self.secrets).chars().take(SAID_MAX).collect()
+        scrub(text.trim(), &self.secrets)
+            .chars()
+            .take(SAID_MAX)
+            .collect()
     }
 
     /// Makes the plain connection secret (after STARTTLS was accepted).
     fn upgrade(&mut self) -> Result<(), String> {
-        let reader = self.reader.take().ok_or_else(|| "the connection is closed".to_string())?;
+        let reader = self
+            .reader
+            .take()
+            .ok_or_else(|| "the connection is closed".to_string())?;
         // A scripted stream has its whole script read ahead; it stays as it is.
         #[cfg(test)]
         if matches!(reader.get_ref(), Link::Other(_)) {
@@ -192,7 +223,10 @@ impl Conn {
             return Ok(());
         }
         if !reader.buffer().is_empty() {
-            return Err(format!("{} sent data before the secure connection began", self.host));
+            return Err(format!(
+                "{} sent data before the secure connection began",
+                self.host
+            ));
         }
         match reader.into_inner() {
             Link::Tcp(tcp) => {
@@ -218,24 +252,36 @@ impl Conn {
     fn write_raw(&mut self, bytes: &[u8]) -> Result<(), String> {
         let host = self.host.clone();
         let writer = self.reader()?.get_mut();
-        writer.write_all(bytes).and_then(|_| writer.flush()).map_err(|e| format!("{host} stopped answering: {}", e.kind()))
+        writer
+            .write_all(bytes)
+            .and_then(|_| writer.flush())
+            .map_err(|e| format!("{host} stopped answering: {}", e.kind()))
     }
 
     /// One line, without its line break. An empty read is the server closing the connection.
     pub(crate) fn read_line(&mut self) -> Result<String, String> {
         let host = self.host.clone();
         let mut bytes = Vec::new();
-        let read = self.reader()?.by_ref().take(LINE_MAX).read_until(b'\n', &mut bytes).map_err(|e| format!("{host} stopped answering: {}", e.kind()))?;
+        let read = self
+            .reader()?
+            .by_ref()
+            .take(LINE_MAX)
+            .read_until(b'\n', &mut bytes)
+            .map_err(|e| format!("{host} stopped answering: {}", e.kind()))?;
         if read == 0 {
             return Err(format!("{host} closed the connection"));
         }
-        Ok(String::from_utf8_lossy(&bytes).trim_end_matches(['\r', '\n']).to_string())
+        Ok(String::from_utf8_lossy(&bytes)
+            .trim_end_matches(['\r', '\n'])
+            .to_string())
     }
 
     fn read_exact(&mut self, count: usize) -> Result<Vec<u8>, String> {
         let host = self.host.clone();
         let mut bytes = vec![0; count];
-        self.reader()?.read_exact(&mut bytes).map_err(|e| format!("{host} stopped answering: {}", e.kind()))?;
+        self.reader()?
+            .read_exact(&mut bytes)
+            .map_err(|e| format!("{host} stopped answering: {}", e.kind()))?;
         Ok(bytes)
     }
 }
@@ -257,9 +303,22 @@ fn b64(bytes: &[u8]) -> String {
 /// An address that can go in an SMTP or IMAP command: one line, no quotes or brackets, a dot in its domain.
 pub(crate) fn clean_address(address: &str) -> Result<&str, String> {
     let ok = address.len() <= 320
-        && address.split_once('@').is_some_and(|(local, domain)| !local.is_empty() && domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.') && !domain.contains('@'))
-        && address.chars().all(|c| c.is_ascii_graphic() && !matches!(c, '<' | '>' | '"' | '\\' | '(' | ')' | ',' | ';' | '[' | ']'));
-    ok.then_some(address).ok_or_else(|| format!("{address:?} is not an email address that can be used"))
+        && address.split_once('@').is_some_and(|(local, domain)| {
+            !local.is_empty()
+                && domain.contains('.')
+                && !domain.starts_with('.')
+                && !domain.ends_with('.')
+                && !domain.contains('@')
+        })
+        && address.chars().all(|c| {
+            c.is_ascii_graphic()
+                && !matches!(
+                    c,
+                    '<' | '>' | '"' | '\\' | '(' | ')' | ',' | ';' | '[' | ']'
+                )
+        });
+    ok.then_some(address)
+        .ok_or_else(|| format!("{address:?} is not an email address that can be used"))
 }
 
 /* ── SMTP ───────────────────────────────────────────────────────────────── */
@@ -279,7 +338,15 @@ fn smtp_reply(conn: &mut Conn) -> Result<(u16, Vec<String>), String> {
     let mut lines = Vec::new();
     loop {
         let line = conn.read_line()?;
-        let code = line.get(..3).and_then(|c| c.parse::<u16>().ok()).ok_or_else(|| format!("the mail server gave an answer that is not SMTP: {}", conn.said(&line)))?;
+        let code = line
+            .get(..3)
+            .and_then(|c| c.parse::<u16>().ok())
+            .ok_or_else(|| {
+                format!(
+                    "the mail server gave an answer that is not SMTP: {}",
+                    conn.said(&line)
+                )
+            })?;
         lines.push(line.get(4..).unwrap_or("").to_string());
         if line.as_bytes().get(3) != Some(&b'-') {
             return Ok((code, lines));
@@ -292,7 +359,10 @@ fn smtp_expect(conn: &mut Conn, class: u16, what: &str) -> Result<Vec<String>, S
     if code / 100 == class {
         Ok(lines)
     } else {
-        Err(format!("the mail server refused to {what} ({code} {})", conn.said(&lines.join(" "))))
+        Err(format!(
+            "the mail server refused to {what} ({code} {})",
+            conn.said(&lines.join(" "))
+        ))
     }
 }
 
@@ -308,7 +378,12 @@ pub(crate) fn send(door: &Door, login: Option<&Login>, message: &Outgoing) -> Re
     send_over(&mut conn, door.security, login, message)
 }
 
-pub(crate) fn send_over(conn: &mut Conn, security: Security, login: Option<&Login>, message: &Outgoing) -> Result<(), String> {
+pub(crate) fn send_over(
+    conn: &mut Conn,
+    security: Security,
+    login: Option<&Login>,
+    message: &Outgoing,
+) -> Result<(), String> {
     if let Some(login) = login {
         conn.keep_secret(&login.password);
         conn.keep_secret(&format!("\0{}\0{}", login.user, login.password));
@@ -328,21 +403,51 @@ pub(crate) fn send_over(conn: &mut Conn, security: Security, login: Option<&Logi
     if let Some(login) = login {
         let mechanisms: Vec<String> = offered
             .iter()
-            .filter_map(|line| line.to_ascii_uppercase().strip_prefix("AUTH").map(|rest| rest.trim_start_matches(['=', ' ']).to_string()))
-            .flat_map(|rest| rest.split_whitespace().map(str::to_string).collect::<Vec<_>>())
+            .filter_map(|line| {
+                line.to_ascii_uppercase()
+                    .strip_prefix("AUTH")
+                    .map(|rest| rest.trim_start_matches(['=', ' ']).to_string())
+            })
+            .flat_map(|rest| {
+                rest.split_whitespace()
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            })
             .collect();
         if mechanisms.iter().any(|m| m == "PLAIN") || mechanisms.is_empty() {
             let token = b64(format!("\0{}\0{}", login.user, login.password).as_bytes());
-            smtp_step(conn, &format!("AUTH PLAIN {token}"), 2, "sign in (check the user and password)")?;
+            smtp_step(
+                conn,
+                &format!("AUTH PLAIN {token}"),
+                2,
+                "sign in (check the user and password)",
+            )?;
         } else if mechanisms.iter().any(|m| m == "LOGIN") {
             smtp_step(conn, "AUTH LOGIN", 3, "sign in")?;
-            smtp_step(conn, &b64(login.user.as_bytes()), 3, "sign in (check the user)")?;
-            smtp_step(conn, &b64(login.password.as_bytes()), 2, "sign in (check the user and password)")?;
+            smtp_step(
+                conn,
+                &b64(login.user.as_bytes()),
+                3,
+                "sign in (check the user)",
+            )?;
+            smtp_step(
+                conn,
+                &b64(login.password.as_bytes()),
+                2,
+                "sign in (check the user and password)",
+            )?;
         } else {
-            return Err("The mail server offers no sign-in Watchman can use (PLAIN or LOGIN)".into());
+            return Err(
+                "The mail server offers no sign-in Watchman can use (PLAIN or LOGIN)".into(),
+            );
         }
     }
-    smtp_step(conn, &format!("MAIL FROM:<{from}>"), 2, "send from this address (the account may not own it)")?;
+    smtp_step(
+        conn,
+        &format!("MAIL FROM:<{from}>"),
+        2,
+        "send from this address (the account may not own it)",
+    )?;
     smtp_step(conn, &format!("RCPT TO:<{to}>"), 2, "take the recipient")?;
     smtp_step(conn, "DATA", 3, "take the message")?;
     conn.write_raw(message_bytes(message, from, to).as_bytes())?;
@@ -364,7 +469,11 @@ fn header_word(text: &str) -> String {
 /// The message as sent: headers, a UTF-8 text body with its lines' leading dots doubled, and the closing dot.
 fn message_bytes(message: &Outgoing, from: &str, to: &str) -> String {
     let name = message.from_name.trim();
-    let sender = if name.is_empty() { format!("<{from}>") } else { format!("\"{}\" <{from}>", header_word(name).replace('"', "'")) };
+    let sender = if name.is_empty() {
+        format!("<{from}>")
+    } else {
+        format!("\"{}\" <{from}>", header_word(name).replace('"', "'"))
+    };
     let mut out = format!(
         "From: {sender}\r\nTo: <{to}>\r\nSubject: {}\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n",
         header_word(message.subject)
@@ -414,7 +523,12 @@ impl Imap {
         Self::over(Conn::open(door)?, door.security, login, folder)
     }
 
-    pub(crate) fn over(mut conn: Conn, security: Security, login: &Login, folder: &str) -> Result<Self, String> {
+    pub(crate) fn over(
+        mut conn: Conn,
+        security: Security,
+        login: &Login,
+        folder: &str,
+    ) -> Result<Self, String> {
         conn.keep_secret(&login.password);
         conn.keep_secret(&format!("\0{}\0{}", login.user, login.password));
         if security == Security::Plain {
@@ -422,9 +536,16 @@ impl Imap {
         }
         let greeting = conn.read_line()?;
         if !greeting.starts_with("* OK") {
-            return Err(format!("the mail server would not talk: {}", conn.said(&greeting)));
+            return Err(format!(
+                "the mail server would not talk: {}",
+                conn.said(&greeting)
+            ));
         }
-        let mut imap = Self { conn, next_tag: 0, capabilities: Vec::new() };
+        let mut imap = Self {
+            conn,
+            next_tag: 0,
+            capabilities: Vec::new(),
+        };
         if security == Security::StartTls {
             imap.run("STARTTLS", "start a secure connection")?;
             imap.conn.upgrade()?;
@@ -435,7 +556,10 @@ impl Imap {
         } else if imap.capabilities.iter().any(|c| c == "LOGINDISABLED") {
             return Err("The mail server offers no sign-in Watchman can use".into());
         } else {
-            if !login.password.is_ascii() || !login.user.is_ascii() || login.password.contains(['\r', '\n']) {
+            if !login.password.is_ascii()
+                || !login.user.is_ascii()
+                || login.password.contains(['\r', '\n'])
+            {
                 return Err("This mail server cannot take a user or password with letters outside plain English".into());
             }
             let command = format!("LOGIN {} {}", quoted(&login.user), quoted(&login.password));
@@ -452,7 +576,11 @@ impl Imap {
         self.capabilities = answers
             .iter()
             .filter_map(|a| a.text.strip_prefix("CAPABILITY "))
-            .flat_map(|c| c.split_whitespace().map(|w| w.to_ascii_uppercase()).collect::<Vec<_>>())
+            .flat_map(|c| {
+                c.split_whitespace()
+                    .map(|w| w.to_ascii_uppercase())
+                    .collect::<Vec<_>>()
+            })
             .collect();
         Ok(())
     }
@@ -462,10 +590,16 @@ impl Imap {
         self.conn.write_line(&format!("{tag} AUTHENTICATE PLAIN"))?;
         let go_on = self.conn.read_line()?;
         if !go_on.starts_with('+') {
-            return Err(format!("the mail server refused to sign in: {}", self.conn.said(&go_on)));
+            return Err(format!(
+                "the mail server refused to sign in: {}",
+                self.conn.said(&go_on)
+            ));
         }
-        self.conn.write_line(&b64(format!("\0{}\0{}", login.user, login.password).as_bytes()))?;
-        self.finish(&tag, "sign in (check the user and password)").map(|_| ())
+        self.conn.write_line(&b64(
+            format!("\0{}\0{}", login.user, login.password).as_bytes()
+        ))?;
+        self.finish(&tag, "sign in (check the user and password)")
+            .map(|_| ())
     }
 
     fn tag(&mut self) -> String {
@@ -486,7 +620,14 @@ impl Imap {
         loop {
             let mut line = self.conn.read_line()?;
             if let Some(status) = line.strip_prefix(&tagged) {
-                return if status.starts_with("OK") { Ok(answers) } else { Err(format!("the mail server refused to {what}: {}", self.conn.said(status))) };
+                return if status.starts_with("OK") {
+                    Ok(answers)
+                } else {
+                    Err(format!(
+                        "the mail server refused to {what}: {}",
+                        self.conn.said(status)
+                    ))
+                };
             }
             let mut answer = Untagged::default();
             // A line ending in {n} has n bytes after it, then the rest of the same answer.
@@ -509,8 +650,19 @@ impl Imap {
     /// The ids (UIDs) of the messages sent to `address` (its To or Cc).
     pub(crate) fn search_to(&mut self, address: &str) -> Result<Vec<u32>, String> {
         let address = clean_address(address)?;
-        let answers = self.run(&format!("UID SEARCH OR TO {0} CC {0}", quoted(address)), "search the folder")?;
-        Ok(answers.iter().filter_map(|a| a.text.strip_prefix("SEARCH")).flat_map(|ids| ids.split_whitespace().filter_map(|id| id.parse().ok()).collect::<Vec<u32>>()).collect())
+        let answers = self.run(
+            &format!("UID SEARCH OR TO {0} CC {0}", quoted(address)),
+            "search the folder",
+        )?;
+        Ok(answers
+            .iter()
+            .filter_map(|a| a.text.strip_prefix("SEARCH"))
+            .flat_map(|ids| {
+                ids.split_whitespace()
+                    .filter_map(|id| id.parse().ok())
+                    .collect::<Vec<u32>>()
+            })
+            .collect())
     }
 
     /// The headers of messages `uids`, each with its UID.
@@ -519,13 +671,22 @@ impl Imap {
             return Ok(Vec::new());
         }
         let answers = self.run(&format!("UID FETCH {} (UID BODY.PEEK[HEADER.FIELDS (FROM TO CC DELIVERED-TO SUBJECT DATE)])", set(uids)), "read the messages")?;
-        Ok(answers.into_iter().filter_map(|a| Some((uid_in(&a.text)?, a.literals.into_iter().next()?))).collect())
+        Ok(answers
+            .into_iter()
+            .filter_map(|a| Some((uid_in(&a.text)?, a.literals.into_iter().next()?)))
+            .collect())
     }
 
     /// The whole message `uid` as it came, without marking it read.
     pub(crate) fn message(&mut self, uid: u32) -> Result<Option<Vec<u8>>, String> {
-        let answers = self.run(&format!("UID FETCH {uid} (UID BODY.PEEK[])"), "read the message")?;
-        Ok(answers.into_iter().find(|a| uid_in(&a.text) == Some(uid)).and_then(|a| a.literals.into_iter().next()))
+        let answers = self.run(
+            &format!("UID FETCH {uid} (UID BODY.PEEK[])"),
+            "read the message",
+        )?;
+        Ok(answers
+            .into_iter()
+            .find(|a| uid_in(&a.text) == Some(uid))
+            .and_then(|a| a.literals.into_iter().next()))
     }
 
     /// Removes messages `uids`: marked deleted, and removed for good where the server can remove only these (UIDPLUS). Without
@@ -535,7 +696,10 @@ impl Imap {
             return Ok(());
         }
         let set = set(uids);
-        self.run(&format!("UID STORE {set} +FLAGS.SILENT (\\Deleted)"), "remove the messages")?;
+        self.run(
+            &format!("UID STORE {set} +FLAGS.SILENT (\\Deleted)"),
+            "remove the messages",
+        )?;
         if self.capabilities.iter().any(|c| c == "UIDPLUS") {
             self.run(&format!("UID EXPUNGE {set}"), "remove the messages")?;
         }
@@ -548,14 +712,21 @@ impl Imap {
 }
 
 fn set(uids: &[u32]) -> String {
-    uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",")
+    uids.iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// The `UID n` inside a FETCH answer.
 fn uid_in(text: &str) -> Option<u32> {
     let upper = text.to_ascii_uppercase();
     let at = upper.find("UID ")?;
-    text[at + 4..].split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+    text[at + 4..]
+        .split(|c: char| !c.is_ascii_digit())
+        .next()?
+        .parse()
+        .ok()
 }
 
 #[cfg(test)]

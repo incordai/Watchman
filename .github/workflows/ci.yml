@@ -72,7 +72,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - run: npm ci
-      - run: npm run build:fedora
+      - run: npm run build:fedora:standalone
 
       - name: Install the generated rpm
         run: |

@@ -226,6 +226,73 @@
     ]
   },
   {
+    "path": "settings/design",
+    "topics": [
+      {
+        "id": "settings-design-summary",
+        "page": true,
+        "title": "Design settings overview",
+        "say": "Design settings configures the dedicated models used inside Design Studio, separate from your coding session models. Here you choose the Design chat and prompt director language model that plans shots and rewrites prompts for Auto-Direct, pick default and enabled generators for Image, Video, 3D mesh, and Audio tabs, and register custom fal, Atlas Cloud, or Runware model IDs so they appear directly in Design Studio's model picker.",
+        "asks": [
+          "explain this page",
+          "explain design settings",
+          "what is in design settings"
+        ]
+      },
+      {
+        "id": "setting-design-assistant-model",
+        "anchor": "design-assistant-model",
+        "title": "Design chat and prompt director",
+        "say": "Design chat and prompt director picks which language model handles Design Studio conversations, plans shots, rewrites prompts when Auto-Direct is enabled, and drives Studio tools. Leave it on Automatic to follow your active Chat model, or pin a dedicated language model independent from your coding sessions.",
+        "asks": [
+          "what is design chat and prompt director",
+          "change design studio assistant model",
+          "auto direct prompt model"
+        ]
+      },
+      {
+        "id": "setting-design-image-models",
+        "anchor": "design-image-default",
+        "title": "Image models",
+        "say": "Image models chooses the default generator selected when creating images, mascots, characters, or edits in the Design Studio Image tab, or leaves it on Auto so Watchman picks the best available model for each sub-type. Toggle individual image models on or off below to control which ones appear in the Studio model picker.",
+        "asks": [
+          "change default design image model",
+          "enable or disable studio image models"
+        ]
+      },
+      {
+        "id": "setting-design-video-models",
+        "anchor": "design-video-default",
+        "title": "Video models",
+        "say": "Video models picks the default text-to-video and keyframe-to-video generator for Cinematic shots, Marketing Ads, and Viral Shorts, or uses Auto to match the sub-type. Use the switches underneath to show or hide specific video generators in the Design Studio Video tab.",
+        "asks": [
+          "change default design video model",
+          "enable or disable studio video models"
+        ]
+      },
+      {
+        "id": "setting-design-3d-audio-models",
+        "anchor": "design-3d-default",
+        "title": "3D and Audio models",
+        "say": "Three-D and Audio models sets the default generators for textured 3D mesh assets, songs, voiceovers, and voice clones in the Design Studio Other tab, and lets you toggle individual 3D and audio models on or off in the picker.",
+        "asks": [
+          "change default 3d or audio model in design",
+          "enable or disable 3d mesh and audio studio models"
+        ]
+      },
+      {
+        "id": "setting-design-custom-model",
+        "anchor": "design-custom-model",
+        "title": "Add custom studio model",
+        "say": "Custom Studio models lets you register any fal, Atlas Cloud, or Runware model ID for Image, Video, 3D, or Audio generation with a custom display name. Once added, it appears in the matching modality list and in the Design Studio dropdown, and can be removed at any time.",
+        "asks": [
+          "add custom studio model in design settings",
+          "add fal atlas cloud or runware model id"
+        ]
+      }
+    ]
+  },
+  {
     "path": "settings/research",
     "topics": [
       {

@@ -170,11 +170,19 @@ fn a_turn_is_classified_with_ids_times_and_a_big_result_whole() {
     assert_eq!(first.kind, kind::USAGE);
     assert_eq!(first.message_id.as_deref(), Some("turn_1"));
     assert_eq!(
-        (first.usage.input, first.usage.output, first.usage.cache_read),
+        (
+            first.usage.input,
+            first.usage.output,
+            first.usage.cache_read
+        ),
         (Some(100), Some(20), Some(40))
     );
     let repeated = usage(&mut state);
-    assert_eq!(repeated.kind, kind::USAGE, "a repeated reading is still kept");
+    assert_eq!(
+        repeated.kind,
+        kind::USAGE,
+        "a repeated reading is still kept"
+    );
     assert_eq!(repeated.usage.input, None, "but it counts for nothing");
 
     let failed = one(
@@ -186,9 +194,18 @@ fn a_turn_is_classified_with_ids_times_and_a_big_result_whole() {
     );
     assert_eq!(failed.kind, kind::ERROR);
     assert_eq!(failed.event_uid.as_deref(), Some("turn:turn_1:completed"));
-    let error = one(&mut state, notification("error", json!({ "error": { "message": "boom" } })));
+    let error = one(
+        &mut state,
+        notification("error", json!({ "error": { "message": "boom" } })),
+    );
     assert_eq!(error.kind, kind::ERROR);
-    let aborted = one(&mut state, notification("turn/aborted", json!({ "threadId": THREAD, "turnId": "turn_2" })));
+    let aborted = one(
+        &mut state,
+        notification(
+            "turn/aborted",
+            json!({ "threadId": THREAD, "turnId": "turn_2" }),
+        ),
+    );
     assert_eq!(aborted.kind, kind::INTERRUPT);
 }
 
@@ -250,13 +267,14 @@ fn echoes_sub_agents_and_resumed_history_are_marked() {
 #[test]
 fn sent_lines_carry_who_wrote_or_decided_them() {
     let mut state = state_in_thread();
-    let turn = |text: &str| {
-        json!({ "id": 5, "method": "turn/start", "params": { "threadId": THREAD, "input": [{ "type": "text", "text": text }] } })
-    };
+    let turn = |text: &str| json!({ "id": 5, "method": "turn/start", "params": { "threadId": THREAD, "input": [{ "type": "text", "text": text }] } });
 
     let owner = sent(&mut state, turn("fix the build"), &[mark("owner", None)]);
     assert_eq!(owner.len(), 1);
-    assert_eq!((owner[0].kind, owner[0].origin.as_deref()), (kind::USER_PROMPT, Some("owner")));
+    assert_eq!(
+        (owner[0].kind, owner[0].origin.as_deref()),
+        (kind::USER_PROMPT, Some("owner"))
+    );
     assert_eq!(owner[0].direction, Direction::Out);
     assert_eq!(owner[0].provider_session_id.as_deref(), Some(THREAD));
 
@@ -265,9 +283,15 @@ fn sent_lines_carry_who_wrote_or_decided_them() {
     let mixed = sent(
         &mut state,
         turn(&format!("{packet}{words}")),
-        &[mark("automated:memory_packet", Some(packet)), mark("owner", Some(words))],
+        &[
+            mark("automated:memory_packet", Some(packet)),
+            mark("owner", Some(words)),
+        ],
     );
-    let rows: Vec<(&str, Option<&str>)> = mixed.iter().map(|d| (d.kind, d.origin.as_deref())).collect();
+    let rows: Vec<(&str, Option<&str>)> = mixed
+        .iter()
+        .map(|d| (d.kind, d.origin.as_deref()))
+        .collect();
     assert_eq!(
         rows,
         vec![
@@ -278,14 +302,20 @@ fn sent_lines_carry_who_wrote_or_decided_them() {
     assert_eq!(mixed[1].payload, json!({ "text": words }).to_string());
 
     let unmarked = sent(&mut state, turn("a write that did not say"), &[]);
-    assert_eq!((unmarked[0].kind, unmarked[0].origin.as_deref()), (kind::AUTOMATED_PROMPT, Some("automated:unmarked")));
+    assert_eq!(
+        (unmarked[0].kind, unmarked[0].origin.as_deref()),
+        (kind::AUTOMATED_PROMPT, Some("automated:unmarked"))
+    );
 
     let steer = sent(
         &mut state,
         json!({ "id": 6, "method": "turn/steer", "params": { "threadId": THREAD, "expectedTurnId": "t1", "input": [] } }),
         &[mark("proxy", None)],
     );
-    assert_eq!((steer[0].kind, steer[0].origin.as_deref()), (kind::USER_PROMPT, Some("proxy")));
+    assert_eq!(
+        (steer[0].kind, steer[0].origin.as_deref()),
+        (kind::USER_PROMPT, Some("proxy"))
+    );
 
     let compact = sent(
         &mut state,
@@ -298,11 +328,25 @@ fn sent_lines_carry_who_wrote_or_decided_them() {
     );
 
     for who in ["owner", "proxy"] {
-        let answer = sent(&mut state, json!({ "id": 9, "result": { "decision": "accept" } }), &[mark(who, None)]);
-        assert_eq!((answer[0].kind, answer[0].origin.as_deref()), (kind::SYSTEM, Some(who)));
+        let answer = sent(
+            &mut state,
+            json!({ "id": 9, "result": { "decision": "accept" } }),
+            &[mark(who, None)],
+        );
+        assert_eq!(
+            (answer[0].kind, answer[0].origin.as_deref()),
+            (kind::SYSTEM, Some(who))
+        );
     }
-    let nobody = sent(&mut state, json!({ "id": 9, "result": { "decision": "accept" } }), &[]);
-    assert_eq!(nobody[0].origin, None, "an answer nobody named has no origin");
+    let nobody = sent(
+        &mut state,
+        json!({ "id": 9, "result": { "decision": "accept" } }),
+        &[],
+    );
+    assert_eq!(
+        nobody[0].origin, None,
+        "an answer nobody named has no origin"
+    );
 
     let stop = sent(
         &mut state,
@@ -338,5 +382,9 @@ fn a_finished_item_seen_twice_is_stored_once_and_deltas_are_all_kept() {
             });
         }
     }
-    assert_eq!(append(&conn, &events).unwrap(), 3, "two deltas and one finished item");
+    assert_eq!(
+        append(&conn, &events).unwrap(),
+        3,
+        "two deltas and one finished item"
+    );
 }

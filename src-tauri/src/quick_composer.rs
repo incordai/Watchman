@@ -298,7 +298,8 @@ pub async fn quick_composer_submit(
             // Window creation and enqueueing are serialized on the main thread:
             // a second submission sees the first submission's mounting window.
             let target = target_or_create(launch_target(&handle), request.reveal, |reveal| {
-                crate::window::open_session_window(&handle, reveal).map(|window| window.as_ref().window())
+                crate::window::open_session_window(&handle, reveal)
+                    .map(|window| window.as_ref().window())
             })?;
             screenshots::persist(&handle, &mut request.attachments)?;
             let reveal = request.reveal;

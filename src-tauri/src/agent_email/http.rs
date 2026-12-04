@@ -31,7 +31,11 @@ pub(crate) struct Request {
 
 impl std::fmt::Debug for Request {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Request").field("method", &self.method).field("url", &self.url).field("authorized", &self.bearer.is_some()).finish()
+        f.debug_struct("Request")
+            .field("method", &self.method)
+            .field("url", &self.url)
+            .field("authorized", &self.bearer.is_some())
+            .finish()
     }
 }
 
@@ -72,21 +76,42 @@ impl Http for UreqHttp {
             call = call.set("authorization", &format!("Bearer {token}"));
         }
         let result = match &request.json {
-            Some(body) => call.set("content-type", "application/json").send_string(&body.to_string()),
+            Some(body) => call
+                .set("content-type", "application/json")
+                .send_string(&body.to_string()),
             None => call.call(),
         };
         let response = match result {
             Ok(response) | Err(ureq::Error::Status(_, response)) => response,
-            Err(ureq::Error::Transport(error)) => return Err(format!("no answer from the mailbox service: {}", error.kind())),
+            Err(ureq::Error::Transport(error)) => {
+                return Err(format!(
+                    "no answer from the mailbox service: {}",
+                    error.kind()
+                ))
+            }
         };
         let status = response.status();
         let rate_limit_policy = response.header("ratelimit-policy").map(str::to_string);
         let retry_after = response.header("retry-after").map(str::to_string);
         let daily_quota = response.header("x-resend-daily-quota").map(str::to_string);
         let mut body = String::new();
-        std::io::Read::read_to_string(&mut std::io::Read::take(response.into_reader(), REPLY_MAX_BYTES), &mut body)
-            .map_err(|error| format!("the mailbox service's answer could not be read: {}", error.kind()))?;
-        Ok(Reply { status, rate_limit_policy, body, retry_after, daily_quota })
+        std::io::Read::read_to_string(
+            &mut std::io::Read::take(response.into_reader(), REPLY_MAX_BYTES),
+            &mut body,
+        )
+        .map_err(|error| {
+            format!(
+                "the mailbox service's answer could not be read: {}",
+                error.kind()
+            )
+        })?;
+        Ok(Reply {
+            status,
+            rate_limit_policy,
+            body,
+            retry_after,
+            daily_quota,
+        })
     }
 }
 

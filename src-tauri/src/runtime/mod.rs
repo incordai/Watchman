@@ -13,16 +13,16 @@ mod agents;
 pub(crate) mod browser_tab;
 mod chats;
 pub mod cli;
-mod code;
 pub mod client;
+mod code;
 mod desk;
 pub mod devices;
 pub mod discovery;
 pub(crate) mod engine;
 pub mod events;
 pub mod link_devices;
-mod link_phones;
 pub mod link_local;
+mod link_phones;
 mod methods;
 pub mod phone_access;
 pub mod rpc;
@@ -139,7 +139,9 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
     let devices = devices::DeviceStore::open(data_dir.join(devices::FILE))?;
     // As devices.json: a damaged list stops the runtime rather than letting
     // no phone in and overwriting the owner's choices on the next change.
-    let link_devices = Arc::new(link_devices::LinkDeviceStore::open(data_dir.join(link_devices::FILE))?);
+    let link_devices = Arc::new(link_devices::LinkDeviceStore::open(
+        data_dir.join(link_devices::FILE),
+    )?);
     let host = AppHost {
         app: app.clone(),
         info: info.clone(),
@@ -179,7 +181,11 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
             }),
         )
     });
-    let link = link_local::LinkLocal::start(shared.clone(), link_devices.clone(), engine::default_origin());
+    let link = link_local::LinkLocal::start(
+        shared.clone(),
+        link_devices.clone(),
+        engine::default_origin(),
+    );
     app.manage(Runtime {
         info,
         data_dir,
@@ -462,7 +468,11 @@ mod tests {
                 .is_ok_and(|status| status.success());
             assert!(ok, "git {args:?} failed in the check project");
         }
-        std::fs::write(project.join("README.md"), "# Web check\n\nEdited from the desk.\n").unwrap();
+        std::fs::write(
+            project.join("README.md"),
+            "# Web check\n\nEdited from the desk.\n",
+        )
+        .unwrap();
         let mut host = TestHost::new();
         host.info.pid = std::process::id();
         host.data_dir = dir.path().to_path_buf();
@@ -536,14 +546,7 @@ mod tests {
         let hub = Arc::new(events::Hub::default());
         engine::forward_owner_stream(hub.clone(), engine::default_origin());
         engine::forward_notifications(hub.clone(), engine::default_origin());
-        let (_, shared) = launch(
-            &dir,
-            Box::new(host),
-            hub,
-            ANY_LOOPBACK_PORT,
-            None,
-        )
-        .unwrap();
+        let (_, shared) = launch(&dir, Box::new(host), hub, ANY_LOOPBACK_PORT, None).unwrap();
         let phone = phone_access::PhoneAccess::start(
             dir.join(phone_access::FILE),
             std::net::IpAddr::V4(Ipv4Addr::LOCALHOST),
@@ -678,10 +681,16 @@ mod tests {
         let hub = Arc::new(events::Hub::default());
         forward_app_events(app.handle(), hub.clone());
         let (subscription, rx) = hub.subscribe(vec!["sessions".into()]).unwrap();
-        let blocks = serde_json::json!([{ "id": "b9", "role": "assistant", "text": "working on it" }]);
+        let blocks =
+            serde_json::json!([{ "id": "b9", "role": "assistant", "text": "working on it" }]);
 
-        crate::sessions_live::session_stream_push(app.handle().clone(), "desk-1".into(), blocks.clone(), Some(1_700.0))
-            .unwrap();
+        crate::sessions_live::session_stream_push(
+            app.handle().clone(),
+            "desk-1".into(),
+            blocks.clone(),
+            Some(1_700.0),
+        )
+        .unwrap();
 
         let event = rx
             .recv_timeout(std::time::Duration::from_secs(5))
@@ -694,7 +703,13 @@ mod tests {
             serde_json::json!({ "sessionId": "desk-1", "blocks": blocks, "cacheUsedAt": 1_700.0 })
         );
         assert!(
-            crate::sessions_live::session_stream_push(app.handle().clone(), "../x".into(), blocks, None).is_err(),
+            crate::sessions_live::session_stream_push(
+                app.handle().clone(),
+                "../x".into(),
+                blocks,
+                None
+            )
+            .is_err(),
             "a bad session id is refused"
         );
     }
@@ -716,27 +731,46 @@ mod tests {
         app.listen_any(crate::chats_live::STREAM, move |event| {
             let _ = window_tx.send(event.payload().to_string());
         });
-        let chat = |text: &str| {
-            serde_json::json!({ "id": "wchat-live1", "title": "t", "messages": [{ "id": "m1", "role": "assistant", "text": text, "at": 1 }] })
-        };
+        let chat = |text: &str| serde_json::json!({ "id": "wchat-live1", "title": "t", "messages": [{ "id": "m1", "role": "assistant", "text": text, "at": 1 }] });
         let wait = std::time::Duration::from_secs(5);
 
         // Desktop to phone: the window's command.
-        crate::chats_live::chat_stream_push(app.handle().clone(), chat("from the desk"), "page-desk".into()).unwrap();
-        let event = rx.recv_timeout(wait).expect("the window's chat reaches a phone subscribed to chats");
+        crate::chats_live::chat_stream_push(
+            app.handle().clone(),
+            chat("from the desk"),
+            "page-desk".into(),
+        )
+        .unwrap();
+        let event = rx
+            .recv_timeout(wait)
+            .expect("the window's chat reaches a phone subscribed to chats");
         assert_eq!(event["event"], crate::chats_live::STREAM);
         assert_eq!(event["payload"]["origin"], "page-desk");
-        assert_eq!(event["payload"]["chat"]["messages"][0]["text"], "from the desk");
-        window_rx.recv_timeout(wait).expect("and the window hears its own push, which it skips by origin");
+        assert_eq!(
+            event["payload"]["chat"]["messages"][0]["text"],
+            "from the desk"
+        );
+        window_rx
+            .recv_timeout(wait)
+            .expect("and the window hears its own push, which it skips by origin");
 
         // Phone to desktop: what `chats.push` announces.
         crate::chats_live::push(app.handle(), &chat("from the phone"), "page-phone").unwrap();
-        let heard: serde_json::Value =
-            serde_json::from_str(&window_rx.recv_timeout(wait).expect("the phone's chat reaches the window")).unwrap();
+        let heard: serde_json::Value = serde_json::from_str(
+            &window_rx
+                .recv_timeout(wait)
+                .expect("the phone's chat reaches the window"),
+        )
+        .unwrap();
         assert_eq!(heard["origin"], "page-phone");
         assert_eq!(heard["chat"]["messages"][0]["text"], "from the phone");
-        let event = rx.recv_timeout(wait).expect("and every other phone subscribed to chats");
-        assert_eq!(event["payload"]["chat"]["messages"][0]["text"], "from the phone");
+        let event = rx
+            .recv_timeout(wait)
+            .expect("and every other phone subscribed to chats");
+        assert_eq!(
+            event["payload"]["chat"]["messages"][0]["text"],
+            "from the phone"
+        );
 
         let registry = rpc::Registry::new(all_methods()).unwrap();
         assert!(

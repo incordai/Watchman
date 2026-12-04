@@ -24,11 +24,11 @@
 /// The board for a Chat page reply (its isolated Claude): the engine's own entry, this install's script only.
 pub mod chat_board;
 pub mod config;
-pub mod host;
-pub mod local_models;
 /// An acceptance test run by hand on a Mac (`#[ignore]`d): see the file.
 #[cfg(all(test, target_os = "macos"))]
 mod fresh_start_tests;
+pub mod host;
+pub mod local_models;
 mod ready_window;
 pub mod supervisor;
 
@@ -74,7 +74,10 @@ const WHITEBOARD_SCRIPT_IN_RESOURCES: &str = "whiteboard/skills/talk-on-board/sc
 /// `sources` with `whiteboard.script` set to `script` (the engine then gives every agent the board,
 /// Inmem `providers::whiteboard`), or as they are when this install ships no board. CALLED BY
 /// [`write_setup_sources`]; tests in config_tests.rs.
-pub(crate) fn with_whiteboard(sources: &serde_json::Value, script: Option<&str>) -> serde_json::Value {
+pub(crate) fn with_whiteboard(
+    sources: &serde_json::Value,
+    script: Option<&str>,
+) -> serde_json::Value {
     let mut out = sources.clone();
     if let (Some(script), Some(map)) = (script, out.as_object_mut()) {
         map.insert("whiteboard".into(), serde_json::json!({ "script": script }));
@@ -86,7 +89,10 @@ pub(crate) fn with_whiteboard(sources: &serde_json::Value, script: Option<&str>)
 /// `cfg.setup_file` whole: the engine never reads a half-written file, and an
 /// unchanged file is not touched.
 pub(crate) fn write_setup_sources(cfg: &EngineConfig) -> Result<(), String> {
-    let sources = with_whiteboard(&cfg.setup_sources, WHITEBOARD_SCRIPT.get().map(String::as_str));
+    let sources = with_whiteboard(
+        &cfg.setup_sources,
+        WHITEBOARD_SCRIPT.get().map(String::as_str),
+    );
     let text = serde_json::to_string_pretty(&sources).map_err(|e| e.to_string())?;
     if std::fs::read_to_string(&cfg.setup_file).is_ok_and(|now| now == text) {
         return Ok(());
@@ -125,7 +131,13 @@ pub fn init(app: &tauri::AppHandle) {
     let cfg = CONFIG.get_or_init(|| cfg);
     // The board's script, when this install ships it. Tauri gives the resource folder in its long
     // Windows form (\\?\C:\...), which another program may refuse, so it is passed on plain.
-    if let Some(script) = app.path().resource_dir().ok().map(|dir| dir.join(WHITEBOARD_SCRIPT_IN_RESOURCES)).filter(|p| p.is_file()) {
+    if let Some(script) = app
+        .path()
+        .resource_dir()
+        .ok()
+        .map(|dir| dir.join(WHITEBOARD_SCRIPT_IN_RESOURCES))
+        .filter(|p| p.is_file())
+    {
         let _ = WHITEBOARD_SCRIPT.set(crate::agent_tools::plain_path(&script.to_string_lossy()));
     }
     let mut status = EngineStatus::new(cfg, bundled_engine(cfg).map(|p| p.display().to_string()));
@@ -133,13 +145,20 @@ pub fn init(app: &tauri::AppHandle) {
     // Before the first pass runs any engine command, so `setup` and `serve` both
     // read what this launch's settings say to download and connect.
     if let Err(e) = write_setup_sources(cfg) {
-        status.problems.push(format!("What to download and connect could not be saved: {e}"));
+        status.problems.push(format!(
+            "What to download and connect could not be saved: {e}"
+        ));
     }
     // The app waits for memory (`ready_window.rs`); a build with no engine has
     // nothing to wait for.
-    let paths = if bundled_engine(cfg).is_some() { cfg.ready_paths.clone() } else { Vec::new() };
+    let paths = if bundled_engine(cfg).is_some() {
+        cfg.ready_paths.clone()
+    } else {
+        Vec::new()
+    };
     let readiness = Arc::new(
-        ready_window::Readiness::new(paths, Duration::from_secs(cfg.timeouts.ready_overdue_secs)).gated_by(&cfg.health_path),
+        ready_window::Readiness::new(paths, Duration::from_secs(cfg.timeouts.ready_overdue_secs))
+            .gated_by(&cfg.health_path),
     );
     app.manage(EngineHost {
         status: Mutex::new(status),
@@ -154,9 +173,17 @@ pub fn init(app: &tauri::AppHandle) {
         let answers = |path: &str| {
             let url = format!("{}{}", cfg.origin(), path);
             // The health check also says it is our engine on that port.
-            if path == cfg.health_path { healthy(&url, timeout, &cfg.service_names(), key) } else { answers_200(&url, timeout, key) }
+            if path == cfg.health_path {
+                healthy(&url, timeout, &cfg.service_names(), key)
+            } else {
+                answers_200(&url, timeout, key)
+            }
         };
-        readiness.watch(answers, Duration::from_millis(cfg.timeouts.poll_ms), std::thread::sleep);
+        readiness.watch(
+            answers,
+            Duration::from_millis(cfg.timeouts.poll_ms),
+            std::thread::sleep,
+        );
     });
     // Should the page never ask (`memory_engine_show_window`), the window still
     // comes up. Not when it opens quietly on purpose (see `show_main_window`).
@@ -178,7 +205,9 @@ fn show_main_window(app: &tauri::AppHandle) {
     if crate::runtime::serve::options().is_some() || crate::autostart::launched_at_login() {
         return;
     }
-    let Some(host) = app.try_state::<EngineHost>() else { return };
+    let Some(host) = app.try_state::<EngineHost>() else {
+        return;
+    };
     if host.window_shown.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -222,7 +251,9 @@ pub fn memory_engine_ready(host: tauri::State<'_, EngineHost>) -> ready_window::
 /// Whether `url` answers 200. `ureq` turns any other status into an error.
 fn answers_200(url: &str, timeout: Duration, key: Option<&str>) -> bool {
     let agent = ureq::AgentBuilder::new().timeout(timeout).build();
-    crate::runtime::engine::with_key(agent.get(url), key).call().is_ok_and(|r| r.status() == 200)
+    crate::runtime::engine::with_key(agent.get(url), key)
+        .call()
+        .is_ok_and(|r| r.status() == 200)
 }
 
 /// Whether the engine's pass (install, start, wiring the agents) is running now. Watchman's
@@ -469,7 +500,10 @@ fn healthy(url: &str, timeout: Duration, services: &[&str], key: Option<&str>) -
     health_body(url, timeout, key)
         .map(|body| {
             body.get("ok").and_then(|v| v.as_bool()) == Some(true)
-                && body.get("service").and_then(|v| v.as_str()).is_some_and(|s| services.contains(&s))
+                && body
+                    .get("service")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|s| services.contains(&s))
         })
         .unwrap_or(false)
 }
@@ -479,7 +513,8 @@ fn healthy(url: &str, timeout: Duration, services: &[&str], key: Option<&str>) -
 const WIRE_AGENTS_GAP_MS: u64 = 5_000;
 /// When each agent (and "no agent in particular", under "") was last asked about:
 /// starting a second agent right after the first still asks for the second.
-static LAST_WIRE_AGENTS_MS: Mutex<std::collections::BTreeMap<String, u64>> = Mutex::new(std::collections::BTreeMap::new());
+static LAST_WIRE_AGENTS_MS: Mutex<std::collections::BTreeMap<String, u64>> =
+    Mutex::new(std::collections::BTreeMap::new());
 
 /// Whether a start at `now_ms` should ask, the last ask having been at `last_ms`
 /// (0: never).
@@ -495,7 +530,12 @@ fn wire_agents_due(last_ms: u64, now_ms: u64) -> bool {
 /// `starting` names the agent being launched (`{"agent": "claude"}`): the engine then
 /// makes and wires its config folder even if the agent has never run, so its FIRST
 /// session already has memory. No name: only agents whose folder already exists.
-fn ask_engine_to_wire_agents(origin: &str, key: Option<&str>, timeout: Duration, starting: Option<&str>) -> bool {
+fn ask_engine_to_wire_agents(
+    origin: &str,
+    key: Option<&str>,
+    timeout: Duration,
+    starting: Option<&str>,
+) -> bool {
     let body = match starting {
         Some(id) => serde_json::json!({ "agent": id }),
         None => serde_json::json!({}),
@@ -523,7 +563,9 @@ pub(crate) fn wire_agents_before_start(starting: Option<&str>) {
         .unwrap_or(0);
     let key = starting.unwrap_or("").to_string();
     {
-        let mut asked = LAST_WIRE_AGENTS_MS.lock().unwrap_or_else(|e| e.into_inner());
+        let mut asked = LAST_WIRE_AGENTS_MS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         if !wire_agents_due(asked.get(&key).copied().unwrap_or(0), now) {
             return;
         }
@@ -545,7 +587,9 @@ mod wire_agents_tests;
 /// The engine's health answer at `url`, or `None` when it does not answer.
 fn health_body(url: &str, timeout: Duration, key: Option<&str>) -> Option<serde_json::Value> {
     let agent = ureq::AgentBuilder::new().timeout(timeout).build();
-    let response = crate::runtime::engine::with_key(agent.get(url), key).call().ok()?;
+    let response = crate::runtime::engine::with_key(agent.get(url), key)
+        .call()
+        .ok()?;
     serde_json::from_str(&response.into_string().ok()?).ok()
 }
 
@@ -563,7 +607,11 @@ impl Ops for SystemOps<'_> {
                 Duration::from_millis(self.cfg.timeouts.health_ms),
                 crate::runtime::engine::engine_key(),
             )
-            .and_then(|body| body.get("exe_sha256").and_then(|v| v.as_str()).map(str::to_string));
+            .and_then(|body| {
+                body.get("exe_sha256")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+            });
             if sha.is_some() || Instant::now() >= deadline {
                 return sha;
             }
@@ -704,9 +752,18 @@ mod tests {
         let bundled = PathBuf::from("/app/engine");
         let planted = || Some(PathBuf::from("/tmp/evil/engine"));
         assert_eq!(engine_cli_from(None, false, planted), None);
-        assert_eq!(engine_cli_from(Some(bundled.clone()), false, planted), Some(bundled.clone()));
-        assert_eq!(engine_cli_from(Some(bundled.clone()), true, planted), Some(bundled));
-        assert_eq!(engine_cli_from(None, true, planted), Some(PathBuf::from("/tmp/evil/engine")));
+        assert_eq!(
+            engine_cli_from(Some(bundled.clone()), false, planted),
+            Some(bundled.clone())
+        );
+        assert_eq!(
+            engine_cli_from(Some(bundled.clone()), true, planted),
+            Some(bundled)
+        );
+        assert_eq!(
+            engine_cli_from(None, true, planted),
+            Some(PathBuf::from("/tmp/evil/engine"))
+        );
     }
 
     /// An engine answering one health check as `service`, handing back what it was asked.
@@ -743,7 +800,10 @@ mod tests {
         let (url, served) = engine("200 OK", "inmem");
         assert!(healthy(&url, wait, &["inmem"], Some("box-key-123")));
         let asked = served.join().unwrap();
-        assert!(asked.contains("authorization: bearer box-key-123\r\n"), "{asked}");
+        assert!(
+            asked.contains("authorization: bearer box-key-123\r\n"),
+            "{asked}"
+        );
 
         let (url, served) = engine("200 OK", "inmem");
         assert!(healthy(&url, wait, &["inmem"], None));
@@ -763,13 +823,26 @@ mod tests {
         let wait = Duration::from_secs(5);
         let cfg = EngineConfig::load(
             None,
-            &Machine { home: "/home/ada".into(), user: "ada".into(), incord_home: None, agent_config_dir: None },
+            &Machine {
+                home: "/home/ada".into(),
+                user: "ada".into(),
+                incord_home: None,
+                agent_config_dir: None,
+            },
         )
         .unwrap();
         assert_eq!(cfg.service_names(), vec!["inmem", "incord-memory-service"]);
-        for (service, accepted) in [("inmem", true), ("incord-memory-service", true), ("another-engine", false)] {
+        for (service, accepted) in [
+            ("inmem", true),
+            ("incord-memory-service", true),
+            ("another-engine", false),
+        ] {
             let (url, served) = engine("200 OK", service);
-            assert_eq!(healthy(&url, wait, &cfg.service_names(), None), accepted, "{service}");
+            assert_eq!(
+                healthy(&url, wait, &cfg.service_names(), None),
+                accepted,
+                "{service}"
+            );
             served.join().unwrap();
         }
     }
@@ -781,13 +854,26 @@ mod tests {
         let dir = crate::test_dir::TestDir::new("engine-lookup");
         let cfg = EngineConfig::load(
             None,
-            &Machine { home: "/home/ada".into(), user: "ada".into(), incord_home: None, agent_config_dir: None },
+            &Machine {
+                home: "/home/ada".into(),
+                user: "ada".into(),
+                incord_home: None,
+                agent_config_dir: None,
+            },
         )
         .unwrap();
         assert_eq!(engine_in(&dir, &cfg), None, "no engine shipped");
         std::fs::write(dir.join(cfg.old_file_name()), b"old").unwrap();
-        assert_eq!(engine_in(&dir, &cfg), Some(dir.join(cfg.old_file_name())), "only the old name is there");
+        assert_eq!(
+            engine_in(&dir, &cfg),
+            Some(dir.join(cfg.old_file_name())),
+            "only the old name is there"
+        );
         std::fs::write(dir.join(cfg.file_name()), b"new").unwrap();
-        assert_eq!(engine_in(&dir, &cfg), Some(dir.join(cfg.file_name())), "both: the new name wins");
+        assert_eq!(
+            engine_in(&dir, &cfg),
+            Some(dir.join(cfg.file_name())),
+            "both: the new name wins"
+        );
     }
 }

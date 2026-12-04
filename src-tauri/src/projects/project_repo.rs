@@ -77,7 +77,13 @@ pub struct Prepared {
 
 impl Prepared {
     fn of(state: &str) -> Self {
-        Self { state: state.to_string(), initialised: false, gitignore_added: false, kept_out: Vec::new(), baseline: false }
+        Self {
+            state: state.to_string(),
+            initialised: false,
+            gitignore_added: false,
+            kept_out: Vec::new(),
+            baseline: false,
+        }
     }
 }
 
@@ -97,7 +103,11 @@ fn git(root: &Path, args: &[&str]) -> Result<String, String> {
         return Ok(String::from_utf8_lossy(&output.stdout).to_string());
     }
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    Err(if stderr.is_empty() { String::from_utf8_lossy(&output.stdout).trim().to_string() } else { stderr })
+    Err(if stderr.is_empty() {
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    } else {
+        stderr
+    })
 }
 
 /// The folder git says is the top of the repository `root` is in, or `None` when it is in none.
@@ -140,13 +150,31 @@ fn exclude_line(path: &str) -> String {
 ///  - `ALLOW_ONCE`: a one-time approval the engine arms in a project's `.incord` and spends (engine `skills_api.rs`);
 ///  - `.incord/worktrees/`: the worktrees inside the project (`worktrees.rs`, which writes the same line).
 pub(crate) const SCRATCH_IN_GIT: &[(&str, &str)] = &[
-    ("**/.incord/temp/", "Watchman's and its agents' scratch files (project_repo.rs)"),
-    ("**/.incord/ALLOW_ONCE", "a one-time approval the engine arms and spends (project_repo.rs)"),
-    ("/.incord/worktrees/", "Watchman's worktrees, inside the project (worktrees.rs)"),
+    (
+        "**/.incord/temp/",
+        "Watchman's and its agents' scratch files (project_repo.rs)",
+    ),
+    (
+        "**/.incord/ALLOW_ONCE",
+        "a one-time approval the engine arms and spends (project_repo.rs)",
+    ),
+    (
+        "/.incord/worktrees/",
+        "Watchman's worktrees, inside the project (worktrees.rs)",
+    ),
     ("**/.DS_Store", "macOS Finder metadata (project_repo.rs)"),
-    ("**/._*", "macOS AppleDouble resource forks (project_repo.rs)"),
-    ("**/Thumbs.db", "Windows Explorer thumbnail cache (project_repo.rs)"),
-    ("**/desktop.ini", "Windows folder metadata (project_repo.rs)"),
+    (
+        "**/._*",
+        "macOS AppleDouble resource forks (project_repo.rs)",
+    ),
+    (
+        "**/Thumbs.db",
+        "Windows Explorer thumbnail cache (project_repo.rs)",
+    ),
+    (
+        "**/desktop.ini",
+        "Windows folder metadata (project_repo.rs)",
+    ),
 ];
 
 /// Writes every [`SCRATCH_IN_GIT`] pattern to `root`'s repository exclude file, each once, through the one writer of that
@@ -160,11 +188,15 @@ pub(crate) fn keep_scratch_out_of_git(root: &Path) -> Result<(), String> {
 
 /// The untracked, not ignored files of `root` of [`MAX_FIRST_COMMIT_FILE_BYTES`] or more.
 fn very_large_files(root: &Path) -> Vec<String> {
-    let listed = git(root, &["ls-files", "--others", "--exclude-standard", "-z"]).unwrap_or_default();
+    let listed =
+        git(root, &["ls-files", "--others", "--exclude-standard", "-z"]).unwrap_or_default();
     listed
         .split('\0')
         .filter(|path| !path.is_empty())
-        .filter(|path| std::fs::metadata(root.join(path)).is_ok_and(|meta| meta.is_file() && meta.len() >= MAX_FIRST_COMMIT_FILE_BYTES))
+        .filter(|path| {
+            std::fs::metadata(root.join(path))
+                .is_ok_and(|meta| meta.is_file() && meta.len() >= MAX_FIRST_COMMIT_FILE_BYTES)
+        })
         .map(str::to_string)
         .collect()
 }
@@ -177,7 +209,11 @@ fn very_large_files(root: &Path) -> Vec<String> {
 /// [`prepare_in`].
 fn holds_checkouts(root: &Path) -> bool {
     std::fs::read_dir(root)
-        .map(|entries| entries.flatten().any(|entry| entry.path().is_dir() && entry.path().join(".git").exists()))
+        .map(|entries| {
+            entries
+                .flatten()
+                .any(|entry| entry.path().is_dir() && entry.path().join(".git").exists())
+        })
         .unwrap_or(false)
 }
 
@@ -237,7 +273,8 @@ fn prepare_in(root: &Path, baseline: bool) -> Result<Prepared, String> {
     }
     let ignore = root.join(".gitignore");
     if !ignore.exists() {
-        std::fs::write(&ignore, DEFAULT_GITIGNORE).map_err(|error| format!("The default .gitignore could not be written: {error}"))?;
+        std::fs::write(&ignore, DEFAULT_GITIGNORE)
+            .map_err(|error| format!("The default .gitignore could not be written: {error}"))?;
         out.gitignore_added = true;
     }
     let large = very_large_files(root);
@@ -255,7 +292,8 @@ fn prepare_in(root: &Path, baseline: bool) -> Result<Prepared, String> {
             text.push_str(&exclude_line(path));
             text.push('\n');
         }
-        std::fs::write(&exclude, text).map_err(|error| format!("Large files could not be left out: {error}"))?;
+        std::fs::write(&exclude, text)
+            .map_err(|error| format!("Large files could not be left out: {error}"))?;
         out.kept_out = large;
     }
     git(root, &["add", "-A"])?;
@@ -283,8 +321,16 @@ struct Identity {
 /// The identity git holds at one `scope` (`--local`, `--global`, `--system`) of the repository at `root`; `None` unless it
 /// names both a name and an email. Called by [`identity_args`].
 fn identity_at(root: &Path, scope: &str) -> Option<Identity> {
-    let read = |key: &str| git(root, &["config", scope, key]).ok().map(|value| value.trim().to_string()).filter(|v| !v.is_empty());
-    Some(Identity { name: read("user.name")?, email: read("user.email")? })
+    let read = |key: &str| {
+        git(root, &["config", scope, key])
+            .ok()
+            .map(|value| value.trim().to_string())
+            .filter(|v| !v.is_empty())
+    };
+    Some(Identity {
+        name: read("user.name")?,
+        email: read("user.email")?,
+    })
 }
 
 /// WHO A COMMIT IS MADE AS, IN ORDER (the owner's standing rule: every commit is made as the project's own git user): the
@@ -296,7 +342,10 @@ fn pick_identity(project: Option<Identity>, git_own: Option<Identity>) -> Identi
     project
         .filter(whole)
         .or(git_own.filter(whole))
-        .unwrap_or_else(|| Identity { name: FALLBACK_NAME.into(), email: FALLBACK_EMAIL.into() })
+        .unwrap_or_else(|| Identity {
+            name: FALLBACK_NAME.into(),
+            email: FALLBACK_EMAIL.into(),
+        })
 }
 
 /// Git's `-c` settings that make a commit in `root` as [`pick_identity`]'s choice: the repository's own git user, else git's
@@ -304,7 +353,12 @@ fn pick_identity(project: Option<Identity>, git_own: Option<Identity>) -> Identi
 fn identity_args(root: &Path) -> Vec<String> {
     let git_own = identity_at(root, "--global").or_else(|| identity_at(root, "--system"));
     let who = pick_identity(identity_at(root, "--local"), git_own);
-    vec!["-c".to_string(), format!("user.name={}", who.name), "-c".to_string(), format!("user.email={}", who.email)]
+    vec![
+        "-c".to_string(),
+        format!("user.name={}", who.name),
+        "-c".to_string(),
+        format!("user.email={}", who.email),
+    ]
 }
 
 /// The commit of what [`prepare_in`] staged in `root`: the first commit, or the run's baseline (`baseline`). Its short id,
@@ -315,12 +369,22 @@ fn identity_args(root: &Path) -> Vec<String> {
 fn commit_in(root: &Path, baseline: bool) -> Result<String, String> {
     let mut args = identity_args(root);
     // `--allow-empty`: a folder with nothing in it still gets its commit, so a worker's worktree has something to start from.
-    let message = if baseline { BASELINE_MESSAGE } else { "First commit" };
+    let message = if baseline {
+        BASELINE_MESSAGE
+    } else {
+        "First commit"
+    };
     args.extend(["commit", "-q", "--allow-empty", "-m", message].map(str::to_string));
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let what = if baseline { "The baseline commit" } else { "The first commit" };
+    let what = if baseline {
+        "The baseline commit"
+    } else {
+        "The first commit"
+    };
     git(root, &args).map_err(|why| format!("{what} could not be made: {why}"))?;
-    Ok(git(root, &["rev-parse", "--short", "HEAD"])?.trim().to_string())
+    Ok(git(root, &["rev-parse", "--short", "HEAD"])?
+        .trim()
+        .to_string())
 }
 
 /// Takes the staging of [`prepare_in`] back, so a refused first commit leaves the project as it was (its repository and
@@ -329,14 +393,21 @@ fn unstage_in(root: &Path) -> Result<(), String> {
     if git(root, &["reset", "-q"]).is_ok() {
         return Ok(());
     }
-    git(root, &["rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", "."]).map(|_| ())
+    git(
+        root,
+        &["rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", "."],
+    )
+    .map(|_| ())
 }
 
 /// Takes just `files` (relative to `root`) out of what [`prepare_in`] staged, so a baseline is committed without the files
 /// that hold a secret no one could move into the project's secret store (`projectRepository.ts`; the owner, 2026-11-23: a
 /// secret is a fix, never a block). The files stay as they are on disk. A path outside `root` is refused.
 fn unstage_files_in(root: &Path, files: &[String]) -> Result<(), String> {
-    if files.iter().any(|f| f.split(['/', '\\']).any(|p| p == "..") || Path::new(f).is_absolute()) {
+    if files
+        .iter()
+        .any(|f| f.split(['/', '\\']).any(|p| p == "..") || Path::new(f).is_absolute())
+    {
         return Err("Only the project's own files can be left out of its commit.".into());
     }
     if files.is_empty() {
@@ -363,17 +434,21 @@ pub async fn project_repo_unstage_files(cwd: String, files: Vec<String>) -> Resu
 /// `project_repo_prepare`: see [`prepare_in`]; `baseline` before an orchestration's Go.
 #[tauri::command(async)]
 pub async fn project_repo_prepare(cwd: String, baseline: Option<bool>) -> Result<Prepared, String> {
-    tauri::async_runtime::spawn_blocking(move || prepare_in(&expand_home(&cwd), baseline.unwrap_or(false)))
-        .await
-        .map_err(|error| error.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        prepare_in(&expand_home(&cwd), baseline.unwrap_or(false))
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /// `project_repo_commit`: see [`commit_in`]; `baseline` when [`prepare_in`] staged a baseline.
 #[tauri::command(async)]
 pub async fn project_repo_commit(cwd: String, baseline: Option<bool>) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || commit_in(&expand_home(&cwd), baseline.unwrap_or(false)))
-        .await
-        .map_err(|error| error.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        commit_in(&expand_home(&cwd), baseline.unwrap_or(false))
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /// `project_repo_unstage`: see [`unstage_in`].
@@ -392,7 +467,8 @@ mod tests {
     struct Scratch(PathBuf);
     impl Scratch {
         fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!("watchman-project-repo-{}", uuid::Uuid::new_v4()));
+            let dir = std::env::temp_dir()
+                .join(format!("watchman-project-repo-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(&dir).unwrap();
             Self(dir)
         }
@@ -414,7 +490,11 @@ mod tests {
     }
 
     fn staged(root: &Path) -> Vec<String> {
-        git(root, &["ls-files", "--cached"]).unwrap().lines().map(str::to_string).collect()
+        git(root, &["ls-files", "--cached"])
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect()
     }
 
     /// A BASELINE LEAVES OUT ONLY THE FILES HOLDING A SECRET NO ONE COULD MOVE (the owner, 2026-11-23: a secret is a fix, never
@@ -433,11 +513,21 @@ mod tests {
             }
             std::fs::write(dir.path().join("app.js"), "x\n").unwrap();
             std::fs::write(dir.path().join("app.yaml"), "api_key: abc123def456\n").unwrap();
-            assert_eq!(prepare_in(dir.path(), committed_before).unwrap().state, "staged");
+            assert_eq!(
+                prepare_in(dir.path(), committed_before).unwrap().state,
+                "staged"
+            );
             unstage_files_in(dir.path(), &["app.yaml".to_string()]).unwrap();
             let staged_now = git(dir.path(), &["diff", "--cached", "--name-only"]).unwrap();
-            assert!(staged_now.lines().any(|f| f == "app.js") && !staged_now.lines().any(|f| f == "app.yaml"), "{committed_before}: {staged_now}");
-            assert!(dir.path().join("app.yaml").is_file(), "the file stays on disk");
+            assert!(
+                staged_now.lines().any(|f| f == "app.js")
+                    && !staged_now.lines().any(|f| f == "app.yaml"),
+                "{committed_before}: {staged_now}"
+            );
+            assert!(
+                dir.path().join("app.yaml").is_file(),
+                "the file stays on disk"
+            );
             assert!(unstage_files_in(dir.path(), &["../outside".to_string()]).is_err());
         }
     }
@@ -454,7 +544,14 @@ mod tests {
         std::fs::write(dir.path().join(".env"), "A=1\n").unwrap();
 
         let prepared = prepare_in(dir.path(), false).unwrap();
-        assert_eq!((prepared.state.as_str(), prepared.initialised, prepared.gitignore_added), ("staged", true, true));
+        assert_eq!(
+            (
+                prepared.state.as_str(),
+                prepared.initialised,
+                prepared.gitignore_added
+            ),
+            ("staged", true, true)
+        );
         let branch = git(dir.path(), &["symbolic-ref", "--short", "HEAD"]).unwrap();
         assert_eq!(branch.trim(), "main");
         identify(dir.path());
@@ -462,9 +559,15 @@ mod tests {
         assert!(!id.is_empty());
         assert!(has_commit(dir.path()));
         let files = staged(dir.path());
-        assert!(files.contains(&"README.md".to_string()) && files.contains(&".gitignore".to_string()), "{files:?}");
+        assert!(
+            files.contains(&"README.md".to_string()) && files.contains(&".gitignore".to_string()),
+            "{files:?}"
+        );
         for left_out in ["node_modules/x.js", ".DS_Store", ".env"] {
-            assert!(!files.iter().any(|f| f == left_out), "{left_out} is not committed: {files:?}");
+            assert!(
+                !files.iter().any(|f| f == left_out),
+                "{left_out} is not committed: {files:?}"
+            );
         }
         // Once it has a commit, it is left exactly as it is.
         assert_eq!(prepare_in(dir.path(), false).unwrap().state, "ready");
@@ -503,22 +606,49 @@ mod tests {
 
         // Opened: the repository has a commit, so it is left as it is but for its own exclude file.
         assert_eq!(prepare_in(dir.path(), false).unwrap().state, "ready");
-        let status = git(dir.path(), &["status", "--porcelain", "--untracked-files=all"]).unwrap();
+        let status = git(
+            dir.path(),
+            &["status", "--porcelain", "--untracked-files=all"],
+        )
+        .unwrap();
         let shown: Vec<&str> = status.lines().map(|line| line[3..].trim()).collect();
-        assert_eq!(shown, vec![".incord/handoffs/2026-11-23.md", ".incord/plans/dna-page.md"], "{status}");
-        assert_eq!(std::fs::read_to_string(dir.path().join(".gitignore")).unwrap(), "target/\n", "the project's .gitignore is never touched");
+        assert_eq!(
+            shown,
+            vec![
+                ".incord/handoffs/2026-11-23.md",
+                ".incord/plans/dna-page.md"
+            ],
+            "{status}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(".gitignore")).unwrap(),
+            "target/\n",
+            "the project's .gitignore is never touched"
+        );
 
         // Opened again: nothing is written twice.
         prepare_in(dir.path(), false).unwrap();
-        let exclude = std::fs::read_to_string(dir.path().join(".git").join("info").join("exclude")).unwrap();
+        let exclude =
+            std::fs::read_to_string(dir.path().join(".git").join("info").join("exclude")).unwrap();
         for (line, _) in SCRATCH_IN_GIT {
-            assert_eq!(exclude.lines().filter(|l| l.trim() == *line).count(), 1, "{line} once: {exclude}");
+            assert_eq!(
+                exclude.lines().filter(|l| l.trim() == *line).count(),
+                1,
+                "{line} once: {exclude}"
+            );
         }
 
         // An orchestration's baseline stages the plans and handoffs, never the scratch.
         assert!(prepare_in(dir.path(), true).unwrap().baseline);
         let staged = git(dir.path(), &["diff", "--cached", "--name-only"]).unwrap();
-        assert_eq!(staged.lines().collect::<Vec<_>>(), vec![".incord/handoffs/2026-11-23.md", ".incord/plans/dna-page.md"], "{staged}");
+        assert_eq!(
+            staged.lines().collect::<Vec<_>>(),
+            vec![
+                ".incord/handoffs/2026-11-23.md",
+                ".incord/plans/dna-page.md"
+            ],
+            "{staged}"
+        );
     }
 
     /// Fails if a `.git` with no commit (the Mac's watchman folder) is not given its first commit, or is initialised again.
@@ -529,7 +659,10 @@ mod tests {
         identify(dir.path());
         std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
         let prepared = prepare_in(dir.path(), false).unwrap();
-        assert_eq!((prepared.state.as_str(), prepared.initialised), ("staged", false));
+        assert_eq!(
+            (prepared.state.as_str(), prepared.initialised),
+            ("staged", false)
+        );
         commit_in(dir.path(), false).unwrap();
         assert!(staged(dir.path()).contains(&"a.txt".to_string()));
     }
@@ -547,18 +680,46 @@ mod tests {
         git(main.path(), &["commit", "-q", "-m", "first"]).unwrap();
         let worktrees = Scratch::new();
         let worker = worktrees.path().join("mc-orch-01");
-        git(main.path(), &["worktree", "add", "-q", "-b", "mc/orch-01", &worker.to_string_lossy()]).unwrap();
-        assert!(worker.join(".git").is_file(), "a linked worktree's .git is a file");
-        assert_eq!(prepare_in(worktrees.path(), true).unwrap().state, "holdsRepositories");
-        assert!(!worktrees.path().join(".git").exists() && !worktrees.path().join(".gitignore").exists(), "nothing made in it");
+        git(
+            main.path(),
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "mc/orch-01",
+                &worker.to_string_lossy(),
+            ],
+        )
+        .unwrap();
+        assert!(
+            worker.join(".git").is_file(),
+            "a linked worktree's .git is a file"
+        );
+        assert_eq!(
+            prepare_in(worktrees.path(), true).unwrap().state,
+            "holdsRepositories"
+        );
+        assert!(
+            !worktrees.path().join(".git").exists()
+                && !worktrees.path().join(".gitignore").exists(),
+            "nothing made in it"
+        );
         // A folder of projects is the same: it holds repositories, it is none.
         let projects = Scratch::new();
         let one = projects.path().join("one");
         std::fs::create_dir_all(&one).unwrap();
         git(&one, &["init", "-q", "-b", "main"]).unwrap();
-        assert_eq!(prepare_in(projects.path(), false).unwrap().state, "holdsRepositories");
+        assert_eq!(
+            prepare_in(projects.path(), false).unwrap().state,
+            "holdsRepositories"
+        );
         assert!(!projects.path().join(".git").exists());
-        git(main.path(), &["worktree", "remove", "--force", &worker.to_string_lossy()]).unwrap();
+        git(
+            main.path(),
+            &["worktree", "remove", "--force", &worker.to_string_lossy()],
+        )
+        .unwrap();
     }
 
     /// Fails if a folder inside another repository gets a `.git` of its own, or any staging: it is left to that repository.
@@ -571,9 +732,18 @@ mod tests {
         std::fs::write(inner.join("main.rs"), "fn main() {}\n").unwrap();
         let prepared = prepare_in(&inner, true).unwrap();
         assert_eq!(prepared.state, "insideRepo");
-        assert!(!inner.join(".git").exists(), "no repository was made inside the other");
-        assert!(!inner.join(".gitignore").exists(), "nothing was written in it");
-        assert!(staged(outer.path()).is_empty(), "nothing was staged in the outer one");
+        assert!(
+            !inner.join(".git").exists(),
+            "no repository was made inside the other"
+        );
+        assert!(
+            !inner.join(".gitignore").exists(),
+            "nothing was written in it"
+        );
+        assert!(
+            staged(outer.path()).is_empty(),
+            "nothing was staged in the outer one"
+        );
     }
 
     /// Fails if an existing `.gitignore` is changed or replaced.
@@ -584,8 +754,14 @@ mod tests {
         std::fs::write(dir.path().join(".gitignore"), mine).unwrap();
         std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
         let prepared = prepare_in(dir.path(), false).unwrap();
-        assert_eq!((prepared.state.as_str(), prepared.gitignore_added), ("staged", false));
-        assert_eq!(std::fs::read_to_string(dir.path().join(".gitignore")).unwrap(), mine);
+        assert_eq!(
+            (prepared.state.as_str(), prepared.gitignore_added),
+            ("staged", false)
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(".gitignore")).unwrap(),
+            mine
+        );
     }
 
     /// Fails if a very large file is committed, or the project's own `.gitignore` is the place it is left out through, or the
@@ -600,10 +776,17 @@ mod tests {
         let prepared = prepare_in(dir.path(), false).unwrap();
         assert_eq!(prepared.kept_out, vec!["dataset.bin".to_string()]);
         let listed = staged(dir.path());
-        assert!(listed.contains(&"a.txt".to_string()) && !listed.contains(&"dataset.bin".to_string()), "{listed:?}");
+        assert!(
+            listed.contains(&"a.txt".to_string()) && !listed.contains(&"dataset.bin".to_string()),
+            "{listed:?}"
+        );
         let gitignore = std::fs::read_to_string(dir.path().join(".gitignore")).unwrap();
-        assert!(!gitignore.contains("dataset.bin"), "the project's .gitignore is not where it is left out");
-        let exclude = std::fs::read_to_string(dir.path().join(".git").join("info").join("exclude")).unwrap();
+        assert!(
+            !gitignore.contains("dataset.bin"),
+            "the project's .gitignore is not where it is left out"
+        );
+        let exclude =
+            std::fs::read_to_string(dir.path().join(".git").join("info").join("exclude")).unwrap();
         assert!(exclude.lines().any(|l| l == "/dataset.bin"), "{exclude}");
     }
 
@@ -616,7 +799,10 @@ mod tests {
         assert!(!staged(dir.path()).is_empty());
         unstage_in(dir.path()).unwrap();
         assert!(staged(dir.path()).is_empty(), "nothing is staged");
-        assert!(dir.path().join(".git").is_dir() && !has_commit(dir.path()), "the repository stays, with no commit");
+        assert!(
+            dir.path().join(".git").is_dir() && !has_commit(dir.path()),
+            "the repository stays, with no commit"
+        );
         // And a later try stages it again, the same way.
         assert_eq!(prepare_in(dir.path(), false).unwrap().state, "staged");
     }
@@ -624,7 +810,12 @@ mod tests {
     /// Fails if a path that is not a folder is treated as a project, or a name with git's pattern characters excludes more.
     #[test]
     fn a_missing_path_is_not_a_folder_and_an_exclude_line_names_exactly_one_file() {
-        assert_eq!(prepare_in(Path::new("/no/such/folder/for/watchman"), false).unwrap().state, "notAFolder");
+        assert_eq!(
+            prepare_in(Path::new("/no/such/folder/for/watchman"), false)
+                .unwrap()
+                .state,
+            "notAFolder"
+        );
         assert_eq!(exclude_line("a*b?.bin"), "/a\\*b\\?.bin");
         assert_eq!(exclude_line("#hash"), "/\\#hash");
         assert_eq!(exclude_line("dir/file.bin"), "/dir/file.bin");
@@ -645,24 +836,50 @@ mod tests {
         std::fs::write(dir.path().join(".gitignore"), ".env\n").unwrap();
         git(dir.path(), &["add", "-A"]).unwrap();
         git(dir.path(), &["commit", "-q", "-m", "start"]).unwrap();
-        assert_eq!(prepare_in(dir.path(), true).unwrap().state, "ready", "a clean repository has nothing to commit");
+        assert_eq!(
+            prepare_in(dir.path(), true).unwrap().state,
+            "ready",
+            "a clean repository has nothing to commit"
+        );
         std::fs::create_dir_all(dir.path().join("src")).unwrap();
-        std::fs::write(dir.path().join("src").join("site.ts"), "export function page() {}\n").unwrap();
+        std::fs::write(
+            dir.path().join("src").join("site.ts"),
+            "export function page() {}\n",
+        )
+        .unwrap();
         std::fs::write(dir.path().join("README.md"), "site, imported\n").unwrap();
         std::fs::write(dir.path().join(".env"), "A=1\n").unwrap();
         std::fs::write(dir.path().join(".DS_Store"), "finder\n").unwrap();
-        assert_eq!(prepare_in(dir.path(), false).unwrap().state, "ready", "opening a project leaves its files as they are");
-        assert!(staged(dir.path()).iter().all(|f| f != "src/site.ts"), "nothing staged by an open");
+        assert_eq!(
+            prepare_in(dir.path(), false).unwrap().state,
+            "ready",
+            "opening a project leaves its files as they are"
+        );
+        assert!(
+            staged(dir.path()).iter().all(|f| f != "src/site.ts"),
+            "nothing staged by an open"
+        );
         let prepared = prepare_in(dir.path(), true).unwrap();
-        assert_eq!((prepared.state.as_str(), prepared.baseline), ("staged", true));
+        assert_eq!(
+            (prepared.state.as_str(), prepared.baseline),
+            ("staged", true)
+        );
         let id = commit_in(dir.path(), true).unwrap();
         assert!(!id.is_empty());
         let message = git(dir.path(), &["log", "-1", "--format=%s"]).unwrap();
         assert!(message.starts_with("Baseline"), "{message}");
         let files = staged(dir.path());
-        assert!(files.contains(&"src/site.ts".to_string()) && !files.contains(&".env".to_string()) && !files.contains(&".DS_Store".to_string()), "{files:?}");
+        assert!(
+            files.contains(&"src/site.ts".to_string())
+                && !files.contains(&".env".to_string())
+                && !files.contains(&".DS_Store".to_string()),
+            "{files:?}"
+        );
         let status = git(dir.path(), &["status", "--porcelain"]).unwrap();
-        assert!(status.trim().is_empty(), "the tree is clean for the workers: {status}");
+        assert!(
+            status.trim().is_empty(),
+            "the tree is clean for the workers: {status}"
+        );
     }
 
     /// WHO THE BASELINE IS COMMITTED AS, IN ORDER (the owner's standing rule: every commit is made as the project's own git
@@ -671,19 +888,44 @@ mod tests {
     /// identity (a name with no email) is taken.
     #[test]
     fn a_commit_is_made_as_the_projects_git_user_then_gits_own_then_watchman() {
-        let who = |name: &str, email: &str| Some(Identity { name: name.into(), email: email.into() });
+        let who = |name: &str, email: &str| {
+            Some(Identity {
+                name: name.into(),
+                email: email.into(),
+            })
+        };
         let project = who("Project Owner", "owner@project.example");
         let machine = who("Machine User", "me@machine.example");
-        assert_eq!(pick_identity(project.clone(), machine.clone()), project.clone().unwrap());
-        assert_eq!(pick_identity(None, machine.clone()), machine.clone().unwrap());
-        assert_eq!(pick_identity(who("Only A Name", ""), machine.clone()), machine.unwrap(), "half a project identity is none");
-        assert_eq!(pick_identity(None, None), Identity { name: FALLBACK_NAME.into(), email: FALLBACK_EMAIL.into() });
+        assert_eq!(
+            pick_identity(project.clone(), machine.clone()),
+            project.clone().unwrap()
+        );
+        assert_eq!(
+            pick_identity(None, machine.clone()),
+            machine.clone().unwrap()
+        );
+        assert_eq!(
+            pick_identity(who("Only A Name", ""), machine.clone()),
+            machine.unwrap(),
+            "half a project identity is none"
+        );
+        assert_eq!(
+            pick_identity(None, None),
+            Identity {
+                name: FALLBACK_NAME.into(),
+                email: FALLBACK_EMAIL.into()
+            }
+        );
 
         // And in a repository: the project's own git user is who the commit is made as.
         let dir = Scratch::new();
         git(dir.path(), &["init", "-q", "-b", "main"]).unwrap();
         git(dir.path(), &["config", "user.name", "Project Owner"]).unwrap();
-        git(dir.path(), &["config", "user.email", "owner@project.example"]).unwrap();
+        git(
+            dir.path(),
+            &["config", "user.email", "owner@project.example"],
+        )
+        .unwrap();
         git(dir.path(), &["config", "commit.gpgsign", "false"]).unwrap();
         std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
         prepare_in(dir.path(), false).unwrap();
@@ -707,8 +949,12 @@ mod tests {
         prepare_in(dir.path(), false).unwrap();
         commit_in(dir.path(), false).expect("committed with no git user of the project's");
         let author = git(dir.path(), &["log", "-1", "--format=%an <%ae>"]).unwrap();
-        let machine = identity_at(dir.path(), "--global").or_else(|| identity_at(dir.path(), "--system"));
+        let machine =
+            identity_at(dir.path(), "--global").or_else(|| identity_at(dir.path(), "--system"));
         let expected = pick_identity(None, machine);
-        assert_eq!(author.trim(), format!("{} <{}>", expected.name, expected.email));
+        assert_eq!(
+            author.trim(),
+            format!("{} <{}>", expected.name, expected.email)
+        );
     }
 }

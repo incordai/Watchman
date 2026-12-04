@@ -567,7 +567,11 @@ fn now_ms() -> i64 {
 fn read_macos_keychain_credentials(service: &str) -> Option<ClaudeCredentials> {
     // Never shell out to `security find-generic-password` for Claude Code's external Keychain items
     // by default — doing so triggers repeated macOS Keychain password prompts on launch/reinstall.
-    if std::env::var("WATCHMAN_READ_EXTERNAL_KEYCHAIN").ok().as_deref() != Some("1") {
+    if std::env::var("WATCHMAN_READ_EXTERNAL_KEYCHAIN")
+        .ok()
+        .as_deref()
+        != Some("1")
+    {
         return None;
     }
     let candidates = [

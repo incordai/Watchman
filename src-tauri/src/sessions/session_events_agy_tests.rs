@@ -60,37 +60,71 @@ fn a_turn_is_classified_numbered_and_its_text_kept_both_ways() {
     let mut state = LineState::default();
 
     let prompt = sent(&mut state, user_line("ping"), &[mark("owner", None)]);
-    assert_eq!((prompt[0].kind, prompt[0].origin.as_deref()), (kind::USER_PROMPT, Some("owner")));
+    assert_eq!(
+        (prompt[0].kind, prompt[0].origin.as_deref()),
+        (kind::USER_PROMPT, Some("owner"))
+    );
     assert_eq!(state.turn, 1);
 
-    let init = received(&mut state, json!({ "event": "init", "conversation_id": CONVERSATION }));
+    let init = received(
+        &mut state,
+        json!({ "event": "init", "conversation_id": CONVERSATION }),
+    );
     assert_eq!(init.kind, kind::SYSTEM);
     assert_eq!(init.provider_session_id.as_deref(), Some(CONVERSATION));
 
-    let first = received(&mut state, step(2, "ACTIVE", "agent_response", json!({ "text_delta": "po" })));
-    let second = received(&mut state, step(2, "DONE", "agent_response", json!({ "text_delta": "ng\n" })));
-    assert_eq!((first.kind, second.kind), (kind::ASSISTANT_DELTA, kind::ASSISTANT_DELTA));
+    let first = received(
+        &mut state,
+        step(2, "ACTIVE", "agent_response", json!({ "text_delta": "po" })),
+    );
+    let second = received(
+        &mut state,
+        step(2, "DONE", "agent_response", json!({ "text_delta": "ng\n" })),
+    );
+    assert_eq!(
+        (first.kind, second.kind),
+        (kind::ASSISTANT_DELTA, kind::ASSISTANT_DELTA)
+    );
     assert_eq!(first.message_id.as_deref(), Some("agy-turn-1"));
     assert_eq!(first.event_uid, None);
     assert_eq!(first.provider_session_id.as_deref(), Some(CONVERSATION));
 
     let call = received(
         &mut state,
-        step(3, "ACTIVE", "tool", json!({ "tool_info": { "name": "run_command", "parameters": { "CommandLine": "ls" } } })),
+        step(
+            3,
+            "ACTIVE",
+            "tool",
+            json!({ "tool_info": { "name": "run_command", "parameters": { "CommandLine": "ls" } } }),
+        ),
     );
     assert_eq!(call.kind, kind::TOOL_CALL);
     assert_eq!(call.tool_use_id.as_deref(), Some("agy-1-3"));
 
     let big = "z".repeat(200_000);
-    let raw = line(step(3, "DONE", "tool", json!({ "tool_info": { "name": "run_command", "output": big } })));
+    let raw = line(step(
+        3,
+        "DONE",
+        "tool",
+        json!({ "tool_info": { "name": "run_command", "output": big } }),
+    ));
     let result_row = classify_with(Direction::In, &raw, 5_000, &[], &mut state).remove(0);
     assert_eq!(result_row.kind, kind::TOOL_RESULT);
-    assert_eq!(result_row.tool_use_id.as_deref(), Some("agy-1-3"), "the call and its result share an id");
+    assert_eq!(
+        result_row.tool_use_id.as_deref(),
+        Some("agy-1-3"),
+        "the call and its result share an id"
+    );
     assert_eq!(result_row.payload, raw);
     assert!(result_row.payload.len() > 200_000);
     let failed_tool = received(
         &mut state,
-        step(4, "ERROR", "tool", json!({ "tool_info": { "name": "view_file", "error": "no such file" } })),
+        step(
+            4,
+            "ERROR",
+            "tool",
+            json!({ "tool_info": { "name": "view_file", "error": "no such file" } }),
+        ),
     );
     assert_eq!(failed_tool.kind, kind::TOOL_RESULT);
 
@@ -105,10 +139,27 @@ fn a_turn_is_classified_numbered_and_its_text_kept_both_ways() {
         }),
     );
     assert_eq!(result.kind, kind::USAGE);
-    assert_eq!(result.message_id.as_deref(), Some("agy-turn-1"), "the result and its fragments share the turn");
-    assert_eq!((result.usage.input, result.usage.output, result.usage.cache_read), (Some(10), Some(3), Some(7)));
-    assert_eq!((result.at_ms, result.at_source), (1_700_000_000_000, "stream"));
-    assert!(result.payload.contains("pong"), "the whole reply is in the result");
+    assert_eq!(
+        result.message_id.as_deref(),
+        Some("agy-turn-1"),
+        "the result and its fragments share the turn"
+    );
+    assert_eq!(
+        (
+            result.usage.input,
+            result.usage.output,
+            result.usage.cache_read
+        ),
+        (Some(10), Some(3), Some(7))
+    );
+    assert_eq!(
+        (result.at_ms, result.at_source),
+        (1_700_000_000_000, "stream")
+    );
+    assert!(
+        result.payload.contains("pong"),
+        "the whole reply is in the result"
+    );
     assert_eq!(first.at_ms, 5_000);
 }
 
@@ -118,10 +169,16 @@ fn a_turn_is_classified_numbered_and_its_text_kept_both_ways() {
 fn failures_and_stops_are_told_apart_and_turns_are_counted() {
     let mut state = LineState::default();
     sent(&mut state, user_line("one"), &[]);
-    let failed = received(&mut state, json!({ "event": "result", "result": { "status": "ERROR", "error": "quota" } }));
+    let failed = received(
+        &mut state,
+        json!({ "event": "result", "result": { "status": "ERROR", "error": "quota" } }),
+    );
     assert_eq!(failed.kind, kind::ERROR);
     sent(&mut state, user_line("two"), &[]);
-    let stopped = received(&mut state, json!({ "event": "result", "result": { "status": "CANCELED" } }));
+    let stopped = received(
+        &mut state,
+        json!({ "event": "result", "result": { "status": "CANCELED" } }),
+    );
     assert_eq!(stopped.kind, kind::INTERRUPT);
     assert_eq!(stopped.message_id.as_deref(), Some("agy-turn-2"));
 }
@@ -134,24 +191,42 @@ fn sub_agents_and_sent_lines_are_marked() {
     let mut state = LineState::default();
     let sub = received(
         &mut state,
-        step(5, "ACTIVE", "tool", json!({ "subagent_info": { "subagents": [{ "type_name": "explore", "conversation_id": "sub-1" }] } })),
+        step(
+            5,
+            "ACTIVE",
+            "tool",
+            json!({ "subagent_info": { "subagents": [{ "type_name": "explore", "conversation_id": "sub-1" }] } }),
+        ),
     );
     assert_eq!(sub.kind, kind::SUBAGENT);
 
-    let compact = sent(&mut state, user_line("/compact"), &[mark("automated:compaction", None)]);
+    let compact = sent(
+        &mut state,
+        user_line("/compact"),
+        &[mark("automated:compaction", None)],
+    );
     assert_eq!(
         (compact[0].kind, compact[0].origin.as_deref()),
         (kind::AUTOMATED_PROMPT, Some("automated:compaction"))
     );
     let unmarked = sent(&mut state, user_line("who knows"), &[]);
-    assert_eq!((unmarked[0].kind, unmarked[0].origin.as_deref()), (kind::AUTOMATED_PROMPT, Some("automated:unmarked")));
+    assert_eq!(
+        (unmarked[0].kind, unmarked[0].origin.as_deref()),
+        (kind::AUTOMATED_PROMPT, Some("automated:unmarked"))
+    );
     let packet = "<memory>x</memory>\n\n";
     let split = sent(
         &mut state,
         user_line(&format!("{packet}hello")),
-        &[mark("automated:memory_packet", Some(packet)), mark("owner", Some("hello"))],
+        &[
+            mark("automated:memory_packet", Some(packet)),
+            mark("owner", Some("hello")),
+        ],
     );
-    assert_eq!((split[0].origin.as_deref(), split[1].origin.as_deref()), (Some("automated:memory_packet"), Some("owner")));
+    assert_eq!(
+        (split[0].origin.as_deref(), split[1].origin.as_deref()),
+        (Some("automated:memory_packet"), Some("owner"))
+    );
     assert_eq!(split[1].kind, kind::USER_PROMPT);
 }
 
@@ -172,6 +247,9 @@ fn the_acp_servers_lines_are_handed_to_the_acp_classifier() {
         json!({ "jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": { "sessionId": "s", "prompt": [] } }),
         &[mark("owner", None)],
     );
-    assert_eq!((prompt[0].kind, prompt[0].origin.as_deref()), (kind::USER_PROMPT, Some("owner")));
+    assert_eq!(
+        (prompt[0].kind, prompt[0].origin.as_deref()),
+        (kind::USER_PROMPT, Some("owner"))
+    );
     assert_eq!(state.turn, 0, "only the CLI's lines number turns");
 }

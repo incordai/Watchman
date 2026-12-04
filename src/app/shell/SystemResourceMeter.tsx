@@ -3,9 +3,12 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { formatMemory } from "../../features/sessions/model/agentMemory";
+
+const isTauriDesktop = () =>
+  typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 /** Live machine CPU, GPU, and RAM utilization returned by `agent_memory::system_resources`. */
 export interface SystemResources {
@@ -121,7 +124,7 @@ export function SystemResourceMeter() {
   const [resources, setResources] = useState<SystemResources | null>(null);
 
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!isTauriDesktop()) return;
     let active = true;
     let inFlight = false;
 

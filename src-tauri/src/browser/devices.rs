@@ -198,13 +198,39 @@ mod tests {
     fn every_device_carries_its_figures_and_where_they_came_from() {
         assert!(CATALOG.len() >= 10);
         for device in CATALOG {
-            assert!(!device.id.is_empty() && !device.name.is_empty(), "{device:?}");
-            assert!(device.width > 0.0 && device.height > device.width, "{}: upright is taller than wide", device.id);
-            assert!(device.pixel_ratio >= 2.0 && device.pixel_ratio <= 3.0, "{}", device.id);
+            assert!(
+                !device.id.is_empty() && !device.name.is_empty(),
+                "{device:?}"
+            );
+            assert!(
+                device.width > 0.0 && device.height > device.width,
+                "{}: upright is taller than wide",
+                device.id
+            );
+            assert!(
+                device.pixel_ratio >= 2.0 && device.pixel_ratio <= 3.0,
+                "{}",
+                device.id
+            );
             assert!(device.touch, "{}", device.id);
-            assert!(device.user_agent.starts_with("Mozilla/5.0 ("), "{}", device.id);
-            assert!(device.source.len() > 40 && device.source.contains("CSS px"), "{}: {}", device.id, device.source);
-            assert!(device.safe_top >= 0.0 && device.safe_bottom >= 0.0 && device.safe_top + device.safe_bottom < device.height / 4.0, "{}", device.id);
+            assert!(
+                device.user_agent.starts_with("Mozilla/5.0 ("),
+                "{}",
+                device.id
+            );
+            assert!(
+                device.source.len() > 40 && device.source.contains("CSS px"),
+                "{}: {}",
+                device.id,
+                device.source
+            );
+            assert!(
+                device.safe_top >= 0.0
+                    && device.safe_bottom >= 0.0
+                    && device.safe_top + device.safe_bottom < device.height / 4.0,
+                "{}",
+                device.id
+            );
             assert!(["phone", "tablet"].contains(&device.kind), "{}", device.id);
         }
     }
@@ -240,9 +266,24 @@ mod tests {
             ("ipad-pro-11", 1668.0, 2420.0),
         ];
         for (id, across, down) in published {
-            let device = CATALOG.iter().find(|d| d.id == id).unwrap_or_else(|| panic!("{id}"));
-            assert!((across / device.pixel_ratio - device.width).abs() <= 1.0, "{id} width: {} / {} vs {}", across, device.pixel_ratio, device.width);
-            assert!((down / device.pixel_ratio - device.height).abs() <= 1.0, "{id} height: {} / {} vs {}", down, device.pixel_ratio, device.height);
+            let device = CATALOG
+                .iter()
+                .find(|d| d.id == id)
+                .unwrap_or_else(|| panic!("{id}"));
+            assert!(
+                (across / device.pixel_ratio - device.width).abs() <= 1.0,
+                "{id} width: {} / {} vs {}",
+                across,
+                device.pixel_ratio,
+                device.width
+            );
+            assert!(
+                (down / device.pixel_ratio - device.height).abs() <= 1.0,
+                "{id} height: {} / {} vs {}",
+                down,
+                device.pixel_ratio,
+                device.height
+            );
         }
     }
 
@@ -252,7 +293,19 @@ mod tests {
         let served = browser_devices();
         assert_eq!(served.len(), CATALOG.len());
         let json = serde_json::to_value(served[0]).unwrap();
-        for field in ["id", "name", "kind", "width", "height", "pixelRatio", "userAgent", "touch", "safeTop", "safeBottom", "source"] {
+        for field in [
+            "id",
+            "name",
+            "kind",
+            "width",
+            "height",
+            "pixelRatio",
+            "userAgent",
+            "touch",
+            "safeTop",
+            "safeBottom",
+            "source",
+        ] {
             assert!(json.get(field).is_some(), "{field}");
         }
     }

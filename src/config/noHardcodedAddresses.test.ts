@@ -267,6 +267,44 @@ function skipItem(b: string, start: number): number {
   return i;
 }
 
+/** End of a Rust test-only `#[cfg(...)]` attribute starting at `i` (`cfg(test)` or `cfg(all(..., test, ...))`), or -1. */
+function testCfgEnd(src: string, i: number): number {
+  if (!src.startsWith("#[cfg(", i)) return -1;
+  let depth = 0;
+  let j = i + "#[cfg".length;
+  while (j < src.length) {
+    if (src[j] === "(") depth += 1;
+    else if (src[j] === ")") {
+      depth -= 1;
+      if (depth === 0) break;
+    }
+    j += 1;
+  }
+  if (depth !== 0 || src[j] !== ")") return -1;
+  let close = j + 1;
+  while (close < src.length && /\s/.test(src[close]!)) close += 1;
+  if (src[close] !== "]") return -1;
+  const inner = src.slice(i + "#[cfg(".length, j).trim();
+  if (inner === "test") return close + 1;
+  const allMatch = /^all\(([\s\S]+)\)$/.exec(inner);
+  if (!allMatch) return -1;
+  // Split `all(...)` arguments at top level so nested `not(test)` is never mistaken for `test`.
+  const args: string[] = [];
+  let argDepth = 0;
+  let start = 0;
+  const body = allMatch[1]!;
+  for (let k = 0; k < body.length; k += 1) {
+    if (body[k] === "(") argDepth += 1;
+    else if (body[k] === ")") argDepth -= 1;
+    else if (body[k] === "," && argDepth === 0) {
+      args.push(body.slice(start, k).trim());
+      start = k + 1;
+    }
+  }
+  args.push(body.slice(start).trim());
+  return args.includes("test") ? close + 1 : -1;
+}
+
 /** The source as code only: comments (and, in Rust, `#[cfg(test)]` items) blanked, strings kept, newlines kept. */
 export function codeOnly(src: string, rust: boolean): string {
   let out = "";
@@ -274,11 +312,12 @@ export function codeOnly(src: string, rust: boolean): string {
   const newlines = (from: number, to: number) => src.slice(from, to).replace(/[^\n]/g, "");
   while (i < src.length) {
     const comment = commentEnd(src, i);
+    const cfgEnd = comment < 0 && rust ? testCfgEnd(src, i) : -1;
     if (comment >= 0) {
       out += newlines(i, comment);
       i = comment;
-    } else if (rust && src.startsWith("#[cfg(test)]", i)) {
-      const end = skipItem(src, i + "#[cfg(test)]".length);
+    } else if (cfgEnd >= 0) {
+      const end = skipItem(src, cfgEnd);
       out += newlines(i, end);
       i = end;
     } else {
@@ -386,19 +425,27 @@ describe("no address of ours is written into the code", () => {
       "mod tests {",
       '    fn braces() -> (char, &\'static str) { (\'{\', "}{ https://still-a-test.net") }',
       "}",
-      'const D: &str = r#"{ "url": "https://raw.net/x" }"#;', // line 9: found, after the test module
+      "#[cfg(all(unix, test))]",
+      "mod unix_tests {",
+      '    const U: &str = "https://unix-test-only.net";',
+      "}",
+      "#[cfg(not(test))]",
+      'const E: &str = "https://prod-only.net/x";', // line 14: found, not a test item
+      'const D: &str = r#"{ "url": "https://raw.net/x" }"#;', // line 15: found, after the test modules
     ].join("\n");
     // What the scan SEES: loopback included (it only reads), but not the comment, the
-    // test module or the bare scheme.
+    // test modules or the bare scheme.
     expect(addressesIn(codeOnly(rust, true))).toEqual([
       [1, "api.cloud.real.net"],
       [3, "127.0.0.1"],
-      [9, "raw.net"],
+      [14, "prod-only.net"],
+      [15, "raw.net"],
     ]);
-    // What it REPORTS: only the two written ones, loopback being allowed.
+    // What it REPORTS: only the written production ones, loopback being allowed.
     expect(spelledIn("src-tauri/src/x.rs", rust)).toEqual([
       [1, "api.cloud.real.net"],
-      [9, "raw.net"],
+      [14, "prod-only.net"],
+      [15, "raw.net"],
     ]);
     const ts = ['const a = "https://real.net/x"; // https://in-a-comment.net', "const b = `https://${host}/v1`;", "/* https://block.net */"].join("\n");
     expect(addressesIn(codeOnly(ts, false))).toEqual([[1, "real.net"]]);

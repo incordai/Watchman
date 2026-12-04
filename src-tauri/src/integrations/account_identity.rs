@@ -162,7 +162,7 @@ fn antigravity_identity(dir: Option<PathBuf>) -> Option<ProviderAccountIdentity>
 #[cfg(windows)]
 fn read_antigravity_os_credential() -> Option<String> {
     use windows_sys::Win32::Security::Credentials::{
-        CRED_TYPE_GENERIC, CREDENTIALW, CredFree, CredReadW,
+        CredFree, CredReadW, CREDENTIALW, CRED_TYPE_GENERIC,
     };
     let target: Vec<u16> = "gemini:antigravity"
         .encode_utf16()
@@ -191,14 +191,25 @@ fn read_antigravity_os_credential() -> Option<String> {
 fn read_antigravity_os_credential() -> Option<String> {
     // Never shell out to `security find-generic-password` for third-party app Keychain items
     // by default — doing so triggers unsolicited macOS Keychain password prompts on launch/reinstall.
-    if std::env::var("WATCHMAN_READ_EXTERNAL_KEYCHAIN").ok().as_deref() != Some("1") {
+    if std::env::var("WATCHMAN_READ_EXTERNAL_KEYCHAIN")
+        .ok()
+        .as_deref()
+        != Some("1")
+    {
         return None;
     }
     use std::io::Read as _;
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
     let mut child = Command::new("security")
-        .args(["find-generic-password", "-s", "gemini", "-a", "antigravity", "-w"])
+        .args([
+            "find-generic-password",
+            "-s",
+            "gemini",
+            "-a",
+            "antigravity",
+            "-w",
+        ])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -263,9 +274,7 @@ fn parse_antigravity_identity(raw: &str) -> Option<ProviderAccountIdentity> {
 
     let email = text(&value, "id_token_email")
         .or_else(|| text(&value, "email"))
-        .or_else(|| {
-            token_obj.and_then(|t| text(t, "id_token_email").or_else(|| text(t, "email")))
-        })
+        .or_else(|| token_obj.and_then(|t| text(t, "id_token_email").or_else(|| text(t, "email"))))
         .or_else(|| jwt_claims.as_ref().and_then(|c| text(c, "email")));
 
     let name = text(&value, "name")
@@ -422,8 +431,9 @@ mod tests {
 
     #[test]
     fn antigravity_decodes_nested_id_token_jwt_claims() {
-        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .encode(serde_json::to_vec(&json!({"email":"jwt@example.com","name":"JWT User"})).unwrap());
+        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
+            serde_json::to_vec(&json!({"email":"jwt@example.com","name":"JWT User"})).unwrap(),
+        );
         let raw = json!({
             "token": {
                 "id_token": format!("header.{payload}.sig")
@@ -441,6 +451,9 @@ mod tests {
         assert_eq!(parse_antigravity_identity(""), None);
         assert_eq!(parse_antigravity_identity("not-json"), None);
         assert_eq!(parse_antigravity_identity("go-keyring-base64:!!!"), None);
-        assert_eq!(parse_antigravity_identity(r#"{"token":{"access_token":"x"}}"#), None);
+        assert_eq!(
+            parse_antigravity_identity(r#"{"token":{"access_token":"x"}}"#),
+            None
+        );
     }
 }

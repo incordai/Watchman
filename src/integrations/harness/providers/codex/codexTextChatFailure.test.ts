@@ -57,13 +57,23 @@ describe("a Chat page Codex reply", () => {
   // Fails if the chat's overrides follow `app-server`, where a flag of the program itself is not accepted.
   it("starts `codex app-server` with the chat's overrides before the subcommand, as a session does", async () => {
     const turn = chatTurn().catch(() => undefined);
-    await vi.waitFor(() => expect(spawned).toHaveLength(1));
-    const { args, command } = spawned[0]!;
-    expect(command).toBe("/Applications/Codex.app/Contents/Resources/codex");
-    expect(args.at(-1)).toBe("app-server");
-    expect(args.slice(0, -1)).toEqual(["-c", "mcp_servers.github.enabled=false"]);
-    handlers.exit?.(1);
-    await turn;
+    try {
+      await vi.waitFor(() => expect(spawned).toHaveLength(1));
+      const { args, command } = spawned[0]!;
+      expect(command).toBe("/Applications/Codex.app/Contents/Resources/codex");
+      expect(args.at(-1)).toBe("app-server");
+      expect(args.slice(0, -1)).toEqual([
+        "-c",
+        "mcp_servers.github.enabled=false",
+        "-c",
+        "mcp_servers.memory.enabled=false",
+        "-c",
+        "mcp_servers.whiteboard.enabled=false",
+      ]);
+    } finally {
+      handlers.exit?.(1);
+      await turn;
+    }
   });
 
   // Fails if a Codex that starts and dies at once leaves the reply without its reason (stderr).

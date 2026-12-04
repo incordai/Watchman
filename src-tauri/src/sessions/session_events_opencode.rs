@@ -50,8 +50,8 @@ use serde_json::{json, Value};
 
 use crate::session_events::{kind, Direction, EventDraft, PromptPart, Usage};
 use crate::session_events_common::{
-    field, fill_text, first_number, gather_text, other_line, parse, received, sent_draft, sent_prompts,
-    some_text, stamp_ms, text, time_ms, tool_summary, LineState,
+    field, fill_text, first_number, gather_text, other_line, parse, received, sent_draft,
+    sent_prompts, some_text, stamp_ms, text, time_ms, tool_summary, LineState,
 };
 
 /// The line `harness_http` records for a request: the method, the path without its query (which
@@ -78,7 +78,9 @@ pub(crate) fn classify(
 ) -> Vec<EventDraft> {
     match direction {
         Direction::Out => classify_sent(raw, received_ms, marks),
-        _ => classify_received(raw, received_ms, state).into_iter().collect(),
+        _ => classify_received(raw, received_ms, state)
+            .into_iter()
+            .collect(),
     }
 }
 
@@ -164,9 +166,15 @@ fn classify_received(raw: &str, received_ms: i64, state: &mut LineState) -> Opti
         "message.updated" => {
             let info = {
                 let info = field(props, "info");
-                if info.is_object() { info } else { props }
+                if info.is_object() {
+                    info
+                } else {
+                    props
+                }
             };
-            let role = text(info, "role").or_else(|| text(info, "type")).unwrap_or("");
+            let role = text(info, "role")
+                .or_else(|| text(info, "type"))
+                .unwrap_or("");
             let id = text(info, "id");
             message_id = id.map(str::to_string);
             if let Some(id) = id {
@@ -220,16 +228,31 @@ fn classify_received(raw: &str, received_ms: i64, state: &mut LineState) -> Opti
             let reasoning = part_id
                 .and_then(|id| state.parts.get(id))
                 .is_some_and(|part_type| part_type == "reasoning");
-            if reasoning { kind::REASONING_DELTA } else { kind::ASSISTANT_DELTA }
+            if reasoning {
+                kind::REASONING_DELTA
+            } else {
+                kind::ASSISTANT_DELTA
+            }
         }
-        "session.text.delta" | "session.reasoning.delta" | "session.text.ended" | "session.reasoning.ended"
-        | "session.text.started" | "session.reasoning.started" => {
+        "session.text.delta"
+        | "session.reasoning.delta"
+        | "session.text.ended"
+        | "session.reasoning.ended"
+        | "session.text.started"
+        | "session.reasoning.started" => {
             let reasoning = event_type.starts_with("session.reasoning.");
             let ordinal = first_number(props, &["ordinal"]).unwrap_or(0);
             message_id = text(props, "assistantMessageID").map(|id| {
-                format!("{id}:{}:{ordinal}", if reasoning { "reasoning" } else { "text" })
+                format!(
+                    "{id}:{}:{ordinal}",
+                    if reasoning { "reasoning" } else { "text" }
+                )
             });
-            match (event_type.ends_with(".delta"), event_type.ends_with(".ended"), reasoning) {
+            match (
+                event_type.ends_with(".delta"),
+                event_type.ends_with(".ended"),
+                reasoning,
+            ) {
                 (true, _, true) => kind::REASONING_DELTA,
                 (true, _, false) => kind::ASSISTANT_DELTA,
                 (_, true, true) => kind::REASONING,
@@ -257,9 +280,10 @@ fn classify_received(raw: &str, received_ms: i64, state: &mut LineState) -> Opti
             model = text(field(props, "model"), "id").map(str::to_string);
             kind::SYSTEM
         }
-        "session.step.failed" | "session.error" | "session.execution.failed" | "session.retry.scheduled" => {
-            kind::ERROR
-        }
+        "session.step.failed"
+        | "session.error"
+        | "session.execution.failed"
+        | "session.retry.scheduled" => kind::ERROR,
         "session.execution.interrupted" => kind::INTERRUPT,
         t if t.starts_with("session.compaction.") => kind::COMPACTION,
         t if t.starts_with("session.")
@@ -278,7 +302,9 @@ fn classify_received(raw: &str, received_ms: i64, state: &mut LineState) -> Opti
     draft.tool_use_id = tool_use_id;
     draft.usage = usage;
     draft.model = model;
-    draft.event_uid = text(&rec, "id").filter(|id| id.len() >= 12).map(str::to_string);
+    draft.event_uid = text(&rec, "id")
+        .filter(|id| id.len() >= 12)
+        .map(str::to_string);
     draft.parent_tool_use_id = session.filter(|session| state.children.contains(session.as_str()));
     draft.text = event_text(event_type, props, row_kind);
     Some(draft)
@@ -292,15 +318,23 @@ fn event_text(event_type: &str, props: &Value, row_kind: &str) -> Option<String>
     let state = field(part, "state");
     match row_kind {
         kind::ASSISTANT_DELTA | kind::REASONING_DELTA => some_text(text(props, "delta")),
-        kind::ASSISTANT_TEXT | kind::REASONING => some_text(text(part, "text")).or_else(|| some_text(text(props, "text"))),
-        kind::TOOL_CALL if event_type == "message.part.updated" => {
-            Some(tool_summary(text(part, "tool").unwrap_or("tool"), field(state, "input")))
+        kind::ASSISTANT_TEXT | kind::REASONING => {
+            some_text(text(part, "text")).or_else(|| some_text(text(props, "text")))
         }
-        kind::TOOL_CALL => Some(tool_summary(text(props, "name").unwrap_or("tool"), field(props, "input"))),
+        kind::TOOL_CALL if event_type == "message.part.updated" => Some(tool_summary(
+            text(part, "tool").unwrap_or("tool"),
+            field(state, "input"),
+        )),
+        kind::TOOL_CALL => Some(tool_summary(
+            text(props, "name").unwrap_or("tool"),
+            field(props, "input"),
+        )),
         kind::TOOL_RESULT if event_type == "message.part.updated" => {
             some_text(text(state, "output")).or_else(|| error_message(field(state, "error")))
         }
-        kind::TOOL_RESULT => gather_text(field(props, "content")).or_else(|| error_message(field(props, "error"))),
+        kind::TOOL_RESULT => {
+            gather_text(field(props, "content")).or_else(|| error_message(field(props, "error")))
+        }
         kind::ERROR => error_message(field(props, "error"))
             .or_else(|| error_message(field(field(props, "info"), "error"))),
         _ => None,
@@ -345,7 +379,11 @@ fn classify_sent(raw: &str, received_ms: i64, marks: &[PromptPart]) -> Vec<Event
         fill_text(&mut drafts, said);
         return drafts;
     }
-    let row_kind = if ends("/abort") || ends("/interrupt") { kind::INTERRUPT } else { kind::SYSTEM };
+    let row_kind = if ends("/abort") || ends("/interrupt") {
+        kind::INTERRUPT
+    } else {
+        kind::SYSTEM
+    };
     vec![sent_draft(row_kind, raw, received_ms, marks)]
 }
 

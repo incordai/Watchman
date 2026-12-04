@@ -355,7 +355,10 @@ pub(crate) fn is_granted(app: &AppHandle, kind: Kind) -> bool {
     let Ok(dir) = data_dir(app) else {
         return false;
     };
-    matches!(platform::probe(kind, &dir).0, State::Granted | State::NotNeeded)
+    matches!(
+        platform::probe(kind, &dir).0,
+        State::Granted | State::NotNeeded
+    )
 }
 
 fn data_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {

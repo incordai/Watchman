@@ -250,10 +250,9 @@ pub fn reminder_take_open(
         .lock()
         .map_err(|error| error.to_string())?;
     if pending.as_ref().is_some_and(|request| {
-        request
-            .window_label
-            .as_deref()
-            .is_none_or(|label| label == window.label() || crate::window::app_window(&app, label).is_none())
+        request.window_label.as_deref().is_none_or(|label| {
+            label == window.label() || crate::window::app_window(&app, label).is_none()
+        })
     }) {
         return Ok(pending.take());
     }

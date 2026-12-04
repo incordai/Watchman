@@ -45,7 +45,10 @@ fn update(session: &str, body: Value) -> Value {
 }
 
 fn chunk(session: &str, update_kind: &str, text: &str) -> Value {
-    update(session, json!({ "sessionUpdate": update_kind, "content": { "type": "text", "text": text } }))
+    update(
+        session,
+        json!({ "sessionUpdate": update_kind, "content": { "type": "text", "text": text } }),
+    )
 }
 
 fn state_in_session() -> LineState {
@@ -65,7 +68,10 @@ fn state_in_session() -> LineState {
 fn a_turn_is_classified_and_its_chunks_are_all_kept_in_order() {
     let mut state = LineState::default();
 
-    let created = one(&mut state, json!({ "jsonrpc": "2.0", "id": 2, "result": { "sessionId": SESSION } }));
+    let created = one(
+        &mut state,
+        json!({ "jsonrpc": "2.0", "id": 2, "result": { "sessionId": SESSION } }),
+    );
     assert_eq!(created.kind, kind::SYSTEM);
     assert_eq!(created.provider_session_id.as_deref(), Some(SESSION));
 
@@ -75,16 +81,25 @@ fn a_turn_is_classified_and_its_chunks_are_all_kept_in_order() {
         .map(|text| one(&mut state, chunk(SESSION, "agent_message_chunk", text)))
         .collect();
     assert!(chunks.iter().all(|c| c.kind == kind::ASSISTANT_DELTA));
-    assert!(chunks.iter().all(|c| c.event_uid.is_none()), "ACP puts no id on an event");
+    assert!(
+        chunks.iter().all(|c| c.event_uid.is_none()),
+        "ACP puts no id on an event"
+    );
     assert!(chunks.iter().all(|c| c.parent_tool_use_id.is_none()));
     let joined: String = chunks
         .iter()
         .map(|c| {
             let rec: Value = serde_json::from_str(&c.payload).unwrap();
-            rec["params"]["update"]["content"]["text"].as_str().unwrap().to_string()
+            rec["params"]["update"]["content"]["text"]
+                .as_str()
+                .unwrap()
+                .to_string()
         })
         .collect();
-    assert_eq!(joined, "Hello there", "the chunks in order are the whole reply");
+    assert_eq!(
+        joined, "Hello there",
+        "the chunks in order are the whole reply"
+    );
 
     let thought = one(&mut state, chunk(SESSION, "agent_thought_chunk", "hmm"));
     assert_eq!(thought.kind, kind::REASONING_DELTA);
@@ -111,7 +126,10 @@ fn a_turn_is_classified_and_its_chunks_are_all_kept_in_order() {
     assert_eq!(call.tool_use_id.as_deref(), Some("tc-1"));
     let running = one(
         &mut state,
-        update(SESSION, json!({ "sessionUpdate": "tool_call_update", "toolCallId": "tc-1", "status": "in_progress" })),
+        update(
+            SESSION,
+            json!({ "sessionUpdate": "tool_call_update", "toolCallId": "tc-1", "status": "in_progress" }),
+        ),
     );
     assert_eq!(running.kind, kind::TOOL_CALL);
 
@@ -137,11 +155,24 @@ fn a_turn_is_classified_and_its_chunks_are_all_kept_in_order() {
         }),
     );
     assert_eq!(closed.kind, kind::USAGE);
-    assert_eq!((closed.usage.input, closed.usage.output, closed.usage.cache_read), (Some(90), Some(12), Some(30)));
+    assert_eq!(
+        (
+            closed.usage.input,
+            closed.usage.output,
+            closed.usage.cache_read
+        ),
+        (Some(90), Some(12), Some(30))
+    );
 
-    let cancelled = one(&mut state, json!({ "jsonrpc": "2.0", "id": 5, "result": { "stopReason": "cancelled" } }));
+    let cancelled = one(
+        &mut state,
+        json!({ "jsonrpc": "2.0", "id": 5, "result": { "stopReason": "cancelled" } }),
+    );
     assert_eq!(cancelled.kind, kind::INTERRUPT);
-    let refused = one(&mut state, json!({ "jsonrpc": "2.0", "id": 6, "result": { "stopReason": "refusal" } }));
+    let refused = one(
+        &mut state,
+        json!({ "jsonrpc": "2.0", "id": 6, "result": { "stopReason": "refusal" } }),
+    );
     assert_eq!(refused.kind, kind::ERROR);
     let failed = one(
         &mut state,
@@ -158,7 +189,10 @@ fn a_turn_is_classified_and_its_chunks_are_all_kept_in_order() {
     );
     assert_eq!(stamped.at_source, "stream");
     assert_eq!(stamped.at_ms, 1_700_000_000_000);
-    assert_eq!(whole.at_source, "received", "a line with no time takes the time it was received");
+    assert_eq!(
+        whole.at_source, "received",
+        "a line with no time takes the time it was received"
+    );
     assert_eq!(whole.at_ms, 5_000);
 }
 
@@ -177,20 +211,35 @@ fn history_sent_while_a_session_loads_is_replay() {
     assert_eq!(load[0].kind, kind::SYSTEM);
     assert_eq!(load[0].provider_session_id.as_deref(), Some(SESSION));
 
-    let old_reply = one(&mut state, chunk(SESSION, "agent_message_chunk", "yesterday's answer"));
+    let old_reply = one(
+        &mut state,
+        chunk(SESSION, "agent_message_chunk", "yesterday's answer"),
+    );
     assert_eq!(old_reply.kind, kind::REPLAY);
-    let old_prompt = one(&mut state, chunk(SESSION, "user_message_chunk", "yesterday's question"));
+    let old_prompt = one(
+        &mut state,
+        chunk(SESSION, "user_message_chunk", "yesterday's question"),
+    );
     assert_eq!(old_prompt.kind, kind::REPLAY);
     let old_payload: Value = serde_json::from_str(&old_reply.payload).unwrap();
-    assert_eq!(old_payload["params"]["update"]["content"]["text"], "yesterday's answer", "kept whole");
+    assert_eq!(
+        old_payload["params"]["update"]["content"]["text"], "yesterday's answer",
+        "kept whole"
+    );
 
-    let loaded = one(&mut state, json!({ "jsonrpc": "2.0", "id": 11, "result": {} }));
+    let loaded = one(
+        &mut state,
+        json!({ "jsonrpc": "2.0", "id": 11, "result": {} }),
+    );
     assert_eq!(loaded.kind, kind::SYSTEM);
     let fresh = one(&mut state, chunk(SESSION, "agent_message_chunk", "today"));
     assert_eq!(fresh.kind, kind::ASSISTANT_DELTA);
 
     // The owner's words echoed outside a load are an echo, never a prompt.
-    let echo = one(&mut state, chunk(SESSION, "user_message_chunk", "fix the build"));
+    let echo = one(
+        &mut state,
+        chunk(SESSION, "user_message_chunk", "fix the build"),
+    );
     assert_eq!(echo.kind, kind::REPLAY);
 }
 
@@ -220,7 +269,10 @@ fn sent_lines_carry_who_wrote_or_decided_them() {
     };
 
     let owner = sent(&mut state, prompt("fix the build"), &[mark("owner", None)]);
-    assert_eq!((owner[0].kind, owner[0].origin.as_deref()), (kind::USER_PROMPT, Some("owner")));
+    assert_eq!(
+        (owner[0].kind, owner[0].origin.as_deref()),
+        (kind::USER_PROMPT, Some("owner"))
+    );
     assert_eq!(owner[0].provider_session_id.as_deref(), Some(SESSION));
 
     let packet = "<memory>the record</memory>\n\n";
@@ -228,9 +280,15 @@ fn sent_lines_carry_who_wrote_or_decided_them() {
     let mixed = sent(
         &mut state,
         prompt(&format!("{packet}{words}")),
-        &[mark("automated:memory_packet", Some(packet)), mark("owner", Some(words))],
+        &[
+            mark("automated:memory_packet", Some(packet)),
+            mark("owner", Some(words)),
+        ],
     );
-    let rows: Vec<(&str, Option<&str>)> = mixed.iter().map(|d| (d.kind, d.origin.as_deref())).collect();
+    let rows: Vec<(&str, Option<&str>)> = mixed
+        .iter()
+        .map(|d| (d.kind, d.origin.as_deref()))
+        .collect();
     assert_eq!(
         rows,
         vec![
@@ -240,14 +298,20 @@ fn sent_lines_carry_who_wrote_or_decided_them() {
     );
 
     let unmarked = sent(&mut state, prompt("who knows"), &[]);
-    assert_eq!((unmarked[0].kind, unmarked[0].origin.as_deref()), (kind::AUTOMATED_PROMPT, Some("automated:unmarked")));
+    assert_eq!(
+        (unmarked[0].kind, unmarked[0].origin.as_deref()),
+        (kind::AUTOMATED_PROMPT, Some("automated:unmarked"))
+    );
 
     let steer = sent(
         &mut state,
         json!({ "jsonrpc": "2.0", "method": "_session/steer", "params": { "sessionId": SESSION, "prompt": [] } }),
         &[mark("owner", None)],
     );
-    assert_eq!((steer[0].kind, steer[0].origin.as_deref()), (kind::USER_PROMPT, Some("owner")));
+    assert_eq!(
+        (steer[0].kind, steer[0].origin.as_deref()),
+        (kind::USER_PROMPT, Some("owner"))
+    );
 
     let compact = sent(
         &mut state,
@@ -265,14 +329,20 @@ fn sent_lines_carry_who_wrote_or_decided_them() {
             json!({ "jsonrpc": "2.0", "id": 30, "result": { "outcome": { "outcome": "selected", "optionId": "allow-once" } } }),
             &[mark(who, None)],
         );
-        assert_eq!((answer[0].kind, answer[0].origin.as_deref()), (kind::SYSTEM, Some(who)));
+        assert_eq!(
+            (answer[0].kind, answer[0].origin.as_deref()),
+            (kind::SYSTEM, Some(who))
+        );
     }
     let automatic = sent(
         &mut state,
         json!({ "jsonrpc": "2.0", "id": 31, "result": { "outcome": { "outcome": "selected", "optionId": "allow-once" } } }),
         &[],
     );
-    assert_eq!(automatic[0].origin, None, "an answer nobody named has no origin");
+    assert_eq!(
+        automatic[0].origin, None,
+        "an answer nobody named has no origin"
+    );
 
     let stop = sent(
         &mut state,
@@ -303,7 +373,16 @@ fn a_permission_request_is_kept_with_its_tool_call() {
 #[test]
 fn text_that_is_not_json_is_kept_as_other() {
     let mut state = LineState::default();
-    let drafts = classify_with(Direction::In, "warming up the model", 5_000, &[], &mut state);
-    assert_eq!((drafts[0].kind, drafts[0].payload.as_str()), (kind::OTHER, "warming up the model"));
+    let drafts = classify_with(
+        Direction::In,
+        "warming up the model",
+        5_000,
+        &[],
+        &mut state,
+    );
+    assert_eq!(
+        (drafts[0].kind, drafts[0].payload.as_str()),
+        (kind::OTHER, "warming up the model")
+    );
     assert!(classify_with(Direction::In, "   ", 5_000, &[], &mut state).is_empty());
 }

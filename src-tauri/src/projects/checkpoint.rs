@@ -240,37 +240,38 @@ impl CheckpointStore {
                     "Cannot integrate {relative}: the target path contains a symbolic link. The worker worktree was kept."
                 ));
             }
-            let (before_state, after_state) =
-                match (manifest.files.get(relative).copied(), manifest.after.get(relative).copied())
+            let (before_state, after_state) = match (
+                manifest.files.get(relative).copied(),
+                manifest.after.get(relative).copied(),
+            ) {
+                (Some(before), Some(after))
+                    if before != SnapshotKind::Skipped && after != SnapshotKind::Skipped =>
                 {
-                    (Some(before), Some(after))
-                        if before != SnapshotKind::Skipped && after != SnapshotKind::Skipped =>
-                    {
-                        let stored_before = stored_snapshot(&dir, relative, before, false);
-                        let stored_after = stored_snapshot(&dir, relative, after, true);
-                        let live_after = worktree_snapshot(&from_root, relative);
-                        if is_package_lockfile(relative) && live_after != stored_after {
-                            (stored_before, live_after)
-                        } else {
-                            (stored_before, stored_after)
-                        }
+                    let stored_before = stored_snapshot(&dir, relative, before, false);
+                    let stored_after = stored_snapshot(&dir, relative, after, true);
+                    let live_after = worktree_snapshot(&from_root, relative);
+                    if is_package_lockfile(relative) && live_after != stored_after {
+                        (stored_before, live_after)
+                    } else {
+                        (stored_before, stored_after)
                     }
-                    _ if is_package_lockfile(relative) => (
-                        git_head_snapshot(&from_root, relative),
-                        worktree_snapshot(&from_root, relative),
-                    ),
-                    (None, _) => {
-                        return Err(format!("Missing original snapshot for {relative}"));
-                    }
-                    (_, None) => {
-                        return Err(format!("Missing worker snapshot for {relative}"));
-                    }
-                    _ => {
-                        return Err(format!(
+                }
+                _ if is_package_lockfile(relative) => (
+                    git_head_snapshot(&from_root, relative),
+                    worktree_snapshot(&from_root, relative),
+                ),
+                (None, _) => {
+                    return Err(format!("Missing original snapshot for {relative}"));
+                }
+                (_, None) => {
+                    return Err(format!("Missing worker snapshot for {relative}"));
+                }
+                _ => {
+                    return Err(format!(
                             "Cannot safely integrate {relative}: this file type or size cannot be checkpointed. The worker worktree was kept."
                         ));
-                    }
-                };
+                }
+            };
             let target = worktree_snapshot(&to_root, relative);
             let matches_after = if is_package_lockfile(relative) {
                 same_lockfile_state(&target.0, &after_state.0)
@@ -2150,7 +2151,16 @@ mod tests {
         }
         let source_path = source.0.to_string_lossy().into_owned();
         let target_path = target.0.to_string_lossy().into_owned();
-        if !git(&source.0, &["clone", "-c", "core.autocrlf=false", &source_path, &target_path]) {
+        if !git(
+            &source.0,
+            &[
+                "clone",
+                "-c",
+                "core.autocrlf=false",
+                &source_path,
+                &target_path,
+            ],
+        ) {
             return;
         }
         std::fs::write(source.0.join("a.txt"), "user baseline\n").unwrap();
@@ -2186,7 +2196,16 @@ mod tests {
         }
         let source_path = source.0.to_string_lossy().into_owned();
         let target_path = target.0.to_string_lossy().into_owned();
-        if !git(&source.0, &["clone", "-c", "core.autocrlf=false", &source_path, &target_path]) {
+        if !git(
+            &source.0,
+            &[
+                "clone",
+                "-c",
+                "core.autocrlf=false",
+                &source_path,
+                &target_path,
+            ],
+        ) {
             return;
         }
         let from = source.0.to_string_lossy().into_owned();
@@ -2221,12 +2240,24 @@ mod tests {
     fn isolated_worker_integration_applies_tool_updated_cargo_lock_safely() {
         let source = tmp("apply-lock-source");
         let target = tmp("apply-lock-target");
-        if !init_git_commit(&source.0, &[("Cargo.toml", "v=1\n"), ("Cargo.lock", "old-lock\n")]) {
+        if !init_git_commit(
+            &source.0,
+            &[("Cargo.toml", "v=1\n"), ("Cargo.lock", "old-lock\n")],
+        ) {
             return;
         }
         let source_path = source.0.to_string_lossy().into_owned();
         let target_path = target.0.to_string_lossy().into_owned();
-        if !git(&source.0, &["clone", "-c", "core.autocrlf=false", &source_path, &target_path]) {
+        if !git(
+            &source.0,
+            &[
+                "clone",
+                "-c",
+                "core.autocrlf=false",
+                &source_path,
+                &target_path,
+            ],
+        ) {
             return;
         }
         let from = source.0.to_string_lossy().into_owned();
@@ -2234,9 +2265,13 @@ mod tests {
         let (_root, store) = store();
 
         store.ensure("worker", &from).unwrap();
-        store.prepare("worker", &from, &["Cargo.toml".into()]).unwrap();
+        store
+            .prepare("worker", &from, &["Cargo.toml".into()])
+            .unwrap();
         std::fs::write(source.0.join("Cargo.toml"), "v=2\n").unwrap();
-        store.capture("worker", &from, &["Cargo.toml".into()]).unwrap();
+        store
+            .capture("worker", &from, &["Cargo.toml".into()])
+            .unwrap();
         // Simulate `cargo test` rewriting Cargo.lock directly without an edit_file hook.
         std::fs::write(source.0.join("Cargo.lock"), "new-lock-from-cargo\n").unwrap();
 

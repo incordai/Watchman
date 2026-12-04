@@ -218,7 +218,15 @@ pub struct Region {
 /// of nothing is no bound) and no bigger than [`MAX_PART`]. `None` when no
 /// part of it is left to draw, or a number is not a number: the page chose these.
 pub fn padded(clip: Clip, margin: f64, bounds: (f64, f64)) -> Option<Clip> {
-    let values = [clip.x, clip.y, clip.width, clip.height, margin, bounds.0, bounds.1];
+    let values = [
+        clip.x,
+        clip.y,
+        clip.width,
+        clip.height,
+        margin,
+        bounds.0,
+        bounds.1,
+    ];
     if values.iter().any(|value| !value.is_finite()) || clip.width <= 0.0 || clip.height <= 0.0 {
         return None;
     }
@@ -238,7 +246,10 @@ pub fn padded(clip: Clip, margin: f64, bounds: (f64, f64)) -> Option<Clip> {
 
 /// Whether `clip` lies inside `bounds` (a half pixel of rounding allowed).
 fn within(clip: Clip, bounds: (f64, f64)) -> bool {
-    clip.x >= -0.5 && clip.y >= -0.5 && clip.x + clip.width <= bounds.0 + 0.5 && clip.y + clip.height <= bounds.1 + 0.5
+    clip.x >= -0.5
+        && clip.y >= -0.5
+        && clip.x + clip.width <= bounds.0 + 0.5
+        && clip.y + clip.height <= bounds.1 + 0.5
 }
 
 /// `Page.captureScreenshot`'s parameters for just `clip`, in the page's own
@@ -255,7 +266,10 @@ pub fn capture_clip_params(clip: Clip) -> Value {
 pub fn region_script(target: &Target) -> String {
     // Numbers `Target::check` has already found finite, written in a fixed order.
     let rect = target.rect.as_ref().map_or("null".to_string(), |rect| {
-        format!(r#"{{"x":{},"y":{},"width":{},"height":{}}}"#, rect.x, rect.y, rect.width, rect.height)
+        format!(
+            r#"{{"x":{},"y":{},"width":{},"height":{}}}"#,
+            rect.x, rect.y, rect.width, rect.height
+        )
     });
     format!(
         "(function(){{try{{var d=window.__watchmanDesign;return d?d.region({},{rect},{}):null}}catch(e){{return null}}}})()",
@@ -271,7 +285,9 @@ pub fn read_region(answer: &str) -> Result<Region, String> {
     let said = answer
         .pointer("/result/value")
         .and_then(Value::as_str)
-        .ok_or_else(|| "The page did not say where that is; it may still be loading.".to_string())?;
+        .ok_or_else(|| {
+            "The page did not say where that is; it may still be loading.".to_string()
+        })?;
     let said: Value = serde_json::from_str(said).map_err(|_| NO_PICTURE.to_string())?;
     if let Some(found) = said.get("ambiguous") {
         let found = super::agent::read_ambiguity(found).ok_or_else(|| NO_PICTURE.to_string())?;
@@ -286,16 +302,28 @@ pub fn read_region(answer: &str) -> Result<Region, String> {
 /// `bytes`, a PNG, cut to `clip` in its own pixels. Colour and depth stay what
 /// they were (8 bits a channel; 16 are narrowed), the picture the web view gave
 /// is not resampled. Used where there is no DevTools clip (macOS).
-pub fn crop_png(bytes: &[u8], left: u32, top: u32, width: u32, height: u32) -> Result<Vec<u8>, String> {
+pub fn crop_png(
+    bytes: &[u8],
+    left: u32,
+    top: u32,
+    width: u32,
+    height: u32,
+) -> Result<Vec<u8>, String> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder.read_info().map_err(|error| error.to_string())?;
-    let size = reader.output_buffer_size().ok_or_else(|| NO_PICTURE.to_string())?;
+    let size = reader
+        .output_buffer_size()
+        .ok_or_else(|| NO_PICTURE.to_string())?;
     let mut pixels = vec![0u8; size];
-    let frame = reader.next_frame(&mut pixels).map_err(|error| error.to_string())?;
+    let frame = reader
+        .next_frame(&mut pixels)
+        .map_err(|error| error.to_string())?;
     let (full_width, full_height) = (frame.width, frame.height);
     let right = left.checked_add(width).filter(|right| *right <= full_width);
-    let bottom = top.checked_add(height).filter(|bottom| *bottom <= full_height);
+    let bottom = top
+        .checked_add(height)
+        .filter(|bottom| *bottom <= full_height);
     let (Some(right), Some(bottom)) = (right, bottom) else {
         return Err("The part to cut is outside the picture.".to_string());
     };
@@ -315,7 +343,9 @@ pub fn crop_png(bytes: &[u8], left: u32, top: u32, width: u32, height: u32) -> R
         encoder.set_color(frame.color_type);
         encoder.set_depth(png::BitDepth::Eight);
         let mut writer = encoder.write_header().map_err(|error| error.to_string())?;
-        writer.write_image_data(&cut).map_err(|error| error.to_string())?;
+        writer
+            .write_image_data(&cut)
+            .map_err(|error| error.to_string())?;
     }
     Ok(out)
 }
@@ -349,7 +379,9 @@ pub fn content_size(answer: &str) -> Option<(f64, f64)> {
 pub fn picture_of(answer: &str) -> Option<Vec<u8>> {
     let answer: Value = serde_json::from_str(answer).ok()?;
     let data = answer.get("data")?.as_str()?;
-    let bytes = base64::engine::general_purpose::STANDARD.decode(data).ok()?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .ok()?;
     png_size(&bytes).map(|_| bytes)
 }
 
@@ -368,7 +400,12 @@ pub fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
 pub fn page_is_ready(answer: &str) -> bool {
     serde_json::from_str::<Value>(answer)
         .ok()
-        .and_then(|value| value.pointer("/result/value").and_then(Value::as_str).map(|state| state == "complete"))
+        .and_then(|value| {
+            value
+                .pointer("/result/value")
+                .and_then(Value::as_str)
+                .map(|state| state == "complete")
+        })
         .unwrap_or(false)
 }
 
@@ -387,7 +424,8 @@ fn evaluate_answer(json: Option<&str>) -> Result<String, String> {
     let Some(json) = json else {
         return Ok(json!({ "result": {} }).to_string());
     };
-    let value: Value = serde_json::from_str(json).map_err(|_| "The page gave an answer that isn't JSON.".to_string())?;
+    let value: Value = serde_json::from_str(json)
+        .map_err(|_| "The page gave an answer that isn't JSON.".to_string())?;
     Ok(json!({ "result": { "value": value } }).to_string())
 }
 
@@ -400,7 +438,11 @@ fn screenshot_answer(png: &[u8]) -> String {
 /// The views macOS draws for a request: none for "as it is on screen", else
 /// only the view the tab is in, or an error saying what cannot be done.
 #[cfg(any(target_os = "macos", test))]
-fn views_to_draw(views: &[DeviceView], full: bool, shown: DeviceView) -> Result<Vec<DeviceView>, String> {
+fn views_to_draw(
+    views: &[DeviceView],
+    full: bool,
+    shown: DeviceView,
+) -> Result<Vec<DeviceView>, String> {
     if full {
         return Err(NO_FULL_PAGE.to_string());
     }
@@ -411,7 +453,11 @@ fn views_to_draw(views: &[DeviceView], full: bool, shown: DeviceView) -> Result<
             view_name(*other),
         ));
     }
-    Ok(if views.is_empty() { Vec::new() } else { vec![shown] })
+    Ok(if views.is_empty() {
+        Vec::new()
+    } else {
+        vec![shown]
+    })
 }
 
 /// What a page's document says about itself after a click, from
@@ -455,7 +501,12 @@ pub fn action_is_settled(now: Option<&PageStamp>, quiet: Duration, waited: Durat
 /// The commands a picture is drawn through: a tab's page, or a test's stand-in.
 trait Page {
     /// Sends one DevTools command and waits up to `wait` for its answer, as JSON.
-    fn command(&self, method: &'static str, params: &Value, wait: Duration) -> Result<String, String>;
+    fn command(
+        &self,
+        method: &'static str,
+        params: &Value,
+        wait: Duration,
+    ) -> Result<String, String>;
     /// Whether it is on a web page, not its blank start page.
     fn on_web_page(&self) -> bool;
     /// Whether a picture of one part is a crop of the viewport's picture: macOS's
@@ -468,7 +519,12 @@ trait Page {
 
 impl Page for Webview {
     #[cfg(windows)]
-    fn command(&self, method: &'static str, params: &Value, wait: Duration) -> Result<String, String> {
+    fn command(
+        &self,
+        method: &'static str,
+        params: &Value,
+        wait: Duration,
+    ) -> Result<String, String> {
         use std::sync::mpsc;
         use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
         use webview2_windows_core::{HSTRING, PCWSTR};
@@ -479,15 +535,21 @@ impl Page for Webview {
         self.with_webview(move |platform| {
             let name = HSTRING::from(method);
             let params = HSTRING::from(params);
-            let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, json| {
-                let _ = send.send(result.map(|_| json).map_err(|error| error.to_string()));
-                Ok(())
-            }));
+            let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(
+                move |result, json| {
+                    let _ = send.send(result.map(|_| json).map_err(|error| error.to_string()));
+                    Ok(())
+                },
+            ));
             // SAFETY: on the webview's own thread, where `with_webview` runs this; the
             // strings live until the call returns, and WebView2 copies them.
             let sent = unsafe {
                 platform.controller().CoreWebView2().and_then(|core| {
-                    core.CallDevToolsProtocolMethod(PCWSTR(name.as_ptr()), PCWSTR(params.as_ptr()), &handler)
+                    core.CallDevToolsProtocolMethod(
+                        PCWSTR(name.as_ptr()),
+                        PCWSTR(params.as_ptr()),
+                        &handler,
+                    )
                 })
             };
             if let Err(error) = sent {
@@ -495,13 +557,20 @@ impl Page for Webview {
             }
         })
         .map_err(|error| error.to_string())?;
-        answer.recv_timeout(wait).map_err(|_| NO_ANSWER.to_string())?
+        answer
+            .recv_timeout(wait)
+            .map_err(|_| NO_ANSWER.to_string())?
     }
 
     /// Only the two commands a picture of the page as it is needs; the
     /// `Emulation.*` ones have nothing to map to ([`snapshot_tab_as_shown`]).
     #[cfg(target_os = "macos")]
-    fn command(&self, method: &'static str, params: &Value, wait: Duration) -> Result<String, String> {
+    fn command(
+        &self,
+        method: &'static str,
+        params: &Value,
+        wait: Duration,
+    ) -> Result<String, String> {
         match method {
             "Runtime.evaluate" => mac::evaluate(self, params, wait),
             "Page.captureScreenshot" => mac::capture(self, wait),
@@ -510,7 +579,12 @@ impl Page for Webview {
     }
 
     #[cfg(not(any(windows, target_os = "macos")))]
-    fn command(&self, _method: &'static str, _params: &Value, _wait: Duration) -> Result<String, String> {
+    fn command(
+        &self,
+        _method: &'static str,
+        _params: &Value,
+        _wait: Duration,
+    ) -> Result<String, String> {
         Err(NOT_ON_THIS_SYSTEM.to_string())
     }
 
@@ -520,7 +594,12 @@ impl Page for Webview {
 }
 
 /// Sends one command with what is left of the call's time.
-fn ask(page: &impl Page, method: &'static str, params: &Value, deadline: Instant) -> Result<String, String> {
+fn ask(
+    page: &impl Page,
+    method: &'static str,
+    params: &Value,
+    deadline: Instant,
+) -> Result<String, String> {
     let left = deadline.saturating_duration_since(Instant::now());
     if left.is_zero() {
         return Err(NO_ANSWER.to_string());
@@ -531,7 +610,10 @@ fn ask(page: &impl Page, method: &'static str, params: &Value, deadline: Instant
 /// Waits for a just-opened tab to have its page, and that page to be going
 /// somewhere rather than on its blank start page. Holds no turn:
 /// `tabs::browser_tab_open` needs one to make the page.
-fn wait_until_opened<P: Page>(find: &impl Fn() -> Option<P>, deadline: Instant) -> Result<(), String> {
+fn wait_until_opened<P: Page>(
+    find: &impl Fn() -> Option<P>,
+    deadline: Instant,
+) -> Result<(), String> {
     loop {
         if find().is_some_and(|page| page.on_web_page()) {
             return Ok(());
@@ -562,7 +644,9 @@ fn wait_for_action(page: &impl Page, deadline: Instant) {
             }
             address = Some(here);
         }
-        if action_is_settled(now.as_ref(), quiet_since.elapsed(), asked.elapsed()) || Instant::now() >= deadline {
+        if action_is_settled(now.as_ref(), quiet_since.elapsed(), asked.elapsed())
+            || Instant::now() >= deadline
+        {
             return;
         }
         std::thread::sleep(ACTION_POLL);
@@ -632,13 +716,18 @@ fn no_room(width: f64, height: f64) -> String {
 }
 
 const CUT_OFF: &str ="Part of that is outside the screen, so the picture shows only the part inside it; scroll or ask in a bigger view for the rest.";
-const TOO_BIG: &str = "That is bigger than a picture can be, so the picture is cut where a picture ends.";
+const TOO_BIG: &str =
+    "That is bigger than a picture can be, so the picture is cut where a picture ends.";
 
 /// One element or region, drawn: with a DevTools clip, or (no clip on macOS) cut
 /// out of the picture of the viewport. Scrolling it into view comes first
 /// (`design.js` `region`), whichever way it is drawn. With a note when it could
 /// not be drawn whole.
-fn draw_part(page: &impl Page, target: &Target, deadline: Instant) -> Result<(Vec<u8>, Option<String>), String> {
+fn draw_part(
+    page: &impl Page,
+    target: &Target,
+    deadline: Instant,
+) -> Result<(Vec<u8>, Option<String>), String> {
     let question = json!({ "expression": region_script(target), "returnByValue": true });
     let region = read_region(&ask(page, "Runtime.evaluate", &question, deadline)?)?;
     // A page with no room on screen is 1x1 CSS px, and anything cut from it a speck.
@@ -648,25 +737,39 @@ fn draw_part(page: &impl Page, target: &Target, deadline: Instant) -> Result<(Ve
     if page.crops_viewport() {
         let viewport = (region.viewport.width, region.viewport.height);
         let clip = padded(region.view, REGION_MARGIN, viewport).ok_or(OFF_SCREEN)?;
-        let answer = ask(page, "Page.captureScreenshot", &capture_params(None), deadline)?;
+        let answer = ask(
+            page,
+            "Page.captureScreenshot",
+            &capture_params(None),
+            deadline,
+        )?;
         let picture = picture_of(&answer).ok_or(NO_PICTURE)?;
         let size = png_size(&picture).ok_or(NO_PICTURE)?;
-        let (left, top, width, height) = pixels_of(clip, size, region.viewport.width).ok_or(OFF_SCREEN)?;
+        let (left, top, width, height) =
+            pixels_of(clip, size, region.viewport.width).ok_or(OFF_SCREEN)?;
         let note = (!within(region.view, viewport)).then(|| CUT_OFF.to_string());
         return Ok((crop_png(&picture, left, top, width, height)?, note));
     }
     let document = (region.document.width, region.document.height);
     let clip = padded(region.page, REGION_MARGIN, document).ok_or(OFF_SCREEN)?;
-    let answer = ask(page, "Page.captureScreenshot", &capture_clip_params(clip), deadline)?;
+    let answer = ask(
+        page,
+        "Page.captureScreenshot",
+        &capture_clip_params(clip),
+        deadline,
+    )?;
     let picture = picture_of(&answer).ok_or(NO_PICTURE)?;
-    let note = (region.page.width > MAX_PART.0 || region.page.height > MAX_PART.1).then(|| TOO_BIG.to_string());
+    let note = (region.page.width > MAX_PART.0 || region.page.height > MAX_PART.1)
+        .then(|| TOO_BIG.to_string());
     Ok((picture, note))
 }
 
 /// The script that hides Watchman's own bar and picker pill in the page (`design.js` `chrome`), or
 /// shows them again: they sit in the corner of the page and would be in an agent's picture.
 fn chrome_script(shown: bool) -> String {
-    format!("(function(){{var d=window.__watchmanDesign;return d&&d.chrome?d.chrome({shown}):null}})()")
+    format!(
+        "(function(){{var d=window.__watchmanDesign;return d&&d.chrome?d.chrome({shown}):null}})()"
+    )
 }
 
 /// How long the page is given to repaint without its bar before the picture is taken.
@@ -674,39 +777,80 @@ const CHROME_SETTLE: Duration = Duration::from_millis(60);
 
 /// Takes one picture of the page as it is laid out now, without Watchman's own bar, and writes it
 /// to `path`. The bar is shown again whatever happened.
-fn draw(page: &impl Page, what: Capture<'_>, path: PathBuf, view: &str, deadline: Instant) -> Result<Shot, String> {
-    let hidden = ask(page, "Runtime.evaluate", &json!({ "expression": chrome_script(false), "returnByValue": true }), deadline).is_ok();
+fn draw(
+    page: &impl Page,
+    what: Capture<'_>,
+    path: PathBuf,
+    view: &str,
+    deadline: Instant,
+) -> Result<Shot, String> {
+    let hidden = ask(
+        page,
+        "Runtime.evaluate",
+        &json!({ "expression": chrome_script(false), "returnByValue": true }),
+        deadline,
+    )
+    .is_ok();
     if hidden {
         std::thread::sleep(CHROME_SETTLE);
     }
     let shot = draw_page(page, what, path, view, deadline);
     if hidden {
-        let _ = page.command("Runtime.evaluate", &json!({ "expression": chrome_script(true), "returnByValue": true }), RESTORE_ANSWER);
+        let _ = page.command(
+            "Runtime.evaluate",
+            &json!({ "expression": chrome_script(true), "returnByValue": true }),
+            RESTORE_ANSWER,
+        );
     }
     shot
 }
 
 /// [`draw`] without the bar's hiding.
-fn draw_page(page: &impl Page, what: Capture<'_>, path: PathBuf, view: &str, deadline: Instant) -> Result<Shot, String> {
+fn draw_page(
+    page: &impl Page,
+    what: Capture<'_>,
+    path: PathBuf,
+    view: &str,
+    deadline: Instant,
+) -> Result<Shot, String> {
     let (bytes, note) = match what {
         Capture::Part(target) => draw_part(page, target, deadline)?,
         Capture::Whole => {
             let content = content_size(&ask(page, "Page.getLayoutMetrics", &json!({}), deadline)?);
-            let answer = ask(page, "Page.captureScreenshot", &capture_params(content), deadline)?;
+            let answer = ask(
+                page,
+                "Page.captureScreenshot",
+                &capture_params(content),
+                deadline,
+            )?;
             (picture_of(&answer).ok_or(NO_PICTURE)?, None)
         }
         Capture::Viewport => {
-            let answer = ask(page, "Page.captureScreenshot", &capture_params(None), deadline)?;
+            let answer = ask(
+                page,
+                "Page.captureScreenshot",
+                &capture_params(None),
+                deadline,
+            )?;
             (picture_of(&answer).ok_or(NO_PICTURE)?, None)
         }
     };
     let (width, height) = png_size(&bytes).ok_or(NO_PICTURE)?;
     // Never a speck handed back as a picture: 1x1 and 2x2 came back with no word of why (2026-11-12).
-    if !matches!(what, Capture::Part(_)) && (f64::from(width) < MIN_PICTURE_SIDE || f64::from(height) < MIN_PICTURE_SIDE) {
+    if !matches!(what, Capture::Part(_))
+        && (f64::from(width) < MIN_PICTURE_SIDE || f64::from(height) < MIN_PICTURE_SIDE)
+    {
         return Err(no_room(f64::from(width), f64::from(height)));
     }
-    std::fs::write(&path, &bytes).map_err(|error| format!("Could not save the picture: {error}"))?;
-    Ok(Shot { view: view.to_string(), path: path.to_string_lossy().into_owned(), width, height, note })
+    std::fs::write(&path, &bytes)
+        .map_err(|error| format!("Could not save the picture: {error}"))?;
+    Ok(Shot {
+        view: view.to_string(),
+        path: path.to_string_lossy().into_owned(),
+        width,
+        height,
+        note,
+    })
 }
 
 /// The agent a picture in `view` is drawn with: always one, so a desktop picture
@@ -718,9 +862,25 @@ pub fn capture_agent(view: DeviceView) -> &'static str {
 
 /// Lays the page out as `view` and draws it.
 #[cfg(any(not(target_os = "macos"), test))]
-fn lay_out_and_draw(page: &impl Page, view: DeviceView, what: Capture<'_>, path: PathBuf, deadline: Instant) -> Result<Shot, String> {
-    ask(page, "Emulation.setDeviceMetricsOverride", &metrics_for(view), deadline)?;
-    ask(page, "Emulation.setUserAgentOverride", &json!({ "userAgent": capture_agent(view) }), deadline)?;
+fn lay_out_and_draw(
+    page: &impl Page,
+    view: DeviceView,
+    what: Capture<'_>,
+    path: PathBuf,
+    deadline: Instant,
+) -> Result<Shot, String> {
+    ask(
+        page,
+        "Emulation.setDeviceMetricsOverride",
+        &metrics_for(view),
+        deadline,
+    )?;
+    ask(
+        page,
+        "Emulation.setUserAgentOverride",
+        &json!({ "userAgent": capture_agent(view) }),
+        deadline,
+    )?;
     std::thread::sleep(SETTLE);
     draw(page, what, path, view_name(view), deadline)
 }
@@ -729,10 +889,24 @@ fn lay_out_and_draw(page: &impl Page, view: DeviceView, what: Capture<'_>, path:
 /// after a command that timed out, since a busy page can still apply it later,
 /// and commands reach it in order. An empty agent drops the override.
 #[cfg(any(not(target_os = "macos"), test))]
-fn draw_as(page: &impl Page, view: DeviceView, what: Capture<'_>, path: PathBuf, deadline: Instant) -> Result<Shot, String> {
+fn draw_as(
+    page: &impl Page,
+    view: DeviceView,
+    what: Capture<'_>,
+    path: PathBuf,
+    deadline: Instant,
+) -> Result<Shot, String> {
     let shot = lay_out_and_draw(page, view, what, path, deadline);
-    let _ = page.command("Emulation.setUserAgentOverride", &json!({ "userAgent": "" }), RESTORE_ANSWER);
-    let _ = page.command("Emulation.clearDeviceMetricsOverride", &json!({}), RESTORE_ANSWER);
+    let _ = page.command(
+        "Emulation.setUserAgentOverride",
+        &json!({ "userAgent": "" }),
+        RESTORE_ANSWER,
+    );
+    let _ = page.command(
+        "Emulation.clearDeviceMetricsOverride",
+        &json!({}),
+        RESTORE_ANSWER,
+    );
     shot
 }
 
@@ -756,7 +930,13 @@ fn snapshot_tab<P: Page>(
     folder: &Path,
     request: Request<'_>,
 ) -> Result<Vec<Shot>, String> {
-    let Request { views, full, target, moment, deadline } = request;
+    let Request {
+        views,
+        full,
+        target,
+        moment,
+        deadline,
+    } = request;
     if moment == Moment::Opened {
         wait_until_opened(&find, deadline)?;
     }
@@ -767,14 +947,29 @@ fn snapshot_tab<P: Page>(
         wait_for_action(&page, deadline);
     }
     wait_until_loaded(&page, deadline)?;
-    std::fs::create_dir_all(folder).map_err(|error| format!("Could not save the picture: {error}"))?;
+    std::fs::create_dir_all(folder)
+        .map_err(|error| format!("Could not save the picture: {error}"))?;
     let what = capture_of(full, target);
     if views.is_empty() {
-        return Ok(vec![draw(&page, what, folder.join(file_name("current", what)), "current", deadline)?]);
+        return Ok(vec![draw(
+            &page,
+            what,
+            folder.join(file_name("current", what)),
+            "current",
+            deadline,
+        )?]);
     }
     views
         .iter()
-        .map(|view| draw_as(&page, *view, what, folder.join(file_name(view_name(*view), what)), deadline))
+        .map(|view| {
+            draw_as(
+                &page,
+                *view,
+                what,
+                folder.join(file_name(view_name(*view), what)),
+                deadline,
+            )
+        })
         .collect()
 }
 
@@ -792,7 +987,13 @@ fn snapshot_tab_as_shown<P: Page>(
     folder: &Path,
     request: Request<'_>,
 ) -> Result<Vec<Shot>, String> {
-    let Request { views, full, target, moment, deadline } = request;
+    let Request {
+        views,
+        full,
+        target,
+        moment,
+        deadline,
+    } = request;
     if moment == Moment::Opened {
         wait_until_opened(&find, deadline)?;
     }
@@ -804,10 +1005,17 @@ fn snapshot_tab_as_shown<P: Page>(
         wait_for_action(&page, deadline);
     }
     wait_until_loaded(&page, deadline)?;
-    std::fs::create_dir_all(folder).map_err(|error| format!("Could not save the picture: {error}"))?;
+    std::fs::create_dir_all(folder)
+        .map_err(|error| format!("Could not save the picture: {error}"))?;
     let what = capture_of(false, target);
     let view = drawn.first().map_or("current", |view| view_name(*view));
-    Ok(vec![draw(&page, what, folder.join(file_name(view, what)), view, deadline)?])
+    Ok(vec![draw(
+        &page,
+        what,
+        folder.join(file_name(view, what)),
+        view,
+        deadline,
+    )?])
 }
 
 /// What `browser.watch` asks: `frames` pictures `every` ms apart (so a motion is seen over time),
@@ -836,7 +1044,8 @@ const WATCH_MAX_SAMPLE: usize = 4_000;
 /// All a watch may take, from asking to writing the last file: its span, and each picture's draw.
 const WATCH_BUDGET: Duration = Duration::from_secs(WATCH_MAX_SPAN_MS / 1000 + 25);
 /// The longest `browser_agent_watch` can run: its budget, then putting the bar back.
-pub(crate) const WATCH_WORST: Duration = Duration::from_secs(WATCH_BUDGET.as_secs() + RESTORE_ANSWER.as_secs());
+pub(crate) const WATCH_WORST: Duration =
+    Duration::from_secs(WATCH_BUDGET.as_secs() + RESTORE_ANSWER.as_secs());
 
 impl WatchSpec {
     /// How many pictures and how far apart, checked.
@@ -844,16 +1053,27 @@ impl WatchSpec {
         let frames = self.frames.unwrap_or(WATCH_DEFAULT_FRAMES);
         let every = self.every.unwrap_or(WATCH_DEFAULT_EVERY_MS);
         if !(2..=WATCH_MAX_FRAMES).contains(&frames) {
-            return Err(format!("frames must be a whole number from 2 to {WATCH_MAX_FRAMES}"));
+            return Err(format!(
+                "frames must be a whole number from 2 to {WATCH_MAX_FRAMES}"
+            ));
         }
         if !(WATCH_MIN_EVERY_MS..=WATCH_MAX_EVERY_MS).contains(&every) {
             return Err(format!("every must be a whole number of milliseconds from {WATCH_MIN_EVERY_MS} to {WATCH_MAX_EVERY_MS}"));
         }
         if u64::from(frames - 1) * every > WATCH_MAX_SPAN_MS {
-            return Err(format!("frames over every must span at most {} seconds", WATCH_MAX_SPAN_MS / 1000));
+            return Err(format!(
+                "frames over every must span at most {} seconds",
+                WATCH_MAX_SPAN_MS / 1000
+            ));
         }
-        if self.sample.as_deref().is_some_and(|script| script.trim().is_empty() || script.len() > WATCH_MAX_SAMPLE) {
-            return Err(format!("sample must be a non-empty script under {WATCH_MAX_SAMPLE} bytes"));
+        if self
+            .sample
+            .as_deref()
+            .is_some_and(|script| script.trim().is_empty() || script.len() > WATCH_MAX_SAMPLE)
+        {
+            return Err(format!(
+                "sample must be a non-empty script under {WATCH_MAX_SAMPLE} bytes"
+            ));
         }
         Ok((frames, Duration::from_millis(every)))
     }
@@ -891,7 +1111,12 @@ fn sampled(answer: Result<String, String>) -> String {
     let mut value = answer
         .ok()
         .and_then(|json| serde_json::from_str::<Value>(&json).ok())
-        .and_then(|value| value.pointer("/result/value").and_then(Value::as_str).map(str::to_string))
+        .and_then(|value| {
+            value
+                .pointer("/result/value")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
         .unwrap_or_else(|| "The page did not answer.".to_string());
     super::clip(&mut value, 2_000);
     value
@@ -902,7 +1127,10 @@ fn folder_of(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
     if !tabs::valid_id(id) {
         return Err(NO_PAGE.to_string());
     }
-    let cache = app.path().app_cache_dir().map_err(|error| error.to_string())?;
+    let cache = app
+        .path()
+        .app_cache_dir()
+        .map_err(|error| error.to_string())?;
     Ok(cache.join(CACHE_FOLDER).join(id))
 }
 
@@ -918,13 +1146,26 @@ pub(crate) struct Ask<'a> {
 }
 
 /// Takes tab `id`'s pictures of `views`, or of the page as it is on screen with none.
-pub(crate) fn take(app: &AppHandle, id: &str, views: &[DeviceView], want: Ask<'_>) -> Result<Vec<Shot>, String> {
-    let Ask { full, target, moment, deadline } = want;
+pub(crate) fn take(
+    app: &AppHandle,
+    id: &str,
+    views: &[DeviceView],
+    want: Ask<'_>,
+) -> Result<Vec<Shot>, String> {
+    let Ask {
+        full,
+        target,
+        moment,
+        deadline,
+    } = want;
     if !cfg!(any(windows, target_os = "macos")) {
         return Err(NOT_ON_THIS_SYSTEM.to_string());
     }
     if full && target.is_some() {
-        return Err("A picture of one element or region can't also be the whole page; leave out full.".to_string());
+        return Err(
+            "A picture of one element or region can't also be the whole page; leave out full."
+                .to_string(),
+        );
     }
     // A page that is still opening is waited for below; any other tab that has no
     // page is named, with the ones there are, not guessed at.
@@ -932,9 +1173,22 @@ pub(crate) fn take(app: &AppHandle, id: &str, views: &[DeviceView], want: Ask<'_
         return Err(tabs::missing_tab(id));
     }
     let folder = folder_of(app, id)?;
-    let request = Request { views, full, target, moment, deadline };
+    let request = Request {
+        views,
+        full,
+        target,
+        moment,
+        deadline,
+    };
     #[cfg(target_os = "macos")]
-    let shots = snapshot_tab_as_shown(tabs::turns(), id, || tabs::page(app, id), || tabs::shown_view(id), &folder, request);
+    let shots = snapshot_tab_as_shown(
+        tabs::turns(),
+        id,
+        || tabs::page(app, id),
+        || tabs::shown_view(id),
+        &folder,
+        request,
+    );
     #[cfg(not(target_os = "macos"))]
     let shots = snapshot_tab(tabs::turns(), id, || tabs::page(app, id), &folder, request);
     // Closed while it was drawn: `browser_tab_close` can't wait for the turn.
@@ -966,8 +1220,17 @@ pub(crate) fn pick_picture(app: &AppHandle, id: &str, selector: &str) -> Option<
     if selector.trim().is_empty() {
         return None;
     }
-    let target = Target { selector: Some(selector.to_string()), keep_scroll: true, ..Target::default() };
-    let want = Ask { full: false, target: Some(&target), moment: Moment::Now, deadline: Instant::now() + PICK_BUDGET };
+    let target = Target {
+        selector: Some(selector.to_string()),
+        keep_scroll: true,
+        ..Target::default()
+    };
+    let want = Ask {
+        full: false,
+        target: Some(&target),
+        moment: Moment::Now,
+        deadline: Instant::now() + PICK_BUDGET,
+    };
     let shot = match take(app, id, &[], want) {
         Ok(shots) => shots.into_iter().next()?,
         Err(why) => {
@@ -993,9 +1256,16 @@ fn watch_page(
     folder: &Path,
     deadline: Instant,
 ) -> Result<Watched, String> {
-    std::fs::create_dir_all(folder).map_err(|error| format!("Could not save the pictures: {error}"))?;
+    std::fs::create_dir_all(folder)
+        .map_err(|error| format!("Could not save the pictures: {error}"))?;
     wait_until_loaded(page, deadline)?;
-    let hidden = ask(page, "Runtime.evaluate", &json!({ "expression": chrome_script(false), "returnByValue": true }), deadline).is_ok();
+    let hidden = ask(
+        page,
+        "Runtime.evaluate",
+        &json!({ "expression": chrome_script(false), "returnByValue": true }),
+        deadline,
+    )
+    .is_ok();
     if hidden {
         std::thread::sleep(CHROME_SETTLE);
     }
@@ -1008,29 +1278,59 @@ fn watch_page(
             std::thread::sleep(wait);
         }
         let at_ms = started.elapsed().as_millis() as u64;
-        let value = sample
-            .map(|script| sampled(ask(page, "Runtime.evaluate", &json!({ "expression": script, "returnByValue": true }), deadline)));
-        let drawn = ask(page, "Page.captureScreenshot", &capture_params(None), deadline)
-            .and_then(|answer| picture_of(&answer).ok_or_else(|| NO_PICTURE.to_string()));
+        let value = sample.map(|script| {
+            sampled(ask(
+                page,
+                "Runtime.evaluate",
+                &json!({ "expression": script, "returnByValue": true }),
+                deadline,
+            ))
+        });
+        let drawn = ask(
+            page,
+            "Page.captureScreenshot",
+            &capture_params(None),
+            deadline,
+        )
+        .and_then(|answer| picture_of(&answer).ok_or_else(|| NO_PICTURE.to_string()));
         let bytes = match drawn {
             Ok(bytes) => bytes,
             Err(why) => {
-                note = Some(format!("Stopped after {} of {frames} pictures: {why}", taken.len()));
+                note = Some(format!(
+                    "Stopped after {} of {frames} pictures: {why}",
+                    taken.len()
+                ));
                 break;
             }
         };
         let (width, height) = png_size(&bytes).ok_or(NO_PICTURE)?;
         if f64::from(width) < MIN_PICTURE_SIDE || f64::from(height) < MIN_PICTURE_SIDE {
-            note = Some(format!("Stopped after {} of {frames} pictures: {}", taken.len(), no_room(f64::from(width), f64::from(height))));
+            note = Some(format!(
+                "Stopped after {} of {frames} pictures: {}",
+                taken.len(),
+                no_room(f64::from(width), f64::from(height))
+            ));
             break;
         }
         let path = folder.join(format!("watch-{index:02}.png"));
-        std::fs::write(&path, &bytes).map_err(|error| format!("Could not save the picture: {error}"))?;
-        taken.push(WatchFrame { index, at_ms, path: path.to_string_lossy().into_owned(), width, height, value });
+        std::fs::write(&path, &bytes)
+            .map_err(|error| format!("Could not save the picture: {error}"))?;
+        taken.push(WatchFrame {
+            index,
+            at_ms,
+            path: path.to_string_lossy().into_owned(),
+            width,
+            height,
+            value,
+        });
         pictures.push(bytes);
     }
     if hidden {
-        let _ = page.command("Runtime.evaluate", &json!({ "expression": chrome_script(true), "returnByValue": true }), RESTORE_ANSWER);
+        let _ = page.command(
+            "Runtime.evaluate",
+            &json!({ "expression": chrome_script(true), "returnByValue": true }),
+            RESTORE_ANSWER,
+        );
     }
     if taken.is_empty() {
         return Err(note.unwrap_or_else(|| NO_PICTURE.to_string()));
@@ -1049,12 +1349,21 @@ fn watch_page(
             None
         }
     };
-    Ok(Watched { frames: taken, sheet, note })
+    Ok(Watched {
+        frames: taken,
+        sheet,
+        note,
+    })
 }
 
 /// A watch of tab `id`'s page, in the tab's turn the caller holds. `dev` is the project's own dev URL: with a
 /// `sample`, only a local page runs it.
-pub(crate) fn watch_in_turn(app: &AppHandle, id: &str, spec: &WatchSpec, dev: Option<&url::Url>) -> Result<Watched, String> {
+pub(crate) fn watch_in_turn(
+    app: &AppHandle,
+    id: &str,
+    spec: &WatchSpec,
+    dev: Option<&url::Url>,
+) -> Result<Watched, String> {
     if !cfg!(any(windows, target_os = "macos")) {
         return Err(NOT_ON_THIS_SYSTEM.to_string());
     }
@@ -1067,22 +1376,41 @@ pub(crate) fn watch_in_turn(app: &AppHandle, id: &str, spec: &WatchSpec, dev: Op
             if !super::page_tools::local_page(&url, dev) {
                 return Err(super::page_tools::NEEDS_APPROVAL.to_string());
             }
-            Some(super::page_tools::eval_script(sample, &url.origin().ascii_serialization()))
+            Some(super::page_tools::eval_script(
+                sample,
+                &url.origin().ascii_serialization(),
+            ))
         }
     };
     let folder = folder_of(app, id)?;
-    watch_page(&page, frames, every, script.as_deref(), &folder, Instant::now() + WATCH_BUDGET)
+    watch_page(
+        &page,
+        frames,
+        every,
+        script.as_deref(),
+        &folder,
+        Instant::now() + WATCH_BUDGET,
+    )
 }
 
 /// `browser.watch`: pictures of tab `id` over time, with what `sample` gives at each. Alone, for a page
 /// that moves by itself; after an action it is asked of that action (`browser.pointer`'s `watch`), so it
 /// starts the moment the action ends.
 #[tauri::command]
-pub async fn browser_agent_watch(app: AppHandle, id: String, spec: WatchSpec, dev_url: Option<String>) -> Result<Watched, String> {
+pub async fn browser_agent_watch(
+    app: AppHandle,
+    id: String,
+    spec: WatchSpec,
+    dev_url: Option<String>,
+) -> Result<Watched, String> {
     spec.plan()?;
-    let dev = dev_url.as_deref().and_then(|url| super::normalize_url(url).ok());
+    let dev = dev_url
+        .as_deref()
+        .and_then(|url| super::normalize_url(url).ok());
     tauri::async_runtime::spawn_blocking(move || {
-        let _turn = tabs::turns().enter(&id, super::agent::ACT_TURN_WAIT).ok_or(BUSY)?;
+        let _turn = tabs::turns()
+            .enter(&id, super::agent::ACT_TURN_WAIT)
+            .ok_or(BUSY)?;
         watch_in_turn(&app, &id, &spec, dev.as_ref())
     })
     .await
@@ -1112,14 +1440,21 @@ pub(crate) fn frozen_picture(app: &AppHandle, id: &str) -> Result<String, String
 fn frozen_data(answer: &str) -> Result<String, String> {
     picture_of(answer).ok_or_else(|| "The page gave no picture.".to_string())?;
     let said: Value = serde_json::from_str(answer).map_err(|e| e.to_string())?;
-    said.get("data").and_then(Value::as_str).map(str::to_string).ok_or_else(|| "The page gave no picture.".to_string())
+    said.get("data")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| "The page gave no picture.".to_string())
 }
 
 /// `browser_tab_picture`: [`frozen_picture`] for the tab's own window. Called by `browserTabs.ts`.
 #[tauri::command]
 pub async fn browser_tab_picture(app: AppHandle, id: String) -> Result<String, String> {
-    tabs::valid_id(&id).then_some(()).ok_or_else(|| "A browser tab's id is letters, digits and dashes.".to_string())?;
-    tauri::async_runtime::spawn_blocking(move || frozen_picture(&app, &id)).await.map_err(|e| e.to_string())?
+    tabs::valid_id(&id)
+        .then_some(())
+        .ok_or_else(|| "A browser tab's id is letters, digits and dashes.".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || frozen_picture(&app, &id))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Mouse coordinates normalized to the page's viewport.
@@ -1172,7 +1507,10 @@ fn native_screenshot_pointer(window: &tauri::Window, page: &Webview) -> Option<S
 /// native PNG capture as the tab's frozen view.
 /// Topic: browser screenshots
 #[tauri::command]
-pub async fn browser_tab_capture(window: tauri::Window, id: String) -> Result<UserScreenshot, String> {
+pub async fn browser_tab_capture(
+    window: tauri::Window,
+    id: String,
+) -> Result<UserScreenshot, String> {
     if !tabs::TABS_SUPPORTED {
         return Err(NOT_ON_THIS_SYSTEM.to_string());
     }
@@ -1197,8 +1535,16 @@ pub async fn browser_tab_capture(window: tauri::Window, id: String) -> Result<Us
             .ok()
             .and_then(|answer| read_screenshot_pointer(&answer))
         });
-        let answer = ask(&page, "Page.captureScreenshot", &capture_params(None), deadline)?;
-        Ok(UserScreenshot { data: frozen_data(&answer)?, pointer })
+        let answer = ask(
+            &page,
+            "Page.captureScreenshot",
+            &capture_params(None),
+            deadline,
+        )?;
+        Ok(UserScreenshot {
+            data: frozen_data(&answer)?,
+            pointer,
+        })
     })
     .await
     .map_err(|error| error.to_string())?
@@ -1229,7 +1575,12 @@ pub async fn browser_agent_snapshot(
         target.check(true)?;
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let want = Ask { full, target: target.as_ref(), moment, deadline: Instant::now() + moment.budget() };
+        let want = Ask {
+            full,
+            target: target.as_ref(),
+            moment,
+            deadline: Instant::now() + moment.budget(),
+        };
         take(&app, &id, &views, want)
     })
     .await
@@ -1277,7 +1628,10 @@ mod tests {
         let page = capture_params(Some((1280.0, 3000.0)));
         assert_eq!(page["clip"]["height"], 3000.0);
         assert_eq!(page["captureBeyondViewport"], true);
-        assert_eq!(capture_params(Some((1280.0, 90_000.0)))["clip"]["height"], MAX_FULL_HEIGHT);
+        assert_eq!(
+            capture_params(Some((1280.0, 90_000.0)))["clip"]["height"],
+            MAX_FULL_HEIGHT
+        );
     }
 
     #[test]
@@ -1342,7 +1696,12 @@ mod tests {
     const SAMPLE: &str = "ball.x";
 
     impl Page for FakePage {
-        fn command(&self, method: &'static str, params: &Value, wait: Duration) -> Result<String, String> {
+        fn command(
+            &self,
+            method: &'static str,
+            params: &Value,
+            wait: Duration,
+        ) -> Result<String, String> {
             let mut state = self.0.lock().unwrap();
             state.log.push(method.to_string());
             if state.hangs {
@@ -1367,7 +1726,9 @@ mod tests {
                     state.agent = params["userAgent"].as_str().unwrap().to_string();
                     Ok("{}".into())
                 }
-                "Page.captureScreenshot" if state.pictures_left == Some(0) => Err(NO_ANSWER.to_string()),
+                "Page.captureScreenshot" if state.pictures_left == Some(0) => {
+                    Err(NO_ANSWER.to_string())
+                }
                 "Page.captureScreenshot" => {
                     if let Some(left) = state.pictures_left.as_mut() {
                         *left -= 1;
@@ -1377,14 +1738,22 @@ mod tests {
                     state.log.push(line);
                     let hidden = state.bar_hidden;
                     state.bar_hidden_at_pictures.push(hidden);
-                    if let Some(clip) = params.get("clip").filter(|_| params["captureBeyondViewport"] == true) {
+                    if let Some(clip) = params
+                        .get("clip")
+                        .filter(|_| params["captureBeyondViewport"] == true)
+                    {
                         let side = |name: &str| clip[name].as_f64().unwrap() as u32;
                         state.clips.push(clip.clone());
-                        let data = base64::engine::general_purpose::STANDARD.encode(png(side("width"), side("height")));
+                        let data = base64::engine::general_purpose::STANDARD
+                            .encode(png(side("width"), side("height")));
                         return Ok(json!({ "data": data }).to_string());
                     }
                     let density = state.density.max(1);
-                    let bytes = if state.crops { real_png(width * density, height * density) } else { png(width, height) };
+                    let bytes = if state.crops {
+                        real_png(width * density, height * density)
+                    } else {
+                        png(width, height)
+                    };
                     let data = base64::engine::general_purpose::STANDARD.encode(bytes);
                     Ok(json!({ "data": data }).to_string())
                 }
@@ -1393,13 +1762,25 @@ mod tests {
                     state.samples += 1;
                     Ok(json!({ "result": { "value": value } }).to_string())
                 }
-                "Runtime.evaluate" if params["expression"].as_str().is_some_and(|text| text.contains("d.chrome(")) => {
-                    state.bar_hidden = params["expression"].as_str().is_some_and(|text| text.contains("d.chrome(false)"));
+                "Runtime.evaluate"
+                    if params["expression"]
+                        .as_str()
+                        .is_some_and(|text| text.contains("d.chrome(")) =>
+                {
+                    state.bar_hidden = params["expression"]
+                        .as_str()
+                        .is_some_and(|text| text.contains("d.chrome(false)"));
                     Ok(json!({ "result": { "value": "ok" } }).to_string())
                 }
-                "Runtime.evaluate" if params["expression"].as_str().is_some_and(|text| text.contains("d.region(")) => {
+                "Runtime.evaluate"
+                    if params["expression"]
+                        .as_str()
+                        .is_some_and(|text| text.contains("d.region(")) =>
+                {
                     match state.region.clone() {
-                        Some(said) => Ok(json!({ "result": { "type": "string", "value": said } }).to_string()),
+                        Some(said) => Ok(
+                            json!({ "result": { "type": "string", "value": said } }).to_string()
+                        ),
                         None => Ok(json!({ "result": {} }).to_string()),
                     }
                 }
@@ -1453,13 +1834,18 @@ mod tests {
         let mut encoder = png::Encoder::new(&mut out, width, height);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
-        encoder.write_header().unwrap().write_image_data(&pixels).unwrap();
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&pixels)
+            .unwrap();
         out
     }
 
     /// A folder of its own for one test's pictures.
     fn folder(test: &str) -> PathBuf {
-        let folder = std::env::temp_dir().join(format!("watchman-snapshot-{}-{test}", std::process::id()));
+        let folder =
+            std::env::temp_dir().join(format!("watchman-snapshot-{}-{test}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         folder
     }
@@ -1469,7 +1855,13 @@ mod tests {
     }
 
     fn request(views: &[DeviceView], moment: Moment, wait: Duration) -> Request<'_> {
-        Request { views, full: false, target: None, moment, deadline: soon(wait) }
+        Request {
+            views,
+            full: false,
+            target: None,
+            moment,
+            deadline: soon(wait),
+        }
     }
 
     /// Finding 3: parallel snapshots of one tab. Fails without the tab's turn:
@@ -1493,12 +1885,20 @@ mod tests {
                     let (page, turns, saved) = (page.clone(), &turns, saved.clone());
                     scope.spawn(move || {
                         let find = || Some(page.clone());
-                        snapshot_tab(turns, "tab", find, &saved, request(views, Moment::Now, Duration::from_secs(20)))
-                            .unwrap()
+                        snapshot_tab(
+                            turns,
+                            "tab",
+                            find,
+                            &saved,
+                            request(views, Moment::Now, Duration::from_secs(20)),
+                        )
+                        .unwrap()
                     })
                 })
                 .collect();
-            runs.into_iter().flat_map(|run| run.join().unwrap()).collect()
+            runs.into_iter()
+                .flat_map(|run| run.join().unwrap())
+                .collect()
         });
         assert_eq!(shots.len(), asks.len());
         for shot in shots {
@@ -1515,7 +1915,11 @@ mod tests {
             assert_eq!(png_size(&file), Some(expected), "{}", shot.view);
         }
         let state = page.0.lock().unwrap();
-        assert_eq!((state.size, state.agent.as_str()), (None, ""), "the page is put back");
+        assert_eq!(
+            (state.size, state.agent.as_str()),
+            (None, ""),
+            "the page is put back"
+        );
         drop(state);
         let _ = std::fs::remove_dir_all(saved);
     }
@@ -1526,7 +1930,12 @@ mod tests {
     #[test]
     fn a_desktop_picture_is_drawn_as_a_desktop_and_the_agent_is_put_back() {
         for agent in [DESKTOP_AGENT, capture_agent(DeviceView::Desktop)] {
-            assert!(!["iPhone", "iPad", "Mobile"].iter().any(|word| agent.contains(word)), "{agent}");
+            assert!(
+                !["iPhone", "iPad", "Mobile"]
+                    .iter()
+                    .any(|word| agent.contains(word)),
+                "{agent}"
+            );
         }
         assert!(capture_agent(DeviceView::Phone).contains("iPhone"));
         let page = FakePage::default();
@@ -1552,7 +1961,11 @@ mod tests {
     /// still apply it later, which left the owner's page at device size.
     #[test]
     fn the_page_is_put_back_whatever_failed() {
-        for failing in ["Emulation.setDeviceMetricsOverride", "Emulation.setUserAgentOverride", "Page.captureScreenshot"] {
+        for failing in [
+            "Emulation.setDeviceMetricsOverride",
+            "Emulation.setUserAgentOverride",
+            "Page.captureScreenshot",
+        ] {
             let page = FakePage::default();
             page.0.lock().unwrap().fails.push(failing);
             let saved = folder("restore");
@@ -1570,11 +1983,19 @@ mod tests {
                 let failed = state.log.iter().position(|line| line == failing).unwrap();
                 state.log[failed + 1..].iter().any(|line| line == method)
             };
-            assert!(sent_after("Emulation.clearDeviceMetricsOverride"), "{failing}: {:?}", state.log);
-            assert!(state.log.ends_with(&[
-                "Emulation.setUserAgentOverride".to_string(),
-                "Emulation.clearDeviceMetricsOverride".to_string(),
-            ]), "{failing}: {:?}", state.log);
+            assert!(
+                sent_after("Emulation.clearDeviceMetricsOverride"),
+                "{failing}: {:?}",
+                state.log
+            );
+            assert!(
+                state.log.ends_with(&[
+                    "Emulation.setUserAgentOverride".to_string(),
+                    "Emulation.clearDeviceMetricsOverride".to_string(),
+                ]),
+                "{failing}: {:?}",
+                state.log
+            );
             assert_eq!(state.size, None, "{failing}");
             drop(state);
             let _ = std::fs::remove_dir_all(saved);
@@ -1596,11 +2017,31 @@ mod tests {
         ]);
         let saved = folder("click");
         let find = || Some(page.clone());
-        let shots = snapshot_tab(&TabTurns::new(), "tab", find, &saved, request(&[], Moment::Acted, Duration::from_secs(5)));
+        let shots = snapshot_tab(
+            &TabTurns::new(),
+            "tab",
+            find,
+            &saved,
+            request(&[], Moment::Acted, Duration::from_secs(5)),
+        );
         assert_eq!(shots.unwrap().len(), 1);
         let state = page.0.lock().unwrap();
-        assert!(state.log.iter().any(|line| line.starts_with("drawn on new")), "{:?}", state.log);
-        assert!(!state.log.iter().any(|line| line.starts_with("drawn on old")), "{:?}", state.log);
+        assert!(
+            state
+                .log
+                .iter()
+                .any(|line| line.starts_with("drawn on new")),
+            "{:?}",
+            state.log
+        );
+        assert!(
+            !state
+                .log
+                .iter()
+                .any(|line| line.starts_with("drawn on old")),
+            "{:?}",
+            state.log
+        );
         drop(state);
         let _ = std::fs::remove_dir_all(saved);
     }
@@ -1609,9 +2050,18 @@ mod tests {
     /// counts as settled, or is waited for without end.
     #[test]
     fn a_click_is_given_a_short_settle_and_a_bounded_wait_for_a_navigation() {
-        let stamp = |ready, leaving| PageStamp { href: "a".into(), origin: 1.0, ready, leaving };
+        let stamp = |ready, leaving| PageStamp {
+            href: "a".into(),
+            origin: 1.0,
+            ready,
+            leaving,
+        };
         let long = ACTION_SETTLE * 2;
-        assert!(!action_is_settled(Some(&stamp(true, false)), Duration::ZERO, Duration::ZERO));
+        assert!(!action_is_settled(
+            Some(&stamp(true, false)),
+            Duration::ZERO,
+            Duration::ZERO
+        ));
         assert!(action_is_settled(Some(&stamp(true, false)), long, long));
         assert!(!action_is_settled(Some(&stamp(true, true)), long, long));
         assert!(!action_is_settled(Some(&stamp(false, false)), long, long));
@@ -1620,14 +2070,27 @@ mod tests {
             assert!(action_is_settled(now.as_ref(), long, NAVIGATION_WAIT));
         }
         // An address that just changed (a client-side route) gets to draw.
-        assert!(!action_is_settled(Some(&stamp(true, false)), Duration::ZERO, long));
+        assert!(!action_is_settled(
+            Some(&stamp(true, false)),
+            Duration::ZERO,
+            long
+        ));
     }
 
     #[test]
     fn reads_a_pages_stamp() {
-        let page = json!({ "href": "http://a/", "origin": 2.5, "state": "complete", "leaving": true });
+        let page =
+            json!({ "href": "http://a/", "origin": 2.5, "state": "complete", "leaving": true });
         let stamp = page_stamp(&json!({ "result": { "value": page } }).to_string()).unwrap();
-        assert_eq!(stamp, PageStamp { href: "http://a/".into(), origin: 2.5, ready: true, leaving: true });
+        assert_eq!(
+            stamp,
+            PageStamp {
+                href: "http://a/".into(),
+                origin: 2.5,
+                ready: true,
+                leaving: true
+            }
+        );
         assert!(page_stamp(&json!({ "result": { "type": "object" } }).to_string()).is_none());
         assert!(page_stamp("not json").is_none());
     }
@@ -1639,7 +2102,13 @@ mod tests {
         page.0.lock().unwrap().blank_for = 3;
         let saved = folder("opened");
         let find = || Some(page.clone());
-        let shots = snapshot_tab(&TabTurns::new(), "tab", find, &saved, request(&[], Moment::Opened, Duration::from_secs(5)));
+        let shots = snapshot_tab(
+            &TabTurns::new(),
+            "tab",
+            find,
+            &saved,
+            request(&[], Moment::Opened, Duration::from_secs(5)),
+        );
         assert_eq!(shots.unwrap().len(), 1);
         assert_eq!(page.0.lock().unwrap().blank_for, 0);
         let _ = std::fs::remove_dir_all(saved);
@@ -1668,9 +2137,19 @@ mod tests {
         page.0.lock().unwrap().hangs = true;
         let find = || Some(page.clone());
         let asked = Instant::now();
-        let shots = snapshot_tab(&TabTurns::new(), "tab", find, &folder("hung"), request(&[], Moment::Now, Duration::from_millis(300)));
+        let shots = snapshot_tab(
+            &TabTurns::new(),
+            "tab",
+            find,
+            &folder("hung"),
+            request(&[], Moment::Now, Duration::from_millis(300)),
+        );
         assert_eq!(shots.err().as_deref(), Some(NO_ANSWER));
-        assert!(asked.elapsed() < Duration::from_secs(3), "{:?}", asked.elapsed());
+        assert!(
+            asked.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            asked.elapsed()
+        );
     }
 
     /// Finding 3: a queued picture gives up inside its budget, not after it.
@@ -1680,7 +2159,13 @@ mod tests {
         let _held = turns.enter("tab", Duration::ZERO).unwrap();
         let page = FakePage::default();
         let find = || Some(page.clone());
-        let shots = snapshot_tab(&turns, "tab", find, &folder("queued"), request(&[], Moment::Now, Duration::from_millis(100)));
+        let shots = snapshot_tab(
+            &turns,
+            "tab",
+            find,
+            &folder("queued"),
+            request(&[], Moment::Now, Duration::from_millis(100)),
+        );
         assert_eq!(shots.err().as_deref(), Some(BUSY));
     }
 
@@ -1692,7 +2177,8 @@ mod tests {
 
     #[test]
     fn a_page_is_ready_only_when_it_says_it_has_loaded() {
-        let answer = |state: &str| json!({ "result": { "type": "string", "value": state } }).to_string();
+        let answer =
+            |state: &str| json!({ "result": { "type": "string", "value": state } }).to_string();
         assert!(page_is_ready(&answer("complete")));
         assert!(!page_is_ready(&answer("loading")));
         assert!(!page_is_ready(&answer("interactive")));
@@ -1701,18 +2187,44 @@ mod tests {
 
     #[test]
     fn a_views_file_has_a_fixed_name() {
-        for view in [DeviceView::Phone, DeviceView::Ipad, DeviceView::IpadLandscape, DeviceView::Desktop] {
-            assert!(view_name(view).chars().all(|c| c.is_ascii_lowercase() || c == '-'));
+        for view in [
+            DeviceView::Phone,
+            DeviceView::Ipad,
+            DeviceView::IpadLandscape,
+            DeviceView::Desktop,
+        ] {
+            assert!(view_name(view)
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c == '-'));
         }
     }
 
     // macOS: no `Emulation.*`, so a picture is of the page as its tab shows it.
 
-    fn drawn_as_shown(test: &str, page: &FakePage, shown: DeviceView, views: &[DeviceView], full: bool) -> Result<Vec<Shot>, String> {
+    fn drawn_as_shown(
+        test: &str,
+        page: &FakePage,
+        shown: DeviceView,
+        views: &[DeviceView],
+        full: bool,
+    ) -> Result<Vec<Shot>, String> {
         let saved = folder(test);
         let find = || Some(page.clone());
-        let request = Request { views, full, target: None, moment: Moment::Now, deadline: soon(Duration::from_secs(5)) };
-        let shots = snapshot_tab_as_shown(&TabTurns::new(), "tab", find, || Some(shown), &saved, request);
+        let request = Request {
+            views,
+            full,
+            target: None,
+            moment: Moment::Now,
+            deadline: soon(Duration::from_secs(5)),
+        };
+        let shots = snapshot_tab_as_shown(
+            &TabTurns::new(),
+            "tab",
+            find,
+            || Some(shown),
+            &saved,
+            request,
+        );
         let _ = std::fs::remove_dir_all(saved);
         shots
     }
@@ -1723,10 +2235,19 @@ mod tests {
     fn a_view_the_tab_is_not_in_and_a_whole_page_are_refused_in_words() {
         let phone = DeviceView::Phone;
         assert_eq!(views_to_draw(&[], false, phone), Ok(vec![]));
-        assert_eq!(views_to_draw(&[phone, phone], false, phone), Ok(vec![phone]));
-        assert_eq!(views_to_draw(&[], true, phone), Err(NO_FULL_PAGE.to_string()));
+        assert_eq!(
+            views_to_draw(&[phone, phone], false, phone),
+            Ok(vec![phone])
+        );
+        assert_eq!(
+            views_to_draw(&[], true, phone),
+            Err(NO_FULL_PAGE.to_string())
+        );
         let refused = views_to_draw(&[phone, DeviceView::Ipad], false, phone).unwrap_err();
-        assert!(refused.contains("phone view") && refused.contains("as ipad"), "{refused}");
+        assert!(
+            refused.contains("phone view") && refused.contains("as ipad"),
+            "{refused}"
+        );
     }
 
     /// FAILS if a macOS picture sends an `Emulation.*` command (the web view has
@@ -1734,36 +2255,78 @@ mod tests {
     #[test]
     fn a_picture_of_the_tabs_own_view_sends_no_emulation_and_keeps_the_file_name() {
         let page = FakePage::default();
-        let shots = drawn_as_shown("shown", &page, DeviceView::Phone, &[DeviceView::Phone], false).unwrap();
+        let shots = drawn_as_shown(
+            "shown",
+            &page,
+            DeviceView::Phone,
+            &[DeviceView::Phone],
+            false,
+        )
+        .unwrap();
         assert_eq!(shots.len(), 1);
         assert_eq!(shots[0].view, "phone");
         assert!(shots[0].path.ends_with("phone.png"), "{}", shots[0].path);
         let log = page.0.lock().unwrap().log.clone();
-        assert!(!log.iter().any(|line| line.starts_with("Emulation.")), "{log:?}");
-        assert!(log.contains(&"Page.captureScreenshot".to_string()), "{log:?}");
+        assert!(
+            !log.iter().any(|line| line.starts_with("Emulation.")),
+            "{log:?}"
+        );
+        assert!(
+            log.contains(&"Page.captureScreenshot".to_string()),
+            "{log:?}"
+        );
 
         let none = FakePage::default();
         let current = drawn_as_shown("current", &none, DeviceView::Desktop, &[], false).unwrap();
-        assert_eq!((current[0].view.as_str(), current[0].path.ends_with("current.png")), ("current", true));
+        assert_eq!(
+            (
+                current[0].view.as_str(),
+                current[0].path.ends_with("current.png")
+            ),
+            ("current", true)
+        );
     }
 
     /// FAILS if a refused request still waits for the page or draws it.
     #[test]
     fn a_refused_request_draws_nothing() {
         let page = FakePage::default();
-        let refused = drawn_as_shown("refused", &page, DeviceView::Desktop, &[DeviceView::Phone], false);
+        let refused = drawn_as_shown(
+            "refused",
+            &page,
+            DeviceView::Desktop,
+            &[DeviceView::Phone],
+            false,
+        );
         assert!(refused.unwrap_err().contains("desktop view"));
         let whole = drawn_as_shown("full", &page, DeviceView::Desktop, &[], true);
         assert_eq!(whole.err().as_deref(), Some(NO_FULL_PAGE));
-        assert!(page.0.lock().unwrap().log.is_empty(), "{:?}", page.0.lock().unwrap().log);
+        assert!(
+            page.0.lock().unwrap().log.is_empty(),
+            "{:?}",
+            page.0.lock().unwrap().log
+        );
     }
 
     #[test]
     fn a_tab_with_no_page_or_view_gives_no_picture() {
         let saved = folder("nopage");
         let none = || None::<FakePage>;
-        let request = Request { views: &[], full: false, target: None, moment: Moment::Now, deadline: soon(Duration::from_secs(1)) };
-        let shots = snapshot_tab_as_shown(&TabTurns::new(), "tab", none, || Some(DeviceView::Desktop), &saved, request);
+        let request = Request {
+            views: &[],
+            full: false,
+            target: None,
+            moment: Moment::Now,
+            deadline: soon(Duration::from_secs(1)),
+        };
+        let shots = snapshot_tab_as_shown(
+            &TabTurns::new(),
+            "tab",
+            none,
+            || Some(DeviceView::Desktop),
+            &saved,
+            request,
+        );
         assert_eq!(shots.err().as_deref(), Some(NO_PAGE));
     }
 
@@ -1771,13 +2334,30 @@ mod tests {
     /// waits and the picture are written for.
     #[test]
     fn the_web_views_answers_read_as_devtools_answers() {
-        assert_eq!(stringified("document.readyState"), "JSON.stringify(document.readyState)");
-        assert!(page_is_ready(&evaluate_answer(Some("\"complete\"")).unwrap()));
-        assert!(!page_is_ready(&evaluate_answer(Some("\"loading\"")).unwrap()));
+        assert_eq!(
+            stringified("document.readyState"),
+            "JSON.stringify(document.readyState)"
+        );
+        assert!(page_is_ready(
+            &evaluate_answer(Some("\"complete\"")).unwrap()
+        ));
+        assert!(!page_is_ready(
+            &evaluate_answer(Some("\"loading\"")).unwrap()
+        ));
         assert!(!page_is_ready(&evaluate_answer(None).unwrap()));
-        let stamp = json!({ "href": "http://a/", "origin": 2.5, "state": "complete", "leaving": false }).to_string();
+        let stamp =
+            json!({ "href": "http://a/", "origin": 2.5, "state": "complete", "leaving": false })
+                .to_string();
         let read = page_stamp(&evaluate_answer(Some(&stamp)).unwrap()).unwrap();
-        assert_eq!(read, PageStamp { href: "http://a/".into(), origin: 2.5, ready: true, leaving: false });
+        assert_eq!(
+            read,
+            PageStamp {
+                href: "http://a/".into(),
+                origin: 2.5,
+                ready: true,
+                leaving: false
+            }
+        );
         assert!(evaluate_answer(Some("not json")).is_err());
 
         let bytes = png(390, 844);
@@ -1792,8 +2372,16 @@ mod tests {
         let bytes = png(390, 844);
         let answer = screenshot_answer(&bytes);
         let data = frozen_data(&answer).unwrap();
-        assert_eq!(base64::engine::general_purpose::STANDARD.decode(&data).unwrap(), bytes);
-        assert!(frozen_data(&screenshot_answer(b"<html>")).is_err(), "a page that drew something else gives no picture");
+        assert_eq!(
+            base64::engine::general_purpose::STANDARD
+                .decode(&data)
+                .unwrap(),
+            bytes
+        );
+        assert!(
+            frozen_data(&screenshot_answer(b"<html>")).is_err(),
+            "a page that drew something else gives no picture"
+        );
         assert!(frozen_data("not json").is_err());
         assert!(frozen_data("{}").is_err());
     }
@@ -1801,19 +2389,36 @@ mod tests {
     // One element or region.
 
     fn clip(x: f64, y: f64, width: f64, height: f64) -> Clip {
-        Clip { x, y, width, height }
+        Clip {
+            x,
+            y,
+            width,
+            height,
+        }
     }
 
     /// FAILS if the margin is not added, the box leaves the page, or a box with
     /// nothing inside the page (or a made-up number) is drawn.
     #[test]
     fn the_clip_is_the_box_and_a_margin_kept_inside_the_page() {
-        assert_eq!(padded(clip(100.0, 200.0, 50.0, 30.0), 8.0, (1000.0, 3000.0)), Some(clip(92.0, 192.0, 66.0, 46.0)));
+        assert_eq!(
+            padded(clip(100.0, 200.0, 50.0, 30.0), 8.0, (1000.0, 3000.0)),
+            Some(clip(92.0, 192.0, 66.0, 46.0))
+        );
         // At the page's edge the margin stops there.
-        assert_eq!(padded(clip(2.0, 3.0, 50.0, 30.0), 8.0, (1000.0, 3000.0)), Some(clip(0.0, 0.0, 60.0, 41.0)));
-        assert_eq!(padded(clip(990.0, 0.0, 50.0, 30.0), 8.0, (1000.0, 3000.0)), Some(clip(982.0, 0.0, 18.0, 38.0)));
+        assert_eq!(
+            padded(clip(2.0, 3.0, 50.0, 30.0), 8.0, (1000.0, 3000.0)),
+            Some(clip(0.0, 0.0, 60.0, 41.0))
+        );
+        assert_eq!(
+            padded(clip(990.0, 0.0, 50.0, 30.0), 8.0, (1000.0, 3000.0)),
+            Some(clip(982.0, 0.0, 18.0, 38.0))
+        );
         // A page that did not say how big it is bounds nothing.
-        assert_eq!(padded(clip(10.0, 10.0, 20.0, 20.0), 0.0, (0.0, 0.0)), Some(clip(10.0, 10.0, 20.0, 20.0)));
+        assert_eq!(
+            padded(clip(10.0, 10.0, 20.0, 20.0), 0.0, (0.0, 0.0)),
+            Some(clip(10.0, 10.0, 20.0, 20.0))
+        );
         for nothing in [
             clip(2000.0, 0.0, 50.0, 30.0),
             clip(0.0, 5000.0, 50.0, 30.0),
@@ -1826,24 +2431,53 @@ mod tests {
         }
         let huge = padded(clip(0.0, 0.0, 9000.0, 40_000.0), 0.0, (9000.0, 40_000.0)).unwrap();
         assert_eq!((huge.width, huge.height), (MAX_PART.0, MAX_PART.1));
-        assert_eq!(capture_clip_params(clip(1.0, 2.0, 3.0, 4.0))["clip"]["height"], 4.0);
-        assert_eq!(capture_clip_params(clip(1.0, 2.0, 3.0, 4.0))["captureBeyondViewport"], true);
+        assert_eq!(
+            capture_clip_params(clip(1.0, 2.0, 3.0, 4.0))["clip"]["height"],
+            4.0
+        );
+        assert_eq!(
+            capture_clip_params(clip(1.0, 2.0, 3.0, 4.0))["captureBeyondViewport"],
+            true
+        );
     }
 
     fn by_selector(selector: &str) -> Target {
-        Target { selector: Some(selector.to_string()), ..Target::default() }
+        Target {
+            selector: Some(selector.to_string()),
+            ..Target::default()
+        }
     }
 
     #[test]
     fn the_page_is_asked_where_the_target_is_with_its_values_as_literals() {
         let script = region_script(&by_selector("#a\"),alert(1),(\""));
-        assert!(script.contains(r##"d.region(null,"#a\"),alert(1),(\"",null,null,false)"##), "{script}");
-        let by_text = Target { text: Some("Save".into()), ..Target::default() };
-        assert!(region_script(&by_text).contains(r#"d.region(null,null,{"text":"Save"},null,false)"#));
-        let rect = Target { rect: Some(super::super::Rect { x: 1.0, y: 2.0, width: 30.0, height: 40.0 }), ..Target::default() };
-        assert!(region_script(&rect).contains(r#"null,null,null,{"x":1,"y":2,"width":30,"height":40},false)"#));
+        assert!(
+            script.contains(r##"d.region(null,"#a\"),alert(1),(\"",null,null,false)"##),
+            "{script}"
+        );
+        let by_text = Target {
+            text: Some("Save".into()),
+            ..Target::default()
+        };
+        assert!(
+            region_script(&by_text).contains(r#"d.region(null,null,{"text":"Save"},null,false)"#)
+        );
+        let rect = Target {
+            rect: Some(super::super::Rect {
+                x: 1.0,
+                y: 2.0,
+                width: 30.0,
+                height: 40.0,
+            }),
+            ..Target::default()
+        };
+        assert!(region_script(&rect)
+            .contains(r#"null,null,null,{"x":1,"y":2,"width":30,"height":40},false)"#));
         // The owner's own pick: drawn where it is, the page not moved.
-        let kept = Target { keep_scroll: true, ..by_selector("#card") };
+        let kept = Target {
+            keep_scroll: true,
+            ..by_selector("#card")
+        };
         assert!(region_script(&kept).contains(r##"d.region(null,"#card",null,null,true)"##));
     }
 
@@ -1862,13 +2496,20 @@ mod tests {
         let got = read_region(&said(region)).unwrap();
         assert_eq!(got.page, clip(40.0, 400.0, 200.0, 120.0));
         assert_eq!(got.viewport.width, 390.0);
-        assert!(read_region(&said(json!({ "error": "No such element; nothing matches that selector." }))).unwrap_err().contains("No such element"));
+        assert!(read_region(&said(
+            json!({ "error": "No such element; nothing matches that selector." })
+        ))
+        .unwrap_err()
+        .contains("No such element"));
         let several = json!({ "ambiguous": { "count": 2, "candidates": [
             { "ref": 4, "tag": "button", "text": "Delete", "rect": { "x": 1, "y": 2, "width": 3, "height": 4 } },
             { "ref": 5, "tag": "button", "text": "Delete", "rect": { "x": 1, "y": 9, "width": 3, "height": 4 } },
         ] } });
         let refused = read_region(&said(several)).unwrap_err();
-        assert!(refused.starts_with("ambiguous:") && refused.contains("\"ref\":5"), "{refused}");
+        assert!(
+            refused.starts_with("ambiguous:") && refused.contains("\"ref\":5"),
+            "{refused}"
+        );
         assert!(read_region("{}").is_err());
         assert!(read_region(&said(json!({ "view": 1 }))).is_err());
     }
@@ -1877,15 +2518,23 @@ mod tests {
     #[test]
     fn a_crop_keeps_exactly_the_pixels_asked_for() {
         let cropped = crop_png(&real_png(8, 6), 2, 1, 3, 2).unwrap();
-        let mut reader = png::Decoder::new(std::io::Cursor::new(&cropped)).read_info().unwrap();
+        let mut reader = png::Decoder::new(std::io::Cursor::new(&cropped))
+            .read_info()
+            .unwrap();
         let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
         let frame = reader.next_frame(&mut pixels).unwrap();
         assert_eq!((frame.width, frame.height), (3, 2));
         assert_eq!(&pixels[0..4], &[2, 1, 0, 255]);
         assert_eq!(&pixels[8..12], &[4, 1, 0, 255]);
         assert_eq!(&pixels[12..16], &[2, 2, 0, 255]);
-        assert!(crop_png(&real_png(8, 6), 6, 1, 3, 2).is_err(), "past the right edge");
-        assert!(crop_png(&real_png(8, 6), 0, 5, 1, 2).is_err(), "past the bottom");
+        assert!(
+            crop_png(&real_png(8, 6), 6, 1, 3, 2).is_err(),
+            "past the right edge"
+        );
+        assert!(
+            crop_png(&real_png(8, 6), 0, 5, 1, 2).is_err(),
+            "past the bottom"
+        );
         assert!(crop_png(&real_png(8, 6), 0, 0, 0, 2).is_err());
         assert!(crop_png(b"not a picture", 0, 0, 1, 1).is_err());
     }
@@ -1897,8 +2546,14 @@ mod tests {
         assert_eq!(pixels_of(part, (390, 844), 390.0), Some((10, 20, 30, 40)));
         assert_eq!(pixels_of(part, (780, 1688), 390.0), Some((20, 40, 60, 80)));
         // Cut at the picture's end, never past it.
-        assert_eq!(pixels_of(clip(380.0, 830.0, 30.0, 40.0), (390, 844), 390.0), Some((380, 830, 10, 14)));
-        assert_eq!(pixels_of(clip(500.0, 0.0, 10.0, 10.0), (390, 844), 390.0), None);
+        assert_eq!(
+            pixels_of(clip(380.0, 830.0, 30.0, 40.0), (390, 844), 390.0),
+            Some((380, 830, 10, 14))
+        );
+        assert_eq!(
+            pixels_of(clip(500.0, 0.0, 10.0, 10.0), (390, 844), 390.0),
+            None
+        );
         assert_eq!(pixels_of(part, (390, 844), 0.0), None);
     }
 
@@ -1916,7 +2571,10 @@ mod tests {
     #[test]
     fn a_picture_of_one_element_is_a_clip_of_the_page_in_each_view() {
         let page = FakePage::default();
-        page.0.lock().unwrap().region = Some(part_region(clip(40.0, 300.0, 200.0, 120.0), clip(40.0, 400.0, 200.0, 120.0)));
+        page.0.lock().unwrap().region = Some(part_region(
+            clip(40.0, 300.0, 200.0, 120.0),
+            clip(40.0, 400.0, 200.0, 120.0),
+        ));
         let target = by_selector("#card");
         let saved = folder("part");
         let find = || Some(page.clone());
@@ -1928,16 +2586,37 @@ mod tests {
             deadline: soon(Duration::from_secs(10)),
         };
         let shots = snapshot_tab(&TabTurns::new(), "tab", find, &saved, request).unwrap();
-        assert_eq!(shots.iter().map(|shot| shot.view.as_str()).collect::<Vec<_>>(), ["phone", "desktop"]);
+        assert_eq!(
+            shots
+                .iter()
+                .map(|shot| shot.view.as_str())
+                .collect::<Vec<_>>(),
+            ["phone", "desktop"]
+        );
         for shot in &shots {
-            assert!(shot.path.ends_with(&format!("{}-part.png", shot.view)), "{}", shot.path);
-            assert_eq!((shot.width, shot.height), (216, 136), "40 and 200 plus a margin each side");
+            assert!(
+                shot.path.ends_with(&format!("{}-part.png", shot.view)),
+                "{}",
+                shot.path
+            );
+            assert_eq!(
+                (shot.width, shot.height),
+                (216, 136),
+                "40 and 200 plus a margin each side"
+            );
             assert_eq!(shot.note, None);
         }
         let state = page.0.lock().unwrap();
         assert_eq!(state.clips.len(), 2);
-        assert_eq!((state.clips[0]["x"].as_f64(), state.clips[0]["y"].as_f64()), (Some(32.0), Some(392.0)));
-        assert_eq!((state.size, state.agent.as_str()), (None, ""), "the page is put back");
+        assert_eq!(
+            (state.clips[0]["x"].as_f64(), state.clips[0]["y"].as_f64()),
+            (Some(32.0), Some(392.0))
+        );
+        assert_eq!(
+            (state.size, state.agent.as_str()),
+            (None, ""),
+            "the page is put back"
+        );
         drop(state);
         let _ = std::fs::remove_dir_all(saved);
     }
@@ -1947,7 +2626,10 @@ mod tests {
     fn a_part_is_saved_beside_the_pages_own_picture() {
         assert_eq!(file_name("phone", Capture::Viewport), "phone.png");
         assert_eq!(file_name("phone", Capture::Whole), "phone.png");
-        assert_eq!(file_name("current", Capture::Part(&Target::default())), "current-part.png");
+        assert_eq!(
+            file_name("current", Capture::Part(&Target::default())),
+            "current-part.png"
+        );
         assert!(matches!(capture_of(true, None), Capture::Whole));
         assert!(matches!(capture_of(false, None), Capture::Viewport));
         let target = by_selector("a");
@@ -1969,10 +2651,21 @@ mod tests {
             let target = by_selector("#x");
             let saved = folder("unclear");
             let find = || Some(page.clone());
-            let request = Request { views: &[], full: false, target: Some(&target), moment: Moment::Now, deadline: soon(Duration::from_secs(5)) };
+            let request = Request {
+                views: &[],
+                full: false,
+                target: Some(&target),
+                moment: Moment::Now,
+                deadline: soon(Duration::from_secs(5)),
+            };
             let error = snapshot_tab(&TabTurns::new(), "tab", find, &saved, request).unwrap_err();
             assert!(error.starts_with(expected), "{error}");
-            assert!(!page.0.lock().unwrap().log.contains(&"Page.captureScreenshot".to_string()));
+            assert!(!page
+                .0
+                .lock()
+                .unwrap()
+                .log
+                .contains(&"Page.captureScreenshot".to_string()));
             let _ = std::fs::remove_dir_all(saved);
         }
     }
@@ -1984,19 +2677,45 @@ mod tests {
         let page = FakePage::default();
         let saved = folder("bar");
         let find = || Some(page.clone());
-        snapshot_tab(&TabTurns::new(), "tab", find, &saved, request(&[], Moment::Now, Duration::from_secs(5))).unwrap();
+        snapshot_tab(
+            &TabTurns::new(),
+            "tab",
+            find,
+            &saved,
+            request(&[], Moment::Now, Duration::from_secs(5)),
+        )
+        .unwrap();
         {
             let state = page.0.lock().unwrap();
-            assert_eq!(state.bar_hidden_at_pictures, [true], "the bar was in the picture");
+            assert_eq!(
+                state.bar_hidden_at_pictures,
+                [true],
+                "the bar was in the picture"
+            );
             assert!(!state.bar_hidden, "the bar was left hidden");
         }
         let _ = std::fs::remove_dir_all(&saved);
 
         let failing = FakePage::default();
-        failing.0.lock().unwrap().fails.push("Page.captureScreenshot");
+        failing
+            .0
+            .lock()
+            .unwrap()
+            .fails
+            .push("Page.captureScreenshot");
         let find = || Some(failing.clone());
-        assert!(snapshot_tab(&TabTurns::new(), "tab", find, &saved, request(&[], Moment::Now, Duration::from_secs(5))).is_err());
-        assert!(!failing.0.lock().unwrap().bar_hidden, "the bar was left hidden after a failed picture");
+        assert!(snapshot_tab(
+            &TabTurns::new(),
+            "tab",
+            find,
+            &saved,
+            request(&[], Moment::Now, Duration::from_secs(5))
+        )
+        .is_err());
+        assert!(
+            !failing.0.lock().unwrap().bar_hidden,
+            "the bar was left hidden after a failed picture"
+        );
         let _ = std::fs::remove_dir_all(saved);
     }
 
@@ -2018,20 +2737,58 @@ mod tests {
         let page = watched_page();
         let saved = folder("watch");
         let asked = Instant::now();
-        let watched = watch_page(&page, 4, Duration::from_millis(60), Some(SAMPLE), &saved, soon(Duration::from_secs(10))).unwrap();
-        assert!(asked.elapsed() >= Duration::from_millis(180), "the pictures were not spread over time");
+        let watched = watch_page(
+            &page,
+            4,
+            Duration::from_millis(60),
+            Some(SAMPLE),
+            &saved,
+            soon(Duration::from_secs(10)),
+        )
+        .unwrap();
+        assert!(
+            asked.elapsed() >= Duration::from_millis(180),
+            "the pictures were not spread over time"
+        );
         assert_eq!(watched.frames.len(), 4);
-        assert_eq!(watched.frames.iter().map(|frame| frame.value.as_deref()).collect::<Vec<_>>(), [Some("0"), Some("1"), Some("2"), Some("3")]);
-        assert_eq!(watched.frames.iter().map(|frame| frame.index).collect::<Vec<_>>(), [0, 1, 2, 3]);
+        assert_eq!(
+            watched
+                .frames
+                .iter()
+                .map(|frame| frame.value.as_deref())
+                .collect::<Vec<_>>(),
+            [Some("0"), Some("1"), Some("2"), Some("3")]
+        );
+        assert_eq!(
+            watched
+                .frames
+                .iter()
+                .map(|frame| frame.index)
+                .collect::<Vec<_>>(),
+            [0, 1, 2, 3]
+        );
         for pair in watched.frames.windows(2) {
-            assert!(pair[1].at_ms >= pair[0].at_ms + 30, "{} then {}", pair[0].at_ms, pair[1].at_ms);
+            assert!(
+                pair[1].at_ms >= pair[0].at_ms + 30,
+                "{} then {}",
+                pair[0].at_ms,
+                pair[1].at_ms
+            );
         }
-        assert!(watched.frames.iter().all(|frame| Path::new(&frame.path).exists() && (frame.width, frame.height) == (64, 48)));
+        assert!(watched.frames.iter().all(
+            |frame| Path::new(&frame.path).exists() && (frame.width, frame.height) == (64, 48)
+        ));
         let sheet = watched.sheet.expect("a sheet of them side by side");
-        assert_eq!(png_size(&std::fs::read(&sheet).unwrap()), Some((3 * 64 + 2 * 4, 2 * 48 + 4)));
+        assert_eq!(
+            png_size(&std::fs::read(&sheet).unwrap()),
+            Some((3 * 64 + 2 * 4, 2 * 48 + 4))
+        );
         assert_eq!(watched.note, None);
         let state = page.0.lock().unwrap();
-        assert_eq!(state.bar_hidden_at_pictures, [true; 4], "the bar was in a picture");
+        assert_eq!(
+            state.bar_hidden_at_pictures, [true; 4],
+            "the bar was in a picture"
+        );
         assert!(!state.bar_hidden, "the bar was left hidden");
         drop(state);
         let _ = std::fs::remove_dir_all(saved);
@@ -2043,16 +2800,42 @@ mod tests {
         let page = watched_page();
         page.0.lock().unwrap().pictures_left = Some(2);
         let saved = folder("watch-early");
-        let watched = watch_page(&page, 5, Duration::from_millis(50), None, &saved, soon(Duration::from_secs(10))).unwrap();
+        let watched = watch_page(
+            &page,
+            5,
+            Duration::from_millis(50),
+            None,
+            &saved,
+            soon(Duration::from_secs(10)),
+        )
+        .unwrap();
         assert_eq!(watched.frames.len(), 2);
         assert!(watched.frames.iter().all(|frame| frame.value.is_none()));
-        assert!(watched.note.as_deref().is_some_and(|note| note.starts_with("Stopped after 2 of 5 pictures")), "{:?}", watched.note);
+        assert!(
+            watched
+                .note
+                .as_deref()
+                .is_some_and(|note| note.starts_with("Stopped after 2 of 5 pictures")),
+            "{:?}",
+            watched.note
+        );
 
         let none = watched_page();
         none.0.lock().unwrap().pictures_left = Some(0);
-        let error = watch_page(&none, 3, Duration::from_millis(50), None, &saved, soon(Duration::from_secs(10))).unwrap_err();
+        let error = watch_page(
+            &none,
+            3,
+            Duration::from_millis(50),
+            None,
+            &saved,
+            soon(Duration::from_secs(10)),
+        )
+        .unwrap_err();
         assert!(error.starts_with("Stopped after 0 of 3"), "{error}");
-        assert!(!none.0.lock().unwrap().bar_hidden, "the bar is put back when nothing was drawn");
+        assert!(
+            !none.0.lock().unwrap().bar_hidden,
+            "the bar is put back when nothing was drawn"
+        );
         let _ = std::fs::remove_dir_all(saved);
     }
 
@@ -2061,16 +2844,34 @@ mod tests {
         let page = FakePage::default();
         page.0.lock().unwrap().size = Some((2, 2));
         let saved = folder("watch-speck");
-        let error = watch_page(&page, 3, Duration::from_millis(50), None, &saved, soon(Duration::from_secs(10))).unwrap_err();
+        let error = watch_page(
+            &page,
+            3,
+            Duration::from_millis(50),
+            None,
+            &saved,
+            soon(Duration::from_secs(10)),
+        )
+        .unwrap_err();
         assert!(error.contains("only 2x2 px"), "{error}");
         let _ = std::fs::remove_dir_all(saved);
     }
 
     #[test]
     fn what_a_watch_may_ask_is_bounded() {
-        let spec = |frames: Option<u32>, every: Option<u64>, sample: Option<&str>| WatchSpec { frames, every, sample: sample.map(str::to_string) };
-        assert_eq!(spec(None, None, None).plan().unwrap(), (8, Duration::from_millis(200)));
-        assert_eq!(spec(Some(20), Some(1000), Some("x")).plan().unwrap(), (20, Duration::from_millis(1000)));
+        let spec = |frames: Option<u32>, every: Option<u64>, sample: Option<&str>| WatchSpec {
+            frames,
+            every,
+            sample: sample.map(str::to_string),
+        };
+        assert_eq!(
+            spec(None, None, None).plan().unwrap(),
+            (8, Duration::from_millis(200))
+        );
+        assert_eq!(
+            spec(Some(20), Some(1000), Some("x")).plan().unwrap(),
+            (20, Duration::from_millis(1000))
+        );
         for bad in [
             spec(Some(1), None, None),
             spec(Some(21), None, None),
@@ -2099,8 +2900,18 @@ mod tests {
             page.0.lock().unwrap().size = Some((width, height));
             let saved = folder("speck");
             let find = || Some(page.clone());
-            let error = snapshot_tab(&TabTurns::new(), "tab", find, &saved, request(&[], Moment::Now, Duration::from_secs(5))).unwrap_err();
-            assert!(error.contains(&format!("only {width}x{height} px")), "{error}");
+            let error = snapshot_tab(
+                &TabTurns::new(),
+                "tab",
+                find,
+                &saved,
+                request(&[], Moment::Now, Duration::from_secs(5)),
+            )
+            .unwrap_err();
+            assert!(
+                error.contains(&format!("only {width}x{height} px")),
+                "{error}"
+            );
             assert!(error.contains("tab is not shown"), "{error}");
             assert!(!saved.join("current.png").exists(), "a speck was saved");
             let _ = std::fs::remove_dir_all(saved);
@@ -2123,10 +2934,21 @@ mod tests {
         let target = by_selector("#card");
         let saved = folder("no-room-part");
         let find = || Some(page.clone());
-        let request = Request { views: &[], full: false, target: Some(&target), moment: Moment::Now, deadline: soon(Duration::from_secs(5)) };
+        let request = Request {
+            views: &[],
+            full: false,
+            target: Some(&target),
+            moment: Moment::Now,
+            deadline: soon(Duration::from_secs(5)),
+        };
         let error = snapshot_tab(&TabTurns::new(), "tab", find, &saved, request).unwrap_err();
         assert!(error.contains("only 1x1 px"), "{error}");
-        assert!(!page.0.lock().unwrap().log.contains(&"Page.captureScreenshot".to_string()));
+        assert!(!page
+            .0
+            .lock()
+            .unwrap()
+            .log
+            .contains(&"Page.captureScreenshot".to_string()));
         let _ = std::fs::remove_dir_all(saved);
     }
 
@@ -2145,8 +2967,22 @@ mod tests {
         let call = CALL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let saved = folder(&format!("cropped-{call}"));
         let find = || Some(page.clone());
-        let request = Request { views: &[], full: false, target: Some(&target), moment: Moment::Now, deadline: soon(Duration::from_secs(5)) };
-        let shots = snapshot_tab_as_shown(&TabTurns::new(), "tab", find, || Some(DeviceView::Desktop), &saved, request).unwrap();
+        let request = Request {
+            views: &[],
+            full: false,
+            target: Some(&target),
+            moment: Moment::Now,
+            deadline: soon(Duration::from_secs(5)),
+        };
+        let shots = snapshot_tab_as_shown(
+            &TabTurns::new(),
+            "tab",
+            find,
+            || Some(DeviceView::Desktop),
+            &saved,
+            request,
+        )
+        .unwrap();
         let shot = shots.into_iter().next().unwrap();
         let _ = std::fs::remove_dir_all(saved);
         (shot, page)
@@ -2155,12 +2991,21 @@ mod tests {
     /// macOS: the viewport is drawn, then cut to the box in its own pixels.
     #[test]
     fn on_macos_the_part_is_cut_from_the_viewport_picture_at_its_density() {
-        let on_screen = part_region(clip(40.0, 300.0, 200.0, 120.0), clip(40.0, 300.0, 200.0, 120.0));
+        let on_screen = part_region(
+            clip(40.0, 300.0, 200.0, 120.0),
+            clip(40.0, 300.0, 200.0, 120.0),
+        );
         let (shot, page) = cropped_on_mac(on_screen.clone(), 1);
-        assert_eq!((shot.width, shot.height, shot.view.as_str()), (216, 136, "current"));
+        assert_eq!(
+            (shot.width, shot.height, shot.view.as_str()),
+            (216, 136, "current")
+        );
         assert_eq!(shot.note, None);
         let log = page.0.lock().unwrap().log.clone();
-        assert!(!log.iter().any(|line| line.starts_with("Emulation.")), "{log:?}");
+        assert!(
+            !log.iter().any(|line| line.starts_with("Emulation.")),
+            "{log:?}"
+        );
         let (retina, _) = cropped_on_mac(on_screen, 2);
         assert_eq!((retina.width, retina.height), (432, 272));
     }
@@ -2168,10 +3013,17 @@ mod tests {
     /// FAILS if a part that runs off the screen is cut silently: the note says so.
     #[test]
     fn on_macos_a_part_off_the_screen_says_so() {
-        let low = part_region(clip(40.0, 550.0, 200.0, 120.0), clip(40.0, 550.0, 200.0, 120.0));
+        let low = part_region(
+            clip(40.0, 550.0, 200.0, 120.0),
+            clip(40.0, 550.0, 200.0, 120.0),
+        );
         let (shot, _) = cropped_on_mac(low, 1);
         assert_eq!(shot.note.as_deref(), Some(CUT_OFF));
-        assert_eq!((shot.width, shot.height), (216, 58), "only what is inside the viewport");
+        assert_eq!(
+            (shot.width, shot.height),
+            (216, 58),
+            "only what is inside the viewport"
+        );
     }
 
     /// FAILS if a second pick's picture takes the name of the first before it is sent,
@@ -2183,9 +3035,18 @@ mod tests {
         unique.sort();
         unique.dedup();
         assert_eq!(unique.len(), PICK_SLOTS as usize);
-        assert_eq!(pick_file_name(PICK_SLOTS), names[0], "the oldest is the first to be reused");
-        assert!(names.iter().all(|name| name.starts_with("pick-") && name.ends_with(".png") && !name.contains('/')));
-        assert_ne!(pick_file_name(0), file_name("current", Capture::Part(&Target::default())));
+        assert_eq!(
+            pick_file_name(PICK_SLOTS),
+            names[0],
+            "the oldest is the first to be reused"
+        );
+        assert!(names.iter().all(|name| name.starts_with("pick-")
+            && name.ends_with(".png")
+            && !name.contains('/')));
+        assert_ne!(
+            pick_file_name(0),
+            file_name("current", Capture::Part(&Target::default()))
+        );
     }
 
     #[test]

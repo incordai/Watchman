@@ -32,7 +32,11 @@ pub const TOPICS: &[(&str, &[&str])] = &[
     // (`src/app/mobile/sessionStream.ts`), so a phone shows the turn live.
     (
         "sessions",
-        &[crate::session_store::CHANGED, crate::sessions_live::CHANGED, crate::sessions_live::STREAM],
+        &[
+            crate::session_store::CHANGED,
+            crate::sessions_live::CHANGED,
+            crate::sessions_live::STREAM,
+        ],
     ),
     // A Chat window conversation as it changes, its reply live, pushed by the
     // device running it (`chats_live.rs`, `src/features/chat/model/chatStream.ts`).
@@ -48,7 +52,13 @@ pub const TOPICS: &[(&str, &[&str])] = &[
     // An OpenCode server's event stream comes the same way (`harness-sse`).
     (
         "agents",
-        &["harness-stdout", "harness-stderr", "harness-exit", "harness-sse", "harness-sse-end"],
+        &[
+            "harness-stdout",
+            "harness-stderr",
+            "harness-exit",
+            "harness-sse",
+            "harness-sse-end",
+        ],
     ),
 ];
 

@@ -89,7 +89,9 @@ impl Sim {
                 );
             }
         }
-        let last = events.last().map_or(have, |event| event["seq"].as_i64().unwrap());
+        let last = events
+            .last()
+            .map_or(have, |event| event["seq"].as_i64().unwrap());
         let through = have.max(last);
         self.accepted.insert(provider.clone(), through);
         if body["final"] == json!(true) {
@@ -112,7 +114,9 @@ struct TestEngine {
 }
 
 fn read_request(stream: &mut TcpStream) -> Option<Seen> {
-    stream.set_read_timeout(Some(Duration::from_secs(10))).ok()?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .ok()?;
     let mut data: Vec<u8> = Vec::new();
     let mut buffer = vec![0u8; 65536];
     let head_end = loop {
@@ -269,9 +273,17 @@ fn event(session: &str, provider: Option<&str>, payload_len: usize) -> NewEvent 
     }
 }
 
-fn add_events(store: &SessionStore, session: &str, provider: Option<&str>, count: usize, payload_len: usize) {
+fn add_events(
+    store: &SessionStore,
+    session: &str,
+    provider: Option<&str>,
+    count: usize,
+    payload_len: usize,
+) {
     let conn = store.lock_conn().unwrap();
-    let events: Vec<NewEvent> = (0..count).map(|_| event(session, provider, payload_len)).collect();
+    let events: Vec<NewEvent> = (0..count)
+        .map(|_| event(session, provider, payload_len))
+        .collect();
     append(&conn, &events).unwrap();
 }
 
@@ -322,7 +334,10 @@ fn a_request_stays_under_500_events_and_3_mb() {
     add_events(&store, "s1", Some("p1"), 1200, 10);
     let sim = Sim::new();
     let engine = TestEngine::start(sim);
-    assert_eq!(pusher().push_session(&store, &engine.engine(), "s1", false), Outcome::Done);
+    assert_eq!(
+        pusher().push_session(&store, &engine.engine(), "s1", false),
+        Outcome::Done
+    );
     let posts = engine.posts();
     let sizes: Vec<usize> = posts.iter().map(|post| wire_seqs(post).len()).collect();
     assert_eq!(sizes, vec![500, 500, 200]);
@@ -338,10 +353,16 @@ fn a_request_stays_under_500_events_and_3_mb() {
     add_session(&store, "s2", 1);
     add_events(&store, "s2", Some("p2"), 40, 200_000);
     let big = TestEngine::start(Sim::new());
-    assert_eq!(pusher().push_session(&store, &big.engine(), "s2", false), Outcome::Done);
+    assert_eq!(
+        pusher().push_session(&store, &big.engine(), "s2", false),
+        Outcome::Done
+    );
     let sizes = big.body_sizes();
     assert!(sizes.len() >= 3, "{sizes:?}");
-    assert!(sizes.iter().all(|size| *size <= MAX_BODY_BYTES + 2_000), "{sizes:?}");
+    assert!(
+        sizes.iter().all(|size| *size <= MAX_BODY_BYTES + 2_000),
+        "{sizes:?}"
+    );
     let all: Vec<i64> = big.posts().iter().flat_map(wire_seqs).collect();
     assert_eq!(all, (1..=40).collect::<Vec<i64>>());
 }
@@ -356,11 +377,17 @@ fn a_409_resends_from_the_expected_seq() {
     add_events(&store, "s1", Some("p1"), 5, 10);
     let sim = Sim::new();
     let engine = TestEngine::start(sim.clone());
-    assert_eq!(pusher().push_session(&store, &engine.engine(), "s1", true), Outcome::Done);
+    assert_eq!(
+        pusher().push_session(&store, &engine.engine(), "s1", true),
+        Outcome::Done
+    );
     // The engine lost all but two of them.
     sim.lock().unwrap().accepted.insert("p1".into(), 2);
     add_events(&store, "s1", Some("p1"), 3, 10);
-    assert_eq!(pusher().push_session(&store, &engine.engine(), "s1", true), Outcome::Done);
+    assert_eq!(
+        pusher().push_session(&store, &engine.engine(), "s1", true),
+        Outcome::Done
+    );
     let posts = engine.posts();
     assert_eq!(wire_seqs(&posts[1]), vec![6, 7, 8]);
     assert_eq!(wire_seqs(&posts[2]), vec![3, 4, 5, 6, 7, 8]);
@@ -376,12 +403,15 @@ fn a_409_while_another_batch_is_stored_is_retried() {
     add_session(&store, "s1", 1);
     add_events(&store, "s1", Some("p1"), 3, 10);
     let sim = Sim::new();
-    sim.lock()
-        .unwrap()
-        .forced
-        .push_back((409, json!({ "error": "busy", "expected_seq": 1 }).to_string()));
+    sim.lock().unwrap().forced.push_back((
+        409,
+        json!({ "error": "busy", "expected_seq": 1 }).to_string(),
+    ));
     let engine = TestEngine::start(sim);
-    assert_eq!(pusher().push_session(&store, &engine.engine(), "s1", true), Outcome::Done);
+    assert_eq!(
+        pusher().push_session(&store, &engine.engine(), "s1", true),
+        Outcome::Done
+    );
     let posts = engine.posts();
     assert_eq!(posts.len(), 2);
     assert_eq!(wire_seqs(&posts[0]), vec![1, 2, 3]);
@@ -399,8 +429,15 @@ fn a_413_halves_the_batch_and_a_single_too_big_event_is_reported() {
     let sim = Sim::new();
     sim.lock().unwrap().max_events = Some(10);
     let engine = TestEngine::start(sim);
-    assert_eq!(pusher().push_session(&store, &engine.engine(), "s1", true), Outcome::Done);
-    let sizes: Vec<usize> = engine.posts().iter().map(|post| wire_seqs(post).len()).collect();
+    assert_eq!(
+        pusher().push_session(&store, &engine.engine(), "s1", true),
+        Outcome::Done
+    );
+    let sizes: Vec<usize> = engine
+        .posts()
+        .iter()
+        .map(|post| wire_seqs(post).len())
+        .collect();
     assert_eq!(sizes, vec![40, 20, 10, 10, 10, 10]);
     assert_eq!(marks(&store, "s1"), vec![("p1".to_string(), 40)]);
 
@@ -436,7 +473,10 @@ fn an_engine_that_is_down_is_retried_later() {
     assert_eq!(count(&store, "session_event_sent", "s1"), 0);
 
     let engine = TestEngine::start(Sim::new());
-    assert_eq!(pusher.push_session(&store, &engine.engine(), "s1", true), Outcome::Done);
+    assert_eq!(
+        pusher.push_session(&store, &engine.engine(), "s1", true),
+        Outcome::Done
+    );
     assert_eq!(wire_seqs(&engine.posts()[0]), vec![1, 2, 3, 4]);
     assert_eq!(marks(&store, "s1"), vec![("p1".to_string(), 4)]);
 }
@@ -449,16 +489,34 @@ fn a_pass_waits_out_the_pause_after_the_engine_was_down() {
     add_session(&store, "s1", 1);
     add_events(&store, "s1", Some("p1"), 2, 10);
     let mut state = PassState::new();
-    run_pass(&store, &dead_engine(), &mut state, Some(vec!["s1".into()]), &|_| true);
+    run_pass(
+        &store,
+        &dead_engine(),
+        &mut state,
+        Some(vec!["s1".into()]),
+        &|_| true,
+    );
     assert!(state.down_until.is_some());
     assert!(state.down_secs >= DOWN_FIRST_SECS);
 
     let engine = TestEngine::start(Sim::new());
-    run_pass(&store, &engine.engine(), &mut state, Some(vec!["s1".into()]), &|_| true);
+    run_pass(
+        &store,
+        &engine.engine(),
+        &mut state,
+        Some(vec!["s1".into()]),
+        &|_| true,
+    );
     assert_eq!(engine.requests(), 0);
 
     state.down_until = None;
-    run_pass(&store, &engine.engine(), &mut state, Some(vec!["s1".into()]), &|_| true);
+    run_pass(
+        &store,
+        &engine.engine(),
+        &mut state,
+        Some(vec!["s1".into()]),
+        &|_| true,
+    );
     assert_eq!(engine.posts().len(), 1);
     assert!(state.down_until.is_none());
     assert_eq!(state.down_secs, 0);
@@ -475,18 +533,30 @@ fn captured_seq_moves_only_on_a_200() {
     {
         let mut sim = sim.lock().unwrap();
         sim.forced.push_back((500, "{}".into()));
-        sim.forced.push_back((400, json!({ "error": "bad" }).to_string()));
+        sim.forced
+            .push_back((400, json!({ "error": "bad" }).to_string()));
         sim.forced.push_back((413, "{}".into()));
     }
     let engine = TestEngine::start(sim);
     let mut pusher = pusher();
-    assert!(matches!(pusher.push_session(&store, &engine.engine(), "s1", true), Outcome::EngineDown(_)));
+    assert!(matches!(
+        pusher.push_session(&store, &engine.engine(), "s1", true),
+        Outcome::EngineDown(_)
+    ));
     assert!(marks(&store, "s1").is_empty());
-    assert!(is_stuck(&pusher.push_session(&store, &engine.engine(), "s1", true)));
+    assert!(is_stuck(&pusher.push_session(
+        &store,
+        &engine.engine(),
+        "s1",
+        true
+    )));
     assert!(marks(&store, "s1").is_empty());
     // 413 on a batch of three halves it to one, then the rest go one at a time: the mark moves
     // as each is taken.
-    assert_eq!(pusher.push_session(&store, &engine.engine(), "s1", true), Outcome::Done);
+    assert_eq!(
+        pusher.push_session(&store, &engine.engine(), "s1", true),
+        Outcome::Done
+    );
     assert_eq!(marks(&store, "s1"), vec![("p1".to_string(), 3)]);
     let posts = engine.posts();
     assert_eq!(wire_seqs(&posts[3]), vec![1]);
@@ -501,25 +571,37 @@ fn final_is_sent_after_the_process_ends() {
     add_events(&store, "s1", Some("p1"), 3, 10);
     let engine = TestEngine::start(Sim::new());
     let mut pusher = pusher();
-    assert_eq!(pusher.push_session(&store, &engine.engine(), "s1", true), Outcome::Done);
+    assert_eq!(
+        pusher.push_session(&store, &engine.engine(), "s1", true),
+        Outcome::Done
+    );
     assert_eq!(engine.posts().len(), 1);
     assert_eq!(engine.posts()[0]["final"], json!(false));
 
     // The process ends: the end goes with no events.
-    assert_eq!(pusher.push_session(&store, &engine.engine(), "s1", false), Outcome::Done);
+    assert_eq!(
+        pusher.push_session(&store, &engine.engine(), "s1", false),
+        Outcome::Done
+    );
     let posts = engine.posts();
     assert_eq!(posts.len(), 2);
     assert_eq!(posts[1]["final"], json!(true));
     assert!(wire_seqs(&posts[1]).is_empty());
 
     // Nothing more to say.
-    assert_eq!(pusher.push_session(&store, &engine.engine(), "s1", false), Outcome::Done);
+    assert_eq!(
+        pusher.push_session(&store, &engine.engine(), "s1", false),
+        Outcome::Done
+    );
     assert_eq!(engine.posts().len(), 2);
 
     // A chat whose process had already ended sends its last batch as the final one.
     add_session(&store, "s2", 1);
     add_events(&store, "s2", Some("p2"), 2, 10);
-    assert_eq!(pusher.push_session(&store, &engine.engine(), "s2", false), Outcome::Done);
+    assert_eq!(
+        pusher.push_session(&store, &engine.engine(), "s2", false),
+        Outcome::Done
+    );
     let posts = engine.posts();
     assert_eq!(posts.len(), 3);
     assert_eq!(posts[2]["final"], json!(true));
@@ -537,7 +619,10 @@ fn each_provider_session_is_sent_on_its_own_with_its_own_numbers() {
     add_events(&store, "s1", Some("pb"), 1, 10);
     add_events(&store, "s1", Some("pa"), 1, 10);
     let engine = TestEngine::start(Sim::new());
-    assert_eq!(pusher().push_session(&store, &engine.engine(), "s1", true), Outcome::Done);
+    assert_eq!(
+        pusher().push_session(&store, &engine.engine(), "s1", true),
+        Outcome::Done
+    );
     let posts = engine.posts();
     assert_eq!(posts.len(), 2);
     assert_eq!(posts[0]["provider_session_id"], json!("pa"));
@@ -561,11 +646,17 @@ fn rows_without_a_provider_session_follow_the_one_named() {
     add_session(&store, "s1", 1);
     add_events(&store, "s1", None, 2, 10);
     let engine = TestEngine::start(Sim::new());
-    assert_eq!(pusher().push_session(&store, &engine.engine(), "s1", true), Outcome::Done);
+    assert_eq!(
+        pusher().push_session(&store, &engine.engine(), "s1", true),
+        Outcome::Done
+    );
     assert_eq!(engine.requests(), 0);
     add_events(&store, "s1", Some("p1"), 1, 10);
     add_events(&store, "s1", None, 1, 10);
-    assert_eq!(pusher().push_session(&store, &engine.engine(), "s1", true), Outcome::Done);
+    assert_eq!(
+        pusher().push_session(&store, &engine.engine(), "s1", true),
+        Outcome::Done
+    );
     let posts = engine.posts();
     assert_eq!(posts.len(), 1);
     assert_eq!(posts[0]["provider_session_id"], json!("p1"));
@@ -583,7 +674,10 @@ fn rows_are_deleted_only_when_embedded_complete_idle_and_all_sent() {
     let sim = Sim::new();
     let engine = TestEngine::start(sim.clone());
     let mut pusher = pusher();
-    assert_eq!(pusher.push_session(&store, &engine.engine(), "s1", false), Outcome::Done);
+    assert_eq!(
+        pusher.push_session(&store, &engine.engine(), "s1", false),
+        Outcome::Done
+    );
     let keep = 7 * DAY;
     let late = 10 * DAY;
     let try_delete = |live: bool, now: i64| {
@@ -602,7 +696,10 @@ fn rows_are_deleted_only_when_embedded_complete_idle_and_all_sent() {
     assert_eq!(try_delete(false, late), None, "a row is not sent yet");
     assert_eq!(count(&store, "session_events", "s1"), 4);
 
-    assert_eq!(pusher.push_session(&store, &engine.engine(), "s1", false), Outcome::Done);
+    assert_eq!(
+        pusher.push_session(&store, &engine.engine(), "s1", false),
+        Outcome::Done
+    );
     assert_eq!(try_delete(false, late), Some(4));
     assert_eq!(count(&store, "session_events", "s1"), 0);
     assert!(marks(&store, "s1").is_empty());
@@ -610,7 +707,11 @@ fn rows_are_deleted_only_when_embedded_complete_idle_and_all_sent() {
     // The display blocks and the chat itself are untouched.
     let conn = store.lock_conn().unwrap();
     let blocks: String = conn
-        .query_row("SELECT blocks_json FROM sessions WHERE id = 's1'", [], |row| row.get(0))
+        .query_row(
+            "SELECT blocks_json FROM sessions WHERE id = 's1'",
+            [],
+            |row| row.get(0),
+        )
         .unwrap();
     assert_eq!(blocks, "[{\"id\":\"b1\"}]");
     // What the engine holds is still counted: the chat's next row is the one after it.
@@ -625,7 +726,10 @@ fn rows_are_deleted_only_when_embedded_complete_idle_and_all_sent() {
     drop(conn);
 
     add_events(&store, "s1", Some("p1"), 2, 10);
-    assert_eq!(pusher.push_session(&store, &engine.engine(), "s1", false), Outcome::Done);
+    assert_eq!(
+        pusher.push_session(&store, &engine.engine(), "s1", false),
+        Outcome::Done
+    );
     let posts = engine.posts();
     assert_eq!(wire_seqs(posts.last().unwrap()), vec![5, 6]);
     assert_eq!(marks(&store, "s1"), vec![("p1".to_string(), 2)]);
@@ -640,7 +744,10 @@ fn a_closed_chat_takes_its_rows_and_marks_with_it() {
     add_session(&store, "s1", 1);
     add_events(&store, "s1", Some("p1"), 2, 10);
     let engine = TestEngine::start(Sim::new());
-    assert_eq!(pusher().push_session(&store, &engine.engine(), "s1", false), Outcome::Done);
+    assert_eq!(
+        pusher().push_session(&store, &engine.engine(), "s1", false),
+        Outcome::Done
+    );
     assert_eq!(count(&store, "session_event_sent", "s1"), 1);
     {
         let conn = store.lock_conn().unwrap();
@@ -661,7 +768,11 @@ fn nothing_is_deleted_when_a_newer_row_arrived() {
     let conn = store.lock_conn().unwrap();
     assert_eq!(delete_captured(&conn, "s1", 2).unwrap(), 0);
     let rows: i64 = conn
-        .query_row("SELECT COUNT(*) FROM session_events WHERE session_id = 's1'", [], |row| row.get(0))
+        .query_row(
+            "SELECT COUNT(*) FROM session_events WHERE session_id = 's1'",
+            [],
+            |row| row.get(0),
+        )
         .unwrap();
     assert_eq!(rows, 3);
 }
@@ -675,9 +786,28 @@ fn sending_can_be_switched_off() {
     add_events(&store, "s1", Some("p1"), 2, 10);
     {
         let conn = store.lock_conn().unwrap();
-        assert_eq!(load_settings(&conn), CaptureSettings { send: true, keep_days: 7 });
-        save_settings(&conn, CaptureSettings { send: false, keep_days: 3 }).unwrap();
-        assert_eq!(load_settings(&conn), CaptureSettings { send: false, keep_days: 3 });
+        assert_eq!(
+            load_settings(&conn),
+            CaptureSettings {
+                send: true,
+                keep_days: 7
+            }
+        );
+        save_settings(
+            &conn,
+            CaptureSettings {
+                send: false,
+                keep_days: 3,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            load_settings(&conn),
+            CaptureSettings {
+                send: false,
+                keep_days: 3
+            }
+        );
     }
     let engine = TestEngine::start(Sim::new());
     let mut state = PassState::new();
@@ -686,7 +816,14 @@ fn sending_can_be_switched_off() {
     assert_eq!(count(&store, "session_events", "s1"), 2);
 
     let conn = store.lock_conn().unwrap();
-    save_settings(&conn, CaptureSettings { send: true, keep_days: 0 }).unwrap();
+    save_settings(
+        &conn,
+        CaptureSettings {
+            send: true,
+            keep_days: 0,
+        },
+    )
+    .unwrap();
     assert_eq!(load_settings(&conn).keep_days, 1);
     drop(conn);
     run_pass(&store, &engine.engine(), &mut state, None, &|_| false);
@@ -695,7 +832,13 @@ fn sending_can_be_switched_off() {
 
 // ---------------------------------------------------------------- which agents are sent
 
-fn add_agent_events(store: &SessionStore, session: &str, agent: &str, provider: &str, count: usize) {
+fn add_agent_events(
+    store: &SessionStore,
+    session: &str,
+    agent: &str,
+    provider: &str,
+    count: usize,
+) {
     let conn = store.lock_conn().unwrap();
     let events: Vec<NewEvent> = (0..count)
         .map(|_| {
@@ -730,20 +873,37 @@ fn only_agents_in_the_sent_set_are_sent_and_deleted() {
     let mut pusher = pusher();
 
     for id in ["unlisted-chat", "claude-chat", "both"] {
-        assert_eq!(pusher.push_session(&store, &engine.engine(), id, false), Outcome::Done);
+        assert_eq!(
+            pusher.push_session(&store, &engine.engine(), id, false),
+            Outcome::Done
+        );
     }
     let providers: Vec<String> = engine
         .posts()
         .iter()
         .map(|post| post["provider_session_id"].as_str().unwrap().to_string())
         .collect();
-    assert_eq!(providers, vec!["c1".to_string(), "c2".to_string()], "no unlisted session is sent");
+    assert_eq!(
+        providers,
+        vec!["c1".to_string(), "c2".to_string()],
+        "no unlisted session is sent"
+    );
     assert!(marks(&store, "unlisted-chat").is_empty());
 
     let late = 10 * DAY;
-    let delete = |id: &str| delete_when_captured(&store, &engine.engine(), id, false, 7 * DAY, late).unwrap();
-    assert_eq!(delete("unlisted-chat"), None, "nothing is sent, so nothing is deleted");
-    assert_eq!(delete("both"), None, "an unsent part keeps the whole chat's rows");
+    let delete = |id: &str| {
+        delete_when_captured(&store, &engine.engine(), id, false, 7 * DAY, late).unwrap()
+    };
+    assert_eq!(
+        delete("unlisted-chat"),
+        None,
+        "nothing is sent, so nothing is deleted"
+    );
+    assert_eq!(
+        delete("both"),
+        None,
+        "an unsent part keeps the whole chat's rows"
+    );
     assert_eq!(count(&store, "session_events", "unlisted-chat"), 3);
     assert_eq!(count(&store, "session_events", "both"), 4);
     assert_eq!(delete("claude-chat"), Some(2));
@@ -759,11 +919,17 @@ fn adding_an_agent_to_the_set_sends_its_rows() {
     add_agent_events(&store, "unlisted-chat", "unlisted-agent", "thr_1", 3);
     let engine = TestEngine::start(Sim::new());
 
-    assert_eq!(pusher().push_session(&store, &engine.engine(), "unlisted-chat", false), Outcome::Done);
+    assert_eq!(
+        pusher().push_session(&store, &engine.engine(), "unlisted-chat", false),
+        Outcome::Done
+    );
     assert_eq!(engine.posts().len(), 0);
 
     let mut widened = pusher().with_ready(unlisted_is_ready);
-    assert_eq!(widened.push_session(&store, &engine.engine(), "unlisted-chat", false), Outcome::Done);
+    assert_eq!(
+        widened.push_session(&store, &engine.engine(), "unlisted-chat", false),
+        Outcome::Done
+    );
     let posts = engine.posts();
     assert_eq!(posts.len(), 1);
     assert_eq!(posts[0]["agent"], json!("unlisted-agent"));
@@ -777,26 +943,46 @@ fn adding_an_agent_to_the_set_sends_its_rows() {
 #[test]
 fn every_logged_agent_is_sent_and_a_codex_chat_is_posted_and_deleted() {
     for agent in [
-        "claude", "codex", "cursor", "grok", "opencode", "pi", "omp", "fx", "hermes", "incode", "antigravity",
+        "claude",
+        "codex",
+        "cursor",
+        "grok",
+        "opencode",
+        "pi",
+        "omp",
+        "fx",
+        "hermes",
+        "incode",
+        "antigravity",
     ] {
-        assert!(crate::session_events::sent_to_memory(agent), "{agent} is sent");
+        assert!(
+            crate::session_events::sent_to_memory(agent),
+            "{agent} is sent"
+        );
     }
     for agent in ["unlisted-agent", "agy", "local", ""] {
-        assert!(!crate::session_events::sent_to_memory(agent), "{agent:?} is not sent");
+        assert!(
+            !crate::session_events::sent_to_memory(agent),
+            "{agent:?} is not sent"
+        );
     }
 
     let store = store();
     add_session(&store, "codex-chat", 0);
     add_agent_events(&store, "codex-chat", "codex", "thr_1", 3);
     let engine = TestEngine::start(Sim::new());
-    assert_eq!(pusher().push_session(&store, &engine.engine(), "codex-chat", false), Outcome::Done);
+    assert_eq!(
+        pusher().push_session(&store, &engine.engine(), "codex-chat", false),
+        Outcome::Done
+    );
     let posts = engine.posts();
     assert_eq!(posts.len(), 1);
     assert_eq!(posts[0]["agent"], json!("codex"));
     assert_eq!(wire_seqs(&posts[0]), vec![1, 2, 3]);
 
     let late = 10 * DAY;
-    let deleted = delete_when_captured(&store, &engine.engine(), "codex-chat", false, 7 * DAY, late).unwrap();
+    let deleted =
+        delete_when_captured(&store, &engine.engine(), "codex-chat", false, 7 * DAY, late).unwrap();
     assert_eq!(deleted, Some(3));
     assert_eq!(count(&store, "session_events", "codex-chat"), 0);
 }
@@ -813,11 +999,17 @@ fn each_event_carries_its_text_beside_the_unchanged_payload() {
         let mut with_text = event("s1", Some("p1"), 10);
         with_text.draft.text = Some("the reply".to_string());
         let without = event("s1", Some("p1"), 10);
-        let payloads = (with_text.draft.payload.clone(), without.draft.payload.clone());
+        let payloads = (
+            with_text.draft.payload.clone(),
+            without.draft.payload.clone(),
+        );
         append(&conn, &[with_text, without]).unwrap();
         drop(conn);
         let engine = TestEngine::start(Sim::new());
-        assert_eq!(pusher().push_session(&store, &engine.engine(), "s1", true), Outcome::Done);
+        assert_eq!(
+            pusher().push_session(&store, &engine.engine(), "s1", true),
+            Outcome::Done
+        );
         let events = engine.posts()[0]["events"].as_array().unwrap().clone();
         assert_eq!(events[0]["text"], json!("the reply"));
         assert_eq!(events[1]["text"], Value::Null);

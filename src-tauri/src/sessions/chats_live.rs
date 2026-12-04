@@ -39,22 +39,34 @@ pub fn checked(chat: &Value, origin: &str) -> Result<Value, String> {
     if !chat.get("messages").is_some_and(Value::is_array) {
         return Err("a chat needs its messages as a list".into());
     }
-    let size = serde_json::to_vec(chat).map(|v| v.len()).unwrap_or(usize::MAX);
+    let size = serde_json::to_vec(chat)
+        .map(|v| v.len())
+        .unwrap_or(usize::MAX);
     if size > MAX_CHAT_BYTES {
-        return Err(format!("a pushed chat is at most {MAX_CHAT_BYTES} bytes, not {size}"));
+        return Err(format!(
+            "a pushed chat is at most {MAX_CHAT_BYTES} bytes, not {size}"
+        ));
     }
     Ok(json!({ "origin": origin, "chat": chat }))
 }
 
 /// Announce `chat` as [`STREAM`].
-pub fn push<R: tauri::Runtime>(app: &AppHandle<R>, chat: &Value, origin: &str) -> Result<(), String> {
+pub fn push<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    chat: &Value,
+    origin: &str,
+) -> Result<(), String> {
     let payload = checked(chat, origin)?;
     app.emit(STREAM, payload).map_err(|e| e.to_string())
 }
 
 /// The desktop window pushes a chat it is running or just changed.
 #[tauri::command]
-pub fn chat_stream_push<R: tauri::Runtime>(app: AppHandle<R>, chat: Value, origin: String) -> Result<(), String> {
+pub fn chat_stream_push<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    chat: Value,
+    origin: String,
+) -> Result<(), String> {
     push(&app, &chat, &origin)
 }
 
@@ -68,8 +80,14 @@ mod tests {
         let payload = checked(&chat, "page-1").unwrap();
         assert_eq!(payload["origin"], "page-1");
         assert_eq!(payload["chat"]["id"], "wchat-abc123");
-        assert!(checked(&json!({ "id": "../x", "messages": [] }), "page-1").is_err(), "an id that is not plain");
-        assert!(checked(&json!({ "id": "wchat-1" }), "page-1").is_err(), "no messages");
+        assert!(
+            checked(&json!({ "id": "../x", "messages": [] }), "page-1").is_err(),
+            "an id that is not plain"
+        );
+        assert!(
+            checked(&json!({ "id": "wchat-1" }), "page-1").is_err(),
+            "no messages"
+        );
         assert!(checked(&chat, "").is_err(), "no origin");
         let big = json!({ "id": "wchat-1", "messages": [{ "text": "x".repeat(MAX_CHAT_BYTES) }] });
         assert!(checked(&big, "page-1").is_err(), "over the size limit");

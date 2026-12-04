@@ -60,16 +60,25 @@ fn package_for<'a>(settings: &'a Settings, provider: &str) -> Option<&'a str> {
 fn is_version(version: &str) -> bool {
     !version.is_empty()
         && version.len() <= 64
-        && version.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'))
+        && version
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'))
 }
 
 /// The install command for `package` at `version`: the program, then its
 /// arguments with the placeholders filled in.
-fn install_command(settings: &Settings, package: &str, version: &str) -> Option<(String, Vec<String>)> {
+fn install_command(
+    settings: &Settings,
+    package: &str,
+    version: &str,
+) -> Option<(String, Vec<String>)> {
     let (program, args) = settings.install.split_first()?;
     let args = args
         .iter()
-        .map(|a| a.replace("{package}", package).replace("{version}", version))
+        .map(|a| {
+            a.replace("{package}", package)
+                .replace("{version}", version)
+        })
         .collect();
     Some((program.clone(), args))
 }
@@ -88,7 +97,10 @@ fn fetch_latest(settings: &Settings, package: &str) -> Result<String, String> {
     let agent = ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(settings.check_timeout_secs))
         .build();
-    let url = format!("{}/{package}/latest", settings.registry.trim_end_matches('/'));
+    let url = format!(
+        "{}/{package}/latest",
+        settings.registry.trim_end_matches('/')
+    );
     let text = agent
         .get(&url)
         .set("User-Agent", &settings.user_agent)
@@ -99,9 +111,12 @@ fn fetch_latest(settings: &Settings, package: &str) -> Result<String, String> {
         .map_err(|error| format!("package registry response unreadable: {error}"))?;
     let body: Value = serde_json::from_str(&text)
         .map_err(|error| format!("package registry returned invalid JSON: {error}"))?;
-    let version = latest_version(&body).ok_or_else(|| "package registry returned no version".to_string())?;
+    let version =
+        latest_version(&body).ok_or_else(|| "package registry returned no version".to_string())?;
     if !is_version(&version) {
-        return Err(format!("package registry returned an unusable version: {version:?}"));
+        return Err(format!(
+            "package registry returned an unusable version: {version:?}"
+        ));
     }
     Ok(version)
 }
@@ -135,8 +150,9 @@ pub async fn harness_update(
             return Err("harness_update: not a resolved harness CLI".to_string());
         }
         let version = fetch_latest(settings, &package)?;
-        let (program, args) = install_command(settings, &package, &version)
-            .ok_or_else(|| "memory-engine.json names no install command for agent updates".to_string())?;
+        let (program, args) = install_command(settings, &package, &version).ok_or_else(|| {
+            "memory-engine.json names no install command for agent updates".to_string()
+        })?;
         let program = resolve_gui_binary(&program)
             .ok_or_else(|| format!("{program} was not found on this computer's PATH"))?;
         let program = program.to_string_lossy().into_owned();
@@ -240,6 +256,9 @@ mod tests {
     #[ignore = "network: queries the live package registry"]
     fn an_unpublished_package_of_ours_offers_nothing() {
         let err = fetch_latest(settings(), "@incord/codex").unwrap_err();
-        assert!(err.contains("404") || err.contains("request failed"), "{err}");
+        assert!(
+            err.contains("404") || err.contains("request failed"),
+            "{err}"
+        );
     }
 }

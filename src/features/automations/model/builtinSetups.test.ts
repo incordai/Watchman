@@ -93,9 +93,9 @@ describe("builtin setups", () => {
   it("shows the title job's engine setting when this machine has no record of it", () => {
     expect(jobsChoice("engine", "incord-mini")).toEqual({ harness: "local", model: "local:incord-mini" });
     expect(jobsChoice("engine", "")).toEqual({ harness: "local", model: "local:incord-mini" });
-    expect(jobsChoice("agy", "gemini-3.8-flash-high")).toEqual({
+    expect(jobsChoice("agy", "gemini-4-hydrogen")).toEqual({
       harness: "antigravity",
-      model: "antigravity:gemini-3.8-flash-high",
+      model: "antigravity:gemini-4-hydrogen",
     });
   });
 });

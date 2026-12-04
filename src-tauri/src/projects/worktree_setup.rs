@@ -406,7 +406,9 @@ fn link_installed_dependencies(root: &Path, worktree: &Path) -> Result<Dependenc
     if std::fs::symlink_metadata(&target).is_ok() {
         return Ok(out);
     }
-    let lockfile = NODE_LOCKFILES.iter().find(|(name, _)| worktree.join(name).is_file());
+    let lockfile = NODE_LOCKFILES
+        .iter()
+        .find(|(name, _)| worktree.join(name).is_file());
     let install = lockfile.map_or("npm install", |(_, command)| *command);
     let needs = |why: &str| {
         Some(format!("The worker's checkout has no packages ({why}): its first step is `{install}` in the checkout, before it builds or tests."))
@@ -422,15 +424,30 @@ fn link_installed_dependencies(root: &Path, worktree: &Path) -> Result<Dependenc
     let compared = lockfile.map_or("package.json", |(name, _)| *name);
     // Line endings left out: git writes a file with the checkout's own (`core.autocrlf`), so the same lockfile reads CRLF in one
     // checkout and LF in another on Windows (found by this function's own test).
-    let text = |dir: &Path| std::fs::read(dir.join(compared)).ok().map(|bytes| bytes.into_iter().filter(|b| *b != b'\r').collect::<Vec<u8>>());
+    let text = |dir: &Path| {
+        std::fs::read(dir.join(compared)).ok().map(|bytes| {
+            bytes
+                .into_iter()
+                .filter(|b| *b != b'\r')
+                .collect::<Vec<u8>>()
+        })
+    };
     if text(root) != text(worktree) {
-        out.reason = needs(&format!("{compared} differs from the main checkout's, so its packages are not this checkout's"));
+        out.reason = needs(&format!(
+            "{compared} differs from the main checkout's, so its packages are not this checkout's"
+        ));
         return Ok(out);
     }
     // `node_modules/` is asked about through a file in it: the folder is not there yet, and a pattern `node_modules/` matches
     // only a folder git can see.
-    if git(worktree, &["check-ignore", "-q", "node_modules/.link-check"]).is_err() {
-        out.reason = needs("git does not ignore node_modules here, so a link to it would show as a change");
+    if git(
+        worktree,
+        &["check-ignore", "-q", "node_modules/.link-check"],
+    )
+    .is_err()
+    {
+        out.reason =
+            needs("git does not ignore node_modules here, so a link to it would show as a change");
         return Ok(out);
     }
     match link_dir(&source, &target) {
@@ -445,9 +462,16 @@ fn link_installed_dependencies(root: &Path, worktree: &Path) -> Result<Dependenc
     // exclude file as `/node_modules`, which matches a link too (the owner's Mac, 2026-11-23: every worker checkout lost its
     // packages on a project whose `.gitignore` says `node_modules/`). Only if it still shows as a change is it taken out again
     // rather than left for the worker to commit.
-    let shown = |dir: &Path| git(dir, &["status", "--porcelain", "--", "node_modules"]).is_ok_and(|text| text.trim().is_empty());
+    let shown = |dir: &Path| {
+        git(dir, &["status", "--porcelain", "--", "node_modules"])
+            .is_ok_and(|text| text.trim().is_empty())
+    };
     if !shown(worktree) {
-        let _ = crate::worktrees::exclude_in_git(worktree, "/node_modules", "a worker's link to the main checkout's packages (worktree_setup.rs)");
+        let _ = crate::worktrees::exclude_in_git(
+            worktree,
+            "/node_modules",
+            "a worker's link to the main checkout's packages (worktree_setup.rs)",
+        );
     }
     if !shown(worktree) {
         let _ = std::fs::remove_dir(&target).or_else(|_| std::fs::remove_file(&target));
@@ -678,9 +702,25 @@ mod tests {
         std::fs::remove_file(repo.root.join(CONFIG_FILE)).unwrap();
         std::fs::write(repo.root.join(".gitignore"), ignore).unwrap();
         std::fs::write(repo.root.join("package.json"), "{\"name\":\"pool\"}\n").unwrap();
-        std::fs::write(repo.root.join("package-lock.json"), "{\"lockfileVersion\":3}\n").unwrap();
+        std::fs::write(
+            repo.root.join("package-lock.json"),
+            "{\"lockfileVersion\":3}\n",
+        )
+        .unwrap();
         git(&repo.root, &["add", "-A"]).unwrap();
-        git(&repo.root, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "node"]).unwrap();
+        git(
+            &repo.root,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-qm",
+                "node",
+            ],
+        )
+        .unwrap();
         std::fs::create_dir_all(repo.root.join("node_modules/vite")).unwrap();
         std::fs::write(repo.root.join("node_modules/vite/index.js"), "v").unwrap();
         repo
@@ -694,57 +734,128 @@ mod tests {
         let repo = node_repo("deps-same", "node_modules/\n");
         let tree = worktree(&repo, "worker");
         let linked = link_installed_dependencies(&repo.root, &tree).unwrap();
-        assert_eq!(linked, DependencyLink { linked: vec!["node_modules".into()], reason: None });
-        assert_eq!(std::fs::read_to_string(tree.join("node_modules/vite/index.js")).unwrap(), "v");
-        assert_eq!(git(&tree, &["status", "--porcelain"]).unwrap(), "", "the link is no change");
+        assert_eq!(
+            linked,
+            DependencyLink {
+                linked: vec!["node_modules".into()],
+                reason: None
+            }
+        );
+        assert_eq!(
+            std::fs::read_to_string(tree.join("node_modules/vite/index.js")).unwrap(),
+            "v"
+        );
+        assert_eq!(
+            git(&tree, &["status", "--porcelain"]).unwrap(),
+            "",
+            "the link is no change"
+        );
         // Asked again, or with the folder there already: nothing more is done.
-        assert_eq!(link_installed_dependencies(&repo.root, &tree).unwrap(), DependencyLink::default());
+        assert_eq!(
+            link_installed_dependencies(&repo.root, &tree).unwrap(),
+            DependencyLink::default()
+        );
     }
 
     /// WHAT IS NOT LINKED IS SAID, WITH THE INSTALL THE PROJECT'S OWN LOCKFILE NAMES: a changed lockfile (its packages are not
     /// this checkout's), no installed packages in the main checkout, and a folder git does not ignore. A project with no
     /// package.json needs nothing and says nothing. Fails if a link is made in any of those, or the reason is missing.
     #[test]
-    fn what_is_not_linked_is_said_with_the_install_command_and_a_project_with_no_packages_needs_none() {
+    fn what_is_not_linked_is_said_with_the_install_command_and_a_project_with_no_packages_needs_none(
+    ) {
         let repo = node_repo("deps-differ", "node_modules/\n");
         let tree = worktree(&repo, "worker");
-        std::fs::write(repo.root.join("package-lock.json"), "{\"lockfileVersion\":3,\"changed\":true}\n").unwrap();
+        std::fs::write(
+            repo.root.join("package-lock.json"),
+            "{\"lockfileVersion\":3,\"changed\":true}\n",
+        )
+        .unwrap();
         let said = link_installed_dependencies(&repo.root, &tree).unwrap();
-        assert!(said.linked.is_empty() && !tree.join("node_modules").exists(), "{said:?}");
+        assert!(
+            said.linked.is_empty() && !tree.join("node_modules").exists(),
+            "{said:?}"
+        );
         let why = said.reason.unwrap();
-        assert!(why.contains("package-lock.json differs") && why.contains("`npm ci`"), "{why}");
+        assert!(
+            why.contains("package-lock.json differs") && why.contains("`npm ci`"),
+            "{why}"
+        );
 
         let repo = node_repo("deps-missing", "node_modules/\n");
         let tree = worktree(&repo, "worker");
         std::fs::remove_dir_all(repo.root.join("node_modules")).unwrap();
-        let why = link_installed_dependencies(&repo.root, &tree).unwrap().reason.unwrap();
-        assert!(why.contains("main checkout has no installed node_modules") && why.contains("`npm ci`"), "{why}");
+        let why = link_installed_dependencies(&repo.root, &tree)
+            .unwrap()
+            .reason
+            .unwrap();
+        assert!(
+            why.contains("main checkout has no installed node_modules") && why.contains("`npm ci`"),
+            "{why}"
+        );
 
         let repo = node_repo("deps-loud", "deps/\n");
         let tree = worktree(&repo, "worker");
         let said = link_installed_dependencies(&repo.root, &tree).unwrap();
-        assert!(said.linked.is_empty() && said.reason.unwrap().contains("does not ignore node_modules"), "not linked");
+        assert!(
+            said.linked.is_empty()
+                && said
+                    .reason
+                    .unwrap()
+                    .contains("does not ignore node_modules"),
+            "not linked"
+        );
 
         // pnpm and yarn name their own install; no lockfile at all is `npm install`.
         let repo = node_repo("deps-pnpm", "node_modules/\n");
         std::fs::remove_file(repo.root.join("package-lock.json")).unwrap();
         std::fs::write(repo.root.join("pnpm-lock.yaml"), "lockfileVersion: 9\n").unwrap();
         git(&repo.root, &["add", "-A"]).unwrap();
-        git(&repo.root, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "pnpm"]).unwrap();
+        git(
+            &repo.root,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-qm",
+                "pnpm",
+            ],
+        )
+        .unwrap();
         let tree = worktree(&repo, "worker");
         std::fs::remove_dir_all(repo.root.join("node_modules")).unwrap();
-        assert!(link_installed_dependencies(&repo.root, &tree).unwrap().reason.unwrap().contains("`pnpm install --frozen-lockfile`"));
+        assert!(link_installed_dependencies(&repo.root, &tree)
+            .unwrap()
+            .reason
+            .unwrap()
+            .contains("`pnpm install --frozen-lockfile`"));
 
         let repo = repo_without_node("deps-none");
         let tree = worktree(&repo, "worker");
-        assert_eq!(link_installed_dependencies(&repo.root, &tree).unwrap(), DependencyLink::default());
+        assert_eq!(
+            link_installed_dependencies(&repo.root, &tree).unwrap(),
+            DependencyLink::default()
+        );
     }
 
     fn repo_without_node(name: &str) -> Repo {
         let repo = repo(name, "{}");
         std::fs::remove_file(repo.root.join(CONFIG_FILE)).unwrap();
         git(&repo.root, &["add", "-A"]).unwrap();
-        git(&repo.root, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "plain"]).unwrap();
+        git(
+            &repo.root,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-qm",
+                "plain",
+            ],
+        )
+        .unwrap();
         repo
     }
 }

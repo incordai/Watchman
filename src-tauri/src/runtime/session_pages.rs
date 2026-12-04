@@ -30,7 +30,8 @@ use super::rpc::{method, ErrorCode, Host, Method, RpcError};
 use crate::session_store::{self, validate_id};
 
 /// Ends a string cut for being too large to send.
-pub const CLIPPED: &str = "\n… [cut: too large to send to this device; open the session on the computer to see it all]";
+pub const CLIPPED: &str =
+    "\n… [cut: too large to send to this device; open the session on the computer to see it all]";
 /// A page's size when the device does not ask: well under what the link carries.
 const DEFAULT_PAGE_BYTES: usize = 2 * 1024 * 1024;
 /// The most a device may ask for in one page.
@@ -72,7 +73,9 @@ struct Older {
 }
 
 fn page_bytes(asked: Option<usize>) -> usize {
-    asked.unwrap_or(DEFAULT_PAGE_BYTES).clamp(64 * 1024, MAX_PAGE_BYTES)
+    asked
+        .unwrap_or(DEFAULT_PAGE_BYTES)
+        .clamp(64 * 1024, MAX_PAGE_BYTES)
 }
 
 /// Cuts every string in `value` longer than [`STRING_CAP_BYTES`].
@@ -129,7 +132,8 @@ fn blocks_of(record: &session_store::SessionRecord) -> &[Value] {
 fn sessions_get_tail(host: &dyn Host, params: Tail) -> Result<Value, RpcError> {
     let record = stored(host, &params.session_id)?;
     let (start, blocks) = page(blocks_of(&record), usize::MAX, page_bytes(params.max_bytes));
-    let mut out = serde_json::to_value(&record).map_err(|e| RpcError::new(ErrorCode::Internal, e.to_string()))?;
+    let mut out = serde_json::to_value(&record)
+        .map_err(|e| RpcError::new(ErrorCode::Internal, e.to_string()))?;
     out["blocks"] = Value::Array(blocks);
     out["olderBlocks"] = json!(start);
     Ok(out)
@@ -137,7 +141,11 @@ fn sessions_get_tail(host: &dyn Host, params: Tail) -> Result<Value, RpcError> {
 
 fn sessions_get_older(host: &dyn Host, params: Older) -> Result<Value, RpcError> {
     let record = stored(host, &params.session_id)?;
-    let (start, blocks) = page(blocks_of(&record), params.before, page_bytes(params.max_bytes));
+    let (start, blocks) = page(
+        blocks_of(&record),
+        params.before,
+        page_bytes(params.max_bytes),
+    );
     Ok(json!({ "blocks": blocks, "olderBlocks": start }))
 }
 
@@ -159,7 +167,11 @@ pub fn complete_partial(stored: &[Value], incoming: Value, older: usize) -> Valu
         Value::Array(items) => items,
         other => return other,
     };
-    let by_id = |id: &str| stored.iter().find(|b| b.get("id").and_then(Value::as_str) == Some(id));
+    let by_id = |id: &str| {
+        stored
+            .iter()
+            .find(|b| b.get("id").and_then(Value::as_str) == Some(id))
+    };
     let mut whole: Vec<Value> = stored.iter().take(older).cloned().collect();
     for block in incoming {
         let original = holds_clipped(&block)
@@ -180,11 +192,19 @@ mod tests {
 
     #[test]
     fn a_page_is_the_newest_blocks_that_fit_and_says_how_many_came_before() {
-        let blocks: Vec<Value> = (0..10).map(|i| block(&format!("b{i}"), &"x".repeat(100))).collect();
+        let blocks: Vec<Value> = (0..10)
+            .map(|i| block(&format!("b{i}"), &"x".repeat(100)))
+            .collect();
         let one = serde_json::to_string(&blocks[0]).unwrap().len();
         let (start, page1) = page(&blocks, usize::MAX, one * 3);
         assert_eq!(start, 7);
-        assert_eq!(page1.iter().map(|b| b["id"].as_str().unwrap()).collect::<Vec<_>>(), ["b7", "b8", "b9"]);
+        assert_eq!(
+            page1
+                .iter()
+                .map(|b| b["id"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["b7", "b8", "b9"]
+        );
         let (start, page2) = page(&blocks, start, one * 3);
         assert_eq!((start, page2[0]["id"].as_str().unwrap()), (4, "b4"));
         let (start, all) = page(&blocks, usize::MAX, usize::MAX);
@@ -193,12 +213,26 @@ mod tests {
 
     #[test]
     fn one_block_larger_than_a_page_is_still_sent_with_its_huge_text_cut() {
-        let blocks = vec![block("small", "hi"), block("huge", &"y".repeat(STRING_CAP_BYTES * 4))];
+        let blocks = vec![
+            block("small", "hi"),
+            block("huge", &"y".repeat(STRING_CAP_BYTES * 4)),
+        ];
         let (start, taken) = page(&blocks, usize::MAX, 1024);
-        assert_eq!(start, 1, "a page never comes back empty while blocks remain");
+        assert_eq!(
+            start, 1,
+            "a page never comes back empty while blocks remain"
+        );
         let text = taken[0]["text"].as_str().unwrap();
-        assert!(text.ends_with(CLIPPED) && text.len() < KEPT_CHARS + CLIPPED.len() + 8, "{}", text.len());
-        assert_eq!(blocks[1]["text"].as_str().unwrap().len(), STRING_CAP_BYTES * 4, "the stored block is untouched");
+        assert!(
+            text.ends_with(CLIPPED) && text.len() < KEPT_CHARS + CLIPPED.len() + 8,
+            "{}",
+            text.len()
+        );
+        assert_eq!(
+            blocks[1]["text"].as_str().unwrap().len(),
+            STRING_CAP_BYTES * 4,
+            "the stored block is untouched"
+        );
     }
 
     #[test]
@@ -206,15 +240,33 @@ mod tests {
         let huge = "z".repeat(STRING_CAP_BYTES * 2);
         // a and b are under the cut but too big for the page; c is cut to a few KB.
         let older_text = "o".repeat(100 * 1024);
-        let stored = vec![block("a", &older_text), block("b", &older_text), block("c", &huge), block("d", "fourth")];
+        let stored = vec![
+            block("a", &older_text),
+            block("b", &older_text),
+            block("c", &huge),
+            block("d", "fourth"),
+        ];
         // The device was sent c and d (c cut), then added e.
         let (older, mut held) = page(&stored, usize::MAX, 9000);
         assert_eq!(older, 2);
         held.push(block("e", "the device's new turn"));
         let whole = complete_partial(&stored, Value::Array(held), older);
-        let ids: Vec<&str> = whole.as_array().unwrap().iter().map(|b| b["id"].as_str().unwrap()).collect();
-        assert_eq!(ids, ["a", "b", "c", "d", "e"], "older blocks back in front, the new one kept");
-        assert_eq!(whole[2]["text"].as_str().unwrap(), huge, "a block held cut is saved as stored, never cut");
+        let ids: Vec<&str> = whole
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            ids,
+            ["a", "b", "c", "d", "e"],
+            "older blocks back in front, the new one kept"
+        );
+        assert_eq!(
+            whole[2]["text"].as_str().unwrap(),
+            huge,
+            "a block held cut is saved as stored, never cut"
+        );
     }
 
     #[test]

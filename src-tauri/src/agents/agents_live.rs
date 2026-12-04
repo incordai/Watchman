@@ -57,7 +57,11 @@ pub fn agents_live(skip: Vec<String>) -> Vec<LiveAgent> {
         .map(|config| busy_sessions(&config, &skip, crate::runtime::discovery::pid_alive))
         .unwrap_or_default();
     if let Some(home) = crate::agents_live_codex::codex_home() {
-        live.extend(crate::agents_live_codex::busy_codex(&home, &skip, std::time::SystemTime::now()));
+        live.extend(crate::agents_live_codex::busy_codex(
+            &home,
+            &skip,
+            std::time::SystemTime::now(),
+        ));
     }
     live
 }
@@ -82,7 +86,9 @@ fn busy_sessions(config: &Path, skip: &[String], alive: impl Fn(u32) -> bool) ->
     let mut live: Vec<LiveAgent> = entries
         .flatten()
         .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
-        .filter_map(|entry| serde_json::from_slice::<SessionFile>(&std::fs::read(entry.path()).ok()?).ok())
+        .filter_map(|entry| {
+            serde_json::from_slice::<SessionFile>(&std::fs::read(entry.path()).ok()?).ok()
+        })
         .filter(|s| s.status == "busy" && s.entrypoint != "sdk-cli")
         .filter(|s| is_session_id(&s.session_id) && !skip.contains(&s.session_id))
         .filter(|s| alive(s.pid))
@@ -91,8 +97,15 @@ fn busy_sessions(config: &Path, skip: &[String], alive: impl Fn(u32) -> bool) ->
                 .join("projects")
                 .join(folder_name(&s.cwd))
                 .join(format!("{}.jsonl", s.session_id));
-            let doing = transcript_doing(&transcript).unwrap_or("Working").to_string();
-            LiveAgent { session_id: s.session_id, cwd: s.cwd, doing, harness: "claude".into() }
+            let doing = transcript_doing(&transcript)
+                .unwrap_or("Working")
+                .to_string();
+            LiveAgent {
+                session_id: s.session_id,
+                cwd: s.cwd,
+                doing,
+                harness: "claude".into(),
+            }
         })
         .collect();
     live.sort_by(|a, b| a.session_id.cmp(&b.session_id));
@@ -107,7 +120,9 @@ fn is_session_id(id: &str) -> bool {
 /// Claude Code's folder for a working directory: every character but a letter
 /// or a digit becomes `-` (`D:\Projects\app` → `D--Projects-app`).
 fn folder_name(cwd: &str) -> String {
-    cwd.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
+    cwd.chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect()
 }
 
 /// What the turn in `transcript` is doing, from the latest step in its tail;
@@ -123,7 +138,10 @@ fn transcript_doing(transcript: &Path) -> Option<&'static str> {
         let text = String::from_utf8_lossy(&bytes);
         // Mid-file, the first line is a record cut in two.
         let lines = text.lines().skip(usize::from(start > 0));
-        if let Some(step) = lines.filter_map(|line| step(&serde_json::from_str(line).ok()?)).last() {
+        if let Some(step) = lines
+            .filter_map(|line| step(&serde_json::from_str(line).ok()?))
+            .last()
+        {
             // A busy session whose transcript says the turn is over is starting
             // the next one, before its prompt is written.
             return Some(step.unwrap_or("Working"));
@@ -171,7 +189,13 @@ fn step(record: &Value) -> Option<Option<&'static str>> {
             if said.starts_with("[Request interrupted") {
                 return Some(None);
             }
-            const NO_TURN: [&str; 5] = ["<command-name>", "<local-command-", "<bash-input>", "<bash-stdout>", "<bash-stderr>"];
+            const NO_TURN: [&str; 5] = [
+                "<command-name>",
+                "<local-command-",
+                "<bash-input>",
+                "<bash-stdout>",
+                "<bash-stderr>",
+            ];
             if NO_TURN.iter().any(|tag| said.starts_with(tag)) {
                 return None;
             }
@@ -206,7 +230,11 @@ mod tests {
     fn session(dir: &Path, pid: u32, id: &str, status: &str, entrypoint: &str) {
         std::fs::create_dir_all(dir.join("sessions")).unwrap();
         let file = json!({ "pid": pid, "sessionId": id, "cwd": "D:\\Projects\\app", "status": status, "entrypoint": entrypoint, "kind": "interactive" });
-        std::fs::write(dir.join("sessions").join(format!("{pid}.json")), file.to_string()).unwrap();
+        std::fs::write(
+            dir.join("sessions").join(format!("{pid}.json")),
+            file.to_string(),
+        )
+        .unwrap();
     }
 
     fn transcript(dir: &Path, id: &str, records: &[Value]) {
@@ -221,7 +249,10 @@ mod tests {
     }
     fn said(kind: &str, extra: Value) -> Value {
         let mut block = json!({ "type": kind });
-        block.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        block
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
         json!({ "type": "assistant", "message": { "role": "assistant", "content": [block] } })
     }
     fn result(text: &str) -> Value {
@@ -245,13 +276,54 @@ mod tests {
     fn a_busy_session_says_what_its_turn_is_doing_now() {
         let cases: [(Vec<Value>, &str); 8] = [
             (vec![prompt("Fix the build")], "Thinking"),
-            (vec![prompt("Fix it"), said("thinking", json!({ "thinking": "…" }))], "Thinking"),
-            (vec![prompt("Fix it"), said("text", json!({ "text": "The build fails because" }))], "Typing"),
-            (vec![prompt("Fix it"), said("tool_use", json!({ "name": "Bash", "input": {} }))], "Running a command"),
-            (vec![prompt("Fix it"), said("tool_use", json!({ "name": "Edit", "input": {} }))], "Editing"),
-            (vec![prompt("Fix it"), said("tool_use", json!({ "name": "Grep", "input": {} }))], "Reading"),
-            (vec![prompt("Fix it"), said("tool_use", json!({ "name": "Read", "input": {} })), result("…"), bookkeeping()], "Thinking"),
-            (vec![prompt("<task-notification>a job ended</task-notification>")], "Thinking"),
+            (
+                vec![
+                    prompt("Fix it"),
+                    said("thinking", json!({ "thinking": "…" })),
+                ],
+                "Thinking",
+            ),
+            (
+                vec![
+                    prompt("Fix it"),
+                    said("text", json!({ "text": "The build fails because" })),
+                ],
+                "Typing",
+            ),
+            (
+                vec![
+                    prompt("Fix it"),
+                    said("tool_use", json!({ "name": "Bash", "input": {} })),
+                ],
+                "Running a command",
+            ),
+            (
+                vec![
+                    prompt("Fix it"),
+                    said("tool_use", json!({ "name": "Edit", "input": {} })),
+                ],
+                "Editing",
+            ),
+            (
+                vec![
+                    prompt("Fix it"),
+                    said("tool_use", json!({ "name": "Grep", "input": {} })),
+                ],
+                "Reading",
+            ),
+            (
+                vec![
+                    prompt("Fix it"),
+                    said("tool_use", json!({ "name": "Read", "input": {} })),
+                    result("…"),
+                    bookkeeping(),
+                ],
+                "Thinking",
+            ),
+            (
+                vec![prompt("<task-notification>a job ended</task-notification>")],
+                "Thinking",
+            ),
         ];
         for (records, want) in cases {
             let live = doing_after(&records);
@@ -264,30 +336,90 @@ mod tests {
     #[test]
     fn a_turn_that_ended_or_was_stopped_is_not_shown_as_still_at_work() {
         // Claude Code still says busy for a moment: the next turn is starting.
-        let done = doing_after(&[prompt("Fix it"), said("text", json!({ "text": "Done." })), ended(), bookkeeping()]);
+        let done = doing_after(&[
+            prompt("Fix it"),
+            said("text", json!({ "text": "Done." })),
+            ended(),
+            bookkeeping(),
+        ]);
         assert_eq!(done[0].doing, "Working");
-        let stopped = doing_after(&[prompt("Fix it"), said("tool_use", json!({ "name": "Bash" })), result("[Request interrupted by user for tool use]")]);
+        let stopped = doing_after(&[
+            prompt("Fix it"),
+            said("tool_use", json!({ "name": "Bash" })),
+            result("[Request interrupted by user for tool use]"),
+        ]);
         assert_eq!(stopped[0].doing, "Working");
         // The owner's own `!` command and a slash command start no turn.
-        let own = doing_after(&[prompt("Fix it"), said("text", json!({ "text": "Done." })), ended(), prompt("<bash-input>ls</bash-input>")]);
+        let own = doing_after(&[
+            prompt("Fix it"),
+            said("text", json!({ "text": "Done." })),
+            ended(),
+            prompt("<bash-input>ls</bash-input>"),
+        ]);
         assert_eq!(own[0].doing, "Working");
     }
 
     #[test]
     fn only_busy_live_chats_count_and_never_the_ones_watchman_runs() {
         let dir = TestDir::new("agents-live-filter");
-        session(&dir, 1, "aaaaaaaa-0000-0000-0000-000000000001", "busy", "cli");
-        session(&dir, 2, "aaaaaaaa-0000-0000-0000-000000000002", "idle", "cli");
-        session(&dir, 3, "aaaaaaaa-0000-0000-0000-000000000003", "busy", "sdk-cli");
-        session(&dir, 4, "aaaaaaaa-0000-0000-0000-000000000004", "busy", "claude-vscode");
-        session(&dir, 5, "aaaaaaaa-0000-0000-0000-000000000005", "busy", "cli");
-        session(&dir, 6, "aaaaaaaa-0000-0000-0000-000000000006", "busy", "cli");
+        session(
+            &dir,
+            1,
+            "aaaaaaaa-0000-0000-0000-000000000001",
+            "busy",
+            "cli",
+        );
+        session(
+            &dir,
+            2,
+            "aaaaaaaa-0000-0000-0000-000000000002",
+            "idle",
+            "cli",
+        );
+        session(
+            &dir,
+            3,
+            "aaaaaaaa-0000-0000-0000-000000000003",
+            "busy",
+            "sdk-cli",
+        );
+        session(
+            &dir,
+            4,
+            "aaaaaaaa-0000-0000-0000-000000000004",
+            "busy",
+            "claude-vscode",
+        );
+        session(
+            &dir,
+            5,
+            "aaaaaaaa-0000-0000-0000-000000000005",
+            "busy",
+            "cli",
+        );
+        session(
+            &dir,
+            6,
+            "aaaaaaaa-0000-0000-0000-000000000006",
+            "busy",
+            "cli",
+        );
         session(&dir, 8, "../../escape", "busy", "cli");
         std::fs::write(dir.join("sessions").join("9.json"), "not json").unwrap();
         // 5 has crashed, leaving its file; 6 is one of Watchman's own.
-        let live = busy_sessions(&dir, &["aaaaaaaa-0000-0000-0000-000000000006".into()], |pid| pid != 5);
+        let live = busy_sessions(
+            &dir,
+            &["aaaaaaaa-0000-0000-0000-000000000006".into()],
+            |pid| pid != 5,
+        );
         let ids: Vec<&str> = live.iter().map(|a| a.session_id.as_str()).collect();
-        assert_eq!(ids, ["aaaaaaaa-0000-0000-0000-000000000001", "aaaaaaaa-0000-0000-0000-000000000004"]);
+        assert_eq!(
+            ids,
+            [
+                "aaaaaaaa-0000-0000-0000-000000000001",
+                "aaaaaaaa-0000-0000-0000-000000000004"
+            ]
+        );
         // No transcript to read: still at work.
         assert!(live.iter().all(|a| a.doing == "Working"));
     }
@@ -297,16 +429,32 @@ mod tests {
         let dir = TestDir::new("agents-live-tail");
         session(&dir, 7, ID, "busy", "cli");
         let huge = "x".repeat(300 * 1024);
-        transcript(&dir, ID, &[prompt("Fix it"), said("tool_use", json!({ "name": "Read" })), result(&huge), said("tool_use", json!({ "name": "Write" }))]);
+        transcript(
+            &dir,
+            ID,
+            &[
+                prompt("Fix it"),
+                said("tool_use", json!({ "name": "Read" })),
+                result(&huge),
+                said("tool_use", json!({ "name": "Write" })),
+            ],
+        );
         assert_eq!(busy_sessions(&dir, &[], |_| true)[0].doing, "Editing");
         // The step itself longer than the first tail: read further back.
-        transcript(&dir, ID, &[prompt("Fix it"), said("text", json!({ "text": huge }))]);
+        transcript(
+            &dir,
+            ID,
+            &[prompt("Fix it"), said("text", json!({ "text": huge }))],
+        );
         assert_eq!(busy_sessions(&dir, &[], |_| true)[0].doing, "Typing");
     }
 
     #[test]
     fn claude_names_a_folder_after_its_path() {
-        assert_eq!(folder_name("D:\\Projects\\watchman"), "D--Projects-watchman");
+        assert_eq!(
+            folder_name("D:\\Projects\\watchman"),
+            "D--Projects-watchman"
+        );
         assert_eq!(folder_name("/Users/me/my_app.v2"), "-Users-me-my-app-v2");
     }
 }

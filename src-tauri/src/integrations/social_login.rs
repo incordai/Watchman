@@ -477,10 +477,7 @@ fn has_non_empty_web_storage(dir: &std::path::Path) -> bool {
                         return true;
                     }
                 } else if meta.is_dir() {
-                    let name = entry
-                        .file_name()
-                        .to_string_lossy()
-                        .to_ascii_lowercase();
+                    let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
                     let next_inside = inside_storage
                         || name == "indexeddb"
                         || name == "local storage"
@@ -526,7 +523,9 @@ fn site_cookie_matches(site: Site, cookie_domain: &str) -> bool {
         "reddit" => matches_domain(&host, "reddit.com"),
         "whatsapp" => matches_domain(&host, "whatsapp.com"),
         "telegram" => matches_domain(&host, "telegram.org"),
-        "gmail_web" => matches_domain(&host, "google.com") || matches_domain(&host, "mail.google.com"),
+        "gmail_web" => {
+            matches_domain(&host, "google.com") || matches_domain(&host, "mail.google.com")
+        }
         "youtube" => matches_domain(&host, "youtube.com") || matches_domain(&host, "google.com"),
         "instagram" => matches_domain(&host, "instagram.com"),
         "facebook" => matches_domain(&host, "facebook.com"),
@@ -585,8 +584,9 @@ fn read_session_bundle() -> Result<BTreeMap<String, Vec<SessionCookie>>, String>
         KEYCHAIN_SERVICE,
         SESSION_BUNDLE_USER,
     )? {
-        Some(raw) => serde_json::from_str::<BTreeMap<String, Vec<SessionCookie>>>(&raw)
-            .unwrap_or_default(),
+        Some(raw) => {
+            serde_json::from_str::<BTreeMap<String, Vec<SessionCookie>>>(&raw).unwrap_or_default()
+        }
         None => BTreeMap::new(),
     };
     *cached = Some(map.clone());
@@ -606,7 +606,11 @@ fn write_session_bundle(map: &BTreeMap<String, Vec<SessionCookie>>) -> Result<()
 
 /// Saves a connector's session/research cookies in the OS credential store (one bundle item
 /// shared across all social connectors, kept across app updates/reinstalls like API keys).
-fn save_persisted_cookies(site: Site, profile: &str, cookies: &[SessionCookie]) -> Result<(), String> {
+fn save_persisted_cookies(
+    site: Site,
+    profile: &str,
+    cookies: &[SessionCookie],
+) -> Result<(), String> {
     let filtered = filter_site_cookies(site, cookies.to_vec());
     if filtered.is_empty() {
         return Ok(());
@@ -659,7 +663,10 @@ fn parse_cdp_cookies_response(raw: &str) -> Result<Vec<SessionCookie>, String> {
     let mut out = Vec::with_capacity(list.len());
     for item in list {
         let name = item.get("name").and_then(Value::as_str).unwrap_or_default();
-        let value = item.get("value").and_then(Value::as_str).unwrap_or_default();
+        let value = item
+            .get("value")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         if name.is_empty() || value.is_empty() {
             continue;
         }
@@ -1185,8 +1192,8 @@ pub async fn social_login_close(
             }
         }
         let close_key = key.clone();
-        let _ = tauri::async_runtime::spawn_blocking(move || close_external_session(&close_key))
-            .await;
+        let _ =
+            tauri::async_runtime::spawn_blocking(move || close_external_session(&close_key)).await;
     }
 
     close_site_popups(&app, site, &profile);
@@ -1379,7 +1386,10 @@ mod tests {
     #[test]
     fn detect_login_browsers_always_includes_builtin() {
         let browsers = detect_login_browsers();
-        let builtin = browsers.iter().find(|b| b.id == "builtin").expect("builtin");
+        let builtin = browsers
+            .iter()
+            .find(|b| b.id == "builtin")
+            .expect("builtin");
         assert!(builtin.available);
         assert!(builtin.executable.is_none());
     }
@@ -1414,7 +1424,10 @@ mod tests {
         assert_eq!(resolve_browser_choice(Some("edge"), &list).id, "chrome");
 
         let only_builtin = vec![list[2].clone()];
-        assert_eq!(resolve_browser_choice(Some("auto"), &only_builtin).id, "builtin");
+        assert_eq!(
+            resolve_browser_choice(Some("auto"), &only_builtin).id,
+            "builtin"
+        );
     }
 
     #[test]

@@ -90,10 +90,7 @@ pub(crate) type KeyLookup<'a> = &'a dyn Fn(&str, &str) -> Result<Option<String>,
 
 /// The body for the engine and what it says, from `saved` (a store and a variable → the saved value) and the
 /// connectors' `access`. Pure, so the test can hold it.
-pub(crate) fn body(
-    saved: KeyLookup<'_>,
-    access: Access,
-) -> (Map<String, Value>, SyncReport) {
+pub(crate) fn body(saved: KeyLookup<'_>, access: Access) -> (Map<String, Value>, SyncReport) {
     let mut out = Map::new();
     let mut report = SyncReport::default();
     let mut put = |name: &str, value: Result<Option<Value>, String>| match value {
@@ -212,9 +209,9 @@ pub(crate) fn post_secret_body(path: &str, body: &Value, what: &str) -> Result<(
         .send_string(&body.to_string())
     {
         Ok(_) => Ok(()),
-        Err(ureq::Error::Status(status, _)) => Err(format!(
-            "the memory engine refused {what} ({status})"
-        )),
+        Err(ureq::Error::Status(status, _)) => {
+            Err(format!("the memory engine refused {what} ({status})"))
+        }
         Err(ureq::Error::Transport(t)) => {
             Err(format!("couldn't reach the memory engine ({})", t.kind()))
         }

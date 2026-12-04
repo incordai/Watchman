@@ -203,8 +203,14 @@ fn a_service_with_the_same_definition_is_not_registered_again() {
     let plist = macos_plist(&cfg, engine);
     assert!(service_is_current(Some(&plist), &plist));
     assert!(!service_is_current(None, &plist), "no file yet");
-    let moved = macos_plist(&cfg, Path::new("/Users/x/Watchman.app/Contents/MacOS/inmem"));
-    assert!(!service_is_current(Some(&moved), &plist), "the engine moved: register it again");
+    let moved = macos_plist(
+        &cfg,
+        Path::new("/Users/x/Watchman.app/Contents/MacOS/inmem"),
+    );
+    assert!(
+        !service_is_current(Some(&moved), &plist),
+        "the engine moved: register it again"
+    );
 }
 
 /// THE NEW SERVICE HAS ITS OWN NAMES, AND THE OLD SERVICE IS NAMED FOR REMOVAL. A machine installed
@@ -218,7 +224,11 @@ fn the_old_service_is_removed_by_its_own_names_and_never_the_new_ones() {
     let cfg = cfg_in(&home, None);
     let s = &cfg.supervisor;
     assert_eq!(
-        [s.windows_task.as_str(), s.macos_label.as_str(), s.linux_unit.as_str()],
+        [
+            s.windows_task.as_str(),
+            s.macos_label.as_str(),
+            s.linux_unit.as_str()
+        ],
         ["Inmem", "ai.incord.inmem", "inmem.service"],
         "the new service is named for the program"
     );
@@ -233,22 +243,45 @@ fn the_old_service_is_removed_by_its_own_names_and_never_the_new_ones() {
     );
     assert_eq!(
         windows.files,
-        vec![cfg.old.windows_launcher.clone(), cfg.old.windows_hidden_launcher.clone(), cfg.old.windows_task_xml.clone()]
+        vec![
+            cfg.old.windows_launcher.clone(),
+            cfg.old.windows_hidden_launcher.clone(),
+            cfg.old.windows_task_xml.clone()
+        ]
     );
-    assert!(windows.files.iter().all(|f| f != &s.windows_launcher && f != &s.windows_hidden_launcher && f != &s.windows_task_xml));
+    assert!(windows.files.iter().all(|f| f != &s.windows_launcher
+        && f != &s.windows_hidden_launcher
+        && f != &s.windows_task_xml));
 
     let macos = macos_removal(&cfg, "gui/501");
-    assert_eq!(macos.commands, vec![vec!["launchctl", "bootout", "gui/501/ai.incord.memory"]]);
+    assert_eq!(
+        macos.commands,
+        vec![vec!["launchctl", "bootout", "gui/501/ai.incord.memory"]]
+    );
     assert_eq!(macos.files, vec![cfg.old.macos_plist.clone()]);
     assert_ne!(macos.files[0], s.macos_plist);
 
     let linux = linux_removal(&cfg);
-    assert_eq!(linux.commands, vec![vec!["systemctl", "--user", "disable", "--now", "incord-memory.service"]]);
+    assert_eq!(
+        linux.commands,
+        vec![vec![
+            "systemctl",
+            "--user",
+            "disable",
+            "--now",
+            "incord-memory.service"
+        ]]
+    );
     assert_eq!(linux.files, vec![cfg.old.linux_unit_file.clone()]);
     assert_ne!(linux.files[0], s.linux_unit_file);
 
     let text = format!("{windows:?} {macos:?} {linux:?}");
-    assert!(!text.contains("Inmem\"") && !text.contains("ai.incord.inmem") && !text.contains("\"inmem.service"), "{text}");
+    assert!(
+        !text.contains("Inmem\"")
+            && !text.contains("ai.incord.inmem")
+            && !text.contains("\"inmem.service"),
+        "{text}"
+    );
 }
 
 /// A machine that never had the old service, or settings that name none, has nothing to remove.
@@ -270,7 +303,10 @@ fn applying_a_removal_deletes_its_files_and_tolerates_missing_ones() {
     let home = TestDir::new("supervisor");
     let present = home.join("start-memory.cmd");
     std::fs::write(&present, "old launcher").unwrap();
-    apply(&Removal { commands: vec![], files: vec![present.clone(), home.join("not-there.vbs")] });
+    apply(&Removal {
+        commands: vec![],
+        files: vec![present.clone(), home.join("not-there.vbs")],
+    });
     assert!(!present.exists());
 }
 

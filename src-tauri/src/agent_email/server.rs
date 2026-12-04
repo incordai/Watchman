@@ -37,7 +37,9 @@ pub(crate) struct ServerSettings {
 
 /// `me@example.com` with `tag`: `me+tag@example.com`.
 pub(crate) fn plus_address(address: &str, tag: &str) -> Result<String, String> {
-    let (local, domain) = wire::clean_address(address)?.split_once('@').ok_or("not an address")?;
+    let (local, domain) = wire::clean_address(address)?
+        .split_once('@')
+        .ok_or("not an address")?;
     let local = local.split('+').next().unwrap_or(local);
     Ok(format!("{local}+{tag}@{domain}"))
 }
@@ -54,7 +56,12 @@ pub(crate) fn list_to(settings: &ServerSettings, address: &str) -> Result<Vec<Li
         .into_iter()
         .map(|(uid, raw)| {
             let head = mime::parse_headers(&raw);
-            Listed { id: uid.to_string(), from: head.from, subject: head.subject, at_ms: super::parse::time_ms(&head.date) }
+            Listed {
+                id: uid.to_string(),
+                from: head.from,
+                subject: head.subject,
+                at_ms: super::parse::time_ms(&head.date),
+            }
         })
         .collect();
     listed.sort_by_key(|a| std::cmp::Reverse(a.id.parse::<u32>().unwrap_or(0)));
@@ -69,7 +76,12 @@ pub(crate) fn open_uid(settings: &ServerSettings, id: &str) -> Result<Option<Mes
     imap.logout();
     Ok(raw.map(|raw| {
         let parsed = mime::parse(&raw);
-        Message { from: parsed.from, subject: parsed.subject, text: parsed.text, html: parsed.html }
+        Message {
+            from: parsed.from,
+            subject: parsed.subject,
+            text: parsed.text,
+            html: parsed.html,
+        }
     }))
 }
 
@@ -98,7 +110,11 @@ impl Mailbox for ServerInbox {
         &self.address
     }
 
-    fn look(&mut self, filter: &super::Filter, deadline_ms: u64) -> Result<Option<Message>, String> {
+    fn look(
+        &mut self,
+        filter: &super::Filter,
+        deadline_ms: u64,
+    ) -> Result<Option<Message>, String> {
         super::look_by_listing(self, filter, deadline_ms)
     }
 
@@ -119,7 +135,11 @@ impl Mailbox for ServerInbox {
     }
 
     fn delete(&mut self, _deadline_ms: u64) -> Result<(), String> {
-        let mut imap = Imap::open(&self.settings.imap, &self.settings.imap_login, &self.settings.folder)?;
+        let mut imap = Imap::open(
+            &self.settings.imap,
+            &self.settings.imap_login,
+            &self.settings.folder,
+        )?;
         let uids = imap.search_to(&self.address)?;
         imap.remove(&uids)?;
         imap.logout();

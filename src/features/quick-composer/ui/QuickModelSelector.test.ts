@@ -214,8 +214,9 @@ it("selects permissions beside the model settings without closing or taking init
   const permissions = container.querySelector(
     '[role="listbox"][aria-label="Permissions"]',
   )!;
-  const fullAccess =
-    permissions.querySelectorAll<HTMLButtonElement>('[role="option"]')[3];
+  const fullAccess = Array.from(
+    permissions.querySelectorAll<HTMLButtonElement>('[role="option"]'),
+  ).find((el) => el.textContent?.includes("Full access"))!;
   act(() => fullAccess.click());
   expect(onRuntimeModeChange).toHaveBeenCalledWith("full-access");
   expect(onClose).not.toHaveBeenCalled();

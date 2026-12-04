@@ -51,7 +51,9 @@ pub(crate) fn reply_timeout(namespace: &str, action: &str) -> Duration {
         "terminal.send" => GUARD_TIMEOUT + Duration::from_secs(20) + TOOL_STEP_MARGIN,
         // A look is a wait and up to four pictures (`browser/look.rs`), after the
         // tab it opens is known (`OPEN_TAB_KNOWN_MS`, 3 s): more than a plain reply.
-        "browser.look" => crate::browser::look::LOOK_WORST + Duration::from_secs(5) + TOOL_STEP_MARGIN,
+        "browser.look" => {
+            crate::browser::look::LOOK_WORST + Duration::from_secs(5) + TOOL_STEP_MARGIN
+        }
         // A view change waits for the tab's turn, then reopens the page.
         "browser.view" => crate::browser::tabs::TURN_WAIT + TOOL_STEP_MARGIN,
         // A research call waits its source's turn, then reads (`agentResearch.ts`
@@ -225,7 +227,12 @@ struct Event {
 /// is every Watchman-run agent's (owner Ravi, 2026-10-24), so it needs only an
 /// active turn of the same session in the same window. Orchestration workers
 /// get neither (`useOrchestrationHost.ts` agrees); leads keep app tool access.
-fn request_grant(host: &Inner, namespace: &str, token: &str, action: &str) -> Result<Grant, String> {
+fn request_grant(
+    host: &Inner,
+    namespace: &str,
+    token: &str,
+    action: &str,
+) -> Result<Grant, String> {
     let grant = match namespace {
         "control" => host.grants.values().find(|grant| grant.token == token),
         "app" => host.app_grants.values().find(|grant| grant.token == token),
@@ -617,7 +624,12 @@ pub fn configure_child(app: &AppHandle, session_id: &str, cmd: &mut Command) {
 pub(crate) fn has_control_grant(app: &AppHandle, session_id: &str) -> bool {
     let key = canonical_session_id(session_id);
     app.try_state::<ControlHost>()
-        .and_then(|host| host.inner.lock().ok().map(|inner| inner.grants.contains_key(key)))
+        .and_then(|host| {
+            host.inner
+                .lock()
+                .ok()
+                .map(|inner| inner.grants.contains_key(key))
+        })
         .unwrap_or(false)
 }
 
@@ -842,10 +854,8 @@ mod tests {
     use super::*;
     #[test]
     fn a_missing_turn_folder_is_named_in_the_error() {
-        let gone = std::env::temp_dir().join(format!(
-            "watchman-gone-worktree-{}",
-            std::process::id()
-        ));
+        let gone =
+            std::env::temp_dir().join(format!("watchman-gone-worktree-{}", std::process::id()));
         let gone_text = gone.to_string_lossy().into_owned();
         let error = turn_workdir(&gone_text).unwrap_err();
         assert!(error.starts_with("Working directory "), "{error}");
@@ -905,7 +915,10 @@ mod tests {
             },
         );
         for action in crate::control_cli::TOOL_ACTIONS {
-            assert!(request_grant(&inner, "app", &token, action).is_ok(), "{action}");
+            assert!(
+                request_grant(&inner, "app", &token, action).is_ok(),
+                "{action}"
+            );
         }
         for action in ["sessions.start", "notes.write", "models.list"] {
             assert!(matches!(

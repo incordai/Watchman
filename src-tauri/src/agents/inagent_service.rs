@@ -100,7 +100,11 @@ fn resolve_inagent_binary() -> Option<PathBuf> {
 /// Pass Watchman's app-data directory, sibling `web-reader` binary, and saved connector
 /// credentials (GitHub token, IMAP email mailbox, X bearer token) into the child `inagent`
 /// process environment so Personal Assistant can watch them live without writing secrets to disk.
-fn inject_watchman_connector_env(app: &AppHandle, inagent_bin: &std::path::Path, cmd: &mut Command) {
+fn inject_watchman_connector_env(
+    app: &AppHandle,
+    inagent_bin: &std::path::Path,
+    cmd: &mut Command,
+) {
     if let Ok(app_dir) = app.path().app_local_data_dir() {
         cmd.env("WATCHMAN_APP_DATA_DIR", &app_dir);
     }
@@ -405,7 +409,10 @@ fn resolve_local_url(origin: &str, path: &str) -> Result<String, String> {
 
 fn read_response_body(resp: ureq::Response) -> String {
     let mut buf = Vec::new();
-    let _ = resp.into_reader().take(MAX_HTTP_BODY_BYTES).read_to_end(&mut buf);
+    let _ = resp
+        .into_reader()
+        .take(MAX_HTTP_BODY_BYTES)
+        .read_to_end(&mut buf);
     String::from_utf8_lossy(&buf).into_owned()
 }
 
@@ -568,7 +575,9 @@ mod tests {
             let (mut stream, _) = listener.accept().expect("accept request");
             let mut reader = BufReader::new(stream.try_clone().expect("clone stream"));
             let mut request_line = String::new();
-            reader.read_line(&mut request_line).expect("read request line");
+            reader
+                .read_line(&mut request_line)
+                .expect("read request line");
 
             let mut headers = String::new();
             let mut content_length = 0usize;
@@ -649,20 +658,28 @@ mod tests {
             "200 OK",
             r#"{"ok":true,"connectors":[{"connector":"whatsapp","watch":true}]}"#,
         );
-        let resp = inagent_http_sync(&origin, "PUT", "/v1/personal/connectors/permissions", Some(r#"{"connector":"whatsapp","watch":true}"#))
-            .expect("PUT succeeds");
+        let resp = inagent_http_sync(
+            &origin,
+            "PUT",
+            "/v1/personal/connectors/permissions",
+            Some(r#"{"connector":"whatsapp","watch":true}"#),
+        )
+        .expect("PUT succeeds");
         assert_eq!(resp.status, 200);
         assert!(resp.ok);
         assert!(resp.body.contains("whatsapp"));
         let (req_line, headers, req_body) = rx.recv().expect("captured request");
         assert_eq!(req_line, "PUT /v1/personal/connectors/permissions HTTP/1.1");
-        assert!(headers.to_ascii_lowercase().contains("content-type: application/json"));
+        assert!(headers
+            .to_ascii_lowercase()
+            .contains("content-type: application/json"));
         assert_eq!(req_body, r#"{"connector":"whatsapp","watch":true}"#);
 
         let guided = r#"{"code":"policy_refused","error":"LinkedIn reply locked","guide":"Use Draft mode","next_step":"Open Draft"}"#;
         let (err_origin, _err_rx) = spawn_mock_http_server("403 Forbidden", guided);
-        let err_resp = inagent_http_sync(&err_origin, "POST", "/v1/personal/draft/social", Some("{}"))
-            .expect("4xx returns Ok(InagentHttpResponse)");
+        let err_resp =
+            inagent_http_sync(&err_origin, "POST", "/v1/personal/draft/social", Some("{}"))
+                .expect("4xx returns Ok(InagentHttpResponse)");
         assert_eq!(err_resp.status, 403);
         assert!(!err_resp.ok);
         assert_eq!(err_resp.body, guided);

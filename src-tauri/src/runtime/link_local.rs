@@ -781,7 +781,8 @@ mod tests {
             let header = |name: &str| {
                 asked.lines().find_map(|line| {
                     let (key, value) = line.split_once(':')?;
-                    key.eq_ignore_ascii_case(name).then(|| value.trim().to_string())
+                    key.eq_ignore_ascii_case(name)
+                        .then(|| value.trim().to_string())
                 })
             };
             let accept = tungstenite::handshake::derive_accept_key(

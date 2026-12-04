@@ -54,7 +54,9 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, Bool};
 use objc2_foundation::NSString;
 
-use super::{automation_state, av_state, granted_store, open_settings, prompted, yes_no_state, Kind, State};
+use super::{
+    automation_state, av_state, granted_store, open_settings, prompted, yes_no_state, Kind, State,
+};
 
 type CFTypeRef = *const c_void;
 

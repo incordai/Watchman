@@ -94,7 +94,10 @@ async function say(harness: "claude" | "codex" | "antigravity" | "local", model:
     field.dispatchEvent(new Event("input", { bubbles: true }));
   });
   act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click());
-  for (let i = 0; i < 10; i++) await settle();
+  for (let i = 0; i < 40; i++) {
+    await settle();
+    if (vi.mocked(runHarnessTextPrompt).mock.calls.length > 0 || lastReply()) break;
+  }
   return vi.mocked(runHarnessTextPrompt).mock.calls[0]?.[0];
 }
 

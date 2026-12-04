@@ -185,7 +185,12 @@ pub(crate) struct EventDraft {
 }
 
 impl EventDraft {
-    pub(crate) fn new(kind: &'static str, direction: Direction, received_ms: i64, payload: &str) -> Self {
+    pub(crate) fn new(
+        kind: &'static str,
+        direction: Direction,
+        received_ms: i64,
+        payload: &str,
+    ) -> Self {
         Self {
             kind,
             direction,
@@ -224,7 +229,9 @@ pub(crate) fn clean_origin(origin: &str) -> String {
     let plain = |text: &str| {
         !text.is_empty()
             && text.len() <= 40
-            && text.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
     };
     match reason {
         // The proxy represents the owner, so memory counts its words with the owner's, under
@@ -480,7 +487,10 @@ pub(crate) fn delete_for_session(conn: &Connection, session_id: &str) -> rusqlit
         [session_id],
     )?;
     crate::session_capture::forget_session(conn, session_id)?;
-    conn.execute("DELETE FROM session_events WHERE session_id = ?1", [session_id])
+    conn.execute(
+        "DELETE FROM session_events WHERE session_id = ?1",
+        [session_id],
+    )
 }
 
 /// How far the engine has taken this agent session's events. It only moves forward: a late or
@@ -502,7 +512,10 @@ pub(crate) fn set_captured_seq(
     Ok(())
 }
 
-pub(crate) fn captured_marks(conn: &Connection, session_id: &str) -> rusqlite::Result<Vec<CaptureMark>> {
+pub(crate) fn captured_marks(
+    conn: &Connection,
+    session_id: &str,
+) -> rusqlite::Result<Vec<CaptureMark>> {
     let mut statement = conn.prepare(
         "SELECT provider_session_id, captured_seq, updated_at
          FROM session_event_capture WHERE session_id = ?1 ORDER BY provider_session_id",
@@ -525,7 +538,9 @@ pub(crate) fn captured_marks(conn: &Connection, session_id: &str) -> rusqlite::R
 pub(crate) fn supports(agent: &str) -> bool {
     !agent.is_empty()
         && agent.len() <= 40
-        && agent.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+        && agent
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
 }
 
 /// Agents whose logged chats are sent to the memory engine (`session_capture.rs`), which reads
@@ -571,9 +586,15 @@ fn classify(
         "cursor" | "grok" | "hermes" | "copilot" | "incode" | "fx" => {
             crate::session_events_acp::classify(direction, raw, received_ms, marks, state)
         }
-        "antigravity" => crate::session_events_agy::classify(direction, raw, received_ms, marks, state),
-        "opencode" => crate::session_events_opencode::classify(direction, raw, received_ms, marks, state),
-        "pi" | "omp" => crate::session_events_pi::classify(direction, raw, received_ms, marks, state),
+        "antigravity" => {
+            crate::session_events_agy::classify(direction, raw, received_ms, marks, state)
+        }
+        "opencode" => {
+            crate::session_events_opencode::classify(direction, raw, received_ms, marks, state)
+        }
+        "pi" | "omp" => {
+            crate::session_events_pi::classify(direction, raw, received_ms, marks, state)
+        }
         _ => crate::session_events_common::classify_other(direction, raw, received_ms, marks),
     }
 }
@@ -690,8 +711,18 @@ impl Writer {
                     return;
                 };
                 source.state.session = source.provider_session_id.clone();
-                let drafts = classify(&source.agent, direction, &raw, at_ms, &marks, &mut source.state);
-                let stored_under = source.log_session_id.clone().unwrap_or_else(|| session_id.clone());
+                let drafts = classify(
+                    &source.agent,
+                    direction,
+                    &raw,
+                    at_ms,
+                    &marks,
+                    &mut source.state,
+                );
+                let stored_under = source
+                    .log_session_id
+                    .clone()
+                    .unwrap_or_else(|| session_id.clone());
                 for mut draft in drafts {
                     // An agent session id the line names is the one from here on; a line that
                     // names none (what Watchman sent, a line without one) belongs to the last.
@@ -709,7 +740,11 @@ impl Writer {
             Msg::Note(event) => self.pending.push(*event),
             Msg::Flush(ack) => self.acks.push(ack),
             Msg::Forget { session_id, token } => {
-                if self.sources.get(&session_id).is_some_and(|source| source.token == token) {
+                if self
+                    .sources
+                    .get(&session_id)
+                    .is_some_and(|source| source.token == token)
+                {
                     self.sources.remove(&session_id);
                 }
             }
@@ -817,7 +852,11 @@ fn write_pending(app: &AppHandle, writer: &mut Writer) {
         }
         return;
     };
-    let sessions: HashSet<String> = writer.pending.iter().map(|event| event.session_id.clone()).collect();
+    let sessions: HashSet<String> = writer
+        .pending
+        .iter()
+        .map(|event| event.session_id.clone())
+        .collect();
     let result = match store.lock_conn() {
         Ok(conn) => writer.flush(&conn),
         Err(error) => Err(error),
@@ -847,7 +886,9 @@ pub(crate) fn register(session_id: &str, request: &EventLogRequest) -> Option<u6
         .as_deref()
         .map(str::trim)
         .filter(|id| !id.is_empty() && *id != session_id);
-    if !supports(&request.agent) || validate_id(log_session.unwrap_or(session_id), "session").is_err() {
+    if !supports(&request.agent)
+        || validate_id(log_session.unwrap_or(session_id), "session").is_err()
+    {
         return None;
     }
     let token = {
@@ -855,7 +896,10 @@ pub(crate) fn register(session_id: &str, request: &EventLogRequest) -> Option<u6
         *next += 1;
         *next
     };
-    log.active.lock().ok()?.insert(session_id.to_string(), token);
+    log.active
+        .lock()
+        .ok()?
+        .insert(session_id.to_string(), token);
     log.send(Msg::Register {
         session_id: session_id.to_string(),
         token,
@@ -980,7 +1024,10 @@ pub fn session_events_read(
 }
 
 #[tauri::command(async)]
-pub fn session_events_delete(store: State<'_, SessionStore>, session_id: String) -> Result<usize, String> {
+pub fn session_events_delete(
+    store: State<'_, SessionStore>,
+    session_id: String,
+) -> Result<usize, String> {
     validate_id(&session_id, "session")?;
     let conn = store.lock_conn()?;
     delete_for_session(&conn, &session_id).map_err(|e| e.to_string())

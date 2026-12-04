@@ -36,8 +36,8 @@ use serde_json::Value;
 
 use crate::session_events::{kind, Direction, EventDraft, PromptPart};
 use crate::session_events_common::{
-    field, fill_text, gather_text, parse, received, sent_draft, sent_prompts, some_text, text, time_ms,
-    tool_summary, usage_of, LineState,
+    field, fill_text, gather_text, parse, received, sent_draft, sent_prompts, some_text, text,
+    time_ms, tool_summary, usage_of, LineState,
 };
 
 pub(crate) fn classify(
@@ -58,7 +58,9 @@ pub(crate) fn classify(
     };
     match direction {
         Direction::Out => classify_sent(&rec, raw, received_ms, marks, state),
-        _ => classify_received(&rec, raw, received_ms, state).into_iter().collect(),
+        _ => classify_received(&rec, raw, received_ms, state)
+            .into_iter()
+            .collect(),
     }
 }
 
@@ -71,14 +73,28 @@ fn turn_id(state: &LineState) -> String {
 fn conversation_id(rec: &Value) -> Option<String> {
     let step = field(rec, "step_update");
     let result = field(rec, "result");
-    [text(rec, "conversation_id"), text(step, "conversation_id"), text(result, "conversation_id")]
-        .into_iter()
-        .flatten()
-        .find(|id| id.len() <= 128 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
-        .map(str::to_string)
+    [
+        text(rec, "conversation_id"),
+        text(step, "conversation_id"),
+        text(result, "conversation_id"),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|id| {
+        id.len() <= 128
+            && id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    })
+    .map(str::to_string)
 }
 
-fn classify_received(rec: &Value, raw: &str, received_ms: i64, state: &LineState) -> Option<EventDraft> {
+fn classify_received(
+    rec: &Value,
+    raw: &str,
+    received_ms: i64,
+    state: &LineState,
+) -> Option<EventDraft> {
     let at = time_ms(&[rec, field(rec, "step_update"), field(rec, "result")]);
     let mut draft = match text(rec, "event").unwrap_or("") {
         "step_update" => step_update(rec, raw, received_ms, at, state),
@@ -100,20 +116,30 @@ fn event_text(rec: &Value, row_kind: &str) -> Option<String> {
     match row_kind {
         kind::ASSISTANT_DELTA => some_text(text(step, "text_delta")),
         kind::TOOL_CALL => {
-            let name = text(info, "name").or_else(|| text(step, "tool_name")).unwrap_or("tool");
+            let name = text(info, "name")
+                .or_else(|| text(step, "tool_name"))
+                .unwrap_or("tool");
             Some(tool_summary(name, field(info, "parameters")))
         }
-        kind::TOOL_RESULT => some_text(text(info, "output")).or_else(|| match field(info, "error") {
-            Value::String(message) => some_text(Some(message.as_str())),
-            other => some_text(text(other, "message")),
-        }),
+        kind::TOOL_RESULT => {
+            some_text(text(info, "output")).or_else(|| match field(info, "error") {
+                Value::String(message) => some_text(Some(message.as_str())),
+                other => some_text(text(other, "message")),
+            })
+        }
         kind::USAGE => some_text(text(result, "response")),
         kind::ERROR => some_text(text(result, "error")),
         _ => None,
     }
 }
 
-fn step_update(rec: &Value, raw: &str, received_ms: i64, at: Option<i64>, state: &LineState) -> EventDraft {
+fn step_update(
+    rec: &Value,
+    raw: &str,
+    received_ms: i64,
+    at: Option<i64>,
+    state: &LineState,
+) -> EventDraft {
     let step = field(rec, "step_update");
     let step_type = text(step, "step_type").unwrap_or("");
     let has_subagents = field(field(step, "subagent_info"), "subagents")
@@ -123,7 +149,9 @@ fn step_update(rec: &Value, raw: &str, received_ms: i64, at: Option<i64>, state:
         format!(
             "agy-{}-{}",
             state.turn,
-            step.get("step_index").and_then(Value::as_i64).map_or("x".to_string(), |n| n.to_string())
+            step.get("step_index")
+                .and_then(Value::as_i64)
+                .map_or("x".to_string(), |n| n.to_string())
         )
     };
     if has_subagents {
@@ -132,7 +160,11 @@ fn step_update(rec: &Value, raw: &str, received_ms: i64, at: Option<i64>, state:
     if step_type == "agent_response" {
         let has_text = text(step, "text_delta").is_some();
         let mut draft = received(
-            if has_text { kind::ASSISTANT_DELTA } else { kind::SYSTEM },
+            if has_text {
+                kind::ASSISTANT_DELTA
+            } else {
+                kind::SYSTEM
+            },
             raw,
             received_ms,
             at,
@@ -143,7 +175,11 @@ fn step_update(rec: &Value, raw: &str, received_ms: i64, at: Option<i64>, state:
     if step_type == "tool" {
         let settled = matches!(text(step, "state"), Some(step_state) if step_state != "ACTIVE");
         let mut draft = received(
-            if settled { kind::TOOL_RESULT } else { kind::TOOL_CALL },
+            if settled {
+                kind::TOOL_RESULT
+            } else {
+                kind::TOOL_CALL
+            },
             raw,
             received_ms,
             at,
@@ -155,7 +191,13 @@ fn step_update(rec: &Value, raw: &str, received_ms: i64, at: Option<i64>, state:
 }
 
 /// The turn's end: its reply and numbers, a failure, or a cancel.
-fn result(rec: &Value, raw: &str, received_ms: i64, at: Option<i64>, state: &LineState) -> EventDraft {
+fn result(
+    rec: &Value,
+    raw: &str,
+    received_ms: i64,
+    at: Option<i64>,
+    state: &LineState,
+) -> EventDraft {
     let result = field(rec, "result");
     let status = text(result, "status").unwrap_or("").to_uppercase();
     let row_kind = match status.as_str() {
@@ -171,11 +213,20 @@ fn result(rec: &Value, raw: &str, received_ms: i64, at: Option<i64>, state: &Lin
 
 /// What Watchman wrote to the CLI: a turn's prompt (agy takes a line per turn, and `/compact`
 /// is one), logged here because agy does not echo it. It also numbers the turn.
-fn classify_sent(rec: &Value, raw: &str, received_ms: i64, marks: &[PromptPart], state: &mut LineState) -> Vec<EventDraft> {
+fn classify_sent(
+    rec: &Value,
+    raw: &str,
+    received_ms: i64,
+    marks: &[PromptPart],
+    state: &mut LineState,
+) -> Vec<EventDraft> {
     if text(rec, "event") == Some("user") {
         state.turn += 1;
         let mut drafts = sent_prompts(raw, received_ms, marks);
-        fill_text(&mut drafts, field(rec, "message").get("content").and_then(gather_text));
+        fill_text(
+            &mut drafts,
+            field(rec, "message").get("content").and_then(gather_text),
+        );
         return drafts;
     }
     vec![sent_draft(kind::SYSTEM, raw, received_ms, marks)]

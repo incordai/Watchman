@@ -75,7 +75,11 @@ pub struct InstalledPet {
 /// An id is lowercase letters, digits and dashes: it names a folder, so it
 /// can never climb out of `pets/`.
 fn valid_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 /// The catalog's entries Watchman will offer: a valid id, its sheet where the
@@ -94,20 +98,34 @@ fn offered(catalog: Catalog) -> Vec<GalleryPet> {
 }
 
 fn fetch_catalog() -> Result<Vec<GalleryPet>, String> {
-    Ok(offered(settings().fetch_catalog::<Catalog>("the pet gallery")?))
+    Ok(offered(
+        settings().fetch_catalog::<Catalog>("the pet gallery")?,
+    ))
 }
 
 /// `bytes` is the sheet's size and `sha256` its hash, as the catalog says.
 fn verified(sheet: &[u8], pet: &GalleryPet) -> Result<(), String> {
-    downloads::check(sheet, pet.bytes, &pet.sha256, &pet.display_name, "the gallery")
+    downloads::check(
+        sheet,
+        pet.bytes,
+        &pet.sha256,
+        &pet.display_name,
+        "the gallery",
+    )
 }
 
 fn pets_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(app.path().app_data_dir().map_err(|error| error.to_string())?.join("pets"))
+    Ok(app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?
+        .join("pets"))
 }
 
 fn installed_in(dir: &Path) -> Vec<InstalledPet> {
-    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
     let mut pets: Vec<InstalledPet> = entries
         .flatten()
         .filter_map(|entry| {
@@ -116,8 +134,12 @@ fn installed_in(dir: &Path) -> Vec<InstalledPet> {
                 return None;
             }
             let sheet = entry.path().join("spritesheet.webp");
-            let meta: InstalledPet = serde_json::from_slice(&std::fs::read(entry.path().join("pet.json")).ok()?).ok()?;
-            (meta.id == id && sheet.is_file()).then(|| InstalledPet { sheet_path: sheet.to_string_lossy().into_owned(), ..meta })
+            let meta: InstalledPet =
+                serde_json::from_slice(&std::fs::read(entry.path().join("pet.json")).ok()?).ok()?;
+            (meta.id == id && sheet.is_file()).then(|| InstalledPet {
+                sheet_path: sheet.to_string_lossy().into_owned(),
+                ..meta
+            })
         })
         .collect();
     pets.sort_by_key(|a| a.display_name.to_lowercase());
@@ -166,7 +188,10 @@ fn write_installed(pets: &Path, pet: &GalleryPet, sheet: &[u8]) -> Result<Instal
     };
     let meta = serde_json::to_vec_pretty(&installed).map_err(|error| error.to_string())?;
     write_whole(&dir.join("pet.json"), &meta)?;
-    Ok(InstalledPet { sheet_path: sheet_path.to_string_lossy().into_owned(), ..installed })
+    Ok(InstalledPet {
+        sheet_path: sheet_path.to_string_lossy().into_owned(),
+        ..installed
+    })
 }
 
 /// The downloaded pets whose picture the gallery has changed since (the owner, 2026-11-11:
@@ -254,7 +279,9 @@ mod tests {
         climbing.sheet = "pets/../x/spritesheet.webp".into();
         let mut no_hash = pet("nohash", b"sheet");
         no_hash.sha256 = "zz".into();
-        let offered = offered(Catalog { pets: vec![good.clone(), elsewhere, climbing, no_hash] });
+        let offered = offered(Catalog {
+            pets: vec![good.clone(), elsewhere, climbing, no_hash],
+        });
         assert_eq!(offered, vec![good]);
     }
 
@@ -262,8 +289,18 @@ mod tests {
     fn a_download_must_match_the_catalog_exactly() {
         let listed = pet("trump", b"the sheet");
         assert!(verified(b"the sheet", &listed).is_ok());
-        assert!(verified(b"the sheet!", &listed).unwrap_err().contains("bytes"), "a longer file");
-        assert!(verified(b"THE SHEET", &listed).unwrap_err().contains("hash"), "same size, other bytes");
+        assert!(
+            verified(b"the sheet!", &listed)
+                .unwrap_err()
+                .contains("bytes"),
+            "a longer file"
+        );
+        assert!(
+            verified(b"THE SHEET", &listed)
+                .unwrap_err()
+                .contains("hash"),
+            "same size, other bytes"
+        );
     }
 
     #[test]
@@ -277,11 +314,31 @@ mod tests {
                 std::fs::write(folder.join("spritesheet.webp"), b"webp").unwrap();
             }
         };
-        write("usagi", r#"{"id":"usagi","displayName":"Usagi","description":"a bunny"}"#, true);
-        write("doro", r#"{"id":"doro","displayName":"Doro","description":"a chibi"}"#, true);
-        write("nosheet", r#"{"id":"nosheet","displayName":"No sheet","description":""}"#, false);
-        write("renamed", r#"{"id":"other","displayName":"Other","description":""}"#, true);
-        write("Bad Id", r#"{"id":"Bad Id","displayName":"Bad","description":""}"#, true);
+        write(
+            "usagi",
+            r#"{"id":"usagi","displayName":"Usagi","description":"a bunny"}"#,
+            true,
+        );
+        write(
+            "doro",
+            r#"{"id":"doro","displayName":"Doro","description":"a chibi"}"#,
+            true,
+        );
+        write(
+            "nosheet",
+            r#"{"id":"nosheet","displayName":"No sheet","description":""}"#,
+            false,
+        );
+        write(
+            "renamed",
+            r#"{"id":"other","displayName":"Other","description":""}"#,
+            true,
+        );
+        write(
+            "Bad Id",
+            r#"{"id":"Bad Id","displayName":"Bad","description":""}"#,
+            true,
+        );
         let pets = installed_in(&dir);
         let ids: Vec<&str> = pets.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(ids, ["doro", "usagi"]);
@@ -300,14 +357,29 @@ mod tests {
         write_installed(&dir, &old, b"old sheet").unwrap();
         write_installed(&dir, &same, b"doro sheet").unwrap();
         let installed = installed_in(&dir);
-        assert_eq!(outdated(&installed, &[new.clone(), same.clone()]), vec![new.clone()]);
-        assert!(outdated(&installed, std::slice::from_ref(&same)).is_empty(), "no longer offered: left alone");
+        assert_eq!(
+            outdated(&installed, &[new.clone(), same.clone()]),
+            vec![new.clone()]
+        );
+        assert!(
+            outdated(&installed, std::slice::from_ref(&same)).is_empty(),
+            "no longer offered: left alone"
+        );
         // A pet.json with no hash (downloaded before it was kept): the sheet on disk decides.
-        std::fs::write(dir.join("dario").join("pet.json"), r#"{"id":"dario","displayName":"Dario","description":""}"#).unwrap();
+        std::fs::write(
+            dir.join("dario").join("pet.json"),
+            r#"{"id":"dario","displayName":"Dario","description":""}"#,
+        )
+        .unwrap();
         let installed = installed_in(&dir);
-        assert!(installed.iter().any(|p| p.id == "dario" && p.sha256.is_empty()));
+        assert!(installed
+            .iter()
+            .any(|p| p.id == "dario" && p.sha256.is_empty()));
         assert_eq!(outdated(&installed, std::slice::from_ref(&new)), vec![new]);
-        assert!(outdated(&installed, &[old]).is_empty(), "the sheet on disk is the catalog's");
+        assert!(
+            outdated(&installed, &[old]).is_empty(),
+            "the sheet on disk is the catalog's"
+        );
     }
 
     /// Against the published gallery (network, so run on purpose:
@@ -319,7 +391,9 @@ mod tests {
         let pets = fetch_catalog().expect("the gallery answers");
         assert!(!pets.is_empty(), "the gallery offers pets");
         let pet = pets.iter().min_by_key(|pet| pet.bytes).unwrap();
-        let sheet = settings().fetch_file(&pet.sheet, pet.bytes, &pet.display_name).unwrap();
+        let sheet = settings()
+            .fetch_file(&pet.sheet, pet.bytes, &pet.display_name)
+            .unwrap();
         verified(&sheet, pet).expect("the download matches the catalog");
     }
 

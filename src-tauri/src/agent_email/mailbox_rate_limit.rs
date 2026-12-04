@@ -47,8 +47,13 @@ pub(crate) struct RateLimitPolicy {
 pub(crate) fn parse_rate_limit_policy(header: &str) -> Option<RateLimitPolicy> {
     let mut parts = header.split(';').map(str::trim);
     let quota: u32 = parts.next()?.parse().ok()?;
-    let window = parts.find_map(|p| p.strip_prefix("w=")).and_then(|w| w.trim().parse::<u64>().ok())?;
-    (quota > 0 && window > 0).then_some(RateLimitPolicy { quota, window_ms: window * 1_000 })
+    let window = parts
+        .find_map(|p| p.strip_prefix("w="))
+        .and_then(|w| w.trim().parse::<u64>().ok())?;
+    (quota > 0 && window > 0).then_some(RateLimitPolicy {
+        quota,
+        window_ms: window * 1_000,
+    })
 }
 
 /// The client's own count of the service's window (see the measurements above): what it has been asked lately, and how long to
@@ -66,7 +71,15 @@ pub(crate) struct MailboxRateLimit {
 
 impl Default for MailboxRateLimit {
     fn default() -> Self {
-        Self { calls: VecDeque::new(), policy: RateLimitPolicy { quota: DEFAULT_QUOTA, window_ms: DEFAULT_WINDOW_MS }, refused: 0, hold_until: 0 }
+        Self {
+            calls: VecDeque::new(),
+            policy: RateLimitPolicy {
+                quota: DEFAULT_QUOTA,
+                window_ms: DEFAULT_WINDOW_MS,
+            },
+            refused: 0,
+            hold_until: 0,
+        }
     }
 }
 
@@ -74,12 +87,21 @@ impl MailboxRateLimit {
     /// How long to wait, from `now` (ms), before the next call: past the gap since the last one, past a refusal's hold, and until
     /// the window has room (the oldest call of a full window leaves it). Zero when a call may go now.
     pub(crate) fn wait_for(&mut self, now: u64) -> u64 {
-        while self.calls.front().is_some_and(|at| now.saturating_sub(*at) >= self.policy.window_ms) {
+        while self
+            .calls
+            .front()
+            .is_some_and(|at| now.saturating_sub(*at) >= self.policy.window_ms)
+        {
             self.calls.pop_front();
         }
-        let gap = self.calls.back().map_or(0, |last| (last + MIN_GAP_MS).saturating_sub(now));
+        let gap = self
+            .calls
+            .back()
+            .map_or(0, |last| (last + MIN_GAP_MS).saturating_sub(now));
         let room = if self.calls.len() as u32 >= self.policy.quota {
-            self.calls.front().map_or(0, |first| (first + self.policy.window_ms).saturating_sub(now))
+            self.calls.front().map_or(0, |first| {
+                (first + self.policy.window_ms).saturating_sub(now)
+            })
         } else {
             0
         };
@@ -98,7 +120,10 @@ impl MailboxRateLimit {
     /// `1; w=60` on answered calls too (`GET /domains`, `POST /accounts`) while answering about ten calls a minute, so a `1` is
     /// not a limit; believing it paced creating an inbox at one call a minute (60 s per call, past the creation budget).
     pub(crate) fn learned(&mut self, policy: RateLimitPolicy) {
-        let stated = RateLimitPolicy { quota: policy.quota.saturating_sub(1), window_ms: policy.window_ms };
+        let stated = RateLimitPolicy {
+            quota: policy.quota.saturating_sub(1),
+            window_ms: policy.window_ms,
+        };
         if stated.quota > self.policy.quota && stated.window_ms >= self.policy.window_ms {
             self.policy = stated;
         }

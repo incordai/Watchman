@@ -35,7 +35,9 @@ const MAX_ANSWER: u64 = 4 * 1024 * 1024;
 fn run_id(id: &str) -> Result<&str, String> {
     let valid = !id.is_empty()
         && id.len() <= 128
-        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
     if valid {
         Ok(id)
     } else {
@@ -58,7 +60,9 @@ fn saved_token(id: &str) -> Result<String, String> {
     }
     match crate::vault::get_or_migrate("orch_runs", id, SERVICE, id)? {
         Some(token) => run_token(&token).map(str::to_string),
-        None => Err("This run's token isn't saved on this computer; the run can only be read here".into()),
+        None => Err(
+            "This run's token isn't saved on this computer; the run can only be read here".into(),
+        ),
     }
 }
 
@@ -154,7 +158,9 @@ mod tests {
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let handle = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
             let mut seen = Vec::new();
             let mut buf = [0u8; 4096];
             loop {
@@ -164,7 +170,11 @@ mod tests {
                 if let Some(head) = text.find("\r\n\r\n") {
                     let length = text[..head]
                         .lines()
-                        .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap()))
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(|v| v.trim().parse::<usize>().unwrap())
+                        })
                         .unwrap_or(0);
                     if seen.len() >= head + 4 + length {
                         break;
@@ -189,16 +199,29 @@ mod tests {
         assert_eq!(answer["ok"], false);
         assert_eq!(answer["error"], "Review all tasks first");
         let request = seen.join().unwrap();
-        assert!(request.starts_with("POST /v1/orch/runs/run-1/actions "), "{request}");
-        assert!(request.contains(&format!("Bearer {token}")), "the token was not sent");
+        assert!(
+            request.starts_with("POST /v1/orch/runs/run-1/actions "),
+            "{request}"
+        );
+        assert!(
+            request.contains(&format!("Bearer {token}")),
+            "the token was not sent"
+        );
         assert!(request.contains(r#""request_id":"r1""#));
     }
 
     #[test]
     fn a_refused_token_names_the_engines_reason() {
-        let (origin, seen) = engine(401, r#"{"error":"the run token is not valid for this run"}"#);
-        let error = post_action(&origin, "run-1", &"ab".repeat(32), &serde_json::json!({})).unwrap_err();
+        let (origin, seen) = engine(
+            401,
+            r#"{"error":"the run token is not valid for this run"}"#,
+        );
+        let error =
+            post_action(&origin, "run-1", &"ab".repeat(32), &serde_json::json!({})).unwrap_err();
         seen.join().unwrap();
-        assert_eq!(error, "The memory engine answered 401: the run token is not valid for this run");
+        assert_eq!(
+            error,
+            "The memory engine answered 401: the run token is not valid for this run"
+        );
     }
 }

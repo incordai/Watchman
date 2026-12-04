@@ -27,7 +27,7 @@ import {
 const read = (path: string) => readFileSync(join(process.cwd(), path), "utf8");
 const indexCss = read("src/styles/index.css");
 const phoneCss = read("src/app/mobile/phone.css");
-const appTsx = read("src/app/App.tsx");
+const shellTsx = read("src/app/workspace/WorkspaceShell.tsx");
 
 type Rule = { selectors: string[]; body: string; order: number };
 
@@ -226,8 +226,8 @@ function page(classes: string[]) {
   };
 }
 
-/** The shell's own background class, with native glass and without (`App.tsx` data-app-shell). */
-const shellClass = /HAS_NATIVE_GLASS \? "(bg-background-base\/(\d+))" : "(bg-background-base)"/.exec(appTsx)!;
+/** The shell's own background class, with native glass and without (`WorkspaceShell.tsx` data-app-shell). */
+const shellClass = /HAS_NATIVE_GLASS \? "(bg-background-base\/(\d+))" : "(bg-background-base)"/.exec(shellTsx)!;
 const BASE = "var(--color-background-base)";
 
 const THEMES = { dark: [] as string[], light: ["theme-light"] };

@@ -139,7 +139,10 @@ pub(crate) fn is_meta_link_or_reparse(meta: &std::fs::Metadata) -> bool {
 pub(crate) fn link_shared_dir(link: &Path, target: &Path) -> Result<(), String> {
     if let Some(parent) = link.parent() {
         std::fs::create_dir_all(parent).map_err(|error| {
-            format!("Could not create parent directory {}: {error}", parent.display())
+            format!(
+                "Could not create parent directory {}: {error}",
+                parent.display()
+            )
         })?;
     }
     #[cfg(windows)]
@@ -157,7 +160,12 @@ pub(crate) fn link_shared_dir(link: &Path, target: &Path) -> Result<(), String> 
             .raw_arg(&raw)
             .creation_flags(CREATE_NO_WINDOW)
             .output()
-            .map_err(|error| format!("Could not create directory junction {}: {error}", link.display()))?;
+            .map_err(|error| {
+                format!(
+                    "Could not create directory junction {}: {error}",
+                    link.display()
+                )
+            })?;
         if !output.status.success() {
             let detail = String::from_utf8_lossy(&output.stderr);
             let stdout = String::from_utf8_lossy(&output.stdout);
@@ -261,8 +269,8 @@ pub(crate) fn validate_provider_account(provider: &str, account_id: &str) -> Res
 #[cfg(test)]
 mod tests {
     use super::{
-        DEFAULT_PROVIDER_ACCOUNT_ID, is_link_or_reparse, prepare_antigravity_profile,
-        validate_provider_account,
+        is_link_or_reparse, prepare_antigravity_profile, validate_provider_account,
+        DEFAULT_PROVIDER_ACCOUNT_ID,
     };
 
     #[test]
@@ -330,11 +338,7 @@ mod tests {
             !profile_cli.join("antigravity-oauth-token").exists(),
             "host token must not leak into isolated profile"
         );
-        std::fs::write(
-            profile_cli.join("antigravity-oauth-token"),
-            "profile-token",
-        )
-        .unwrap();
+        std::fs::write(profile_cli.join("antigravity-oauth-token"), "profile-token").unwrap();
         assert_eq!(
             std::fs::read_to_string(
                 host.join(".gemini")
@@ -365,12 +369,11 @@ mod tests {
 
         // Clean up safely (detach links before removing temp dir).
         crate::harness::accounts::remove_profile_dir("antigravity", &profile).unwrap();
-        assert!(
-            host.join(".gemini")
-                .join("config")
-                .join("mcp_config.json")
-                .is_file()
-        );
+        assert!(host
+            .join(".gemini")
+            .join("config")
+            .join("mcp_config.json")
+            .is_file());
         let _ = std::fs::remove_dir_all(&base);
     }
 }

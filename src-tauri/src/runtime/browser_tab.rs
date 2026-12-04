@@ -204,11 +204,18 @@ mod tests {
     /// characters or a huge one is taken, or a good absolute one is refused; none is fine (as before).
     #[test]
     fn takes_the_agents_folder_only_as_a_plain_absolute_path() {
-        let abs = if cfg!(windows) { "C:\\Projects\\app" } else { "/Users/o/app" };
+        let abs = if cfg!(windows) {
+            "C:\\Projects\\app"
+        } else {
+            "/Users/o/app"
+        };
         assert_eq!(local_folder(None), Ok(None));
         assert_eq!(local_folder(Some("   ")), Ok(None));
         assert_eq!(local_folder(Some(abs)), Ok(Some(abs.to_string())));
-        assert_eq!(local_folder(Some(&format!("  {abs}  "))), Ok(Some(abs.to_string())));
+        assert_eq!(
+            local_folder(Some(&format!("  {abs}  "))),
+            Ok(Some(abs.to_string()))
+        );
         let long = format!("{abs}{}", "x".repeat(5000));
         let two_lines = format!("{abs}\nother");
         for bad in ["relative/dir", "app", two_lines.as_str(), long.as_str()] {
@@ -220,7 +227,11 @@ mod tests {
     #[test]
     fn a_folder_rides_with_the_address_and_is_checked_first() {
         let host = TestHost::new();
-        let abs = if cfg!(windows) { "C:\\Projects\\app" } else { "/Users/o/app" };
+        let abs = if cfg!(windows) {
+            "C:\\Projects\\app"
+        } else {
+            "/Users/o/app"
+        };
         let bad = call(
             &host,
             &Caller::Owner,

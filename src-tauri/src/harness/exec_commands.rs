@@ -8,11 +8,11 @@ use tauri::AppHandle;
 
 use crate::fs::expand_home;
 
-use super::HarnessAccount;
 use super::accounts::apply_provider_account;
 use super::env::prepare_child;
-use super::exec::{EXEC_TIMEOUT, exec_args_allowed, exec_capture, output_within};
+use super::exec::{exec_args_allowed, exec_capture, output_within, EXEC_TIMEOUT};
 use super::resolve::is_resolved_harness_binary;
+use super::HarnessAccount;
 
 /// One-shot capture of stdout (used for `cursor-agent --list-models`).
 #[tauri::command]

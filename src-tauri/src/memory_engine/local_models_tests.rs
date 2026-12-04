@@ -82,7 +82,10 @@ fn speech_is_a_word_of_its_own_and_an_old_precision_word_is_left_alone() {
         json!({"model_precision": "q8", "speech_model": "both"})
     );
     assert_eq!(effective(&cfg.setup_sources).speech, "both");
-    assert!(cfg.setup_sources.get("model_precision").is_none(), "not passed to the engine");
+    assert!(
+        cfg.setup_sources.get("model_precision").is_none(),
+        "not passed to the engine"
+    );
 }
 
 #[test]
@@ -139,10 +142,7 @@ fn the_file_is_written_through_a_temporary_file_that_does_not_stay() {
         vec![OVERRIDE_FILE.to_string()],
         "only the file itself is left"
     );
-    assert_eq!(
-        saved(&dir),
-        json!({"speech_model": "fast"})
-    );
+    assert_eq!(saved(&dir), json!({"speech_model": "fast"}));
 }
 
 #[test]
@@ -159,5 +159,8 @@ fn a_choice_reaches_the_engines_setup_file_through_the_one_writer() {
     let written: Value =
         serde_json::from_str(&std::fs::read_to_string(&cfg.setup_file).unwrap()).unwrap();
     assert_eq!(written["speech_model"], json!("small"));
-    assert!(written.get("model_precision").is_none(), "no precision is written for the engine");
+    assert!(
+        written.get("model_precision").is_none(),
+        "no precision is written for the engine"
+    );
 }

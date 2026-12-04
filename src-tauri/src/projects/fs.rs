@@ -921,11 +921,9 @@ pub async fn git_file_diff(
     relative: String,
     staged: bool,
 ) -> Result<GitFileDiff, String> {
-    crate::background_work::read(move || {
-        git_file_diff_for(&expand_home(&cwd), &relative, staged)
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    crate::background_work::read(move || git_file_diff_for(&expand_home(&cwd), &relative, staged))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 const GIT_HISTORY_DEFAULT: u32 = 200;
@@ -1762,7 +1760,15 @@ pub(crate) fn git_diff_stats_for(root: &Path) -> GitDiffStats {
     let mut files: HashMap<String, FileAcc> = HashMap::new();
     if let Some(text) = git_run(
         root,
-        &["diff", "-z", "--no-ext-diff", "--numstat", "HEAD", "--", "."],
+        &[
+            "diff",
+            "-z",
+            "--no-ext-diff",
+            "--numstat",
+            "HEAD",
+            "--",
+            ".",
+        ],
     ) {
         add_numstat_map(&text, &mut files);
     } else {
@@ -1774,7 +1780,15 @@ pub(crate) fn git_diff_stats_for(root: &Path) -> GitDiffStats {
         }
         if let Some(text) = git_run(
             root,
-            &["diff", "-z", "--no-ext-diff", "--cached", "--numstat", "--", "."],
+            &[
+                "diff",
+                "-z",
+                "--no-ext-diff",
+                "--cached",
+                "--numstat",
+                "--",
+                ".",
+            ],
         ) {
             add_numstat_map(&text, &mut files);
         }
@@ -2133,7 +2147,11 @@ fn mark_cached_and_unstaged(root: &Path, files: &mut HashMap<String, FileAcc>) {
     }
 }
 
-pub(crate) fn git_file_diff_for(root: &Path, relative: &str, staged: bool) -> Result<GitFileDiff, String> {
+pub(crate) fn git_file_diff_for(
+    root: &Path,
+    relative: &str,
+    staged: bool,
+) -> Result<GitFileDiff, String> {
     let relative = normalize_diff_path(relative);
     if relative.is_empty()
         || relative.starts_with('/')
@@ -2442,7 +2460,11 @@ pub(crate) fn git_commit_files_for(root: &Path, sha: &str) -> Result<Vec<GitChan
     Ok(out)
 }
 
-pub(crate) fn git_commit_file_diff_for(root: &Path, sha: &str, relative: &str) -> Result<GitFileDiff, String> {
+pub(crate) fn git_commit_file_diff_for(
+    root: &Path,
+    sha: &str,
+    relative: &str,
+) -> Result<GitFileDiff, String> {
     let relative = resolve_repo_path(root, relative)?;
     if !git_is_work_tree(root) {
         return Err("Not a git repository".into());
@@ -5319,7 +5341,10 @@ pub(crate) fn read_binary_file_sync(path: &str) -> Result<Vec<u8>, String> {
     }
     let max = binary_file_max_bytes(&path);
     if meta.len() > max {
-        return Err(format!("File is too large to preview (maximum {} MB).", max / 1024 / 1024));
+        return Err(format!(
+            "File is too large to preview (maximum {} MB).",
+            max / 1024 / 1024
+        ));
     }
     std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
 }
@@ -5331,7 +5356,11 @@ fn binary_file_max_bytes(path: &Path) -> u64 {
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| MODEL_EXTENSIONS.iter().any(|m| e.eq_ignore_ascii_case(m)));
-    if is_model { MAX_MODEL_BYTES } else { MAX_PREVIEW_BYTES }
+    if is_model {
+        MAX_MODEL_BYTES
+    } else {
+        MAX_PREVIEW_BYTES
+    }
 }
 
 /// Read an image that a Markdown document in a project shows.
@@ -6267,18 +6296,38 @@ mod tests {
 
     #[test]
     fn a_3d_model_may_be_twice_a_preview() {
-        assert_eq!(binary_file_max_bytes(Path::new("/c/hero.vrm")), MAX_MODEL_BYTES);
-        assert_eq!(binary_file_max_bytes(Path::new("C:\\c\\Wave.VRMA")), MAX_MODEL_BYTES);
-        assert_eq!(binary_file_max_bytes(Path::new("/c/scene.glb")), MAX_PREVIEW_BYTES);
-        assert_eq!(binary_file_max_bytes(Path::new("/c/shot.png")), MAX_PREVIEW_BYTES);
-        assert_eq!(binary_file_max_bytes(Path::new("/c/vrm")), MAX_PREVIEW_BYTES);
+        assert_eq!(
+            binary_file_max_bytes(Path::new("/c/hero.vrm")),
+            MAX_MODEL_BYTES
+        );
+        assert_eq!(
+            binary_file_max_bytes(Path::new("C:\\c\\Wave.VRMA")),
+            MAX_MODEL_BYTES
+        );
+        assert_eq!(
+            binary_file_max_bytes(Path::new("/c/scene.glb")),
+            MAX_PREVIEW_BYTES
+        );
+        assert_eq!(
+            binary_file_max_bytes(Path::new("/c/shot.png")),
+            MAX_PREVIEW_BYTES
+        );
+        assert_eq!(
+            binary_file_max_bytes(Path::new("/c/vrm")),
+            MAX_PREVIEW_BYTES
+        );
 
         // A 30 MB model is read; a 30 MB picture is refused.
         let dir = tmp("model-read");
         let big = vec![0u8; 30 * 1024 * 1024];
         std::fs::write(dir.0.join("hero.vrm"), &big).unwrap();
         std::fs::write(dir.0.join("shot.png"), &big).unwrap();
-        assert_eq!(read_binary_file_sync(&dir.0.join("hero.vrm").to_string_lossy()).unwrap().len(), big.len());
+        assert_eq!(
+            read_binary_file_sync(&dir.0.join("hero.vrm").to_string_lossy())
+                .unwrap()
+                .len(),
+            big.len()
+        );
         assert!(read_binary_file_sync(&dir.0.join("shot.png").to_string_lossy()).is_err());
     }
 
@@ -6952,7 +7001,14 @@ mod tests {
     #[test]
     fn numstat_reads_a_rename_record_as_its_destination() {
         let mut files = HashMap::new();
-        let text = ["1\t0\t", "old name.txt", "new name.txt", "3\t1\tkept.txt", ""].join("\0");
+        let text = [
+            "1\t0\t",
+            "old name.txt",
+            "new name.txt",
+            "3\t1\tkept.txt",
+            "",
+        ]
+        .join("\0");
         add_numstat_map(&text, &mut files);
         let mut keys: Vec<_> = files.keys().cloned().collect();
         keys.sort();

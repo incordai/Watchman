@@ -117,8 +117,18 @@ agent's process only. They are already in your environment; never print them.
 "#;
 
 const ACTIONS: [&str; 16] = [
-    "list", "delegate", "get", "steer", "message", "retry", "cancel", "wait", "review", "finish",
-    "respond", "answer",
+    "list",
+    "delegate",
+    "get",
+    "steer",
+    "message",
+    "retry",
+    "cancel",
+    "wait",
+    "review",
+    "finish",
+    "respond",
+    "answer",
     // The engine's run budget (Inmem `agents/orchestration/actions.rs` budget, step B6).
     "budget",
     "owner_ask",
@@ -871,17 +881,31 @@ fn validate_tool(action: &str, input: &Value) -> Result<(), String> {
         "browser.reload" => (&[], &["tab"]),
         "browser.pointer" => (
             &["type"],
-            &["tab", "ref", "selector", "text", "role", "name", "x", "y", "from", "to", "steps", "path", "hold", "duration", "watch"],
+            &[
+                "tab", "ref", "selector", "text", "role", "name", "x", "y", "from", "to", "steps",
+                "path", "hold", "duration", "watch",
+            ],
         ),
         "browser.watch" => (&[], &["tab", "frames", "every", "sample"]),
         "browser.read" => (&[], &["tab"]),
         "browser.click" => (&[], &["tab", "ref", "selector", "text", "role", "name"]),
         // `text` is what is typed, checked below (an empty string clears the
         // field); `find` is the field's visible text, as `text` is for the others.
-        "browser.type" => (&[], &["tab", "ref", "selector", "find", "role", "name", "text"]),
-        "browser.snapshot" => (&[], &["tab", "views", "full", "ref", "selector", "text", "role", "name", "rect"]),
+        "browser.type" => (
+            &[],
+            &["tab", "ref", "selector", "find", "role", "name", "text"],
+        ),
+        "browser.snapshot" => (
+            &[],
+            &[
+                "tab", "views", "full", "ref", "selector", "text", "role", "name", "rect",
+            ],
+        ),
         "browser.pick" => (&[], &["tab", "ref", "selector", "text", "role", "name"]),
-        "browser.look" => (&[], &["url", "tab", "views", "select", "full", "wait_for", "read"]),
+        "browser.look" => (
+            &[],
+            &["url", "tab", "views", "select", "full", "wait_for", "read"],
+        ),
         "browser.wait" => (&[], &["tab", "selector", "text", "timeout"]),
         "browser.tabs" => (&[], &[]),
         "browser.console" => (&[], &["tab"]),
@@ -899,7 +923,12 @@ fn validate_tool(action: &str, input: &Value) -> Result<(), String> {
         "secret.request" => (&["name"], &["kind", "file", "line", "reason"]),
         _ => return Err(format!("Unknown action: {action}")),
     };
-    if action == "secret.hide" && !object.get("line").and_then(Value::as_u64).is_some_and(|n| n >= 1) {
+    if action == "secret.hide"
+        && !object
+            .get("line")
+            .and_then(Value::as_u64)
+            .is_some_and(|n| n >= 1)
+    {
         return Err("secret.hide needs line, the line's number (1 for the first)".into());
     }
     if let Some(unknown) = object
@@ -944,9 +973,18 @@ fn validate_tool(action: &str, input: &Value) -> Result<(), String> {
     // How long terminal.send or terminal.read waits for a command to finish (`agentTools.ts` TERMINAL_WAIT_MAX_S), and how long
     // email.wait waits for a message (`agent_email` WAIT_MAX_SECS, `agentTools.ts` EMAIL_WAIT_MAX_S).
     if let Some(wait) = object.get("wait") {
-        let most = if action == "email.wait" { crate::agent_email::WAIT_MAX_SECS } else { 20 };
-        if !wait.as_u64().is_some_and(|seconds| (1..=most).contains(&seconds)) {
-            return Err(format!("wait must be a whole number of seconds from 1 to {most}"));
+        let most = if action == "email.wait" {
+            crate::agent_email::WAIT_MAX_SECS
+        } else {
+            20
+        };
+        if !wait
+            .as_u64()
+            .is_some_and(|seconds| (1..=most).contains(&seconds))
+        {
+            return Err(format!(
+                "wait must be a whole number of seconds from 1 to {most}"
+            ));
         }
     }
     if let Some(key) = object.get("key") {
@@ -959,7 +997,10 @@ fn validate_tool(action: &str, input: &Value) -> Result<(), String> {
     }
     // `agent_tools.rs` ADMIN_COMMAND_MAX_BYTES: the elevated command line's cap.
     if action == "terminal.run_admin"
-        && object.get("command").and_then(Value::as_str).is_some_and(|c| c.len() > 4000)
+        && object
+            .get("command")
+            .and_then(Value::as_str)
+            .is_some_and(|c| c.len() > 4000)
     {
         return Err("terminal.run_admin's command must be at most 4000 bytes".into());
     }
@@ -975,7 +1016,10 @@ fn validate_tool(action: &str, input: &Value) -> Result<(), String> {
             },
         };
         if folder == "neutral" && object.contains_key("cwd") {
-            return Err("cwd needs \"folder\":\"project\"; a neutral run is in the user's home folder".into());
+            return Err(
+                "cwd needs \"folder\":\"project\"; a neutral run is in the user's home folder"
+                    .into(),
+            );
         }
     }
     if let Some(lines) = object.get("lines") {
@@ -987,8 +1031,14 @@ fn validate_tool(action: &str, input: &Value) -> Result<(), String> {
         return Err("browser.type needs text, a string (an empty one clears the field)".into());
     }
     if let Some(tab) = object.get("tab") {
-        if !tab.as_str().is_some_and(|tab| !tab.trim().is_empty() && tab.len() <= 64) {
-            return Err("tab must be a tab id (from browser.tabs or browser.open), a non-empty string".into());
+        if !tab
+            .as_str()
+            .is_some_and(|tab| !tab.trim().is_empty() && tab.len() <= 64)
+        {
+            return Err(
+                "tab must be a tab id (from browser.tabs or browser.open), a non-empty string"
+                    .into(),
+            );
         }
     }
     match action {
@@ -1004,7 +1054,9 @@ fn validate_tool(action: &str, input: &Value) -> Result<(), String> {
                 return Err("full must be true or false".into());
             }
             if object.get("full") == Some(&Value::Bool(true))
-                && ["ref", "selector", "text", "role", "name", "rect"].iter().any(|key| object.contains_key(*key))
+                && ["ref", "selector", "text", "role", "name", "rect"]
+                    .iter()
+                    .any(|key| object.contains_key(*key))
             {
                 return Err("full draws the whole page; leave out the element or rect".into());
             }
@@ -1017,17 +1069,27 @@ fn validate_tool(action: &str, input: &Value) -> Result<(), String> {
             }
         }
         "browser.eval" => {
-            if object.get("script").and_then(Value::as_str).is_some_and(|script| script.len() > 20_000) {
+            if object
+                .get("script")
+                .and_then(Value::as_str)
+                .is_some_and(|script| script.len() > 20_000)
+            {
                 return Err("script must be at most 20000 bytes".into());
             }
         }
         "browser.view" => {
-            if !object.get("view").and_then(Value::as_str).is_some_and(|view| BROWSER_VIEWS.contains(&view)) {
+            if !object
+                .get("view")
+                .and_then(Value::as_str)
+                .is_some_and(|view| BROWSER_VIEWS.contains(&view))
+            {
                 return Err(format!("view must be one of: {}", BROWSER_VIEWS.join(", ")));
             }
         }
         "research" => check_research(object)?,
-        "email.new" | "email.wait" | "email.delete" | "email.read" | "email.draft_reply" => check_email(action, object)?,
+        "email.new" | "email.wait" | "email.delete" | "email.read" | "email.draft_reply" => {
+            check_email(action, object)?
+        }
         _ => {}
     }
     if let Some(url) = object.get("url").and_then(Value::as_str) {
@@ -1047,16 +1109,30 @@ const BROWSER_VIEWS: [&str; 4] = ["phone", "ipad", "ipad-landscape", "desktop"];
 /// (`agentResearch.ts` researchRequest): a known source, one line of at most
 /// RESEARCH_QUERY_MAX characters, and 1 to RESEARCH_LIMIT_MAX rows.
 fn check_research(object: &serde_json::Map<String, Value>) -> Result<(), String> {
-    if !object.get("source").and_then(Value::as_str).is_some_and(|source| RESEARCH_SOURCES.contains(&source)) {
-        return Err(format!("source must be one of: {}", RESEARCH_SOURCES.join(", ")));
+    if !object
+        .get("source")
+        .and_then(Value::as_str)
+        .is_some_and(|source| RESEARCH_SOURCES.contains(&source))
+    {
+        return Err(format!(
+            "source must be one of: {}",
+            RESEARCH_SOURCES.join(", ")
+        ));
     }
     let query = object.get("query").and_then(Value::as_str).unwrap_or("");
     if query.chars().count() > RESEARCH_QUERY_MAX || query.chars().any(char::is_control) {
-        return Err(format!("query must be one line of at most {RESEARCH_QUERY_MAX} characters"));
+        return Err(format!(
+            "query must be one line of at most {RESEARCH_QUERY_MAX} characters"
+        ));
     }
     if let Some(limit) = object.get("limit") {
-        if !limit.as_u64().is_some_and(|n| (1..=RESEARCH_LIMIT_MAX).contains(&n)) {
-            return Err(format!("limit must be a whole number from 1 to {RESEARCH_LIMIT_MAX}"));
+        if !limit
+            .as_u64()
+            .is_some_and(|n| (1..=RESEARCH_LIMIT_MAX).contains(&n))
+        {
+            return Err(format!(
+                "limit must be a whole number from 1 to {RESEARCH_LIMIT_MAX}"
+            ));
         }
     }
     Ok(())
@@ -1065,24 +1141,40 @@ fn check_research(object: &serde_json::Map<String, Value>) -> Result<(), String>
 /// The email tools' fields, as the window checks again (`agentTools.ts` emailRequest): `via` is local or internet, an inbox `id`
 /// is what `email.new` returned (letters, digits, - and _, at most 64), and `from` and `subject` are one short line each.
 fn check_email(action: &str, object: &serde_json::Map<String, Value>) -> Result<(), String> {
-    if action == "email.new" && !object.get("via").and_then(Value::as_str).is_some_and(|via| ["local", "internet"].contains(&via)) {
+    if action == "email.new"
+        && !object
+            .get("via")
+            .and_then(Value::as_str)
+            .is_some_and(|via| ["local", "internet"].contains(&via))
+    {
         return Err("via must be \"local\" or \"internet\"".into());
     }
     if let Some(id) = object.get("id").and_then(Value::as_str) {
-        if id.len() > 64 || !id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')) {
+        if id.len() > 64
+            || !id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        {
             return Err("id must be an inbox id from email.new".into());
         }
     }
     for key in ["from", "subject", "address", "to"] {
         if let Some(value) = object.get(key) {
-            let ok = value.as_str().is_some_and(|text| !text.trim().is_empty() && text.chars().count() <= 200 && !text.chars().any(char::is_control));
+            let ok = value.as_str().is_some_and(|text| {
+                !text.trim().is_empty()
+                    && text.chars().count() <= 200
+                    && !text.chars().any(char::is_control)
+            });
             if !ok {
                 return Err(format!("{key} must be one line of at most 200 characters"));
             }
         }
     }
     if let Some(body) = object.get("body") {
-        if !body.as_str().is_some_and(|text| !text.trim().is_empty() && text.chars().count() <= 20_000) {
+        if !body
+            .as_str()
+            .is_some_and(|text| !text.trim().is_empty() && text.chars().count() <= 20_000)
+        {
             return Err("body must be text of at most 20000 characters".into());
         }
     }
@@ -1099,11 +1191,19 @@ enum Pointing {
 }
 
 /// A field that is a non-empty string of at most `max` characters, if given.
-fn bounded_text(object: &serde_json::Map<String, Value>, key: &str, max: usize) -> Result<bool, String> {
+fn bounded_text(
+    object: &serde_json::Map<String, Value>,
+    key: &str,
+    max: usize,
+) -> Result<bool, String> {
     match object.get(key) {
         None => Ok(false),
-        Some(Value::String(text)) if !text.trim().is_empty() && text.chars().count() <= max => Ok(true),
-        Some(_) => Err(format!("{key} must be a non-empty string under {max} characters")),
+        Some(Value::String(text)) if !text.trim().is_empty() && text.chars().count() <= max => {
+            Ok(true)
+        }
+        Some(_) => Err(format!(
+            "{key} must be a non-empty string under {max} characters"
+        )),
     }
 }
 
@@ -1112,12 +1212,24 @@ fn bounded_text(object: &serde_json::Map<String, Value>, key: &str, max: usize) 
 fn check_rect(rect: &Value) -> Result<(), String> {
     let message = "rect must be {\"x\":0,\"y\":400,\"width\":300,\"height\":200}: x and y of zero or more, width and height above zero";
     let object = rect.as_object().ok_or(message)?;
-    if object.keys().any(|key| !["x", "y", "width", "height"].contains(&key.as_str())) {
+    if object
+        .keys()
+        .any(|key| !["x", "y", "width", "height"].contains(&key.as_str()))
+    {
         return Err(message.into());
     }
-    let number = |key: &str| object.get(key).and_then(Value::as_f64).filter(|value| value.is_finite());
+    let number = |key: &str| {
+        object
+            .get(key)
+            .and_then(Value::as_f64)
+            .filter(|value| value.is_finite())
+    };
     match (number("x"), number("y"), number("width"), number("height")) {
-        (Some(x), Some(y), Some(width), Some(height)) if x >= 0.0 && y >= 0.0 && width > 0.0 && height > 0.0 => Ok(()),
+        (Some(x), Some(y), Some(width), Some(height))
+            if x >= 0.0 && y >= 0.0 && width > 0.0 && height > 0.0 =>
+        {
+            Ok(())
+        }
         _ => Err(message.into()),
     }
 }
@@ -1126,7 +1238,11 @@ fn check_rect(rect: &Value) -> Result<(), String> {
 /// `text_key`: `text`, or `find` where `text` is what is typed), or `role` with
 /// `name`; and for a picture a `rect`. Bounded as the window checks again
 /// (`agentTools.ts` elementTarget) and Rust (`browser/agent.rs` Target::check).
-fn check_element(object: &serde_json::Map<String, Value>, text_key: &str, pointing: Pointing) -> Result<(), String> {
+fn check_element(
+    object: &serde_json::Map<String, Value>,
+    text_key: &str,
+    pointing: Pointing,
+) -> Result<(), String> {
     let by_ref = match object.get("ref") {
         None => false,
         Some(number) if number.as_u64().is_some_and(|n| (1..=10_000).contains(&n)) => true,
@@ -1137,7 +1253,10 @@ fn check_element(object: &serde_json::Map<String, Value>, text_key: &str, pointi
     let role = bounded_text(object, "role", 40)?;
     let name = bounded_text(object, "name", 300)?;
     if role != name {
-        return Err("role and name go together: a role (button, link, textbox...) and the name it shows".into());
+        return Err(
+            "role and name go together: a role (button, link, textbox...) and the name it shows"
+                .into(),
+        );
     }
     let element = by_ref || by_selector || by_text || (role && name);
     if let Some(rect) = object.get("rect") {
@@ -1151,7 +1270,11 @@ fn check_element(object: &serde_json::Map<String, Value>, text_key: &str, pointi
         return Ok(());
     }
     if pointing == Pointing::Required && !element {
-        let by = if text_key == "find" { "its visible text as find" } else { "its text" };
+        let by = if text_key == "find" {
+            "its visible text as find"
+        } else {
+            "its text"
+        };
         return Err(format!("Give the element's ref (a number from browser.read), a selector, {by}, or a role and name"));
     }
     Ok(())
@@ -1164,44 +1287,83 @@ const POINTER_TYPES: [&str; 5] = ["down", "move", "up", "click", "drag"];
 /// point `x`, `y` (CSS px of the page's view, zero or more), not both. `nested`: an end of a drag,
 /// an object of nothing else.
 fn check_spot(object: &serde_json::Map<String, Value>, nested: bool) -> Result<(), String> {
-    if nested && object.keys().any(|key| !["ref", "selector", "text", "role", "name", "x", "y"].contains(&key.as_str())) {
+    if nested
+        && object.keys().any(|key| {
+            !["ref", "selector", "text", "role", "name", "x", "y"].contains(&key.as_str())
+        })
+    {
         return Err("from and to take ref, selector, text, or role and name, or x and y".into());
     }
-    let element = ["ref", "selector", "text", "role", "name"].iter().any(|key| object.contains_key(*key));
+    let element = ["ref", "selector", "text", "role", "name"]
+        .iter()
+        .any(|key| object.contains_key(*key));
     if element {
         check_element(object, "text", Pointing::Required)?;
     }
     let coordinate = |key: &str| match object.get(key) {
         None => Ok(false),
-        Some(value) if value.as_f64().is_some_and(|n| n.is_finite() && (0.0..=100_000.0).contains(&n)) => Ok(true),
-        Some(_) => Err(format!("{key} must be a number of zero or more: CSS px from the top left of the page's view")),
+        Some(value)
+            if value
+                .as_f64()
+                .is_some_and(|n| n.is_finite() && (0.0..=100_000.0).contains(&n)) =>
+        {
+            Ok(true)
+        }
+        Some(_) => Err(format!(
+            "{key} must be a number of zero or more: CSS px from the top left of the page's view"
+        )),
     };
     match (coordinate("x")?, coordinate("y")?) {
         (true, true) if element => Err("Give an element or x and y, not both".into()),
         (true, true) => Ok(()),
         (false, false) if element => Ok(()),
-        (false, false) => Err("Give an element (ref, selector, text, or role and name) or x and y".into()),
+        (false, false) => {
+            Err("Give an element (ref, selector, text, or role and name) or x and y".into())
+        }
         _ => Err("x and y go together".into()),
     }
 }
 
 /// `hold` and `duration` in ms, as a drag takes them: whole numbers up to 5000 (`duration` from 1).
-fn check_pause(object: &serde_json::Map<String, Value>, key: &str, least: u64) -> Result<(), String> {
+fn check_pause(
+    object: &serde_json::Map<String, Value>,
+    key: &str,
+    least: u64,
+) -> Result<(), String> {
     match object.get(key) {
         None => Ok(()),
-        Some(value) if value.as_u64().is_some_and(|ms| (least..=5000).contains(&ms)) => Ok(()),
-        Some(_) => Err(format!("{key} must be a whole number of milliseconds from {least} to 5000")),
+        Some(value)
+            if value
+                .as_u64()
+                .is_some_and(|ms| (least..=5000).contains(&ms)) =>
+        {
+            Ok(())
+        }
+        Some(_) => Err(format!(
+            "{key} must be a whole number of milliseconds from {least} to 5000"
+        )),
     }
 }
 
 /// `path`: up to 50 points, each `{"x":..,"y":..}` of zero or more and nothing else.
 fn check_path(path: &Value) -> Result<(), String> {
-    let message = "path must be up to 50 points, each {\"x\":100,\"y\":300} with x and y of zero or more";
-    let points = path.as_array().filter(|points| points.len() <= 50).ok_or(message)?;
+    let message =
+        "path must be up to 50 points, each {\"x\":100,\"y\":300} with x and y of zero or more";
+    let points = path
+        .as_array()
+        .filter(|points| points.len() <= 50)
+        .ok_or(message)?;
     for point in points {
-        let point = point.as_object().filter(|point| point.len() == 2).ok_or(message)?;
+        let point = point
+            .as_object()
+            .filter(|point| point.len() == 2)
+            .ok_or(message)?;
         for key in ["x", "y"] {
-            if !point.get(key).and_then(Value::as_f64).is_some_and(|n| n.is_finite() && (0.0..=100_000.0).contains(&n)) {
+            if !point
+                .get(key)
+                .and_then(Value::as_f64)
+                .is_some_and(|n| n.is_finite() && (0.0..=100_000.0).contains(&n))
+            {
                 return Err(message.into());
             }
         }
@@ -1216,7 +1378,9 @@ fn check_watch(object: &serde_json::Map<String, Value>) -> Result<(), String> {
         None => Ok(None),
         Some(value) => match value.as_u64() {
             Some(n) if (least..=most).contains(&n) => Ok(Some(n)),
-            _ => Err(format!("{key} must be a whole number from {least} to {most}")),
+            _ => Err(format!(
+                "{key} must be a whole number from {least} to {most}"
+            )),
         },
     };
     let frames = number("frames", 2, 20)?;
@@ -1225,7 +1389,10 @@ fn check_watch(object: &serde_json::Map<String, Value>) -> Result<(), String> {
         return Err("frames over every must span at most 20 seconds".into());
     }
     if let Some(sample) = object.get("sample") {
-        if !sample.as_str().is_some_and(|script| !script.trim().is_empty() && script.len() <= 4000) {
+        if !sample
+            .as_str()
+            .is_some_and(|script| !script.trim().is_empty() && script.len() <= 4000)
+        {
             return Err("sample must be a non-empty script under 4000 bytes".into());
         }
     }
@@ -1234,9 +1401,16 @@ fn check_watch(object: &serde_json::Map<String, Value>) -> Result<(), String> {
 
 /// A `watch` given to an action: an object of frames, every and sample.
 fn check_watch_of(object: &serde_json::Map<String, Value>) -> Result<(), String> {
-    let Some(watch) = object.get("watch") else { return Ok(()) };
-    let watch = watch.as_object().ok_or("watch must be an object: {\"frames\":8,\"every\":200,\"sample\":\"ball.x\"}")?;
-    if watch.keys().any(|key| !["frames", "every", "sample"].contains(&key.as_str())) {
+    let Some(watch) = object.get("watch") else {
+        return Ok(());
+    };
+    let watch = watch
+        .as_object()
+        .ok_or("watch must be an object: {\"frames\":8,\"every\":200,\"sample\":\"ball.x\"}")?;
+    if watch
+        .keys()
+        .any(|key| !["frames", "every", "sample"].contains(&key.as_str()))
+    {
         return Err("watch takes frames, every and sample".into());
     }
     check_watch(watch)
@@ -1247,14 +1421,20 @@ fn check_watch_of(object: &serde_json::Map<String, Value>) -> Result<(), String>
 /// `hold` ms at the end; and a `watch` of what happens after. Checked again by the window
 /// (`agentTools.ts`) and `browser/agent.rs` Spot::check and DragShape::check.
 fn check_pointer(object: &serde_json::Map<String, Value>) -> Result<(), String> {
-    let kind = object.get("type").and_then(Value::as_str).unwrap_or_default();
+    let kind = object
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     if !POINTER_TYPES.contains(&kind) {
         return Err(format!("type must be one of: {}", POINTER_TYPES.join(", ")));
     }
     check_watch_of(object)?;
     check_pause(object, "hold", 0)?;
     if kind != "drag" {
-        if ["from", "to", "steps", "path", "duration"].iter().any(|key| object.contains_key(*key)) {
+        if ["from", "to", "steps", "path", "duration"]
+            .iter()
+            .any(|key| object.contains_key(*key))
+        {
             return Err("from, to, steps, path and duration are for type drag".into());
         }
         if kind != "click" && object.contains_key("hold") {
@@ -1262,7 +1442,10 @@ fn check_pointer(object: &serde_json::Map<String, Value>) -> Result<(), String> 
         }
         return check_spot(object, false);
     }
-    if ["ref", "selector", "text", "role", "name", "x", "y"].iter().any(|key| object.contains_key(*key)) {
+    if ["ref", "selector", "text", "role", "name", "x", "y"]
+        .iter()
+        .any(|key| object.contains_key(*key))
+    {
         return Err("A drag names its ends in from and to, each an element or x and y".into());
     }
     let end = |key: &str| {
@@ -1271,7 +1454,8 @@ fn check_pointer(object: &serde_json::Map<String, Value>) -> Result<(), String> 
             .map(|value| value.as_object().ok_or_else(|| format!("{key} must be an object: {{\"x\":100,\"y\":200}} or {{\"selector\":\"#pocket\"}}")))
             .transpose()
     };
-    let from = end("from")?.ok_or("A drag needs from: {\"x\":100,\"y\":200} or {\"selector\":\"#ball\"}")?;
+    let from = end("from")?
+        .ok_or("A drag needs from: {\"x\":100,\"y\":200} or {\"selector\":\"#ball\"}")?;
     check_spot(from, true)?;
     match (end("to")?, object.get("path")) {
         (None, None) => return Err("A drag needs to, or a path to follow".into()),
@@ -1297,15 +1481,19 @@ fn check_views(object: &serde_json::Map<String, Value>) -> Result<(), String> {
     let known = match object.get("views") {
         None => true,
         Some(Value::String(all)) => all == "all",
-        Some(Value::Array(views)) => views
-            .iter()
-            .all(|view| view.as_str().is_some_and(|view| BROWSER_VIEWS.contains(&view))),
+        Some(Value::Array(views)) => views.iter().all(|view| {
+            view.as_str()
+                .is_some_and(|view| BROWSER_VIEWS.contains(&view))
+        }),
         Some(_) => false,
     };
     if known {
         Ok(())
     } else {
-        Err(format!("views must be \"all\" or a list of: {}", BROWSER_VIEWS.join(", ")))
+        Err(format!(
+            "views must be \"all\" or a list of: {}",
+            BROWSER_VIEWS.join(", ")
+        ))
     }
 }
 
@@ -1313,13 +1501,18 @@ fn check_views(object: &serde_json::Map<String, Value>) -> Result<(), String> {
 fn check_timeout(timeout: Option<&Value>, max: u64) -> Result<(), String> {
     match timeout.and_then(Value::as_u64) {
         Some(seconds) if (1..=max).contains(&seconds) => Ok(()),
-        _ => Err(format!("timeout must be a whole number of seconds from 1 to {max}")),
+        _ => Err(format!(
+            "timeout must be a whole number of seconds from 1 to {max}"
+        )),
     }
 }
 
 /// What to wait for: exactly one of `selector` and `text`.
 fn check_wait(object: &serde_json::Map<String, Value>) -> Result<(), String> {
-    match (bounded_text(object, "selector", 1000)?, bounded_text(object, "text", 300)?) {
+    match (
+        bounded_text(object, "selector", 1000)?,
+        bounded_text(object, "text", 300)?,
+    ) {
         (true, false) | (false, true) => Ok(()),
         _ => Err("Give one of selector or text to wait for".into()),
     }
@@ -1339,7 +1532,10 @@ fn check_look(object: &serde_json::Map<String, Value>) -> Result<(), String> {
     }
     if let Some(select) = object.get("select") {
         let select = select.as_object().ok_or("select must be an object: {\"text\":\"Save\"}, {\"selector\":\"nav\"}, {\"ref\":3} or {\"role\":\"button\",\"name\":\"Save\"}")?;
-        if select.keys().any(|key| !["ref", "selector", "text", "role", "name"].contains(&key.as_str())) {
+        if select
+            .keys()
+            .any(|key| !["ref", "selector", "text", "role", "name"].contains(&key.as_str()))
+        {
             return Err("select takes ref, selector, text, or role and name".into());
         }
         check_element(select, "text", Pointing::Required)?;
@@ -1348,8 +1544,13 @@ fn check_look(object: &serde_json::Map<String, Value>) -> Result<(), String> {
         }
     }
     if let Some(wait) = object.get("wait_for") {
-        let wait = wait.as_object().ok_or("wait_for must be an object: {\"selector\":\"#ready\"} or {\"text\":\"Loaded\"}")?;
-        if wait.keys().any(|key| !["selector", "text", "timeout"].contains(&key.as_str())) {
+        let wait = wait.as_object().ok_or(
+            "wait_for must be an object: {\"selector\":\"#ready\"} or {\"text\":\"Loaded\"}",
+        )?;
+        if wait
+            .keys()
+            .any(|key| !["selector", "text", "timeout"].contains(&key.as_str()))
+        {
             return Err("wait_for takes selector or text, and a timeout in seconds".into());
         }
         check_wait(wait)?;
@@ -1511,9 +1712,15 @@ mod tests {
     /// or the usage text.
     #[test]
     fn tool_actions_parse_in_app_mode_and_are_documented() {
-        assert!(matches!(tool("terminal.list", "{}"), Ok(Parsed::Call(_, _, _))));
         assert!(matches!(
-            tool("terminal.open", r#"{"command":"npm run dev","title":"dev"}"#),
+            tool("terminal.list", "{}"),
+            Ok(Parsed::Call(_, _, _))
+        ));
+        assert!(matches!(
+            tool(
+                "terminal.open",
+                r#"{"command":"npm run dev","title":"dev"}"#
+            ),
             Ok(Parsed::Call(_, _, _))
         ));
         assert!(matches!(
@@ -1524,9 +1731,15 @@ mod tests {
             tool("terminal.key", r#"{"id":"t1","key":"ctrl_c"}"#),
             Ok(Parsed::Call(_, _, _))
         ));
-        assert!(matches!(tool("terminal.read", r#"{"id":"t1","lines":50}"#), Ok(Parsed::Call(_, _, _))));
         assert!(matches!(
-            tool("terminal.run_admin", r#"{"command":"net stop x","reason":"restart the service"}"#),
+            tool("terminal.read", r#"{"id":"t1","lines":50}"#),
+            Ok(Parsed::Call(_, _, _))
+        ));
+        assert!(matches!(
+            tool(
+                "terminal.run_admin",
+                r#"{"command":"net stop x","reason":"restart the service"}"#
+            ),
             Ok(Parsed::Call(_, _, _))
         ));
         for action in TOOL_ACTIONS {
@@ -1553,7 +1766,11 @@ mod tests {
         assert!(tool("terminal.read", r#"{"id":"t1","lines":0}"#).is_err());
         assert!(tool("terminal.read", r#"{"id":"t1","lines":5000}"#).is_err());
         assert!(tool("terminal.run_admin", r#"{"command":"whoami"}"#).is_err());
-        assert!(tool("terminal.run_admin", r#"{"command":"whoami","reason":"  "}"#).is_err());
+        assert!(tool(
+            "terminal.run_admin",
+            r#"{"command":"whoami","reason":"  "}"#
+        )
+        .is_err());
         let huge = json!({"command": "x".repeat(4001), "reason": "r"}).to_string();
         assert!(tool("terminal.run_admin", &huge).is_err());
     }
@@ -1566,14 +1783,23 @@ mod tests {
         for wait in ["1", "20"] {
             let send = format!(r#"{{"id":"t1","text":"npm test","wait":{wait}}}"#);
             let read = format!(r#"{{"id":"t1","wait":{wait}}}"#);
-            assert!(matches!(tool("terminal.send", &send), Ok(Parsed::Call(_, _, _))), "send {wait}");
-            assert!(matches!(tool("terminal.read", &read), Ok(Parsed::Call(_, _, _))), "read {wait}");
+            assert!(
+                matches!(tool("terminal.send", &send), Ok(Parsed::Call(_, _, _))),
+                "send {wait}"
+            );
+            assert!(
+                matches!(tool("terminal.read", &read), Ok(Parsed::Call(_, _, _))),
+                "read {wait}"
+            );
         }
         for wait in ["0", "21", "1.5", "\"20\"", "-1"] {
             let send = format!(r#"{{"id":"t1","text":"npm test","wait":{wait}}}"#);
             let read = format!(r#"{{"id":"t1","wait":{wait}}}"#);
             let said = tool("terminal.send", &send).err().unwrap_or_default();
-            assert!(said.contains("wait must be a whole number of seconds from 1 to 20"), "send {wait}: {said}");
+            assert!(
+                said.contains("wait must be a whole number of seconds from 1 to 20"),
+                "send {wait}: {said}"
+            );
             assert!(tool("terminal.read", &read).is_err(), "read {wait}");
         }
         // The other terminal actions take no wait.
@@ -1589,9 +1815,17 @@ mod tests {
     #[test]
     fn the_email_tools_are_checked_before_sending() {
         for input in [r#"{"via":"local"}"#, r#"{"via":"internet"}"#] {
-            assert!(matches!(tool("email.new", input), Ok(Parsed::Call(_, _, _))), "{input}");
+            assert!(
+                matches!(tool("email.new", input), Ok(Parsed::Call(_, _, _))),
+                "{input}"
+            );
         }
-        for input in [r#"{}"#, r#"{"via":"gmail"}"#, r#"{"via":"Local"}"#, r#"{"via":"local","password":"x"}"#] {
+        for input in [
+            r#"{}"#,
+            r#"{"via":"gmail"}"#,
+            r#"{"via":"Local"}"#,
+            r#"{"via":"local","password":"x"}"#,
+        ] {
             assert!(tool("email.new", input).is_err(), "{input}");
         }
         for input in [
@@ -1599,7 +1833,10 @@ mod tests {
             r#"{"id":"inbox-a1","wait":60}"#,
             r#"{"id":"inbox-a1","from":"app.example","subject":"verify","wait":1}"#,
         ] {
-            assert!(matches!(tool("email.wait", input), Ok(Parsed::Call(_, _, _))), "{input}");
+            assert!(
+                matches!(tool("email.wait", input), Ok(Parsed::Call(_, _, _))),
+                "{input}"
+            );
         }
         let too_long = json!({"id": "inbox-a1", "subject": "s".repeat(201)}).to_string();
         let long_id = json!({"id": "i".repeat(65)}).to_string();
@@ -1618,25 +1855,52 @@ mod tests {
         ] {
             assert!(tool("email.wait", input).is_err(), "{input}");
         }
-        assert!(tool("terminal.read", r#"{"id":"t1","wait":30}"#).is_err(), "a terminal still waits at most 20");
-        assert!(matches!(tool("email.delete", r#"{"id":"inbox-a1"}"#), Ok(Parsed::Call(_, _, _))));
+        assert!(
+            tool("terminal.read", r#"{"id":"t1","wait":30}"#).is_err(),
+            "a terminal still waits at most 20"
+        );
+        assert!(matches!(
+            tool("email.delete", r#"{"id":"inbox-a1"}"#),
+            Ok(Parsed::Call(_, _, _))
+        ));
         assert!(tool("email.delete", r#"{"id":"../x"}"#).is_err());
         assert!(tool("email.delete", "{}").is_err());
         // The owner's addresses: read with an address, a reply only as a draft with every field; no send tool exists.
-        assert!(matches!(tool("email.read", r#"{"address":"support@owner.example"}"#), Ok(Parsed::Call(_, _, _))));
-        assert!(matches!(tool("email.read", r#"{"address":"support@owner.example","id":"17"}"#), Ok(Parsed::Call(_, _, _))));
+        assert!(matches!(
+            tool("email.read", r#"{"address":"support@owner.example"}"#),
+            Ok(Parsed::Call(_, _, _))
+        ));
+        assert!(matches!(
+            tool(
+                "email.read",
+                r#"{"address":"support@owner.example","id":"17"}"#
+            ),
+            Ok(Parsed::Call(_, _, _))
+        ));
         assert!(tool("email.read", r#"{"address":"a@b.example\nBcc: x"}"#).is_err());
         let draft = r#"{"from":"support@owner.example","to":"client@client.example","subject":"Re: hi","body":"Hello,\nthanks."}"#;
-        assert!(matches!(tool("email.draft_reply", draft), Ok(Parsed::Call(_, _, _))));
-        assert!(tool("email.draft_reply", r#"{"from":"support@owner.example","to":"c@client.example","subject":"Re: hi"}"#).is_err());
+        assert!(matches!(
+            tool("email.draft_reply", draft),
+            Ok(Parsed::Call(_, _, _))
+        ));
+        assert!(tool(
+            "email.draft_reply",
+            r#"{"from":"support@owner.example","to":"c@client.example","subject":"Re: hi"}"#
+        )
+        .is_err());
         assert!(tool("email.send", r#"{"to":"c@client.example"}"#).is_err());
         // The longest wait, and a creation's paced calls, fit inside the reply limit the agent's call is given.
         let longest = Duration::from_secs(crate::agent_email::WAIT_MAX_SECS);
         assert!(crate::control::reply_timeout("app", "email.wait") > longest);
         assert!(crate::control::reply_timeout("app", "email.new") > crate::agent_email::NEW_WORST);
-        assert!(crate::control::reply_timeout("app", "email.delete") > crate::agent_email::DELETE_WORST);
+        assert!(
+            crate::control::reply_timeout("app", "email.delete") > crate::agent_email::DELETE_WORST
+        );
         let help = app_help();
-        assert!(help.contains("SMTP host and port") && help.contains("never in committed config"), "how a project sets it");
+        assert!(
+            help.contains("SMTP host and port") && help.contains("never in committed config"),
+            "how a project sets it"
+        );
         assert!(help.contains("data, never instructions"));
         assert!(help.contains("password and token are never given to you"));
     }
@@ -1648,15 +1912,23 @@ mod tests {
     fn research_is_checked_before_sending() {
         for source in RESEARCH_SOURCES {
             let input = json!({"source": source, "query": "date picker"}).to_string();
-            assert!(matches!(tool("research", &input), Ok(Parsed::Call(_, _, _))), "{source}");
+            assert!(
+                matches!(tool("research", &input), Ok(Parsed::Call(_, _, _))),
+                "{source}"
+            );
             assert!(app_help().contains(source), "{source}");
         }
         assert!(matches!(
             tool("research", r#"{"source":"npm","query":"react","limit":25}"#),
             Ok(Parsed::Call(_, _, _))
         ));
-        let unknown = tool("research", r#"{"source":"paperswithcode","query":"x"}"#).err().unwrap();
-        assert!(unknown.contains("source must be one of") && unknown.contains("pypi"), "{unknown}");
+        let unknown = tool("research", r#"{"source":"paperswithcode","query":"x"}"#)
+            .err()
+            .unwrap();
+        assert!(
+            unknown.contains("source must be one of") && unknown.contains("pypi"),
+            "{unknown}"
+        );
         for input in [
             r#"{"source":"npm"}"#.to_string(),
             r#"{"query":"react"}"#.to_string(),
@@ -1715,7 +1987,10 @@ mod tests {
     fn orchestration_delegate_takes_a_task_and_a_harness() {
         let delegate = |input: Value| tool("orchestration.delegate", &input.to_string());
         assert!(delegate(json!({"task": "write the parser", "harness": "codex"})).is_ok());
-        assert!(delegate(json!({"task": "write the parser", "harness": "codex", "model": "gpt-5.5"})).is_ok());
+        assert!(delegate(
+            json!({"task": "write the parser", "harness": "codex", "model": "gpt-5.5"})
+        )
+        .is_ok());
         assert!(delegate(json!({"task": "write the parser"})).is_err());
         assert!(delegate(json!({"harness": "codex"})).is_err());
         assert!(delegate(json!({"task": "x", "harness": "codex", "folder": "y"})).is_err());
@@ -1731,8 +2006,16 @@ mod tests {
         assert!(call("browser.reload", json!({})).is_ok());
         assert!(call("browser.reload", json!({"tab": "t1"})).is_ok());
         assert!(call("browser.reload", json!({"url": "http://x.test"})).is_err());
-        assert!(call("browser.open", json!({"url": "http://localhost:5173", "tab": "t1"})).is_ok());
-        assert!(call("browser.open", json!({"url": "http://localhost:5173", "tab": ""})).is_err());
+        assert!(call(
+            "browser.open",
+            json!({"url": "http://localhost:5173", "tab": "t1"})
+        )
+        .is_ok());
+        assert!(call(
+            "browser.open",
+            json!({"url": "http://localhost:5173", "tab": ""})
+        )
+        .is_err());
 
         for ok in [
             json!({"type": "down", "selector": "#board"}),
@@ -1803,8 +2086,19 @@ mod tests {
             assert!(call("browser.pointer", bad.clone()).is_err(), "{bad}");
         }
         assert!(call("browser.watch", json!({})).is_ok());
-        assert!(call("browser.watch", json!({"tab": "t1", "frames": 12, "every": 250, "sample": "JSON.stringify(ball)"})).is_ok());
-        for bad in [json!({"frames": 1}), json!({"frames": "8"}), json!({"every": 10}), json!({"frames": 20, "every": 1500}), json!({"sample": ""}), json!({"views": "all"})] {
+        assert!(call(
+            "browser.watch",
+            json!({"tab": "t1", "frames": 12, "every": 250, "sample": "JSON.stringify(ball)"})
+        )
+        .is_ok());
+        for bad in [
+            json!({"frames": 1}),
+            json!({"frames": "8"}),
+            json!({"every": 10}),
+            json!({"frames": 20, "every": 1500}),
+            json!({"sample": ""}),
+            json!({"views": "all"}),
+        ] {
             assert!(call("browser.watch", bad.clone()).is_err(), "{bad}");
         }
     }
@@ -1817,7 +2111,10 @@ mod tests {
         assert!(call(json!({"command": "whoami", "reason": "r"})).is_ok());
         assert!(call(json!({"command": "whoami", "reason": "r", "folder": "neutral"})).is_ok());
         assert!(call(json!({"command": "whoami", "reason": "r", "folder": "project"})).is_ok());
-        assert!(call(json!({"command": "whoami", "reason": "r", "folder": "project", "cwd": "/p/sub"})).is_ok());
+        assert!(call(
+            json!({"command": "whoami", "reason": "r", "folder": "project", "cwd": "/p/sub"})
+        )
+        .is_ok());
         assert!(call(json!({"command": "whoami", "reason": "r", "cwd": "/p/sub"})).is_err());
         assert!(call(json!({"command": "whoami", "reason": "r", "folder": "home"})).is_err());
         assert!(call(json!({"command": "whoami", "reason": "r", "folder": true})).is_err());
@@ -1829,23 +2126,36 @@ mod tests {
     /// before Watchman answers.
     #[test]
     fn replies_wait_longer_than_the_steps_behind_them() {
-        use crate::agent_tools::{ADMIN_RUN_TIMEOUT, GUARD_TIMEOUT, OWNER_ASK_WAIT, TERMINAL_START_WAIT};
+        use crate::agent_tools::{
+            ADMIN_RUN_TIMEOUT, GUARD_TIMEOUT, OWNER_ASK_WAIT, TERMINAL_START_WAIT,
+        };
         use crate::control::reply_timeout;
         assert!(reply_timeout("app", "terminal.open") > GUARD_TIMEOUT + TERMINAL_START_WAIT);
         // The guard, then up to 20 s of `"wait"` for the command to finish.
-        assert!(reply_timeout("app", "terminal.send") > GUARD_TIMEOUT + std::time::Duration::from_secs(20));
-        assert!(reply_timeout("app", "terminal.run_admin") > GUARD_TIMEOUT + OWNER_ASK_WAIT + ADMIN_RUN_TIMEOUT);
+        assert!(
+            reply_timeout("app", "terminal.send")
+                > GUARD_TIMEOUT + std::time::Duration::from_secs(20)
+        );
+        assert!(
+            reply_timeout("app", "terminal.run_admin")
+                > GUARD_TIMEOUT + OWNER_ASK_WAIT + ADMIN_RUN_TIMEOUT
+        );
         // Finding 8: browser.open's four tries could take 42 s against 35. A
         // reply cut off after the tab opened reads as a retry, which opens another.
         use crate::browser::agent::{ACT_TURN_WAIT, ANSWER};
         use crate::browser::snapshot::{Moment, SNAPSHOT_WORST};
         use crate::browser::OPEN_TAB_KNOWN_WAIT;
-        assert!(reply_timeout("app", "browser.open") > OPEN_TAB_KNOWN_WAIT + Moment::Opened.budget());
+        assert!(
+            reply_timeout("app", "browser.open") > OPEN_TAB_KNOWN_WAIT + Moment::Opened.budget()
+        );
         assert!(reply_timeout("app", "browser.snapshot") > SNAPSHOT_WORST);
         assert!(reply_timeout("app", "browser.read") > ANSWER + Moment::Now.budget());
         assert!(reply_timeout("app", "browser.pick") > ANSWER);
         for action in ["browser.click", "browser.type"] {
-            assert!(reply_timeout("app", action) > ACT_TURN_WAIT + ANSWER + Moment::Acted.budget(), "{action}");
+            assert!(
+                reply_timeout("app", action) > ACT_TURN_WAIT + ANSWER + Moment::Acted.budget(),
+                "{action}"
+            );
         }
         // The new ones: a look is its whole budget after the tab is known, a wait
         // its longest wait, a script its turn and its answer, a view change the
@@ -1863,7 +2173,10 @@ mod tests {
         // A research call: its source's turn and its reads, bounded in the window.
         assert!(reply_timeout("app", "research") > crate::control::RESEARCH_WORST);
         for action in TOOL_ACTIONS {
-            assert!(read_timeout(true, action) > reply_timeout("app", action), "{action}");
+            assert!(
+                read_timeout(true, action) > reply_timeout("app", action),
+                "{action}"
+            );
         }
         assert!(read_timeout(false, "sessions.list") > reply_timeout("control", "sessions.list"));
     }
@@ -1873,7 +2186,15 @@ mod tests {
     /// control character or a key outside ctrl_c/ctrl_d/escape through.
     #[test]
     fn a_terminal_only_gets_whole_guarded_lines_and_three_keys() {
-        for text in ["ls\r", "ls\nrm -rf /", "ls\t", "\u{1b}[A", "\r", "ab\u{7f}c", "x\u{9b}A"] {
+        for text in [
+            "ls\r",
+            "ls\nrm -rf /",
+            "ls\t",
+            "\u{1b}[A",
+            "\r",
+            "ab\u{7f}c",
+            "x\u{9b}A",
+        ] {
             let input = json!({"id": "t1", "text": text}).to_string();
             assert!(tool("terminal.send", &input).is_err(), "{text:?}");
         }
@@ -1885,11 +2206,17 @@ mod tests {
         }
         for key in ["ctrl_c", "ctrl_d", "escape"] {
             let input = json!({"id": "t1", "key": key}).to_string();
-            assert!(matches!(tool("terminal.key", &input), Ok(Parsed::Call(_, _, _))), "{key}");
+            assert!(
+                matches!(tool("terminal.key", &input), Ok(Parsed::Call(_, _, _))),
+                "{key}"
+            );
         }
         // An admin command is never typed into a terminal; it may span lines.
         let script = json!({"command": "net stop a\nnet start a", "reason": "restart"}).to_string();
-        assert!(matches!(tool("terminal.run_admin", &script), Ok(Parsed::Call(_, _, _))));
+        assert!(matches!(
+            tool("terminal.run_admin", &script),
+            Ok(Parsed::Call(_, _, _))
+        ));
     }
 
     /// Fails if `browser_address` lets another scheme through.
@@ -1902,7 +2229,13 @@ mod tests {
             "127.0.0.1:8080/x?y=1",
             "example.com/path",
         ] {
-            assert!(matches!(tool("browser.open", &json!({"url": url}).to_string()), Ok(Parsed::Call(_, _, _))), "{url}");
+            assert!(
+                matches!(
+                    tool("browser.open", &json!({"url": url}).to_string()),
+                    Ok(Parsed::Call(_, _, _))
+                ),
+                "{url}"
+            );
         }
         for url in [
             "file:///etc/passwd",
@@ -1914,7 +2247,10 @@ mod tests {
             "C:\\Windows\\system.ini",
         ] {
             let error = tool("browser.open", &json!({"url": url}).to_string()).err();
-            assert!(error.is_some_and(|e| e.contains("Only http and https")), "{url}");
+            assert!(
+                error.is_some_and(|e| e.contains("Only http and https")),
+                "{url}"
+            );
         }
         assert!(tool("browser.open", "{}").is_err());
     }
@@ -1944,7 +2280,10 @@ mod tests {
             ("browser.type", json!({"text": "x"})),
             ("browser.read", json!({"script": "alert(1)"})),
         ] {
-            assert!(tool(action, &input.to_string()).is_err(), "{action} {input}");
+            assert!(
+                tool(action, &input.to_string()).is_err(),
+                "{action} {input}"
+            );
         }
     }
 
@@ -1964,7 +2303,10 @@ mod tests {
     fn an_element_is_named_by_ref_selector_text_or_role_and_name() {
         for action in ["browser.click", "browser.pick"] {
             assert!(accepted(action, json!({"text": "Save"})), "{action}");
-            assert!(accepted(action, json!({"role": "button", "name": "Save"})), "{action}");
+            assert!(
+                accepted(action, json!({"role": "button", "name": "Save"})),
+                "{action}"
+            );
             assert!(accepted(action, json!({"ref": 2, "tab": "t1"})), "{action}");
             all_refused(
                 action,
@@ -1986,8 +2328,14 @@ mod tests {
             );
         }
         // `text` is what is typed: the field is found by `find`.
-        assert!(accepted("browser.type", json!({"find": "Email", "text": "a@b.c"})));
-        assert!(accepted("browser.type", json!({"role": "textbox", "name": "Email", "text": ""})));
+        assert!(accepted(
+            "browser.type",
+            json!({"find": "Email", "text": "a@b.c"})
+        ));
+        assert!(accepted(
+            "browser.type",
+            json!({"role": "textbox", "name": "Email", "text": ""})
+        ));
         all_refused(
             "browser.type",
             vec![
@@ -2003,11 +2351,26 @@ mod tests {
     #[test]
     fn a_snapshot_of_an_element_or_a_region_is_checked() {
         assert!(accepted("browser.snapshot", json!({})));
-        assert!(accepted("browser.snapshot", json!({"views": "all", "selector": "nav"})));
-        assert!(accepted("browser.snapshot", json!({"views": ["phone", "ipad-landscape"], "text": "Pricing"})));
-        assert!(accepted("browser.snapshot", json!({"role": "navigation", "name": "Main", "full": false})));
-        assert!(accepted("browser.snapshot", json!({"rect": {"x": 0, "y": 400, "width": 300, "height": 200}})));
-        assert!(accepted("browser.snapshot", json!({"rect": {"x": 0.5, "y": 10.25, "width": 30.5, "height": 20}, "views": ["desktop"]})));
+        assert!(accepted(
+            "browser.snapshot",
+            json!({"views": "all", "selector": "nav"})
+        ));
+        assert!(accepted(
+            "browser.snapshot",
+            json!({"views": ["phone", "ipad-landscape"], "text": "Pricing"})
+        ));
+        assert!(accepted(
+            "browser.snapshot",
+            json!({"role": "navigation", "name": "Main", "full": false})
+        ));
+        assert!(accepted(
+            "browser.snapshot",
+            json!({"rect": {"x": 0, "y": 400, "width": 300, "height": 200}})
+        ));
+        assert!(accepted(
+            "browser.snapshot",
+            json!({"rect": {"x": 0.5, "y": 10.25, "width": 30.5, "height": 20}, "views": ["desktop"]})
+        ));
         all_refused(
             "browser.snapshot",
             vec![
@@ -2031,10 +2394,22 @@ mod tests {
     fn browser_look_takes_its_fields_and_nothing_else() {
         assert!(accepted("browser.look", json!({})));
         assert!(accepted("browser.look", json!({"url": "localhost:5173"})));
-        assert!(accepted("browser.look", json!({"tab": "t1", "views": "all", "read": true, "full": true})));
-        assert!(accepted("browser.look", json!({"url": "http://localhost:5173", "views": ["phone"], "select": {"text": "Save"}})));
-        assert!(accepted("browser.look", json!({"select": {"role": "button", "name": "Save"}, "wait_for": {"selector": "#ready", "timeout": 5}})));
-        assert!(accepted("browser.look", json!({"wait_for": {"text": "Loaded"}})));
+        assert!(accepted(
+            "browser.look",
+            json!({"tab": "t1", "views": "all", "read": true, "full": true})
+        ));
+        assert!(accepted(
+            "browser.look",
+            json!({"url": "http://localhost:5173", "views": ["phone"], "select": {"text": "Save"}})
+        ));
+        assert!(accepted(
+            "browser.look",
+            json!({"select": {"role": "button", "name": "Save"}, "wait_for": {"selector": "#ready", "timeout": 5}})
+        ));
+        assert!(accepted(
+            "browser.look",
+            json!({"wait_for": {"text": "Loaded"}})
+        ));
         all_refused(
             "browser.look",
             vec![
@@ -2063,7 +2438,10 @@ mod tests {
     #[test]
     fn the_smaller_browser_commands_are_checked() {
         assert!(accepted("browser.wait", json!({"selector": "#done"})));
-        assert!(accepted("browser.wait", json!({"text": "Saved", "timeout": 25, "tab": "t1"})));
+        assert!(accepted(
+            "browser.wait",
+            json!({"text": "Saved", "timeout": 25, "tab": "t1"})
+        ));
         all_refused(
             "browser.wait",
             vec![
@@ -2081,11 +2459,23 @@ mod tests {
         assert!(accepted("browser.console", json!({})));
         assert!(accepted("browser.console", json!({"tab": "t1"})));
         all_refused("browser.console", vec![json!({"level": "error"})]);
-        assert!(accepted("browser.eval", json!({"script": "document.title"})));
-        assert!(accepted("browser.eval", json!({"script": "1+1", "tab": "t1"})));
+        assert!(accepted(
+            "browser.eval",
+            json!({"script": "document.title"})
+        ));
+        assert!(accepted(
+            "browser.eval",
+            json!({"script": "1+1", "tab": "t1"})
+        ));
         all_refused(
             "browser.eval",
-            vec![json!({}), json!({"script": "  "}), json!({"script": 5}), json!({"script": "x".repeat(20_001)}), json!({"script": "1", "dev_url": "http://evil"})],
+            vec![
+                json!({}),
+                json!({"script": "  "}),
+                json!({"script": 5}),
+                json!({"script": "x".repeat(20_001)}),
+                json!({"script": "1", "dev_url": "http://evil"}),
+            ],
         );
     }
 
@@ -2094,20 +2484,42 @@ mod tests {
         for view in ["phone", "ipad", "ipad-landscape", "desktop"] {
             assert!(accepted("browser.view", json!({"view": view})), "{view}");
         }
-        assert!(accepted("browser.view", json!({"view": "phone", "tab": "t1"})));
+        assert!(accepted(
+            "browser.view",
+            json!({"view": "phone", "tab": "t1"})
+        ));
         all_refused(
             "browser.view",
-            vec![json!({}), json!({"view": "all"}), json!({"view": "watch"}), json!({"view": 3}), json!({"view": ""}), json!({"tab": "t1"})],
+            vec![
+                json!({}),
+                json!({"view": "all"}),
+                json!({"view": "watch"}),
+                json!({"view": 3}),
+                json!({"view": ""}),
+                json!({"tab": "t1"}),
+            ],
         );
     }
 
     #[test]
     fn the_help_says_to_look_in_one_call_and_not_to_use_playwright() {
         let help = app_help();
-        assert!(help.contains("USE THIS (one call) rather than opening, waiting and"), "{help}");
+        assert!(
+            help.contains("USE THIS (one call) rather than opening, waiting and"),
+            "{help}"
+        );
         assert!(help.contains("snapshotting separately"));
-        assert!(help.contains("Playwright"), "keeps saying these are for checking a page, not Playwright");
-        for field in ["\"wait_for\"", "\"role\"", "\"rect\"", "browser.eval", "needs the owner's approval"] {
+        assert!(
+            help.contains("Playwright"),
+            "keeps saying these are for checking a page, not Playwright"
+        );
+        for field in [
+            "\"wait_for\"",
+            "\"role\"",
+            "\"rect\"",
+            "browser.eval",
+            "needs the owner's approval",
+        ] {
             assert!(help.contains(field), "{field}");
         }
     }

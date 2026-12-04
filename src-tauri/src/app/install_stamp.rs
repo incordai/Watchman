@@ -58,8 +58,10 @@ pub(crate) fn read_or_create(dir: &Path) -> Result<String, String> {
     let stamp = uuid::Uuid::new_v4().to_string();
     // Written whole beside it and moved into place, so a read never sees half a stamp.
     let partial = dir.join(format!("{FILE}.partial"));
-    std::fs::write(&partial, &stamp).map_err(|e| format!("cannot write {}: {e}", partial.display()))?;
-    std::fs::rename(&partial, &path).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    std::fs::write(&partial, &stamp)
+        .map_err(|e| format!("cannot write {}: {e}", partial.display()))?;
+    std::fs::rename(&partial, &path)
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     Ok(stamp)
 }
 
@@ -94,7 +96,10 @@ mod tests {
         std::fs::write(dir.path().join(FILE), format!("{existing}\n")).unwrap();
         assert_eq!(read_or_create(&dir).unwrap(), existing);
         assert_eq!(read_or_create(&dir).unwrap(), existing);
-        assert_eq!(std::fs::read_to_string(dir.path().join(FILE)).unwrap(), format!("{existing}\n"));
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(FILE)).unwrap(),
+            format!("{existing}\n")
+        );
     }
 
     #[test]
@@ -113,7 +118,10 @@ mod tests {
             let dir = TestDir::new("stamp-unreadable");
             std::fs::write(dir.path().join(FILE), content).unwrap();
             assert!(read_or_create(&dir).is_err(), "{content:?}");
-            assert_eq!(std::fs::read_to_string(dir.path().join(FILE)).unwrap(), content);
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join(FILE)).unwrap(),
+                content
+            );
         }
     }
 

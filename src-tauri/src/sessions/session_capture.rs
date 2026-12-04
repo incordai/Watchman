@@ -131,7 +131,10 @@ pub(crate) fn ensure_tables(conn: &Connection) -> rusqlite::Result<()> {
 /// Removes what the sender kept for a chat that is deleted. Called by
 /// `session_events.rs` `delete_for_session`.
 pub(crate) fn forget_session(conn: &Connection, session_id: &str) -> rusqlite::Result<()> {
-    conn.execute("DELETE FROM session_event_sent WHERE session_id = ?1", [session_id])?;
+    conn.execute(
+        "DELETE FROM session_event_sent WHERE session_id = ?1",
+        [session_id],
+    )?;
     Ok(())
 }
 
@@ -160,8 +163,9 @@ pub(crate) fn load_settings(conn: &Connection) -> CaptureSettings {
     let Ok(mut statement) = conn.prepare("SELECT key, value FROM session_event_settings") else {
         return settings;
     };
-    let Ok(rows) = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
-    else {
+    let Ok(rows) = statement.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    }) else {
         return settings;
     };
     for (key, value) in rows.flatten() {
@@ -182,13 +186,18 @@ pub(crate) fn save_settings(conn: &Connection, settings: CaptureSettings) -> rus
     let keep = settings.keep_days.clamp(1, MAX_KEEP_DAYS);
     let upsert = "INSERT INTO session_event_settings (key, value) VALUES (?1, ?2)
                   ON CONFLICT(key) DO UPDATE SET value = excluded.value";
-    conn.execute(upsert, params!["send", if settings.send { "1" } else { "0" }])?;
+    conn.execute(
+        upsert,
+        params!["send", if settings.send { "1" } else { "0" }],
+    )?;
     conn.execute(upsert, params!["keep_days", keep.to_string()])?;
     Ok(())
 }
 
 #[tauri::command(async)]
-pub fn session_capture_settings_get(store: State<'_, SessionStore>) -> Result<CaptureSettings, String> {
+pub fn session_capture_settings_get(
+    store: State<'_, SessionStore>,
+) -> Result<CaptureSettings, String> {
     let conn = store.lock_conn()?;
     Ok(load_settings(&conn))
 }
@@ -230,8 +239,12 @@ impl Engine {
 
 #[derive(Debug, PartialEq, Eq)]
 enum Reply {
-    Accepted { through: i64 },
-    Conflict { expected: i64 },
+    Accepted {
+        through: i64,
+    },
+    Conflict {
+        expected: i64,
+    },
     TooLarge,
     /// The engine did not answer, or is not able to now (not there, starting, failing).
     Down(String),
@@ -249,7 +262,10 @@ fn answer_error(answer: &Value) -> String {
 
 fn read_answer(response: ureq::Response) -> Value {
     let mut text = String::new();
-    let _ = response.into_reader().take(MAX_ANSWER).read_to_string(&mut text);
+    let _ = response
+        .into_reader()
+        .take(MAX_ANSWER)
+        .read_to_string(&mut text);
     serde_json::from_str(&text).unwrap_or(Value::Null)
 }
 
@@ -298,7 +314,10 @@ struct ProviderState {
 
 fn get_state(engine: &Engine, session_id: &str) -> Result<Vec<ProviderState>, String> {
     let id: String = url::form_urlencoded::byte_serialize(session_id.as_bytes()).collect();
-    let request = agent().get(&format!("{}{STATE_PATH}?watchman_session_id={id}", engine.origin));
+    let request = agent().get(&format!(
+        "{}{STATE_PATH}?watchman_session_id={id}",
+        engine.origin
+    ));
     let request = crate::runtime::engine::with_key(request, engine.key.as_deref());
     let response = match request.call() {
         Ok(response) => response,
@@ -401,7 +420,10 @@ fn plan(conn: &Connection, session_id: &str) -> rusqlite::Result<SessionPlan> {
              FROM session_event_sent WHERE session_id = ?1",
         )?;
         let rows = statement.query_map([session_id], |row| {
-            Ok((row.get::<_, String>(0)?, (row.get::<_, i64>(1)?, row.get::<_, i64>(2)?)))
+            Ok((
+                row.get::<_, String>(0)?,
+                (row.get::<_, i64>(1)?, row.get::<_, i64>(2)?),
+            ))
         })?;
         rows.collect::<rusqlite::Result<_>>()?
     };
@@ -436,8 +458,12 @@ fn max_seq(conn: &Connection, session_id: &str) -> rusqlite::Result<i64> {
 }
 
 fn cwd_of(conn: &Connection, session_id: &str) -> rusqlite::Result<Option<String>> {
-    conn.query_row("SELECT cwd FROM sessions WHERE id = ?1", [session_id], |row| row.get(0))
-        .optional()
+    conn.query_row(
+        "SELECT cwd FROM sessions WHERE id = ?1",
+        [session_id],
+        |row| row.get(0),
+    )
+    .optional()
 }
 
 /// Chats that have any log rows. Seeks per chat rather than scanning the log.
@@ -477,7 +503,10 @@ fn read_batch(
         count: 0,
         bytes: 0,
     };
-    for (offset, seq) in seqs[start..seqs.len().min(start + max_events)].iter().enumerate() {
+    for (offset, seq) in seqs[start..seqs.len().min(start + max_events)]
+        .iter()
+        .enumerate()
+    {
         let index = start + offset;
         let row = statement
             .query_row(params![session_id, seq], |row| {
@@ -523,7 +552,11 @@ fn read_batch(
         batch.count += 1;
         batch.events.push(event);
     }
-    Ok(if batch.count == 0 && start < seqs.len() { None } else { Some(batch) })
+    Ok(if batch.count == 0 && start < seqs.len() {
+        None
+    } else {
+        Some(batch)
+    })
 }
 
 fn request_body(
@@ -569,7 +602,13 @@ fn record_accepted(
                through_seq = excluded.through_seq,
                through_ordinal = excluded.through_ordinal,
                updated_at = excluded.updated_at",
-            params![session_id, provider, through_seq, through_ordinal, now_millis()],
+            params![
+                session_id,
+                provider,
+                through_seq,
+                through_ordinal,
+                now_millis()
+            ],
         )?;
         crate::session_events::set_captured_seq(&tx, session_id, provider, through_seq)?;
     }
@@ -732,7 +771,9 @@ impl Pusher {
                 Reply::Conflict { expected } => {
                     conflicts += 1;
                     if conflicts > CONFLICT_ATTEMPTS {
-                        return Outcome::Stuck(format!("the engine keeps answering 409 (expects seq {expected})"));
+                        return Outcome::Stuck(format!(
+                            "the engine keeps answering 409 (expects seq {expected})"
+                        ));
                     }
                     let at = expected - first;
                     if at < 0 {
@@ -785,7 +826,11 @@ pub(crate) fn delete_when_captured(
     let plan = {
         let conn = store.lock_conn()?;
         let idle_since: Option<i64> = conn
-            .query_row("SELECT updated_at FROM sessions WHERE id = ?1", [session_id], |row| row.get(0))
+            .query_row(
+                "SELECT updated_at FROM sessions WHERE id = ?1",
+                [session_id],
+                |row| row.get(0),
+            )
             .optional()
             .map_err(|e| e.to_string())?;
         let Some(updated) = idle_since else {
@@ -840,12 +885,19 @@ pub(crate) fn delete_when_captured(
 /// still the chat's newest row (a row that arrived since is not covered by what was checked, and
 /// nothing is deleted). The mapping in `session_event_sent` stays, with its row seq cleared, so
 /// the chat's next events continue the engine's numbering. Display blocks are not touched.
-pub(crate) fn delete_captured(conn: &Connection, session_id: &str, through_seq: i64) -> rusqlite::Result<usize> {
+pub(crate) fn delete_captured(
+    conn: &Connection,
+    session_id: &str,
+    through_seq: i64,
+) -> rusqlite::Result<usize> {
     let tx = conn.unchecked_transaction()?;
     if max_seq(&tx, session_id)? != through_seq {
         return Ok(0);
     }
-    tx.execute("DELETE FROM session_event_capture WHERE session_id = ?1", [session_id])?;
+    tx.execute(
+        "DELETE FROM session_event_capture WHERE session_id = ?1",
+        [session_id],
+    )?;
     tx.execute(
         "UPDATE session_event_sent SET through_seq = 0 WHERE session_id = ?1",
         [session_id],
@@ -953,16 +1005,27 @@ fn run_pass(
             }
         }
         if slow && !running && state.delete_check.get(id).is_none_or(|until| *until <= now) {
-            match delete_when_captured(store, engine, id, running, settings.keep_days * DAY_MS, now_millis()) {
+            match delete_when_captured(
+                store,
+                engine,
+                id,
+                running,
+                settings.keep_days * DAY_MS,
+                now_millis(),
+            ) {
                 Ok(Some(_)) => {
                     state.clean.remove(id);
                 }
                 Ok(None) => {
-                    state.delete_check.insert(id.clone(), now + DELETE_CHECK_WAIT);
+                    state
+                        .delete_check
+                        .insert(id.clone(), now + DELETE_CHECK_WAIT);
                 }
                 Err(why) => {
                     eprintln!("Session capture: could not check session {id} for deletion: {why}");
-                    state.delete_check.insert(id.clone(), now + DELETE_CHECK_WAIT);
+                    state
+                        .delete_check
+                        .insert(id.clone(), now + DELETE_CHECK_WAIT);
                 }
             }
         }
@@ -1038,7 +1101,11 @@ fn run(rx: mpsc::Receiver<Wake>, app: AppHandle) {
             Err(RecvTimeoutError::Disconnected) => return,
         }
         if let Some(store) = app.try_state::<SessionStore>() {
-            let only = if everything { None } else { Some(dirty.into_iter().collect()) };
+            let only = if everything {
+                None
+            } else {
+                Some(dirty.into_iter().collect())
+            };
             run_pass(&store, &Engine::runtime(), &mut state, only, &|id| {
                 crate::session_events::is_logging(id)
             });

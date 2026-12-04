@@ -11,12 +11,13 @@ import * as antigravity from "./antigravityProtocol";
 const providers = [
   { id: "antigravity", protocol: antigravity, mode: antigravity.antigravityModeId,
     blocks: antigravity.antigravityPromptBlocks,
-    modes: ["default", "auto_edit", "default", "yolo"], plan: "default" },
+    modes: ["default", "auto_edit", "yolo"], plan: "default" },
 ] as const;
 
 describe.each(providers)("$id ACP protocol", ({ id, protocol, mode, blocks, modes, plan }) => {
   it("maps every runtime mode and overrides full access for planning", () => {
     expect(RUNTIME_MODES.map((runtimeMode) => mode(runtimeMode))).toEqual(modes);
+    expect(mode("auto")).toBe("default");
     for (const runtimeMode of RUNTIME_MODES) expect(mode(runtimeMode, true)).toBe(plan);
   });
 

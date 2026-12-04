@@ -55,7 +55,10 @@ fn a_fresh_home_gets_one_engine_start_and_every_agent_wired_then_a_later_agent_t
     let home = PathBuf::from(var("FRESH_HOME"));
     let port = var("FRESH_PORT");
     assert!(port != "9180", "the real engine's port");
-    assert!(home.is_absolute() && home.is_dir(), "FRESH_HOME must be an existing folder");
+    assert!(
+        home.is_absolute() && home.is_dir(),
+        "FRESH_HOME must be an existing folder"
+    );
 
     // Agents already installed when Watchman first starts: a Claude profile, Cursor, Codex.
     for dir in [".claude", ".cursor", ".codex"] {
@@ -77,8 +80,17 @@ fn a_fresh_home_gets_one_engine_start_and_every_agent_wired_then_a_later_agent_t
             "macos_plist": format!("{home_s}/Library/LaunchAgents/{LABEL}.plist"),
         },
     });
-    std::fs::write(config_dir.join(super::config::OVERRIDE_FILE), overrides.to_string()).unwrap();
-    let machine = Machine { home: home_s.clone(), user: "fresh".into(), incord_home: Some(format!("{home_s}/.incord")), agent_config_dir: None };
+    std::fs::write(
+        config_dir.join(super::config::OVERRIDE_FILE),
+        overrides.to_string(),
+    )
+    .unwrap();
+    let machine = Machine {
+        home: home_s.clone(),
+        user: "fresh".into(),
+        incord_home: Some(format!("{home_s}/.incord")),
+        agent_config_dir: None,
+    };
     let cfg = EngineConfig::load(Some(&config_dir), &machine).unwrap();
 
     // PROOF BEFORE STARTING: nothing the engine or the service would write is outside the fresh home.
@@ -89,18 +101,34 @@ fn a_fresh_home_gets_one_engine_start_and_every_agent_wired_then_a_later_agent_t
         ("stamp", cfg.stamp_file.clone()),
         ("plist", cfg.supervisor.macos_plist.clone()),
     ] {
-        assert!(path.starts_with(&home), "{what} {} is outside {}", path.display(), home.display());
+        assert!(
+            path.starts_with(&home),
+            "{what} {} is outside {}",
+            path.display(),
+            home.display()
+        );
     }
     for (k, v) in &cfg.env {
         if v.starts_with('/') {
             assert!(v.starts_with(&home_s), "env {k}={v} is outside {home_s}");
         }
     }
-    let job_home = cfg.env.iter().find(|(k, _)| k == "HOME").map(|(_, v)| v.as_str());
-    assert_eq!(job_home, Some(home_s.as_str()), "the job's HOME is the fresh home, not launchd's");
+    let job_home = cfg
+        .env
+        .iter()
+        .find(|(k, _)| k == "HOME")
+        .map(|(_, v)| v.as_str());
+    assert_eq!(
+        job_home,
+        Some(home_s.as_str()),
+        "the job's HOME is the fresh home, not launchd's"
+    );
     assert!(cfg.origin().ends_with(&port), "{}", cfg.origin());
 
-    let ops = SystemOps { cfg: &cfg, engine: engine.clone() };
+    let ops = SystemOps {
+        cfg: &cfg,
+        engine: engine.clone(),
+    };
     let bundled = stamp_of(&engine).unwrap();
     let mut status = EngineStatus::new(&cfg, Some(engine.display().to_string()));
     host::ensure(&ops, &cfg, Some(bundled), &mut status, &mut |_| {});
@@ -113,26 +141,61 @@ fn a_fresh_home_gets_one_engine_start_and_every_agent_wired_then_a_later_agent_t
     let console = read(&cfg.console_log);
     let log = read(&cfg.log_file);
     let starts = count(&log, "logging to file");
-    eprintln!("engine starts in the log: {starts}; MEMORY_ADMIN_TOKEN errors in the console log: {}", count(&console, "MEMORY_ADMIN_TOKEN"));
+    eprintln!(
+        "engine starts in the log: {starts}; MEMORY_ADMIN_TOKEN errors in the console log: {}",
+        count(&console, "MEMORY_ADMIN_TOKEN")
+    );
     assert_eq!(status.stage, Stage::Ready, "{status:?}");
-    assert_eq!(count(&console, "MEMORY_ADMIN_TOKEN"), 0, "the service started before install wrote the config");
-    assert_eq!(starts, 1, "the engine started more than once on a first start");
+    assert_eq!(
+        count(&console, "MEMORY_ADMIN_TOKEN"),
+        0,
+        "the service started before install wrote the config"
+    );
+    assert_eq!(
+        starts, 1,
+        "the engine started more than once on a first start"
+    );
 
     // Every installed agent got its entries, by the setup run and the engine's own upkeep.
     let memory_url = "/v1/memory/mcp";
-    for file in [home.join(".claude.json"), home.join(".cursor/mcp.json"), home.join(".codex/config.toml")] {
+    for file in [
+        home.join(".claude.json"),
+        home.join(".cursor/mcp.json"),
+        home.join(".codex/config.toml"),
+    ] {
         let text = read(&file);
-        assert!(text.contains(memory_url), "{} has no memory server:\n{text}", file.display());
+        assert!(
+            text.contains(memory_url),
+            "{} has no memory server:\n{text}",
+            file.display()
+        );
     }
 
     // An agent installed after the first start is wired by the engine's next pass.
     std::fs::create_dir_all(home.join(".continue")).unwrap();
-    let uid = String::from_utf8(std::process::Command::new("id").arg("-u").output().unwrap().stdout).unwrap();
+    let uid = String::from_utf8(
+        std::process::Command::new("id")
+            .arg("-u")
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
     let target = format!("gui/{}/{LABEL}", uid.trim());
-    let kicked = std::process::Command::new("launchctl").args(["kickstart", "-k", &target]).status().unwrap();
+    let kicked = std::process::Command::new("launchctl")
+        .args(["kickstart", "-k", &target])
+        .status()
+        .unwrap();
     assert!(kicked.success(), "could not restart the fresh job");
-    wait_for("Continue's config got the memory server", 120, || read(&home.join(".continue/config.json")).contains(memory_url));
-    eprintln!("agent installed later: wired. engine starts now: {}", count(&read(&cfg.log_file), "logging to file"));
+    wait_for("Continue's config got the memory server", 120, || {
+        read(&home.join(".continue/config.json")).contains(memory_url)
+    });
+    eprintln!(
+        "agent installed later: wired. engine starts now: {}",
+        count(&read(&cfg.log_file), "logging to file")
+    );
 
-    let _ = std::process::Command::new("launchctl").args(["bootout", &target]).status();
+    let _ = std::process::Command::new("launchctl")
+        .args(["bootout", &target])
+        .status();
 }

@@ -709,7 +709,8 @@ Pages purgeable:                           1000.\n";
         assert_eq!(parse_ps_cpu_percent("900.0\n", 4), Some(100));
         assert_eq!(parse_ps_cpu_percent("not-a-number\n", 4), None);
 
-        let ioreg = r#"| "PerformanceStatistics" = {"Device Utilization %"=37,"Tiler Utilization %"=12}"#;
+        let ioreg =
+            r#"| "PerformanceStatistics" = {"Device Utilization %"=37,"Tiler Utilization %"=12}"#;
         assert_eq!(parse_ioreg_gpu_util(ioreg), Some(37));
         assert_eq!(parse_ioreg_gpu_util("no gpu stats"), None);
 

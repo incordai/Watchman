@@ -117,14 +117,14 @@ pub mod agent;
 pub mod auto;
 pub mod devices;
 pub mod look;
+#[cfg(target_os = "macos")]
+pub mod notices;
 pub mod page_tools;
 mod sheet;
 pub mod site_rules;
 pub mod snapshot;
 pub mod tabs;
 pub mod tooltip;
-#[cfg(target_os = "macos")]
-pub mod notices;
 mod turns;
 use tabs::DeviceView;
 
@@ -484,7 +484,11 @@ fn note_picker(app: &AppHandle, label: &str, json: &str) {
     let Some(state) = read_picker(json) else {
         return;
     };
-    if LOADING.lock().unwrap_or_else(|e| e.into_inner()).contains(label) {
+    if LOADING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(label)
+    {
         return;
     }
     let before = PICKERS
@@ -515,7 +519,10 @@ fn picker_after_load(webview: &tauri::Webview, started: bool, minimised: bool) {
     if minimised {
         let _ = webview.eval(MINIMISE_SCRIPT);
     }
-    PICKERS.lock().unwrap_or_else(|e| e.into_inner()).remove(&label);
+    PICKERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&label);
     loading.remove(&label);
 }
 
@@ -589,7 +596,14 @@ pub async fn browser_open(
         crate::window::MAIN_LABEL.to_string()
     };
     let cwd = crate::runtime::browser_tab::local_folder(cwd.as_deref()).unwrap_or(None);
-    open_in(&app, &label, caller.label(), url, request.as_deref(), cwd.as_deref())
+    open_in(
+        &app,
+        &label,
+        caller.label(),
+        url,
+        request.as_deref(),
+        cwd.as_deref(),
+    )
 }
 
 /// Opens `url` as `browser_open` does a clicked link, for a caller with no
@@ -727,7 +741,12 @@ fn size_window(window: &WebviewWindow, view: DeviceView) {
                 .map(|m| m.work_area().size.to_logical::<f64>(m.scale_factor()))
                 .unwrap_or(LogicalSize::new(1280.0, 800.0));
             // Room for the window's own frame and title bar.
-            let room = tabs::Area { x: 0.0, y: 0.0, width: work.width - 16.0, height: work.height - 64.0 };
+            let room = tabs::Area {
+                x: 0.0,
+                y: 0.0,
+                width: work.width - 16.0,
+                height: work.height - 64.0,
+            };
             let (page, zoom) = tabs::place(view, room);
             let _ = window.set_size(LogicalSize::new(page.width, page.height));
             zoom
@@ -965,9 +984,27 @@ mod tests {
     #[test]
     fn a_picker_state_is_one_of_four_and_a_minimised_one_stays_minimised() {
         let read = |text: &str| read_picker(&serde_json::to_string(text).unwrap());
-        assert_eq!(read("open"), Some(PickerState { minimised: false, picking: false }));
-        assert_eq!(read("open picking"), Some(PickerState { minimised: false, picking: true }));
-        assert_eq!(read("minimised"), Some(PickerState { minimised: true, picking: false }));
+        assert_eq!(
+            read("open"),
+            Some(PickerState {
+                minimised: false,
+                picking: false
+            })
+        );
+        assert_eq!(
+            read("open picking"),
+            Some(PickerState {
+                minimised: false,
+                picking: true
+            })
+        );
+        assert_eq!(
+            read("minimised"),
+            Some(PickerState {
+                minimised: true,
+                picking: false
+            })
+        );
         for forged in ["", "gone", "open picking now", "MINIMISED"] {
             assert_eq!(read(forged), None, "{forged:?}");
         }
@@ -1050,12 +1087,20 @@ mod tests {
     #[test]
     fn a_pick_goes_to_the_chat_with_the_path_of_its_picture_or_none() {
         let capture = sanitize_capture(&pick("<b>")).unwrap();
-        let with = serde_json::to_value(PickEvent { capture: capture.clone(), image: Some("/cache/pick-0.png".into()) }).unwrap();
+        let with = serde_json::to_value(PickEvent {
+            capture: capture.clone(),
+            image: Some("/cache/pick-0.png".into()),
+        })
+        .unwrap();
         assert_eq!(with["image"], "/cache/pick-0.png");
         assert_eq!(with["url"], "http://localhost:5173/settings");
         assert_eq!(with["element"]["selector"], "#save");
         assert_eq!(with["viewport"]["width"], 1200.0);
-        let without = serde_json::to_value(PickEvent { capture, image: None }).unwrap();
+        let without = serde_json::to_value(PickEvent {
+            capture,
+            image: None,
+        })
+        .unwrap();
         assert!(without["image"].is_null());
         assert_eq!(without["element"]["tag"], "button");
     }

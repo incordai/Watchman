@@ -326,8 +326,11 @@ describe("glass in the light theme", () => {
   it("draws the chat box the same in both themes", () => {
     const composer = readFileSync(resolve(ROOT, "src/features/sessions/ui/Composer.tsx"), "utf8");
     const box = composer.slice(composer.indexOf("data-composer-box"), composer.indexOf("data-composer-box") + 600);
+    const borderClassFn = /function composerBoxBorderClass[\s\S]*?\n\}/.exec(composer)?.[0] ?? "";
     expect(box).not.toContain("backdrop-blur");
-    expect(box).toContain("bg-content/[0.04]");
+    expect(box).toContain("composerBoxBorderClass(");
+    expect(borderClassFn).not.toContain("backdrop-blur");
+    expect(borderClassFn).toContain("bg-content/[0.04]");
     const lightOnly = rules.filter(
       (rule) =>
         rule.selectors.some(

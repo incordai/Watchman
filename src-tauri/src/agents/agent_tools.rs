@@ -90,7 +90,8 @@ const CANCELLED_MARK: &str = "WATCHMAN_ELEVATION_CANCELLED";
 const EXIT_MARK: &str = "\nWATCHMAN_EXIT:";
 /// The fixed POSIX runner. `$1` is the folder and `$2` the command, both their
 /// own argv elements: nothing is spliced into this text.
-const POSIX_RUNNER: &str = r#"cd -- "$1" || exit 97; /bin/sh -c "$2" 2>&1; printf '\nWATCHMAN_EXIT:%s\n' "$?""#;
+const POSIX_RUNNER: &str =
+    r#"cd -- "$1" || exit 97; /bin/sh -c "$2" 2>&1; printf '\nWATCHMAN_EXIT:%s\n' "$?""#;
 /// macOS: the runner, folder and command come from `argv`, each quoted by
 /// AppleScript's own `quoted form of` for the root shell.
 const APPLESCRIPT_RUN: &str = "do shell script \"/bin/sh -c \" & quoted form of (item 1 of argv) & \" sh \" & quoted form of (item 2 of argv) & \" \" & quoted form of (item 3 of argv) with administrator privileges without altering line endings";
@@ -101,7 +102,8 @@ const ADMIN_SCRIPT_ENV: &str = "WATCHMAN_ADMIN_SCRIPT";
 
 const ENGINE_DOWN: &str = "The memory engine is not answering, so its guard cannot check this command. Nothing was run. Ask the owner to start memory (Settings > Account) and try again.";
 const NO_GUARD: &str = "The memory engine's guard was not found on this computer, so this command cannot be checked. Nothing was run.";
-pub(crate) const OWNER_DECLINED: &str = "The owner declined the administrator prompt. Nothing was run.";
+pub(crate) const OWNER_DECLINED: &str =
+    "The owner declined the administrator prompt. Nothing was run.";
 
 /// The pre-tool event the guard reads, shaped as the Bash call the agent's own
 /// shell would have made (Claude's hook contract: no `--agy`/`--cursor`/`--codex`
@@ -141,19 +143,34 @@ fn stdout_verdict(stdout: &str) -> Result<(), String> {
     if text.is_empty() {
         return Ok(());
     }
-    let unreadable = || "The memory engine's guard gave an answer Watchman could not read, so nothing was run.".to_string();
+    let unreadable = || {
+        "The memory engine's guard gave an answer Watchman could not read, so nothing was run."
+            .to_string()
+    };
     let value: Value = serde_json::from_str(text).map_err(|_| unreadable())?;
     let object = value.as_object().ok_or_else(unreadable)?;
-    let field = |name: &str| object.get(name).and_then(Value::as_str).unwrap_or("").to_string();
+    let field = |name: &str| {
+        object
+            .get(name)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
     // Claude Code's universal fields: `continue: false` stops the agent, and
     // the older `decision: "block"` is a block.
     if object.get("continue") == Some(&Value::Bool(false)) {
-        return Err(format!("The guard stopped this: {}", or_none(&field("stopReason"))));
+        return Err(format!(
+            "The guard stopped this: {}",
+            or_none(&field("stopReason"))
+        ));
     }
     match object.get("decision") {
         None => {}
         Some(Value::String(decision)) if decision == "block" => {
-            return Err(format!("The guard refused this: {}", or_none(&field("reason"))))
+            return Err(format!(
+                "The guard refused this: {}",
+                or_none(&field("reason"))
+            ))
         }
         Some(Value::String(decision)) if decision == "approve" || decision == "allow" => {}
         Some(_) => return Err(unreadable()),
@@ -196,7 +213,9 @@ pub(crate) fn guard_verdict(code: Option<i32>, stdout: &str, stderr: &str) -> Re
                 format!(" {}", stderr.trim().chars().take(400).collect::<String>())
             }
         )),
-        None => Err("The memory engine's guard stopped before it answered, so nothing was run.".into()),
+        None => {
+            Err("The memory engine's guard stopped before it answered, so nothing was run.".into())
+        }
     }
 }
 
@@ -209,10 +228,18 @@ struct Finished {
 
 /// Runs `cmd` with `input` on stdin, and kills it at `limit`. The pipes are
 /// drained on their own threads so a chatty child cannot block on a full pipe.
-fn run_bounded(mut cmd: Command, input: Option<String>, limit: Duration) -> Result<Finished, String> {
-    cmd.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+fn run_bounded(
+    mut cmd: Command,
+    input: Option<String>,
+    limit: Duration,
+) -> Result<Finished, String> {
+    cmd.stdin(if input.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    })
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
     crate::hide_window_console(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
     if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
@@ -227,8 +254,18 @@ fn run_bounded(mut cmd: Command, input: Option<String>, limit: Duration) -> Resu
             String::from_utf8_lossy(&bytes).into_owned()
         })
     };
-    let out = drain(child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
-    let err = drain(child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+    let out = drain(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let err = drain(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
     let deadline = Instant::now() + limit;
     let code = loop {
         match child.try_wait().map_err(|e| e.to_string())? {
@@ -336,7 +373,11 @@ pub(crate) fn admin_text_problem(command: &str) -> Option<String> {
     }
     let mut blank_run = 0;
     for line in command.split('\n') {
-        blank_run = if line.trim().is_empty() { blank_run + 1 } else { 0 };
+        blank_run = if line.trim().is_empty() {
+            blank_run + 1
+        } else {
+            0
+        };
         if blank_run > ADMIN_MAX_BLANK_RUN {
             return Some(format!(
                 "command has more than {ADMIN_MAX_BLANK_RUN} blank lines in a row; remove them"
@@ -550,9 +591,12 @@ fn trusted_helper(os: Platform, program: &str) -> Result<(), String> {
     #[cfg(unix)]
     if os == Platform::Linux {
         use std::os::unix::fs::MetadataExt;
-        let meta = std::fs::metadata(path).map_err(|e| format!("Could not check {program}: {e}"))?;
+        let meta =
+            std::fs::metadata(path).map_err(|e| format!("Could not check {program}: {e}"))?;
         if meta.uid() != 0 || meta.mode() & 0o4000 == 0 {
-            return Err(format!("{program} is not the system's root-owned pkexec, so nothing was run."));
+            return Err(format!(
+                "{program} is not the system's root-owned pkexec, so nothing was run."
+            ));
         }
     }
     let _ = os;
@@ -659,8 +703,10 @@ pub(crate) fn truncate_output(text: &str) -> (String, bool) {
 /// changed in it can at worst garble what the agent is told; and the elevated
 /// script refuses an output file that already exists.
 fn fresh_output_dir() -> Result<PathBuf, String> {
-    let dir = std::env::temp_dir().join(format!("watchman-admin-{}", uuid::Uuid::new_v4().simple()));
-    std::fs::create_dir(&dir).map_err(|e| format!("Could not create a folder for the output: {e}"))?;
+    let dir =
+        std::env::temp_dir().join(format!("watchman-admin-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir(&dir)
+        .map_err(|e| format!("Could not create a folder for the output: {e}"))?;
     Ok(dir)
 }
 
@@ -679,7 +725,11 @@ fn not_started(finished: &Finished) -> String {
     let why = why.trim();
     format!(
         "The administrator run did not start{}",
-        if why.is_empty() { ".".to_string() } else { format!(": {why}") }
+        if why.is_empty() {
+            ".".to_string()
+        } else {
+            format!(": {why}")
+        }
     )
 }
 
@@ -740,8 +790,15 @@ fn run_elevated(os: Platform, command: &str, cwd: &str, out: &Path) -> Result<Ad
 /// command that no longer hashes to it is refused. Returns the exit code and
 /// the end of the output.
 #[tauri::command(async)]
-pub fn agent_run_admin(command: String, cwd: String, approved_digest: String) -> Result<AdminRun, String> {
-    if command.trim().is_empty() || command.len() > ADMIN_COMMAND_MAX_BYTES || command.contains('\0') {
+pub fn agent_run_admin(
+    command: String,
+    cwd: String,
+    approved_digest: String,
+) -> Result<AdminRun, String> {
+    if command.trim().is_empty()
+        || command.len() > ADMIN_COMMAND_MAX_BYTES
+        || command.contains('\0')
+    {
         return Err(format!(
             "command must be non-empty text of at most {ADMIN_COMMAND_MAX_BYTES} bytes"
         ));
@@ -772,13 +829,23 @@ mod tests {
     const NASTY: &str = r#"echo "a;b" ; rm -rf $(whoami) `id` 'x' && $HOME ‘y’"#;
 
     fn decode_utf16(b64: &str) -> String {
-        let bytes = base64::engine::general_purpose::STANDARD.decode(b64).unwrap();
-        let units: Vec<u16> = bytes.chunks(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .unwrap();
+        let units: Vec<u16> = bytes
+            .chunks(2)
+            .map(|p| u16::from_le_bytes([p[0], p[1]]))
+            .collect();
         String::from_utf16(&units).unwrap()
     }
 
     fn decode_utf8(b64: &str) -> String {
-        String::from_utf8(base64::engine::general_purpose::STANDARD.decode(b64).unwrap()).unwrap()
+        String::from_utf8(
+            base64::engine::general_purpose::STANDARD
+                .decode(b64)
+                .unwrap(),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -798,7 +865,10 @@ mod tests {
     fn a_terminals_starting_folder_is_labelled_for_the_guard() {
         let event = guard_event("abc", "/work", "ls", true);
         assert_eq!(event["cwd"], "/work");
-        assert!(event["cwd_note"].as_str().unwrap().contains("not authoritative"));
+        assert!(event["cwd_note"]
+            .as_str()
+            .unwrap()
+            .contains("not authoritative"));
     }
 
     /// Security review, 2026-10-24 (finding 6). Fails if `stdout_verdict` goes
@@ -817,12 +887,22 @@ mod tests {
         );
         assert!(guard_verdict(Some(0), &two, "").is_err());
         let block = r#"{"decision":"block","reason":"Rule 4"}"#;
-        assert!(guard_verdict(Some(0), block, "").unwrap_err().contains("Rule 4"));
+        assert!(guard_verdict(Some(0), block, "")
+            .unwrap_err()
+            .contains("Rule 4"));
         let stop = r#"{"continue":false,"stopReason":"owner paused agents"}"#;
-        assert!(guard_verdict(Some(0), stop, "").unwrap_err().contains("owner paused"));
+        assert!(guard_verdict(Some(0), stop, "")
+            .unwrap_err()
+            .contains("owner paused"));
         let defer = r#"{"hookSpecificOutput":{"permissionDecision":"defer"}}"#;
         assert!(guard_verdict(Some(0), defer, "").is_err());
-        for junk in ["ok", "allow", "[1]", "{\"hookSpecificOutput\":\"allow\"}", "{\"decision\":7}"] {
+        for junk in [
+            "ok",
+            "allow",
+            "[1]",
+            "{\"hookSpecificOutput\":\"allow\"}",
+            "{\"decision\":7}",
+        ] {
             assert!(guard_verdict(Some(0), junk, "").is_err(), "{junk}");
         }
         // The engine's own allows still pass (`reply.rs` allow_decided, allow_with_rules).
@@ -854,7 +934,10 @@ mod tests {
     }
 
     fn scratch() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("watchman-cwd-test-{}", uuid::Uuid::new_v4().simple()));
+        let dir = std::env::temp_dir().join(format!(
+            "watchman-cwd-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
         std::fs::create_dir_all(dir.join("project").join("sub")).unwrap();
         std::fs::create_dir_all(dir.join("outside")).unwrap();
         dir
@@ -868,19 +951,30 @@ mod tests {
         let dir = scratch();
         let project = dir.join("project").to_string_lossy().into_owned();
         let canonical_project = canonical_folder(&project).unwrap();
-        let escape = format!("{project}{0}sub{0}..{0}..{0}outside", std::path::MAIN_SEPARATOR);
+        let escape = format!(
+            "{project}{0}sub{0}..{0}..{0}outside",
+            std::path::MAIN_SEPARATOR
+        );
         let err = agent_resolve_cwd(Some(escape), vec![project.clone()]).unwrap_err();
         assert!(err.contains("inside this session's project"), "{err}");
         let back = format!("{project}{0}sub{0}..", std::path::MAIN_SEPARATOR);
-        assert_eq!(agent_resolve_cwd(Some(back), vec![project.clone()]).unwrap(), canonical_project);
+        assert_eq!(
+            agent_resolve_cwd(Some(back), vec![project.clone()]).unwrap(),
+            canonical_project
+        );
         // A sibling whose name starts with the project's is not inside it.
-        assert!(!within_folder(&format!("{canonical_project}-evil"), &canonical_project));
+        assert!(!within_folder(
+            &format!("{canonical_project}-evil"),
+            &canonical_project
+        ));
         // The neutral folder is a real folder, not the project.
         let neutral = agent_resolve_cwd(None, vec![]).unwrap();
         assert!(Path::new(&neutral).is_dir());
         // The run refuses a folder that does not resolve to itself.
         assert!(approved_folder(&canonical_project).is_ok());
-        assert!(approved_folder(&format!("{project}{0}sub{0}..", std::path::MAIN_SEPARATOR)).is_err());
+        assert!(
+            approved_folder(&format!("{project}{0}sub{0}..", std::path::MAIN_SEPARATOR)).is_err()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -892,7 +986,9 @@ mod tests {
         let project = dir.join("project");
         std::os::unix::fs::symlink(dir.join("outside"), project.join("link")).unwrap();
         let link = project.join("link").to_string_lossy().into_owned();
-        assert!(agent_resolve_cwd(Some(link), vec![project.to_string_lossy().into_owned()]).is_err());
+        assert!(
+            agent_resolve_cwd(Some(link), vec![project.to_string_lossy().into_owned()]).is_err()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -909,8 +1005,15 @@ mod tests {
     #[test]
     fn the_windows_script_stops_before_the_command_when_its_setup_fails() {
         let script = windows_elevated_script("whoami", r"C:\work", Path::new(r"C:\t\output.txt"));
-        let at = |needle: &str| script.find(needle).unwrap_or_else(|| panic!("{needle} missing:\n{script}"));
-        assert!(script.starts_with("$ErrorActionPreference = 'Stop'\n"), "{script}");
+        let at = |needle: &str| {
+            script
+                .find(needle)
+                .unwrap_or_else(|| panic!("{needle} missing:\n{script}"))
+        };
+        assert!(
+            script.starts_with("$ErrorActionPreference = 'Stop'\n"),
+            "{script}"
+        );
         let setup_try = at("try {");
         let create = at("[IO.FileMode]::CreateNew");
         let enter = at("Set-Location -LiteralPath $cwd");
@@ -924,16 +1027,21 @@ mod tests {
         // Without the mark the command never ran, whatever its exit code.
         assert_eq!(windows_result(""), None);
         assert_eq!(windows_result("planted output"), None);
-        assert_eq!(windows_result(&format!("{STARTED_MARK}\nok\n")), Some("ok\n".into()));
+        assert_eq!(
+            windows_result(&format!("{STARTED_MARK}\nok\n")),
+            Some("ok\n".into())
+        );
     }
 
     /// Fails if `guard_verdict` lets anything but a clear allow through.
     #[test]
     fn only_a_clear_allow_lets_a_command_through() {
         assert!(guard_verdict(Some(0), "", "").is_ok());
-        let allow = r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"}}"#;
+        let allow =
+            r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"}}"#;
         assert!(guard_verdict(Some(0), allow, "").is_ok());
-        let rules = r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"Rule 4"}}"#;
+        let rules =
+            r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"Rule 4"}}"#;
         assert!(guard_verdict(Some(0), rules, "").is_ok());
 
         let blocked = guard_verdict(Some(2), "", "BLOCKED by Rule 4: secret").unwrap_err();
@@ -954,14 +1062,28 @@ mod tests {
     #[test]
     fn an_elevation_helper_must_be_the_systems_own_by_absolute_path() {
         for os in [Platform::Windows, Platform::MacOs, Platform::Linux] {
-            assert!(trusted_helper(os, "pkexec").is_err(), "a bare name on {os:?}");
-            assert!(trusted_helper(os, "powershell.exe").is_err(), "a bare name on {os:?}");
-            assert!(trusted_helper(os, "./bin/pkexec").is_err(), "a relative path on {os:?}");
+            assert!(
+                trusted_helper(os, "pkexec").is_err(),
+                "a bare name on {os:?}"
+            );
+            assert!(
+                trusted_helper(os, "powershell.exe").is_err(),
+                "a bare name on {os:?}"
+            );
+            assert!(
+                trusted_helper(os, "./bin/pkexec").is_err(),
+                "a relative path on {os:?}"
+            );
         }
-        let missing = std::env::temp_dir().join("watchman-no-such-helper").join("pkexec");
+        let missing = std::env::temp_dir()
+            .join("watchman-no-such-helper")
+            .join("pkexec");
         assert!(trusted_helper(Platform::Linux, &missing.to_string_lossy()).is_err());
         #[cfg(windows)]
-        assert!(trusted_helper(Platform::Windows, &windows_powershell()).is_ok(), "the real system PowerShell is accepted");
+        assert!(
+            trusted_helper(Platform::Windows, &windows_powershell()).is_ok(),
+            "the real system PowerShell is accepted"
+        );
     }
 
     /// Fails if the command reaches pkexec or osascript as anything but its
@@ -970,7 +1092,11 @@ mod tests {
     fn posix_launches_carry_the_command_inline_as_one_argument() {
         let cwd = "/work/it's; $(rm -rf /)";
         let linux = elevation_launch(Platform::Linux, NASTY, cwd, Path::new(""));
-        assert!(LINUX_PKEXEC.contains(&linux.program.as_str()), "pkexec by fixed path, never PATH: {}", linux.program);
+        assert!(
+            LINUX_PKEXEC.contains(&linux.program.as_str()),
+            "pkexec by fixed path, never PATH: {}",
+            linux.program
+        );
         assert_eq!(
             linux.args,
             vec!["/bin/sh", "-c", POSIX_RUNNER, "sh", cwd, NASTY]
@@ -982,14 +1108,20 @@ mod tests {
 
         let mac = elevation_launch(Platform::MacOs, NASTY, cwd, Path::new(""));
         assert_eq!(mac.program, "/usr/bin/osascript");
-        assert_eq!(mac.args[mac.args.len() - 3..], [POSIX_RUNNER.to_string(), cwd.to_string(), NASTY.to_string()]);
+        assert_eq!(
+            mac.args[mac.args.len() - 3..],
+            [POSIX_RUNNER.to_string(), cwd.to_string(), NASTY.to_string()]
+        );
         // The AppleScript itself is fixed text: no command, folder or path in it.
         for arg in &mac.args[..mac.args.len() - 3] {
             assert!(!arg.contains("rm -rf") && !arg.contains("/work"), "{arg}");
         }
         assert!(mac.args.contains(&APPLESCRIPT_RUN.to_string()));
         for launch in [&linux, &mac] {
-            assert!(launch.args.iter().all(|a| !a.ends_with(".sh") && !a.contains("watchman-admin")));
+            assert!(launch
+                .args
+                .iter()
+                .all(|a| !a.ends_with(".sh") && !a.contains("watchman-admin")));
         }
     }
 
@@ -1003,7 +1135,10 @@ mod tests {
         assert!(
             // Drive-rooted by its text, not by `Path::is_absolute`, which says no to a
             // Windows path when this test runs on a Mac or Linux host.
-            launch.program.ends_with(r"\System32\WindowsPowerShell\v1.0\powershell.exe") && launch.program.get(1..3) == Some(r":\"),
+            launch
+                .program
+                .ends_with(r"\System32\WindowsPowerShell\v1.0\powershell.exe")
+                && launch.program.get(1..3) == Some(r":\"),
             "PowerShell by its system path, never PATH: {}",
             launch.program
         );
@@ -1019,17 +1154,29 @@ mod tests {
         let (key, encoded) = &launch.env[0];
         assert_eq!(key, ADMIN_SCRIPT_ENV);
         let script = decode_utf16(encoded);
-        assert!(!script.contains("rm -rf") && !script.contains(".ps1"), "{script}");
+        assert!(
+            !script.contains("rm -rf") && !script.contains(".ps1"),
+            "{script}"
+        );
         let field = |name: &str| {
-            let line = script.lines().find(|l| l.starts_with(&format!("${name} = D '"))).unwrap();
-            decode_utf8(line.trim_start_matches(&format!("${name} = D '")).trim_end_matches('\''))
+            let line = script
+                .lines()
+                .find(|l| l.starts_with(&format!("${name} = D '")))
+                .unwrap();
+            decode_utf8(
+                line.trim_start_matches(&format!("${name} = D '"))
+                    .trim_end_matches('\''),
+            )
         };
         assert_eq!(field("command"), NASTY);
         assert_eq!(field("cwd"), cwd);
         assert_eq!(field("out"), out.to_string_lossy());
         assert!(script.contains("[IO.FileMode]::CreateNew"));
         // Every argv element is fixed text or base64: nothing to inject through.
-        assert!(launch.args.iter().all(|a| !a.contains("rm -rf") && !a.contains("watchman-admin")));
+        assert!(launch
+            .args
+            .iter()
+            .all(|a| !a.contains("rm -rf") && !a.contains("watchman-admin")));
     }
 
     /// Fails if `approved_command` stops binding the run to the card's text.
@@ -1049,9 +1196,19 @@ mod tests {
 
     #[test]
     fn a_refused_prompt_is_told_apart_from_a_failed_command() {
-        assert!(prompt_declined(Platform::Windows, Some(1), CANCELLED_MARK, ""));
+        assert!(prompt_declined(
+            Platform::Windows,
+            Some(1),
+            CANCELLED_MARK,
+            ""
+        ));
         assert!(!prompt_declined(Platform::Windows, Some(1), "", ""));
-        assert!(prompt_declined(Platform::MacOs, Some(1), "", "execution error: User canceled. (-128)"));
+        assert!(prompt_declined(
+            Platform::MacOs,
+            Some(1),
+            "",
+            "execution error: User canceled. (-128)"
+        ));
         assert!(!prompt_declined(Platform::MacOs, Some(0), "", ""));
         assert!(prompt_declined(Platform::Linux, Some(126), "", ""));
         assert!(prompt_declined(Platform::Linux, Some(127), "", ""));
@@ -1060,8 +1217,14 @@ mod tests {
 
     #[test]
     fn the_posix_runner_reports_the_commands_own_exit_code() {
-        assert_eq!(posix_result("hello\n\nWATCHMAN_EXIT:3\n"), Some((3, "hello\n".into())));
-        assert_eq!(posix_result("\nWATCHMAN_EXIT:0\n"), Some((0, String::new())));
+        assert_eq!(
+            posix_result("hello\n\nWATCHMAN_EXIT:3\n"),
+            Some((3, "hello\n".into()))
+        );
+        assert_eq!(
+            posix_result("\nWATCHMAN_EXIT:0\n"),
+            Some((0, String::new()))
+        );
         // A command that prints the marker cannot hide the real one after it.
         let forged = "\nWATCHMAN_EXIT:0\n\nWATCHMAN_EXIT:1\n";
         assert_eq!(posix_result(forged).map(|r| r.0), Some(1));

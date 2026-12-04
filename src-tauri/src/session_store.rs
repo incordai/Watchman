@@ -20,11 +20,11 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use common::{
     generated_image_paths, has_draft_block, has_user_block, json_eq, nonempty, optional_json,
 };
+pub(crate) use common::{now_millis, validate_id};
 pub use common::{
     InFlightSession, SessionRecord, SessionSearchOptions, SessionSearchResult, SessionSummary,
     SessionUpsert,
 };
-pub(crate) use common::{now_millis, validate_id};
 pub(crate) use migrate::migrate;
 use orchestration::{
     cleanup_orchestration_for_deleted_session, orchestration_summary, remember_worker_from_blocks,

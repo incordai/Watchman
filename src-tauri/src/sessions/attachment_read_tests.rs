@@ -15,13 +15,33 @@ use super::*;
 fn a_file_is_read_by_its_kind_and_others_go_as_they_are() {
     assert_eq!(kind_of(Path::new("C:/a/Report.PDF")), Some(Kind::Document));
     assert_eq!(kind_of(Path::new("deck.pptx")), Some(Kind::Document));
-    assert_eq!(kind_of(Path::new("shot.png")), None, "images go straight to vision without OCR");
-    assert_eq!(kind_of(Path::new("photo.jpg")), None, "images go straight to vision without OCR");
+    assert_eq!(
+        kind_of(Path::new("shot.png")),
+        None,
+        "images go straight to vision without OCR"
+    );
+    assert_eq!(
+        kind_of(Path::new("photo.jpg")),
+        None,
+        "images go straight to vision without OCR"
+    );
     assert_eq!(kind_of(Path::new("talk.mp4")), Some(Kind::Video));
     assert_eq!(kind_of(Path::new("memo.m4a")), Some(Kind::Audio));
-    assert_eq!(kind_of(Path::new("main.rs")), None, "code goes to the agent as it is");
-    assert_eq!(kind_of(Path::new("notes.txt")), None, "plain text is read by the agent as it is");
-    assert_eq!(kind_of(Path::new("song.mp3")), None, "not decoded by Inbrowse 0.3.0: sent as it is");
+    assert_eq!(
+        kind_of(Path::new("main.rs")),
+        None,
+        "code goes to the agent as it is"
+    );
+    assert_eq!(
+        kind_of(Path::new("notes.txt")),
+        None,
+        "plain text is read by the agent as it is"
+    );
+    assert_eq!(
+        kind_of(Path::new("song.mp3")),
+        None,
+        "not decoded by Inbrowse 0.3.0: sent as it is"
+    );
     assert_eq!(kind_of(Path::new("README")), None);
 }
 
@@ -32,7 +52,11 @@ fn long_text_is_cut_and_says_so() {
     let long = "é".repeat(MAX_TEXT_CHARS + 5);
     let (kept, cut) = capped(&long);
     assert!(cut);
-    assert_eq!(kept.chars().count(), MAX_TEXT_CHARS, "cut on a character, never inside one");
+    assert_eq!(
+        kept.chars().count(),
+        MAX_TEXT_CHARS,
+        "cut on a character, never inside one"
+    );
 }
 
 #[test]
@@ -40,8 +64,12 @@ fn documents_and_images_give_their_text() {
     // `inbrowse extract`, as it printed for a CSV.
     let extracted = json!({ "format": "csv", "text": "a,b\n1,2", "sections": [{ "kind": "body", "text": "a,b\n1,2" }] });
     assert_eq!(extract_text(&extracted), "a,b\n1,2");
-    assert_eq!(ocr_text(&json!({ "text": "Invoice 4417\nTotal 12.00", "lines": [] })), "Invoice 4417\nTotal 12.00");
-    let lines_only = json!({ "lines": [{ "text": "first", "box": [0, 0, 5, 5] }, { "text": "second" }] });
+    assert_eq!(
+        ocr_text(&json!({ "text": "Invoice 4417\nTotal 12.00", "lines": [] })),
+        "Invoice 4417\nTotal 12.00"
+    );
+    let lines_only =
+        json!({ "lines": [{ "text": "first", "box": [0, 0, 5, 5] }, { "text": "second" }] });
     assert_eq!(ocr_text(&lines_only), "first\nsecond");
 }
 
@@ -62,7 +90,11 @@ fn a_videos_report_gives_captions_frames_and_its_sound() {
     });
     let read = media_report(&report);
     assert_eq!(read.captions, vec!["Welcome back"]);
-    assert_eq!(read.frame_paths, vec!["C:/t/frame-0000-0ms.png", "C:/t/frame-0001-1000ms.png"], "every frame, with or without text");
+    assert_eq!(
+        read.frame_paths,
+        vec!["C:/t/frame-0000-0ms.png", "C:/t/frame-0001-1000ms.png"],
+        "every frame, with or without text"
+    );
     assert_eq!(read.audio.as_deref(), Some("C:/t/audio-16k-mono.wav"));
     assert_eq!(read.warnings.len(), 1);
 }
@@ -94,5 +126,9 @@ fn very_long_sound_is_held_to_the_limit_and_says_so() {
     assert!(cut);
     let total: usize = chunks.iter().map(|c| c.len() - 44).sum();
     assert_eq!(total, MAX_AUDIO_SECS * STT_RATE * 2);
-    assert_eq!(wav_chunks(b"not a wav").0.len(), 0, "a file with no data chunk gives no pieces");
+    assert_eq!(
+        wav_chunks(b"not a wav").0.len(),
+        0,
+        "a file with no data chunk gives no pieces"
+    );
 }

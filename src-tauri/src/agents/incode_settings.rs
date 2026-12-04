@@ -37,29 +37,53 @@ fn shipped() -> Vec<Value> {
 /// each field a shipped entry has that the user's entry of the same name lacks added to it (the owner, 2026-11-27: the
 /// prompt-cache settings reach a setup made before they shipped), or `None` when nothing is missing. A field the
 /// user's entry has is never changed, and every other setting is kept as it is. Pure.
-pub(crate) fn with_defaults(existing: Option<Value>, defaults: &[Value]) -> Result<Option<Value>, String> {
+pub(crate) fn with_defaults(
+    existing: Option<Value>,
+    defaults: &[Value],
+) -> Result<Option<Value>, String> {
     let mut settings = match existing {
         None => Map::new(),
         Some(Value::Object(map)) => map,
         Some(_) => return Err("Incode's settings file is not a JSON object".into()),
     };
     let mut added = false;
-    if matches!(settings.get("max_steps").and_then(Value::as_u64), Some(40 | 80)) {
+    if matches!(
+        settings.get("max_steps").and_then(Value::as_u64),
+        Some(40 | 80)
+    ) {
         settings.insert("max_steps".into(), Value::Number(0.into()));
         added = true;
     }
-    let models = settings.entry("api_models").or_insert_with(|| Value::Array(Vec::new()));
+    let models = settings
+        .entry("api_models")
+        .or_insert_with(|| Value::Array(Vec::new()));
     let Some(models) = models.as_array_mut() else {
         return Err("Incode's settings file has an api_models that is not a list".into());
     };
-    let name_of = |entry: &Value| entry.get("name").and_then(Value::as_str).map(str::trim).map(str::to_string);
+    let name_of = |entry: &Value| {
+        entry
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .map(str::to_string)
+    };
     for entry in defaults {
-        let Some(name) = name_of(entry).filter(|n| !n.is_empty()) else { continue };
-        let Some(shipped) = entry.as_object() else { continue };
-        match models.iter_mut().find(|have| name_of(have).as_deref() == Some(name.as_str())) {
+        let Some(name) = name_of(entry).filter(|n| !n.is_empty()) else {
+            continue;
+        };
+        let Some(shipped) = entry.as_object() else {
+            continue;
+        };
+        match models
+            .iter_mut()
+            .find(|have| name_of(have).as_deref() == Some(name.as_str()))
+        {
             None => {
-                let fresh: Map<String, Value> =
-                    shipped.iter().filter(|(key, _)| !WATCHMAN_ONLY.contains(&key.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
+                let fresh: Map<String, Value> = shipped
+                    .iter()
+                    .filter(|(key, _)| !WATCHMAN_ONLY.contains(&key.as_str()))
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect();
                 models.push(Value::Object(fresh));
                 added = true;
             }
@@ -91,7 +115,9 @@ fn move_off_replaced(have: &mut Map<String, Value>, shipped: &Map<String, Value>
     };
     let mut changed = false;
     for (field, olds) in replaces {
-        let Some(old_list) = olds.as_array() else { continue };
+        let Some(old_list) = olds.as_array() else {
+            continue;
+        };
         let (now, held) = match field.split_once('.') {
             Some(("aliases", alias)) => (
                 shipped.get("aliases").and_then(|a| a.get(alias)).cloned(),
@@ -100,10 +126,14 @@ fn move_off_replaced(have: &mut Map<String, Value>, shipped: &Map<String, Value>
             Some(_) => continue,
             None => (shipped.get(field).cloned(), have.get_mut(field)),
         };
-        let (Some(now), Some(held)) = (now, held) else { continue };
+        let (Some(now), Some(held)) = (now, held) else {
+            continue;
+        };
         let matches_old = old_list.iter().any(|old| match (&*held, old) {
             (Value::String(h), Value::String(o)) => h.trim() == o.trim(),
-            (Value::Number(h), Value::Number(o)) => h.as_u64() == o.as_u64() && h.as_u64().is_some(),
+            (Value::Number(h), Value::Number(o)) => {
+                h.as_u64() == o.as_u64() && h.as_u64().is_some()
+            }
             _ => false,
         });
         if matches_old && *held != now {
@@ -129,7 +159,11 @@ pub(crate) fn ensure_default_api_models() -> Result<(), String> {
 /// Incode's settings as the file holds them, `None` when there is no file yet.
 fn read_settings(path: &std::path::Path) -> Result<Option<Value>, String> {
     match std::fs::read_to_string(path) {
-        Ok(text) => Ok(Some(serde_json::from_str::<Value>(&text).map_err(|e| format!("{} is not valid JSON: {e}", path.display()))?)),
+        Ok(text) => {
+            Ok(Some(serde_json::from_str::<Value>(&text).map_err(|e| {
+                format!("{} is not valid JSON: {e}", path.display())
+            })?))
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("Couldn't read {}: {e}", path.display())),
     }
@@ -138,11 +172,13 @@ fn read_settings(path: &std::path::Path) -> Result<Option<Value>, String> {
 /// Write `settings` over Incode's settings file through a temp file renamed over it.
 fn write_settings(path: &std::path::Path, settings: &Value) -> Result<(), String> {
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("Couldn't make {}: {e}", dir.display()))?;
+        std::fs::create_dir_all(dir)
+            .map_err(|e| format!("Couldn't make {}: {e}", dir.display()))?;
     }
     let text = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
     let staged = path.with_extension("json.watchman-new");
-    std::fs::write(&staged, text).map_err(|e| format!("Couldn't write {}: {e}", staged.display()))?;
+    std::fs::write(&staged, text)
+        .map_err(|e| format!("Couldn't write {}: {e}", staged.display()))?;
     std::fs::rename(&staged, path).map_err(|e| format!("Couldn't replace {}: {e}", path.display()))
 }
 
@@ -152,7 +188,13 @@ fn route_names(settings: &Value) -> Vec<String> {
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|m| m["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).map(str::to_string))
+        .filter_map(|m| {
+            m["name"]
+                .as_str()
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .map(str::to_string)
+        })
         .collect()
 }
 
@@ -183,13 +225,24 @@ pub(crate) fn with_fallback(settings: Option<Value>, entries: &[String]) -> Resu
 }
 
 fn validate_service_ids(name: &str, key_env: &str, model: &str) -> Result<(), String> {
-    if name.is_empty() || !name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_') {
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+    {
         return Err("The service's name is lower-case letters, digits, - and _".into());
     }
-    if key_env.is_empty() || !key_env.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') {
+    if key_env.is_empty()
+        || !key_env
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+    {
         return Err("The key's variable name is upper-case letters, digits and _".into());
     }
-    if model.is_empty() || model.len() > 200 || model.chars().any(|c| c.is_control() || c.is_whitespace()) {
+    if model.is_empty()
+        || model.len() > 200
+        || model.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
         return Err("The service needs its model's id".into());
     }
     Ok(())
@@ -202,7 +255,10 @@ fn validate_service_endpoint(group: &str, format: &str, url: &str) -> Result<(),
     if format != "anthropic" && format != "openai" {
         return Err("The format is anthropic or openai".into());
     }
-    if !url.starts_with("https://") || url.len() > 300 || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+    if !url.starts_with("https://")
+        || url.len() > 300
+        || url.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
         return Err("The address must be an https:// URL".into());
     }
     Ok(())
@@ -218,12 +274,27 @@ pub(crate) fn with_service(settings: Option<Value>, service: &Value) -> Result<V
         Some(v @ Value::Object(_)) => v,
         Some(_) => return Err("Incode's settings file is not a JSON object".into()),
     };
-    let field = |key: &str| service[key].as_str().map(str::trim).unwrap_or("").to_string();
-    let (name, group, format, url, key_env, model) =
-        (field("name"), field("group"), field("format"), field("url"), field("key_env"), field("model"));
+    let field = |key: &str| {
+        service[key]
+            .as_str()
+            .map(str::trim)
+            .unwrap_or("")
+            .to_string()
+    };
+    let (name, group, format, url, key_env, model) = (
+        field("name"),
+        field("group"),
+        field("format"),
+        field("url"),
+        field("key_env"),
+        field("model"),
+    );
     validate_service_ids(&name, &key_env, &model)?;
     validate_service_endpoint(&group, &format, &url)?;
-    if route_names(&settings).iter().any(|r| r.eq_ignore_ascii_case(&name)) {
+    if route_names(&settings)
+        .iter()
+        .any(|r| r.eq_ignore_ascii_case(&name))
+    {
         return Err(format!("Incode already has a service named `{name}`"));
     }
     let entry = serde_json::json!({ "name": name, "group": group, "format": format, "url": url, "key_env": key_env, "model": model });
@@ -238,7 +309,11 @@ pub(crate) fn with_service(settings: Option<Value>, service: &Value) -> Result<V
 /// have every API model too; Incode runs a sub-agent of that route on it, `agent::api` sub_model). Empty: none, the route's
 /// own model serves its sub-agents. A route the file does not list, or a model id with spaces or control characters, is
 /// refused. Pure.
-pub(crate) fn with_sub_model(settings: Option<Value>, route: &str, model: &str) -> Result<Value, String> {
+pub(crate) fn with_sub_model(
+    settings: Option<Value>,
+    route: &str,
+    model: &str,
+) -> Result<Value, String> {
     let mut settings = match settings {
         None => return Err("Incode has no settings file yet".into()),
         Some(v @ Value::Object(_)) => v,
@@ -251,7 +326,13 @@ pub(crate) fn with_sub_model(settings: Option<Value>, route: &str, model: &str) 
     let entry = settings
         .get_mut("api_models")
         .and_then(Value::as_array_mut)
-        .and_then(|models| models.iter_mut().find(|m| m["name"].as_str().is_some_and(|n| n.trim().eq_ignore_ascii_case(route.trim()))))
+        .and_then(|models| {
+            models.iter_mut().find(|m| {
+                m["name"]
+                    .as_str()
+                    .is_some_and(|n| n.trim().eq_ignore_ascii_case(route.trim()))
+            })
+        })
         .ok_or_else(|| format!("`{route}` is not one of Incode's API services"))?;
     entry["sub_model"] = Value::String(model.to_string());
     Ok(settings)
@@ -260,7 +341,9 @@ pub(crate) fn with_sub_model(settings: Option<Value>, route: &str, model: &str) 
 /// Each API route's sub-agent model, by route name (`""`: the route's own model), for Settings › Agents › Sub-agents.
 #[tauri::command]
 pub(crate) fn incode_sub_models() -> Result<Map<String, Value>, String> {
-    let Some(path) = admin_path() else { return Ok(Map::new()) };
+    let Some(path) = admin_path() else {
+        return Ok(Map::new());
+    };
     Ok(read_settings(&path)?
         .map(|s| {
             s["api_models"]
@@ -269,7 +352,12 @@ pub(crate) fn incode_sub_models() -> Result<Map<String, Value>, String> {
                 .flatten()
                 .filter_map(|m| {
                     let name = m["name"].as_str()?.trim();
-                    (!name.is_empty()).then(|| (name.to_string(), Value::String(m["sub_model"].as_str().unwrap_or("").trim().to_string())))
+                    (!name.is_empty()).then(|| {
+                        (
+                            name.to_string(),
+                            Value::String(m["sub_model"].as_str().unwrap_or("").trim().to_string()),
+                        )
+                    })
                 })
                 .collect()
         })
@@ -287,9 +375,18 @@ pub(crate) fn incode_sub_model_set(route: String, model: String) -> Result<(), S
 /// The fallback order Incode's settings hold (`api_fallback`), for Settings.
 #[tauri::command]
 pub(crate) fn incode_api_fallback() -> Result<Vec<String>, String> {
-    let Some(path) = admin_path() else { return Ok(Vec::new()) };
+    let Some(path) = admin_path() else {
+        return Ok(Vec::new());
+    };
     Ok(read_settings(&path)?
-        .map(|s| s["api_fallback"].as_array().into_iter().flatten().filter_map(|e| e.as_str().map(str::to_string)).collect())
+        .map(|s| {
+            s["api_fallback"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|e| e.as_str().map(str::to_string))
+                .collect()
+        })
         .unwrap_or_default())
 }
 
@@ -349,9 +446,7 @@ pub(crate) fn parse_token_limits(settings: Option<&Value>) -> IncodeTokenLimits 
             .or_else(|| first_model.and_then(|m| m.get(key)).and_then(Value::as_u64))
             .unwrap_or(fallback)
     };
-    let usize_of = |key: &str, fallback: usize| -> usize {
-        u64_of(key, fallback as u64) as usize
-    };
+    let usize_of = |key: &str, fallback: usize| -> usize { u64_of(key, fallback as u64) as usize };
     let max_tokens = u64_of("max_tokens", defaults.max_tokens);
     IncodeTokenLimits {
         max_tokens,
@@ -372,7 +467,10 @@ pub(crate) fn parse_token_limits(settings: Option<&Value>) -> IncodeTokenLimits 
 
 /// `settings` with `limits` written both at top-level and across `api_models[*]` so every Incode API route and CLI fold
 /// honors the slider choices (`0` = Max). Pure.
-pub(crate) fn with_token_limits(settings: Option<Value>, limits: IncodeTokenLimits) -> Result<Value, String> {
+pub(crate) fn with_token_limits(
+    settings: Option<Value>,
+    limits: IncodeTokenLimits,
+) -> Result<Value, String> {
     if limits.cli_fold_at_percent > 100 {
         return Err("CLI fold percentage must be between 0 and 100".into());
     }
@@ -391,10 +489,19 @@ pub(crate) fn with_token_limits(settings: Option<Value>, limits: IncodeTokenLimi
     if let Some(models) = settings.get_mut("api_models").and_then(Value::as_array_mut) {
         for entry in models.iter_mut().filter_map(Value::as_object_mut) {
             entry.insert("max_tokens".into(), serde_json::json!(limits.max_tokens));
-            entry.insert("sub_max_tokens".into(), serde_json::json!(limits.sub_max_tokens));
-            entry.insert("context_window".into(), serde_json::json!(limits.context_window));
+            entry.insert(
+                "sub_max_tokens".into(),
+                serde_json::json!(limits.sub_max_tokens),
+            );
+            entry.insert(
+                "context_window".into(),
+                serde_json::json!(limits.context_window),
+            );
             entry.insert("max_steps".into(), serde_json::json!(limits.max_steps));
-            entry.insert("keep_tool_turns".into(), serde_json::json!(limits.keep_tool_turns));
+            entry.insert(
+                "keep_tool_turns".into(),
+                serde_json::json!(limits.keep_tool_turns),
+            );
         }
     }
     Ok(settings)
@@ -411,7 +518,9 @@ pub(crate) fn incode_token_limits() -> Result<IncodeTokenLimits, String> {
 
 /// Save Incode's AI token, context and turn limits (`admin.json`), for Settings › Agents.
 #[tauri::command]
-pub(crate) fn incode_token_limits_set(limits: IncodeTokenLimits) -> Result<IncodeTokenLimits, String> {
+pub(crate) fn incode_token_limits_set(
+    limits: IncodeTokenLimits,
+) -> Result<IncodeTokenLimits, String> {
     let path = admin_path().ok_or("No home folder for Incode's settings")?;
     let next = with_token_limits(read_settings(&path)?, limits)?;
     write_settings(&path, &next)?;
@@ -440,8 +549,15 @@ mod tests {
 
     #[test]
     fn a_fresh_install_gets_every_shipped_service() {
-        let made = with_defaults(None, &defaults()).unwrap().expect("a file is made");
-        let names: Vec<&str> = made["api_models"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
+        let made = with_defaults(None, &defaults())
+            .unwrap()
+            .expect("a file is made");
+        let names: Vec<&str> = made["api_models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["name"].as_str().unwrap())
+            .collect();
         assert_eq!(names, ["zai", "openrouter"]);
     }
 
@@ -452,11 +568,16 @@ mod tests {
             "agent": "antigravity",
             "api_models": [{"name": "zai", "group": "My GLM", "key_env": "MY_ZAI", "model": "glm-9"}]
         });
-        let next = with_defaults(Some(mine), &defaults()).unwrap().expect("openrouter was missing");
+        let next = with_defaults(Some(mine), &defaults())
+            .unwrap()
+            .expect("openrouter was missing");
         assert_eq!(next["agent"], "antigravity");
         let models = next["api_models"].as_array().unwrap();
         assert_eq!(models.len(), 2);
-        assert_eq!(models[0], json!({"name": "zai", "group": "My GLM", "key_env": "MY_ZAI", "model": "glm-9"}));
+        assert_eq!(
+            models[0],
+            json!({"name": "zai", "group": "My GLM", "key_env": "MY_ZAI", "model": "glm-9"})
+        );
         assert_eq!(models[1]["name"], "openrouter");
     }
 
@@ -474,22 +595,42 @@ mod tests {
         let next = with_defaults(Some(old), &shipped).unwrap().expect("moved");
         let entry = &next["api_models"][0];
         assert_eq!(entry["model"], "newest:big");
-        assert_eq!(entry["sub_model"], "my-pick", "the user's own choice is kept");
-        assert_eq!(entry["aliases"], json!({"big": "newest:big", "small": "newest:small"}));
+        assert_eq!(
+            entry["sub_model"], "my-pick",
+            "the user's own choice is kept"
+        );
+        assert_eq!(
+            entry["aliases"],
+            json!({"big": "newest:big", "small": "newest:small"})
+        );
         assert!(entry.get("replaces").is_none());
-        assert_eq!(with_defaults(Some(next.clone()), &shipped).unwrap(), None, "nothing more to do the next time");
+        assert_eq!(
+            with_defaults(Some(next.clone()), &shipped).unwrap(),
+            None,
+            "nothing more to do the next time"
+        );
         let fresh = with_defaults(None, &shipped).unwrap().expect("made");
-        assert!(fresh["api_models"][0].get("replaces").is_none(), "a fresh entry has no replaces either");
+        assert!(
+            fresh["api_models"][0].get("replaces").is_none(),
+            "a fresh entry has no replaces either"
+        );
     }
 
     /// The fallback order names only Incode's own services, a model pinned after `::`; everything else is kept.
     #[test]
     fn the_api_fallback_names_only_incodes_services_and_keeps_the_rest() {
         let mine = json!({"agent": "codex", "api_models": [{"name": "router"}, {"name": "paid"}]});
-        let next = with_fallback(Some(mine.clone()), &[" router::free/m:free ".into(), "".into(), "paid".into()]).unwrap();
+        let next = with_fallback(
+            Some(mine.clone()),
+            &[" router::free/m:free ".into(), "".into(), "paid".into()],
+        )
+        .unwrap();
         assert_eq!(next["api_fallback"], json!(["router::free/m:free", "paid"]));
         assert_eq!(next["agent"], "codex");
-        assert!(with_fallback(Some(mine.clone()), &["nobody".into()]).is_err(), "an unknown service is refused");
+        assert!(
+            with_fallback(Some(mine.clone()), &["nobody".into()]).is_err(),
+            "an unknown service is refused"
+        );
         assert!(with_fallback(Some(mine), &["router\n".into(), "paid\u{7}".into()]).is_err());
     }
 
@@ -498,14 +639,26 @@ mod tests {
     fn a_free_api_service_is_added_with_every_field_checked() {
         let service = json!({"name": "free-nim", "group": "Free NIM", "format": "openai",
             "url": "https://free.invalid/v1/chat/completions", "key_env": "FREE_NIM_KEY", "model": "vendor/model-1"});
-        let next = with_service(Some(json!({"api_models": [{"name": "router"}]})), &service).unwrap();
+        let next =
+            with_service(Some(json!({"api_models": [{"name": "router"}]})), &service).unwrap();
         assert_eq!(next["api_models"][1]["name"], "free-nim");
         assert_eq!(next["api_models"][1]["key_env"], "FREE_NIM_KEY");
-        assert!(with_service(Some(next.clone()), &service).is_err(), "the same name twice is refused");
-        for (key, bad) in [("url", "http://plain.invalid"), ("format", "soap"), ("key_env", "lower"), ("name", "Bad Name")] {
+        assert!(
+            with_service(Some(next.clone()), &service).is_err(),
+            "the same name twice is refused"
+        );
+        for (key, bad) in [
+            ("url", "http://plain.invalid"),
+            ("format", "soap"),
+            ("key_env", "lower"),
+            ("name", "Bad Name"),
+        ] {
             let mut wrong = service.clone();
             wrong[key] = json!(bad);
-            assert!(with_service(None, &wrong).is_err(), "{key}={bad} is refused");
+            assert!(
+                with_service(None, &wrong).is_err(),
+                "{key}={bad} is refused"
+            );
         }
     }
 
@@ -516,11 +669,21 @@ mod tests {
         let file = json!({"api_models": [{"name": "router", "model": "big"}, {"name": "other", "sub_model": "keep"}]});
         let next = with_sub_model(Some(file.clone()), "Router", "small-1").unwrap();
         assert_eq!(next["api_models"][0]["sub_model"], "small-1");
-        assert_eq!(next["api_models"][1]["sub_model"], "keep", "another service is untouched");
-        assert_eq!(with_sub_model(Some(next), "router", " ").unwrap()["api_models"][0]["sub_model"], "", "empty: the route's own model");
+        assert_eq!(
+            next["api_models"][1]["sub_model"], "keep",
+            "another service is untouched"
+        );
+        assert_eq!(
+            with_sub_model(Some(next), "router", " ").unwrap()["api_models"][0]["sub_model"],
+            "",
+            "empty: the route's own model"
+        );
         assert!(with_sub_model(Some(file.clone()), "missing", "x").is_err());
         assert!(with_sub_model(Some(file), "router", "two words").is_err());
-        assert!(with_sub_model(None, "router", "x").is_err(), "no settings file: nothing to set");
+        assert!(
+            with_sub_model(None, "router", "x").is_err(),
+            "no settings file: nothing to set"
+        );
     }
 
     /// A field shipped after the user's entry was made (the cache settings) is added to it; theirs stay as they are.
@@ -534,7 +697,9 @@ mod tests {
             "name": "openrouter", "group": "OpenRouter API", "key_env": "OPENROUTER_API_KEY", "model": "x",
             "cache_ttl": "1h", "cache_marks_for": ["vendor/"], "session_field": "session_id"
         })];
-        let next = with_defaults(Some(mine), &shipped).unwrap().expect("fields were missing");
+        let next = with_defaults(Some(mine), &shipped)
+            .unwrap()
+            .expect("fields were missing");
         let router = &next["api_models"][0];
         assert_eq!(router["group"], "My Router");
         assert_eq!(router["key_env"], "MY_KEY");
@@ -542,7 +707,11 @@ mod tests {
         assert_eq!(router["cache_ttl"], "5m", "the user's own lifetime is kept");
         assert_eq!(router["cache_marks_for"], json!(["vendor/"]));
         assert_eq!(router["session_field"], "session_id");
-        assert_eq!(with_defaults(Some(next), &shipped).unwrap(), None, "nothing more to add");
+        assert_eq!(
+            with_defaults(Some(next), &shipped).unwrap(),
+            None,
+            "nothing more to add"
+        );
     }
 
     #[test]

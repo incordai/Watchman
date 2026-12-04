@@ -297,7 +297,8 @@ fn agents_spawn(host: &dyn Host, params: Spawn) -> Result<u32, RpcError> {
         chat_home: None,
         sandboxed: params.sandboxed,
     };
-    let pid = harness::harness_spawn(app.clone(), app.state(), harness::Arguments(request)).map_err(failed)?;
+    let pid = harness::harness_spawn(app.clone(), app.state(), harness::Arguments(request))
+        .map_err(failed)?;
     let mut servers = lock_servers();
     match port {
         Some(port) => servers.insert(session_id, port),
@@ -461,10 +462,18 @@ mod tests {
     fn never_runs_a_phone_session_in_watchmans_install_folder() {
         let host = TestHost::new();
         // The folder this program runs from stands in for the install folder.
-        let install = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
+        let install = std::env::current_exe()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_path_buf();
         let refused = agent_folder(&host, &crate::fs::path_to_js(&install)).unwrap_err();
         assert_eq!(refused.code, ErrorCode::Forbidden);
-        assert!(refused.message.contains("install folder"), "{}", refused.message);
+        assert!(
+            refused.message.contains("install folder"),
+            "{}",
+            refused.message
+        );
         // A folder outside it is still a session's to use.
         let elsewhere = std::env::temp_dir();
         assert!(!elsewhere.starts_with(&install));

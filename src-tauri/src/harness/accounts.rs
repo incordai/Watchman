@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 
 use super::account_id::{
-    is_meta_link_or_reparse, provider_account_dir, provider_account_path, validate_provider_account,
-    DEFAULT_PROVIDER_ACCOUNT_ID,
+    is_meta_link_or_reparse, provider_account_dir, provider_account_path,
+    validate_provider_account, DEFAULT_PROVIDER_ACCOUNT_ID,
 };
 use super::{HarnessAccount, HarnessHost};
 
@@ -42,7 +42,9 @@ pub struct ProviderAccountsFile {
 /// `<app_data_dir>/provider-accounts/<provider>/<account-id>` profile folders on disk.
 /// Ensures multi-account profiles (Claude, Codex, Antigravity) survive app reinstalls
 /// and WebKit localStorage resets without ever being lost.
-pub(crate) fn load_and_reconcile_accounts(app_data_dir: &Path) -> Result<ProviderAccountsFile, String> {
+pub(crate) fn load_and_reconcile_accounts(
+    app_data_dir: &Path,
+) -> Result<ProviderAccountsFile, String> {
     let file_path = app_data_dir.join(ACCOUNTS_REGISTRY_FILE);
     let mut state: ProviderAccountsFile = match std::fs::read_to_string(&file_path) {
         Ok(raw) => serde_json::from_str(&raw).unwrap_or_default(),
@@ -129,10 +131,7 @@ pub fn provider_accounts_load(app: AppHandle) -> Result<ProviderAccountsFile, St
 }
 
 #[tauri::command(async)]
-pub fn provider_accounts_save(
-    app: AppHandle,
-    state: ProviderAccountsFile,
-) -> Result<(), String> {
+pub fn provider_accounts_save(app: AppHandle, state: ProviderAccountsFile) -> Result<(), String> {
     let dir = app.path().app_data_dir().map_err(|err| err.to_string())?;
     save_accounts_file(&dir, &state)
 }
@@ -366,7 +365,10 @@ mod provider_account_env_tests {
         // Even with no JSON file yet (simulating wiped WebKit localStorage on macOS reinstall),
         // existing isolated profile directories on disk are automatically recovered and persisted.
         let loaded = load_and_reconcile_accounts(&base).unwrap();
-        let agy = loaded.accounts.get("antigravity").expect("antigravity recovered");
+        let agy = loaded
+            .accounts
+            .get("antigravity")
+            .expect("antigravity recovered");
         assert_eq!(agy.len(), 2);
         assert_eq!(agy[0].id, "account-aaa");
         assert_eq!(agy[1].id, "account-bbb");
@@ -375,14 +377,19 @@ mod provider_account_env_tests {
         // Custom labels saved to disk are preserved and never duplicated on reload.
         let mut custom = loaded;
         custom.accounts.get_mut("antigravity").unwrap()[0].label = "Work Agy".to_string();
-        custom.defaults.insert("antigravity".to_string(), "account-aaa".to_string());
+        custom
+            .defaults
+            .insert("antigravity".to_string(), "account-aaa".to_string());
         save_accounts_file(&base, &custom).unwrap();
 
         let reloaded = load_and_reconcile_accounts(&base).unwrap();
         let agy2 = reloaded.accounts.get("antigravity").unwrap();
         assert_eq!(agy2.len(), 2);
         assert_eq!(agy2[0].label, "Work Agy");
-        assert_eq!(reloaded.defaults.get("antigravity").map(String::as_str), Some("account-aaa"));
+        assert_eq!(
+            reloaded.defaults.get("antigravity").map(String::as_str),
+            Some("account-aaa")
+        );
 
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -541,12 +548,10 @@ mod provider_account_env_tests {
             reply["is_error"], reply["result"]
         );
         assert_eq!(reply["is_error"], true);
-        assert!(
-            reply["result"]
-                .as_str()
-                .unwrap_or("")
-                .contains("Invalid API key")
-        );
+        assert!(reply["result"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Invalid API key"));
         assert!(!crate::provider_keys::provider_account_key_status("claude".into(), id).unwrap());
     }
 }

@@ -728,7 +728,11 @@ mod tests {
         let made = upsert_note(&conn, &input).unwrap();
         assert_eq!(made.chat_group.as_deref(), Some("ws-office"));
         assert_eq!(
-            get_note(&conn, "office-note").unwrap().unwrap().chat_group.as_deref(),
+            get_note(&conn, "office-note")
+                .unwrap()
+                .unwrap()
+                .chat_group
+                .as_deref(),
             Some("ws-office")
         );
 
@@ -760,7 +764,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(old.chat_group, None);
-        assert!(serde_json::to_value(&old).unwrap().get("chatGroup").is_none());
+        assert!(serde_json::to_value(&old)
+            .unwrap()
+            .get("chatGroup")
+            .is_none());
         assert!(check_upsert(&NoteUpsert {
             chat_group: Some("../bad".into()),
             ..sent

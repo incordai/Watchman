@@ -59,56 +59,113 @@ pub(crate) struct Api {
 /// Resend's refusal in plain words: its error name and message (both read defensively), never the key.
 pub(crate) fn refusal(what: &str, reply: &Reply) -> String {
     let body = reply.json();
-    let field = |key: &str| body.get(key).or_else(|| body.get("error").and_then(|e| e.get(key))).and_then(Value::as_str).unwrap_or("").to_string();
+    let field = |key: &str| {
+        body.get(key)
+            .or_else(|| body.get("error").and_then(|e| e.get(key)))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
     let (name, message) = (field("name"), field("message"));
-    let detail = [name.as_str(), message.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(": ");
-    format!("Resend refused to {what} (HTTP {}{}{detail})", reply.status, if detail.is_empty() { "" } else { ", " })
+    let detail = [name.as_str(), message.as_str()]
+        .iter()
+        .filter(|s| !s.is_empty())
+        .copied()
+        .collect::<Vec<_>>()
+        .join(": ");
+    format!(
+        "Resend refused to {what} (HTTP {}{}{detail})",
+        reply.status,
+        if detail.is_empty() { "" } else { ", " }
+    )
 }
 
 /// The error name in Resend's answer, read defensively.
 pub(crate) fn error_name(reply: &Reply) -> String {
     let body = reply.json();
-    body.get("name").or_else(|| body.get("error").and_then(|e| e.get("name"))).and_then(Value::as_str).unwrap_or("").to_string()
+    body.get("name")
+        .or_else(|| body.get("error").and_then(|e| e.get("name")))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string()
 }
 
 impl Api {
     /// One call, paced and with 429s waited out. Any answer is returned, a refusal included; `Err` only when none came.
-    pub(crate) fn call(&self, method: &'static str, path: &str, body: Option<Value>) -> Result<Reply, String> {
-        let request = Request { method, url: format!("{}{path}", self.settings.base.trim_end_matches('/')), bearer: Some(self.settings.key.clone()), json: body };
+    pub(crate) fn call(
+        &self,
+        method: &'static str,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<Reply, String> {
+        let request = Request {
+            method,
+            url: format!("{}{path}", self.settings.base.trim_end_matches('/')),
+            bearer: Some(self.settings.key.clone()),
+            json: body,
+        };
         let mut tries = 0;
         loop {
             {
-                let mut next = self.next_call_ms.lock().map_err(|_| "Resend's pacing is unavailable".to_string())?;
+                let mut next = self
+                    .next_call_ms
+                    .lock()
+                    .map_err(|_| "Resend's pacing is unavailable".to_string())?;
                 let now = self.clock.now_ms();
                 if *next > now {
                     self.clock.sleep_ms(*next - now);
                 }
                 *next = self.clock.now_ms() + CALL_GAP_MS;
             }
-            let reply = self.http.send(&request).map_err(|e| e.replace("the mailbox service", "Resend"))?;
+            let reply = self
+                .http
+                .send(&request)
+                .map_err(|e| e.replace("the mailbox service", "Resend"))?;
             if reply.status != 429 || tries >= RETRIES_MAX {
                 return Ok(reply);
             }
             tries += 1;
-            let wait = reply.retry_after.as_deref().and_then(|s| s.trim().parse::<u64>().ok()).unwrap_or(1).clamp(1, RETRY_WAIT_MAX_SECS);
+            let wait = reply
+                .retry_after
+                .as_deref()
+                .and_then(|s| s.trim().parse::<u64>().ok())
+                .unwrap_or(1)
+                .clamp(1, RETRY_WAIT_MAX_SECS);
             self.clock.sleep_ms(wait * 1_000);
         }
     }
 
     /// The messages received for `address`, newest first.
     pub(crate) fn list_to(&self, address: &str) -> Result<Vec<Listed>, String> {
-        let query = url::form_urlencoded::Serializer::new(String::new()).append_pair("to", address).append_pair("limit", &LIST_MAX.to_string()).finish();
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("to", address)
+            .append_pair("limit", &LIST_MAX.to_string())
+            .finish();
         let reply = self.call("GET", &format!("/emails/receiving?{query}"), None)?;
         if !(200..300).contains(&reply.status) {
             return Err(refusal("list the received mail", &reply));
         }
         let body = reply.json();
-        let rows = body.get("data").and_then(Value::as_array).cloned().unwrap_or_default();
-        let text = |row: &Value, key: &str| row.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+        let rows = body
+            .get("data")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let text = |row: &Value, key: &str| {
+            row.get(key)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        };
         let mut listed: Vec<Listed> = rows
             .iter()
             .filter(|row| safe_id(&text(row, "id")).is_ok())
-            .map(|row| Listed { id: text(row, "id"), from: text(row, "from"), subject: text(row, "subject"), at_ms: super::parse::time_ms(&text(row, "created_at")) })
+            .map(|row| Listed {
+                id: text(row, "id"),
+                from: text(row, "from"),
+                subject: text(row, "subject"),
+                at_ms: super::parse::time_ms(&text(row, "created_at")),
+            })
             .collect();
         listed.sort_by_key(|a| std::cmp::Reverse(a.at_ms));
         Ok(listed)
@@ -124,35 +181,88 @@ impl Api {
             return Err(refusal("read the message", &reply));
         }
         let body = reply.json();
-        let text = |key: &str| body.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+        let text = |key: &str| {
+            body.get(key)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        };
         // The header keeps the sender's name; the field is the bare address.
-        let from = body.get("headers").and_then(|h| h.get("from")).and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| text("from"));
-        Ok(Some(Message { from, subject: text("subject"), text: text("text"), html: text("html") }))
+        let from = body
+            .get("headers")
+            .and_then(|h| h.get("from"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| text("from"));
+        Ok(Some(Message {
+            from,
+            subject: text("subject"),
+            text: text("text"),
+            html: text("html"),
+        }))
     }
 
     /// Sends one plain-text message; the id Resend gave it.
-    pub(crate) fn send(&self, from: &str, from_name: &str, to: &str, subject: &str, text: &str) -> Result<String, String> {
+    pub(crate) fn send(
+        &self,
+        from: &str,
+        from_name: &str,
+        to: &str,
+        subject: &str,
+        text: &str,
+    ) -> Result<String, String> {
         let from = super::wire::clean_address(from)?;
         let to = super::wire::clean_address(to)?;
         let name = from_name.replace(['\r', '\n', '<', '>', '"'], " ");
-        let sender = if name.trim().is_empty() { from.to_string() } else { format!("{} <{from}>", name.trim()) };
-        let reply = self.call("POST", "/emails", Some(json!({ "from": sender, "to": [to], "subject": subject, "text": text })))?;
+        let sender = if name.trim().is_empty() {
+            from.to_string()
+        } else {
+            format!("{} <{from}>", name.trim())
+        };
+        let reply = self.call(
+            "POST",
+            "/emails",
+            Some(json!({ "from": sender, "to": [to], "subject": subject, "text": text })),
+        )?;
         if !(200..300).contains(&reply.status) {
             return Err(refusal("send the message", &reply));
         }
-        Ok(reply.json().get("id").and_then(Value::as_str).unwrap_or("").to_string())
+        Ok(reply
+            .json()
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string())
     }
 
     /// The Settings test: the key's check (`GET /domains`), then a test message to the account's own email when one is given.
     /// Plain words either way; the daily quota used is said when Resend reports it.
     pub(crate) fn test(&self) -> Result<String, String> {
         let reply = self.call("GET", "/domains", None)?;
-        let quota = reply.daily_quota.as_deref().map(|q| format!(" Today's emails so far: {}.", q.trim())).unwrap_or_default();
+        let quota = reply
+            .daily_quota
+            .as_deref()
+            .map(|q| format!(" Today's emails so far: {}.", q.trim()))
+            .unwrap_or_default();
         match (reply.status, error_name(&reply).as_str()) {
             (200..=299, _) => {}
-            (401, "restricted_api_key") => return Err("This key can send but not read mail; receiving needs a full-access key.".into()),
-            (403, _) => return Err("This Resend key is not active. Make a new one on Resend's API keys page.".into()),
-            (400 | 401, _) => return Err("Resend did not accept this key. Check it on Resend's API keys page.".into()),
+            (401, "restricted_api_key") => {
+                return Err(
+                    "This key can send but not read mail; receiving needs a full-access key."
+                        .into(),
+                )
+            }
+            (403, _) => {
+                return Err(
+                    "This Resend key is not active. Make a new one on Resend's API keys page."
+                        .into(),
+                )
+            }
+            (400 | 401, _) => {
+                return Err(
+                    "Resend did not accept this key. Check it on Resend's API keys page.".into(),
+                )
+            }
             _ => return Err(refusal("check the key", &reply)),
         }
         let account = self.settings.account_email.trim();
@@ -160,14 +270,21 @@ impl Api {
             return Ok(format!("Resend works: this key can read mail.{quota}"));
         }
         let sender = self.settings.test_sender.clone();
-        self.send(&sender, "Watchman", account, "Watchman test", "This is a test from Watchman's email settings. You can delete it.")?;
+        self.send(
+            &sender,
+            "Watchman",
+            account,
+            "Watchman test",
+            "This is a test from Watchman's email settings. You can delete it.",
+        )?;
         Ok(format!("Resend works: this key can read mail, and a test message was sent to {account}.{quota}"))
     }
 }
 
 /// Ids Resend gives go in a path: only the characters a UUID is made of.
 fn safe_id(id: &str) -> Result<&str, String> {
-    if !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+    if !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    {
         Ok(id)
     } else {
         Err("Resend gave an id that cannot be used".into())
@@ -183,7 +300,11 @@ pub(crate) struct ResendInbox {
 impl ResendInbox {
     /// A new address on the receiving domain. No call is made: Resend takes mail for any name there.
     pub(crate) fn open(api: Api) -> Result<Self, String> {
-        let address = format!("wm-{}@{}", &uuid::Uuid::new_v4().simple().to_string()[..12], api.settings.domain);
+        let address = format!(
+            "wm-{}@{}",
+            &uuid::Uuid::new_v4().simple().to_string()[..12],
+            api.settings.domain
+        );
         super::wire::clean_address(&address)?;
         Ok(Self { api, address })
     }
@@ -194,7 +315,11 @@ impl Mailbox for ResendInbox {
         &self.address
     }
 
-    fn look(&mut self, filter: &super::Filter, deadline_ms: u64) -> Result<Option<Message>, String> {
+    fn look(
+        &mut self,
+        filter: &super::Filter,
+        deadline_ms: u64,
+    ) -> Result<Option<Message>, String> {
         super::look_by_listing(self, filter, deadline_ms)
     }
 

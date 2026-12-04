@@ -30,11 +30,19 @@ const { codexChatArgs } = await import("./codexText");
 const account = { provider: "codex" as const, id: "default" };
 
 describe("a Chat page Codex reply's MCP servers", () => {
-  // Fails if Codex keeps a server outside the set, or the reply is not asked about this account and folder.
+  // Fails if Codex keeps any server outside the external research set (zero internal MCP on the Chat page:
+  // memory and whiteboard are switched off too), or the reply is not asked about this account and folder.
   it("switches off every server Codex has outside the set, for the reply's account and folder", async () => {
     found.mockResolvedValueOnce({ servers: ["memory", "github", "whiteboard", "trendkia"], board: true });
     expect(await codexChatArgs("/fake/codex", "/chat", account, true)).toEqual({
-      args: ["-c", "mcp_servers.github.enabled=false"],
+      args: [
+        "-c",
+        "mcp_servers.memory.enabled=false",
+        "-c",
+        "mcp_servers.github.enabled=false",
+        "-c",
+        "mcp_servers.whiteboard.enabled=false",
+      ],
       board: true,
     });
     expect(found).toHaveBeenLastCalledWith("/fake/codex", "/chat", account);
@@ -42,6 +50,8 @@ describe("a Chat page Codex reply's MCP servers", () => {
     found.mockResolvedValueOnce({ servers: ["memory", "github", "whiteboard", "trendkia"], board: false });
     expect(await codexChatArgs("/fake/codex", "/chat", account, false)).toEqual({
       args: [
+        "-c",
+        "mcp_servers.memory.enabled=false",
         "-c",
         "mcp_servers.github.enabled=false",
         "-c",

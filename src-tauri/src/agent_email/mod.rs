@@ -83,7 +83,9 @@ impl Via {
         match word {
             "local" => Ok(Self::Local),
             "internet" => Ok(Self::Internet),
-            other => Err(format!("via must be \"local\" or \"internet\", not {other:?}")),
+            other => Err(format!(
+                "via must be \"local\" or \"internet\", not {other:?}"
+            )),
         }
     }
 }
@@ -134,13 +136,22 @@ pub(crate) struct Filter {
 
 impl Filter {
     pub(crate) fn new(from: Option<String>, subject: Option<String>) -> Self {
-        let clean = |word: Option<String>| word.map(|w| w.trim().chars().take(FILTER_MAX_CHARS).collect::<String>()).filter(|w| !w.is_empty());
-        Self { from: clean(from), subject: clean(subject) }
+        let clean = |word: Option<String>| {
+            word.map(|w| w.trim().chars().take(FILTER_MAX_CHARS).collect::<String>())
+                .filter(|w| !w.is_empty())
+        };
+        Self {
+            from: clean(from),
+            subject: clean(subject),
+        }
     }
 
     /// Whether a message from `from` about `subject` is what is waited for (a word in it, not case-sensitive).
     pub(crate) fn matches(&self, from: &str, subject: &str) -> bool {
-        let has = |word: &Option<String>, text: &str| word.as_ref().is_none_or(|w| text.to_lowercase().contains(&w.to_lowercase()));
+        let has = |word: &Option<String>, text: &str| {
+            word.as_ref()
+                .is_none_or(|w| text.to_lowercase().contains(&w.to_lowercase()))
+        };
         has(&self.from, from) && has(&self.subject, subject)
     }
 }
@@ -177,11 +188,21 @@ pub(crate) struct Received {
 
 impl Received {
     pub(crate) fn of(message: &Message) -> Self {
-        let text = if message.text.trim().is_empty() { parse::html_to_text(&message.html) } else { parse::tidy(&message.text) };
+        let text = if message.text.trim().is_empty() {
+            parse::html_to_text(&message.html)
+        } else {
+            parse::tidy(&message.text)
+        };
         let links = parse::links_in(&message.text, &message.html);
         let codes = parse::one_time_codes(&text);
         let short = |word: &str| word.chars().take(FILTER_MAX_CHARS).collect::<String>();
-        Self { from: short(&message.from), subject: short(&message.subject), text, links, codes }
+        Self {
+            from: short(&message.from),
+            subject: short(&message.subject),
+            text,
+            links,
+            codes,
+        }
     }
 }
 
@@ -215,15 +236,30 @@ pub(crate) trait Mailbox: Send {
 }
 
 /// A look made of a listing and an open: the newest listed message that matches, read in full.
-pub(crate) fn look_by_listing(mailbox: &mut dyn Mailbox, filter: &Filter, deadline_ms: u64) -> Result<Option<Message>, String> {
-    let Some(listed) = mailbox.list(deadline_ms)? else { return Ok(None) };
-    let Some(wanted) = listed.into_iter().find(|m| filter.matches(&m.from, &m.subject)) else { return Ok(None) };
+pub(crate) fn look_by_listing(
+    mailbox: &mut dyn Mailbox,
+    filter: &Filter,
+    deadline_ms: u64,
+) -> Result<Option<Message>, String> {
+    let Some(listed) = mailbox.list(deadline_ms)? else {
+        return Ok(None);
+    };
+    let Some(wanted) = listed
+        .into_iter()
+        .find(|m| filter.matches(&m.from, &m.subject))
+    else {
+        return Ok(None);
+    };
     mailbox.open(&wanted.id, deadline_ms)
 }
 
 /// Looks again and again (`step` is one look: what it found and the pause after it) until a message is found or `wait_secs`
 /// (1 to 60) have passed. `Ok(None)` is "nothing came in that time".
-fn wait_loop(clock: &dyn Clock, wait_secs: u64, mut step: impl FnMut(u64, u32) -> Result<(Option<Message>, u64), String>) -> Result<Option<Received>, String> {
+fn wait_loop(
+    clock: &dyn Clock,
+    wait_secs: u64,
+    mut step: impl FnMut(u64, u32) -> Result<(Option<Message>, u64), String>,
+) -> Result<Option<Received>, String> {
     let deadline = clock.now_ms() + wait_secs.clamp(WAIT_MIN_SECS, WAIT_MAX_SECS) * 1_000;
     let mut looks = 0u32;
     loop {
@@ -240,8 +276,15 @@ fn wait_loop(clock: &dyn Clock, wait_secs: u64, mut step: impl FnMut(u64, u32) -
 }
 
 /// Looks at `mailbox` until a message matches or `wait_secs` (1 to 60) have passed, pausing between looks as the backend says.
-pub(crate) fn wait_for_message(mailbox: &mut dyn Mailbox, filter: &Filter, wait_secs: u64, clock: &dyn Clock) -> Result<Option<Received>, String> {
-    wait_loop(clock, wait_secs, |deadline, looks| Ok((mailbox.look(filter, deadline)?, mailbox.pause_ms(looks))))
+pub(crate) fn wait_for_message(
+    mailbox: &mut dyn Mailbox,
+    filter: &Filter,
+    wait_secs: u64,
+    clock: &dyn Clock,
+) -> Result<Option<Received>, String> {
+    wait_loop(clock, wait_secs, |deadline, looks| {
+        Ok((mailbox.look(filter, deadline)?, mailbox.pause_ms(looks)))
+    })
 }
 
 /// What a session was given by `email.new`.
@@ -313,17 +356,33 @@ fn not_yours(id: &str) -> String {
 
 impl Inboxes {
     pub(crate) fn new(make: Box<Maker>, clock: Arc<dyn Clock>) -> Self {
-        Self { held: Mutex::new(HashMap::new()), make, clock }
+        Self {
+            held: Mutex::new(HashMap::new()),
+            make,
+            clock,
+        }
     }
 
     fn held(&self) -> Result<std::sync::MutexGuard<'_, HashMap<String, Arc<Held>>>, String> {
-        self.held.lock().map_err(|_| "The email inboxes are unavailable".to_string())
+        self.held
+            .lock()
+            .map_err(|_| "The email inboxes are unavailable".to_string())
     }
 
     /// Makes an inbox for `session` on `backend` (a `Via` is mail.tm for internet, Mailpit for local).
-    pub(crate) fn create(&self, session: &str, backend: impl Into<Backend>) -> Result<NewInbox, String> {
+    pub(crate) fn create(
+        &self,
+        session: &str,
+        backend: impl Into<Backend>,
+    ) -> Result<NewInbox, String> {
         let backend = backend.into();
-        if self.held()?.values().filter(|held| held.session == session).count() >= INBOXES_PER_SESSION_MAX {
+        if self
+            .held()?
+            .values()
+            .filter(|held| held.session == session)
+            .count()
+            >= INBOXES_PER_SESSION_MAX
+        {
             return Err(format!("This session already has {INBOXES_PER_SESSION_MAX} inboxes: email.delete one first"));
         }
         let (via, service) = (backend.via(), backend.service());
@@ -341,7 +400,12 @@ impl Inboxes {
             seen: Mutex::new(Seen::default()),
         };
         self.held()?.insert(id.clone(), Arc::new(held));
-        Ok(NewInbox { id, address, via, smtp })
+        Ok(NewInbox {
+            id,
+            address,
+            via,
+            smtp,
+        })
     }
 
     /// The held inbox `id` of `session`; an unknown id and another session's are refused alike.
@@ -354,10 +418,19 @@ impl Inboxes {
 
     /// Waits for a message in `session`'s inbox `id`; `Ok(None)` when none came in `wait_secs`. The inbox is held only during each
     /// look, so the owner's Inbox can read it between looks.
-    pub(crate) fn wait(&self, session: &str, id: &str, filter: &Filter, wait_secs: u64) -> Result<Option<Received>, String> {
+    pub(crate) fn wait(
+        &self,
+        session: &str,
+        id: &str,
+        filter: &Filter,
+        wait_secs: u64,
+    ) -> Result<Option<Received>, String> {
         let held = self.own(session, id)?;
         wait_loop(self.clock.as_ref(), wait_secs, |deadline, looks| {
-            let mut mailbox = held.mailbox.lock().map_err(|_| "The inbox is unavailable".to_string())?;
+            let mut mailbox = held
+                .mailbox
+                .lock()
+                .map_err(|_| "The inbox is unavailable".to_string())?;
             Ok((mailbox.look(filter, deadline)?, mailbox.pause_ms(looks)))
         })
     }
@@ -366,7 +439,10 @@ impl Inboxes {
     pub(crate) fn delete(&self, session: &str, id: &str) -> Result<(), String> {
         let held = self.own(session, id)?;
         self.held()?.remove(id);
-        let mut mailbox = held.mailbox.lock().map_err(|_| "The inbox is unavailable".to_string())?;
+        let mut mailbox = held
+            .mailbox
+            .lock()
+            .map_err(|_| "The inbox is unavailable".to_string())?;
         mailbox.delete(self.clock.now_ms() + DELETE_BUDGET_MS)
     }
 
@@ -383,15 +459,25 @@ impl Inboxes {
     fn remove_where(&self, wanted: impl Fn(&Held) -> bool, budget_ms: u64) -> (usize, Vec<String>) {
         let taken: Vec<(String, Arc<Held>)> = match self.held.lock() {
             Ok(mut held) => {
-                let ids: Vec<String> = held.iter().filter(|(_, h)| wanted(h)).map(|(id, _)| id.clone()).collect();
-                ids.into_iter().filter_map(|id| held.remove(&id).map(|h| (id, h))).collect()
+                let ids: Vec<String> = held
+                    .iter()
+                    .filter(|(_, h)| wanted(h))
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                ids.into_iter()
+                    .filter_map(|id| held.remove(&id).map(|h| (id, h)))
+                    .collect()
             }
             Err(_) => return (0, Vec::new()),
         };
         let deadline = self.clock.now_ms() + budget_ms;
         let mut failed = Vec::new();
         for (id, held) in &taken {
-            let deleted = held.mailbox.lock().map_err(|_| "unavailable".to_string()).and_then(|mut mailbox| mailbox.delete(deadline));
+            let deleted = held
+                .mailbox
+                .lock()
+                .map_err(|_| "unavailable".to_string())
+                .and_then(|mut mailbox| mailbox.delete(deadline));
             if deleted.is_err() {
                 failed.push(id.clone());
             }
@@ -403,7 +489,10 @@ impl Inboxes {
     /// and no look of the agent holds it; otherwise what was last seen is shown. The service's rate limit is never waited on here.
     pub(crate) fn overview(&self) -> Vec<InboxView> {
         let all: Vec<(String, Arc<Held>)> = match self.held.lock() {
-            Ok(held) => held.iter().map(|(id, h)| (id.clone(), Arc::clone(h))).collect(),
+            Ok(held) => held
+                .iter()
+                .map(|(id, h)| (id.clone(), Arc::clone(h)))
+                .collect(),
             Err(_) => return Vec::new(),
         };
         let now = self.clock.now_ms();
@@ -411,7 +500,14 @@ impl Inboxes {
             .into_iter()
             .map(|(id, held)| {
                 if let Ok(mut mailbox) = held.mailbox.try_lock() {
-                    let due = held.seen.lock().map(|seen| seen.at_ms.is_none_or(|at| now.saturating_sub(at) >= mailbox.refresh_ms())).unwrap_or(false);
+                    let due = held
+                        .seen
+                        .lock()
+                        .map(|seen| {
+                            seen.at_ms
+                                .is_none_or(|at| now.saturating_sub(at) >= mailbox.refresh_ms())
+                        })
+                        .unwrap_or(false);
                     if due {
                         let listed = mailbox.list(now);
                         if let Ok(mut seen) = held.seen.lock() {
@@ -430,8 +526,21 @@ impl Inboxes {
                         }
                     }
                 }
-                let (messages, error) = held.seen.lock().map(|seen| (seen.listed.clone(), seen.error.clone())).unwrap_or_default();
-                InboxView { id, address: held.address.clone(), via: held.via, service: held.service.to_string(), session: held.session.clone(), made_ms: held.made_ms, messages, error }
+                let (messages, error) = held
+                    .seen
+                    .lock()
+                    .map(|seen| (seen.listed.clone(), seen.error.clone()))
+                    .unwrap_or_default();
+                InboxView {
+                    id,
+                    address: held.address.clone(),
+                    via: held.via,
+                    service: held.service.to_string(),
+                    session: held.session.clone(),
+                    made_ms: held.made_ms,
+                    messages,
+                    error,
+                }
             })
             .collect();
         views.sort_by(|a, b| b.made_ms.cmp(&a.made_ms).then_with(|| a.id.cmp(&b.id)));
@@ -440,16 +549,36 @@ impl Inboxes {
 
     /// Message `message` of inbox `id`, opened for the owner as plain text.
     pub(crate) fn open_for_owner(&self, id: &str, message: &str) -> Result<Opened, String> {
-        let held = self.held()?.get(id).cloned().ok_or("That inbox is gone: its session ended or the agent removed it")?;
-        let mut mailbox = held.mailbox.lock().map_err(|_| "The inbox is unavailable".to_string())?;
-        let found = mailbox.open(message, self.clock.now_ms() + DELETE_BUDGET_MS)?.ok_or("That message is no longer in the inbox")?;
+        let held = self
+            .held()?
+            .get(id)
+            .cloned()
+            .ok_or("That inbox is gone: its session ended or the agent removed it")?;
+        let mut mailbox = held
+            .mailbox
+            .lock()
+            .map_err(|_| "The inbox is unavailable".to_string())?;
+        let found = mailbox
+            .open(message, self.clock.now_ms() + DELETE_BUDGET_MS)?
+            .ok_or("That message is no longer in the inbox")?;
         let read = Received::of(&found);
-        Ok(Opened { from: read.from, subject: read.subject, text: read.text })
+        Ok(Opened {
+            from: read.from,
+            subject: read.subject,
+            text: read.text,
+        })
     }
 
     #[cfg(test)]
     pub(crate) fn ids_of(&self, session: &str) -> Vec<String> {
-        let mut ids: Vec<String> = self.held.lock().unwrap().iter().filter(|(_, h)| h.session == session).map(|(id, _)| id.clone()).collect();
+        let mut ids: Vec<String> = self
+            .held
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, h)| h.session == session)
+            .map(|(id, _)| id.clone())
+            .collect();
         ids.sort();
         ids
     }
@@ -457,7 +586,10 @@ impl Inboxes {
 
 /// The time now in ms since 1970, for ordering inboxes.
 fn wall_ms() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(0)
 }
 
 /// The tool family's state in the app: the inboxes, made by the real backends.
@@ -488,7 +620,9 @@ impl AgentEmail {
             let http: Arc<dyn http::Http> = Arc::new(http::UreqHttp);
             let clock = Arc::clone(&made_with);
             Ok(match backend {
-                Backend::MailTm => Box::new(internet::Internet::open(http, clock, Arc::clone(&limit))?),
+                Backend::MailTm => {
+                    Box::new(internet::Internet::open(http, clock, Arc::clone(&limit))?)
+                }
                 Backend::Local => Box::new(local::Local::open(http, clock, &local_server)?),
                 Backend::Server(settings) => Box::new(server::ServerInbox::open(settings)?),
                 Backend::Resend(api) => Box::new(resend::ResendInbox::open(api)?),
@@ -509,7 +643,10 @@ impl AgentEmail {
     pub fn end_all(&self) {
         let (_, failed) = self.inboxes.end_all();
         if !failed.is_empty() {
-            crate::app_log::line("agent_email.exit_cleanup_failed", &format!("{} inbox(es) could not be removed at exit", failed.len()));
+            crate::app_log::line(
+                "agent_email.exit_cleanup_failed",
+                &format!("{} inbox(es) could not be removed at exit", failed.len()),
+            );
         }
         // The mail server this app started goes with it; one the owner already ran is left alone.
         self.server.stop();
@@ -530,14 +667,21 @@ impl Default for AgentEmail {
 /// `email.new`: makes an inbox for the session and returns its id and address, never a password or token. `internet` is made on
 /// the service the owner chose in Settings.
 #[tauri::command]
-pub async fn agent_email_new(app: AppHandle, state: State<'_, AgentEmail>, session_id: String, via: String) -> Result<serde_json::Value, String> {
+pub async fn agent_email_new(
+    app: AppHandle,
+    state: State<'_, AgentEmail>,
+    session_id: String,
+    via: String,
+) -> Result<serde_json::Value, String> {
     let via = Via::parse(&via)?;
     let backend = match via {
         Via::Local => Backend::Local,
         Via::Internet => provider::chosen_backend(&app, &state)?,
     };
     let inboxes = Arc::clone(&state.inboxes);
-    let made = tauri::async_runtime::spawn_blocking(move || inboxes.create(&session_id, backend)).await.map_err(|e| e.to_string())??;
+    let made = tauri::async_runtime::spawn_blocking(move || inboxes.create(&session_id, backend))
+        .await
+        .map_err(|e| e.to_string())??;
     serde_json::to_value(made).map_err(|e| e.to_string())
 }
 
@@ -553,9 +697,10 @@ pub async fn agent_email_wait(
 ) -> Result<serde_json::Value, String> {
     let inboxes = Arc::clone(&state.inboxes);
     let filter = Filter::new(from, subject);
-    let received = tauri::async_runtime::spawn_blocking(move || inboxes.wait(&session_id, &id, &filter, wait))
-        .await
-        .map_err(|e| e.to_string())??;
+    let received =
+        tauri::async_runtime::spawn_blocking(move || inboxes.wait(&session_id, &id, &filter, wait))
+            .await
+            .map_err(|e| e.to_string())??;
     Ok(match received {
         Some(message) => serde_json::json!({ "found": true, "message": message }),
         None => serde_json::json!({ "found": false }),
@@ -564,30 +709,49 @@ pub async fn agent_email_wait(
 
 /// `email.delete`: removes the session's inbox.
 #[tauri::command]
-pub async fn agent_email_delete(state: State<'_, AgentEmail>, session_id: String, id: String) -> Result<(), String> {
+pub async fn agent_email_delete(
+    state: State<'_, AgentEmail>,
+    session_id: String,
+    id: String,
+) -> Result<(), String> {
     let inboxes = Arc::clone(&state.inboxes);
-    tauri::async_runtime::spawn_blocking(move || inboxes.delete(&session_id, &id)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || inboxes.delete(&session_id, &id))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// The end of a session (removed or archived): removes every inbox it made. Returns how many were removed.
 #[tauri::command]
-pub async fn agent_email_end(state: State<'_, AgentEmail>, session_id: String) -> Result<usize, String> {
+pub async fn agent_email_end(
+    state: State<'_, AgentEmail>,
+    session_id: String,
+) -> Result<usize, String> {
     let inboxes = Arc::clone(&state.inboxes);
-    tauri::async_runtime::spawn_blocking(move || inboxes.end_session(&session_id).0).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || inboxes.end_session(&session_id).0)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// The owner's Inbox: every agent inbox with its messages (sender, subject, time). Not an agent tool.
 #[tauri::command]
 pub async fn agent_email_inboxes(state: State<'_, AgentEmail>) -> Result<Vec<InboxView>, String> {
     let inboxes = Arc::clone(&state.inboxes);
-    tauri::async_runtime::spawn_blocking(move || inboxes.overview()).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || inboxes.overview())
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// The owner's Inbox: one message of an agent inbox, as plain text. Not an agent tool.
 #[tauri::command]
-pub async fn agent_email_open(state: State<'_, AgentEmail>, id: String, message: String) -> Result<Opened, String> {
+pub async fn agent_email_open(
+    state: State<'_, AgentEmail>,
+    id: String,
+    message: String,
+) -> Result<Opened, String> {
     let inboxes = Arc::clone(&state.inboxes);
-    tauri::async_runtime::spawn_blocking(move || inboxes.open_for_owner(&id, &message)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || inboxes.open_for_owner(&id, &message))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]

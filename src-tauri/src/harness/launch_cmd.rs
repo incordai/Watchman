@@ -179,12 +179,11 @@ mod agy_resolution_tests {
             None,
         )
         .unwrap();
-        assert!(
-            cmd.get_program()
-                .to_string_lossy()
-                .to_lowercase()
-                .ends_with("insbx.exe")
-        );
+        assert!(cmd
+            .get_program()
+            .to_string_lossy()
+            .to_lowercase()
+            .ends_with("insbx.exe"));
         let args: Vec<String> = cmd
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
@@ -220,11 +219,9 @@ mod agy_resolution_tests {
             env_of(&cmd, "INCODE_HOST_INBROWSE"),
             Some(Some("C:/W/web-reader.exe".into()))
         );
-        assert!(
-            env_of(&cmd, "INBROWSE_OCR_URL")
-                .flatten()
-                .is_some_and(|u| u.starts_with("http://"))
-        );
+        assert!(env_of(&cmd, "INBROWSE_OCR_URL")
+            .flatten()
+            .is_some_and(|u| u.starts_with("http://")));
         assert_eq!(
             env_of(&cmd, "INCODE_SANDBOX_ENGINE"),
             Some(Some("insbx".into()))

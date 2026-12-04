@@ -74,7 +74,9 @@ fn an_old_database_gets_the_tables_and_keeps_its_rows() {
     assert!(table_exists(&conn, "session_events"));
     assert!(table_exists(&conn, "session_event_capture"));
     let version: i64 = conn
-        .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| row.get(0))
+        .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
+            row.get(0)
+        })
         .unwrap();
     assert!(version >= 20);
 
@@ -82,7 +84,11 @@ fn an_old_database_gets_the_tables_and_keeps_its_rows() {
     crate::session_store::migrate(&conn).unwrap();
     assert_eq!(count(&conn, "session_events", S1), 1);
     let rows: i64 = conn
-        .query_row("SELECT COUNT(*) FROM sessions WHERE id = 'old'", [], |row| row.get(0))
+        .query_row(
+            "SELECT COUNT(*) FROM sessions WHERE id = 'old'",
+            [],
+            |row| row.get(0),
+        )
         .unwrap();
     assert_eq!(rows, 1);
 }
@@ -94,8 +100,14 @@ fn an_old_database_gets_the_tables_and_keeps_its_rows() {
 fn an_event_id_is_stored_once() {
     let store = store();
     let conn = store.lock_conn().unwrap();
-    assert_eq!(append(&conn, &[new_event(S1, Some("u1"), "{\"n\":1}")]).unwrap(), 1);
-    assert_eq!(append(&conn, &[new_event(S1, Some("u1"), "{\"n\":1}")]).unwrap(), 0);
+    assert_eq!(
+        append(&conn, &[new_event(S1, Some("u1"), "{\"n\":1}")]).unwrap(),
+        1
+    );
+    assert_eq!(
+        append(&conn, &[new_event(S1, Some("u1"), "{\"n\":1}")]).unwrap(),
+        0
+    );
     let batch = [
         new_event(S1, Some("u1"), "{\"n\":1}"),
         new_event(S1, Some("u2"), "{\"n\":2}"),
@@ -133,7 +145,14 @@ fn seq_counts_up_per_session_in_write_order() {
         ],
     )
     .unwrap();
-    append(&conn, &[new_event(S2, Some("b"), "{}"), new_event(S1, Some("c"), "{}")]).unwrap();
+    append(
+        &conn,
+        &[
+            new_event(S2, Some("b"), "{}"),
+            new_event(S1, Some("c"), "{}"),
+        ],
+    )
+    .unwrap();
     let uids = |session: &str| -> Vec<(i64, Option<String>)> {
         read_after(&conn, session, 0, 10)
             .unwrap()
@@ -145,7 +164,11 @@ fn seq_counts_up_per_session_in_write_order() {
     let one = uids(S1);
     assert_eq!(
         one,
-        vec![(1, Some("a".into())), (2, Some("b".into())), (3, Some("c".into()))]
+        vec![
+            (1, Some("a".into())),
+            (2, Some("b".into())),
+            (3, Some("c".into()))
+        ]
     );
     assert_eq!(uids(S2), vec![(1, Some("a".into())), (2, Some("b".into()))]);
 }
@@ -167,10 +190,16 @@ fn reading_after_a_seq_pages_in_order() {
     assert!(first.has_more);
     assert_eq!(first.next_after_seq, 3);
     let second = read_after(&conn, S1, first.next_after_seq, 3).unwrap();
-    assert_eq!(second.events.iter().map(|e| e.seq).collect::<Vec<_>>(), vec![4, 5, 6]);
+    assert_eq!(
+        second.events.iter().map(|e| e.seq).collect::<Vec<_>>(),
+        vec![4, 5, 6]
+    );
     assert!(second.has_more);
     let last = read_after(&conn, S1, second.next_after_seq, 3).unwrap();
-    assert_eq!(last.events.iter().map(|e| e.seq).collect::<Vec<_>>(), vec![7]);
+    assert_eq!(
+        last.events.iter().map(|e| e.seq).collect::<Vec<_>>(),
+        vec![7]
+    );
     assert!(!last.has_more);
     let none = read_after(&conn, S1, 7, 3).unwrap();
     assert!(none.events.is_empty() && !none.has_more);
@@ -185,7 +214,11 @@ fn reading_after_a_seq_pages_in_order() {
     ];
     append(&conn, &heavy).unwrap();
     let page = read_after(&conn, S2, 0, 500).unwrap();
-    assert_eq!(page.events.len(), 1, "the second would take the page past its byte limit");
+    assert_eq!(
+        page.events.len(),
+        1,
+        "the second would take the page past its byte limit"
+    );
     assert!(page.has_more);
     assert_eq!(page.events[0].payload.len(), big.len());
     let rest = read_after(&conn, S2, page.next_after_seq, 500).unwrap();
@@ -206,7 +239,14 @@ fn deleting_a_session_deletes_its_events() {
             [id],
         )
         .unwrap();
-        append(&conn, &[new_event(id, Some("a"), "{}"), new_event(id, Some("b"), "{}")]).unwrap();
+        append(
+            &conn,
+            &[
+                new_event(id, Some("a"), "{}"),
+                new_event(id, Some("b"), "{}"),
+            ],
+        )
+        .unwrap();
         set_captured_seq(&conn, id, CLAUDE_FIRST, 2).unwrap();
     }
 
@@ -309,9 +349,27 @@ fn a_model_switch_logs_only_the_owners_words_as_user_prompts() {
     let mut writer = Writer::new();
     register(&mut writer, S1, 1, Some(CLAUDE_FIRST));
 
-    feed_sent(&mut writer, S1, &prompt_line("first, add a login page"), vec![part("owner", None)], 10);
-    feed_sent(&mut writer, S1, &prompt_line("write a hand-off note"), vec![part("automated:handoff", None)], 20);
-    feed_sent(&mut writer, S1, &prompt_line("/compact keep the plan"), vec![part("automated:compaction", None)], 30);
+    feed_sent(
+        &mut writer,
+        S1,
+        &prompt_line("first, add a login page"),
+        vec![part("owner", None)],
+        10,
+    );
+    feed_sent(
+        &mut writer,
+        S1,
+        &prompt_line("write a hand-off note"),
+        vec![part("automated:handoff", None)],
+        20,
+    );
+    feed_sent(
+        &mut writer,
+        S1,
+        &prompt_line("/compact keep the plan"),
+        vec![part("automated:compaction", None)],
+        30,
+    );
     let summary = claude_line(json!({
         "type": "user", "uuid": "sum1", "session_id": CLAUDE_FIRST, "isCompactSummary": true,
         "message": { "role": "user", "content": [{ "type": "text", "text": "Summary of the work so far" }] }
@@ -332,12 +390,27 @@ fn a_model_switch_logs_only_the_owners_words_as_user_prompts() {
         ],
         50,
     );
-    feed_sent(&mut writer, S1, &prompt_line("continue"), vec![part("automated:auto_continue", None)], 60);
-    feed_sent(&mut writer, S1, &prompt_line("a write whose sender did not say"), Vec::new(), 70);
+    feed_sent(
+        &mut writer,
+        S1,
+        &prompt_line("continue"),
+        vec![part("automated:auto_continue", None)],
+        60,
+    );
+    feed_sent(
+        &mut writer,
+        S1,
+        &prompt_line("a write whose sender did not say"),
+        Vec::new(),
+        70,
+    );
     writer.flush(&conn).unwrap();
 
     let events = read_after(&conn, S1, 0, 100).unwrap().events;
-    let rows: Vec<(&str, Option<&str>)> = events.iter().map(|e| (e.kind.as_str(), e.origin.as_deref())).collect();
+    let rows: Vec<(&str, Option<&str>)> = events
+        .iter()
+        .map(|e| (e.kind.as_str(), e.origin.as_deref()))
+        .collect();
     assert_eq!(
         rows,
         vec![
@@ -360,11 +433,21 @@ fn a_model_switch_logs_only_the_owners_words_as_user_prompts() {
             payload["text"]
                 .as_str()
                 .map(str::to_string)
-                .unwrap_or_else(|| payload["message"]["content"][0]["text"].as_str().unwrap().to_string())
+                .unwrap_or_else(|| {
+                    payload["message"]["content"][0]["text"]
+                        .as_str()
+                        .unwrap()
+                        .to_string()
+                })
         })
         .collect();
-    assert_eq!(owner_texts, vec!["first, add a login page".to_string(), words.to_string()]);
-    assert!(events.iter().all(|e| !e.payload.contains("incord_memory") || e.kind == "automated_prompt"));
+    assert_eq!(
+        owner_texts,
+        vec!["first, add a login page".to_string(), words.to_string()]
+    );
+    assert!(events
+        .iter()
+        .all(|e| !e.payload.contains("incord_memory") || e.kind == "automated_prompt"));
 }
 
 fn register(writer: &mut Writer, session: &str, token: u64, provider: Option<&str>) {
@@ -392,7 +475,8 @@ fn a_run_is_written_whole_with_times_ids_and_order() {
         "type": "user", "session_id": "", "parent_tool_use_id": null,
         "message": { "role": "user", "content": [{ "type": "text", "text": "list and write" }] }
     }));
-    let init = claude_line(json!({ "type": "system", "subtype": "init", "session_id": CLAUDE_SECOND }));
+    let init =
+        claude_line(json!({ "type": "system", "subtype": "init", "session_id": CLAUDE_SECOND }));
     let write = claude_line(json!({
         "type": "assistant", "uuid": "w1", "session_id": CLAUDE_SECOND,
         "message": { "id": "msg_w", "model": "claude-test-model",
@@ -402,7 +486,13 @@ fn a_run_is_written_whole_with_times_ids_and_order() {
     }));
     let big_result = result("r1", "toolu_w", &"r".repeat(177_184), None, CLAUDE_SECOND);
     let inner = call("i1", "toolu_inner", Some("toolu_agent"), "sub-agent-own-id");
-    let inner_result = result("i2", "toolu_inner", "ok", Some("toolu_agent"), "sub-agent-own-id");
+    let inner_result = result(
+        "i2",
+        "toolu_inner",
+        "ok",
+        Some("toolu_agent"),
+        "sub-agent-own-id",
+    );
     let compact = claude_line(json!({
         "type": "system", "subtype": "compact_boundary", "uuid": "c1", "session_id": CLAUDE_SECOND,
         "compact_metadata": { "trigger": "auto", "pre_tokens": 167_000, "post_tokens": 12_400 }
@@ -417,27 +507,53 @@ fn a_run_is_written_whole_with_times_ids_and_order() {
     }));
 
     feed_sent(&mut writer, S1, &prompt, vec![part("owner", None)], 5_000);
-    for (n, raw) in [&init, &noise, &write, &noise, &big_result, &inner, &inner_result, &compact, &end]
-        .into_iter()
-        .enumerate()
+    for (n, raw) in [
+        &init,
+        &noise,
+        &write,
+        &noise,
+        &big_result,
+        &inner,
+        &inner_result,
+        &compact,
+        &end,
+    ]
+    .into_iter()
+    .enumerate()
     {
         feed(&mut writer, S1, Direction::In, raw, 5_001 + n as i64);
     }
-    assert_eq!(writer.flush(&conn).unwrap(), 8, "the two partial deltas are not logged");
+    assert_eq!(
+        writer.flush(&conn).unwrap(),
+        8,
+        "the two partial deltas are not logged"
+    );
 
     let page = read_after(&conn, S1, 0, 100).unwrap();
     let kinds: Vec<&str> = page.events.iter().map(|e| e.kind.as_str()).collect();
     assert_eq!(
         kinds,
         vec![
-            "user_prompt", "system", "tool_call", "tool_result", "tool_call", "tool_result",
-            "compaction", "usage"
+            "user_prompt",
+            "system",
+            "tool_call",
+            "tool_result",
+            "tool_call",
+            "tool_result",
+            "compaction",
+            "usage"
         ]
     );
     let seqs: Vec<i64> = page.events.iter().map(|e| e.seq).collect();
     assert_eq!(seqs, (1..=8).collect::<Vec<i64>>());
-    assert!(page.events.iter().all(|e| e.at_ms >= 5_000 && !e.at_source.is_empty()));
-    assert!(page.events.iter().all(|e| !e.provider_session_id.is_empty()));
+    assert!(page
+        .events
+        .iter()
+        .all(|e| e.at_ms >= 5_000 && !e.at_source.is_empty()));
+    assert!(page
+        .events
+        .iter()
+        .all(|e| !e.provider_session_id.is_empty()));
 
     // What Watchman sent is attributed to the agent session known then; the init names the new one.
     assert_eq!(page.events[0].direction, "out");
@@ -454,8 +570,14 @@ fn a_run_is_written_whole_with_times_ids_and_order() {
     assert_eq!(page.events[3].tool_use_id.as_deref(), Some("toolu_w"));
 
     // A sub-agent's lines keep the parent and stay under the conversation's own session id.
-    assert_eq!(page.events[4].parent_tool_use_id.as_deref(), Some("toolu_agent"));
-    assert_eq!(page.events[5].parent_tool_use_id.as_deref(), Some("toolu_agent"));
+    assert_eq!(
+        page.events[4].parent_tool_use_id.as_deref(),
+        Some("toolu_agent")
+    );
+    assert_eq!(
+        page.events[5].parent_tool_use_id.as_deref(),
+        Some("toolu_agent")
+    );
     assert_eq!(page.events[4].provider_session_id, CLAUDE_SECOND);
 
     let stored: Value = serde_json::from_str(&page.events[6].payload).unwrap();
@@ -488,28 +610,76 @@ fn every_tool_call_in_a_stream_is_logged() {
     let mut calls = 0;
     for n in 0..13 {
         let id = format!("toolu_main_{n}");
-        feed(&mut writer, S1, Direction::In, &call(&format!("m{n}"), &id, None, CLAUDE_FIRST), 10 + n);
-        feed(&mut writer, S1, Direction::In, &result(&format!("mr{n}"), &id, "done", None, CLAUDE_FIRST), 10 + n);
+        feed(
+            &mut writer,
+            S1,
+            Direction::In,
+            &call(&format!("m{n}"), &id, None, CLAUDE_FIRST),
+            10 + n,
+        );
+        feed(
+            &mut writer,
+            S1,
+            Direction::In,
+            &result(&format!("mr{n}"), &id, "done", None, CLAUDE_FIRST),
+            10 + n,
+        );
         calls += 1;
     }
-    feed(&mut writer, S1, Direction::In, "warning printed outside the stream", 30);
+    feed(
+        &mut writer,
+        S1,
+        Direction::In,
+        "warning printed outside the stream",
+        30,
+    );
     for n in 0..38 {
         let id = format!("toolu_sub_{n}");
         // The parent is a background agent started in an earlier turn.
-        let parent = if n % 2 == 0 { "toolu_agent_old" } else { "toolu_agent_new" };
-        feed(&mut writer, S1, Direction::In, &call(&format!("s{n}"), &id, Some(parent), "sub-id"), 40 + n);
-        feed(&mut writer, S1, Direction::In, &result(&format!("sr{n}"), &id, "ok", Some(parent), "sub-id"), 40 + n);
+        let parent = if n % 2 == 0 {
+            "toolu_agent_old"
+        } else {
+            "toolu_agent_new"
+        };
+        feed(
+            &mut writer,
+            S1,
+            Direction::In,
+            &call(&format!("s{n}"), &id, Some(parent), "sub-id"),
+            40 + n,
+        );
+        feed(
+            &mut writer,
+            S1,
+            Direction::In,
+            &result(&format!("sr{n}"), &id, "ok", Some(parent), "sub-id"),
+            40 + n,
+        );
         calls += 1;
     }
     assert_eq!(calls, 51);
     writer.flush(&conn).unwrap();
 
     let page = read_after(&conn, S1, 0, 500).unwrap();
-    let call_rows: Vec<&StoredEvent> = page.events.iter().filter(|e| e.kind == "tool_call").collect();
+    let call_rows: Vec<&StoredEvent> = page
+        .events
+        .iter()
+        .filter(|e| e.kind == "tool_call")
+        .collect();
     assert_eq!(call_rows.len(), 51);
-    let results = page.events.iter().filter(|e| e.kind == "tool_result").count();
+    let results = page
+        .events
+        .iter()
+        .filter(|e| e.kind == "tool_result")
+        .count();
     assert_eq!(results, 51);
-    assert_eq!(call_rows.iter().filter(|e| e.parent_tool_use_id.is_some()).count(), 38);
+    assert_eq!(
+        call_rows
+            .iter()
+            .filter(|e| e.parent_tool_use_id.is_some())
+            .count(),
+        38
+    );
     assert!(page.events.iter().any(|e| e.kind == "other"));
 }
 
@@ -527,11 +697,23 @@ fn only_registered_sessions_are_logged_and_a_stale_end_does_not_unregister() {
 
     register(&mut writer, S1, 1, None);
     register(&mut writer, S1, 2, None);
-    writer.handle(Msg::Forget { session_id: S1.to_string(), token: 1 });
+    writer.handle(Msg::Forget {
+        session_id: S1.to_string(),
+        token: 1,
+    });
     feed(&mut writer, S1, Direction::In, &raw, 2);
     assert_eq!(writer.pending.len(), 1);
-    writer.handle(Msg::Forget { session_id: S1.to_string(), token: 2 });
-    feed(&mut writer, S1, Direction::In, &call("u2", "toolu_2", None, CLAUDE_FIRST), 3);
+    writer.handle(Msg::Forget {
+        session_id: S1.to_string(),
+        token: 2,
+    });
+    feed(
+        &mut writer,
+        S1,
+        Direction::In,
+        &call("u2", "toolu_2", None, CLAUDE_FIRST),
+        3,
+    );
     assert_eq!(writer.pending.len(), 1);
     writer.flush(&conn).unwrap();
     assert_eq!(count(&conn, "session_events", S2), 0);
@@ -546,17 +728,25 @@ fn a_failed_write_keeps_the_events_and_flush_is_answered() {
     let conn = store.lock_conn().unwrap();
     let mut writer = Writer::new();
     register(&mut writer, S1, 1, Some(CLAUDE_FIRST));
-    feed(&mut writer, S1, Direction::In, &call("u1", "toolu_1", None, CLAUDE_FIRST), 1);
+    feed(
+        &mut writer,
+        S1,
+        Direction::In,
+        &call("u1", "toolu_1", None, CLAUDE_FIRST),
+        1,
+    );
     let (ack, acked) = mpsc::channel();
     writer.handle(Msg::Flush(ack));
     assert!(writer.flush_requested());
 
-    conn.execute_batch("ALTER TABLE session_events RENAME TO session_events_away;").unwrap();
+    conn.execute_batch("ALTER TABLE session_events RENAME TO session_events_away;")
+        .unwrap();
     assert!(writer.flush(&conn).is_err());
     assert!(acked.try_recv().is_ok());
     assert_eq!(writer.pending.len(), 1);
 
-    conn.execute_batch("ALTER TABLE session_events_away RENAME TO session_events;").unwrap();
+    conn.execute_batch("ALTER TABLE session_events_away RENAME TO session_events;")
+        .unwrap();
     assert_eq!(writer.flush(&conn).unwrap(), 1);
     assert!(writer.pending.is_empty());
     assert_eq!(count(&conn, "session_events", S1), 1);

@@ -38,8 +38,8 @@ use serde_json::Value;
 
 use crate::session_events::{kind, Direction, EventDraft, PromptPart, Usage};
 use crate::session_events_common::{
-    field, fill_text, gather_text, join_text, number, other_line, other_session, parse, received, sent_draft,
-    sent_prompts, some_text, text, time_ms, tool_summary, usage_of, LineState,
+    field, fill_text, gather_text, join_text, number, other_line, other_session, parse, received,
+    sent_draft, sent_prompts, some_text, text, time_ms, tool_summary, usage_of, LineState,
 };
 
 pub(crate) fn classify(
@@ -51,7 +51,9 @@ pub(crate) fn classify(
 ) -> Vec<EventDraft> {
     match direction {
         Direction::Out => classify_sent(raw, received_ms, marks),
-        _ => classify_received(raw, received_ms, state).into_iter().collect(),
+        _ => classify_received(raw, received_ms, state)
+            .into_iter()
+            .collect(),
     }
 }
 
@@ -83,7 +85,12 @@ fn response(rec: &Value, raw: &str, received_ms: i64) -> EventDraft {
         .get("turns")
         .and_then(Value::as_array)
         .is_some_and(|turns| !turns.is_empty());
-    let mut draft = received(if resent { kind::REPLAY } else { kind::SYSTEM }, raw, received_ms, None);
+    let mut draft = received(
+        if resent { kind::REPLAY } else { kind::SYSTEM },
+        raw,
+        received_ms,
+        None,
+    );
     draft.provider_session_id = text(thread, "id").map(str::to_string);
     draft
 }
@@ -97,7 +104,13 @@ fn server_request(rec: &Value, raw: &str, received_ms: i64) -> EventDraft {
     draft
 }
 
-fn notification(method: &str, rec: &Value, raw: &str, received_ms: i64, state: &mut LineState) -> EventDraft {
+fn notification(
+    method: &str,
+    rec: &Value,
+    raw: &str,
+    received_ms: i64,
+    state: &mut LineState,
+) -> EventDraft {
     let params = field(rec, "params");
     let item = field(params, "item");
     let turn = field(params, "turn");
@@ -113,7 +126,10 @@ fn notification(method: &str, rec: &Value, raw: &str, received_ms: i64, state: &
             let completed = method == "item/completed";
             let (row_kind, tool) = item_kind(completed, item);
             if let Some(id) = text(item, "id") {
-                event_uid = Some(format!("item:{id}:{}", if completed { "completed" } else { "started" }));
+                event_uid = Some(format!(
+                    "item:{id}:{}",
+                    if completed { "completed" } else { "started" }
+                ));
                 message_id = Some(id.to_string());
             }
             tool_use_id = tool;
@@ -152,7 +168,9 @@ fn notification(method: &str, rec: &Value, raw: &str, received_ms: i64, state: &
         }
         "error" => kind::ERROR,
         "thread/compacted" => kind::COMPACTION,
-        _ if method.starts_with("item/") && (method.ends_with("/delta") || method.ends_with("Delta")) => {
+        _ if method.starts_with("item/")
+            && (method.ends_with("/delta") || method.ends_with("Delta")) =>
+        {
             if method.contains("agentMessage") || method.contains("/plan/") {
                 kind::ASSISTANT_DELTA
             } else if method.contains("reasoning") {
@@ -187,12 +205,20 @@ fn notification(method: &str, rec: &Value, raw: &str, received_ms: i64, state: &
 
 /// The plain text of a notification: a delta's text, a finished reply, reasoning or tool output,
 /// a tool call as its name and input, an error's message.
-fn event_text(method: &str, params: &Value, item: &Value, turn: &Value, row_kind: &str) -> Option<String> {
+fn event_text(
+    method: &str,
+    params: &Value,
+    item: &Value,
+    turn: &Value,
+    row_kind: &str,
+) -> Option<String> {
     match row_kind {
         kind::ASSISTANT_DELTA | kind::REASONING_DELTA | kind::TOOL_RESULT_DELTA => {
             params.get("delta").and_then(gather_text)
         }
-        kind::ASSISTANT_TEXT => some_text(text(item, "text")).or_else(|| some_text(text(item, "review"))),
+        kind::ASSISTANT_TEXT => {
+            some_text(text(item, "text")).or_else(|| some_text(text(item, "review")))
+        }
         kind::REASONING => join_text(
             [field(item, "summary"), field(item, "content")]
                 .into_iter()
@@ -203,7 +229,11 @@ fn event_text(method: &str, params: &Value, item: &Value, turn: &Value, row_kind
             Some(match text(item, "type").unwrap_or("") {
                 "commandExecution" => tool_summary("shell", field(item, "command")),
                 "mcpToolCall" => tool_summary(
-                    &format!("{}:{}", text(item, "server").unwrap_or(""), text(item, "tool").unwrap_or("")),
+                    &format!(
+                        "{}:{}",
+                        text(item, "server").unwrap_or(""),
+                        text(item, "tool").unwrap_or("")
+                    ),
                     field(item, "arguments"),
                 ),
                 "webSearch" => tool_summary("web_search", field(item, "query")),
@@ -229,16 +259,33 @@ fn item_kind(completed: bool, item: &Value) -> (&'static str, Option<String>) {
     match item_type {
         // What Watchman sent, echoed back: the prompt was logged when it was sent.
         "userMessage" => (kind::REPLAY, None),
-        "agentMessage" | "plan" | "exitedReviewMode" => {
-            (if completed { kind::ASSISTANT_TEXT } else { kind::SYSTEM }, None)
-        }
-        "reasoning" => (if completed { kind::REASONING } else { kind::SYSTEM }, None),
+        "agentMessage" | "plan" | "exitedReviewMode" => (
+            if completed {
+                kind::ASSISTANT_TEXT
+            } else {
+                kind::SYSTEM
+            },
+            None,
+        ),
+        "reasoning" => (
+            if completed {
+                kind::REASONING
+            } else {
+                kind::SYSTEM
+            },
+            None,
+        ),
         "enteredReviewMode" => (kind::SYSTEM, None),
         "contextCompaction" => (kind::COMPACTION, None),
         "collabAgentToolCall" | "subAgentActivity" => (kind::SUBAGENT, id),
-        other if other.ends_with("ToolCall") || TOOL_ITEMS.contains(&other) => {
-            (if completed { kind::TOOL_RESULT } else { kind::TOOL_CALL }, id)
-        }
+        other if other.ends_with("ToolCall") || TOOL_ITEMS.contains(&other) => (
+            if completed {
+                kind::TOOL_RESULT
+            } else {
+                kind::TOOL_CALL
+            },
+            id,
+        ),
         _ => (kind::OTHER, None),
     }
 }

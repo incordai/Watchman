@@ -185,10 +185,7 @@ fn tls_config() -> Result<Arc<rustls::ClientConfig>, String> {
         .clone()
 }
 
-fn connect_ws(
-    ws_url: &str,
-    bearer: &str,
-) -> Result<tungstenite::WebSocket<TunnelStream>, String> {
+fn connect_ws(ws_url: &str, bearer: &str) -> Result<tungstenite::WebSocket<TunnelStream>, String> {
     let parsed = url::Url::parse(ws_url).map_err(|e| format!("Invalid tunnel URL: {e}"))?;
     let host = parsed
         .host_str()
@@ -246,7 +243,9 @@ fn connect_ws(
             } else if code == 404 {
                 Err("This Incord server does not have Project Sites enabled yet.".into())
             } else {
-                Err(format!("Incord cloud refused the site tunnel (HTTP {code})."))
+                Err(format!(
+                    "Incord cloud refused the site tunnel (HTTP {code})."
+                ))
             }
         }
         Err(e) => Err(format!("Could not open site tunnel: {e}")),
@@ -859,7 +858,10 @@ mod tests {
             );
         });
 
-        ready_rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        ready_rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
         assert!(status.lock().unwrap().connected);
         assert_eq!(status.lock().unwrap().url, "https://demo.sites.incord.ai");
 

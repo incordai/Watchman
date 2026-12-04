@@ -87,8 +87,8 @@ describe("openInBrowserTab", () => {
     expect(Number(seconds) * 1000).toBe(OPEN_TAB_KNOWN_MS);
   });
 
-  it("is told the tab by App.tsx, whichever way the opening went", () => {
-    const app = readFileSync(new URL("../../../app/App.tsx", import.meta.url), "utf8");
+  it("is told the tab by useWorkspaceBrowserAndCapture.ts, whichever way the opening went", () => {
+    const app = readFileSync(new URL("../../../app/workspace/useWorkspaceBrowserAndCapture.ts", import.meta.url), "utf8");
     expect(app).toContain("noteOpenedBrowserTab(request, shown.id)");
     expect(app).toContain("noteOpenedBrowserTab(request, file.id)");
     // With the asker's folder, which places the tab (boardLook.ts boardPlacement).
@@ -101,12 +101,12 @@ describe("openInBrowserTab", () => {
   // "I click the icon and nothing happens": the log says whether the click got
   // to the handler (icon_clicked) and what it did (tab_new) or why it failed.
   it("logs the title-bar icon's click, the tab it made and a failure", () => {
-    const app = readFileSync(new URL("../../../app/App.tsx", import.meta.url), "utf8");
+    const app = readFileSync(new URL("../../../app/workspace/useWorkspaceBrowserAndCapture.ts", import.meta.url), "utf8");
     expect(app).toContain('appLog("browser.icon_clicked")');
     expect(app).toContain('appLog("browser.tab_new"');
     expect(app).toContain('appLog("browser.tab_failed"');
     // Pressed again while a tab is still waiting for an address: that tab, not another.
-    expect(app).toContain("findWaitingBrowserTab(tabsRef.current, activeTabIdRef.current)");
+    expect(app).toContain("findWaitingBrowserTab(core.tabsRef.current, core.activeTabIdRef.current)");
     expect(app).toContain("focusBrowserAddress(waiting.fileId)");
   });
 

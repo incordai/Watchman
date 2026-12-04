@@ -51,14 +51,20 @@ pub(crate) fn html_to_text(html: &str) -> String {
             continue;
         }
         // A tag starts with a letter, `/` or `!`; a `<` with no end, or one followed by anything else, is text.
-        let tag_start = bytes.get(i + 1).is_some_and(|next| next.is_ascii_alphabetic() || matches!(next, b'/' | b'!'));
+        let tag_start = bytes
+            .get(i + 1)
+            .is_some_and(|next| next.is_ascii_alphabetic() || matches!(next, b'/' | b'!'));
         let Some(end) = html[i..].find('>').map(|at| i + at).filter(|_| tag_start) else {
             out.push('<');
             i += 1;
             continue;
         };
         let tag = &lower[i + 1..end];
-        let name: String = tag.trim_start_matches('/').chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+        let name: String = tag
+            .trim_start_matches('/')
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric())
+            .collect();
         let closing = tag.starts_with('/');
         if !closing && matches!(name.as_str(), "script" | "style" | "head" | "title") {
             let close = format!("</{name}");
@@ -67,7 +73,28 @@ pub(crate) fn html_to_text(html: &str) -> String {
             i = html[i..].find('>').map_or(html.len(), |at| i + at + 1);
             continue;
         }
-        if matches!(name.as_str(), "br" | "p" | "div" | "tr" | "li" | "ul" | "ol" | "table" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "blockquote" | "hr" | "section" | "article" | "header" | "footer") {
+        if matches!(
+            name.as_str(),
+            "br" | "p"
+                | "div"
+                | "tr"
+                | "li"
+                | "ul"
+                | "ol"
+                | "table"
+                | "h1"
+                | "h2"
+                | "h3"
+                | "h4"
+                | "h5"
+                | "h6"
+                | "blockquote"
+                | "hr"
+                | "section"
+                | "article"
+                | "header"
+                | "footer"
+        ) {
             // One line break between blocks, however many tags close and open there.
             if !out.ends_with('\n') {
                 out.push('\n');
@@ -112,7 +139,10 @@ fn decode_entities(text: &str) -> String {
     while let Some(at) = rest.find('&') {
         out.push_str(&rest[..at]);
         let after = &rest[at + 1..];
-        let decoded = after.find(';').filter(|end| *end <= 8).and_then(|end| entity(&after[..end]).map(|c| (c, end)));
+        let decoded = after
+            .find(';')
+            .filter(|end| *end <= 8)
+            .and_then(|end| entity(&after[..end]).map(|c| (c, end)));
         match decoded {
             Some((c, end)) => {
                 out.push(c);
@@ -153,10 +183,17 @@ fn entity(name: &str) -> Option<char> {
 pub(crate) fn links_in(text: &str, html: &str) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     let mut add = |raw: &str| {
-        let url = decode_entities(raw.trim()).trim_end_matches(['.', ',', ';', ':', ')', '>', ']', '\'', '"']).to_string();
+        let url = decode_entities(raw.trim())
+            .trim_end_matches(['.', ',', ';', ':', ')', '>', ']', '\'', '"'])
+            .to_string();
         let lower = url.to_ascii_lowercase();
-        let web = (lower.starts_with("http://") && url.len() > 7) || (lower.starts_with("https://") && url.len() > 8);
-        if web && !url.chars().any(char::is_whitespace) && !found.contains(&url) && found.len() < LINKS_MAX {
+        let web = (lower.starts_with("http://") && url.len() > 7)
+            || (lower.starts_with("https://") && url.len() > 8);
+        if web
+            && !url.chars().any(char::is_whitespace)
+            && !found.contains(&url)
+            && found.len() < LINKS_MAX
+        {
             found.push(url);
         }
     };
@@ -166,7 +203,9 @@ pub(crate) fn links_in(text: &str, html: &str) -> Vec<String> {
         let start = from + at + 4;
         from = start;
         let rest = html[start..].trim_start();
-        let Some(rest) = rest.strip_prefix('=') else { continue };
+        let Some(rest) = rest.strip_prefix('=') else {
+            continue;
+        };
         let rest = rest.trim_start();
         let (quote, body) = match rest.chars().next() {
             Some(q @ ('"' | '\'')) => (Some(q), &rest[1..]),
@@ -191,7 +230,20 @@ pub(crate) fn links_in(text: &str, html: &str) -> Vec<String> {
 }
 
 /// Words that say a number nearby is a code to type.
-const CODE_WORDS: [&str; 12] = ["code", "otp", "passcode", "pin", "verification", "verify", "one-time", "one time", "security", "confirm", "token", "password"];
+const CODE_WORDS: [&str; 12] = [
+    "code",
+    "otp",
+    "passcode",
+    "pin",
+    "verification",
+    "verify",
+    "one-time",
+    "one time",
+    "security",
+    "confirm",
+    "token",
+    "password",
+];
 
 /// The one-time codes in a message, most likely first, at most [`CODES_MAX`]. A number of 4 to 8 digits (a 6 or 8 digit one may be
 /// written in groups, `123 456`, `123-456`) beside one of [`CODE_WORDS`] on its line or the line before; failing that, the only
@@ -201,11 +253,15 @@ pub(crate) fn one_time_codes(text: &str) -> Vec<String> {
     let mut near: Vec<String> = Vec::new();
     let mut lonely: Vec<String> = Vec::new();
     for (n, line) in lines.iter().enumerate() {
-        let context = format!("{} {}", if n > 0 { lines[n - 1] } else { "" }, line).to_ascii_lowercase();
+        let context =
+            format!("{} {}", if n > 0 { lines[n - 1] } else { "" }, line).to_ascii_lowercase();
         let keyed = CODE_WORDS.iter().any(|w| context.contains(w));
         for number in numbers_in(line) {
             let digits = number.chars().filter(char::is_ascii_digit).count();
-            let year = digits == 4 && number.parse::<u32>().is_ok_and(|y| (1900..=2100).contains(&y));
+            let year = digits == 4
+                && number
+                    .parse::<u32>()
+                    .is_ok_and(|y| (1900..=2100).contains(&y));
             if keyed && (4..=8).contains(&digits) && (!year || introduced_as_code(line, &number)) {
                 if !near.contains(&number) {
                     near.push(number);
@@ -226,10 +282,23 @@ pub(crate) fn one_time_codes(text: &str) -> Vec<String> {
 /// Whether a code word directly introduces `number` on `line` (`code: 2026`, `your OTP is 2026`): the only way a number shaped like
 /// a year is taken for a code.
 fn introduced_as_code(line: &str, number: &str) -> bool {
-    let Some(at) = line.find(number) else { return false };
-    let before = line[..at].trim_end().trim_end_matches([':', '-']).trim_end().to_ascii_lowercase();
-    let before = before.strip_suffix(" is").unwrap_or(&before).trim_end().trim_end_matches([':', '-']).trim_end();
-    ["code", "otp", "pin", "passcode"].iter().any(|w| before.ends_with(w))
+    let Some(at) = line.find(number) else {
+        return false;
+    };
+    let before = line[..at]
+        .trim_end()
+        .trim_end_matches([':', '-'])
+        .trim_end()
+        .to_ascii_lowercase();
+    let before = before
+        .strip_suffix(" is")
+        .unwrap_or(&before)
+        .trim_end()
+        .trim_end_matches([':', '-'])
+        .trim_end();
+    ["code", "otp", "pin", "passcode"]
+        .iter()
+        .any(|w| before.ends_with(w))
 }
 
 /// The standalone numbers of a line as typed: a run of digits (4 to 8), or two or three groups of digits split by one space or
@@ -239,7 +308,11 @@ fn numbers_in(line: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < chars.len() {
-        if !chars[i].is_ascii_digit() || (i > 0 && (chars[i - 1].is_ascii_alphanumeric() || matches!(chars[i - 1], '#' | '.' | ','))) {
+        if !chars[i].is_ascii_digit()
+            || (i > 0
+                && (chars[i - 1].is_ascii_alphanumeric()
+                    || matches!(chars[i - 1], '#' | '.' | ',')))
+        {
             i += 1;
             continue;
         }
@@ -259,18 +332,29 @@ fn numbers_in(line: &str) -> Vec<String> {
             shown.extend(&chars[start..end]);
             shortest = shortest.min(end - start);
             groups += 1;
-            if groups < 3 && end + 1 < chars.len() && matches!(chars[end], ' ' | '-') && chars[end + 1].is_ascii_digit() {
+            if groups < 3
+                && end + 1 < chars.len()
+                && matches!(chars[end], ' ' | '-')
+                && chars[end + 1].is_ascii_digit()
+            {
                 shown.push(chars[end]);
                 end += 1;
             } else {
                 break;
             }
         }
-        let trailing_ok = end >= chars.len() || !(chars[end].is_ascii_alphanumeric() || matches!(chars[end], '.' | ',') && chars.get(end + 1).is_some_and(char::is_ascii_digit));
+        let trailing_ok = end >= chars.len()
+            || !(chars[end].is_ascii_alphanumeric()
+                || matches!(chars[end], '.' | ',')
+                    && chars.get(end + 1).is_some_and(char::is_ascii_digit));
         let digits = shown.chars().filter(char::is_ascii_digit).count();
         let grouped = groups > 1;
         // Groups of at least three digits, so a date ("10 2026") or a phone's tail is not read as a code.
-        let shape_ok = if grouped { matches!(digits, 6 | 8) && shortest >= 3 } else { (4..=8).contains(&digits) };
+        let shape_ok = if grouped {
+            matches!(digits, 6 | 8) && shortest >= 3
+        } else {
+            (4..=8).contains(&digits)
+        };
         if trailing_ok && shape_ok {
             out.push(shown);
         }

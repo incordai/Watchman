@@ -227,7 +227,7 @@ describe("the title job's default model is the local Mini LLM", () => {
 
   it("falls back to exactly the cheapest model the settings name for the agent used: the newest of its family", async () => {
     setHarnessAvailability({ ...INSTALLED, local: true });
-    // Codex's live list: two Lunas and a Sol; agy's is the seed list (its newest Flash, lowest level).
+    // Codex's live list: two Lunas and a Sol; agy's is the seed list (its newest Hydrogen, lowest level).
     const codexList = (...nativeIds: string[]) =>
       setHarnessModels(
         "codex",
@@ -238,7 +238,7 @@ describe("the title job's default model is the local Mini LLM", () => {
       // Claude's own alias: its CLI resolves the newest Haiku itself.
       ["claude", "haiku", "haiku"],
       ["codex", "newest:luna", "gpt-6-luna"],
-      ["antigravity", "newest:flash", "gemini-3.8-flash-low"],
+      ["antigravity", "newest:hydrogen", "gemini-4-hydrogen-low"],
       // An agent the settings name none for runs its own quick model.
       ["cursor", undefined, undefined],
     ];
@@ -442,7 +442,7 @@ describe("background text on any installed agent", () => {
     expect(pickTextHarness()).toBe("antigravity");
     expect(pickTextHarness("antigravity")).toBe("antigravity");
     expect(pickTextHarness("claude")).toBe("antigravity");
-    expect(pickBackgroundText()).toEqual({ harness: "antigravity" });
+    expect(pickBackgroundText()).toEqual({ harness: "antigravity", modelSettings: { effort: "low" } });
   });
 
   // Fails if a missing agent is picked: with none installed there is no pick, never Cursor. Before the

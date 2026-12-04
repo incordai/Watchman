@@ -77,7 +77,14 @@ describe("settings on the phone", () => {
   it("names only real rows and cards, inside pages the phone shows", () => {
     // Rows only one platform draws (quick composer on macOS, the tray and the
     // floating bar on Windows) are indexed only there; their Row is in the page.
-    const page = readFileSync(join(process.cwd(), "src/features/settings/ui/SettingsView.tsx"), "utf8");
+    const page = [
+      "src/features/settings/ui/SettingsView.tsx",
+      "src/features/settings/ui/SettingsGeneralPage.tsx",
+      "src/features/settings/ui/SettingsAppearancePage.tsx",
+      "src/features/settings/ui/SettingsChatPage.tsx",
+    ]
+      .map((file) => readFileSync(join(process.cwd(), file), "utf8"))
+      .join("\n");
     for (const id of Object.keys(PHONE_HIDDEN_SETTINGS)) {
       expect(page, id).toContain(`id="${id}"`);
       const entry = SETTINGS_INDEX.find((item) => item.id === id);

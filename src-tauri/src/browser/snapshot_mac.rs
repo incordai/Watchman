@@ -30,7 +30,11 @@ const BITMAP_FILE_TYPE_PNG: usize = 4;
 
 /// `Runtime.evaluate` of a fixed expression: its value as DevTools would answer.
 /// A script error (a page between two documents) is an error, as there.
-pub(super) fn evaluate(webview: &Webview, params: &Value, wait: Duration) -> Result<String, String> {
+pub(super) fn evaluate(
+    webview: &Webview,
+    params: &Value,
+    wait: Duration,
+) -> Result<String, String> {
     let expression = params
         .get("expression")
         .and_then(Value::as_str)
@@ -43,22 +47,26 @@ pub(super) fn evaluate(webview: &Webview, params: &Value, wait: Duration) -> Res
             // the page's WKWebView, alive for the call.
             let view = unsafe { &*platform.inner().cast::<AnyObject>() };
             let script = NSString::from_str(&script);
-            let handler = block2::RcBlock::new(move |value: *mut AnyObject, error: *mut AnyObject| {
-                // SAFETY: WebKit passes live objects or nil, for the length of this call.
-                let result = match unsafe { error.as_ref() } {
-                    Some(error) => Err(describe(error)),
-                    None => Ok(unsafe { value.as_ref() }.and_then(string_of)),
-                };
-                let _ = send.send(result);
-            });
+            let handler =
+                block2::RcBlock::new(move |value: *mut AnyObject, error: *mut AnyObject| {
+                    // SAFETY: WebKit passes live objects or nil, for the length of this call.
+                    let result = match unsafe { error.as_ref() } {
+                        Some(error) => Err(describe(error)),
+                        None => Ok(unsafe { value.as_ref() }.and_then(string_of)),
+                    };
+                    let _ = send.send(result);
+                });
             // SAFETY: `evaluateJavaScript:completionHandler:` takes an NSString and a
             // block of (id, NSError *); WebKit copies the block.
             unsafe {
-                let _: () = msg_send![view, evaluateJavaScript: &*script, completionHandler: &*handler];
+                let _: () =
+                    msg_send![view, evaluateJavaScript: &*script, completionHandler: &*handler];
             }
         })
         .map_err(|error| error.to_string())?;
-    let said = answer.recv_timeout(wait).map_err(|_| super::NO_ANSWER.to_string())??;
+    let said = answer
+        .recv_timeout(wait)
+        .map_err(|_| super::NO_ANSWER.to_string())??;
     super::evaluate_answer(said.as_deref())
 }
 
@@ -88,7 +96,9 @@ pub(super) fn capture(webview: &Webview, wait: Duration) -> Result<String, Strin
             }
         })
         .map_err(|error| error.to_string())?;
-    let png = answer.recv_timeout(wait).map_err(|_| super::NO_ANSWER.to_string())??;
+    let png = answer
+        .recv_timeout(wait)
+        .map_err(|_| super::NO_ANSWER.to_string())??;
     Ok(super::screenshot_answer(&png))
 }
 
@@ -97,14 +107,19 @@ fn string_of(value: &AnyObject) -> Option<String> {
     // SAFETY: `isKindOfClass:` is sent to a live object with a class.
     let is_string: Bool = unsafe { msg_send![value, isKindOfClass: NSString::class()] };
     // SAFETY: it is an NSString, as just asked.
-    is_string.as_bool().then(|| unsafe { &*(value as *const AnyObject).cast::<NSString>() }.to_string())
+    is_string
+        .as_bool()
+        .then(|| unsafe { &*(value as *const AnyObject).cast::<NSString>() }.to_string())
 }
 
 /// An NSError in words.
 fn describe(error: &AnyObject) -> String {
     // SAFETY: every NSError has a `localizedDescription`.
     let said: Option<Retained<NSString>> = unsafe { msg_send![error, localizedDescription] };
-    said.map_or_else(|| "The page could not do that.".to_string(), |text| text.to_string())
+    said.map_or_else(
+        || "The page could not do that.".to_string(),
+        |text| text.to_string(),
+    )
 }
 
 /// An NSImage as PNG bytes: its TIFF form, read as a bitmap, written as PNG.
@@ -112,7 +127,8 @@ fn png_of(image: &AnyObject) -> Option<Vec<u8>> {
     // SAFETY: each message below is AppKit's, sent to the object the one before returned.
     unsafe {
         let tiff: Option<Retained<AnyObject>> = msg_send![image, TIFFRepresentation];
-        let bitmap: Option<Retained<AnyObject>> = msg_send![class!(NSBitmapImageRep), imageRepWithData: &*tiff?];
+        let bitmap: Option<Retained<AnyObject>> =
+            msg_send![class!(NSBitmapImageRep), imageRepWithData: &*tiff?];
         let none: Retained<AnyObject> = msg_send![class!(NSDictionary), dictionary];
         let png: Option<Retained<AnyObject>> =
             msg_send![&*bitmap?, representationUsingType: BITMAP_FILE_TYPE_PNG, properties: &*none];

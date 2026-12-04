@@ -145,7 +145,11 @@ pub fn place(view: DeviceView, area: Area) -> (Area, f64) {
     let area = if area.usable() {
         area
     } else {
-        Area { width: UNSHOWN_SIZE.0, height: UNSHOWN_SIZE.1, ..area }
+        Area {
+            width: UNSHOWN_SIZE.0,
+            height: UNSHOWN_SIZE.1,
+            ..area
+        }
     };
     let Some((width, height)) = view.size() else {
         return (area, 1.0);
@@ -255,7 +259,8 @@ static TABS: Mutex<BTreeMap<String, TabPage>> = Mutex::new(BTreeMap::new());
 static NEXT: AtomicU64 = AtomicU64::new(0);
 static TURNS: TabTurns = TabTurns::new();
 /// How long making or replacing a page waits for a picture of the tab to finish.
-pub(crate) const TURN_WAIT: Duration = Duration::from_secs(super::snapshot::SNAPSHOT_WORST.as_secs() + 5);
+pub(crate) const TURN_WAIT: Duration =
+    Duration::from_secs(super::snapshot::SNAPSHOT_WORST.as_secs() + 5);
 const TAB_BUSY: &str = "This page is busy; try again shortly.";
 
 /// Whose turn each tab's page is (`snapshot.rs`, `agent.rs`, and here).
@@ -315,7 +320,10 @@ pub(crate) fn page(app: &AppHandle, id: &str) -> Option<Webview> {
 /// when the system cannot lay the page out as another one (`snapshot.rs`, macOS).
 #[cfg(target_os = "macos")]
 pub(crate) fn shown_view(id: &str) -> Option<DeviceView> {
-    TABS.lock().unwrap_or_else(|e| e.into_inner()).get(id).map(|tab| tab.view)
+    TABS.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(id)
+        .map(|tab| tab.view)
 }
 
 /// One open tab, as `browser.tabs` lists it.
@@ -376,7 +384,11 @@ fn missing_tab_message(id: &str, open: &[TabInfo]) -> String {
     if open.is_empty() {
         return "No Watchman Browser page is open. Open one with browser.open or browser.look first.".to_string();
     }
-    let known = open.iter().map(|tab| format!("{} ({})", tab.id, tab.url)).collect::<Vec<_>>().join(", ");
+    let known = open
+        .iter()
+        .map(|tab| format!("{} ({})", tab.id, tab.url))
+        .collect::<Vec<_>>()
+        .join(", ");
     let id = clipped(id, 64);
     if id.is_empty() {
         format!("No browser tab is chosen. Name one as \"tab\": {known}.")
@@ -400,7 +412,10 @@ pub(super) fn note_changes(label: &str, stamp: &str) {
 
 /// When tab `id`'s page last changed, by a load or an update in place.
 pub(crate) fn last_change(id: &str) -> Option<Instant> {
-    TABS.lock().unwrap_or_else(|e| e.into_inner()).get(id).map(|tab| tab.changed)
+    TABS.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(id)
+        .map(|tab| tab.changed)
 }
 
 /// The tab whose page is `label`.
@@ -440,15 +455,27 @@ struct NewPage<'a> {
 
 /// Builds tab `id`'s page, `label`, in `owner` and goes to `url`.
 fn build(app: &AppHandle, owner: &tauri::Window, new: NewPage<'_>) -> Result<(), String> {
-    let NewPage { label, id, view, area, visible, url } = new;
+    let NewPage {
+        label,
+        id,
+        view,
+        area,
+        visible,
+        url,
+    } = new;
     // When opening a configured social domain, mount that connector's isolated
     // browser profile (`<app local data>/social-sessions/<site>-<profile>`) and
     // deterministic macOS data-store identifier so the owner is already signed in.
     // Cookies are never read, logged, or returned to the frontend or LLM.
-    let (dir, store_id, mounted_site) = match crate::social_login::connector_profile_for_url(app, &url) {
-        Some(connector) => (connector.dir, connector.macos_store_id, Some(connector.site)),
-        None => (super::profile_dir(app)?, MACOS_DATA_STORE, None),
-    };
+    let (dir, store_id, mounted_site) =
+        match crate::social_login::connector_profile_for_url(app, &url) {
+            Some(connector) => (
+                connector.dir,
+                connector.macos_store_id,
+                Some(connector.site),
+            ),
+            None => (super::profile_dir(app)?, MACOS_DATA_STORE, None),
+        };
     let (title_app, title_owner, title_id) =
         (app.clone(), owner.label().to_string(), id.to_string());
     let (load_app, load_owner, load_id) = (app.clone(), owner.label().to_string(), id.to_string());
@@ -463,7 +490,11 @@ fn build(app: &AppHandle, owner: &tauri::Window, new: NewPage<'_>) -> Result<(),
         .initialization_script(super::design_script(false));
     let mut builder = hardened!(builder, dir, store_id, app, label)
         .on_document_title_changed(move |_, title| {
-            if let Some(tab) = TABS.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&title_id) {
+            if let Some(tab) = TABS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_mut(&title_id)
+            {
                 tab.title = clipped(&title, 300);
             }
             let state = TabState {
@@ -586,7 +617,14 @@ pub async fn browser_tab_open(
             change_stamp: String::new(),
         };
         let kept = make_first_page(&id, tab, || {
-            let new = NewPage { label: &label, id: &id, view, area, visible, url };
+            let new = NewPage {
+                label: &label,
+                id: &id,
+                view,
+                area,
+                visible,
+                url,
+            };
             build(&app, &caller, new)
         })?;
         if !kept {
@@ -700,7 +738,13 @@ fn view_in_turn(app: &AppHandle, id: &str, view: DeviceView) -> Result<(), Strin
         };
         let before = tab.view;
         tab.view = view;
-        (before, tab.area, tab.visible, tab.owner.clone(), tab.address.clone())
+        (
+            before,
+            tab.area,
+            tab.visible,
+            tab.owner.clone(),
+            tab.address.clone(),
+        )
     };
     let webview = page(app, id);
     if before.user_agent() == view.user_agent() {
@@ -710,10 +754,24 @@ fn view_in_turn(app: &AppHandle, id: &str, view: DeviceView) -> Result<(), Strin
         return Ok(());
     }
     // Where the page is now, or while it is still loading, where it was going.
-    let url = reopen_address(webview.and_then(|webview| super::address::address_of(&webview).ok()), address);
+    let url = reopen_address(
+        webview.and_then(|webview| super::address::address_of(&webview).ok()),
+        address,
+    );
     let reopened = match app.get_window(&owner) {
         Some(window) => replace_page(id, before, |label| {
-            build(app, &window, NewPage { label, id, view, area, visible, url })
+            build(
+                app,
+                &window,
+                NewPage {
+                    label,
+                    id,
+                    view,
+                    area,
+                    visible,
+                    url,
+                },
+            )
         }),
         None => {
             take_back_view(id, before);
@@ -830,7 +888,12 @@ mod tests {
             label: label.to_string(),
             owner: "main".to_string(),
             view,
-            area: Area { x: 0.0, y: 0.0, width: 100.0, height: 100.0 },
+            area: Area {
+                x: 0.0,
+                y: 0.0,
+                width: 100.0,
+                height: 100.0,
+            },
             visible: true,
             picker: super::super::PickerState::default(),
             address: Url::parse("https://example.com/").unwrap(),
@@ -853,7 +916,9 @@ mod tests {
     #[test]
     fn the_old_page_stays_the_tabs_until_the_new_one_is_made() {
         let id = "reopen-a";
-        TABS.lock().unwrap().insert(id.into(), tab("old-page", DeviceView::Phone));
+        TABS.lock()
+            .unwrap()
+            .insert(id.into(), tab("old-page", DeviceView::Phone));
         let mut named_while_made = None;
         let reopened = replace_page(id, DeviceView::Desktop, |new| {
             named_while_made = label_of(id);
@@ -863,7 +928,13 @@ mod tests {
         .unwrap();
         assert_eq!(named_while_made.as_deref(), Some("old-page"));
         let new = label_of(id).unwrap();
-        assert_eq!(reopened, Reopened::Replaced { new, old: "old-page".into() });
+        assert_eq!(
+            reopened,
+            Reopened::Replaced {
+                new,
+                old: "old-page".into()
+            }
+        );
         TABS.lock().unwrap().remove(id);
     }
 
@@ -872,7 +943,9 @@ mod tests {
     #[test]
     fn a_tab_closed_while_its_page_is_made_closes_that_page_too() {
         let id = "reopen-b";
-        TABS.lock().unwrap().insert(id.into(), tab("old-page", DeviceView::Phone));
+        TABS.lock()
+            .unwrap()
+            .insert(id.into(), tab("old-page", DeviceView::Phone));
         let mut made = String::new();
         let reopened = replace_page(id, DeviceView::Desktop, |new| {
             made = new.to_string();
@@ -889,7 +962,9 @@ mod tests {
     #[test]
     fn a_page_that_cannot_be_made_leaves_the_tab_as_it_was() {
         let id = "reopen-c";
-        TABS.lock().unwrap().insert(id.into(), tab("old-page", DeviceView::Phone));
+        TABS.lock()
+            .unwrap()
+            .insert(id.into(), tab("old-page", DeviceView::Phone));
         let result = replace_page(id, DeviceView::Desktop, |_| Err("no".to_string()));
         assert_eq!(result, Err("no".to_string()));
         assert_eq!(label_of(id).as_deref(), Some("old-page"));
@@ -911,14 +986,23 @@ mod tests {
         assert_eq!(label_of(id), None);
 
         let id = "first-b";
-        assert_eq!(make_first_page(id, tab("first", DeviceView::Desktop), || Ok(())), Ok(true));
+        assert_eq!(
+            make_first_page(id, tab("first", DeviceView::Desktop), || Ok(())),
+            Ok(true)
+        );
         assert_eq!(label_of(id).as_deref(), Some("first"));
         TABS.lock().unwrap().remove(id);
 
         let id = "first-c";
-        let failed = make_first_page(id, tab("first", DeviceView::Desktop), || Err("no".to_string()));
+        let failed = make_first_page(id, tab("first", DeviceView::Desktop), || {
+            Err("no".to_string())
+        });
         assert_eq!(failed, Err("no".to_string()));
-        assert_eq!(label_of(id), None, "no tab is left naming a page that was never made");
+        assert_eq!(
+            label_of(id),
+            None,
+            "no tab is left naming a page that was never made"
+        );
     }
 
     fn area(x: f64, y: f64, width: f64, height: f64) -> Area {
@@ -965,10 +1049,18 @@ mod tests {
     fn a_box_with_no_room_keeps_the_page_a_page_not_a_speck() {
         for view in [DeviceView::Desktop, DeviceView::Phone, DeviceView::Ipad] {
             let (page, zoom) = place(view, area(0.0, 0.0, 0.0, 0.0));
-            assert!(page.width >= 300.0 && page.height >= 300.0, "{view:?}: {}x{}", page.width, page.height);
+            assert!(
+                page.width >= 300.0 && page.height >= 300.0,
+                "{view:?}: {}x{}",
+                page.width,
+                page.height
+            );
             assert!(zoom > 0.0);
         }
-        assert_eq!(place(DeviceView::Desktop, area(5.0, 6.0, 1.0, 1.0)).0, area(5.0, 6.0, 1280.0, 800.0));
+        assert_eq!(
+            place(DeviceView::Desktop, area(5.0, 6.0, 1.0, 1.0)).0,
+            area(5.0, 6.0, 1280.0, 800.0)
+        );
         assert!(!area(0.0, 0.0, 1.0, 1.0).usable() && area(0.0, 0.0, 400.0, 300.0).usable());
         // A real box is untouched.
         let real = area(10.0, 40.0, 1200.0, 700.0);
@@ -1037,12 +1129,27 @@ mod tests {
         assert_eq!(
             listed,
             vec![
-                TabInfo { id: "a".into(), url: "http://localhost:5173/app".into(), title: "Home".into(), view: DeviceView::Phone, shown: true },
-                TabInfo { id: "b".into(), url: "https://example.com/".into(), title: String::new(), view: DeviceView::Desktop, shown: false },
+                TabInfo {
+                    id: "a".into(),
+                    url: "http://localhost:5173/app".into(),
+                    title: "Home".into(),
+                    view: DeviceView::Phone,
+                    shown: true
+                },
+                TabInfo {
+                    id: "b".into(),
+                    url: "https://example.com/".into(),
+                    title: String::new(),
+                    view: DeviceView::Desktop,
+                    shown: false
+                },
             ]
         );
         let json = serde_json::to_string(&listed[0]).unwrap();
-        assert!(json.contains("\"view\":\"phone\"") && json.contains("\"shown\":true"), "{json}");
+        assert!(
+            json.contains("\"view\":\"phone\"") && json.contains("\"shown\":true"),
+            "{json}"
+        );
         assert!(!json.contains("token"));
         assert!(infos(&BTreeMap::new()).is_empty());
     }
@@ -1053,7 +1160,12 @@ mod tests {
     fn a_tab_that_is_not_there_is_named_with_the_ones_that_are() {
         let open = infos(&two_tabs());
         let said = missing_tab_message("zzz", &open);
-        assert!(said.contains("zzz") && said.contains("a (http://localhost:5173/app)") && said.contains("b (https://example.com/)"), "{said}");
+        assert!(
+            said.contains("zzz")
+                && said.contains("a (http://localhost:5173/app)")
+                && said.contains("b (https://example.com/)"),
+            "{said}"
+        );
         assert!(missing_tab_message("", &open).contains("Name one as \"tab\""));
         assert!(missing_tab_message("zzz", &[]).contains("browser.look"));
     }
@@ -1070,7 +1182,10 @@ mod tests {
         note_changes("browser-tab-changes-a-0", "");
         assert_eq!(last_change(id), Some(first), "the same count is no change");
         note_changes("browser-tab-changes-a-0", "1");
-        assert!(last_change(id).is_some_and(|at| at > first), "a new count is a change");
+        assert!(
+            last_change(id).is_some_and(|at| at > first),
+            "a new count is a change"
+        );
         assert_eq!(id_of_label("browser-tab-changes-a-0").as_deref(), Some(id));
         assert_eq!(id_of_label("browser-tab-nobody-0"), None);
         TABS.lock().unwrap().remove(id);

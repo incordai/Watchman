@@ -26,7 +26,9 @@ const ANSWER_WITHIN: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// What WebKit answered (`None`: nil, or an empty string) as an address.
 fn parse_address(said: Option<&str>) -> Result<Url, String> {
-    let text = said.filter(|text| !text.is_empty()).ok_or_else(|| NO_ADDRESS.to_string())?;
+    let text = said
+        .filter(|text| !text.is_empty())
+        .ok_or_else(|| NO_ADDRESS.to_string())?;
     Url::parse(text).map_err(|error| format!("The page's address is not an address ({error})."))
 }
 
@@ -36,9 +38,9 @@ fn parse_address(said: Option<&str>) -> Result<Url, String> {
 pub(crate) fn address_of(webview: &Webview) -> Result<Url, String> {
     use std::sync::mpsc;
 
+    use objc2::msg_send;
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
-    use objc2::msg_send;
     use objc2_foundation::NSString;
 
     let (send, answer) = mpsc::channel::<Option<String>>();
@@ -50,7 +52,8 @@ pub(crate) fn address_of(webview: &Webview) -> Result<Url, String> {
             // SAFETY: `URL` and `absoluteString` are WebKit's and Foundation's, each answering an
             // object or nil, which is what is asked for here.
             let url: Option<Retained<AnyObject>> = unsafe { msg_send![view, URL] };
-            let text: Option<Retained<NSString>> = url.and_then(|url| unsafe { msg_send![&*url, absoluteString] });
+            let text: Option<Retained<NSString>> =
+                url.and_then(|url| unsafe { msg_send![&*url, absoluteString] });
             let _ = send.send(text.map(|text| text.to_string()));
         })
         .map_err(|error| error.to_string())?;
@@ -78,8 +81,15 @@ mod tests {
 
     #[test]
     fn an_address_is_read_as_one() {
-        assert_eq!(parse_address(Some("http://localhost:3000/")).unwrap().as_str(), "http://localhost:3000/");
-        assert!(parse_address(Some("not an address")).unwrap_err().contains("not an address"));
+        assert_eq!(
+            parse_address(Some("http://localhost:3000/"))
+                .unwrap()
+                .as_str(),
+            "http://localhost:3000/"
+        );
+        assert!(parse_address(Some("not an address"))
+            .unwrap_err()
+            .contains("not an address"));
     }
 
     /// The call that ended the app: `Webview::url()` / `WebviewWindow::url()` on a page that may have no
@@ -98,8 +108,15 @@ mod tests {
             }
         }
         let mut files = Vec::new();
-        sources(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
-        assert!(files.len() > 50, "the source folder was not read: {} files", files.len());
+        sources(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut files,
+        );
+        assert!(
+            files.len() > 50,
+            "the source folder was not read: {} files",
+            files.len()
+        );
         let mut offenders = Vec::new();
         for file in files {
             if file.file_name().is_some_and(|name| name == "address.rs") {
@@ -109,7 +126,12 @@ mod tests {
             for (number, line) in text.lines().enumerate() {
                 let code = line.split("//").next().unwrap_or("");
                 if code.contains(".url()") && !code.contains("payload.url()") {
-                    offenders.push(format!("{}:{}: {}", file.display(), number + 1, line.trim()));
+                    offenders.push(format!(
+                        "{}:{}: {}",
+                        file.display(),
+                        number + 1,
+                        line.trim()
+                    ));
                 }
             }
         }

@@ -400,7 +400,8 @@ mod tests {
     }
 
     #[test]
-    fn the_panic_in_watchman_log_names_its_thread_place_and_words_and_starts_its_frames_where_it_happened() {
+    fn the_panic_in_watchman_log_names_its_thread_place_and_words_and_starts_its_frames_where_it_happened(
+    ) {
         let mut crash = crash("called `Option::unwrap()` on a `None` value");
         crash.location = Some("wry/src/wkwebview/mod.rs:1349".into());
         assert_eq!(
@@ -447,11 +448,17 @@ mod tests {
         // It is in watchman.log too: the message and where, then the backtrace, so a panic that ends
         // the app is not silent there.
         let said = std::fs::read_to_string(&log).expect("the panic was written to watchman.log");
-        let panic = said.lines().find(|line| line.contains(" panic ")).expect("a panic line");
+        let panic = said
+            .lines()
+            .find(|line| line.contains(" panic "))
+            .expect("a panic line");
         assert!(panic.contains("thread=crash-log-test"), "{panic}");
         assert!(panic.contains("crash_log.rs"), "{panic}");
         assert!(panic.ends_with("message=crash-log hook test"), "{panic}");
-        let frames = said.lines().find(|line| line.contains(" panic.backtrace ")).expect("a backtrace line");
+        let frames = said
+            .lines()
+            .find(|line| line.contains(" panic.backtrace "))
+            .expect("a backtrace line");
         assert!(frames.contains("crash_log"), "{frames}");
         // The hook is process-wide: other tests' panics may land here too.
         let mine = read(&file)

@@ -85,6 +85,7 @@ const PAGE_LABELS: Record<string, string> = {
   "settings/permissions": "Settings: Permissions",
   "settings/agents": "Settings: Agents",
   "settings/chat": "Settings: Chat",
+  "settings/design": "Settings: Design",
   "settings/research": "Settings: Research",
   "settings/voice": "Settings: Voice",
   "settings/local-models": "Settings: Local Models",

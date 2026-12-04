@@ -37,8 +37,8 @@ use serde_json::Value;
 
 use crate::session_events::{kind, Direction, EventDraft, PromptPart, Usage};
 use crate::session_events_common::{
-    field, fill_text, first_number, gather_text, join_text, other_line, parse, received, sent_draft, sent_prompts,
-    some_text, text, time_ms, tool_summary, LineState,
+    field, fill_text, first_number, gather_text, join_text, other_line, parse, received,
+    sent_draft, sent_prompts, some_text, text, time_ms, tool_summary, LineState,
 };
 
 pub(crate) fn classify(
@@ -59,7 +59,11 @@ fn has_block(message: &Value, block_type: &str) -> bool {
     message
         .get("content")
         .and_then(Value::as_array)
-        .is_some_and(|blocks| blocks.iter().any(|block| text(block, "type") == Some(block_type)))
+        .is_some_and(|blocks| {
+            blocks
+                .iter()
+                .any(|block| text(block, "type") == Some(block_type))
+        })
 }
 
 /// The id of the first tool call a message holds.
@@ -90,7 +94,9 @@ fn classify_received(raw: &str, received_ms: i64) -> Option<EventDraft> {
             let role = text(message, "role").unwrap_or("");
             let at = time_ms(&[message, &rec]);
             draft = received(kind::SYSTEM, raw, received_ms, at);
-            draft.message_id = text(message, "id").or_else(|| text(message, "responseId")).map(str::to_string);
+            draft.message_id = text(message, "id")
+                .or_else(|| text(message, "responseId"))
+                .map(str::to_string);
             let ended = line_type == "message_end";
             draft.kind = match role {
                 "user" => kind::REPLAY,
@@ -142,8 +148,15 @@ fn classify_received(raw: &str, received_ms: i64) -> Option<EventDraft> {
         "session_info_update" => {
             draft.provider_session_id = text(&rec, "sessionId").map(str::to_string);
         }
-        "agent_start" | "turn_start" | "agent_settled" | "auto_retry_end" | "extension_ui_request"
-        | "config_update" | "command_output" | "prompt_result" | "available_commands_update"
+        "agent_start"
+        | "turn_start"
+        | "agent_settled"
+        | "auto_retry_end"
+        | "extension_ui_request"
+        | "config_update"
+        | "command_output"
+        | "prompt_result"
+        | "available_commands_update"
         | "advisor_yielded" => {}
         _ => draft.kind = kind::OTHER,
     }
@@ -158,11 +171,18 @@ fn event_text(line_type: &str, rec: &Value, message: &Value, row_kind: &str) -> 
     match row_kind {
         kind::ASSISTANT_TEXT | kind::REASONING | kind::TOOL_CALL if line_type == "message_end" => {
             let mut parts: Vec<String> = Vec::new();
-            let blocks = message.get("content").and_then(Value::as_array).map_or(&[][..], |blocks| blocks.as_slice());
+            let blocks = message
+                .get("content")
+                .and_then(Value::as_array)
+                .map_or(&[][..], |blocks| blocks.as_slice());
             for block in blocks {
                 match text(block, "type").unwrap_or("") {
-                    "text" if row_kind != kind::REASONING => parts.extend(some_text(text(block, "text"))),
-                    "thinking" if row_kind == kind::REASONING => parts.extend(some_text(text(block, "thinking"))),
+                    "text" if row_kind != kind::REASONING => {
+                        parts.extend(some_text(text(block, "text")))
+                    }
+                    "thinking" if row_kind == kind::REASONING => {
+                        parts.extend(some_text(text(block, "thinking")))
+                    }
                     "toolCall" if row_kind == kind::TOOL_CALL => parts.push(tool_summary(
                         text(block, "name").unwrap_or("tool"),
                         match block.get("arguments") {

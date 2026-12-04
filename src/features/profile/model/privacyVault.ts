@@ -205,7 +205,17 @@ export async function tokenizeForCloud(text: string): Promise<TokenizeResult> {
       body: JSON.stringify({ text }),
     });
     if (!res.ok) return { ok: false, text, token_count: 0, tokens_used: [] };
-    return (await res.json()) as TokenizeResult;
+    const body = (await res.json()) as Partial<TokenizeResult> | null;
+    if (!body || typeof body.text !== "string") {
+      return { ok: false, text, token_count: 0, tokens_used: [] };
+    }
+    return {
+      ok: body.ok !== false,
+      text: body.text,
+      token_count: typeof body.token_count === "number" ? body.token_count : 0,
+      tokens_used: Array.isArray(body.tokens_used) ? body.tokens_used : [],
+      ...(body.token_map ? { token_map: body.token_map } : {}),
+    };
   } catch {
     return { ok: false, text, token_count: 0, tokens_used: [] };
   }
