@@ -26,6 +26,7 @@ import { HARNESS_TITLE, type Attachment, type TurnMetrics, type TurnMetricsPart 
 import { loadChatAgentTools } from "../../settings/model/settings";
 import { interestHeadlines, loadMcpSources } from "../../plugins/model/mcpSources";
 import { loadProfile, profileBlock, profileSnapshot } from "../../profile/model/userProfile";
+import { queryScopedDna } from "./assistantModes";
 import { detokenizeLocal, tokenizeForCloud } from "../../profile/model/privacyVault";
 import { sessionTopicId } from "../../memory/model/topicMemory";
 import { chatRequestBlock } from "./chatRequestRead";
@@ -93,8 +94,8 @@ export function logChatFailure(harness: ChatHarness, reason: unknown): void {
 }
 /** How much of the conversation the research planner sees. */
 const RESEARCH_CONTEXT_CHARS = 4_000;
-/** Recall is a nicety: a slow memory engine must not hold up the answer. */
-const RECALL_TIMEOUT_MS = 2_500;
+/** Recall is a nicety: allow up to 15 s so CPU-only machines (8-12 s rerank) still return memory. */
+const RECALL_TIMEOUT_MS = 15_000;
 
 /** What the page is told while a reply runs; `thing` names the notice card. */
 export interface ReplyHooks {
@@ -345,17 +346,60 @@ async function buildReplyPromptInput(params: {
     plainChatTurns(history, req.asked, { memory, owner, news: interestHeadlines(), maxPromptTokens });
   const hasAssistantReply = req.history.some((m) => m.role === "assistant" && m.text.trim() !== "");
   const hasEnabledNewsSource = sources.some((source) => source.enabled && source.url.trim());
+  const lastTurnText = req.history.slice(-2).map((m) => m.text.slice(0, 140)).join(" ");
+  const dnaLookupQuery = [typeof req.topic === "string" ? req.topic : "", lastTurnText, req.text || req.asked]
+    .filter((s) => s.trim().length > 0)
+    .join(" ")
+    .slice(0, 360);
+  const [requestBlock, indexedDnaRes] = await Promise.all([
+    chatRequestBlock(req.text || req.asked, req.scope.save),
+    req.scope.chatWindow && dnaLookupQuery.trim()
+      ? queryScopedDna({
+          grantee: "personal_assistant.assistant",
+          session_id: req.chatId || "watchman-chat",
+          query: dnaLookupQuery,
+          limit: 6,
+        }).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+  const indexedDnaLines: string[] = [];
+  const rawDnaResults = indexedDnaRes?.ok ? (indexedDnaRes.data as { results?: unknown }).results : null;
+  if (Array.isArray(rawDnaResults)) {
+    for (const item of rawDnaResults.slice(0, 6)) {
+      if (!item || typeof item !== "object") continue;
+      const rec = item as { table?: string; id?: string; data?: Record<string, unknown> };
+      const d = rec.data ?? {};
+      const signal =
+        (typeof d.distilled_signal === "string" && d.distilled_signal) ||
+        (typeof d.value === "string" && `${rec.id ?? ""}: ${d.value}`) ||
+        (typeof d.display_name === "string" && `${d.display_name} (${String(d.relation ?? "contact")})`) ||
+        (typeof d.name === "string" && `${d.name} (${String(d.status ?? "")})`) ||
+        "";
+      if (!signal) continue;
+      const rx = typeof d.user_reaction === "string" && d.user_reaction ? ` [past user reaction: ${d.user_reaction}]` : "";
+      const note = typeof d.reaction_note === "string" && d.reaction_note ? ` — ${d.reaction_note}` : "";
+      indexedDnaLines.push(`- [${rec.table ?? "dna"}] ${signal.slice(0, 220)}${rx}${note}`);
+    }
+  }
+  const instructionsWithIndexedDna = indexedDnaLines.length
+    ? [
+        req.scope.instructions?.trim(),
+        `Indexed DNA & past user reactions matching this topic/question:\n${indexedDnaLines.join("\n")}`,
+      ]
+        .filter(Boolean)
+        .join("\n\n")
+    : req.scope.instructions;
   const prompt = {
     history: req.history,
     message: req.asked,
     memory,
     topic: req.topic,
     who: profileBlock(profile, hasAssistantReply),
-    instructions: req.scope.instructions,
+    instructions: instructionsWithIndexedDna,
     agentTools,
     newsSource: chatNewsTools({ harness: req.harness, agentTools, sources }).length > 0,
     newsBlock: newsPromptBlock(news) || (hasEnabledNewsSource ? NEWS_HINT : ""),
-    requestBlock: await chatRequestBlock(req.text || req.asked, req.scope.save),
+    requestBlock,
     whiteboard: req.whiteboard === true,
   };
   return { plainFor, prompt, privacyProtected: profile.status === "saved" ? profile.privacyProtected !== false : true };
