@@ -72,7 +72,6 @@ export const MONOCHROME_HARNESSES = new Set<HarnessId>([
   "fx",
   "hermes",
   "copilot",
-  "api",
 ]);
 
 export type ResolvedApiMark =
@@ -222,7 +221,15 @@ export function ApiCompanyIcon({ route, className = "size-3.5" }: { route: strin
       </span>
     );
   }
-  return <MaskIcon mark={api} harness="api" className={className} />;
+  return (
+    <img
+      src={api}
+      alt=""
+      draggable={false}
+      data-harness-icon="api"
+      className={`block object-contain ${className}`}
+    />
+  );
 }
 
 /** A one-colour mark drawn through a mask, so it follows the text colour in light and dark. */
@@ -298,7 +305,15 @@ export function HarnessIcon({
   if (harness === "api") {
     const route = apiRouteOf(model);
     if (route) return <ApiCompanyIcon route={route} className={className} />;
-    return <MaskIcon mark={api} harness={harness} className={className} />;
+    return (
+      <img
+        src={api}
+        alt=""
+        draggable={false}
+        data-harness-icon={harness}
+        className={`block object-contain ${className}`}
+      />
+    );
   }
   if (harness === "cursor") {
     return (

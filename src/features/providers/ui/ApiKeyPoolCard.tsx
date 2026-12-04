@@ -106,6 +106,7 @@ function modelAvailabilityNote(provider: ApiPoolProvider, model: ApiPoolModel): 
 export function ApiKeyPoolCard() {
   const [pool, setPool] = useState<ApiPoolSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshingModels, setRefreshingModels] = useState(false);
   const [busy, setBusy] = useState(false);
 
   // Add-key form state
@@ -123,10 +124,18 @@ export function ApiKeyPoolCard() {
   const [catalogFilter, setCatalogFilter] = useState<string>("all");
   const [freeOnlyModels, setFreeOnlyModels] = useState(false);
 
-  const load = useCallback(async () => {
-    const snap = await fetchApiPool();
-    setPool(snap);
-    setLoading(false);
+  const load = useCallback(async (forceRefresh = false) => {
+    if (forceRefresh) setRefreshingModels(true);
+    try {
+      const snap = await fetchApiPool(forceRefresh);
+      setPool(snap);
+      if (forceRefresh) {
+        void refreshApiSources();
+      }
+    } finally {
+      setLoading(false);
+      if (forceRefresh) setRefreshingModels(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -429,9 +438,10 @@ export function ApiKeyPoolCard() {
             <button
               type="button"
               className={SECONDARY_BUTTON}
-              onClick={() => void load()}
+              disabled={refreshingModels}
+              onClick={() => void load(true)}
             >
-              Refresh limits
+              {refreshingModels ? "Fetching live models…" : "Refresh live models & limits"}
             </button>
           </div>
 
@@ -528,8 +538,8 @@ export function ApiKeyPoolCard() {
 
       {pool?.google_voice_services?.length ? (
         <Card
-          title="Google Realtime Voice & Meeting Services (Gemini 4 Live · 3.8 Thinking · 3.5 Transcribe · 4 Translate · TTS)"
-          description="Powered by your Gemini API keys above. Uses Free-tier quotas first (rotating serially across multiple keys) and falls back seamlessly to local on-device Voice/STT/TTS models when limits hit or offline."
+          title="Google Realtime Voice & Meeting Services (Gemini Live & Cloud TTS)"
+          description="Powered by your Gemini API keys above. Uses live-discovered Gemini Live & TTS models from Google's API, consumes Free-tier quotas first (rotating serially across keys), and falls back silently to local on-device Voice/STT/TTS when limits hit or offline."
         >
           <Block>
             <div className="space-y-1.5">
@@ -572,7 +582,7 @@ export function ApiKeyPoolCard() {
 
       <Card
         title="Available Models & Free vs Paid API Limits"
-        description="Not every model is available on Free API keys. Free keys have strict per-minute (RPM) and daily (RPD) caps; Watchman automatically skips Paid-only models on Free keys and rotates serially before or after a 429."
+        description="Models for every provider with a saved key are fetched live from that provider's official /models API (never guessed). Providers without a key show a verified reference list until you add a key. Free keys respect per-minute (RPM) and daily (RPD) caps and rotate serially on 429."
       >
         <Block>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -604,14 +614,24 @@ export function ApiKeyPoolCard() {
               ))}
             </div>
 
-            <label className="flex items-center gap-2 text-xs text-content/70">
-              <span>Free-eligible only</span>
-              <Toggle
-                label="Show free-eligible models only"
-                on={freeOnlyModels}
-                onChange={setFreeOnlyModels}
-              />
-            </label>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                className={SECONDARY_BUTTON}
+                disabled={refreshingModels || !pool}
+                onClick={() => void load(true)}
+              >
+                {refreshingModels ? "Fetching…" : "Fetch live from API"}
+              </button>
+              <label className="flex items-center gap-2 text-xs text-content/70">
+                <span>Free-eligible only</span>
+                <Toggle
+                  label="Show free-eligible models only"
+                  on={freeOnlyModels}
+                  onChange={setFreeOnlyModels}
+                />
+              </label>
+            </div>
           </div>
 
           {!pool ? (
@@ -621,13 +641,31 @@ export function ApiKeyPoolCard() {
               {visibleProviders.map((prov) => {
                 const models = prov.models.filter((m) => !freeOnlyModels || m.free_available);
                 if (models.length === 0) return null;
+                const isLive = prov.catalog_source === "live_api";
+                const hasKey = prov.has_free_key || prov.has_paid_key;
                 return (
                   <div key={prov.id} className="space-y-1.5">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <ApiCompanyIcon route={prov.id} className="size-4 shrink-0" />
                         <span className="font-medium text-content">{prov.name}</span>
                         <span className="font-mono text-[10px] text-content/45">{prov.env_var}</span>
+                        {isLive ? (
+                          <span className="rounded-sm bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-400">
+                            Live from API · {prov.models.length} models
+                          </span>
+                        ) : hasKey && prov.catalog_error ? (
+                          <span
+                            className="rounded-sm bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-400"
+                            title={prov.catalog_error}
+                          >
+                            Live fetch failed ({prov.catalog_error}) · Reference list
+                          </span>
+                        ) : (
+                          <span className="rounded-sm border border-content/15 px-1.5 py-0.5 text-[10px] text-content/55">
+                            Reference list · add key to fetch live
+                          </span>
+                        )}
                       </div>
                       <span className="text-[11px] text-content/50">
                         {prov.has_free_key && prov.has_paid_key
@@ -647,7 +685,7 @@ export function ApiKeyPoolCard() {
                         <thead>
                           <tr className="border-b border-content/10 bg-content/[0.03] text-content/55">
                             <th className="px-2.5 py-1.5 font-medium">Model</th>
-                            <th className="px-2.5 py-1.5 font-medium">Tier</th>
+                            <th className="px-2.5 py-1.5 font-medium">Tier &amp; Pricing</th>
                             <th className="px-2.5 py-1.5 font-medium">Free Limit (RPM / Daily)</th>
                             <th className="px-2.5 py-1.5 font-medium">Paid RPM</th>
                             <th className="px-2.5 py-1.5 font-medium">Status</th>
@@ -674,6 +712,9 @@ export function ApiKeyPoolCard() {
                                   >
                                     {m.free_available ? "Free + Paid" : "Paid only"}
                                   </span>
+                                  {m.pricing_note ? (
+                                    <div className="mt-0.5 text-[10px] text-content/50">{m.pricing_note}</div>
+                                  ) : null}
                                 </td>
                                 <td className="px-2.5 py-1.5 font-mono text-content/75">
                                   {m.free_available

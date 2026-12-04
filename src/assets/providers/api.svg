@@ -1,4 +1,21 @@
 <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-<path d="M7 18.5H17.5C20 18.5 21.75 16.7 21.75 14.4C21.75 12.2 20.1 10.5 18 10.35C17.4 7.4 14.9 5.25 11.9 5.25C9.1 5.25 6.75 7.15 6.05 9.75C3.9 10.1 2.25 11.95 2.25 14.15C2.25 16.55 4.3 18.5 7 18.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
-<path d="M9.5 12.5L8 14L9.5 15.5M14.5 12.5L16 14L14.5 15.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <title>API</title>
+  <defs>
+    <linearGradient id="api-left" x1="1" y1="5" x2="9" y2="19" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6366F1"/>
+      <stop offset="100%" stop-color="#3B82F6"/>
+    </linearGradient>
+    <linearGradient id="api-bolt" x1="8" y1="2.5" x2="16" y2="21.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="50%" stop-color="#6366F1"/>
+      <stop offset="100%" stop-color="#A855F7"/>
+    </linearGradient>
+    <linearGradient id="api-right" x1="15" y1="5" x2="23" y2="19" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0EA5E9"/>
+      <stop offset="100%" stop-color="#06B6D4"/>
+    </linearGradient>
+  </defs>
+  <path d="M8.2 5.4a1.35 1.35 0 0 1 0 1.9L3.85 12l4.35 4.7a1.35 1.35 0 1 1-1.98 1.84l-5.2-5.62a1.35 1.35 0 0 1 0-1.84l5.2-5.62a1.35 1.35 0 0 1 1.98-.06Z" fill="url(#api-left)"/>
+  <path d="M14.3 2.5a1.2 1.2 0 0 1 1.05 1.77L12.6 9.6h2.55a1.15 1.15 0 0 1 .95 1.8l-5.5 8.1a1.2 1.2 0 0 1-2.06-1.22L11.1 13.4H8.85a1.15 1.15 0 0 1-.98-1.76l5.4-8.57a1.2 1.2 0 0 1 1.03-.57Z" fill="url(#api-bolt)"/>
+  <path d="M15.8 5.4a1.35 1.35 0 0 0 0 1.9L20.15 12l-4.35 4.7a1.35 1.35 0 1 0 1.98 1.84l5.2-5.62a1.35 1.35 0 0 0 0-1.84l-5.2-5.62a1.35 1.35 0 0 0-1.98-.06Z" fill="url(#api-right)"/>
 </svg>

@@ -29,6 +29,7 @@ export interface ApiPoolModel {
   paid_rpm: number;
   context_window: number;
   available_now: boolean;
+  pricing_note?: string | null;
 }
 
 export interface ApiPoolProvider {
@@ -38,6 +39,9 @@ export interface ApiPoolProvider {
   has_free_tier: boolean;
   has_free_key: boolean;
   has_paid_key: boolean;
+  catalog_source?: "live_api" | "fallback";
+  fetched_at_ms?: number | null;
+  catalog_error?: string | null;
   models: ApiPoolModel[];
 }
 
@@ -62,12 +66,7 @@ export interface ApiPoolKeyStatus {
 export type GeminiLiveMode = "live" | "thinking" | "transcribe" | "translate";
 
 export interface GoogleVoiceServiceStatus {
-  id:
-    | "gemini_4_live"
-    | "gemini_38_live_thinking"
-    | "gemini_35_transcribe_live"
-    | "gemini_4_live_translate"
-    | "gemini_tts";
+  id: string;
   name: string;
   model: string;
   use_case?: string;
@@ -89,9 +88,12 @@ export interface ApiPoolSnapshot {
   google_voice_services?: GoogleVoiceServiceStatus[];
 }
 
-export async function fetchApiPool(): Promise<ApiPoolSnapshot | null> {
+export async function fetchApiPool(forceRefresh = false): Promise<ApiPoolSnapshot | null> {
   try {
-    const res = await fetchEngine(ENGINE_API.settings.apiPool);
+    const url = forceRefresh
+      ? `${ENGINE_API.settings.apiPool}?refresh=1`
+      : ENGINE_API.settings.apiPool;
+    const res = await fetchEngine(url);
     if (!res.ok) return null;
     return (await res.json()) as ApiPoolSnapshot;
   } catch {
