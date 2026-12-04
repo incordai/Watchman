@@ -42,6 +42,17 @@ Use your existing supported subscriptions or configure your own model APIs. Watc
 
 > **Early preview:** Watchman is currently being tested. Public installers have not yet been published. See [Quick start](#quick-start) and [Build from source](#build-from-source) for current installation instructions. Expect bugs and report them through [GitHub Issues](https://github.com/incordai/Watchman/issues).
 
+## Watchman in action
+
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=nPksrR6Lo_U">
+    <img src="https://img.youtube.com/vi/nPksrR6Lo_U/maxresdefault.jpg" alt="Watch Watchman demo on YouTube" width="840" />
+  </a>
+</p>
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=nPksrR6Lo_U"><strong>Watch the demo on YouTube →</strong></a>
+</p>
+
 <p align="center"><img src="/assets/readme-watchman-system.svg" alt="Watchman system architecture" width="100%"></p>
 
 ## Why Watchman?
