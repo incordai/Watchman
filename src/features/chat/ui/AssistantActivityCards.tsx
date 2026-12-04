@@ -78,6 +78,30 @@ function formatCountdown(secondsLeft: number): string {
   return `${s}s`;
 }
 
+const DISMISSED_CARDS_KEY = "watchman.assistant.dismissedCards.v1";
+const MAX_DISMISSED_IDS = 1000;
+
+function loadPersistedDismissedIds(): string[] {
+  try {
+    if (typeof localStorage === "undefined") return [];
+    const raw = localStorage.getItem(DISMISSED_CARDS_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function savePersistedDismissedIds(ids: readonly string[]): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    localStorage.setItem(DISMISSED_CARDS_KEY, JSON.stringify(ids.slice(-MAX_DISMISSED_IDS)));
+  } catch {
+    // Ignore storage quota / private mode errors.
+  }
+}
+
 function buildAskToDraftPrompt(card: ActivityCard): string {
   const brand = CONNECTOR_BRAND_META[normalizeConnectorBrand(card.connector)].label;
   if (card.kind === "calendar") {
@@ -116,12 +140,14 @@ function ReceiptCardRow({
   busy,
   error,
   onUndo,
+  onDismiss,
 }: {
   card: ActivityCard;
   nowSec: number;
   busy: boolean;
   error?: string;
   onUndo: (card: ActivityCard) => void;
+  onDismiss: (id: string) => void;
 }) {
   const undoUntil = card.undo_until_unix ?? 0;
   const remaining = undoUntil > nowSec ? undoUntil - nowSec : 0;
@@ -157,6 +183,16 @@ function ReceiptCardRow({
               {timeText}
             </span>
           ) : null}
+          <button
+            type="button"
+            data-dismiss-card={card.id}
+            aria-label="Remove notification"
+            title="Remove notification"
+            onClick={() => onDismiss(card.id)}
+            className={`${timeText ? "" : "ml-auto "}inline-flex items-center justify-center rounded p-0.5 text-content/40 hover:bg-content/8 hover:text-content/80`}
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
         </div>
 
         <h3 className="text-[13px] font-semibold leading-snug text-content">{card.title}</h3>
@@ -197,11 +233,13 @@ function DraftApprovalCardRow({
   busy,
   error,
   onDecide,
+  onDismiss,
 }: {
   card: ActivityCard;
   busy: boolean;
   error?: string;
   onDecide: (card: ActivityCard, decision: "approve" | "reject", editedBody?: string) => void;
+  onDismiss: (id: string) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [draftText, setDraftText] = useState(card.body);
@@ -246,6 +284,16 @@ function DraftApprovalCardRow({
               {timeText}
             </span>
           ) : null}
+          <button
+            type="button"
+            data-dismiss-card={card.id}
+            aria-label="Remove notification"
+            title="Remove notification"
+            onClick={() => onDismiss(card.id)}
+            className={`${timeText ? "" : "ml-auto "}inline-flex items-center justify-center rounded p-0.5 text-content/40 hover:bg-content/8 hover:text-content/80`}
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
         </div>
 
         <h3 className="text-[13px] font-semibold leading-snug text-content">{card.title}</h3>
@@ -458,7 +506,7 @@ export function useAssistantActivityTimeline({
 }: AssistantActivityCardsProps & { enabled?: boolean }): readonly AssistantTimelineItem[] {
   const [cards, setCards] = useState<ActivityCard[]>([]);
   const [earnedAutonomy, setEarnedAutonomy] = useState<EarnedAutonomySuggestion[]>([]);
-  const [dismissedIds, setDismissedIds] = useState<string[]>([]);
+  const [dismissedIds, setDismissedIds] = useState<string[]>(() => loadPersistedDismissedIds());
   const [busyIds, setBusyIds] = useState<Record<string, boolean>>({});
   const [cardErrors, setCardErrors] = useState<Record<string, string>>({});
   const [nowSec, setNowSec] = useState<number>(() => nowUnix());
@@ -633,8 +681,22 @@ export function useAssistantActivityTimeline({
   );
 
   const handleDismissCard = useCallback((id: string) => {
-    setDismissedIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    setDismissedIds((prev) => {
+      if (prev.includes(id)) return prev;
+      const next = [...prev, id];
+      savePersistedDismissedIds(next);
+      return next;
+    });
   }, []);
+
+  const handleClearAllCards = useCallback(() => {
+    setDismissedIds((prev) => {
+      const merged = Array.from(new Set([...prev, ...cards.map((c) => c.id)]));
+      savePersistedDismissedIds(merged);
+      return merged;
+    });
+    setEarnedAutonomy([]);
+  }, [cards]);
 
   return useMemo(() => {
     if (!enabled) return [];
@@ -653,6 +715,25 @@ export function useAssistantActivityTimeline({
         ),
       });
     }
+    if (visibleCards.length > 1) {
+      items.push({
+        id: "clear-all-notifications",
+        timestampMs: Math.max(0, activityCardTimestampMs(visibleCards[0]!) - 1),
+        node: (
+          <div className="flex items-center justify-end px-1">
+            <button
+              type="button"
+              data-clear-all-notifications
+              onClick={handleClearAllCards}
+              className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-content/50 transition hover:bg-content/8 hover:text-content/85"
+            >
+              <X className="h-3 w-3" aria-hidden="true" />
+              <span>Clear all ({visibleCards.length})</span>
+            </button>
+          </div>
+        ),
+      });
+    }
     for (const card of visibleCards) {
       const timestampMs = activityCardTimestampMs(card);
       const node =
@@ -664,6 +745,7 @@ export function useAssistantActivityTimeline({
             busy={Boolean(busyIds[card.id])}
             error={cardErrors[card.id]}
             onUndo={(c) => void handleUndoAction(c)}
+            onDismiss={handleDismissCard}
           />
         ) : card.kind === "draft" ? (
           <DraftApprovalCardRow
@@ -674,6 +756,7 @@ export function useAssistantActivityTimeline({
             onDecide={(c, decision, editedBody) =>
               void handleDecideApproval(c, decision, editedBody)
             }
+            onDismiss={handleDismissCard}
           />
         ) : (
           <WatchTrendCalendarCardRow
@@ -698,6 +781,7 @@ export function useAssistantActivityTimeline({
     handleDecideApproval,
     onAskToDraft,
     handleDismissCard,
+    handleClearAllCards,
   ]);
 }
 

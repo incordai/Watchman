@@ -482,7 +482,8 @@ function useChatPageController(params: {
     lastRolloverDate.current = todayKey;
     setCarryOverDate(result.carryOverDate);
     if (result.created || dayChanged) {
-      setActiveChatId(result.chat.id);
+      // Only open today's chat on initial load when no chat is selected yet — never yank a user out of New Chat.
+      setActiveChatId((prev) => prev ?? result.chat.id);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `store` and `pageScope.idPrefix` are stable for a scope
   }, [personalAssistantEnabled, store, pageScope.idPrefix]);
@@ -578,7 +579,8 @@ function useChatPageController(params: {
       if (isNewArrival) {
         lastSeenNotificationMsRef.current = effectiveMs;
       }
-      recordNotificationInHistory(effectiveMs, isNewArrival);
+      // Record the notification timestamp in History without forcibly hijacking an open New Chat window.
+      recordNotificationInHistory(effectiveMs, false);
     };
     void pollTodayNotifications();
     const timer = window.setInterval(() => {
