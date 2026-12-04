@@ -109,7 +109,8 @@ describe("the chat page in its window", () => {
     const slot = host.querySelector("[data-chat-tab-slot]")!;
     expect(slot.querySelector('[role="tablist"]')).not.toBeNull();
     expect([...slot.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual([todayTitle()]);
-    expect(host.querySelector("[data-assistant-mode-bar]")).not.toBeNull();
+    expect(host.querySelector("[data-assistant-mode-bar]")).toBeNull();
+    expect(host.querySelector("[data-assistant-composer-icons]")).not.toBeNull();
   });
 
   // The owner, 2026-10-28: the list's line runs up through the top bar, with

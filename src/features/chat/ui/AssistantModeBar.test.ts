@@ -18,7 +18,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async () => null),
 }));
 
-const { AssistantModeBar } = await import("./AssistantModeBar");
+const { AssistantModeBar, useAssistantComposerControls } = await import("./AssistantModeBar");
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -206,23 +206,37 @@ describe("AssistantModeBar", () => {
     expect(host.querySelector("[data-assistant-focus-badge]")?.textContent).toBe("Guide");
   });
 
-  it("triggers POST /v1/personal/collect/run and refreshes feed when clicking Sync Watch & DNA", async () => {
+  it("omits manual Sync Watch & DNA button and slides in Controls & Alerts from compact composer icons", async () => {
     const backend = createBackend();
     installFetch(backend);
-    const onSyncComplete = vi.fn();
 
-    act(() => root.render(createElement(Harness, { onSyncComplete })));
+    function DockHarness() {
+      const dock = useAssistantComposerControls({ enabled: true });
+      return createElement("div", null, dock.slideInPanel, dock.toolbarIcons);
+    }
+
+    act(() => root.render(createElement(DockHarness)));
     await settle();
 
-    act(() => host.querySelector<HTMLButtonElement>("[data-assistant-sync-button]")!.click());
-    await settle();
+    // No manual Sync Watch & DNA button anywhere
+    expect(host.querySelector("[data-assistant-sync-button]")).toBeNull();
+    // Both compact icons exist in the input toolbar slot
+    expect(host.querySelector("[data-assistant-composer-icons]")).not.toBeNull();
+    expect(host.querySelector("[data-assistant-slide-panel]")).toBeNull();
 
-    const collectCall = backend.calls.find(
-      (c) => c.method === "POST" && c.path === "/v1/personal/collect/run",
-    );
-    expect(collectCall).toBeDefined();
-    expect(onSyncComplete).toHaveBeenCalledTimes(1);
-    expect(host.querySelector("[data-assistant-sync-status]")?.textContent).toContain("Synced (3 new)");
+    // Click Controls icon -> slides open Controls panel
+    act(() => host.querySelector<HTMLButtonElement>("[data-assistant-settings-toggle]")!.click());
+    expect(host.querySelector('[data-assistant-slide-panel="controls"]')).not.toBeNull();
+    expect(host.querySelector("[data-assistant-settings-drawer]")).not.toBeNull();
+
+    // Click Alerts icon -> switches smoothly to Alerts panel
+    act(() => host.querySelector<HTMLButtonElement>("[data-assistant-alerts-toggle]")!.click());
+    expect(host.querySelector('[data-assistant-slide-panel="alerts"]')).not.toBeNull();
+    expect(host.querySelector("[data-assistant-alerts]")).not.toBeNull();
+
+    // Click Alerts icon again -> closes slide-in panel
+    act(() => host.querySelector<HTMLButtonElement>("[data-assistant-alerts-toggle]")!.click());
+    expect(host.querySelector("[data-assistant-slide-panel]")).toBeNull();
   });
 
   it("toggles global kill switch and per-channel whatsapp kill switch via PUT /v1/memory/assistant/settings", async () => {

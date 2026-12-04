@@ -372,6 +372,7 @@ function ComposerActionBar({ p, c, refocus }: { p: ComposerProps; c: ComposerIns
           setPlusOpen: c.modes.setPlusOpen, clearLeadingMode: c.recall.clearLeadingMode, onRefocus: refocus,
         }}
       />
+      {p.toolbarAfterPlus}
       <ComposerModelAndSendToolbar
         harness={p.harness} model={p.model} modelSettings={p.modelSettings ?? {}}
         providerAccountId={p.providerAccountId}

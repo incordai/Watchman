@@ -72,6 +72,8 @@ export type ComposerProps = {
   plusMenu?: (close: () => void) => ReactNode;
   plusLabel?: string;
   plusChip?: ReactNode;
+  /** Optional compact icon buttons rendered right after the upload / `+` button inside the input toolbar. */
+  toolbarAfterPlus?: ReactNode;
   context?: ContextUsage;
   cache?: ComposerCacheInfo | null;
   compactSupported?: boolean;

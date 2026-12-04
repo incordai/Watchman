@@ -59,6 +59,7 @@ export interface ActivityCard {
   status: ActivityCardStatus;
   title: string;
   body: string;
+  summary?: string | null;
   recipient?: string | null;
   contact_key?: string | null;
   timestamp?: string | null;
@@ -246,6 +247,7 @@ function normalizeActivityCard(raw: unknown, idx: number): ActivityCard | null {
     asString(obj.status).trim() ||
     (kind === "draft" ? "pending_approval" : kind === "receipt" ? "sent" : "open");
   const title = asString(obj.title ?? obj.headline ?? obj.summary_title).trim() || `${connector} ${kind}`;
+  const summary = asString(obj.summary).trim() || null;
   const body = asString(obj.body ?? obj.message ?? obj.draft_body ?? obj.text ?? obj.summary).trim();
 
   return {
@@ -255,6 +257,7 @@ function normalizeActivityCard(raw: unknown, idx: number): ActivityCard | null {
     status,
     title,
     body,
+    summary,
     recipient: asString(obj.recipient ?? obj.contact_name ?? obj.to).trim() || null,
     contact_key: asString(obj.contact_key ?? obj.contact_id).trim() || null,
     timestamp: asString(obj.timestamp ?? obj.created_at ?? obj.ts).trim() || null,

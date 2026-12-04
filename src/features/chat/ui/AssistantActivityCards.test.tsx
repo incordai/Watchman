@@ -12,7 +12,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async () => null),
 }));
 
-const { AssistantActivityCards } = await import("./AssistantActivityCards");
+const { AssistantActivityCards, formatCardTimestamp, parseStructuredCard } = await import("./AssistantActivityCards");
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -237,5 +237,41 @@ describe("AssistantActivityCards", () => {
     await settle();
 
     expect(host.querySelector("[data-assistant-activity-cards]")).toBeNull();
+  });
+
+  it("formats full date and time for email, WhatsApp, draft, and calendar cards without dropping the date", () => {
+    const formatted = formatCardTimestamp({
+      id: "mail-1",
+      kind: "calendar",
+      connector: "gmail",
+      status: "pending_approval",
+      title: "Meeting request",
+      body: "Monday at 3pm",
+      created_at_unix: 1_796_242_110, // 2026-12-02
+    });
+    expect(formatted).toContain("2026");
+    expect(formatted).toMatch(/\d{1,2}:\d{2}/);
+  });
+
+  it("parses email From/Subject headers, calendar free slots, and image/media attachments cleanly", () => {
+    const view = parseStructuredCard({
+      id: "meeting-1",
+      kind: "calendar",
+      connector: "calendar",
+      status: "pending_approval",
+      title: "Meeting email from cryptobit chain: Meting Appointment",
+      summary: "Cryptobit chain is requesting a meeting on Monday. — Calendar free slots: Today 15:30 - 16:00",
+      body: "From: cryptobit chain <chaincryptobit@gmail.com>\nSubject: Meting Appointment\n\nHi Ravi, looking for a meeting Monday. https://example.com/agenda.png [Image]",
+      created_at_unix: 1_796_396_400,
+    });
+    expect(view.partyLabel).toBe("From");
+    expect(view.partyName).toBe("cryptobit chain");
+    expect(view.partyAddress).toBe("chaincryptobit@gmail.com");
+    expect(view.subject).toBe("Meting Appointment");
+    expect(view.calendarSlots).toBe("Today 15:30 - 16:00");
+    expect(view.cleanBody).not.toContain("From:");
+    expect(view.cleanBody).not.toContain("Subject:");
+    expect(view.imageUrls).toEqual(["https://example.com/agenda.png"]);
+    expect(view.mediaBadges).toEqual([{ kind: "image", label: "Image attachment" }]);
   });
 });

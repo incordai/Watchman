@@ -11,10 +11,16 @@ import {
 } from "../../../shared/ui/ConnectorBrandIcon";
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   Clock,
+  ExternalLink,
+  File,
+  ImagePlus,
   PenLine,
   Sparkles,
   Undo2,
+  User,
   X,
 } from "../../../shared/ui/icons";
 import {
@@ -51,21 +57,219 @@ function defaultNowUnix(): number {
   return Math.floor(Date.now() / 1000);
 }
 
-function formatCardTimestamp(card: ActivityCard): string {
+function parseCardDate(card: ActivityCard): Date | null {
   if (card.timestamp) {
     const parsed = Date.parse(card.timestamp);
-    if (!Number.isNaN(parsed)) {
-      return new Date(parsed).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    }
-    return card.timestamp;
+    if (!Number.isNaN(parsed)) return new Date(parsed);
   }
   if (card.created_at_unix && card.created_at_unix > 0) {
-    return new Date(card.created_at_unix * 1000).toLocaleTimeString([], {
+    return new Date(card.created_at_unix * 1000);
+  }
+  return null;
+}
+
+/** Format the exact date & time of a message, email, draft, or calendar event (never drops the date). */
+export function formatCardTimestamp(card: ActivityCard): string {
+  const dt = parseCardDate(card);
+  if (dt) {
+    return dt.toLocaleString([], {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
       hour: "2-digit",
       minute: "2-digit",
     });
   }
-  return "";
+  return card.timestamp || "";
+}
+
+export interface StructuredCardView {
+  partyLabel: "From" | "To" | null;
+  partyName: string | null;
+  partyAddress: string | null;
+  subject: string;
+  calendarSlots: string | null;
+  summaryLine: string | null;
+  cleanBody: string;
+  imageUrls: string[];
+  mediaBadges: Array<{ kind: "image" | "video" | "audio" | "file"; label: string }>;
+}
+
+const IMAGE_URL_RE = /https?:\/\/[^\s<>"')]+?\.(?:png|jpe?g|webp|gif|avif|svg)(?:\?[^\s<>"')]*)?/gi;
+const MEDIA_TAG_PATTERNS: Array<{ re: RegExp; kind: "image" | "video" | "audio" | "file"; label: string }> = [
+  { re: /\[(?:image|photo|picture|img)\]/i, kind: "image", label: "Image attachment" },
+  { re: /\[(?:video|gif|reel)\]/i, kind: "video", label: "Video attachment" },
+  { re: /\[(?:audio|voice(?:\s+note)?|ptt)\]/i, kind: "audio", label: "Voice / Audio" },
+  { re: /\[(?:document|pdf|file|attachment)\]/i, kind: "file", label: "Document attachment" },
+];
+
+/**
+ * Separates raw email/WhatsApp/draft text into clean structured metadata:
+ * From/To on top, clean Subject, Calendar free slots strip, clean collapsible body,
+ * and inline image URLs / media attachment indicators.
+ */
+export function parseStructuredCard(card: ActivityCard): StructuredCardView {
+  let fromName: string | null = card.recipient?.trim() || null;
+  let fromAddress: string | null = null;
+  let subject = card.title.trim();
+  const bodyLines = (card.body || "").replace(/\r\n/g, "\n").split("\n");
+  const keptLines: string[] = [];
+
+  for (let i = 0; i < bodyLines.length; i++) {
+    const line = bodyLines[i] ?? "";
+    if (i < 6) {
+      const fromMatch = line.match(/^From:\s*(.+)$/i);
+      if (fromMatch) {
+        const rawFrom = fromMatch[1]!.trim();
+        const addrMatch = rawFrom.match(/^(.*?)\s*<([^>]+)>$/);
+        if (addrMatch) {
+          const parsedName = addrMatch[1]!.trim().replace(/^["']|["']$/g, "");
+          if (parsedName) fromName = parsedName;
+          fromAddress = addrMatch[2]!.trim();
+        } else if (rawFrom.includes("@")) {
+          fromAddress = rawFrom;
+        } else if (rawFrom) {
+          fromName = rawFrom;
+        }
+        continue;
+      }
+      const subjMatch = line.match(/^Subject:\s*(.+)$/i);
+      if (subjMatch) {
+        const parsedSubj = subjMatch[1]!.trim();
+        if (parsedSubj) subject = parsedSubj;
+        continue;
+      }
+    }
+    keptLines.push(line);
+  }
+
+  // Clean duplicated prefixes from titles like "Meeting email from Alice: Q4 Sync" or "Reply draft to Bob: Invoice"
+  const titleFromMatch = card.title.match(
+    /^(?:Meeting email from|Email from|Reply draft to|Reply to|WhatsApp from)\s+([^:—-]+?)\s*[:—-]\s*(.+)$/i,
+  );
+  if (titleFromMatch) {
+    if (!fromName) fromName = titleFromMatch[1]!.trim();
+    if (subject === card.title.trim()) {
+      subject = titleFromMatch[2]!.trim();
+    }
+  } else {
+    const waAskMatch = card.title.match(/^(.+?)\s+(?:asked if you're free|needs a reply on WhatsApp)$/i);
+    if (waAskMatch && !fromName) {
+      fromName = waAskMatch[1]!.trim();
+    }
+  }
+
+  const cleanBody = keptLines.join("\n").replace(/^\n+/, "").trim();
+
+  // Extract Calendar free slots cleanly from summary so they get their own dedicated strip.
+  let calendarSlots: string | null = null;
+  let summaryLine: string | null = card.summary?.trim() || null;
+  if (summaryLine) {
+    const slotMatch = summaryLine.match(
+      /(?:—|-)?\s*(?:Calendar free slots:|I checked your calendar:\s*you're free)\s*(.+)$/i,
+    );
+    if (slotMatch) {
+      calendarSlots = slotMatch[1]!.trim().replace(/\.?\s*Pick a time.*$/i, "").trim();
+      summaryLine = summaryLine.slice(0, slotMatch.index).trim().replace(/[—-]\s*$/, "").trim() || null;
+    }
+  }
+  if (summaryLine && cleanBody && cleanBody.toLowerCase().startsWith(summaryLine.toLowerCase().slice(0, 40))) {
+    summaryLine = null;
+  }
+
+  // Extract image URLs & media placeholders from body/url
+  const searchSpace = `${cleanBody}\n${card.url ?? ""}`;
+  const imageUrlSet = new Set<string>();
+  for (const match of searchSpace.matchAll(IMAGE_URL_RE)) {
+    if (match[0]) imageUrlSet.add(match[0]);
+  }
+  const imageUrls = Array.from(imageUrlSet).slice(0, 3);
+
+  const mediaBadges: Array<{ kind: "image" | "video" | "audio" | "file"; label: string }> = [];
+  for (const pat of MEDIA_TAG_PATTERNS) {
+    if (pat.re.test(cleanBody)) {
+      mediaBadges.push({ kind: pat.kind, label: pat.label });
+    }
+  }
+
+  const partyLabel: "From" | "To" | null = fromName || fromAddress
+    ? card.kind === "draft" || card.kind === "receipt"
+      ? "To"
+      : "From"
+    : null;
+
+  return {
+    partyLabel,
+    partyName: fromName,
+    partyAddress: fromAddress,
+    subject: subject || card.title,
+    calendarSlots,
+    summaryLine,
+    cleanBody,
+    imageUrls,
+    mediaBadges,
+  };
+}
+
+function CardMediaStrip({
+  imageUrls,
+  mediaBadges,
+}: {
+  imageUrls: readonly string[];
+  mediaBadges: readonly { kind: "image" | "video" | "audio" | "file"; label: string }[];
+}) {
+  const [failedUrls, setFailedUrls] = useState<Record<string, boolean>>({});
+  if (imageUrls.length === 0 && mediaBadges.length === 0) return null;
+
+  return (
+    <div data-card-media className="mt-1 flex flex-wrap items-center gap-2">
+      {imageUrls.map((url) =>
+        failedUrls[url] ? (
+          <a
+            key={url}
+            href={url}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1.5 rounded border border-stroke bg-content/[0.04] px-2 py-1 text-[11px] text-content/75 hover:bg-content/[0.08]"
+          >
+            <ImagePlus className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />
+            <span>View image</span>
+            <ExternalLink className="h-3 w-3 opacity-60" aria-hidden="true" />
+          </a>
+        ) : (
+          <a
+            key={url}
+            href={url}
+            target="_blank"
+            rel="noreferrer"
+            className="group relative block overflow-hidden rounded border border-stroke bg-content/[0.03]"
+            title={url}
+          >
+            <img
+              src={url}
+              alt="Message media preview"
+              loading="lazy"
+              onError={() => setFailedUrls((prev) => ({ ...prev, [url]: true }))}
+              className="h-24 w-auto max-w-[180px] object-cover transition-transform group-hover:scale-[1.02]"
+            />
+          </a>
+        ),
+      )}
+      {mediaBadges.map((badge, idx) => (
+        <span
+          key={`${badge.kind}-${idx}`}
+          className="inline-flex items-center gap-1.5 rounded border border-stroke bg-content/[0.04] px-2 py-0.5 text-[11px] text-content/70"
+        >
+          {badge.kind === "image" ? (
+            <ImagePlus className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />
+          ) : (
+            <File className="h-3.5 w-3.5 shrink-0 text-content/60" aria-hidden="true" />
+          )}
+          <span>{badge.label}</span>
+        </span>
+      ))}
+    </div>
+  );
 }
 
 function formatCountdown(secondsLeft: number): string {
@@ -179,7 +383,11 @@ function ReceiptCardRow({
             <span>{statusTone.label}</span>
           </span>
           {timeText ? (
-            <span className="ml-auto font-normal normal-case tracking-normal text-content/40 tabular-nums">
+            <span
+              data-card-timestamp={card.id}
+              title={timeText}
+              className="ml-auto font-normal normal-case tracking-normal text-content/65 tabular-nums"
+            >
               {timeText}
             </span>
           ) : null}
@@ -250,6 +458,7 @@ function DraftApprovalCardRow({
 
   const isPending = card.status === "pending_approval";
   const timeText = formatCardTimestamp(card);
+  const view = useMemo(() => parseStructuredCard(card), [card]);
 
   const statusLabel = isPending
     ? "Your move"
@@ -275,13 +484,18 @@ function DraftApprovalCardRow({
       <div className={CARD_BODY}>
         <div className="flex items-center gap-2 text-[10.5px] font-semibold uppercase tracking-wide">
           <ConnectorLogo connector={card.connector} />
-          <span className="text-content/55">Draft</span>
+          <span className="rounded bg-content/[0.06] px-1.5 py-0.5 text-content/70">Draft</span>
           <span data-draft-status={card.id} className={statusTone}>
             {statusLabel}
           </span>
           {timeText ? (
-            <span className="ml-auto font-normal normal-case tracking-normal text-content/40 tabular-nums">
-              {timeText}
+            <span
+              data-card-timestamp={card.id}
+              title={timeText}
+              className="ml-auto inline-flex items-center gap-1 font-normal normal-case tracking-normal text-content/65 tabular-nums"
+            >
+              <Clock className="h-3 w-3 opacity-70" aria-hidden="true" />
+              <span>{timeText}</span>
             </span>
           ) : null}
           <button
@@ -296,22 +510,43 @@ function DraftApprovalCardRow({
           </button>
         </div>
 
-        <h3 className="text-[13px] font-semibold leading-snug text-content">{card.title}</h3>
+        <div className="space-y-1 border-b border-stroke/60 pb-2">
+          {view.partyLabel ? (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-content/70">
+              <User className="h-3 w-3 shrink-0 opacity-60" aria-hidden="true" />
+              <span className="font-medium text-content/50">{view.partyLabel}:</span>
+              <span className="font-medium text-content">{view.partyName || view.partyAddress}</span>
+              {view.partyName && view.partyAddress ? (
+                <span className="font-mono text-[10.5px] text-content/50">&lt;{view.partyAddress}&gt;</span>
+              ) : null}
+            </div>
+          ) : null}
+          <h3 className="text-[13px] font-semibold leading-snug text-content">{view.subject}</h3>
+        </div>
 
-        {editing && isPending ? (
-          <textarea
-            data-card-edit-input={card.id}
-            aria-label={`Edit draft for ${card.title}`}
-            value={draftText}
-            onChange={(e) => setDraftText(e.target.value)}
-            rows={3}
-            className="w-full rounded-sm border border-content/15 bg-transparent px-2.5 py-1.5 text-[12px] leading-relaxed text-content outline-none focus:border-content/35"
-          />
-        ) : card.body ? (
-          <p className="whitespace-pre-wrap text-[12px] leading-relaxed text-content/75 select-text">
-            {draftText}
-          </p>
-        ) : null}
+        <div className="space-y-1">
+          <div className="text-[10px] font-semibold uppercase tracking-wide text-content/45">
+            Proposed Reply
+          </div>
+          {editing && isPending ? (
+            <textarea
+              data-card-edit-input={card.id}
+              aria-label={`Edit draft for ${card.title}`}
+              value={draftText}
+              onChange={(e) => setDraftText(e.target.value)}
+              rows={3}
+              className="w-full rounded-sm border border-content/15 bg-transparent px-2.5 py-1.5 text-[12px] leading-relaxed text-content outline-none focus:border-content/35"
+            />
+          ) : card.body ? (
+            <div className="rounded-sm border border-stroke/70 bg-content/[0.025] px-2.5 py-2">
+              <p className="whitespace-pre-wrap text-[12px] leading-relaxed text-content/85 select-text">
+                {draftText}
+              </p>
+            </div>
+          ) : null}
+        </div>
+
+        <CardMediaStrip imageUrls={view.imageUrls} mediaBadges={view.mediaBadges} />
 
         {error ? (
           <p data-card-error={card.id} className="text-[11px] text-red-400">
@@ -371,9 +606,23 @@ function WatchTrendCalendarCardRow({
   onAskToDraft?: (prompt: string) => void;
   onDismiss: (id: string) => void;
 }) {
+  const [expanded, setExpanded] = useState(false);
+  const brandId = normalizeConnectorBrand(card.connector);
   const kindLabel =
-    card.kind === "trend" ? "Trend" : card.kind === "calendar" ? "Calendar" : "Watch";
+    card.kind === "trend"
+      ? "Trend"
+      : card.kind === "calendar"
+        ? "Calendar"
+        : brandId === "gmail" || brandId === "email"
+          ? "Email"
+          : brandId === "whatsapp"
+            ? "WhatsApp"
+            : "Watch";
   const timeText = formatCardTimestamp(card);
+  const view = useMemo(() => parseStructuredCard(card), [card]);
+  const isLongBody = view.cleanBody.length > 220;
+  const shownBody =
+    isLongBody && !expanded ? `${view.cleanBody.slice(0, 220).trimEnd()}…` : view.cleanBody;
 
   return (
     <article
@@ -385,10 +634,18 @@ function WatchTrendCalendarCardRow({
       <div className={CARD_BODY}>
         <div className="flex items-center gap-2 text-[10.5px] font-semibold uppercase tracking-wide">
           <ConnectorLogo connector={card.connector} />
-          <span className="text-content/55">{kindLabel}</span>
+          <span className="rounded bg-content/[0.06] px-1.5 py-0.5 text-content/70">{kindLabel}</span>
+          {card.status === "needs_reply" ? (
+            <span className="text-accent">Needs reply</span>
+          ) : null}
           {timeText ? (
-            <span className="ml-auto font-normal normal-case tracking-normal text-content/40 tabular-nums">
-              {timeText}
+            <span
+              data-card-timestamp={card.id}
+              title={timeText}
+              className="ml-auto inline-flex items-center gap-1 font-normal normal-case tracking-normal text-content/65 tabular-nums"
+            >
+              <Clock className="h-3 w-3 opacity-70" aria-hidden="true" />
+              <span>{timeText}</span>
             </span>
           ) : null}
           <button
@@ -402,11 +659,71 @@ function WatchTrendCalendarCardRow({
           </button>
         </div>
 
-        <h3 className="text-[13px] font-semibold leading-snug text-content">{card.title}</h3>
+        {/* Clean structured From + Subject header on top */}
+        <div className="space-y-1 border-b border-stroke/60 pb-2">
+          {view.partyLabel ? (
+            <div data-card-sender={card.id} className="flex flex-wrap items-center gap-1.5 text-[11px] text-content/70">
+              <User className="h-3 w-3 shrink-0 opacity-60" aria-hidden="true" />
+              <span className="font-medium text-content/50">{view.partyLabel}:</span>
+              <span className="font-medium text-content">{view.partyName || view.partyAddress}</span>
+              {view.partyName && view.partyAddress ? (
+                <span className="font-mono text-[10.5px] text-content/50">&lt;{view.partyAddress}&gt;</span>
+              ) : null}
+            </div>
+          ) : null}
+          <h3 data-card-subject={card.id} className="text-[13px] font-semibold leading-snug text-content">
+            {view.subject}
+          </h3>
+        </div>
 
-        {card.body ? (
-          <p className="text-[12px] leading-relaxed text-content/75 select-text">{card.body}</p>
+        {/* Dedicated Calendar free slots strip when present */}
+        {view.calendarSlots ? (
+          <div
+            data-card-calendar-slots={card.id}
+            className="flex items-start gap-1.5 rounded-sm border border-accent/25 bg-accent/[0.06] px-2.5 py-1.5 text-[11px] text-content/85"
+          >
+            <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />
+            <div>
+              <span className="font-medium text-content">Free slots: </span>
+              <span>{view.calendarSlots}</span>
+            </div>
+          </div>
         ) : null}
+
+        {/* Concise AI summary (only if distinct from body) */}
+        {view.summaryLine ? (
+          <p className="text-[11.5px] font-medium leading-snug text-content/80">{view.summaryLine}</p>
+        ) : null}
+
+        {/* Clean message body (stripped of raw From:/Subject: headers) */}
+        {shownBody ? (
+          <div className="space-y-1">
+            <p className="whitespace-pre-wrap text-[12px] leading-relaxed text-content/75 select-text">
+              {shownBody}
+            </p>
+            {isLongBody ? (
+              <button
+                type="button"
+                onClick={() => setExpanded((v) => !v)}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-accent hover:underline"
+              >
+                {expanded ? (
+                  <>
+                    <ChevronUp className="h-3 w-3" aria-hidden="true" />
+                    <span>Show less</span>
+                  </>
+                ) : (
+                  <>
+                    <ChevronDown className="h-3 w-3" aria-hidden="true" />
+                    <span>Show full message</span>
+                  </>
+                )}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
+        <CardMediaStrip imageUrls={view.imageUrls} mediaBadges={view.mediaBadges} />
       </div>
 
       <div className={CARD_FOOTER}>

@@ -67,7 +67,7 @@ import {
   startChatTurn,
   type ChatStoreAccess,
 } from "./chatPageSend";
-import { AssistantModeBar, usePersonalAssistant } from "./AssistantModeBar";
+import { useAssistantComposerControls, usePersonalAssistant } from "./AssistantModeBar";
 import { useAssistantActivityTimeline } from "./AssistantActivityCards";
 import { detectOutboundDraftCommand } from "../model/assistantModes";
 import { draftSocialAction, fetchDailyFeed } from "../model/inagentClient";
@@ -1052,19 +1052,16 @@ function ChatMainSection(props: {
     ctl.activeChat?.messages.length ?? 0,
     ctl.scope.errorKey,
   );
+  const assistantDock = useAssistantComposerControls({
+    enabled: ctl.personalAssistantEnabled,
+    onSettingsChange: ctl.assistant.setSettings,
+    onSyncComplete: ctl.bumpFeedRefresh,
+  });
   return (
     <section
       className={`min-h-0 min-w-0 flex-1 flex-col ${(ctl.scope.chatWindow && ctl.tabCtl.target) || ctl.browsing ? "hidden" : "flex"}`}
       aria-label="Conversation"
     >
-      {ctl.personalAssistantEnabled ? (
-        <AssistantModeBar
-          mode={ctl.assistant.mode}
-          activeFocus={ctl.assistant.focus}
-          onSettingsChange={ctl.assistant.setSettings}
-          onSyncComplete={ctl.bumpFeedRefresh}
-        />
-      ) : null}
       {(ctl.activeChat?.messages.length ?? 0) > 0 ? (
         <div className="flex shrink-0 items-center justify-end gap-2 border-b border-stroke/60 px-4 py-1">
           <button
@@ -1116,7 +1113,13 @@ function ChatMainSection(props: {
         ctl={ctl}
         plusMenu={props.plusMenu}
         plusChip={props.plusChip}
-        composerTop={props.composerTop}
+        toolbarAfterPlus={assistantDock.toolbarIcons}
+        composerTop={
+          <>
+            {assistantDock.slideInPanel}
+            {props.composerTop}
+          </>
+        }
         renderComposer={props.renderComposer}
         onDraftChange={props.onDraftChange}
         onModelSettingsChange={props.onModelSettingsChange}
@@ -1133,6 +1136,7 @@ function ChatMainComposer(props: {
   ctl: ChatPageController;
   plusMenu: (close: () => void) => ReactNode;
   plusChip: ReactNode;
+  toolbarAfterPlus?: ReactNode;
   composerTop: ChatPageProps["composerTop"];
   renderComposer: ChatPageProps["renderComposer"];
   onDraftChange: ChatPageProps["onDraftChange"];
@@ -1185,6 +1189,7 @@ function ChatMainComposer(props: {
             plusMenu={ctl.scope.chatWindow ? props.plusMenu : () => null}
             plusLabel={ctl.scope.chatWindow ? "Add files or choose who to talk to" : "Add files"}
             plusChip={ctl.scope.chatWindow ? props.plusChip : undefined}
+            toolbarAfterPlus={props.toolbarAfterPlus}
           />
         </>
       )}

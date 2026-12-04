@@ -3,7 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Bell,
   Pause,
@@ -516,8 +516,6 @@ export function AssistantModeBar({
   const [alertsError, setAlertsError] = useState<DnaApiError | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<DnaApiError | null>(null);
-  const [syncingWatch, setSyncingWatch] = useState(false);
-  const [syncStatus, setSyncStatus] = useState<string | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -533,6 +531,16 @@ export function AssistantModeBar({
     });
     return () => controller.abort();
   }, [onSettingsChange]);
+
+  // Silent background Watch & DNA heartbeat (no manual Sync button needed).
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      void triggerWatchCollect({ source: "watchman_heartbeat" }).then((res) => {
+        if (res.ok && res.data.cards_created > 0) onSyncComplete?.();
+      });
+    }, 5 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [onSyncComplete]);
 
   const visibleAlerts = useMemo(
     () => alerts.filter((a) => !dismissedIds.includes(a.id)),
@@ -605,25 +613,6 @@ export function AssistantModeBar({
     [persistSettings, settings],
   );
 
-  const handleSyncWatchAndDna = useCallback(async () => {
-    setSyncingWatch(true);
-    setSyncStatus(null);
-    const res = await triggerWatchCollect({ source: "watchman_chat" });
-    setSyncingWatch(false);
-    if (res.ok) {
-      const created = res.data.cards_created;
-      setSyncStatus(
-        created > 0
-          ? `Synced (${created} new)`
-          : "Synced",
-      );
-      onSyncComplete?.();
-    } else {
-      setSyncStatus(res.offline ? "Inagent offline" : "Sync failed");
-      onSyncComplete?.();
-    }
-  }, [onSyncComplete]);
-
   const handleCheckNow = useCallback(async () => {
     setCheckingAlerts(true);
     setAlertsError(null);
@@ -668,23 +657,6 @@ export function AssistantModeBar({
               className="inline-flex items-center rounded-full border border-stroke bg-content/5 px-2 py-0.5 text-[11px] font-medium text-content/75"
             >
               {focusBadge}
-            </span>
-          ) : null}
-
-          <button
-            type="button"
-            data-assistant-sync-button
-            disabled={syncingWatch}
-            onClick={() => void handleSyncWatchAndDna()}
-            className="inline-flex items-center gap-1 rounded-md border border-stroke bg-content/5 px-2 py-0.5 text-[11px] font-medium text-content/75 transition-colors hover:bg-content/10 hover:text-content disabled:opacity-50"
-          >
-            <RefreshCw className={`h-3 w-3 ${syncingWatch ? "animate-spin" : ""}`} aria-hidden="true" />
-            <span>{syncingWatch ? "Syncing…" : "Sync Watch & DNA"}</span>
-          </button>
-
-          {syncStatus ? (
-            <span data-assistant-sync-status className="text-[11px] text-content/55">
-              {syncStatus}
             </span>
           ) : null}
         </div>
@@ -761,4 +733,265 @@ export function AssistantModeBar({
       ) : null}
     </div>
   );
+}
+
+/**
+ * Compact Controls & Alerts icon buttons placed inside the Chat input toolbar
+ * (right after the upload/`+` icon), paired with a smooth slide-in panel above
+ * the composer. Watch & DNA sync runs automatically on background heartbeat with
+ * zero manual sync button or top-bar clutter.
+ */
+export function useAssistantComposerControls({
+  enabled,
+  onSettingsChange,
+  onSyncComplete,
+  initialSettings,
+}: {
+  enabled: boolean;
+  onSettingsChange?: (settings: AssistantSettings) => void;
+  onSyncComplete?: () => void;
+  initialSettings?: AssistantSettings;
+}): {
+  toolbarIcons: ReactNode;
+  slideInPanel: ReactNode;
+} {
+  const [settings, setSettings] = useState<AssistantSettings>(
+    initialSettings ?? DEFAULT_ASSISTANT_SETTINGS,
+  );
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<DnaApiError | null>(null);
+  const [activePanel, setActivePanel] = useState<"controls" | "alerts" | null>(null);
+  const [alerts, setAlerts] = useState<WatchAlert[]>([]);
+  const [checkingAlerts, setCheckingAlerts] = useState(false);
+  const [alertsError, setAlertsError] = useState<DnaApiError | null>(null);
+  const [alertsNotice, setAlertsNotice] = useState<string | null>(null);
+  const [dismissedIds, setDismissedIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    void fetchAssistantSettings(controller.signal).then((res) => {
+      if (controller.signal.aborted || !res.ok) return;
+      setSettings(res.data);
+      onSettingsChange?.(res.data);
+    });
+    void fetchWatcherAlerts(20, controller.signal).then((res) => {
+      if (controller.signal.aborted || !res.ok) return;
+      setAlerts(res.data.alerts);
+    });
+    return () => controller.abort();
+  }, [enabled, onSettingsChange]);
+
+  // Automatic background heartbeat for Watch & DNA — never asks the user to click Sync manually.
+  useEffect(() => {
+    if (!enabled) return;
+    const timer = window.setInterval(() => {
+      void triggerWatchCollect({ source: "watchman_heartbeat" }).then((res) => {
+        if (res.ok && res.data.cards_created > 0) onSyncComplete?.();
+      });
+    }, 5 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [enabled, onSyncComplete]);
+
+  const visibleAlerts = useMemo(
+    () => alerts.filter((a) => !dismissedIds.includes(a.id)),
+    [alerts, dismissedIds],
+  );
+
+  const persistSettings = useCallback(
+    async (next: AssistantSettings) => {
+      setSettings(next);
+      onSettingsChange?.(next);
+      setSaving(true);
+      setSaveError(null);
+      const res = await saveAssistantSettings(next);
+      setSaving(false);
+      if (res.ok) {
+        setSettings(res.data);
+        onSettingsChange?.(res.data);
+      } else {
+        setSaveError(res.error);
+      }
+    },
+    [onSettingsChange],
+  );
+
+  const handleToggleKillAll = useCallback(() => {
+    void persistSettings({ ...settings, kill_all: !settings.kill_all });
+  }, [persistSettings, settings]);
+
+  const handleToggleChannel = useCallback(
+    (channel: AssistantChannel) => {
+      const exists = settings.killed_channels.includes(channel);
+      const killed_channels = exists
+        ? settings.killed_channels.filter((c) => c !== channel)
+        : [...settings.killed_channels, channel];
+      void persistSettings({ ...settings, killed_channels });
+    },
+    [persistSettings, settings],
+  );
+
+  const handleUpdatePersona = useCallback(
+    (key: "warmth" | "humor" | "directness", value: number) => {
+      void persistSettings({
+        ...settings,
+        persona_blend: { ...settings.persona_blend, [key]: value },
+      });
+    },
+    [persistSettings, settings],
+  );
+
+  const handleUpdateField = useCallback(
+    (patch: Partial<Pick<AssistantSettings, "quiet_hours_start" | "quiet_hours_end" | "daily_nudge_cap">>) => {
+      void persistSettings({ ...settings, ...patch });
+    },
+    [persistSettings, settings],
+  );
+
+  const handleToggleWatcher = useCallback(
+    (key: "markets" | "plans_weather") => {
+      const current = settings.watchers_enabled[key] ?? true;
+      void persistSettings({
+        ...settings,
+        watchers_enabled: { ...settings.watchers_enabled, [key]: !current },
+      });
+    },
+    [persistSettings, settings],
+  );
+
+  const handleCheckNow = useCallback(async () => {
+    setCheckingAlerts(true);
+    setAlertsError(null);
+    setAlertsNotice(null);
+    setActivePanel("alerts");
+    const res = await runWatcherCheck({ live_fetch: true });
+    setCheckingAlerts(false);
+    if (!res.ok) {
+      setAlertsError(res.error);
+      return;
+    }
+    if (res.data.alerts.length > 0) {
+      setAlerts((prev) => mergeAlerts(res.data.alerts, prev));
+      setDismissedIds((prev) => prev.filter((id) => !res.data.alerts.some((a) => a.id === id)));
+      setAlertsNotice(
+        `Check complete: ${res.data.alerts_fired} new ${res.data.alerts_fired === 1 ? "alert" : "alerts"}.`,
+      );
+    } else {
+      setAlertsNotice("Checked now — no new alerts triggered.");
+    }
+  }, []);
+
+  const handleDismissAlert = useCallback((id: string) => {
+    setDismissedIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+  }, []);
+
+  if (!enabled) {
+    return { toolbarIcons: null, slideInPanel: null };
+  }
+
+  const controlsOpen = activePanel === "controls";
+  const alertsOpen = activePanel === "alerts";
+
+  const toolbarIcons = (
+    <div data-assistant-composer-icons className="inline-flex items-center gap-0.5">
+      <button
+        type="button"
+        data-assistant-settings-toggle
+        aria-expanded={controlsOpen}
+        aria-label={settings.kill_all ? "Assistant controls (actions paused)" : "Assistant controls"}
+        title={settings.kill_all ? "Controls · Actions paused" : "Assistant controls"}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => setActivePanel((prev) => (prev === "controls" ? null : "controls"))}
+        className={`relative inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors ${
+          controlsOpen
+            ? "bg-accent/15 text-accent"
+            : settings.kill_all
+              ? "text-amber-400 hover:bg-content/10"
+              : "text-content/55 hover:bg-content/8 hover:text-content"
+        }`}
+      >
+        <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+        {settings.kill_all ? (
+          <span
+            data-assistant-kill-badge
+            className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-amber-400"
+            aria-hidden="true"
+          />
+        ) : null}
+      </button>
+
+      <button
+        type="button"
+        data-assistant-alerts-toggle
+        aria-expanded={alertsOpen}
+        aria-label={visibleAlerts.length > 0 ? `Proactive alerts (${visibleAlerts.length})` : "Proactive alerts"}
+        title={visibleAlerts.length > 0 ? `Alerts (${visibleAlerts.length})` : "Proactive alerts"}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => setActivePanel((prev) => (prev === "alerts" ? null : "alerts"))}
+        className={`relative inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors ${
+          alertsOpen
+            ? "bg-accent/15 text-accent"
+            : visibleAlerts.length > 0
+              ? "text-accent hover:bg-accent/10"
+              : "text-content/55 hover:bg-content/8 hover:text-content"
+        }`}
+      >
+        <Bell className="h-3.5 w-3.5" aria-hidden="true" />
+        {visibleAlerts.length > 0 ? (
+          <span className="absolute -right-0.5 -top-0.5 inline-flex min-w-[13px] items-center justify-center rounded-full bg-accent px-0.5 text-[9px] font-semibold leading-[13px] text-white tabular-nums">
+            {visibleAlerts.length > 9 ? "9+" : visibleAlerts.length}
+          </span>
+        ) : null}
+      </button>
+    </div>
+  );
+
+  const slideInPanel = activePanel ? (
+    <div
+      data-assistant-slide-panel={activePanel}
+      className="mb-1.5 overflow-hidden rounded-lg border border-stroke bg-surface/95 shadow-lg backdrop-blur-md transition-all duration-200 ease-out"
+    >
+      {alertsOpen ? (
+        <ProactiveAlertsStrip
+          alerts={visibleAlerts}
+          checking={checkingAlerts}
+          notice={alertsNotice}
+          error={alertsError}
+          onCheckNow={() => void handleCheckNow()}
+          onDismiss={handleDismissAlert}
+          onClose={() => setActivePanel(null)}
+        />
+      ) : null}
+      {controlsOpen ? (
+        <div>
+          <div className="flex items-center justify-between border-b border-stroke/60 px-3 py-1.5">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-content/70">
+              <SlidersHorizontal className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
+              <span>Assistant Controls</span>
+            </div>
+            <button
+              type="button"
+              aria-label="Close assistant controls"
+              onClick={() => setActivePanel(null)}
+              className="rounded p-0.5 text-content/45 hover:bg-content/10 hover:text-content"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+          <AssistantSettingsDrawer
+            settings={settings}
+            saving={saving}
+            saveError={saveError}
+            onToggleKillAll={handleToggleKillAll}
+            onToggleChannel={handleToggleChannel}
+            onUpdatePersona={handleUpdatePersona}
+            onUpdateField={handleUpdateField}
+            onToggleWatcher={handleToggleWatcher}
+          />
+        </div>
+      ) : null}
+    </div>
+  ) : null;
+
+  return { toolbarIcons, slideInPanel };
 }
