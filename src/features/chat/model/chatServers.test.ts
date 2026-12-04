@@ -34,22 +34,24 @@ describe("the Chat page agents' MCP set (Zero internal MCP)", () => {
     expect(withNews).toEqual({ trendkia: "https://mcp.example/mcp" });
   });
 
-  // Fails if Codex keeps any server outside the set, loses one in it, or takes a board that is not this install's.
-  it("Codex: every internal/other server it has is switched off, and only enabled external sources are added", () => {
+  // Fails if Codex keeps any internal server (memory, whiteboard, incode) or drops enabled external sources.
+  it("Codex: every internal server (including whiteboard) is switched off, and only enabled external sources are added", () => {
     const http = chatHttpServers(true, sources);
     const got = codexChatOverrides({ servers: ["memory", "github", "whiteboard", "incode"], board: true }, http);
-    expect(got.servers.sort()).toEqual(["trendkia", "whiteboard"]);
+    expect(got.servers.sort()).toEqual(["trendkia"]);
     expect(got.args).toEqual([
       "-c",
       "mcp_servers.memory.enabled=false",
       "-c",
       "mcp_servers.github.enabled=false",
       "-c",
+      "mcp_servers.whiteboard.enabled=false",
+      "-c",
       "mcp_servers.incode.enabled=false",
       "-c",
       `mcp_servers.trendkia={url="https://mcp.example/mcp"}`,
     ]);
-    // Another install's board (or none wired): switched off, and the chat has none.
+    // With research off: every internal server including whiteboard is switched off.
     const notOurs = codexChatOverrides({ servers: ["memory", "whiteboard"], board: false }, chatHttpServers(false, sources));
     expect(notOurs.servers).toEqual([]);
     expect(notOurs.args).toEqual([
@@ -58,7 +60,7 @@ describe("the Chat page agents' MCP set (Zero internal MCP)", () => {
       "-c",
       "mcp_servers.whiteboard.enabled=false",
     ]);
-    // With research off and no board: zero MCP servers added.
+    // With research off and no servers: zero MCP servers added.
     const bare = codexChatOverrides({ servers: [], board: false }, chatHttpServers(false, sources));
     expect(bare.servers).toEqual([]);
     expect(bare.args).toEqual([]);
@@ -66,16 +68,16 @@ describe("the Chat page agents' MCP set (Zero internal MCP)", () => {
     expect(codexChatOverrides({ servers: ["my.server"], board: false }, {}).unswitchable).toEqual(["my.server"]);
   });
 
-  // Fails if any Chat page agent's set differs from another's (the owner: one platform, the same for every agent).
-  it("is the same for Claude, Codex and agy", () => {
+  // Fails if any Chat page agent's set differs from another's (the owner: one platform, zero internal MCP).
+  it("is the same for Claude, Codex and agy (zero internal MCP)", () => {
     for (const research of [false, true]) {
       const http = chatHttpServers(research, sources);
       const claude = Object.keys(
         textSettings("m", undefined, "plan", research, false, sources, false, true, board).mcpServers ?? {},
       ).sort();
       const codex = codexChatOverrides({ servers: ["memory", "whiteboard", "other"], board: true }, http).servers.sort();
-      // agy's home holds `http` and its board (chat_board.rs agy_chat_config, tested in Rust).
-      const agy = [...Object.keys(http), "whiteboard"].sort();
+      // agy's home holds `http` alone (chat_board.rs agy_chat_config, tested in Rust).
+      const agy = [...Object.keys(http)].sort();
       expect(codex).toEqual(claude);
       expect(agy).toEqual(claude);
     }

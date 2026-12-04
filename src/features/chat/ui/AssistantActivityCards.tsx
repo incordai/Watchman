@@ -3,7 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   CONNECTOR_BRAND_META,
   ConnectorBrandIcon,
@@ -429,13 +429,33 @@ function EarnedAutonomyBanner({
   );
 }
 
-export function AssistantActivityCards({
+/** One chronologically ordered chat-stream item produced by the Personal Assistant feed. */
+export interface AssistantTimelineItem {
+  id: string;
+  timestampMs: number;
+  node: ReactNode;
+}
+
+/** Extract canonical epoch ms for an ActivityCard (oldest -> newest chat ordering). */
+export function activityCardTimestampMs(card: ActivityCard): number {
+  if (card.created_at_unix && card.created_at_unix > 0) {
+    return card.created_at_unix * 1000;
+  }
+  if (card.timestamp) {
+    const parsed = Date.parse(card.timestamp);
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+  return 0;
+}
+
+export function useAssistantActivityTimeline({
+  enabled = true,
   date,
   refreshToken = 0,
   onAskToDraft,
   onActivityLoaded,
   nowUnix = defaultNowUnix,
-}: AssistantActivityCardsProps) {
+}: AssistantActivityCardsProps & { enabled?: boolean }): readonly AssistantTimelineItem[] {
   const [cards, setCards] = useState<ActivityCard[]>([]);
   const [earnedAutonomy, setEarnedAutonomy] = useState<EarnedAutonomySuggestion[]>([]);
   const [dismissedIds, setDismissedIds] = useState<string[]>([]);
@@ -445,6 +465,11 @@ export function AssistantActivityCards({
 
   const loadFeed = useCallback(
     async (signal?: AbortSignal) => {
+      if (!enabled) {
+        setCards([]);
+        setEarnedAutonomy([]);
+        return;
+      }
       const res = await fetchDailyFeed(date, signal);
       if (signal?.aborted || !res.ok) return;
       setCards(res.data.cards);
@@ -453,19 +478,13 @@ export function AssistantActivityCards({
       if (count > 0 && onActivityLoaded) {
         let latestMs = 0;
         for (const c of res.data.cards) {
-          if (c.timestamp) {
-            const parsed = Date.parse(c.timestamp);
-            if (!Number.isNaN(parsed) && parsed > latestMs) latestMs = parsed;
-          }
-          if (c.created_at_unix && c.created_at_unix > 0) {
-            const ms = c.created_at_unix * 1000;
-            if (ms > latestMs) latestMs = ms;
-          }
+          const ms = activityCardTimestampMs(c);
+          if (ms > latestMs) latestMs = ms;
         }
         onActivityLoaded(latestMs > 0 ? latestMs : nowUnix() * 1000, count);
       }
     },
-    [date, onActivityLoaded, nowUnix],
+    [enabled, date, onActivityLoaded, nowUnix],
   );
 
   useEffect(() => {
@@ -475,15 +494,21 @@ export function AssistantActivityCards({
   }, [loadFeed, refreshToken]);
 
   useEffect(() => {
+    if (!enabled) return;
     const handleFocus = () => {
       void loadFeed();
     };
     window.addEventListener("focus", handleFocus);
     return () => window.removeEventListener("focus", handleFocus);
-  }, [loadFeed]);
+  }, [enabled, loadFeed]);
 
+  // Sort chronologically oldest -> newest so Email/WhatsApp/Draft cards flow identically to chat messages:
+  // older notifications scroll UP, newer notifications and replies appear at the BOTTOM.
   const visibleCards = useMemo(
-    () => cards.filter((c) => !dismissedIds.includes(c.id)),
+    () =>
+      cards
+        .filter((c) => !dismissedIds.includes(c.id))
+        .sort((a, b) => activityCardTimestampMs(a) - activityCardTimestampMs(b)),
     [cards, dismissedIds],
   );
 
@@ -611,51 +636,46 @@ export function AssistantActivityCards({
     setDismissedIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
   }, []);
 
-  const totalCount = visibleCards.length + earnedAutonomy.length;
-  if (totalCount === 0) return null;
-
-  return (
-    <div
-      data-assistant-activity-cards
-      aria-label={`Activity for ${date}`}
-      className="flex w-full flex-col gap-2 px-4 py-2"
-    >
-      {earnedAutonomy.map((suggestion) => (
-        <EarnedAutonomyBanner
-          key={suggestion.id}
-          suggestion={suggestion}
-          busy={Boolean(busyIds[suggestion.id])}
-          onDecide={(s, accept) => void handlePromoteAutonomy(s, accept)}
-        />
-      ))}
-
-      {visibleCards.map((card) => {
-        if (card.kind === "receipt") {
-          return (
-            <ReceiptCardRow
-              key={card.id}
-              card={card}
-              nowSec={nowSec}
-              busy={Boolean(busyIds[card.id])}
-              error={cardErrors[card.id]}
-              onUndo={(c) => void handleUndoAction(c)}
-            />
-          );
-        }
-        if (card.kind === "draft") {
-          return (
-            <DraftApprovalCardRow
-              key={card.id}
-              card={card}
-              busy={Boolean(busyIds[card.id])}
-              error={cardErrors[card.id]}
-              onDecide={(c, decision, editedBody) =>
-                void handleDecideApproval(c, decision, editedBody)
-              }
-            />
-          );
-        }
-        return (
+  return useMemo(() => {
+    if (!enabled) return [];
+    const items: AssistantTimelineItem[] = [];
+    for (const suggestion of earnedAutonomy) {
+      items.push({
+        id: `autonomy:${suggestion.id}`,
+        timestampMs: 0,
+        node: (
+          <EarnedAutonomyBanner
+            key={suggestion.id}
+            suggestion={suggestion}
+            busy={Boolean(busyIds[suggestion.id])}
+            onDecide={(s, accept) => void handlePromoteAutonomy(s, accept)}
+          />
+        ),
+      });
+    }
+    for (const card of visibleCards) {
+      const timestampMs = activityCardTimestampMs(card);
+      const node =
+        card.kind === "receipt" ? (
+          <ReceiptCardRow
+            key={card.id}
+            card={card}
+            nowSec={nowSec}
+            busy={Boolean(busyIds[card.id])}
+            error={cardErrors[card.id]}
+            onUndo={(c) => void handleUndoAction(c)}
+          />
+        ) : card.kind === "draft" ? (
+          <DraftApprovalCardRow
+            key={card.id}
+            card={card}
+            busy={Boolean(busyIds[card.id])}
+            error={cardErrors[card.id]}
+            onDecide={(c, decision, editedBody) =>
+              void handleDecideApproval(c, decision, editedBody)
+            }
+          />
+        ) : (
           <WatchTrendCalendarCardRow
             key={card.id}
             card={card}
@@ -663,7 +683,37 @@ export function AssistantActivityCards({
             onDismiss={handleDismissCard}
           />
         );
-      })}
+      items.push({ id: card.id, timestampMs, node });
+    }
+    return items;
+  }, [
+    enabled,
+    earnedAutonomy,
+    visibleCards,
+    busyIds,
+    cardErrors,
+    nowSec,
+    handlePromoteAutonomy,
+    handleUndoAction,
+    handleDecideApproval,
+    onAskToDraft,
+    handleDismissCard,
+  ]);
+}
+
+export function AssistantActivityCards(props: AssistantActivityCardsProps) {
+  const items = useAssistantActivityTimeline({ ...props, enabled: true });
+  if (items.length === 0) return null;
+
+  return (
+    <div
+      data-assistant-activity-cards
+      aria-label={`Activity for ${props.date}`}
+      className="flex w-full flex-col gap-2 px-4 py-2"
+    >
+      {items.map((item) => (
+        <div key={item.id}>{item.node}</div>
+      ))}
     </div>
   );
 }

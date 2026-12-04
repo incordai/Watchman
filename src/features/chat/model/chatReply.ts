@@ -63,6 +63,7 @@ import { findingsBlock, research, type ResearchProgress, type ResearchUsage } fr
 import { loadResearchSettings } from "./research/researchSettings";
 import { LOCAL_READER_NAME, localWebReader, newTally, webReaderAvailable, type ReadTally } from "./webReader";
 import { WEB_TOOL_RULES, mayBeSearchRequest, runSearches, searchRequests } from "./webTool";
+import { extractWhiteboardCalls, runWhiteboardCalls, shouldAutoWhiteboard } from "./whiteboardApi";
 import type { ExplainMeta } from "../../explain/model/explainTool";
 
 export const REPLY_TIMEOUT_MS = 180_000;
@@ -401,6 +402,7 @@ async function buildReplyPromptInput(params: {
     newsBlock: newsPromptBlock(news) || (hasEnabledNewsSource ? NEWS_HINT : ""),
     requestBlock,
     whiteboard: req.whiteboard === true,
+    autoWhiteboard: req.whiteboard !== true && shouldAutoWhiteboard(req.text || req.asked),
   };
   return { plainFor, prompt, privacyProtected: profile.status === "saved" ? profile.privacyProtected !== false : true };
 }
@@ -466,12 +468,40 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
     sentPromptPreview: promptPreviewSource.slice(0, 600),
   };
 
+  const finalizeReply = async (rawReply: string): Promise<string> => {
+    const detokenized = privacyProtected ? await detokenizeLocal(rawReply) : rawReply;
+    const { calls, cleanText } = extractWhiteboardCalls(detokenized);
+    if (!calls.length) return detokenized;
+    const res = await runWhiteboardCalls(calls, {
+      signal: req.signal,
+      onTool: (toolName) => {
+        if (!turn.toolsUsed.includes(toolName)) turn.toolsUsed.push(toolName);
+      },
+    });
+    if (res.executed.length) {
+      turn.parts.push({
+        label: "Watchman Whiteboard · HTTP API",
+        note: `${res.executed.length} tool call${res.executed.length === 1 ? "" : "s"}`,
+      });
+    }
+    let out = cleanText;
+    if (res.failed.length) {
+      const first = res.failed[0]!;
+      const note = `Whiteboard tool ${first.tool} failed: ${first.error}.`;
+      out = out ? `${out}\n\n${note}` : note;
+    } else if (!out) {
+      out = "Drawn on Watchman Whiteboard.";
+    }
+    hooks.onText(out);
+    return out;
+  };
+
   const said = await ask(outboundPrompt, webTool);
   if (local) return cleanOrRetryLocalReply(said, req, ask, plainFor);
 
   const searches = webTool && reader ? searchRequests(said) : null;
   if (!searches || !reader) {
-    return privacyProtected ? detokenizeLocal(said) : said;
+    return finalizeReply(said);
   }
   turn.parts[turn.parts.length - 1] = {
     ...turn.parts[turn.parts.length - 1]!,
@@ -493,7 +523,7 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
     }
   }
   const finalSaid = await ask(followupPrompt, false);
-  return privacyProtected ? detokenizeLocal(finalSaid) : finalSaid;
+  return finalizeReply(finalSaid);
 }
 
 /**

@@ -7,6 +7,7 @@ import type { PlainTurn } from "../../../integrations/harness/core/registry";
 import { modelText } from "./chatFiles";
 import type { ChatMessage } from "./chatStore";
 import { whiteboardModeInstructions } from "../../whiteboard/model/whiteboardMode";
+import { whiteboardApiProtocolHint } from "./whiteboardApi";
 
 /*
  * The one prompt a reply is made from. The model runs isolated (no session
@@ -500,6 +501,8 @@ export function buildChatPrompt(opts: {
   historyChars?: number;
   /** The chat is in Whiteboard mode (whiteboard/model/whiteboardMode.ts): the agent answers on the board. */
   whiteboard?: boolean;
+  /** Auto-detected visual/drawing/teaching intent (whiteboardApi.ts): offer pure-HTTP Whiteboard drawing. */
+  autoWhiteboard?: boolean;
 }): string {
   const parts = [preamble(opts.agentTools === true, opts.newsSource === true), MARKDOWN_FORMAT, REPLY_TOPIC_FORMAT];
   if (opts.tools?.trim()) parts.push(opts.tools.trim());
@@ -536,8 +539,14 @@ export function buildChatPrompt(opts: {
   if (opts.newsBlock?.trim()) parts.push(opts.newsBlock.trim());
   // As an agent's session gets it from the engine's prompt hook: the message read for its topic and request.
   if (opts.requestBlock?.trim()) parts.push(opts.requestBlock.trim());
-  // The same block a project chat's turn gets (app/hooks/useSubmitSession.ts), for every agent alike.
-  if (opts.whiteboard) parts.push(whiteboardModeInstructions());
+  // The same block a project chat's turn gets (app/hooks/useSubmitSession.ts), for every agent alike,
+  // plus the pure-HTTP whiteboard action protocol (zero stdio MCP overhead).
+  if (opts.whiteboard) {
+    parts.push(whiteboardModeInstructions());
+    parts.push(whiteboardApiProtocolHint(true));
+  } else if (opts.autoWhiteboard) {
+    parts.push(whiteboardApiProtocolHint(false));
+  }
   parts.push(`User: ${opts.message.trim()}\n\nReply as the Assistant.`);
   return parts.join("\n\n");
 }

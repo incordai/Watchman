@@ -7,8 +7,9 @@ import { mcpServerName, type McpSource } from "../../plugins/model/mcpSources";
 
 /*
  * ZERO INTERNAL MCP FOR CHAT PAGE AGENTS:
- * Internal Incord services (`memory` and `studio`) are reached over direct local REST APIs
- * (`/v1/memory/tools/{name}`, `/v1/memory/studio/*`, `inmem tool <name>`) — never mounted as MCP servers.
+ * Internal Incord services (`memory`, `studio`, and `whiteboard`) are reached over direct local REST APIs
+ * (`/v1/memory/tools/incord_call`, `/v1/memory/tools/{name}`, `/v1/memory/studio/*`, `inmem tool <name>`)
+ * — never mounted as stdio or HTTP MCP servers on the Chat page.
  * `chatHttpServers` only passes explicit user-enabled external third-party MCP sources (when research is on).
  */
 
@@ -43,7 +44,8 @@ export function codexChatOverrides(
   found: CodexServersFound,
   http: Readonly<Record<string, string>>,
 ): { args: string[]; servers: string[]; unswitchable: string[] } {
-  const keep = new Set([...Object.keys(http), ...(found.board ? [CHAT_BOARD_SERVER] : [])]);
+  // Zero internal MCP: even `whiteboard` is disabled in Codex Chat (Watchman executes Whiteboard via HTTP API).
+  const keep = new Set(Object.keys(http));
   const args: string[] = [];
   const servers: string[] = [];
   const unswitchable: string[] = [];

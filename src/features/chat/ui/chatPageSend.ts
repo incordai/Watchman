@@ -94,11 +94,11 @@ export function buildTranscriptBlocks(
     const visibleText = (raw: string, streaming = false) =>
       m.role === "assistant" ? withoutReplyTopic(raw, streaming) : raw;
     if (m.id === live?.id) {
-      return [...explains, { id: m.id, role: m.role, text: visibleText(live.text, true), streaming: true }];
+      return [...explains, { id: m.id, role: m.role, text: visibleText(live.text, true), sentAt: m.at, streaming: true }];
     }
     const attachments = m.files?.length ? m.files.map(({ text: _text, ...file }) => file) : undefined;
     const text = visibleText(m.text, false);
-    if (!m.usage) return [...explains, { id: m.id, role: m.role, text, attachments }];
+    if (!m.usage) return [...explains, { id: m.id, role: m.role, text, attachments, sentAt: m.at }];
     const aiViewBlock = showAiView ? formatAiViewBlock(m) : null;
     return [
       ...explains,
@@ -107,6 +107,7 @@ export function buildTranscriptBlocks(
         role: m.role,
         text,
         attachments,
+        sentAt: m.at,
         startedAt: m.usage.startedAt,
         durationMs: m.usage.durationMs,
         turnMetrics: usageTotal(m.usage),

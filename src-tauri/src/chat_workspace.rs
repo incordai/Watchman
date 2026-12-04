@@ -56,10 +56,20 @@ fn ensure_copilot_hooks_disabled(chat_dir: &Path) {
         return;
     }
     let settings_path = settings_dir.join("settings.json");
-    if settings_path.exists() {
-        return;
+    if !settings_path.exists() {
+        let _ = std::fs::write(&settings_path, "{\n  \"disableAllHooks\": true\n}\n");
     }
-    let _ = std::fs::write(&settings_path, "{\n  \"disableAllHooks\": true\n}\n");
+    // If this folder was ever git-initialized, ignore `.github/` so Copilot's hook config
+    // never triggers false "uncommitted .github" warnings in Chat.
+    let gitignore = chat_dir.join(".gitignore");
+    if gitignore.is_file() {
+        if let Ok(existing) = std::fs::read_to_string(&gitignore) {
+            if !existing.lines().any(|line| line.trim() == ".github/" || line.trim() == ".github") {
+                let sep = if existing.ends_with('\n') { "" } else { "\n" };
+                let _ = std::fs::write(&gitignore, format!("{existing}{sep}.github/\n"));
+            }
+        }
+    }
 }
 
 #[tauri::command(async)]

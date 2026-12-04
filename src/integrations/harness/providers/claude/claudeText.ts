@@ -95,11 +95,8 @@ type TextSettings = {
   mcpServers?: Record<string, ClaudeMcpServer>;
 };
 
-/** Watchman Whiteboard's stdio server, as the engine gave it to every agent (src-tauri memory_engine/chat_board.rs). */
+/** Watchman Whiteboard's legacy stdio server shape (kept exported for type compatibility; Chat now uses HTTP API). */
 export type ChatBoardServer = Extract<ClaudeMcpServer, { type: "stdio" }>;
-
-/** The board's tools as Claude names them (its server is `whiteboard` in every agent, Inmem providers::whiteboard). */
-const BOARD_TOOLS = "mcp__whiteboard__*";
 
 /**
  * The board for a Chat page reply: this install's board as the engine wired it into Claude, or null when there is
@@ -171,24 +168,16 @@ let live: LiveText | null = null;
 let turns: Promise<void> = Promise.resolve();
 
 function extraTextToolsAndServers(
-  tools: ReturnType<typeof textTools>,
+  _tools: ReturnType<typeof textTools>,
   _withExplain: boolean,
-  withBoard: ChatBoardServer | null,
+  _withBoard: ChatBoardServer | null,
   _withStudio: boolean,
 ) {
-  // Zero internal MCP: `memory` and `studio` are called via direct local REST APIs
-  // (`/v1/memory/tools/{name}`, `/v1/memory/studio/*`) rather than mounted as MCP servers.
-  if (!withBoard) return {};
-  return {
-    allowedTools: [
-      ...(tools.allowedTools ?? []),
-      BOARD_TOOLS,
-    ],
-    mcpServers: {
-      ...tools.mcpServers,
-      whiteboard: withBoard,
-    },
-  };
+  // ZERO INTERNAL MCP FOR CHAT PAGE AGENTS:
+  // `memory`, `studio`, AND `whiteboard` all run over direct local HTTP REST APIs
+  // (`/v1/memory/tools/incord_call`, `/v1/memory/tools/{name}`, `/v1/memory/studio/*`)
+  // — never mounted as stdio/HTTP MCP servers on the Chat page.
+  return {};
 }
 
 export function textSettings(
@@ -200,11 +189,11 @@ export function textSettings(
   sources: readonly McpSource[] = research ? loadMcpSources() : [],
   readFiles = false,
   explain = false,
-  board: ChatBoardServer | null = null,
+  _board: ChatBoardServer | null = null,
   studio = false,
 ): TextSettings {
   const withExplain = explain && !noTools;
-  const withBoard = withExplain ? board : null;
+  const withBoard = null;
   const withStudio = studio && !noTools;
   const news = research ? newsSourceTools(sources) : { servers: {}, allowed: [] };
   const effort = modelSettings?.effort?.trim() || undefined;
@@ -465,7 +454,8 @@ async function promptOnLive(input: {
 }): Promise<string> {
   input.signal?.throwIfAborted();
   const model = pickTextModel(input.model);
-  const board = input.explain && !input.noTools ? await chatBoardServer() : null;
+  // Zero internal stdio MCP: Watchman Whiteboard runs via `inmem`'s HTTP `incord_call` API (`whiteboardApi.ts`).
+  const board: ChatBoardServer | null = null;
   input.signal?.throwIfAborted();
   const settings = textSettings(
     model,

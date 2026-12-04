@@ -225,7 +225,9 @@ type Props = {
   ) => void;
   /** Session-level output shown after the latest reply and before its action row. */
   latestTurnAccessory?: ReactNode;
-  /** Inline content rendered inside the same transcript scroll stream (e.g. active subagents or Chat activity cards). */
+  /** Chronologically interleaved inline items (e.g. Email/WhatsApp/Draft cards) rendered by timestamp inside the chat stream so old items scroll UP and new messages stay at the bottom. */
+  inlineTimeline?: readonly { id: string; timestampMs: number; node: ReactNode }[];
+  /** Inline content rendered inside the same transcript scroll stream after turns (e.g. active subagents). */
   inlineFooter?: ReactNode;
   /** False while another tab is in front; local transcript state is retained. */
   visible?: boolean;
@@ -265,6 +267,7 @@ function AgentTranscriptComponent({
   onRevealReady,
   onNavigateReady,
   latestTurnAccessory,
+  inlineTimeline,
   inlineFooter,
 
   visible = true,
@@ -779,9 +782,32 @@ function AgentTranscriptComponent({
             </button>
           </div>
         ) : null}
-        {visibleTurns.map((turn, turnIndex) => {
+        {(() => {
+          const orderedTimeline = inlineTimeline?.length
+            ? [...inlineTimeline].sort((a, b) => a.timestampMs - b.timestampMs)
+            : [];
+          let timelineCursor = 0;
+          const drainBefore = (cutoffMs: number | null) => {
+            const nodes: ReactNode[] = [];
+            while (timelineCursor < orderedTimeline.length) {
+              const entry = orderedTimeline[timelineCursor]!;
+              if (cutoffMs !== null && entry.timestampMs > cutoffMs) break;
+              nodes.push(
+                <div key={`timeline:${entry.id}`} data-chat-timeline-item={entry.id} className="flow-root px-4 py-1">
+                  {entry.node}
+                </div>,
+              );
+              timelineCursor += 1;
+            }
+            return nodes;
+          };
+
+          const renderedTurns = visibleTurns.flatMap((turn, turnIndex) => {
           const isLastTurn = firstVisibleTurn + turnIndex === turns.length - 1;
           const userBlock = turnUserBlock(turn, managed);
+          const turnTimestampMs =
+            userBlock?.startedAt ?? userBlock?.sentAt ?? turn[0]?.startedAt ?? turn[0]?.sentAt ?? 0;
+          const leadingTimeline = turnTimestampMs > 0 ? drainBefore(turnTimestampMs) : [];
           const durationMs = userBlock?.durationMs;
           const settled = !(busy && isLastTurn);
           const proposals = turn.filter((block) => block.orchestration);
@@ -970,7 +996,7 @@ function AgentTranscriptComponent({
               />
             </TurnRow>
           );
-          return (
+          const turnNode = (
             <div
               key={turn[0].id}
               data-transcript-turn={turnId}
@@ -1112,7 +1138,11 @@ function AgentTranscriptComponent({
               ) : null}
             </div>
           );
-        })}
+          return [...leadingTimeline, turnNode];
+        });
+          const trailingTimeline = drainBefore(null);
+          return [...renderedTurns, ...trailingTimeline];
+        })()}
         {inlineFooter ? (
           <div className="flow-root pb-2">
             {inlineFooter}

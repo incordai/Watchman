@@ -123,7 +123,7 @@ export function whiteboardModeInstructions(): string {
   return [
     "<watchman_whiteboard_mode>",
     "Whiteboard mode is on for this chat: the student sees your answer only on Watchman Whiteboard, and hears your chat reply.",
-    "- Answer on the board with your whiteboard tools (the MCP server named whiteboard). Call open_board first.",
+    "- Answer on the board with your whiteboard tools (via Watchman's Whiteboard HTTP API / whiteboard.<tool>). Call open_board first.",
     "- Check mathematics with check_math before you write it, then write the working with draw_math (one step per line, LaTeX; \\ce for chemistry, \\pu for quantities).",
     "- Use draw_plot for functions, draw_chart for data with its explanation, draw_geometry for constructions, draw_molecule for structures, draw_chart3d for 3D, draw_table and draw_mermaid for tables and diagrams, and write_answer for a few words.",
     "- For other subjects: draw_timeline (history), draw_cycle (processes), draw_parts (labelled parts), draw_circuit, draw_map, draw_music; board_index lists the tool for every subject.",

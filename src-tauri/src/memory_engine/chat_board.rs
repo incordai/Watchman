@@ -149,18 +149,11 @@ pub(crate) fn agy_chat_config(
         }
         servers.insert(name.clone(), serde_json::json!({ "serverUrl": url }));
     }
-    let board = board_server_from(real, script);
-    if let Some(board) = &board {
-        let mut env = board.env.clone();
-        if !data_dir.is_empty() {
-            env.insert("WATCHMAN_DATA_DIR".into(), data_dir.to_string());
-        }
-        servers.insert(
-            BOARD_SERVER.into(),
-            serde_json::json!({ "command": board.command, "args": board.args, "env": env }),
-        );
-    }
-    Ok((serde_json::json!({ "mcpServers": servers }), board.is_some()))
+    // ZERO INTERNAL MCP FOR CHAT PAGE AGENTS:
+    // Watchman Whiteboard runs over `inmem`'s pooled HTTP `incord_call` API (`whiteboardApi.ts`),
+    // so agy's Chat page config mounts ONLY user-enabled external HTTP MCP sources (never stdio whiteboard).
+    let _ = (real, script, data_dir);
+    Ok((serde_json::json!({ "mcpServers": servers }), false))
 }
 
 /// The home a Chat page agy reply runs in (`harness.rs` harness_spawn, `chatHome`): its
@@ -361,13 +354,12 @@ mod tests {
         .into();
         let watchman = abs("AppData/ai.incord.watchman");
         let (config, board) = agy_chat_config(&real, &script, &http, &watchman).unwrap();
-        assert!(board);
+        assert!(!board);
         assert_eq!(
             config,
             json!({"mcpServers": {
                 "memory": {"serverUrl": "http://127.0.0.1:9180/v1/memory/mcp"},
                 "trendkia": {"serverUrl": "https://mcp.example/mcp"},
-                "whiteboard": {"command": node, "args": [script], "env": {"GRWB_DATA_DIR": data, "WATCHMAN_DATA_DIR": watchman}},
             }})
         );
         // No board of this install's: the rest still, and no board.

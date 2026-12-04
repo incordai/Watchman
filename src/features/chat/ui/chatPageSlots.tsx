@@ -93,6 +93,7 @@ export function ChatTranscriptArea({
   blurb,
   aboveTranscript,
   afterTranscript,
+  inlineTimeline,
   inlineCards,
   onAddToChat,
 }: {
@@ -108,11 +109,13 @@ export function ChatTranscriptArea({
   blurb: string;
   aboveTranscript?: ReactNode;
   afterTranscript?: ReactNode;
-  /** Daily assistant cards rendered natively inline inside the SAME scrollable Chat window. */
+  /** Daily assistant cards interleaved chronologically inside the same scrollable Chat stream. */
+  inlineTimeline?: readonly { id: string; timestampMs: number; node: ReactNode }[];
+  /** Legacy footer slot when no chronological timeline items are supplied. */
   inlineCards?: ReactNode;
   onAddToChat: (text: string) => void;
 }) {
-  const showTranscript = hasActiveChat && (hasMessages || !aboveTranscript);
+  const showTranscript = hasActiveChat && (hasMessages || (inlineTimeline?.length ?? 0) > 0 || !aboveTranscript);
   const liveStatus =
     busy && researchProgress
       ? researchStatus(researchProgress, findModel(model)?.name ?? model)
@@ -142,6 +145,7 @@ export function ChatTranscriptArea({
             harness={harness}
             model={model}
             modelSettings={modelSettings}
+            inlineTimeline={inlineTimeline}
             inlineFooter={inlineCards}
             onAddToChat={onAddToChat}
           />

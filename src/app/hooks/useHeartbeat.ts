@@ -72,10 +72,14 @@ export function liveBeatFacts(minutes: number, openedAt: number, cards: BeatFact
       ).catch(() => null),
     continuedAt: roadmapContinuedAt,
     awaitingLead: (session) => orchestrator.awaitingLead(session.id).catch(() => null),
-    uncommitted: (session) =>
-      gitDiffFiles(sessionWorkCwd(session))
+    uncommitted: (session) => {
+      const workCwd = sessionWorkCwd(session);
+      // Watchman's isolated `chat-workspace` is never a user code repo — never nag about uncommitted files there.
+      if (/[\\/]chat-workspace(?:[\\/]|$)/i.test(workCwd)) return Promise.resolve(null);
+      return gitDiffFiles(workCwd)
         .then(summarizeUncommittedCode)
-        .catch(() => null),
+        .catch(() => null);
+    },
   };
 }
 

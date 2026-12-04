@@ -144,20 +144,16 @@ describe("textSettings", () => {
 });
 
 /*
- * THE EXPLAIN TOOL IN A CHAT REPLY (the owner, 2026-11-17: a normal question is answered with a spoken dot-art
- * explanation in the chat). Claude's chat process runs with only the MCP servers it is given (`--strict-mcp-config`),
- * so a Chat page reply is given the engine's `memory` server with its `explain` tool alone pre-approved.
+ * ZERO INTERNAL MCP FOR EXPLAIN:
+ * Internal Incord services (`memory`, `studio`, `whiteboard`) are called over direct local REST APIs
+ * (`/v1/memory/tools/{name}`, `/v1/memory/studio/*`) — never mounted as MCP servers on the Chat page.
  */
-describe("a chat reply's explain tool", () => {
-  // Fails if a Chat page reply cannot call the explain tool, with or without the agent's own tools.
-  it("gives a chat reply the engine's memory server, with only explain allowed", () => {
+describe("a chat reply's explain tool (zero internal MCP)", () => {
+  it("does not mount the internal memory MCP server on the Chat page", () => {
     for (const research of [false, true]) {
       const settings = textSettings("m", undefined, "plan", research, false, [], false, true);
-      expect(settings.mcpServers?.memory?.url).toMatch(/\/v1\/memory\/mcp$/);
-      expect(settings.allowedTools).toContain("mcp__memory__explain");
-      expect(settings.allowedTools?.filter((t) => t.startsWith("mcp__memory__"))).toEqual(["mcp__memory__explain"]);
-      const args = buildClaudeSpawnArgs({ isolated: true, mcpServers: settings.mcpServers, allowedTools: settings.allowedTools });
-      expect(JSON.parse(args[args.indexOf("--mcp-config") + 1]!).mcpServers.memory.type).toBe("http");
+      expect(settings.mcpServers?.memory).toBeUndefined();
+      expect(settings.allowedTools ?? []).not.toContain("mcp__memory__explain");
     }
   });
 
@@ -171,11 +167,12 @@ describe("a chat reply's explain tool", () => {
 });
 
 /*
- * WATCHMAN WHITEBOARD IN A CHAT REPLY (the owner, 2026-11-17: the board must work on the Chat page too). The chat's
- * Claude is isolated (`--strict-mcp-config`); it is given the board's stdio server alone, as the engine wrote it for
- * every agent (src-tauri memory_engine/chat_board.rs), with its tools pre-approved, and nothing else beyond what it had.
+ * ZERO INTERNAL MCP ON THE CHAT PAGE:
+ * `memory`, `studio`, and `whiteboard` all run over direct local HTTP APIs (`inmem` `/v1/memory/tools/incord_call`),
+ * so Claude's isolated Chat process mounts ONLY user-enabled external news/research MCP servers — never stdio whiteboard
+ * or internal memory MCP.
  */
-describe("a chat reply's whiteboard", () => {
+describe("a chat reply's whiteboard (zero internal stdio MCP)", () => {
   const board = {
     type: "stdio" as const,
     command: "/usr/local/bin/node",
@@ -184,51 +181,22 @@ describe("a chat reply's whiteboard", () => {
   };
   const news = [{ id: "trendkia", name: "TrendKia", url: "https://mcp.example/mcp", enabled: true }] as never;
 
-  // Fails if a Chat page reply has no board, or gets any server or tool beyond the board, explain and its news.
-  it("gives a chat reply the board's server and tools, and still only its own others", () => {
+  it("never mounts internal memory or stdio whiteboard MCP servers on the Chat page", () => {
     for (const research of [false, true]) {
       const settings = textSettings("m", undefined, "plan", research, false, research ? news : [], false, true, board);
-      expect(settings.mcpServers?.whiteboard).toEqual(board);
-      expect(Object.keys(settings.mcpServers ?? {}).sort()).toEqual(research ? ["memory", "trendkia", "whiteboard"] : ["memory", "whiteboard"]);
-      expect(settings.allowedTools).toContain("mcp__whiteboard__*");
-      expect(settings.allowedTools?.filter((t) => t.startsWith("mcp__") && !t.startsWith("mcp__trendkia__"))).toEqual([
-        "mcp__memory__explain",
-        "mcp__whiteboard__*",
-      ]);
-      const args = buildClaudeSpawnArgs({ isolated: true, mcpServers: settings.mcpServers, allowedTools: settings.allowedTools });
-      expect(args).toContain("--strict-mcp-config");
-      expect(JSON.parse(args[args.indexOf("--mcp-config") + 1]!).mcpServers.whiteboard).toEqual(board);
+      expect(settings.mcpServers?.whiteboard).toBeUndefined();
+      expect(settings.mcpServers?.memory).toBeUndefined();
+      expect(Object.keys(settings.mcpServers ?? {}).sort()).toEqual(research ? ["trendkia"] : []);
+      expect(settings.allowedTools ?? []).not.toContain("mcp__whiteboard__*");
+      expect(settings.allowedTools ?? []).not.toContain("mcp__memory__explain");
     }
   });
 
-  // The lead, 2026-11-17: plan mode must not hold the board's draws, and a research chat's turn limit must not cut a
-  // drawing short. Fails if a chat with the board runs in plan mode, has any built-in tool beyond the web (research),
-  // or keeps the 8-turn limit; or a chat without the board changes.
-  it("lets a chat with the board draw: no plan mode, no other tools, room for the steps", () => {
-    const plain = textSettings("m", undefined, "plan", false, false, [], false, true, board);
-    expect(plain.permissionMode).toBeUndefined();
-    expect(plain.tools).toEqual([]);
-    expect(plain.maxTurns).toBeUndefined();
-    const research = textSettings("m", undefined, "plan", true, false, news, false, true, board);
-    expect(research.permissionMode).toBeUndefined();
-    expect(research.tools).toEqual(["WebSearch", "WebFetch"]);
-    expect(research.maxTurns).toBeGreaterThanOrEqual(30);
-    // Every tool it may run is pre-approved; nothing else exists to act.
-    expect(research.allowedTools).toEqual(["WebSearch", "WebFetch", "mcp__trendkia__*", "mcp__memory__explain", "mcp__whiteboard__*"]);
-    // No board: as before (plan mode; research keeps its 8 turns).
-    expect(textSettings("m", undefined, "plan", false, false, [], false, true, null).permissionMode).toBe("plan");
-    expect(textSettings("m", undefined, "plan", true, false, news, false, true, null).maxTurns).toBe(8);
-  });
-
-  // Fails if Watchman's own helpers or a side question get the board, a chat without one (none shipped, not wired)
-  // breaks, or a process started without the board is reused for a reply that has it.
-  it("gives it to nothing else, and works without one", () => {
+  it("keeps plain plan mode and research 8-turn cap without spawning stdio whiteboard MCP", () => {
+    expect(textSettings("m", undefined, "plan", false, false, [], false, true, board).permissionMode).toBe("plan");
+    expect(textSettings("m", undefined, "plan", true, false, news, false, true, board).maxTurns).toBe(8);
     expect(textSettings("m", undefined, "plan", false, false, [], false, false, board).mcpServers).toBeUndefined();
     expect(textSettings("m", undefined, undefined, false, true, [], false, true, board).mcpServers).toBeUndefined();
-    const without = textSettings("m", undefined, "plan", false, false, [], false, true, null);
-    expect(Object.keys(without.mcpServers ?? {})).toEqual(["memory"]);
-    expect(without.allowedTools).not.toContain("mcp__whiteboard__*");
-    expect(textSettings("m", undefined, "plan", false, false, [], false, true, board).key).not.toBe(without.key);
   });
 });
 

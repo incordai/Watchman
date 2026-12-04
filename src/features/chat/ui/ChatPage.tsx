@@ -68,7 +68,7 @@ import {
   type ChatStoreAccess,
 } from "./chatPageSend";
 import { AssistantModeBar, usePersonalAssistant } from "./AssistantModeBar";
-import { AssistantActivityCards } from "./AssistantActivityCards";
+import { useAssistantActivityTimeline } from "./AssistantActivityCards";
 import { detectOutboundDraftCommand } from "../model/assistantModes";
 import { draftSocialAction, fetchDailyFeed } from "../model/inagentClient";
 import { chatDateKey, dailyChatTitle, ensureTodayAssistantChat, isDailyAssistantChat, localDateKey } from "../model/dailyRollover";
@@ -1027,6 +1027,23 @@ function ChatMainSection(props: {
   onModelSettingsChange: (settings: Record<string, string>) => void;
 }) {
   const { ctl } = props;
+  const showDailyTimeline =
+    ctl.personalAssistantEnabled &&
+    Boolean(ctl.activeChat) &&
+    ctl.activeChat?.workspaceId === ctl.homeWorkspaceId &&
+    isDailyAssistantChat(ctl.activeChat);
+  const onAskToDraft = useCallback((prompt: string) => ctl.addToChat(prompt, "plain"), [ctl]);
+  const onActivityLoaded = useCallback(
+    (latestMs: number) => ctl.recordNotificationInHistory(latestMs, false),
+    [ctl],
+  );
+  const inlineTimeline = useAssistantActivityTimeline({
+    enabled: showDailyTimeline,
+    date: ctl.selectedChatDate,
+    refreshToken: ctl.feedRefreshToken,
+    onAskToDraft,
+    onActivityLoaded,
+  });
   const showProfile = profileCardShown(
     ctl.profileStatus,
     ctl.profileDismissed,
@@ -1085,19 +1102,7 @@ function ChatMainSection(props: {
         blurb={ctl.scope.blurb}
         aboveTranscript={props.aboveTranscript}
         afterTranscript={props.afterTranscript}
-        inlineCards={
-          ctl.personalAssistantEnabled &&
-          Boolean(ctl.activeChat) &&
-          ctl.activeChat?.workspaceId === ctl.homeWorkspaceId &&
-          isDailyAssistantChat(ctl.activeChat) ? (
-            <AssistantActivityCards
-              date={ctl.selectedChatDate}
-              refreshToken={ctl.feedRefreshToken}
-              onAskToDraft={(prompt) => ctl.addToChat(prompt, "plain")}
-              onActivityLoaded={(latestMs) => ctl.recordNotificationInHistory(latestMs, false)}
-            />
-          ) : undefined
-        }
+        inlineTimeline={inlineTimeline}
         onAddToChat={(text) => ctl.addToChat(text, "quote")}
       />
       {showProfile ? (
