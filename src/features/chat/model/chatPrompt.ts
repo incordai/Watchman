@@ -28,8 +28,11 @@ export const HISTORY_CHARS = 24_000;
  */
 export const LOCAL_HISTORY_CHARS = 8_000;
 
-/** What the reply can do for itself: the agent's own web tools (chatTools.ts), or nothing. */
+/** What the reply can do for itself: the agent's own web tools (chatTools.ts), Watchman's HTTP tools, or nothing. */
 const NO_TOOLS = "You cannot run tools or read files here; if something needs them, say so. ";
+const WATCHMAN_HTTP_TOOLS =
+  "Watchman connects you to live local tools over HTTP in this chat (Email, Calendar, WhatsApp, Whiteboard, and web search when provided below). " +
+  "Use any live data or fenced tool blocks provided below directly — never claim you lack tools or access for capabilities Watchman provides here. ";
 const OWN_TOOLS =
   "You can search the web and read web pages with your own tools: use them for anything current, " +
   "recent or that you are not sure of, instead of answering from memory, and cite the pages you used. ";
@@ -48,13 +51,18 @@ export const NEWS_SOURCE_RULE =
   "read the best with get_article, answer from those articles and link them. " +
   "Search the web only after search_articles found nothing on the topic. ";
 
-function preamble(agentTools: boolean, newsSource: boolean): string {
+function preamble(agentTools: boolean, newsSource: boolean, watchmanTools: boolean): string {
+  const toolClause = agentTools
+    ? (newsSource ? NEWS_SOURCE_RULE : "") + OWN_TOOLS + (watchmanTools ? WATCHMAN_HTTP_TOOLS : "")
+    : watchmanTools
+      ? WATCHMAN_HTTP_TOOLS
+      : NO_TOOLS;
   return (
     "You are a helpful, knowledgeable assistant in the Watchman chat window. " +
     "Answer the user's latest message directly and conversationally. " +
     "Never run git commands (such as git commit, git push, or git init) or modify repository files during a normal chat unless the user explicitly asks you to. " +
     "On multi-turn or long tasks, inspect one file, item, or source at a time (never bulk-reading many files at once) and save key findings incrementally to the scratchpad or memory as you go. " +
-    (agentTools ? (newsSource ? NEWS_SOURCE_RULE : "") + OWN_TOOLS : NO_TOOLS) +
+    toolClause +
     // A bare "imdb.com/calendar" is plain text: only a full link can be opened,
     // and only a link shows its site's icon (sessions/ui/AgentMarkdown.tsx MarkdownLink).
     "Write every website or web page you mention as a Markdown link with its full address, " +
@@ -503,8 +511,23 @@ export function buildChatPrompt(opts: {
   whiteboard?: boolean;
   /** Auto-detected visual/drawing/teaching intent (whiteboardApi.ts): offer pure-HTTP Whiteboard drawing. */
   autoWhiteboard?: boolean;
+  /** Watchman's built-in pure-HTTP tools (Email, Calendar, WhatsApp, Whiteboard) are active for this model/harness. */
+  watchmanTools?: boolean;
+  /** Live personal data fetched over local HTTP (Email, Calendar, WhatsApp, Feed) via `personalTools.ts`. */
+  personalContext?: string;
 }): string {
-  const parts = [preamble(opts.agentTools === true, opts.newsSource === true), MARKDOWN_FORMAT, REPLY_TOPIC_FORMAT];
+  const hasWatchmanTools = Boolean(
+    opts.watchmanTools ||
+      opts.personalContext?.trim() ||
+      opts.whiteboard ||
+      opts.autoWhiteboard ||
+      opts.tools?.trim(),
+  );
+  const parts = [
+    preamble(opts.agentTools === true, opts.newsSource === true, hasWatchmanTools),
+    MARKDOWN_FORMAT,
+    REPLY_TOPIC_FORMAT,
+  ];
   if (opts.tools?.trim()) parts.push(opts.tools.trim());
   if (opts.who?.trim()) parts.push(opts.who.trim());
   if (opts.instructions?.trim()) {
@@ -539,6 +562,8 @@ export function buildChatPrompt(opts: {
   if (opts.newsBlock?.trim()) parts.push(opts.newsBlock.trim());
   // As an agent's session gets it from the engine's prompt hook: the message read for its topic and request.
   if (opts.requestBlock?.trim()) parts.push(opts.requestBlock.trim());
+  // Live Email, Calendar, WhatsApp, and Personal Feed data fetched over local HTTP (universal across all models).
+  if (opts.personalContext?.trim()) parts.push(opts.personalContext.trim());
   // The same block a project chat's turn gets (app/hooks/useSubmitSession.ts), for every agent alike,
   // plus the pure-HTTP whiteboard action protocol (zero stdio MCP overhead).
   if (opts.whiteboard) {
