@@ -29,6 +29,7 @@ import {
   incodeReplyText,
   incodeSessionId,
   incodeSpawnArgs,
+  incodeSupportsAgent,
   readIncodeConfigOptions,
 } from "./incodeProtocol";
 import { eventsFromAcpUpdate } from "../grok/grokProtocol";
@@ -146,7 +147,11 @@ async function runIncodeAcpPrompt(
     // option, with the effort picked, so a side question, a title or research runs on the model and level chosen (the whole
     // value was sent as the agent, which Incode does not list, and the run fell back to its role's model).
     const named = incodeAgentAndModel(input.model?.trim().replace(/^incode:/, "") ?? "");
-    const changes = incodeConfigChanges(readIncodeConfigOptions(asRecord(created)?.configOptions), {
+    const options = readIncodeConfigOptions(asRecord(created)?.configOptions);
+    if (mode === "prompt" && named.agent && !incodeSupportsAgent(options, named.agent)) {
+      throw new Error(`Incode does not advertise API route "${named.agent}"; falling back to direct engine API route.`);
+    }
+    const changes = incodeConfigChanges(options, {
       agent: named.agent || undefined,
       role: input.modelSettings?.role,
       ...(named.model ? { model: named.model } : {}),

@@ -4,7 +4,9 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { describe, expect, it } from "vitest";
-import { incodeAssistantPermission, incodeSpawnArgs } from "./incodeProtocol";
+import { incodeAssistantPermission, incodeSpawnArgs, incodeSupportsAgent } from "./incodeProtocol";
+import { apiChatModels } from "../api/apiText";
+import { readApiSources } from "../../../../features/settings/model/apiSources";
 
 const OPTIONS = [
   { optionId: "allow", name: "Allow", kind: "allow_once" },
@@ -39,6 +41,9 @@ describe("incodeAssistantPermission", () => {
     expect(ask("PluginCall — news", { tool: "trendkia.search_articles" })).toEqual({
       outcome: { outcome: "selected", optionId: "allow" },
     });
+    expect(ask("PluginCall — studio media", { tool: "studio.studio_generate" })).toEqual({
+      outcome: { outcome: "selected", optionId: "allow" },
+    });
     expect(ask("WebSearch — search web", { query: "rust" })).toEqual({
       outcome: { outcome: "selected", optionId: "allow" },
     });
@@ -69,5 +74,52 @@ describe("incodeAssistantPermission", () => {
     expect(ask("PluginCall — unknown server", { tool: "evil.exec" })).toEqual({
       outcome: { outcome: "selected", optionId: "reject" },
     });
+  });
+
+  it("verifies Incode advertises the requested API provider before running, and auto-discovers Gemini, Fal, and future API providers", () => {
+    const advertised = [
+      {
+        id: "agent",
+        currentValue: "zai",
+        values: [
+          { value: "zai", label: "Z.ai" },
+          { value: "openrouter", label: "OpenRouter" },
+        ],
+      },
+    ];
+    expect(incodeSupportsAgent(advertised, "zai")).toBe(true);
+    expect(incodeSupportsAgent(advertised, "gemini")).toBe(false);
+    expect(incodeSupportsAgent(advertised, "fal")).toBe(false);
+    expect(incodeSupportsAgent(advertised, "future-custom-provider")).toBe(false);
+
+    // Every provider returned with `api: true` by Inmem is automatically available in Chat with zero hardcoding.
+    const parsedSources = readApiSources({
+      agents: [
+        {
+          name: "api:gemini",
+          label: "Google Gemini API",
+          api: true,
+          models: [{ value: "gemini::gemini-2.5-flash", label: "Gemini 2.5 Flash" }],
+        },
+        {
+          name: "api:fal",
+          label: "Fal.ai",
+          api: true,
+          models: [{ value: "fal::google/gemini-2.5-flash", label: "Gemini 2.5 Flash (Fal Router)" }],
+        },
+        {
+          name: "api:future_llm",
+          label: "Future Provider API",
+          api: true,
+          models: [{ value: "future_llm::v1", label: "Future v1" }],
+        },
+      ],
+    });
+    const chatModels = apiChatModels(parsedSources);
+    expect(chatModels.map((m) => [m.id, m.harness, m.provider?.name])).toEqual([
+      ["api:gemini::gemini-2.5-flash", "api", "Google Gemini"],
+      ["api:fal::google/gemini-2.5-flash", "api", "Fal.ai"],
+      ["api:future_llm::v1", "api", "Future Provider"],
+    ]);
   });
 });

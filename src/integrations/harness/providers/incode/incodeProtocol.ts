@@ -405,7 +405,25 @@ const ASSISTANT_SAFE_PLUGIN_PREFIXES = [
   "whiteboard.",
   "inbrowse.",
   "trendkia.",
+  "studio.",
 ];
+
+/**
+ * Whether Incode's advertised ACP `configOptions` actually includes `agent`.
+ * Prevents `runIncodeAssistantPrompt` from silently falling back to Incode's default
+ * CLI when the user picked a Global Key Pool or newly added API provider (e.g. `gemini`,
+ * `fal`, `runware`, `atlascloud`, or a future custom API provider) that lives in Inmem.
+ */
+export function incodeSupportsAgent(
+  options: readonly IncodeConfigOption[],
+  agent: string | undefined,
+): boolean {
+  const wanted = agent?.trim();
+  if (!wanted) return true;
+  const agentOpt = options.find((o) => o.id === INCODE_AGENT_OPTION);
+  if (!agentOpt) return false;
+  return agentOpt.values.some((v) => v.value === wanted);
+}
 
 function extractToolNameFromTitle(title: string): string {
   const first = title.trim().split(/[\s—–-]+/, 1)[0] ?? "";
