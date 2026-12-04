@@ -198,6 +198,14 @@ fn prepare_in(root: &Path, baseline: bool) -> Result<Prepared, String> {
     if !root.is_dir() {
         return Ok(Prepared::of("notAFolder"));
     }
+    // Watchman's standalone Chat folder (`chat-workspace`) is NEVER a git repository or coding project.
+    if root
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("chat-workspace"))
+    {
+        return Ok(Prepared::of("notAFolder"));
+    }
     let mut out = Prepared::of("staged");
     let top = toplevel(root);
     // Watchman's scratch is never a change git shows, nor in a first or baseline commit (the owner, 2026-11-23): written to

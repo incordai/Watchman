@@ -423,7 +423,9 @@ export function startChatTurn(params: {
   onTurnSettled?: () => void;
 }): boolean {
   const text = params.raw.trim();
-  if ((!text && !params.attached.length) || params.busy) return false;
+  // Guard synchronously on `abortRef.current` as well as React state `busy` so rapid double-Enter / double-click
+  // can never spawn duplicate concurrent chat turns before React commits `setBusy(true)`.
+  if ((!text && !params.attached.length) || params.busy || params.abortRef.current !== null) return false;
   if (!canRunHarnessTextPrompt(params.harness)) {
     reportError(params.access.errorKey("reply"), `${HARNESS_TITLE[params.harness]} isn't connected yet`, {
       say: "Sign in under Settings, then Providers, then send your message again.",

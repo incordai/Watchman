@@ -25,6 +25,7 @@ describe("shouldAutoWhiteboard (auto-detect drawing & teaching intent)", () => {
       "Make a timeline of World War II",
       "Draw a circuit diagram for an RC low-pass filter",
       "What is the quadratic formula?",
+      "can u tell me multipication farmula",
       "Give me the compound interest formula",
       "Solve 3x + 7 = 22",
       "Derivative of sin(x) * cos(x)",

@@ -114,6 +114,9 @@ export function refusedPlace(path: string): string | null {
   if (!parts) return null;
   const { root, names } = parts;
   if (names.length === 0) return DRIVE_TOP;
+  if (names[names.length - 1]?.toLowerCase() === "chat-workspace") {
+    return "Watchman's standalone chat workspace";
+  }
   const first = names[0].toLowerCase();
   if (root === "/" && MOUNTS.includes(first) && names.length <= 2) return DRIVE_TOP;
   if (HOMES_PARENT.includes(first)) {
