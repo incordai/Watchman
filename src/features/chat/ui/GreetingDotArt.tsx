@@ -5,6 +5,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { RefreshCw } from "../../../shared/ui/icons";
+import { fetchAiKbJoke } from "../../dna/model/dnaEngine";
 import { agentFace, DIM, HOT } from "../../explain/art/dotArt";
 import { createField, FULL_VIEW, type FieldScene } from "../../explain/ui/dotField";
 import type { GreetingSlot } from "../model/assistantModes";
@@ -301,6 +302,7 @@ export function GreetingDotArt({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [canvasReady, setCanvasReady] = useState(false);
   const [sparkOffset, setSparkOffset] = useState(0);
+  const [kbJokeText, setKbJokeText] = useState<string | null>(null);
 
   const effectiveDate = useMemo(() => {
     if (dateKey) return dateKey;
@@ -330,8 +332,22 @@ export function GreetingDotArt({
     };
   }, [slot]);
 
-  const displaySpark = sparkOffset === 0 && sparkOverride?.trim() ? sparkOverride.trim() : spark.text;
+  const displaySpark =
+    kbJokeText ?? (sparkOffset === 0 && sparkOverride?.trim() ? sparkOverride.trim() : spark.text);
   const heading = ownerName?.trim() ? `${meta.label}, ${ownerName.trim()}` : meta.label;
+
+  const handleNextSpark = () => {
+    const next = sparkOffset + 1;
+    setSparkOffset(next);
+    setKbJokeText(null);
+    if (next % 2 === 0) {
+      void fetchAiKbJoke(`${effectiveDate}:${slot}:${next}`).then((res) => {
+        if (res.ok && res.data?.example_reply?.trim()) {
+          setKbJokeText(res.data.example_reply.trim());
+        }
+      });
+    }
+  };
 
   return (
     <div
@@ -367,7 +383,7 @@ export function GreetingDotArt({
           <button
             type="button"
             data-greeting-next-spark
-            onClick={() => setSparkOffset((n) => n + 1)}
+            onClick={handleNextSpark}
             title="Show another quote or joke"
             aria-label="Show another quote or joke"
             className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-content/50 hover:bg-content/10 hover:text-content"

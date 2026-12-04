@@ -778,11 +778,17 @@ export function buildAssistantSystemContext(
   dailyFeedCards: readonly ActivityCard[] = [],
   liveContext?: LiveSystemContext | null,
   calendarEvents: readonly SystemCalendarEvent[] = [],
+  soulAnchorBlock?: string | null,
+  kbRagBlock?: string | null,
 ): string {
   if (mode === "plain") return "";
 
   const cfg = settings ?? DEFAULT_ASSISTANT_SETTINGS;
   const sections: string[] = [];
+
+  if (soulAnchorBlock?.trim()) {
+    sections.push(soulAnchorBlock.trim());
+  }
 
   const chosenName = cfg.assistant_name?.trim();
   const chosenGender = cfg.assistant_gender?.trim().toLowerCase();
@@ -983,6 +989,9 @@ export function buildAssistantSystemContext(
   const exemplarSection = formatExemplarsSection(aiExemplars);
   if (exemplarSection) {
     sections.push(exemplarSection);
+  }
+  if (kbRagBlock?.trim()) {
+    sections.push(kbRagBlock.trim());
   }
 
   return sections.join("\n\n");

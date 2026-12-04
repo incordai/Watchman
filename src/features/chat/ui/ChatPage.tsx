@@ -76,6 +76,7 @@ import {
   detectOutboundDraftCommand,
   saveAssistantSettings,
 } from "../model/assistantModes";
+import { queryAiKb } from "../../dna/model/dnaEngine";
 import {
   draftSocialAction,
   fetchDailyFeed,
@@ -673,13 +674,40 @@ function useChatPageController(params: {
   useChatSyncEffects({ pageScope, scope, state, store, access, busy, runningChatId, forgetHere: crud.forgetHere });
   const blocks = useMemo(() => buildTranscriptBlocks(activeChat, live, showAiView), [activeChat, live, showAiView]);
 
-  const send = (raw: string, attached: readonly Attachment[] = []) => {
-    let turnScope = scope;
-    if (personalAssistantEnabled) {
-      const routedSystemContext = assistant.classifyMessage(raw);
+  const send = (raw: string, attached: readonly Attachment[] = []): boolean => {
+    if (busy || (!raw.trim() && attached.length === 0)) return false;
+    if (!personalAssistantEnabled) {
+      return startChatTurn({
+        raw, attached, busy, harness, model, modelSettings: state.modelSettings, activeChat, scope,
+        researchOn, whiteboardOn: wb.whiteboardOn, newChatWhiteboard: wb.newChatWhiteboard, transformPrompt,
+        access, abortRef: abort, setActiveChatId, setNewChatWhiteboard: wb.setNewChatWhiteboard,
+        setRunningChatId, setBusy, setLive, setResearchProgress,
+        onTurnSettled,
+      });
+    }
+    const dispatch = async () => {
+      // Fast local Hybrid RAG lookup (Haru + Tantivy BM25 + Embedder, bounded to 450ms fail-soft)
+      // so the LLM gets the exact Permanent Soul anchor + top 3 situational guidance cards instead of a giant prompt.
+      let kbRagBlock = "";
+      let soulOverride = "";
+      if (raw.trim().length >= 4) {
+        try {
+          const ragController = new AbortController();
+          const ragTimer = window.setTimeout(() => ragController.abort(), 450);
+          const ragRes = await queryAiKb(raw, { top_k: 3, use_haru: true, signal: ragController.signal });
+          window.clearTimeout(ragTimer);
+          if (ragRes.ok) {
+            kbRagBlock = ragRes.data.prompt_block;
+            soulOverride = ragRes.data.soul_anchor_block;
+          }
+        } catch {
+          // Fail-soft when offline or timed out
+        }
+      }
+      const routedSystemContext = assistant.classifyMessage(raw, undefined, kbRagBlock, soulOverride);
       const mergedExtra =
         [extraSystemContext?.trim(), routedSystemContext].filter(Boolean).join("\n\n") || undefined;
-      turnScope = withExtraSystemContext(withGroupMemory(pageScope, state), mergedExtra);
+      const turnScope = withExtraSystemContext(withGroupMemory(pageScope, state), mergedExtra);
       const draftCmd = detectOutboundDraftCommand(raw);
       if (draftCmd) {
         void draftSocialAction(draftCmd).then((res) => {
@@ -690,17 +718,19 @@ function useChatPageController(params: {
       if (/(?:\br\/[a-z0-9_]{2,32}\b|https?:\/\/)/i.test(raw)) {
         void pushResearchChatSignals([raw.slice(0, 400)]);
       }
-    }
-    return startChatTurn({
-      raw, attached, busy, harness, model, modelSettings: state.modelSettings, activeChat, scope: turnScope,
-      researchOn, whiteboardOn: wb.whiteboardOn, newChatWhiteboard: wb.newChatWhiteboard, transformPrompt,
-      access, abortRef: abort, setActiveChatId, setNewChatWhiteboard: wb.setNewChatWhiteboard,
-      setRunningChatId, setBusy, setLive, setResearchProgress,
-      onTurnSettled: () => {
-        if (personalAssistantEnabled) bumpFeedRefresh();
-        onTurnSettled?.();
-      },
-    });
+      startChatTurn({
+        raw, attached, busy, harness, model, modelSettings: state.modelSettings, activeChat, scope: turnScope,
+        researchOn, whiteboardOn: wb.whiteboardOn, newChatWhiteboard: wb.newChatWhiteboard, transformPrompt,
+        access, abortRef: abort, setActiveChatId, setNewChatWhiteboard: wb.setNewChatWhiteboard,
+        setRunningChatId, setBusy, setLive, setResearchProgress,
+        onTurnSettled: () => {
+          bumpFeedRefresh();
+          onTurnSettled?.();
+        },
+      });
+    };
+    void dispatch();
+    return true;
   };
   useChatBridgeAndTopBar({
     bridgeRef, activeChatId, onActiveChatChange, scopeIdPrefix: scope.idPrefix, access, pageRef, split,

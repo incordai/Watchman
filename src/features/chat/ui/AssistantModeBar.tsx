@@ -13,7 +13,7 @@ import {
   Sparkles,
   X,
 } from "../../../shared/ui/icons";
-import type { AiDnaExemplar, DnaApiError } from "../../dna/model/dnaEngine";
+import { fetchAiSoul, type AiDnaExemplar, type DnaApiError } from "../../dna/model/dnaEngine";
 import {
   ASSISTANT_CHANNELS,
   ASSISTANT_GENDER_OPTIONS,
@@ -102,6 +102,7 @@ export function usePersonalAssistant(enabled: boolean) {
   const [dailyFeedCards, setDailyFeedCards] = useState<ActivityCard[]>([]);
   const [liveContext, setLiveContext] = useState<LiveSystemContext | null>(null);
   const [calendarEvents, setCalendarEvents] = useState<SystemCalendarEvent[]>([]);
+  const [soulAnchorBlock, setSoulAnchorBlock] = useState<string>("");
   const classifySeq = useRef(0);
 
   useEffect(() => {
@@ -115,6 +116,10 @@ export function usePersonalAssistant(enabled: boolean) {
       }
       setDnaSummary(loaded.dnaSummary);
       setAiExemplars(loaded.aiExemplars);
+    });
+    void fetchAiSoul(controller.signal).then((res) => {
+      if (controller.signal.aborted || !res.ok) return;
+      setSoulAnchorBlock(res.data.anchor_block);
     });
     void fetchDailyFeed(localDateKey(), controller.signal).then((res) => {
       if (controller.signal.aborted || !res.ok) return;
@@ -142,9 +147,10 @@ export function usePersonalAssistant(enabled: boolean) {
             dailyFeedCards,
             liveContext,
             calendarEvents,
+            soulAnchorBlock,
           )
         : "",
-    [enabled, mode, settings, dnaSummary, aiExemplars, dailyFeedCards, liveContext, calendarEvents],
+    [enabled, mode, settings, dnaSummary, aiExemplars, dailyFeedCards, liveContext, calendarEvents, soulAnchorBlock],
   );
 
   /**
@@ -153,7 +159,7 @@ export function usePersonalAssistant(enabled: boolean) {
    * refines with Inagent `/v1/personal/classify`.
    */
   const classifyMessage = useCallback(
-    (prompt: string, channel?: string): string => {
+    (prompt: string, channel?: string, kbRagBlock?: string, soulOverride?: string): string => {
       if (!enabled) return "";
       const local = classifyTurnLocally(prompt, channel);
       setMode(local.mode);
@@ -176,9 +182,11 @@ export function usePersonalAssistant(enabled: boolean) {
         dailyFeedCards,
         liveContext,
         calendarEvents,
+        soulOverride || soulAnchorBlock,
+        kbRagBlock,
       );
     },
-    [enabled, settings, dnaSummary, aiExemplars, dailyFeedCards, liveContext, calendarEvents],
+    [enabled, settings, dnaSummary, aiExemplars, dailyFeedCards, liveContext, calendarEvents, soulAnchorBlock],
   );
 
   const ownerName = useMemo(

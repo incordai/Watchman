@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Plus, RefreshCw, Sparkles, User } from "../../../shared/ui/icons";
+import { Lock, Plus, RefreshCw, Search, Sparkles, User } from "../../../shared/ui/icons";
 import {
   ASSISTANT_GENDER_OPTIONS,
   DEFAULT_ASSISTANT_SETTINGS,
@@ -14,9 +14,17 @@ import {
 } from "../../chat/model/assistantModes";
 import {
   fetchAiDna,
+  fetchAiKbStatus,
+  fetchAiSoul,
+  queryAiKb,
   refineAiDna,
+  saveAiSoul,
   type AiDnaExemplar,
+  type AiKbQueryResponse,
+  type AiKbStatus,
   type DnaApiError,
+  type PermanentSoul,
+  type SoulEmotionalState,
 } from "../model/dnaEngine";
 
 const CATEGORIES: { id: string; label: string }[] = [
@@ -51,14 +59,27 @@ export function AiDnaPanel() {
   const [aiSettings, setAiSettings] = useState<AssistantSettings>(DEFAULT_ASSISTANT_SETTINGS);
   const [aiNameDraft, setAiNameDraft] = useState("");
   const [aiGenderDraft, setAiGenderDraft] = useState("neutral");
+  const [soul, setSoul] = useState<PermanentSoul | null>(null);
+  const [emotion, setEmotion] = useState<SoulEmotionalState | null>(null);
+  const [coreIdentityDraft, setCoreIdentityDraft] = useState("");
+  const [worldviewDraft, setWorldviewDraft] = useState("");
+  const [voiceStyleDraft, setVoiceStyleDraft] = useState("");
+  const [soulExpanded, setSoulExpanded] = useState(false);
   const [savingIdentity, setSavingIdentity] = useState(false);
+
+  const [kbStatus, setKbStatus] = useState<AiKbStatus | null>(null);
+  const [kbTestQuery, setKbTestQuery] = useState("");
+  const [kbTesting, setKbTesting] = useState(false);
+  const [kbTestResult, setKbTestResult] = useState<AiKbQueryResponse | null>(null);
 
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     setError(null);
-    const [res, settingsRes] = await Promise.all([
+    const [res, settingsRes, soulRes, kbRes] = await Promise.all([
       fetchAiDna(undefined, signal),
       fetchAssistantSettings(signal),
+      fetchAiSoul(signal),
+      fetchAiKbStatus(signal),
     ]);
     if (signal?.aborted) return;
     setLoading(false);
@@ -66,6 +87,18 @@ export function AiDnaPanel() {
       setAiSettings(settingsRes.data);
       setAiNameDraft(settingsRes.data.assistant_name ?? "");
       setAiGenderDraft(settingsRes.data.assistant_gender ?? "neutral");
+    }
+    if (soulRes.ok) {
+      setSoul(soulRes.data.soul);
+      setEmotion(soulRes.data.emotion);
+      if (soulRes.data.soul.name) setAiNameDraft(soulRes.data.soul.name);
+      if (soulRes.data.soul.gender) setAiGenderDraft(soulRes.data.soul.gender);
+      setCoreIdentityDraft(soulRes.data.soul.core_identity);
+      setWorldviewDraft(soulRes.data.soul.worldview);
+      setVoiceStyleDraft(soulRes.data.soul.voice_style);
+    }
+    if (kbRes.ok) {
+      setKbStatus(kbRes.data);
     }
     if (!res.ok) {
       setError(res.error);
@@ -78,26 +111,55 @@ export function AiDnaPanel() {
   const handleSaveIdentity = async (e: FormEvent) => {
     e.preventDefault();
     setSavingIdentity(true);
+    const trimmedName = aiNameDraft.trim();
+    const nextGender = aiGenderDraft || "neutral";
     const next: AssistantSettings = {
       ...aiSettings,
-      assistant_name: aiNameDraft.trim(),
-      assistant_gender: aiGenderDraft || "neutral",
-      ...(aiNameDraft.trim() ? { onboarding_completed: true } : {}),
+      assistant_name: trimmedName,
+      assistant_gender: nextGender,
+      ...(trimmedName ? { onboarding_completed: true } : {}),
     };
-    const res = await saveAssistantSettings(next);
+    const [settingsRes, soulRes] = await Promise.all([
+      saveAssistantSettings(next),
+      saveAiSoul({
+        name: trimmedName,
+        gender: nextGender,
+        ...(coreIdentityDraft.trim() ? { core_identity: coreIdentityDraft.trim() } : {}),
+        ...(worldviewDraft.trim() ? { worldview: worldviewDraft.trim() } : {}),
+        ...(voiceStyleDraft.trim() ? { voice_style: voiceStyleDraft.trim() } : {}),
+        core_locked: true,
+        reason: "Updated from Watchman AI DNA panel",
+      }),
+    ]);
     setSavingIdentity(false);
-    if (!res.ok) {
-      setError(res.error);
+    if (!settingsRes.ok && !soulRes.ok) {
+      setError(settingsRes.error);
       return;
     }
-    setAiSettings(res.data);
-    setAiNameDraft(res.data.assistant_name ?? "");
-    setAiGenderDraft(res.data.assistant_gender ?? "neutral");
-    const label = res.data.assistant_name?.trim() || "Assistant";
+    if (settingsRes.ok) {
+      setAiSettings(settingsRes.data);
+    }
+    if (soulRes.ok) {
+      setSoul(soulRes.data.soul);
+      setEmotion(soulRes.data.emotion);
+    }
+    const label = trimmedName || "Assistant";
     const gLabel =
-      ASSISTANT_GENDER_OPTIONS.find((o) => o.id === (res.data.assistant_gender ?? "neutral"))?.label ??
-      (res.data.assistant_gender || "Neutral");
-    setNotice(`Saved AI DNA identity: ${label} (${gLabel}).`);
+      ASSISTANT_GENDER_OPTIONS.find((o) => o.id === nextGender)?.label ?? nextGender;
+    setNotice(`Saved Permanent AI Soul: ${label} (${gLabel}) · Core locked against drift.`);
+  };
+
+  const handleTestKbRag = async (e: FormEvent) => {
+    e.preventDefault();
+    const q = kbTestQuery.trim();
+    if (!q) return;
+    setKbTesting(true);
+    const res = await queryAiKb(q, { top_k: 3, use_haru: true });
+    setKbTesting(false);
+    if (res.ok) {
+      setKbTestResult(res.data);
+      if (res.data.emotion) setEmotion(res.data.emotion);
+    }
   };
 
   useEffect(() => {
@@ -181,18 +243,39 @@ export function AiDnaPanel() {
       <form
         data-ai-dna-identity
         onSubmit={(e) => void handleSaveIdentity(e)}
-        className="rounded-xl border border-content/10 bg-content/[0.025] p-3.5"
+        className="space-y-3 rounded-xl border border-content/10 bg-content/[0.025] p-3.5"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <User aria-hidden className="size-3.5 text-accent" />
-            <h3 className="text-[12.5px] font-semibold text-content">AI Identity (Name &amp; Gender)</h3>
+            <h3 className="text-[12.5px] font-semibold text-content">
+              Permanent AI Soul (Identity, Name &amp; Gender)
+            </h3>
+            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-500">
+              <Lock aria-hidden className="size-2.5" />
+              <span>Core Locked · Anti-Drift</span>
+            </span>
           </div>
-          <span className="text-[11px] text-content/50">
-            Used across Personal Chat greetings, daily briefings, and persona prompts
-          </span>
+          {emotion?.current_mood ? (
+            <div data-ai-soul-emotion className="flex flex-wrap items-center gap-1.5 text-[11px] text-content/60">
+              <span className="rounded bg-accent/15 px-1.5 py-0.5 font-medium text-accent">
+                mood: {emotion.current_mood}
+              </span>
+              <span className="rounded bg-content/5 px-1.5 py-0.5">
+                strategy: {emotion.active_strategy}
+              </span>
+              <span className="rounded bg-content/5 px-1.5 py-0.5">
+                trust: {Math.round((emotion.trust_score ?? 0.4) * 100)}%
+              </span>
+            </div>
+          ) : (
+            <span className="text-[11px] text-content/50">
+              Grounded permanent identity — never drifts across conversations
+            </span>
+          )}
         </div>
-        <div className="mt-2.5 flex flex-wrap items-end gap-3">
+
+        <div className="flex flex-wrap items-end gap-3">
           <label className="flex flex-col gap-1 text-[11.5px] text-content/70">
             <span>Assistant Name</span>
             <input
@@ -234,10 +317,148 @@ export function AiDnaPanel() {
             disabled={savingIdentity}
             className="rounded-md border border-accent bg-accent/15 px-3 py-1 text-[12px] font-medium text-accent hover:bg-accent/25 disabled:opacity-50"
           >
-            {savingIdentity ? "Saving…" : "Save Identity"}
+            {savingIdentity ? "Saving…" : "Save Soul"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSoulExpanded((v) => !v)}
+            className="rounded-md border border-content/15 bg-content/5 px-2.5 py-1 text-[11.5px] text-content/70 hover:text-content"
+          >
+            {soulExpanded ? "Hide Core Soul" : "Edit Core Soul"}
           </button>
         </div>
+
+        {soulExpanded ? (
+          <div data-ai-soul-editor className="grid gap-2.5 border-t border-content/10 pt-2.5 text-[12px]">
+            <label className="flex flex-col gap-1 text-content/70">
+              <span>Core Identity (Locked Anchor)</span>
+              <textarea
+                rows={2}
+                value={coreIdentityDraft}
+                onChange={(e) => setCoreIdentityDraft(e.target.value)}
+                className="rounded-md border border-content/15 bg-content/5 px-2.5 py-1.5 text-[12px] text-content focus:border-accent focus:outline-none"
+              />
+            </label>
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              <label className="flex flex-col gap-1 text-content/70">
+                <span>Worldview</span>
+                <textarea
+                  rows={2}
+                  value={worldviewDraft}
+                  onChange={(e) => setWorldviewDraft(e.target.value)}
+                  className="rounded-md border border-content/15 bg-content/5 px-2.5 py-1.5 text-[12px] text-content focus:border-accent focus:outline-none"
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-content/70">
+                <span>Voice Style</span>
+                <textarea
+                  rows={2}
+                  value={voiceStyleDraft}
+                  onChange={(e) => setVoiceStyleDraft(e.target.value)}
+                  className="rounded-md border border-content/15 bg-content/5 px-2.5 py-1.5 text-[12px] text-content focus:border-accent focus:outline-none"
+                />
+              </label>
+            </div>
+            {soul?.core_values?.length ? (
+              <div className="flex flex-wrap gap-1.5 text-[11px]">
+                {soul.core_values.map((val, idx) => (
+                  <span key={idx} className="rounded bg-content/5 px-2 py-0.5 text-content/75">
+                    • {val}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </form>
+
+      {kbStatus ? (
+        <section
+          data-ai-kb-panel
+          className="space-y-2.5 rounded-xl border border-content/10 bg-content/[0.025] p-3.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-[12.5px] font-semibold text-content">
+                  Conversational Knowledge Base (Hybrid RAG)
+                </h3>
+                <span className="rounded-full bg-accent/15 px-2 py-0.5 text-[10.5px] font-medium text-accent">
+                  {kbStatus.total_cards.toLocaleString()} cards
+                </span>
+                <span className="rounded-full bg-content/5 px-2 py-0.5 text-[10.5px] text-content/65">
+                  redb · Tantivy {kbStatus.tantivy_ready ? "BM25 Ready" : "Building"} · Vectors {kbStatus.embed_coverage_pct}%
+                </span>
+              </div>
+              <p className="mt-0.5 text-[11.5px] text-content/55">
+                Guides the model per-turn via Haru topic routing + Tantivy keyword search + local embeddings + Dreaming backfill.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5 text-[11px]">
+            {Object.entries(kbStatus.by_source).map(([src, count]) => (
+              <span
+                key={src}
+                className="rounded-md border border-content/10 bg-content/[0.04] px-2 py-0.5 text-content/75"
+              >
+                {src}: <strong className="font-semibold text-content">{count.toLocaleString()}</strong>
+              </span>
+            ))}
+          </div>
+
+          <form onSubmit={(e) => void handleTestKbRag(e)} className="flex flex-wrap items-center gap-2 pt-0.5">
+            <input
+              type="text"
+              data-ai-kb-test-input
+              value={kbTestQuery}
+              onChange={(e) => setKbTestQuery(e.target.value)}
+              placeholder="Test RAG guidance (e.g. I feel burnt out and anxious about deadlines)…"
+              className="min-w-[240px] flex-1 rounded-md border border-content/15 bg-content/5 px-2.5 py-1 text-[12px] text-content placeholder:text-content/35 focus:border-accent focus:outline-none"
+            />
+            <button
+              type="submit"
+              data-ai-kb-test-btn
+              disabled={kbTesting || !kbTestQuery.trim()}
+              className="inline-flex items-center gap-1 rounded-md border border-content/15 bg-content/5 px-2.5 py-1 text-[12px] text-content hover:border-accent disabled:opacity-50"
+            >
+              <Search aria-hidden className="size-3.5" />
+              <span>{kbTesting ? "Searching…" : "Test RAG"}</span>
+            </button>
+          </form>
+
+          {kbTestResult ? (
+            <div data-ai-kb-test-result className="space-y-1.5 rounded-lg border border-content/10 bg-content/[0.03] p-2.5 text-[11.5px]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="rounded bg-accent/15 px-1.5 py-0.5 font-medium text-accent">
+                  topic: {kbTestResult.classification.topic}
+                </span>
+                <span className="rounded bg-content/5 px-1.5 py-0.5 text-content/75">
+                  emotion: {kbTestResult.classification.emotion}
+                </span>
+                <span className="rounded bg-content/5 px-1.5 py-0.5 text-content/75">
+                  strategy: {kbTestResult.classification.strategy}
+                </span>
+                <span className="text-content/45">({kbTestResult.classification.classifier})</span>
+              </div>
+              {kbTestResult.matches.map((m) => (
+                <div key={m.card.id} className="rounded border border-content/10 bg-content/[0.02] px-2 py-1.5">
+                  <div className="flex items-center justify-between gap-2 text-[10.5px] text-content/55">
+                    <span>
+                      {m.card.source} · {m.card.strategy}
+                    </span>
+                    <span>score {m.score.toFixed(2)}</span>
+                  </div>
+                  <p className="mt-0.5 text-content/85">{m.card.guidance}</p>
+                  {m.card.example_reply ? (
+                    <p className="mt-0.5 italic text-content/60">&ldquo;{m.card.example_reply}&rdquo;</p>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
 
       {error ? (
         <div

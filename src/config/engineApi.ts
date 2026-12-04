@@ -511,6 +511,13 @@ export const ENGINE_API = {
     ai: (category?: string) => (category ? `/v1/memory/dna/ai?category=${enc(category)}` : "/v1/memory/dna/ai"),
     aiQuery: "/v1/memory/dna/ai/query",
     aiRefine: "/v1/memory/dna/ai/refine",
+    aiSoul: "/v1/memory/dna/ai/soul",
+    aiSoulReflect: "/v1/memory/dna/ai/soul/reflect",
+    aiKbStatus: "/v1/memory/dna/ai/kb/status",
+    aiKbQuery: "/v1/memory/dna/ai/kb/query",
+    aiKbIngest: "/v1/memory/dna/ai/kb/ingest",
+    aiKbJoke: (seed?: string) =>
+      seed ? `/v1/memory/dna/ai/kb/joke?seed=${enc(seed)}` : "/v1/memory/dna/ai/kb/joke",
     observeRun: "/v1/memory/dna/observe/run",
     watchRun: "/v1/memory/dna/watch/run",
     watchAlerts: (limit = 10) => `/v1/memory/dna/watch/alerts?limit=${limit}`,

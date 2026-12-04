@@ -652,3 +652,205 @@ export async function runDnaObserver(signal?: AbortSignal): Promise<DnaResult<Ob
     },
   });
 }
+
+// ── Permanent AI Soul & Hybrid Conversational RAG Knowledge Base ────────────
+
+export interface PermanentSoul {
+  name: string;
+  gender: string;
+  archetype: string;
+  core_identity: string;
+  worldview: string;
+  core_values: string[];
+  boundaries: string[];
+  voice_style: string;
+  core_locked: boolean;
+  learned_traits: string[];
+  shared_interests: string[];
+  communication_notes: string[];
+  conversation_count: number;
+  last_reflected_at?: string | null;
+  version: number;
+  updated_at: string;
+}
+
+export interface SoulMoodSnapshot {
+  mood: string;
+  intensity: number;
+  strategy: string;
+  trigger: string;
+  timestamp: string;
+}
+
+export interface SoulEmotionalState {
+  current_mood: string;
+  intensity: number;
+  active_strategy: string;
+  trust_score: number;
+  attachment_level: number;
+  baseline_mood: string;
+  mood_history: SoulMoodSnapshot[];
+  last_updated: string;
+}
+
+export interface AiSoulResponse {
+  soul: PermanentSoul;
+  emotion: SoulEmotionalState;
+  anchor_block: string;
+}
+
+export interface UpdateAiSoulRequest {
+  name?: string;
+  gender?: string;
+  archetype?: string;
+  core_identity?: string;
+  worldview?: string;
+  core_values?: string[];
+  boundaries?: string[];
+  voice_style?: string;
+  core_locked?: boolean;
+  reason?: string;
+}
+
+export interface AiKbStatus {
+  pack_version: string;
+  total_cards: number;
+  embedded_cards: number;
+  embed_coverage_pct: number;
+  tantivy_ready: boolean;
+  by_source: Record<string, number>;
+  by_topic: Record<string, number>;
+}
+
+export interface AiKbCard {
+  id: string;
+  source: string;
+  topic: string;
+  emotion: string;
+  strategy: string;
+  situation: string;
+  guidance: string;
+  example_reply: string;
+  tags: string[];
+}
+
+export interface AiKbMatch {
+  score: number;
+  bm25_score: number;
+  semantic_score: number;
+  card: AiKbCard;
+}
+
+export interface AiKbQueryResponse {
+  classification: {
+    topic: string;
+    emotion: string;
+    strategy: string;
+    classifier: string;
+  };
+  count: number;
+  matches: AiKbMatch[];
+  prompt_block: string;
+  soul_anchor_block: string;
+  emotion?: SoulEmotionalState | null;
+}
+
+/** `GET /v1/memory/dna/ai/soul` — load Permanent AI Soul & living emotional posture. */
+export function fetchAiSoul(signal?: AbortSignal): Promise<DnaResult<AiSoulResponse>> {
+  return dnaRequest(ENGINE_API.dna.aiSoul, {
+    signal,
+    fallbackGuide: "Could not load Permanent AI Soul from the memory engine.",
+    fallbackNextStep: "Ensure Inmem is updated with the Permanent AI Soul route.",
+    parse: (body) => {
+      const obj = record(body);
+      if (!obj.soul || typeof obj.soul !== "object") return null;
+      return {
+        soul: obj.soul as PermanentSoul,
+        emotion: (obj.emotion ?? {}) as SoulEmotionalState,
+        anchor_block: str(obj.anchor_block),
+      };
+    },
+  });
+}
+
+/** `PUT /v1/memory/dna/ai/soul` — owner-explicit update of the Permanent AI Soul. */
+export function saveAiSoul(input: UpdateAiSoulRequest): Promise<DnaResult<AiSoulResponse>> {
+  return dnaRequest(ENGINE_API.dna.aiSoul, {
+    method: "PUT",
+    json: input,
+    fallbackGuide: "Could not save Permanent AI Soul update.",
+    fallbackNextStep: "Ensure Inmem is running and try saving again.",
+    parse: (body) => {
+      const obj = record(body);
+      if (!obj.soul || typeof obj.soul !== "object") return null;
+      return {
+        soul: obj.soul as PermanentSoul,
+        emotion: (obj.emotion ?? {}) as SoulEmotionalState,
+        anchor_block: str(obj.anchor_block),
+      };
+    },
+  });
+}
+
+/** `GET /v1/memory/dna/ai/kb/status` — inspect 5-dataset Conversational KB counts & Tantivy/vector status. */
+export function fetchAiKbStatus(signal?: AbortSignal): Promise<DnaResult<AiKbStatus>> {
+  return dnaRequest(ENGINE_API.dna.aiKbStatus, {
+    signal,
+    fallbackGuide: "Could not load Conversational KB status.",
+    fallbackNextStep: "Ensure Inmem is running with the AI KB store enabled.",
+    parse: (body) => {
+      const obj = record(body);
+      if (!obj.status || typeof obj.status !== "object") return null;
+      return obj.status as AiKbStatus;
+    },
+  });
+}
+
+/** `POST /v1/memory/dna/ai/kb/query` — Hybrid RAG query (Haru + Tantivy BM25 + Embedder). */
+export function queryAiKb(
+  message: string,
+  options: { topic?: string; top_k?: number; use_haru?: boolean; signal?: AbortSignal } = {},
+): Promise<DnaResult<AiKbQueryResponse>> {
+  return dnaRequest(ENGINE_API.dna.aiKbQuery, {
+    method: "POST",
+    json: {
+      message,
+      ...(options.topic ? { topic: options.topic } : {}),
+      top_k: options.top_k ?? 3,
+      use_haru: options.use_haru ?? true,
+    },
+    signal: options.signal,
+    fallbackGuide: "Could not query Conversational KB.",
+    fallbackNextStep: "Ensure Inmem is running with the AI KB store enabled.",
+    parse: (body) => {
+      const obj = record(body);
+      if (!Array.isArray(obj.matches)) return null;
+      return {
+        classification: (obj.classification ?? {
+          topic: "life_coaching",
+          emotion: "calm",
+          strategy: "connect",
+          classifier: "fast_rules",
+        }) as AiKbQueryResponse["classification"],
+        count: num(obj.count, obj.matches.length),
+        matches: obj.matches as AiKbMatch[],
+        prompt_block: str(obj.prompt_block),
+        soul_anchor_block: str(obj.soul_anchor_block),
+        emotion: (obj.emotion as SoulEmotionalState | undefined) ?? null,
+      };
+    },
+  });
+}
+
+/** `GET /v1/memory/dna/ai/kb/joke` — fetch a clean JokeGPT card for greetings or humor turns. */
+export function fetchAiKbJoke(seed?: string, signal?: AbortSignal): Promise<DnaResult<AiKbCard | null>> {
+  return dnaRequest(ENGINE_API.dna.aiKbJoke(seed), {
+    signal,
+    fallbackGuide: "Could not fetch a joke from the local AI KB.",
+    fallbackNextStep: "Ensure Inmem is running.",
+    parse: (body) => {
+      const obj = record(body);
+      return (obj.joke as AiKbCard | null) ?? null;
+    },
+  });
+}
