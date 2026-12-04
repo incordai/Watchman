@@ -99,6 +99,7 @@ pub enum SetupOutcome {
 }
 
 /// The run accounts the setup makes: enough for the orchestrator's workers at once.
+#[cfg(any(windows, test))]
 const POOL_SIZE: &str = "4";
 
 /// One setup at a time: a second click while Windows' prompt is open waits for nothing and says so.
@@ -124,6 +125,7 @@ pub async fn sandbox_pool_setup() -> SetupOutcome {
     outcome
 }
 
+#[cfg(windows)]
 fn setup_blocking() -> SetupOutcome {
     let Some(insbx) = resolve_insbx() else {
         return SetupOutcome::Failed {
@@ -152,11 +154,21 @@ fn setup_blocking() -> SetupOutcome {
     }
 }
 
+#[cfg(not(windows))]
+fn setup_blocking() -> SetupOutcome {
+    SetupOutcome::Failed {
+        detail: "The sandbox run pool is for Windows; on this system agy asks before its edits."
+            .into(),
+    }
+}
+
+#[cfg(any(windows, test))]
 fn last_lines(text: &str, n: usize) -> String {
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
     lines[lines.len().saturating_sub(n)..].join(" | ")
 }
 
+#[cfg(windows)]
 enum Elevated {
     Exited(u32),
     Declined,
@@ -165,6 +177,7 @@ enum Elevated {
 
 /// The `cmd.exe /c` line that runs the setup with its output in `log`. cmd drops the outer quotes of a `/c` line
 /// that starts with one, so the quoted program and log path survive.
+#[cfg(any(windows, test))]
 fn setup_command_line(insbx: &std::path::Path, log: &std::path::Path) -> String {
     format!(
         "/c \"\"{}\" setup-windows --pool {POOL_SIZE} > \"{}\" 2>&1\"",
@@ -219,13 +232,6 @@ fn run_elevated(insbx: &std::path::Path, log: &std::path::Path) -> Elevated {
         CloseHandle(info.hProcess);
         Elevated::Exited(code)
     }
-}
-
-#[cfg(not(windows))]
-fn run_elevated(_insbx: &std::path::Path, _log: &std::path::Path) -> Elevated {
-    Elevated::Failed(
-        "The sandbox run pool is for Windows; on this system agy asks before its edits.".into(),
-    )
 }
 
 /// Whether `insbx check`'s report names the run pool for the filesystem with nothing writable beyond the run's roots.

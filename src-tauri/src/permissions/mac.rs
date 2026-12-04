@@ -68,11 +68,6 @@ struct AEDesc {
 }
 
 #[link(name = "ApplicationServices", kind = "framework")]
-#[link(name = "CoreFoundation", kind = "framework")]
-#[link(name = "AVFoundation", kind = "framework")]
-#[link(name = "CoreLocation", kind = "framework")]
-#[link(name = "Contacts", kind = "framework")]
-#[link(name = "Photos", kind = "framework")]
 unsafe extern "C" {
     fn AXIsProcessTrusted() -> u8;
     fn AXIsProcessTrustedWithOptions(options: CFTypeRef) -> u8;
@@ -81,6 +76,18 @@ unsafe extern "C" {
     fn CGPreflightScreenCaptureAccess() -> bool;
     fn CGRequestScreenCaptureAccess() -> bool;
 
+    fn AECreateDesc(type_code: u32, data: *const c_void, size: isize, result: *mut AEDesc) -> i16;
+    fn AEDisposeDesc(desc: *mut AEDesc) -> i16;
+    fn AEDeterminePermissionToAutomateTarget(
+        target: *const AEDesc,
+        event_class: u32,
+        event_id: u32,
+        ask_user_if_needed: u8,
+    ) -> i32;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
     static kCFBooleanTrue: CFTypeRef;
     // Only their addresses are passed, as CFDictionaryCreate asks.
     static kCFTypeDictionaryKeyCallBacks: c_void;
@@ -94,16 +101,19 @@ unsafe extern "C" {
         value_callbacks: *const c_void,
     ) -> CFTypeRef;
     fn CFRelease(object: CFTypeRef);
-
-    fn AECreateDesc(type_code: u32, data: *const c_void, size: isize, result: *mut AEDesc) -> i16;
-    fn AEDisposeDesc(desc: *mut AEDesc) -> i16;
-    fn AEDeterminePermissionToAutomateTarget(
-        target: *const AEDesc,
-        event_class: u32,
-        event_id: u32,
-        ask_user_if_needed: u8,
-    ) -> i32;
 }
+
+#[link(name = "AVFoundation", kind = "framework")]
+unsafe extern "C" {}
+
+#[link(name = "CoreLocation", kind = "framework")]
+unsafe extern "C" {}
+
+#[link(name = "Contacts", kind = "framework")]
+unsafe extern "C" {}
+
+#[link(name = "Photos", kind = "framework")]
+unsafe extern "C" {}
 
 const SYSTEM_EVENTS: &str = "com.apple.systemevents";
 const APPLE_CALENDAR: &str = "com.apple.iCal";

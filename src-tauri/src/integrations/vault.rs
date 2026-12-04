@@ -148,6 +148,7 @@ fn read_machine_id() -> String {
     {
         std::fs::read_to_string("/etc/machine-id")
             .or_else(|_| std::fs::read_to_string("/var/lib/dbus/machine-id"))
+            .ok()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|_| std::env::var("HOME").unwrap_or_else(|_| "linux-local".into()))
