@@ -32,6 +32,23 @@ import {
  */
 
 export type ChatAssistantMode = "plain" | "assistant" | "guide" | "friend";
+export type GreetingSlot = "morning" | "afternoon" | "evening" | "night";
+export type AssistantGender = "neutral" | "female" | "male";
+
+export const ASSISTANT_GENDER_OPTIONS: readonly { id: AssistantGender; label: string }[] = [
+  { id: "neutral", label: "Neutral" },
+  { id: "female", label: "Female" },
+  { id: "male", label: "Male" },
+];
+
+/** Fixed 4-slot daily greeting clock: Morning (05-11), Afternoon (12-16), Evening (17-20), Night (21-04). */
+export function currentGreetingSlot(now: Date = new Date()): GreetingSlot {
+  const hour = now.getHours();
+  if (hour >= 5 && hour < 12) return "morning";
+  if (hour >= 12 && hour < 17) return "afternoon";
+  if (hour >= 17 && hour < 21) return "evening";
+  return "night";
+}
 
 export interface AssistantModeMeta {
   id: ChatAssistantMode;
@@ -102,11 +119,19 @@ export interface PersonaBlend {
 
 export interface AssistantSettings {
   default_mode: ChatAssistantMode;
+  assistant_name?: string;
+  assistant_gender?: string;
+  onboarding_completed?: boolean;
   persona_blend: PersonaBlend;
   kill_all: boolean;
   killed_channels: string[];
   quiet_hours_start: string;
   quiet_hours_end: string;
+  morning_briefing_time?: string;
+  night_wrap_time?: string;
+  research_interval_hours?: number;
+  websites?: string[];
+  research_template_topics?: string[];
   daily_nudge_cap: number;
   watchers_enabled: Record<string, boolean>;
   updated_at: string;
@@ -114,6 +139,9 @@ export interface AssistantSettings {
 
 export const DEFAULT_ASSISTANT_SETTINGS: AssistantSettings = {
   default_mode: "assistant",
+  assistant_name: "",
+  assistant_gender: "neutral",
+  onboarding_completed: false,
   persona_blend: {
     warmth: 7,
     humor: 5,
@@ -127,6 +155,11 @@ export const DEFAULT_ASSISTANT_SETTINGS: AssistantSettings = {
   killed_channels: [],
   quiet_hours_start: "21:00",
   quiet_hours_end: "07:00",
+  morning_briefing_time: "08:00",
+  night_wrap_time: "21:00",
+  research_interval_hours: 4,
+  websites: [],
+  research_template_topics: [],
   daily_nudge_cap: 5,
   watchers_enabled: {
     markets: true,
@@ -134,9 +167,27 @@ export const DEFAULT_ASSISTANT_SETTINGS: AssistantSettings = {
     inbox_vip: true,
     calendar: true,
     learning: true,
+    research_radar: true,
   },
   updated_at: "",
 };
+
+/**
+ * Learn the owner's real morning open/wake time automatically when they open Chat
+ * between 05:00 and 11:30 local time, returning the updated HH:MM if changed.
+ */
+export function computeLearnedMorningTime(
+  currentMorningTime: string | undefined,
+  now: Date = new Date(),
+): string | null {
+  const hour = now.getHours();
+  const minute = now.getMinutes();
+  const totalMins = hour * 60 + minute;
+  if (totalMins < 5 * 60 || totalMins > 11 * 60 + 30) return null;
+  const hhmm = `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+  if (currentMorningTime === hhmm) return null;
+  return hhmm;
+}
 
 export interface WatchAlert {
   id: string;
@@ -732,6 +783,19 @@ export function buildAssistantSystemContext(
 
   const cfg = settings ?? DEFAULT_ASSISTANT_SETTINGS;
   const sections: string[] = [];
+
+  const chosenName = cfg.assistant_name?.trim();
+  const chosenGender = cfg.assistant_gender?.trim().toLowerCase();
+  if (chosenName || (chosenGender && chosenGender !== "neutral")) {
+    const identityBits: string[] = [];
+    if (chosenName) {
+      identityBits.push(`Your name is "${chosenName}" (chosen by the owner). Refer to yourself as ${chosenName} naturally when greeting or introducing yourself.`);
+    }
+    if (chosenGender && chosenGender !== "neutral") {
+      identityBits.push(`Your persona gender preference in AI DNA is "${chosenGender}". Reflect that tone and pronouns naturally when relevant.`);
+    }
+    sections.push(identityBits.join(" "));
+  }
 
   // Always provide exact live local Date, Day, Time, Timezone, Weather & Upcoming Calendar.
   try {

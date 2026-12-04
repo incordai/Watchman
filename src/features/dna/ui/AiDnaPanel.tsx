@@ -4,7 +4,14 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Plus, RefreshCw, Sparkles } from "../../../shared/ui/icons";
+import { Plus, RefreshCw, Sparkles, User } from "../../../shared/ui/icons";
+import {
+  ASSISTANT_GENDER_OPTIONS,
+  DEFAULT_ASSISTANT_SETTINGS,
+  fetchAssistantSettings,
+  saveAssistantSettings,
+  type AssistantSettings,
+} from "../../chat/model/assistantModes";
 import {
   fetchAiDna,
   refineAiDna,
@@ -41,13 +48,25 @@ export function AiDnaPanel() {
   const [refiningId, setRefiningId] = useState<string | null>(null);
   const [showNewForm, setShowNewForm] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [aiSettings, setAiSettings] = useState<AssistantSettings>(DEFAULT_ASSISTANT_SETTINGS);
+  const [aiNameDraft, setAiNameDraft] = useState("");
+  const [aiGenderDraft, setAiGenderDraft] = useState("neutral");
+  const [savingIdentity, setSavingIdentity] = useState(false);
 
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     setError(null);
-    const res = await fetchAiDna(undefined, signal);
+    const [res, settingsRes] = await Promise.all([
+      fetchAiDna(undefined, signal),
+      fetchAssistantSettings(signal),
+    ]);
     if (signal?.aborted) return;
     setLoading(false);
+    if (settingsRes.ok) {
+      setAiSettings(settingsRes.data);
+      setAiNameDraft(settingsRes.data.assistant_name ?? "");
+      setAiGenderDraft(settingsRes.data.assistant_gender ?? "neutral");
+    }
     if (!res.ok) {
       setError(res.error);
       return;
@@ -55,6 +74,31 @@ export function AiDnaPanel() {
     setExemplars(res.data.exemplars);
     setPackVersion(res.data.pack_version);
   }, []);
+
+  const handleSaveIdentity = async (e: FormEvent) => {
+    e.preventDefault();
+    setSavingIdentity(true);
+    const next: AssistantSettings = {
+      ...aiSettings,
+      assistant_name: aiNameDraft.trim(),
+      assistant_gender: aiGenderDraft || "neutral",
+      ...(aiNameDraft.trim() ? { onboarding_completed: true } : {}),
+    };
+    const res = await saveAssistantSettings(next);
+    setSavingIdentity(false);
+    if (!res.ok) {
+      setError(res.error);
+      return;
+    }
+    setAiSettings(res.data);
+    setAiNameDraft(res.data.assistant_name ?? "");
+    setAiGenderDraft(res.data.assistant_gender ?? "neutral");
+    const label = res.data.assistant_name?.trim() || "Assistant";
+    const gLabel =
+      ASSISTANT_GENDER_OPTIONS.find((o) => o.id === (res.data.assistant_gender ?? "neutral"))?.label ??
+      (res.data.assistant_gender || "Neutral");
+    setNotice(`Saved AI DNA identity: ${label} (${gLabel}).`);
+  };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -133,6 +177,67 @@ export function AiDnaPanel() {
           {notice}
         </div>
       ) : null}
+
+      <form
+        data-ai-dna-identity
+        onSubmit={(e) => void handleSaveIdentity(e)}
+        className="rounded-xl border border-content/10 bg-content/[0.025] p-3.5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <User aria-hidden className="size-3.5 text-accent" />
+            <h3 className="text-[12.5px] font-semibold text-content">AI Identity (Name &amp; Gender)</h3>
+          </div>
+          <span className="text-[11px] text-content/50">
+            Used across Personal Chat greetings, daily briefings, and persona prompts
+          </span>
+        </div>
+        <div className="mt-2.5 flex flex-wrap items-end gap-3">
+          <label className="flex flex-col gap-1 text-[11.5px] text-content/70">
+            <span>Assistant Name</span>
+            <input
+              type="text"
+              data-ai-dna-name-input
+              value={aiNameDraft}
+              onChange={(e) => setAiNameDraft(e.target.value)}
+              placeholder="e.g. budy"
+              className="w-44 rounded-md border border-content/15 bg-content/5 px-2.5 py-1 text-[12.5px] text-content placeholder:text-content/35 focus:border-accent focus:outline-none"
+            />
+          </label>
+          <div className="flex flex-col gap-1 text-[11.5px] text-content/70">
+            <span>Gender</span>
+            <div role="group" aria-label="AI DNA Gender" className="inline-flex items-center gap-1.5">
+              {ASSISTANT_GENDER_OPTIONS.map((opt) => {
+                const active = aiGenderDraft === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    data-ai-dna-gender={opt.id}
+                    aria-pressed={active}
+                    onClick={() => setAiGenderDraft(opt.id)}
+                    className={`rounded-md border px-2.5 py-1 text-[12px] transition-colors ${
+                      active
+                        ? "border-accent bg-accent/15 font-medium text-accent"
+                        : "border-content/15 bg-content/5 text-content/65 hover:text-content"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <button
+            type="submit"
+            data-ai-dna-identity-save
+            disabled={savingIdentity}
+            className="rounded-md border border-accent bg-accent/15 px-3 py-1 text-[12px] font-medium text-accent hover:bg-accent/25 disabled:opacity-50"
+          >
+            {savingIdentity ? "Saving…" : "Save Identity"}
+          </button>
+        </div>
+      </form>
 
       {error ? (
         <div

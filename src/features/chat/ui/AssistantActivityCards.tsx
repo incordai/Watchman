@@ -31,6 +31,7 @@ import {
   type ActivityCard,
   type EarnedAutonomySuggestion,
 } from "../model/inagentClient";
+import { GreetingDotArt, parseBriefingSlot } from "./GreetingDotArt";
 
 /*
  * Daily Autonomous Personal Assistant feed cards rendered inside the standalone
@@ -607,9 +608,17 @@ function WatchTrendCalendarCardRow({
   onDismiss: (id: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const briefingSlot = parseBriefingSlot(card.connector, card.title);
   const brandId = normalizeConnectorBrand(card.connector);
-  const kindLabel =
-    card.kind === "trend"
+  const kindLabel = briefingSlot
+    ? briefingSlot === "morning"
+      ? "Morning"
+      : briefingSlot === "afternoon"
+        ? "Afternoon"
+        : briefingSlot === "evening"
+          ? "Evening"
+          : "Night"
+    : card.kind === "trend"
       ? "Trend"
       : card.kind === "calendar"
         ? "Calendar"
@@ -658,6 +667,16 @@ function WatchTrendCalendarCardRow({
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </div>
+
+        {briefingSlot ? (
+          <GreetingDotArt
+            slot={briefingSlot}
+            dateKey={card.timestamp?.slice(0, 10)}
+            assistantName={card.recipient}
+            sparkOverride={card.summary}
+            compact
+          />
+        ) : null}
 
         {/* Clean structured From + Subject header on top */}
         <div className="space-y-1 border-b border-stroke/60 pb-2">

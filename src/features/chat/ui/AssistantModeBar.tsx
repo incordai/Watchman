@@ -16,6 +16,7 @@ import {
 import type { AiDnaExemplar, DnaApiError } from "../../dna/model/dnaEngine";
 import {
   ASSISTANT_CHANNELS,
+  ASSISTANT_GENDER_OPTIONS,
   assistantFocusLabel,
   buildAssistantSystemContext,
   classifyAssistantTurn,
@@ -35,10 +36,13 @@ import {
   classifyTurnLocally,
   fetchDailyFeed,
   fetchLiveSystemContext,
+  fetchResearchTemplate,
   fetchSystemCalendarEvents,
+  runResearchTemplateNow,
   triggerWatchCollect,
   type ActivityCard,
   type LiveSystemContext,
+  type ResearchTemplateState,
   type SystemCalendarEvent,
 } from "../model/inagentClient";
 import { localDateKey } from "../model/dailyRollover";
@@ -61,10 +65,13 @@ const CHANNEL_LABELS: Record<AssistantChannel, string> = {
   calendar: "Calendar",
 };
 
-const WATCHER_ITEMS: readonly { key: "markets" | "plans_weather"; label: string }[] = [
+const WATCHER_ITEMS: readonly { key: "markets" | "plans_weather" | "research_radar"; label: string }[] = [
   { key: "markets", label: "Markets & holdings" },
   { key: "plans_weather", label: "Plans & weather" },
+  { key: "research_radar", label: "Research radar" },
 ];
+
+const RESEARCH_INTERVAL_OPTIONS = [1, 2, 4, 6, 12, 24] as const;
 
 export interface AssistantModeBarProps {
   mode?: ChatAssistantMode;
@@ -89,6 +96,7 @@ export function usePersonalAssistant(enabled: boolean) {
   const [focus, setFocus] = useState<string>("general");
   const [connector, setConnector] = useState<string | null>(null);
   const [settings, setSettings] = useState<AssistantSettings>(DEFAULT_ASSISTANT_SETTINGS);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [dnaSummary, setDnaSummary] = useState<DnaContextSummary | null>(null);
   const [aiExemplars, setAiExemplars] = useState<AiDnaExemplar[]>([]);
   const [dailyFeedCards, setDailyFeedCards] = useState<ActivityCard[]>([]);
@@ -101,7 +109,10 @@ export function usePersonalAssistant(enabled: boolean) {
     const controller = new AbortController();
     void loadAssistantContext(mode, controller.signal).then((loaded) => {
       if (controller.signal.aborted) return;
-      if (loaded.engineAvailable) setSettings(loaded.settings);
+      if (loaded.engineAvailable) {
+        setSettings(loaded.settings);
+        setSettingsLoaded(true);
+      }
       setDnaSummary(loaded.dnaSummary);
       setAiExemplars(loaded.aiExemplars);
     });
@@ -170,7 +181,26 @@ export function usePersonalAssistant(enabled: boolean) {
     [enabled, settings, dnaSummary, aiExemplars, dailyFeedCards, liveContext, calendarEvents],
   );
 
-  return { mode, setMode, focus, connector, settings, setSettings, systemContext, classifyMessage };
+  const ownerName = useMemo(
+    () =>
+      dnaSummary?.identity?.find(
+        (e) => e.field_id === "identity.name" || e.field_id === "name",
+      )?.value?.trim() || null,
+    [dnaSummary],
+  );
+
+  return {
+    mode,
+    setMode,
+    focus,
+    connector,
+    settings,
+    settingsLoaded,
+    ownerName,
+    setSettings,
+    systemContext,
+    classifyMessage,
+  };
 }
 
 function mergeAlerts(incoming: readonly WatchAlert[], existing: readonly WatchAlert[]): WatchAlert[] {
@@ -318,6 +348,7 @@ function AssistantSettingsDrawer({
   onUpdatePersona,
   onUpdateField,
   onToggleWatcher,
+  onResearchComplete,
 }: {
   settings: AssistantSettings;
   saving: boolean;
@@ -325,9 +356,59 @@ function AssistantSettingsDrawer({
   onToggleKillAll: () => void;
   onToggleChannel: (channel: AssistantChannel) => void;
   onUpdatePersona: (key: "warmth" | "humor" | "directness", value: number) => void;
-  onUpdateField: (patch: Partial<Pick<AssistantSettings, "quiet_hours_start" | "quiet_hours_end" | "daily_nudge_cap">>) => void;
-  onToggleWatcher: (key: "markets" | "plans_weather") => void;
+  onUpdateField: (
+    patch: Partial<
+      Pick<
+        AssistantSettings,
+        | "quiet_hours_start"
+        | "quiet_hours_end"
+        | "daily_nudge_cap"
+        | "assistant_name"
+        | "assistant_gender"
+        | "research_interval_hours"
+        | "morning_briefing_time"
+        | "night_wrap_time"
+        | "websites"
+      >
+    >,
+  ) => void;
+  onToggleWatcher: (key: "markets" | "plans_weather" | "research_radar") => void;
+  onResearchComplete?: () => void;
 }) {
+  const [researchTpl, setResearchTpl] = useState<ResearchTemplateState | null>(null);
+  const [runningRadar, setRunningRadar] = useState(false);
+  const [radarNote, setRadarNote] = useState<string | null>(null);
+  const [websitesDraft, setWebsitesDraft] = useState((settings.websites ?? []).join(", "));
+
+  useEffect(() => {
+    setWebsitesDraft((settings.websites ?? []).join(", "));
+  }, [settings.websites]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchResearchTemplate(controller.signal).then((res) => {
+      if (!controller.signal.aborted && res.ok) setResearchTpl(res.data);
+    });
+    return () => controller.abort();
+  }, []);
+
+  const handleRunRadar = async () => {
+    setRunningRadar(true);
+    setRadarNote(null);
+    const res = await runResearchTemplateNow();
+    setRunningRadar(false);
+    if (res.ok) {
+      setResearchTpl(res.data.template);
+      setRadarNote(
+        res.data.cards_created > 0
+          ? `Found ${res.data.cards_created} new radar update(s).`
+          : "Radar checked — no brand-new changes yet.",
+      );
+      onResearchComplete?.();
+    } else {
+      setRadarNote("Research radar offline.");
+    }
+  };
   return (
     <div
       data-assistant-settings-drawer
@@ -480,6 +561,131 @@ function AssistantSettingsDrawer({
         </div>
       </div>
 
+      <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        <div className="space-y-2 rounded-md border border-stroke bg-content/5 p-2.5">
+          <div className="text-[11px] font-medium uppercase tracking-wide text-content/55">
+            Assistant identity &amp; schedule
+          </div>
+          <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+            <label className="flex flex-col gap-0.5 text-content/70">
+              <span>Assistant name</span>
+              <input
+                type="text"
+                data-assistant-settings-name
+                placeholder="e.g. budy"
+                value={settings.assistant_name ?? ""}
+                onChange={(e) => onUpdateField({ assistant_name: e.target.value })}
+                className="rounded border border-stroke bg-content/5 px-1.5 py-0.5 text-[11.5px] text-content"
+              />
+            </label>
+            <label className="flex flex-col gap-0.5 text-content/70">
+              <span>Gender (AI DNA)</span>
+              <select
+                data-assistant-settings-gender
+                value={settings.assistant_gender ?? "neutral"}
+                onChange={(e) => onUpdateField({ assistant_gender: e.target.value })}
+                className="rounded border border-stroke bg-content/5 px-1.5 py-0.5 text-[11.5px] text-content"
+              >
+                {ASSISTANT_GENDER_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col gap-0.5 text-content/70">
+              <span>Research &amp; alert interval</span>
+              <select
+                data-assistant-research-interval
+                value={settings.research_interval_hours ?? 4}
+                onChange={(e) => onUpdateField({ research_interval_hours: Number(e.target.value) })}
+                className="rounded border border-stroke bg-content/5 px-1.5 py-0.5 text-[11.5px] text-content"
+              >
+                {RESEARCH_INTERVAL_OPTIONS.map((hrs) => (
+                  <option key={hrs} value={hrs}>
+                    Every {hrs}h{hrs === 4 ? " (Default)" : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col gap-0.5 text-content/70">
+              <span>Morning briefing (auto-learned)</span>
+              <input
+                type="text"
+                data-assistant-morning-time
+                value={settings.morning_briefing_time ?? "08:00"}
+                onChange={(e) => onUpdateField({ morning_briefing_time: e.target.value })}
+                className="rounded border border-stroke bg-content/5 px-1.5 py-0.5 font-mono text-[11.5px] text-content"
+              />
+            </label>
+            <label className="flex flex-col gap-0.5 text-content/70">
+              <span>Night wrap-up</span>
+              <input
+                type="text"
+                data-assistant-night-time
+                value={settings.night_wrap_time ?? "21:00"}
+                onChange={(e) => onUpdateField({ night_wrap_time: e.target.value })}
+                className="rounded border border-stroke bg-content/5 px-1.5 py-0.5 font-mono text-[11.5px] text-content"
+              />
+            </label>
+          </div>
+          <label className="flex flex-col gap-0.5 text-[11px] text-content/70">
+            <span>Websites to watch (SEO &amp; company social suggestions)</span>
+            <input
+              type="text"
+              data-assistant-websites
+              placeholder="incord.ai, trendkia.com"
+              value={websitesDraft}
+              onChange={(e) => setWebsitesDraft(e.target.value)}
+              onBlur={() => {
+                const parsed = websitesDraft
+                  .split(/[,\n]+/)
+                  .map((s) => s.trim())
+                  .filter(Boolean);
+                onUpdateField({ websites: parsed });
+              }}
+              className="rounded border border-stroke bg-content/5 px-1.5 py-0.5 text-[11.5px] text-content"
+            />
+          </label>
+        </div>
+
+        <div className="space-y-1.5 rounded-md border border-stroke bg-content/5 p-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium uppercase tracking-wide text-content/55">
+              Auto Research Template ({researchTpl?.items.length ?? 0})
+            </span>
+            <button
+              type="button"
+              data-assistant-run-radar
+              disabled={runningRadar}
+              onClick={() => void handleRunRadar()}
+              className="inline-flex items-center gap-1 rounded border border-stroke bg-content/5 px-2 py-0.5 text-[10.5px] text-content/75 hover:bg-content/10 hover:text-content disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3 w-3 ${runningRadar ? "animate-spin" : ""}`} aria-hidden="true" />
+              <span>{runningRadar ? "Checking…" : "Run now"}</span>
+            </button>
+          </div>
+          {researchTpl && researchTpl.items.length > 0 ? (
+            <div className="flex max-h-24 flex-wrap gap-1 overflow-y-auto pt-0.5">
+              {researchTpl.items.slice(0, 12).map((item) => (
+                <span
+                  key={item.id}
+                  title={item.last_finding ?? item.query}
+                  className="inline-flex items-center rounded border border-stroke/80 bg-content/[0.04] px-1.5 py-0.5 text-[10.5px] text-content/80"
+                >
+                  {item.topic}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <p className="text-[11px] text-content/55">
+              Automatically built from your DNA interests, developer stack, websites, and Reddit communities you mention in Chat.
+            </p>
+          )}
+          {radarNote ? <p className="text-[10.5px] text-accent">{radarNote}</p> : null}
+        </div>
+      </div>
+
       {saveError ? (
         <p data-assistant-save-error className="mt-2 text-[11px] text-content/70">
           {saveError.message}
@@ -596,14 +802,29 @@ export function AssistantModeBar({
   );
 
   const handleUpdateField = useCallback(
-    (patch: Partial<Pick<AssistantSettings, "quiet_hours_start" | "quiet_hours_end" | "daily_nudge_cap">>) => {
+    (
+      patch: Partial<
+        Pick<
+          AssistantSettings,
+          | "quiet_hours_start"
+          | "quiet_hours_end"
+          | "daily_nudge_cap"
+          | "assistant_name"
+          | "assistant_gender"
+          | "research_interval_hours"
+          | "morning_briefing_time"
+          | "night_wrap_time"
+          | "websites"
+        >
+      >,
+    ) => {
       void persistSettings({ ...settings, ...patch });
     },
     [persistSettings, settings],
   );
 
   const handleToggleWatcher = useCallback(
-    (key: "markets" | "plans_weather") => {
+    (key: "markets" | "plans_weather" | "research_radar") => {
       const current = settings.watchers_enabled[key] ?? true;
       void persistSettings({
         ...settings,
@@ -842,14 +1063,29 @@ export function useAssistantComposerControls({
   );
 
   const handleUpdateField = useCallback(
-    (patch: Partial<Pick<AssistantSettings, "quiet_hours_start" | "quiet_hours_end" | "daily_nudge_cap">>) => {
+    (
+      patch: Partial<
+        Pick<
+          AssistantSettings,
+          | "quiet_hours_start"
+          | "quiet_hours_end"
+          | "daily_nudge_cap"
+          | "assistant_name"
+          | "assistant_gender"
+          | "research_interval_hours"
+          | "morning_briefing_time"
+          | "night_wrap_time"
+          | "websites"
+        >
+      >,
+    ) => {
       void persistSettings({ ...settings, ...patch });
     },
     [persistSettings, settings],
   );
 
   const handleToggleWatcher = useCallback(
-    (key: "markets" | "plans_weather") => {
+    (key: "markets" | "plans_weather" | "research_radar") => {
       const current = settings.watchers_enabled[key] ?? true;
       void persistSettings({
         ...settings,
@@ -987,6 +1223,7 @@ export function useAssistantComposerControls({
             onUpdatePersona={handleUpdatePersona}
             onUpdateField={handleUpdateField}
             onToggleWatcher={handleToggleWatcher}
+            onResearchComplete={onSyncComplete}
           />
         </div>
       ) : null}

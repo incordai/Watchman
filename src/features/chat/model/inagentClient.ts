@@ -885,3 +885,146 @@ export async function promoteEarnedAutonomy(
     },
   };
 }
+
+export interface ResearchTemplateItem {
+  id: string;
+  kind: string;
+  topic: string;
+  query: string;
+  source: string;
+  last_checked_unix?: number | null;
+  last_finding?: string | null;
+  last_finding_url?: string | null;
+}
+
+export interface ResearchTemplateState {
+  interval_hours: number;
+  last_run_unix?: number | null;
+  chat_signals: string[];
+  items: ResearchTemplateItem[];
+}
+
+export interface ConnectedAppBadge {
+  id: string;
+  label: string;
+  connected: boolean;
+}
+
+/** `GET /v1/personal/research/template` — inspect the auto-built Personal Research Template. */
+export async function fetchResearchTemplate(
+  signal?: AbortSignal,
+): Promise<InagentResult<ResearchTemplateState>> {
+  const res = await inagentHttp("GET", "/v1/personal/research/template", undefined, signal);
+  if (!res.ok) return res;
+  const obj = asRecord(res.data);
+  const tpl = asRecord(obj.template);
+  const items = Array.isArray(tpl.items)
+    ? (tpl.items as ResearchTemplateItem[])
+    : [];
+  return {
+    ok: true,
+    status: res.status,
+    source: "inagent",
+    data: {
+      interval_hours: asNumber(tpl.interval_hours) ?? 4,
+      last_run_unix: normalizeUnixSeconds(tpl.last_run_unix),
+      chat_signals: Array.isArray(tpl.chat_signals) ? (tpl.chat_signals as string[]) : [],
+      items,
+    },
+  };
+}
+
+/** `POST /v1/personal/research/template/run` — run a live Research Radar sweep immediately. */
+export async function runResearchTemplateNow(
+  chatSignals: readonly string[] = [],
+  signal?: AbortSignal,
+): Promise<InagentResult<{ cards_created: number; template: ResearchTemplateState }>> {
+  const res = await inagentHttp(
+    "POST",
+    "/v1/personal/research/template/run",
+    { force: true, chat_signals: [...chatSignals] },
+    signal,
+  );
+  if (!res.ok) return res;
+  const obj = asRecord(res.data);
+  const tpl = asRecord(obj.template);
+  return {
+    ok: true,
+    status: res.status,
+    source: "inagent",
+    data: {
+      cards_created: asNumber(obj.cards_created) ?? 0,
+      template: {
+        interval_hours: asNumber(tpl.interval_hours) ?? 4,
+        last_run_unix: normalizeUnixSeconds(tpl.last_run_unix),
+        chat_signals: Array.isArray(tpl.chat_signals) ? (tpl.chat_signals as string[]) : [],
+        items: Array.isArray(tpl.items) ? (tpl.items as ResearchTemplateItem[]) : [],
+      },
+    },
+  };
+}
+
+/** `POST /v1/personal/research/template/signals` — share chat community/URL mentions with Research Radar. */
+export async function pushResearchChatSignals(
+  signals: readonly string[],
+  signal?: AbortSignal,
+): Promise<void> {
+  if (signals.length === 0) return;
+  await inagentHttp("POST", "/v1/personal/research/template/signals", { signals: [...signals] }, signal);
+}
+
+/** `POST /v1/personal/briefing/daily` — generate one of the 4 fixed daily greetings (morning/afternoon/evening/night). */
+export async function triggerDailyBriefing(
+  kind: "morning" | "afternoon" | "evening" | "night",
+  date: string,
+  force = false,
+  signal?: AbortSignal,
+): Promise<InagentResult<{ created: boolean; kind: string }>> {
+  const res = await inagentHttp(
+    "POST",
+    "/v1/personal/briefing/daily",
+    { kind, date, force },
+    signal,
+  );
+  if (!res.ok) return res;
+  const obj = asRecord(res.data);
+  return {
+    ok: true,
+    status: res.status,
+    source: "inagent",
+    data: {
+      created: Boolean(obj.created),
+      kind: asString(obj.kind, kind),
+    },
+  };
+}
+
+/** Fetch live connected personal apps (Gmail, Calendar, WhatsApp, GitHub) for onboarding chips. */
+export async function fetchConnectedAppsSummary(
+  signal?: AbortSignal,
+): Promise<ConnectedAppBadge[]> {
+  const [oauthRes, waRes] = await Promise.all([
+    inagentHttp("GET", "/v1/personal/oauth/status", undefined, signal),
+    inagentHttp("GET", "/v1/personal/whatsapp/status", undefined, signal),
+  ]);
+  const badges: ConnectedAppBadge[] = [];
+  if (oauthRes.ok) {
+    const providers = asRecord(asRecord(oauthRes.data).providers);
+    if (asRecord(providers.gmail).connected) {
+      badges.push({ id: "gmail", label: "Gmail", connected: true });
+    }
+    if (asRecord(providers.calendar).connected) {
+      badges.push({ id: "google_calendar", label: "Calendar", connected: true });
+    }
+    if (asRecord(providers.github).connected) {
+      badges.push({ id: "github", label: "GitHub", connected: true });
+    }
+  }
+  if (waRes.ok) {
+    const wa = asRecord(asRecord(waRes.data).whatsapp);
+    if (wa.connected || wa.paired) {
+      badges.push({ id: "whatsapp", label: "WhatsApp", connected: true });
+    }
+  }
+  return badges;
+}

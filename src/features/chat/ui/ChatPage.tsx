@@ -68,9 +68,20 @@ import {
   type ChatStoreAccess,
 } from "./chatPageSend";
 import { useAssistantComposerControls, usePersonalAssistant } from "./AssistantModeBar";
+import { AssistantOnboardingCard } from "./AssistantOnboardingCard";
 import { useAssistantActivityTimeline } from "./AssistantActivityCards";
-import { detectOutboundDraftCommand } from "../model/assistantModes";
-import { draftSocialAction, fetchDailyFeed } from "../model/inagentClient";
+import {
+  computeLearnedMorningTime,
+  currentGreetingSlot,
+  detectOutboundDraftCommand,
+  saveAssistantSettings,
+} from "../model/assistantModes";
+import {
+  draftSocialAction,
+  fetchDailyFeed,
+  pushResearchChatSignals,
+  triggerDailyBriefing,
+} from "../model/inagentClient";
 import { chatDateKey, dailyChatTitle, ensureTodayAssistantChat, isDailyAssistantChat, localDateKey } from "../model/dailyRollover";
 
 /*
@@ -594,6 +605,39 @@ function useChatPageController(params: {
     };
   }, [personalAssistantEnabled, feedRefreshToken, recordNotificationInHistory]);
 
+  // Learn the owner's real morning app-open time (05:00-11:30) and trigger the
+  // 4 fixed daily greeting slots (Morning, Afternoon, Evening, Night) once per day per slot.
+  const dailyBriefingCheckedRef = useRef<string>("");
+  useEffect(() => {
+    if (!personalAssistantEnabled || !assistant.settingsLoaded) return;
+    const checkSlot = () => {
+      const now = new Date();
+      const todayKey = localDateKey(now);
+      const slot = currentGreetingSlot(now);
+      const slotKey = `${todayKey}:${slot}`;
+      if (dailyBriefingCheckedRef.current === slotKey) return;
+      dailyBriefingCheckedRef.current = slotKey;
+
+      if (slot === "morning") {
+        const learned = computeLearnedMorningTime(assistant.settings.morning_briefing_time, now);
+        if (learned) {
+          void saveAssistantSettings({
+            ...assistant.settings,
+            morning_briefing_time: learned,
+          }).then((res) => {
+            if (res.ok) assistant.setSettings(res.data);
+          });
+        }
+      }
+      void triggerDailyBriefing(slot, todayKey).then((res) => {
+        if (res.ok && res.data.created) bumpFeedRefresh();
+      });
+    };
+    checkSlot();
+    const timer = window.setInterval(checkSlot, 60_000);
+    return () => window.clearInterval(timer);
+  }, [personalAssistantEnabled, assistant.settingsLoaded, assistant.settings, assistant.setSettings, bumpFeedRefresh]);
+
   const openChat = async (id: string) => {
     if (!busy) await openStoredOrMemoryChat({ id, state, homeWorkspaceId, memoryChats, scope, access, setActiveChatId });
   };
@@ -641,6 +685,10 @@ function useChatPageController(params: {
         void draftSocialAction(draftCmd).then((res) => {
           if (res.ok) bumpFeedRefresh();
         });
+      }
+      // Cross-check Reddit communities (`r/...`) or websites shared in chat with the Personal Research Template.
+      if (/(?:\br\/[a-z0-9_]{2,32}\b|https?:\/\/)/i.test(raw)) {
+        void pushResearchChatSignals([raw.slice(0, 400)]);
       }
     }
     return startChatTurn({
@@ -1099,7 +1147,20 @@ function ChatMainSection(props: {
         modelSettings={ctl.state.modelSettings}
         heading={ctl.scope.heading}
         blurb={ctl.scope.blurb}
-        aboveTranscript={props.aboveTranscript}
+        aboveTranscript={
+          <>
+            {ctl.personalAssistantEnabled &&
+            ctl.assistant.settingsLoaded &&
+            !ctl.assistant.settings.onboarding_completed ? (
+              <AssistantOnboardingCard
+                ownerName={ctl.assistant.ownerName}
+                settings={ctl.assistant.settings}
+                onSettingsSaved={ctl.assistant.setSettings}
+              />
+            ) : null}
+            {props.aboveTranscript}
+          </>
+        }
         afterTranscript={props.afterTranscript}
         inlineTimeline={inlineTimeline}
         onAddToChat={(text) => ctl.addToChat(text, "quote")}
