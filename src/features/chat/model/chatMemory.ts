@@ -130,9 +130,10 @@ export async function recallChatMemory(
   query: string,
   signal?: AbortSignal,
   scope: MemoryScope = USER_CHAT,
+  live = false,
 ): Promise<MemoryHit[]> {
   if (isUserChat(scope)) {
-    const body = await chatCall(ENGINE_API.userChat.search(query, RECALL_HITS), { signal });
+    const body = await chatCall(ENGINE_API.userChat.search(query, RECALL_HITS, live), { signal });
     return list(body.hits)
       .map((raw) => {
         const h = record(raw);
@@ -177,8 +178,9 @@ export async function recallAcross(
   scopes: readonly MemoryScope[],
   signal?: AbortSignal,
   topK = 6,
+  live = false,
 ): Promise<MemoryHit[]> {
-  const results = await Promise.allSettled(scopes.map((scope) => recallChatMemory(query, signal, scope)));
+  const results = await Promise.allSettled(scopes.map((scope) => recallChatMemory(query, signal, scope, live)));
   const hits = results.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
   if (!hits.length) {
     const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");

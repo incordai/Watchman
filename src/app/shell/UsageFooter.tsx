@@ -30,6 +30,7 @@ import {
 } from "../../features/terminal/model/terminalTab";
 import { MOD } from "../../platform/tauri/platform";
 import { UsageProviderChip } from "./UsageProviderChip";
+import { SystemResourceMeter } from "./SystemResourceMeter";
 import { setDecisionFooterSlot } from "../../features/notifications/model/decisionFooterSlot";
 import { PiUsage } from "./PiUsage";
 import {
@@ -227,6 +228,7 @@ export function UsageFooter({
       <SocialLinks compact />
       <div className="ml-auto flex shrink-0 items-center gap-2">
         <span ref={setDecisionFooterSlot} className="flex items-center empty:hidden" />
+        <SystemResourceMeter />
         {onToggleTasks ? (
           <button
             type="button"

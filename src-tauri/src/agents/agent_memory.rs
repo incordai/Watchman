@@ -354,6 +354,236 @@ pub fn agent_memory(
     }
 }
 
+/// Live machine resource snapshot for the footer bar's 5-bar CPU / GPU / RAM meter.
+/// Reuses [`machine`] for physical memory so RAM telemetry is never duplicated.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemResources {
+    pub cpu_percent: u8,
+    pub gpu_percent: Option<u8>,
+    pub memory_percent: Option<u8>,
+    pub free_memory_bytes: Option<u64>,
+    pub total_memory_bytes: Option<u64>,
+    pub cpu_cores: usize,
+}
+
+/// Used memory percentage (`0..=100`) from `(total, free)` bytes.
+pub(crate) fn memory_used_percent(total_bytes: Option<u64>, free_bytes: Option<u64>) -> Option<u8> {
+    let total = total_bytes.filter(|&t| t > 0)?;
+    let free = free_bytes?;
+    let used = total.saturating_sub(free);
+    Some(((used.saturating_mul(100)) / total).min(100) as u8)
+}
+
+/// CPU busy percentage (`0..=100`) from two `(idle, total)` counter readings.
+#[cfg(any(windows, target_os = "linux", test))]
+pub(crate) fn cpu_percent_from_deltas(
+    prev_idle: u64,
+    prev_total: u64,
+    idle: u64,
+    total: u64,
+) -> Option<u8> {
+    let d_total = total.saturating_sub(prev_total);
+    if d_total == 0 {
+        return None;
+    }
+    let d_idle = idle.saturating_sub(prev_idle).min(d_total);
+    let busy = d_total.saturating_sub(d_idle);
+    Some(((busy.saturating_mul(100)) / d_total).min(100) as u8)
+}
+
+/// macOS `ps -A -o %cpu=` sum divided by `cpu_cores`, clamped `0..=100`.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn parse_ps_cpu_percent(output: &str, cpu_cores: usize) -> Option<u8> {
+    let cores = cpu_cores.max(1) as f64;
+    let mut sum = 0.0_f64;
+    let mut seen = false;
+    for line in output.lines() {
+        if let Ok(val) = line.trim().parse::<f64>() {
+            if val.is_finite() && val >= 0.0 {
+                sum += val;
+                seen = true;
+            }
+        }
+    }
+    seen.then(|| (sum / cores).round().clamp(0.0, 100.0) as u8)
+}
+
+/// macOS `ioreg -r -d 1 -w 0 -c IOAccelerator` → `"Device Utilization %"=NN` (Apple Silicon & Intel GPUs).
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn parse_ioreg_gpu_util(output: &str) -> Option<u8> {
+    const KEY: &str = "\"Device Utilization %\"=";
+    let mut best: Option<u8> = None;
+    let mut rest = output;
+    while let Some(idx) = rest.find(KEY) {
+        let after = &rest[idx + KEY.len()..];
+        let digits: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if let Ok(val) = digits.parse::<u64>() {
+            let pct = val.min(100) as u8;
+            best = Some(best.map_or(pct, |cur| cur.max(pct)));
+        }
+        rest = after;
+    }
+    best
+}
+
+/// `nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits` → max GPU utilization `0..=100`.
+#[cfg(any(windows, target_os = "linux", test))]
+pub(crate) fn parse_nvidia_smi_util(output: &str) -> Option<u8> {
+    let mut best: Option<u8> = None;
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if let Ok(val) = trimmed.parse::<u64>() {
+            let pct = val.min(100) as u8;
+            best = Some(best.map_or(pct, |cur| cur.max(pct)));
+        }
+    }
+    best
+}
+
+/// Linux `/proc/stat` first `cpu ...` line → `(idle_plus_iowait, total)`.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn parse_proc_cpu_stat(text: &str) -> Option<(u64, u64)> {
+    let line = text.lines().find(|l| l.starts_with("cpu "))?;
+    let nums: Vec<u64> = line
+        .split_whitespace()
+        .skip(1)
+        .filter_map(|part| part.parse::<u64>().ok())
+        .collect();
+    if nums.len() < 4 {
+        return None;
+    }
+    let idle = nums[3].saturating_add(nums.get(4).copied().unwrap_or(0));
+    let total: u64 = nums.iter().copied().sum();
+    Some((idle, total))
+}
+
+#[cfg(windows)]
+fn read_cpu_percent(_cpu_cores: usize) -> u8 {
+    use std::sync::Mutex;
+    static PREV: Mutex<Option<(u64, u64)>> = Mutex::new(None);
+    let Ok((idle, total)) = crate::windows::system_cpu_times() else {
+        return 0;
+    };
+    let mut guard = PREV.lock().unwrap_or_else(|e| e.into_inner());
+    let before = guard.replace((idle, total));
+    match before {
+        Some((prev_idle, prev_total)) => {
+            cpu_percent_from_deltas(prev_idle, prev_total, idle, total).unwrap_or(0)
+        }
+        None => 0,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn read_cpu_percent(cpu_cores: usize) -> u8 {
+    let Ok(out) = std::process::Command::new("ps")
+        .args(["-A", "-o", "%cpu="])
+        .output()
+    else {
+        return 0;
+    };
+    if !out.status.success() {
+        return 0;
+    }
+    parse_ps_cpu_percent(&String::from_utf8_lossy(&out.stdout), cpu_cores).unwrap_or(0)
+}
+
+#[cfg(target_os = "linux")]
+fn read_cpu_percent(_cpu_cores: usize) -> u8 {
+    use std::sync::Mutex;
+    static PREV: Mutex<Option<(u64, u64)>> = Mutex::new(None);
+    let Ok(text) = std::fs::read_to_string("/proc/stat") else {
+        return 0;
+    };
+    let Some((idle, total)) = parse_proc_cpu_stat(&text) else {
+        return 0;
+    };
+    let mut guard = PREV.lock().unwrap_or_else(|e| e.into_inner());
+    let before = guard.replace((idle, total));
+    match before {
+        Some((prev_idle, prev_total)) => {
+            cpu_percent_from_deltas(prev_idle, prev_total, idle, total).unwrap_or(0)
+        }
+        None => 0,
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+fn read_cpu_percent(_cpu_cores: usize) -> u8 {
+    0
+}
+
+#[cfg(target_os = "macos")]
+fn read_gpu_percent() -> Option<u8> {
+    let out = std::process::Command::new("ioreg")
+        .args(["-r", "-d", "1", "-w", "0", "-c", "IOAccelerator"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    parse_ioreg_gpu_util(&String::from_utf8_lossy(&out.stdout))
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn read_gpu_percent() -> Option<u8> {
+    use std::sync::OnceLock;
+    static HAS_NVIDIA_SMI: OnceLock<bool> = OnceLock::new();
+    let probe = || {
+        let mut cmd = std::process::Command::new("nvidia-smi");
+        cmd.args([
+            "--query-gpu=utilization.gpu",
+            "--format=csv,noheader,nounits",
+        ]);
+        #[cfg(windows)]
+        crate::hide_window_console(&mut cmd);
+        cmd.output().ok()
+    };
+    if let Some(&available) = HAS_NVIDIA_SMI.get() {
+        if !available {
+            return None;
+        }
+        let out = probe()?;
+        return out
+            .status
+            .success()
+            .then(|| parse_nvidia_smi_util(&String::from_utf8_lossy(&out.stdout)))
+            .flatten();
+    }
+    let out = probe();
+    let ok = out.as_ref().is_some_and(|o| o.status.success());
+    let _ = HAS_NVIDIA_SMI.set(ok);
+    out.filter(|o| o.status.success())
+        .and_then(|o| parse_nvidia_smi_util(&String::from_utf8_lossy(&o.stdout)))
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+fn read_gpu_percent() -> Option<u8> {
+    None
+}
+
+/// Live machine CPU, GPU, and RAM utilization for the footer bar resource meter.
+/// Runs off the main UI thread (`async`) and reuses [`machine`] for physical RAM.
+#[tauri::command(async)]
+pub fn system_resources() -> SystemResources {
+    let cpu_cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1);
+    let cpu_percent = read_cpu_percent(cpu_cores);
+    let gpu_percent = read_gpu_percent();
+    let (total_memory_bytes, free_memory_bytes) = machine();
+    let memory_percent = memory_used_percent(total_memory_bytes, free_memory_bytes);
+    SystemResources {
+        cpu_percent,
+        gpu_percent,
+        memory_percent,
+        free_memory_bytes,
+        total_memory_bytes,
+        cpu_cores,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -462,6 +692,33 @@ Pages purgeable:                           1000.\n";
             [("b".to_string(), 20)]
         );
         assert!(chosen(running, Some(&[])).is_empty());
+    }
+
+    #[test]
+    fn system_resource_parsers_handle_macos_linux_and_windows_outputs() {
+        assert_eq!(memory_used_percent(Some(8_000), Some(2_000)), Some(75));
+        assert_eq!(memory_used_percent(Some(8_000), Some(8_000)), Some(0));
+        assert_eq!(memory_used_percent(Some(0), Some(0)), None);
+        assert_eq!(memory_used_percent(None, Some(100)), None);
+
+        assert_eq!(cpu_percent_from_deltas(100, 200, 130, 300), Some(70));
+        assert_eq!(cpu_percent_from_deltas(100, 200, 200, 300), Some(0));
+        assert_eq!(cpu_percent_from_deltas(100, 200, 100, 200), None);
+
+        assert_eq!(parse_ps_cpu_percent(" 12.5\n 67.5\n 0.0\n", 4), Some(20));
+        assert_eq!(parse_ps_cpu_percent("900.0\n", 4), Some(100));
+        assert_eq!(parse_ps_cpu_percent("not-a-number\n", 4), None);
+
+        let ioreg = r#"| "PerformanceStatistics" = {"Device Utilization %"=37,"Tiler Utilization %"=12}"#;
+        assert_eq!(parse_ioreg_gpu_util(ioreg), Some(37));
+        assert_eq!(parse_ioreg_gpu_util("no gpu stats"), None);
+
+        assert_eq!(parse_nvidia_smi_util(" 14 \n 68 \n"), Some(68));
+        assert_eq!(parse_nvidia_smi_util(""), None);
+
+        let proc_stat = "cpu  100 20 80 700 100 0 0 0 0 0\ncpu0 50 10 40 350 50 0 0 0 0 0\n";
+        assert_eq!(parse_proc_cpu_stat(proc_stat), Some((800, 1000)));
+        assert_eq!(parse_proc_cpu_stat("intr 1 2 3"), None);
     }
 
     /// A real tree on this machine: a shell leading its own group, with two

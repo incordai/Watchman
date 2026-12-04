@@ -166,8 +166,8 @@ export async function recallForTurn(query: string, scope: ChatScope, chatId: str
   try {
     const hits =
       scope.recall.length === 1
-        ? await recallChatMemory(query, recallTimer.signal, scope.recall[0])
-        : await recallAcross(query, scope.recall, recallTimer.signal);
+        ? await recallChatMemory(query, recallTimer.signal, scope.recall[0], true)
+        : await recallAcross(query, scope.recall, recallTimer.signal, 6, true);
     const recalled = await chatTopicMemory(hits, chatId);
     return local ? recalled.notes : recalled.lines;
   } catch {

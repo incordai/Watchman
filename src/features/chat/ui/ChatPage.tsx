@@ -686,7 +686,12 @@ function useChatPageController(params: {
         try {
           const ragController = new AbortController();
           const ragTimer = window.setTimeout(() => ragController.abort(), 1800);
-          const ragRes = await queryAiKb(raw, { top_k: 3, use_haru: true, signal: ragController.signal });
+          const ragRes = await queryAiKb(raw, {
+            top_k: 3,
+            use_haru: true,
+            live_chat: true,
+            signal: ragController.signal,
+          });
           window.clearTimeout(ragTimer);
           if (ragRes.ok) {
             kbRagBlock = ragRes.data.prompt_block;

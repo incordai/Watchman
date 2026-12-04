@@ -217,6 +217,7 @@ macro_rules! app_invoke_handler {
             attachment_read::attachment_read,
             research_engine::research_engine_sync,
             agent_memory::agent_memory,
+            agent_memory::system_resources,
             connectors::connectors_list,
             connectors::connector_create,
             connectors::connector_remove,

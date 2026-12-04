@@ -274,6 +274,25 @@ pub(crate) fn memory_status() -> io::Result<(u64, u64)> {
     }
 }
 
+/// System-wide `(idle_ticks, total_ticks)` from `GetSystemTimes` (`agent_memory.rs` CPU meter).
+/// Kernel time includes idle time, so `total = kernel + user`.
+pub(crate) fn system_cpu_times() -> io::Result<(u64, u64)> {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::GetSystemTimes;
+    let to_u64 = |ft: FILETIME| (u64::from(ft.dwHighDateTime) << 32) | u64::from(ft.dwLowDateTime);
+    unsafe {
+        let mut idle: FILETIME = std::mem::zeroed();
+        let mut kernel: FILETIME = std::mem::zeroed();
+        let mut user: FILETIME = std::mem::zeroed();
+        if GetSystemTimes(&mut idle, &mut kernel, &mut user) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let idle = to_u64(idle);
+        let total = to_u64(kernel).saturating_add(to_u64(user));
+        Ok((idle, total))
+    }
+}
+
 /// `pid` opened with `access`, with its creation time.
 fn open_with(
     pid: u32,

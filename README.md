@@ -218,7 +218,8 @@ Watchman bundles Inmem and runs it on `127.0.0.1:9180`. On first start it instal
 
 - **Memory that fills itself.** Every session and every code edit is captured as it happens, filed by project, and handed back when it is needed. No "remember this".
 - **Guards and review.** Rules stop an agent mid-action before a bad call runs; the auditor reviews what an agent edited; the proxy answers permission requests the way you would, or asks you.
-- **One heavy job at a time.** Builds and test runs from every agent wait in one queue, so they never fight over the machine.
+- **Resource-aware heavy-job queue & live CPU/GPU/RAM meter:** Builds and test runs from every agent wait in one queue capped to 60% of CPU cores and automatically queue additional heavy jobs whenever CPU exceeds 50% or memory runs low. Watchman's footer bar displays live 5-bar CPU, GPU, and RAM utilization (green `≤50%`, yellow `51–80%`, red `>80%`) with exact available headroom on hover.
+- **Idle-gated embedding:** Live interactive Chat turns use instant Tantivy BM25 + topic recall and pause background embedding automatically, draining queued vectors after chat settles so live chat, voice, and active agents never contend with the embedder.
 - **Code understanding.** A code index for 11 languages that agents query instead of reading whole folders.
 
 Inmem is Incord AI's core memory, RAG, orchestration, and local model engine, licensed separately under Incord AI's Business Source License 1.1 / commercial terms. Watchman, `incode`, and `insi` are published separately.

@@ -256,7 +256,8 @@ export const ENGINE_API = {
    */
   userChat: {
     list: (limit: number) => `/v1/memory/user_chat?limit=${limit}`,
-    search: (query: string, limit: number) => `/v1/memory/user_chat/search?q=${enc(query)}&limit=${limit}`,
+    search: (query: string, limit: number, live = false) =>
+      `/v1/memory/user_chat/search?q=${enc(query)}&limit=${limit}${live ? "&live=1" : ""}`,
     conversation: (convId: string, limit?: number, after?: number) => {
       const query = [
         ...(limit === undefined ? [] : [`limit=${limit}`]),
