@@ -182,3 +182,29 @@ describe("a reply's Topic line", () => {
     expect(speakableText("The topic of the talk was voice.")).toMatch(/topic/);
   });
 });
+
+describe("decimals, billions, commas, and privacy tags in speech", () => {
+  it("expands financial billions/millions/thousands cleanly while keeping decimals intact", () => {
+    expect(sayableText("Revenue hit $1.5 billion, up from $2.3M.")).toBe(
+      "Revenue hit 1.5 billion dollars, up from 2.3 million dollars.",
+    );
+    expect(sayableText("Market cap reached $1.5B and 500K users joined.")).toBe(
+      "Market cap reached 1.5 billion dollars and 500 thousand users joined.",
+    );
+    expect(sayableText("Growth was 1.5B with 1.5 million active.")).toBe("Growth was 1.5 billion with 1.5 million active.");
+    expect(sayableText("Price is $1.5 per unit, or $5.21 total.")).toBe("Price is 1.5 dollars per unit, or $5.21 total.");
+  });
+
+  it("never speaks unresolved privacy placeholder tags aloud", () => {
+    expect(sayableText("Hello {{OWNER_NAME}}, your email {{OWNER_EMAIL}} is ready.")).toBe(
+      "Hello, your email is ready.",
+    );
+  });
+
+  it("does not split sentences on commas, decimals, or common abbreviations", () => {
+    expect(sentences("Dr. Smith said U.S. GDP grew 1.5 billion, and markets rallied. Next update soon.")).toEqual([
+      "Dr. Smith said U.S. GDP grew 1.5 billion, and markets rallied.",
+      "Next update soon.",
+    ]);
+  });
+});

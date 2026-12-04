@@ -284,9 +284,52 @@ function keepMeaningfulMarks(text: string): string {
  * `2026-11-04`, `24/7`, `3.5/4.5`, `x > 5`, `a = b`, `C#` and `.env` stay as written.
  * Contractions are said in full (`fullWords`).
  */
+const CURRENCY_PLURAL: Record<string, string> = { $: "dollars", "£": "pounds", "€": "euros" };
+const SCALE_LETTER: Record<string, string> = { K: "thousand", k: "thousand", M: "million", B: "billion", T: "trillion" };
+const SCALE_LETTER_CURRENCY: Record<string, string> = {
+  ...SCALE_LETTER,
+  m: "million",
+  b: "billion",
+  t: "trillion",
+};
+
+/**
+ * Expand financial & compact scale shorthand for clear speech:
+ * `$1.5 billion` / `$1.5B` -> `1.5 billion dollars`, `1.5B` -> `1.5 billion`, `$1.5` -> `1.5 dollars`.
+ * Leaves `1.5`, `$5.21`, `10GB`, `v1.2.3`, and ranges like `1.5-2.5 GB` untouched.
+ */
+function normalizeSpokenNumbers(text: string): string {
+  return (
+    text
+      // `$1.5B`, `€2.3M`, `£500K`, `$1.2T`
+      .replace(/(?<![\w])([$£€])(\d+(?:,\d{3})*(?:\.\d+)?)([KkMmBbTt])(?![A-Za-z0-9])/g, (_m, cur: string, num: string, s: string) => {
+        const scale = SCALE_LETTER_CURRENCY[s];
+        const unit = CURRENCY_PLURAL[cur];
+        return scale && unit ? `${num} ${scale} ${unit}` : _m;
+      })
+      // `$1.5 billion`, `€2 million`, `£50 thousand`
+      .replace(
+        /(?<![\w])([$£€])(\d+(?:,\d{3})*(?:\.\d+)?)\s+(thousand|million|billion|trillion)\b/gi,
+        (_m, cur: string, num: string, scale: string) => `${num} ${scale.toLowerCase()} ${CURRENCY_PLURAL[cur] ?? ""}`.trim(),
+      )
+      // `$1.5` (1 decimal digit or 3+ decimals, NOT two-digit cents like `$5.21`)
+      .replace(/(?<![\w])([$£€])(\d+(?:,\d{3})*)\.(\d+)(?![\d.])/g, (m, cur: string, whole: string, frac: string) =>
+        frac.length === 2 ? m : `${whole}.${frac} ${CURRENCY_PLURAL[cur] ?? ""}`.trim(),
+      )
+      // Plain `1.5B`, `2.3M`, `500K`, `500k`, `1.2T` (uppercase M/B/T so `1.5m` meters stays intact)
+      .replace(/(?<![\w$£€])(\d+(?:,\d{3})*(?:\.\d+)?)([KkMBT])(?![A-Za-z0-9])/g, (_m, num: string, s: string) => {
+        const scale = SCALE_LETTER[s];
+        return scale ? `${num} ${scale}` : _m;
+      })
+  );
+}
+
+/** Unresolved privacy placeholder tags like `{{OWNER_NAME}}` must never be spoken aloud as "OWNER NAME". */
+const PRIVACY_TAG = /\{\{[A-Za-z0-9_-]{1,48}\}\}/g;
+
 export function sayableText(text: string): string {
-  // Everything said passes here last, so a `Topic:` line that came by another way is still never said.
-  const words = text.replace(TOPIC_LINE, "");
+  // Everything said passes here last, so a `Topic:` line or unresolved `{{TOKEN}}` is never spoken aloud.
+  const words = normalizeSpokenNumbers(text.replace(TOPIC_LINE, "").replace(PRIVACY_TAG, " "));
   const cleaned = keepMeaningfulMarks(shortenPaths(addressesAsWords(fullWords(words))).replace(FLAG, "$1"))
     .replace(/\s*[—–]\s*|\s+-+\s+/g, ", ") // a dash between words is a pause
     .replace(/([A-Za-z0-9])[-_/\\]+(?=[A-Za-z0-9])/g, "$1 ") // kebab-case, snake_case, either/or
@@ -305,17 +348,29 @@ export function wordCount(text: string): number {
   return words[0] ? words.length : 0;
 }
 
+/** Abbreviations whose trailing dot does not end a sentence. */
+const SENTENCE_ABBREVIATION =
+  /(?:^|[\s(])(?:e\.g|i\.e|etc|vs|mr|mrs|ms|dr|prof|st|jr|sr|inc|ltd|corp|no|fig|u\.s|u\.k)\.$/i;
+
 /**
- * Sentences end at `.`, `!`, `?` or Hindi's `।` followed by a space: the dot in
- * `app.ts` or `Node.js` is part of a word, not the end of a sentence.
+ * Sentences end at `.`, `!`, `?` or Hindi's `।` followed by whitespace: the dot in
+ * `app.ts`, `Node.js`, `1.5`, or `Dr. Smith` is NOT the end of a sentence.
  */
 export function sentences(text: string): string[] {
-  return withoutRepeats(
-    text
-      .split(/(?<=[.!?।])\s+/)
-      .map((sentence) => sentence.trim())
-      .filter(Boolean),
-  );
+  const raw = text
+    .split(/(?<=[.!?।])\s+/)
+    .map((sentence) => sentence.trim())
+    .filter(Boolean);
+  const merged: string[] = [];
+  for (const part of raw) {
+    const prev = merged[merged.length - 1];
+    if (prev && SENTENCE_ABBREVIATION.test(prev)) {
+      merged[merged.length - 1] = `${prev} ${part}`;
+    } else {
+      merged.push(part);
+    }
+  }
+  return withoutRepeats(merged);
 }
 
 /** Whole sentences from the start, up to about `maxWords` words. */

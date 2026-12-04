@@ -693,7 +693,7 @@ function useChatPageController(params: {
       if (raw.trim().length >= 4) {
         try {
           const ragController = new AbortController();
-          const ragTimer = window.setTimeout(() => ragController.abort(), 450);
+          const ragTimer = window.setTimeout(() => ragController.abort(), 1200);
           const ragRes = await queryAiKb(raw, { top_k: 3, use_haru: true, signal: ragController.signal });
           window.clearTimeout(ragTimer);
           if (ragRes.ok) {

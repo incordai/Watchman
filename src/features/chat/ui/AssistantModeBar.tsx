@@ -192,7 +192,11 @@ export function usePersonalAssistant(enabled: boolean) {
   const ownerName = useMemo(
     () =>
       dnaSummary?.identity?.find(
-        (e) => e.field_id === "identity.name" || e.field_id === "name",
+        (e) =>
+          e.field_id === "basic.name" ||
+          e.field_id === "identity.name" ||
+          e.field_id === "name" ||
+          e.field_id.endsWith(".name"),
       )?.value?.trim() || null,
     [dnaSummary],
   );

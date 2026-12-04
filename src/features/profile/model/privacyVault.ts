@@ -129,6 +129,8 @@ export interface TokenizeResult {
   text: string;
   token_count: number;
   tokens_used: string[];
+  /** Local-only map returned by loopback Inmem so Watchman can detokenize streaming chunks synchronously. */
+  token_map?: Record<string, string>;
 }
 
 export async function fetchPrivacyAiView(): Promise<PrivacyAiView | null> {
@@ -207,6 +209,65 @@ export async function tokenizeForCloud(text: string): Promise<TokenizeResult> {
   } catch {
     return { ok: false, text, token_count: 0, tokens_used: [] };
   }
+}
+
+/** Build a local-only synchronous token→value map from the owner's profile + any per-turn engine token_map. */
+export function buildProfileTokenMap(
+  profile?: { name?: string; place?: string; country?: string; dob?: string; job?: string },
+  extra?: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const map: Record<string, string> = {};
+  const put = (token: string, val?: string) => {
+    const clean = val?.trim();
+    if (clean && clean.length >= 2) map[token] = clean;
+  };
+  if (profile) {
+    put("{{OWNER_NAME}}", profile.name);
+    const first = profile.name?.trim().split(/\s+/)[0];
+    if (first && first.length >= 2) put("{{OWNER_FIRST_NAME}}", first);
+    if (profile.place?.trim() && profile.country?.trim()) {
+      put("{{OWNER_LOCATION}}", `${profile.place.trim()}, ${profile.country.trim()}`);
+    } else if (profile.place?.trim()) {
+      put("{{OWNER_LOCATION}}", profile.place);
+    }
+    put("{{OWNER_CITY}}", profile.place);
+    put("{{OWNER_COUNTRY}}", profile.country);
+    put("{{OWNER_DOB}}", profile.dob);
+    put("{{OWNER_JOB}}", profile.job);
+  }
+  if (extra) {
+    for (const [k, v] of Object.entries(extra)) {
+      if (k.startsWith("{{") && k.endsWith("}}") && typeof v === "string" && v.trim()) {
+        map[k] = v.trim();
+      }
+    }
+  }
+  return map;
+}
+
+/**
+ * Synchronously detokenize streaming text on-device before rendering to Chat UI or feeding TTS.
+ * While `flush` is false, holds back an incomplete trailing `{{...` tag so raw tags never flash or speak.
+ */
+export function detokenizeStreamingText(
+  raw: string,
+  tokenMap: Readonly<Record<string, string>>,
+  flush = false,
+): string {
+  if (!raw.includes("{{")) return raw;
+  let text = raw;
+  if (!flush) {
+    const open = text.lastIndexOf("{{");
+    if (open >= 0 && text.indexOf("}}", open + 2) === -1) {
+      text = text.slice(0, open);
+    }
+  }
+  if (!text.includes("{{")) return text;
+  const lookup = new Map<string, string>();
+  for (const [token, value] of Object.entries(tokenMap)) {
+    lookup.set(token.toUpperCase(), value);
+  }
+  return text.replace(/\{\{[A-Za-z0-9_-]{1,48}\}\}/g, (match) => lookup.get(match.toUpperCase()) ?? match);
 }
 
 /** Restore local `{{...}}` tokens back to real values strictly on-device. */

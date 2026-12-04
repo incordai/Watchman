@@ -13,10 +13,10 @@ import { heardAs, speakableText } from "./speakable";
  * whole, a table row or a heading waits for the end of its line.
  */
 
-/** An end of sentence: its mark, any closing quote or emphasis, and the space that shows it really ended. */
-const SENTENCE_END = /[.!?]+["'’”)\]*_~`]*(?=\s)/g;
+/** An end of sentence: its mark (including Hindi danda), any closing quote or emphasis, and the space that shows it really ended. */
+const SENTENCE_END = /[.!?।]+["'’”)\]*_~`]*(?=\s)/g;
 /** A dot that does not end a sentence. */
-const ABBREVIATION = /(?:^|[\s(])(?:e\.g|i\.e|etc|vs|mr|mrs|ms|dr|fig)\.$/i;
+const ABBREVIATION = /(?:^|[\s(])(?:e\.g|i\.e|etc|vs|mr|mrs|ms|dr|prof|st|jr|sr|inc|ltd|corp|no|fig|u\.s|u\.k)\.$/i;
 /** A numbered list's marker on its own. */
 const LIST_MARKER = /^\s*\d+[.)]$/;
 const FENCE = /^\s*(?:```|~~~)/;

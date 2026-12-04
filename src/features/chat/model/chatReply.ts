@@ -27,7 +27,7 @@ import { loadChatAgentTools } from "../../settings/model/settings";
 import { interestHeadlines, loadMcpSources } from "../../plugins/model/mcpSources";
 import { loadProfile, profileBlock, profileSnapshot } from "../../profile/model/userProfile";
 import { queryScopedDna } from "./assistantModes";
-import { detokenizeLocal, tokenizeForCloud } from "../../profile/model/privacyVault";
+import { buildProfileTokenMap, detokenizeLocal, detokenizeStreamingText, tokenizeForCloud } from "../../profile/model/privacyVault";
 import { sessionTopicId } from "../../memory/model/topicMemory";
 import { chatRequestBlock } from "./chatRequestRead";
 import { reasonText } from "../../notifications/model/errorNotices";
@@ -417,7 +417,12 @@ async function buildReplyPromptInput(params: {
     watchmanTools: !local,
     personalContext,
   };
-  return { plainFor, prompt, privacyProtected: profile.status === "saved" ? profile.privacyProtected !== false : true };
+  return {
+    plainFor,
+    prompt,
+    profile: profile.status === "saved" ? profile.profile : undefined,
+    privacyProtected: profile.status === "saved" ? profile.privacyProtected !== false : true,
+  };
 }
 
 /**
@@ -447,13 +452,31 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
   });
   const reader = tools.localReader ? localWebReader : undefined;
   const findings = req.withResearch ? await researchFindings(req, hooks, turn, cwd, reader) : undefined;
-  const { plainFor, prompt, privacyProtected } = await buildReplyPromptInput({
+  const { plainFor, prompt, profile, privacyProtected } = await buildReplyPromptInput({
     req,
     agentTools: tools.agentTools,
     local,
     sources,
     news,
   });
+
+  const webTool = tools.webTool;
+  let outboundPrompt = buildChatPrompt({ ...prompt, findings, tools: webTool ? WEB_TOOL_RULES : undefined });
+  let tokensProtected: string[] = [];
+  let localTokenMap: Record<string, string> = buildProfileTokenMap(profile);
+  if (!local && privacyProtected) {
+    const masked = await tokenizeForCloud(outboundPrompt);
+    outboundPrompt = masked.text;
+    tokensProtected = masked.tokens_used ?? [];
+    localTokenMap = buildProfileTokenMap(profile, masked.token_map);
+  }
+  const streamHooks: ReplyHooks =
+    !local && privacyProtected
+      ? {
+          ...hooks,
+          onText: (rawStreamed) => hooks.onText(detokenizeStreamingText(rawStreamed, localTokenMap, false)),
+        }
+      : hooks;
   const ask = createModelCaller(
     req,
     cwd,
@@ -461,18 +484,9 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
     local,
     answerer,
     local ? plainFor(req.history) : undefined,
-    hooks,
+    streamHooks,
     turn,
   );
-
-  const webTool = tools.webTool;
-  let outboundPrompt = buildChatPrompt({ ...prompt, findings, tools: webTool ? WEB_TOOL_RULES : undefined });
-  let tokensProtected: string[] = [];
-  if (!local && privacyProtected) {
-    const masked = await tokenizeForCloud(outboundPrompt);
-    outboundPrompt = masked.text;
-    tokensProtected = masked.tokens_used ?? [];
-  }
   const promptPreviewSource = !local && privacyProtected ? (await tokenizeForCloud(req.asked)).text : req.asked;
   turn.aiTrace = {
     privacyProtected: !local && privacyProtected,
@@ -482,7 +496,8 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
   };
 
   const finalizeReply = async (rawReply: string): Promise<string> => {
-    const detokenized = privacyProtected ? await detokenizeLocal(rawReply) : rawReply;
+    const syncRestored = privacyProtected ? detokenizeStreamingText(rawReply, localTokenMap, true) : rawReply;
+    const detokenized = privacyProtected ? await detokenizeLocal(syncRestored) : syncRestored;
     const wb = extractWhiteboardCalls(detokenized);
     const wm = extractWatchmanActionCalls(wb.cleanText);
     if (!wb.calls.length && !wm.calls.length) return detokenized;
@@ -561,6 +576,9 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
   if (privacyProtected) {
     const maskedFollowup = await tokenizeForCloud(followupPrompt);
     followupPrompt = maskedFollowup.text;
+    if (maskedFollowup.token_map) {
+      Object.assign(localTokenMap, buildProfileTokenMap(undefined, maskedFollowup.token_map));
+    }
     for (const t of maskedFollowup.tokens_used ?? []) {
       if (!turn.aiTrace.tokensProtected.includes(t)) turn.aiTrace.tokensProtected.push(t);
     }

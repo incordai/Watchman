@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { describe, expect, it } from "vitest";
+import { buildProfileTokenMap, detokenizeStreamingText } from "../../profile/model/privacyVault";
 import { SentenceStream } from "./sentenceStream";
 
 /** Feeds `text` a few characters at a time, as a stream does; every sentence out, with how much had gone in. */
@@ -105,5 +106,26 @@ describe("SentenceStream", () => {
     for (const step of [1, 2, 3, 5, 7, 50]) {
       expect(said(text, step)).toEqual(["One here.", "Two here!", "Three here?", "Four here."]);
     }
+  });
+
+  it("never breaks mid-sentence on commas, decimals like 1.5, or U.S. abbreviations", () => {
+    const text = "Bitcoin added $1.5 billion, while U.S. markets rose 1.5 percent, and Dr. Smith stayed bullish. Next line.";
+    for (const step of [1, 3, 7, 100]) {
+      expect(said(text, step)).toEqual([
+        "Bitcoin added $1.5 billion, while U.S. markets rose 1.5 percent, and Dr. Smith stayed bullish.",
+        "Next line.",
+      ]);
+    }
+  });
+
+  it("detokenizes streaming owner tags synchronously and holds back partial {{ tokens", () => {
+    const map = buildProfileTokenMap(
+      { name: "Ravikash Gupta", place: "Santa Rosa", country: "Honduras" },
+      { "{{OWNER_EMAIL}}": "ravi@incord.ai" },
+    );
+    expect(detokenizeStreamingText("Hello {{OWNER_N", map, false)).toBe("Hello ");
+    expect(detokenizeStreamingText("Hello {{OWNER_NAME}}, check {{OWNER_EMAIL}}.", map, false)).toBe(
+      "Hello Ravikash Gupta, check ravi@incord.ai.",
+    );
   });
 });
