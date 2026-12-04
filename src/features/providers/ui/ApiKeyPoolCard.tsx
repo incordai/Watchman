@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
+import { ApiCompanyIcon } from "../../sessions/ui/HarnessIcon";
 import { refreshApiSources } from "../../settings/model/apiSources";
 import { Segmented, Select, Toggle } from "../../settings/ui/settingsControls";
 import { Block, Card, INPUT, PRIMARY_BUTTON, Row, SECONDARY_BUTTON } from "../../team/ui/parts";
@@ -293,7 +294,10 @@ export function ApiKeyPoolCard() {
           <div className="mb-2 text-[12px] font-medium text-content">Add API key</div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="flex flex-col gap-1 text-xs text-content/70">
-              Provider
+              <span className="inline-flex items-center gap-1.5">
+                <ApiCompanyIcon route={provider} className="size-3.5 shrink-0" />
+                <span>Provider</span>
+              </span>
               <Select
                 label="API Provider"
                 value={provider}
@@ -455,6 +459,7 @@ export function ApiKeyPoolCard() {
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-mono text-[11px] text-content/45">#{idx + 1}</span>
+                      <ApiCompanyIcon route={entry.provider} className="size-3.5 shrink-0" />
                       <span className="font-medium text-content">{entry.label}</span>
                       <span className="rounded-sm border border-content/15 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-content/75">
                         {PROVIDER_LABELS[entry.provider]}
@@ -587,13 +592,14 @@ export function ApiKeyPoolCard() {
                   key={tab.id}
                   type="button"
                   onClick={() => setCatalogFilter(tab.id)}
-                  className={`rounded-sm border px-2 py-1 text-[11px] transition-colors ${
+                  className={`inline-flex items-center gap-1.5 rounded-sm border px-2 py-1 text-[11px] transition-colors ${
                     catalogFilter === tab.id
                       ? "border-content/25 bg-selection text-content"
                       : "border-content/10 text-content/55 hover:text-content"
                   }`}
                 >
-                  {tab.label}
+                  {tab.id !== "all" ? <ApiCompanyIcon route={tab.id} className="size-3 shrink-0" /> : null}
+                  <span>{tab.label}</span>
                 </button>
               ))}
             </div>
@@ -619,6 +625,7 @@ export function ApiKeyPoolCard() {
                   <div key={prov.id} className="space-y-1.5">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                       <div className="flex items-center gap-2">
+                        <ApiCompanyIcon route={prov.id} className="size-4 shrink-0" />
                         <span className="font-medium text-content">{prov.name}</span>
                         <span className="font-mono text-[10px] text-content/45">{prov.env_var}</span>
                       </div>

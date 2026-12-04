@@ -10,6 +10,7 @@ import {
   subscribeHarnessAvailability,
 } from "../../../integrations/harness/core/availability";
 import { HARNESS_TITLE, type HarnessId } from "../../sessions/model/session";
+import { ApiCompanyIcon, HarnessIcon } from "../../sessions/ui/HarnessIcon";
 import {
   apiSourcesSnapshot,
   apiSourceTitle,
@@ -185,13 +186,18 @@ export function CliTabsRow({
                 role="tab"
                 aria-selected={tab === shown}
                 onClick={() => onShow(tab)}
-                className={`whitespace-nowrap rounded-md border px-3 py-1 text-[12px] ${
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border px-3 py-1 text-[12px] ${
                   tab === shown
                     ? "border-content/25 bg-selection text-content"
                     : "border-content/10 text-content/65 hover:bg-content/5 hover:text-content"
                 } ${available ? "" : "opacity-60"}`}
               >
-                {available ? tabTitle(tab) : `${tabTitle(tab)} (not available)`}
+                {tab === MANTHAN_TAB || isApiSource(tab) ? (
+                  <ApiCompanyIcon route={tab} className="size-3.5 shrink-0" />
+                ) : (
+                  <HarnessIcon harness={tab} className="size-3.5 shrink-0" />
+                )}
+                <span>{available ? tabTitle(tab) : `${tabTitle(tab)} (not available)`}</span>
               </button>
             );
           })}

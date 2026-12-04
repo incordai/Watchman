@@ -19,6 +19,27 @@ import antigravity from "../../../assets/providers/antigravity.svg";
 import api from "../../../assets/providers/api.svg";
 import apiZai from "../../../assets/providers/api-zai.svg";
 import apiOpenrouter from "../../../assets/providers/api-openrouter.svg";
+import openai from "../../../assets/providers/openai.svg";
+import gemini from "../../../assets/providers/gemini.svg";
+import fal from "../../../assets/providers/fal.svg";
+import runware from "../../../assets/providers/runware.svg";
+import atlascloud from "../../../assets/providers/atlascloud.svg";
+import deepseek from "../../../assets/providers/deepseek-color.svg";
+import qwen from "../../../assets/providers/qwen-color.svg";
+import alibaba from "../../../assets/providers/alibaba-color.svg";
+import xai from "../../../assets/providers/xai.svg";
+import groq from "../../../assets/providers/groq.svg";
+import mistral from "../../../assets/providers/mistral.svg";
+import together from "../../../assets/providers/together.svg";
+import perplexity from "../../../assets/providers/perplexity.svg";
+import nvidia from "../../../assets/providers/nvidia.svg";
+import ollama from "../../../assets/providers/ollama.svg";
+import cohere from "../../../assets/providers/cohere.svg";
+import fireworks from "../../../assets/providers/fireworks.svg";
+import huggingface from "../../../assets/providers/huggingface.svg";
+import meta from "../../../assets/providers/meta.svg";
+import minimax from "../../../assets/providers/minimax.svg";
+import moonshot from "../../../assets/providers/moonshot.svg";
 import type { HarnessId } from "../model/session";
 
 export const HARNESS_ICONS: Record<HarnessId, string> = {
@@ -54,15 +75,112 @@ export const MONOCHROME_HARNESSES = new Set<HarnessId>([
   "api",
 ]);
 
+export type ResolvedApiMark =
+  | { kind: "harness"; harness: HarnessId }
+  | { kind: "color"; src: string; id: string }
+  | { kind: "mono"; src: string; id: string }
+  | { kind: "monogram"; letters: string; id: string }
+  | { kind: "generic" };
+
 /**
- * EACH API SERVICE BY ITS OWN MARK (the owner, 2026-11-27: "when it uses Claude show the Claude icon; Z.ai and OpenRouter
- * their own, not one icon"): by the service's route, the start of an `api` model id (`api:zai::glm-5.3`, `apiText.ts`).
- * The Anthropic API's models are Claude's and wear its mark; a service with no mark here wears the API mark.
+ * Resolves any API provider route (or model prefix) to its dedicated logo asset.
+ * Covers all current pool/Incode providers (Gemini, OpenAI, Anthropic, OpenRouter,
+ * Z.ai, Fal.ai, Runware, Atlas Cloud, DeepSeek, Qwen, Alibaba, xAI, Groq, Mistral,
+ * Together, Perplexity, NVIDIA, Ollama, Cohere, Fireworks, Hugging Face, Meta,
+ * MiniMax, Moonshot/Kimi, Manthan) plus a distinct monogram fallback for any future
+ * custom API provider added later.
  */
-const API_SERVICE_MARKS: readonly (readonly [route: string, mark: string])[] = [
-  ["zai", apiZai],
-  ["openrouter", apiOpenrouter],
-];
+export function resolveApiCompanyMark(route: string): ResolvedApiMark {
+  const cleaned = route
+    .trim()
+    .toLowerCase()
+    .replace(/^(?:api|incode):/, "")
+    .split("::", 1)[0]!
+    .replace(/[\s_.-]+/g, "");
+  if (!cleaned) return { kind: "generic" };
+
+  if (cleaned.startsWith("anthropic") || cleaned === "claudecode" || cleaned === "claude") {
+    return { kind: "harness", harness: "claude" };
+  }
+  if (cleaned === "codex") return { kind: "harness", harness: "codex" };
+  if (cleaned === "antigravity" || cleaned === "agy") return { kind: "harness", harness: "antigravity" };
+  if (cleaned === "copilot" || cleaned === "githubcopilot") return { kind: "harness", harness: "copilot" };
+  if (cleaned.startsWith("incord") || cleaned.startsWith("manthan")) {
+    return { kind: "harness", harness: "local" };
+  }
+  if (cleaned.startsWith("gemini") || cleaned.startsWith("google")) {
+    return { kind: "color", src: gemini, id: "gemini" };
+  }
+  if (cleaned.startsWith("openai") || cleaned.startsWith("chatgpt")) {
+    return { kind: "mono", src: openai, id: "openai" };
+  }
+  if (cleaned.startsWith("openrouter")) {
+    return { kind: "mono", src: apiOpenrouter, id: "openrouter" };
+  }
+  if (cleaned.startsWith("zai") || cleaned.startsWith("zhipu") || cleaned === "glm") {
+    return { kind: "mono", src: apiZai, id: "zai" };
+  }
+  if (cleaned.startsWith("fal")) {
+    return { kind: "mono", src: fal, id: "fal" };
+  }
+  if (cleaned.startsWith("runware")) {
+    return { kind: "color", src: runware, id: "runware" };
+  }
+  if (cleaned.startsWith("atlas")) {
+    return { kind: "color", src: atlascloud, id: "atlascloud" };
+  }
+  if (cleaned.startsWith("deepseek")) {
+    return { kind: "color", src: deepseek, id: "deepseek" };
+  }
+  if (cleaned.startsWith("qwen")) {
+    return { kind: "color", src: qwen, id: "qwen" };
+  }
+  if (cleaned.startsWith("alibaba") || cleaned.startsWith("dashscope")) {
+    return { kind: "color", src: alibaba, id: "alibaba" };
+  }
+  if (cleaned.startsWith("xai") || cleaned.startsWith("grok")) {
+    return { kind: "mono", src: xai, id: "xai" };
+  }
+  if (cleaned.startsWith("groq")) {
+    return { kind: "color", src: groq, id: "groq" };
+  }
+  if (cleaned.startsWith("mistral")) {
+    return { kind: "color", src: mistral, id: "mistral" };
+  }
+  if (cleaned.startsWith("together")) {
+    return { kind: "color", src: together, id: "together" };
+  }
+  if (cleaned.startsWith("perplexity") || cleaned === "pplx") {
+    return { kind: "color", src: perplexity, id: "perplexity" };
+  }
+  if (cleaned.startsWith("nvidia") || cleaned === "nim") {
+    return { kind: "color", src: nvidia, id: "nvidia" };
+  }
+  if (cleaned.startsWith("ollama")) {
+    return { kind: "mono", src: ollama, id: "ollama" };
+  }
+  if (cleaned.startsWith("cohere")) {
+    return { kind: "color", src: cohere, id: "cohere" };
+  }
+  if (cleaned.startsWith("fireworks")) {
+    return { kind: "color", src: fireworks, id: "fireworks" };
+  }
+  if (cleaned.startsWith("huggingface") || cleaned === "hf") {
+    return { kind: "color", src: huggingface, id: "huggingface" };
+  }
+  if (cleaned.startsWith("meta") || cleaned.startsWith("llama")) {
+    return { kind: "color", src: meta, id: "meta" };
+  }
+  if (cleaned.startsWith("minimax")) {
+    return { kind: "color", src: minimax, id: "minimax" };
+  }
+  if (cleaned.startsWith("moonshot") || cleaned.startsWith("kimi")) {
+    return { kind: "mono", src: moonshot, id: "moonshot" };
+  }
+
+  const letters = cleaned.slice(0, 2).toUpperCase();
+  return { kind: "monogram", letters, id: cleaned };
+}
 
 /** The service route an `api` or `incode` model id names (`api:zai::glm-5.3` or `incode:zai::glm-5.3` is `zai`); "" for none. Pure. */
 export function apiRouteOf(model: string | undefined): string {
@@ -71,46 +189,61 @@ export function apiRouteOf(model: string | undefined): string {
   return at > 0 ? value.slice(0, at).toLowerCase() : "";
 }
 
-/** Distinct icon for any API provider route or CLI driven by Incode (Anthropic, Z.ai, OpenRouter, Atlas Cloud, fal, Runware, Manthan). */
+/** Distinct logo for any API provider route or CLI driven by Incode or the Global API Key Pool. */
 export function ApiCompanyIcon({ route, className = "size-3.5" }: { route: string; className?: string }) {
-  const r = route.toLowerCase();
-  if (r.startsWith("anthropic") || r === "claude-code" || r === "claude") {
-    return <HarnessIcon harness="claude" className={className} />;
+  const resolved = resolveApiCompanyMark(route);
+  if (resolved.kind === "harness") {
+    return <HarnessIcon harness={resolved.harness} className={className} />;
   }
-  if (r === "codex") return <HarnessIcon harness="codex" className={className} />;
-  if (r === "antigravity" || r === "agy") return <HarnessIcon harness="antigravity" className={className} />;
-  if (r.startsWith("incord") || r.startsWith("manthan")) {
-    return <HarnessIcon harness="local" className={className} />;
-  }
-  if (r.startsWith("atlas")) {
+  if (resolved.kind === "color") {
     return (
-      <MonoIcon className={className} harness="api" viewBox="0 0 24 24">
-        <path d="M12 2L3 20h3.6l1.9-4h7l1.9 4H21L12 2zm0 6.2L14.2 13h-4.4L12 8.2z" />
-      </MonoIcon>
+      <img
+        src={resolved.src}
+        alt=""
+        draggable={false}
+        data-harness-icon="api"
+        data-api-provider-icon={resolved.id}
+        className={`block object-contain ${className}`}
+      />
     );
   }
-  if (r.startsWith("fal")) {
+  if (resolved.kind === "mono") {
+    return <MaskIcon mark={resolved.src} harness="api" providerId={resolved.id} className={className} />;
+  }
+  if (resolved.kind === "monogram") {
     return (
-      <MonoIcon className={className} harness="api" viewBox="0 0 24 24">
-        <path d="M13 2L4.5 13.5h6L9.5 22 19.5 10.5h-6L13 2z" />
-      </MonoIcon>
+      <span
+        aria-hidden
+        data-harness-icon="api"
+        data-api-provider-icon={resolved.id}
+        className={`inline-flex items-center justify-center rounded-sm bg-content/12 font-mono text-[8px] font-bold leading-none text-content/85 ${className}`}
+      >
+        {resolved.letters}
+      </span>
     );
   }
-  if (r.startsWith("runware")) {
-    return (
-      <MonoIcon className={className} harness="api" viewBox="0 0 24 24">
-        <path d="M4 5h9.5a5 5 0 0 1 2.2 9.5L20 20h-4.2l-3.8-5H8v5H4V5zm4 3.5v3.2h5.1a1.6 1.6 0 0 0 0-3.2H8z" />
-      </MonoIcon>
-    );
-  }
-  const mark = API_SERVICE_MARKS.find(([prefix]) => r.startsWith(prefix))?.[1] ?? api;
-  return <MaskIcon mark={mark} harness="api" className={className} />;
+  return <MaskIcon mark={api} harness="api" className={className} />;
 }
 
 /** A one-colour mark drawn through a mask, so it follows the text colour in light and dark. */
-function MaskIcon({ mark, harness, className }: { mark: string; harness: HarnessId; className: string }) {
+function MaskIcon({
+  mark,
+  harness,
+  providerId,
+  className,
+}: {
+  mark: string;
+  harness: HarnessId;
+  providerId?: string;
+  className: string;
+}) {
   return (
-    <span aria-hidden data-harness-icon={harness} className={`inline-flex items-center justify-center ${className}`}>
+    <span
+      aria-hidden
+      data-harness-icon={harness}
+      data-api-provider-icon={providerId}
+      className={`inline-flex items-center justify-center ${className}`}
+    >
       <span
         className="block size-[72%] bg-current"
         style={{
@@ -164,12 +297,8 @@ export function HarnessIcon({
 }) {
   if (harness === "api") {
     const route = apiRouteOf(model);
-    if (route.startsWith("anthropic")) return <HarnessIcon harness="claude" className={className} />;
-    if (route.startsWith("atlas") || route.startsWith("fal") || route.startsWith("runware")) {
-      return <ApiCompanyIcon route={route} className={className} />;
-    }
-    const mark = API_SERVICE_MARKS.find(([prefix]) => route.startsWith(prefix))?.[1] ?? api;
-    return <MaskIcon mark={mark} harness={harness} className={className} />;
+    if (route) return <ApiCompanyIcon route={route} className={className} />;
+    return <MaskIcon mark={api} harness={harness} className={className} />;
   }
   if (harness === "cursor") {
     return (

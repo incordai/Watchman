@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
+  <defs>
+    <linearGradient id="mm-grad" x1="2" y1="18" x2="22" y2="6" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF4D4F"/>
+      <stop offset="50%" stop-color="#F97316"/>
+      <stop offset="100%" stop-color="#EC4899"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#mm-grad)" d="M3 18.5V6.8c0-.9 1.1-1.4 1.8-.8l4.7 4.4 2.5-2.6 2.5 2.6 4.7-4.4c.7-.6 1.8-.1 1.8.8v11.7h-3.1v-6.9l-3.4 3.2-2.5-2.5-2.5 2.5-3.4-3.2v6.9H3Z"/>
+</svg>

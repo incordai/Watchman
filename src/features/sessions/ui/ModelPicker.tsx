@@ -1765,7 +1765,12 @@ function ModelFlyoutOptionRow({
         onClick={() => onPick(item)}
         className="flex min-w-0 flex-1 items-center gap-2 px-1.5 text-left text-[13px] disabled:cursor-not-allowed"
       >
-        <span className="min-w-0 flex-1 truncate">{item.name}</span>
+        <span className="flex min-w-0 flex-1 items-center gap-2">
+          {tab === "api" || tab === "incode" || tab === "favorites" ? (
+            <HarnessIcon harness={item.harness} model={item.nativeId ?? item.id} className="size-3.5 shrink-0" />
+          ) : null}
+          <span className="min-w-0 flex-1 truncate">{item.name}</span>
+        </span>
         {disabledReason ? (
           <span className="shrink-0 rounded bg-content/10 px-1.5 py-0.5 text-[10px] font-medium text-content/50">
             {disabledReason.badge}
@@ -1917,11 +1922,17 @@ function ModelFlyoutResultsList({
           {emptyModelsHint(tab, query, harnessAvailable)}
         </div>
       ) : (
-        groups.map((group) => (
+        groups.map((group) => {
+          const groupRoute =
+            tab === "api" || tab === "incode"
+              ? apiRouteOf(group.models[0]?.item.nativeId ?? group.models[0]?.item.id)
+              : "";
+          return (
           <div key={group.id} role={group.name ? "group" : undefined} aria-label={group.name}>
             {group.name ? (
-              <div className="px-2.5 pb-1 pt-2 text-[10px] font-medium uppercase tracking-wide text-content/40">
-                {group.name}
+              <div className="flex items-center gap-1.5 px-2.5 pb-1 pt-2 text-[10px] font-medium uppercase tracking-wide text-content/40">
+                {groupRoute ? <ApiCompanyIcon route={groupRoute} className="size-3 shrink-0 opacity-85" /> : null}
+                <span>{group.name}</span>
               </div>
             ) : null}
             {group.models.map(({ item, index }) => (
@@ -1945,7 +1956,8 @@ function ModelFlyoutResultsList({
               />
             ))}
           </div>
-        ))
+          );
+        })
       )}
     </div>
   );
@@ -2038,7 +2050,7 @@ function ModelFlyout(props: ModelFlyoutProps) {
             onSelectAccount={(accountId) => onSelectAccount(tab, accountId)}
           />
         ) : null}
-        {showCompanyIcons && companies.length > 1 ? (
+        {showCompanyIcons && companies.length > 0 ? (
           <ModelFlyoutCompanyBar
             companies={companies}
             activeCompany={activeCompany}
