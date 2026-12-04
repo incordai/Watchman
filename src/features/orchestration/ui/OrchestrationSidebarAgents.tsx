@@ -77,6 +77,9 @@ export function OrchestrationSidebarAgents({
       setPending(false);
     }
   };
+  const nonCancelledCount = summary.tasks.filter(
+    (task) => task.status !== "cancelled",
+  ).length;
   const done = summary.tasks.filter(
     (task) => task.status === "completed",
   ).length;
@@ -104,7 +107,7 @@ export function OrchestrationSidebarAgents({
             : `${visibleTasks.length} ${visibleTasks.length === 1 ? "agent" : "agents"}`}
         </span>
         <span className="flex items-center gap-2 tabular-nums">
-          <span>{done}/{summary.tasks.length} done</span>
+          <span>{done}/{nonCancelledCount} done</span>
           {hiddenCount > 0 ? (
             <button
               type="button"

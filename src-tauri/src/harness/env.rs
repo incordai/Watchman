@@ -237,8 +237,32 @@ fn apply_identity_fallback(cmd: &mut Command) {
     }
 }
 
+/// Cap parallel build/test concurrency inside spawned agent CLIs to at most 60% of CPU cores
+/// (minimum 1) so even the single build granted by `inmem`'s run queue never spawns 100%-core
+/// `rustc`/`make` bursts that starve Watchman, `inmem`, or Voice.
+fn apply_resource_cap_env(cmd: &mut Command) {
+    let cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+    let cap = ((cores * 60) / 100).max(1).to_string();
+    for key in [
+        "CARGO_BUILD_JOBS",
+        "RAYON_NUM_THREADS",
+        "OMP_NUM_THREADS",
+        "CMAKE_BUILD_PARALLEL_LEVEL",
+    ] {
+        if std::env::var_os(key).is_none() {
+            cmd.env(key, &cap);
+        }
+    }
+    if std::env::var_os("MAKEFLAGS").is_none() {
+        cmd.env("MAKEFLAGS", format!("-j{cap}"));
+    }
+}
+
 pub(crate) fn prepare_child(cmd: &mut Command, command: &str) {
     apply_gui_env(cmd);
+    apply_resource_cap_env(cmd);
     if command_basename(command) == "fx" {
         apply_fx_env(cmd);
     }

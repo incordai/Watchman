@@ -676,24 +676,16 @@ function useChatPageController(params: {
 
   const send = (raw: string, attached: readonly Attachment[] = []): boolean => {
     if (busy || (!raw.trim() && attached.length === 0)) return false;
-    if (!personalAssistantEnabled) {
-      return startChatTurn({
-        raw, attached, busy, harness, model, modelSettings: state.modelSettings, activeChat, scope,
-        researchOn, whiteboardOn: wb.whiteboardOn, newChatWhiteboard: wb.newChatWhiteboard, transformPrompt,
-        access, abortRef: abort, setActiveChatId, setNewChatWhiteboard: wb.setNewChatWhiteboard,
-        setRunningChatId, setBusy, setLive, setResearchProgress,
-        onTurnSettled,
-      });
-    }
     const dispatch = async () => {
-      // Fast local Hybrid RAG lookup (Haru + Tantivy BM25 + Embedder, bounded to 450ms fail-soft)
-      // so the LLM gets the exact Permanent Soul anchor + top 3 situational guidance cards instead of a giant prompt.
+      // Fast local Hybrid RAG lookup (Haru + Tantivy BM25 + Embedder, bounded fail-soft)
+      // so the LLM gets the exact Permanent Soul anchor + top 3 conversational guidance cards
+      // from the 5-dataset KB on every chat turn (whether Personal Assistant mode is on or off).
       let kbRagBlock = "";
       let soulOverride = "";
       if (raw.trim().length >= 4) {
         try {
           const ragController = new AbortController();
-          const ragTimer = window.setTimeout(() => ragController.abort(), 1200);
+          const ragTimer = window.setTimeout(() => ragController.abort(), 1800);
           const ragRes = await queryAiKb(raw, { top_k: 3, use_haru: true, signal: ragController.signal });
           window.clearTimeout(ragTimer);
           if (ragRes.ok) {
@@ -703,6 +695,18 @@ function useChatPageController(params: {
         } catch {
           // Fail-soft when offline or timed out
         }
+      }
+      if (!personalAssistantEnabled) {
+        const kbExtra = [soulOverride.trim(), kbRagBlock.trim()].filter(Boolean).join("\n\n") || undefined;
+        const plainScope = kbExtra ? withExtraSystemContext(scope, kbExtra) : scope;
+        startChatTurn({
+          raw, attached, busy, harness, model, modelSettings: state.modelSettings, activeChat, scope: plainScope,
+          researchOn, whiteboardOn: wb.whiteboardOn, newChatWhiteboard: wb.newChatWhiteboard, transformPrompt,
+          access, abortRef: abort, setActiveChatId, setNewChatWhiteboard: wb.setNewChatWhiteboard,
+          setRunningChatId, setBusy, setLive, setResearchProgress,
+          onTurnSettled,
+        });
+        return;
       }
       const routedSystemContext = assistant.classifyMessage(raw, undefined, kbRagBlock, soulOverride);
       const mergedExtra =
