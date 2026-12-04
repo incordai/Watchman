@@ -840,11 +840,27 @@ export function buildAssistantSystemContext(
       });
       sections.push(
         [
-          "Live inbox & today's activity feed (synced by Inagent from connected Gmail/WhatsApp/X/GitHub — use this to answer inbox questions and reference pending approval cards):",
+          "Live inbox & today's activity feed (synced by Inagent from connected Gmail/WhatsApp/LinkedIn/Reddit/X/GitHub — ONLY messages needing reply/meeting appear here; use this to answer inbox questions and reference pending approval cards):",
           ...feedLines,
         ].join("\n"),
       );
     }
+
+    if (dnaSummary?.episodic?.length) {
+      const bgLines = dnaSummary.episodic
+        .slice(0, 12)
+        .map((e) => `- [${e.platform || "personal"}] ${e.distilled_signal.slice(0, 220)}`);
+      sections.push(
+        [
+          "Silent background DNA memory (service/subscription/billing/receipt emails, WhatsApp group notes, decoded images/docs, and info-only updates — kept out of Chat to prevent spam, available here whenever the owner asks):",
+          ...bgLines,
+        ].join("\n"),
+      );
+    }
+
+    sections.push(
+      "Available Personal Assistant backend actions (on local Inagent :9186): draft/send approved replies (`POST /v1/personal/draft/social`), calendar free-busy & booking (`POST /v1/personal/calendar/free-busy`, `/book`), and email cleanup/removal (`POST /v1/personal/email/cleanup` with `action: 'trash' | 'spam' | 'archive'` and optional RFC 8058 `unsubscribe: true`). Always confirm with the owner before trashing/unsubscribing or sending externally.",
+    );
   } else if (mode === "guide") {
     sections.push(
       [

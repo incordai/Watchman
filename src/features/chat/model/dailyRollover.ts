@@ -66,6 +66,15 @@ export function dailyChatTitle(dateKey: string): string {
   return `${monthName} ${day}, ${year} — Daily Assistant`;
 }
 
+/** True when `chat` is a dated Daily Assistant history thread (eligible to host assistant notifications). */
+export function isDailyAssistantChat(
+  chat: Pick<ChatThread, "dailyDate" | "title"> | null | undefined,
+): boolean {
+  if (!chat) return false;
+  if (chat.dailyDate && DATE_KEY_RE.test(chat.dailyDate.trim())) return true;
+  return /\s—\sDaily Assistant$/i.test(chat.title.trim());
+}
+
 /** Derives the `"YYYY-MM-DD"` local date key associated with a chat thread (or today when absent). */
 export function chatDateKey(
   chat: Pick<ChatThread, "dailyDate" | "createdAt" | "updatedAt"> | null | undefined,

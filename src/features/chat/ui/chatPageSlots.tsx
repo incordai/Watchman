@@ -148,9 +148,6 @@ export function ChatTranscriptArea({
         </div>
       ) : !aboveTranscript ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-4">
-          {inlineCards ? (
-            <div className="mx-auto w-full max-w-4xl">{inlineCards}</div>
-          ) : null}
           <div className="grid flex-1 place-items-center px-2 py-6">
             <div className="max-w-md text-center">
               <h1 className="text-[20px] font-semibold text-content">{heading}</h1>

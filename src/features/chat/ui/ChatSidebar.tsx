@@ -9,6 +9,20 @@ import { groupByDay } from "../model/chatDays";
 
 export type SidebarChat = { id: string; title: string; updatedAt: number; inMemoryOnly?: boolean };
 
+function formatHistoryTimestamp(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return "";
+  const d = new Date(ms);
+  const now = new Date();
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  if (sameDay) {
+    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  }
+  return d.toLocaleDateString([], { month: "short", day: "numeric" });
+}
+
 // A row's Rename and Delete show on hover; a phone has no hover, so there they
 // always show, finger-sized (the owner, 2026-10-28: the phone had no remove).
 export const ROW_ACTION =
@@ -129,10 +143,24 @@ export function ChatSidebar({
                             type="button"
                             aria-current={selected ? "page" : undefined}
                             onClick={() => onOpenChat(chat.id)}
-                            title={chat.inMemoryOnly ? `${chat.title} — kept in memory` : chat.title}
-                            className="min-w-0 flex-1 truncate px-2 text-left text-[12.5px]"
+                            title={
+                              chat.updatedAt > 0
+                                ? `${chat.title} — ${new Date(chat.updatedAt).toLocaleString()}${chat.inMemoryOnly ? " (kept in memory)" : ""}`
+                                : chat.inMemoryOnly
+                                  ? `${chat.title} — kept in memory`
+                                  : chat.title
+                            }
+                            className="flex min-w-0 flex-1 items-center gap-1.5 px-2 text-left text-[12.5px]"
                           >
-                            {chat.title || "New chat"}
+                            <span className="min-w-0 flex-1 truncate">{chat.title || "New chat"}</span>
+                            {chat.updatedAt > 0 ? (
+                              <span
+                                data-chat-history-time={chat.id}
+                                className="shrink-0 text-[10px] text-content/40 tabular-nums group-hover/row:hidden"
+                              >
+                                {formatHistoryTimestamp(chat.updatedAt)}
+                              </span>
+                            ) : null}
                           </button>
                           {!chat.inMemoryOnly ? (
                             <button

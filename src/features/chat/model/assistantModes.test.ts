@@ -130,6 +130,8 @@ describe("buildAssistantSystemContext", () => {
     expect(out).toContain("Carlos");
     expect(out).toContain("BTC");
     expect(out).toContain("delve");
+    expect(out).toContain("Confirmed Friday coffee in 1-line Spanish");
+    expect(out).toContain("/v1/personal/email/cleanup");
     expect(out).toContain("Behavioral AI DNA guidance:");
   });
 

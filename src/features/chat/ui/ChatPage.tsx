@@ -70,8 +70,8 @@ import {
 import { AssistantModeBar, usePersonalAssistant } from "./AssistantModeBar";
 import { AssistantActivityCards } from "./AssistantActivityCards";
 import { detectOutboundDraftCommand } from "../model/assistantModes";
-import { draftSocialAction } from "../model/inagentClient";
-import { chatDateKey, dailyChatTitle, ensureTodayAssistantChat, localDateKey } from "../model/dailyRollover";
+import { draftSocialAction, fetchDailyFeed } from "../model/inagentClient";
+import { chatDateKey, dailyChatTitle, ensureTodayAssistantChat, isDailyAssistantChat, localDateKey } from "../model/dailyRollover";
 
 /*
  * Chat answers come from a model provider's CLI run one-shot and isolated —
@@ -501,6 +501,97 @@ function useChatPageController(params: {
     return () => window.clearInterval(timer);
   }, [personalAssistantEnabled, state.activeWorkspaceId, homeWorkspaceId, runDailyRollover, bumpFeedRefresh]);
 
+  // Keep today's Daily Assistant History chat updated with the exact recorded date & time
+  // whenever notifications arrive, and open it if no chat is currently open in Personal.
+  const recordNotificationInHistory = useCallback(
+    (latestMs: number, autoOpenIfEmpty: boolean) => {
+      if (!personalAssistantEnabled) return;
+      const current = store.load();
+      const personalWsId = current.workspaces[0]?.id;
+      if (!personalWsId) return;
+      const now = new Date(latestMs > 0 ? latestMs : Date.now());
+      const todayKey = localDateKey(now);
+      const todayTitle = dailyChatTitle(todayKey);
+      const personalChats = current.chats.filter((c) => c.workspaceId === personalWsId);
+      const existing = personalChats.find((c) => c.dailyDate === todayKey || c.title === todayTitle);
+      let targetChatId: string;
+      if (existing) {
+        targetChatId = existing.id;
+        if (latestMs > existing.updatedAt || !existing.dailyDate) {
+          access.reportStorage(
+            access.commit((s) =>
+              updateChat(s, existing.id, (c) => ({
+                ...c,
+                dailyDate: c.dailyDate ?? todayKey,
+                updatedAt: Math.max(c.updatedAt, latestMs > 0 ? latestMs : Date.now()),
+              })),
+            ),
+          );
+        }
+      } else {
+        const ts = latestMs > 0 ? latestMs : Date.now();
+        const [next, created] = startChat(
+          { ...current, activeWorkspaceId: personalWsId },
+          todayTitle,
+          ts,
+          pageScope.idPrefix,
+          todayKey,
+        );
+        const restored = { ...next, activeWorkspaceId: current.activeWorkspaceId };
+        access.reportStorage(access.save(restored));
+        targetChatId = created.id;
+      }
+      if (autoOpenIfEmpty && current.activeWorkspaceId === personalWsId) {
+        setActiveChatId((prev) => prev ?? targetChatId);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `store` and `pageScope.idPrefix` are stable
+    [personalAssistantEnabled, store, pageScope.idPrefix],
+  );
+
+  const lastSeenNotificationMsRef = useRef<number>(0);
+
+  // Live background poll so newly arriving assistant notifications immediately record date & time
+  // in the History tab and open the Daily Assistant History chat instead of an empty window.
+  useEffect(() => {
+    if (!personalAssistantEnabled) return;
+    let cancelled = false;
+    const pollTodayNotifications = async () => {
+      const todayKey = localDateKey();
+      const res = await fetchDailyFeed(todayKey);
+      if (cancelled || !res.ok) return;
+      const count = res.data.cards.length + res.data.earned_autonomy.length;
+      if (count === 0) return;
+      let latestMs = 0;
+      for (const c of res.data.cards) {
+        if (c.timestamp) {
+          const parsed = Date.parse(c.timestamp);
+          if (!Number.isNaN(parsed) && parsed > latestMs) latestMs = parsed;
+        }
+        if (c.created_at_unix && c.created_at_unix > 0) {
+          const ms = c.created_at_unix * 1000;
+          if (ms > latestMs) latestMs = ms;
+        }
+      }
+      const effectiveMs = latestMs > 0 ? latestMs : Date.now();
+      const isNewArrival = effectiveMs > lastSeenNotificationMsRef.current;
+      if (isNewArrival) {
+        lastSeenNotificationMsRef.current = effectiveMs;
+      }
+      recordNotificationInHistory(effectiveMs, isNewArrival);
+    };
+    void pollTodayNotifications();
+    const timer = window.setInterval(() => {
+      void pollTodayNotifications();
+    }, 30_000);
+    window.addEventListener("focus", pollTodayNotifications);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", pollTodayNotifications);
+    };
+  }, [personalAssistantEnabled, feedRefreshToken, recordNotificationInHistory]);
+
   const openChat = async (id: string) => {
     if (!busy) await openStoredOrMemoryChat({ id, state, homeWorkspaceId, memoryChats, scope, access, setActiveChatId });
   };
@@ -567,8 +658,8 @@ function useChatPageController(params: {
   });
 
   return {
-    state, scope, access, personalAssistantEnabled, assistant, carryOverDate, selectedChatDate,
-    feedRefreshToken, bumpFeedRefresh, tabCtl, browsing: browserBar?.active != null, sidebarChats, activeChatId, setActiveChatId,
+    state, scope, access, personalAssistantEnabled, homeWorkspaceId, assistant, carryOverDate, selectedChatDate,
+    feedRefreshToken, bumpFeedRefresh, recordNotificationInHistory, tabCtl, browsing: browserBar?.active != null, sidebarChats, activeChatId, setActiveChatId,
     activeChat, blocks, busy, harness, model, pickModel, researchOn, setResearchOn, researchProgress,
     showAiView, setShowAiView,
     wb, profileStatus: profile.status, profileDismissed, setProfileDismissed, draftResetToken, quoteRequest,
@@ -995,11 +1086,15 @@ function ChatMainSection(props: {
         aboveTranscript={props.aboveTranscript}
         afterTranscript={props.afterTranscript}
         inlineCards={
-          ctl.personalAssistantEnabled ? (
+          ctl.personalAssistantEnabled &&
+          Boolean(ctl.activeChat) &&
+          ctl.activeChat?.workspaceId === ctl.homeWorkspaceId &&
+          isDailyAssistantChat(ctl.activeChat) ? (
             <AssistantActivityCards
               date={ctl.selectedChatDate}
               refreshToken={ctl.feedRefreshToken}
               onAskToDraft={(prompt) => ctl.addToChat(prompt, "plain")}
+              onActivityLoaded={(latestMs) => ctl.recordNotificationInHistory(latestMs, false)}
             />
           ) : undefined
         }

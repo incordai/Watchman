@@ -9,6 +9,7 @@ import {
   chatDateKey,
   dailyChatTitle,
   ensureTodayAssistantChat,
+  isDailyAssistantChat,
   localDateKey,
   previousDateKey,
 } from "./dailyRollover";
@@ -133,5 +134,13 @@ describe("dailyRollover", () => {
       ),
     ).toBe("2026-11-29");
     expect(chatDateKey(null, fallback)).toBe("2026-12-01");
+  });
+
+  it("identifies Daily Assistant history chats so notifications never attach to blank or unrelated chats", () => {
+    expect(isDailyAssistantChat(null)).toBe(false);
+    expect(isDailyAssistantChat(undefined)).toBe(false);
+    expect(isDailyAssistantChat(makeChat({ title: "Random coding chat", dailyDate: undefined }))).toBe(false);
+    expect(isDailyAssistantChat(makeChat({ title: "Custom title", dailyDate: "2026-12-03" }))).toBe(true);
+    expect(isDailyAssistantChat(makeChat({ title: "Dec 3, 2026 — Daily Assistant", dailyDate: undefined }))).toBe(true);
   });
 });

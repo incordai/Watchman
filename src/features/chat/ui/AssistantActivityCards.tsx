@@ -41,6 +41,8 @@ export interface AssistantActivityCardsProps {
   refreshToken?: number;
   /** Populates the Chat composer with a 1-tap draft prompt from Watch/Trend/Calendar cards. */
   onAskToDraft?: (prompt: string) => void;
+  /** Called when cards finish loading so the parent History chat records the exact latest date & time. */
+  onActivityLoaded?: (latestTimestampMs: number, count: number) => void;
   /** Optional clock override for deterministic unit tests (epoch seconds). */
   nowUnix?: () => number;
 }
@@ -431,6 +433,7 @@ export function AssistantActivityCards({
   date,
   refreshToken = 0,
   onAskToDraft,
+  onActivityLoaded,
   nowUnix = defaultNowUnix,
 }: AssistantActivityCardsProps) {
   const [cards, setCards] = useState<ActivityCard[]>([]);
@@ -446,8 +449,23 @@ export function AssistantActivityCards({
       if (signal?.aborted || !res.ok) return;
       setCards(res.data.cards);
       setEarnedAutonomy(res.data.earned_autonomy);
+      const count = res.data.cards.length + res.data.earned_autonomy.length;
+      if (count > 0 && onActivityLoaded) {
+        let latestMs = 0;
+        for (const c of res.data.cards) {
+          if (c.timestamp) {
+            const parsed = Date.parse(c.timestamp);
+            if (!Number.isNaN(parsed) && parsed > latestMs) latestMs = parsed;
+          }
+          if (c.created_at_unix && c.created_at_unix > 0) {
+            const ms = c.created_at_unix * 1000;
+            if (ms > latestMs) latestMs = ms;
+          }
+        }
+        onActivityLoaded(latestMs > 0 ? latestMs : nowUnix() * 1000, count);
+      }
     },
-    [date],
+    [date, onActivityLoaded, nowUnix],
   );
 
   useEffect(() => {
