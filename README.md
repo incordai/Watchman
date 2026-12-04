@@ -23,12 +23,12 @@
 
 <p align="center"><strong>Different agents. One memory. Your rules.</strong></p>
 <p align="center">
-  <a href="https://incord.ai">Website</a> · <a href="#quick-start">Quick start</a> · <a href="#how-watchman-works">Architecture</a> · <a href="#supported-agents">Supported agents</a> · <a href="#license">License</a>
+  <a href="https://incord.ai">Website</a> · <a href="#quick-start">Quick start</a> · <a href="#how-watchman-works">Architecture</a> · <a href="#autonomous-personal-assistant">Personal Assistant</a> · <a href="#supported-agents">Supported agents</a> · <a href="docs/ROADMAP.md">Roadmap</a> · <a href="#license">License</a>
 </p>
 <p align="center">
   <img alt="Windows, macOS, Linux" src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-444444" />
   <img alt="Local-first" src="https://img.shields.io/badge/Architecture-Local--first-E78F72" />
-  <img alt="Source available" src="https://img.shields.io/badge/License-Source--available-E78F72" />
+  <img alt="Apache 2.0" src="https://img.shields.io/badge/License-Apache--2.0-E78F72" />
   <img alt="Early preview" src="https://img.shields.io/badge/Status-Early%20preview-888888" />
 </p>
 
@@ -85,7 +85,7 @@ The diagram illustrates the engineering workflow; it is not a strict runtime cal
 
 ## Inmem — engineering memory, not just chat history
 
-[Inmem](https://github.com/incordai/Inmem) is Watchman's underlying memory engine. It captures sessions and code edits automatically and organizes knowledge by project and topic, combining semantic retrieval with structured relationships.
+Inmem is Incord AI's underlying local-first memory and AI engine (licensed separately from Watchman). It captures sessions and code edits automatically and organizes knowledge by project and topic, combining semantic retrieval with structured relationships.
 
 A topic can connect a function or engineering concept to its code, previous discussions, decisions, rules, mistakes, lessons and outstanding work. An agent can retrieve the relevant context instead of rereading an entire repository or replaying every conversation.
 
@@ -119,11 +119,25 @@ flowchart LR
 
 Watchman monitors the prompt cache, supports background context compaction and creates handoffs through Inmem. When you switch models or agents, the next session starts with relevant project facts, topics and open items rather than an empty conversation. The code index supports 11 languages.
 
-## Plan before you code
+## Plan before you code — Engine Orchestrator
 
-The orchestrator prepares the engineering foundation before implementation: research, requirements, architecture, code tree, design direction, documentation and a roadmap. Work can then be delegated to specialized agents with the relevant project context.
+The engine-driven orchestrator prepares the engineering foundation before implementation: research, requirements, architecture, code tree, design direction, documentation and a roadmap. Work is allocated on the Task Board and delegated to specialized sub-agents in isolated Git worktrees with the exact project context.
 
-Build a team across providers instead of requiring every role to use the same model. Choose a capable planner, coding workers, an independent reviewer and lightweight background models according to the task, availability and your budget.
+- **Cross-provider teams & price-aware routing:** Combine a strong planner, parallel coding workers, an independent reviewer and lightweight background models across Claude Code, Codex, Antigravity, Cursor, OpenCode, Hermes, Incord Code, and direct APIs (OpenAI, Anthropic, Z.ai, OpenRouter, Moonshot, xAI, Fal, Ollama, and Local Mini) with automatic fallback and a multi-key pool.
+- **Worktree isolation & global auto-cleanup:** Every parallel worker runs in its own isolated Git worktree (`mc/orch-*`). Completed changes integrate cleanly via checkpoint patches; failed, cancelled, or stale subagent worktrees and temporary branches are automatically cleaned up globally across every project so worktrees never pile up.
+- **Quality & verification gates:** Every worker receives acceptance rules, baseline commit scoping (judging only changed code), secret scanning, independent code auditing, and Insi test verification before a task closes.
+
+## Autonomous Personal Assistant
+
+Beyond coding sessions, Watchman includes a local-first **Autonomous Personal Assistant** right inside its single-stream conversational Chat window:
+
+- **Single-stream conversational experience:** Greetings, research updates, inbox digests, and replies flow in one clean conversation stream — no rigid split partitions or cramped boxes on small screens.
+- **Four daily dotted-art briefings:** Fixed `Morning`, `Afternoon`, `Evening`, and `Night` greetings rendered with Watchman's animated dot-matrix art and rotating daily developer/motivational sparks, summarizing overnight emails, WhatsApp messages, drafts awaiting approval, calendar updates, and research highlights.
+- **Auto-evolving Research Radar:** Automatically builds a personalized watchlist from your User DNA interests, developer focus, websites, and chat community signals (`r/...`), fetching fresh live headlines via Google News RSS, Hacker News, Reddit, and live website SEO checks on a configurable heartbeat (default every 4 hours).
+- **Email, Calendar & WhatsApp watchers with Owner Approval Gate:** Monitors Gmail, Google Calendar, and WhatsApp in the background, filters out promotional/bank notification spam, and prepares reply drafts that always wait for your explicit approval before anything is sent.
+- **Privacy Shield (zero-knowledge local PII vault):** Masks your name, location, email, phone, contacts, payment cards, and custom vault secrets into opaque `{{...}}` tokens before cloud LLM requests — and detokenizes streaming replies synchronously on-device before rendering in Chat or sending to TTS so cloud models never see your private details and you always see/hear real names.
+- **Approval-gated Web3 payments:** Supports preparing unsigned EVM transactions (BNB, ETH, Polygon, Base) pushed via WalletConnect to your mobile wallet so you always approve and sign on your own phone.
+- **User DNA, Permanent AI Soul & 5-Dataset Conversational RAG (powered by Inmem):** Combines your scoped User DNA, a locked Permanent AI Soul with calm-decaying emotional posture, and a bundled 9,113-card hybrid RAG knowledge base (`redb` + Tantivy BM25 + pre-embedded 256-dim Matryoshka vectors + cross-dataset topic links across Life Coach, Medical Psychology, JokeGPT, ESConv, and VentSet) so responses are guided situationally in milliseconds without giant static prompts.
 
 ## Governance, auditing and Insi
 
@@ -154,7 +168,7 @@ Watchman runs installed, authenticated coding agents, including:
 | Pi | omp | fx |
 | Incord Code | Hermes | |
 
-For API-based workflows, configure your own supported endpoints and credentials, including providers such as OpenRouter, Anthropic and Z.ai. Model availability, authentication and usage limits depend on the selected integration and provider. Agent roles can use different providers and models within the same team.
+For API-based workflows, configure your own supported endpoints and credentials, including OpenAI, Anthropic, OpenRouter, Z.ai, Moonshot, xAI, Fal, and local Ollama. Model availability, authentication and usage limits depend on the selected integration and provider. Agent roles can use different providers and models within the same team.
 
 ## Quick start
 
@@ -186,7 +200,7 @@ Talk to your agents hands-free.
 - **Speak, it types.** Your words go into the composer as you speak, transcribed on your computer. Turn on **Send after a pause** (off by default; 1, 2, 3 or 5 seconds) to send on its own, or say "send". It never sends while you are still talking, while your words are still being transcribed, or while the voice is speaking; anything you say meanwhile is kept and sent after.
 - **Voice commands**, each with several phrasings: stop or start listening, quiet, sleep and wake, end voice mode, goodbye, chat mode (to the `/btw` side thread) and work mode. Approve and deny take exact phrases only. Other commands also match close pronunciations, for accents; **Teach your voice** records three takes of a command so it learns how you say it.
 - **Clean input.** A voice detector cuts at your pauses, the character's own voice is never picked up again, and noise and filler words are dropped.
-- **Read aloud.** Replies, notifications and approval cards, in the engine's voice or your system's. Dictation in 12 languages.
+- **Read aloud.** Full-sentence streaming replies, notifications and approval cards in the engine's Kokoro voice (or system voice fallback) without mid-sentence comma breaks, with natural pronunciation for numbers and financial shorthand (e.g., `$1.5 billion`, `$2.3M`, `1.5`), and on-device privacy detokenization before synthesis. Dictation in 12 languages via fast local STT with idle-gated background jobs so voice is never starved.
 - **A character that works with you.** Rin, a 3D character, greets you ("Hi", or "Welcome back"), then acts out what the agent is doing: thinking at a desk while it reads, typing at a laptop while it edits, a laptop on her lap while tests run, a phone while it browses, waiting on the floor while it queues, a cheer when tests pass, a nod when you approve. Four sizes, extra large by default. Add your own `.vrm` characters and `.vrma` animations, or download more characters from the gallery; each download is checked against the gallery's list before use.
 
 Pets (Ravi, and more from the pet gallery) keep you company in the terminal and the floating bar.
@@ -207,7 +221,7 @@ Watchman bundles Inmem and runs it on `127.0.0.1:9180`. On first start it instal
 - **One heavy job at a time.** Builds and test runs from every agent wait in one queue, so they never fight over the machine.
 - **Code understanding.** A code index for 11 languages that agents query instead of reading whole folders.
 
-See the [Inmem repository](https://github.com/incordai/Inmem) for the engine itself.
+Inmem is Incord AI's core memory, RAG, orchestration, and local model engine, licensed separately under Incord AI's Business Source License 1.1 / commercial terms. Watchman, `incode`, and `insi` are published separately.
 
 ## Local AI models
 
@@ -259,7 +273,7 @@ When an agent is done, finish its worktree from its card:
 
 Both keep the branch and the conversations, and are off while an agent there is still working. Git needs your name and email (`git config --global user.name` and `user.email`) before Merge can commit.
 
-Finished worktrees also clean themselves up: Watchman removes an agent's worktree once its work is in the branch your main checkout has out (merged, squashed or cherry-picked), nothing is uncommitted, and no conversation that isn't archived still uses it. Worktrees another agent tool left in the project's `.claude/worktrees/` folder go the same way once Git has not touched them for two hours, since Watchman cannot see that tool's agents. Before removing a worktree, Watchman unlinks any junction or symlink in it that Git does not track, so a shared `node_modules` it points at is never emptied. Branches are always kept. It checks your recent projects shortly after launch, every ten minutes, and when the window regains focus. Turn this off with **Settings → Worktrees → Remove finished worktrees**.
+Finished and stale worktrees also clean themselves up automatically across every project: Watchman removes finished agent worktrees once merged/clean, removes failed or cancelled orchestrator subagent worktrees (`mc/orch-*`) immediately on failure or stop, and globally sweeps any abandoned `mc/orch-*` worktrees that are no longer owned by an active run or busy session. Worktrees another agent tool left in `.claude/worktrees/` are swept after two hours idle. Before removing a worktree, Watchman unlinks any untracked junction or symlink so shared `node_modules` are never emptied. Turn automatic sweeps off with **Settings → Worktrees → Remove finished worktrees**.
 
 ### Agent access to Watchman
 
@@ -394,6 +408,6 @@ Watchman and Inmem also use many open-source libraries, each under its own licen
 
 ## License
 
-Watchman is source-available under the [Apache License 2.0 with the Commons Clause](LICENSE), © 2026 Incord AI. You may use, change and share it, including inside your company; you may not sell it, or a product or service whose value comes mainly from it, without a commercial licence from Incord. Because of that condition it is not called open source. The parts that come from MonoCode keep their original MIT notice, in [LICENSE](LICENSE).
+Watchman is free and open source under the [Apache License 2.0](LICENSE), © 2026 Incord AI — free for personal, corporate, and commercial use with no Commons Clause restriction. The parts that come from MonoCode keep their original MIT notice in [LICENSE](LICENSE).
 
-The memory engine Watchman runs, Inmem, is licensed separately under the Business Source License 1.1. Provider names and logos are trademarks of their owners - see [NOTICE](NOTICE).
+The core engine that powers Watchman's memory, hybrid RAG, voice, and orchestration backend — **Inmem** (`incord-memory-service`) — is **not** covered by Watchman's Apache-2.0 license and is licensed separately by Incord AI under Business Source License 1.1 / commercial terms. Public Incord open/source-available tools include **Watchman**, **incode** (Apache-2.0), and **Insi**. Provider names and logos are trademarks of their owners — see [NOTICE](NOTICE).
