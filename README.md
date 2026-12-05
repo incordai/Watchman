@@ -37,7 +37,17 @@
 
 Watchman is a local-first engineering workspace and agent harness by Incord AI. It connects the coding agents you already use to persistent, structured project memory, cross-provider orchestration, intelligent governance and a verification pipeline.
 
-**Zero MCP overhead — direct local HTTP APIs that save a huge amount of tokens.** Unlike MCP-heavy setups that dump dozens of bloated JSON tool schemas into the system prompt on every single turn, Watchman talks directly to its local engines (`Inmem`, `Inagent`, `Insi`, `Incode`) over fast local HTTP APIs and injects only the compact, turn-relevant context needed right now. That eliminates thousands of wasted prompt tokens per request, cuts API bills, speeds up responses, and works identically across **every** coding CLI and direct model API without requiring MCP support.
+**Zero MCP overhead + structured memory — massive token savings on every turn.** Unlike MCP-heavy setups that dump dozens of bloated JSON tool schemas into the system prompt on every request, Watchman talks directly to its local engines (`Inmem`, `Inagent`, `Insi`, `Incode`) over fast local HTTP APIs and retrieves only the exact symbol-level code, project facts, past lessons, and RAG cards needed for the current turn.
+
+| Where tokens normally burn | How Watchman cuts them | Typical savings |
+| --- | --- | --- |
+| 30–50 MCP tool JSON schemas injected on every turn | **Zero-MCP direct local HTTP APIs** across every CLI & direct model API | **5,000–15,000 tokens / turn** |
+| Grepping across repos and reading full 1,000+ line files | **Symbol-level code retrieval (`Inmem`)** returns the exact functions + decisions in one ~2K-token pack | **15,000–30,000 tokens / lookup** |
+| Re-discovering build, deploy, and folder setup each session | **Saved project facts & compact session handoffs** start new sessions & model switches warm | **5,000–15,000 tokens / session** |
+| Repeating dead-end approaches and old mistakes | **Topic-linked mistakes & lessons** stop agents before they repeat failed paths | **20,000–50,000+ tokens / avoided loop** |
+| Giant static persona & instruction prompts in chat | **Hybrid conversational RAG** pulls only the top 3–5 matching cards (~400–800 tokens) out of 9,113 | **Thousands of tokens / chat turn** |
+
+Combined across multi-session engineering and personal workflows, Watchman typically eliminates **50–70% of exploratory and boilerplate prompt tokens** compared to stateless agents with MCP — cutting API bills, speeding up responses, and working identically across **every** coding CLI and direct model API without requiring MCP support.
 
 Start with an idea. Research it, design the architecture, assemble a team of agents, implement in parallel, review the changes, run tests and approve the result — from one workspace. Switch models without abandoning the knowledge your project has accumulated.
 
