@@ -478,4 +478,23 @@ describe("autoClassifyAssistantMode and classifyAssistantTurn", () => {
     expect(offline.mode).toBe("assistant");
     expect(offline.source).toBe("local_fallback");
   });
+
+  it("preserves Permanent AI Soul and local 5-dataset AI KB guidance even in plain mode", () => {
+    expect(buildAssistantSystemContext("plain")).toBe("");
+
+    const ctx = buildAssistantSystemContext(
+      "plain",
+      DEFAULT_ASSISTANT_SETTINGS,
+      null,
+      [],
+      [],
+      null,
+      [],
+      "Permanent Soul: Warm, witty companion.",
+      "Conversational RAG Guidance:\n1. [life_coach] Stay practical.",
+    );
+    expect(ctx).toContain("Permanent Soul: Warm, witty companion.");
+    expect(ctx).toContain("Local Incord AI Knowledge Base (Inmem · 9,113 hybrid-RAG cards");
+    expect(ctx).toContain("1. [life_coach] Stay practical.");
+  });
 });

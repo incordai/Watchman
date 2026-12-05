@@ -683,7 +683,7 @@ function useChatPageController(params: {
       // from the 5-dataset KB on every chat turn (whether Personal Assistant mode is on or off).
       let kbRagBlock = "";
       let soulOverride = "";
-      if (raw.trim().length >= 4) {
+      if (raw.trim().length >= 2) {
         try {
           const ragController = new AbortController();
           const ragTimer = window.setTimeout(() => ragController.abort(), 1800);
@@ -709,7 +709,10 @@ function useChatPageController(params: {
         }
       }
       if (!personalAssistantEnabled) {
-        const kbExtra = [soulOverride.trim(), kbRagBlock.trim()].filter(Boolean).join("\n\n") || undefined;
+        const kbWithHeader = kbRagBlock.trim()
+          ? `Local Incord AI Knowledge Base (Inmem · 9,113 hybrid-RAG cards across Life Coach, Medical Psychology, JokeGPT, ESConv, and VentSet — queried locally per turn with zero MCP):\n${kbRagBlock.trim()}`
+          : "";
+        const kbExtra = [soulOverride.trim(), kbWithHeader].filter(Boolean).join("\n\n") || undefined;
         const plainScope = kbExtra ? withExtraSystemContext(scope, kbExtra) : scope;
         startChatTurn({
           raw, attached, busy, harness, model, modelSettings: state.modelSettings, activeChat, scope: plainScope,

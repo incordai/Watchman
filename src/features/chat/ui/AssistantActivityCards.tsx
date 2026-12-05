@@ -160,7 +160,7 @@ export function parseStructuredCard(card: ActivityCard): StructuredCardView {
     }
   }
 
-  const cleanBody = keptLines.join("\n").replace(/^\n+/, "").trim();
+  let cleanBody = keptLines.join("\n").replace(/^\n+/, "").trim();
 
   // Extract Calendar free slots cleanly from summary so they get their own dedicated strip.
   let calendarSlots: string | null = null;
@@ -174,8 +174,35 @@ export function parseStructuredCard(card: ActivityCard): StructuredCardView {
       summaryLine = summaryLine.slice(0, slotMatch.index).trim().replace(/[—-]\s*$/, "").trim() || null;
     }
   }
-  if (summaryLine && cleanBody && cleanBody.toLowerCase().startsWith(summaryLine.toLowerCase().slice(0, 40))) {
+  const briefingSlot = parseBriefingSlot(card.connector, card.title);
+  if (briefingSlot) {
+    // GreetingDotArt already renders "Good Morning / Afternoon / Evening / Night" + the daily spark/tip.
+    // Strip redundant slot prefix from the card subject and drop any duplicate tip/summary line from the body
+    // so the morning message never repeats the same greeting or tip 2-3 times in one card.
+    const slotPrefixRe = /^good\s+(?:morning|afternoon|evening|night)\s*(?:[·—–\-:]\s*)?/i;
+    const trimmedSubject = subject.replace(slotPrefixRe, "").trim();
+    if (trimmedSubject) subject = trimmedSubject;
+
+    const rawSummary = card.summary?.trim() ?? "";
+    if (rawSummary && cleanBody) {
+      const normSummary = rawSummary.replace(/^[^\p{L}\p{N}]+/u, "").trim().toLowerCase();
+      const keptLines = cleanBody.split("\n").filter((line) => {
+        const normLine = line.replace(/^[^\p{L}\p{N}]+/u, "").trim().toLowerCase();
+        if (!normLine) return true;
+        if (normSummary && (normLine === normSummary || normLine.includes(normSummary))) return false;
+        return true;
+      });
+      cleanBody = keptLines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+    }
     summaryLine = null;
+  }
+
+  if (summaryLine && cleanBody) {
+    const normSummary = summaryLine.replace(/^[^\p{L}\p{N}]+/u, "").trim().toLowerCase();
+    const probe = normSummary.slice(0, 40);
+    if (probe && cleanBody.toLowerCase().includes(probe)) {
+      summaryLine = null;
+    }
   }
 
   // Extract image URLs & media placeholders from body/url
@@ -888,13 +915,27 @@ export function useAssistantActivityTimeline({
 
   // Sort chronologically oldest -> newest so Email/WhatsApp/Draft cards flow identically to chat messages:
   // older notifications scroll UP, newer notifications and replies appear at the BOTTOM.
-  const visibleCards = useMemo(
-    () =>
-      cards
-        .filter((c) => !dismissedIds.includes(c.id))
-        .sort((a, b) => activityCardTimestampMs(a) - activityCardTimestampMs(b)),
-    [cards, dismissedIds],
-  );
+  // Also deduplicate briefing:<slot> cards per day+connector (keeping the latest) so a service
+  // restart or duplicate trigger never renders two morning/afternoon/evening/night cards.
+  const visibleCards = useMemo(() => {
+    const sorted = cards
+      .filter((c) => !dismissedIds.includes(c.id))
+      .sort((a, b) => activityCardTimestampMs(a) - activityCardTimestampMs(b));
+    const latestBriefingBySlot = new Map<string, string>();
+    for (const c of sorted) {
+      const slot = parseBriefingSlot(c.connector, c.title);
+      if (slot) {
+        const dayKey = (c.timestamp ?? "").slice(0, 10) || "today";
+        latestBriefingBySlot.set(`${dayKey}:${slot}`, c.id);
+      }
+    }
+    return sorted.filter((c) => {
+      const slot = parseBriefingSlot(c.connector, c.title);
+      if (!slot) return true;
+      const dayKey = (c.timestamp ?? "").slice(0, 10) || "today";
+      return latestBriefingBySlot.get(`${dayKey}:${slot}`) === c.id;
+    });
+  }, [cards, dismissedIds]);
 
   const hasActiveCountdown = useMemo(
     () =>

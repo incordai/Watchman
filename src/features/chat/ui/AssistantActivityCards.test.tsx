@@ -274,4 +274,45 @@ describe("AssistantActivityCards", () => {
     expect(view.imageUrls).toEqual(["https://example.com/agenda.png"]);
     expect(view.mediaBadges).toEqual([{ kind: "image", label: "Image attachment" }]);
   });
+
+  it("deduplicates repeated tip/greeting text and duplicate morning briefing cards", async () => {
+    const morningCard = {
+      id: "morning-brief-2",
+      kind: "watch" as const,
+      connector: "briefing:morning",
+      status: "open",
+      title: "Good Morning · While you were sleeping (Love)",
+      summary: "Tip of the day: Coffee turns caffeine into code; today let's ship the cleanest version yet.",
+      body: "Good morning Ravi — Love here with what happened while you were sleeping:\n• Overnight inbox: 0 important email(s).\n✨ Tip of the day: Coffee turns caffeine into code; today let's ship the cleanest version yet.",
+      timestamp: "2026-12-05T13:30:00Z",
+      created_at_unix: 1_796_477_793,
+    };
+
+    const parsed = parseStructuredCard(morningCard);
+    expect(parsed.subject).toBe("While you were sleeping (Love)");
+    expect(parsed.summaryLine).toBeNull();
+    expect(parsed.cleanBody).not.toContain("Tip of the day:");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        json({
+          date: "2026-12-05",
+          cards: [
+            { ...morningCard, id: "morning-brief-1", created_at_unix: 1_796_477_100 },
+            morningCard,
+          ],
+          earned_autonomy: [],
+        }),
+      ),
+    );
+
+    act(() => root.render(createElement(AssistantActivityCards, { date: "2026-12-05" })));
+    await settle();
+
+    expect(host.querySelectorAll('[data-activity-card^="morning-brief-"]')).toHaveLength(1);
+    expect(host.querySelector('[data-activity-card="morning-brief-2"]')).not.toBeNull();
+    const tipMatches = (host.textContent ?? "").match(/Coffee turns caffeine into code/g) ?? [];
+    expect(tipMatches).toHaveLength(1);
+  });
 });

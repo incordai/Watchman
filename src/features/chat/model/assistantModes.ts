@@ -1121,6 +1121,9 @@ function appendSharedOwnerDna(
  * Compiles mode-specific Personal Assistant system instructions injected via `withExtraSystemContext`.
  * Returns `""` in `"plain"` mode so existing direct chats have zero extra assistant overhead.
  */
+const AI_KB_CONTEXT_HEADER =
+  "Local Incord AI Knowledge Base (Inmem · 9,113 hybrid-RAG cards across Life Coach, Medical Psychology, JokeGPT, ESConv, and VentSet — queried locally per turn with zero MCP):";
+
 export function buildAssistantSystemContext(
   mode: ChatAssistantMode,
   settings?: AssistantSettings | null,
@@ -1134,7 +1137,14 @@ export function buildAssistantSystemContext(
   researchTemplate?: ResearchTemplateState | null,
   codingProjects: readonly CodingProjectContext[] = [],
 ): string {
-  if (mode === "plain") return "";
+  if (mode === "plain") {
+    // Even on plain/direct turns, never discard the Permanent AI Soul or matched
+    // local 5-dataset Conversational KB guidance retrieved by ChatPage.
+    const plainParts: string[] = [];
+    if (soulAnchorBlock?.trim()) plainParts.push(soulAnchorBlock.trim());
+    if (kbRagBlock?.trim()) plainParts.push(`${AI_KB_CONTEXT_HEADER}\n${kbRagBlock.trim()}`);
+    return plainParts.join("\n\n");
+  }
 
   const cfg = settings ?? DEFAULT_ASSISTANT_SETTINGS;
   const sections: string[] = [];
@@ -1292,7 +1302,7 @@ export function buildAssistantSystemContext(
     sections.push(exemplarSection);
   }
   if (kbRagBlock?.trim()) {
-    sections.push(kbRagBlock.trim());
+    sections.push(`${AI_KB_CONTEXT_HEADER}\n${kbRagBlock.trim()}`);
   }
 
   return sections.join("\n\n");
