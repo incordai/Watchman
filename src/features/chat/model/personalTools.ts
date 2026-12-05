@@ -30,12 +30,15 @@ import {
 } from "../../dna/model/relationshipCatalog";
 import {
   draftSocialAction,
+  fetchResearchTemplate,
   fetchSystemCalendarEvents,
   inagentHttp,
   triggerWatchCollect,
   type ActivityCard,
+  type ResearchTemplateState,
   type SystemCalendarEvent,
 } from "./inagentClient";
+import { rankRelationshipsForContext, sanitizeResearchText } from "./assistantModes";
 import { appLog } from "../../../shared/appLog";
 
 export interface PersonalToolNeeds {
@@ -77,7 +80,7 @@ const WHATSAPP_RE =
   /\b(?:whats\s*app|wapp|recent\s+(?:messages?|chats?|texts?)|check\s+(?:my\s+)?(?:messages?|chats?|dms?)|any\s+new\s+(?:messages?|texts?))\b/i;
 
 const FEED_RE =
-  /\b(?:notifications?|alerts?|pending\s+(?:drafts?|approvals?)|activity\s+feed|personal\s+feed|any\s+updates?\s+(?:from|in)\s+(?:my\s+)?(?:inbox|mail|whatsapp|calendar))\b/i;
+  /\b(?:notifications?|alerts?|pending\s+(?:drafts?|approvals?)|activity\s+feed|personal\s+feed|what(?:'s| is)\s+new(?:\s+updates?)?|new\s+updates?|latest\s+updates?|any\s+updates?|daily\s+brief(?:ing)?|morning\s+brief(?:ing)?|evening\s+(?:brief(?:ing)?|recap)|catch\s+me\s+up|research\s+radar)\b/i;
 
 const RESEARCH_RE =
   /\b(?:deep\s+)?(?:rese?arch|reserch|investigate|latest\s+(?:news|updates?|developments?)\s+(?:on|about)|what(?:'s| is)\s+(?:new|happening|trending)\s+(?:with|in|on)|look\s+up\s+.+\s+on\s+(?:reddit|x|twitter|hn|hacker\s*news|github|youtube))\b/i;
@@ -391,6 +394,7 @@ export interface PersonalContextDeps {
   fetchRelationships?: (signal?: AbortSignal) => Promise<TrackedRelationshipItem[]>;
   fetchWatchAlerts?: (signal?: AbortSignal) => Promise<WatchAlertItem[]>;
   fetchResearch?: (query: string, signal?: AbortSignal) => Promise<ResearchRowItem[]>;
+  fetchResearchTemplate?: (signal?: AbortSignal) => Promise<ResearchTemplateState | null>;
 }
 
 /**
@@ -409,6 +413,7 @@ export async function fetchPersonalContextBlock(
 
   const needFeed = needs.email || needs.whatsapp || needs.feed || needs.calendar;
   const needRel = needs.relationships || needs.mediaSharing;
+  const needResearchTemplate = needs.feed || needs.research || needs.interests;
   const needDna = needs.email || needs.whatsapp || needs.calendar || needs.interests || needRel;
   const useCombinedDna = needDna && !deps.fetchEpisodic && !deps.fetchInterests && !deps.fetchRelationships;
   const combinedDnaPromise = useCombinedDna ? fetchDnaPersonalSlice(signal) : Promise.resolve(null);
@@ -422,6 +427,7 @@ export async function fetchPersonalContextBlock(
     customRelationships,
     watchAlerts,
     researchRows,
+    researchTemplate,
   ] = await Promise.all([
     needs.calendar
       ? (deps.fetchCalendar ?? fetchSystemCalendarEvents)(14).catch(() => [] as SystemCalendarEvent[])
@@ -454,6 +460,12 @@ export async function fetchPersonalContextBlock(
     needs.research
       ? (deps.fetchResearch ?? fetchQuickResearch)(message, signal).catch(() => [] as ResearchRowItem[])
       : Promise.resolve([] as ResearchRowItem[]),
+    needResearchTemplate
+      ? (deps.fetchResearchTemplate
+          ? deps.fetchResearchTemplate(signal)
+          : fetchResearchTemplate(signal).then((r) => (r.ok ? r.data : null))
+        ).catch(() => null)
+      : Promise.resolve(null),
   ]);
 
   const episodic = combinedDna ? combinedDna.episodic : customEpisodic;
@@ -545,12 +557,25 @@ export async function fetchPersonalContextBlock(
     if (feedCards.length > 0) {
       const lines = feedCards.slice(0, 12).map((c) => {
         const when = formatWhen(c.timestamp ?? c.created_at_unix);
-        return `- [${c.connector}/${c.kind}${when ? ` · ${when}` : ""}] ${c.title}`;
+        const isRich =
+          c.kind === "trend" || c.connector === "research" || c.connector.startsWith("briefing");
+        const preview = sanitizeResearchText(c.body || "").slice(0, isRich ? 1400 : 280);
+        return `- [${c.connector}/${c.kind}${when ? ` · ${when}` : ""}] ${sanitizeResearchText(c.title)}${preview ? `\n  ${preview.replace(/\n/g, "\n  ")}` : ""}`;
       });
       sections.push(`Recent Personal Assistant Feed:\n${lines.join("\n")}`);
     } else {
       sections.push("Recent Personal Assistant Feed: 0 pending items right now.");
     }
+  }
+
+  const templateFindings = (researchTemplate?.items ?? []).filter((item) => item.last_finding?.trim());
+  if (templateFindings.length > 0) {
+    const tLines = templateFindings.slice(0, 12).map((item) => {
+      return `- ${item.topic}: ${sanitizeResearchText(item.last_finding!)}`;
+    });
+    sections.push(
+      `Live Research Radar summaries for the owner's tracked interests (summarize conversationally like a human assistant — NEVER read raw headlines or point scores aloud):\n${tLines.join("\n")}`,
+    );
   }
 
   if (needs.interests) {
@@ -592,8 +617,9 @@ export async function fetchPersonalContextBlock(
   }
 
   if (needRel) {
-    if (relationships.length > 0) {
-      const relLines = relationships.slice(0, 20).map((r) => {
+    const rankedRels = rankRelationshipsForContext(relationships);
+    if (rankedRels.length > 0) {
+      const relLines = rankedRels.slice(0, 20).map((r) => {
         const chans = Object.keys(r.channels ?? {}).filter(Boolean);
         const chanText = chans.length ? ` · channels: ${chans.join(", ")}` : "";
         const media = readMediaSharingPolicy(r.tone_notes);

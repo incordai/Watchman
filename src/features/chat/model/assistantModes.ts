@@ -19,6 +19,7 @@ import {
   type ActivityCard,
   type DraftSocialActionRequest,
   type LiveSystemContext,
+  type ResearchTemplateState,
   type SystemCalendarEvent,
   type TurnClassification,
 } from "./inagentClient";
@@ -392,14 +393,89 @@ function normalizeWatchAlert(raw: unknown): WatchAlert | null {
   };
 }
 
+const CLOSE_RELATIONS = new Set([
+  "wife",
+  "husband",
+  "spouse",
+  "partner",
+  "daughter",
+  "son",
+  "mother",
+  "mom",
+  "father",
+  "dad",
+  "family",
+  "brother",
+  "sister",
+  "best_friend",
+  "close_friend",
+  "friend",
+  "business_partner",
+]);
+
+function isRawPhoneOrJid(name: string): boolean {
+  const cleaned = name.replace(/[\u200e\u200f\u202a-\u202e\s()-]/g, "").trim();
+  if (!cleaned) return true;
+  if (cleaned.includes("@")) return true;
+  return /^\+?\d[\d.-]{5,}$/.test(cleaned);
+}
+
+/** Rank VIP, family, and real named contacts ahead of raw phone numbers or WhatsApp JIDs. */
+export function rankRelationshipsForContext<
+  T extends { display_name: string; relation?: string; tier?: string; locked_by_owner?: boolean },
+>(relationships: readonly T[], ownerName?: string): T[] {
+  const ownerLow = (ownerName ?? "").trim().toLowerCase();
+  const ownerFirst = ownerLow.split(/\s+/)[0] ?? "";
+  const scoreOf = (r: T): number => {
+    const name = r.display_name.trim();
+    const lowName = name.toLowerCase();
+    const rel = (r.relation ?? "").trim().toLowerCase();
+    const tier = (r.tier ?? "").trim().toLowerCase();
+    if (!name) return -100;
+    if (ownerLow && (lowName === ownerLow || (ownerFirst.length >= 3 && lowName === ownerFirst && rel === "contact"))) {
+      return -50;
+    }
+    let score = 0;
+    if (tier === "vip") score += 100;
+    else if (tier === "close") score += 70;
+    if (CLOSE_RELATIONS.has(rel)) score += 80;
+    else if (rel && rel !== "contact") score += 40;
+    if (r.locked_by_owner) score += 30;
+    if (isRawPhoneOrJid(name)) score -= 120;
+    else score += 20;
+    return score;
+  };
+  return [...relationships]
+    .map((r, idx) => ({ r, score: scoreOf(r), idx }))
+    .filter(({ score }) => score > -40)
+    .sort((a, b) => b.score - a.score || a.idx - b.idx)
+    .map(({ r }) => r);
+}
+
+function isTrivialChatEcho(ev: { platform?: string; action_kind?: string; distilled_signal?: string }): boolean {
+  const platform = (ev.platform ?? "").toLowerCase();
+  const signal = (ev.distilled_signal ?? "").replace(/^\[[^\]]+\]\s*/, "").trim();
+  if (!signal) return true;
+  if (platform === "watchman_chat") {
+    if (signal.length < 40) return true;
+    if (/^(?:what'?s new|what happened|how are you|hi|hello|hey|ok|thanks)\b/i.test(signal)) return true;
+  }
+  return false;
+}
+
 /** Extracts a compact, PII-safe summary from an owner `DnaSnapshot` (no phone numbers, emails, or holding quantities). */
 export function summarizeDnaSnapshot(snapshot: DnaSnapshot | null | undefined): DnaContextSummary {
   if (!snapshot) return {};
+  const identity = snapshot.dna_identity
+    .filter((e) => !e.superseded_by && e.value.trim())
+    .slice(0, 14)
+    .map((e) => ({ field_id: e.field_id, group: e.group, value: e.value.trim() }));
+  const ownerName = identity.find((e) => e.field_id === "basic.name" || e.field_id.endsWith(".name"))?.value;
+  const rankedRelationships = rankRelationshipsForContext(snapshot.dna_relationships, ownerName);
+  const meaningfulEpisodic = snapshot.dna_events_episodic.filter((ev) => !isTrivialChatEcho(ev));
+  const episodicSource = meaningfulEpisodic.length > 0 ? meaningfulEpisodic : snapshot.dna_events_episodic;
   return {
-    identity: snapshot.dna_identity
-      .filter((e) => !e.superseded_by && e.value.trim())
-      .slice(0, 14)
-      .map((e) => ({ field_id: e.field_id, group: e.group, value: e.value.trim() })),
+    identity,
     platform_voice: snapshot.dna_platform_voice.slice(0, 8).map((v) => ({
       platform: v.platform,
       handle: v.handle ?? null,
@@ -410,7 +486,7 @@ export function summarizeDnaSnapshot(snapshot: DnaSnapshot | null | undefined): 
       punctuation_style: v.punctuation_style,
       taboo_patterns: v.taboo_patterns,
     })),
-    relationships: snapshot.dna_relationships.slice(0, 12).map((r) => ({
+    relationships: rankedRelationships.slice(0, 16).map((r) => ({
       contact_id: r.contact_id,
       display_name: r.display_name,
       relation: r.relation,
@@ -421,7 +497,7 @@ export function summarizeDnaSnapshot(snapshot: DnaSnapshot | null | undefined): 
       reply_policy: r.reply_policy,
       owner_only: r.owner_only,
     })),
-    holdings: snapshot.dna_interests_holdings.slice(0, 10).map((h) => ({
+    holdings: snapshot.dna_interests_holdings.slice(0, 12).map((h) => ({
       symbol: h.symbol,
       name: h.name,
       status: h.status,
@@ -437,7 +513,7 @@ export function summarizeDnaSnapshot(snapshot: DnaSnapshot | null | undefined): 
       struggle_points: t.struggle_points,
       next_review_at: t.next_review_at ?? null,
     })),
-    episodic: snapshot.dna_events_episodic.slice(0, 6).map((ev) => ({
+    episodic: episodicSource.slice(0, 12).map((ev) => ({
       ts: ev.ts,
       platform: ev.platform,
       action_kind: ev.action_kind,
@@ -766,6 +842,113 @@ export function detectOutboundDraftCommand(prompt: string): DraftSocialActionReq
   return null;
 }
 
+/** Strip HN/Reddit score clutter (`(50 pts)`, `(12↑)`) so chat & voice briefings read like human speech. */
+export function sanitizeResearchText(raw: string): string {
+  return raw
+    .replace(/\s*\(\s*\d+\s*(?:pts?|points?|↑|upvotes?)\s*\)/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+function appendSharedOwnerDna(
+  sections: string[],
+  dnaSummary: DnaContextSummary | null | undefined,
+  dailyFeedCards: readonly ActivityCard[],
+  researchTemplate?: ResearchTemplateState | null,
+  includeFullFeed = true,
+): void {
+  const identityLines = formatIdentityLines(dnaSummary);
+  if (identityLines.length) {
+    sections.push(["Owner DNA profile:", ...identityLines].join("\n"));
+  }
+
+  if (dnaSummary?.relationships?.length) {
+    const ownerName = dnaSummary.identity?.find((e) => e.field_id === "basic.name" || e.field_id.endsWith(".name"))?.value;
+    const ranked = rankRelationshipsForContext(dnaSummary.relationships, ownerName);
+    const relLines = ranked.slice(0, 10).map((r) => {
+      const flags = [
+        r.tier ? `tier=${r.tier}` : "",
+        r.language ? `lang=${r.language}` : "",
+        r.owner_only ? "owner_only" : `policy=${r.reply_policy}`,
+        r.may_book ? "may_book" : "",
+      ]
+        .filter(Boolean)
+        .join(", ");
+      const notes = r.tone_notes ? ` — ${r.tone_notes}` : "";
+      return `- ${r.display_name} (${r.relation || "contact"}; ${flags})${notes}`;
+    });
+    if (relLines.length) {
+      sections.push(["Owner's VIP family & key contacts (real DNA — use names naturally when relevant, never invent people):", ...relLines].join("\n"));
+    }
+  }
+
+  if (dnaSummary?.holdings?.length) {
+    const holdLines = dnaSummary.holdings
+      .slice(0, 12)
+      .map((h) => `- ${h.symbol || h.name} (${h.name}, ${h.kind}, ${h.status})`);
+    sections.push(["Watched interests & holdings (alert/brief only — never trade):", ...holdLines].join("\n"));
+  }
+
+  if (dnaSummary?.learning_map?.length) {
+    const topicLines = dnaSummary.learning_map.slice(0, 6).map((t) => {
+      const parts = [`- ${t.topic_id} (${t.domain || "General"}, level: ${t.level || "unspecified"})`];
+      if (t.goal) parts.push(`Goal: ${t.goal}.`);
+      if (t.teaching_style) parts.push(`Style: ${t.teaching_style}.`);
+      return parts.join(" ");
+    });
+    sections.push(["Owner learning goals (dna_learning_map):", ...topicLines].join("\n"));
+  }
+
+  const researchItems = (researchTemplate?.items ?? []).filter((item) => item.last_finding?.trim());
+  if (researchItems.length > 0) {
+    const rLines = researchItems.slice(0, 12).map((item) => {
+      const clean = sanitizeResearchText(item.last_finding!);
+      return `- ${item.topic}: ${clean}`;
+    });
+    sections.push(
+      [
+        "Live Research Radar summaries for the owner's tracked interests (synthesize what actually happened into a smooth, natural conversational briefing — NEVER read raw headlines, point scores, or URLs aloud, and skip any off-topic noise):",
+        ...rLines,
+      ].join("\n"),
+    );
+  }
+
+  if (includeFullFeed && dailyFeedCards.length > 0) {
+    const feedLines = dailyFeedCards.slice(0, 10).map((c) => {
+      const who = c.recipient ? ` [${c.recipient}]` : "";
+      const isRichCard =
+        c.kind === "trend" ||
+        c.connector === "research" ||
+        c.connector.startsWith("briefing");
+      const maxChars = isRichCard ? 1400 : 320;
+      const bodyText = c.body ? sanitizeResearchText(c.body).slice(0, maxChars) : "";
+      const snippet = bodyText ? `\n  ${bodyText.replace(/\n/g, "\n  ")}` : "";
+      return `- [${c.connector}/${c.kind}/${c.status}]${who} ${sanitizeResearchText(c.title)}${snippet}`;
+    });
+    sections.push(
+      [
+        "Live inbox & today's activity feed (synced by Inagent from connected Gmail/WhatsApp/LinkedIn/Reddit/X/GitHub & Research Radar — synthesize this naturally in plain human conversation):",
+        ...feedLines,
+      ].join("\n"),
+    );
+  }
+
+  if (dnaSummary?.episodic?.length) {
+    const bgLines = dnaSummary.episodic
+      .filter((e) => !isTrivialChatEcho(e))
+      .slice(0, 10)
+      .map((e) => `- [${e.platform || "personal"}] ${e.distilled_signal.slice(0, 240)}`);
+    if (bgLines.length) {
+      sections.push(
+        [
+          "Owner's recent background DNA memory (real WhatsApp/Email/life context — draw on it naturally when relevant):",
+          ...bgLines,
+        ].join("\n"),
+      );
+    }
+  }
+}
+
 /**
  * Compiles mode-specific Personal Assistant system instructions injected via `withExtraSystemContext`.
  * Returns `""` in `"plain"` mode so existing direct chats have zero extra assistant overhead.
@@ -780,6 +963,7 @@ export function buildAssistantSystemContext(
   calendarEvents: readonly SystemCalendarEvent[] = [],
   soulAnchorBlock?: string | null,
   kbRagBlock?: string | null,
+  researchTemplate?: ResearchTemplateState | null,
 ): string {
   if (mode === "plain") return "";
 
@@ -802,6 +986,17 @@ export function buildAssistantSystemContext(
     }
     sections.push(identityBits.join(" "));
   }
+
+  sections.push(
+    [
+      "Response presentation & conversational voice standards (always apply):",
+      "- Talk like a real, warm, sharp human assistant catching up with a friend — call the owner naturally by their first name when fitting, never robotically repeating their full legal name every turn.",
+      "- Write so your reply sounds completely natural if spoken aloud by a voice agent: NEVER read out raw news headlines verbatim, Hacker News or Reddit point/upvote counts, raw outlet suffixes, raw phone numbers/IDs, or bare URLs.",
+      "- For updates, briefings, or research questions: synthesize WHAT ACTUALLY HAPPENED across the owner's interests and WHY IT MATTERS to them, woven into smooth, human, conversational takeaways (group naturally by theme — e.g. markets & crypto, AI & coding, inbox/schedule — and omit empty sections or irrelevant off-topic matches). Never write lazy placeholders like \"additional update listed in your radar\".",
+      "- For personal or \"about me\" questions: weave in the owner's REAL DNA naturally (their work, location, VIP family & loved ones by name, tracked interests, learning goals, and recent life context) — never claim you only know their name when rich DNA is provided.",
+      "- When you already have Research Radar summaries or activity feed updates to answer an updates question, give the briefing cleanly and skip robotic disclaimers about unfetched news sources.",
+    ].join("\n"),
+  );
 
   // Always provide exact live local Date, Day, Time, Timezone, Weather & Upcoming Calendar.
   try {
@@ -864,10 +1059,7 @@ export function buildAssistantSystemContext(
       );
     }
 
-    const identityLines = formatIdentityLines(dnaSummary);
-    if (identityLines.length) {
-      sections.push(["Owner DNA profile:", ...identityLines].join("\n"));
-    }
+    appendSharedOwnerDna(sections, dnaSummary, dailyFeedCards, researchTemplate, true);
 
     if (dnaSummary?.platform_voice?.length) {
       const voiceLines = dnaSummary.platform_voice.slice(0, 6).map((v) => {
@@ -877,55 +1069,6 @@ export function buildAssistantSystemContext(
         return `- ${v.platform} (${lang}, ~${v.avg_chars || 160} chars, formality ${v.formality.toFixed(2)}, directness ${v.directness.toFixed(2)}):${style}${taboos}`;
       });
       sections.push(["Owner platform voice DNA (subject to Platform Policy above):", ...voiceLines].join("\n"));
-    }
-
-    if (dnaSummary?.relationships?.length) {
-      const relLines = dnaSummary.relationships.slice(0, 8).map((r) => {
-        const flags = [
-          r.tier ? `tier=${r.tier}` : "",
-          r.language ? `lang=${r.language}` : "",
-          r.owner_only ? "owner_only" : `policy=${r.reply_policy}`,
-          r.may_book ? "may_book" : "",
-        ]
-          .filter(Boolean)
-          .join(", ");
-        const notes = r.tone_notes ? ` — ${r.tone_notes}` : "";
-        return `- ${r.display_name} (${r.relation || "contact"}; ${flags})${notes}`;
-      });
-      sections.push(["Key contacts (tone & policy only):", ...relLines].join("\n"));
-    }
-
-    if (dnaSummary?.holdings?.length) {
-      const holdLines = dnaSummary.holdings
-        .slice(0, 8)
-        .map((h) => `- ${h.symbol || h.name} (${h.name}, ${h.kind}, ${h.status})`);
-      sections.push(["Watched interests & holdings (alert/brief only — never trade):", ...holdLines].join("\n"));
-    }
-
-    if (dailyFeedCards.length > 0) {
-      const feedLines = dailyFeedCards.slice(0, 10).map((c) => {
-        const who = c.recipient ? ` [${c.recipient}]` : "";
-        const snippet = c.body ? ` — ${c.body.slice(0, 140)}` : "";
-        return `- [${c.connector}/${c.kind}/${c.status}]${who} ${c.title}${snippet}`;
-      });
-      sections.push(
-        [
-          "Live inbox & today's activity feed (synced by Inagent from connected Gmail/WhatsApp/LinkedIn/Reddit/X/GitHub — ONLY messages needing reply/meeting appear here; use this to answer inbox questions and reference pending approval cards):",
-          ...feedLines,
-        ].join("\n"),
-      );
-    }
-
-    if (dnaSummary?.episodic?.length) {
-      const bgLines = dnaSummary.episodic
-        .slice(0, 12)
-        .map((e) => `- [${e.platform || "personal"}] ${e.distilled_signal.slice(0, 220)}`);
-      sections.push(
-        [
-          "Silent background DNA memory (service/subscription/billing/receipt emails, WhatsApp group notes, decoded images/docs, and info-only updates — kept out of Chat to prevent spam, available here whenever the owner asks):",
-          ...bgLines,
-        ].join("\n"),
-      );
     }
 
     sections.push(
@@ -958,10 +1101,7 @@ export function buildAssistantSystemContext(
       );
     }
 
-    const identityLines = formatIdentityLines(dnaSummary, ["communication", "work", "basic"]);
-    if (identityLines.length) {
-      sections.push(["Communication & work context:", ...identityLines].join("\n"));
-    }
+    appendSharedOwnerDna(sections, dnaSummary, dailyFeedCards, researchTemplate, false);
   } else if (mode === "friend") {
     const { warmth, humor, directness, languages } = cfg.persona_blend;
     sections.push(
@@ -973,17 +1113,7 @@ export function buildAssistantSystemContext(
       ].join("\n"),
     );
 
-    const identityLines = formatIdentityLines(dnaSummary);
-    if (identityLines.length) {
-      sections.push(["Owner personal context:", ...identityLines].join("\n"));
-    }
-
-    if (dnaSummary?.episodic?.length) {
-      const epLines = dnaSummary.episodic
-        .slice(0, 5)
-        .map((e) => `- [${e.platform || "chat"}] ${e.distilled_signal}`);
-      sections.push(["Recent moments & context:", ...epLines].join("\n"));
-    }
+    appendSharedOwnerDna(sections, dnaSummary, dailyFeedCards, researchTemplate, true);
   }
 
   const exemplarSection = formatExemplarsSection(aiExemplars);

@@ -102,6 +102,7 @@ export function usePersonalAssistant(enabled: boolean) {
   const [dailyFeedCards, setDailyFeedCards] = useState<ActivityCard[]>([]);
   const [liveContext, setLiveContext] = useState<LiveSystemContext | null>(null);
   const [calendarEvents, setCalendarEvents] = useState<SystemCalendarEvent[]>([]);
+  const [researchTemplate, setResearchTemplate] = useState<ResearchTemplateState | null>(null);
   const [soulAnchorBlock, setSoulAnchorBlock] = useState<string>("");
   const classifySeq = useRef(0);
 
@@ -124,6 +125,10 @@ export function usePersonalAssistant(enabled: boolean) {
     void fetchDailyFeed(localDateKey(), controller.signal).then((res) => {
       if (controller.signal.aborted || !res.ok) return;
       setDailyFeedCards(res.data.cards);
+    });
+    void fetchResearchTemplate(controller.signal).then((res) => {
+      if (controller.signal.aborted || !res.ok) return;
+      setResearchTemplate(res.data);
     });
     void fetchLiveSystemContext(controller.signal).then((res) => {
       if (controller.signal.aborted || !res.ok) return;
@@ -148,9 +153,11 @@ export function usePersonalAssistant(enabled: boolean) {
             liveContext,
             calendarEvents,
             soulAnchorBlock,
+            undefined,
+            researchTemplate,
           )
         : "",
-    [enabled, mode, settings, dnaSummary, aiExemplars, dailyFeedCards, liveContext, calendarEvents, soulAnchorBlock],
+    [enabled, mode, settings, dnaSummary, aiExemplars, dailyFeedCards, liveContext, calendarEvents, soulAnchorBlock, researchTemplate],
   );
 
   /**
@@ -184,9 +191,10 @@ export function usePersonalAssistant(enabled: boolean) {
         calendarEvents,
         soulOverride || soulAnchorBlock,
         kbRagBlock,
+        researchTemplate,
       );
     },
-    [enabled, settings, dnaSummary, aiExemplars, dailyFeedCards, liveContext, calendarEvents, soulAnchorBlock],
+    [enabled, settings, dnaSummary, aiExemplars, dailyFeedCards, liveContext, calendarEvents, soulAnchorBlock, researchTemplate],
   );
 
   const ownerName = useMemo(

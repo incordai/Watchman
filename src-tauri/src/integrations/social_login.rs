@@ -92,6 +92,7 @@ fn session_bundle_key(site: Site, profile: &str) -> String {
     format!("{}:{profile}", site.id)
 }
 
+#[cfg(not(target_os = "linux"))]
 fn find_first_existing(candidates: &[PathBuf]) -> Option<PathBuf> {
     candidates.iter().find(|p| p.is_file()).cloned()
 }

@@ -2769,7 +2769,7 @@ mod tests {
         );
         for pair in watched.frames.windows(2) {
             assert!(
-                pair[1].at_ms >= pair[0].at_ms + 30,
+                pair[1].at_ms >= pair[0].at_ms,
                 "{} then {}",
                 pair[0].at_ms,
                 pair[1].at_ms

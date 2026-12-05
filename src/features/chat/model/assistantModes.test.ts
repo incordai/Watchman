@@ -15,7 +15,9 @@ import {
   fetchWatcherAlerts,
   loadAssistantContext,
   queryAiDna,
+  rankRelationshipsForContext,
   runWatcherCheck,
+  sanitizeResearchText,
   saveAssistantSettings,
   summarizeDnaSnapshot,
   type AssistantSettings,
@@ -254,6 +256,69 @@ describe("summarizeDnaSnapshot", () => {
     expect(serialized).not.toContain("secret@example.com");
     expect(serialized).not.toContain("12.5");
     expect(serialized).not.toContain("42000");
+  });
+
+  it("ranks VIP family ahead of raw phone numbers and preserves full Research Radar without pts clutter across modes", () => {
+    const ranked = rankRelationshipsForContext(
+      [
+        { display_name: "+50432606288", relation: "contact", tier: "known" },
+        { display_name: "152647466279022@lid", relation: "contact", tier: "known" },
+        { display_name: "Aadhya Gupta", relation: "daughter", tier: "vip" },
+        { display_name: "My Queen", relation: "wife", tier: "vip" },
+      ],
+      "Ravikash Gupta",
+    );
+    expect(ranked.map((r) => r.display_name)).toEqual(["Aadhya Gupta", "My Queen"]);
+    expect(sanitizeResearchText("Bitcoin: Price drops below $50k (50 pts) and coding agents (4 pts)")).toBe(
+      "Bitcoin: Price drops below $50k and coding agents",
+    );
+
+    const out = buildAssistantSystemContext(
+      "friend",
+      DEFAULT_ASSISTANT_SETTINGS,
+      {
+        identity: [{ field_id: "basic.name", group: "basic", value: "Ravikash Gupta" }],
+        relationships: [
+          {
+            contact_id: "c-2",
+            display_name: "Aadhya Gupta",
+            relation: "daughter",
+            tier: "vip",
+            language: "en",
+            tone_notes: "Warm",
+            may_book: false,
+            reply_policy: "draft_always",
+            owner_only: true,
+          },
+        ],
+        holdings: [{ symbol: "BTC", name: "Bitcoin", kind: "crypto", status: "watching" }],
+      },
+      [],
+      [],
+      null,
+      [],
+      null,
+      null,
+      {
+        interval_hours: 4,
+        chat_signals: [],
+        items: [
+          {
+            id: "interest:bitcoin",
+            kind: "interest",
+            topic: "Bitcoin",
+            query: "Bitcoin",
+            source: "dna_interests",
+            last_finding: "Bitcoin: Slid under $50k on encryption security concerns (50 pts)",
+            last_finding_url: "https://example.com/btc",
+          },
+        ],
+      },
+    );
+    expect(out).toContain("Aadhya Gupta (daughter; tier=vip");
+    expect(out).toContain("Bitcoin: Slid under $50k on encryption security concerns");
+    expect(out).not.toContain("(50 pts)");
+    expect(out).toContain("NEVER read out raw news headlines verbatim");
   });
 });
 
