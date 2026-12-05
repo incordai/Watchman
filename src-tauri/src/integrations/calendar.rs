@@ -638,16 +638,18 @@ pub(crate) async fn calendar_list_events(
 
     #[cfg(target_os = "macos")]
     {
+        // Never touch Apple Calendar's SQLite container or run osascript before the user
+        // explicitly grants Calendar in Watchman's unified Permissions setup — opening
+        // `Calendar.sqlitedb` directly on macOS triggers a surprise system permission popup!
+        if !crate::permissions::is_granted(&app, crate::permissions::Kind::Calendar) {
+            return Ok(Vec::new());
+        }
         // Fast read-only Apple Calendar SQLite lookup first (5ms vs JXA 15s timeout on many calendars).
         let win_clone = window.clone();
         if let Ok(Some(events)) =
             tauri::async_runtime::spawn_blocking(move || list_events_via_sqlite(&win_clone)).await
         {
             return Ok(events);
-        }
-        // Fallback to JXA only if Calendar permission is granted.
-        if !crate::permissions::is_granted(&app, crate::permissions::Kind::Calendar) {
-            return Ok(Vec::new());
         }
         let env_vars = build_list_env(&window);
         tauri::async_runtime::spawn_blocking(move || {
@@ -667,6 +669,7 @@ pub(crate) async fn calendar_list_events(
 
 #[tauri::command]
 pub(crate) async fn calendar_create_event(
+    app: tauri::AppHandle,
     title: String,
     start_iso: String,
     end_iso: String,
@@ -678,6 +681,12 @@ pub(crate) async fn calendar_create_event(
 
     #[cfg(target_os = "macos")]
     {
+        if !crate::permissions::is_granted(&app, crate::permissions::Kind::Calendar) {
+            return Err(
+                "Calendar access is off. Enable Calendar in Settings › Permissions to create Apple Calendar events."
+                    .to_string(),
+            );
+        }
         let env_vars = build_create_env(&params);
         tauri::async_runtime::spawn_blocking(move || {
             let stdout = run_jxa_with_timeout(JXA_CREATE_EVENT_SCRIPT, &env_vars, JXA_TIMEOUT)?;
@@ -689,7 +698,7 @@ pub(crate) async fn calendar_create_event(
 
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = params;
+        let _ = (&app, params);
         Err(
             "Apple Calendar is only available on macOS. Connect Google Calendar in Settings › Connectors to create calendar events on this system."
                 .to_string(),

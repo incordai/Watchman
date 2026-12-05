@@ -7,7 +7,9 @@ import { useSyncExternalStore } from "react";
 import { readFlag, writeFlag } from "./storageFlags";
 
 const SHOW_REMAINING_USAGE_KEY = "watchman.showRemainingUsage";
-const MASK_EMAILS_KEY = "watchman.maskEmails";
+// Fresh key so existing installs that previously saved "0" when masking defaulted off
+// start with privacy masking ON by default across the entire app.
+const MASK_EMAILS_KEY = "watchman.maskPrivate";
 
 export const SHOW_REMAINING_USAGE_DEFAULT = false;
 export const MASK_EMAILS_DEFAULT = true;

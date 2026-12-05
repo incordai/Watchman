@@ -10,10 +10,12 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UsageFooter } from "./UsageFooter";
 
-// The footer also always carries Report an issue (`features/feedback`); these
-// tests are about the terminal control, so they look past that one button.
-const TERMINAL_BUTTON = 'button:not([aria-label="Report an issue"])';
-const TERMINAL_BUTTONS = /<button(?![^>]*aria-label="Report an issue")/g;
+// The footer also always carries Report an issue (`features/feedback`) and the
+// global privacy Hide/Show toggle; these tests are about the terminal control.
+const TERMINAL_BUTTON =
+  'button:not([aria-label="Report an issue"]):not([data-privacy-mask-toggle])';
+const TERMINAL_BUTTONS =
+  /<button(?![^>]*aria-label="Report an issue")(?![^>]*data-privacy-mask-toggle)/g;
 
 let container: HTMLDivElement;
 let root: Root | null = null;
@@ -159,5 +161,25 @@ describe("UsageFooter terminal control", () => {
     act(() => button!.click());
     expect(onNewTerminal).toHaveBeenCalledTimes(1);
     expect(onToggleProjectTerminal).not.toHaveBeenCalled();
+  });
+
+  it("renders a footer Hide/Show privacy toggle masked by default and toggles on click", () => {
+    localStorage.clear();
+    root = createRoot(container);
+    act(() =>
+      root!.render(
+        createElement(UsageFooter, {
+          providers: [],
+        }),
+      ),
+    );
+    const toggle = container.querySelector<HTMLButtonElement>("[data-privacy-mask-toggle]");
+    expect(toggle).not.toBeNull();
+    expect(toggle?.textContent).toContain("Hide");
+    expect(toggle?.getAttribute("aria-pressed")).toBe("true");
+
+    act(() => toggle!.click());
+    expect(toggle?.textContent).toContain("Show");
+    expect(toggle?.getAttribute("aria-pressed")).toBe("false");
   });
 });

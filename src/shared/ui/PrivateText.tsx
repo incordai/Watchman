@@ -21,6 +21,8 @@ export interface PrivateTextProps {
   alwaysMask?: boolean;
   /** Optional external controlled reveal override (e.g. section-level View All / Hide All). */
   forceRevealed?: boolean;
+  /** Allow multi-line wrapping inside cards/boxes instead of single-line truncation. */
+  wrap?: boolean;
 }
 
 /**
@@ -36,6 +38,7 @@ export function PrivateText({
   mode = "blur",
   alwaysMask = false,
   forceRevealed = false,
+  wrap = false,
 }: PrivateTextProps) {
   const globalMask = useMaskEmails();
   const masked = alwaysMask || globalMask;
@@ -48,8 +51,11 @@ export function PrivateText({
   }
 
   if (!masked || forceRevealed) {
+    const unmaskedCls = wrap
+      ? "block max-w-full min-w-0 whitespace-pre-wrap break-words"
+      : "inline-block max-w-full min-w-0 align-bottom truncate";
     return (
-      <span className={`min-w-0 truncate ${className}`.trim()} title={value}>
+      <span className={`${unmaskedCls} ${className}`.trim()} title={value}>
         {value}
       </span>
     );
@@ -62,40 +68,47 @@ export function PrivateText({
       ? "•".repeat(Math.min(Math.max(value.length, 6), 14))
       : value;
 
+  const buttonLayout = wrap
+    ? "items-start gap-1.5 align-top"
+    : "items-center gap-1 align-middle";
+  const textLayout = wrap
+    ? isVisible
+      ? "min-w-0 flex-1 whitespace-pre-wrap break-words"
+      : mode === "dots"
+        ? "min-w-0 flex-1 break-all select-none tracking-widest"
+        : "min-w-0 flex-1 whitespace-pre-wrap break-words select-none blur-[5px]"
+    : isVisible
+      ? "min-w-0 truncate"
+      : mode === "dots"
+        ? "min-w-0 truncate select-none tracking-widest"
+        : "min-w-0 truncate select-none blur-[5px]";
+  const eyeClass = wrap ? "mt-0.5 size-3 shrink-0 text-content/45" : "size-3 shrink-0 text-content/45";
+
   return (
     <button
       type="button"
       aria-label={action}
       aria-pressed={isVisible}
       title={action}
-      className={`pointer-events-auto relative inline-flex max-w-full min-w-0 items-center gap-1 rounded-sm text-left align-middle focus-visible:outline-2 focus-visible:outline-accent ${className}`.trim()}
+      className={`pointer-events-auto relative inline-flex max-w-full min-w-0 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-accent ${buttonLayout} ${className}`.trim()}
       onClick={(event) => {
         event.stopPropagation();
         setRevealed((v) => !v);
       }}
     >
-      <span
-        aria-hidden={!isVisible}
-        className={
-          isVisible
-            ? "min-w-0 truncate"
-            : mode === "dots"
-              ? "min-w-0 truncate select-none tracking-widest"
-              : "min-w-0 truncate select-none blur-[5px]"
-        }
-      >
+      <span aria-hidden={!isVisible} className={textLayout}>
         {displayText}
       </span>
       {showEye ? (
         isVisible ? (
           <EyeOff
-            className="size-3 shrink-0 text-content/45"
+            className={eyeClass}
             strokeWidth={1.75}
             aria-hidden="true"
           />
         ) : (
           <Eye
-            className="size-3 shrink-0 text-content/45"
+            className={eyeClass}
             strokeWidth={1.75}
             aria-hidden="true"
           />

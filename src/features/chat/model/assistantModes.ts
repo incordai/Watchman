@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { ENGINE_API } from "../../../config/engineApi";
+import { readRelationshipAliases, stripStructuredRelationshipNotes } from "../../dna/model/dna";
 import {
   dnaRequest,
   fetchDnaSnapshot,
@@ -1005,6 +1006,8 @@ function appendSharedOwnerDna(
     const ownerName = dnaSummary.identity?.find((e) => e.field_id === "basic.name" || e.field_id.endsWith(".name"))?.value;
     const ranked = rankRelationshipsForContext(dnaSummary.relationships, ownerName);
     const relLines = ranked.slice(0, 10).map((r) => {
+      const aliases = readRelationshipAliases(r.tone_notes);
+      const aka = aliases.length ? ` [aka / nickname: ${aliases.join(", ")}]` : "";
       const flags = [
         r.tier ? `tier=${r.tier}` : "",
         r.language ? `lang=${r.language}` : "",
@@ -1013,8 +1016,9 @@ function appendSharedOwnerDna(
       ]
         .filter(Boolean)
         .join(", ");
-      const notes = r.tone_notes ? ` — ${r.tone_notes}` : "";
-      return `- ${r.display_name} (${r.relation || "contact"}; ${flags})${notes}`;
+      const plainNotes = stripStructuredRelationshipNotes(r.tone_notes);
+      const notes = plainNotes ? ` — ${plainNotes}` : "";
+      return `- ${r.display_name}${aka} (${r.relation || "contact"}; ${flags})${notes}`;
     });
     if (relLines.length) {
       sections.push(["Owner's VIP family & key contacts (real DNA — use names naturally when relevant, never invent people):", ...relLines].join("\n"));

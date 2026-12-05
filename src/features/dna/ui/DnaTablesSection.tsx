@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useState, type FormEvent, type ReactNode } from "react";
-import { ChevronDown, Lock, Plus, Search, Trash2 } from "../../../shared/ui/icons";
+import { Check, ChevronDown, Lock, Pencil, Plus, Search, Trash2, X } from "../../../shared/ui/icons";
 import { PrivateText } from "../../../shared/ui/PrivateText";
 import {
   deleteDnaEntry,
@@ -28,7 +28,13 @@ import {
   tierForRelation,
   type RelationshipCategoryId,
 } from "../model/relationshipCatalog";
-import { readMediaSharingPolicy, writeMediaSharingPolicy } from "../model/dna";
+import {
+  readMediaSharingPolicy,
+  readRelationshipAliases,
+  stripStructuredRelationshipNotes,
+  writeMediaSharingPolicy,
+  writeRelationshipAliases,
+} from "../model/dna";
 
 function slugId(prefix: string, raw: string): string {
   const cleaned = raw
@@ -89,12 +95,17 @@ export function DnaTablesSection({ snapshot, onRefresh, revealAll = false }: Dna
   }
 
   async function syncPeopleIdentity(nextRelationships: readonly DnaRelationship[]) {
+    const labelOf = (r: DnaRelationship) => {
+      const aliases = readRelationshipAliases(r.tone_notes);
+      const aka = aliases.length ? ` / aka ${aliases.join(", ")}` : "";
+      return `${r.display_name}${aka} (${formatRelationLabel(r.relation)})`;
+    };
     const family = nextRelationships
       .filter((r) => isAssignedRelation(r.relation) && relationCategory(r.relation) === "family")
-      .map((r) => `${r.display_name} (${formatRelationLabel(r.relation)})`);
+      .map(labelOf);
     const friends = nextRelationships
       .filter((r) => isAssignedRelation(r.relation) && relationCategory(r.relation) === "friends")
-      .map((r) => `${r.display_name} (${formatRelationLabel(r.relation)})`);
+      .map(labelOf);
     const now = new Date().toISOString();
     await Promise.all([
       family.length
@@ -153,6 +164,31 @@ export function DnaTablesSection({ snapshot, onRefresh, revealAll = false }: Dna
       return;
     }
     await onRefresh();
+  }
+
+  async function handleUpdateContactName(rel: DnaRelationship, nextName: string, nextAliasesRaw: string): Promise<boolean> {
+    const trimmedName = nextName.trim();
+    if (!trimmedName) return false;
+    setBusyKey(`rel:${rel.contact_id}`);
+    setError(null);
+    const nextNotes = writeRelationshipAliases(rel.tone_notes, nextAliasesRaw);
+    const res = await patchDnaEntry("dna_relationships", rel.contact_id, {
+      display_name: trimmedName,
+      tone_notes: nextNotes,
+      locked_by_owner: true,
+    });
+    if (!res.ok) {
+      setBusyKey(null);
+      setError(res.error);
+      return false;
+    }
+    const updated = snapshot.dna_relationships.map((r) =>
+      r.contact_id === rel.contact_id ? { ...r, display_name: trimmedName, tone_notes: nextNotes } : r,
+    );
+    await syncPeopleIdentity(updated).catch(() => undefined);
+    setBusyKey(null);
+    await onRefresh();
+    return true;
   }
 
   async function handleDelete(table: DnaTableName, id: string) {
@@ -403,6 +439,7 @@ export function DnaTablesSection({ snapshot, onRefresh, revealAll = false }: Dna
                 }
                 onChangeRelation={(nextRelation) => void handleUpdateRelation(rel, nextRelation)}
                 onChangeMediaSharing={(nextPolicy) => void handleUpdateMediaSharing(rel, nextPolicy)}
+                onSaveIdentity={(nextName, nextAliases) => handleUpdateContactName(rel, nextName, nextAliases)}
                 onToggleLock={() => handleToggleLock("dna_relationships", rel.contact_id, rel.locked_by_owner)}
                 onDelete={() => handleDelete("dna_relationships", rel.contact_id)}
               />
@@ -454,7 +491,7 @@ function CollapsibleTableCard({
   children: ReactNode;
 }) {
   return (
-    <section data-dna-table-card={id} className="min-w-0 rounded-xl border border-content/10">
+    <section data-dna-table-card={id} className="min-w-0 overflow-hidden rounded-xl border border-content/10">
       <button
         type="button"
         aria-expanded={open}
@@ -660,22 +697,22 @@ function HoldingRow({
   if (item.watch_rules?.breaking_news_alerts) rules.push("news alerts");
 
   return (
-    <li data-dna-holding-row={item.id} className="flex items-start justify-between gap-3 px-3 py-2.5">
-      <div className="min-w-0 flex-1">
+    <li data-dna-holding-row={item.id} className="flex min-w-0 overflow-hidden items-start justify-between gap-3 px-3 py-2.5">
+      <div className="min-w-0 flex-1 overflow-hidden">
         <div className="flex flex-wrap items-center gap-1.5">
           {item.symbol ? (
-            <span className="rounded bg-accent/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-accent">
+            <span className="max-w-full rounded bg-accent/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-accent">
               <PrivateText value={item.symbol} label="holding symbol" forceRevealed={revealAll} />
             </span>
           ) : null}
-          <span className="text-[12.5px] font-medium text-content">
-            <PrivateText value={item.name} label="holding name" showEye forceRevealed={revealAll} />
+          <span className="min-w-0 max-w-full text-[12.5px] font-medium text-content">
+            <PrivateText value={item.name} label="holding name" showEye forceRevealed={revealAll} wrap />
           </span>
           <span className="rounded bg-content/5 px-1.5 py-0.5 text-[10.5px] text-content/55">
             {item.kind || "asset"} · {item.status}
           </span>
         </div>
-        <div className="mt-0.5 text-[11.5px] text-content/55">
+        <div className="mt-0.5 break-words text-[11.5px] text-content/55">
           {rules.length ? `Watch: ${rules.join(" · ")}` : "No price alert thresholds set"}
           {item.source ? ` · ${item.source}` : ""}
         </div>
@@ -785,24 +822,24 @@ function LearningRow({
   onDelete: () => void;
 }) {
   return (
-    <li data-dna-learning-row={topic.topic_id} className="flex items-start justify-between gap-3 px-3 py-2.5">
-      <div className="min-w-0 flex-1">
+    <li data-dna-learning-row={topic.topic_id} className="flex min-w-0 overflow-hidden items-start justify-between gap-3 px-3 py-2.5">
+      <div className="min-w-0 flex-1 overflow-hidden">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[12.5px] font-medium text-content">
-            <PrivateText value={topic.domain || topic.topic_id} label="learning topic" showEye forceRevealed={revealAll} />
+          <span className="min-w-0 max-w-full text-[12.5px] font-medium text-content">
+            <PrivateText value={topic.domain || topic.topic_id} label="learning topic" showEye forceRevealed={revealAll} wrap />
           </span>
           {topic.level ? (
             <span className="rounded bg-content/5 px-1.5 py-0.5 text-[10.5px] text-content/55">{topic.level}</span>
           ) : null}
         </div>
         {topic.goal ? (
-          <div className="mt-0.5 text-[12px] text-content/75">
-            <PrivateText value={topic.goal} label="learning goal" forceRevealed={revealAll} />
+          <div className="mt-0.5 min-w-0 max-w-full break-words text-[12px] text-content/75">
+            <PrivateText value={topic.goal} label="learning goal" forceRevealed={revealAll} wrap />
           </div>
         ) : null}
         {topic.teaching_style ? (
-          <div className="mt-0.5 text-[11px] text-content/45">
-            Style: <PrivateText value={topic.teaching_style} label="teaching style" forceRevealed={revealAll} />
+          <div className="mt-0.5 min-w-0 max-w-full break-words text-[11px] text-content/45">
+            Style: <PrivateText value={topic.teaching_style} label="teaching style" forceRevealed={revealAll} wrap />
           </div>
         ) : null}
       </div>
@@ -831,13 +868,13 @@ function VoiceRow({
   onDelete: () => void;
 }) {
   return (
-    <li data-dna-voice-row={voice.platform} className="flex items-start justify-between gap-3 px-3 py-2.5">
-      <div className="min-w-0 flex-1">
+    <li data-dna-voice-row={voice.platform} className="flex min-w-0 overflow-hidden items-start justify-between gap-3 px-3 py-2.5">
+      <div className="min-w-0 flex-1 overflow-hidden">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-[12.5px] font-semibold uppercase tracking-wide text-content">{voice.platform}</span>
           {voice.handle ? (
-            <span className="text-[12px] text-content/55">
-              <PrivateText value={voice.handle} label={`${voice.platform} handle`} showEye forceRevealed={revealAll} />
+            <span className="min-w-0 max-w-full text-[12px] text-content/55">
+              <PrivateText value={voice.handle} label={`${voice.platform} handle`} showEye forceRevealed={revealAll} wrap />
             </span>
           ) : null}
           {voice.languages.length ? (
@@ -850,7 +887,7 @@ function VoiceRow({
           </span>
         </div>
         {voice.punctuation_style ? (
-          <div className="mt-0.5 text-[12px] text-content/75">{voice.punctuation_style}</div>
+          <div className="mt-0.5 break-words text-[12px] text-content/75">{voice.punctuation_style}</div>
         ) : null}
         <div className="mt-0.5 text-[11px] text-content/45">
           Formality {Math.round(voice.formality * 100)}% · Directness {Math.round(voice.directness * 100)}% · Emoji{" "}
@@ -874,6 +911,7 @@ function RelationshipRow({
   busy,
   onChangeRelation,
   onChangeMediaSharing,
+  onSaveIdentity,
   onToggleLock,
   onDelete,
 }: {
@@ -882,25 +920,85 @@ function RelationshipRow({
   busy: boolean;
   onChangeRelation: (nextRelation: string) => void;
   onChangeMediaSharing: (nextPolicy: "allow" | "ask" | "deny") => void;
+  onSaveIdentity: (nextName: string, nextAliases: string) => Promise<boolean>;
   onToggleLock: () => void;
   onDelete: () => void;
 }) {
   const normVal = normalizeRelationValue(rel.relation);
   const hasKnownOption = RELATIONSHIP_GROUPS.some((g) => g.options.some((o) => o.value === normVal));
   const mediaPolicy = readMediaSharingPolicy(rel.tone_notes);
+  const aliases = readRelationshipAliases(rel.tone_notes);
   const channelNames = Object.keys(rel.channels ?? {}).filter((c) => c.trim().length > 0);
-  const displayNotes = (rel.tone_notes ?? "")
-    .split("|")
-    .map((p) => p.trim())
-    .filter((p) => p && !/^media_sharing\s*:/i.test(p))
-    .join(" · ");
+  const displayNotes = stripStructuredRelationshipNotes(rel.tone_notes);
+  const [editing, setEditing] = useState(false);
+  const [draftName, setDraftName] = useState(rel.display_name);
+  const [draftAliases, setDraftAliases] = useState(aliases.join(", "));
+
+  async function submitIdentity(e: FormEvent) {
+    e.preventDefault();
+    if (!draftName.trim()) return;
+    const ok = await onSaveIdentity(draftName, draftAliases);
+    if (ok) setEditing(false);
+  }
+
   return (
-    <li data-dna-relationship-row={rel.contact_id} className="flex items-start justify-between gap-3 px-3 py-2.5">
-      <div className="min-w-0 flex-1">
+    <li data-dna-relationship-row={rel.contact_id} className="flex min-w-0 overflow-hidden items-start justify-between gap-3 px-3 py-2.5">
+      <div className="min-w-0 flex-1 overflow-hidden">
+        {editing ? (
+          <form onSubmit={(e) => void submitIdentity(e)} data-dna-relationship-edit-form={rel.contact_id} className="flex flex-wrap items-center gap-1.5 pb-1.5">
+            <input
+              type="text"
+              value={draftName}
+              onChange={(e) => setDraftName(e.target.value)}
+              placeholder="Contact name"
+              aria-label={`Edit contact name for ${rel.display_name}`}
+              data-dna-relationship-name-input={rel.contact_id}
+              autoFocus
+              className="min-w-[130px] flex-1 rounded-md border border-accent bg-content/5 px-2 py-1 text-[12px] text-content focus:outline-none"
+            />
+            <input
+              type="text"
+              value={draftAliases}
+              onChange={(e) => setDraftAliases(e.target.value)}
+              placeholder="Nickname / 2nd name for AI (e.g. Marjorie)"
+              aria-label={`Nickname or 2nd name for ${rel.display_name}`}
+              data-dna-relationship-alias-input={rel.contact_id}
+              className="min-w-[180px] flex-1 rounded-md border border-content/15 bg-content/5 px-2 py-1 text-[12px] text-content placeholder:text-content/40 focus:border-accent focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={busy || !draftName.trim()}
+              aria-label={`Save contact name for ${rel.display_name}`}
+              data-dna-relationship-save={rel.contact_id}
+              className="inline-flex items-center rounded-md bg-accent p-1.5 text-accent-foreground disabled:opacity-45"
+            >
+              <Check aria-hidden className="size-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              aria-label={`Cancel editing ${rel.display_name}`}
+              onClick={() => setEditing(false)}
+              className="inline-flex items-center rounded-md border border-content/15 p-1.5 text-content/65 hover:text-content"
+            >
+              <X aria-hidden className="size-3.5" />
+            </button>
+          </form>
+        ) : null}
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[12.5px] font-medium text-content">
-            <PrivateText value={rel.display_name} label="contact name" showEye forceRevealed={revealAll} />
+          <span className="min-w-0 max-w-full text-[12.5px] font-medium text-content">
+            <PrivateText value={rel.display_name} label="contact name" showEye forceRevealed={revealAll} wrap />
           </span>
+          {aliases.length > 0 ? (
+            <span
+              data-dna-relationship-aliases={rel.contact_id}
+              className="inline-flex max-w-full items-center gap-1 rounded bg-content/8 px-1.5 py-0.5 text-[10.5px] text-content/75"
+              title="Nickname / 2nd name used by AI"
+            >
+              <span className="shrink-0 text-content/45">aka</span>
+              <PrivateText value={aliases.join(", ")} label="contact nickname" forceRevealed={revealAll} wrap />
+            </span>
+          ) : null}
           <select
             aria-label={`Relationship for ${rel.display_name}`}
             data-dna-relationship-select={rel.contact_id}
@@ -944,18 +1042,37 @@ function RelationshipRow({
           <span className="text-[11px] text-content/45">policy: {rel.reply_policy}</span>
         </div>
         {displayNotes ? (
-          <div className="mt-0.5 text-[12px] text-content/75">
-            <PrivateText value={displayNotes} label="contact notes" forceRevealed={revealAll} />
+          <div className="mt-0.5 min-w-0 max-w-full break-words text-[12px] text-content/75">
+            <PrivateText value={displayNotes} label="contact notes" forceRevealed={revealAll} wrap />
           </div>
         ) : null}
       </div>
-      <RowActions
-        locked={rel.locked_by_owner}
-        busy={busy}
-        onToggleLock={onToggleLock}
-        onDelete={onDelete}
-        label={rel.display_name}
-      />
+      <div className="flex shrink-0 items-center gap-1">
+        {!editing ? (
+          <button
+            type="button"
+            disabled={busy}
+            aria-label={`Edit name or nickname for ${rel.display_name}`}
+            title="Edit name & nickname / 2nd name for AI"
+            data-dna-relationship-edit={rel.contact_id}
+            onClick={() => {
+              setDraftName(rel.display_name);
+              setDraftAliases(aliases.join(", "));
+              setEditing(true);
+            }}
+            className="inline-flex items-center rounded p-1 text-content/45 hover:bg-content/5 hover:text-content disabled:opacity-45"
+          >
+            <Pencil aria-hidden className="size-3.5" />
+          </button>
+        ) : null}
+        <RowActions
+          locked={rel.locked_by_owner}
+          busy={busy}
+          onToggleLock={onToggleLock}
+          onDelete={onDelete}
+          label={rel.display_name}
+        />
+      </div>
     </li>
   );
 }
@@ -972,15 +1089,15 @@ function EpisodicRow({
   onDelete: () => void;
 }) {
   return (
-    <li data-dna-episodic-row={event.event_id} className="flex items-start justify-between gap-3 px-3 py-2.5">
-      <div className="min-w-0 flex-1">
+    <li data-dna-episodic-row={event.event_id} className="flex min-w-0 overflow-hidden items-start justify-between gap-3 px-3 py-2.5">
+      <div className="min-w-0 flex-1 overflow-hidden">
         <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-content/50">
           <span className="rounded bg-content/5 px-1.5 py-0.5 font-medium text-content/75">{event.platform || "chat"}</span>
           <span>{event.action_kind || "signal"}</span>
           {event.ts ? <span>· {shortDate(event.ts)}</span> : null}
         </div>
-        <div className="mt-0.5 text-[12px] text-content/80">
-          <PrivateText value={event.distilled_signal} label="episodic signal" showEye forceRevealed={revealAll} />
+        <div className="mt-0.5 min-w-0 max-w-full break-words text-[12px] text-content/80">
+          <PrivateText value={event.distilled_signal} label="episodic signal" showEye forceRevealed={revealAll} wrap />
         </div>
       </div>
       <RowActions busy={busy} onDelete={onDelete} label={event.event_id} />

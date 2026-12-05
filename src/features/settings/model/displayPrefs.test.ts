@@ -25,7 +25,7 @@ const prefs = [
   },
   {
     name: "mask emails",
-    key: "watchman.maskEmails",
+    key: "watchman.maskPrivate",
     defaultValue: true,
     load: loadMaskEmails,
     save: saveMaskEmails,

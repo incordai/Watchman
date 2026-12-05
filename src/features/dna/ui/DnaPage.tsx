@@ -485,7 +485,7 @@ function DnaView({
               <span className="text-content/55">
                 {" · "}
                 {shown.value !== null ? (
-                  <PrivateText value={shown.value} label={shown.label} forceRevealed={revealAll} />
+                  <PrivateText value={shown.value} label={shown.label} forceRevealed={revealAll} wrap />
                 ) : (
                   "not known yet"
                 )}
@@ -505,7 +505,7 @@ function DnaView({
           // A template with no groups (an agent's playbook) is one plain list.
           if (!section.label) {
             return (
-              <div key={section.id || "fields"} data-dna-fields className="min-w-0 rounded-xl border border-content/10">
+              <div key={section.id || "fields"} data-dna-fields className="min-w-0 overflow-hidden rounded-xl border border-content/10">
                 {rows}
               </div>
             );
@@ -513,7 +513,7 @@ function DnaView({
           const open = !folded.has(section.id);
           const panel = `${uid}-group-${section.id}`;
           return (
-            <section key={section.id} data-dna-group={section.id} className="min-w-0 rounded-xl border border-content/10">
+            <section key={section.id} data-dna-group={section.id} className="min-w-0 overflow-hidden rounded-xl border border-content/10">
               <button
                 type="button"
                 aria-expanded={open}
@@ -592,10 +592,10 @@ function FieldRow({
       onBlur={onBlur}
       onMouseEnter={onEnter}
       onMouseLeave={onLeave}
-      className={`flex min-w-0 gap-3 px-3 py-2.5 outline-none focus-visible:bg-content/5 ${active ? "bg-content/5" : ""}`}
+      className={`flex min-w-0 overflow-hidden gap-3 px-3 py-2.5 outline-none focus-visible:bg-content/5 ${active ? "bg-content/5" : ""}`}
     >
       <span aria-hidden className={`mt-1.5 size-2 shrink-0 rounded-full ${known ? "bg-accent shadow-[0_0_6px_var(--color-accent)]" : "bg-content/20"}`} />
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 overflow-hidden">
         <div className="flex items-start justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-[12.5px] font-medium text-content">{entry.label}</span>
@@ -701,8 +701,8 @@ function FieldRow({
           </form>
         ) : known ? (
           <>
-            <div data-dna-value className="mt-0.5 whitespace-pre-wrap break-words text-[12.5px] text-content/80">
-              <PrivateText value={entry.value!} label={entry.label} showEye forceRevealed={revealAll} />
+            <div data-dna-value className="mt-0.5 min-w-0 max-w-full whitespace-pre-wrap break-words text-[12.5px] text-content/80">
+              <PrivateText value={entry.value!} label={entry.label} showEye forceRevealed={revealAll} wrap />
             </div>
             <div data-dna-source className="mt-0.5 text-[11px] text-content/45">
               {entry.source} · {entry.at !== null ? dnaDate(entry.at) : "date not recorded"}

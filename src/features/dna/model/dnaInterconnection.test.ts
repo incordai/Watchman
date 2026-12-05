@@ -8,8 +8,11 @@ import {
   dnaEntries,
   knownCount,
   readMediaSharingPolicy,
+  readRelationshipAliases,
+  stripStructuredRelationshipNotes,
   userDna,
   writeMediaSharingPolicy,
+  writeRelationshipAliases,
 } from "./dna";
 import { EMPTY_DNA_SNAPSHOT, type DnaSnapshot } from "./dnaEngine";
 import type { ProfileState } from "../../profile/model/userProfile";
@@ -185,5 +188,11 @@ describe("User DNA 30-field interconnection with Email/WhatsApp relationships, v
     expect(readMediaSharingPolicy("media_sharing: deny")).toBe("deny");
     expect(readMediaSharingPolicy("casual tone")).toBe("ask");
     expect(writeMediaSharingPolicy("warm | media_sharing: ask", "allow")).toBe("warm | media_sharing: allow");
+
+    const withAlias = writeRelationshipAliases("warm | media_sharing: allow", "Marjorie, Queen");
+    expect(readRelationshipAliases(withAlias)).toEqual(["Marjorie", "Queen"]);
+    expect(readMediaSharingPolicy(withAlias)).toBe("allow");
+    expect(stripStructuredRelationshipNotes(withAlias)).toBe("warm");
+    expect(readRelationshipAliases(writeRelationshipAliases(withAlias, ""))).toEqual([]);
   });
 });

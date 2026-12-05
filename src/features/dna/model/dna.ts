@@ -236,15 +236,73 @@ export function writeMediaSharingPolicy(
   return parts.join(" | ");
 }
 
+/** Extract contact nicknames / 2nd names / AI aliases from a relationship's `tone_notes` (`aliases: Marjorie, Queen`). */
+export function readRelationshipAliases(toneNotes: string | undefined | null): string[] {
+  const seen = new Set<string>();
+  const aliases: string[] = [];
+  for (const part of (toneNotes ?? "").split("|")) {
+    const m = /^\s*(?:aliases|alias|aka|nickname|nicknames)\s*:\s*(.+)$/i.exec(part);
+    if (!m) continue;
+    for (const raw of m[1]!.split(/[,;/]+/)) {
+      const clean = raw.trim();
+      if (!clean) continue;
+      const key = clean.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        aliases.push(clean);
+      }
+    }
+  }
+  return aliases;
+}
+
+/** Update or remove `aliases: ...` inside `tone_notes` without losing `media_sharing:` or other notes. */
+export function writeRelationshipAliases(
+  toneNotes: string | undefined | null,
+  aliasesInput: readonly string[] | string,
+): string {
+  const parts = (toneNotes ?? "")
+    .split("|")
+    .map((p) => p.trim())
+    .filter((p) => p && !/^(?:aliases|alias|aka|nickname|nicknames)\s*:/i.test(p));
+  const rawList = typeof aliasesInput === "string" ? aliasesInput.split(/[,;/]+/) : aliasesInput;
+  const seen = new Set<string>();
+  const cleaned: string[] = [];
+  for (const raw of rawList) {
+    const item = raw.trim();
+    if (!item) continue;
+    const key = item.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      cleaned.push(item);
+    }
+  }
+  if (cleaned.length > 0) {
+    parts.unshift(`aliases: ${cleaned.join(", ")}`);
+  }
+  return parts.join(" | ");
+}
+
+/** Strip structured `media_sharing:` and `aliases:` tags from `tone_notes` to get plain human notes. */
+export function stripStructuredRelationshipNotes(toneNotes: string | undefined | null): string {
+  return (toneNotes ?? "")
+    .split("|")
+    .map((p) => p.trim())
+    .filter((p) => p && !/^(?:media_sharing|aliases|alias|aka|nickname|nicknames)\s*:/i.test(p))
+    .join(" · ");
+}
+
 function formatRelationshipEntry(rel: DnaRelationship): string {
   const role = formatRelationLabel(rel.relation);
+  const aliases = readRelationshipAliases(rel.tone_notes);
+  const aliasTag = aliases.length ? `aka ${aliases.join(", ")} · ` : "";
   const channels = Object.keys(rel.channels ?? {})
     .map((c) => c.trim())
     .filter(Boolean);
   const chanTag = channels.length ? ` · ${channels.join("/")}` : "";
   const media = readMediaSharingPolicy(rel.tone_notes);
   const mediaTag = media === "allow" ? " · media OK" : media === "deny" ? " · no media" : "";
-  return `${rel.display_name} (${role}${chanTag}${mediaTag})`;
+  return `${rel.display_name} (${aliasTag}${role}${chanTag}${mediaTag})`;
 }
 
 function latestIsoMs(isos: readonly (string | null | undefined)[]): number | null {

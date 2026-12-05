@@ -164,7 +164,7 @@ pub(crate) fn parse_vm_stat(text: &str) -> Option<u64> {
 /// table could not be read.
 #[cfg(target_os = "macos")]
 fn table() -> Option<Vec<Proc>> {
-    let output = std::process::Command::new("ps")
+    let output = std::process::Command::new("/bin/ps")
         .args([
             "-ax", "-o", "pid=", "-o", "ppid=", "-o", "pgid=", "-o", "rss=",
         ])
@@ -231,8 +231,11 @@ fn machine() -> (Option<u64>, Option<u64>) {
             .success()
             .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
     };
-    let total = run("sysctl", &["-n", "hw.memsize"]).and_then(|text| text.trim().parse().ok());
-    let free = run("vm_stat", &[]).and_then(|text| parse_vm_stat(&text));
+    // macOS GUI `.app` bundles launch with a minimal PATH that omits `/usr/sbin`,
+    // so call `/usr/sbin/sysctl` and `/usr/bin/vm_stat` by absolute path.
+    let total =
+        run("/usr/sbin/sysctl", &["-n", "hw.memsize"]).and_then(|text| text.trim().parse().ok());
+    let free = run("/usr/bin/vm_stat", &[]).and_then(|text| parse_vm_stat(&text));
     (total, free)
 }
 
@@ -477,7 +480,7 @@ fn read_cpu_percent(_cpu_cores: usize) -> u8 {
 
 #[cfg(target_os = "macos")]
 fn read_cpu_percent(cpu_cores: usize) -> u8 {
-    let Ok(out) = std::process::Command::new("ps")
+    let Ok(out) = std::process::Command::new("/bin/ps")
         .args(["-A", "-o", "%cpu="])
         .output()
     else {
@@ -516,7 +519,8 @@ fn read_cpu_percent(_cpu_cores: usize) -> u8 {
 
 #[cfg(target_os = "macos")]
 fn read_gpu_percent() -> Option<u8> {
-    let out = std::process::Command::new("ioreg")
+    // macOS GUI `.app` bundles omit `/usr/sbin` from PATH; call `/usr/sbin/ioreg` directly.
+    let out = std::process::Command::new("/usr/sbin/ioreg")
         .args(["-r", "-d", "1", "-w", "0", "-c", "IOAccelerator"])
         .output()
         .ok()?;

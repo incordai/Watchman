@@ -20,7 +20,12 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { engineJson } from "../../memory/model/memoryEngine";
-import { writeMediaSharingPolicy, readMediaSharingPolicy } from "../../dna/model/dna";
+import {
+  readMediaSharingPolicy,
+  readRelationshipAliases,
+  writeMediaSharingPolicy,
+  writeRelationshipAliases,
+} from "../../dna/model/dna";
 import {
   formatRelationLabel,
   isAssignedRelation,
@@ -623,7 +628,9 @@ export async function fetchPersonalContextBlock(
         const chans = Object.keys(r.channels ?? {}).filter(Boolean);
         const chanText = chans.length ? ` · channels: ${chans.join(", ")}` : "";
         const media = readMediaSharingPolicy(r.tone_notes);
-        return `- ${r.display_name} (${formatRelationLabel(r.relation)}, tier: ${r.tier || "normal"}, media_sharing: ${media}${chanText})`;
+        const aliases = readRelationshipAliases(r.tone_notes);
+        const aka = aliases.length ? ` [aka: ${aliases.join(", ")}]` : "";
+        return `- ${r.display_name}${aka} (${formatRelationLabel(r.relation)}, tier: ${r.tier || "normal"}, media_sharing: ${media}${chanText})`;
       });
       sections.push(`Connected Relationships & Media Sharing Rules (Email / WhatsApp / Chat DNA):\n${relLines.join("\n")}`);
     } else {
@@ -642,7 +649,7 @@ export async function fetchPersonalContextBlock(
       '{"tool":"create_calendar_event","args":{"title":"Meeting","start_iso":"2026-12-05T10:00:00Z","end_iso":"2026-12-05T11:00:00Z"}}',
       '{"tool":"track_interest","args":{"name":"AI Agents","kind":"topic","breaking_news_alerts":true}}',
       '{"tool":"remove_interest","args":{"id":"interest:ai-agents"}}',
-      '{"tool":"set_relationship","args":{"display_name":"Priya","relation":"wife","channel":"whatsapp","media_sharing":"allow"}}',
+      '{"tool":"set_relationship","args":{"display_name":"My Queen of Heart","aliases":["Marjorie"],"relation":"wife","channel":"whatsapp","media_sharing":"allow"}}',
       "```",
     ].join("\n"),
   );
@@ -797,9 +804,19 @@ export async function runWatchmanActionCalls(
           timeoutMs: 15_000,
         });
       } else if (call.tool === "set_relationship") {
+        const rawAliases = call.args.aliases ?? call.args.nickname ?? call.args.aka;
+        const aliases = Array.isArray(rawAliases)
+          ? rawAliases.map((a) => String(a ?? "").trim()).filter(Boolean)
+          : typeof rawAliases === "string"
+            ? rawAliases
+                .split(/[,;/]+/)
+                .map((s) => s.trim())
+                .filter(Boolean)
+            : undefined;
         await upsertInterconnectedRelationship(
           {
             displayName: String(call.args.display_name ?? call.args.displayName ?? "").trim(),
+            aliases,
             relation: typeof call.args.relation === "string" ? call.args.relation : undefined,
             channel: typeof call.args.channel === "string" ? call.args.channel : undefined,
             handle: typeof call.args.handle === "string" ? call.args.handle : undefined,
@@ -831,6 +848,7 @@ export async function runWatchmanActionCalls(
 export async function upsertInterconnectedRelationship(
   input: {
     displayName: string;
+    aliases?: readonly string[];
     relation?: string;
     channel?: string;
     handle?: string;
@@ -843,7 +861,14 @@ export async function upsertInterconnectedRelationship(
   if (!displayName) return false;
 
   const { relationships } = await fetchDnaPersonalSlice(signal);
-  const existing = relationships.find((r) => r.display_name.toLowerCase() === displayName.toLowerCase());
+  const needle = displayName.toLowerCase();
+  const inputAliasLowers = (input.aliases ?? []).map((a) => a.trim().toLowerCase()).filter(Boolean);
+  const existing = relationships.find((r) => {
+    const existingName = r.display_name.toLowerCase();
+    const existingAliases = readRelationshipAliases(r.tone_notes).map((a) => a.toLowerCase());
+    if (existingName === needle || existingAliases.includes(needle)) return true;
+    return inputAliasLowers.some((a) => existingName === a || existingAliases.includes(a));
+  });
   const contactId =
     existing?.contact_id ||
     `contact:${displayName
@@ -860,6 +885,10 @@ export async function upsertInterconnectedRelationship(
     channels.chat = displayName;
   }
   let toneNotes = existing?.tone_notes ?? "";
+  if (input.aliases?.length) {
+    const mergedAliases = [...readRelationshipAliases(toneNotes), ...input.aliases];
+    toneNotes = writeRelationshipAliases(toneNotes, mergedAliases);
+  }
   if (input.notes?.trim()) {
     const clean = input.notes.trim();
     if (!toneNotes.toLowerCase().includes(clean.toLowerCase())) {

@@ -3,7 +3,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { ListBullet, RefreshCw, Terminal } from "../../shared/ui/icons";
+import { Eye, EyeOff, ListBullet, RefreshCw, Terminal } from "../../shared/ui/icons";
+import { saveMaskEmails, useMaskEmails } from "../../features/settings/model/displayPrefs";
 import { FeedbackButton } from "../../features/feedback/ui/FeedbackButton";
 import { SocialLinks } from "../../shared/ui/SocialLinks";
 import { useEffect, useRef, useState } from "react";
@@ -228,6 +229,7 @@ export function UsageFooter({
       <SocialLinks compact />
       <div className="ml-auto flex shrink-0 items-center gap-2">
         <span ref={setDecisionFooterSlot} className="flex items-center empty:hidden" />
+        <PrivacyMaskFooterButton />
         <SystemResourceMeter />
         {onToggleTasks ? (
           <button
@@ -350,6 +352,33 @@ function OtherUsageChips({
     <>
       {opencode ? <UsageProviderChip limits={opencode} now={now} project={project} /> : null}
     </>
+  );
+}
+
+function PrivacyMaskFooterButton() {
+  const masked = useMaskEmails();
+  const label = masked
+    ? "Privacy mask is on — click to show personal details"
+    : "Privacy mask is off — click to hide personal details";
+  return (
+    <button
+      type="button"
+      data-privacy-mask-toggle
+      aria-label={label}
+      aria-pressed={masked}
+      title={label}
+      onClick={() => saveMaskEmails(!masked)}
+      className={`inline-flex h-5 shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 transition-colors hover:bg-content/10 ${
+        masked ? "text-content/55 hover:text-content" : "text-amber-500 dark:text-amber-300"
+      }`}
+    >
+      {masked ? (
+        <EyeOff className="size-3.5" strokeWidth={1.75} aria-hidden />
+      ) : (
+        <Eye className="size-3.5" strokeWidth={1.75} aria-hidden />
+      )}
+      <span>{masked ? "Hide" : "Show"}</span>
+    </button>
   );
 }
 

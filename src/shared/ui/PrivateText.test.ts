@@ -64,7 +64,9 @@ describe("PrivateText", () => {
   });
 
   it("hides secrets behind dots when mode is dots even if global mask is off", async () => {
-    saveMaskEmails(false);
+    await act(async () => {
+      saveMaskEmails(false);
+    });
     await act(async () =>
       root.render(
         createElement(PrivateText, {
@@ -84,6 +86,43 @@ describe("PrivateText", () => {
 
     await act(async () => btn!.click());
     expect(container.textContent).toContain("sk-live-secret-1234");
+  });
+
+  it("wraps long multi-line text inside boxes when wrap is true instead of forcing single-line truncate", async () => {
+    const longValue =
+      "My Queen of Heart (aka Marjorie · Wife · whatsapp · media OK), Mom (Mother · whatsapp), Dad (Father)";
+    await act(async () =>
+      root.render(
+        createElement(PrivateText, {
+          value: longValue,
+          label: "Family",
+          showEye: true,
+          wrap: true,
+        }),
+      ),
+    );
+    const maskedSpan = container.querySelector<HTMLSpanElement>("button span");
+    expect(maskedSpan?.className).toContain("whitespace-pre-wrap");
+    expect(maskedSpan?.className).toContain("break-words");
+    expect(maskedSpan?.className).not.toContain("truncate");
+
+    await act(async () => {
+      saveMaskEmails(false);
+    });
+    await act(async () =>
+      root.render(
+        createElement(PrivateText, {
+          value: longValue,
+          label: "Family",
+          showEye: true,
+          wrap: true,
+        }),
+      ),
+    );
+    const unmaskedSpan = container.querySelector<HTMLSpanElement>("span");
+    expect(unmaskedSpan?.className).toContain("whitespace-pre-wrap");
+    expect(unmaskedSpan?.className).toContain("break-words");
+    expect(unmaskedSpan?.className).not.toContain("truncate");
   });
 });
 

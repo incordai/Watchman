@@ -3,8 +3,10 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Check, Pencil, X } from "../../../shared/ui/icons";
 import { PrivateText } from "../../../shared/ui/PrivateText";
+import { readRelationshipAliases, writeRelationshipAliases } from "../../dna/model/dna";
 import { fetchDnaSnapshot, patchDnaEntry, putDnaEntry, type DnaRelationship } from "../../dna/model/dnaEngine";
 import {
   RELATIONSHIP_GROUPS,
@@ -35,6 +37,9 @@ export function ProfilePeopleCard() {
   const [totalContacts, setTotalContacts] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draftName, setDraftName] = useState("");
+  const [draftAliases, setDraftAliases] = useState("");
 
   const load = useCallback(async () => {
     const res = await fetchDnaSnapshot();
@@ -62,12 +67,17 @@ export function ProfilePeopleCard() {
       const updated = people.map((p) =>
         p.contact_id === rel.contact_id ? { ...p, relation: nextRelation, tier: nextTier } : p,
       );
+      const labelOf = (r: DnaRelationship) => {
+        const aliases = readRelationshipAliases(r.tone_notes);
+        const aka = aliases.length ? ` / aka ${aliases.join(", ")}` : "";
+        return `${r.display_name}${aka} (${formatRelationLabel(r.relation)})`;
+      };
       const family = updated
         .filter((r) => isAssignedRelation(r.relation) && relationCategory(r.relation) === "family")
-        .map((r) => `${r.display_name} (${formatRelationLabel(r.relation)})`);
+        .map(labelOf);
       const friends = updated
         .filter((r) => isAssignedRelation(r.relation) && relationCategory(r.relation) === "friends")
-        .map((r) => `${r.display_name} (${formatRelationLabel(r.relation)})`);
+        .map(labelOf);
       const now = new Date().toISOString();
       await Promise.all([
         family.length
@@ -89,6 +99,24 @@ export function ProfilePeopleCard() {
             })
           : Promise.resolve(null),
       ]).catch(() => undefined);
+      await load();
+    }
+    setBusyId(null);
+  }
+
+  async function handleSaveIdentity(e: FormEvent, person: DnaRelationship) {
+    e.preventDefault();
+    const trimmedName = draftName.trim();
+    if (!trimmedName) return;
+    setBusyId(person.contact_id);
+    const nextNotes = writeRelationshipAliases(person.tone_notes, draftAliases);
+    const res = await patchDnaEntry("dna_relationships", person.contact_id, {
+      display_name: trimmedName,
+      tone_notes: nextNotes,
+      locked_by_owner: true,
+    });
+    if (res.ok) {
+      setEditingId(null);
       await load();
     }
     setBusyId(null);
@@ -128,37 +156,106 @@ export function ProfilePeopleCard() {
                 <ul className="divide-y divide-stroke/60 rounded-md border border-content/8 bg-content/[0.02]">
                   {group.items.map((person) => {
                     const normVal = normalizeRelationValue(person.relation);
+                    const aliases = readRelationshipAliases(person.tone_notes);
+                    const isEditing = editingId === person.contact_id;
                     return (
                       <li
                         key={person.contact_id}
                         data-profile-person-row={person.contact_id}
-                        className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-[12px]"
+                        className="flex flex-col gap-1.5 px-2.5 py-1.5 text-[12px]"
                       >
-                        <div className="min-w-0 flex-1">
-                          <span className="font-medium text-content">
-                            <PrivateText value={person.display_name} label="contact name" showEye />
-                          </span>
-                          <span className="ml-2 rounded bg-accent/12 px-1.5 py-0.5 text-[10.5px] font-medium text-accent">
-                            {formatRelationLabel(person.relation)}
-                          </span>
-                        </div>
-                        <select
-                          aria-label={`Relationship for ${person.display_name}`}
-                          value={normVal}
-                          disabled={busyId === person.contact_id}
-                          onChange={(e) => void handleRelationChange(person, e.target.value)}
-                          className="rounded border border-content/15 bg-panel px-2 py-0.5 text-[11px] text-content focus:border-accent focus:outline-none disabled:opacity-50"
-                        >
-                          {RELATIONSHIP_GROUPS.map((g) => (
-                            <optgroup key={g.id} label={g.label}>
-                              {g.options.map((opt) => (
-                                <option key={opt.value} value={opt.value}>
-                                  {opt.label}
-                                </option>
+                        <div className="flex min-w-0 items-center justify-between gap-2">
+                          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                            <span className="min-w-0 max-w-full font-medium text-content">
+                              <PrivateText value={person.display_name} label="contact name" showEye wrap />
+                            </span>
+                            {aliases.length > 0 ? (
+                              <span
+                                className="inline-flex max-w-full items-center gap-1 rounded bg-content/8 px-1.5 py-0.5 text-[10.5px] text-content/75"
+                                title="Nickname / 2nd name used by AI"
+                              >
+                                <span className="shrink-0 text-content/45">aka</span>
+                                <PrivateText value={aliases.join(", ")} label="contact nickname" wrap />
+                              </span>
+                            ) : null}
+                            <span className="rounded bg-accent/12 px-1.5 py-0.5 text-[10.5px] font-medium text-accent">
+                              {formatRelationLabel(person.relation)}
+                            </span>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1">
+                            {!isEditing ? (
+                              <button
+                                type="button"
+                                disabled={busyId === person.contact_id}
+                                aria-label={`Edit name or nickname for ${person.display_name}`}
+                                title="Edit name & nickname / 2nd name for AI"
+                                onClick={() => {
+                                  setDraftName(person.display_name);
+                                  setDraftAliases(aliases.join(", "));
+                                  setEditingId(person.contact_id);
+                                }}
+                                className="inline-flex items-center rounded p-1 text-content/45 hover:bg-content/5 hover:text-content disabled:opacity-45"
+                              >
+                                <Pencil aria-hidden className="size-3.5" />
+                              </button>
+                            ) : null}
+                            <select
+                              aria-label={`Relationship for ${person.display_name}`}
+                              value={normVal}
+                              disabled={busyId === person.contact_id}
+                              onChange={(e) => void handleRelationChange(person, e.target.value)}
+                              className="rounded border border-content/15 bg-panel px-2 py-0.5 text-[11px] text-content focus:border-accent focus:outline-none disabled:opacity-50"
+                            >
+                              {RELATIONSHIP_GROUPS.map((g) => (
+                                <optgroup key={g.id} label={g.label}>
+                                  {g.options.map((opt) => (
+                                    <option key={opt.value} value={opt.value}>
+                                      {opt.label}
+                                    </option>
+                                  ))}
+                                </optgroup>
                               ))}
-                            </optgroup>
-                          ))}
-                        </select>
+                            </select>
+                          </div>
+                        </div>
+                        {isEditing ? (
+                          <form onSubmit={(e) => void handleSaveIdentity(e, person)} className="flex flex-wrap items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={draftName}
+                              onChange={(e) => setDraftName(e.target.value)}
+                              placeholder="Contact name"
+                              aria-label={`Edit contact name for ${person.display_name}`}
+                              autoFocus
+                              className="min-w-[120px] flex-1 rounded-md border border-accent bg-content/5 px-2 py-1 text-[11.5px] text-content focus:outline-none"
+                            />
+                            <input
+                              type="text"
+                              value={draftAliases}
+                              onChange={(e) => setDraftAliases(e.target.value)}
+                              placeholder="Nickname / 2nd name for AI (e.g. Marjorie)"
+                              aria-label={`Nickname or 2nd name for ${person.display_name}`}
+                              className="min-w-[170px] flex-1 rounded-md border border-content/15 bg-content/5 px-2 py-1 text-[11.5px] text-content placeholder:text-content/40 focus:border-accent focus:outline-none"
+                            />
+                            <button
+                              type="submit"
+                              disabled={busyId === person.contact_id || !draftName.trim()}
+                              aria-label={`Save contact name for ${person.display_name}`}
+                              className="inline-flex items-center rounded-md bg-accent p-1 text-accent-foreground disabled:opacity-45"
+                            >
+                              <Check aria-hidden className="size-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyId === person.contact_id}
+                              aria-label={`Cancel editing ${person.display_name}`}
+                              onClick={() => setEditingId(null)}
+                              className="inline-flex items-center rounded-md border border-content/15 p-1 text-content/65 hover:text-content"
+                            >
+                              <X aria-hidden className="size-3.5" />
+                            </button>
+                          </form>
+                        ) : null}
                       </li>
                     );
                   })}
