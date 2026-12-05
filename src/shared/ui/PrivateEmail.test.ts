@@ -7,7 +7,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { saveMaskEmails } from "../../features/settings/model/displayPrefs";
+import { MASK_EMAILS_KEY, saveMaskEmails } from "../../features/settings/model/displayPrefs";
 import { PrivateEmail } from "./PrivateEmail";
 
 let container: HTMLDivElement;
@@ -60,9 +60,9 @@ it("masks an email by default and follows another window toggling masking", asyn
   expect(revealButton()).toBeNull();
 
   await act(async () => {
-    localStorage.setItem("watchman.maskEmails", "1");
+    localStorage.setItem(MASK_EMAILS_KEY, "1");
     window.dispatchEvent(
-      new StorageEvent("storage", { key: "watchman.maskEmails" }),
+      new StorageEvent("storage", { key: MASK_EMAILS_KEY }),
     );
   });
 

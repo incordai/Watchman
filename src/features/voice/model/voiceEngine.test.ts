@@ -91,7 +91,7 @@ describe("voice engine client", () => {
     const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toMatch(/\/v1\/memory\/stt\/transcribe\?language=en$/);
     expect(init.method).toBe("POST");
-    expect((init.headers as Record<string, string>)["content-type"]).toBe("audio/wav");
+    expect(new Headers(init.headers).get("content-type")).toBe("audio/wav");
     const body = init.body as Uint8Array;
     expect(String.fromCharCode(...body.slice(0, 4))).toBe("RIFF");
     expect(body.byteLength).toBe(46);

@@ -133,8 +133,10 @@ describe("UsageFooter provider authentication", () => {
 
     expect(container.textContent).toContain("grok");
     expect(container.textContent).not.toContain("sign in");
-    // The label is not interactive; Report an issue is the footer's own button.
-    expect(container.querySelector('button:not([aria-label="Report an issue"])')).toBeNull();
+    // The label is not interactive; Report an issue and Privacy Hide/Show are the footer's own buttons.
+    expect(
+      container.querySelector('button:not([aria-label="Report an issue"]):not([data-privacy-mask-toggle])'),
+    ).toBeNull();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
