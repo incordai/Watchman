@@ -23,7 +23,7 @@
 
 <p align="center"><strong>Different agents. One memory. Your rules.</strong></p>
 <p align="center">
-  <a href="https://incord.ai">Website</a> · <a href="#quick-start">Quick start</a> · <a href="#how-watchman-works">Architecture</a> · <a href="#autonomous-personal-assistant">Personal Assistant</a> · <a href="#supported-agents">Supported agents</a> · <a href="docs/ROADMAP.md">Roadmap</a> · <a href="#license">License</a>
+  <a href="https://incord.ai">Website</a> · <a href="https://incord.ai/download">Download</a> · <a href="#quick-start">Quick start</a> · <a href="#how-watchman-works">Architecture</a> · <a href="#autonomous-personal-assistant">Personal Assistant</a> · <a href="#supported-agents">Supported agents</a> · <a href="#roadmap">Roadmap</a> · <a href="#license">License</a>
 </p>
 <p align="center">
   <img alt="Windows, macOS, Linux" src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-444444" />
@@ -45,7 +45,7 @@ Watchman is a local-first engineering workspace and agent harness by Incord AI. 
 | Grepping across repos and reading full 1,000+ line files | **Symbol-level code retrieval (`Inmem`)** returns the exact functions + decisions in one ~2K-token pack | **15,000–30,000 tokens / lookup** |
 | Re-discovering build, deploy, and folder setup each session | **Saved project facts & compact session handoffs** start new sessions & model switches warm | **5,000–15,000 tokens / session** |
 | Repeating dead-end approaches and old mistakes | **Topic-linked mistakes & lessons** stop agents before they repeat failed paths | **20,000–50,000+ tokens / avoided loop** |
-| Giant static persona & instruction prompts in chat | **Hybrid conversational RAG** pulls only the top 3–5 matching cards (~400–800 tokens) out of 9,113 | **Thousands of tokens / chat turn** |
+| Giant static persona & instruction prompts in chat | **Hybrid conversational & domain RAG** pulls only the top 3–5 matching cards (~400–800 tokens) out of **11,785** pre-embedded cards | **Thousands of tokens / turn** |
 
 Combined across multi-session engineering and personal workflows, Watchman typically eliminates **50–70% of exploratory and boilerplate prompt tokens** compared to stateless agents with MCP — cutting API bills, speeding up responses, and working identically across **every** coding CLI and direct model API without requiring MCP support.
 
@@ -53,7 +53,7 @@ Start with an idea. Research it, design the architecture, assemble a team of age
 
 Use your existing supported subscriptions or configure your own model APIs. Watchman does not sell tokens or charge per request for its local models. External providers and optional cloud services have their own costs and terms.
 
-> **Early preview:** Watchman is currently being tested. Public installers have not yet been published. See [Quick start](#quick-start) and [Build from source](#build-from-source) for current installation instructions. Expect bugs and report them through [GitHub Issues](https://github.com/incordai/Watchman/issues).
+> **Download Watchman (All-in-One Installer):** Get the latest desktop installer for **macOS**, **Windows**, and **Linux** (bundling Watchman, `Inmem`, `Inagent`, `Insi`, `Incode`, and the local sandbox with GPU & Web Push support) at **[incord.ai/download](https://incord.ai/download)** or **[GitHub Releases](https://github.com/incordai/Watchman/releases/latest)**, or open the Mobile Web App at **[watchman.incord.ai](https://watchman.incord.ai/)**. Report issues through [GitHub Issues](https://github.com/incordai/Watchman/issues).
 
 ## Watchman in action
 
@@ -162,7 +162,7 @@ Beyond coding sessions, Watchman includes a local-first **Autonomous Personal As
 - **Email, Calendar & WhatsApp watchers with Owner Approval Gate:** Monitors Gmail, Google Calendar, and WhatsApp in the background, filters out promotional/bank notification spam, and prepares reply drafts that always wait for your explicit approval before anything is sent.
 - **Privacy Shield (zero-knowledge local PII vault):** Masks your name, location, email, phone, contacts, payment cards, and custom vault secrets into opaque `{{...}}` tokens before cloud LLM requests — and detokenizes streaming replies synchronously on-device before rendering in Chat or sending to TTS so cloud models never see your private details and you always see/hear real names.
 - **Approval-gated Web3 payments:** Supports preparing unsigned EVM transactions (BNB, ETH, Polygon, Base) pushed via WalletConnect to your mobile wallet so you always approve and sign on your own phone.
-- **User DNA, Permanent AI Soul & 5-Dataset Conversational RAG (powered by Inmem):** Combines your scoped User DNA, a locked Permanent AI Soul with calm-decaying emotional posture, and a bundled 9,113-card hybrid RAG knowledge base (`redb` + Tantivy BM25 + pre-embedded 256-dim Matryoshka vectors + cross-dataset topic links across Life Coach, Medical Psychology, JokeGPT, ESConv, and VentSet) so responses are guided situationally in milliseconds without giant static prompts.
+- **User DNA, Permanent AI Soul & 11,785-Card Hybrid Conversational + Business RAG (powered by Inmem):** Combines your scoped User DNA, a locked Permanent AI Soul with calm-decaying emotional posture, and a bundled **11,785-card 100% pre-embedded hybrid RAG knowledge base** (`redb` + Tantivy BM25 + 256-dim Matryoshka `int8` vectors) spanning Life Coach, Medical Psychology, JokeGPT, ESConv, VentSet, Everyday Psychology, OpenStax (Business, Marketing, Finance, Organizational Behavior), Finance Q&A, Goal-Step WikiHow, and Social Reasoning — wired into both Personal Chat and autonomous business/orchestration agents with zero runtime embedding lag.
 
 ## Governance, auditing and Insi
 
@@ -210,7 +210,17 @@ For API-based workflows, configure your own supported endpoints and credentials,
 > - [fx](https://fx.sh) - `curl -fsSL https://fx.sh/setup.sh | bash` then `fx login`
 > - [Hermes Agent](https://github.com/NousResearch/hermes-agent) - macOS/Linux: `curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash`; Windows PowerShell: `iex (irm https://hermes-agent.nousresearch.com/install.ps1)`; then run `hermes model`
 
-No releases are published yet: Watchman is being tested. Build it from source (below) on Windows, macOS or Linux. Once releases are out, Watchman updates itself.
+Download the all-in-one desktop installer from **[incord.ai/download](https://incord.ai/download)** or **[GitHub Releases](https://github.com/incordai/Watchman/releases/latest)** — or install in one line:
+
+```bash
+# macOS / Linux
+curl -fsSL https://incord.ai/service/watchman.sh | bash
+```
+
+```powershell
+# Windows (PowerShell)
+irm https://incord.ai/service/watchman.ps1 | iex
+```
 
 Phone: open [watchman.incord.ai](https://watchman.incord.ai) and pair it from Watchman's **Settings › Phones & devices**, with a QR code or a code, on the same network or through the relay.
 
@@ -314,6 +324,38 @@ Type `/operator` at the start of a composer message to give that thread access t
 - `notes.list` returns titles and short previews; `notes.read` returns one full note by ID; `notes.write` saves one.
 
 Orchestration workers keep their existing scoped `control` workflow and do not receive this app access.
+
+## Roadmap
+
+Watchman is building toward one unified, local-first + cloud platform that gives solo builders, creators, and teams the capabilities big enterprise SaaS suites charge hundreds or thousands per month for — under your own rules, with zero forced subscriptions for local workflows. See [docs/ROADMAP.md](docs/ROADMAP.md) for detailed milestone tracking.
+
+### 1. Autonomous Personal & Business Assistant Suite
+- **Full Email & Inbox Automation:** Context-aware email response drafting, thread summarization, priority triage, automatic spam & promotional clutter removal, smart unsubscribe workflows, follow-up nudges, and approval-gated auto-replies matched to your personal & business tone.
+- **Social Media & Community Management:** Multi-platform publishing, reply drafting, brand-voice consistency, spam/bot comment moderation, DM triage, audience sentiment tracking, and scheduled content calendars across X, LinkedIn, YouTube, Instagram, and Reddit.
+- **Autonomous Deep Research & Market Intelligence:** Scheduled and on-demand multi-source research agents (web, news, social, academic, GitHub, competitor & pricing monitors) turning raw signals into executive briefings, SEO audits, and actionable strategy memos backed by our embedded Business, Marketing, Finance & Leadership KB.
+- **Operations, CRM & Meeting Automation:** Contact/relationship memory, calendar negotiation & booking, invoice/proposal drafting, and owner-approved workflow execution across business departments (`CEO`, `Marketing`, `Finance`, `HR`, `IR`, `Operations`).
+
+### 2. Next-Gen Coding, Quality & Multi-Agent Orchestration
+- **Cross-Provider Quota & Smart Model Routing:** Automatic rotation across every connected subscription and API bucket (Claude Opus/Sonnet, Gemini, Codex/GPT, OpenRouter, local models) so strong models handle architecture/review while lean models execute scoped tasks.
+- **Automated Quality & Delivery Pipelines:** End-to-end verification loops combining unit/integration/E2E tests, visual UI diffing, accessibility & performance audits, security/secret scanning, self-healing CI fixes, and automated PR creation & merge governance.
+- **Zero-Config Onboarding & Continuous Maintenance:** Instant repository mapping, automated tech-debt/dependency/security sweeps, scheduled background auditors, and full rollback-safe worktree isolation across any language stack.
+
+### 3. Mobile: From PWA to Native iOS & Android Apps
+- **Native iOS (App Store) & Android (Google Play) Apps:** Evolving the live [watchman.incord.ai](https://watchman.incord.ai) PWA into dedicated native mobile apps with instant push approval cards, biometric confirmation, offline-resilient sync, and ultra-low-latency streaming.
+- **Full Mobile Command Center:** Hands-free voice conversations, live multi-agent mission control, diff & design review, terminal peeking, inbox/social approvals, and instant desktop or Cloud Box switching from anywhere.
+
+### 4. Creative, Design, Promotional Video & Full 3D / Game Development Studio
+- **AI Image, Video & Promotional Ad Studio:** Built-in creative pipelines inspired by modern cinema/ad studios (Higgsfield-style camera & motion control, product commercials, promotional reels, brand kits, thumbnails, lip-synced voiceovers, and storyboard-to-render automation).
+- **UI/UX & Product Design Automation:** Interactive whiteboard, multi-screen design-system synthesis, responsive component generation, brand governance, and automated visual QA.
+- **Full 3D & Game Development Pipelines (`Blender` · `Unity` · `Unreal Engine`):** Dedicated agent bridges and asset pipelines for **Blender** (procedural modeling, PBR texturing, rigging, animation, glTF optimization), **Unity**, and **Unreal Engine** — automating concept-to-3D assets, shaders, level assembly, gameplay scripting, lighting passes, and automated playtesting.
+
+### 5. Incord Cloud Boxes — Run Everything Without a Computer
+- **One-Click Always-On Cloud Workspaces:** Spin up dedicated, isolated **Incord Cloud Boxes** with Watchman, `Inmem`, `Inagent`, `Incode`, and GPU acceleration pre-wired — so you can code, run business assistants, manage socials/email, and render media 24/7 straight from a phone, tablet, or browser with **no local computer needed**.
+- **Seamless Local ↔ Cloud Hybrid Sync:** Encrypted peer-to-peer memory sync between your laptop, desktop, phone, and Cloud Box so you can start on a phone, continue on desktop, and let the Cloud Box finish overnight.
+
+### 6. Zero-Cost Local AI & Big-Models-on-Small-Devices R&D
+- **More $0/Month Local Models:** Expanding one-click local open-weight model support across reasoning LLMs, code models, embeddings, rerankers, multilingual STT/TTS, vision/OCR, and local image/video generation — enabling **$0 recurring token cost** and complete privacy offline.
+- **Frontier Models on Everyday Hardware (Active Research):** Pushing heavy model efficiency through sub-4-bit & ternary quantization, Matryoshka vector compression, speculative decoding, dynamic layer/KV-cache offloading, and hardware-aware GPU/NPU duty-cycle scheduling so larger, higher-intelligence models run smoothly on everyday laptops, Apple Silicon, mid-range GPUs, and smaller edge devices.
 
 ## Contributing and feedback
 

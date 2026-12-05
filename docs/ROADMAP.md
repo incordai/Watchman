@@ -24,9 +24,12 @@
 - Code auditor complexity cleanup across large UI views (`BrowserTabView`, `SettingsView`, search views).
 
 ## later
-- Project Links Phase 3: always-on cloud preview deployments.
-- Smart routing: lead plans & verifies while lean workers execute single-file scoped tasks with automatic cost verification.
-- Coverage history dashboard and extended coverage tooling for Java, .NET, Swift, Ruby, and Elixir.
+- **Autonomous Personal & Business Assistant Suite:** Full email response automation, inbox triage & spam/newsletter removal, multi-platform social media management & bot/spam filtering, scheduled multi-source research & competitor intelligence, CRM/follow-up tracking, and business department workflows (`CEO`, `Marketing`, `Finance`, `HR`, `IR`, `Operations`).
+- **Next-Gen Coding, Quality & Orchestration Automation:** Automatic cross-provider quota routing across Gemini/Claude/Codex/local buckets, visual regression & performance gates, self-healing CI/PR pipelines, coverage history dashboards across Java/.NET/Swift/Ruby/Elixir, and scheduled autonomous maintenance jobs.
+- **Mobile PWA → Native iOS & Android Apps:** Shipping dedicated App Store & Google Play native apps with push approval cards, biometric confirmation, hands-free voice control, live agent telemetry, and mobile design/diff review.
+- **Creative Studio, Promotional Video & Full 3D / Game Development:** Built-in image/video/promotional ad studio (Higgsfield-style motion & camera control, reels, voiceovers, storyboards), UI/UX design-system automation, and deep **Blender**, **Unity**, and **Unreal Engine** 3D & game-development pipelines (modeling, PBR texturing, rigging, shaders, level assembly, gameplay scripting, automated playtesting).
+- **Incord Cloud Boxes (No Computer Needed):** One-click always-on cloud workspaces running Watchman, `Inmem`, `Inagent`, and GPU pipelines 24/7 straight from any phone or browser, with encrypted Local ↔ Cloud sync and always-on Project Links Phase 3 preview deployments.
+- **Zero-Cost Local AI & Big-Models-on-Small-Devices R&D:** Expanding $0/month local open-weight models (LLM, coding, vision, STT/TTS, image/video) and experimenting with sub-4-bit/ternary quantization, Matryoshka compression, speculative decoding, layer/KV-cache offloading, and adaptive GPU/NPU scheduling so larger frontier models run cleanly on smaller everyday hardware.
 - Curated interactive Help center inside Watchman.
 
 ## done lately
