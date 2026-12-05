@@ -14,7 +14,8 @@ vi.mock("../../features/notifications/model/errorNotices", async (importOriginal
   reportInfo: (key: string, title: string, detail = "") => notices.push([key, title, detail]),
 }));
 
-const { carryOut } = await import("./useHeartbeat");
+const { carryOut, liveBeatFacts } = await import("./useHeartbeat");
+const { orchestrator } = await import("../../features/orchestration/model/orchestrator");
 const { roadmapContinuedAt } = await import("../../features/projects/model/roadmapFlow");
 const { newSession } = await import("../../features/sessions/model/session");
 const { stallCard } = await import("../../features/sessions/model/heartbeat");
@@ -165,5 +166,42 @@ describe("carrying out a beat", () => {
       uncommitted: async () => substantial,
     });
     expect(secondDirty).toEqual([]);
+  });
+
+  it("suppresses heartbeat awaitingLead, roadmap, and uncommitted checks while orchestration workers are running", async () => {
+    const lead = idle({ id: "lead-active-workers" });
+    const worker = idle({ id: "worker-2", orchestrationLeadId: lead.id, busy: true });
+    const activeRunSpy = vi.spyOn(orchestrator, "activeRun").mockReturnValue({
+      leadId: lead.id,
+      status: "active",
+      tasks: [
+        { id: "t1", sessionId: "worker-1", status: "completed" },
+        { id: "t2", sessionId: "worker-2", status: "running" },
+      ],
+    } as never);
+    const awaitingSpy = vi.spyOn(orchestrator, "awaitingLead").mockResolvedValue({
+      key: "t1:d1:completed:",
+      prompt: "WORK WAITS ON YOU",
+      tasks: [{ taskId: "t1", title: "Task 1", status: "completed" }],
+    });
+    try {
+      const f = liveBeatFacts(10, Date.now() - 60_000, [], [lead, worker]);
+      expect(await f.awaitingLead(lead)).toBeNull();
+      expect(await f.roadmap(lead)).toBeNull();
+      expect(await f.uncommitted?.(lead)).toBeNull();
+      expect(awaitingSpy).not.toHaveBeenCalled();
+
+      // If a running worker is blocked on a pending question/approval, awaitingLead is allowed through so the lead can answer it.
+      const blockedWorker = {
+        ...worker,
+        pendingQuestion: { requestId: 1, title: "Confirm?", questions: [] },
+      } as Session;
+      const fBlocked = liveBeatFacts(10, Date.now() - 60_000, [], [lead, blockedWorker]);
+      expect(await fBlocked.awaitingLead(lead)).not.toBeNull();
+      expect(awaitingSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      activeRunSpy.mockRestore();
+      awaitingSpy.mockRestore();
+    }
   });
 });

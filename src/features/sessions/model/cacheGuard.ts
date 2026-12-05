@@ -493,14 +493,40 @@ export function reclaimableTokens(session: Pick<Session, "blocks">): number {
   return Math.round(chars / CHARS_PER_TOKEN);
 }
 
+/** True when the session's latest orchestration card is waiting for owner approval (`planning`, `ready`, or `invalid`). */
+function hasPendingOrchestrationCard(session: Pick<Session, "blocks">): boolean {
+  for (let i = session.blocks.length - 1; i >= 0; i -= 1) {
+    const status = session.blocks[i]?.orchestration?.status;
+    if (status) return status === "planning" || status === "ready" || status === "invalid";
+  }
+  return false;
+}
+
 /**
  * Why `session` should be compacted now, between turns, or null: idle, measured, its cache
  * warm (`cacheState`), and nearly full or paying for itself (`compactionPays`, above).
+ * Skips orchestration leads/workers and sessions with a pending orchestration proposal card
+ * awaiting Go so background compaction never collides with orchestration handoff/dispatch.
  * The spell is the reading it was decided on, so one state is acted on once.
  */
-export function smartCompactDue(session: Session, now: number, done: ReadonlySet<string>): { spell: string; why: string } | null {
+export function smartCompactDue(
+  session: Session,
+  now: number,
+  done: ReadonlySet<string>,
+  isOrchestrationLead: (sessionId: string) => boolean = () => false,
+): { spell: string; why: string } | null {
   const usage = session.context;
-  if (session.busy || session.compacting || !usage || usage.compacted) return null;
+  if (
+    session.busy ||
+    session.compacting ||
+    !usage ||
+    usage.compacted ||
+    session.orchestrationLeadId ||
+    isOrchestrationLead(session.id) ||
+    hasPendingOrchestrationCard(session)
+  ) {
+    return null;
+  }
   const state = cacheState(session, now);
   if (!state || state.expired) return null;
   const spell = `${session.id}:smart:${state.lastUsedAt}`;
@@ -524,11 +550,12 @@ export function smartSweep(
   now: number,
   done: Set<string>,
   canCompact: (harness: Session["harness"]) => boolean,
+  isOrchestrationLead: (sessionId: string) => boolean = () => false,
 ): { id: string; why: string }[] {
   const out: { id: string; why: string }[] = [];
   for (const session of sessions) {
     if (!canCompact(session.harness)) continue;
-    const due = smartCompactDue(session, now, done);
+    const due = smartCompactDue(session, now, done, isOrchestrationLead);
     if (due == null) continue;
     done.add(due.spell);
     out.push({ id: session.id, why: due.why });
@@ -631,7 +658,7 @@ export function guardTick(
   for (const id of due.compact) {
     steps.push({ id, action: "compact", tokens: tokensOf(id), reason: "the cache is about to expire: compacting", trigger: "expiry" });
   }
-  for (const { id, why } of smartSweep(sessions, now, done, canCompact)) {
+  for (const { id, why } of smartSweep(sessions, now, done, canCompact, isOrchestrationLead)) {
     if (due.compact.includes(id) || due.clear.includes(id)) continue;
     steps.push({ id, action: "compact", tokens: tokensOf(id), reason: why, trigger: "smart" });
   }
@@ -670,6 +697,7 @@ export function coldCompactDue(
  * idle spells already compacted (by their last turn's end), so it is once each.
  */
 export function compactDue(session: Session, now: number, done: ReadonlySet<string>): string | null {
+  if (hasPendingOrchestrationCard(session)) return null;
   const state = cacheState(session, now);
   if (!state || state.expired || state.ttlMs < COMPACT_MIN_TTL_MS) return null;
   if (state.contextTokens < LARGE_CONTEXT_TOKENS || session.context?.compacted) return null;

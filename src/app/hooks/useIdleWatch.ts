@@ -24,6 +24,7 @@ import { clearError, reportError, reportInfo } from "../../features/notification
 import { sessionDisplayTitle, type Session } from "../../features/sessions/model/session";
 import { availableAutoLaunchSlots, refreshSubagentLimit } from "../../features/settings/model/subagentLimit";
 import { isWebClient } from "../../platform/web/mode";
+import { hasActiveWorkersRunning } from "./useHeartbeat";
 import type { Submit } from "../workspaceSubmit";
 
 /*
@@ -115,7 +116,15 @@ function reportSilent(silent: Session[]) {
  * siblings: [`resumeDeadAgent`], [`reportSilent`].
  */
 async function wakeIdleLeads(input: IdleWatchInput) {
-  const due = await leadsToWake(input.sessionsRef.current, (session) => orchestrator.awaitingLead(session.id), Date.now());
+  const currentSessions = input.sessionsRef.current;
+  const due = await leadsToWake(
+    currentSessions,
+    (session) =>
+      hasActiveWorkersRunning(session.id, currentSessions)
+        ? Promise.resolve(null)
+        : orchestrator.awaitingLead(session.id),
+    Date.now(),
+  );
   if (!due.length) return;
   const config = await fetchProxyConfig().catch(() => null);
   if (!config) return;

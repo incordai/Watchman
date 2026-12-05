@@ -90,6 +90,7 @@ export function progressMark(session: Pick<Session, "blocks">): string {
 export function canTakePrompt(session: Session): boolean {
   return (
     !session.busy &&
+    !session.compacting &&
     !session.usageLimit &&
     !session.pendingQuestion &&
     !session.pendingSwitch &&

@@ -937,9 +937,14 @@ export class EngineOrchestrator {
   }
 
   private async awaitIdleForSubmit(host: OrchestrationHost, leadId: string, sessionId: string) {
-    if (!host.session(sessionId)?.busy) return;
-    const deadline = Date.now() + 15_000;
-    while (host.session(sessionId)?.busy && Date.now() < deadline && this.run(leadId)?.status === "active") {
+    const initial = host.session(sessionId);
+    if (!initial?.busy && !initial?.compacting) return;
+    const deadline = Date.now() + (initial?.compacting ? 60_000 : 15_000);
+    while (
+      (host.session(sessionId)?.busy || host.session(sessionId)?.compacting) &&
+      Date.now() < deadline &&
+      this.run(leadId)?.status === "active"
+    ) {
       await new Promise((resolve) => setTimeout(resolve, 200));
     }
   }

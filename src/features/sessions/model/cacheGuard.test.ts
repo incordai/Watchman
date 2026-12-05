@@ -629,4 +629,43 @@ describe("the guard's statements and log", () => {
     const stepsWithoutCompact = guardTick([lead], DUE_AT, new Set(), "handoff", live, () => false, isLead);
     expect(stepsWithoutCompact).toEqual([]);
   });
+
+  it("never smart-compacts a session with a pending orchestration card, active lead, or worker", () => {
+    const toolHeavy = {
+      id: "tool-1",
+      role: "tool" as const,
+      text: "",
+      tool: { title: "Read", status: "completed", detail: "x".repeat(220_000) },
+    };
+    const pendingCard = session(HOUR, 40_000, {
+      id: "pending-orch",
+      cacheUsedAt: 1000,
+      blocks: [
+        { id: "u1", role: "user", text: "build", startedAt: 500, durationMs: 500 },
+        toolHeavy,
+        { id: "p1", role: "plan", text: "", orchestration: { status: "ready" } as Session["blocks"][number]["orchestration"] },
+      ],
+    });
+    const activeLead = session(HOUR, 40_000, {
+      id: "active-lead",
+      cacheUsedAt: 1000,
+      blocks: [{ id: "u1", role: "user", text: "build", startedAt: 500, durationMs: 500 }, toolHeavy],
+    });
+    const worker = session(HOUR, 40_000, {
+      id: "orch-worker",
+      orchestrationLeadId: "active-lead",
+      cacheUsedAt: 1000,
+      blocks: [{ id: "u1", role: "user", text: "task", startedAt: 500, durationMs: 500 }, toolHeavy],
+    });
+    const steps = guardTick(
+      [pendingCard, activeLead, worker],
+      10 * MIN,
+      new Set(),
+      "handoff",
+      live,
+      can,
+      (id) => id === "active-lead",
+    );
+    expect(steps).toEqual([]);
+  });
 });

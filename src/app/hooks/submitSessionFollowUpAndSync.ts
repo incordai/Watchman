@@ -146,6 +146,11 @@ export function tryHandleBusyFollowUp(
   input: SubmitSessionInput,
 ): boolean | null {
   if (!(v.current.busy || v.current.compacting) || v.pendingSwitch) return null;
+  // Managed orchestration turns carry `onSettled` and must never be downgraded into
+  // the owner's `queuedMessages` queue (which drops `onSettled` and re-submits as
+  // `origin: "owner"`, deadlocking engine `lead_busy`). Reject cleanly so the host
+  // reports settlement instead of losing the callback.
+  if (v.options?.managed) return false;
   if (v.operatorMatched && v.options?.queuedMessageId && v.options.followUpBehavior === "steer") {
     input.enqueueHarnessEvent(v.sessionId, {
       type: "status",

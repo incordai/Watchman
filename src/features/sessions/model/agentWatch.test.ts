@@ -115,8 +115,9 @@ describe("the idle watch wakes an idle orchestration lead whose run waits on it"
     awaiting.mockClear();
     const worker = lead("watch-worker", { orchestrationLeadId: "watch-lead-2" });
     const asking = lead("watch-lead-3", { pendingQuestion: { requestId: 1 } as never });
-    expect(await leadsToWake([worker, asking], awaiting, 0)).toEqual([]);
-    expect(await leadsToWake([worker, asking], awaiting, LEAD_IDLE_MS * 9)).toEqual([]);
+    const compacting = lead("watch-lead-compacting", { compacting: true });
+    expect(await leadsToWake([worker, asking, compacting], awaiting, 0)).toEqual([]);
+    expect(await leadsToWake([worker, asking, compacting], awaiting, LEAD_IDLE_MS * 9)).toEqual([]);
     expect(awaiting).not.toHaveBeenCalled();
     const done = lead("watch-lead-4");
     expect(await leadsToWake([done], async () => null, 0)).toEqual([]);
