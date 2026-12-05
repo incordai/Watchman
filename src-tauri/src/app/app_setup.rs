@@ -34,11 +34,23 @@ fn init_logs_and_single_instance(app: &tauri::App) -> tauri::Result<()> {
     // copies out of the OS's list of apps (a copy already handed off, main.rs).
     crate::single_app::clean_up_registrations();
     // A second Watchman on the same app data would share its database
-    // and its runtime.json; a server refuses before touching either.
+    // and its runtime.json; refuse before touching either (including duplicate
+    // macOS LaunchAgent `--autostart` + Dock/Login Item launches).
     if crate::runtime::serve::options().is_some() {
         if let Err(e) = crate::runtime::serve::check_single_instance(&app_data_dir) {
             eprintln!("watchman serve: {e}");
             std::process::exit(crate::runtime::serve::EXIT_ALREADY_RUNNING);
+        }
+    } else if !cfg!(debug_assertions) && std::env::var_os("WATCHMAN_DEV").is_none() {
+        if let Err(e) = crate::runtime::serve::check_single_instance(&app_data_dir) {
+            crate::app_log::line("app.single_instance", &format!("duplicate launch skipped: {e}"));
+            #[cfg(target_os = "macos")]
+            if !crate::autostart::launched_at_login() {
+                let _ = std::process::Command::new("osascript")
+                    .args(["-e", "tell application \"Watchman\" to activate"])
+                    .status();
+            }
+            std::process::exit(0);
         }
     }
     Ok(())
