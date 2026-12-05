@@ -618,6 +618,7 @@ function ModelPickerTriggerButton({
     <button
       ref={buttonRef}
       type="button"
+      data-phone-pill
       title={`${triggerTitle} · Recent models: right-click or ${MOD}.`}
       aria-label={ariaLabel}
       aria-keyshortcuts={`${MOD}.`}
@@ -635,14 +636,16 @@ function ModelPickerTriggerButton({
       }`}
     >
       <HarnessIcon harness={current.harness} model={current.id} className="size-4 shrink-0" />
-      <span className="min-w-0 truncate text-[11px]">{triggerModelName}</span>
+      <span data-phone-pill-label className="min-w-0 truncate text-[11px]">{triggerModelName}</span>
       {triggerEffortLabel ? (
-        <span className="shrink-0 text-[11px] text-content/50">{triggerEffortLabel}</span>
+        <span data-phone-pill-label className="shrink-0 text-[11px] text-content/50">{triggerEffortLabel}</span>
       ) : null}
-      <ChevronDown
-        className={`size-3 shrink-0 text-content/50 ${open ? "rotate-180" : ""}`}
-        strokeWidth={1.75}
-      />
+      <span data-phone-pill-chevron className="inline-flex shrink-0 items-center">
+        <ChevronDown
+          className={`size-3 shrink-0 text-content/50 ${open ? "rotate-180" : ""}`}
+          strokeWidth={1.75}
+        />
+      </span>
     </button>
   );
 }
@@ -1508,11 +1511,14 @@ function SelectPill({
     dismiss(true);
   };
 
+  const hasIcon = isEffortSetting(setting) || setting.id === "serviceTier";
+
   return (
     <>
       <button
         ref={button}
         type="button"
+        data-phone-pill={hasIcon ? "" : undefined}
         title={`${label}: ${valueLabel}`}
         aria-label={`${label}: ${valueLabel}`}
         aria-expanded={open}
@@ -1529,11 +1535,13 @@ function SelectPill({
         ) : setting.id === "serviceTier" ? (
           <Zap className="size-3.5 shrink-0" strokeWidth={1.75} />
         ) : null}
-        <span className="min-w-0 truncate text-[11px]">{valueLabel}</span>
-        <ChevronDown
-          className={`size-3 shrink-0 text-content/50 ${open ? "rotate-180" : ""}`}
-          strokeWidth={1.75}
-        />
+        <span data-phone-pill-label={hasIcon ? "" : undefined} className="min-w-0 truncate text-[11px]">{valueLabel}</span>
+        <span data-phone-pill-chevron={hasIcon ? "" : undefined} className="inline-flex shrink-0 items-center">
+          <ChevronDown
+            className={`size-3 shrink-0 text-content/50 ${open ? "rotate-180" : ""}`}
+            strokeWidth={1.75}
+          />
+        </span>
       </button>
 
       {open ? (

@@ -184,6 +184,7 @@ export function AccessPicker({
       <button
         type="button"
         data-access-picker-trigger
+        data-phone-pill
         title={`${triggerHint}${busy ? " Changes apply to the next turn." : ""}`}
         aria-label={triggerLabel}
         aria-expanded={open}
@@ -206,13 +207,15 @@ export function AccessPicker({
           className={`size-3.5 shrink-0 ${isFullAccess ? "text-amber-400/90" : ""}`}
           strokeWidth={1.75}
         />
-        <span className="min-w-0 truncate text-[11px]">
+        <span data-phone-pill-label className="min-w-0 truncate text-[11px]">
           {triggerLabel}
         </span>
-        <ChevronDown
-          className={`size-3 shrink-0 text-content/50 ${open ? "rotate-180" : ""}`}
-          strokeWidth={1.75}
-        />
+        <span data-phone-pill-chevron className="inline-flex shrink-0 items-center">
+          <ChevronDown
+            className={`size-3 shrink-0 text-content/50 ${open ? "rotate-180" : ""}`}
+            strokeWidth={1.75}
+          />
+        </span>
       </button>
       {open ? (
         <Popover

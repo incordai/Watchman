@@ -186,7 +186,7 @@ function ViewportControlsBar({
   onResetCamera: () => void;
 }) {
   const activeCls = "border-accent/50 bg-selection text-content";
-  const idleCls = "border-content/10 bg-surface/85 text-content/70 hover:text-content";
+  const idleCls = "border-content/10 bg-background-base/85 text-content/70 hover:text-content";
   return (
     <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1.5">
       <button
@@ -208,7 +208,7 @@ function ViewportControlsBar({
         title="Reset camera"
         aria-label="Reset camera"
         onClick={onResetCamera}
-        className="grid size-7 place-items-center rounded-md border border-content/10 bg-surface/85 text-content/70 hover:text-content"
+        className="grid size-7 place-items-center rounded-md border border-content/10 bg-background-base/85 text-content/70 hover:text-content"
       >
         <RotateCcw className="size-3.5" />
       </button>
@@ -275,15 +275,15 @@ export function Model3DViewer({ url, label }: { url: string; label?: string }) {
     <div className="relative h-72 w-full overflow-hidden rounded-xl border border-content/10 bg-content/4">
       <div ref={hostRef} className="size-full cursor-grab active:cursor-grabbing" />
       {status === "loading" ? (
-        <div className="pointer-events-none absolute inset-0 grid place-items-center bg-surface/40">
-          <div className="flex items-center gap-2 rounded-full border border-content/10 bg-surface/90 px-3 py-1.5 text-[12px] text-content">
+        <div className="pointer-events-none absolute inset-0 grid place-items-center bg-background-base/40">
+          <div className="flex items-center gap-2 rounded-full border border-content/10 bg-background-base/90 px-3 py-1.5 text-[12px] text-content">
             <LoaderCircle className="size-3.5 animate-spin" />
             <span>Loading 3D mesh…</span>
           </div>
         </div>
       ) : null}
       {status === "error" ? (
-        <div className="absolute inset-0 grid place-items-center bg-surface/80 p-4 text-center">
+        <div className="absolute inset-0 grid place-items-center bg-background-base/80 p-4 text-center">
           <div className="max-w-xs space-y-1">
             <div className="text-[12.5px] font-medium text-content">Couldn't render .glb preview</div>
             <div className="text-[11px] text-content/55">{errorMsg}</div>

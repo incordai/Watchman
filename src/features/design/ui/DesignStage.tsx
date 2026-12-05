@@ -32,23 +32,24 @@ function StudioGuidanceBanner({
   return (
     <div
       role="alert"
-      className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-content/15 bg-content/4 px-3.5 py-2.5"
+      data-studio-guidance
+      className="relative flex flex-col gap-2.5 rounded-xl border border-content/15 bg-content/5 px-3.5 py-3 pr-10 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:pr-3.5"
     >
       <div className="flex min-w-0 flex-1 items-start gap-2.5">
         <AlertCircle className="mt-0.5 size-4 shrink-0 text-accent" />
-        <div className="min-w-0 space-y-0.5">
-          <div className="text-[12.5px] font-semibold text-content">{guidance.title}</div>
-          <div className="text-[11.5px] leading-relaxed text-content/65">{guidance.message}</div>
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <div className="text-[12.5px] font-semibold leading-snug text-content">{guidance.title}</div>
+          <div className="break-words text-[11.5px] leading-relaxed text-content/70">{guidance.message}</div>
         </div>
       </div>
-      <div className="flex shrink-0 items-center gap-1.5">
+      <div className="flex shrink-0 items-center gap-1.5 pl-6.5 sm:pl-0">
         {guidance.needsProviderKey && onOpenProvidersSettings ? (
           <button
             type="button"
             onClick={onOpenProvidersSettings}
             className="flex h-7.5 items-center gap-1.5 rounded-md bg-selection px-2.5 text-[11.5px] font-medium text-content hover:bg-selection-hover"
           >
-            <Key className="size-3.5" />
+            <Key className="size-3.5 shrink-0" />
             <span>Settings › Providers</span>
           </button>
         ) : null}
@@ -56,7 +57,7 @@ function StudioGuidanceBanner({
           type="button"
           aria-label="Dismiss studio notice"
           onClick={onDismiss}
-          className="grid size-7 place-items-center rounded-md text-content/50 hover:bg-content/8 hover:text-content"
+          className="absolute top-2 right-2 grid size-7 place-items-center rounded-md text-content/55 hover:bg-content/8 hover:text-content sm:static"
         >
           <X className="size-3.5" />
         </button>
@@ -128,22 +129,27 @@ export function DesignStage({
   const subAssets = assets.filter((a) => a.subType === subType);
   const featured = selectedAsset && selectedAsset.subType === subType ? selectedAsset : subAssets[0] ?? null;
 
+  const stageHeader = (
+    <div className="min-w-0">
+      <div className="flex items-center gap-2">
+        <Sparkles className="size-4 shrink-0 text-accent" />
+        <h2 className="truncate text-[14px] font-semibold text-content">{def.label} Studio</h2>
+      </div>
+      <p className="mt-0.5 text-[12px] text-content/55">{def.description}</p>
+    </div>
+  );
+
   if (!featured && !activeRun && !guidance) {
     return (
-      <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-3 px-4 py-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <Sparkles className="size-4 text-accent" />
-            <h2 className="text-[14px] font-semibold text-content">{def.label} Studio</h2>
-          </div>
-          <p className="mt-0.5 text-[12px] text-content/55">{def.description}</p>
-        </div>
+      <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-3 px-3 py-2.5 sm:px-4 sm:py-3">
+        {stageHeader}
       </div>
     );
   }
 
   return (
-    <div className="mx-auto w-full max-w-4xl space-y-2.5 px-4 py-3">
+    <div className="mx-auto w-full max-w-4xl space-y-2.5 px-3 py-2.5 sm:px-4 sm:py-3">
+      {!featured ? stageHeader : null}
       {guidance ? (
         <StudioGuidanceBanner
           guidance={guidance}

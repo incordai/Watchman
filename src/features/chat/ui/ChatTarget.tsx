@@ -188,15 +188,18 @@ export function ChatTargetChip({ target, onClear }: { target: ChatTarget; onClea
   const team = target.kind === "team";
   return (
     <span
+      data-phone-pill
+      tabIndex={0}
       title={team ? "Team chat" : target.project}
       className={`inline-flex h-6 min-w-0 max-w-56 shrink items-center gap-1.5 rounded-md pl-2 pr-1 text-[11.5px] ${
         team ? "bg-sky-300/10 text-sky-200/85" : "bg-amber-300/10 text-amber-200/85"
       }`}
     >
       {team ? <Users className="size-3 shrink-0" /> : <Lock className="size-3 shrink-0" />}
-      <span className="min-w-0 truncate">{team ? "Team" : `Proxy · ${projectLabel(target.project)}`}</span>
+      <span data-phone-pill-label className="min-w-0 truncate">{team ? "Team" : `Proxy · ${projectLabel(target.project)}`}</span>
       <button
         type="button"
+        data-phone-pill-chevron
         aria-label="Back to the assistant"
         title="Back to the assistant"
         onMouseDown={(e) => e.preventDefault()}

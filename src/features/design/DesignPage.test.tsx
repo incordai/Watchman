@@ -30,6 +30,7 @@ import {
 } from "./model/studioApi";
 import { DesignComposerBar } from "./ui/DesignComposerBar";
 import { DesignSidebar } from "./ui/DesignSidebar";
+import { DesignStage } from "./ui/DesignStage";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async () => null),
@@ -149,6 +150,10 @@ describe("DesignSidebar 3-tab layout and visual history cards", () => {
 
     const tabs = host.querySelectorAll('[role="tab"]');
     expect(tabs).toHaveLength(3);
+    const modeGroup = host.querySelector('[role="group"][aria-label="Image modes"]')!;
+    const modeRows = modeGroup.querySelectorAll("ul > li > button");
+    expect(modeRows).toHaveLength(5);
+    expect(modeRows[0]!.className).toContain("w-full");
     expect(host.textContent).toContain("Mascot");
     expect(host.textContent).toContain("Create Image");
     expect(host.textContent).toContain("3D vinyl fox mascot with hoodie");
@@ -201,7 +206,12 @@ describe("DesignComposerBar unified single-box composer and Watchman dropdowns",
     act(() => {
       mobileBtn.click();
     });
-    expect(document.querySelector('[role="dialog"][aria-label="Studio options"]')).toBeTruthy();
+    const drawerDialog = document.querySelector('[role="dialog"][aria-label="Studio options"]');
+    expect(drawerDialog).toBeTruthy();
+    expect(drawerDialog?.parentElement).toBe(document.body);
+    const drawerAside = drawerDialog?.querySelector<HTMLElement>("[data-studio-options-drawer]");
+    expect(drawerAside?.className).toContain("phone-panel");
+    expect(drawerAside?.className).not.toContain("bg-surface");
 
     clickButtonWithText(host, "Generate");
     expect(onGenerate).toHaveBeenCalledTimes(1);
@@ -242,6 +252,42 @@ describe("DesignComposerBar unified single-box composer and Watchman dropdowns",
 
     cfg = toggleDesignModelEnabled("fal-ai/custom-mascot-v2", false);
     expect(enabledModelsForSubType([], cfg, "mascot").some((m) => m.id === "fal-ai/custom-mascot-v2")).toBe(false);
+  });
+
+  it("renders DesignStage guidance notice stacked cleanly on mobile while keeping the studio heading visible", () => {
+    const onDismiss = vi.fn();
+    const onOpenProvidersSettings = vi.fn();
+    const host = mount(
+      <DesignStage
+        subType="create-image"
+        assets={[]}
+        selectedAsset={null}
+        activeRun={null}
+        guidance={{
+          title: "Studio provider key needed",
+          message: "Add a fal.ai (FAL_KEY), Atlas Cloud (ATLASCLOUD_API_KEY), or Runware (RUNWARE_API_KEY) key.",
+          needsProviderKey: true,
+          retryable: true,
+        }}
+        onSelectAsset={vi.fn()}
+        onDismissGuidance={onDismiss}
+        onOpenProvidersSettings={onOpenProvidersSettings}
+        onCancelRun={vi.fn()}
+        onUseAsFirstFrame={vi.fn()}
+        onEditImage={vi.fn()}
+        onAskAgent={vi.fn()}
+      />,
+    );
+
+    expect(host.textContent).toContain("Create Image Studio");
+    const alert = host.querySelector<HTMLElement>('[role="alert"][data-studio-guidance]')!;
+    expect(alert.className).toContain("flex-col");
+    expect(alert.className).toContain("sm:flex-row");
+    clickButtonWithText(alert, "Settings › Providers");
+    expect(onOpenProvidersSettings).toHaveBeenCalledTimes(1);
+    const dismiss = alert.querySelector<HTMLButtonElement>('button[aria-label="Dismiss studio notice"]')!;
+    act(() => dismiss.click());
+    expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 });
 

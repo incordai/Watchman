@@ -5,6 +5,7 @@
 
 import {
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -13,6 +14,7 @@ import {
   type RefObject,
   type SetStateAction,
 } from "react";
+import { PageShownContext } from "../../../app/shell/KeptOpen";
 import { DESIGN_WINDOW_SCOPE } from "../../chat/model/chatScope";
 import type { ChatPageBridge } from "../../chat/ui/chatPageSlots";
 import {
@@ -279,16 +281,21 @@ function useStudioCatalogSync() {
   const [models, setModels] = useState<StudioModelInfo[]>([]);
   const [assets, setAssets] = useState<StudioAsset[]>(() => loadLocalStudioHistory());
   const [guidance, setGuidance] = useState<StudioErrorGuidance | null>(null);
+  const pageShown = useContext(PageShownContext);
 
   useEffect(() => {
+    if (!pageShown) return;
     const ctl = new AbortController();
     void fetchStudioModels(ctl.signal).then((res) => {
+      if (ctl.signal.aborted) return;
       if (res.models.length) setModels(res.models);
-      if (res.guidance) setGuidance(res.guidance);
+      setGuidance(res.guidance ?? null);
     });
-    void fetchMergedStudioHistory(ctl.signal).then((res) => setAssets(res.items));
+    void fetchMergedStudioHistory(ctl.signal).then((res) => {
+      if (!ctl.signal.aborted) setAssets(res.items);
+    });
     return () => ctl.abort();
-  }, []);
+  }, [pageShown]);
 
   const refreshHistory = useCallback(() => {
     void fetchMergedStudioHistory().then((res) => setAssets(res.items));

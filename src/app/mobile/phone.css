@@ -337,10 +337,69 @@ html.is-phone [data-app-settings] {
   overflow-x: hidden;
 }
 
+/* Floating popovers on a phone (Settings dropdowns, Settings search, Design
+   pickers, Model/Access pickers): desktop popovers use a 2% tint over native
+   Acrylic glass, which washes out on a mobile web page; use the AA-verified
+   panel glass (`--phone-panel-alpha` + `--phone-panel-blur`) so every popup
+   and settings menu stays crisp and legible over page text. */
+html.is-phone .popover-backdrop {
+  background: color-mix(in srgb, var(--color-background-base) var(--phone-panel-alpha), transparent);
+  backdrop-filter: blur(var(--phone-panel-blur)) saturate(170%);
+  -webkit-backdrop-filter: blur(var(--phone-panel-blur)) saturate(170%);
+}
+
+/* Mobile composer pills (Orchestrator, Plan, Operator, AI model, Effort, Access, Research, Whiteboard):
+   icon-only at rest so every control fits on one clean row; smoothly slide open to reveal
+   their text label on hover or focus (matching Design Studio's HoverRevealButton on desktop). */
+html.is-phone [data-phone-pill] {
+  gap: 0;
+  padding-left: 6px;
+  padding-right: 6px;
+  min-width: 26px;
+  justify-content: center;
+  transition: gap 0.18s ease-out, padding 0.18s ease-out;
+}
+html.is-phone [data-phone-pill-label],
+html.is-phone [data-phone-pill-chevron] {
+  display: inline-flex;
+  align-items: center;
+  max-width: 0;
+  opacity: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  pointer-events: none;
+  transition: max-width 0.2s ease-out, opacity 0.15s ease-out;
+}
+html.is-phone [data-phone-pill]:hover,
+html.is-phone [data-phone-pill]:focus-visible,
+html.is-phone [data-phone-pill]:focus-within {
+  gap: 4px;
+  padding-left: 7px;
+  padding-right: 7px;
+}
+html.is-phone [data-phone-pill]:hover [data-phone-pill-label],
+html.is-phone [data-phone-pill]:focus-visible [data-phone-pill-label],
+html.is-phone [data-phone-pill]:focus-within [data-phone-pill-label] {
+  max-width: 140px;
+  opacity: 1;
+  pointer-events: auto;
+}
+html.is-phone [data-phone-pill]:hover [data-phone-pill-chevron],
+html.is-phone [data-phone-pill]:focus-visible [data-phone-pill-chevron],
+html.is-phone [data-phone-pill]:focus-within [data-phone-pill-chevron] {
+  max-width: 18px;
+  opacity: 1;
+  pointer-events: auto;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .phone-pop,
   .phone-drawer,
-  .phone-list-drawer {
+  .phone-list-drawer,
+  html.is-phone [data-phone-pill],
+  html.is-phone [data-phone-pill-label],
+  html.is-phone [data-phone-pill-chevron] {
     animation: none;
+    transition: none;
   }
 }

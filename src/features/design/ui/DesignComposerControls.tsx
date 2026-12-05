@@ -50,7 +50,7 @@ export function WatchmanStudioSelect({
         aria-controls={open ? listId : undefined}
         onClick={() => setOpen((v) => !v)}
         className={`inline-flex h-7 shrink-0 items-center justify-between gap-1.5 rounded-md border border-content/10 bg-content/5 px-2 text-[11.5px] font-medium text-content/85 transition-colors hover:border-content/20 hover:bg-content/8 hover:text-content ${
-          compact ? "max-w-[140px]" : "max-w-[180px]"
+          compact ? "max-w-[112px] sm:max-w-[140px]" : "max-w-[180px]"
         }`}
       >
         <span className="truncate">{current?.label ?? value}</span>

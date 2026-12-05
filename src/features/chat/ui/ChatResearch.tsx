@@ -38,11 +38,17 @@ export function ResearchMenuItem({ on, onToggle }: { on: boolean; onToggle: () =
 export function ResearchChip({ on, onClear }: { on: boolean; onClear: () => void }) {
   if (!on) return null;
   return (
-    <span className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md bg-accent/10 pl-2 pr-1 text-[11.5px] text-accent/90">
+    <span
+      data-phone-pill
+      tabIndex={0}
+      title="Research"
+      className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md bg-accent/10 pl-2 pr-1 text-[11.5px] text-accent/90"
+    >
       <Globe className="size-3 shrink-0" />
-      Research
+      <span data-phone-pill-label>Research</span>
       <button
         type="button"
+        data-phone-pill-chevron
         aria-label="Turn off Research"
         title="Turn off Research"
         onMouseDown={(e) => e.preventDefault()}

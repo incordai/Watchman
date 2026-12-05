@@ -41,11 +41,17 @@ export function WhiteboardMenuItem({ on, onToggle }: { on: boolean; onToggle: ()
 export function WhiteboardChip({ on, onClear }: { on: boolean; onClear: () => void }) {
   if (!on) return null;
   return (
-    <span className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md bg-accent/10 pl-2 pr-1 text-[11.5px] text-accent/90">
+    <span
+      data-phone-pill
+      tabIndex={0}
+      title="Whiteboard"
+      className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md bg-accent/10 pl-2 pr-1 text-[11.5px] text-accent/90"
+    >
       <Whiteboard className="size-3 shrink-0" />
-      Whiteboard
+      <span data-phone-pill-label>Whiteboard</span>
       <button
         type="button"
+        data-phone-pill-chevron
         aria-label="Turn off Whiteboard mode"
         title="Turn off Whiteboard mode"
         onMouseDown={(e) => e.preventDefault()}

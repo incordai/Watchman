@@ -381,6 +381,7 @@ function ComposerActiveModePills({ a }: { a: PlusModeActions }) {
       {a.researchSelected && a.researchAvailable ? (
         <button
           type="button"
+          data-phone-pill
           title="Turn off Research"
           aria-label="Turn off Research"
           onMouseDown={(event) => event.preventDefault()}
@@ -390,9 +391,11 @@ function ComposerActiveModePills({ a }: { a: PlusModeActions }) {
           }}
           className="flex h-6.5 shrink-0 items-center gap-1 rounded-md bg-accent/15 px-1.5 text-[11px] font-medium text-accent hover:bg-accent/20"
         >
-          <Globe className="size-3.5" />
-          Research
-          <X className="size-3" />
+          <Globe className="size-3.5 shrink-0" />
+          <span data-phone-pill-label>Research</span>
+          <span data-phone-pill-chevron className="inline-flex items-center">
+            <X className="size-3" />
+          </span>
         </button>
       ) : null}
     </>

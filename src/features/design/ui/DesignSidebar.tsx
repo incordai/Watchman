@@ -119,7 +119,7 @@ function TopCategoryTabs({
   );
 }
 
-function SubMenuPills({
+function SubMenuTopBox({
   categoryId,
   activeSubType,
   assets,
@@ -139,35 +139,40 @@ function SubMenuPills({
     <div
       role="group"
       aria-label={`${category.label} modes`}
-      className="mt-2 flex flex-wrap items-center gap-1"
+      className="mt-2 rounded-xl border border-content/10 bg-content/[0.03] p-1.5"
     >
-      {category.subTypes.map((sub) => {
-        const selected = sub.id === activeSubType;
-        const count = countForSubType(sub.id, assets, chats, threadSubTypes);
-        const SubIcon = SUBTYPE_ICONS[sub.id];
-        return (
-          <button
-            key={sub.id}
-            type="button"
-            aria-current={selected ? "page" : undefined}
-            title={sub.description}
-            onClick={() => onSelectSubType(sub.id)}
-            className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-[11.5px] font-medium transition-[background-color,border-color,color] duration-150 ${
-              selected
-                ? "border-accent/40 bg-selection text-content"
-                : "border-content/10 bg-transparent text-content/65 hover:border-content/20 hover:bg-content/5 hover:text-content"
-            }`}
-          >
-            <SubIcon className="size-3.5 shrink-0" strokeWidth={1.75} />
-            <span>{sub.label}</span>
-            {count > 0 ? (
-              <span className="rounded-full bg-content/10 px-1.5 text-[10px] leading-4 text-content/60">
-                {count}
-              </span>
-            ) : null}
-          </button>
-        );
-      })}
+      <ul className="space-y-0.5">
+        {category.subTypes.map((sub) => {
+          const selected = sub.id === activeSubType;
+          const count = countForSubType(sub.id, assets, chats, threadSubTypes);
+          const SubIcon = SUBTYPE_ICONS[sub.id];
+          return (
+            <li key={sub.id}>
+              <button
+                type="button"
+                aria-current={selected ? "page" : undefined}
+                title={sub.description}
+                onClick={() => onSelectSubType(sub.id)}
+                className={`flex h-7.5 w-full items-center justify-between gap-2 rounded-lg px-2.5 text-left text-[12.5px] transition-[background-color,color] duration-150 ${
+                  selected
+                    ? "bg-selection font-medium text-content"
+                    : "text-content/70 hover:bg-content/6 hover:text-content"
+                }`}
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <SubIcon className="size-3.5 shrink-0" strokeWidth={1.75} />
+                  <span className="truncate">{sub.label}</span>
+                </span>
+                {count > 0 ? (
+                  <span className="rounded-full bg-content/10 px-1.5 py-0.5 text-[10px] font-medium text-content/60">
+                    {count}
+                  </span>
+                ) : null}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }
@@ -440,7 +445,7 @@ export function DesignSidebar(props: DesignSidebarProps) {
 
       <div className="border-b border-stroke p-2">
         <TopCategoryTabs activeTab={activeTab} onSelectTab={handleSelectTab} />
-        <SubMenuPills
+        <SubMenuTopBox
           categoryId={activeTab}
           activeSubType={activeSubType}
           assets={assets}

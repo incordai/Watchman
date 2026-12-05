@@ -3,6 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
+import { createPortal } from "react-dom";
 import { ImagePlus, Palette, PenLine, Settings, SlidersHorizontal, X } from "../../../shared/ui/icons";
 import { Select, Toggle } from "../../settings/ui/settingsControls";
 import {
@@ -71,15 +72,28 @@ export function DesignMobileDrawer({
   const c = def.controls;
   const activePreset = STUDIO_PRESETS.find((p) => p.id === params.presetId);
 
-  return (
-    <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label="Studio options">
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[60] flex justify-end"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Studio options"
+    >
       <button
         type="button"
         aria-label="Close Studio options"
         onClick={onClose}
-        className="fixed inset-0 bg-black/45"
+        className="phone-drawer-scrim !z-0"
       />
-      <aside className="relative z-10 flex h-full w-80 max-w-[88vw] flex-col border-l border-stroke bg-surface text-content shadow-2xl">
+      <aside
+        data-studio-options-drawer
+        className="phone-panel relative z-10 flex w-80 max-w-[calc(100vw-20px)] flex-col overflow-hidden bg-background-base/95 text-content backdrop-blur-2xl"
+        style={{
+          marginTop: "calc(env(safe-area-inset-top) + 10px)",
+          marginBottom: "calc(env(safe-area-inset-bottom) + 10px)",
+          marginRight: "calc(env(safe-area-inset-right) + 10px)",
+        }}
+      >
         <div className="flex h-11 shrink-0 items-center justify-between border-b border-stroke px-4">
           <span className="text-[13px] font-semibold">{def.label} options</span>
           <button
@@ -275,6 +289,7 @@ export function DesignMobileDrawer({
           </div>
         ) : null}
       </aside>
-    </div>
+    </div>,
+    document.body,
   );
 }

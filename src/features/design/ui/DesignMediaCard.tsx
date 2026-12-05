@@ -112,7 +112,7 @@ function MediaCardViewport({
           type="button"
           aria-label="Inspect full size"
           onClick={onZoom}
-          className="absolute right-2.5 top-2.5 grid size-7 place-items-center rounded-md border border-content/15 bg-surface/85 text-content/75 opacity-0 transition-opacity group-hover:opacity-100 hover:text-content"
+          className="absolute right-2.5 top-2.5 grid size-7 place-items-center rounded-md border border-content/15 bg-background-base/85 text-content/75 opacity-0 transition-opacity group-hover:opacity-100 hover:text-content"
         >
           <Maximize2 className="size-3.5" />
         </button>

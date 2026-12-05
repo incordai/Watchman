@@ -164,15 +164,18 @@ export function ModeCommandPill({
   return (
     <button
       type="button"
+      data-phone-pill
       title={action}
       aria-label={action}
       onMouseDown={(event) => event.preventDefault()}
       onClick={onClear}
       className={`flex h-6.5 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] ${pill.className}`}
     >
-      <Icon className="size-3.5" />
-      <span className="composer-mode-shimmer">{stage ? `${pill.label} · ${stage}` : pill.label}</span>
-      <X className="size-3" />
+      <Icon className="size-3.5 shrink-0" />
+      <span data-phone-pill-label className="composer-mode-shimmer">{stage ? `${pill.label} · ${stage}` : pill.label}</span>
+      <span data-phone-pill-chevron className="inline-flex items-center">
+        <X className="size-3" />
+      </span>
     </button>
   );
 }

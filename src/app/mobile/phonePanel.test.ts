@@ -137,6 +137,30 @@ describe("the phone's floating panels", () => {
     expect(rule(".phone-orbit-item")).toMatch(/min-height:\s*44px/);
     expect([1, 2, 3, 4, 5, 6].map(orbitColumns)).toEqual([1, 2, 3, 2, 3, 3]);
   });
+
+  it("keeps mobile composer pills icon-only at rest and reveals their labels on hover or focus", () => {
+    const collapsed = rule("html.is-phone [data-phone-pill-label]");
+    expect(collapsed).toMatch(/max-width:\s*0/);
+    expect(collapsed).toMatch(/opacity:\s*0/);
+    const revealed = rule("html.is-phone [data-phone-pill]:hover [data-phone-pill-label]");
+    expect(revealed).toMatch(/opacity:\s*1/);
+    expect(revealed).toMatch(/max-width:\s*\d+px/);
+    for (const file of [
+      "src/features/sessions/ui/modeCommands.tsx",
+      "src/features/sessions/ui/ModelPicker.tsx",
+      "src/features/sessions/ui/AccessPicker.tsx",
+    ]) {
+      const src = readFileSync(join(process.cwd(), file), "utf8");
+      expect(src, file).toContain("data-phone-pill");
+      expect(src, file).toContain("data-phone-pill-label");
+    }
+  });
+
+  it("gives phone popovers and settings menus the AA-verified panel backdrop", () => {
+    const popoverBackdrop = rule("html.is-phone .popover-backdrop");
+    expect(popoverBackdrop).toMatch(/background:\s*color-mix\(in srgb, var\(--color-background-base\) var\(--phone-panel-alpha\)/);
+    expect(popoverBackdrop).toMatch(/backdrop-filter:\s*blur\(var\(--phone-panel-blur\)\)/);
+  });
 });
 
 describe("the footer's tab menu", () => {
