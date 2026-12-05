@@ -16,6 +16,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { Composer } from "./Composer";
+import { sessionVoiceScope } from "../../voice/model/voiceSurface";
 import type { Worktree } from "../../source-control/model/worktrees";
 import {
   orchestrationCheckoutCwd,
@@ -578,6 +579,7 @@ export const SessionPane = memo(function SessionPane({
       cwd={session.cwd}
       executionCwd={workCwd}
       sessionId={session.id}
+      voiceScope={session.inboxAsk ? undefined : sessionVoiceScope(session.id)}
       compactSupported={canCompactHarnessContext(session.harness)}
       steerable={canSteerHarness(session.harness)}
       recents={recents}

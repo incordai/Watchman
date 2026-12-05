@@ -29,6 +29,7 @@ import type { SessionFolderTarget } from "../model/sessionFolders";
 import type { WorkingAgent } from "../model/workingAgents";
 import type { LastTurnRecall } from "../model/editLastTurn";
 import type { ProviderAccountProvider } from "../../providers/model/providerAccounts";
+import type { VoiceScope } from "../../voice/model/voiceSurface";
 
 export type ComposerCacheInfo = {
   warm: boolean;
@@ -62,6 +63,8 @@ export type ComposerProps = {
   cwd?: string;
   executionCwd: string;
   sessionId?: string;
+  /** Conversation surface owning this composer (`"chat"` or `"station:<id>"`), for hands-free auto-follow. */
+  voiceScope?: VoiceScope;
   branch?: string;
   recents?: RecentProject[];
   hideProjectPicker?: boolean;

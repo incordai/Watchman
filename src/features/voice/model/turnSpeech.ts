@@ -12,6 +12,7 @@ import { sayInOrder } from "./readAloud";
 import { SentenceStream } from "./sentenceStream";
 import { speechInterrupts, stopSpeaking } from "./speech";
 import { SPEECH_RANK, speechQueue } from "./speechQueue";
+import { CHAT_VOICE_SCOPE, sessionVoiceScope, type VoiceScope } from "./voiceSurface";
 import { speakableText, sentences } from "./speakable";
 import { workNarrator, type NarrationTurnContext } from "./workNarration";
 
@@ -49,6 +50,10 @@ type TurnStream = {
 
 const CHAT_PAGE = "\u0000chat";
 const streams = new Map<string, TurnStream>();
+/** Sessions whose current turn started while voice mode was open, so switching to Chat still queues & pre-records their reply. */
+const voiceTurnSessions = new Set<string>();
+/** Whether the active Chat turn started while voice mode was open, so switching to Station still queues & pre-records Chat's reply. */
+let chatTurnVoice = false;
 
 const newStream = (): TurnStream => ({
   sentences: new SentenceStream(),
@@ -92,22 +97,23 @@ export function setChatMode(on: boolean) {
   } else {
     const waiting = held;
     held = [];
-    for (const words of waiting) void speechQueue.say(SPEECH_RANK.main, words);
+    const activeScope = voiceModeSessionId() ? sessionVoiceScope(voiceModeSessionId()) : undefined;
+    for (const words of waiting) void speechQueue.say(SPEECH_RANK.main, words, activeScope ? { scope: activeScope } : undefined);
   }
   for (const listener of chatModeListeners) listener();
 }
 
-function deliver(stream: TurnStream, words: string[]) {
+function deliver(stream: TurnStream, words: string[], scope: VoiceScope) {
   if (isWhiteboardSpeechOnly()) return;
   for (const sentence of words) {
-    if (chatMode) {
+    if (chatMode && scope !== CHAT_VOICE_SCOPE) {
       held.push(sentence);
       continue;
     }
     if (stream.muted) continue;
     const opening = stream.opening;
     stream.opening = false;
-    void sayInOrder(sentence, SPEECH_RANK.main, opening);
+    void sayInOrder(sentence, SPEECH_RANK.main, opening, scope);
   }
 }
 
@@ -118,36 +124,44 @@ function checkInterrupt(stream: TurnStream) {
   if (!chatMode) stream.muted = true;
 }
 
-function feed(stream: TurnStream, text: string) {
+function feed(stream: TurnStream, text: string, scope: VoiceScope) {
   stream.heard = true;
   checkInterrupt(stream);
-  deliver(stream, stream.sentences.push(text));
+  deliver(stream, stream.sentences.push(text), scope);
 }
 
-function endMessage(stream: TurnStream) {
+function endMessage(stream: TurnStream, scope: VoiceScope) {
   checkInterrupt(stream);
-  deliver(stream, stream.sentences.endOfMessage());
+  deliver(stream, stream.sentences.endOfMessage(), scope);
   stream.muted = false;
   stream.opening = true;
 }
 
 const isVoiceSession = (sessionId: string) => isVoiceModeOpen() && voiceModeSessionId() === sessionId;
+const isVoiceTurnSession = (sessionId: string) =>
+  isVoiceSession(sessionId) || (isVoiceModeOpen() && voiceTurnSessions.has(sessionId));
+
+/** True when `sessionId`'s current turn started while voice mode was open (even if hands-free since followed to Chat). */
+export const hadVoiceTurn = (sessionId: string) => isVoiceModeOpen() && voiceTurnSessions.has(sessionId);
 
 /** An event of a session (useHarnessPipeline.ts). */
 export function observeTurnEvent(sessionId: string, event: HarnessEvent) {
   // Any session's: a worker's approval read out in voice mode can be answered elsewhere too (a click, the proxy).
   if (event.type === "approval.resolved") forgetApproval(sessionId, event.requestId);
-  if (!isVoiceSession(sessionId)) return;
-  noteAgentEvent(event);
-  if (!chatMode) workNarrator.observeEvent(sessionId, event);
+  if (!isVoiceTurnSession(sessionId)) return;
+  if (isVoiceSession(sessionId)) {
+    noteAgentEvent(event);
+    if (!chatMode) workNarrator.observeEvent(sessionId, event);
+  }
+  const scope = sessionVoiceScope(sessionId);
   if (event.type === "message.delta") {
-    feed(streamFor(sessionId), event.text);
+    feed(streamFor(sessionId), event.text, scope);
     return;
   }
   // The message before a tool call is whole, even with no end mark.
   if (event.type === "message.completed" || event.type === "tool.started") {
     const stream = streams.get(sessionId);
-    if (stream) endMessage(stream);
+    if (stream) endMessage(stream, scope);
   }
 }
 
@@ -166,6 +180,8 @@ export function beginTurnSpeech(sessionId: string, context?: NarrationTurnContex
     stopSpeaking();
   }
   streams.delete(sessionId);
+  if (isVoiceSession(sessionId)) voiceTurnSessions.add(sessionId);
+  else voiceTurnSessions.delete(sessionId);
   workNarrator.beginTurn(sessionId, context);
   const clock = { at: Date.now() };
   turnStarted.set(sessionId, clock);
@@ -253,7 +269,7 @@ export function sayWorkDone(
   const interrupts = speechInterrupts();
   const mine = { sessionId };
   closing = mine;
-  void speechQueue.say(SPEECH_RANK.progress, WORK_DONE_LINE).then(() => {
+  void speechQueue.say(SPEECH_RANK.progress, WORK_DONE_LINE, { scope: sessionVoiceScope(sessionId) }).then(() => {
     if (closing !== mine) return;
     closing = null;
     if (speechInterrupts() !== interrupts) return;
@@ -264,6 +280,7 @@ export function sayWorkDone(
 /** The owner stopped the agent: what it was about to say goes too. */
 export function cancelTurnSpeech(sessionId: string) {
   streams.delete(sessionId);
+  voiceTurnSessions.delete(sessionId);
   turnStarted.delete(sessionId);
   workNarrator.endTurn(sessionId);
   if (isVoiceSession(sessionId)) stopSpeaking();
@@ -280,17 +297,20 @@ export const AGENT_FINISHED_LINE = "The agent has finished its turn. Say work mo
 export function finishTurnSpeech(sessionId: string, reply: string): boolean {
   const stream = streams.get(sessionId);
   streams.delete(sessionId);
+  const wanted = isVoiceTurnSession(sessionId);
+  voiceTurnSessions.delete(sessionId);
   workNarrator.endTurn(sessionId);
-  if (!isVoiceSession(sessionId)) return false;
+  if (!wanted) return false;
   if (isWhiteboardSpeechOnly()) return true;
-  if (chatMode) {
-    if (stream?.heard) endMessage(stream);
+  const scope = sessionVoiceScope(sessionId);
+  if (chatMode && isVoiceSession(sessionId)) {
+    if (stream?.heard) endMessage(stream, scope);
     else held.push(...sentences(speakableText(reply)));
-    void speechQueue.say(SPEECH_RANK.main, AGENT_FINISHED_LINE);
+    void speechQueue.say(SPEECH_RANK.main, AGENT_FINISHED_LINE, { scope });
     return true;
   }
   if (!stream?.heard) return false;
-  endMessage(stream);
+  endMessage(stream, scope);
   return true;
 }
 
@@ -300,18 +320,20 @@ export function finishTurnSpeech(sessionId: string, reply: string): boolean {
  */
 let chatSeen = "";
 const onChatPage = () => isVoiceModeOpen() && voiceModeSessionId() === null;
+const wantsChatSpeech = () => onChatPage() || (chatTurnVoice && isVoiceModeOpen());
 
 export function beginChatSpeech() {
   chatSeen = "";
   streams.delete(CHAT_PAGE);
+  chatTurnVoice = isVoiceModeOpen();
 }
 
 export function observeChatText(text: string) {
-  if (!onChatPage()) return;
+  if (!wantsChatSpeech()) return;
   const grew = text.startsWith(chatSeen);
   const fresh = grew ? text.slice(chatSeen.length) : "";
   chatSeen = text;
-  if (fresh) feed(streamFor(CHAT_PAGE), fresh);
+  if (fresh) feed(streamFor(CHAT_PAGE), fresh, CHAT_VOICE_SCOPE);
 }
 
 /** The chat's reply ended; as `finishTurnSpeech`. */
@@ -319,9 +341,11 @@ export function finishChatSpeech(): boolean {
   const stream = streams.get(CHAT_PAGE);
   streams.delete(CHAT_PAGE);
   chatSeen = "";
-  if (isWhiteboardSpeechOnly()) return onChatPage() || Boolean(stream);
-  if (!onChatPage() || !stream?.heard) return false;
-  endMessage(stream);
+  const wanted = wantsChatSpeech();
+  chatTurnVoice = false;
+  if (isWhiteboardSpeechOnly()) return wanted || Boolean(stream);
+  if (!wanted || !stream?.heard) return false;
+  endMessage(stream, CHAT_VOICE_SCOPE);
   return true;
 }
 
@@ -389,9 +413,11 @@ export { answerApprovalByVoice, hasOfferedApproval, offerApproval, setApprovalRe
 
 export function resetTurnSpeechForTests() {
   streams.clear();
+  voiceTurnSessions.clear();
   asides.clear();
   held = [];
   chatMode = false;
+  chatTurnVoice = false;
   chatSeen = "";
   workNarrator.resetForTests();
   resetVoiceDecisionsForTests();

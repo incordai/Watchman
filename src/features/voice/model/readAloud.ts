@@ -17,20 +17,19 @@ import {
 } from "./acknowledgements";
 import { afterClip } from "./gestures";
 import { pathsAsWords } from "./speakable";
-import { playPrepared, speak, speechInterrupts } from "./speech";
+import { playPrepared, speak } from "./speech";
 import { spokenApproval, spokenReply } from "./spokenReply";
 import { loadVoicePreferences } from "./voicePreferences";
 import { isVoiceModeOpen, isWhiteboardSpeechOnly, speakNotification, voiceModeSessionId } from "./notificationSpeech";
 import { logSpeech } from "./speechLog";
 import {
   SPEECH_RANK,
-  acknowledgementDone,
   setAcknowledging,
   setSpokenPartListener,
   speechQueue,
-  tellSpokenPart,
   type SpeechRank,
 } from "./speechQueue";
+import { CHAT_VOICE_SCOPE, sessionVoiceScope, type VoiceScope } from "./voiceSurface";
 import { sentenceGesture } from "./clipSounds";
 // A reply that could not be heard is told in the chat, once (unspokenReplies.ts listens from loading).
 import "./unspokenReplies";
@@ -134,25 +133,6 @@ export function subscribePreparing(listener: (preparing: boolean) => void) {
 }
 
 /**
- * `words` in the owner's voice. The first part has its gesture from the lead-in already
- * (`leadInFor`); every part after it gestures by its own tone as it starts, so a long
- * reply moves through the clips as it is said, not once at the start.
- */
-function speakWithPreferences(words: string) {
-  const prefs = loadVoicePreferences();
-  return speak(words, {
-    voiceName: prefs.speechVoice || undefined,
-    lang: prefs.language || undefined,
-    source: prefs.voiceSource,
-    engineVoice: prefs.engineVoice,
-    onPart: (part, index) => {
-      if (index >= 1) tellSpokenPart(part);
-    },
-    what: "reply",
-  });
-}
-
-/**
  * The gesture for `words`, and its sound before them, never over them: at most
  * `LEAD_IN_MS`. Skipped when `interrupted` says the owner stopped speech meanwhile.
  * Answers what is left to say: a laugh the clip performed is not read out too.
@@ -177,17 +157,19 @@ async function leadInFor(words: string, interrupted: () => boolean): Promise<str
 /**
  * A sentence of a reply, in its turn in voice mode's line (speechQueue.ts). The
  * first of a message (`opening`) brings the character's gesture; the rest would
- * make it wave at every full stop.
+ * make it wave at every full stop. Tagged with `scope` so switching pages pauses
+ * and pre-records hidden audio in its own page queue.
  */
-export function sayInOrder(words: string, rank: SpeechRank, opening: boolean): Promise<void> {
-  if (!opening) return speechQueue.say(rank, words);
-  const interrupts = speechInterrupts();
-  return speechQueue.run(rank, async () => {
-    const interrupted = () => speechInterrupts() !== interrupts;
-    await acknowledgementDone();
-    if (!isVoiceModeOpen() || interrupted()) return;
-    const left = await leadInFor(words, interrupted);
-    if (left && !interrupted()) await speakWithPreferences(left);
+export function sayInOrder(
+  words: string,
+  rank: SpeechRank,
+  opening: boolean,
+  scope?: VoiceScope,
+): Promise<void> {
+  return speechQueue.say(rank, words, {
+    scope,
+    opening,
+    leadIn: opening ? leadInFor : undefined,
   });
 }
 
@@ -283,23 +265,20 @@ export async function readReplyAloud(input: {
   if (!words) return;
   // In line behind any reply being said: never cut one off for another (two
   // sessions can finish together, voice mode's own and the one on screen).
-  // The owner stopping speech (a tap on the figure, starting to talk) drops
-  // what was waiting too (speech.ts `speechInterrupts`).
-  const interrupts = speechInterrupts();
-  await speechQueue.run(SPEECH_RANK.main, async () => {
-    if (speechInterrupts() !== interrupts) return;
-    // A reply that came quickly waits for the acknowledgement to end.
-    await acknowledgementDone();
-    // Asked again: voice mode may have ended, the switch been turned off, or
-    // the owner left the session, while it was summarized or waiting its turn.
-    const still = replyAllowedBy();
-    const wanted = input.stillWanted?.() ?? true;
-    logSpeech("reply", { ...state(), step: "speak", allowedBy: wanted ? still : null, chars: words.length });
-    if (!still || !wanted || speechInterrupts() !== interrupts) return;
-    // The gesture's sound first, with its clip; the reply after it, never over it.
-    const left = await leadInFor(words, () => false);
-    if (!left || speechInterrupts() !== interrupts) return;
-    await speakWithPreferences(left);
+  // Tagged with its page scope so a reply arriving while the owner is on another
+  // page pre-records in the background and plays as soon as they return.
+  const scope: VoiceScope = input.sessionId ? sessionVoiceScope(input.sessionId) : CHAT_VOICE_SCOPE;
+  await speechQueue.say(SPEECH_RANK.main, words, {
+    scope,
+    opening: true,
+    allowReadAloud: true,
+    leadIn: leadInFor,
+    stillWanted: () => {
+      const still = replyAllowedBy();
+      const wanted = input.stillWanted?.() ?? true;
+      logSpeech("reply", { ...state(), step: "speak", allowedBy: wanted ? still : null, chars: words.length });
+      return Boolean(still && wanted);
+    },
   });
 }
 

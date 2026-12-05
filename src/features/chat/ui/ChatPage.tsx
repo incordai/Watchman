@@ -84,6 +84,7 @@ import {
   pushResearchChatSignals,
   triggerDailyBriefing,
 } from "../model/inagentClient";
+import { CHAT_VOICE_SCOPE } from "../../voice/model/voiceSurface";
 import { chatDateKey, dailyChatTitle, ensureTodayAssistantChat, isDailyAssistantChat, localDateKey } from "../model/dailyRollover";
 
 /*
@@ -1292,6 +1293,7 @@ function ChatMainComposer(props: {
             hideBranchPicker
             hideTopBar
             voiceHelpPageId={ctl.scope.chatWindow ? "chat" : "spaces"}
+            voiceScope={ctl.scope.chatWindow ? CHAT_VOICE_SCOPE : undefined}
             placeholder={ctl.activeChat ? "Reply…" : ctl.scope.placeholder}
             inputAriaLabel={ctl.scope.placeholder.replace(/…$/, "")}
             allowedModelHarnesses={CHAT_HARNESSES}

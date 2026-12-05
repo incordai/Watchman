@@ -3,10 +3,18 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
+import { useEffect } from "react";
 import {
   OrchestrationActions,
   OrchestrationWorkers,
 } from "../../features/orchestration/ui/OrchestrationActions";
+import {
+  CHAT_VOICE_SCOPE,
+  OTHER_VOICE_SCOPE,
+  sessionVoiceScope,
+  setActiveVoiceSurface,
+  type VoiceScope,
+} from "../../features/voice/model/voiceSurface";
 import { Sidebar } from "../shell/Sidebar";
 import { DotGridBackdrop } from "../shell/DotGridBackdrop";
 import { TitleBar } from "../shell/TitleBar";
@@ -222,9 +230,22 @@ function WorkspaceSidebar({ model }: { model: WorkspaceModel }) {
 }
 
 export function WorkspaceShell({ model }: { model: WorkspaceModel }) {
-  const { core, turnAndAgent, pageAndKeys } = model;
+  const { core, derived, turnAndAgent, pageAndKeys } = model;
   const workspaceTitleBar = renderWorkspaceTitleBar(model);
   const bgClass = HAS_NATIVE_GLASS ? "bg-background-base/40" : "bg-background-base";
+
+  // Keep the voice character and per-page speech queues synced to the visible page:
+  // Station and Chat each keep their own audio queue (and hands-free follows between them);
+  // any other page (Settings, Design, Inbox, Notes, etc.) immediately stops speaking.
+  const activeVoiceSurface: VoiceScope = !pageAndKeys.chromeSurfaceOpen
+    ? sessionVoiceScope(derived.active?.id)
+    : !core.settingsOpen && core.chatViewOpen
+      ? CHAT_VOICE_SCOPE
+      : OTHER_VOICE_SCOPE;
+  useEffect(() => {
+    setActiveVoiceSurface(activeVoiceSurface);
+  }, [activeVoiceSurface]);
+  useEffect(() => () => setActiveVoiceSurface(null), []);
 
   return (
     <OrchestrationActions.Provider value={turnAndAgent.orchestrationActions}>

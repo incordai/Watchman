@@ -7,6 +7,7 @@ import type { ComponentProps, MutableRefObject, ReactNode, RefObject } from "rea
 import { X } from "../../../shared/ui/icons";
 import { resizeComposer } from "../model/composerResize";
 import { VoiceButton } from "../../voice/ui/VoiceButton";
+import type { VoiceScope } from "../../voice/model/voiceSurface";
 import { peekProjectFiles } from "../../files/model/fileIndex";
 import type { InboxComposerCard } from "../../inbox/model/githubTasks";
 import type { HandoffComposerCard } from "../model/handoff";
@@ -432,6 +433,7 @@ type ComposerModelAndSendToolbarProps = {
   cwd: string;
   executionCwd: string;
   sessionId?: string;
+  voiceScope?: VoiceScope;
   controlsBeside: boolean;
   hotkeys: boolean;
   enabled: boolean;
@@ -507,6 +509,7 @@ export function ComposerModelAndSendToolbar(props: ComposerModelAndSendToolbarPr
       <div className="flex shrink-0 items-center gap-1">
         <VoiceButton
           sessionId={props.sessionId}
+          voiceScope={props.voiceScope}
           cwd={looksLikeProject(props.executionCwd) ? props.executionCwd : ""}
           disabled={props.disabled || props.worktreeRemoved}
           busy={props.busy}

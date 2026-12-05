@@ -28,6 +28,8 @@ let speaking = false;
 let engineAbort: AbortController | null = null;
 let playing: AudioBufferSourceNode | null = null;
 let output: { context: AudioContext; analyser: AnalyserNode } | null = null;
+/** Called when `suspendSpeaking` cuts playback for a page switch (preserving remaining audio in its queue). */
+let activeSuspend: (() => void) | null = null;
 /** The words being said: a command heard meanwhile that is among them is this voice coming back (voiceCommands.ts). */
 let sayingNow = "";
 export const wordsBeingSaid = () => (speaking ? sayingNow : "");
@@ -130,6 +132,11 @@ export type SpeakOptions = {
   onPart?: (part: string, index: number) => void;
   /** What is being said, for the log's line about whether it was heard (`speech.audio`): "reply", "approval", ... */
   what?: string;
+  /**
+   * Called if `suspendSpeaking()` pauses playback during a page switch (NOT on manual `stopSpeaking()`).
+   * Receives the unsaid remaining sentences so the caller can keep them queued for that page.
+   */
+  onSuspend?: (remaining: string) => void;
 };
 
 /**
@@ -170,6 +177,7 @@ function startItem(id: number, what: string, chars: number, source: "engine" | "
  * been said or was stopped; never rejects. Logs how it ended (`speech.audio`).
  */
 export function speak(words: string, options: SpeakOptions = {}): Promise<void> {
+  activeSuspend = null;
   cut();
   const mine = ++run;
   const text = sayableText(words);
@@ -219,9 +227,16 @@ function speakWithSystem(chunks: string[], mine: number, options: SpeakOptions, 
   setSpeaking(true);
   return new Promise<void>((resolve) => {
     let left = chunks.length;
+    let doneCount = 0;
     let failed: string | undefined;
     let errored = false;
+    const suspendHandler = () => {
+      const remaining = chunks.slice(doneCount).join(" ").trim();
+      if (remaining) options.onSuspend?.(remaining);
+    };
+    activeSuspend = options.onSuspend ? suspendHandler : null;
     const finish = () => {
+      if (activeSuspend === suspendHandler) activeSuspend = null;
       if (run === mine) {
         if (errored) {
           if (failed) item.note(`system voice: ${failed}`);
@@ -236,6 +251,7 @@ function speakWithSystem(chunks: string[], mine: number, options: SpeakOptions, 
       if (voice) utterance.voice = voice;
       if (options.lang) utterance.lang = options.lang;
       const done = () => {
+        doneCount += 1;
         left -= 1;
         if (run !== mine || left === 0) finish();
       };
@@ -310,12 +326,20 @@ async function speakWithEngine(parts: string[], mine: number, options: SpeakOpti
   engineAbort = abort;
   setSpeaking(true);
   const voice = options.engineVoice ?? "";
+  let currentIndex = 0;
+  const suspendHandler = () => {
+    const remaining = parts.slice(currentIndex).join(" ").trim();
+    if (remaining) options.onSuspend?.(remaining);
+  };
+  activeSuspend = options.onSuspend ? suspendHandler : null;
   let next: Promise<ArrayBuffer> = synthesize(parts[0]!, voice, abort.signal);
   for (let i = 0; i < parts.length; i++) {
+    currentIndex = i;
     let wav: ArrayBuffer;
     try {
       wav = await next;
     } catch (error) {
+      if (activeSuspend === suspendHandler) activeSuspend = null;
       if (run !== mine) return;
       return afterEngineFailed(parts.slice(i), mine, options, error, item);
     }
@@ -328,11 +352,13 @@ async function speakWithEngine(parts: string[], mine: number, options: SpeakOpti
     try {
       await play(wav, mine);
     } catch (error) {
+      if (activeSuspend === suspendHandler) activeSuspend = null;
       if (run !== mine) return;
       return afterEngineFailed(parts.slice(i), mine, options, error, item);
     }
     if (run !== mine) return;
   }
+  if (activeSuspend === suspendHandler) activeSuspend = null;
   if (run === mine) {
     item.end("played");
     setSpeaking(false);
@@ -377,6 +403,22 @@ async function streamWithEngine(parts: string[], mine: number, options: SpeakOpt
   }
   let cursor = 0;
   let placed = 0;
+  /** Timeline end time (s) for each sentence once all its chunks are scheduled. */
+  const partEnds: number[] = [];
+  const suspendHandler = () => {
+    let resumeFrom = parts.length;
+    const now = context.currentTime;
+    for (let idx = 0; idx < parts.length; idx++) {
+      const end = partEnds[idx];
+      if (end === undefined || end > now + 0.05) {
+        resumeFrom = idx;
+        break;
+      }
+    }
+    const remaining = parts.slice(resumeFrom).join(" ").trim();
+    if (remaining) options.onSuspend?.(remaining);
+  };
+  activeSuspend = options.onSuspend ? suspendHandler : null;
   /** Where the sentence before this one starts on the timeline: the next is made only once it is playing. */
   let lastStart: number | null = null;
   for (let i = 0; i < parts.length; i++) {
@@ -384,6 +426,7 @@ async function streamWithEngine(parts: string[], mine: number, options: SpeakOpt
     // THE NEXT SENTENCE ONLY WHEN THE LAST STARTS PLAYING (the owner, 2026-11-23): made sooner, sentences piled up in the
     // engine while it shared the GPU with a run. A sentence made after the last one starts still lands before it ends.
     if (lastStart !== null && !(await reached(context, lastStart, mine))) {
+      if (activeSuspend === suspendHandler) activeSuspend = null;
       if (run !== mine) return;
       item.note(`the audio output stopped at ${context.state}`);
       item.end("suspended");
@@ -414,7 +457,9 @@ async function streamWithEngine(parts: string[], mine: number, options: SpeakOpt
           first = false;
         }
       }
+      partEnds[i] = cursor;
     } catch (error) {
+      if (activeSuspend === suspendHandler) activeSuspend = null;
       if (run !== mine) return;
       if (placed === 0 && error instanceof EngineSpeakError && error.status === 404) return speakWithEngine(parts, mine, options, item);
       return afterEngineFailed(parts.slice(i), mine, options, error, item);
@@ -423,6 +468,7 @@ async function streamWithEngine(parts: string[], mine: number, options: SpeakOpt
   }
   // Every piece is placed: wait for the timeline to play out.
   const playedOut = await reached(context, cursor, mine);
+  if (activeSuspend === suspendHandler) activeSuspend = null;
   if (run !== mine) return;
   if (playedOut) item.end("played");
   else {
@@ -648,15 +694,31 @@ export function unlockSpeech(): void {
  * Says audio `prepareSpeech` made, replacing anything being said, as `speak`
  * does: the hands-free loop stops listening while it plays. Never rejects.
  */
-export async function playPrepared(buffer: AudioBuffer, what = "prepared"): Promise<void> {
+export async function playPrepared(
+  buffer: AudioBuffer,
+  what = "prepared",
+  options?: { onSuspend?: () => void; onStart?: () => void; text?: string },
+): Promise<void> {
+  activeSuspend = null;
   cut();
   const mine = ++run;
-  const item = startItem(mine, what, 0, "engine");
+  if (options?.text) {
+    sayingNow = options.text;
+    noteSaid(options.text);
+  }
+  const item = startItem(mine, what, options?.text?.length ?? 0, "engine");
+  const suspendHandler = () => {
+    options?.onSuspend?.();
+  };
+  activeSuspend = options?.onSuspend ? suspendHandler : null;
   setSpeaking(true);
   try {
+    options?.onStart?.();
     await playBuffer(buffer, mine);
+    if (activeSuspend === suspendHandler) activeSuspend = null;
     if (run === mine) item.end("played");
   } catch (error) {
+    if (activeSuspend === suspendHandler) activeSuspend = null;
     // Nothing to play it on; the reply still comes.
     item.note(String(error));
     item.end(error instanceof AudioUnavailable ? error.result : "suspended");
@@ -676,8 +738,21 @@ export const speechInterrupts = () => interrupts;
 
 /** Stops speaking at once (the user started talking, or pressed stop). */
 export function stopSpeaking() {
+  activeSuspend = null;
   interrupts += 1;
   cut();
+}
+
+/**
+ * Stops current audio immediately because the owner switched to another page,
+ * WITHOUT bumping `speechInterrupts` so queued speech is preserved per page
+ * and the active utterance can be re-queued via its `onSuspend` handler.
+ */
+export function suspendSpeaking() {
+  const suspend = activeSuspend;
+  activeSuspend = null;
+  cut();
+  suspend?.();
 }
 
 /** Ends what is being said now. */

@@ -39,6 +39,7 @@ import {
 } from "../../features/voice/model/readAloud";
 import {
   finishTurnSpeech,
+  hadVoiceTurn,
   sayWorkDone,
 } from "../../features/voice/model/turnSpeech";
 import { nudgeWatchedFiles } from "../../features/files/model/fileWatch";
@@ -174,7 +175,8 @@ function speakFinishedTurnIfWanted(
   waitsOnOwner: boolean,
 ) {
   const { v, input, turnClock } = ctx;
-  if (!speaksSessionReply(v.sessionId, visible)) return;
+  const startedInVoice = hadVoiceTurn(v.sessionId);
+  if (!speaksSessionReply(v.sessionId, visible) && !startedInVoice) return;
   const reply = lastAssistantTextInTurn(finished);
   if (finishTurnSpeech(v.sessionId, reply)) {
     sayWorkDone(v.sessionId, workOk, reply, Date.now(), turnClock, waitsOnOwner);
@@ -184,7 +186,8 @@ function speakFinishedTurnIfWanted(
     from: visible ? "session-on-screen" : "voice-mode-session",
     sessionId: v.sessionId,
     stillWanted: () =>
-      speaksSessionReply(v.sessionId, v.sessionId === input.activeSessionIdRef.current),
+      speaksSessionReply(v.sessionId, v.sessionId === input.activeSessionIdRef.current) ||
+      startedInVoice,
     reply,
     harness: finished.harness,
     cwd: sessionWorkCwd(finished),

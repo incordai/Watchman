@@ -25,7 +25,17 @@ import {
 import { acknowledgeSend, prepareAcknowledgements, setVoiceModeOpen } from "../model/readAloud";
 import { resetClipSoundTurns } from "../model/clipSounds";
 import { markCharacterLeft } from "../model/characterPresence";
-import { setOwnerTalking, sayVoiceLine } from "../model/speechQueue";
+import { setOwnerTalking, sayVoiceLine, speechQueue } from "../model/speechQueue";
+import {
+  activeVoiceSurface,
+  isConversationSurface,
+  isVoiceSurfaceManaged,
+  OTHER_VOICE_SCOPE,
+  sessionVoiceScope,
+  subscribeActiveVoiceSurface,
+  type ActiveVoiceSurface,
+  type VoiceScope,
+} from "../model/voiceSurface";
 import { WALK_OFF_MS } from "../model/gestures";
 import { answerApprovalByVoice, setChatMode, setWakeCanBeHeard, subscribeWorkDone } from "../model/turnSpeech";
 import { isOwnEcho, normalisePhrase, personalApprovalEcho, voiceCommandGuide, type VoiceCommand } from "../model/voiceCommands";
@@ -72,6 +82,77 @@ const GOODBYE_LINE = "Bye, take care.";
 const ASIDE_REFUSED_LINE = "I can't ask on the side right now. It needs a finished turn to ask beside, and an agent that takes side questions.";
 
 let voicePanelOwner: { end: () => void } | null = null;
+
+type VoiceSurfaceParticipant = {
+  panelOwner: { end: () => void };
+  scope: () => VoiceScope | null;
+  isShown: () => boolean;
+  adopt: (muted: boolean) => void;
+  yieldToTransfer: () => void;
+  pauseForOtherPage: () => void;
+  resumeOnPage: (muted: boolean) => void;
+};
+
+/**
+ * Hands-free follow state across pages (Chat <-> Station, and paused on any other page):
+ * stays true while the owner has hands-free enabled, and clears only when they explicitly
+ * end voice mode (or the owning composer unmounts in an unmanaged standalone view).
+ */
+let handsFreeFollow: { active: boolean; muted: boolean } = { active: false, muted: false };
+const voiceParticipants = new Set<VoiceSurfaceParticipant>();
+
+function findParticipantForSurface(surface: ActiveVoiceSurface): VoiceSurfaceParticipant | null {
+  if (!isConversationSurface(surface)) return null;
+  let fallback: VoiceSurfaceParticipant | null = null;
+  for (const participant of voiceParticipants) {
+    const scope = participant.scope();
+    if (!scope) continue;
+    if (scope === surface) {
+      if (participant.isShown()) return participant;
+      fallback ??= participant;
+    } else if (surface === "station" && scope.startsWith("station")) {
+      if (participant.isShown()) fallback ??= participant;
+    }
+  }
+  return fallback;
+}
+
+function currentParticipant(): VoiceSurfaceParticipant | null {
+  if (!voicePanelOwner) return null;
+  for (const participant of voiceParticipants) {
+    if (participant.panelOwner === voicePanelOwner) return participant;
+  }
+  return null;
+}
+
+function syncHandsFreeToSurface(surface: ActiveVoiceSurface): void {
+  if (!handsFreeFollow.active || surface === null) return;
+  const current = currentParticipant();
+  if (surface === OTHER_VOICE_SCOPE) {
+    current?.pauseForOtherPage();
+    return;
+  }
+  const target = findParticipantForSurface(surface);
+  if (!target) {
+    current?.pauseForOtherPage();
+    return;
+  }
+  if (target === current) {
+    target.resumeOnPage(handsFreeFollow.muted);
+    return;
+  }
+  current?.yieldToTransfer();
+  target.adopt(handsFreeFollow.muted);
+}
+
+subscribeActiveVoiceSurface((next) => {
+  syncHandsFreeToSurface(next);
+});
+
+/** Tests only: resets hands-free page-follow state between tests. */
+export function resetHandsFreeFollowForTests(): void {
+  handsFreeFollow = { active: false, muted: false };
+}
 
 export function onShownPage(el: Element | null): boolean {
   return !!el && el.isConnected && !el.closest(".hidden, [hidden]");
@@ -779,6 +860,7 @@ function openVoicePanelSession(
 ) {
   if (voicePanelOwner && voicePanelOwner !== panelOwner.current) voicePanelOwner.end();
   voicePanelOwner = panelOwner.current;
+  handsFreeFollow = { active: true, muted: false };
   opts.setVoiceError(null);
   setVoiceModeOpen(true, opts.sessionId);
   opts.setVoiceMode(true);
@@ -792,12 +874,69 @@ function openVoicePanelSession(
   }
 }
 
+function adoptVoicePanelSession(
+  opts: VoiceModeControllerOpts,
+  panelOwner: MutableRefObject<{ end: () => void }>,
+  startHandsFree: () => void,
+  muted: boolean,
+) {
+  voicePanelOwner = panelOwner.current;
+  opts.setVoiceError(null);
+  opts.resetCharacterAway();
+  setVoiceModeOpen(true, opts.sessionId);
+  opts.setVoiceMode(true);
+  unlockSpeech();
+  prepareAcknowledgements();
+  opts.hold.pausedForSpeech.current = false;
+  if (muted) {
+    opts.setAuto(false);
+    setOwnerTalking(false);
+    opts.dictationRef.current?.stop();
+  } else {
+    startHandsFree();
+  }
+  speechQueue.pump();
+}
+
+function yieldVoicePanelSession(
+  opts: VoiceModeControllerOpts,
+  panelOwner: MutableRefObject<{ end: () => void }>,
+  cancelGoodbye: () => void,
+) {
+  if (voicePanelOwner === panelOwner.current) voicePanelOwner = null;
+  cancelGoodbye();
+  opts.resetCharacterAway();
+  opts.hold.pausedForSpeech.current = false;
+  opts.hold.cancelSend();
+  opts.setAuto(false);
+  setOwnerTalking(false);
+  opts.routerRef.current!.stopped = false;
+  opts.routerRef.current!.setChat(false);
+  opts.setStopped(false);
+  opts.setChat(false);
+  opts.setDancing(false);
+  opts.dictationRef.current?.setCommandsOnly(false);
+  opts.dictationRef.current?.stop();
+  opts.micLevel.current = 0;
+  setChatMode(false);
+  opts.setVoiceMode(false);
+}
+
+function pauseVoicePanelForOtherPage(opts: VoiceModeControllerOpts) {
+  opts.hold.pausedForSpeech.current = false;
+  opts.hold.cancelSend();
+  setOwnerTalking(false);
+  opts.dictationRef.current?.stop();
+  opts.micLevel.current = 0;
+}
+
 function closeVoicePanelSession(
   opts: VoiceModeControllerOpts,
   panelOwner: MutableRefObject<{ end: () => void }>,
   cancelGoodbye: () => void,
 ) {
   if (voicePanelOwner === panelOwner.current) voicePanelOwner = null;
+  handsFreeFollow = { active: false, muted: false };
   cancelGoodbye();
   opts.resetCharacterAway();
   setWakeCanBeHeard(true);
@@ -842,90 +981,138 @@ function runVoiceGoodbyeSequence(
   });
 }
 
-function useVoiceModeController(opts: VoiceModeControllerOpts) {
+function useVoiceModeController(
+  opts: VoiceModeControllerOpts,
+  participantMeta: { root: RefObject<Element | null>; voiceScope?: VoiceScope },
+) {
   const mounted = useRef(true);
   const goodbyeRun = useRef(0);
   const panelOwner = useRef({ end: () => {} });
+  const latestOpts = useRef(opts);
+  latestOpts.current = opts;
+  const scopeRef = useRef<VoiceScope | null>(null);
+  scopeRef.current = participantMeta.voiceScope ?? (opts.sessionId ? sessionVoiceScope(opts.sessionId) : null);
 
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      goodbyeRun.current += 1;
-      opts.hold.cancelSend();
-      opts.dictationRef.current?.abort();
-      if (voicePanelOwner === panelOwner.current) voicePanelOwner = null;
-      if (opts.voiceModeRef.current) {
-        setOwnerTalking(false);
-        setVoiceModeOpen(false);
-        setChatMode(false);
-      }
-    };
-  }, []);
-
-  const whenReady = (go: () => void) => runWhenVoiceReady(opts.ready, opts.status, go);
+  const whenReady = (go: () => void) => runWhenVoiceReady(latestOpts.current.ready, latestOpts.current.status, go);
   const cancelGoodbye = () => {
     goodbyeRun.current += 1;
-    if (opts.autoRef.current) setWakeCanBeHeard(true);
+    if (latestOpts.current.autoRef.current) setWakeCanBeHeard(true);
   };
   const closeMic = () => {
-    opts.hold.cancelSend();
-    opts.setAuto(false);
+    latestOpts.current.hold.cancelSend();
+    latestOpts.current.setAuto(false);
     setOwnerTalking(false);
     setWakeCanBeHeard(false);
-    opts.dictationRef.current?.stop();
+    latestOpts.current.dictationRef.current?.stop();
   };
   const clearStopped = () => {
-    opts.routerRef.current!.stopped = false;
-    opts.setStopped(false);
-    if (!opts.hold.pausedForSpeech.current) opts.dictationRef.current?.setCommandsOnly(false);
+    latestOpts.current.routerRef.current!.stopped = false;
+    latestOpts.current.setStopped(false);
+    if (!latestOpts.current.hold.pausedForSpeech.current) latestOpts.current.dictationRef.current?.setCommandsOnly(false);
   };
   const startHandsFree = () => {
-    opts.hold.unsent.current = false;
-    opts.setVoiceError(null);
-    opts.setAuto(true);
+    latestOpts.current.hold.unsent.current = false;
+    latestOpts.current.setVoiceError(null);
+    latestOpts.current.setAuto(true);
     setWakeCanBeHeard(true);
-    opts.dictationRef.current?.start();
+    latestOpts.current.dictationRef.current?.start();
   };
   const wakeCharacter = () => {
     cancelGoodbye();
-    if (!opts.stopped) clearStopped();
-    opts.resetCharacterAway();
+    if (!latestOpts.current.stopped) clearStopped();
+    latestOpts.current.resetCharacterAway();
   };
-  const sayGoodbye = () => runVoiceGoodbyeSequence(opts, goodbyeRun, clearStopped, closeMic);
+  const sayGoodbye = () => runVoiceGoodbyeSequence(latestOpts.current, goodbyeRun, clearStopped, closeMic);
   const toggleMic = () => {
     stopSpeaking();
-    opts.hold.pausedForSpeech.current = false;
-    if (opts.listening && !opts.auto) {
-      opts.hold.cancelSend();
-      opts.dictationRef.current?.stop();
+    latestOpts.current.hold.pausedForSpeech.current = false;
+    if (latestOpts.current.listening && !latestOpts.current.auto) {
+      latestOpts.current.hold.cancelSend();
+      latestOpts.current.dictationRef.current?.stop();
       return;
     }
-    opts.hold.voiceTalking.current = false;
-    opts.hold.sendWhenDone.current = false;
-    opts.hold.showSendHold();
+    latestOpts.current.hold.voiceTalking.current = false;
+    latestOpts.current.hold.sendWhenDone.current = false;
+    latestOpts.current.hold.showSendHold();
     whenReady(() => {
-      opts.setAuto(false);
-      opts.hold.unsent.current = false;
-      opts.dictationRef.current?.start();
+      latestOpts.current.setAuto(false);
+      latestOpts.current.hold.unsent.current = false;
+      latestOpts.current.dictationRef.current?.start();
     });
   };
   const toggleAuto = () => {
     cancelGoodbye();
     stopSpeaking();
-    opts.hold.pausedForSpeech.current = false;
+    latestOpts.current.hold.pausedForSpeech.current = false;
     clearStopped();
-    opts.dictationRef.current?.setCommandsOnly(false);
-    if (opts.auto) return closeMic();
-    opts.resetCharacterAway();
+    latestOpts.current.dictationRef.current?.setCommandsOnly(false);
+    if (latestOpts.current.auto) {
+      if (handsFreeFollow.active) handsFreeFollow.muted = true;
+      return closeMic();
+    }
+    if (handsFreeFollow.active) handsFreeFollow.muted = false;
+    latestOpts.current.resetCharacterAway();
     whenReady(startHandsFree);
   };
   const openVoiceMode = () =>
     whenReady(() => {
-      if (mounted.current) openVoicePanelSession(opts, panelOwner, startHandsFree);
+      if (mounted.current) openVoicePanelSession(latestOpts.current, panelOwner, startHandsFree);
     });
-  const endVoiceMode = () => closeVoicePanelSession(opts, panelOwner, cancelGoodbye);
+  const endVoiceMode = () => closeVoicePanelSession(latestOpts.current, panelOwner, cancelGoodbye);
   panelOwner.current.end = endVoiceMode;
+
+  useEffect(() => {
+    mounted.current = true;
+    const participant: VoiceSurfaceParticipant = {
+      panelOwner: panelOwner.current,
+      scope: () => scopeRef.current,
+      isShown: () => onShownPage(participantMeta.root.current),
+      adopt: (muted) => adoptVoicePanelSession(latestOpts.current, panelOwner, startHandsFree, muted),
+      yieldToTransfer: () => yieldVoicePanelSession(latestOpts.current, panelOwner, cancelGoodbye),
+      pauseForOtherPage: () => pauseVoicePanelForOtherPage(latestOpts.current),
+      resumeOnPage: (muted) => {
+        setVoiceModeOpen(true, latestOpts.current.sessionId);
+        if (!muted) startHandsFree();
+        speechQueue.pump();
+      },
+    };
+    voiceParticipants.add(participant);
+    syncHandsFreeToSurface(activeVoiceSurface());
+    return () => {
+      mounted.current = false;
+      voiceParticipants.delete(participant);
+      goodbyeRun.current += 1;
+      latestOpts.current.hold.cancelSend();
+      latestOpts.current.dictationRef.current?.abort();
+      const wasOwner = voicePanelOwner === panelOwner.current;
+      if (wasOwner) voicePanelOwner = null;
+      if (latestOpts.current.voiceModeRef.current) {
+        setOwnerTalking(false);
+        setChatMode(false);
+        if (!isVoiceSurfaceManaged() || !handsFreeFollow.active) {
+          handsFreeFollow = { active: false, muted: false };
+          setVoiceModeOpen(false);
+        } else {
+          queueMicrotask(() => {
+            if (!handsFreeFollow.active || voicePanelOwner) return;
+            const next = findParticipantForSurface(activeVoiceSurface());
+            if (next) {
+              next.adopt(handsFreeFollow.muted);
+            } else {
+              handsFreeFollow = { active: false, muted: false };
+              setVoiceModeOpen(false);
+            }
+          });
+        }
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (handsFreeFollow.active && scopeRef.current) {
+      syncHandsFreeToSurface(activeVoiceSurface());
+    }
+  }, [participantMeta.voiceScope, opts.sessionId]);
 
   return { clearStopped, wakeCharacter, sayGoodbye, toggleMic, toggleAuto, openVoiceMode, endVoiceMode };
 }
@@ -936,6 +1123,8 @@ type VoiceButtonProps = {
   onAside?: (text: string) => boolean;
   disabled?: boolean;
   sessionId?: string;
+  /** Conversation surface this composer belongs to (`"chat"` or `"station:<id>"`), for hands-free auto-follow. */
+  voiceScope?: VoiceScope;
   busy?: boolean;
   cwd?: string;
 };
@@ -977,9 +1166,10 @@ function useVoicePipeline({
 }
 
 export function VoiceButton(props: VoiceButtonProps) {
-  const { onText, onSend, onAside, disabled = false, busy = false, sessionId, cwd = "" } = props;
+  const { onText, onSend, onAside, disabled = false, busy = false, sessionId, voiceScope, cwd = "" } = props;
   const status = useVoiceStatus();
   const prefs = JSON.parse(useSyncExternalStore(subscribeVoicePreferences, prefsSnapshot, prefsSnapshot)) as VoicePrefs;
+  const surface = useSyncExternalStore(subscribeActiveVoiceSurface, activeVoiceSurface, activeVoiceSurface);
   const [state, setState] = useState<DictationState>("idle");
   const [auto, setAuto] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -987,6 +1177,11 @@ export function VoiceButton(props: VoiceButtonProps) {
   const [voiceMode, setVoiceMode] = useState(false);
   const root = useRef<HTMLSpanElement | null>(null);
   const shownHere = useOnShownPage(root, voiceMode);
+  const resolvedScope = voiceScope ?? (sessionId ? sessionVoiceScope(sessionId) : null);
+  const panelShown =
+    shownHere &&
+    surface !== OTHER_VOICE_SCOPE &&
+    (surface === null || resolvedScope === null || surface === resolvedScope);
   const voiceModeRef = useRef(false);
   voiceModeRef.current = voiceMode;
   const [voiceError, setVoiceError] = useState<string | null>(null);
@@ -1005,11 +1200,14 @@ export function VoiceButton(props: VoiceButtonProps) {
     if (ready) clearError("voice:unavailable");
   }, [ready]);
 
-  const ctrl = useVoiceModeController({
-    ready, status, listening, auto, stopped, sessionId, voiceModeRef, ...pipe,
-    setAuto, setVoiceMode, setVoiceError, setStopped, setChat, setDancing,
-    sendCharacterAway, resetCharacterAway,
-  });
+  const ctrl = useVoiceModeController(
+    {
+      ready, status, listening, auto, stopped, sessionId, voiceModeRef, ...pipe,
+      setAuto, setVoiceMode, setVoiceError, setStopped, setChat, setDancing,
+      sendCharacterAway, resetCharacterAway,
+    },
+    { root, voiceScope },
+  );
 
   pipe.commandRef.current = (command, heard) =>
     handleVoiceButtonCommand(command, heard, {
@@ -1045,7 +1243,7 @@ export function VoiceButton(props: VoiceButtonProps) {
       {menuOpen ? <VoiceHandsFreePopover anchor={menuAnchor} prefs={prefs} onDismiss={() => setMenuOpen(false)} /> : null}
       {voiceMode ? (
         <VoiceMode
-          shown={shownHere}
+          shown={panelShown}
           anchor={root}
           dictation={state}
           muted={!auto}

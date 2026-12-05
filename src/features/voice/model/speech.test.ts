@@ -46,8 +46,10 @@ import {
   playPrepared,
   speak,
   speechChunks,
+  speechInterrupts,
   stopSpeaking,
   subscribeSpeaking,
+  suspendSpeaking,
 } from "./speech";
 import { subscribeSpeechOutcome, type SpeechOutcome } from "./speechOutcome";
 import { pcm16Samples } from "./pcm16";
@@ -316,6 +318,28 @@ describe("speak", () => {
     await settle();
     // Nothing more is played after the stop.
     expect(played).toHaveLength(1);
+  });
+
+  it("suspends playback for a page switch without bumping speechInterrupts and reports unsaid sentences", async () => {
+    const played = installAudio();
+    synthesize.mockReset().mockImplementation(async (text) => new ArrayBuffer(text.length));
+    const suspended: string[] = [];
+    const interruptsBefore = speechInterrupts();
+    const done = speak("First sentence. Second sentence.", {
+      source: "engine",
+      onSuspend: (remaining) => suspended.push(remaining),
+    });
+    await settle();
+    expect(played).toHaveLength(1);
+    // Finish the first sentence, then suspend while the second sentence is playing.
+    played[0]!.end();
+    await settle();
+    expect(played).toHaveLength(2);
+    suspendSpeaking();
+    await done;
+    expect(isSpeaking()).toBe(false);
+    expect(speechInterrupts()).toBe(interruptsBefore);
+    expect(suspended).toEqual(["Second sentence."]);
   });
 
   it("does nothing where the system has no speech", async () => {

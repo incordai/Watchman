@@ -11,6 +11,7 @@ import { TONE_CLIPS, callFor, graveTone, type Call } from "./gestureTone";
 import { isVoiceModeOpen } from "./notificationSpeech";
 import { decodeSound, isSpeaking, playEffect, sayEffect, subscribeSpeaking } from "./speech";
 import { loadVoicePreferences } from "./voicePreferences";
+import { isVoiceSurfaceSilent, subscribeActiveVoiceSurface } from "./voiceSurface";
 
 /*
  * The short sentences the VRoid character says with its animations (the owner,
@@ -110,8 +111,9 @@ export const CLIP_SOUNDS: Readonly<Record<string, ClipSound>> = {
 export const clipName = (pathOrName: string) =>
   (pathOrName.split(/[\\/]/).pop() ?? pathOrName).replace(/\.vrma$/i, "").toLowerCase();
 
-/** Sounds are on: voice mode is open and the owner hasn't turned them off. */
-export const soundsOn = () => isVoiceModeOpen() && loadVoicePreferences().clipSounds !== false;
+/** Sounds are on: voice mode is open, on a conversation page, and the owner hasn't turned them off. */
+export const soundsOn = () =>
+  isVoiceModeOpen() && !isVoiceSurfaceSilent() && loadVoicePreferences().clipSounds !== false;
 
 /** A reply is being made ready to be said (readAloud.ts sets this): no sound starts meanwhile. */
 let replyPending = () => false;
@@ -135,6 +137,10 @@ export function stopClipSound() {
   playing?.stop();
   playing = null;
 }
+
+subscribeActiveVoiceSurface(() => {
+  stopClipSound();
+});
 
 /** Engine sounds already made, per voice and words: a repeat costs nothing. */
 const made = new Map<string, Promise<AudioBuffer>>();

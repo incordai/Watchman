@@ -378,7 +378,7 @@ function ComposerActionBar({ p, c, refocus }: { p: ComposerProps; c: ComposerIns
         providerAccountId={p.providerAccountId}
         allowedModelHarnesses={p.allowedModelHarnesses} modelHarnessAvailable={p.modelHarnessAvailable}
         syncActiveCli={p.syncActiveCli !== false}
-        cwd={p.cwd ?? "~"} executionCwd={p.executionCwd} sessionId={p.sessionId}
+        cwd={p.cwd ?? "~"} executionCwd={p.executionCwd} sessionId={p.sessionId} voiceScope={p.voiceScope}
         controlsBeside={c.modes.controlsBeside} hotkeys={p.hotkeys ?? false} enabled={p.enabled ?? true}
         compact={compact} runtimeMode={p.runtimeMode} busy={p.busy ?? false} disabled={p.disabled ?? false}
         worktreeRemoved={p.worktreeRemoved ?? false} hasValue={c.hasValue}

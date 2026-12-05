@@ -32,9 +32,10 @@ let voiceModeOpen = false;
 let voiceModeSession: string | null = null;
 const voiceModeListeners = new Set<() => void>();
 export function setVoiceModeOpen(open: boolean, sessionId?: string) {
-  const changed = open !== voiceModeOpen;
+  const nextSession = open ? (sessionId ?? null) : null;
+  const changed = open !== voiceModeOpen || nextSession !== voiceModeSession;
   voiceModeOpen = open;
-  voiceModeSession = open ? (sessionId ?? null) : null;
+  voiceModeSession = nextSession;
   if (changed) logSpeech("voice-mode", { open, session: voiceModeSession });
   if (changed) for (const listener of voiceModeListeners) listener();
 }
