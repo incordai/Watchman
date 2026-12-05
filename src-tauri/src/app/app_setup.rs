@@ -43,7 +43,10 @@ fn init_logs_and_single_instance(app: &tauri::App) -> tauri::Result<()> {
         }
     } else if !cfg!(debug_assertions) && std::env::var_os("WATCHMAN_DEV").is_none() {
         if let Err(e) = crate::runtime::serve::check_single_instance(&app_data_dir) {
-            crate::app_log::line("app.single_instance", &format!("duplicate launch skipped: {e}"));
+            crate::app_log::line(
+                "app.single_instance",
+                &format!("duplicate launch skipped: {e}"),
+            );
             #[cfg(target_os = "macos")]
             if !crate::autostart::launched_at_login() {
                 let _ = std::process::Command::new("osascript")
