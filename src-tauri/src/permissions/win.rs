@@ -46,13 +46,13 @@ const ELEVATED_NOTE: &str = "Windows needs no permission for this. Windows of pr
 
 pub(super) fn kinds() -> &'static [Kind] {
     &[
+        Kind::Documents,
         Kind::Microphone,
-        Kind::Accessibility,
-        Kind::ScreenRecording,
+        Kind::Photos,
         Kind::Calendar,
         Kind::Contacts,
-        Kind::Photos,
-        Kind::Documents,
+        Kind::Accessibility,
+        Kind::ScreenRecording,
         Kind::Location,
         Kind::Weather,
     ]

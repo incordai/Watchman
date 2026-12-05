@@ -28,6 +28,7 @@ import { interestHeadlines, loadMcpSources } from "../../plugins/model/mcpSource
 import { loadProfile, profileBlock, profileSnapshot } from "../../profile/model/userProfile";
 import { queryScopedDna } from "./assistantModes";
 import { buildProfileTokenMap, detokenizeLocal, detokenizeStreamingText, tokenizeForCloud } from "../../profile/model/privacyVault";
+import { ENGINE_TIMEOUT_MS } from "../../memory/model/memoryEngine";
 import { sessionTopicId } from "../../memory/model/topicMemory";
 import { chatRequestBlock } from "./chatRequestRead";
 import { reasonText } from "../../notifications/model/errorNotices";
@@ -106,8 +107,6 @@ export function logChatFailure(harness: ChatHarness, reason: unknown): void {
 }
 /** How much of the conversation the research planner sees. */
 const RESEARCH_CONTEXT_CHARS = 4_000;
-/** Recall is a nicety: allow up to 15 s so CPU-only machines (8-12 s rerank) still return memory. */
-const RECALL_TIMEOUT_MS = 15_000;
 
 /** What the page is told while a reply runs; `thing` names the notice card. */
 export interface ReplyHooks {
@@ -162,12 +161,12 @@ export async function readTurnFiles(attached: readonly Attachment[], harness: Ch
 
 /**
  * What past chats remember about `query`, by topic, if the engine answers
- * within [`RECALL_TIMEOUT_MS`]; null when it did not. Incord Mini gets the
+ * within [`ENGINE_TIMEOUT_MS`]; null when it did not. Incord Mini gets the
  * plain notes: the topic headings made it answer an older question.
  */
 export async function recallForTurn(query: string, scope: ChatScope, chatId: string, local: boolean): Promise<string[] | null> {
   const recallTimer = new AbortController();
-  const timer = window.setTimeout(() => recallTimer.abort(), RECALL_TIMEOUT_MS);
+  const timer = window.setTimeout(() => recallTimer.abort(), ENGINE_TIMEOUT_MS);
   try {
     const hits =
       scope.recall.length === 1

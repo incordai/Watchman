@@ -28,7 +28,7 @@ export function PermissionsPage() {
       {relaunchOffered ? <RelaunchNotice onRelaunch={restart} /> : null}
       <Group
         title="Allow Watchman to"
-        description="Nothing here is required. Each one is only asked for when you press its button."
+        description="Required permissions keep coding, Orchestrator, memory, and voice working without mid-session prompts. Optional permissions (such as Location and Screen Recording) can be changed anytime."
         action={
           canEnableAll ? (
             <button

@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { relaunch } from "@tauri-apps/plugin-process";
 import {
   enableAllPlan,
+  enableRequiredPlan,
   mergeKnown,
   permissionsStatus,
   relaunchWorthOffering,
@@ -95,6 +96,10 @@ export function usePermissions(active: boolean) {
     [refresh],
   );
 
+  const enableRequired = useCallback(async () => {
+    for (const kind of enableRequiredPlan(latest.current ?? [])) await allow(kind);
+  }, [allow]);
+
   const enableAll = useCallback(async () => {
     for (const kind of enableAllPlan(latest.current ?? [])) await allow(kind);
   }, [allow]);
@@ -103,5 +108,5 @@ export function usePermissions(active: boolean) {
     relaunch().catch((reason: unknown) => setError(errorText(reason)));
   }, []);
 
-  return { entries, error, busy, relaunchOffered, allow, enableAll, restart };
+  return { entries, error, busy, relaunchOffered, allow, enableRequired, enableAll, restart };
 }

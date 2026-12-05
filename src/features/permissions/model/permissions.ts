@@ -60,11 +60,30 @@ export function openPermissionSettings(kind: PermissionKind): Promise<void> {
   return invoke<void>("permission_open_settings", { kind });
 }
 
+/** Permissions required before starting chat, coding, or Orchestrator so the OS never interrupts mid-session. */
+export const REQUIRED_PERMISSION_KINDS: readonly PermissionKind[] = ["documents", "microphone"];
+
+/** Whether a permission is tagged Required (vs Optional). */
+export function isRequiredPermission(kind: PermissionKind): boolean {
+  return REQUIRED_PERMISSION_KINDS.includes(kind);
+}
+
+/** Order Required permissions first, then Optional, preserving each group's relative order. */
+export function sortPermissions(entries: readonly PermissionEntry[]): PermissionEntry[] {
+  const required = entries.filter((e) => isRequiredPermission(e.kind));
+  const optional = entries.filter((e) => !isRequiredPermission(e.kind));
+  return [...required, ...optional];
+}
+
 /** What each row is called, and what it is for. */
 export const PERMISSION_COPY: Record<PermissionKind, { title: string; why: string }> = {
+  documents: {
+    title: "Project Folders & Files",
+    why: "Needed for coding, Orchestrator, and memory across Desktop, Documents, and Downloads.",
+  },
   microphone: {
     title: "Microphone",
-    why: "Lets you dictate and talk to Watchman by voice.",
+    why: "Needed for voice chat and dictation so the OS does not prompt you mid-conversation.",
   },
   accessibility: {
     title: "Accessibility",
@@ -72,7 +91,7 @@ export const PERMISSION_COPY: Record<PermissionKind, { title: string; why: strin
   },
   screen_recording: {
     title: "Screen Recording",
-    why: "Lets an agent see what is on your screen. Takes effect after Watchman relaunches.",
+    why: "Lets an agent see your screen (not needed for coding or Orchestrator). Takes effect after Watchman relaunches.",
   },
   automation: {
     title: "Automation (System Events)",
@@ -90,13 +109,9 @@ export const PERMISSION_COPY: Record<PermissionKind, { title: string; why: strin
     title: "Gallery & Photos",
     why: "Lets the assistant attach or edit images from your gallery when you ask to post or design.",
   },
-  documents: {
-    title: "Documents & Files",
-    why: "Lets the assistant read and organize files in your Documents folder when requested.",
-  },
   location: {
     title: "Location (Geo)",
-    why: "Lets Watchman use your local region for timezone, date, and local context.",
+    why: "Lets Watchman use your local region for timezone and local context (not needed for coding or Orchestrator).",
   },
   weather: {
     title: "Weather & Local Context",
@@ -136,6 +151,31 @@ export function needsAttention(entries: readonly PermissionEntry[]): boolean {
   return entries.some((e) => e.state === "not_determined" || e.state === "denied");
 }
 
+/** Required permissions still waiting on approval (`not_determined` or `denied`). */
+export function missingRequiredPermissions(entries: readonly PermissionEntry[]): PermissionEntry[] {
+  return entries.filter(
+    (e) => isRequiredPermission(e.kind) && (e.state === "not_determined" || e.state === "denied"),
+  );
+}
+
+/** True when any Required permission still needs approval before chat/coding begins. */
+export function hasMissingRequired(entries: readonly PermissionEntry[]): boolean {
+  return missingRequiredPermissions(entries).length > 0;
+}
+
+/**
+ * Whether the unified startup Permissions gate should open:
+ * - ALWAYS when any Required permission is missing (even if previously closed),
+ * - On first launch after install whenever any permission still needs attention.
+ */
+export function shouldOpenPermissionSetup(
+  entries: readonly PermissionEntry[],
+  closedBefore: boolean,
+): boolean {
+  if (hasMissingRequired(entries)) return true;
+  return !closedBefore && needsAttention(entries);
+}
+
 /**
  * The permissions "Enable all" acts on, in list order: every one the system
  * will still ask about (each shows its own prompt), then at most one that is
@@ -143,9 +183,15 @@ export function needsAttention(entries: readonly PermissionEntry[]): boolean {
  * leave only the last in front, so the rest wait for the next click.
  */
 export function enableAllPlan(entries: readonly PermissionEntry[]): PermissionKind[] {
-  const prompts = entries.filter((e) => e.next === "prompt").map((e) => e.kind);
-  const refused = entries.find((e) => e.next === "open_settings" && e.state === "denied");
+  const ordered = sortPermissions(entries);
+  const prompts = ordered.filter((e) => e.next === "prompt").map((e) => e.kind);
+  const refused = ordered.find((e) => e.next === "open_settings" && e.state === "denied");
   return refused ? [...prompts, refused.kind] : prompts;
+}
+
+/** Only the Required permissions still waiting for approval. */
+export function enableRequiredPlan(entries: readonly PermissionEntry[]): PermissionKind[] {
+  return enableAllPlan(entries.filter((e) => isRequiredPermission(e.kind)));
 }
 
 /**

@@ -44,8 +44,10 @@ export interface ConversationMessage {
   author_node?: string;
 }
 
-/** How long one engine call may take before Watchman stops waiting for it. */
+/** Single source of truth for how long one engine / recall call may take before Watchman stops waiting. */
 export const ENGINE_TIMEOUT_MS = 15_000;
+/** HTTP header that forwards Watchman's single memory timeout setting to the engine (`Inmem`). */
+export const ENGINE_TIMEOUT_HEADER = "x-incord-timeout-ms";
 
 /** `signals` as one: aborted when the first of them is. */
 function eitherSignal(signals: AbortSignal[]): AbortSignal {
@@ -73,6 +75,10 @@ export async function fetchEngine(
   init?: RequestInit & { timeoutMs?: number },
 ): Promise<Response> {
   const { timeoutMs = ENGINE_TIMEOUT_MS, signal, ...rest } = init ?? {};
+  const headers = new Headers(rest.headers);
+  if (!headers.has(ENGINE_TIMEOUT_HEADER)) {
+    headers.set(ENGINE_TIMEOUT_HEADER, String(timeoutMs));
+  }
   const timer = new AbortController();
   const timeout = setTimeout(
     () => timer.abort(new Error(`the memory engine didn't answer within ${Math.round(timeoutMs / 1000)} s`)),
@@ -80,7 +86,7 @@ export async function fetchEngine(
   );
   const combined = signal ? eitherSignal([signal, timer.signal]) : timer.signal;
   try {
-    return await fetch(`${MEMORY_ENGINE_ORIGIN}${path}`, { ...rest, signal: combined });
+    return await fetch(`${MEMORY_ENGINE_ORIGIN}${path}`, { ...rest, headers, signal: combined });
   } catch (reason) {
     if (timer.signal.aborted && !signal?.aborted) throw timer.signal.reason;
     throw reason;

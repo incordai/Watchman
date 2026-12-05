@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { ENGINE_API } from "../../../config/engineApi";
-import { fetchEngine } from "../../memory/model/memoryEngine";
+import { ENGINE_TIMEOUT_HEADER, ENGINE_TIMEOUT_MS, fetchEngine } from "../../memory/model/memoryEngine";
 import { ownerAppHeaders } from "../../memory/model/ownerAppKey";
 import type { HarnessId } from "../../sessions/model/session";
 import type { OrchestrationChoice } from "../model/orchestrationPlan";
@@ -332,6 +332,9 @@ async function call<T>(
 
 const longPoll = (timeoutS: number) => timeoutS * 1000 + HOLD_MARGIN_MS;
 
+/** Extra socket margin so the engine can return cleanly right at `ENGINE_TIMEOUT_MS`. */
+const PLAN_CONTEXT_HTTP_MARGIN_MS = 2_000;
+
 export const orchEngine = {
   /**
    * The project's memory as the planner reads it, one block of sections.
@@ -349,10 +352,11 @@ export const orchEngine = {
        * itself (Inmem `orchestration/roadmap_seed.rs`); an older engine sends neither.
        */
       sources?: { topics?: string[]; milestone?: string | null; first_commit_needed?: boolean };
-    }>(
-      ENGINE_API.orch.planContext,
-      { body },
-    ),
+    }>(ENGINE_API.orch.planContext, {
+      body,
+      headers: { [ENGINE_TIMEOUT_HEADER]: String(ENGINE_TIMEOUT_MS) },
+      timeoutMs: ENGINE_TIMEOUT_MS + PLAN_CONTEXT_HTTP_MARGIN_MS,
+    }),
 
   propose: (body: {
     cwd: string;
@@ -370,7 +374,11 @@ export const orchEngine = {
   }) =>
     call<{ proposal_id: string; prompt: string; problems: string[]; settings?: EngineRatedSettings; rating_changes?: string[] }>(
       ENGINE_API.orch.proposals,
-      { body },
+      {
+        body,
+        headers: { [ENGINE_TIMEOUT_HEADER]: String(ENGINE_TIMEOUT_MS) },
+        timeoutMs: ENGINE_TIMEOUT_MS + PLAN_CONTEXT_HTTP_MARGIN_MS,
+      },
     ),
 
   /** The live model table the planner prices tasks from (Settings › Orchestrator). */

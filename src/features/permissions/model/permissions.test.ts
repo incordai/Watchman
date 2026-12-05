@@ -11,12 +11,17 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 import {
   allowLabel,
   enableAllPlan,
+  enableRequiredPlan,
+  hasMissingRequired,
+  isRequiredPermission,
   mergeKnown,
   needsAttention,
   openPermissionSettings,
   permissionsStatus,
   relaunchWorthOffering,
   requestPermission,
+  shouldOpenPermissionSetup,
+  sortPermissions,
   stateLabel,
   type PermissionEntry,
   type PermissionKind,
@@ -147,5 +152,55 @@ describe("the relaunch after Screen Recording", () => {
   it("is not offered where there is no such permission", () => {
     expect(relaunchWorthOffering([entry("microphone", "granted", "none")], on)).toBe(false);
     expect(relaunchWorthOffering([entry("screen_recording", "not_needed", "none")], on)).toBe(false);
+  });
+});
+
+describe("Required vs Optional permissions gate", () => {
+  it("tags project folders and microphone as Required and geo/screen as Optional", () => {
+    expect(isRequiredPermission("documents")).toBe(true);
+    expect(isRequiredPermission("microphone")).toBe(true);
+    expect(isRequiredPermission("location")).toBe(false);
+    expect(isRequiredPermission("screen_recording")).toBe(false);
+    expect(isRequiredPermission("photos")).toBe(false);
+  });
+
+  it("orders Required permissions ahead of Optional permissions", () => {
+    const ordered = sortPermissions([
+      entry("location", "not_determined", "prompt"),
+      entry("screen_recording", "not_determined", "prompt"),
+      entry("documents", "not_determined", "prompt"),
+      entry("microphone", "granted", "none"),
+    ]);
+    expect(ordered.map((e) => e.kind)).toEqual(["documents", "microphone", "location", "screen_recording"]);
+  });
+
+  it("re-opens setup even if closed before whenever a Required permission is missing", () => {
+    const missingFolder = [
+      entry("documents", "not_determined", "prompt"),
+      entry("microphone", "granted", "none"),
+      entry("location", "not_determined", "prompt"),
+    ];
+    expect(hasMissingRequired(missingFolder)).toBe(true);
+    expect(shouldOpenPermissionSetup(missingFolder, true)).toBe(true);
+    expect(enableRequiredPlan(missingFolder)).toEqual(["documents"]);
+
+    const allRequiredOn = [
+      entry("documents", "granted", "none"),
+      entry("microphone", "granted", "none"),
+      entry("location", "not_determined", "prompt"),
+      entry("screen_recording", "not_determined", "prompt"),
+    ];
+    expect(hasMissingRequired(allRequiredOn)).toBe(false);
+    expect(shouldOpenPermissionSetup(allRequiredOn, false)).toBe(true);
+    expect(shouldOpenPermissionSetup(allRequiredOn, true)).toBe(false);
+  });
+
+  it("never blocks on unknown or not_needed states", () => {
+    const winUnknown = [
+      entry("documents", "unknown", "open_settings"),
+      entry("microphone", "granted", "none"),
+    ];
+    expect(hasMissingRequired(winUnknown)).toBe(false);
+    expect(shouldOpenPermissionSetup(winUnknown, true)).toBe(false);
   });
 });

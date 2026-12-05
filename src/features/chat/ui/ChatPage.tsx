@@ -698,9 +698,10 @@ function useChatPageController(params: {
             kbRagBlock = ragRes.data.prompt_block;
             soulOverride = ragRes.data.soul_anchor_block;
             const cls = ragRes.data.classification;
+            const sources = [...new Set(ragRes.data.matches.map((m) => m.card.source))].join(",") || "none";
             appLog(
               "chat.ai_kb",
-              `topic=${cls.topic} emotion=${cls.emotion} strategy=${cls.strategy} matches=${ragRes.data.matches.length} block_chars=${kbRagBlock.length}`,
+              `topic=${cls.topic} emotion=${cls.emotion} strategy=${cls.strategy} matches=${ragRes.data.matches.length} sources=${sources} block_chars=${kbRagBlock.length}`,
             );
           }
         } catch {

@@ -127,18 +127,19 @@ const MEDIA_AUDIO: &str = "soun";
 const AUTOMATION_READ_WAIT: Duration = Duration::from_millis(1500);
 
 /// The order the window lists them in — one unified Allow List for all desktop
-/// and assistant capabilities (including Calendar, Contacts, Gallery/Photos,
-/// Documents, Location/Geo, and Weather).
+/// and assistant capabilities, with Required permissions (Project Folders &
+/// Microphone) first and Optional permissions (Gallery, Calendar, Contacts,
+/// Automation, Accessibility, Screen Recording, Location/Geo, Weather) below.
 pub(super) fn kinds() -> &'static [Kind] {
     &[
+        Kind::Documents,
         Kind::Microphone,
-        Kind::Accessibility,
-        Kind::ScreenRecording,
-        Kind::Automation,
+        Kind::Photos,
         Kind::Calendar,
         Kind::Contacts,
-        Kind::Photos,
-        Kind::Documents,
+        Kind::Automation,
+        Kind::Accessibility,
+        Kind::ScreenRecording,
         Kind::Location,
         Kind::Weather,
     ]
@@ -222,12 +223,11 @@ pub(super) fn prompt(kind: Kind, dir: &Path) -> Result<(), String> {
         }
         Kind::Documents => {
             prompted::mark(dir, kind)?;
-            // Touch ~/Documents once so macOS registers Watchman under Files & Folders, or open Settings if blocked.
-            if let Ok(home) = std::env::var("HOME") {
-                if std::fs::read_dir(std::path::Path::new(&home).join("Documents")).is_err() {
-                    open_settings(kind)?;
-                }
-            } else {
+            // Request macOS Files & Folders access for every common project folder
+            // (Desktop, Documents, Downloads) in one pass during setup so coding
+            // and Orchestrator never trigger mid-session folder popups later.
+            let dirs = protected_project_dirs();
+            if dirs.is_empty() || dirs.iter().any(|p| std::fs::read_dir(p).is_err()) {
                 open_settings(kind)?;
             }
         }
@@ -398,14 +398,28 @@ fn ask_photos() -> bool {
     true
 }
 
-/// Check Documents folder access without triggering a macOS TCC prompt before the user clicks Allow.
+/// Common macOS TCC-protected project folders (`Desktop`, `Documents`, `Downloads`)
+/// that exist on this user's machine.
+fn protected_project_dirs() -> Vec<std::path::PathBuf> {
+    let Ok(home) = std::env::var("HOME") else {
+        return Vec::new();
+    };
+    let home = std::path::Path::new(&home);
+    ["Desktop", "Documents", "Downloads"]
+        .into_iter()
+        .map(|name| home.join(name))
+        .filter(|path| path.exists())
+        .collect()
+}
+
+/// Check Project Folders access (Desktop, Documents, Downloads) without triggering
+/// a macOS TCC prompt before the user clicks Allow in the unified setup box.
 fn documents_state(dir: &Path) -> State {
     if !prompted::was(dir, Kind::Documents) {
         return State::NotDetermined;
     }
-    let ok = std::env::var("HOME")
-        .ok()
-        .is_some_and(|h| std::fs::read_dir(std::path::Path::new(&h).join("Documents")).is_ok());
+    let dirs = protected_project_dirs();
+    let ok = !dirs.is_empty() && dirs.iter().all(|path| std::fs::read_dir(path).is_ok());
     yes_no_state(ok, true)
 }
 

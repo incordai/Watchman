@@ -14,10 +14,10 @@ use super::{granted_store, Kind, State};
 /// in ONE unified app allow list (`permissions-allowed`), without OS TCC popups.
 pub(super) fn kinds() -> &'static [Kind] {
     &[
+        Kind::Documents,
+        Kind::Photos,
         Kind::Calendar,
         Kind::Contacts,
-        Kind::Photos,
-        Kind::Documents,
         Kind::Location,
         Kind::Weather,
     ]

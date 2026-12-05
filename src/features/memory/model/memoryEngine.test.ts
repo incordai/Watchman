@@ -5,7 +5,7 @@
 
 import { afterEach, expect, it, vi } from "vitest";
 import { deleteRule, editRule, fetchRules } from "./guardRules";
-import { engineJson, fetchEngine, moveConversation } from "./memoryEngine";
+import { ENGINE_TIMEOUT_HEADER, ENGINE_TIMEOUT_MS, engineJson, fetchEngine, moveConversation } from "./memoryEngine";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -144,4 +144,18 @@ it("lets the caller's own cancel through as itself, before the time limit", asyn
   const call = fetchEngine("/v1/memory/graph/export", { signal: controller.signal });
   controller.abort(new Error("left the page"));
   await expect(call).rejects.toThrow("left the page");
+});
+
+it("forwards the single ENGINE_TIMEOUT_MS setting via x-incord-timeout-ms header", async () => {
+  const asked = engineAnswering(200, { ok: true });
+  await fetchEngine("/v1/orch/plan/context");
+  const defaultHeaders = new Headers(asked[0].init?.headers);
+  expect(defaultHeaders.get(ENGINE_TIMEOUT_HEADER)).toBe(String(ENGINE_TIMEOUT_MS));
+
+  await fetchEngine("/v1/orch/plan/context", {
+    headers: { [ENGINE_TIMEOUT_HEADER]: "12000" },
+    timeoutMs: 14_000,
+  });
+  const explicitHeaders = new Headers(asked[1].init?.headers);
+  expect(explicitHeaders.get(ENGINE_TIMEOUT_HEADER)).toBe("12000");
 });

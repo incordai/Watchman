@@ -64,4 +64,19 @@ describe("the permission rows", () => {
     const html = renderToStaticMarkup(createElement(RelaunchNotice, { onRelaunch: noop }));
     expect(html).toContain("Relaunch Watchman");
   });
+
+  it("shows Required and Optional tags and renders Required permissions first", () => {
+    const html = markup([
+      { kind: "location", state: "not_determined", next: "prompt", note: null },
+      { kind: "documents", state: "not_determined", next: "prompt", note: null },
+      { kind: "screen_recording", state: "not_determined", next: "prompt", note: null },
+      { kind: "microphone", state: "granted", next: "none", note: null },
+    ]);
+    expect(html).toContain(">Required<");
+    expect(html).toContain(">Optional<");
+    expect(html.indexOf('data-permission="documents"')).toBeLessThan(html.indexOf('data-permission="location"'));
+    expect(html.indexOf('data-permission="microphone"')).toBeLessThan(
+      html.indexOf('data-permission="screen_recording"'),
+    );
+  });
 });

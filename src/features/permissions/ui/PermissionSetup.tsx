@@ -9,18 +9,30 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { LAYER } from "../../../shared/lib/layers";
 import { X } from "../../../shared/ui/icons";
 import { isWebClient } from "../../../platform/web/mode";
-import { enableAllPlan, needsAttention, permissionsStatus } from "../model/permissions";
+import {
+  enableAllPlan,
+  enableRequiredPlan,
+  hasMissingRequired,
+  missingRequiredPermissions,
+  permissionsStatus,
+  shouldOpenPermissionSetup,
+  type PermissionEntry,
+  type PermissionKind,
+} from "../model/permissions";
 import { PermissionRows, RelaunchNotice } from "./PermissionRows";
 import { usePermissions } from "./usePermissions";
 
 /*
- * "Set up Watchman": the first-run sheet for the system permissions
- * (Settings › Permissions has the same rows for later, `PermissionsPage.tsx`).
- * It opens once, at the first launch that finds something still to decide, and
- * never again after it is closed. Nothing is forced: Skip and the close button
- * leave every permission as it was, and the app works without any of them.
- * Desktop only: a phone has no system permissions of the computer's to set.
- * Rendered by `App.tsx`, beside the phone's own sheet (`app/web/PhoneSetup.tsx`).
+ * "Permissions Setup": ONE unified box collecting every OS permission up front
+ * on startup (right after install finishes and whenever any Required permission
+ * is missing) BEFORE the user chats or starts coding/Orchestrator — so OS
+ * prompts never pop up one-by-one in intervals.
+ *
+ * Permissions tagged Required (Project Folders & Files, Microphone) MUST be
+ * approved before dismissing this box. Optional permissions (Location/Geo,
+ * Screen Recording, Calendar, Contacts, Gallery, Accessibility, Automation,
+ * Weather) live in the same box so the user can approve everything once or
+ * leave optional ones off and toggle them later in Settings › Permissions.
  */
 
 const CLOSED_KEY = "watchman.permissionSetup.closed";
@@ -58,11 +70,11 @@ export function PermissionSetup() {
   const desktop = !isWebClient() && inMainWindow();
 
   useEffect(() => {
-    if (!desktop || closedBefore()) return;
+    if (!desktop) return;
     let alive = true;
     permissionsStatus().then(
       (entries) => {
-        if (alive) setOpen(needsAttention(entries));
+        if (alive) setOpen(shouldOpenPermissionSetup(entries, closedBefore()));
       },
       () => undefined,
     );
@@ -80,42 +92,105 @@ export function PermissionSetup() {
 }
 
 function SetupSheet({ onClose }: { onClose: () => void }) {
-  const { entries, error, busy, relaunchOffered, allow, enableAll, restart } = usePermissions(true);
-  const canEnableAll = entries !== null && enableAllPlan(entries).length > 0;
+  const { entries, error, busy, relaunchOffered, allow, enableRequired, enableAll, restart } = usePermissions(true);
   return (
-    <div style={{ zIndex: LAYER.dialog }} className="fixed inset-0 flex items-center justify-center bg-black/40 p-3">
+    <PermissionSetupDialog
+      entries={entries}
+      error={error}
+      busy={busy}
+      relaunchOffered={relaunchOffered}
+      onAllow={(kind) => void allow(kind)}
+      onEnableRequired={() => void enableRequired()}
+      onEnableAll={() => void enableAll()}
+      onRelaunch={restart}
+      onClose={onClose}
+    />
+  );
+}
+
+/** Pure presentational dialog (exported for unit tests). */
+export function PermissionSetupDialog({
+  entries,
+  error,
+  busy,
+  relaunchOffered,
+  onAllow,
+  onEnableRequired,
+  onEnableAll,
+  onRelaunch,
+  onClose,
+}: {
+  entries: readonly PermissionEntry[] | null;
+  error: string | null;
+  busy: ReadonlySet<PermissionKind>;
+  relaunchOffered: boolean;
+  onAllow: (kind: PermissionKind) => void;
+  onEnableRequired: () => void;
+  onEnableAll: () => void;
+  onRelaunch: () => void;
+  onClose: () => void;
+}) {
+  const missingReq = entries === null ? [] : missingRequiredPermissions(entries);
+  const blocked = entries === null || hasMissingRequired(entries);
+  const canEnableRequired = entries !== null && enableRequiredPlan(entries).length > 0;
+  const canEnableAll = entries !== null && enableAllPlan(entries).length > 0;
+
+  return (
+    <div
+      style={{ zIndex: LAYER.dialog }}
+      className="fixed inset-0 flex items-center justify-center bg-black/65 p-3 backdrop-blur-xs"
+    >
       <section
         role="dialog"
-        aria-label="Set up Watchman"
-        className="w-full max-w-md rounded-2xl border border-content/10 bg-background-base p-4 shadow-2xl"
+        aria-modal="true"
+        aria-label="Set up Watchman permissions"
+        data-required-blocked={blocked ? "true" : "false"}
+        className="flex max-h-[90vh] w-full max-w-lg flex-col rounded-2xl border border-content/10 bg-background-base p-4 shadow-2xl"
       >
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1">
-            <h2 className="text-[15px] font-semibold text-content">Set up Watchman</h2>
-            <p className="mt-1 text-[12.5px] leading-relaxed text-content/55">
-              One place to allow voice, screen, app control, calendar, contacts, gallery, documents, location, and
-              weather. None is required, and you can change them anytime in Settings › Permissions.
+            <h2 className="text-[15px] font-semibold text-content">Set up Watchman permissions</h2>
+            <p className="mt-1 text-[12.5px] leading-relaxed text-content/60">
+              Approve all permissions in one place before chatting or starting coding &amp; Orchestrator.{" "}
+              <span className="font-medium text-amber-300">Required</span> permissions must be enabled to continue;{" "}
+              <span className="font-medium text-content/75">Optional</span> permissions (Location, Screen Recording,
+              etc.) can be enabled now or anytime in Settings › Permissions.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="grid size-8 place-items-center rounded-md text-content/60 hover:bg-content/10"
-          >
-            <X className="size-4" />
-          </button>
+          {!blocked ? (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close"
+              className="grid size-8 shrink-0 place-items-center rounded-md text-content/60 hover:bg-content/10"
+            >
+              <X className="size-4" />
+            </button>
+          ) : null}
         </div>
-        <div className="mt-2">
+
+        {entries !== null && missingReq.length > 0 ? (
+          <div
+            role="status"
+            className="mt-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[12px] text-amber-200"
+          >
+            {missingReq.length === 1
+              ? "1 Required permission still needs approval before you can chat or run coding agents."
+              : `${missingReq.length} Required permissions still need approval before you can chat or run coding agents.`}
+          </div>
+        ) : null}
+
+        <div className="mt-2 min-h-0 flex-1 overflow-y-auto rounded-xl border border-content/8 bg-content/2">
           {entries === null ? (
-            <p className="py-3 text-[12.5px] text-content/55">Checking…</p>
+            <p className="px-4 py-4 text-[12.5px] text-content/55">Checking permissions…</p>
           ) : (
-            <PermissionRows entries={entries} busy={busy} onAllow={(kind) => void allow(kind)} />
+            <PermissionRows entries={entries} busy={busy} onAllow={onAllow} />
           )}
         </div>
+
         {relaunchOffered ? (
           <div className="mt-2">
-            <RelaunchNotice onRelaunch={restart} />
+            <RelaunchNotice onRelaunch={onRelaunch} />
           </div>
         ) : null}
         {error ? (
@@ -123,24 +198,59 @@ function SetupSheet({ onClose }: { onClose: () => void }) {
             {error}
           </p>
         ) : null}
-        <div className="mt-3 flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex-1 rounded-xl border border-content/15 py-2.5 text-[13px] text-content/80 hover:bg-content/10"
-          >
-            {entries !== null && !needsAttention(entries) ? "Done" : "Skip for now"}
-          </button>
-          {canEnableAll ? (
-            <button
-              type="button"
-              disabled={busy.size > 0}
-              onClick={() => void enableAll()}
-              className="primary-action flex-1 rounded-xl py-2.5 text-[13px] font-medium disabled:opacity-50"
-            >
-              Enable all
-            </button>
-          ) : null}
+
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {blocked ? (
+            <>
+              {canEnableRequired ? (
+                <button
+                  type="button"
+                  disabled={busy.size > 0}
+                  onClick={onEnableRequired}
+                  className="primary-action flex-1 rounded-xl px-3 py-2.5 text-[13px] font-medium disabled:opacity-50"
+                >
+                  Approve required
+                </button>
+              ) : null}
+              {canEnableAll ? (
+                <button
+                  type="button"
+                  disabled={busy.size > 0}
+                  onClick={onEnableAll}
+                  className="flex-1 rounded-xl border border-content/15 px-3 py-2.5 text-[13px] text-content/85 hover:bg-content/10 disabled:opacity-50"
+                >
+                  Enable all
+                </button>
+              ) : null}
+              <button
+                type="button"
+                disabled
+                className="w-full rounded-xl border border-content/10 py-2 text-[12.5px] text-content/40"
+              >
+                Approve all Required permissions to continue
+              </button>
+            </>
+          ) : (
+            <>
+              {canEnableAll ? (
+                <button
+                  type="button"
+                  disabled={busy.size > 0}
+                  onClick={onEnableAll}
+                  className="flex-1 rounded-xl border border-content/15 px-3 py-2.5 text-[13px] text-content/80 hover:bg-content/10 disabled:opacity-50"
+                >
+                  Enable optional
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={onClose}
+                className="primary-action flex-1 rounded-xl px-3 py-2.5 text-[13px] font-medium"
+              >
+                Continue to Watchman
+              </button>
+            </>
+          )}
         </div>
       </section>
     </div>
