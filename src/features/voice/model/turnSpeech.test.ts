@@ -113,7 +113,7 @@ describe("speaking while the agent works", () => {
     for (let at = 0; at < reply.length; at += 7) observeTurnEvent("s1", delta(reply.slice(at, at + 7)));
     finishTurnSpeech("s1", reply);
     await settle();
-    expect(words()).toContain("How I'd build it.");
+    expect(words()).not.toContain("How I'd build it.");
     expect(words()).toContain("First the model comes.");
     expect(words()).toContain("Then the screen comes.");
   });

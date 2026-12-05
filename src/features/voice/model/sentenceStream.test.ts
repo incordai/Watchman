@@ -57,13 +57,25 @@ describe("SentenceStream", () => {
     expect(out[0]!.after).toBeLessThan(text.indexOf("Then") + 3);
   });
 
-  it("says a heading with no end mark, and everything after it", () => {
+  it("skips Markdown headings, stacked subheadings, standalone bold headings, and redundant inline topic labels — speaking only the natural prose inside", () => {
     expect(said("Here is the plan.\n\n## How I'd build it\n\nFirst the model. Then the screen.\n")).toEqual([
       "Here is the plan.",
-      "How I'd build it.",
       "First the model.",
       "Then the screen.",
     ]);
+    const stacked = [
+      "## Crypto & Markets",
+      "### Bitcoin ETF Flows",
+      "**Bitcoin:** Bitcoin ETFs saw $190M in inflows today.",
+      "**AI & Dev Tools**",
+      "- **Cua:** Cua launched an open-source sandbox for computer-use agents.",
+    ].join("\n");
+    for (const step of [1, 3, 7, 200]) {
+      expect(said(stacked, step)).toEqual([
+        "Bitcoin ETFs saw $190M in inflows today.",
+        "Cua launched an open-source sandbox for computer-use agents.",
+      ]);
+    }
   });
 
   it("never says code, in a fence however it arrives", () => {

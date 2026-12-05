@@ -38,7 +38,7 @@ describe("speakableText", () => {
       "- Logs at https://example.com/log",
     ].join("\n");
     expect(speakableText(reply)).toBe(
-      "Done. I fixed the merge in App.tsx. See the docs for more. Logs at a link.",
+      "I fixed the merge in App.tsx. See the docs for more. Logs at a link.",
     );
   });
 
@@ -87,7 +87,7 @@ describe("spokenReply", () => {
   // alone stopped at whatever line came just before the word limit.
   const OPENING = "This opening sentence has exactly nine words in it. ".repeat(6);
   const WITH_HEADING = `${OPENING}\n\n## How I'd build it\n\nFirst the model comes along. Then the screen follows it.`;
-  const SAID_WHOLE = `${OPENING.trim()} How I'd build it. First the model comes along. Then the screen follows it.`;
+  const SAID_WHOLE = `${OPENING.trim()} First the model comes along. Then the screen follows it.`;
 
   it("says all of a long reply when the summary fails, past a heading at the word limit", async () => {
     expect(wordCount(speakableText(WITH_HEADING))).toBeGreaterThan(SPOKEN_WORD_LIMIT);

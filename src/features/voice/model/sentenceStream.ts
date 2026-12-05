@@ -3,7 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { heardAs, speakableText } from "./speakable";
+import { heardAs, isSpokenHeadingLine, speakableText, stripRedundantInlineLabel } from "./speakable";
 
 /*
  * Assistant text as it is written, cut into whole sentences to say (the owner:
@@ -20,8 +20,8 @@ const ABBREVIATION = /(?:^|[\s(])(?:e\.g|i\.e|etc|vs|mr|mrs|ms|dr|prof|st|jr|sr|
 /** A numbered list's marker on its own. */
 const LIST_MARKER = /^\s*\d+[.)]$/;
 const FENCE = /^\s*(?:```|~~~)/;
-/** A line whose start says it must be whole before it can be judged: a fence forming, a table row, a heading. */
-const WAIT_FOR_LINE = /^\s*(?:[`~]|\||#)/;
+/** A line whose start says it must be whole before it can be judged: a fence forming, a table row, a heading, or a bold title line. */
+const WAIT_FOR_LINE = /^\s*(?:[`~]|\||#|\*\*|__)/;
 const WHOLE_LINE = /^\s*(?:\||#)/;
 /** A list item: said at the end of its line, full stop or not. */
 const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s/;
@@ -108,8 +108,14 @@ export class SentenceStream {
    * finished sentences are said; its unfinished end is held when it is prose, said when the line is a list item.
    */
   private takeLine(line: string): string[] {
-    const out = this.carry && (LIST_ITEM.test(line) || WAIT_FOR_LINE.test(line)) ? this.flushCarry() : [];
-    const joined = this.carry ? `${this.carry} ${line.trimStart()}` : line;
+    if (isSpokenHeadingLine(line)) {
+      const flushed = this.flushCarry();
+      this.said = false;
+      return flushed;
+    }
+    const cleanLine = stripRedundantInlineLabel(line);
+    const out = this.carry && (LIST_ITEM.test(cleanLine) || WAIT_FOR_LINE.test(cleanLine)) ? this.flushCarry() : [];
+    const joined = this.carry ? `${this.carry} ${cleanLine.trimStart()}` : cleanLine;
     this.carry = "";
     if (WHOLE_LINE.test(joined) || LIST_ITEM.test(joined)) return [...out, ...this.lineSentences(joined)];
     const { said, rest } = this.lineParts(joined);

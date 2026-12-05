@@ -169,6 +169,72 @@ export interface SpeakableOptions {
 }
 
 /**
+ * Standalone Markdown headings (`# Title`, `## Subheading`) and standalone bold-only
+ * title lines (`**Markets & Crypto**`, `**Bitcoin ETFs:**`) are visual layout —
+ * a human talking aloud skips headings and speaks only the prose inside them
+ * (the owner, 2026-12-04: "the voice should not read headings, it should only use
+ * what is within the headings, same as humans talk").
+ */
+const MD_HEADING_LINE = /^\s{0,3}#{1,6}\s+.*$/;
+const BOLD_HEADING_LINE = /^\s*(?:\*\*|__)[^*_\n.!?]{1,90}(?:\*\*|__)\s*:?\s*$/;
+
+/** True when a line is a visual-only heading (Markdown `#` or standalone bold title) that voice skips. */
+export function isSpokenHeadingLine(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed) return false;
+  return MD_HEADING_LINE.test(trimmed) || BOLD_HEADING_LINE.test(trimmed);
+}
+
+/** Generic lead-in section labels that sound robotic when read aloud before a complete sentence. */
+const GENERIC_SPOKEN_LABELS = new Set([
+  "summary",
+  "overview",
+  "update",
+  "updates",
+  "highlights",
+  "takeaway",
+  "takeaways",
+  "note",
+  "notes",
+  "news",
+  "markets",
+  "crypto",
+  "finance",
+  "tech",
+  "ai",
+  "coding",
+  "politics",
+  "travel",
+  "next",
+  "tip",
+  "idea",
+  "ideas",
+]);
+
+/**
+ * Drop a redundant leading bold/markdown label on a prose line (`**Bitcoin:** Bitcoin ETFs...`
+ * or `- **Crypto:** Real-world crypto...`) when the sentence right after it already carries
+ * the subject or the label is just a generic section prefix. Keeps labels that are the only
+ * mention of the subject.
+ */
+export function stripRedundantInlineLabel(line: string): string {
+  const m = line.match(
+    /^(\s*(?:[-*+]|\d+[.)])?\s*)(?:\*\*|__)([^*_\n:]{1,50}?)(?::(?:\*\*|__)\s+|(?:\*\*|__)\s*(?::|—|–|-)\s+)(.+)$/,
+  );
+  if (!m) return line;
+  const [, prefix, rawLabel, body] = m;
+  const labelWords = wordsIn(rawLabel.toLowerCase()).filter((w) => w.length >= 2);
+  if (!labelWords.length) return `${prefix}${body}`;
+  const bodyLeadWords = new Set(wordsIn(body.toLowerCase()).slice(0, 14));
+  const repeatsSubject = labelWords.some((w) => w.length >= 3 && bodyLeadWords.has(w));
+  const allGeneric = labelWords.every((w) => GENERIC_SPOKEN_LABELS.has(w));
+  if (repeatsSubject || allGeneric) {
+    return `${prefix}${body}`;
+  }
+  return line;
+}
+
+/**
  * A reply's `Topic:` line, as agents write it (`Topic: voice`, `**Topic:** voice`, `> Topic: voice`): for memory, never
  * said (the owner, 2026-11-19: "the topic is for memory, not for the voice to read"; memoryTopic.ts `withoutReplyTopic`
  * leaves it out of what is shown). Matched on every line, since a reply reaches the voice a piece at a time.
@@ -180,10 +246,15 @@ export function speakableText(markdown: string, options: SpeakableOptions = {}):
   text = text.replace(/```[\s\S]*?(?:```|$)/g, "\n"); // fenced code: shown, not said
   text = text.replace(/^\s*\|.*\|\s*$/gm, ""); // table rows
   text = text.replace(/!\[[^\]]*\]\([^)]*\)/g, ""); // images
+  // Skip standalone Markdown & bold headings and redundant inline bold topic prefixes
+  // so speech flows like a human talking instead of announcing section headers.
+  text = text
+    .split("\n")
+    .map((line) => (isSpokenHeadingLine(line) ? "" : stripRedundantInlineLabel(line)))
+    .join("\n");
   text = withoutLinks(text, options.afterProse === true); // links: never their label twice, never an address
   text = text.replace(/`([^`]+)`/g, "$1"); // inline code keeps its words
   if (!options.keepPaths) text = shortenPaths(text);
-  text = text.replace(/^\s{0,3}#{1,6}\s+/gm, ""); // headings
   text = text.replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, ""); // list markers
   text = text.replace(/^\s*>\s?/gm, ""); // quotes
   text = text.replace(/^\s*[-*_]{3,}\s*$/gm, ""); // rules
