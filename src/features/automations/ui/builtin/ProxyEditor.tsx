@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useEffect, useState } from "react";
-import { Gauge, LoaderCircle, Lock, Plus, X } from "../../../../shared/ui/icons";
+import { Check, CircleX, Eye, Gauge, LoaderCircle, Lock, Pencil, Plus, RotateCcw, X, Zap } from "../../../../shared/ui/icons";
 import type { RecentProject } from "../../../projects/model/recents";
 import type { HarnessId } from "../../../sessions/model/session";
 import { Switch } from "../../../memory/ui/Switch";
@@ -452,6 +452,7 @@ function ProxyEditorView({
       onPickProject={(path) => onPatch({ project: path })}
       removeLabel="Remove from this project"
       onRemove={onRemove}
+      defaultChatOpen={!isNew}
       chatLabel="Chat with the proxy"
       chat={
         isNew ? undefined : (
@@ -460,6 +461,7 @@ function ProxyEditorView({
             harness={draft.harness}
             model={draft.model}
             modelSettings={draft.modelSettings}
+            voiceHelpPageId="automations"
             onModelChange={(harness, model) => onPatch({ harness, model })}
             onModelSettingsChange={(modelSettings) => onPatch({ modelSettings })}
           />
@@ -518,15 +520,23 @@ function ProxyHeaderActions({
       <SaveNote message={message} />
       {isNew ? (
         <button type="button" className={ACTION_OUTLINE} onClick={onCancel}>
+          <X className="size-3.5" />
           Cancel
         </button>
       ) : dirty ? (
         <button type="button" className={ACTION_OUTLINE} onClick={onReset}>
+          <RotateCcw className="size-3.5" />
           Reset
         </button>
       ) : null}
       <button type="button" className={ACTION_FILLED} disabled={!canSave || saving} onClick={onSave}>
-        {saving ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
+        {saving ? (
+          <LoaderCircle className="size-3.5 animate-spin" />
+        ) : isNew ? (
+          <Plus className="size-3.5" />
+        ) : (
+          <Check className="size-3.5" />
+        )}
         {isNew ? "Create" : "Save"}
       </button>
     </>
@@ -538,6 +548,13 @@ const AUTHORITY_SHORT: Record<AuthorityLevel, string> = {
   1: "1 · Supervised",
   2: "2 · Auto-edits",
   3: "3 · Full access",
+};
+
+const AUTHORITY_ICONS: Record<AuthorityLevel, typeof CircleX> = {
+  0: CircleX,
+  1: Eye,
+  2: Pencil,
+  3: Zap,
 };
 
 function ProxyTriggersSection({
@@ -573,6 +590,7 @@ function ProxyTriggersSection({
               >
                 {AUTHORITY_LEVELS.map((step) => {
                   const active = step === level;
+                  const StepIcon = AUTHORITY_ICONS[step];
                   return (
                     <button
                       key={step}
@@ -580,7 +598,7 @@ function ProxyTriggersSection({
                       role="radio"
                       aria-checked={active}
                       onClick={() => pickLevel(step)}
-                      className={`rounded px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-[11px] font-medium transition-colors ${
                         active
                           ? step === 3
                             ? "bg-amber-500/20 text-amber-300 shadow-xs"
@@ -588,7 +606,8 @@ function ProxyTriggersSection({
                           : "text-content/55 hover:text-content"
                       }`}
                     >
-                      {AUTHORITY_SHORT[step]}
+                      <StepIcon className="size-3 shrink-0" strokeWidth={1.75} />
+                      <span>{AUTHORITY_SHORT[step]}</span>
                     </button>
                   );
                 })}

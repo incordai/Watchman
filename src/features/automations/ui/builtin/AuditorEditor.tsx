@@ -4,7 +4,22 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useEffect, useState } from "react";
-import { Clock, LoaderCircle, Search } from "../../../../shared/ui/icons";
+import {
+  AlertCircle,
+  Check,
+  CircleAlert,
+  Clock,
+  LoaderCircle,
+  Play,
+  Plus,
+  RotateCcw,
+  Search,
+  Settings,
+  Shield,
+  Sparkles,
+  Wrench,
+  X,
+} from "../../../../shared/ui/icons";
 import { IS_WIN } from "../../../../platform/tauri/platform";
 import type { RecentProject } from "../../../projects/model/recents";
 import type { HarnessId } from "../../../sessions/model/session";
@@ -93,13 +108,13 @@ function engineModels(state: AuditState) {
 
 /** The Auditor page's tabs, in order (the owner, 2026-11-20): what was found first, the settings last. */
 type AuditorView = "findings" | "errors" | "checks" | "research" | "issues" | "settings";
-const AUDITOR_VIEWS: { id: AuditorView; label: string }[] = [
-  { id: "findings", label: "Findings" },
-  { id: "errors", label: "Runtime errors" },
-  { id: "checks", label: "Insi checks" },
-  { id: "research", label: "Research and development" },
-  { id: "issues", label: "Issues Insi worked" },
-  { id: "settings", label: "Settings" },
+const AUDITOR_VIEWS: { id: AuditorView; label: string; icon: typeof CircleAlert }[] = [
+  { id: "findings", label: "Findings", icon: CircleAlert },
+  { id: "errors", label: "Runtime errors", icon: AlertCircle },
+  { id: "checks", label: "Insi checks", icon: Shield },
+  { id: "research", label: "Research and development", icon: Sparkles },
+  { id: "issues", label: "Issues Insi worked", icon: Wrench },
+  { id: "settings", label: "Settings", icon: Settings },
 ];
 
 /**
@@ -361,6 +376,7 @@ function AuditorInsiSection({
                 }
               }}
             >
+              {insiBusy ? <LoaderCircle className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
               Run Insi now
             </button>
           </Row>
@@ -435,15 +451,23 @@ function AuditorFrameActions({
       <SaveNote message={message} />
       {isNew ? (
         <button type="button" className={ACTION_OUTLINE} onClick={onCancel}>
+          <X className="size-3.5" />
           Cancel
         </button>
       ) : dirty ? (
         <button type="button" className={ACTION_OUTLINE} onClick={onReset}>
+          <RotateCcw className="size-3.5" />
           Reset
         </button>
       ) : null}
       <button type="button" className={ACTION_FILLED} disabled={!canSave || saving} onClick={onSave}>
-        {saving ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
+        {saving ? (
+          <LoaderCircle className="size-3.5 animate-spin" />
+        ) : isNew ? (
+          <Plus className="size-3.5" />
+        ) : (
+          <Check className="size-3.5" />
+        )}
         {isNew ? "Create" : "Save"}
       </button>
     </>
@@ -455,22 +479,29 @@ function AuditorTabStrip({
   view,
   onSelect,
 }: {
-  tabs: readonly { id: AuditorView; label: string }[];
+  tabs: readonly { id: AuditorView; label: string; icon: typeof CircleAlert }[];
   view: AuditorView;
   onSelect: (id: AuditorView) => void;
 }) {
   return (
-    <div role="tablist" aria-label="Auditor" className="flex flex-wrap items-center gap-1 text-[12px] text-content/50">
-      {tabs.map(({ id, label }) => (
+    <div
+      role="tablist"
+      aria-label="Auditor"
+      className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-content/10 bg-content/4 p-0.5 text-[12px] text-content/55"
+    >
+      {tabs.map(({ id, label, icon: TabIcon }) => (
         <button
           key={id}
           type="button"
           role="tab"
           aria-selected={view === id}
           onClick={() => onSelect(id)}
-          className={`h-7 rounded-md px-2.5 ${view === id ? "bg-selection text-content" : "hover:bg-content/5 hover:text-content"}`}
+          className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 font-medium transition-colors ${
+            view === id ? "bg-selection text-content shadow-xs" : "hover:bg-content/5 hover:text-content"
+          }`}
         >
-          {label}
+          <TabIcon className="size-3.5 shrink-0" strokeWidth={1.75} />
+          <span>{label}</span>
         </button>
       ))}
     </div>
@@ -519,7 +550,7 @@ function useAuditorPersistence({
   };
 
   const remove = async () => {
-    if (!folder || !window.confirm(`Stop auditing “${projectLabel(folder)}”?`)) return;
+    if (!folder || !window.confirm(`Remove the auditor from “${projectLabel(folder)}”?`)) return;
     setSaving(true);
     setMessage(null);
     try {
@@ -605,7 +636,7 @@ export function AuditorEditor({
       cwd={cwd}
       recents={recents}
       onPickProject={(path) => patch({ project: path })}
-      removeLabel="Stop auditing this project"
+      removeLabel="Remove from this project"
       onRemove={isNew ? undefined : () => void remove()}
       actions={
         <AuditorFrameActions

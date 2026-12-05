@@ -159,22 +159,20 @@ export function RailBrandMenu({
           its letters' gaps, over "Watchman". The swirl mark shows only on the
           collapsed rail (`Sidebar.tsx`), so the full one has room (the owner,
           2026-10-26). Then light or dark, and the button that shows or hides the menu. */}
-      <div className="mb-1.5 flex h-11 shrink-0 items-center gap-1">
-        <div className="flex min-w-0 flex-1 items-center px-1.5 text-content">
-          <span className="flex min-w-0 flex-col leading-[1.05]">
-            {/* The wordmark in the theme's text colour (white on dark, black on light),
-                and "Watchman" under it in the clay accent (the owner, 2026-11-02). */}
-            <IncordWordmark className="h-[19px] w-[120px] max-w-full shrink-0 text-content" />
-            <span className="mt-[3px] flex min-w-0 items-center gap-1.5">
-              <span className="shrink-0 text-[9.5px] font-semibold uppercase tracking-[0.1em] text-accent">
-                Watchman
-              </span>
-              <BetaVersion />
-            </span>
-          </span>
+      <div className="mb-1.5 flex shrink-0 flex-col px-1.5 py-1 text-content">
+        {/* Row 1: main INCORD wordmark with light/dark and menu fold icons tucked neatly beside it. */}
+        <div className="flex items-center gap-1">
+          <IncordWordmark className="h-[18px] w-[112px] min-w-0 max-w-full flex-1 text-content" />
+          <ThemeSwitch />
+          <MenuFoldButton folded={folded} onToggle={() => onFold(!folded)} />
         </div>
-        <ThemeSwitch />
-        <MenuFoldButton folded={folded} onToggle={() => onFold(!folded)} />
+        {/* Row 2: full-width Watchman · Beta · vX.Y.Z line so the version number is never clipped. */}
+        <span className="mt-1 flex min-w-0 items-center gap-1.5 leading-none">
+          <span className="shrink-0 text-[9.5px] font-semibold uppercase tracking-[0.1em] text-accent">
+            Watchman
+          </span>
+          <BetaVersion />
+        </span>
       </div>
       {/* Unfolded: Search and the pages as rows. */}
       <div className={foldClass(!folded)} inert={folded || undefined}>

@@ -3,10 +3,10 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useLockOverscroll } from "../../../../shared/hooks/useLockOverscroll";
-import { LoaderCircle, MessageSquare, MoreHorizontal, Trash2 } from "../../../../shared/ui/icons";
-import { Popover } from "../../../../shared/ui/Popover";
+import { LoaderCircle, MessageSquare, Settings, Trash2 } from "../../../../shared/ui/icons";
+import { FolderIconButton } from "../../../../shared/ui/FolderIconButton";
 import { SearchableSelect } from "../../../../shared/ui/SearchableSelect";
 import { SearchableProjectPicker } from "../../../projects/ui/SearchableProjectPicker";
 import type { RecentProject } from "../../../projects/model/recents";
@@ -24,6 +24,9 @@ import { reasonText, reportError } from "../../../notifications/model/errorNotic
  * Background jobs): the same header, section titles, bordered settings rows and
  * pill selects, so a built-in reads as one more automation.
  */
+
+const projectBaseName = (project: string) =>
+  project.replace(/\\/g, "/").split("/").filter(Boolean).pop() || project;
 
 /** The panels' main and other actions: the app's buttons (`.btn` in styles/index.css). */
 export const ACTION_FILLED = "btn btn-primary btn-sm";
@@ -94,13 +97,16 @@ export function EditorFrame({
   onRemove,
   chat,
   chatLabel,
+  defaultChatOpen = false,
   children,
 }: {
   title: string;
   actions: ReactNode;
-  /** The agent's conversation, opened from the chat icon in place of the settings. */
+  /** The agent's conversation, opened beside Settings via a segmented icon tab bar. */
   chat?: ReactNode;
   chatLabel?: string;
+  /** Open directly into Chat by default when a chat view exists (e.g. Proxy). */
+  defaultChatOpen?: boolean;
   enabled: boolean;
   /** Names what the switch turns on and off, for its label. */
   enabledLabel: string;
@@ -116,9 +122,7 @@ export function EditorFrame({
   children: ReactNode;
 }) {
   const lockOverscroll = useLockOverscroll<HTMLDivElement>();
-  const menuButton = useRef<HTMLButtonElement>(null);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [chatOpen, setChatOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(() => defaultChatOpen && Boolean(chat));
   const showChat = chatOpen && Boolean(chat);
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -129,17 +133,59 @@ export function EditorFrame({
               <h1 className="min-w-0 flex-1 truncate text-[20px] font-semibold leading-tight text-content">
                 {title}
               </h1>
-              <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">{actions}</div>
+              <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+                {chat ? (
+                  <div
+                    role="tablist"
+                    aria-label={`${title} views`}
+                    className="inline-flex items-center gap-0.5 rounded-lg border border-content/10 bg-content/4 p-0.5 text-[12px]"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={showChat}
+                      title={chatLabel ?? "Chat"}
+                      onClick={() => setChatOpen(true)}
+                      className={`inline-flex h-6.5 items-center gap-1.5 rounded-md px-2.5 font-medium transition-colors ${
+                        showChat
+                          ? "bg-selection text-content shadow-xs"
+                          : "text-content/55 hover:bg-content/5 hover:text-content"
+                      }`}
+                    >
+                      <MessageSquare className="size-3.5" strokeWidth={1.75} />
+                      <span>Chat</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={!showChat}
+                      title="Settings"
+                      onClick={() => setChatOpen(false)}
+                      className={`inline-flex h-6.5 items-center gap-1.5 rounded-md px-2.5 font-medium transition-colors ${
+                        !showChat
+                          ? "bg-selection text-content shadow-xs"
+                          : "text-content/55 hover:bg-content/5 hover:text-content"
+                      }`}
+                    >
+                      <Settings className="size-3.5" strokeWidth={1.75} />
+                      <span>Settings</span>
+                    </button>
+                  </div>
+                ) : null}
+                {!showChat ? actions : null}
+              </div>
             </div>
-            <div className="flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap text-[12px] text-content/50">
+            <div className="flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap text-[12px] text-content/55">
               <ToggleSwitch
                 label={enabled ? `Turn off ${enabledLabel}` : `Turn on ${enabledLabel}`}
                 on={enabled}
                 onChange={onEnabledChange}
                 compact
               />
-              <span className="shrink-0">{enabled ? "Active" : "Inactive"}</span>
-              <span aria-hidden className="ml-2 h-3 w-px shrink-0 bg-content/15" />
+              <span className={`shrink-0 font-medium ${enabled ? "text-emerald-400/90" : "text-content/45"}`}>
+                {enabled ? "On" : "Off"}
+              </span>
+              <span aria-hidden className="ml-1 h-3 w-px shrink-0 bg-content/15" />
               {isNew ? (
                 <SearchableProjectPicker
                   cwd={project || cwd}
@@ -147,81 +193,32 @@ export function EditorFrame({
                   onSelectProject={onPickProject}
                 />
               ) : (
-                <span className="min-w-0 truncate text-content/75" title={project}>
-                  {project}
+                <span className="inline-flex min-w-0 items-center gap-1.5">
+                  <span className="min-w-0 truncate font-medium text-content/85" title={projectBaseName(project)}>
+                    {projectBaseName(project)}
+                  </span>
+                  {project ? <FolderIconButton path={project} label={`Open ${projectBaseName(project)} folder`} /> : null}
                 </span>
               )}
               {notice}
-              {chat ? (
-                <>
-                  <span aria-hidden className="h-3 w-px shrink-0 bg-content/15" />
-                  <button
-                    type="button"
-                    title={showChat ? "Back to settings" : (chatLabel ?? "Open the chat")}
-                    aria-label={showChat ? "Back to settings" : (chatLabel ?? "Open the chat")}
-                    aria-pressed={showChat}
-                    onClick={() => setChatOpen((open) => !open)}
-                    className={`grid size-6.5 shrink-0 place-items-center rounded-md ${
-                      showChat
-                        ? "bg-selection text-content"
-                        : "text-content/50 hover:bg-content/5 hover:text-content"
-                    }`}
-                  >
-                    <MessageSquare className="size-3.5" strokeWidth={1.75} />
-                  </button>
-                </>
-              ) : null}
               {onRemove ? (
                 <>
-                  <span aria-hidden className="h-3 w-px shrink-0 bg-content/15" />
+                  <span aria-hidden className="ml-auto h-3 w-px shrink-0 bg-content/15" />
                   <button
-                    ref={menuButton}
                     type="button"
-                    title={`${title} actions`}
-                    aria-label={`${title} actions`}
-                    aria-haspopup="menu"
-                    aria-expanded={menuOpen}
-                    onClick={() => setMenuOpen((open) => !open)}
-                    className={`grid size-6.5 shrink-0 place-items-center rounded-md ${
-                      menuOpen
-                        ? "bg-selection text-content"
-                        : "text-content/50 hover:bg-content/5 hover:text-content"
-                    }`}
+                    title={removeLabel ?? "Remove from this project"}
+                    aria-label={removeLabel ?? "Remove from this project"}
+                    onClick={onRemove}
+                    className="inline-flex h-6.5 shrink-0 items-center gap-1 rounded-md px-2 text-[11.5px] text-content/50 transition-colors hover:bg-red-500/12 hover:text-red-300"
                   >
-                    <MoreHorizontal className="size-3.5" strokeWidth={1.75} />
+                    <Trash2 className="size-3.5" strokeWidth={1.75} />
+                    <span>Remove</span>
                   </button>
-                  {menuOpen ? (
-                    <Popover
-                      anchor={menuButton}
-                      side="bottom"
-                      align="start"
-                      gap={4}
-                      width={220}
-                      constrainHeight={false}
-                      role="menu"
-                      aria-label={`${title} actions`}
-                      onDismiss={() => setMenuOpen(false)}
-                      className="p-1"
-                    >
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setMenuOpen(false);
-                          onRemove();
-                        }}
-                        className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] text-red-300/90 hover:bg-red-500/15"
-                      >
-                        <Trash2 className="size-3.5" strokeWidth={1.75} />
-                        {removeLabel ?? "Remove"}
-                      </button>
-                    </Popover>
-                  ) : null}
                 </>
               ) : null}
             </div>
           </header>
-          <div className="pb-5" />
+          <div className="pb-4" />
         </div>
       </div>
       {showChat ? (

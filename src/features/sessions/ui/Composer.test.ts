@@ -756,7 +756,7 @@ describe("Composer question focus", () => {
     await act(async () =>
       container
         .querySelector<HTMLButtonElement>(
-          '[aria-label="Add files or choose a mode"]',
+          '[aria-label="Choose a mode"]',
         )!
         .click(),
     );
@@ -1138,7 +1138,7 @@ describe("Composer question focus", () => {
     await act(async () =>
       container
         .querySelector<HTMLButtonElement>(
-          '[aria-label="Add files or choose a mode"]',
+          '[aria-label="Choose a mode"]',
         )!
         .click(),
     );

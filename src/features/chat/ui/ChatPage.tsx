@@ -1306,8 +1306,8 @@ function ChatMainComposer(props: {
             onSubmit={(text, files) => ctl.send(text, files)}
             quoteRequest={ctl.quoteRequest}
             onQuoteRequestConsumed={(id) => ctl.setQuoteRequest((current) => acknowledgeQuoteRequest(current, id))}
-            plusMenu={ctl.scope.chatWindow ? props.plusMenu : () => null}
-            plusLabel={ctl.scope.chatWindow ? "Add files or choose who to talk to" : "Add files"}
+            plusMenu={ctl.scope.chatWindow ? props.plusMenu : undefined}
+            plusLabel={ctl.scope.chatWindow ? "Choose who to talk to" : undefined}
             plusChip={ctl.scope.chatWindow ? props.plusChip : undefined}
             toolbarAfterPlus={props.toolbarAfterPlus}
           />

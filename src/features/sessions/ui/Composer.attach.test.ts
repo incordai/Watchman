@@ -70,7 +70,7 @@ describe("a file in a session's box", () => {
         }),
       ),
     );
-    act(() => button("Add files or choose a mode")!.click());
+    act(() => button("Upload media or scan PDF")!.click());
     await settle();
     act(() => button("Upload file")!.click());
     for (let i = 0; i < 4; i++) await settle();

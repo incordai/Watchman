@@ -209,7 +209,7 @@ describe("orchestration composer and card", () => {
     );
     await click(
       document.querySelector(
-        'button[aria-label="Add files or choose a mode"]',
+        'button[aria-label="Choose a mode"]',
       )!,
     );
     expect(button("Plan mode")).toBeTruthy();
@@ -225,7 +225,7 @@ describe("orchestration composer and card", () => {
     ).toBeNull();
     await click(
       document.querySelector(
-        'button[aria-label="Add files or choose a mode"]',
+        'button[aria-label="Choose a mode"]',
       )!,
     );
     await click(menuRow("Orchestrator"));
@@ -240,7 +240,7 @@ describe("orchestration composer and card", () => {
     ).toBeNull();
     await click(
       document.querySelector(
-        'button[aria-label="Add files or choose a mode"]',
+        'button[aria-label="Choose a mode"]',
       )!,
     );
     await click(button("Plan mode"));
@@ -249,7 +249,7 @@ describe("orchestration composer and card", () => {
     ).not.toBeNull();
     await click(
       document.querySelector(
-        'button[aria-label="Add files or choose a mode"]',
+        'button[aria-label="Choose a mode"]',
       )!,
     );
     await click(menuRow("Orchestrator"));
@@ -303,13 +303,13 @@ describe("orchestration composer and card", () => {
     );
     await click(
       document.querySelector(
-        'button[aria-label="Add files or choose a mode"]',
+        'button[aria-label="Choose a mode"]',
       )!,
     );
     // The Orchestrator is the default mode and already selected (SPEC CHANGED, owner 2026-11-20): nothing to pick.
     await click(
       document.querySelector(
-        'button[aria-label="Add files or choose a mode"]',
+        'button[aria-label="Choose a mode"]',
       )!,
     );
     const textarea = container.querySelector("textarea")!;

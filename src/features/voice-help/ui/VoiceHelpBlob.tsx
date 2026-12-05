@@ -113,12 +113,36 @@ function scrollToAnchor(anchor: string): void {
   el.scrollIntoView?.({ behavior: reduced ? "auto" : "smooth", block: "center" });
 }
 
+/** Active count of inline composer orbs so a page never renders both a composer orb and a floating orb. */
+let activeComposerOrbs = 0;
+const composerOrbListeners = new Set<() => void>();
+function notifyComposerOrbListeners() {
+  for (const listener of composerOrbListeners) listener();
+}
+
 export function VoiceHelpBlob({
   pageId,
   variant = "floating",
   onNavigateSetting,
   className = "",
 }: Props) {
+  const [composerOrbActive, setComposerOrbActive] = useState(() => activeComposerOrbs > 0);
+  useEffect(() => {
+    if (variant === "composer") {
+      activeComposerOrbs += 1;
+      notifyComposerOrbListeners();
+      return () => {
+        activeComposerOrbs = Math.max(0, activeComposerOrbs - 1);
+        notifyComposerOrbListeners();
+      };
+    }
+    const sync = () => setComposerOrbActive(activeComposerOrbs > 0);
+    composerOrbListeners.add(sync);
+    sync();
+    return () => {
+      composerOrbListeners.delete(sync);
+    };
+  }, [variant]);
   const normalizedPage = normalizePageId(pageId);
   const inputId = useId();
   const orbRef = useRef<HTMLDivElement | null>(null);
@@ -799,9 +823,12 @@ export function VoiceHelpBlob({
   if (variant === "composer") {
     return orbMarkup;
   }
+  if (composerOrbActive) {
+    return null;
+  }
 
   return (
-    <div className="pointer-events-none fixed right-5 bottom-12 z-40 flex items-end justify-end">
+    <div className="pointer-events-none fixed right-2.5 bottom-3 z-40 flex items-end justify-end">
       {orbMarkup}
     </div>
   );

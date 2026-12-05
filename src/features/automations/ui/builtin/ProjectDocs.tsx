@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useRef, useState } from "react";
-import { File as FileIcon, Plus, X } from "../../../../shared/ui/icons";
+import { ChevronUp, File as FileIcon, FilePlus, Pencil, Plus, X } from "../../../../shared/ui/icons";
 import { formatRelativeTime } from "../../../inbox/model/githubTasks";
 import {
   nextRoadmapId,
@@ -144,9 +144,11 @@ function PrdSection({
           </span>
         </span>
         <button type="button" className={ACTION_OUTLINE} onClick={() => file.current?.click()}>
+          <FilePlus className="size-3.5" />
           Attach file
         </button>
         <button type="button" className={ACTION_OUTLINE} onClick={() => setPrdOpen((open) => !open)}>
+          {prdOpen ? <ChevronUp className="size-3.5" /> : <Pencil className="size-3.5" />}
           {prdOpen ? "Hide" : prd ? "Edit" : "Write"}
         </button>
         <input

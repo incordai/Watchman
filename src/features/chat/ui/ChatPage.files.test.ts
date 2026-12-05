@@ -97,7 +97,7 @@ describe("files in the chat", () => {
   it("adds a file from the +, and the model reads its text with the message", async () => {
     act(() => root.render(createElement(ChatView, { besideRail: true, onClose: () => {} })));
     await settle();
-    act(() => button("Add files or choose who to talk to")!.click());
+    act(() => button("Upload media or scan PDF")!.click());
     await settle();
     act(() => button("Upload file")!.click());
     for (let i = 0; i < 4; i++) await settle();
@@ -126,7 +126,7 @@ describe("files in the chat", () => {
   it("keeps a picked file in the box until Send, and sends it with no words", async () => {
     act(() => root.render(createElement(ChatView, { besideRail: true, onClose: () => {} })));
     await settle();
-    act(() => button("Add files or choose who to talk to")!.click());
+    act(() => button("Upload media or scan PDF")!.click());
     await settle();
     act(() => button("Upload file")!.click());
     for (let i = 0; i < 4; i++) await settle();

@@ -104,7 +104,7 @@ async function send() {
 /** Opens the + menu and presses the row whose text holds `label`. */
 async function pickMode(label: string) {
   await act(async () =>
-    container.querySelector<HTMLButtonElement>('[aria-label="Add files or choose a mode"]')!.click(),
+    container.querySelector<HTMLButtonElement>('[aria-label="Choose a mode"]')!.click(),
   );
   const row = [...document.querySelectorAll<HTMLButtonElement>("[data-composer-plus] button")].find((button) =>
     button.textContent?.includes(label),
@@ -166,7 +166,7 @@ describe("the Orchestrator pill", () => {
   it("shows as the ticked row of the mode menu", async () => {
     await show({ sessionId: "old-1" });
     await act(async () =>
-      container.querySelector<HTMLButtonElement>('[aria-label="Add files or choose a mode"]')!.click(),
+      container.querySelector<HTMLButtonElement>('[aria-label="Choose a mode"]')!.click(),
     );
     const row = [...document.querySelectorAll<HTMLButtonElement>("[data-composer-plus] button")].find((button) =>
       button.textContent?.includes("Orchestrator"),
@@ -303,7 +303,7 @@ describe("taking the Orchestrator off", () => {
  */
 async function pickStage(job: string) {
   await act(async () =>
-    container.querySelector<HTMLButtonElement>('[aria-label="Add files or choose a mode"]')!.click(),
+    container.querySelector<HTMLButtonElement>('[aria-label="Choose a mode"]')!.click(),
   );
   const row = document.querySelector<HTMLButtonElement>(`[data-composer-plus] [data-orchestration-stage="${job}"]`);
   expect(row, `the ${job} stage row`).not.toBeNull();
@@ -315,7 +315,7 @@ describe("the Orchestrator's stages in the composer", () => {
   it("offers Planning, Research and Drafting, and a plain message is still Full", async () => {
     await show({ initialDraft: "x" });
     await act(async () =>
-      container.querySelector<HTMLButtonElement>('[aria-label="Add files or choose a mode"]')!.click(),
+      container.querySelector<HTMLButtonElement>('[aria-label="Choose a mode"]')!.click(),
     );
     const stages = [...document.querySelectorAll("[data-composer-plus] [data-orchestration-stage]")].map((row) =>
       row.getAttribute("data-orchestration-stage"),
@@ -386,7 +386,7 @@ describe("the Orchestrator's stages in the composer", () => {
     await show({ initialDraft: "x" });
     await act(async () => (orchestratorPill() as HTMLButtonElement).click());
     await act(async () =>
-      container.querySelector<HTMLButtonElement>('[aria-label="Add files or choose a mode"]')!.click(),
+      container.querySelector<HTMLButtonElement>('[aria-label="Choose a mode"]')!.click(),
     );
     expect(document.querySelectorAll("[data-composer-plus] [data-orchestration-stage]").length).toBe(0);
     const plan = [...document.querySelectorAll<HTMLButtonElement>("[data-composer-plus] button")].find((b) =>

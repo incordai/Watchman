@@ -4,6 +4,16 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  Check,
+  CheckCircle,
+  CircleAlert,
+  CircleHelp,
+  FileScript,
+  MessageSquare,
+  Shield,
+  Trash2,
+} from "../../../../shared/ui/icons";
 import { AgentTranscript } from "../../../sessions/ui/AgentTranscript";
 import { Composer } from "../../../sessions/ui/Composer";
 import { DEFAULT_RUNTIME_MODE, type HarnessId } from "../../../sessions/model/session";
@@ -165,6 +175,83 @@ export function ProxyChat({
       ? "Tell the proxy about the plan, the PRD or the roadmap…"
       : "Ask the proxy why it decided something…";
 
+  const proxyModeMenu = (close: () => void) => (
+    <>
+      {plusMenu ? (
+        <>
+          {plusMenu(close)}
+          <div className="my-1 border-t border-content/10" />
+        </>
+      ) : null}
+      <p className="px-2 pb-1 pt-0.5 text-[10px] font-medium uppercase tracking-wide text-content/40">
+        Proxy mode
+      </p>
+      <button
+        type="button"
+        aria-pressed={mode === "prd"}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => {
+          setMode("prd");
+          close();
+        }}
+        className="flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left text-content hover:bg-content/10"
+      >
+        <FileScript className="mt-0.5 size-4 shrink-0 text-accent/85" strokeWidth={1.75} />
+        <span className="min-w-0 flex-1">
+          <span className="block text-[13px]">Brief &amp; PRD</span>
+          <span className="block truncate whitespace-nowrap text-[11px] leading-4 text-content/45">
+            Update plan, belief, and product doc
+          </span>
+        </span>
+        {mode === "prd" ? <Check className="mt-0.5 size-3.5 shrink-0 text-accent" /> : null}
+      </button>
+      <button
+        type="button"
+        aria-pressed={mode === "ask"}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => {
+          setMode("ask");
+          close();
+        }}
+        className="flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left text-content hover:bg-content/10"
+      >
+        <CircleHelp className="mt-0.5 size-4 shrink-0 text-amber-300/85" strokeWidth={1.75} />
+        <span className="min-w-0 flex-1">
+          <span className="block text-[13px]">Decisions</span>
+          <span className="block truncate whitespace-nowrap text-[11px] leading-4 text-content/45">
+            Ask why the proxy decided something
+          </span>
+        </span>
+        {mode === "ask" ? <Check className="mt-0.5 size-3.5 shrink-0 text-accent" /> : null}
+      </button>
+    </>
+  );
+
+  const modeChip = question ? (
+    <span className="inline-flex h-6 items-center gap-1 rounded-full border border-accent/30 bg-accent/10 px-2 text-[11px] font-medium text-accent">
+      <MessageSquare className="size-3 shrink-0" strokeWidth={1.75} />
+      <span>Answering proxy</span>
+    </span>
+  ) : (
+    <span className="inline-flex h-6 items-center gap-1 rounded-full border border-content/12 bg-content/5 px-2 text-[11px] font-medium text-content/75">
+      {mode === "prd" ? (
+        <FileScript className="size-3 shrink-0 text-accent/85" strokeWidth={1.75} />
+      ) : (
+        <CircleHelp className="size-3 shrink-0 text-amber-300/85" strokeWidth={1.75} />
+      )}
+      <span>{mode === "prd" ? "Brief & PRD" : "Decisions"}</span>
+    </span>
+  );
+
+  const combinedChip = plusChip ? (
+    <span className="inline-flex items-center gap-1">
+      {plusChip}
+      {modeChip}
+    </span>
+  ) : (
+    modeChip
+  );
+
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="min-h-0 flex-1">
@@ -179,7 +266,6 @@ export function ProxyChat({
         />
       </div>
       <ProxyWaitingSection waiting={waiting} watching={watching} onDone={load} onExpired={markExpired} />
-      <ProxyModeBar question={Boolean(question)} mode={mode} onModeChange={setMode} />
       <div data-chat-composer className="mx-auto w-full max-w-4xl shrink-0 p-1.5 pt-0">
         <Composer
           compact
@@ -194,11 +280,12 @@ export function ProxyChat({
           hideProjectPicker
           hideBranchPicker
           hideTopBar
-          voiceHelpPageId={voiceHelpPageId}
+          voiceHelpPageId={voiceHelpPageId ?? "automations"}
           placeholder={placeholder}
           inputAriaLabel="Message the proxy"
-          plusMenu={plusMenu}
-          plusChip={plusChip}
+          plusMenu={proxyModeMenu}
+          plusLabel="Choose proxy mode (Brief & PRD or Decisions)"
+          plusChip={combinedChip}
           allowedModelHarnesses={ENGINE_HARNESSES}
           busy={sending}
           allowBusySubmit={false}
@@ -244,41 +331,10 @@ function ProxyWaitingSection({
   );
 }
 
-function ProxyModeBar({
-  question,
-  mode,
-  onModeChange,
-}: {
-  question: boolean;
-  mode: "prd" | "ask";
-  onModeChange: (next: "prd" | "ask") => void;
-}) {
-  return (
-    <div className="flex shrink-0 items-center gap-1 px-5 pb-1 text-[11px] text-content/45">
-      {question ? (
-        <span>Answering the proxy's question</span>
-      ) : (
-        (["prd", "ask"] as const).map((option) => (
-          <button
-            key={option}
-            type="button"
-            onClick={() => onModeChange(option)}
-            className={`h-6 rounded-md px-2 ${
-              mode === option ? "bg-selection text-content" : "hover:bg-content/5 hover:text-content"
-            }`}
-          >
-            {option === "prd" ? "Belief: the plan and PRD" : "Ask about a decision"}
-          </button>
-        ))
-      )}
-    </div>
-  );
-}
-
-const FINDING_TABS: { tab: FindingTab; label: string; empty: string }[] = [
-  { tab: "open", label: "Open", empty: "Nothing open. New findings appear here as the auditor raises them." },
-  { tab: "needs", label: "Needs you", empty: "Nothing is waiting on you." },
-  { tab: "solved", label: "Solved", empty: "No solved findings." },
+const FINDING_TABS: { tab: FindingTab; label: string; icon: typeof CircleAlert; empty: string }[] = [
+  { tab: "open", label: "Open", icon: CircleAlert, empty: "Nothing open. New findings appear here as the auditor raises them." },
+  { tab: "needs", label: "Needs you", icon: Shield, empty: "Nothing is waiting on you." },
+  { tab: "solved", label: "Solved", icon: CheckCircle, empty: "No solved findings." },
 ];
 
 function useAuditorFindingsState(folder: string) {
@@ -390,29 +446,39 @@ export function AuditorChat({ folder, harness, model }: { folder: string; harnes
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div role="tablist" aria-label="Findings" className="flex shrink-0 items-center gap-1 px-5 pt-2 pb-1 text-[11px] text-content/45">
-        {FINDING_TABS.map(({ tab: option, label }) => (
-          <button
-            key={option}
-            type="button"
-            role="tab"
-            aria-selected={tab === option}
-            onClick={() => selectTab(option)}
-            className={`h-6 rounded-md px-2 ${
-              tab === option ? "bg-selection text-content" : "hover:bg-content/5 hover:text-content"
-            }`}
-          >
-            {label} · {byTab[option].length}
-          </button>
-        ))}
+      <div className="flex shrink-0 items-center gap-2 px-5 pt-2 pb-1">
+        <div
+          role="tablist"
+          aria-label="Findings"
+          className="inline-flex items-center gap-0.5 rounded-lg border border-content/10 bg-content/4 p-0.5 text-[11.5px] text-content/55"
+        >
+          {FINDING_TABS.map(({ tab: option, label, icon: TabIcon }) => (
+            <button
+              key={option}
+              type="button"
+              role="tab"
+              aria-selected={tab === option}
+              onClick={() => selectTab(option)}
+              className={`inline-flex h-6.5 items-center gap-1.5 rounded-md px-2.5 font-medium transition-colors ${
+                tab === option ? "bg-selection text-content shadow-xs" : "hover:bg-content/5 hover:text-content"
+              }`}
+            >
+              <TabIcon className="size-3.5 shrink-0" strokeWidth={1.75} />
+              <span>
+                {label} · {byTab[option].length}
+              </span>
+            </button>
+          ))}
+        </div>
         {tab === "solved" && byTab.solved.length > 0 ? (
           <button
             type="button"
             disabled={clearing}
             onClick={onClearClick}
-            className="ml-auto h-6 rounded-md px-2 hover:bg-content/5 hover:text-content disabled:opacity-40"
+            className="ml-auto inline-flex h-7 items-center gap-1.5 rounded-md border border-content/12 px-2.5 text-[11.5px] font-medium text-content/65 transition-colors hover:bg-red-500/12 hover:text-red-300 disabled:opacity-40"
           >
-            {confirmClear ? `Delete ${byTab.solved.length} solved for good?` : "Clear solved"}
+            <Trash2 className="size-3.5 shrink-0" strokeWidth={1.75} />
+            <span>{confirmClear ? `Delete ${byTab.solved.length} solved for good?` : "Clear solved"}</span>
           </button>
         ) : null}
       </div>

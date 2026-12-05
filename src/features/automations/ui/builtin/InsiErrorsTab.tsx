@@ -4,7 +4,19 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useCallback, useEffect, useState } from "react";
-import { Check, LoaderCircle, X } from "../../../../shared/ui/icons";
+import {
+  Check,
+  CheckCircle,
+  CircleAlert,
+  Copy,
+  EyeOff,
+  ListBullet,
+  LoaderCircle,
+  RefreshCw,
+  RotateCcw,
+  X,
+  Zap,
+} from "../../../../shared/ui/icons";
 import {
   ensureInsiErrorsServer,
   fetchProjectErrors,
@@ -16,11 +28,11 @@ import {
 } from "../../model/insiErrors";
 import { ACTION_OUTLINE } from "./panelParts";
 
-const STATUS_OPTIONS: { id: ErrorStatusFilter; label: string }[] = [
-  { id: "open", label: "Open" },
-  { id: "resolved", label: "Resolved" },
-  { id: "ignored", label: "Ignored" },
-  { id: "all", label: "All" },
+const STATUS_OPTIONS: { id: ErrorStatusFilter; label: string; icon: typeof CircleAlert }[] = [
+  { id: "open", label: "Open", icon: CircleAlert },
+  { id: "resolved", label: "Resolved", icon: CheckCircle },
+  { id: "ignored", label: "Ignored", icon: EyeOff },
+  { id: "all", label: "All", icon: ListBullet },
 ];
 
 const when = (secs: number) => (secs ? new Date(secs * 1000).toLocaleString() : "just now");
@@ -99,28 +111,33 @@ export function InsiErrorsTab({ folder }: { folder: string }) {
   return (
     <div className="space-y-4 px-5 py-3 text-[12px]">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1">
-          {STATUS_OPTIONS.map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              onClick={() => setStatus(opt.id)}
-              className={`h-7 rounded-md px-2.5 ${
-                status === opt.id ? "bg-selection text-content" : "text-content/55 hover:bg-content/5 hover:text-content"
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
+        <div className="inline-flex items-center gap-0.5 rounded-lg border border-content/10 bg-content/4 p-0.5">
+          {STATUS_OPTIONS.map((opt) => {
+            const OptIcon = opt.icon;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setStatus(opt.id)}
+                className={`inline-flex h-6.5 items-center gap-1.5 rounded-md px-2.5 font-medium transition-colors ${
+                  status === opt.id ? "bg-selection text-content shadow-xs" : "text-content/55 hover:bg-content/5 hover:text-content"
+                }`}
+              >
+                <OptIcon className="size-3.5 shrink-0" strokeWidth={1.75} />
+                <span>{opt.label}</span>
+              </button>
+            );
+          })}
         </div>
         <div className="flex items-center gap-2">
           {!reply?.dsn && !loading ? (
             <button type="button" className={ACTION_OUTLINE} onClick={() => void register()}>
+              <Zap className="size-3.5" />
               Enable error DSN
             </button>
           ) : null}
           <button type="button" className={ACTION_OUTLINE} disabled={loading} onClick={() => void load()}>
-            {loading ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
+            {loading ? <LoaderCircle className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
             Refresh
           </button>
         </div>
@@ -133,6 +150,7 @@ export function InsiErrorsTab({ folder }: { folder: string }) {
             <code className="block truncate text-[11px] text-content/80">{reply.dsn}</code>
           </div>
           <button type="button" className={ACTION_OUTLINE} onClick={copyDsn}>
+            {copied ? <Check className="size-3.5 text-emerald-400" /> : <Copy className="size-3.5" />}
             {copied ? "Copied" : "Copy DSN"}
           </button>
         </div>
@@ -194,6 +212,7 @@ export function InsiErrorsTab({ folder }: { folder: string }) {
                     disabled={busyId === issue.id}
                     onClick={() => void act(issue, "resolve")}
                   >
+                    <CheckCircle className="size-3.5" />
                     Resolve
                   </button>
                 ) : (
@@ -203,6 +222,7 @@ export function InsiErrorsTab({ folder }: { folder: string }) {
                     disabled={busyId === issue.id}
                     onClick={() => void act(issue, "reopen")}
                   >
+                    <RotateCcw className="size-3.5" />
                     Reopen
                   </button>
                 )}
@@ -213,6 +233,7 @@ export function InsiErrorsTab({ folder }: { folder: string }) {
                     disabled={busyId === issue.id}
                     onClick={() => void act(issue, "ignore")}
                   >
+                    <EyeOff className="size-3.5" />
                     Ignore
                   </button>
                 ) : null}
