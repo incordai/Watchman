@@ -10,6 +10,7 @@ import {
   autoClassifyAssistantMode,
   buildAssistantSystemContext,
   classifyAssistantTurn,
+  computeMissingDnaCues,
   DEFAULT_ASSISTANT_SETTINGS,
   fetchAssistantSettings,
   fetchWatcherAlerts,
@@ -319,6 +320,65 @@ describe("summarizeDnaSnapshot", () => {
     expect(out).toContain("Bitcoin: Slid under $50k on encryption security concerns");
     expect(out).not.toContain("(50 pts)");
     expect(out).toContain("NEVER read out raw news headlines verbatim");
+  });
+
+  it("injects active Incord coding projects, missing-DNA organic curiosity cues, and proactive marketing/content guidance", () => {
+    const cues = computeMissingDnaCues(
+      {
+        identity: [{ field_id: "basic.name", group: "basic", value: "Ravikash Gupta" }],
+        relationships: [
+          {
+            contact_id: "c-1",
+            display_name: "Aadhya Gupta",
+            relation: "daughter",
+            tier: "vip",
+            language: "en",
+            tone_notes: "",
+            may_book: false,
+            reply_policy: "draft_always",
+            owner_only: true,
+          },
+        ],
+      },
+      [{ id: "inveda-8sxwp9", name: "inveda", lastActivityMs: 1000, handoffSummary: "Retrieval & reranking", recentSessionLines: [] }],
+    );
+    expect(cues.some((c) => /friends|collaborators/i.test(c))).toBe(true);
+    expect(cues.some((c) => /inveda/i.test(c))).toBe(true);
+
+    const out = buildAssistantSystemContext(
+      "assistant",
+      DEFAULT_ASSISTANT_SETTINGS,
+      { identity: [{ field_id: "basic.name", group: "basic", value: "Ravikash Gupta" }] },
+      [],
+      [],
+      null,
+      [],
+      null,
+      null,
+      null,
+      [
+        {
+          id: "inveda-8sxwp9",
+          name: "inveda",
+          lastActivityMs: 2000,
+          handoffSummary: "Recovering 6 Dec 2 modules and zero-embedding retrieval",
+          recentSessionLines: [],
+        },
+        {
+          id: "trendkia-2fdphz",
+          name: "trendkia",
+          lastActivityMs: 1000,
+          handoffSummary: "Auto-image pipeline audit",
+          recentSessionLines: [],
+        },
+      ],
+    );
+    expect(out).toContain("Owner's active Incord coding projects & recent station work");
+    expect(out).toContain("inveda");
+    expect(out).toContain("trendkia");
+    expect(out).toContain("Organic DNA curiosity cues");
+    expect(out).toContain("PROACTIVE STRATEGY, MARKETING & CONTENT IDEAS");
+    expect(out).toContain("KEEP THE CONVERSATION ALIVE & FILL DNA ORGANICALLY");
   });
 });
 

@@ -22,6 +22,7 @@ import {
   classifyAssistantTurn,
   DEFAULT_ASSISTANT_SETTINGS,
   fetchAssistantSettings,
+  fetchCodingProjectsContext,
   fetchWatcherAlerts,
   loadAssistantContext,
   runWatcherCheck,
@@ -29,6 +30,7 @@ import {
   type AssistantChannel,
   type AssistantSettings,
   type ChatAssistantMode,
+  type CodingProjectContext,
   type DnaContextSummary,
   type WatchAlert,
 } from "../model/assistantModes";
@@ -103,6 +105,7 @@ export function usePersonalAssistant(enabled: boolean) {
   const [liveContext, setLiveContext] = useState<LiveSystemContext | null>(null);
   const [calendarEvents, setCalendarEvents] = useState<SystemCalendarEvent[]>([]);
   const [researchTemplate, setResearchTemplate] = useState<ResearchTemplateState | null>(null);
+  const [codingProjects, setCodingProjects] = useState<CodingProjectContext[]>([]);
   const [soulAnchorBlock, setSoulAnchorBlock] = useState<string>("");
   const classifySeq = useRef(0);
 
@@ -130,6 +133,10 @@ export function usePersonalAssistant(enabled: boolean) {
       if (controller.signal.aborted || !res.ok) return;
       setResearchTemplate(res.data);
     });
+    void fetchCodingProjectsContext(controller.signal).then((projects) => {
+      if (controller.signal.aborted) return;
+      setCodingProjects(projects);
+    });
     void fetchLiveSystemContext(controller.signal).then((res) => {
       if (controller.signal.aborted || !res.ok) return;
       setLiveContext(res.data);
@@ -155,9 +162,10 @@ export function usePersonalAssistant(enabled: boolean) {
             soulAnchorBlock,
             undefined,
             researchTemplate,
+            codingProjects,
           )
         : "",
-    [enabled, mode, settings, dnaSummary, aiExemplars, dailyFeedCards, liveContext, calendarEvents, soulAnchorBlock, researchTemplate],
+    [enabled, mode, settings, dnaSummary, aiExemplars, dailyFeedCards, liveContext, calendarEvents, soulAnchorBlock, researchTemplate, codingProjects],
   );
 
   /**
@@ -192,9 +200,10 @@ export function usePersonalAssistant(enabled: boolean) {
         soulOverride || soulAnchorBlock,
         kbRagBlock,
         researchTemplate,
+        codingProjects,
       );
     },
-    [enabled, settings, dnaSummary, aiExemplars, dailyFeedCards, liveContext, calendarEvents, soulAnchorBlock, researchTemplate],
+    [enabled, settings, dnaSummary, aiExemplars, dailyFeedCards, liveContext, calendarEvents, soulAnchorBlock, researchTemplate, codingProjects],
   );
 
   const ownerName = useMemo(

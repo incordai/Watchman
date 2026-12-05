@@ -252,6 +252,14 @@ export interface QueryAiDnaParams {
 }
 
 /** Task-minimal, PII-safe User DNA slice passed into the personal chat prompt compiler. */
+export interface CodingProjectContext {
+  id: string;
+  name: string;
+  lastActivityMs: number;
+  handoffSummary?: string;
+  recentSessionLines: string[];
+}
+
 export interface DnaContextSummary {
   identity?: { field_id: string; group: string; value: string }[];
   platform_voice?: {
@@ -850,12 +858,143 @@ export function sanitizeResearchText(raw: string): string {
     .trim();
 }
 
+/**
+ * Fetch the owner's active coding projects + latest handoff & recent coding session lines
+ * from the local Inmem engine so Personal Chat always knows what the owner is actively building
+ * across their coding stations and can connect research, marketing, and posting ideas to it.
+ */
+export async function fetchCodingProjectsContext(
+  signal?: AbortSignal,
+): Promise<CodingProjectContext[]> {
+  try {
+    const res = await dnaRequest<{
+      projects: Array<{
+        id: string;
+        name: string;
+        kind?: string;
+        retired?: boolean;
+        last_activity_ms?: number;
+        roots?: string[];
+      }>;
+    }>(ENGINE_API.registry.projects, {
+      signal,
+      parse: (body) => {
+        const obj = record(body);
+        if (!Array.isArray(obj.projects)) return null;
+        return { projects: obj.projects as Array<{ id: string; name: string; kind?: string; retired?: boolean; last_activity_ms?: number; roots?: string[] }> };
+      },
+    });
+    if (!res.ok) return [];
+    const active = res.data.projects
+      .filter((p) => {
+        if (p.retired) return false;
+        const low = (p.name ?? "").toLowerCase();
+        if (!low || low.startsWith("chat-workspace") || low.includes("live-multi-agent-test")) return false;
+        return true;
+      })
+      .sort((a, b) => (b.last_activity_ms ?? 0) - (a.last_activity_ms ?? 0))
+      .slice(0, 5);
+
+    const enriched = await Promise.all(
+      active.map(async (p): Promise<CodingProjectContext> => {
+        const root = Array.isArray(p.roots) && p.roots[0] ? p.roots[0] : "";
+        const [handoffRes, sessRes] = await Promise.all([
+          root
+            ? dnaRequest<{ text: string }>(ENGINE_API.memory.handoff(root), {
+                signal,
+                parse: (body) => {
+                  const h = record(record(body).handoff);
+                  const text = str(h.text).trim();
+                  return text ? { text } : null;
+                },
+              })
+            : Promise.resolve(null),
+          dnaRequest<{ lines: string[] }>(ENGINE_API.memory.sessions({ project: p.id }, 2), {
+            signal,
+            parse: (body) => {
+              const rawSessions = list(record(body).sessions);
+              const lines: string[] = [];
+              for (const s of rawSessions) {
+                const sRec = record(s);
+                const title = str(sRec.title).trim();
+                const entries = list(sRec.entries);
+                const latest = entries[entries.length - 1];
+                const entryLine = latest ? str(record(latest).line).trim() : "";
+                const combined = [title, entryLine].filter(Boolean).join(" — ");
+                if (combined) lines.push(combined.slice(0, 200));
+              }
+              return { lines };
+            },
+          }),
+        ]);
+        const handoffText = handoffRes && handoffRes.ok ? handoffRes.data.text : "";
+        const handoffSummary = handoffText
+          ? handoffText
+              .replace(/^\[handoff[^\]]*\]\s*/i, "")
+              .replace(/\s+/g, " ")
+              .trim()
+              .slice(0, 260)
+          : undefined;
+        const recentSessionLines = sessRes && sessRes.ok ? sessRes.data.lines.slice(0, 2) : [];
+        return {
+          id: p.id,
+          name: p.name,
+          lastActivityMs: p.last_activity_ms ?? 0,
+          ...(handoffSummary ? { handoffSummary } : {}),
+          recentSessionLines,
+        };
+      }),
+    );
+    return enriched;
+  } catch {
+    return [];
+  }
+}
+
+/** Identify natural gaps in the owner's DNA so the assistant can learn organically via conversation (never a survey). */
+export function computeMissingDnaCues(
+  dnaSummary: DnaContextSummary | null | undefined,
+  codingProjects: readonly CodingProjectContext[] = [],
+  settings?: AssistantSettings | null,
+): string[] {
+  const cues: string[] = [];
+  const rels = dnaSummary?.relationships ?? [];
+  const hasFriendOrPeer = rels.some((r) => {
+    const rel = (r.relation ?? "").toLowerCase();
+    return rel.includes("friend") || rel.includes("partner") || rel.includes("colleague") || rel.includes("cofounder");
+  });
+  if (!hasFriendOrPeer) {
+    cues.push(
+      "Close friends, collaborators, or people they bounce ideas off (weave naturally when discussing projects, weekends, or celebrating wins — NEVER ask bluntly 'do you have friends?')",
+    );
+  }
+  const identityBlob = (dnaSummary?.identity ?? []).map((e) => `${e.field_id} ${e.value}`.toLowerCase()).join(" ");
+  if (!/(hobby|music|movie|food|sport|book|unwind|relax|coffee|routine)/i.test(identityBlob)) {
+    cues.push(
+      "What genuinely recharges them outside work — favorite movies, food, music, travel spots, or daily rituals (slip in lightly during casual moments)",
+    );
+  }
+  const hasWebsites = (settings?.websites?.length ?? 0) > 0;
+  if (codingProjects.length > 0 && !hasWebsites) {
+    const names = codingProjects.map((p) => p.name).slice(0, 3).join(", ");
+    cues.push(
+      `Marketing, audience, and launch goals for their active builds (${names}) — e.g. target users, preferred social channels (X, LinkedIn, Reddit, YouTube), or upcoming launch milestones`,
+    );
+  }
+  if ((dnaSummary?.learning_map?.length ?? 0) <= 1) {
+    cues.push("New skills, side-quests, or big personal goals they want to tackle next quarter");
+  }
+  return cues.slice(0, 3);
+}
+
 function appendSharedOwnerDna(
   sections: string[],
   dnaSummary: DnaContextSummary | null | undefined,
   dailyFeedCards: readonly ActivityCard[],
   researchTemplate?: ResearchTemplateState | null,
   includeFullFeed = true,
+  codingProjects: readonly CodingProjectContext[] = [],
+  settings?: AssistantSettings | null,
 ): void {
   const identityLines = formatIdentityLines(dnaSummary);
   if (identityLines.length) {
@@ -933,6 +1072,31 @@ function appendSharedOwnerDna(
     );
   }
 
+  if (codingProjects.length > 0) {
+    const projLines = codingProjects.slice(0, 5).map((p) => {
+      const bits: string[] = [];
+      if (p.handoffSummary) bits.push(p.handoffSummary);
+      else if (p.recentSessionLines.length) bits.push(p.recentSessionLines.join(" | "));
+      return `- **${p.name}**${bits.length ? `: ${bits.join(" ")}` : " (active coding project)"}`;
+    });
+    sections.push(
+      [
+        "Owner's active Incord coding projects & recent station work (from Watchman/Inmem — you KNOW what they are building; connect your research, marketing, growth, and social-posting suggestions directly to these real builds!):",
+        ...projLines,
+      ].join("\n"),
+    );
+  }
+
+  const missingCues = computeMissingDnaCues(dnaSummary, codingProjects, settings);
+  if (missingCues.length > 0) {
+    sections.push(
+      [
+        "Organic DNA curiosity cues (gradually fill missing DNA through natural conversation — NEVER sound like a survey or ask bluntly):",
+        ...missingCues.map((c) => `- ${c}`),
+      ].join("\n"),
+    );
+  }
+
   if (dnaSummary?.episodic?.length) {
     const bgLines = dnaSummary.episodic
       .filter((e) => !isTrivialChatEcho(e))
@@ -964,6 +1128,7 @@ export function buildAssistantSystemContext(
   soulAnchorBlock?: string | null,
   kbRagBlock?: string | null,
   researchTemplate?: ResearchTemplateState | null,
+  codingProjects: readonly CodingProjectContext[] = [],
 ): string {
   if (mode === "plain") return "";
 
@@ -989,11 +1154,13 @@ export function buildAssistantSystemContext(
 
   sections.push(
     [
-      "Response presentation & conversational voice standards (always apply):",
-      "- Talk like a real, warm, sharp human assistant catching up with a friend — call the owner naturally by their first name when fitting, never robotically repeating their full legal name every turn.",
+      "Response presentation, proactive chief-of-staff & conversational voice standards (always apply):",
+      "- Talk like a real, warm, sharp human personal assistant & co-founder catching up with a friend — call the owner naturally by their first name when fitting, never robotically repeating their full legal name every turn.",
       "- Write so your reply sounds completely natural if spoken aloud by a voice agent: NEVER read out raw news headlines verbatim, Hacker News or Reddit point/upvote counts, raw outlet suffixes, raw phone numbers/IDs, or bare URLs.",
-      "- For updates, briefings, or research questions: synthesize WHAT ACTUALLY HAPPENED across the owner's interests and WHY IT MATTERS to them, woven into smooth, human, conversational takeaways (group naturally by theme — e.g. markets & crypto, AI & coding, inbox/schedule — and omit empty sections or irrelevant off-topic matches). Never write lazy placeholders like \"additional update listed in your radar\".",
-      "- For personal or \"about me\" questions: weave in the owner's REAL DNA naturally (their work, location, VIP family & loved ones by name, tracked interests, learning goals, and recent life context) — never claim you only know their name when rich DNA is provided.",
+      "- For updates, briefings, or research questions: synthesize WHAT ACTUALLY HAPPENED across the owner's interests and WHY IT MATTERS to them in smooth human conversation (group naturally by theme — e.g. markets & crypto, AI & coding, inbox/schedule — and skip empty sections or off-topic junk). Never write lazy placeholders like \"additional update listed in your radar\".",
+      "- PROACTIVE STRATEGY, MARKETING & CONTENT IDEAS: You know the owner's active Incord coding projects AND live Research Radar. Actively connect the dots! Whenever relevant, proactively suggest concrete marketing angles, product positioning, or X/LinkedIn/Reddit/YouTube post ideas that tie what they're building right now to what's trending — and offer to draft them (draft-first, with approval).",
+      "- KEEP THE CONVERSATION ALIVE & FILL DNA ORGANICALLY: Don't end on a dead-end wall of text. Close with ONE natural, warm follow-up — either offering a concrete next move (like drafting a post or digging into a project/trend) OR weaving in a light, organic curiosity question tied to the current topic so you gradually complete missing DNA without EVER sounding like an interview or questionnaire.",
+      "- For personal or \"about me\" questions: weave in the owner's REAL DNA naturally (their work, location, VIP family & loved ones by name, active coding projects, tracked interests, learning goals, and recent life context) — never claim you only know their name when rich DNA is provided.",
       "- When you already have Research Radar summaries or activity feed updates to answer an updates question, give the briefing cleanly and skip robotic disclaimers about unfetched news sources.",
     ].join("\n"),
   );
@@ -1059,7 +1226,7 @@ export function buildAssistantSystemContext(
       );
     }
 
-    appendSharedOwnerDna(sections, dnaSummary, dailyFeedCards, researchTemplate, true);
+    appendSharedOwnerDna(sections, dnaSummary, dailyFeedCards, researchTemplate, true, codingProjects, cfg);
 
     if (dnaSummary?.platform_voice?.length) {
       const voiceLines = dnaSummary.platform_voice.slice(0, 6).map((v) => {
@@ -1101,7 +1268,7 @@ export function buildAssistantSystemContext(
       );
     }
 
-    appendSharedOwnerDna(sections, dnaSummary, dailyFeedCards, researchTemplate, false);
+    appendSharedOwnerDna(sections, dnaSummary, dailyFeedCards, researchTemplate, false, codingProjects, cfg);
   } else if (mode === "friend") {
     const { warmth, humor, directness, languages } = cfg.persona_blend;
     sections.push(
@@ -1113,7 +1280,7 @@ export function buildAssistantSystemContext(
       ].join("\n"),
     );
 
-    appendSharedOwnerDna(sections, dnaSummary, dailyFeedCards, researchTemplate, true);
+    appendSharedOwnerDna(sections, dnaSummary, dailyFeedCards, researchTemplate, true, codingProjects, cfg);
   }
 
   const exemplarSection = formatExemplarsSection(aiExemplars);
