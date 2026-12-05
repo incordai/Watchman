@@ -320,4 +320,31 @@ describe("modelDisabledReason per-account standing bypass", () => {
     expect(modelDisabledReason({ id: "claude:opus", harness: "claude" }, () => true, "default", now)?.badge).toBe("Signed out");
     expect(modelDisabledReason({ id: "codex:gpt-6.2-sol", harness: "codex" }, () => true, "default", now)).toBeNull();
   });
+
+  it("rotates Antigravity into its separate Claude Opus/Sonnet quota bucket when Gemini models hit model_limit", () => {
+    const agyModels = fallbackModels("antigravity");
+    expect(tierOf(agyModels, "antigravity:claude-opus-5-5")).toBe(0);
+    expect(tierOf(agyModels, "antigravity:claude-sonnet-5-5")).toBe(1);
+
+    const step1 = nextStep({
+      current: "antigravity",
+      model: agyModels[agyModels.length - 1],
+      failure: { reason: "model_limit" },
+      installed: () => true,
+      standing: new Map(),
+      now: 1_000_000,
+    });
+    expect(step1).toEqual({ harness: "antigravity", model: "claude-opus-5-5", sameAgent: true });
+
+    const step2 = nextStep({
+      current: "antigravity",
+      model: "claude-opus-5-5",
+      failure: { reason: "model_limit" },
+      installed: () => true,
+      standing: new Map(),
+      now: 1_000_000,
+      tried: new Set(["antigravity:claude-opus-5-5"]),
+    });
+    expect(step2).toEqual({ harness: "antigravity", model: "claude-sonnet-5-5", sameAgent: true });
+  });
 });

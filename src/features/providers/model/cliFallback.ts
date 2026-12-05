@@ -282,9 +282,20 @@ export function nextStep(input: {
   return { harness: pick, ...(entered ? { model: entered } : {}), sameAgent: false };
 }
 
+/**
+ * Antigravity carries SEPARATE quota buckets for Gemini models vs. bundled Claude/GPT models
+ * (e.g. Claude Opus 5.5, Claude Sonnet 5.5). When a Gemini quota bucket runs out on Antigravity,
+ * try its bundled Claude/GPT bucket before leaving Antigravity (the owner, 2026-12-05).
+ */
+const ANTIGRAVITY_CROSS_BUCKET_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5"] as const;
+
 function nextModelOnSameAgent(current: HarnessId, list: readonly string[], model: string | undefined, tried: ReadonlySet<string>): string | undefined {
-  const at = model ? list.findIndex((spec) => spec.toLowerCase() === model.toLowerCase()) : -1;
-  return list.slice(at + 1).find((spec) => !tried.has(`${current}:${spec}`));
+  const expanded =
+    current === "antigravity"
+      ? [...list, ...ANTIGRAVITY_CROSS_BUCKET_MODELS.filter((m) => !list.some((x) => x.toLowerCase() === m))]
+      : list;
+  const at = model ? expanded.findIndex((spec) => spec.toLowerCase() === model.toLowerCase()) : -1;
+  return expanded.slice(at + 1).find((spec) => !tried.has(`${current}:${spec}`));
 }
 
 function pickFallbackHarness(
@@ -343,7 +354,16 @@ export function tierOf(list: readonly string[], model: string): number | null {
     if (family.includes("-")) return sameWords(wanted, family);
     return family !== "" && words.includes(family);
   });
-  return byFamily >= 0 ? byFamily : null;
+  if (byFamily >= 0) return byFamily;
+  // Antigravity bundles Claude/GPT models alongside Gemini (`claude-opus-5-5`, `claude-sonnet-5-5`):
+  // map those standard cross-provider family names to Antigravity's 3-tier ladder (0 strong, 1 middle, 2 small).
+  const isAntigravityList = list.some((spec) => spec.trim().toLowerCase().startsWith("top:"));
+  if (isAntigravityList && list.length >= 3) {
+    if (words.includes("opus") || words.includes("astra")) return 0;
+    if (words.includes("sonnet") || words.includes("sol")) return 1;
+    if (words.includes("haiku") || words.includes("luna") || words.includes("flash")) return 2;
+  }
+  return null;
 }
 
 /**

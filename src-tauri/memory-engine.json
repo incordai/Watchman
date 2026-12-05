@@ -522,7 +522,7 @@
       },
       "antigravity": {
         "source": "https://ai.google.dev/gemini-api/docs/pricing",
-        "read": "2026-11-23",
+        "read": "2026-12-05",
         "input_counts_cache_reads": false,
         "models": {
           "gemini-4-neon": [{ "input": 3, "cached_input": 0.15, "output": 15 }],
@@ -532,7 +532,9 @@
             { "input": 1.5, "cached_input": 0.15, "output": 7.5 }
           ],
           "gemini-3.5-flash-lite": [{ "input": 0.3, "cached_input": 0.03, "output": 2.5 }],
-          "gemini-3.1-pro": [{ "input": 2, "cached_input": 0.2, "output": 12 }]
+          "gemini-3.1-pro": [{ "input": 2, "cached_input": 0.2, "output": 12 }],
+          "claude-opus-5-5": [{ "input": 4, "cached_input": 0.2, "output": 20 }],
+          "claude-sonnet-5-5": [{ "input": 2, "cached_input": 0.1, "output": 10 }]
         }
       },
       "claude": {

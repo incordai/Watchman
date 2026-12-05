@@ -207,4 +207,26 @@ describe("decimals, billions, commas, and privacy tags in speech", () => {
       "Next update soon.",
     ]);
   });
+
+  it("strips or humanizes long task ULIDs, UUIDs, queue tickets, hex hashes, numeric IDs, and shell code in speech", () => {
+    expect(
+      sayableText(
+        "Task 2 (01M93NM3SY4XFS2ZDS9T11WSD1) finished and taskId 01M93NM3SYB8T4KF8J7VJCY7PN is waiting in ticket queued-1796494617-512.",
+      ),
+    ).toBe("Task 2 finished and agent task is waiting in the agent queue.");
+
+    expect(
+      sayableText(
+        "Session 6e672e35-b91e-4596-bccd-0b1c41ffc66f in mc-orch-01m93nm3syb8 cleared card b9352f51dbf8 on run 1796494617.",
+      ),
+    ).toBe("agent session in the worker workspace cleared card on orchestration run.");
+
+    const spoken = speakableText(
+      "Worker task 2 (01M93NM3SY4XFS2ZDS9T11WSD1) ran `cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` and passed.",
+    );
+    expect(spoken).not.toContain("01M93NM3");
+    expect(spoken).not.toContain("clippy");
+    expect(spoken).toContain("Worker task 2");
+    expect(spoken).toContain("passed.");
+  });
 });

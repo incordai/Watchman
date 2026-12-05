@@ -40,12 +40,15 @@ export function sessionWaitStatus(session: Pick<Session, "blocks" | "backgroundT
   const last = tools[tools.length - 1];
   const queued = last ? QUEUED.exec(last.tool?.detail ?? "") : null;
   if (queued) {
-    return `In the queue (place ${queued[2]}): another agent is using the machine with \`${shown(queued[1] ?? "")}\`; it runs by itself when its turn comes`;
+    const holder = shown((queued[1] ?? "").replace(/`/g, "").trim());
+    return holder
+      ? `Waiting in agent queue (place ${queued[2]}): another agent is running ${holder}; this runs automatically next`
+      : `Waiting in agent queue (place ${queued[2]}): another agent is using the machine; this runs automatically next`;
   }
   const waiting = tools.some(
     (block) => block.tool?.background && QUEUE_WAIT.test(`${block.tool.title ?? ""} ${block.tool.detail ?? ""}`) && block.tool.status !== "completed",
   );
-  if (waiting) return "Waiting for its queued job to run and finish";
+  if (waiting) return "Waiting in agent queue for its build or test to run";
   const background = session.backgroundTasks ?? [];
   if (background.length === 1) return `Waiting for background job: ${shown(background[0]!)}`;
   if (background.length > 1) return `Waiting for ${background.length} background jobs: ${shown(background[0]!)} and more`;

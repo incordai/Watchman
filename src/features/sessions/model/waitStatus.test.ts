@@ -27,7 +27,7 @@ const queuedAnswer =
 describe("what the agent is waiting on", () => {
   it("says it is in the queue, its place, and what holds the machine", () => {
     expect(sessionWaitStatus(turn([{ title: "cargo test", detail: queuedAnswer, status: "failed" }]))).toBe(
-      "In the queue (place 2): another agent is using the machine with `cargo clippy --workspace --all-targets`; it runs by itself when its turn comes",
+      "Waiting in agent queue (place 2): another agent is running cargo clippy --workspace --all-targets; this runs automatically next",
     );
   });
 
@@ -37,7 +37,7 @@ describe("what the agent is waiting on", () => {
 
   it("says it waits for its queued job while a background queue-wait runs", () => {
     const wait = { title: "inmem queue-wait --ticket queued-1", background: true, status: "in_progress" };
-    expect(sessionWaitStatus(turn([{ detail: queuedAnswer }, wait]))).toBe("Waiting for its queued job to run and finish");
+    expect(sessionWaitStatus(turn([{ detail: queuedAnswer }, wait]))).toBe("Waiting in agent queue for its build or test to run");
   });
 
   it("says which background job it waits for", () => {

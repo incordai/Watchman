@@ -241,6 +241,63 @@ export function stripRedundantInlineLabel(line: string): string {
  */
 const TOPIC_LINE = /^[\s>#*_`-]*topic[*_`]*\s*:.*$/gim;
 
+/** Inline backtick code spans that look like raw commands, flags, or code expressions rather than a short spoken name. */
+function cleanInlineCodeForSpeech(markdown: string): string {
+  return markdown.replace(/`([^`\n]+)`/g, (_whole, inner: string) => {
+    const trimmed = inner.trim();
+    if (!trimmed) return "";
+    // Long shell chains / multi-flag commands / complex code expressions are shown on screen, not read aloud.
+    const looksLikeShellOrCode =
+      /&&|\|\||=>|::|\$\(|[;{}]|\s--[A-Za-z]/.test(trimmed) ||
+      (trimmed.length > 42 && /[()[\]|<>=$\\]/.test(trimmed));
+    if (looksLikeShellOrCode) return "";
+    return trimmed;
+  });
+}
+
+/**
+ * Strip or humanize raw machine IDs (26-char ULIDs, UUIDs, queue tickets, worktree IDs,
+ * long hex hashes, and long raw numeric IDs) so the voice never spells out strings like
+ * `01M93NM3SY4XFS2ZDS9T11WSD1` or `queued-1796494617-512` aloud (the owner, 2026-12-05).
+ */
+export function humanizeIdsAndCodeForSpeech(text: string): string {
+  const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+  const ULID = "(?=[0-9A-Za-z]*\\d)(?=[0-9A-Za-z]*[A-Za-z])[0-9A-Za-z]{20,32}";
+  const HEX_TOKEN = "(?=[0-9a-f]*\\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,}";
+  return (
+    text
+      // Queue tickets (`ticket queued-1796494617-512`, `queued-1796494617-512`) -> "the agent queue"
+      .replace(/\b(?:ticket\s+)?queued-\d+(?:-\d+)*\b/gi, "the agent queue")
+      // Worktree folder names (`mc-orch-01m93nm3syb8`) -> "the worker workspace"
+      .replace(/\bmc-orch-[a-z0-9]{6,}\b/gi, "the worker workspace")
+      // Parenthesized machine IDs after a human label (`Task 2 (01M93NM3...)`, `card (b9352f51dbf8)`) -> drop parenthetical
+      .replace(
+        new RegExp(
+          `\\(\\s*(?:(?:task\\s*id|taskId|task_id|run|session|card|ticket)\\s*[:=#]?\\s*)?(?:${UUID}|${ULID}|${HEX_TOKEN}|#?\\d{6,})\\s*\\)`,
+          "gi",
+        ),
+        "",
+      )
+      // Labeled task / run / session / card IDs -> clean spoken noun phrase
+      .replace(new RegExp(`\\b(?:taskId|task_id|task)\\s*[:=#]?\\s*(?:${UUID}|${ULID}|\\d{6,})\\b`, "gi"), "agent task")
+      .replace(new RegExp(`\\b(?:orchestration\\s+)?run\\s*[:=#]?\\s*(?:${UUID}|${ULID}|\\d{6,})\\b`, "gi"), "orchestration run")
+      .replace(new RegExp(`\\bsession\\s*[:=#]?\\s*(?:${UUID}|${ULID}|\\d{6,})\\b`, "gi"), "agent session")
+      .replace(new RegExp(`\\bcard\\s*[:=#]?\\s*(?:${UUID}|${ULID}|${HEX_TOKEN}|\\d{6,})\\b`, "gi"), "card")
+      // Standalone UUIDs & ULIDs (avoid doubling if preceded by task/agent/worker/run/session)
+      .replace(
+        new RegExp(`(\\b(?:task|agent|worker|run|session|card)\\s+)?\\b(?:${UUID}|${ULID})\\b`, "gi"),
+        (_m, prefix?: string) => (prefix ? prefix.trimEnd() : "the agent task"),
+      )
+      // Standalone hex commit/token hashes (8+ hex chars mixing digits & a-f)
+      .replace(new RegExp(`\\b${HEX_TOKEN}\\b`, "g"), "")
+      // Long unformatted numeric IDs (6+ contiguous digits, never touching currency like $500000 or decimals)
+      .replace(/(?<![$£€\d.,])\b\d{6,}\b(?![.,]\d)/g, "")
+      // Clean up empty punctuation/double horizontal spaces left behind (preserve line breaks for list stripping)
+      .replace(/\(\s*\)|\[\s*\]/g, "")
+      .replace(/[ \t]{2,}/g, " ")
+  );
+}
+
 export function speakableText(markdown: string, options: SpeakableOptions = {}): string {
   let text = markdown.replace(/\r\n?/g, "\n").replace(TOPIC_LINE, "");
   text = text.replace(/```[\s\S]*?(?:```|$)/g, "\n"); // fenced code: shown, not said
@@ -253,8 +310,9 @@ export function speakableText(markdown: string, options: SpeakableOptions = {}):
     .map((line) => (isSpokenHeadingLine(line) ? "" : stripRedundantInlineLabel(line)))
     .join("\n");
   text = withoutLinks(text, options.afterProse === true); // links: never their label twice, never an address
-  text = text.replace(/`([^`]+)`/g, "$1"); // inline code keeps its words
+  text = cleanInlineCodeForSpeech(text);
   if (!options.keepPaths) text = shortenPaths(text);
+  text = humanizeIdsAndCodeForSpeech(text);
   text = text.replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, ""); // list markers
   text = text.replace(/^\s*>\s?/gm, ""); // quotes
   text = text.replace(/^\s*[-*_]{3,}\s*$/gm, ""); // rules
@@ -399,8 +457,11 @@ function normalizeSpokenNumbers(text: string): string {
 const PRIVACY_TAG = /\{\{[A-Za-z0-9_-]{1,48}\}\}/g;
 
 export function sayableText(text: string): string {
-  // Everything said passes here last, so a `Topic:` line or unresolved `{{TOKEN}}` is never spoken aloud.
-  const words = normalizeSpokenNumbers(text.replace(TOPIC_LINE, "").replace(PRIVACY_TAG, " "));
+  // Everything said passes here last, so a `Topic:` line, unresolved `{{TOKEN}}`, or raw machine ID is never spoken aloud.
+  const withoutIds = humanizeIdsAndCodeForSpeech(
+    cleanInlineCodeForSpeech(text.replace(TOPIC_LINE, "").replace(PRIVACY_TAG, " ")),
+  );
+  const words = normalizeSpokenNumbers(withoutIds);
   const cleaned = keepMeaningfulMarks(shortenPaths(addressesAsWords(fullWords(words))).replace(FLAG, "$1"))
     .replace(/\s*[—–]\s*|\s+-+\s+/g, ", ") // a dash between words is a pause
     .replace(/([A-Za-z0-9])[-_/\\]+(?=[A-Za-z0-9])/g, "$1 ") // kebab-case, snake_case, either/or
