@@ -3,6 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
+import { PrivateText, SecretInput } from "../../../shared/ui/PrivateText";
 import { SecondaryButton } from "../../../shared/ui/SecondaryButton";
 import { Row } from "./settingsControls";
 import type { useTokenConnection } from "./useTokenConnection";
@@ -60,9 +61,9 @@ export function TokenField({
   onSave: () => Promise<void>;
 }) {
   return (
-    <label className={FIELD_CLASS}>
-      <input
-        type="password"
+    <div className="w-52 max-w-full shrink-0">
+      <SecretInput
+        revealLabel="token"
         value={value}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => {
@@ -72,9 +73,9 @@ export function TokenField({
         aria-label={label}
         autoComplete="off"
         spellCheck={false}
-        className={INPUT_CLASS}
+        className="h-7 w-full min-w-0 rounded-md border border-content/10 bg-transparent pl-2 text-[12px] text-content outline-none placeholder:text-content/35 focus:border-content/20"
       />
-    </label>
+    </div>
   );
 }
 
@@ -128,8 +129,8 @@ export function TokenUrlConnection({
       <Row label="Connection" description={description}>
         {connected ? (
           <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-            <span className="max-w-56 truncate text-[12px] text-content/50">
-              {url}
+            <span className="inline-flex max-w-56 min-w-0 items-center text-[12px] text-content/50">
+              <PrivateText value={url} label="site URL" showEye />
             </span>
             <SecondaryButton
               onClick={() => void onDisconnect()}

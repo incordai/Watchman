@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useCallback, useEffect, useState } from "react";
+import { PrivateText, SecretInput } from "../../../shared/ui/PrivateText";
 import { QrCode } from "../../../shared/ui/QrCode";
 import { Plus, Trash2 } from "../../../shared/ui/icons";
 import {
@@ -380,12 +381,14 @@ export function CryptoPaymentsCard({ onChanged }: { onChanged?: () => void }) {
         </div>
 
         <form onSubmit={(e) => void onSaveProjectId(e)} className="flex flex-wrap items-center gap-2">
-          <input
-            type="text"
+          <SecretInput
+            revealLabel="WalletConnect Project ID"
+            alwaysMask={false}
             value={projectId}
             onChange={(e) => setProjectId(e.target.value)}
             placeholder="WalletConnect / Reown Project ID (free at cloud.reown.com)"
-            className="min-w-[240px] flex-1 rounded-sm border border-content/15 bg-surface px-2.5 py-1.5 font-mono text-[11px] text-content placeholder:font-sans placeholder:text-content/35"
+            wrapperClassName="min-w-[240px] flex-1"
+            className="w-full rounded-sm border border-content/15 bg-surface px-2.5 py-1.5 font-mono text-[11px] text-content placeholder:font-sans placeholder:text-content/35"
           />
           <button type="submit" disabled={busy} className="btn btn-xs">
             Save ID
@@ -479,7 +482,9 @@ export function CryptoPaymentsCard({ onChanged }: { onChanged?: () => void }) {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <WalletAppLogo app={w.wallet_app} className="size-3.5" />
-                    <span className="text-[12px] font-medium text-content">{w.label}</span>
+                    <span className="text-[12px] font-medium text-content">
+                      <PrivateText value={w.label} label="wallet label" showEye />
+                    </span>
                     <code className="rounded-sm bg-accent/10 px-1.5 py-0.5 text-[10px] text-accent">
                       {w.token}
                     </code>
@@ -495,7 +500,9 @@ export function CryptoPaymentsCard({ onChanged }: { onChanged?: () => void }) {
                     )}
                   </div>
                   <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-content/55">
-                    <span className="font-mono">{shortAddress(w.address)}</span>
+                    <span className="font-mono">
+                      <PrivateText value={shortAddress(w.address)} label="wallet address" showEye />
+                    </span>
                     <span>·</span>
                     <span className="inline-flex items-center gap-1.5">
                       {w.chains.map((cid) => (
@@ -548,8 +555,9 @@ export function CryptoPaymentsCard({ onChanged }: { onChanged?: () => void }) {
           </div>
           <div className="sm:col-span-2">
             <label className="mb-1 block text-[11px] text-content/60">Public Web3 address (0x... — never paste a seed phrase or private key)</label>
-            <input
-              type="text"
+            <SecretInput
+              revealLabel="Web3 address"
+              alwaysMask={false}
               value={address}
               onChange={(e) => setAddress(e.target.value)}
               placeholder="0x71C7656EC7ab88b098defB751B7401B5f6d8976F"
@@ -703,7 +711,10 @@ export function CryptoPaymentsCard({ onChanged }: { onChanged?: () => void }) {
                         <span className={`text-[10px] font-medium ${st.tone}`}>{st.text}</span>
                       </div>
                       <div className="mt-1 text-[11px] text-content/60">
-                        To <code className="font-mono text-content/80">{shortAddress(req.to_address)}</code>
+                        To{" "}
+                        <code className="font-mono text-content/80">
+                          <PrivateText value={shortAddress(req.to_address)} label="recipient address" showEye />
+                        </code>
                         {req.merchant ? ` · ${req.merchant}` : ""}
                         {req.reason ? ` — ${req.reason}` : ""}
                       </div>

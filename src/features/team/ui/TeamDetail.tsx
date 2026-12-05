@@ -6,6 +6,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { copyText } from "../../../platform/tauri/clipboard";
 import { Modal } from "../../../shared/ui/Modal";
+import { FolderIconButton } from "../../../shared/ui/FolderIconButton";
+import { PrivateText } from "../../../shared/ui/PrivateText";
 import { Badge } from "../../memory/ui/settingsList";
 import { Switch } from "../../memory/ui/Switch";
 import { clearError, reportError } from "../../notifications/model/errorNotices";
@@ -359,7 +361,9 @@ function TeamMembersCard({
       ) : (
         members.map((m) => (
           <div key={m.user_id} className="flex items-center gap-2 border-b border-content/5 px-4 py-2.5 last:border-b-0">
-            <span className="min-w-0 flex-1 truncate text-[12.5px] text-content/85">{m.email || m.user_id}</span>
+            <span className="min-w-0 flex-1 text-[12.5px] text-content/85">
+              <PrivateText value={m.email || m.user_id} label="member" />
+            </span>
             <span title={m.role === "viewer" ? "read-only — every peer refuses their writes" : undefined}>
               <Badge tone={m.role === "owner" ? "accent" : "neutral"}>
                 {m.role === "viewer" ? "read-only" : m.role || "member"}
@@ -402,10 +406,9 @@ function TeamBoundSyncBody({
 }) {
   return (
     <>
-      <Row
-        label="Syncing from"
-        description={<span className="break-all font-mono text-[11.5px]">{binding.folder}</span>}
-      />
+      <Row label="Syncing from">
+        <FolderIconButton path={binding.folder} label="Open project folder" />
+      </Row>
       <Block>
         {binding.codeMismatch ? (
           <Notice tone="danger">

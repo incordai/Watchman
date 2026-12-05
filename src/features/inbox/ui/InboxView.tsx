@@ -52,6 +52,7 @@ import { InboxSourceTabs } from "./InboxSourceTabs";
 import { ProjectLogoIcon } from "../../projects/ui/ProjectLogoIcon";
 import { ProjectMascot } from "../../projects/ui/ProjectMascot";
 import { Popover } from "../../../shared/ui/Popover";
+import { PrivateText } from "../../../shared/ui/PrivateText";
 import { IconButton, OverlayNav } from "../../../app/shell/TitleBar";
 import { WindowControls } from "../../../app/shell/WindowControls";
 import { useDragResize } from "../../../shared/hooks/useDragResize";
@@ -1477,15 +1478,22 @@ function InboxCard({
   });
 
   return (
-    <button
-      type="button"
+    <div
+      role="button"
+      tabIndex={0}
       title={item.title}
       aria-current={active ? "true" : undefined}
       aria-label={`${status.label} ${kindLabel.toLowerCase()} ${inboxItemRef(
         item,
       )}: ${item.title}${attentionLabel ? `, ${attentionLabel}` : ""}${unseen ? ", new" : ""}${relatedSessionCount > 0 ? `, ${relatedSessionCount} related ${relatedSessionCount === 1 ? "thread" : "threads"}` : ""}`}
       onClick={onSelect}
-      className={`flex w-full flex-col rounded-md border px-2.5 py-2 text-left ${
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onSelect();
+        }
+      }}
+      className={`flex w-full cursor-pointer flex-col rounded-md border px-2.5 py-2 text-left ${
         active
           ? "border-transparent bg-selection text-content"
           : "border-transparent text-content/80 hover:bg-content/5 hover:text-content"
@@ -1501,9 +1509,14 @@ function InboxCard({
             className={`size-3 shrink-0 ${status.className}`}
             strokeWidth={1.75}
           />
-          <span className="min-w-0 truncate text-[11px] text-content/50">
-            {kindLabel} · {inboxItemRef(item)}
-            {attentionLabel ? ` · ${attentionLabel}` : ""}
+          <span className="inline-flex min-w-0 items-center gap-1 truncate text-[11px] text-content/50">
+            <span className="shrink-0">{kindLabel} ·</span>
+            {item.provider === "email" ? (
+              <PrivateText value={inboxItemRef(item)} label="user" />
+            ) : (
+              <span className="truncate">{inboxItemRef(item)}</span>
+            )}
+            {attentionLabel ? <span className="shrink-0">· {attentionLabel}</span> : null}
           </span>
         </span>
         {relatedSessionCount > 0 || time || unseen ? (
@@ -1547,17 +1560,26 @@ function InboxCard({
               className="size-3 shrink-0"
             />
           )}
-          <span className="min-w-0 truncate">{source}</span>
+          {item.provider === "email" && source ? (
+            <PrivateText value={source} label="user" />
+          ) : (
+            <span className="min-w-0 truncate">{source}</span>
+          )}
         </span>
         {item.labels.length > 0 ? (
           <span className="flex min-w-0 shrink-0 items-center gap-1">
             {item.labels.slice(0, 2).map((label) => (
-              <InboxLabel key={label.name} label={label} compact />
+              <InboxLabel
+                key={label.name}
+                label={label}
+                compact
+                mask={item.provider === "email"}
+              />
             ))}
           </span>
         ) : null}
       </span>
-    </button>
+    </div>
   );
 }
 
@@ -2540,7 +2562,13 @@ export function InboxDetail({
             : "Pull request"
           : "Issue"}
       </span>
-      <span className="shrink-0 tabular-nums">{inboxItemRef(item)}</span>
+      <span className="shrink-0 tabular-nums">
+        {item.provider === "email" ? (
+          <PrivateText value={inboxItemRef(item)} label="user" />
+        ) : (
+          inboxItemRef(item)
+        )}
+      </span>
       <span
         className={`flex shrink-0 items-center gap-1 ${statusMark.className}`}
       >
@@ -2550,7 +2578,13 @@ export function InboxDetail({
       {attentionLabel ? (
         <span className="shrink-0 text-accent">{attentionLabel}</span>
       ) : null}
-      {source ? <span className="min-w-0 truncate">{source}</span> : null}
+      {source ? (
+        item.provider === "email" ? (
+          <PrivateText value={source} label="user" />
+        ) : (
+          <span className="min-w-0 truncate">{source}</span>
+        )
+      ) : null}
       {panel ? (
         <button
           type="button"
@@ -3053,7 +3087,7 @@ function InboxPerson({
           {initial}
         </span>
       )}
-      <span className="min-w-0 truncate">{name}</span>
+      <PrivateText value={name} label="user" />
     </span>
   );
 }
@@ -3155,9 +3189,11 @@ function InboxProjectPicker({
 function InboxLabel({
   label,
   compact = false,
+  mask = false,
 }: {
   label: GithubLabel;
   compact?: boolean;
+  mask?: boolean;
 }) {
   const color = labelColor(label.color);
   return (
@@ -3173,7 +3209,11 @@ function InboxLabel({
           style={{ backgroundColor: color }}
         />
       ) : null}
-      <span className="min-w-0 truncate">{label.name}</span>
+      {mask ? (
+        <PrivateText value={label.name} label="user" />
+      ) : (
+        <span className="min-w-0 truncate">{label.name}</span>
+      )}
     </span>
   );
 }

@@ -4,7 +4,9 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useState, type ReactNode } from "react";
-import { LoaderCircle, Mic, X } from "../../../shared/ui/icons";
+import { Eye, LoaderCircle, Mic, X } from "../../../shared/ui/icons";
+import { SecretInput } from "../../../shared/ui/PrivateText";
+import { useMaskEmails } from "../../settings/model/displayPrefs";
 import { TellAboutYouModal } from "./TellAboutYouModal";
 import {
   EMPTY_PROFILE,
@@ -36,6 +38,81 @@ function Field({ label, error, children }: { label: string; error?: string; chil
   );
 }
 
+function EyeOffIcon({ className = "size-3.5" }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
+      <path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49" />
+      <path d="M14.084 14.158a3 3 0 0 1-4.242-4.242" />
+      <path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143" />
+      <path d="m2 2 20 20" />
+    </svg>
+  );
+}
+
+function MaskedDateInput({
+  value,
+  onChange,
+  masked,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  masked: boolean;
+}) {
+  const [visible, setVisible] = useState(false);
+  const [wasMasked, setWasMasked] = useState(masked);
+
+  if (masked !== wasMasked) {
+    setWasMasked(masked);
+    setVisible(false);
+  }
+
+  if (!masked) {
+    return <input className={INPUT} type="date" value={value} onChange={(e) => onChange(e.target.value)} />;
+  }
+
+  const toggleLabel = visible ? "Hide date of birth" : "View date of birth";
+
+  return (
+    <div className="relative flex w-full items-center">
+      <input
+        className={`${INPUT} pr-8`}
+        type={visible ? "date" : "password"}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder="YYYY-MM-DD"
+      />
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label={toggleLabel}
+        aria-pressed={visible}
+        title={toggleLabel}
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          setVisible((v) => !v);
+        }}
+        className="absolute right-1.5 grid size-6 place-items-center rounded text-content/45 transition-colors hover:bg-content/10 hover:text-content"
+      >
+        {visible ? (
+          <EyeOffIcon className="size-3.5" />
+        ) : (
+          <Eye className="size-3.5" strokeWidth={1.75} />
+        )}
+      </button>
+    </div>
+  );
+}
+
 export function ProfileForm({
   initial,
   submitLabel,
@@ -45,6 +122,8 @@ export function ProfileForm({
   submitLabel: string;
   onSaved?: () => void;
 }) {
+  const maskActive = useMaskEmails();
+  const [revealProfile, setRevealProfile] = useState(false);
   const [draft, setDraft] = useState(initial);
   const [interests, setInterests] = useState(initial.interests.join(", "));
   const [shown, setShown] = useState(false);
@@ -76,6 +155,7 @@ export function ProfileForm({
   };
 
   const error = (key: keyof UserProfile) => (shown ? problems[key] : undefined);
+  const isMasked = maskActive && !revealProfile;
   return (
     <form
       className="flex flex-col gap-3"
@@ -84,14 +164,28 @@ export function ProfileForm({
         save();
       }}
     >
-      <button
-        type="button"
-        onClick={() => setTelling(true)}
-        className="inline-flex h-8 w-fit items-center gap-2 rounded-lg border border-content/15 px-3 text-[12.5px] text-content/80 hover:border-content/30 hover:bg-content/10 hover:text-content"
-      >
-        <Mic className="size-3.5" strokeWidth={2} />
-        Tell me about yourself
-      </button>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => setTelling(true)}
+          className="inline-flex h-8 w-fit items-center gap-2 rounded-lg border border-content/15 px-3 text-[12.5px] text-content/80 hover:border-content/30 hover:bg-content/10 hover:text-content"
+        >
+          <Mic className="size-3.5" strokeWidth={2} />
+          Tell me about yourself
+        </button>
+        {maskActive ? (
+          <button
+            type="button"
+            aria-pressed={revealProfile}
+            onClick={() => setRevealProfile((v) => !v)}
+            data-profile-reveal-btn
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-content/15 bg-content/[0.03] px-2.5 text-[12px] text-content/75 hover:border-content/30 hover:bg-content/10 hover:text-content"
+          >
+            {revealProfile ? <EyeOffIcon className="size-3.5" /> : <Eye aria-hidden className="size-3.5" />}
+            <span>{revealProfile ? "Hide profile" : "View profile"}</span>
+          </button>
+        ) : null}
+      </div>
       {filledFromNote ? (
         <p className="text-[11.5px] text-content/55">Filled in from what you said. Check it, then press {submitLabel}.</p>
       ) : null}
@@ -109,50 +203,111 @@ export function ProfileForm({
         />
       ) : null}
       <Field label="Your name *" error={error("name")}>
-        <input
-          className={INPUT}
-          value={draft.name}
-          onChange={(e) => set("name")(e.target.value)}
-          placeholder="What should the AI call you?"
-          autoComplete="name"
-          aria-required
-        />
+        {isMasked ? (
+          <SecretInput
+            alwaysMask={false}
+            revealLabel="name"
+            className={INPUT}
+            value={draft.name}
+            onChange={(e) => set("name")(e.target.value)}
+            placeholder="What should the AI call you?"
+            autoComplete="name"
+            aria-required
+          />
+        ) : (
+          <input
+            className={INPUT}
+            value={draft.name}
+            onChange={(e) => set("name")(e.target.value)}
+            placeholder="What should the AI call you?"
+            autoComplete="name"
+            aria-required
+          />
+        )}
       </Field>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Field label="Where you live" error={error("place")}>
-          <input className={INPUT} value={draft.place} onChange={(e) => set("place")(e.target.value)} placeholder="City" />
+          {isMasked ? (
+            <SecretInput
+              alwaysMask={false}
+              revealLabel="city"
+              className={INPUT}
+              value={draft.place}
+              onChange={(e) => set("place")(e.target.value)}
+              placeholder="City"
+            />
+          ) : (
+            <input className={INPUT} value={draft.place} onChange={(e) => set("place")(e.target.value)} placeholder="City" />
+          )}
         </Field>
         <Field label="Country" error={error("country")}>
-          <input
-            className={INPUT}
-            value={draft.country}
-            onChange={(e) => set("country")(e.target.value)}
-            autoComplete="country-name"
-          />
+          {isMasked ? (
+            <SecretInput
+              alwaysMask={false}
+              revealLabel="country"
+              className={INPUT}
+              value={draft.country}
+              onChange={(e) => set("country")(e.target.value)}
+              autoComplete="country-name"
+            />
+          ) : (
+            <input
+              className={INPUT}
+              value={draft.country}
+              onChange={(e) => set("country")(e.target.value)}
+              autoComplete="country-name"
+            />
+          )}
         </Field>
         <Field label="Date of birth" error={error("dob")}>
-          <input className={INPUT} type="date" value={draft.dob} onChange={(e) => set("dob")(e.target.value)} />
+          <MaskedDateInput value={draft.dob} onChange={(val) => set("dob")(val)} masked={isMasked} />
         </Field>
         <Field label="What you do" error={error("job")}>
-          <input
-            className={INPUT}
-            value={draft.job}
-            onChange={(e) => set("job")(e.target.value)}
-            placeholder="Your work or role"
-            autoComplete="organization-title"
-          />
+          {isMasked ? (
+            <SecretInput
+              alwaysMask={false}
+              revealLabel="role"
+              className={INPUT}
+              value={draft.job}
+              onChange={(e) => set("job")(e.target.value)}
+              placeholder="Your work or role"
+              autoComplete="organization-title"
+            />
+          ) : (
+            <input
+              className={INPUT}
+              value={draft.job}
+              onChange={(e) => set("job")(e.target.value)}
+              placeholder="Your work or role"
+              autoComplete="organization-title"
+            />
+          )}
         </Field>
       </div>
       <Field label="Interests" error={error("interests")}>
-        <input
-          className={INPUT}
-          value={interests}
-          onChange={(e) => {
-            setInterests(e.target.value);
-            setSaved(false);
-          }}
-          placeholder="Separated by commas, e.g. chess, music"
-        />
+        {isMasked ? (
+          <SecretInput
+            alwaysMask={false}
+            revealLabel="interests"
+            className={INPUT}
+            value={interests}
+            onChange={(e) => {
+              setInterests(e.target.value);
+              setSaved(false);
+            }}
+            placeholder="Separated by commas, e.g. chess, music"
+          />
+        ) : (
+          <input
+            className={INPUT}
+            value={interests}
+            onChange={(e) => {
+              setInterests(e.target.value);
+              setSaved(false);
+            }}
+            placeholder="Separated by commas, e.g. chess, music"
+          />
+        )}
       </Field>
       {refused ? <p className="text-[11.5px] text-red-300/90">{refused}</p> : null}
       <div className="flex items-center gap-3">

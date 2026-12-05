@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Check, Copy, ExternalLink, Github, LoaderCircle } from "../../../../shared/ui/icons";
+import { PrivateText, SecretInput } from "../../../../shared/ui/PrivateText";
 import { copyText } from "../../../../platform/tauri/clipboard";
 import {
   disconnectGithub,
@@ -258,8 +259,14 @@ function GithubConnectBody({
       <div className="flex items-center justify-between gap-4">
         <span className="flex min-w-0 items-center gap-2 text-content/75">
           <Github className="size-3.5 shrink-0 text-content/55" strokeWidth={1.75} />
-          <span className="truncate">
-            Connected as <strong className="font-medium text-content">@{status.login ?? "unknown"}</strong>
+          <span className="inline-flex min-w-0 items-center gap-1 truncate">
+            <span>Connected as </span>
+            <PrivateText
+              value={`@${status.login ?? "unknown"}`}
+              label="GitHub account"
+              showEye
+              className="font-medium text-content"
+            />
             {sourceBadge ? <span className="text-content/45">{sourceBadge}</span> : null}
           </span>
         </span>
@@ -373,13 +380,14 @@ function GithubTokenForm({
 }) {
   return (
     <div className="flex items-center gap-2 pt-1">
-      <input
-        type="password"
+      <SecretInput
+        revealLabel="GitHub token"
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder="ghp_… or github_pat_…"
         aria-label="GitHub personal access token"
-        className="h-7 min-w-0 flex-1 rounded-md border border-content/15 bg-transparent px-2.5 font-mono text-[12px] text-content outline-none focus:border-content/35"
+        wrapperClassName="min-w-0 flex-1"
+        className="h-7 w-full min-w-0 rounded-md border border-content/15 bg-transparent px-2.5 font-mono text-[12px] text-content outline-none focus:border-content/35"
       />
       <button type="button" className={ACTION_FILLED} disabled={busy || !value.trim()} onClick={onSubmit}>
         Save token

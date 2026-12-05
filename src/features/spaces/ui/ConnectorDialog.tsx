@@ -22,6 +22,7 @@ import {
   Youtube,
 } from "../../../shared/ui/icons";
 import { Modal } from "../../../shared/ui/Modal";
+import { SecretInput } from "../../../shared/ui/PrivateText";
 import { SearchableSelect } from "../../../shared/ui/SearchableSelect";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
 import { INPUT, PRIMARY_BUTTON, SECONDARY_BUTTON } from "../../team/ui/parts";
@@ -261,11 +262,25 @@ function DatabaseForm({ value, onChange }: { value: DatabaseDraft; onChange: (va
         </Field>
         {value.dbType === "sqlite" ? (
           <Field label="File">
-            <input value={value.path} onChange={(e) => set("path", e.target.value)} placeholder="Path to a .db file" className={INPUT} />
+            <SecretInput
+              alwaysMask={false}
+              revealLabel="database path"
+              value={value.path}
+              onChange={(e) => set("path", e.target.value)}
+              placeholder="Path to a .db file"
+              className={INPUT}
+            />
           </Field>
         ) : (
           <Field label="Host">
-            <input value={value.host} onChange={(e) => set("host", e.target.value)} placeholder="db.example.com" className={INPUT} />
+            <SecretInput
+              alwaysMask={false}
+              revealLabel="database host"
+              value={value.host}
+              onChange={(e) => set("host", e.target.value)}
+              placeholder="db.example.com"
+              className={INPUT}
+            />
           </Field>
         )}
       </div>
@@ -281,11 +296,19 @@ function DatabaseForm({ value, onChange }: { value: DatabaseDraft; onChange: (va
           </div>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Username">
-              <input value={value.username} onChange={(e) => set("username", e.target.value)} autoComplete="off" className={INPUT} />
+              <SecretInput
+                alwaysMask={false}
+                revealLabel="username"
+                value={value.username}
+                onChange={(e) => set("username", e.target.value)}
+                autoComplete="off"
+                className={INPUT}
+              />
             </Field>
             <Field label="Password">
-              <input
-                type="password"
+              <SecretInput
+                alwaysMask={true}
+                revealLabel="password"
                 value={value.password}
                 onChange={(e) => set("password", e.target.value)}
                 autoComplete="new-password"
@@ -334,11 +357,21 @@ function EmailForm({ value, onChange }: { value: EmailDraft; onChange: (value: E
       </Field>
       <div className="grid grid-cols-2 gap-3">
         <Field label="Email address">
-          <input value={value.address} onChange={(e) => set("address", e.target.value)} placeholder="you@example.com" autoComplete="off" className={INPUT} />
+          <SecretInput
+            revealedType="email"
+            alwaysMask={false}
+            revealLabel="email address"
+            value={value.address}
+            onChange={(e) => set("address", e.target.value)}
+            placeholder="you@example.com"
+            autoComplete="off"
+            className={INPUT}
+          />
         </Field>
         <Field label="App password">
-          <input
-            type="password"
+          <SecretInput
+            alwaysMask={true}
+            revealLabel="app password"
             value={value.appPassword}
             onChange={(e) => set("appPassword", e.target.value)}
             autoComplete="new-password"
@@ -349,7 +382,14 @@ function EmailForm({ value, onChange }: { value: EmailDraft; onChange: (value: E
       {value.provider === "other" ? (
         <div className="grid grid-cols-[1fr_100px] gap-3">
           <Field label="IMAP server">
-            <input value={value.host} onChange={(e) => set("host", e.target.value)} placeholder="imap.example.com" className={INPUT} />
+            <SecretInput
+              alwaysMask={false}
+              revealLabel="IMAP server"
+              value={value.host}
+              onChange={(e) => set("host", e.target.value)}
+              placeholder="imap.example.com"
+              className={INPUT}
+            />
           </Field>
           <Field label="Port">
             <input value={value.port} onChange={(e) => set("port", e.target.value)} className={INPUT} />
@@ -391,7 +431,15 @@ function MailServerSideFieldset({
       <legend className="px-1 text-[12px] font-medium text-content/70">{title}</legend>
       <div className="grid grid-cols-[1fr_90px] gap-3">
         <Field label="Server">
-          <input value={server[host]} onChange={(e) => text(host, e.target.value)} placeholder={`${name}.example.com`} spellCheck={false} className={INPUT} />
+          <SecretInput
+            alwaysMask={false}
+            revealLabel={`${title} server`}
+            value={server[host]}
+            onChange={(e) => text(host, e.target.value)}
+            placeholder={`${name}.example.com`}
+            spellCheck={false}
+            className={INPUT}
+          />
         </Field>
         <Field label="Port">
           <input value={server[port]} onChange={(e) => text(port, e.target.value)} className={INPUT} />
@@ -413,10 +461,25 @@ function MailServerSideFieldset({
       </div>
       <div className="grid grid-cols-2 gap-3">
         <Field label="User">
-          <input value={server[user]} onChange={(e) => text(user, e.target.value)} autoComplete="off" spellCheck={false} className={INPUT} />
+          <SecretInput
+            alwaysMask={false}
+            revealLabel={`${title} user`}
+            value={server[user]}
+            onChange={(e) => text(user, e.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+            className={INPUT}
+          />
         </Field>
         <Field label="Password">
-          <input type="password" value={server[password]} onChange={(e) => text(password, e.target.value)} autoComplete="new-password" className={INPUT} />
+          <SecretInput
+            alwaysMask={true}
+            revealLabel={`${title} password`}
+            value={server[password]}
+            onChange={(e) => text(password, e.target.value)}
+            autoComplete="new-password"
+            className={INPUT}
+          />
         </Field>
       </div>
     </fieldset>
@@ -427,8 +490,9 @@ function ResendMailFields({ value, onChange }: { value: AgentMailDraft; onChange
   return (
     <>
       <Field label="API key">
-        <input
-          type="password"
+        <SecretInput
+          alwaysMask={true}
+          revealLabel="Resend API key"
           value={value.resend.apiKey}
           onChange={(e) => onChange({ ...value, resend: { ...value.resend, apiKey: e.target.value } })}
           placeholder="re_…"
@@ -438,7 +502,9 @@ function ResendMailFields({ value, onChange }: { value: AgentMailDraft; onChange
         />
       </Field>
       <Field label="Receiving domain">
-        <input
+        <SecretInput
+          alwaysMask={false}
+          revealLabel="receiving domain"
           value={value.resend.domain}
           onChange={(e) => onChange({ ...value, resend: { ...value.resend, domain: e.target.value } })}
           placeholder="abc123.resend.app"
@@ -447,7 +513,10 @@ function ResendMailFields({ value, onChange }: { value: AgentMailDraft; onChange
         />
       </Field>
       <Field label="Your Resend account's email" hint="(optional, for the test message)">
-        <input
+        <SecretInput
+          revealedType="email"
+          alwaysMask={false}
+          revealLabel="Resend account email"
           value={value.resend.accountEmail}
           onChange={(e) => onChange({ ...value, resend: { ...value.resend, accountEmail: e.target.value } })}
           placeholder="you@example.com"
@@ -479,7 +548,16 @@ function AgentMailForm({ value, onChange }: { value: AgentMailDraft; onChange: (
       {value.way === "server" ? (
         <>
           <Field label="Mailbox address">
-            <input value={server.address} onChange={(e) => setServer({ address: e.target.value })} placeholder="you@example.com" spellCheck={false} className={INPUT} />
+            <SecretInput
+              revealedType="email"
+              alwaysMask={false}
+              revealLabel="mailbox address"
+              value={server.address}
+              onChange={(e) => setServer({ address: e.target.value })}
+              placeholder="you@example.com"
+              spellCheck={false}
+              className={INPUT}
+            />
           </Field>
           <MailServerSideFieldset name="smtp" title="Sending (SMTP)" server={server} setServer={setServer} />
           <MailServerSideFieldset name="imap" title="Receiving (IMAP)" server={server} setServer={setServer} />
@@ -503,8 +581,9 @@ function GithubForm({ value, onChange }: { value: GithubDraft; onChange: (value:
   return (
     <div className="space-y-3">
       <Field label="Personal access token">
-        <input
-          type="password"
+        <SecretInput
+          alwaysMask={true}
+          revealLabel="personal access token"
           value={value.token}
           onChange={(e) => onChange({ ...value, token: e.target.value })}
           placeholder="github_pat_…"
@@ -659,8 +738,9 @@ function SessionForm({
         <>
           {api.fields.map((field) => (
             <Field key={field.name} label={field.label}>
-              <input
-                type="password"
+              <SecretInput
+                alwaysMask={true}
+                revealLabel={field.label}
                 value={value.apiFields[field.name] ?? ""}
                 onChange={(e) => onChange({ ...value, apiFields: { ...value.apiFields, [field.name]: e.target.value } })}
                 placeholder={field.placeholder}
@@ -690,7 +770,9 @@ function SessionForm({
       {value.way === "account" ? <p className="text-[11.5px] leading-relaxed text-amber-400/90">{ACCOUNT_RISK_NOTE}</p> : null}
       {limits ? <p className="text-[11.5px] leading-relaxed text-content/50">Limits: {limits.words}</p> : null}
       <Field label="Account" hint="(optional, to tell accounts apart)">
-        <input
+        <SecretInput
+          alwaysMask={false}
+          revealLabel="account handle"
           value={value.account}
           onChange={(e) => onChange({ ...value, account: e.target.value })}
           placeholder="Your handle or name"

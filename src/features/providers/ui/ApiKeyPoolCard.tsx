@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { PrivateText, SecretInput } from "../../../shared/ui/PrivateText";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
 import { ApiCompanyIcon } from "../../sessions/ui/HarnessIcon";
 import { refreshApiSources } from "../../settings/model/apiSources";
@@ -335,8 +336,8 @@ export function ApiKeyPoolCard() {
 
             <label className="flex flex-col gap-1 text-xs text-content/70">
               API key
-              <input
-                type="password"
+              <SecretInput
+                revealLabel="API key"
                 autoComplete="off"
                 className={INPUT}
                 value={apiKey}
@@ -470,7 +471,12 @@ export function ApiKeyPoolCard() {
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-mono text-[11px] text-content/45">#{idx + 1}</span>
                       <ApiCompanyIcon route={entry.provider} className="size-3.5 shrink-0" />
-                      <span className="font-medium text-content">{entry.label}</span>
+                      <PrivateText
+                        value={entry.label}
+                        label="key label"
+                        showEye
+                        className="font-medium text-content"
+                      />
                       <span className="rounded-sm border border-content/15 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-content/75">
                         {PROVIDER_LABELS[entry.provider]}
                       </span>
@@ -486,7 +492,12 @@ export function ApiKeyPoolCard() {
                       <span className="rounded-sm border border-content/15 bg-content/[0.04] px-1.5 py-0.5 text-[10px] font-medium text-content/75">
                         {SCOPE_LABELS[entryScope] ?? "Global (All)"}
                       </span>
-                      <span className="font-mono text-[11px] text-content/50">{entry.masked_key}</span>
+                      <PrivateText
+                        value={entry.masked_key}
+                        label="API key"
+                        showEye
+                        className="font-mono text-[11px] text-content/50"
+                      />
                     </div>
                     <div className="flex flex-wrap items-center gap-2 text-[11px] text-content/55">
                       <span>{keyUsageText(entry)}</span>

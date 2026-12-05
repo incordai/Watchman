@@ -9,6 +9,7 @@ import { InfoTooltip, InsideSettingsTab } from "../../settings/ui/settingsContro
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { copyText } from "../../../platform/tauri/clipboard";
 import { QrCode } from "../../../shared/ui/QrCode";
+import { PrivateText } from "../../../shared/ui/PrivateText";
 import { SecondaryButton } from "../../../shared/ui/SecondaryButton";
 import type { DeviceAccess } from "../model/phoneAccess";
 import {
@@ -281,9 +282,16 @@ export function PhoneLinkCard() {
             </div>
             <p className="text-[12px] text-content/45">Or send yourself the link:</p>
             <div className="flex items-center gap-2">
-              <code className="min-w-0 flex-1 truncate rounded-md bg-content/5 px-2 py-1 font-mono text-[12px] text-content">
-                {pairing.url}
-              </code>
+              <div className="min-w-0 flex-1 rounded-md bg-content/5 px-2 py-1 font-mono text-[12px] text-content">
+                <PrivateText
+                  value={pairing.url}
+                  label="pairing link"
+                  mode="dots"
+                  showEye
+                  alwaysMask
+                  className="w-full justify-between"
+                />
+              </div>
               <SecondaryButton onClick={() => void copyText(pairing.url).then(() => setCopied(true))}>
                 {copied ? "Copied" : "Copy link"}
               </SecondaryButton>

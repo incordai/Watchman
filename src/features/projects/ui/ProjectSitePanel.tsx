@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { projectName } from "../../../shared/lib/paths";
 import { QrCode } from "../../../shared/ui/QrCode";
+import { PrivateText } from "../../../shared/ui/PrivateText";
 import {
   tauriSiteCloud,
   type PublishedSiteStatus,
@@ -407,7 +408,9 @@ function RunningLinks({
     <>
       <div data-site-local className="flex flex-col gap-1.5">
         <span className="text-[11px] font-semibold uppercase tracking-wide text-content/45">On this computer</span>
-        <code className="break-all font-mono text-[12px] text-content">{links.local}</code>
+        <code className="break-all font-mono text-[12px] text-content">
+          <PrivateText value={links.local} label="project site" showEye />
+        </code>
         <div>
           <button type="button" className={PRIMARY} onClick={() => void host.openLink(links.local, folder)}>
             Open in the Watchman Browser
@@ -419,7 +422,9 @@ function RunningLinks({
         {links.phone && links.phoneReady ? (
           <div className="flex items-center gap-3">
             <QrCode text={links.phone} size={112} label={`QR code for ${links.phone}`} />
-            <code className="min-w-0 break-all font-mono text-[12px] text-content">{links.phone}</code>
+            <code className="min-w-0 break-all font-mono text-[12px] text-content">
+              <PrivateText value={links.phone} label="project site" showEye />
+            </code>
           </div>
         ) : null}
         <p data-phone-note className="text-[12px] leading-relaxed text-content/65">
@@ -516,12 +521,15 @@ function CloudSiteSection({
           <QrCode text={live.url} size={96} label={`QR code for ${live.url}`} />
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             <code data-site-cloud-url className="break-all font-mono text-[12px] text-content">
-              {live.url}
+              <PrivateText value={live.url} label="project site" showEye />
             </code>
             {live.customDomain ? (
               <p className="text-[11px] leading-snug text-content/60">
-                Custom domain: <code className="font-mono text-content/80">https://{live.customDomain}</code> (point CNAME to{" "}
-                <code className="font-mono">sites.incord.ai</code>)
+                Custom domain:{" "}
+                <code className="font-mono text-content/80">
+                  <PrivateText value={`https://${live.customDomain}`} label="project site" showEye />
+                </code>{" "}
+                (point CNAME to <code className="font-mono">sites.incord.ai</code>)
               </p>
             ) : null}
           </div>
@@ -560,8 +568,10 @@ function CloudSiteSection({
       </div>
       <p className="text-[12px] leading-relaxed text-content/65">
         Share anywhere at{" "}
-        <code className="rounded bg-black/25 px-1 font-mono text-content/85">https://{slug}.sites.incord.ai</code> through
-        your Incord account.
+        <code className="rounded bg-black/25 px-1 font-mono text-content/85">
+          <PrivateText value={`https://${slug}.sites.incord.ai`} label="project site" showEye />
+        </code>{" "}
+        through your Incord account.
       </p>
       {showDomainInput ? (
         <input

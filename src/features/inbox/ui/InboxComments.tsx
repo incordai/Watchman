@@ -12,6 +12,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { LoaderCircle, X } from "../../../shared/ui/icons";
+import { PrivateText } from "../../../shared/ui/PrivateText";
 import {
   formatRelativeTime,
   githubReviewStateLabel,
@@ -185,8 +186,13 @@ export function InboxCommentForm({
     >
       {replyTo ? (
         <div className="flex items-center gap-2 text-[12px] text-content/50">
-          <span className="min-w-0 truncate">
-            Replying to {replyTo.author || "comment"}
+          <span className="inline-flex min-w-0 items-center gap-1 truncate">
+            <span>Replying to</span>
+            {replyTo.author ? (
+              <PrivateText value={replyTo.author} label="author" />
+            ) : (
+              <span>comment</span>
+            )}
           </span>
           <button
             type="button"
@@ -427,7 +433,11 @@ function InboxCommentPerson({
           {initial}
         </span>
       )}
-      <span className="min-w-0 truncate font-medium text-content">{name}</span>
+      <PrivateText
+        value={name}
+        label="author"
+        className="font-medium text-content"
+      />
     </span>
   );
 }

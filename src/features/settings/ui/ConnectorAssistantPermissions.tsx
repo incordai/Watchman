@@ -3,13 +3,14 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   CONNECTOR_BRAND_META,
   ConnectorBrandIcon,
   type ConnectorBrandId,
 } from "../../../shared/ui/ConnectorBrandIcon";
+import { PrivateText } from "../../../shared/ui/PrivateText";
 import { playCue } from "../model/sounds";
 import { Group, InfoTooltip } from "./settingsControls";
 
@@ -308,6 +309,18 @@ export async function defaultInagentTransport(req: {
   return { status: res.status, ok: res.ok, body };
 }
 
+function renderRecommendationMessage(rec: EarnedAutonomyRecommendation): ReactNode {
+  const target = rec.contactName.trim();
+  if (!target || !rec.message.includes(target)) return rec.message;
+  const parts = rec.message.split(target);
+  return parts.map((part, idx) => (
+    <span key={idx}>
+      {part}
+      {idx < parts.length - 1 ? <PrivateText value={target} label="contact" /> : null}
+    </span>
+  ));
+}
+
 function PermissionSwitch({
   connector,
   field,
@@ -372,7 +385,7 @@ export function ConnectorAssistantPermissions({
   const [loading, setLoading] = useState(true);
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<ReactNode | null>(null);
   const transportRef = useRef(transport);
   transportRef.current = transport;
 
@@ -536,9 +549,19 @@ export function ConnectorAssistantPermissions({
       }
       const brandLabel = CONNECTOR_BRAND_META[rec.connector as ConnectorBrandId]?.label ?? rec.connector;
       setNotice(
-        accept
-          ? `Promoted ${brandLabel} (${rec.contactName}) to Auto-Reply with 30s undo.`
-          : `Kept ${brandLabel} (${rec.contactName}) in Draft approval mode.`,
+        accept ? (
+          <span className="inline-flex flex-wrap items-center gap-1">
+            <span>Promoted {brandLabel} (</span>
+            <PrivateText value={rec.contactName} label="contact" />
+            <span>) to Auto-Reply with 30s undo.</span>
+          </span>
+        ) : (
+          <span className="inline-flex flex-wrap items-center gap-1">
+            <span>Kept {brandLabel} (</span>
+            <PrivateText value={rec.contactName} label="contact" />
+            <span>) in Draft approval mode.</span>
+          </span>
+        ),
       );
     } catch (err) {
       setRecommendations(prevRecs);
@@ -619,9 +642,15 @@ export function ConnectorAssistantPermissions({
                   {item.perContactReply.length > 0 ? (
                     <div
                       data-per-contact-reply={item.connector}
-                      className="mt-0.5 truncate text-[11px] text-accent"
+                      className="mt-0.5 flex flex-wrap items-center gap-x-1 text-[11px] text-accent"
                     >
-                      Auto-reply contacts: {item.perContactReply.join(", ")}
+                      <span>Auto-reply contacts:</span>
+                      {item.perContactReply.map((contact, idx) => (
+                        <span key={contact} className="inline-flex min-w-0 items-center">
+                          <PrivateText value={contact} label="contact" />
+                          {idx < item.perContactReply.length - 1 ? <span>,</span> : null}
+                        </span>
+                      ))}
                     </div>
                   ) : null}
                 </div>
@@ -687,7 +716,9 @@ export function ConnectorAssistantPermissions({
                 >
                   <div className="flex min-w-0 flex-1 items-center gap-2.5">
                     <ConnectorBrandIcon brand={rec.connector} className="size-4 shrink-0" />
-                    <span className="text-[12px] text-content/85">{rec.message}</span>
+                    <span className="text-[12px] text-content/85">
+                      {renderRecommendationMessage(rec)}
+                    </span>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     <button

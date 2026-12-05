@@ -4,7 +4,8 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useCallback, useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
-import { Check, ChevronDown, Lock, Pencil, Play, RefreshCw, Trash2, X } from "../../../shared/ui/icons";
+import { Check, ChevronDown, Eye, Lock, Pencil, Play, RefreshCw, Trash2, X } from "../../../shared/ui/icons";
+import { PrivateText } from "../../../shared/ui/PrivateText";
 import { useUserProfile } from "../../profile/ui/ProfilePage";
 import type { ProfileState } from "../../profile/model/userProfile";
 import { useSpaces } from "../../spaces/ui/spacesStore";
@@ -53,6 +54,26 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "company", label: "Company DNA" },
   { id: "privacy", label: "Privacy & Audit" },
 ];
+
+function EyeOffIcon({ className = "size-3.5" }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
+      <path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49" />
+      <path d="M14.084 14.158a3 3 0 0 1-4.242-4.242" />
+      <path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143" />
+      <path d="m2 2 20 20" />
+    </svg>
+  );
+}
 
 /** `header` is the section's title and description (SettingsView.tsx), shown only while DNA is unlocked. */
 export function DnaPage({ header, unlocked = dnaUnlocked() }: { header?: ReactNode; unlocked?: boolean }) {
@@ -144,6 +165,7 @@ function UserDna() {
   const [observing, setObserving] = useState(false);
   const [observerNotice, setObserverNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<DnaApiError | null>(null);
+  const [revealAll, setRevealAll] = useState(false);
 
   const refreshSnapshot = useCallback(async (signal?: AbortSignal) => {
     setLoadingSnapshot(true);
@@ -261,6 +283,16 @@ function UserDna() {
         <div className="flex items-center gap-2">
           <button
             type="button"
+            aria-pressed={revealAll}
+            onClick={() => setRevealAll((v) => !v)}
+            data-dna-reveal-all-btn
+            className="inline-flex items-center gap-1 rounded-md border border-content/15 bg-content/5 px-2.5 py-1 text-[12px] text-content hover:bg-content/10"
+          >
+            {revealAll ? <EyeOffIcon className="size-3.5" /> : <Eye aria-hidden className="size-3.5" />}
+            <span>{revealAll ? "Hide DNA" : "Show DNA"}</span>
+          </button>
+          <button
+            type="button"
             disabled={observing}
             onClick={() => void handleRunObserver()}
             data-dna-observe-btn
@@ -311,12 +343,13 @@ function UserDna() {
         whose="Your DNA"
         note={profileNote(profile)}
         editable
+        revealAll={revealAll}
         onSaveEntry={handleEditSave}
         onToggleLock={handleToggleLock}
         onDeleteEntry={handleDelete}
       />
 
-      <DnaTablesSection snapshot={snapshot} onRefresh={refreshSnapshot} />
+      <DnaTablesSection snapshot={snapshot} onRefresh={refreshSnapshot} revealAll={revealAll} />
     </div>
   );
 }
@@ -393,6 +426,7 @@ function DnaView({
   whose,
   note,
   editable = false,
+  revealAll = false,
   onSaveEntry,
   onToggleLock,
   onDeleteEntry,
@@ -401,6 +435,7 @@ function DnaView({
   whose: string;
   note: string | null;
   editable?: boolean;
+  revealAll?: boolean;
   onSaveEntry?: (entry: DnaEntry, nextValue: string) => Promise<boolean>;
   onToggleLock?: (entry: DnaEntry) => Promise<void>;
   onDeleteEntry?: (entry: DnaEntry) => Promise<void>;
@@ -428,6 +463,7 @@ function DnaView({
       entry={entry}
       active={active === index}
       editable={editable}
+      revealAll={revealAll}
       onSaveEntry={onSaveEntry}
       onToggleLock={onToggleLock}
       onDeleteEntry={onDeleteEntry}
@@ -446,7 +482,14 @@ function DnaView({
           {shown ? (
             <>
               <span className="font-medium text-content">{shown.label}</span>
-              <span className="text-content/55"> · {shown.value ?? "not known yet"}</span>
+              <span className="text-content/55">
+                {" · "}
+                {shown.value !== null ? (
+                  <PrivateText value={shown.value} label={shown.label} forceRevealed={revealAll} />
+                ) : (
+                  "not known yet"
+                )}
+              </span>
             </>
           ) : (
             <span className="text-content/45">
@@ -503,6 +546,7 @@ function FieldRow({
   entry,
   active,
   editable,
+  revealAll = false,
   onSaveEntry,
   onToggleLock,
   onDeleteEntry,
@@ -514,6 +558,7 @@ function FieldRow({
   entry: DnaEntry;
   active: boolean;
   editable: boolean;
+  revealAll?: boolean;
   onSaveEntry?: (entry: DnaEntry, nextValue: string) => Promise<boolean>;
   onToggleLock?: (entry: DnaEntry) => Promise<void>;
   onDeleteEntry?: (entry: DnaEntry) => Promise<void>;
@@ -657,7 +702,7 @@ function FieldRow({
         ) : known ? (
           <>
             <div data-dna-value className="mt-0.5 whitespace-pre-wrap break-words text-[12.5px] text-content/80">
-              {entry.value}
+              <PrivateText value={entry.value!} label={entry.label} showEye forceRevealed={revealAll} />
             </div>
             <div data-dna-source className="mt-0.5 text-[11px] text-content/45">
               {entry.source} · {entry.at !== null ? dnaDate(entry.at) : "date not recorded"}

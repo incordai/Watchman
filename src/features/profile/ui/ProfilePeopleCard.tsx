@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useCallback, useEffect, useState } from "react";
+import { PrivateText } from "../../../shared/ui/PrivateText";
 import { fetchDnaSnapshot, patchDnaEntry, putDnaEntry, type DnaRelationship } from "../../dna/model/dnaEngine";
 import {
   RELATIONSHIP_GROUPS,
@@ -134,7 +135,9 @@ export function ProfilePeopleCard() {
                         className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-[12px]"
                       >
                         <div className="min-w-0 flex-1">
-                          <span className="font-medium text-content">{person.display_name}</span>
+                          <span className="font-medium text-content">
+                            <PrivateText value={person.display_name} label="contact name" showEye />
+                          </span>
                           <span className="ml-2 rounded bg-accent/12 px-1.5 py-0.5 text-[10.5px] font-medium text-accent">
                             {formatRelationLabel(person.relation)}
                           </span>

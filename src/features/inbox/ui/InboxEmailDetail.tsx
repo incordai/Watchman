@@ -5,6 +5,8 @@
 
 import { useEffect, useState } from "react";
 import { LoaderCircle, Mail } from "../../../shared/ui/icons";
+import { PrivateEmail } from "../../../shared/ui/PrivateEmail";
+import { PrivateText } from "../../../shared/ui/PrivateText";
 import { reasonText } from "../../notifications/model/errorNotices";
 import { openEmailItem, unreadByAddress, type OpenedEmail } from "../model/agentMailInbox";
 import { inboxItemKey, type InboxItem } from "../model/githubTasks";
@@ -18,8 +20,8 @@ export function EmailAddressCounts({ items }: { items: readonly InboxItem[] }) {
   return (
     <div className="flex flex-wrap gap-1 px-1.5 pb-1">
       {[...counts].map(([address, unread]) => (
-        <span key={address} className="rounded bg-content/8 px-1.5 py-0.5 text-[11px] text-content/60" title={`${unread} unread`}>
-          {address}
+        <span key={address} className="inline-flex items-center rounded bg-content/8 px-1.5 py-0.5 text-[11px] text-content/60" title={`${unread} unread`}>
+          <PrivateEmail email={address} />
           {unread > 0 ? <span className="ml-1 font-semibold text-accent">{unread}</span> : null}
         </span>
       ))}
@@ -49,15 +51,19 @@ export function InboxEmailDetail({ item }: { item: InboxItem }) {
 
   const at = Date.parse(item.updatedAt);
   const when = Number.isFinite(at) && at > 0 ? new Date(at).toLocaleString() : "";
+  const sender = opened?.from || item.assignees[0]?.login;
   return (
     <div className="flex h-full min-h-0 flex-col overflow-y-auto px-5 py-4 text-content">
       <div className="flex items-start gap-2">
         <Mail className="mt-0.5 size-4 shrink-0 text-content/45" strokeWidth={1.75} />
         <div className="min-w-0 flex-1">
           <h2 className="text-[14px] font-semibold break-words">{opened?.subject || item.title}</h2>
-          <p className="mt-1 text-[12px] text-content/55 break-words">
-            From {opened?.from || item.assignees[0]?.login || "unknown"} to {item.identifier}
-            {when ? ` · ${when}` : ""}
+          <p className="mt-1 flex flex-wrap items-center gap-1 text-[12px] text-content/55 break-words">
+            <span>From</span>
+            {sender ? <PrivateText value={sender} label="user ID" /> : <span>unknown</span>}
+            <span>to</span>
+            {item.identifier ? <PrivateText value={item.identifier} label="user ID" /> : null}
+            {when ? <span>· {when}</span> : null}
           </p>
           <p className="mt-0.5 text-[11.5px] text-content/40">{item.teamName}</p>
         </div>

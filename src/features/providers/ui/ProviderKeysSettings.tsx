@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useCallback, useEffect, useState } from "react";
+import { SecretInput } from "../../../shared/ui/PrivateText";
 import { refreshIncodeCatalog } from "../../../integrations/harness/providers/incode/incodeCatalog";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
 import { HARNESS_TITLE } from "../../sessions/model/session";
@@ -152,9 +153,9 @@ export function ProviderKeysSettings() {
                     void save();
                   }}
                 >
-                  <input
+                  <SecretInput
+                    revealLabel={name}
                     autoFocus
-                    type="password"
                     autoComplete="off"
                     spellCheck={false}
                     aria-label={`${name} for ${HARNESS_TITLE[provider]}`}
@@ -164,7 +165,8 @@ export function ProviderKeysSettings() {
                       if (event.key === "Escape") setEditing(null);
                     }}
                     placeholder="Paste the key"
-                    className={`${INPUT} w-64`}
+                    wrapperClassName="w-64"
+                    className={INPUT}
                   />
                   <button type="submit" className={PRIMARY_BUTTON} disabled={busy || !editing.value.trim()}>
                     {busy ? "Saving…" : "Save"}

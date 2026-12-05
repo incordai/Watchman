@@ -18,8 +18,9 @@ import {
   Trash2,
 } from "../../../shared/ui/icons";
 import { revealPath } from "../../../platform/tauri/fs";
+import { FolderIconButton } from "../../../shared/ui/FolderIconButton";
 import { useProjectWorktrees } from "../hooks/useProjectWorktrees";
-import { isEqualOrInside, pathKey, prettyCwd, projectName } from "../../../shared/lib/paths";
+import { isEqualOrInside, pathKey, projectName } from "../../../shared/lib/paths";
 import { loadArchivedProjects, type RecentProject } from "../../projects/model/recents";
 import type { Session } from "../../sessions/model/session";
 import {
@@ -162,15 +163,13 @@ export function WorktreesPage({
                     <span className="text-[13px] font-medium">
                       {projectName(tree.path)}
                     </span>
+                    <FolderIconButton path={tree.path} label="Open worktree folder" />
                     {pathKey(tree.path) === pathKey(project) && (
                       <span className="text-[10px] text-content/40">
                         Selected project folder
                       </span>
                     )}
                   </div>
-                  <p className="mt-1 break-all text-[11px] text-content/40">
-                    {prettyCwd(tree.path)}
-                  </p>
                   <p className="mt-2 flex items-center gap-1.5 text-[11px] text-content/55">
                     <GitBranch className="size-3 shrink-0" />
                     <span className="min-w-0 break-all">
@@ -232,9 +231,10 @@ export function WorktreesPage({
         </div>
       )}
       {data && (
-        <p className="break-all text-[11px] text-content/40">
-          New worktrees are created in {prettyCwd(data.defaultRoot)}.
-        </p>
+        <div className="flex items-center gap-1 text-[11px] text-content/40">
+          <span>New worktrees folder</span>
+          <FolderIconButton path={data.defaultRoot} label="Open default worktrees folder" />
+        </div>
       )}
       {creating && (
         <CreateWorktreeDialog

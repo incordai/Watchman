@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Eye, Lock, Plus, Shield, Trash2 } from "../../../shared/ui/icons";
+import { PrivateText, SecretInput } from "../../../shared/ui/PrivateText";
 import {
   fetchPrivacyAiView,
   PROTECTED_FIELD_CHOICES,
@@ -213,7 +214,11 @@ export function PrivacyVaultPanel({ onChanged }: { onChanged?: () => void }) {
             <span className="rounded-sm bg-content/10 px-1.5 py-0.5 text-[10px]">Private</span>
           </div>
           <p className="font-mono text-[11.5px] leading-relaxed text-content/85 break-words">
-            {view.local_profile_line || "No profile saved yet."}
+            {view.local_profile_line ? (
+              <PrivateText value={view.local_profile_line} label="local profile" showEye />
+            ) : (
+              "No profile saved yet."
+            )}
           </p>
         </div>
 
@@ -228,7 +233,15 @@ export function PrivacyVaultPanel({ onChanged }: { onChanged?: () => void }) {
             </span>
           </div>
           <p className="font-mono text-[11.5px] leading-relaxed text-emerald-200/90 break-words" data-ai-sees-line>
-            {view.ai_system_block || view.ai_sees_line || "Nothing sent yet."}
+            {view.ai_system_block || view.ai_sees_line ? (
+              <PrivateText
+                value={view.ai_system_block || view.ai_sees_line}
+                label="AI cloud payload"
+                showEye
+              />
+            ) : (
+              "Nothing sent yet."
+            )}
           </p>
         </div>
 
@@ -315,7 +328,9 @@ export function PrivacyVaultPanel({ onChanged }: { onChanged?: () => void }) {
               <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[12px]">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-medium text-content">{item.label}</span>
+                    <span className="font-medium text-content">
+                      <PrivateText value={item.label} label="vault label" showEye />
+                    </span>
                     <span className="font-mono text-[10.5px] text-content/65">
                       {item.token}
                     </span>
@@ -330,7 +345,12 @@ export function PrivacyVaultPanel({ onChanged }: { onChanged?: () => void }) {
                     ) : null}
                   </div>
                   <div className="mt-0.5 font-mono text-[11px] text-content/50">
-                    AI sees: {item.label} ({item.masked_preview})
+                    AI sees:{" "}
+                    <PrivateText
+                      value={`${item.label} (${item.masked_preview})`}
+                      label="vault preview"
+                      showEye
+                    />
                   </div>
                 </div>
                 <button
@@ -385,12 +405,13 @@ export function PrivacyVaultPanel({ onChanged }: { onChanged?: () => void }) {
 
           <label className="block text-[11px] text-content/60">
             Secret Value (stays local only)
-            <input
-              type="password"
+            <SecretInput
+              revealLabel="secret"
               value={value}
               onChange={(e) => setValue(e.target.value)}
               placeholder={activeCategory.placeholderValue}
-              className="mt-1 w-full rounded-sm border border-content/15 bg-background-base/60 px-2.5 py-1.5 text-[12px] text-content outline-none"
+              wrapperClassName="mt-1"
+              className="w-full rounded-sm border border-content/15 bg-background-base/60 px-2.5 py-1.5 text-[12px] text-content outline-none"
             />
           </label>
 

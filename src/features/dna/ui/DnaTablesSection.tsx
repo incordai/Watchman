@@ -5,6 +5,7 @@
 
 import { useState, type FormEvent, type ReactNode } from "react";
 import { ChevronDown, Lock, Plus, Search, Trash2 } from "../../../shared/ui/icons";
+import { PrivateText } from "../../../shared/ui/PrivateText";
 import {
   deleteDnaEntry,
   patchDnaEntry,
@@ -48,6 +49,7 @@ function shortDate(iso: string | null | undefined): string {
 interface DnaTablesSectionProps {
   snapshot: DnaSnapshot;
   onRefresh: () => Promise<void> | void;
+  revealAll?: boolean;
 }
 
 /**
@@ -55,7 +57,7 @@ interface DnaTablesSectionProps {
  * beyond `dna_identity`: Platform Voice, Relationships, Holdings & Watchlist,
  * Learning Map, and Episodic Stream.
  */
-export function DnaTablesSection({ snapshot, onRefresh }: DnaTablesSectionProps) {
+export function DnaTablesSection({ snapshot, onRefresh, revealAll = false }: DnaTablesSectionProps) {
   const [filter, setFilter] = useState("");
   const [openCards, setOpenCards] = useState<ReadonlySet<string>>(
     () => new Set(["holdings", "learning", "voice", "relationships", "episodic"]),
@@ -278,6 +280,7 @@ export function DnaTablesSection({ snapshot, onRefresh }: DnaTablesSectionProps)
               <HoldingRow
                 key={item.id}
                 item={item}
+                revealAll={revealAll}
                 busy={busyKey === `lock:dna_interests_holdings:${item.id}` || busyKey === `del:dna_interests_holdings:${item.id}`}
                 onToggleLock={() => handleToggleLock("dna_interests_holdings", item.id, item.locked_by_owner)}
                 onDelete={() => handleDelete("dna_interests_holdings", item.id)}
@@ -317,6 +320,7 @@ export function DnaTablesSection({ snapshot, onRefresh }: DnaTablesSectionProps)
               <LearningRow
                 key={topic.topic_id}
                 topic={topic}
+                revealAll={revealAll}
                 busy={busyKey === `lock:dna_learning_map:${topic.topic_id}` || busyKey === `del:dna_learning_map:${topic.topic_id}`}
                 onToggleLock={() => handleToggleLock("dna_learning_map", topic.topic_id, topic.locked_by_owner)}
                 onDelete={() => handleDelete("dna_learning_map", topic.topic_id)}
@@ -341,6 +345,7 @@ export function DnaTablesSection({ snapshot, onRefresh }: DnaTablesSectionProps)
               <VoiceRow
                 key={voice.platform}
                 voice={voice}
+                revealAll={revealAll}
                 busy={busyKey === `lock:dna_platform_voice:${voice.platform}` || busyKey === `del:dna_platform_voice:${voice.platform}`}
                 onToggleLock={() => handleToggleLock("dna_platform_voice", voice.platform, voice.locked_by_owner)}
                 onDelete={() => handleDelete("dna_platform_voice", voice.platform)}
@@ -390,6 +395,7 @@ export function DnaTablesSection({ snapshot, onRefresh }: DnaTablesSectionProps)
               <RelationshipRow
                 key={rel.contact_id}
                 rel={rel}
+                revealAll={revealAll}
                 busy={
                   busyKey === `rel:${rel.contact_id}` ||
                   busyKey === `lock:dna_relationships:${rel.contact_id}` ||
@@ -420,6 +426,7 @@ export function DnaTablesSection({ snapshot, onRefresh }: DnaTablesSectionProps)
               <EpisodicRow
                 key={ev.event_id}
                 event={ev}
+                revealAll={revealAll}
                 busy={busyKey === `del:dna_events_episodic:${ev.event_id}`}
                 onDelete={() => handleDelete("dna_events_episodic", ev.event_id)}
               />
@@ -634,11 +641,13 @@ function HoldingsQuickAdd({
 
 function HoldingRow({
   item,
+  revealAll,
   busy,
   onToggleLock,
   onDelete,
 }: {
   item: DnaInterestHolding;
+  revealAll: boolean;
   busy: boolean;
   onToggleLock: () => void;
   onDelete: () => void;
@@ -656,10 +665,12 @@ function HoldingRow({
         <div className="flex flex-wrap items-center gap-1.5">
           {item.symbol ? (
             <span className="rounded bg-accent/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-accent">
-              {item.symbol}
+              <PrivateText value={item.symbol} label="holding symbol" forceRevealed={revealAll} />
             </span>
           ) : null}
-          <span className="text-[12.5px] font-medium text-content">{item.name}</span>
+          <span className="text-[12.5px] font-medium text-content">
+            <PrivateText value={item.name} label="holding name" showEye forceRevealed={revealAll} />
+          </span>
           <span className="rounded bg-content/5 px-1.5 py-0.5 text-[10.5px] text-content/55">
             {item.kind || "asset"} · {item.status}
           </span>
@@ -762,11 +773,13 @@ function LearningQuickAdd({
 
 function LearningRow({
   topic,
+  revealAll,
   busy,
   onToggleLock,
   onDelete,
 }: {
   topic: DnaLearningTopic;
+  revealAll: boolean;
   busy: boolean;
   onToggleLock: () => void;
   onDelete: () => void;
@@ -775,14 +788,22 @@ function LearningRow({
     <li data-dna-learning-row={topic.topic_id} className="flex items-start justify-between gap-3 px-3 py-2.5">
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[12.5px] font-medium text-content">{topic.domain || topic.topic_id}</span>
+          <span className="text-[12.5px] font-medium text-content">
+            <PrivateText value={topic.domain || topic.topic_id} label="learning topic" showEye forceRevealed={revealAll} />
+          </span>
           {topic.level ? (
             <span className="rounded bg-content/5 px-1.5 py-0.5 text-[10.5px] text-content/55">{topic.level}</span>
           ) : null}
         </div>
-        {topic.goal ? <div className="mt-0.5 text-[12px] text-content/75">{topic.goal}</div> : null}
+        {topic.goal ? (
+          <div className="mt-0.5 text-[12px] text-content/75">
+            <PrivateText value={topic.goal} label="learning goal" forceRevealed={revealAll} />
+          </div>
+        ) : null}
         {topic.teaching_style ? (
-          <div className="mt-0.5 text-[11px] text-content/45">Style: {topic.teaching_style}</div>
+          <div className="mt-0.5 text-[11px] text-content/45">
+            Style: <PrivateText value={topic.teaching_style} label="teaching style" forceRevealed={revealAll} />
+          </div>
         ) : null}
       </div>
       <RowActions
@@ -798,11 +819,13 @@ function LearningRow({
 
 function VoiceRow({
   voice,
+  revealAll,
   busy,
   onToggleLock,
   onDelete,
 }: {
   voice: DnaPlatformVoice;
+  revealAll: boolean;
   busy: boolean;
   onToggleLock: () => void;
   onDelete: () => void;
@@ -812,7 +835,11 @@ function VoiceRow({
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-[12.5px] font-semibold uppercase tracking-wide text-content">{voice.platform}</span>
-          {voice.handle ? <span className="text-[12px] text-content/55">{voice.handle}</span> : null}
+          {voice.handle ? (
+            <span className="text-[12px] text-content/55">
+              <PrivateText value={voice.handle} label={`${voice.platform} handle`} showEye forceRevealed={revealAll} />
+            </span>
+          ) : null}
           {voice.languages.length ? (
             <span className="rounded bg-content/5 px-1.5 py-0.5 text-[10.5px] text-content/55">
               {voice.languages.join(", ")}
@@ -843,6 +870,7 @@ function VoiceRow({
 
 function RelationshipRow({
   rel,
+  revealAll,
   busy,
   onChangeRelation,
   onChangeMediaSharing,
@@ -850,6 +878,7 @@ function RelationshipRow({
   onDelete,
 }: {
   rel: DnaRelationship;
+  revealAll: boolean;
   busy: boolean;
   onChangeRelation: (nextRelation: string) => void;
   onChangeMediaSharing: (nextPolicy: "allow" | "ask" | "deny") => void;
@@ -869,7 +898,9 @@ function RelationshipRow({
     <li data-dna-relationship-row={rel.contact_id} className="flex items-start justify-between gap-3 px-3 py-2.5">
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[12.5px] font-medium text-content">{rel.display_name}</span>
+          <span className="text-[12.5px] font-medium text-content">
+            <PrivateText value={rel.display_name} label="contact name" showEye forceRevealed={revealAll} />
+          </span>
           <select
             aria-label={`Relationship for ${rel.display_name}`}
             data-dna-relationship-select={rel.contact_id}
@@ -903,7 +934,7 @@ function RelationshipRow({
           </select>
           {channelNames.map((ch) => (
             <span key={ch} className="rounded bg-content/8 px-1.5 py-0.5 text-[10.5px] text-content/70">
-              {ch}
+              <PrivateText value={ch} label="contact channel" forceRevealed={revealAll} />
             </span>
           ))}
           {rel.tier ? (
@@ -912,7 +943,11 @@ function RelationshipRow({
           {rel.language ? <span className="text-[11px] text-content/45">{rel.language}</span> : null}
           <span className="text-[11px] text-content/45">policy: {rel.reply_policy}</span>
         </div>
-        {displayNotes ? <div className="mt-0.5 text-[12px] text-content/75">{displayNotes}</div> : null}
+        {displayNotes ? (
+          <div className="mt-0.5 text-[12px] text-content/75">
+            <PrivateText value={displayNotes} label="contact notes" forceRevealed={revealAll} />
+          </div>
+        ) : null}
       </div>
       <RowActions
         locked={rel.locked_by_owner}
@@ -927,10 +962,12 @@ function RelationshipRow({
 
 function EpisodicRow({
   event,
+  revealAll,
   busy,
   onDelete,
 }: {
   event: DnaEpisodicEvent;
+  revealAll: boolean;
   busy: boolean;
   onDelete: () => void;
 }) {
@@ -942,7 +979,9 @@ function EpisodicRow({
           <span>{event.action_kind || "signal"}</span>
           {event.ts ? <span>· {shortDate(event.ts)}</span> : null}
         </div>
-        <div className="mt-0.5 text-[12px] text-content/80">{event.distilled_signal}</div>
+        <div className="mt-0.5 text-[12px] text-content/80">
+          <PrivateText value={event.distilled_signal} label="episodic signal" showEye forceRevealed={revealAll} />
+        </div>
       </div>
       <RowActions busy={busy} onDelete={onDelete} label={event.event_id} />
     </li>

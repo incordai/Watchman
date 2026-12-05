@@ -18,6 +18,7 @@ const prefs = [
   {
     name: "show remaining usage",
     key: "watchman.showRemainingUsage",
+    defaultValue: false,
     load: loadShowRemainingUsage,
     save: saveShowRemainingUsage,
     subscribe: subscribeShowRemainingUsage,
@@ -25,6 +26,7 @@ const prefs = [
   {
     name: "mask emails",
     key: "watchman.maskEmails",
+    defaultValue: true,
     load: loadMaskEmails,
     save: saveMaskEmails,
     subscribe: subscribeMaskEmails,
@@ -37,15 +39,16 @@ afterEach(() => {
 });
 
 describe.each(prefs)("$name preference", (pref) => {
-  it("defaults off and notifies this window when saved", () => {
+  it("uses its default and notifies this window when saved", () => {
     const listener = vi.fn();
     const unsubscribe = pref.subscribe(listener);
-    expect(pref.load()).toBe(false);
+    expect(pref.load()).toBe(pref.defaultValue);
 
-    pref.save(true);
+    const toggled = !pref.defaultValue;
+    pref.save(toggled);
 
-    expect(pref.load()).toBe(true);
-    expect(localStorage.getItem(pref.key)).toBe("1");
+    expect(pref.load()).toBe(toggled);
+    expect(localStorage.getItem(pref.key)).toBe(toggled ? "1" : "0");
     expect(listener).toHaveBeenCalledTimes(1);
     unsubscribe();
   });
@@ -82,7 +85,7 @@ describe.each(prefs)("$name preference", (pref) => {
     localStorage.removeItem(pref.key);
     window.dispatchEvent(new StorageEvent("storage", { key: null }));
     expect(listener).toHaveBeenCalledTimes(2);
-    expect(pref.load()).toBe(false);
+    expect(pref.load()).toBe(pref.defaultValue);
     unsubscribe();
   });
 });

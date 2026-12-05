@@ -7,6 +7,7 @@ import { useContext, useState, type ReactNode } from "react";
 import { copyText } from "../../../platform/tauri/clipboard";
 import { Check, Copy, LoaderCircle } from "../../../shared/ui/icons";
 import { Modal } from "../../../shared/ui/Modal";
+import { PrivateText } from "../../../shared/ui/PrivateText";
 import { clearError, reportError } from "../../notifications/model/errorNotices";
 import { InfoTooltip, InsideSettingsTab } from "../../settings/ui/settingsControls";
 
@@ -102,7 +103,7 @@ export function Notice({ tone = "neutral", children }: { tone?: "neutral" | "war
   return <div className={`rounded-lg border px-3 py-2 text-[12px] leading-relaxed ${colors}`}>{children}</div>;
 }
 
-/** A secret or code shown in full, selectable, with a copy button. */
+/** A secret or code masked by default with a View/Hide toggle and a copy button. */
 export function SecretBox({ label, value, warning }: { label?: string; value: string; warning?: string }) {
   const [copied, setCopied] = useState<"yes" | null>(null);
   const copy = () =>
@@ -118,9 +119,16 @@ export function SecretBox({ label, value, warning }: { label?: string; value: st
     <div className="space-y-1.5">
       {label ? <div className="text-[10.5px] font-medium uppercase tracking-[0.06em] text-content/45">{label}</div> : null}
       <div className="flex items-start gap-2">
-        <code className="min-w-0 flex-1 select-all break-all rounded-md border border-content/10 bg-background-base/60 px-2.5 py-1.5 font-mono text-[11.5px] text-content/90">
-          {value}
-        </code>
+        <div className="min-w-0 flex-1 rounded-md border border-content/10 bg-background-base/60 px-2.5 py-1.5 font-mono text-[11.5px] text-content/90">
+          <PrivateText
+            value={value}
+            label={label ?? "secret"}
+            mode="dots"
+            showEye
+            alwaysMask
+            className="w-full justify-between"
+          />
+        </div>
         <button type="button" className={SECONDARY_BUTTON} onClick={() => void copy()}>
           {copied === "yes" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
           {copied === "yes" ? "Copied" : "Copy"}

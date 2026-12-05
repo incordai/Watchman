@@ -228,7 +228,9 @@ describe("settings pages", () => {
       "width: 23%;",
     );
     expect(container.textContent).toContain("user@example.com");
-    expect(container.querySelector('[aria-label="Reveal email"]')).toBeNull();
+    expect(
+      container.querySelectorAll('[aria-label="Reveal email"]').length,
+    ).toBeGreaterThan(0);
 
     await act(async () =>
       container
@@ -239,7 +241,9 @@ describe("settings pages", () => {
     );
     await act(async () =>
       container
-        .querySelector<HTMLButtonElement>('[aria-label="Mask account emails"]')!
+        .querySelector<HTMLButtonElement>(
+          '[aria-label="Mask personal data & emails"]',
+        )!
         .click(),
     );
 
@@ -247,9 +251,7 @@ describe("settings pages", () => {
       '[aria-label="5h limit remaining"]',
     );
     expect(remaining?.getAttribute("aria-valuenow")).toBe("77");
-    expect(
-      container.querySelectorAll('[aria-label="Reveal email"]').length,
-    ).toBeGreaterThan(0);
+    expect(container.querySelector('[aria-label="Reveal email"]')).toBeNull();
   });
 
   it("shows account usage bars as remaining capacity", async () => {
@@ -578,7 +580,9 @@ describe("settings pages", () => {
       opencode: "/opt/opencode/bin/opencode",
     });
     await act(async () => details.click());
-    expect(document.body.textContent).toContain("/opt/codex/bin/codex");
+    expect(
+      document.querySelector('[title="/opt/codex/bin/codex"]'),
+    ).not.toBeNull();
     expect(document.body.textContent).toContain("codex-cli 0.156.1");
     expect(document.body.textContent).toContain("Restart required");
     await act(async () => details.click());
@@ -586,7 +590,9 @@ describe("settings pages", () => {
       '[aria-label^="Show OpenCode CLI details"]',
     )!;
     await act(async () => openCodeDetails.click());
-    expect(document.body.textContent).toContain("/opt/opencode/bin/opencode");
+    expect(
+      document.querySelector('[title="/opt/opencode/bin/opencode"]'),
+    ).not.toBeNull();
     expect(document.body.textContent).toContain("opencode 1.18.32");
     await act(async () => openCodeDetails.click());
 
@@ -626,7 +632,7 @@ describe("settings pages", () => {
       ).codex,
     ).toBeUndefined();
     await act(async () => details.click());
-    expect(document.body.textContent).toContain("/auto/codex");
+    expect(document.querySelector('[title="/auto/codex"]')).not.toBeNull();
     expect(document.body.textContent).toContain("Auto-detected");
   });
 

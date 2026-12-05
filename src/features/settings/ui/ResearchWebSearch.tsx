@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useCallback, useEffect, useState } from "react";
+import { SecretInput } from "../../../shared/ui/PrivateText";
 import { engineUsage, syncResearchToEngine, usedOf, type EngineUsage } from "../../chat/model/research/researchEngineSync";
 import { loadResearchSettings, type ResearchSettings } from "../../chat/model/research/researchSettings";
 import { PROVIDER_LIMITS } from "../../chat/model/research/webLimits";
@@ -92,9 +93,9 @@ function KeyFieldRow({
             onSave();
           }}
         >
-          <input
+          <SecretInput
+            revealLabel={`${name} ${field.label}`}
             autoFocus
-            type="password"
             autoComplete="off"
             spellCheck={false}
             aria-label={`${name} ${field.label}`}
@@ -104,7 +105,8 @@ function KeyFieldRow({
               if (event.key === "Escape") onCancel();
             }}
             placeholder="Paste it here"
-            className={`${INPUT} w-56`}
+            wrapperClassName="w-56"
+            className={INPUT}
           />
           <button type="submit" className={PRIMARY_BUTTON} disabled={busy || !editing.value.trim()}>
             {busy ? "Saving…" : "Save"}

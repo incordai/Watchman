@@ -6,6 +6,7 @@
 import { useState } from "react";
 import { Mail } from "../../../shared/ui/icons";
 import { Modal } from "../../../shared/ui/Modal";
+import { PrivateText, SecretInput } from "../../../shared/ui/PrivateText";
 import { ToggleSwitch } from "../../automations/ui/ToggleSwitch";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
 import { Card, DANGER_BUTTON, INPUT, Notice, PRIMARY_BUTTON, Row, SECONDARY_BUTTON } from "../../team/ui/parts";
@@ -172,19 +173,43 @@ function AddressesDialog({ service, onClose, onSaved }: { service: MailService; 
 
   return (
     <Modal
-      title={`Addresses on ${domain}`}
+      title="Addresses"
       description="Your own addresses, like info@ and support@. Every switch starts off. An agent that may reply only writes drafts: you send them."
       size="md"
       fitViewport
       onClose={onClose}
     >
       <div className="space-y-3 px-5 pb-5">
+        {domain ? (
+          <div className="flex items-center gap-1.5 text-[12px] text-content/60">
+            <span>Domain:</span>
+            <PrivateText value={domain} label="domain" showEye />
+          </div>
+        ) : null}
         {rows.length === 0 ? <p className="text-[12px] text-content/50">No addresses yet.</p> : null}
         {rows.map((row, at) => (
           <div key={at} className="space-y-2 rounded-lg border border-content/10 p-3">
             <div className="grid grid-cols-[1fr_1fr_auto] gap-2">
-              <input aria-label="Address" value={row.address} onChange={(e) => update(at, { address: e.target.value })} placeholder={`support@${domain}`} className={INPUT} spellCheck={false} />
-              <input aria-label="Display name" value={row.name} onChange={(e) => update(at, { name: e.target.value })} placeholder="Display name" className={INPUT} />
+              <SecretInput
+                aria-label="Address"
+                revealedType="email"
+                alwaysMask={false}
+                revealLabel="email address"
+                value={row.address}
+                onChange={(e) => update(at, { address: e.target.value })}
+                placeholder="support@example.com"
+                className={INPUT}
+                spellCheck={false}
+              />
+              <SecretInput
+                aria-label="Display name"
+                alwaysMask={false}
+                revealLabel="display name"
+                value={row.name}
+                onChange={(e) => update(at, { name: e.target.value })}
+                placeholder="Display name"
+                className={INPUT}
+              />
               <button type="button" className={DANGER_BUTTON} onClick={() => setRows((all) => all.filter((_, i) => i !== at))}>
                 Remove
               </button>

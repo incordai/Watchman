@@ -348,7 +348,7 @@ describe("Settings skill preview", () => {
     expect(opener.getAttribute("aria-expanded")).toBe("true");
     await click("Other guide");
     expect(container.querySelector('[aria-label="Skill preview"]')).toBe(panel);
-    expect(panel?.textContent).toContain(skills[2].path);
+    expect(panel?.querySelector(`[title="${skills[2].path}"]`)).not.toBeNull();
     expect(opener.getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(button("Other guide"));
   });
@@ -524,8 +524,8 @@ describe("Settings skill preview", () => {
     for (const skill of [skills[0], skills[2]]) {
       await click(`Preview skill ${skill.name}`);
       expect(
-        document.querySelector('[aria-label="Skill preview"]')?.textContent,
-      ).toContain(skill.path);
+        document.querySelector(`[aria-label="Skill preview"] [title="${skill.path}"]`),
+      ).not.toBeNull();
       expect(invoke).toHaveBeenCalledWith("read_text_file", {
         path: skill.path,
       });
@@ -540,7 +540,7 @@ describe("Settings skill preview", () => {
 
     const dialog = document.querySelector('[aria-label="Skill preview"]')!;
     expect(dialog).not.toBeNull();
-    expect(dialog.textContent).toContain(skills[1].path);
+    expect(dialog.querySelector(`[title="${skills[1].path}"]`)).not.toBeNull();
     expect(dialog.querySelector("h1")?.textContent).toBe("Full instructions");
     expect(dialog.textContent).toContain("Read everything.");
     expect(dialog.textContent).toContain("Last paragraph.");

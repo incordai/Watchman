@@ -3,7 +3,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { PrivateText, SecretInput } from "../../../shared/ui/PrivateText";
 import { QrCode } from "../../../shared/ui/QrCode";
 import { Github, Mail, Whatsapp } from "../../../shared/ui/icons";
 import { isCloudSignedIn, onCloudSessionChange } from "../../account/model/cloudAuth";
@@ -70,7 +71,7 @@ export function CloudOAuthAndWhatsAppCard() {
   const [wa, setWa] = useState<NativeWhatsAppStatus | null>(null);
   const [phoneInput, setPhoneInput] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
-  const [note, setNote] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const [note, setNote] = useState<{ tone: "ok" | "error"; text: ReactNode } | null>(null);
 
   const refresh = useCallback(async () => {
     const [oauthNext, waNext] = await Promise.all([
@@ -107,7 +108,15 @@ export function CloudOAuthAndWhatsAppCard() {
       const res = await connectCloudOAuthProvider(provider);
       setNote({
         tone: "ok",
-        text: `Connected ${provider}${res.accountLabel ? ` (${res.accountLabel})` : ""} via OAuth 2.0 + local /callback.`,
+        text: res.accountLabel ? (
+          <span className="inline-flex flex-wrap items-center gap-1">
+            <span>Connected {provider} (</span>
+            <PrivateText value={res.accountLabel} label="account name" showEye />
+            <span>) via OAuth 2.0 + local /callback.</span>
+          </span>
+        ) : (
+          `Connected ${provider} via OAuth 2.0 + local /callback.`
+        ),
       });
       await refresh();
     } catch (err) {
@@ -216,8 +225,11 @@ export function CloudOAuthAndWhatsAppCard() {
               }
               description={
                 st.connected ? (
-                  <span className="text-emerald-400">
-                    Connected{st.account_label ? ` as ${st.account_label}` : ""}
+                  <span className="inline-flex flex-wrap items-center gap-1 text-emerald-400">
+                    <span>Connected{st.account_label ? " as" : ""}</span>
+                    {st.account_label ? (
+                      <PrivateText value={st.account_label} label="account name" showEye />
+                    ) : null}
                   </span>
                 ) : (
                   description
@@ -264,9 +276,16 @@ export function CloudOAuthAndWhatsAppCard() {
             wa === null ? (
               "Waiting for local Inagent service (127.0.0.1:9186)…"
             ) : wa.connected ? (
-              <span className="text-emerald-400">
-                Connected{wa.jid ? ` (${wa.jid.split("@")[0]})` : ""} · {wa.contacts_count} contacts ·{" "}
-                {wa.recent_messages_count} messages synced
+              <span className="inline-flex flex-wrap items-center gap-1 text-emerald-400">
+                <span>Connected</span>
+                {wa.jid ? (
+                  <span className="inline-flex items-center">
+                    (<PrivateText value={wa.jid.split("@")[0]} label="WhatsApp number" showEye />)
+                  </span>
+                ) : null}
+                <span>
+                  · {wa.contacts_count} contacts · {wa.recent_messages_count} messages synced
+                </span>
               </span>
             ) : wa.running ? (
               "Waiting for phone scan or 8-digit pairing code…"
@@ -314,11 +333,14 @@ export function CloudOAuthAndWhatsAppCard() {
               <div className="flex-1 space-y-2">
                 <div className="text-[12px] font-medium text-content/80">Or pair with phone number</div>
                 <div className="flex gap-2">
-                  <input
-                    type="tel"
+                  <SecretInput
+                    revealedType="tel"
+                    alwaysMask={false}
+                    revealLabel="WhatsApp number"
                     value={phoneInput}
                     onChange={(e) => setPhoneInput(e.target.value)}
                     placeholder="Country code + number (e.g. 50499887766)"
+                    wrapperClassName="min-w-0 flex-1"
                     className={INPUT}
                   />
                   <button

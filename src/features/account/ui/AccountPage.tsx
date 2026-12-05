@@ -6,6 +6,8 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useCallback, useEffect, useState } from "react";
 import { CLOUD_WEB } from "../../../config/engineApi";
+import { FolderIconButton } from "../../../shared/ui/FolderIconButton";
+import { PrivateText } from "../../../shared/ui/PrivateText";
 import { MEMORY_ENGINE_ORIGIN } from "../../memory/model/memoryEngine";
 import { clearError, reportError } from "../../notifications/model/errorNotices";
 import { errorText, fetchBindings } from "../../team/model/teamEngine";
@@ -329,11 +331,17 @@ function LinkedSyncRow({
   stopping: boolean;
   onAskStop: () => void;
 }) {
-  const description = failing
-    ? "Sync rounds are not completing."
-    : status.account
-      ? `Syncing under account ${status.account}. Rotating the sync key doesn't move your data.`
-      : "This machine's memory syncs to your account.";
+  const description = failing ? (
+    "Sync rounds are not completing."
+  ) : status.account ? (
+    <span className="inline-flex flex-wrap items-center gap-1">
+      <span>Syncing under account</span>
+      <PrivateText value={status.account} label="account" />
+      <span>. Rotating the sync key doesn't move your data.</span>
+    </span>
+  ) : (
+    "This machine's memory syncs to your account."
+  );
   return (
     <Row
       label={
@@ -704,7 +712,12 @@ function EngineHostDetails({ status, busy }: { status: EngineHostStatus; busy: b
             {status.steps.length
               ? `Agents connected: ${status.steps.length - failedSteps} of ${status.steps.length} steps done.`
               : ""}{" "}
-            Its log is <span className="font-mono">{status.logFile}</span>.
+            {status.logFile ? (
+              <span className="inline-flex items-center gap-1 align-middle">
+                <span>Log folder:</span>
+                <FolderIconButton path={status.logFile} label="Open log folder" />
+              </span>
+            ) : null}
           </p>
         </Block>
       ) : null}

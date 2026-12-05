@@ -52,7 +52,8 @@ it("masks a revealed email again when masking is turned off and back on", async 
   );
 });
 
-it("masks an email when another window turns masking on", async () => {
+it("masks an email by default and follows another window toggling masking", async () => {
+  saveMaskEmails(false);
   await act(async () =>
     root.render(createElement(PrivateEmail, { email: "user@example.com" })),
   );

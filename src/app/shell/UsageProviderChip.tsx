@@ -59,7 +59,8 @@ import {
   type ProviderAccountIdentity,
 } from "../../features/providers/model/providerAccountIdentity";
 import { ProviderAccountSubtitle } from "../../features/providers/ui/ProviderAccountSubtitle";
-import { useShowRemainingUsage } from "../../features/settings/model/displayPrefs";
+import { useMaskEmails, useShowRemainingUsage } from "../../features/settings/model/displayPrefs";
+import { PrivateText } from "../../shared/ui/PrivateText";
 
 type UsageWindowEntry = {
   key: "session" | "weekly" | "monthly";
@@ -151,6 +152,7 @@ function UsageChipTriggerContent({
   accounts: ProviderAccount[];
   activeAccount: ProviderAccount | undefined;
 }) {
+  const maskEmails = useMaskEmails();
   if (loading) return <span className="animate-pulse text-content/35">···</span>;
   if (disconnected) return <span className="text-content/35">not connected</span>;
   if (windows.length === 0) {
@@ -159,7 +161,9 @@ function UsageChipTriggerContent({
   return (
     <>
       {accounts.length > 1 && activeAccount ? (
-        <span className="max-w-24 truncate text-content/45">
+        <span
+          className={`max-w-24 truncate text-content/45 ${maskEmails ? "select-none blur-[5px]" : ""}`}
+        >
           {activeAccount.label}
         </span>
       ) : null}
@@ -228,9 +232,11 @@ function UsageDetailsHeader({
               aria-label={`Switch ${providerLabel} account`}
               onClick={onOpenAccounts}
             />
-            <span className="max-w-[60%] shrink-0 truncate">
-              {activeAccountLabel}
-            </span>
+            <PrivateText
+              value={activeAccountLabel}
+              label="account name"
+              className="max-w-[60%] shrink-0"
+            />
             <ProviderAccountSubtitle
               key={activeAccount && identityKey(activeAccount)}
               identity={activeIdentity}
@@ -669,20 +675,25 @@ function AccountSwitchRow({
 }) {
   return (
     <div className="px-2.5 pt-2.5">
-      <button
-        type="button"
-        className="flex h-8 w-full items-center gap-2 rounded-lg bg-content/[0.045] px-2.5 text-left text-[11px] ring-1 ring-inset ring-content/[0.06] hover:bg-content/[0.08]"
-        aria-label={`Switch account from ${accountLabel}`}
-        onClick={onClick}
-      >
-        <span className="min-w-0 flex-1 truncate">{accountLabel}</span>
+      <div className="pointer-events-none relative flex h-8 w-full items-center gap-2 rounded-lg bg-content/[0.045] px-2.5 text-left text-[11px] ring-1 ring-inset ring-content/[0.06]">
+        <button
+          type="button"
+          className="pointer-events-auto absolute inset-0 rounded-lg hover:bg-content/[0.08] focus-visible:outline-2 focus-visible:outline-accent"
+          aria-label={`Switch account from ${accountLabel}`}
+          onClick={onClick}
+        />
+        <PrivateText
+          value={accountLabel}
+          label="account name"
+          className="min-w-0 flex-1"
+        />
         <span className="text-[10px] text-content/40">Switch</span>
         <ChevronRight
           className="size-3 shrink-0 text-content/35"
           strokeWidth={1.75}
           aria-hidden
         />
-      </button>
+      </div>
     </div>
   );
 }
@@ -725,15 +736,21 @@ function ProviderAccountRow({
       />
       <span className="min-w-0 flex-1 py-0.5">
         <span className="flex min-w-0 items-baseline gap-1.5">
-          <span className="shrink-0 truncate">{account.label}</span>
+          <PrivateText
+            value={account.label}
+            label="account name"
+            className="shrink-0"
+          />
           <ProviderAccountSubtitle
             identity={identity}
             className="text-[10px] text-content/35"
           />
           {orgTag ? (
-            <span className="max-w-[6rem] shrink-0 truncate rounded bg-content/[0.07] px-1 text-[9px] leading-4 text-content/50">
-              {orgTag}
-            </span>
+            <PrivateText
+              value={orgTag}
+              label="organization"
+              className="max-w-[6rem] shrink-0 rounded bg-content/[0.07] px-1 text-[9px] leading-4 text-content/50"
+            />
           ) : null}
         </span>
         <span className="mt-1 flex min-w-0 items-center gap-3 text-[10px]">
@@ -873,7 +890,11 @@ function SwitchSuggestion({
           {exhausted ? "Out of usage" : "Running low"} · switch to
         </p>
         <p className="mt-0.5 flex min-w-0 items-center gap-2 text-[11px]">
-          <span className="min-w-0 truncate font-medium">{account.label}</span>
+          <PrivateText
+            value={account.label}
+            label="account name"
+            className="min-w-0 font-medium"
+          />
           <AccountStatusLabel
             status={accountStatus(limits, now)}
             className="text-[10px]"

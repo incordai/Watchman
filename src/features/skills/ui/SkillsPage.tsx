@@ -13,6 +13,7 @@ import {
 } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { Copy, Eye, FolderOpen, RefreshCw, Search, X } from "../../../shared/ui/icons";
+import { FolderIconButton } from "../../../shared/ui/FolderIconButton";
 import { CreateSkillForm } from "./SkillPicker";
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
 import {
@@ -515,12 +516,16 @@ export function SkillsPage({
                           </p>
                         ) : null}
                         <div className="mt-0.5 flex items-center gap-1">
-                          <p
-                            className="min-w-0 flex-1 truncate font-sans text-[11px] text-content/35"
-                            title={skill.path}
-                          >
-                            {skill.path}
-                          </p>
+                          <div className="min-w-0 flex-1">
+                            {builtin ? null : (
+                              <FolderIconButton
+                                path={skill.path}
+                                label={`Open ${skill.name} folder`}
+                                className="p-0.5"
+                                iconClassName="size-3"
+                              />
+                            )}
+                          </div>
                           <button
                             type="button"
                             aria-label={`Preview skill ${skill.name}`}
@@ -603,9 +608,15 @@ export function SkillsPage({
               </button>
             </header>
             <div className="shrink-0 space-y-3 border-b border-stroke px-4 pt-1 pb-3">
-              <p className="select-text break-all text-[11px] text-content/50">
-                {previewSkill.path}
-              </p>
+              {previewSkill.scope !== "builtin" ? (
+                <div className="flex items-center gap-1.5 text-[11px] text-content/50">
+                  <span>Skill location</span>
+                  <FolderIconButton
+                    path={previewSkill.path}
+                    label={`Open ${previewSkill.name} folder`}
+                  />
+                </div>
+              ) : null}
               {editing ? (
                 <ManagedSkillForm
                   skill={editing}

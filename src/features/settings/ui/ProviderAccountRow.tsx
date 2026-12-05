@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { Loader, Pencil, Trash2 } from "../../../shared/ui/icons";
+import { PrivateText } from "../../../shared/ui/PrivateText";
 import {
   isApiKeyAccount,
   type ProviderAccount,
@@ -72,18 +73,22 @@ export function ProviderAccountRow({
       <div className="flex min-h-12 items-center gap-3 px-4 py-2">
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate text-[12px] text-content/85">
-              {account.label}
-            </span>
+            <PrivateText
+              value={account.label}
+              label="account name"
+              className="text-[12px] text-content/85"
+            />
             {!account.isDefault ? (
               <span className="shrink-0 rounded bg-content/[0.07] px-1 text-[9px] leading-4 text-content/50">
                 {apiKey ? "API key" : "Subscription"}
               </span>
             ) : null}
             {orgTag ? (
-              <span className="max-w-[8rem] shrink-0 truncate rounded bg-content/[0.07] px-1 text-[9px] leading-4 text-content/50">
-                {orgTag}
-              </span>
+              <PrivateText
+                value={orgTag}
+                label="organization"
+                className="max-w-[8rem] shrink-0 rounded bg-content/[0.07] px-1 text-[9px] leading-4 text-content/50"
+              />
             ) : null}
           </div>
           <AccountRowDetail

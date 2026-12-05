@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useCallback, useEffect, useState } from "react";
+import { PrivateText } from "../../../shared/ui/PrivateText";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
 import {
   Block,
@@ -45,7 +46,7 @@ export function reportExpired(connectors: readonly Connector[]) {
 function connectorStatusNode(c: Connector) {
   if (c.status === "expired") return <span className="text-amber-400">Log-in expired — log in again to keep it working</span>;
   if (c.status === "error") return <span className="text-amber-400">Not working{c.error ? `: ${c.error}` : ""}</span>;
-  if (c.kind === "agent_mail") return agentMailDescription(c);
+  if (c.kind === "agent_mail") return <PrivateText value={agentMailDescription(c)} label="connector account" showEye />;
   return "Connected";
 }
 
@@ -72,9 +73,9 @@ function ConnectorRowItem({
   return (
     <Row
       label={
-        <span className="inline-flex items-center gap-2">
-          <Icon className="size-3.5 text-content/60" strokeWidth={1.75} />
-          {c.label}
+        <span className="inline-flex min-w-0 items-center gap-2">
+          <Icon className="size-3.5 shrink-0 text-content/60" strokeWidth={1.75} />
+          <PrivateText value={c.label} label="connector account" showEye />
         </span>
       }
       description={connectorStatusNode(c)}

@@ -74,11 +74,11 @@ export function UsageDisplaySettings() {
       </Row>
       <Row
         id="mask-emails"
-        label="Mask account emails"
-        description="Blur account emails in Settings and the usage popover until you click one, so they stay out of screenshots."
+        label="Mask personal data & emails"
+        description="Blur account names, emails, WhatsApp numbers, DNA/profile details, inbox IDs, API keys, and project sites by default for screen recording. Click any masked item to reveal it."
       >
         <Toggle
-          label="Mask account emails"
+          label="Mask personal data & emails"
           on={maskEmails}
           onChange={saveMaskEmails}
         />

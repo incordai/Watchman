@@ -5,6 +5,7 @@
 
 import type { FormEvent } from "react";
 import { Loader } from "../../../shared/ui/icons";
+import { SecretInput } from "../../../shared/ui/PrivateText";
 import { HARNESS_TITLE } from "../../sessions/model/session";
 import type {
   ProviderAccountAuth,
@@ -109,8 +110,8 @@ export function ProviderAccountEditor({
         {withApiKey ? (
           <label className="h-full min-w-0 flex-1 border-l border-content/10">
             <span className="sr-only">API key</span>
-            <input
-              type="password"
+            <SecretInput
+              revealLabel="API key"
               autoComplete="off"
               spellCheck={false}
               value={editor.apiKey}
@@ -122,6 +123,7 @@ export function ProviderAccountEditor({
               }
               aria-label={`${HARNESS_TITLE[editor.provider]} API key`}
               onChange={(event) => onApiKey(event.target.value)}
+              wrapperClassName="h-full"
               className={EDITOR_INPUT_CLASS}
             />
           </label>

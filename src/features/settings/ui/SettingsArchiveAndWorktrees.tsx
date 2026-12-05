@@ -12,9 +12,10 @@ import {
 } from "react";
 import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
 import { SecondaryButton } from "../../../shared/ui/SecondaryButton";
+import { FolderIconButton } from "../../../shared/ui/FolderIconButton";
 import { Group, Row, SettingsTabs, Toggle } from "./settingsControls";
 import { RemoveProjectDialog } from "../../projects/ui/RemoveProjectDialog";
-import { prettyCwd, projectKey, projectName } from "../../../shared/lib/paths";
+import { projectKey, projectName } from "../../../shared/lib/paths";
 import {
   loadArchivedProjects,
   looksLikeProject,
@@ -80,9 +81,9 @@ function ArchivedProjectsGroup({
             key={project.path}
             className="flex items-center gap-3 border-b border-content/5 px-4 py-2.5 last:border-b-0"
           >
-            <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
               <div className="truncate text-[13px]">{archivedProjectLabel(project.path)}</div>
-              <div className="truncate text-[11px] text-content/40">{prettyCwd(project.path)}</div>
+              <FolderIconButton path={project.path} label="Open project folder" />
             </div>
             {onRestoreProject ? (
               <SecondaryButton onClick={() => onRestoreProject(project.path)}>

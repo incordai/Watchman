@@ -5,6 +5,8 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { SearchableSelect } from "../../../shared/ui/SearchableSelect";
+import { PrivateEmail } from "../../../shared/ui/PrivateEmail";
+import { PrivateText } from "../../../shared/ui/PrivateText";
 import { clearError, reportError } from "../../notifications/model/errorNotices";
 import { errorText } from "../../team/model/teamEngine";
 import {
@@ -145,9 +147,16 @@ export function CloudSignInRow({ syncOn, overview }: { syncOn: boolean; overview
   return (
     <Row
       label={
-        <span className="inline-flex items-center gap-2">
+        <span className="inline-flex min-w-0 items-center gap-1.5">
           <Dot on />
-          {overview?.email ? `Signed in as ${overview.email}` : "Signed in"}
+          {overview?.email ? (
+            <>
+              <span className="shrink-0">Signed in as</span>
+              <PrivateEmail email={overview.email} />
+            </>
+          ) : (
+            "Signed in"
+          )}
         </span>
       }
       description={[
@@ -379,7 +388,7 @@ function ApiKeyListRows({
       {active.map((key) => (
         <Row
           key={key.id}
-          label={key.name || key.id}
+          label={<PrivateText value={key.name || key.id} label="API key" showEye />}
           description={[
             date(key.createdAt) ? `Created ${date(key.createdAt)}` : "",
             date(key.lastUsedAt) ? `last used ${date(key.lastUsedAt)}` : "never used",

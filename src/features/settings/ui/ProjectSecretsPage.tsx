@@ -8,6 +8,8 @@ import { createPortal } from "react-dom";
 import { ENGINE_API, ENGINE_ORIGIN } from "../../../config/engineApi";
 import { Check, ChevronDown } from "../../../shared/ui/icons";
 import { Popover } from "../../../shared/ui/Popover";
+import { FolderIconButton } from "../../../shared/ui/FolderIconButton";
+import { SecretInput } from "../../../shared/ui/PrivateText";
 import { loadRecents, type RecentProject } from "../../projects/model/recents";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
 import { DANGER_BUTTON, INPUT, PRIMARY_BUTTON, SECONDARY_BUTTON } from "../../team/ui/parts";
@@ -92,30 +94,33 @@ function ProjectSecretsDropdown({
           {projects.map((project) => {
             const active = project.path === activeProject.path;
             return (
-              <button
+              <div
                 key={project.path}
-                type="button"
-                role="menuitemradio"
-                aria-checked={active}
-                data-secrets-project-option={project.path}
-                onClick={() => {
-                  onSelect(project.path);
-                  setOpen(false);
-                }}
-                className="flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-content/5"
+                className="flex w-full min-w-0 items-center gap-1 rounded-lg px-1 py-0.5 hover:bg-content/5"
               >
-                <span className="grid size-4 shrink-0 place-items-center text-accent">
-                  {active ? <Check className="size-3.5" /> : null}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[12.5px] font-medium text-content/90">
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={active}
+                  data-secrets-project-option={project.path}
+                  onClick={() => {
+                    onSelect(project.path);
+                    setOpen(false);
+                  }}
+                  className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1 text-left"
+                >
+                  <span className="grid size-4 shrink-0 place-items-center text-accent">
+                    {active ? <Check className="size-3.5" /> : null}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-content/90">
                     {project.name}
                   </span>
-                  <span className="block truncate font-mono text-[10.5px] text-content/45">
-                    {project.path}
-                  </span>
-                </span>
-              </button>
+                </button>
+                <FolderIconButton
+                  path={project.path}
+                  label={`Open ${project.name} folder`}
+                />
+              </div>
             );
           })}
         </Popover>
@@ -287,7 +292,12 @@ function ProjectSecretsPanel({ folder }: { folder: string }) {
     <div className="flex w-full min-w-0 flex-col gap-5">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div className="min-w-0">
-          <div className="truncate font-mono text-[12px] text-content/55">{folder}</div>
+          <div className="flex items-center gap-1.5">
+            <span className="truncate text-[12.5px] font-medium text-content/85">
+              {projectBaseName(folder)}
+            </span>
+            <FolderIconButton path={folder} label="Open project folder" />
+          </div>
           <p className="mt-1 text-[12.5px] text-content/60">
             Commands Watchman starts in this project receive each secret as an environment variable; agents never see values, and secrets persist across app updates.
           </p>
@@ -321,8 +331,8 @@ function ProjectSecretsPanel({ folder }: { folder: string }) {
         </label>
         <label className="flex min-w-0 flex-col gap-1 text-[12px] text-content/60">
           <span>Secret value</span>
-          <input
-            type="password"
+          <SecretInput
+            revealLabel="secret value"
             autoComplete="off"
             spellCheck={false}
             aria-label="Secret value"
@@ -372,9 +382,9 @@ function ProjectSecretsPanel({ folder }: { folder: string }) {
                       void saveReplace();
                     }}
                   >
-                    <input
+                    <SecretInput
+                      revealLabel="secret value"
                       autoFocus
-                      type="password"
                       autoComplete="off"
                       spellCheck={false}
                       aria-label={`${secret.name} value`}
@@ -385,7 +395,8 @@ function ProjectSecretsPanel({ folder }: { folder: string }) {
                         if (event.key === "Escape") setReplacing(null);
                       }}
                       placeholder="Paste new value"
-                      className={`${INPUT} min-w-0 flex-1 sm:w-72`}
+                      wrapperClassName="min-w-0 flex-1 sm:w-72"
+                      className={`${INPUT} w-full`}
                     />
                     <button
                       type="submit"

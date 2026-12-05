@@ -172,8 +172,8 @@ it.each([
         ),
       );
     await mount();
-    let card = container.querySelector<HTMLButtonElement>(
-      'button[title="Notification indicator regression"]',
+    let card = container.querySelector<HTMLElement>(
+      '[role="button"][title="Notification indicator regression"], button[title="Notification indicator regression"]',
     )!;
     expect(card).not.toBeNull();
     expect(card.getAttribute("aria-label")).toContain(", new");
@@ -191,8 +191,8 @@ it.each([
     // Closing and reopening Inbox while muted must not hide or consume unread state.
     act(() => root.render(null));
     await mount();
-    card = container.querySelector<HTMLButtonElement>(
-      'button[title="Notification indicator regression"]',
+    card = container.querySelector<HTMLElement>(
+      '[role="button"][title="Notification indicator regression"], button[title="Notification indicator regression"]',
     )!;
     expect(card.getAttribute("aria-label")).toContain(", new");
     expect(isInboxEntryUnseen(entry)).toBe(true);

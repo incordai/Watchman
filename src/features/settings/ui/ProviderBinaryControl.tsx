@@ -19,6 +19,7 @@ import {
   RefreshCw,
 } from "../../../shared/ui/icons";
 import { Popover } from "../../../shared/ui/Popover";
+import { FolderIconButton } from "../../../shared/ui/FolderIconButton";
 import { SecondaryButton } from "../../../shared/ui/SecondaryButton";
 import {
   inspectHarnessBinary,
@@ -447,14 +448,25 @@ function BinaryDetails({
   return (
     <>
       <div className="mt-2 rounded-md border border-content/10 bg-content/[0.03] px-2.5 py-2">
-        <span className="block max-h-12 overflow-y-auto whitespace-pre-wrap break-all font-mono text-[10px] text-content/65">
-          {inspection?.path ??
-            (error ? "CLI could not be resolved" : "Checking the selected CLI…")}
-        </span>
-        <span className="mt-1 block max-h-10 overflow-y-auto whitespace-pre-wrap break-words text-[10px] text-content/40">
-          {inspection?.version ??
-            (error ? "Retry to check this CLI" : "Checking version…")}
-        </span>
+        <div className="flex items-center justify-between gap-2">
+          <span className="min-w-0 flex-1 max-h-10 overflow-y-auto whitespace-pre-wrap break-words text-[10px] text-content/65">
+            {inspection?.path
+              ? (inspection.version ??
+                (error ? "Retry to check this CLI" : "Checking version…"))
+              : error
+                ? "CLI could not be resolved"
+                : "Checking the selected CLI…"}
+          </span>
+          {inspection?.path ? (
+            <FolderIconButton path={inspection.path} label="Open binary folder" />
+          ) : null}
+        </div>
+        {!inspection?.path ? (
+          <span className="mt-1 block max-h-10 overflow-y-auto whitespace-pre-wrap break-words text-[10px] text-content/40">
+            {inspection?.version ??
+              (error ? "Retry to check this CLI" : "Checking version…")}
+          </span>
+        ) : null}
       </div>
       {error ? (
         <span

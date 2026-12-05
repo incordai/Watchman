@@ -86,6 +86,10 @@ describe("Away from home", () => {
     act(() => button("Read only")!.click());
     await act(async () => button("Pair a phone")!.click());
     await settle();
+    expect(container.textContent).not.toContain("https://pair.example.test/#v=1&a=u1&c=K7M2Q9XA");
+    const revealPairing = container.querySelector<HTMLButtonElement>('[aria-label="Reveal pairing link"]');
+    expect(revealPairing).not.toBeNull();
+    act(() => revealPairing!.click());
     expect(container.textContent).toContain("https://pair.example.test/#v=1&a=u1&c=K7M2Q9XA");
     expect(container.querySelector('svg[aria-label="Pairing code for your phone"] path')?.getAttribute("d")).toBeTruthy();
     expect(container.textContent).toContain("Waiting for the phone");
