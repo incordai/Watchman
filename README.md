@@ -28,6 +28,7 @@
 <p align="center">
   <img alt="Windows, macOS, Linux" src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-444444" />
   <img alt="Local-first" src="https://img.shields.io/badge/Architecture-Local--first-E78F72" />
+  <img alt="Zero-MCP Local API" src="https://img.shields.io/badge/Zero--MCP-Direct%20Local%20HTTP%20API-2EA043" />
   <img alt="Apache 2.0" src="https://img.shields.io/badge/License-Apache--2.0-E78F72" />
   <img alt="Early preview" src="https://img.shields.io/badge/Status-Early%20preview-888888" />
 </p>
@@ -35,6 +36,8 @@
 **AI models have intelligence. Watchman gives them engineering experience.**
 
 Watchman is a local-first engineering workspace and agent harness by Incord AI. It connects the coding agents you already use to persistent, structured project memory, cross-provider orchestration, intelligent governance and a verification pipeline.
+
+**Zero MCP overhead — direct local HTTP APIs that save a huge amount of tokens.** Unlike MCP-heavy setups that dump dozens of bloated JSON tool schemas into the system prompt on every single turn, Watchman talks directly to its local engines (`Inmem`, `Inagent`, `Insi`, `Incode`) over fast local HTTP APIs and injects only the compact, turn-relevant context needed right now. That eliminates thousands of wasted prompt tokens per request, cuts API bills, speeds up responses, and works identically across **every** coding CLI and direct model API without requiring MCP support.
 
 Start with an idea. Research it, design the architecture, assemble a team of agents, implement in parallel, review the changes, run tests and approve the result — from one workspace. Switch models without abandoning the knowledge your project has accumulated.
 
@@ -61,6 +64,7 @@ Most coding agents are optimized for an individual conversation. Real engineerin
 
 | Engineering problem | Watchman's approach |
 | --- | --- |
+| MCP tool schemas burn thousands of context tokens every turn | Zero-MCP direct local HTTP APIs — huge token savings and universal support across every CLI and direct API model |
 | Context disappears when a session ends | Persistent project memory and compact session handoffs |
 | Agents repeat previous mistakes | Topic-linked mistakes, lessons and project knowledge |
 | Agents start coding before understanding the task | Research, architecture, design and implementation planning before coding |
