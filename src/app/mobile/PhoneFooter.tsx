@@ -7,6 +7,8 @@ import { useState, type ComponentType, type CSSProperties } from "react";
 import {
   Bot,
   Brain,
+  Eye,
+  EyeOff,
   Folder,
   FolderTree,
   GitBranch,
@@ -25,6 +27,7 @@ import {
   Zap,
 } from "../../shared/ui/icons";
 import { setDecisionFooterSlot } from "../../features/notifications/model/decisionFooterSlot";
+import { saveMaskEmails, useMaskEmails } from "../../features/settings/model/displayPrefs";
 import { worksHere, type PhoneEntryId } from "../../platform/web/surface";
 import type { LiveAgent } from "../../features/sessions/model/liveAgents";
 import { useTerminalAgents } from "../../features/sessions/model/terminalAgents";
@@ -33,11 +36,13 @@ import "./phone.css";
 
 /**
  * How many columns a tab's menu lays its entries in (`phone.css` .phone-orbit):
- * up to three in one line; four or more over two lines, so none is squeezed
- * past a phone's width or cut off.
+ * up to three in one line; four to six over two lines; seven or more in four
+ * balanced columns so none is squeezed past a phone's width or cut off.
  */
 export function orbitColumns(count: number): number {
-  return count <= 3 ? Math.max(count, 1) : Math.ceil(count / 2);
+  if (count <= 3) return Math.max(count, 1);
+  if (count <= 6) return Math.ceil(count / 2);
+  return 4;
 }
 
 /** The page the app shows, as `App.tsx` decides it (`phoneSurface`). */
@@ -55,7 +60,7 @@ export type PhoneSurface =
 
 type Item = {
   /** Its line in `platform/web/surface.ts` PHONE_ENTRIES: shown only where it works. */
-  entry: PhoneEntryId;
+  entry?: PhoneEntryId;
   label: string;
   icon: ComponentType<{ className?: string }>;
   on: boolean;
@@ -63,11 +68,14 @@ type Item = {
   run: () => void;
 };
 
-type Group = {
-  id: string;
+type FooterTab = {
+  id: "station" | "chat" | "design" | "settings" | "more";
   label: string;
   icon: ComponentType<{ className?: string }>;
-  items: Item[];
+  active: boolean;
+  badge?: boolean;
+  menuItems?: Item[];
+  onPress: () => void;
 };
 
 type Props = {
@@ -96,103 +104,152 @@ type Props = {
   onSelectAgent: (sessionId: string) => void;
 };
 
+const MORE_SURFACES = new Set<PhoneSurface>([
+  "inbox",
+  "automations",
+  "memory",
+  "notes",
+  "network",
+  "search",
+]);
+
 /**
- * The phone's menu: the desktop's rails (`app/shell/ProjectRail.tsx`,
- * `Sidebar.tsx`) folded into a glass footer. Each main tab pops its entries
- * up from the footer; every entry calls the same `App.tsx` handler the rail
- * does, so each page is the desktop's own. Rendered by `App.tsx` in phone
- * mode only (`phoneLayout.ts`).
+ * The phone's 5-tab navigation bar: Station · Chat · Design · Settings · More.
+ *
+ * Primary tabs navigate in a single tap. Tapping Station while already on
+ * Station opens the quick workspace orbit (Sessions, New session, Projects,
+ * Explorer, Changes, Workers); More opens the floating glass orbit for every
+ * secondary surface (Inbox, Automations, Workers, Memory, Notes, Network,
+ * Explorer, Changes, Projects, New session, and Privacy Hide/Show).
  */
 export function PhoneFooter(props: Props) {
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<"station" | "more" | "workers" | null>(null);
   const { active } = props;
-  // Workers (`PhoneWorkers.tsx`) is an entry of Work, not a tab of its own: the
-  // footer was already full (the owner, 2026-10-28). Its panel opens over the
-  // footer, and Work carries a dot while any is working.
+  const masked = useMaskEmails();
   const terminals = useTerminalAgents();
   const workersOpen = open === "workers";
   const working = workingCount(props.liveAgents, terminals, Date.now());
 
-  const everyGroup: Group[] = [
+  const filterWorking = (items: Item[]) =>
+    items.filter((item) => !item.entry || worksHere(item.entry));
+
+  const stationItems = filterWorking([
+    { entry: "footer:sessions", label: "Sessions", icon: MessageSquare, on: active === "workspace", run: props.onShowSessions },
+    { entry: "footer:new-session", label: "New session", icon: Plus, on: false, run: props.onNewSession },
+    { entry: "footer:projects", label: "Projects", icon: Folder, on: false, run: props.onShowProjects },
+    { entry: "footer:explorer", label: "Explorer", icon: FolderTree, on: false, run: props.onShowFiles },
+    { entry: "footer:changes", label: "Changes", icon: GitBranch, on: false, run: props.onShowChanges },
+    { entry: "footer:workers", label: "Workers", icon: Users, on: false, badge: working > 0, run: () => setOpen("workers") },
+  ]);
+
+  const moreItems = filterWorking([
+    { entry: "footer:inbox", label: "Inbox", icon: Inbox, on: active === "inbox", badge: props.inboxUnseen, run: props.onOpenInbox },
+    { entry: "footer:automations", label: "Automations", icon: Zap, on: active === "automations", run: props.onOpenAutomations },
+    { entry: "footer:workers", label: "Workers", icon: Users, on: false, badge: working > 0, run: () => setOpen("workers") },
+    { entry: "footer:memory", label: "Memory", icon: Brain, on: active === "memory", run: props.onOpenMemory },
+    ...(props.notesEnabled
+      ? [{ entry: "footer:notes", label: "Notes", icon: StickyNote, on: active === "notes", run: props.onOpenNotes } satisfies Item]
+      : []),
+    { entry: "footer:network", label: "Network", icon: Globe, on: active === "network", run: props.onOpenNetwork },
+    { entry: "footer:explorer", label: "Explorer", icon: FolderTree, on: false, run: props.onShowFiles },
+    { entry: "footer:changes", label: "Changes", icon: GitBranch, on: false, run: props.onShowChanges },
+    { entry: "footer:projects", label: "Projects", icon: Folder, on: false, run: props.onShowProjects },
+    { entry: "footer:new-session", label: "New session", icon: Plus, on: false, run: props.onNewSession },
+    { entry: "footer:search", label: "Search", icon: Search, on: active === "search", run: props.onOpenSearch },
+    { entry: "footer:terminal", label: "Terminal", icon: Terminal, on: false, run: props.onToggleTerminal },
     {
-      id: "agents",
-      label: "Agents",
+      label: masked ? "Show data" : "Hide data",
+      icon: masked ? Eye : EyeOff,
+      on: !masked,
+      run: () => saveMaskEmails(!masked),
+    },
+  ]);
+
+  const tabs: FooterTab[] = [
+    {
+      id: "station",
+      label: "Station",
       icon: Bot,
-      items: [
-        { entry: "footer:sessions", label: "Sessions", icon: MessageSquare, on: active === "workspace", run: props.onShowSessions },
-        { entry: "footer:new-session", label: "New session", icon: Plus, on: false, run: props.onNewSession },
-        { entry: "footer:chat", label: "Chat", icon: Sparkles, on: active === "chat", run: props.onOpenChat },
-        ...(props.onOpenDesign
-          ? [{ entry: "footer:design", label: "Design", icon: Palette, on: active === "design", run: props.onOpenDesign } satisfies Item]
-          : []),
-        { entry: "footer:projects", label: "Projects", icon: Folder, on: false, run: props.onShowProjects },
-      ],
+      active: active === "workspace",
+      badge: working > 0 && active !== "workspace",
+      menuItems: stationItems,
+      onPress: () => {
+        if (active === "workspace") {
+          setOpen((was) => (was === "station" ? null : "station"));
+        } else {
+          setOpen(null);
+          props.onShowSessions();
+        }
+      },
     },
-    {
-      id: "work",
-      label: "Work",
-      icon: Inbox,
-      items: [
-        { entry: "footer:inbox", label: "Inbox", icon: Inbox, on: active === "inbox", badge: props.inboxUnseen, run: props.onOpenInbox },
-        { entry: "footer:automations", label: "Automations", icon: Zap, on: active === "automations", run: props.onOpenAutomations },
-        // Not `on` while open: it is a panel over the page, not a page, so the
-        // tab of the page underneath stays lit.
-        { entry: "footer:workers", label: "Workers", icon: Users, on: false, badge: working > 0, run: () => setOpen("workers") },
-      ],
-    },
-    {
-      id: "code",
-      label: "Code",
-      icon: FolderTree,
-      items: [
-        { entry: "footer:explorer", label: "Explorer", icon: FolderTree, on: false, run: props.onShowFiles },
-        { entry: "footer:changes", label: "Changes", icon: GitBranch, on: false, run: props.onShowChanges },
-        { entry: "footer:terminal", label: "Terminal", icon: Terminal, on: false, run: props.onToggleTerminal },
-      ],
-    },
-    {
-      id: "memory",
-      label: "Memory",
-      icon: Brain,
-      items: [
-        { entry: "footer:memory", label: "Memory", icon: Brain, on: active === "memory", run: props.onOpenMemory },
-        ...(props.notesEnabled
-          ? [{ entry: "footer:notes", label: "Notes", icon: StickyNote, on: active === "notes", run: props.onOpenNotes } satisfies Item]
-          : []),
-        { entry: "footer:network", label: "Network", icon: Globe, on: active === "network", run: props.onOpenNetwork },
-      ],
-    },
-    {
-      id: "more",
-      label: "More",
-      icon: MoreHorizontal,
-      items: [
-        { entry: "footer:search", label: "Search", icon: Search, on: active === "search", run: props.onOpenSearch },
-        { entry: "footer:settings", label: "Settings", icon: Settings, on: active === "settings", run: props.onOpenSettings },
-      ],
-    },
+    ...(worksHere("footer:chat")
+      ? [
+          {
+            id: "chat" as const,
+            label: "Chat",
+            icon: Sparkles,
+            active: active === "chat",
+            onPress: () => {
+              setOpen(null);
+              props.onOpenChat();
+            },
+          },
+        ]
+      : []),
+    ...(props.onOpenDesign && worksHere("footer:design")
+      ? [
+          {
+            id: "design" as const,
+            label: "Design",
+            icon: Palette,
+            active: active === "design",
+            onPress: () => {
+              setOpen(null);
+              props.onOpenDesign?.();
+            },
+          },
+        ]
+      : []),
+    ...(worksHere("footer:settings")
+      ? [
+          {
+            id: "settings" as const,
+            label: "Settings",
+            icon: Settings,
+            active: active === "settings",
+            onPress: () => {
+              setOpen(null);
+              props.onOpenSettings();
+            },
+          },
+        ]
+      : []),
+    ...(moreItems.length > 0
+      ? [
+          {
+            id: "more" as const,
+            label: "More",
+            icon: MoreHorizontal,
+            active: MORE_SURFACES.has(active),
+            badge: props.inboxUnseen || working > 0,
+            menuItems: moreItems,
+            onPress: () => setOpen((was) => (was === "more" ? null : "more")),
+          },
+        ]
+      : []),
   ];
-  // Only what works where it is drawn (`platform/web/surface.ts` PHONE_ENTRIES).
-  const groups = everyGroup
-    .map((group) => ({ ...group, items: group.items.filter((item) => worksHere(item.entry)) }))
-    .filter((group) => group.items.length > 0);
 
-  const current = groups.find((group) => group.items.some((item) => item.on))?.id ?? "agents";
-  const shown = groups.find((group) => group.id === open) ?? null;
+  const shownTab = open === "station" || open === "more"
+    ? tabs.find((tab) => tab.id === open) ?? null
+    : null;
+  const shownItems = shownTab?.menuItems ?? null;
 
-  // The notifications are not here: they float over every page, above this
-  // footer and the message box, in the app's one notice stack
-  // (`app/shell/NoticeStack.tsx`; Ravi, 2026-11-02: seen at once, without
-  // opening a tray first). This footer is one of what the stack keeps clear
-  // of (`data-notice-floor`).
   return (
     <>
-      {shown || workersOpen ? (
+      {shownTab || workersOpen ? (
         <button type="button" aria-label="Close menu" className="phone-scrim" onClick={() => setOpen(null)} />
       ) : null}
       {workersOpen ? (
-        // Workers slide up over the footer on a glass panel that scrolls when
-        // the list is long.
         <section aria-label="Workers" className="phone-sheet phone-workers phone-panel phone-pop">
           <PhoneWorkers
             agents={props.liveAgents}
@@ -205,17 +262,14 @@ export function PhoneFooter(props: Props) {
           />
         </section>
       ) : null}
-      {shown ? (
-        // A tab's entries rise over the footer as round icons with their
-        // names, on a floating glass panel that keeps the names readable,
-        // wrapping onto a second line (`orbitColumns`).
+      {shownTab && shownItems ? (
         <div
           role="menu"
-          aria-label={shown.label}
+          aria-label={shownTab.label}
           className="phone-orbit phone-panel phone-pop"
-          style={{ "--orbit-columns": orbitColumns(shown.items.length) } as CSSProperties}
+          style={{ "--orbit-columns": orbitColumns(shownItems.length) } as CSSProperties}
         >
-          {shown.items.map(({ label, icon: Icon, on, badge, run }, index) => (
+          {shownItems.map(({ label, icon: Icon, on, badge, run }, index) => (
             <button
               key={label}
               type="button"
@@ -225,7 +279,7 @@ export function PhoneFooter(props: Props) {
                 setOpen(null);
                 run();
               }}
-              style={{ animationDelay: `${index * 35}ms` }}
+              style={{ animationDelay: `${index * 24}ms` }}
               className={`phone-orbit-item phone-pop ${on ? "on" : ""}`}
             >
               <span className="phone-orbit-icon phone-glass">
@@ -237,14 +291,6 @@ export function PhoneFooter(props: Props) {
           ))}
         </div>
       ) : null}
-      {/* The minimized notifications (the owner, 2026-10-29: a minimized card
-          vanished out of sight), in a strip of their own between the page and
-          this footer: in the app's column, not over it, so the page and its
-          message box move up to make room and nothing covers them (Ravi,
-          2026-11-02); gone while it holds no chip (`phone.css`). The cards'
-          own footer slot (`decisionFooterSlot.ts`, as `app/shell/UsageFooter.tsx`
-          mounts it on the desktop), so `IncordCardToasts.tsx` portals its
-          chips here. The notice stack keeps clear of it (`data-notice-floor`). */}
       <div
         ref={setDecisionFooterSlot}
         aria-label="Minimized notifications"
@@ -252,17 +298,18 @@ export function PhoneFooter(props: Props) {
         className="phone-chip-strip"
       />
       <nav aria-label="Watchman" data-notice-floor className="phone-footer phone-panel">
-        {groups.map(({ id, label, icon: Icon, items }) => (
+        {tabs.map(({ id, label, icon: Icon, active: isTabActive, badge, menuItems, onPress }) => (
           <button
             key={id}
             type="button"
-            aria-expanded={open === id}
-            onClick={() => setOpen((was) => (was === id ? null : id))}
-            className={`phone-tab ${current === id ? "on" : ""}`}
+            aria-current={isTabActive ? "page" : undefined}
+            aria-expanded={menuItems ? open === id : undefined}
+            onClick={onPress}
+            className={`phone-tab ${isTabActive || open === id ? "on" : ""}`}
           >
             <span className="relative">
               <Icon className="size-[22px]" />
-              {items.some((item) => item.badge) ? (
+              {badge ? (
                 <span className="absolute -top-0.5 -right-1 size-2 rounded-full bg-accent" />
               ) : null}
             </span>

@@ -97,7 +97,7 @@ export const PHONE_ENTRIES = {
   "project:background": { phone: false, reason: "Saves the image on the computer (save_project_chat_background, not carried)." },
   "project:reveal": { phone: false, reason: "Opens the computer's file manager (reveal_path, not carried)." },
   "project:external-editor": { phone: false, reason: "Opens an editor on the computer (open_in_external_editor, not carried)." },
-  "project:notifications-settings": { phone: false, reason: "Opens Settings › Inbox, which the phone leaves out." },
+  "project:notifications-settings": { phone: true, reason: "Opens Settings › Inbox, which is bridged on mobile." },
   // The composer's + menu (`features/sessions/ui/Composer.tsx`). Its modes
   // (Plan, Operator, Orchestrator, Draft) are the phone's own, and a pasted
   // image is sent inline.
@@ -107,8 +107,8 @@ export const PHONE_ENTRIES = {
   },
   // Settings' top bar (`features/settings/ui/SettingsView.tsx`).
   "settings:search": {
-    phone: false,
-    reason: "The phone's top bar has no room for it beside the title; the menu lists every page the phone shows.",
+    phone: true,
+    reason: "Mobile Settings now supports quick search across all bridged settings.",
   },
   // Changes (`source-control/ui/GitChangesPanel.tsx`): the commit box, stage,
   // unstage, discard, pull, sync, publish and PR.

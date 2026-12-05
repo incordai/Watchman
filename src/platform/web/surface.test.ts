@@ -43,7 +43,6 @@ const HIDDEN_ON_PHONE: PhoneEntryId[] = [
   "project:reveal",
   "project:external-editor",
   "composer:upload-file",
-  "settings:search",
   "changes:git-writes",
 ];
 
@@ -153,22 +152,22 @@ describe("rendered entry points", () => {
   it("leaves Terminal and Search out of the phone's footer menus", () => {
     markWebClient();
     act(() => root.render(footer()));
-    openTab("CODE");
-    expect(labels()).toEqual(["Explorer", "Changes"]);
-    openTab("CODE");
     openTab("MORE");
-    expect(labels()).toEqual(["Settings"]);
+    const items = labels();
+    expect(items).not.toContain("Terminal");
+    expect(items).not.toContain("Search");
+    expect(items).toEqual(expect.arrayContaining(["Inbox", "Automations", "Workers", "Explorer", "Changes"]));
   });
 
-  // Workers is an entry of Work, not a seventh tab: the footer was already full
-  // (the owner, 2026-10-28). It opens its panel over the footer.
-  it("opens Workers from the Work menu, without a tab of its own", () => {
+  // Workers is an entry of More/Station, not a tab of its own: the footer stays
+  // focused on Station, Chat, Design, Settings, More. It opens its panel over the footer.
+  it("opens Workers from the More menu, without a tab of its own", () => {
     markWebClient();
     act(() => root.render(footer()));
     const tabs = [...container.querySelectorAll("nav[aria-label='Watchman'] > button")].map((b) => b.textContent);
     expect(tabs.some((t) => t?.includes("WORKERS"))).toBe(false);
-    openTab("WORK");
-    expect(labels()).toEqual(["Inbox", "Automations", "Workers"]);
+    openTab("MORE");
+    expect(labels()).toEqual(expect.arrayContaining(["Inbox", "Automations", "Workers"]));
     const workers = [...container.querySelectorAll<HTMLButtonElement>(".phone-orbit-item")].find((b) => b.textContent === "Workers")!;
     act(() => workers.click());
     expect(container.querySelector(".phone-orbit")).toBeNull();
@@ -177,8 +176,8 @@ describe("rendered entry points", () => {
 
   it("keeps them where they work", () => {
     act(() => root.render(footer()));
-    openTab("CODE");
-    expect(labels()).toEqual(["Explorer", "Changes", "Terminal"]);
+    openTab("MORE");
+    expect(labels()).toEqual(expect.arrayContaining(["Explorer", "Changes", "Terminal", "Search"]));
   });
 
   it("draws no Browser or Agent Terminal button on the phone, and both on the desktop", () => {

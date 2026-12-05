@@ -100,6 +100,7 @@ html.is-phone .notice-stack {
 .phone-tab {
   position: relative;
   flex: 1;
+  min-width: 0;
   height: 50px;
   display: flex;
   flex-direction: column;
@@ -108,9 +109,14 @@ html.is-phone .notice-stack {
   gap: 3px;
   font-size: 10px;
   font-weight: 500;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.1em;
   color: color-mix(in srgb, var(--color-content) var(--phone-dim-ink), transparent);
-  transition: color 0.25s;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition: color 0.2s, transform 0.12s;
+}
+.phone-tab:active {
+  transform: scale(0.95);
 }
 .phone-tab.on {
   color: var(--color-accent);
@@ -146,9 +152,12 @@ html.is-phone .notice-stack {
   right: calc(env(safe-area-inset-right) + 12px);
   bottom: calc(78px + env(safe-area-inset-bottom));
   z-index: 41;
+  max-height: 62vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: grid;
   grid-template-columns: repeat(var(--orbit-columns, 4), minmax(0, 1fr));
-  gap: 12px 8px;
+  gap: 12px 6px;
   padding: 14px 10px 12px;
 }
 .phone-orbit-item {
@@ -321,6 +330,11 @@ html.is-phone .notice-stack {
 }
 .phone-list-drawer [role="separator"][aria-orientation="vertical"] {
   display: none;
+}
+
+/* Keep mobile Settings panes cleanly contained with zero sideways drift. */
+html.is-phone [data-app-settings] {
+  overflow-x: hidden;
 }
 
 @media (prefers-reduced-motion: reduce) {

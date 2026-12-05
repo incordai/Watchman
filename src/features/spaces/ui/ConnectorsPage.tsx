@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useCallback, useEffect, useState } from "react";
+import { isWebClient } from "../../../platform/web/mode";
 import { PrivateText } from "../../../shared/ui/PrivateText";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
 import {
@@ -80,9 +81,9 @@ function ConnectorRowItem({
       }
       description={connectorStatusNode(c)}
     >
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         {c.kind === "agent_mail" ? <AgentMailRowActions service={c} chosen={chosenMail} onChanged={onReload} /> : null}
-        {site && c.profile ? (
+        {site && c.profile && !isWebClient() ? (
           <button
             type="button"
             className={SECONDARY_BUTTON}

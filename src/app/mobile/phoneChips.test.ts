@@ -169,8 +169,8 @@ describe("a minimized notification on the phone", () => {
     await mount();
     await act(async () => stack().querySelector<HTMLButtonElement>('article button[aria-label="Minimize"]')!.click());
     expect(strip()!.contains(chip())).toBe(true);
-    const agents = [...container.querySelectorAll<HTMLButtonElement>("nav button")].find((b) => b.textContent === "AGENTS")!;
-    await act(async () => agents.click());
+    const more = [...container.querySelectorAll<HTMLButtonElement>("nav button")].find((b) => b.textContent === "MORE")!;
+    await act(async () => more.click());
     expect(strip()!.contains(chip())).toBe(true);
     expect(stack().contains(chip())).toBe(false);
   });

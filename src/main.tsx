@@ -40,6 +40,7 @@ import { whenLinkStatus } from "./platform/link/linkStatus";
 import { registerServiceWorker } from "./platform/web/serviceWorker";
 import { followLayoutChanges, isPhoneMode } from "./app/mobile/phoneLayout";
 import { showStartFailure, watchUpdates } from "./platform/web/pageNotice";
+import { initPrefsSync } from "./platform/web/prefsSync";
 import "./styles/index.css";
 
 performance.mark("watchman:bootstrap");
@@ -228,6 +229,7 @@ function bootDesktop() {
       { default: App },
     ]) => {
       performance.mark("watchman:workspace-ready");
+      void initPrefsSync();
       const installedUpdate = windowTransfer ? null : consumeInstalledUpdate();
       appRendered = true;
       root().render(

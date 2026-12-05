@@ -1055,7 +1055,7 @@ pub(crate) fn nudge(session_id: &str) {
     wake(Wake::Session(session_id.to_string()));
 }
 
-fn nudge_all() {
+pub(crate) fn nudge_all() {
     wake(Wake::All);
 }
 

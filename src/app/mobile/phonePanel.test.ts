@@ -190,14 +190,17 @@ describe("the footer's tab menu", () => {
     expect(tab("ALERTS")).toBeUndefined();
     expect(container.querySelector('[aria-label^="Notifications"]')).toBeNull();
     expect(scrim()).toBeNull();
-    act(() => tab("AGENTS").click());
+    act(() => tab("MORE").click());
     expect(scrim()?.className).toBe("phone-scrim");
     act(() => scrim()!.click());
     expect(scrim()).toBeNull();
   });
 
-  it("opens as a glass panel of two lines for Agents' four entries", () => {
+  it("renders Station, Chat, Design, Settings, More tabs and opens the Station & More glass orbits", () => {
     const noop = () => undefined;
+    const onOpenChat = vi.fn();
+    const onOpenDesign = vi.fn();
+    const onOpenSettings = vi.fn();
     act(() =>
       root.render(
         createElement(PhoneFooter, {
@@ -207,7 +210,8 @@ describe("the footer's tab menu", () => {
           onShowSessions: noop,
           onShowProjects: noop,
           onNewSession: noop,
-          onOpenChat: noop,
+          onOpenChat,
+          onOpenDesign,
           onOpenInbox: noop,
           onOpenAutomations: noop,
           onShowFiles: noop,
@@ -217,25 +221,49 @@ describe("the footer's tab menu", () => {
           onOpenNotes: noop,
           onOpenNetwork: noop,
           onOpenSearch: noop,
-          onOpenSettings: noop,
+          onOpenSettings,
           liveAgents: [],
           onSelectAgent: noop,
         }),
       ),
     );
-    const agents = [...container.querySelectorAll("button")].find((b) => b.textContent === "AGENTS")!;
-    act(() => agents.click());
-    const menu = container.querySelector<HTMLElement>('[role="menu"]')!;
-    expect(menu.getAttribute("aria-label")).toBe("Agents");
-    expect(menu.classList.contains("phone-orbit")).toBe(true);
-    expect(menu.classList.contains("phone-panel")).toBe(true);
-    expect(menu.style.getPropertyValue("--orbit-columns")).toBe("2");
-    expect([...menu.querySelectorAll(".phone-orbit-label")].map((label) => label.textContent)).toEqual([
+    const navTabs = [...container.querySelectorAll("nav.phone-footer button")].map((b) => b.textContent);
+    expect(navTabs).toEqual(["STATION", "CHAT", "DESIGN", "SETTINGS", "MORE"]);
+
+    const findTab = (name: string) => [...container.querySelectorAll("nav.phone-footer button")].find((b) => b.textContent === name)!;
+    // Direct 1-tap primary tabs
+    act(() => findTab("CHAT").click());
+    expect(onOpenChat).toHaveBeenCalledTimes(1);
+    act(() => findTab("DESIGN").click());
+    expect(onOpenDesign).toHaveBeenCalledTimes(1);
+    act(() => findTab("SETTINGS").click());
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+
+    // Tapping STATION while already on workspace opens the Station quick orbit
+    act(() => findTab("STATION").click());
+    const stationMenu = container.querySelector<HTMLElement>('[role="menu"]')!;
+    expect(stationMenu.getAttribute("aria-label")).toBe("Station");
+    expect(stationMenu.classList.contains("phone-orbit")).toBe(true);
+    expect(stationMenu.classList.contains("phone-panel")).toBe(true);
+    expect(stationMenu.style.getPropertyValue("--orbit-columns")).toBe("3");
+    expect([...stationMenu.querySelectorAll(".phone-orbit-label")].map((label) => label.textContent)).toEqual([
       "Sessions",
       "New session",
-      "Chat",
       "Projects",
+      "Explorer",
+      "Changes",
+      "Workers",
     ]);
+
+    // Tapping MORE opens the More glass orbit with secondary surfaces
+    act(() => findTab("MORE").click());
+    const moreMenu = container.querySelector<HTMLElement>('[role="menu"]')!;
+    expect(moreMenu.getAttribute("aria-label")).toBe("More");
+    expect(moreMenu.classList.contains("phone-orbit")).toBe(true);
+    expect(moreMenu.classList.contains("phone-panel")).toBe(true);
+    expect([...moreMenu.querySelectorAll(".phone-orbit-label")].map((label) => label.textContent)).toEqual(
+      expect.arrayContaining(["Inbox", "Automations", "Workers", "Memory", "Notes", "Network"]),
+    );
     expect(container.querySelector("nav.phone-footer")?.classList.contains("phone-panel")).toBe(true);
   });
 });

@@ -5,7 +5,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { worksHere } from "../../../platform/web/surface";
-import { RotateCcw } from "../../../shared/ui/icons";
+import { isPhoneMode } from "../../../app/mobile/phoneLayout";
+import { Eye, EyeOff, RotateCcw } from "../../../shared/ui/icons";
+import { saveMaskEmails, useMaskEmails } from "../model/displayPrefs";
 import { InfoTooltip, RevealedSetting, settingDomId } from "./settingsControls";
 import { WindowControls } from "../../../app/shell/WindowControls";
 import { OverlayNav } from "../../../app/shell/TitleBar";
@@ -139,6 +141,8 @@ function SettingsHeaderBar({
   setHeaderSlot: (el: HTMLDivElement | null) => void;
 }) {
   const description = settingsSectionDescription(section);
+  const masked = useMaskEmails();
+  const phone = isPhoneMode();
   return (
     <div
       className="flex h-10 shrink-0 select-none items-center border-b border-stroke"
@@ -183,6 +187,22 @@ function SettingsHeaderBar({
             <span className="max-sm:hidden">Restore defaults</span>
           </button>
         ) : null}
+        {phone ? (
+          <button
+            type="button"
+            aria-label={masked ? "Show private details" : "Hide private details"}
+            title={masked ? "Private details hidden — tap to show" : "Private details visible — tap to hide"}
+            onClick={() => saveMaskEmails(!masked)}
+            className={`flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11.5px] transition-colors ${
+              masked
+                ? "text-content/65 hover:bg-content/10 hover:text-content"
+                : "bg-accent/15 text-accent hover:bg-accent/20"
+            }`}
+          >
+            {masked ? <EyeOff className="size-3.5" strokeWidth={1.75} /> : <Eye className="size-3.5" strokeWidth={1.75} />}
+            <span>{masked ? "Hide" : "Show"}</span>
+          </button>
+        ) : null}
         {worksHere("settings:search") ? <SettingsSearch onReveal={onReveal} /> : null}
       </div>
       {IS_MAC ? null : <WindowControls />}
@@ -223,8 +243,8 @@ export function SettingsView(props: Props) {
       <SettingsHeaderSlot.Provider value={headerSlot}>
         {fullBleedPage ?? (
           <RevealedSetting.Provider value={revealed}>
-            <div ref={lockOverscroll} className="@container/settings min-h-0 flex-1 overflow-y-auto overscroll-none">
-              <div className="mx-auto w-full max-w-5xl px-5 py-6 pb-16 @min-[560px]/settings:px-8 @min-[560px]/settings:py-8">
+            <div ref={lockOverscroll} className="@container/settings min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-none">
+              <div className="mx-auto w-full max-w-5xl px-4 py-5 pb-16 @min-[560px]/settings:px-8 @min-[560px]/settings:py-8">
                 {renderWorkspaceSettingsSection({
                   section, appearance, cwd, recents, sessions, liveSessions,
                   onRemoveWorktree, onCheckWorktreeRemoval, onDeleteWorktreeSessions,

@@ -1032,13 +1032,11 @@ describe("how agents reach Incord", () => {
 });
 
 describe("settings search on the phone", () => {
-  // The owner, 2026-10-27: the search box overlapped the title in the phone's
-  // narrow top bar (`platform/web/surface.ts` settings:search).
-  it("is left out of the phone's top bar, which keeps only the title, and stays on the desktop", async () => {
+  it("renders compact search on both phone and desktop alongside Restore defaults", async () => {
     markWebClient();
     try {
       await render("appearance");
-      expect(container.querySelector('[aria-label="Search settings"]')).toBeNull();
+      expect(container.querySelector('[aria-label="Search settings"]')).not.toBeNull();
       expect(container.textContent).toContain("Appearance");
       // Restore defaults keeps its icon and its name for a screen reader.
       expect(container.querySelector('[aria-label="Restore defaults"]')).not.toBeNull();

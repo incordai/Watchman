@@ -27,17 +27,10 @@ import {
 // one list in `settings.ts`, read by the menu, search, and `Group`/`Row`.
 
 const DESKTOP_ONLY_SECTIONS = [
-  // Its Agent tab lists the agents kept in the computer window's own storage, which a phone does not share (2026-11-23).
-  "dna",
   "keybindings",
-  "phones",
-  "permissions",
-  "design",
-  "providers",
   "plugins",
   "account",
-  "connectors",
-  "inbox",
+  "project-sites",
 ];
 
 const sectionIds = (surface: "desktop" | "phone") =>
@@ -59,7 +52,28 @@ describe("settings on the phone", () => {
     const phone = sectionIds("phone");
     for (const id of DESKTOP_ONLY_SECTIONS) expect(phone).not.toContain(id);
     expect(phone).toEqual(
-      expect.arrayContaining(["general", "profile", "appearance", "chat", "voice", "skills", "guards", "rules"]),
+      expect.arrayContaining([
+        "general",
+        "profile",
+        "dna",
+        "appearance",
+        "phones",
+        "permissions",
+        "agents",
+        "chat",
+        "design",
+        "research",
+        "voice",
+        "local-models",
+        "providers",
+        "skills",
+        "guards",
+        "rules",
+        "services",
+        "project-secrets",
+        "connectors",
+        "inbox",
+      ]),
     );
     expect(new Set(sectionIds("desktop"))).toEqual(new Set(SETTINGS_SECTIONS.map((section) => section.id)));
   });
@@ -116,7 +130,8 @@ describe("settings on the phone", () => {
     vi.stubGlobal("localStorage", { getItem: () => "keybindings", setItem: () => undefined });
     expect(loadSettingsSection("phone")).toBe("general");
     expect(loadSettingsSection("desktop")).toBe("keybindings");
-    expect(shownSettingsSection("providers", "phone")).toBe("general");
+    expect(shownSettingsSection("plugins", "phone")).toBe("general");
+    expect(shownSettingsSection("providers", "phone")).toBe("providers");
     expect(shownSettingsSection("appearance", "phone")).toBe("appearance");
   });
 });

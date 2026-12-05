@@ -36,20 +36,20 @@ import { PhoneLinkCard } from "./PhoneLinkCard";
  * with this computer or with the owner's cloud box (`CloudBoxCard.tsx`).
  */
 export function PhonesPage() {
+  if (isWebClient()) {
+    return (
+      <div className="space-y-6">
+        <ThisPhoneCard />
+        <p className="text-[12px] leading-relaxed text-content/55">
+          Pairing new phones, managing LAN access, and revoking devices are managed from Watchman on your desktop computer.
+        </p>
+      </div>
+    );
+  }
   return (
     <SettingsTabs
       label="Phone sections"
       tabs={[
-        ...(isWebClient()
-          ? [
-              {
-                id: "this-phone",
-                label: "This phone",
-                description: "Notifications, the microphone and the camera, each allowed from its own button.",
-                content: <ThisPhoneCard />,
-              },
-            ]
-          : []),
         {
           id: "phone-link",
           label: "Remote & Cloud box",

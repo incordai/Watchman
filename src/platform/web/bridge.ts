@@ -345,6 +345,128 @@ export const ROUTES: Record<string, Route> = {
     method: "runtime.status",
     result: (status) => (status as { version?: unknown } | null)?.version ?? null,
   },
+  // Personal Assistant (`inagent`) bridged from desktop (`runtime/mobile_settings.rs`).
+  inagent_http: {
+    method: "inagent.http",
+    params: (args) => ({
+      method: args.method,
+      path: args.path,
+      body: args.body ?? null,
+    }),
+  },
+  inagent_status: { method: "inagent.status" },
+  inagent_ensure: { method: "inagent.ensure" },
+  // Provider API keys, multi-account profiles & Incode settings.
+  provider_key_set: { method: "providers.keySet", params: pick("provider", "name", "value") },
+  provider_key_delete: { method: "providers.keyDelete", params: pick("provider", "name") },
+  incode_keys_engine_sync: { method: "providers.incodeKeysSync" },
+  provider_accounts_load: { method: "providers.accountsLoad" },
+  provider_accounts_save: { method: "providers.accountsSave", params: pick("state") },
+  provider_account_remove: { method: "providers.accountRemove", params: pick("provider", "accountId") },
+  provider_account_key_status: { method: "providers.accountKeyStatus", params: pick("provider", "accountId") },
+  provider_account_key_set: { method: "providers.accountKeySet", params: pick("provider", "accountId", "key") },
+  provider_account_key_delete: { method: "providers.accountKeyDelete", params: pick("provider", "accountId") },
+  provider_account_codex_api_login: { method: "providers.codexApiLogin", params: pick("accountId", "key") },
+  provider_account_folder: { method: "providers.accountFolder", params: pick("provider", "accountId") },
+  fetch_pi_usage: { method: "providers.piUsage", params: pick("provider") },
+  fetch_opencode_go_usage: { method: "providers.opencodeGoUsage" },
+  incode_api_fallback: { method: "providers.incodeApiFallback" },
+  incode_api_fallback_set: { method: "providers.incodeApiFallbackSet", params: pick("entries") },
+  incode_api_service_add: { method: "providers.incodeApiServiceAdd", params: pick("service") },
+  incode_sub_models: { method: "providers.incodeSubModels" },
+  incode_sub_model_set: { method: "providers.incodeSubModelSet", params: pick("route", "model") },
+  incode_token_limits: { method: "providers.incodeTokenLimits" },
+  incode_token_limits_set: { method: "providers.incodeTokenLimitsSet", params: pick("limits") },
+  // Project secrets (write-only values, never returned to mobile).
+  project_secrets_list: { method: "secrets.list", params: pick("cwd") },
+  project_secret_set: { method: "secrets.set", params: pick("cwd", "name", "value") },
+  project_secret_delete: { method: "secrets.delete", params: pick("cwd", "name") },
+  // Connectors & agent mail.
+  connectors_list: { method: "connectors.list" },
+  connector_create: {
+    method: "connectors.create",
+    params: (args) => ({
+      kind: args.kind,
+      auth: args.auth,
+      label: args.label,
+      config: args.config ?? {},
+      secrets: args.secrets ?? {},
+      profile: args.profile ?? "",
+    }),
+  },
+  connector_remove: { method: "connectors.remove", params: pick("id") },
+  connector_test: { method: "connectors.test", params: pick("id") },
+  connector_uses_list: { method: "connectors.usesList", params: pick("ownerKind", "ownerId") },
+  connector_use_add: {
+    method: "connectors.useAdd",
+    params: (args) => ({
+      connectorId: args.connectorId,
+      ownerKind: args.ownerKind,
+      ownerId: args.ownerId,
+      departmentId: args.departmentId ?? null,
+      useKind: args.useKind,
+      mode: args.mode,
+    }),
+  },
+  connector_use_remove: { method: "connectors.useRemove", params: pick("id") },
+  connector_use_sync: { method: "connectors.useSync", params: pick("id") },
+  social_login_browsers: { method: "connectors.socialLoginBrowsers" },
+  social_login_status: { method: "connectors.socialLoginStatus", params: pick("site", "profile") },
+  agent_mail_chosen: { method: "agentMail.chosen" },
+  agent_mail_choose: { method: "agentMail.choose", params: pick("id") },
+  agent_mail_update: { method: "agentMail.update", params: pick("id", "addresses") },
+  agent_mail_test: { method: "agentMail.test", params: pick("id") },
+  agent_mail_drafts: { method: "agentMail.drafts" },
+  agent_mail_decide: {
+    method: "agentMail.decide",
+    params: (args) => ({ id: args.id, decision: args.decision, edit: args.edit ?? null }),
+  },
+  // Inbox integration credentials.
+  linear_set_token: { method: "linear.setToken", params: pick("token") },
+  jira_set_config: { method: "jira.setConfig", params: pick("site", "email", "token") },
+  gitlab_set_config: { method: "gitlab.setConfig", params: pick("url", "token") },
+  azure_devops_set_config: { method: "azureDevops.setConfig", params: pick("url", "token") },
+  // Local models.
+  local_models_choices: { method: "localModels.choices" },
+  local_models_choose: { method: "localModels.choose", params: pick("model", "value") },
+  local_models_restart_engine: { method: "localModels.restartEngine" },
+  // Services, resources, permissions, calendar, session capture & research sync.
+  software_status: { method: "services.softwareStatus" },
+  web_reader_status: { method: "services.webReaderStatus" },
+  insi_errors_status: { method: "services.insiErrorsStatus" },
+  system_resources: { method: "desk.systemResources" },
+  agent_memory: {
+    method: "desk.agentMemory",
+    params: (args) => ({ sessionIds: args.sessionIds ?? null }),
+  },
+  permissions_status: { method: "desk.permissionsStatus" },
+  calendar_list_events: {
+    method: "calendar.listEvents",
+    params: (args) => ({ date: args.date ?? null, days: args.days ?? null }),
+  },
+  calendar_create_event: {
+    method: "calendar.createEvent",
+    params: (args) => ({
+      title: args.title,
+      startIso: args.startIso,
+      endIso: args.endIso,
+      calendarName: args.calendarName ?? null,
+      location: args.location ?? null,
+      notes: args.notes ?? null,
+    }),
+  },
+  session_capture_settings_get: { method: "sessionCapture.get" },
+  session_capture_settings_set: { method: "sessionCapture.set", params: pick("settings") },
+  research_engine_sync: {
+    method: "research.sync",
+    params: (args) => ({
+      githubConnectorId: args.githubConnectorId ?? null,
+      xConnectorId: args.xConnectorId ?? null,
+    }),
+  },
+  // Synced desktop <-> mobile preferences.
+  synced_prefs_get_all: { method: "prefs.getAll" },
+  synced_prefs_set: { method: "prefs.set", params: pick("entries", "origin") },
 };
 
 /**
@@ -430,6 +552,8 @@ export const EVENT_TOPICS: Record<string, string> = {
   // A Chat conversation as it changes, its reply live, from whichever device
   // runs it (`features/chat/model/chatStream.ts`).
   "watchman:chat-stream": "chats",
+  // Synced desktop <-> mobile preferences (`runtime/mobile_settings.rs`).
+  "watchman:prefs-changed": "prefs",
   // The memory engine's owner console stream and notification bus
   // (`engine.ts` PipedStream).
   "engine-owner-stream": "owner",

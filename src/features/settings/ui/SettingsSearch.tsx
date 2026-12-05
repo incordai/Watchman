@@ -115,7 +115,7 @@ export function SettingsSearch({
 
   return (
     <div ref={root} className="relative shrink-0">
-      <label className="flex h-7 w-48 items-center gap-2 rounded-md border border-content/10 px-2 text-content/45 focus-within:border-content/20">
+      <label className="flex h-7 w-32 items-center gap-1.5 rounded-md border border-content/10 px-2 text-content/45 focus-within:border-content/20 sm:w-48 sm:gap-2">
         <Search className="size-3.5 shrink-0" strokeWidth={1.75} />
         <input
           ref={input}

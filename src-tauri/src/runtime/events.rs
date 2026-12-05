@@ -41,6 +41,8 @@ pub const TOPICS: &[(&str, &[&str])] = &[
     // A Chat window conversation as it changes, its reply live, pushed by the
     // device running it (`chats_live.rs`, `src/features/chat/model/chatStream.ts`).
     ("chats", &[crate::chats_live::STREAM]),
+    // Synced desktop <-> mobile preferences (`mobile_settings.rs`).
+    ("prefs", &[super::mobile_settings::PREFS_CHANGED_EVENT]),
     // The memory engine's owner console stream, passed on by `engine.rs`
     // `forward_owner_stream` while someone listens.
     ("owner", &[super::engine::OWNER_STREAM_EVENT]),

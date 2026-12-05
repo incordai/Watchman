@@ -3,6 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
+import { isWebClient } from "../../../platform/web/mode";
 import { enableAllPlan } from "../model/permissions";
 import { Group } from "../../settings/ui/settingsControls";
 import { PermissionRows, RelaunchNotice } from "./PermissionRows";
@@ -21,14 +22,19 @@ import { usePermissions } from "./usePermissions";
  * the system's own ask the first time, the exact Settings page after.
  */
 export function PermissionsPage() {
+  const remote = isWebClient();
   const { entries, error, busy, relaunchOffered, allow, enableAll, restart } = usePermissions(true);
-  const canEnableAll = entries !== null && enableAllPlan(entries).length > 0;
+  const canEnableAll = !remote && entries !== null && enableAllPlan(entries).length > 0;
   return (
     <div className="flex flex-col gap-6">
-      {relaunchOffered ? <RelaunchNotice onRelaunch={restart} /> : null}
+      {!remote && relaunchOffered ? <RelaunchNotice onRelaunch={restart} /> : null}
       <Group
         title="Allow Watchman to"
-        description="Required permissions keep coding, Orchestrator, memory, and voice working without mid-session prompts. Optional permissions (such as Location and Screen Recording) can be changed anytime."
+        description={
+          remote
+            ? "Live permission status of Watchman on your desktop computer. System permission dialogs can only be toggled directly on the desktop."
+            : "Required permissions keep coding, Orchestrator, memory, and voice working without mid-session prompts. Optional permissions (such as Location and Screen Recording) can be changed anytime."
+        }
         action={
           canEnableAll ? (
             <button
@@ -45,7 +51,7 @@ export function PermissionsPage() {
         {entries === null ? (
           <p className="px-4 py-3.5 text-[12.5px] text-content/55">Checking…</p>
         ) : (
-          <PermissionRows entries={entries} busy={busy} onAllow={(kind) => void allow(kind)} />
+          <PermissionRows entries={entries} busy={busy} readOnly={remote} onAllow={(kind) => void allow(kind)} />
         )}
       </Group>
       {error ? (

@@ -51,10 +51,12 @@ const ICONS: Record<PermissionKind, ReactNode> = {
 export function PermissionRows({
   entries,
   busy,
+  readOnly = false,
   onAllow,
 }: {
   entries: readonly PermissionEntry[];
   busy: ReadonlySet<PermissionKind>;
+  readOnly?: boolean;
   onAllow: (kind: PermissionKind) => void;
 }) {
   if (entries.length === 0) {
@@ -84,6 +86,7 @@ export function PermissionRows({
                 entry={entry}
                 required
                 busy={busy.has(entry.kind)}
+                readOnly={readOnly}
                 onAllow={() => onAllow(entry.kind)}
               />
             ))}
@@ -104,6 +107,7 @@ export function PermissionRows({
                 entry={entry}
                 required={false}
                 busy={busy.has(entry.kind)}
+                readOnly={readOnly}
                 onAllow={() => onAllow(entry.kind)}
               />
             ))}
@@ -118,11 +122,13 @@ function PermissionRow({
   entry,
   required,
   busy,
+  readOnly,
   onAllow,
 }: {
   entry: PermissionEntry;
   required: boolean;
   busy: boolean;
+  readOnly: boolean;
   onAllow: () => void;
 }) {
   const copy = PERMISSION_COPY[entry.kind];
@@ -154,6 +160,14 @@ function PermissionRow({
       {entry.state === "granted" ? (
         <span className="flex shrink-0 items-center gap-1 pt-0.5 text-[12px] text-emerald-400">
           <Check className="size-3.5" /> {stateLabel(entry.state)}
+        </span>
+      ) : readOnly ? (
+        <span
+          className={`shrink-0 pt-0.5 text-[12px] ${
+            entry.state === "denied" ? "text-amber-300" : "text-content/50"
+          }`}
+        >
+          {stateLabel(entry.state)}
         </span>
       ) : label ? (
         <div className="flex shrink-0 flex-col items-end gap-1">

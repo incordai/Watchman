@@ -383,6 +383,8 @@ macro_rules! app_invoke_handler {
             runtime::link_local::phone_link_relay_devices,
             runtime::link_local::phone_link_remove,
             runtime::link_local::phone_link_sign_out,
+            runtime::mobile_settings::synced_prefs_get_all,
+            runtime::mobile_settings::synced_prefs_set,
             session_store::session_upsert,
             session_store::session_list_by_project,
             session_store::session_rebase_project,

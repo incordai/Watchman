@@ -127,9 +127,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     // Not "skills" (a User DNA field): that word finds the Skills page alone.
     keywords:
       "dna user agent helix template traits profile playbook strengths mistakes rules people family friends communication food drink travel hobbies gear driving places nightlife plans goals routines schedule work style tools pro",
-    // The Agent tab lists Watchman's agents, which are kept in the computer window's own storage
-    // (spaces.ts `watchman.spaces.v1`); a phone's browser has its own storage and none of them.
-    phone: false,
+    // Kept by the engine and synced desktop spaces (`prefsSync.ts`).
+    phone: true,
   },
   {
     id: "appearance",
@@ -162,9 +161,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       "Open Watchman from a phone on the same network, and choose which phones and devices may connect.",
     keywords:
       "phone mobile tablet device token pair connect remote network wifi lan access revoke browser",
-    // Letting phones in is the owner's, at the computer: the bridge answers
-    // every phone_access_* / phone_devices_* with "managed on the computer".
-    phone: false,
+    // Shows "This phone" status and notifications on mobile; pairing stays on desktop.
+    phone: true,
   },
   {
     id: "permissions",
@@ -174,9 +172,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       "What this computer makes you allow before Watchman can use the microphone, work other apps, or see the screen.",
     keywords:
       "permission allow privacy microphone accessibility screen recording automation system events calendar contacts photos gallery documents files location geo weather security macos windows",
-    // The computer's own system switches, read and asked for by the desktop app
-    // (`permissions_status`, not carried by the bridge).
-    phone: false,
+    // Desktop permission states are bridged read-only (`desk.permissionsStatus`).
+    phone: true,
   },
   {
     id: "agents",
@@ -186,10 +183,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       "How agents work for you: the heartbeat that keeps them going, how many sub-agents may run at once, roadmap continuation, how their questions reach you, and who runs the Orchestrator.",
     keywords:
       "agent agents heartbeat nudge idle continue background job monitor test ci sub-agent subagent limit parallel max running roadmap milestone question popup card orchestrator worktree",
-    // The heartbeat and its switches act in the desktop window that runs the
-    // agents and are kept in its storage (`agentSettings.ts`); a phone's copy
-    // would steer nothing.
-    phone: false,
+    // Synced live with desktop (`prefsSync.ts`) and Incode token limits (`providers.incodeTokenLimits*`).
+    phone: true,
   },
   {
     id: "chat",
@@ -211,8 +206,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       "Separate Studio model lists and defaults for Image, Video, 3D, Audio, and the Design prompt director.",
     keywords:
       "design studio models image video 3d audio mascot fal atlas runware flux kling veo trellis minimax auto-direct",
-    // Studio model lists live in the desktop Design window's own configuration.
-    phone: false,
+    // Studio model lists sync live between desktop and mobile (`prefsSync.ts`).
+    phone: true,
   },
   {
     id: "research",
@@ -222,9 +217,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       "What Chat's Research mode plans with, which recent community sources it searches, and how far back.",
     keywords:
       "research web search reddit hacker news youtube polymarket github sources model days window depth last 30 days",
-    // Kept in the desktop's own storage (research/researchSettings.ts) and
-    // read by the desktop Chat window's research; a phone's copy would steer nothing.
-    phone: false,
+    // Synced live with desktop (`prefsSync.ts`) and research keys (`research.sync`).
+    phone: true,
   },
   {
     id: "voice",
@@ -244,9 +238,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       "The models that run on this computer: what each is for, which version is installed, and the speech model choice.",
     keywords:
       "local models search embedder reranker rag mini llm language speech voice text recognition ocr q4 q8 quality download disk size precision restart engine",
-    // The choice is saved by the computer's own commands (local_models_choose,
-    // local_models_restart_engine), which the bridge does not carry.
-    phone: false,
+    // Bridged through `localModels.*` (`runtime/mobile_settings.rs`).
+    phone: true,
   },
   {
     id: "providers",
@@ -256,10 +249,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       "Provider accounts, agent CLIs Watchman can drive, multi-key Gemini/OpenAI/free API pools with serial fallback, and the model new sessions start with.",
     keywords:
       "account sign in login model harness claude codex gemini openai chatgpt api key pool free paid rpm rpd daily limit 429 serial fallback openrouter anthropic zai cli default hooks",
-    // Accounts, keys and CLI paths belong to the computer the agents run on:
-    // provider_key_set, provider_account_* and the CLI paths are not carried
-    // (the bridge reads the desktop's paths so a phone never steers them).
-    phone: false,
+    // API keys, accounts, fallback pools, and defaults bridged via `providers.*` + `prefsSync.ts`.
+    phone: true,
   },
   {
     id: "skills",
@@ -324,8 +315,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       "Everything Watchman works with on this machine: the Incord services and whether each is connected, the software and the AI providers and whether each is installed. Data moves along a line only while its service is connected or its program installed.",
     keywords:
       "services service incord inmem memory incode inbrowse browser inagent insi inveda inlang manthan connected connection status software git blender ai providers claude codex copilot antigravity agy installed",
-    // The checks read this computer (its engine, its browser, its CLIs); a phone has its own.
-    phone: false,
+    // Desktop service & CLI health bridged via `services.*`, `inagent.status`, and `engine.request`.
+    phone: true,
   },
   {
     id: "project-sites",
@@ -345,8 +336,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     description:
       "Each project's passwords, API keys and tokens, kept in your system's credential store. Commands Watchman starts in the project get them as environment variables; agents use them and never see a value.",
     keywords: "secrets secret password passwords api key keys token tokens env environment variable credential keychain vault hide",
-    // The values are in this computer's credential store.
-    phone: false,
+    // Project secret names and write-only saves bridged via `secrets.*`.
+    phone: true,
   },
   {
     id: "connectors",
@@ -356,10 +347,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       "Sign in once to a database, mailbox, GitHub, X or LinkedIn. Companies use connectors to fill their memory; agents to reach the account.",
     keywords:
       "connector connectors data source ingest ingestion database sqlite postgres mysql email gmail imap github x twitter linkedin telegram whatsapp calendar login sign in live sync watch draft reply autonomous assistant permissions",
-    // Signing in to X or LinkedIn opens a browser window on the computer
-    // (social_login_*, not carried), and a database connector names files
-    // and hosts as the computer sees them.
-    phone: false,
+    // API/credential connectors, testing, uses, and agent mail bridged via `connectors.*` & `agentMail.*`.
+    phone: true,
   },
   {
     id: "companies",
@@ -391,10 +380,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       "Manage Inbox services and notification preferences for each project.",
     keywords:
       "github gitlab linear jira atlassian azure devops connect token integration",
-    // Connecting a service saves its token on the computer (linear_set_token,
-    // jira_set_config, gitlab_set_config, azure_devops_set_config: only their
-    // status is carried).
-    phone: false,
+    // Linear, Jira, GitLab, and Azure DevOps credentials bridged via `*.setToken` / `*.setConfig`.
+    phone: true,
   },
   {
     id: "archive",
@@ -443,9 +430,6 @@ export const PHONE_HIDDEN_SETTINGS: Readonly<Record<string, string>> = {
   "format-on-save": "Files are not written from the phone (no file-write route).",
   "open-links": "The phone has no Watchman Browser; its links open in the phone's own browser.",
   "browser-auto-snapshot": "The phone has no Watchman Browser tab to take a snapshot of.",
-  "session-capture": "Saved in the computer's database (session_capture_settings_*, not carried).",
-  "session-capture-send": "Saved in the computer's database (session_capture_settings_*, not carried).",
-  "session-capture-keep": "Saved in the computer's database (session_capture_settings_*, not carried).",
 };
 
 export function isSettingsSectionShown(
