@@ -838,7 +838,14 @@ export function fetchAiKbStatus(signal?: AbortSignal): Promise<DnaResult<AiKbSta
 /** `POST /v1/memory/dna/ai/kb/query` — Hybrid RAG query (Haru + Tantivy BM25 + Embedder). */
 export function queryAiKb(
   message: string,
-  options: { topic?: string; top_k?: number; use_haru?: boolean; live_chat?: boolean; signal?: AbortSignal } = {},
+  options: {
+    topic?: string;
+    top_k?: number;
+    use_haru?: boolean;
+    live_chat?: boolean;
+    domain_only?: boolean;
+    signal?: AbortSignal;
+  } = {},
 ): Promise<DnaResult<AiKbQueryResponse>> {
   return dnaRequest(ENGINE_API.dna.aiKbQuery, {
     method: "POST",
@@ -848,6 +855,7 @@ export function queryAiKb(
       top_k: options.top_k ?? 3,
       use_haru: options.use_haru ?? true,
       ...(options.live_chat ? { live_chat: true } : {}),
+      ...(options.domain_only ? { domain_only: true } : {}),
     },
     signal: options.signal,
     fallbackGuide: "Could not query Conversational KB.",
