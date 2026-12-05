@@ -58,12 +58,12 @@ Use your existing supported subscriptions or configure your own model APIs. Watc
 ## Watchman in action
 
 <p align="center">
-  <a href="https://www.youtube.com/watch?v=nPksrR6Lo_U">
-    <img src="https://img.youtube.com/vi/nPksrR6Lo_U/maxresdefault.jpg" alt="Watch Watchman demo on YouTube" width="840" />
+  <a href="https://incord.ai/dl/watchman.mp4">
+    <img src="assets/watchman-demo-poster.jpg" alt="Watchman v1.0.5 live orchestration & 3D voice walkthrough" width="840" />
   </a>
 </p>
 <p align="center">
-  <a href="https://www.youtube.com/watch?v=nPksrR6Lo_U"><strong>Watch the demo on YouTube →</strong></a>
+  <a href="https://incord.ai/dl/watchman.mp4"><strong>▶ Play full HD demo video (1080p MP4) →</strong></a> · <a href="assets/watchman.mp4">Repo video (<code>assets/watchman.mp4</code>)</a> · <a href="https://www.youtube.com/watch?v=nPksrR6Lo_U">YouTube overview</a>
 </p>
 
 <p align="center"><img src="/assets/readme-watchman-system.svg" alt="Watchman system architecture" width="100%"></p>
