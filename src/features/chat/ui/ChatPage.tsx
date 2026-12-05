@@ -77,6 +77,7 @@ import {
   saveAssistantSettings,
 } from "../model/assistantModes";
 import { queryAiKb } from "../../dna/model/dnaEngine";
+import { appLog } from "../../../shared/appLog";
 import {
   draftSocialAction,
   fetchDailyFeed,
@@ -696,6 +697,11 @@ function useChatPageController(params: {
           if (ragRes.ok) {
             kbRagBlock = ragRes.data.prompt_block;
             soulOverride = ragRes.data.soul_anchor_block;
+            const cls = ragRes.data.classification;
+            appLog(
+              "chat.ai_kb",
+              `topic=${cls.topic} emotion=${cls.emotion} strategy=${cls.strategy} matches=${ragRes.data.matches.length} block_chars=${kbRagBlock.length}`,
+            );
           }
         } catch {
           // Fail-soft when offline or timed out
