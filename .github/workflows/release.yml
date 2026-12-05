@@ -121,6 +121,7 @@ jobs:
 
       - name: Build macOS packages (Apple Silicon + Intel)
         env:
+          NODE_OPTIONS: --max-old-space-size=6144
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -387,6 +388,8 @@ jobs:
       - run: npm ci
 
       - name: Build Linux packages
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
         run: npm run build:linux:standalone
 
       - name: Stage Linux packages
@@ -434,6 +437,8 @@ jobs:
       - run: npm ci
 
       - name: Build rpm package
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
         run: npm run build:fedora:standalone
 
       - name: Install and stage the generated rpm
@@ -505,6 +510,7 @@ jobs:
 
       - name: Build Windows packages
         env:
+          NODE_OPTIONS: --max-old-space-size=6144
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
