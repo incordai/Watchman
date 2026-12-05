@@ -39,9 +39,10 @@ export const NARRATION_QUIET_MS = 12_000;
 export const NARRATION_MILESTONE_MS = 3_500;
 export const NARRATION_MIN_GAP_MS = 18_000;
 export const NARRATION_TIMEOUT_MS = 12_000;
-export const MAX_NARRATION_WORDS = 45;
-const MAX_REASONING_CHARS = 500;
+export const MAX_NARRATION_WORDS = 75;
+const MAX_REASONING_CHARS = 1_200;
 const MAX_BUFFERED_TOOLS = 8;
+const MAX_DETAIL_CHARS = 240;
 
 /**
  * Prompt tail added to a turn when hands-free voice mode is active on `sessionId`
@@ -58,7 +59,7 @@ export function liveNarrationTurnBlock(
     "",
     "",
     "<voice_live_narration>",
-    "Hands-free voice mode is active with live explanation on. As you work across tool calls, write 1 to 2 short plain spoken sentences between tool batches explaining what function or piece you are building, editing, or testing right now, what it does, and how it connects to the rest of the app. Plain spoken sentences only: no markdown, code blocks, file paths, or lists.",
+    "Hands-free voice mode is active with live explanation on. Teach the user like a friendly senior engineer guiding an attentive student: between tool batches, write 2 to 3 clear spoken sentences naming the exact function, component, or command you are working on, explaining WHAT it does, and explaining WHY it matters (for example, how a new check prevents a security breach, race condition, or regression, or what a specific test command is proving). Never say vague filler like 'I am running a command' or 'editing files' without saying WHICH command or function and WHY. Plain spoken English only: no markdown, code blocks, full paths, or bullet lists.",
     "</voice_live_narration>",
   ].join("\n");
 }
@@ -68,6 +69,10 @@ export type NarratedTool = {
   phase: WorkPhase | null;
   title: string;
   target: string;
+  /** Actual command string or short edit/output detail so narration explains WHAT and WHY. */
+  detail?: string;
+  /** Worker label when this tool ran inside an orchestration worker session. */
+  worker?: string;
   status?: string;
 };
 
@@ -98,16 +103,43 @@ function targetFromEvent(event: {
   return baseFileName(event.preview?.fileName ?? event.preview?.path);
 }
 
-/** Builds a compact prompt asking the background model to explain the active work educationally. */
+function detailFromEvent(event: {
+  title?: string;
+  detail?: string;
+  preview?: { command?: string; diff?: string; after?: string; text?: string; title?: string };
+  explain?: { title?: string; sentences?: readonly string[] };
+}): string {
+  const explainBits = [event.explain?.title, ...(event.explain?.sentences ?? [])].filter((s): s is string =>
+    Boolean(s?.trim()),
+  );
+  if (explainBits.length) return explainBits.join(" — ").slice(0, MAX_DETAIL_CHARS);
+  const raw =
+    event.preview?.command?.trim() ||
+    event.detail?.trim() ||
+    event.preview?.text?.trim() ||
+    event.preview?.diff?.trim() ||
+    event.preview?.after?.trim() ||
+    "";
+  return raw.replace(/\s+/g, " ").slice(0, MAX_DETAIL_CHARS);
+}
+
+/** Builds a compact prompt asking the background model to explain the active work like a mentor teaching a student. */
 export function buildWorkNarrationPrompt(snapshot: NarrationSnapshot): string {
   const toolLines = snapshot.tools.map((t) => {
-    const parts = [t.phase ?? "working", t.target ? `on ${t.target}` : "", t.title ? `(${t.title})` : "", t.status ? `[${t.status}]` : ""];
+    const parts = [
+      t.worker ? `[${t.worker}]` : "",
+      t.phase ?? "working",
+      t.target ? `on ${t.target}` : "",
+      t.title ? `(${t.title})` : "",
+      t.detail ? `— ${t.detail}` : "",
+      t.status ? `[${t.status}]` : "",
+    ];
     return `- ${parts.filter(Boolean).join(" ")}`;
   });
   const lines = [
-    "You are narrating live while a coding agent works, so the user learns what is being built and tested.",
-    "Write 1 to 2 short, plain spoken sentences explaining what piece is being built, edited, or tested right now, what it does, and how it connects.",
-    "Plain English only: no markdown, no code, no full file paths, no lists, and never claim the whole task is finished.",
+    "You are narrating live while a coding agent (or its orchestrator workers) works, teaching the user like a friendly senior engineer guiding an attentive student.",
+    "Write 2 to 3 clear, plain spoken sentences explaining: (1) WHICH exact function, file, or command is being worked on right now (never just say 'running a command' — name the command or check), (2) WHAT it does, and (3) WHY it matters (for example: protecting against a security bug, validating types, preventing a race condition, or wiring a feature end to end).",
+    "Plain spoken English only: no markdown, no code blocks, no full file paths, no bullet lists, and never claim the whole task is finished.",
     "",
     "Recent actions:",
     ...(toolLines.length ? toolLines : [`- ${snapshot.phase ?? "working"}`]),
@@ -119,10 +151,63 @@ export function buildWorkNarrationPrompt(snapshot: NarrationSnapshot): string {
   return lines.join("\n");
 }
 
-/** Deterministic fallback sentence from verified tool phases, file names, and outcomes. */
+function explainCommandDetail(raw: string): { what: string; why: string } | null {
+  const clean = raw.replace(/\s+/g, " ").trim();
+  if (!clean) return null;
+  const low = clean.toLowerCase();
+  if (/\b(vitest|jest|pytest|cargo test|npm test|pnpm test)\b/.test(low)) {
+    const runner = low.includes("vitest")
+      ? "Vitest"
+      : low.includes("cargo test")
+        ? "Cargo test"
+        : low.includes("pytest")
+          ? "Pytest"
+          : "the test suite";
+    return {
+      what: `running ${runner}`,
+      why: "to prove the new logic handles edge cases without breaking existing behavior",
+    };
+  }
+  if (/\b(tsc|typecheck|mypy|pyright|cargo check)\b/.test(low)) {
+    const checker = low.includes("cargo check") ? "Cargo check" : low.includes("tsc") ? "TypeScript type checking" : "static type checking";
+    return {
+      what: `running ${checker}`,
+      why: "to catch any mismatched types or broken imports before runtime",
+    };
+  }
+  if (/\b(eslint|clippy|ruff|biome|lint)\b/.test(low)) {
+    return {
+      what: "running the linter",
+      why: "to catch code-quality issues, unsafe patterns, and unused code early",
+    };
+  }
+  if (/\b(vite build|npm run build|cargo build|next build|tauri build)\b/.test(low)) {
+    return {
+      what: "running a production build",
+      why: "to make sure everything compiles and bundles cleanly",
+    };
+  }
+  if (/\bgit\s+(diff|status|log)\b/.test(low)) {
+    return {
+      what: `inspecting git ${low.includes("diff") ? "diff" : low.includes("log") ? "history" : "status"}`,
+      why: "to double-check exactly what changed before moving forward",
+    };
+  }
+  const shortCmd = clean.split(/[;&|]/)[0]?.trim().slice(0, 60) ?? "";
+  if (!shortCmd || /^(command|shell|bash|run|exec)$/i.test(shortCmd)) return null;
+  return {
+    what: `running ${shortCmd}`,
+    why: "to verify this step against the live workspace",
+  };
+}
+
+/** Deterministic fallback sentence from verified tool phases, file names, commands, and outcomes. */
 export function fallbackNarrationLine(snapshot: NarrationSnapshot): string {
   const targets = [...new Set(snapshot.tools.map((t) => t.target).filter(Boolean))].slice(0, 2);
   const targetText = targets.length === 2 ? `${targets[0]} and ${targets[1]}` : targets[0] ?? "";
+  const latest = snapshot.tools[snapshot.tools.length - 1];
+  const actor = latest?.worker ? `${latest.worker} is` : "I'm";
+  const cmdHint = explainCommandDetail(latest?.detail || latest?.title || "");
 
   if (snapshot.milestone === "tests_passed") {
     return targetText
@@ -135,35 +220,45 @@ export function fallbackNarrationLine(snapshot: NarrationSnapshot): string {
       : "A test run failed, so I'm checking what broke.";
   }
   if (snapshot.milestone === "tool_failed") {
-    return "A command hit an error, so I'm inspecting what failed.";
+    return cmdHint
+      ? `The step ${cmdHint.what} hit an error, so I'm reading the failure to see what needs fixing.`
+      : "A command hit an error, so I'm inspecting what failed.";
   }
 
   switch (snapshot.phase) {
     case "editing":
       return targetText
-        ? `I'm updating ${targetText} right now to wire in this change.`
-        : "I'm editing the code files right now.";
+        ? `${actor} updating ${targetText} right now to wire in this change.`
+        : `${actor} editing the code files right now.`;
     case "testing":
-      return targetText
-        ? `I'm running tests on ${targetText} to verify the behavior.`
-        : "I'm running the tests to verify the changes.";
+      if (targetText) return `${actor} running tests on ${targetText} to verify the behavior.`;
+      if (cmdHint) return `${actor} ${cmdHint.what} ${cmdHint.why}.`;
+      return `${actor} running the tests to verify the changes.`;
     case "reading":
       return targetText
-        ? `I'm reading ${targetText} to see how the parts connect.`
-        : "I'm reading through the code to check how everything connects.";
+        ? `${actor} reading ${targetText} to see how the parts connect.`
+        : `${actor} reading through the code to check how everything connects.`;
     case "searching":
-      return "I'm searching the codebase to locate where this connects.";
+      return latest?.detail
+        ? `${actor} searching the codebase for ${latest.detail.slice(0, 50)} to see everywhere this connects.`
+        : `${actor} searching the codebase to locate where this connects.`;
     case "helper":
-      return "A helper agent is working on part of this task in parallel.";
+      return latest?.worker
+        ? `${latest.worker} is working on ${targetText || "its assigned slice"} in parallel right now.`
+        : "A helper agent is working on part of this task in parallel.";
     case "shipping":
-      return "I'm checking the repository changes now.";
+      return cmdHint
+        ? `${actor} ${cmdHint.what} ${cmdHint.why}.`
+        : `${actor} checking the repository changes now.`;
     case "web":
-      return "I'm looking up documentation online for this piece.";
+      return `${actor} looking up documentation online for this piece.`;
     case "command":
-      return "I'm running a build or check command right now.";
+      if (cmdHint) return `${actor} ${cmdHint.what} ${cmdHint.why}.`;
+      return `${actor} running a build or check command right now.`;
     default:
+      if (cmdHint) return `${actor} ${cmdHint.what} ${cmdHint.why}.`;
       return targetText
-        ? `I'm working on ${targetText} right now.`
+        ? `${actor} working on ${targetText} right now.`
         : "Still working through the steps on this task.";
   }
 }
@@ -311,6 +406,98 @@ export function createWorkNarrator(deps: WorkNarratorDeps = {}) {
     if (active.dirty) schedule(sessionId, active);
   };
 
+  const observeIntoTurn = (
+    sessionId: string,
+    turn: TurnBuffer,
+    event: HarnessEvent,
+    workerLabel?: string,
+  ) => {
+    const t = now();
+    switch (event.type) {
+      case "message.delta":
+        turn.lastProseAt = t;
+        turn.tools = [];
+        turn.reasoning = "";
+        turn.milestone = null;
+        turn.dirty = false;
+        clearTimer(turn);
+        break;
+      case "reasoning.delta":
+        if (event.text.trim()) {
+          const prefix = workerLabel ? `\n${workerLabel}: ` : "";
+          turn.reasoning = `${turn.reasoning}${prefix}${event.text}`.slice(-MAX_REASONING_CHARS);
+          turn.dirty = true;
+          schedule(sessionId, turn);
+        }
+        break;
+      case "tool.started": {
+        const phase = phaseOfTool(event);
+        if (phase) turn.latestPhase = phase;
+        const detail = detailFromEvent(event);
+        const entry: NarratedTool = {
+          callId: workerLabel ? `${workerLabel}:${event.callId}` : event.callId,
+          phase,
+          title: event.title,
+          target: targetFromEvent(event),
+          ...(detail ? { detail } : {}),
+          ...(workerLabel ? { worker: workerLabel } : {}),
+          status: event.status,
+        };
+        turn.tools = [...turn.tools.slice(-(MAX_BUFFERED_TOOLS - 1)), entry];
+        turn.dirty = true;
+        schedule(sessionId, turn);
+        break;
+      }
+      case "tool.updated": {
+        const key = workerLabel ? `${workerLabel}:${event.callId}` : event.callId;
+        const existing = turn.tools.find((item) => item.callId === key);
+        const phase = existing?.phase ?? phaseOfTool(event);
+        if (phase) turn.latestPhase = phase;
+        const target = targetFromEvent(event) || existing?.target || "";
+        const detail = detailFromEvent(event) || existing?.detail || "";
+        if (existing) {
+          existing.status = event.status ?? existing.status;
+          if (target) existing.target = target;
+          if (event.title) existing.title = event.title;
+          if (detail) existing.detail = detail;
+        } else {
+          turn.tools = [
+            ...turn.tools.slice(-(MAX_BUFFERED_TOOLS - 1)),
+            {
+              callId: key,
+              phase,
+              title: event.title ?? "",
+              target,
+              ...(detail ? { detail } : {}),
+              ...(workerLabel ? { worker: workerLabel } : {}),
+              status: event.status,
+            },
+          ];
+        }
+        if (event.status) {
+          const moment = momentOfFinishedTool(phase, event.status);
+          if (moment === "tests_passed" || moment === "tests_failed" || moment === "tool_failed") {
+            turn.milestone = moment;
+          }
+        }
+        turn.dirty = true;
+        schedule(sessionId, turn);
+        break;
+      }
+      case "agent.step":
+        if (event.text.trim()) {
+          const who = event.agentName || workerLabel;
+          const label = who ? `${who}: ${event.text}` : event.text;
+          turn.reasoning = `${turn.reasoning}\n${label}`.slice(-MAX_REASONING_CHARS);
+          turn.dirty = true;
+          schedule(sessionId, turn);
+        }
+        break;
+      default:
+        break;
+    }
+  };
+
   return {
     beginTurn(sessionId: string, context: NarrationTurnContext = {}) {
       const existing = turns.get(sessionId);
@@ -336,74 +523,54 @@ export function createWorkNarrator(deps: WorkNarratorDeps = {}) {
     observeEvent(sessionId: string, event: HarnessEvent) {
       const turn = turns.get(sessionId);
       if (!turn) return;
-      const t = now();
-      switch (event.type) {
-        case "message.delta":
-          turn.lastProseAt = t;
-          turn.tools = [];
-          turn.reasoning = "";
-          turn.milestone = null;
-          turn.dirty = false;
-          clearTimer(turn);
-          break;
-        case "reasoning.delta":
-          if (event.text.trim()) {
-            turn.reasoning = `${turn.reasoning}${event.text}`.slice(-MAX_REASONING_CHARS);
-            turn.dirty = true;
-            schedule(sessionId, turn);
-          }
-          break;
-        case "tool.started": {
-          const phase = phaseOfTool(event);
-          if (phase) turn.latestPhase = phase;
-          const entry: NarratedTool = {
-            callId: event.callId,
-            phase,
-            title: event.title,
-            target: targetFromEvent(event),
-            status: event.status,
-          };
-          turn.tools = [...turn.tools.slice(-(MAX_BUFFERED_TOOLS - 1)), entry];
-          turn.dirty = true;
-          schedule(sessionId, turn);
-          break;
-        }
-        case "tool.updated": {
-          const existing = turn.tools.find((item) => item.callId === event.callId);
-          const phase = existing?.phase ?? phaseOfTool(event);
-          if (phase) turn.latestPhase = phase;
-          const target = targetFromEvent(event) || existing?.target || "";
-          if (existing) {
-            existing.status = event.status ?? existing.status;
-            if (target) existing.target = target;
-            if (event.title) existing.title = event.title;
-          } else {
-            turn.tools = [
-              ...turn.tools.slice(-(MAX_BUFFERED_TOOLS - 1)),
-              { callId: event.callId, phase, title: event.title ?? "", target, status: event.status },
-            ];
-          }
-          if (event.status) {
-            const moment = momentOfFinishedTool(phase, event.status);
-            if (moment === "tests_passed" || moment === "tests_failed" || moment === "tool_failed") {
-              turn.milestone = moment;
-            }
-          }
-          turn.dirty = true;
-          schedule(sessionId, turn);
-          break;
-        }
-        case "agent.step":
-          if (event.text.trim()) {
-            const label = event.agentName ? `${event.agentName}: ${event.text}` : event.text;
-            turn.reasoning = `${turn.reasoning}\n${label}`.slice(-MAX_REASONING_CHARS);
-            turn.dirty = true;
-            schedule(sessionId, turn);
-          }
-          break;
-        default:
-          break;
+      observeIntoTurn(sessionId, turn, event);
+    },
+
+    /**
+     * Observes events from an Orchestrator worker session and narrates them on
+     * the lead session's voice line even while the lead itself is waiting for workers.
+     */
+    observeWorkerEvent(
+      leadSessionId: string,
+      workerLabel: string,
+      event: HarnessEvent,
+      context: NarrationTurnContext = {},
+    ) {
+      if (!isAllowed(leadSessionId)) return;
+      let turn = turns.get(leadSessionId);
+      if (!turn) {
+        const t = now();
+        turn = {
+          generation: nextGen++,
+          context,
+          startedAt: t,
+          lastProseAt: -Infinity,
+          lastNarrationAt: -Infinity,
+          lastLine: "",
+          tools: [],
+          reasoning: "",
+          milestone: null,
+          latestPhase: null,
+          dirty: false,
+          inFlight: false,
+          timer: null,
+        };
+        turns.set(leadSessionId, turn);
+      } else if (!turn.context.harness && context.harness) {
+        turn.context = { ...turn.context, ...context };
       }
+      if (event.type === "message.delta") {
+        // Capture concise worker prose into reasoning context so the mentor narration
+        // can explain WHY the worker is making this change, without letting workers talk over the lead.
+        if (event.text.trim()) {
+          const line = `${workerLabel}: ${event.text.trim()}`;
+          turn.reasoning = `${turn.reasoning}\n${line}`.slice(-MAX_REASONING_CHARS);
+          turn.dirty = true;
+          schedule(leadSessionId, turn);
+        }
+        return;
+      }
+      observeIntoTurn(leadSessionId, turn, event, workerLabel);
     },
 
     endTurn(sessionId: string) {

@@ -5,6 +5,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AiDnaExemplar, DnaSnapshot } from "../../dna/model/dnaEngine";
+import { pickDailyPsychologyInsight } from "./dailyPsychology";
 import {
   assistantFocusLabel,
   autoClassifyAssistantMode,
@@ -378,7 +379,7 @@ describe("summarizeDnaSnapshot", () => {
     expect(out).toContain("trendkia");
     expect(out).toContain("Organic DNA curiosity cues");
     expect(out).toContain("PROACTIVE STRATEGY, MARKETING & CONTENT IDEAS");
-    expect(out).toContain("KEEP THE CONVERSATION ALIVE & FILL DNA ORGANICALLY");
+    expect(out).toContain("KEEP THE CONVERSATION ALIVE, BUILD DNA & CHECK IN ON YOUR BEHAVIOR");
   });
 });
 
@@ -494,7 +495,45 @@ describe("autoClassifyAssistantMode and classifyAssistantTurn", () => {
       "Conversational RAG Guidance:\n1. [life_coach] Stay practical.",
     );
     expect(ctx).toContain("Permanent Soul: Warm, witty companion.");
-    expect(ctx).toContain("Local Incord AI Knowledge Base (Inmem · 9,113 hybrid-RAG cards");
+    expect(ctx).toContain("Local Incord AI Knowledge Base (Inmem · 11,785+ hybrid-RAG cards");
     expect(ctx).toContain("1. [life_coach] Stay practical.");
+  });
+
+  it("weaves everyday psychology insights and expanded DNA curiosity cues without duplicating KB psychology", () => {
+    const morning = pickDailyPsychologyInsight("morning", 0);
+    const morningNext = pickDailyPsychologyInsight("morning", 1);
+    expect(morning.text).toContain("Did you know");
+    expect(morning.id).not.toBe(morningNext.id);
+
+    const cues = computeMissingDnaCues({
+      identity: [{ field_id: "basic.name", group: "basic", value: "Ravi" }],
+      relationships: [],
+    });
+    expect(cues.length).toBeLessThanOrEqual(4);
+    expect(cues.some((c) => /family|loved ones/i.test(c))).toBe(true);
+    expect(cues.some((c) => /morning|coffee|exercise|sleep/i.test(c))).toBe(true);
+
+    // Without KB psychology block, local fallback insight is injected.
+    const withFallback = buildAssistantSystemContext("assistant", DEFAULT_ASSISTANT_SETTINGS, {
+      identity: [{ field_id: "basic.name", group: "basic", value: "Ravi" }],
+    });
+    expect(withFallback).toContain('SHARE USEFUL EVERYDAY KNOWLEDGE ("Did you know...?")');
+    expect(withFallback).toContain("Everyday Psychology & Habit Knowledge (");
+    expect(withFallback).toContain("Did you know");
+
+    // When KB already supplies Everyday Psychology & Habit Knowledge, no duplicate local fallback is added.
+    const withKbPsych = buildAssistantSystemContext(
+      "assistant",
+      DEFAULT_ASSISTANT_SETTINGS,
+      { identity: [{ field_id: "basic.name", group: "basic", value: "Ravi" }] },
+      [],
+      [],
+      null,
+      [],
+      null,
+      "Everyday Psychology & Habit Knowledge (weave ONE bite-sized 'Did you know?' naturally):\n1. [morning_habits] Wait 60–90 min before coffee.",
+    );
+    const occurrences = withKbPsych.match(/Everyday Psychology & Habit Knowledge/g) ?? [];
+    expect(occurrences).toHaveLength(1);
   });
 });

@@ -144,10 +144,17 @@ const isVoiceTurnSession = (sessionId: string) =>
 /** True when `sessionId`'s current turn started while voice mode was open (even if hands-free since followed to Chat). */
 export const hadVoiceTurn = (sessionId: string) => isVoiceModeOpen() && voiceTurnSessions.has(sessionId);
 
-/** An event of a session (useHarnessPipeline.ts). */
-export function observeTurnEvent(sessionId: string, event: HarnessEvent) {
+/** An event of a session (useHarnessPipeline.ts). Also relays orchestration worker activity to the lead's live narrator. */
+export function observeTurnEvent(
+  sessionId: string,
+  event: HarnessEvent,
+  worker?: { leadId: string; label: string; context?: NarrationTurnContext },
+) {
   // Any session's: a worker's approval read out in voice mode can be answered elsewhere too (a click, the proxy).
   if (event.type === "approval.resolved") forgetApproval(sessionId, event.requestId);
+  if (worker && isVoiceSession(worker.leadId) && !chatMode) {
+    workNarrator.observeWorkerEvent(worker.leadId, worker.label, event, worker.context);
+  }
   if (!isVoiceTurnSession(sessionId)) return;
   if (isVoiceSession(sessionId)) {
     noteAgentEvent(event);

@@ -331,7 +331,15 @@ export function useHarnessPipeline(input: HarnessPipelineInput) {
     (sessionId: string, event: HarnessEvent) => {
       input.memoryPrimed.current.observe(sessionId, event);
       input.toolsPrimed.current.observe(sessionId, event);
-      observeTurnEvent(sessionId, event);
+      const sess = sessionsRef.current.find((s) => s.id === sessionId);
+      const workerMeta = sess?.orchestrationLeadId
+        ? {
+            leadId: sess.orchestrationLeadId,
+            label: sess.title?.trim() || "Worker",
+            context: { harness: sess.harness, cwd: sess.cwd },
+          }
+        : undefined;
+      observeTurnEvent(sessionId, event, workerMeta);
       if (deliversImmediately(event)) {
         applyApprovalEvent(sessionId, event);
         handleImmediateApprovalEvent(sessionId, event, sessionsRef, getActiveSessionId, proxyReviewer);

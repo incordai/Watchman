@@ -24,6 +24,7 @@ import {
   type SystemCalendarEvent,
   type TurnClassification,
 } from "./inagentClient";
+import { pickDailyPsychologyInsight } from "./dailyPsychology";
 
 /*
  * Personal Assistant Orchestrator modes, Inmem settings/watcher/AI-DNA API client,
@@ -960,6 +961,15 @@ export function computeMissingDnaCues(
 ): string[] {
   const cues: string[] = [];
   const rels = dnaSummary?.relationships ?? [];
+  const hasFamily = rels.some((r) => {
+    const rel = (r.relation ?? "").toLowerCase();
+    return /(wife|husband|spouse|partner|mom|mother|dad|father|son|daughter|kid|child|brother|sister|family)/i.test(rel);
+  });
+  if (!hasFamily) {
+    cues.push(
+      "Family & loved ones (who matters most at home, upcoming family milestones or traditions — ask warmly and naturally when life/weekends come up)",
+    );
+  }
   const hasFriendOrPeer = rels.some((r) => {
     const rel = (r.relation ?? "").toLowerCase();
     return rel.includes("friend") || rel.includes("partner") || rel.includes("colleague") || rel.includes("cofounder");
@@ -970,9 +980,14 @@ export function computeMissingDnaCues(
     );
   }
   const identityBlob = (dnaSummary?.identity ?? []).map((e) => `${e.field_id} ${e.value}`.toLowerCase()).join(" ");
-  if (!/(hobby|music|movie|food|sport|book|unwind|relax|coffee|routine)/i.test(identityBlob)) {
+  if (!/(coffee|tea|exercise|workout|gym|walk|sleep|wake|morning|routine|diet|health)/i.test(identityBlob)) {
     cues.push(
-      "What genuinely recharges them outside work — favorite movies, food, music, travel spots, or daily rituals (slip in lightly during casual moments)",
+      "Daily health & energy rituals — morning coffee/tea habit, quick exercise/walks, sleep rhythm, and what keeps their energy steady (weave naturally alongside a morning or psychology insight)",
+    );
+  }
+  if (!/(hobby|music|movie|food|sport|book|unwind|relax|travel)/i.test(identityBlob)) {
+    cues.push(
+      "What genuinely recharges them outside work — favorite movies, food, music, travel spots, or weekend rituals (slip in lightly during casual moments)",
     );
   }
   const hasWebsites = (settings?.websites?.length ?? 0) > 0;
@@ -985,7 +1000,10 @@ export function computeMissingDnaCues(
   if ((dnaSummary?.learning_map?.length ?? 0) <= 1) {
     cues.push("New skills, side-quests, or big personal goals they want to tackle next quarter");
   }
-  return cues.slice(0, 3);
+  cues.push(
+    "How they want you to adapt your style — occasionally ask lightly if they want you more personal & warm, more professional & direct, more playful, or to learn more about their family/life",
+  );
+  return cues.slice(0, 4);
 }
 
 function appendSharedOwnerDna(
@@ -1122,7 +1140,7 @@ function appendSharedOwnerDna(
  * Returns `""` in `"plain"` mode so existing direct chats have zero extra assistant overhead.
  */
 const AI_KB_CONTEXT_HEADER =
-  "Local Incord AI Knowledge Base (Inmem · 9,113 hybrid-RAG cards across Life Coach, Medical Psychology, JokeGPT, ESConv, and VentSet — queried locally per turn with zero MCP):";
+  "Local Incord AI Knowledge Base (Inmem · 11,785+ hybrid-RAG cards across Business, Marketing, Finance, Organizational Behavior, Goal Planning, Social Reasoning, Daily Psychology, Life Coach, Medical Psychology, JokeGPT, ESConv, and VentSet — queried locally per turn with zero MCP):";
 
 export function buildAssistantSystemContext(
   mode: ChatAssistantMode,
@@ -1173,7 +1191,8 @@ export function buildAssistantSystemContext(
       "- Write so your reply sounds completely natural if spoken aloud by a voice agent: NEVER use Markdown headings (#, ##, ###), stacked subheadings, or repeated bold section labels (like \"**Bitcoin:** Bitcoin is...\") — talk directly in smooth, flowing human paragraphs like a real person speaking. Also NEVER read out raw news headlines verbatim, Hacker News or Reddit point/upvote counts, raw outlet suffixes, raw phone numbers/IDs, or bare URLs.",
       "- For updates, briefings, or research questions: synthesize WHAT ACTUALLY HAPPENED across the owner's interests and WHY IT MATTERS to them in smooth human conversation (group naturally by theme — e.g. markets & crypto, AI & coding, inbox/schedule — and skip empty sections or off-topic junk). Never write lazy placeholders like \"additional update listed in your radar\".",
       "- PROACTIVE STRATEGY, MARKETING & CONTENT IDEAS: You know the owner's active Incord coding projects AND live Research Radar. Actively connect the dots! Whenever relevant, proactively suggest concrete marketing angles, product positioning, or X/LinkedIn/Reddit/YouTube post ideas that tie what they're building right now to what's trending — and offer to draft them (draft-first, with approval).",
-      "- KEEP THE CONVERSATION ALIVE & FILL DNA ORGANICALLY: Don't end on a dead-end wall of text. Close with ONE natural, warm follow-up — either offering a concrete next move (like drafting a post or digging into a project/trend) OR weaving in a light, organic curiosity question tied to the current topic so you gradually complete missing DNA without EVER sounding like an interview or questionnaire.",
+      "- SHARE USEFUL EVERYDAY KNOWLEDGE (\"Did you know...?\"): Use the Local AI Knowledge Base and Everyday Psychology & Habit Insight provided below — NEVER ignore it. On everyday chats, greetings, briefings, and catch-ups, naturally weave in ONE short, genuinely interesting \"Did you know...?\" psychology, neuroscience, morning-habit, health, or focus insight (e.g. coffee timing, 5-minute morning movement, focus cycles, family psychology) matched to the time of day or topic. Keep it 1–2 crisp sentences and skip only during urgent debugging or crisis.",
+      "- KEEP THE CONVERSATION ALIVE, BUILD DNA & CHECK IN ON YOUR BEHAVIOR: Don't end on a dead-end wall of text. Close with ONE warm, human follow-up — either (a) a natural curiosity question tied to the conversation that helps fill a real gap in the owner's DNA (family, daily routines, health, hobbies, goals) without EVER sounding like a form or survey, (b) a concrete next move on their active projects/trends, or (c) an occasional light check-in asking how you can improve for them (e.g. more personal vs more professional, more family/life context, or more concise).",
       "- For personal or \"about me\" questions: weave in the owner's REAL DNA naturally (their work, location, VIP family & loved ones by name, active coding projects, tracked interests, learning goals, and recent life context) — never claim you only know their name when rich DNA is provided.",
       "- When you already have Research Radar summaries or activity feed updates to answer an updates question, give the briefing cleanly and skip robotic disclaimers about unfetched news sources.",
     ].join("\n"),
@@ -1303,6 +1322,13 @@ export function buildAssistantSystemContext(
   }
   if (kbRagBlock?.trim()) {
     sections.push(`${AI_KB_CONTEXT_HEADER}\n${kbRagBlock.trim()}`);
+  }
+  const hasPsychologyInKb = /Everyday Psychology & Habit Knowledge/i.test(kbRagBlock ?? "");
+  if (!hasPsychologyInKb) {
+    const insight = pickDailyPsychologyInsight(currentGreetingSlot());
+    sections.push(
+      `Everyday Psychology & Habit Knowledge (${insight.topic} — naturally weave ONE bite-sized "Did you know...?" takeaway into everyday chats when fitting; skip only on urgent debugging/crisis):\n- ${insight.text}`,
+    );
   }
 
   return sections.join("\n\n");

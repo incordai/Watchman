@@ -350,14 +350,54 @@ export function proposalMarkdown(proposal: OrchestrationProposal): string {
   ].join("\n\n");
 }
 
+/** Status-block key used while preparing or confirming an orchestration Go card so the line updates in place. */
+export const ORCH_CARD_WAIT_STATUS_KEY = "orchestration-card-wait";
+
+const STALE_CARD_WAIT_TEXT = "Waiting for your answer on the card";
+
+function nextCardWaitStatusText(status: OrchestrationProposal["status"]): string | null {
+  switch (status) {
+    case "ready":
+      return "Go card ready — review the plan and press Go to start work.";
+    case "starting":
+      return "Go confirmed — starting work now…";
+    case "approved":
+      return "Starting work — orchestration run started.";
+    case "invalid":
+    case "replaced":
+      return null;
+    default:
+      return null;
+  }
+}
+
 export function withOrchestrationProposal(session: Session, blockId: string, proposal: OrchestrationProposal): Session {
+  const replacementStatus = proposal.status === "planning" ? undefined : nextCardWaitStatusText(proposal.status);
+  const nextBlocks: Block[] = [];
+  for (const block of session.blocks) {
+    if (block.id === blockId) {
+      nextBlocks.push({
+        ...block,
+        text: proposalMarkdown(proposal),
+        orchestration: proposal,
+        streaming: proposal.status === "planning",
+      });
+      continue;
+    }
+    const isStaleCardWait =
+      block.role === "system" &&
+      (block.statusKey === ORCH_CARD_WAIT_STATUS_KEY || block.text.trim() === STALE_CARD_WAIT_TEXT);
+    if (isStaleCardWait && replacementStatus !== undefined) {
+      if (replacementStatus) {
+        nextBlocks.push({ ...block, statusKey: ORCH_CARD_WAIT_STATUS_KEY, text: replacementStatus });
+      }
+      continue;
+    }
+    nextBlocks.push(block);
+  }
   return {
     ...session,
-    blocks: session.blocks.map((block) =>
-      block.id === blockId
-        ? { ...block, text: proposalMarkdown(proposal), orchestration: proposal, streaming: proposal.status === "planning" }
-        : block,
-    ),
+    blocks: nextBlocks,
   };
 }
 

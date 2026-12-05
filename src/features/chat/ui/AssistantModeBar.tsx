@@ -227,6 +227,7 @@ export function usePersonalAssistant(enabled: boolean) {
     settingsLoaded,
     ownerName,
     setSettings,
+    setSoulAnchorBlock,
     systemContext,
     classifyMessage,
   };

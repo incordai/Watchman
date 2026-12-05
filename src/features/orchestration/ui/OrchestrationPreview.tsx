@@ -598,6 +598,7 @@ export function OrchestrationPreview({
       const outcome = await ensureOnce(proposal.checkoutCwd ?? proposal.cwd, undefined, true, setWaiting);
       const blocker = repositoryBlocker(outcome);
       if (blocker) throw new Error(blocker);
+      setWaiting("Starting work…");
       await actions!.confirm(proposal.leadId, block.id);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
@@ -705,11 +706,16 @@ function OrchestrationStatusBanner({
           Replaced by a newer plan after Research more. Use the newest card.
         </p>
       ) : null}
+      {proposal.status === "starting" ? (
+        <p className="px-3 pb-2.5 text-[12px] leading-5 text-content/60" data-orchestration-starting>
+          Go confirmed — starting work now…
+        </p>
+      ) : null}
       {planning ? (
         <p className="px-3 pb-2.5 text-[12px] leading-5 text-content/50">
           {proposal.settings.choices.length
-            ? "Your lead is choosing tasks and worker models. Review the assignments here before starting."
-            : "Checking available harnesses and models…"}
+            ? "Incord is creating your Go card — choosing tasks and worker models. Review the assignments here before pressing Go."
+            : "Incord is creating your Go card — checking available harnesses and models…"}
         </p>
       ) : null}
     </>

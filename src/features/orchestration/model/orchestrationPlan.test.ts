@@ -7,12 +7,14 @@ import { describe, expect, it } from "vitest";
 import {
   failedProposal,
   formatEstimate,
+  ORCH_CARD_WAIT_STATUS_KEY,
   planEstimate,
   proposalBlock,
   researchMoreNote,
   replacedByResearch,
   TALK_MORE_PROMPT,
   validateOrchestrationSettings,
+  withOrchestrationProposal,
   type OrchestrationProposal,
   type ProposedTask,
 } from "./orchestrationPlan";
@@ -133,5 +135,31 @@ describe("a card in a session", () => {
     const session = { ...newSession("claude", "/repo"), busy: true, blocks: [proposalBlock("proposal", draft)] };
     expect(stopStreaming(session).blocks[0].orchestration?.status).toBe("invalid");
     expect(sanitizeSessionForPersist(session).blocks[0].orchestration?.status).toBe("invalid");
+  });
+
+  it("updates stale 'Waiting for your answer on the card' status when the Go card becomes ready, starting, or approved", () => {
+    const base = {
+      ...newSession("claude", "/repo"),
+      blocks: [
+        proposalBlock("proposal", draft),
+        { id: "wait-1", role: "system" as const, text: "Waiting for your answer on the card" },
+      ],
+    };
+
+    const ready = withOrchestrationProposal(base, "proposal", { ...draft, status: "ready", title: "Ready plan" });
+    expect(ready.blocks[1]).toMatchObject({
+      role: "system",
+      statusKey: ORCH_CARD_WAIT_STATUS_KEY,
+      text: "Go card ready — review the plan and press Go to start work.",
+    });
+
+    const starting = withOrchestrationProposal(ready, "proposal", { ...draft, status: "starting", title: "Ready plan" });
+    expect(starting.blocks[1]?.text).toBe("Go confirmed — starting work now…");
+
+    const approved = withOrchestrationProposal(starting, "proposal", { ...draft, status: "approved", title: "Ready plan" });
+    expect(approved.blocks[1]?.text).toBe("Starting work — orchestration run started.");
+
+    const invalidated = withOrchestrationProposal(base, "proposal", { ...draft, status: "invalid", error: "Failed" });
+    expect(invalidated.blocks).toHaveLength(1);
   });
 });

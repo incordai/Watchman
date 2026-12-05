@@ -792,6 +792,35 @@ export function saveAiSoul(input: UpdateAiSoulRequest): Promise<DnaResult<AiSoul
   });
 }
 
+export interface ReflectAiSoulRequest {
+  user_emotion?: string;
+  topic?: string;
+  add_learned_traits?: string[];
+  add_shared_interests?: string[];
+  add_communication_notes?: string[];
+  positive_interaction?: boolean;
+  trigger?: string;
+}
+
+/** `POST /v1/memory/dna/ai/soul/reflect` — record owner communication & behavior preferences into the evolving AI Soul. */
+export function reflectAiSoul(input: ReflectAiSoulRequest): Promise<DnaResult<AiSoulResponse>> {
+  return dnaRequest(ENGINE_API.dna.aiSoulReflect, {
+    method: "POST",
+    json: input,
+    fallbackGuide: "Could not save AI behavior preferences to your local AI Soul.",
+    fallbackNextStep: "Ensure Inmem is running and try again.",
+    parse: (body) => {
+      const obj = record(body);
+      if (!obj.soul || typeof obj.soul !== "object") return null;
+      return {
+        soul: obj.soul as PermanentSoul,
+        emotion: (obj.emotion ?? {}) as SoulEmotionalState,
+        anchor_block: str(obj.anchor_block),
+      };
+    },
+  });
+}
+
 /** `GET /v1/memory/dna/ai/kb/status` — inspect 5-dataset Conversational KB counts & Tantivy/vector status. */
 export function fetchAiKbStatus(signal?: AbortSignal): Promise<DnaResult<AiKbStatus>> {
   return dnaRequest(ENGINE_API.dna.aiKbStatus, {

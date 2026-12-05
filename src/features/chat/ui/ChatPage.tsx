@@ -69,6 +69,7 @@ import {
 } from "./chatPageSend";
 import { useAssistantComposerControls, usePersonalAssistant } from "./AssistantModeBar";
 import { AssistantOnboardingCard } from "./AssistantOnboardingCard";
+import { AssistantFeedbackCard, shouldAutoShowFeedbackCheckIn } from "./AssistantFeedbackCard";
 import { useAssistantActivityTimeline } from "./AssistantActivityCards";
 import {
   computeLearnedMorningTime,
@@ -711,7 +712,7 @@ function useChatPageController(params: {
       }
       if (!personalAssistantEnabled) {
         const kbWithHeader = kbRagBlock.trim()
-          ? `Local Incord AI Knowledge Base (Inmem · 9,113 hybrid-RAG cards across Life Coach, Medical Psychology, JokeGPT, ESConv, and VentSet — queried locally per turn with zero MCP):\n${kbRagBlock.trim()}`
+          ? `Local Incord AI Knowledge Base (Inmem · 11,785+ hybrid-RAG cards across Business, Marketing, Finance, Organizational Behavior, Goal Planning, Social Reasoning, Daily Psychology, Life Coach, Medical Psychology, JokeGPT, ESConv, and VentSet — queried locally per turn with zero MCP):\n${kbRagBlock.trim()}`
           : "";
         const kbExtra = [soulOverride.trim(), kbWithHeader].filter(Boolean).join("\n\n") || undefined;
         const plainScope = kbExtra ? withExtraSystemContext(scope, kbExtra) : scope;
@@ -1176,6 +1177,17 @@ function ChatMainSection(props: {
     ctl.activeChat?.messages.length ?? 0,
     ctl.scope.errorKey,
   );
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [feedbackDismissed, setFeedbackDismissed] = useState(false);
+  const messageCount = ctl.activeChat?.messages.length ?? 0;
+  const autoShowFeedback =
+    !feedbackDismissed &&
+    shouldAutoShowFeedbackCheckIn(
+      ctl.personalAssistantEnabled,
+      Boolean(ctl.assistant.settingsLoaded && ctl.assistant.settings.onboarding_completed),
+      messageCount,
+    );
+  const showFeedbackCard = ctl.personalAssistantEnabled && (feedbackOpen || autoShowFeedback);
   const assistantDock = useAssistantComposerControls({
     enabled: ctl.personalAssistantEnabled,
     onSettingsChange: ctl.assistant.setSettings,
@@ -1186,8 +1198,22 @@ function ChatMainSection(props: {
       className={`min-h-0 min-w-0 flex-1 flex-col ${(ctl.scope.chatWindow && ctl.tabCtl.target) || ctl.browsing ? "hidden" : "flex"}`}
       aria-label="Conversation"
     >
-      {(ctl.activeChat?.messages.length ?? 0) > 0 ? (
+      {messageCount > 0 ? (
         <div className="flex shrink-0 items-center justify-end gap-2 border-b border-stroke/60 px-4 py-1">
+          {ctl.personalAssistantEnabled ? (
+            <button
+              type="button"
+              data-chat-tune-ai-toggle
+              onClick={() => {
+                setFeedbackDismissed(false);
+                setFeedbackOpen((v) => !v);
+              }}
+              className="inline-flex items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] text-content/60 transition hover:bg-content/5 hover:text-content/85 active:scale-[0.97]"
+              title="Give feedback on how your AI behaves — more personal, more professional, family context, or daily insights"
+            >
+              <span>Tune AI</span>
+            </button>
+          ) : null}
           <button
             type="button"
             role="switch"
@@ -1240,6 +1266,19 @@ function ChatMainSection(props: {
         toolbarAfterPlus={assistantDock.toolbarIcons}
         composerTop={
           <>
+            {showFeedbackCard ? (
+              <AssistantFeedbackCard
+                assistantName={ctl.assistant.settings.assistant_name}
+                ownerName={ctl.assistant.ownerName}
+                settings={ctl.assistant.settings}
+                onSettingsSaved={ctl.assistant.setSettings}
+                onSoulUpdated={ctl.assistant.setSoulAnchorBlock}
+                onClose={() => {
+                  setFeedbackOpen(false);
+                  setFeedbackDismissed(true);
+                }}
+              />
+            ) : null}
             {assistantDock.slideInPanel}
             {props.composerTop}
           </>

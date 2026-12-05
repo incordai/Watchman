@@ -24,7 +24,10 @@ import { prepareAttachments } from "../../features/sessions/model/attachments";
 import { keepTurnAttachments } from "../../features/sessions/model/sessionFiles";
 import { preparePrompt } from "../../features/sessions/model/promptPreparation";
 import { orchestrator } from "../../features/orchestration/model/orchestrator";
-import { researchMoreNote } from "../../features/orchestration/model/orchestrationPlan";
+import {
+  ORCH_CARD_WAIT_STATUS_KEY,
+  researchMoreNote,
+} from "../../features/orchestration/model/orchestrationPlan";
 import { projectMemoryForPlan } from "../../features/orchestration/model/orchestrationMemory";
 import {
   openEngineProposal,
@@ -130,8 +133,14 @@ async function openEnginePlanForTurn(
   // Ensure the repository has its initial/baseline commit BEFORE launching the read-only lead or proposing workers.
   // If the baseline commit cannot complete automatically, NEVER hard-block the turn: switch to a writable turn
   // and guide the agent with the exact steps to clean/fix/commit first, then proceed with the owner's request.
+  let showedCardWait = false;
   const repoOutcome = await ensureOnce(state.workCwd, undefined, true, (waitingMessage) => {
-    input.enqueueHarnessEvent(v.sessionId, { type: "status", text: waitingMessage });
+    showedCardWait = true;
+    input.enqueueHarnessEvent(v.sessionId, {
+      type: "status",
+      key: ORCH_CARD_WAIT_STATUS_KEY,
+      text: waitingMessage,
+    });
     input.flushHarnessEvents();
   });
   if (input.turnGen.current.get(v.sessionId) !== gen || !state.proposalDraft) return null;
@@ -140,6 +149,7 @@ async function openEnginePlanForTurn(
     dropDraftProposalCard(ctx, state);
     input.enqueueHarnessEvent(v.sessionId, {
       type: "status",
+      key: ORCH_CARD_WAIT_STATUS_KEY,
       text: "Baseline commit needs cleanup before starting workers — guiding the agent to fix and commit it first.",
     });
     input.flushHarnessEvents();
@@ -147,6 +157,14 @@ async function openEnginePlanForTurn(
       kind: "guided_repo_fix",
       prompt: buildGuidedRepoFixPrompt(prompt, repoBlocker),
     };
+  }
+  if (showedCardWait) {
+    input.enqueueHarnessEvent(v.sessionId, {
+      type: "status",
+      key: ORCH_CARD_WAIT_STATUS_KEY,
+      text: "Incord is creating your Go card…",
+    });
+    input.flushHarnessEvents();
   }
   const opened = await openEngineProposal(state.proposalDraft, prompt);
   if (input.turnGen.current.get(v.sessionId) !== gen) return null;
