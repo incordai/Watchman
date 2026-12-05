@@ -239,14 +239,14 @@ export function PhoneFooter(props: Props) {
       : []),
   ];
 
-  const shownTab = open === "station" || open === "more"
+  const shown = open === "station" || open === "more"
     ? tabs.find((tab) => tab.id === open) ?? null
     : null;
-  const shownItems = shownTab?.menuItems ?? null;
+  const shownItems = shown?.menuItems ?? null;
 
   return (
     <>
-      {shownTab || workersOpen ? (
+      {shown || workersOpen ? (
         <button type="button" aria-label="Close menu" className="phone-scrim" onClick={() => setOpen(null)} />
       ) : null}
       {workersOpen ? (
@@ -262,10 +262,10 @@ export function PhoneFooter(props: Props) {
           />
         </section>
       ) : null}
-      {shownTab && shownItems ? (
+      {shown && shownItems ? (
         <div
           role="menu"
-          aria-label={shownTab.label}
+          aria-label={shown.label}
           className="phone-orbit phone-panel phone-pop"
           style={{ "--orbit-columns": orbitColumns(shownItems.length) } as CSSProperties}
         >
