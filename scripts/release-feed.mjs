@@ -58,6 +58,17 @@ const latest = {
     },
   },
 }
+
+// Optional macOS Apple Silicon updater artifact (merged when provided via env vars).
+const macArmSig = process.env.WATCHMAN_MAC_ARM_SIG_FILE
+const macArmAsset = process.env.WATCHMAN_MAC_ARM_ASSET || `Watchman_${version}_aarch64.app.tar.gz`
+if (macArmSig && existsSync(macArmSig)) {
+  latest.platforms['darwin-aarch64'] = {
+    signature: readFileSync(macArmSig, 'utf8').trim(),
+    url: `${base}${macArmAsset}`,
+  }
+}
+
 const out = join(bundle, 'latest.json')
 writeFileSync(out, `${JSON.stringify(latest, null, 2)}\n`)
-console.log(`[feed] ${out}: ${version} -> ${latest.platforms['windows-x86_64'].url}`)
+console.log(`[feed] ${out}: ${version} -> ${Object.entries(latest.platforms).map(([k, v]) => `${k}=${v.url}`).join(', ')}`)

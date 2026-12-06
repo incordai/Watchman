@@ -7,14 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.6] - 2026-12-06
+
 ### Added
 
-- Permissions: a skippable first-run sheet and Settings › Permissions list what the system makes you allow, each with its state and an Allow button, plus Enable all. On a Mac that is the microphone, Accessibility, Screen Recording and Automation (System Events); the first press shows the system's own prompt and later presses open the exact Settings page, the list refreshes about once a second, and Watchman offers a relaunch after Screen Recording is turned on. On Windows it shows the microphone's privacy switch.
-- A Mac dev build is signed with a local identity when one exists (`scripts/dev-signing-identity.sh` makes it), so permission grants survive rebuilds.
+- **Native Inbrowse REST HTTP API (`v0.4.2` stealth):** Watchman now supervises `web-reader --stealth api` on `127.0.0.1:9187` and wires Inmem and Inagent to call the local REST API directly (with seamless stdio MCP / Playwright fallback), unlocking live stealth DuckDuckGo, Hacker News, GitHub, YouTube, and structured page extraction for Research.
+- **Orchestrator multi-account failover & selection:** Full multi-account profile selection per role, proactive quota warming across all configured accounts, and automatic account failover with handoff on usage limits.
+- **Orchestrator machine-task awareness & zombie reaper:** `list`, `wait`, and `GET /v1/orch/runs/{id}` now surface live `machineTasks` (CPU%, free RAM, active builds, queued jobs, untracked builds, and zombie runners), and the orchestrator lead can invoke `jobs`, `kill_job`, and `reap_zombies` directly through the control CLI.
+- **Permissions & macOS signing:** Skippable first-run permissions sheet and Settings › Permissions, plus local dev signing identity preservation (`scripts/dev-signing-identity.sh`).
 
-### Changed
+### Fixed
 
-- The microphone prompt on a Mac no longer appears unannounced at the first launch; the setup sheet asks for it with its own button.
+- Fixed a nested Tokio runtime spin loop in detached `inmem queue-run` runners that could peg CPU at 100% and deadlock the build queue; added automatic zombie runner reaping and stale-worktree cleanup on run start, task cancel, pause, stop, and finish.
+- The microphone prompt on macOS no longer appears unannounced on first launch.
 
 ## [1.0.5] - 2026-10-15
 

@@ -78,7 +78,20 @@ if [ -d "$APP_DEST/Contents/Resources/voice" ] && [ ! -f "src-tauri/resources/vo
 fi
 
 echo "=== 6. Building FULL production Watchman.app (CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS) ==="
-npx tauri build --bundles app --config src-tauri/tauri.engine.macos.conf.json
+if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+  MERGED_CONF="$(mktemp /tmp/tauri.macos.release.XXXXXX.json)"
+  node -e '
+    const fs = require("fs");
+    const eng = JSON.parse(fs.readFileSync("src-tauri/tauri.engine.macos.conf.json", "utf8"));
+    const rel = JSON.parse(fs.readFileSync("src-tauri/tauri.release.conf.json", "utf8"));
+    const merged = { ...eng, ...rel, bundle: { ...(eng.bundle || {}), ...(rel.bundle || {}) }, plugins: { ...(eng.plugins || {}), ...(rel.plugins || {}) } };
+    fs.writeFileSync(process.argv[1], JSON.stringify(merged, null, 2));
+  ' "$MERGED_CONF"
+  npx tauri build --bundles app,dmg --config "$MERGED_CONF"
+  rm -f "$MERGED_CONF"
+else
+  npx tauri build --bundles app --config src-tauri/tauri.engine.macos.conf.json
+fi
 
 NEW_APP="$ROOT/target/release/bundle/macos/Watchman.app"
 if [ ! -d "$NEW_APP" ]; then
@@ -92,6 +105,21 @@ if [ -x "$ROOT/target/release/watchman-cli" ]; then
 elif [ -x "$APP_DEST/Contents/MacOS/watchman-cli" ]; then
   cp -f "$APP_DEST/Contents/MacOS/watchman-cli" "$NEW_APP/Contents/MacOS/watchman-cli"
   chmod +x "$NEW_APP/Contents/MacOS/watchman-cli"
+fi
+
+if [ -n "${WATCHMAN_RELEASE_EXPORT_DIR:-}" ]; then
+  mkdir -p "$WATCHMAN_RELEASE_EXPORT_DIR"
+  VERSION="$(node -p "require('./package.json').version")"
+  for f in "$ROOT/target/release/bundle/dmg/"*.dmg "$ROOT/src-tauri/target/release/bundle/dmg/"*.dmg; do
+    [ -f "$f" ] && cp -f "$f" "$WATCHMAN_RELEASE_EXPORT_DIR/Watchman_${VERSION}_aarch64.dmg"
+  done
+  for f in "$ROOT/target/release/bundle/macos/"*.app.tar.gz "$ROOT/src-tauri/target/release/bundle/macos/"*.app.tar.gz; do
+    if [ -f "$f" ]; then
+      cp -f "$f" "$WATCHMAN_RELEASE_EXPORT_DIR/Watchman_${VERSION}_aarch64.app.tar.gz"
+      [ -f "${f}.sig" ] && cp -f "${f}.sig" "$WATCHMAN_RELEASE_EXPORT_DIR/Watchman_${VERSION}_aarch64.app.tar.gz.sig"
+    fi
+  done
+  ls -lh "$WATCHMAN_RELEASE_EXPORT_DIR"
 fi
 
 echo "=== 7. Installing clean $APP_DEST & removing duplicates ==="
