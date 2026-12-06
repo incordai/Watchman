@@ -86,6 +86,15 @@ Actions, with the JSON object each one takes:
   resume    {}
             Resume this orchestration run when it is paused so queued and
             interrupted workers continue in their retained checkouts.
+  jobs      {}
+            Inspect all live machine tasks: CPU%, free memory, running builds,
+            queued jobs, untracked/orphaned builds, and zombie queue runners.
+  kill_job  {"id":"run-... or queued-..."} or {"pid":12345}
+            Cancel a queued build job or kill a running/orphaned build or zombie
+            queue-run process tree immediately.
+  reap_zombies {"all":false}
+            Reap all zombie queue-run processes and stale orchestration worktree
+            builds; pass "all":true to also kill orphaned untracked builds.
 
 Usual loop: list -> delegate ... -> wait or get -> steer an agent that drifts,
 unblock one with respond or answer -> inspect the changes yourself -> message
@@ -116,7 +125,7 @@ Watchman sets WATCHMAN_CONTROL_ENDPOINT and WATCHMAN_CONTROL_TOKEN for the lead
 agent's process only. They are already in your environment; never print them.
 "#;
 
-const ACTIONS: [&str; 16] = [
+const ACTIONS: [&str; 19] = [
     "list",
     "delegate",
     "get",
@@ -134,6 +143,9 @@ const ACTIONS: [&str; 16] = [
     "owner_ask",
     "owner_wait",
     "resume",
+    "jobs",
+    "kill_job",
+    "reap_zombies",
 ];
 const APP_ACTIONS: [&str; 13] = [
     "models.list",
@@ -847,7 +859,9 @@ fn parse_args_for(args: &[String], app_mode: bool) -> Result<Parsed, String> {
 fn validate_control(action: &str, input: &Value) -> Result<(), String> {
     let object = input.as_object().ok_or("Input must be a JSON object")?;
     let (required, optional): (&[&str], &[&str]) = match action {
-        "resume" => (&[], &[]),
+        "resume" | "jobs" => (&[], &[]),
+        "kill_job" => (&[], &["id", "pid"]),
+        "reap_zombies" => (&[], &["all"]),
         _ => return Ok(()),
     };
     if let Some(unknown) = object
@@ -855,6 +869,9 @@ fn validate_control(action: &str, input: &Value) -> Result<(), String> {
         .find(|key| !required.contains(&key.as_str()) && !optional.contains(&key.as_str()))
     {
         return Err(format!("Unknown {action} field: {unknown}"));
+    }
+    if action == "kill_job" && object.get("id").is_none() && object.get("pid").is_none() {
+        return Err("kill_job needs \"id\" or \"pid\"".into());
     }
     Ok(())
 }
@@ -1646,6 +1663,24 @@ mod tests {
             .unwrap_err()
             .contains("Unknown resume field: extra"));
         assert!(parse_args_for(&args(&["resume"]), true).is_err());
+    }
+    #[test]
+    fn machine_job_control_actions_parse_and_validate_fields() {
+        let (action, input, _) = call(&["jobs"]).unwrap();
+        assert_eq!(action, "jobs");
+        assert_eq!(input, json!({}));
+        assert!(call(&["jobs", "--json", r#"{"extra":1}"#]).is_err());
+
+        let (action, input, _) = call(&["kill_job", "--json", r#"{"pid":1234}"#]).unwrap();
+        assert_eq!(action, "kill_job");
+        assert_eq!(input, json!({"pid": 1234}));
+        assert!(call(&["kill_job", "--json", "{}"]).is_err());
+        assert!(call(&["kill_job", "--json", r#"{"bogus":1}"#]).is_err());
+
+        let (action, input, _) = call(&["reap_zombies", "--json", r#"{"all":true}"#]).unwrap();
+        assert_eq!(action, "reap_zombies");
+        assert_eq!(input, json!({"all": true}));
+        assert!(call(&["reap_zombies", "--json", r#"{"extra":1}"#]).is_err());
     }
     #[test]
     fn quotes_the_control_path_only_when_the_shell_needs_it() {
