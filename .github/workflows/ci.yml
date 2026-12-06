@@ -73,6 +73,8 @@ jobs:
 
       - run: npm ci
       - run: npm run build:fedora:standalone
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
 
       - name: Install the generated rpm
         run: |
