@@ -37,7 +37,15 @@ import {
   selectedProviderAccountId,
   supportsProviderAccounts,
 } from "../../features/providers/model/providerAccounts";
-import { headroomOf, shouldTriggerFallback } from "../../features/providers/model/cliFallback";
+import {
+  explicitSlotProviderAccountId,
+  orchRoleAccountSlotKey,
+} from "../../features/providers/model/slotAccounts";
+import {
+  headroomOf,
+  isFallbackTargetReady,
+  shouldTriggerFallback,
+} from "../../features/providers/model/cliFallback";
 import { bestAccountIdForHarness } from "./useCliFallback";
 import {
   isStopMessage,
@@ -252,18 +260,29 @@ function validatePlanQueueAndCards(
 function resolveProviderAccountForTurn(
   sessionId: string,
   current: Session,
+  intent: TurnIntent,
   input: SubmitSessionInput,
 ): { ok: true; providerAccountId?: string } | { ok: false } {
   const accountProvider = supportsProviderAccounts(current.harness) ? current.harness : undefined;
+  const plannerRoleAccount =
+    accountProvider && intent === "orchestrate" && !current.providerSessionId && !current.providerAccountId
+      ? explicitSlotProviderAccountId(
+          orchRoleAccountSlotKey(accountProvider, "planner"),
+          accountProvider,
+        )
+      : undefined;
   let providerAccountId = accountProvider
-    ? (current.providerAccountId ?? selectedProviderAccountId(accountProvider, current.cwd))
+    ? (current.providerAccountId ??
+        plannerRoleAccount ??
+        selectedProviderAccountId(accountProvider, current.cwd))
     : undefined;
-  // On a fresh turn (no bound providerSessionId yet), never launch onto an account already at
-  // >= 97% (<= 3% left) or 100% exhausted — pick the healthiest sibling account automatically.
+  // On a fresh turn (no bound providerSessionId yet), never launch onto an account that is
+  // signed out, expired, unavailable, or at >= 97% (<= 3% left) — pick the healthiest sibling.
   if (accountProvider && !current.providerSessionId && providerAccountId) {
     const now = Date.now();
+    const ready = isFallbackTargetReady(accountProvider, current.model, providerAccountId, now);
     const left = headroomOf(accountProvider, current.model, providerAccountId, now);
-    if (shouldTriggerFallback(left)) {
+    if (!ready || shouldTriggerFallback(left)) {
       const better = bestAccountIdForHarness(accountProvider, now, current.model);
       if (better && better !== providerAccountId) {
         providerAccountId = better;
@@ -345,7 +364,7 @@ export function validateAndPrepareSubmitTurn(
   if (!cardsAndPlan) return null;
 
   saveRecentModelChoice(current.harness, current.model);
-  const account = resolveProviderAccountForTurn(sessionId, current, input);
+  const account = resolveProviderAccountForTurn(sessionId, current, intent, input);
   if (!account.ok) return null;
   const promptFields = buildOperatorAndPromptFields(
     sessionId, text, intent, current, cardsAndPlan.noteCard, options, input,

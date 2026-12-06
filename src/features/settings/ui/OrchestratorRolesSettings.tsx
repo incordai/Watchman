@@ -55,6 +55,7 @@ import { subagentEffortOptions } from "./SubagentSettings";
  */
 
 const DEFAULT = "default";
+const AUTO_ACCOUNT = "__auto__";
 
 const ROLE_TEXT: Record<OrchestratorRole, { label: string; description: string }> = {
   planner: {
@@ -151,14 +152,14 @@ function RoleRow({
       {accounts.length > 1 && supportsProviderAccounts(choice.harness) ? (
         <Select
           label={`Account for the ${text.label.toLowerCase()}`}
-          value={savedAccountId ?? DEFAULT}
+          value={savedAccountId ?? AUTO_ACCOUNT}
           onChange={(value) => {
             if (!supportsProviderAccounts(choice.harness)) return;
-            if (value === DEFAULT) clearSlotProviderAccountId(roleSlotKey, choice.harness);
+            if (value === AUTO_ACCOUNT) clearSlotProviderAccountId(roleSlotKey, choice.harness);
             else setSlotProviderAccountId(roleSlotKey, choice.harness, value);
           }}
           options={[
-            { value: DEFAULT, label: "Auto (healthiest)" },
+            { value: AUTO_ACCOUNT, label: "Auto (healthiest)" },
             ...accounts.map((account) => ({ value: account.id, label: account.label })),
           ]}
         />

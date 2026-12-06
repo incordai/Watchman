@@ -226,7 +226,17 @@ export function bestAccountIdForHarness(
     undefined,
     model,
   );
-  return alt?.id ?? preferred;
+  if (alt) return alt.id;
+  // When `preferred` is known unavailable/expired or near its limit and sibling accounts
+  // have no loaded usage windows yet (`headroom == null`), still prefer a ready sibling
+  // over spawning onto a known-broken primary account.
+  const readySibling = accounts.find(
+    (account) =>
+      account.id !== preferred &&
+      isFallbackTargetReady(harness, model, account.id, now) &&
+      !nearLimit(headroomOf(harness, model, account.id, now)),
+  );
+  return readySibling?.id ?? preferred;
 }
 
 /** The failure a settled session ended on, with an id that says which one it is; null when it ended on none. */

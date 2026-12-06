@@ -34,18 +34,26 @@ import {
   modelEffortSetting,
 } from "../../sessions/model/models";
 import { LAYER } from "../../../shared/lib/layers";
-import { OrchestrationActions } from "./OrchestrationActions";
+import { OrchestrationActions, OrchestrationWorkers } from "./OrchestrationActions";
 import { ensureOnce, repositoryBlocker } from "../../projects/model/projectRepository";
 import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
 import { ModelFlyoutAccountBar } from "../../sessions/ui/ModelFlyoutAccountBar";
 import {
   DEFAULT_PROVIDER_ACCOUNT_ID,
+  providerAccountExists,
   providerAccountLabel,
   providerAccounts,
   selectedProviderAccountId,
   subscribeProviderAccounts,
   supportsProviderAccounts,
 } from "../../providers/model/providerAccounts";
+import { subscribeRateLimits } from "../../providers/model/rateLimitsCache";
+import {
+  explicitSlotProviderAccountId,
+  orchRoleAccountSlotKey,
+  slotProviderAccountsRevision,
+  subscribeSlotProviderAccounts,
+} from "../../providers/model/slotAccounts";
 import { bestAccountIdForHarness } from "../../../app/hooks/useCliFallback";
 import { Popover } from "../../../shared/ui/Popover";
 import {
@@ -174,10 +182,14 @@ function resolveSelectedEffortValue(
 function AssignmentModel({
   task,
   choices,
+  leadHarness,
+  role,
   onChange,
 }: {
   task: ProposedTask;
   choices: OrchestrationChoice[];
+  leadHarness?: HarnessId;
+  role: "builder" | "reader";
   onChange(
     choice: OrchestrationChoice,
     modelSettings: Record<string, string>,
@@ -193,7 +205,19 @@ function AssignmentModel({
   const [activeRow, setActiveRow] = useState<HTMLButtonElement | null>(null);
   const [pendingAccounts, setPendingAccounts] = useState<Record<string, string>>({});
   const [, setAccountsTick] = useState(0);
-  useEffect(() => subscribeProviderAccounts(() => setAccountsTick((n) => n + 1)), []);
+  useEffect(() => {
+    const unsubAccounts = subscribeProviderAccounts(() => setAccountsTick((n) => n + 1));
+    const unsubLimits = subscribeRateLimits(() => setAccountsTick((n) => n + 1));
+    return () => {
+      unsubAccounts();
+      unsubLimits();
+    };
+  }, []);
+  useSyncExternalStore(
+    subscribeSlotProviderAccounts,
+    slotProviderAccountsRevision,
+    slotProviderAccountsRevision,
+  );
   const anchor = useRef<HTMLButtonElement>(null);
   const search = useRef<HTMLInputElement>(null);
 
@@ -220,8 +244,22 @@ function AssignmentModel({
 
   const accountFor = (harness: HarnessId, modelId?: string): string => {
     if (!supportsProviderAccounts(harness)) return DEFAULT_PROVIDER_ACCOUNT_ID;
-    if (pendingAccounts[harness]) return pendingAccounts[harness];
-    if (harness === task.harness && task.providerAccountId) return task.providerAccountId;
+    const pending = pendingAccounts[harness];
+    if (pending && providerAccountExists(harness, pending)) return pending;
+    if (
+      harness === task.harness &&
+      task.providerAccountId &&
+      providerAccountExists(harness, task.providerAccountId)
+    ) {
+      return task.providerAccountId;
+    }
+    if (leadHarness) {
+      const roleOverride = explicitSlotProviderAccountId(
+        orchRoleAccountSlotKey(leadHarness, role),
+        harness,
+      );
+      if (roleOverride) return roleOverride;
+    }
     const best = bestAccountIdForHarness(harness, Date.now(), modelId);
     return best || selectedProviderAccountId(harness, undefined);
   };
@@ -594,8 +632,10 @@ export function OrchestrationPreview({
   busy?: boolean;
 }) {
   const actions = useContext(OrchestrationActions);
+  const workers = useContext(OrchestrationWorkers);
   const runs = useSyncExternalStore(orchestrator.subscribe, orchestrator.snapshot, orchestrator.snapshot);
   const proposal = block.orchestration!;
+  const leadHarness = workers.sessions?.find((session) => session.id === proposal.leadId)?.harness;
   const run = runs.find((entry) => entry.leadId === proposal.leadId && entry.proposalId === block.id);
   const [pending, setPending] = useState(false);
   const [waiting, setWaiting] = useState<string>();
@@ -648,7 +688,7 @@ export function OrchestrationPreview({
       />
       <OrchestrationStatusBanner proposal={proposal} planning={planning} />
       <OrchestrationTasksList
-        proposal={proposal} showAll={showAll} expanded={expanded} editable={editable}
+        proposal={proposal} leadHarness={leadHarness} showAll={showAll} expanded={expanded} editable={editable}
         onToggleShowAll={() => setShowAll(!showAll)}
         onToggleExpanded={(id) => setExpanded((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))}
         onChange={change}
@@ -668,6 +708,7 @@ export function OrchestrationPreview({
 
 function OrchestrationTasksList(props: {
   proposal: NonNullable<Block["orchestration"]>;
+  leadHarness?: HarnessId;
   showAll: boolean;
   expanded: string[];
   editable: boolean;
@@ -675,21 +716,34 @@ function OrchestrationTasksList(props: {
   onToggleExpanded: (id: string) => void;
   onChange: (id: string, patch: Partial<ProposedTask>) => void;
 }) {
-  const { proposal, showAll, expanded, editable, onToggleShowAll, onToggleExpanded, onChange } = props;
+  const { proposal, leadHarness, showAll, expanded, editable, onToggleShowAll, onToggleExpanded, onChange } = props;
   const visible = showAll ? proposal.tasks : proposal.tasks.slice(0, 3);
   return (
     <>
       {proposal.tasks.length > 0 ? (
         <ul className="border-t border-stroke py-1">
-          {visible.map((task) => (
-            <ProposedTaskRow
-              key={task.id} task={task} index={proposal.tasks.indexOf(task)} allTasks={proposal.tasks}
-              choices={proposal.settings.choices} bars={proposal.settings.bars}
-              open={expanded.includes(task.id)} editable={editable}
-              onToggleOpen={() => onToggleExpanded(task.id)}
-              onChange={(patch) => onChange(task.id, patch)}
-            />
-          ))}
+          {visible.map((task) => {
+            const readerRole = proposal.settings.roles?.reader;
+            const builderRole = proposal.settings.roles?.builder;
+            const isReader =
+              task.files.length === 0 ||
+              Boolean(
+                readerRole &&
+                  readerRole.harness === task.harness &&
+                  readerRole.model === task.model &&
+                  !(builderRole && builderRole.harness === task.harness && builderRole.model === task.model),
+              );
+            return (
+              <ProposedTaskRow
+                key={task.id} task={task} index={proposal.tasks.indexOf(task)} allTasks={proposal.tasks}
+                choices={proposal.settings.choices} bars={proposal.settings.bars}
+                leadHarness={leadHarness} role={isReader ? "reader" : "builder"}
+                open={expanded.includes(task.id)} editable={editable}
+                onToggleOpen={() => onToggleExpanded(task.id)}
+                onChange={(patch) => onChange(task.id, patch)}
+              />
+            );
+          })}
         </ul>
       ) : null}
       {proposal.tasks.length > 3 ? (
@@ -874,12 +928,14 @@ function ProposedTaskRow(props: {
   allTasks: ProposedTask[];
   choices: OrchestrationChoice[];
   bars: NonNullable<Block["orchestration"]>["settings"]["bars"];
+  leadHarness?: HarnessId;
+  role: "builder" | "reader";
   open: boolean;
   editable: boolean;
   onToggleOpen: () => void;
   onChange: (patch: Partial<ProposedTask>) => void;
 }) {
-  const { task, index, allTasks, choices, bars, open, editable, onToggleOpen, onChange } = props;
+  const { task, index, allTasks, choices, bars, leadHarness, role, open, editable, onToggleOpen, onChange } = props;
   const taskChoice = choices.find((choice) => choice.harness === task.harness && choice.model === task.model);
   const taskModel = findModel(task.model);
   const taskEffort = taskModel?.harness === task.harness ? modelEffortLabel(taskModel, task.modelSettings) : undefined;
@@ -911,6 +967,8 @@ function ProposedTaskRow(props: {
             <AssignmentModel
               task={task}
               choices={choices}
+              leadHarness={leadHarness}
+              role={role}
               onChange={(choice, modelSettings, providerAccountId) =>
                 onChange({
                   harness: choice.harness,

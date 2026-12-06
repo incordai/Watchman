@@ -50,12 +50,14 @@ import { clearCachedRateLimits, setCachedRateLimits } from "../../providers/mode
 import { clearHarnessStandingForTest, markHarnessOut } from "../../providers/model/cliFallback";
 import { saveProviderAccount } from "../../providers/model/providerAccounts";
 import {
+  clearOrchRunAccountSlots,
   clearSlotProviderAccountId,
   explicitSlotProviderAccountId,
   orchRoleAccountSlotKey,
   orchTaskAccountSlotKey,
   setSlotProviderAccountId,
 } from "../../providers/model/slotAccounts";
+import { bestAccountIdForHarness } from "../../../app/hooks/useCliFallback";
 import { noteApiRouteError, resetIncordCreditsForTest } from "../../providers/model/incordCredits";
 
 // The owner, 2026-11-25: in a Supervised session agy (on its CLI) only leads and plans; its editing tasks go to a
@@ -406,6 +408,35 @@ describe("logged-out, depleted, and limit-reached models are excluded from orche
 
     clearSlotProviderAccountId(roleKey, "antigravity");
     expect(explicitSlotProviderAccountId(roleKey, "antigravity")).toBeUndefined();
+
+    // Run-level cleanup removes only that run's task slots without touching role settings.
+    setSlotProviderAccountId(roleKey, "antigravity", "account-ext-test");
+    clearOrchRunAccountSlots("run-1");
+    expect(explicitSlotProviderAccountId(taskKey, "antigravity")).toBeUndefined();
+    expect(explicitSlotProviderAccountId(roleKey, "antigravity")).toBe("account-ext-test");
+
+    // External localStorage clear invalidates slotAccounts cache immediately.
+    localStorage.clear();
+    expect(explicitSlotProviderAccountId(roleKey, "antigravity")).toBeUndefined();
+  });
+
+  it("bestAccountIdForHarness picks a ready unmetered sibling when default is expired/unavailable", () => {
+    localStorage.clear();
+    clearCachedRateLimits();
+    saveProviderAccount({
+      id: "account-fresh-sibling",
+      provider: "antigravity",
+      label: "Fresh Sibling",
+    });
+    setCachedRateLimits(
+      "antigravity",
+      "default",
+      unavailableRateLimits("antigravity", "Antigravity token has expired"),
+    );
+    // Sibling has no loaded windows yet (`idle`, headroom === null), so it is ready and must win over expired default.
+    expect(bestAccountIdForHarness("antigravity", Date.now(), "antigravity:gemini-3-pro")).toBe(
+      "account-fresh-sibling",
+    );
     localStorage.clear();
   });
 });

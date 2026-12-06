@@ -8,7 +8,11 @@ import type { HarnessEvent } from "../../../integrations/harness/core/types";
 import { refreshAgyCliControlEnv } from "../../../integrations/harness/providers/antigravity/antigravityCli";
 import { syncIncodeSessionEnv } from "../../../integrations/harness/providers/incode/incode";
 import { supportsProviderAccounts } from "../../providers/model/providerAccounts";
-import { orchTaskAccountSlotKey, setSlotProviderAccountId } from "../../providers/model/slotAccounts";
+import {
+  clearOrchRunAccountSlots,
+  orchTaskAccountSlotKey,
+  setSlotProviderAccountId,
+} from "../../providers/model/slotAccounts";
 import { pendingApprovalForSession } from "../../notifications/model/approvalToast";
 import { fetchEngineProjectFolders } from "../../projects/model/engineProjects";
 import { loadIncodeTokenLimits } from "../../settings/model/incodeTokenLimits";
@@ -409,6 +413,7 @@ export class EngineOrchestrator {
       next.status !== "paused"
     ) {
       this.grantedLeads.delete(next.leadId);
+      clearOrchRunAccountSlots(link.runId);
       await this.store.disable(next.leadId).catch(() => undefined);
     }
     await this.store.save(next).catch((error: unknown) =>
@@ -503,13 +508,28 @@ export class EngineOrchestrator {
       throw error;
     }
     await this.store.saveToken(started.run_id, started.run_token);
+    const titleCounts = new Map<string, number>();
+    for (const task of proposal.tasks) {
+      const norm = task.title.trim().toLowerCase();
+      titleCounts.set(norm, (titleCounts.get(norm) ?? 0) + 1);
+    }
     for (const task of proposal.tasks) {
       if (task.providerAccountId && supportsProviderAccounts(task.harness)) {
-        setSlotProviderAccountId(
-          orchTaskAccountSlotKey(started.run_id, task.title),
-          task.harness,
-          task.providerAccountId,
-        );
+        if (task.id) {
+          setSlotProviderAccountId(
+            orchTaskAccountSlotKey(started.run_id, task.id),
+            task.harness,
+            task.providerAccountId,
+          );
+        }
+        const norm = task.title.trim().toLowerCase();
+        if (titleCounts.get(norm) === 1) {
+          setSlotProviderAccountId(
+            orchTaskAccountSlotKey(started.run_id, task.title),
+            task.harness,
+            task.providerAccountId,
+          );
+        }
       }
     }
     logOrchestration(
@@ -696,6 +716,7 @@ export class EngineOrchestrator {
     };
     this.runs = this.runs.map((entry) => (entry.leadId === leadId ? gone : entry));
     this.grantedLeads.delete(leadId);
+    if (run.engine?.runId) clearOrchRunAccountSlots(run.engine.runId);
     this.emit();
     await this.store.disable(leadId).catch(() => undefined);
     await this.store.save(gone).catch(console.error);
@@ -1270,6 +1291,7 @@ export class EngineOrchestrator {
     await this.engine.remove(link.runId, link.project).catch((error: unknown) =>
       console.error("Could not delete the engine's orchestration run", error),
     );
+    clearOrchRunAccountSlots(link.runId);
     await this.store.forgetToken(link.runId).catch(console.error);
   }
 

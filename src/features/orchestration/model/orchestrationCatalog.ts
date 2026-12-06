@@ -49,7 +49,8 @@ async function warmProviderAvailability(installed: readonly HarnessId[]): Promis
       ? providerAccounts(harness)
       : [{ id: DEFAULT_PROVIDER_ACCOUNT_ID }];
     for (const account of accounts) {
-      if (getCachedRateLimits(provider, account.id).status === "idle") {
+      const status = getCachedRateLimits(provider, account.id).status;
+      if (status === "idle" || status === "fetching") {
         tasks.push(loadRateLimits(provider, account.id).catch(() => undefined));
       }
     }

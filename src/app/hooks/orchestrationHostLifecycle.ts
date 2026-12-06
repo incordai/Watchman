@@ -39,12 +39,18 @@ import {
 } from "../../features/sessions/model/models";
 import { sessionChildHarnesses } from "../../features/sessions/model/handoff";
 import { inheritedMemoryLink } from "../../features/sessions/model/sessionMemory";
-import { supportsProviderAccounts } from "../../features/providers/model/providerAccounts";
+import {
+  providerAccountExists,
+  sameProviderAccountId,
+  supportsProviderAccounts,
+} from "../../features/providers/model/providerAccounts";
 import {
   explicitSlotProviderAccountId,
   orchRoleAccountSlotKey,
   orchTaskAccountSlotKey,
 } from "../../features/providers/model/slotAccounts";
+import { roleChoice } from "../../features/orchestration/model/orchestratorRoles";
+import { withUsageLimitAccount } from "../../features/sessions/model/usageLimit";
 import {
   headroomOf,
   isFallbackTargetReady,
@@ -135,6 +141,78 @@ function hasIncompatibleExistingWorker(
   return modelChanged || wrongProject || wrongCheckout;
 }
 
+function workerRoleFor(
+  leadHarness: Session["harness"],
+  task: Pick<OrchestrationTask, "harness" | "model" | "files" | "scopes">,
+): "builder" | "reader" {
+  if (task.files.length === 0 && task.scopes.length === 0) return "reader";
+  const installed = HARNESSES.filter(isHarnessAvailable);
+  const reader = roleChoice("reader", installed, leadHarness);
+  const builder = roleChoice("builder", installed, leadHarness);
+  const matches = (choice: ReturnType<typeof roleChoice>) =>
+    Boolean(
+      choice &&
+        choice.harness === task.harness &&
+        choice.model &&
+        (task.model === choice.model || task.model.endsWith(`:${choice.model}`)),
+    );
+  if (matches(reader) && !matches(builder)) return "reader";
+  return "builder";
+}
+
+function explicitTaskAccountFor(
+  runId: string | undefined,
+  task: Pick<OrchestrationTask, "id" | "assignmentId" | "title" | "harness">,
+): string | undefined {
+  if (!runId || !supportsProviderAccounts(task.harness)) return undefined;
+  if (task.assignmentId) {
+    const byAssignment = explicitSlotProviderAccountId(
+      orchTaskAccountSlotKey(runId, task.assignmentId),
+      task.harness,
+    );
+    if (byAssignment) return byAssignment;
+  }
+  if (task.id) {
+    const byId = explicitSlotProviderAccountId(
+      orchTaskAccountSlotKey(runId, task.id),
+      task.harness,
+    );
+    if (byId) return byId;
+  }
+  return explicitSlotProviderAccountId(orchTaskAccountSlotKey(runId, task.title), task.harness);
+}
+
+function resolveWorkerAccountId(
+  run: OrchestrationRun,
+  task: OrchestrationTask,
+  lead: Session,
+  prior: Pick<Session, "harness" | "providerAccountId"> | null,
+  preferPriorOverExplicitTask: boolean,
+): string | undefined {
+  if (!supportsProviderAccounts(task.harness)) return undefined;
+  const now = Date.now();
+  const validPrior =
+    prior && prior.harness === task.harness && prior.providerAccountId && providerAccountExists(task.harness, prior.providerAccountId)
+      ? prior.providerAccountId
+      : undefined;
+  const explicitTaskAcct = explicitTaskAccountFor(run.engine?.runId, task);
+  const role = workerRoleFor(lead.harness, task);
+  const explicitRoleAcct = explicitSlotProviderAccountId(
+    orchRoleAccountSlotKey(lead.harness, role),
+    task.harness,
+  );
+  const candidates = preferPriorOverExplicitTask
+    ? [validPrior, explicitTaskAcct, explicitRoleAcct]
+    : [explicitTaskAcct, validPrior, explicitRoleAcct];
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    const ready = isFallbackTargetReady(task.harness, task.model, candidate, now);
+    const left = headroomOf(task.harness, task.model, candidate, now);
+    if (ready && !shouldTriggerFallback(left)) return candidate;
+  }
+  return bestAccountIdForHarness(task.harness, now, task.model);
+}
+
 async function syncExistingWorkerSession(
   existing: Session,
   run: OrchestrationRun,
@@ -150,33 +228,20 @@ async function syncExistingWorkerSession(
       "This worker's configuration changed. Restore its approved harness, model and project before retrying.",
     );
   }
-  const resolvedAccountId = supportsProviderAccounts(task.harness)
-    ? (() => {
-        const now = Date.now();
-        const explicitTaskAcct = run.engine?.runId
-          ? explicitSlotProviderAccountId(
-              orchTaskAccountSlotKey(run.engine.runId, task.title),
-              task.harness,
-            )
-          : undefined;
-        const explicitRoleAcct = explicitSlotProviderAccountId(
-          orchRoleAccountSlotKey(lead.harness, "builder"),
-          task.harness,
-        );
-        const candidate = explicitTaskAcct ?? existing.providerAccountId ?? explicitRoleAcct;
-        if (candidate) {
-          const ready = isFallbackTargetReady(task.harness, task.model, candidate, now);
-          const left = headroomOf(task.harness, task.model, candidate, now);
-          if (ready && !shouldTriggerFallback(left)) return candidate;
-        }
-        return bestAccountIdForHarness(task.harness, now, task.model);
-      })()
-    : existing.providerAccountId;
-  const synced: Session = {
+  // Prefer a valid in-memory `existing.providerAccountId` ahead of the original
+  // proposal's `explicitTaskAcct` so runtime CLI failover onto a healthy sibling
+  // account is never reverted back to a failing primary on retry.
+  const resolvedAccountId = resolveWorkerAccountId(run, task, lead, existing, true);
+  const accountChanged =
+    supportsProviderAccounts(task.harness) &&
+    resolvedAccountId !== undefined &&
+    (existing.harness !== task.harness ||
+      !sameProviderAccountId(existing.providerAccountId, resolvedAccountId));
+  let synced: Session = {
     ...existing,
     harness: task.harness,
     model: task.model,
-    ...(resolvedAccountId ? { providerAccountId: resolvedAccountId } : {}),
+    providerAccountId: supportsProviderAccounts(task.harness) ? resolvedAccountId : undefined,
     cwd: projectCwd,
     worktreeCwd: sameProjectPath(projectCwd, checkoutCwd) ? undefined : checkoutCwd,
     branch,
@@ -184,6 +249,13 @@ async function syncExistingWorkerSession(
     runtimeMode: lead.runtimeMode,
     orchestrationLeadId: run.leadId,
   };
+  if (accountChanged && resolvedAccountId) {
+    synced = withUsageLimitAccount(
+      { ...synced, providerAccountId: existing.providerAccountId },
+      resolvedAccountId,
+      false,
+    );
+  }
   await upsertSession(synced);
   const next = input.sessionsRef.current.map((s) => (s.id === synced.id ? synced : s));
   input.sessionsRef.current = next;
@@ -200,43 +272,35 @@ function buildFreshOrRestoredWorkerBase(
   branch: string | undefined,
 ): Session {
   const inMainCheckout = sameProjectPath(projectCwd, checkoutCwd);
-  const explicitAccountId = supportsProviderAccounts(task.harness)
-    ? ((run.engine?.runId
-        ? explicitSlotProviderAccountId(
-            orchTaskAccountSlotKey(run.engine.runId, task.title),
-            task.harness,
-          )
-        : undefined) ??
-      explicitSlotProviderAccountId(
-        orchRoleAccountSlotKey(lead.harness, "builder"),
-        task.harness,
-      ))
-    : undefined;
-  const now = Date.now();
   // Never spawn a worker onto an account that is signed out, expired, unavailable,
   // or at >= 97% (<= 3% left): automatically pick the healthiest sibling account.
-  const taskAccountId = supportsProviderAccounts(task.harness)
-    ? (() => {
-        const candidate = explicitAccountId ?? restored?.providerAccountId;
-        if (candidate) {
-          const ready = isFallbackTargetReady(task.harness, task.model, candidate, now);
-          const left = headroomOf(task.harness, task.model, candidate, now);
-          if (ready && !shouldTriggerFallback(left)) return candidate;
-        }
-        return bestAccountIdForHarness(task.harness, now, task.model);
-      })()
-    : explicitAccountId;
+  const taskAccountId = resolveWorkerAccountId(run, task, lead, restored, Boolean(restored));
   if (restored) {
-    return {
+    const accountChanged =
+      supportsProviderAccounts(task.harness) &&
+      taskAccountId !== undefined &&
+      (restored.harness !== task.harness ||
+        !sameProviderAccountId(restored.providerAccountId, taskAccountId));
+    const baseRestored: Session = {
       ...restored,
+      harness: task.harness,
+      model: task.model,
       busy: false,
       cwd: projectCwd,
       worktreeCwd: inMainCheckout ? undefined : checkoutCwd,
       branch: inMainCheckout ? undefined : branch,
       worktreeRemoved: false,
       runtimeMode: lead.runtimeMode,
-      ...(taskAccountId ? { providerAccountId: taskAccountId } : {}),
+      providerAccountId: supportsProviderAccounts(task.harness) ? taskAccountId : undefined,
     };
+    if (accountChanged && taskAccountId) {
+      return withUsageLimitAccount(
+        { ...baseRestored, providerAccountId: restored.providerAccountId },
+        taskAccountId,
+        false,
+      );
+    }
+    return baseRestored;
   }
   const fresh: Session = {
     ...newSession(task.harness, projectCwd, task.model, lead.runtimeMode),

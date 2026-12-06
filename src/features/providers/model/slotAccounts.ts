@@ -15,17 +15,24 @@ const STORAGE_KEY = "watchman.slotProviderAccounts.v1";
 type SlotAccountMap = Record<string, string>;
 
 let cache: SlotAccountMap | null = null;
+let cacheRaw: string | null = null;
 let revision = 0;
 const listeners = new Set<() => void>();
 
 function readMap(): SlotAccountMap {
-  if (cache) return cache;
+  let raw: string | null = null;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      cache = {};
-      return cache;
-    }
+    raw = localStorage.getItem(STORAGE_KEY);
+  } catch {
+    raw = null;
+  }
+  if (cache && raw === cacheRaw) return cache;
+  cacheRaw = raw;
+  if (!raw) {
+    cache = {};
+    return cache;
+  }
+  try {
     const parsed = JSON.parse(raw);
     cache = parsed && typeof parsed === "object" ? (parsed as SlotAccountMap) : {};
   } catch {
@@ -35,14 +42,26 @@ function readMap(): SlotAccountMap {
 }
 
 function writeMap(next: SlotAccountMap): void {
+  const serialized = JSON.stringify(next);
   cache = next;
+  cacheRaw = serialized;
   revision += 1;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    localStorage.setItem(STORAGE_KEY, serialized);
   } catch {
     // Ignore storage quota / private mode failures.
   }
   for (const listener of listeners) listener();
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (event) => {
+    if (event.key !== null && event.key !== STORAGE_KEY) return;
+    cache = null;
+    cacheRaw = null;
+    revision += 1;
+    for (const listener of listeners) listener();
+  });
 }
 
 function keyOf(slotKey: string, provider: ProviderAccountProvider): string {
@@ -110,9 +129,25 @@ export function clearSlotProviderAccountId(
   writeMap(rest);
 }
 
-/** Canonical slot key for a confirmed orchestration run task (keyed by runId + title). */
-export function orchTaskAccountSlotKey(runId: string, taskTitle: string): string {
-  return `orch-task:${runId}:${taskTitle.trim().toLowerCase()}`;
+/** Canonical slot key for a confirmed orchestration run task (keyed by runId + task id or title). */
+export function orchTaskAccountSlotKey(runId: string, taskKey: string): string {
+  return `orch-task:${runId}:${taskKey.trim().toLowerCase()}`;
+}
+
+/** Remove every stored per-task account override belonging to `runId` when a run settles or is deleted. */
+export function clearOrchRunAccountSlots(runId: string): void {
+  const prefix = `orch-task:${runId}:`;
+  const cur = readMap();
+  let changed = false;
+  const next: SlotAccountMap = {};
+  for (const [k, v] of Object.entries(cur)) {
+    if (k.startsWith(prefix)) {
+      changed = true;
+    } else {
+      next[k] = v;
+    }
+  }
+  if (changed) writeMap(next);
 }
 
 /** Canonical slot key for an Orchestrator role setting (Settings › Agents › Orchestrator). */
