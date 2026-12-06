@@ -162,6 +162,7 @@ pub(crate) fn ensure_running(app: &AppHandle) -> Result<InbrowseStatus, String> 
     let inmem_origin = crate::runtime::engine::default_origin();
     let mut cmd = Command::new(&bin);
     cmd.args([
+        "--stealth",
         "api",
         "--host",
         DEFAULT_HOST,
