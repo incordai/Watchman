@@ -290,13 +290,13 @@
     "inbrowse": {
       "releases_url": "https://api.github.com/repos/incordai/Inbrowse/releases?per_page=100",
       "checksums_file": "SHA256SUMS",
-      "bundled_tag": "v0.4.0",
+      "bundled_tag": "v0.4.2",
       "check_hours": 6,
       "in_use_file": "inbrowse-in-use.json",
       "assets": [
-        { "os": "linux", "arch": ["x86_64", "aarch64"], "name": "inbrowse-{arch}-{os}.tar.gz" },
-        { "os": "macos", "arch": ["x86_64", "aarch64"], "name": "inbrowse-{arch}-{os}.tar.gz" },
-        { "os": "windows", "arch": ["x86_64"], "name": "inbrowse-{arch}-{os}.zip" }
+        { "os": "linux", "arch": ["x86_64", "aarch64"], "name": "inbrowse-{arch}-{os}-stealth.tar.gz" },
+        { "os": "macos", "arch": ["x86_64", "aarch64"], "name": "inbrowse-{arch}-{os}-stealth.tar.gz" },
+        { "os": "windows", "arch": ["x86_64"], "name": "inbrowse-{arch}-{os}-stealth.zip" }
       ]
     }
   },

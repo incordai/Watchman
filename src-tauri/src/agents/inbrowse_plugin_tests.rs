@@ -967,7 +967,7 @@ fn the_settings_name_the_github_source_and_the_bundled_release() {
         .to_string();
     assert_eq!(
         version_of(&tag),
-        Some((0, 4, 0)),
+        Some((0, 4, 2)),
         "the bundled release is pinned in the settings file"
     );
     assert!(seconds("reach_secs", 1) >= Duration::from_secs(1));

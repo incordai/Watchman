@@ -47,9 +47,10 @@ if [ -z "${INCORD_ENGINE_SRC:-}" ]; then
 fi
 npm run stage:engine
 
-echo "=== 4. Staging all remaining production sidecars ($TRIPLE) ==="
+echo "=== 4. Staging web-reader & remaining production sidecars ($TRIPLE) ==="
 mkdir -p src-tauri/binaries
-for BIN in web-reader insi mailpit gitleaks trivy insbx incode inagent; do
+npm run stage:web-reader
+for BIN in insi mailpit gitleaks trivy insbx incode inagent; do
   SRC=""
   if [ "$BIN" = "inagent" ] && [ -x "$PROJECTS_DIR/inagent/target/release/inagent" ]; then
     SRC="$PROJECTS_DIR/inagent/target/release/inagent"
@@ -96,6 +97,7 @@ fi
 echo "=== 7. Installing clean $APP_DEST & removing duplicates ==="
 pkill -f '/Watchman\.app/Contents/MacOS/watchman' 2>/dev/null || true
 pkill -f '/inagent serve' 2>/dev/null || true
+pkill -f '/web-reader .*api' 2>/dev/null || true
 sleep 2
 
 rm -rf "${APP_DEST}.bak"
@@ -134,4 +136,6 @@ ls -lh "$APP_DEST/Contents/MacOS/" "$APP_DEST/Contents/Resources/"
 curl -s -m 8 http://127.0.0.1:9180/v1/memory/stt/status || true
 echo ""
 curl -s -m 5 http://127.0.0.1:9186/health || true
+echo ""
+curl -s -m 5 http://127.0.0.1:9187/health || true
 echo ""

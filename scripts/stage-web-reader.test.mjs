@@ -23,16 +23,16 @@ const settings = JSON.parse(readFileSync(join(root, 'src-tauri', 'memory-engine.
 
 test('each of the five target triples gets its own release file, from the settings', () => {
   const wanted = {
-    'x86_64-pc-windows-msvc': 'inbrowse-x86_64-windows.zip',
-    'x86_64-apple-darwin': 'inbrowse-x86_64-macos.tar.gz',
-    'aarch64-apple-darwin': 'inbrowse-aarch64-macos.tar.gz',
-    'x86_64-unknown-linux-gnu': 'inbrowse-x86_64-linux.tar.gz',
-    'aarch64-unknown-linux-gnu': 'inbrowse-aarch64-linux.tar.gz',
+    'x86_64-pc-windows-msvc': 'inbrowse-x86_64-windows-stealth.zip',
+    'x86_64-apple-darwin': 'inbrowse-x86_64-macos-stealth.tar.gz',
+    'aarch64-apple-darwin': 'inbrowse-aarch64-macos-stealth.tar.gz',
+    'x86_64-unknown-linux-gnu': 'inbrowse-x86_64-linux-stealth.tar.gz',
+    'aarch64-unknown-linux-gnu': 'inbrowse-aarch64-linux-stealth.tar.gz',
   }
   for (const [triple, asset] of Object.entries(wanted)) assert.equal(assetFor(settings, triple), asset, triple)
   // The same OS and architecture by another libc or ABI is the same file.
-  assert.equal(assetFor(settings, 'x86_64-unknown-linux-musl'), 'inbrowse-x86_64-linux.tar.gz')
-  assert.equal(assetFor(settings, 'x86_64-pc-windows-gnu'), 'inbrowse-x86_64-windows.zip')
+  assert.equal(assetFor(settings, 'x86_64-unknown-linux-musl'), 'inbrowse-x86_64-linux-stealth.tar.gz')
+  assert.equal(assetFor(settings, 'x86_64-pc-windows-gnu'), 'inbrowse-x86_64-windows-stealth.zip')
   // The file names come from the rules: another rule gives another name.
   const renamed = { assets: [{ os: 'linux', arch: ['x86_64'], name: 'tool-{os}-{arch}.tgz' }] }
   assert.equal(assetFor(renamed, 'x86_64-unknown-linux-gnu'), 'tool-linux-x86_64.tgz')
@@ -143,20 +143,20 @@ async function releaseOn(tag, assets) {
 }
 
 test('the pinned release is downloaded for the target, checked and staged', async () => {
-  const asset = 'inbrowse-x86_64-linux.tar.gz'
+  const asset = 'inbrowse-x86_64-linux-stealth.tar.gz'
   const program = Buffer.from('#!/bin/sh\necho inbrowse\n')
   const archive = tarGz({ inbrowse: program, 'inbrowse-worker': Buffer.from('worker') })
-  const release = await releaseOn('v0.4.0', {
+  const release = await releaseOn('v0.4.2', {
     [asset]: archive,
     // Another platform's file is in the release too and is never touched.
-    'inbrowse-aarch64-macos.tar.gz': Buffer.from('not this one'),
-    SHA256SUMS: Buffer.from(`${sha256(archive)}  ${asset}\n${sha256('x')}  inbrowse-aarch64-macos.tar.gz\n`),
+    'inbrowse-aarch64-macos-stealth.tar.gz': Buffer.from('not this one'),
+    SHA256SUMS: Buffer.from(`${sha256(archive)}  ${asset}\n${sha256('x')}  inbrowse-aarch64-macos-stealth.tar.gz\n`),
   })
   const dir = mkdtempSync(join(tmpdir(), 'stage-web-reader-test-'))
   try {
     const outFile = join(dir, 'binaries', 'web-reader-x86_64-unknown-linux-gnu')
     const staged = await stageFromRelease({ source: release.source, triple: 'x86_64-unknown-linux-gnu', outFile, workDir: join(dir, 'work') })
-    assert.deepEqual(staged, { tag: 'v0.4.0', asset, sha256: sha256(archive) })
+    assert.deepEqual(staged, { tag: 'v0.4.2', asset, sha256: sha256(archive) })
     assert.deepEqual(readFileSync(outFile), program)
   } finally {
     release.close()
@@ -165,9 +165,9 @@ test('the pinned release is downloaded for the target, checked and staged', asyn
 })
 
 test('an archive that does not match its published SHA-256 is never unpacked or staged', async () => {
-  const asset = 'inbrowse-x86_64-linux.tar.gz'
+  const asset = 'inbrowse-x86_64-linux-stealth.tar.gz'
   const archive = tarGz({ inbrowse: Buffer.from('program') })
-  const release = await releaseOn('v0.4.0', { [asset]: archive, SHA256SUMS: Buffer.from(`${sha256('another archive')}  ${asset}\n`) })
+  const release = await releaseOn('v0.4.2', { [asset]: archive, SHA256SUMS: Buffer.from(`${sha256('another archive')}  ${asset}\n`) })
   const dir = mkdtempSync(join(tmpdir(), 'stage-web-reader-test-'))
   try {
     const outFile = join(dir, 'web-reader')
@@ -185,11 +185,11 @@ test('an archive that does not match its published SHA-256 is never unpacked or 
 
 test('a release that is not there, or that has no file for the target, fails the staging loudly', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'stage-web-reader-test-'))
-  const release = await releaseOn('v0.4.0', { 'inbrowse-x86_64-linux.tar.gz': Buffer.from('x') })
+  const release = await releaseOn('v0.4.2', { 'inbrowse-x86_64-linux-stealth.tar.gz': Buffer.from('x') })
   try {
     const stage = (source, triple) => stageFromRelease({ source, triple, outFile: join(dir, 'web-reader'), workDir: join(dir, 'work'), retryDelayMs: 0 })
     await assert.rejects(stage({ ...release.source, bundled_tag: 'v9.9.9' }, 'x86_64-unknown-linux-gnu'), /v9\.9\.9 is not in the release list/)
-    await assert.rejects(stage(release.source, 'aarch64-unknown-linux-gnu'), /has no inbrowse-aarch64-linux\.tar\.gz/)
+    await assert.rejects(stage(release.source, 'aarch64-unknown-linux-gnu'), /has no inbrowse-aarch64-linux-stealth\.tar\.gz/)
     await assert.rejects(stage({ ...release.source, bundled_tag: '' }, 'x86_64-unknown-linux-gnu'), /pin no release/)
     await assert.rejects(stage({ ...release.source, releases_url: 'http://127.0.0.1:1/releases' }, 'x86_64-unknown-linux-gnu'))
     assert.equal(existsSync(join(dir, 'web-reader')), false)
