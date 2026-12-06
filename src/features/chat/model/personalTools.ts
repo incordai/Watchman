@@ -35,11 +35,13 @@ import {
 } from "../../dna/model/relationshipCatalog";
 import {
   draftSocialAction,
+  fetchLiveConnectorsContext,
   fetchResearchTemplate,
   fetchSystemCalendarEvents,
   inagentHttp,
   triggerWatchCollect,
   type ActivityCard,
+  type LiveConnectorsContext,
   type ResearchTemplateState,
   type SystemCalendarEvent,
 } from "./inagentClient";
@@ -50,6 +52,9 @@ export interface PersonalToolNeeds {
   calendar: boolean;
   email: boolean;
   whatsapp: boolean;
+  github: boolean;
+  social: boolean;
+  connectors: boolean;
   feed: boolean;
   research: boolean;
   interests: boolean;
@@ -84,6 +89,15 @@ const EMAIL_RE =
 const WHATSAPP_RE =
   /\b(?:whats\s*app|wapp|recent\s+(?:messages?|chats?|texts?)|check\s+(?:my\s+)?(?:messages?|chats?|dms?)|any\s+new\s+(?:messages?|texts?))\b/i;
 
+const GITHUB_RE =
+  /\b(?:git\s*hub|my\s+repos?(?:itor(?:y|ies))?|repos?(?:itor(?:y|ies))?\s+(?:issues?|activity|prs?|updates?)|(?:new|open|any|recent)\s+(?:issues?|pull\s*requests?|prs?)|pull\s*requests?|github\s+(?:notifications?|activity|issues?|prs?|repos?))\b/i;
+
+const SOCIAL_RE =
+  /\b(?:twitter|tweets?|tweeted|tweeting|retweets?|reposts?|reposted|linkedin|reddit|social\s*(?:media|accounts?|feed|notif\w*|messages?|activity)|(?:my|check|on|about|from|in)\s+x\b|\bx\s+(?:account|posts?|feed|timeline|notif\w*|mentions?|dms?|messages?|activity|replies|reposts?))\b/i;
+
+const CONNECTORS_RE =
+  /\b(?:connectors?|connected\s+(?:accounts?|apps?|services?)|which\s+accounts?|what\s+(?:accounts?|apps?)\s+(?:are|do\s+you)|(?:have|no)\s+access\s+to\s+(?:my\s+)?(?:x|twitter|github|linkedin|reddit|gmail|email|whatsapp|calendar|accounts?)|logged\s*in\s+(?:to\s+)?(?:x|twitter|github|linkedin|reddit))\b/i;
+
 const FEED_RE =
   /\b(?:notifications?|alerts?|pending\s+(?:drafts?|approvals?)|activity\s+feed|personal\s+feed|what(?:'s| is)\s+new(?:\s+updates?)?|new\s+updates?|latest\s+updates?|any\s+updates?|daily\s+brief(?:ing)?|morning\s+brief(?:ing)?|evening\s+(?:brief(?:ing)?|recap)|catch\s+me\s+up|research\s+radar)\b/i;
 
@@ -107,6 +121,9 @@ export function detectPersonalToolNeeds(message: string): PersonalToolNeeds {
       calendar: false,
       email: false,
       whatsapp: false,
+      github: false,
+      social: false,
+      connectors: false,
       feed: false,
       research: false,
       interests: false,
@@ -118,6 +135,9 @@ export function detectPersonalToolNeeds(message: string): PersonalToolNeeds {
     calendar: CALENDAR_RE.test(text),
     email: EMAIL_RE.test(text),
     whatsapp: WHATSAPP_RE.test(text),
+    github: GITHUB_RE.test(text),
+    social: SOCIAL_RE.test(text),
+    connectors: CONNECTORS_RE.test(text),
     feed: FEED_RE.test(text),
     research: RESEARCH_RE.test(text),
     interests: INTEREST_RE.test(text),
@@ -131,6 +151,9 @@ export function hasAnyPersonalToolNeed(needs: PersonalToolNeeds): boolean {
     needs.calendar ||
     needs.email ||
     needs.whatsapp ||
+    needs.github ||
+    needs.social ||
+    needs.connectors ||
     needs.feed ||
     needs.research ||
     needs.interests ||
@@ -400,6 +423,7 @@ export interface PersonalContextDeps {
   fetchWatchAlerts?: (signal?: AbortSignal) => Promise<WatchAlertItem[]>;
   fetchResearch?: (query: string, signal?: AbortSignal) => Promise<ResearchRowItem[]>;
   fetchResearchTemplate?: (signal?: AbortSignal) => Promise<ResearchTemplateState | null>;
+  fetchConnectorsContext?: (scope: string, signal?: AbortSignal) => Promise<LiveConnectorsContext | null>;
 }
 
 /**
@@ -416,9 +440,16 @@ export async function fetchPersonalContextBlock(
   const needs = detectPersonalToolNeeds(message);
   if (!hasAnyPersonalToolNeed(needs)) return "";
 
-  const needFeed = needs.email || needs.whatsapp || needs.feed || needs.calendar;
+  const needFeed = needs.email || needs.whatsapp || needs.feed || needs.calendar || needs.github || needs.social;
   const needRel = needs.relationships || needs.mediaSharing;
   const needResearchTemplate = needs.feed || needs.research || needs.interests;
+  const needConnectorsCtx = needs.github || needs.social || needs.connectors || needs.feed;
+  const connectorScope =
+    needs.connectors || needs.feed || (needs.github && needs.social)
+      ? "all"
+      : needs.github
+        ? "github"
+        : "social";
   const needDna = needs.email || needs.whatsapp || needs.calendar || needs.interests || needRel;
   const useCombinedDna = needDna && !deps.fetchEpisodic && !deps.fetchInterests && !deps.fetchRelationships;
   const combinedDnaPromise = useCombinedDna ? fetchDnaPersonalSlice(signal) : Promise.resolve(null);
@@ -433,6 +464,7 @@ export async function fetchPersonalContextBlock(
     watchAlerts,
     researchRows,
     researchTemplate,
+    connectorsCtx,
   ] = await Promise.all([
     needs.calendar
       ? (deps.fetchCalendar ?? fetchSystemCalendarEvents)(14).catch(() => [] as SystemCalendarEvent[])
@@ -471,6 +503,12 @@ export async function fetchPersonalContextBlock(
           : fetchResearchTemplate(signal).then((r) => (r.ok ? r.data : null))
         ).catch(() => null)
       : Promise.resolve(null),
+    needConnectorsCtx
+      ? (deps.fetchConnectorsContext
+          ? deps.fetchConnectorsContext(connectorScope, signal)
+          : fetchLiveConnectorsContext(connectorScope, signal)
+        ).catch(() => null)
+      : Promise.resolve(null),
   ]);
 
   const episodic = combinedDna ? combinedDna.episodic : customEpisodic;
@@ -480,9 +518,19 @@ export async function fetchPersonalContextBlock(
 
   const sections: string[] = [
     "<watchman_live_personal_data>",
-    "Watchman fetched this LIVE personal data from the user's connected local services (Inagent + Inmem + System Calendar) for this turn. Answer directly from this real data — NEVER claim you lack tools or access to email, calendar, or WhatsApp.",
+    "Watchman fetched this LIVE personal data from the user's connected local services (Inagent + Inmem + System Calendar + OAuth + Watchman Browser Sessions) for this turn. Answer directly from this real data — NEVER claim you lack tools or access to email, calendar, WhatsApp, GitHub, X, LinkedIn, or Reddit when connected below.",
     `Local clock right now: ${new Date().toLocaleString([], { weekday: "long", year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}`,
   ];
+
+  if (connectorsCtx?.connected_accounts?.length) {
+    const accLines = connectorsCtx.connected_accounts.map((a) => {
+      const state = a.connected ? "CONNECTED" : "not connected";
+      const acct = a.account ? ` (${a.account})` : "";
+      const meta = [a.auth, a.mode ? `mode:${a.mode}` : ""].filter(Boolean).join(", ");
+      return `- ${a.connector}${acct}: ${state}${meta ? ` [${meta}]` : ""}`;
+    });
+    sections.push(`Connected Accounts & Connectors Status:\n${accLines.join("\n")}`);
+  }
 
   if (needs.calendar) {
     const calCards = feedCards.filter(
@@ -555,6 +603,97 @@ export async function fetchPersonalContextBlock(
       sections.push(`Recent WhatsApp Messages:\n${lines.join("\n")}`);
     } else {
       sections.push("Recent WhatsApp Messages: 0 recent WhatsApp messages found in the local feed/DNA right now.");
+    }
+  }
+
+  if (needs.github || (connectorsCtx?.github && (needs.connectors || needs.feed))) {
+    const gh = connectorsCtx?.github;
+    if (gh?.connected) {
+      const lines: string[] = [];
+      const orgText = gh.orgs?.length ? ` · orgs: ${gh.orgs.join(", ")}` : "";
+      lines.push(`Account: @${gh.login || "connected"} (${gh.auth_source || "oauth"})${orgText}`);
+      const notifs = gh.notifications ?? [];
+      if (notifs.length > 0) {
+        lines.push("Unread Notifications:");
+        for (const n of notifs.slice(0, 10)) {
+          lines.push(`- [${n.kind} · ${n.repo}] ${n.title} (${n.reason}) — ${n.html_url}`);
+        }
+      }
+      const issues = gh.open_issues_and_prs ?? [];
+      if (issues.length > 0) {
+        lines.push("Open Issues & Pull Requests (personal + org repos):");
+        for (const it of issues.slice(0, 15)) {
+          const kind = it.is_pr ? "PR" : "Issue";
+          lines.push(`- [${kind} #${it.number} · ${it.repo}] ${it.title} (by @${it.author}) — ${it.html_url}`);
+        }
+      } else {
+        lines.push("Open Issues & Pull Requests: 0 open issues/PRs found across personal & org repos right now.");
+      }
+      const repos = gh.repos ?? [];
+      if (repos.length > 0) {
+        const repoNames = repos.slice(0, 10).map((r) => `${r.full_name} (${r.open_issues_count} open)`);
+        lines.push(`Recently Active Repos: ${repoNames.join(", ")}`);
+      }
+      if (gh.warning) lines.push(`Note: ${gh.warning}`);
+      sections.push(`Live GitHub Activity:\n${lines.join("\n")}`);
+    } else if (needs.github) {
+      sections.push(
+        `Live GitHub Activity: ${gh?.warning || "GitHub is not connected yet — open Settings -> Connectors -> GitHub to connect."}`,
+      );
+    }
+  }
+
+  if (needs.social || (needs.connectors && (connectorsCtx?.x || connectorsCtx?.linkedin || connectorsCtx?.reddit))) {
+    const x = connectorsCtx?.x;
+    if (x) {
+      const xLines: string[] = [];
+      if (x.connected && x.has_session_cookie) {
+        xLines.push(`Account: ${x.account || "Signed in"} (Watchman browser cookies active)`);
+        const items = x.items ?? [];
+        if (items.length > 0) {
+          for (const it of items.slice(0, 12)) {
+            const who = it.author_handle ? `@${it.author_handle}` : it.author_name || "X";
+            const link = it.url ? ` — ${it.url}` : "";
+            xLines.push(`- [${it.kind}] ${who}: ${it.text}${link}`);
+          }
+        } else {
+          xLines.push("0 recent notifications/mentions returned right now.");
+        }
+        if (x.warning) xLines.push(`Note: ${x.warning}`);
+      } else {
+        xLines.push(x.warning || "X is not signed in — open Settings -> Connectors -> X.");
+      }
+      sections.push(`Live X (Twitter) Account & Activity:\n${xLines.join("\n")}`);
+    }
+
+    const li = connectorsCtx?.linkedin;
+    if (li && (/\blinkedin\b/i.test(message) || needs.connectors || (li.messages?.length ?? 0) > 0)) {
+      const liLines: string[] = [];
+      if (li.connected && li.has_session_cookie) {
+        liLines.push(`Account: ${li.account || "Signed in"} (Watchman browser cookies active · Draft-only mode)`);
+        for (const m of (li.messages ?? []).slice(0, 8)) {
+          liLines.push(`- ${m.sender}${m.unread ? " [UNREAD]" : ""}: ${m.text}`);
+        }
+        if (!li.messages?.length) liLines.push("0 recent LinkedIn messages found.");
+      } else {
+        liLines.push(li.warning || "LinkedIn session needs sign-in in Settings -> Connectors -> LinkedIn.");
+      }
+      sections.push(`Live LinkedIn Account & Messages:\n${liLines.join("\n")}`);
+    }
+
+    const rd = connectorsCtx?.reddit;
+    if (rd && (/\breddit\b/i.test(message) || needs.connectors || (rd.messages?.length ?? 0) > 0)) {
+      const rdLines: string[] = [];
+      if (rd.connected && rd.has_session_cookie) {
+        rdLines.push(`Account: ${rd.account || "Signed in"} (Watchman browser cookies active)`);
+        for (const m of (rd.messages ?? []).slice(0, 8)) {
+          rdLines.push(`- u/${m.sender}${m.unread ? " [UNREAD]" : ""}: ${m.text}`);
+        }
+        if (!rd.messages?.length) rdLines.push("Signed in; no new unread Reddit inbox items right now.");
+      } else {
+        rdLines.push(rd.warning || "Reddit session needs sign-in in Settings -> Connectors -> Reddit.");
+      }
+      sections.push(`Live Reddit Account & Inbox:\n${rdLines.join("\n")}`);
     }
   }
 

@@ -92,6 +92,13 @@ function isSessionBusyOrTransitioning(target: Session | undefined): boolean {
   );
 }
 
+function isManagedSessionUnavailable(target: Session | undefined): boolean {
+  // An idle session carrying `pendingSwitch` (from a model/provider change or CLI fallback)
+  // is ready for its next turn to consume the switch and run the handoff — never reject it
+  // as "already running", or orchestrator Resume deadlocks permanently.
+  return Boolean(!target || target.busy || isPreparingHandoff(target));
+}
+
 function findAvailableStoredSession(
   sessionId: string,
   options: SubmitOptions | undefined,
@@ -107,7 +114,7 @@ function findAvailableStoredSession(
   }
   const target = input.sessionsRef.current.find((s) => s.id === sessionId);
   if (options?.managed) {
-    if (isSessionBusyOrTransitioning(target) || input.removingSessionIds.current.has(sessionId)) {
+    if (isManagedSessionUnavailable(target) || input.removingSessionIds.current.has(sessionId)) {
       options.onSettled?.({
         status: "failed",
         text: "",

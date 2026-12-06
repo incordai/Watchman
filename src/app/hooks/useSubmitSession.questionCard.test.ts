@@ -243,6 +243,33 @@ describe("a worker's turn that ends on a question card", () => {
       text: "What kind of pool game would you like? (Local two-player 8-ball)",
     });
   });
+
+  // Fails if `managed: true` rejects an idle session carrying `pendingSwitch` (e.g. after CLI
+  // fallback or a model switch), which deadlocks orchestrator Resume with
+  // "Session is unavailable or already running".
+  it("accepts a managed orchestrator submit when the idle session has a pendingSwitch", async () => {
+    script.events = [{ type: "message.delta", text: "Resumed on new provider." }, { type: "message.completed" }];
+    const session: Session = {
+      ...agent(),
+      pendingSwitch: {
+        from: "codex",
+        fromModel: "codex:gpt-6.2-astra",
+        skipOutgoingRecap: true,
+      },
+    };
+    const { submit, sessionsRef } = await mountSend(session);
+    const settled = vi.fn();
+    await act(async () => {
+      submit(session.id, "Resume orchestration turn", [], { managed: true, onSettled: settled });
+    });
+    await settle();
+    expect(settled).toHaveBeenCalledOnce();
+    expect(settled.mock.calls[0]![0]).toMatchObject({
+      status: "completed",
+      text: "Resumed on new provider.",
+    });
+    expect(sessionsRef.current[0]!.pendingSwitch).toBeUndefined();
+  });
 });
 
 describe("a turn that ends with nothing asked", () => {

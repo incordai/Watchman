@@ -393,7 +393,9 @@ function trySwitchSameProviderAccount(
       detail: { from_account: currentAcct, to_account: alt.id },
     });
   }
-  input.onSubmit(session.id, prompt, [], { origin: "automated:cli_fallback" });
+  if (!session.orchestrationLeadId) {
+    input.onSubmit(session.id, prompt, [], { origin: "automated:cli_fallback" });
+  }
   return true;
 }
 
@@ -434,6 +436,7 @@ function edgeOfLimitFor(
   // to the dying account. Between 95% and 97% (3%-5% left), ask for a graceful handoff turn first.
   const atImmediateSwitch = apiDepleted || (headroom != null && headroom <= 2);
   if (!atImmediateSwitch && asked === undefined) {
+    if (session.orchestrationLeadId) return null;
     handoffAsked.set(key, session.blocks.length);
     onHandoffSubmitted?.();
     onSubmit(session.id, nearLimitPrompt(session.harness, headroom ?? 0), [], { origin: "automated:near_limit_handoff" });
@@ -692,7 +695,12 @@ export function useCliFallback(input: CliFallbackInput): void {
         });
       }
       slots -= 1;
-      onSubmit(session.id, prompt, [], { origin: "automated:cli_fallback" });
+      // Orchestration workers are dispatched by the engine; switching their session target
+      // above prepares the next orchestrator retry without firing an unmanaged turn that
+      // `orchestrator.submissionError` would reject.
+      if (!session.orchestrationLeadId) {
+        onSubmit(session.id, prompt, [], { origin: "automated:cli_fallback" });
+      }
     }
   }, [sessions, usage, apiCredits]);
 }

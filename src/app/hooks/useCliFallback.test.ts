@@ -786,4 +786,25 @@ describe("useCliFallback same-company A -> B -> C and cross-provider fallback", 
     expect(submitted.map((entry) => entry.sessionId)).toEqual([active1.id, active2.id]);
     expect(submitted.every((entry) => entry.origin === "automated:near_limit_handoff")).toBe(true);
   });
+
+  it("switches an orchestration worker's harness on usage limit without firing an unmanaged submit", () => {
+    setCachedRateLimits("codex", DEFAULT_PROVIDER_ACCOUNT_ID, limitsAt("codex", 100));
+    setCachedRateLimits("claude", DEFAULT_PROVIDER_ACCOUNT_ID, limitsAt("claude", 20));
+    const harness = mountHook(
+      session({
+        harness: "codex",
+        model: "codex:gpt-5.4",
+        orchestrationLeadId: "lead-1",
+        usageLimit: {},
+        blocks: [block("user", "implement queue"), block("assistant", "partial")],
+      }),
+    );
+
+    expect(harness.current().harness).toBe("claude");
+    expect(harness.current().pendingSwitch).toMatchObject({
+      from: "codex",
+      skipOutgoingRecap: true,
+    });
+    expect(harness.submitted).toHaveLength(0);
+  });
 });

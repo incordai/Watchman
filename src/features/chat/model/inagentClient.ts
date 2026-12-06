@@ -999,13 +999,134 @@ export async function triggerDailyBriefing(
   };
 }
 
-/** Fetch live connected personal apps (Gmail, Calendar, WhatsApp, GitHub) for onboarding chips. */
+export interface ConnectedAccountStatus {
+  connector: string;
+  connected: boolean;
+  account?: string | null;
+  auth?: string;
+  mode?: string;
+}
+
+export interface LiveGitHubRepoItem {
+  full_name: string;
+  private: boolean;
+  open_issues_count: number;
+  pushed_at?: string | null;
+  html_url: string;
+}
+
+export interface LiveGitHubIssueItem {
+  id: string;
+  repo: string;
+  number: number;
+  is_pr: boolean;
+  title: string;
+  author: string;
+  state: string;
+  updated_at?: string | null;
+  html_url: string;
+}
+
+export interface LiveGitHubNotificationItem {
+  id: string;
+  repo: string;
+  kind: string;
+  reason: string;
+  title: string;
+  unread: boolean;
+  updated_at?: string | null;
+  html_url: string;
+}
+
+export interface LiveXContextItem {
+  id: string;
+  kind: string;
+  author_handle: string;
+  author_name: string;
+  text: string;
+  url?: string | null;
+  created_at?: string | null;
+}
+
+export interface LiveSocialMessageItem {
+  id: string;
+  sender: string;
+  text: string;
+  unread: boolean;
+  url?: string | null;
+}
+
+export interface LiveConnectorsContext {
+  scope: string;
+  connected_accounts: ConnectedAccountStatus[];
+  github?: {
+    connected: boolean;
+    auth_source?: string | null;
+    login?: string | null;
+    orgs?: string[];
+    repos?: LiveGitHubRepoItem[];
+    open_issues_and_prs?: LiveGitHubIssueItem[];
+    notifications?: LiveGitHubNotificationItem[];
+    warning?: string | null;
+  };
+  x?: {
+    connected: boolean;
+    has_session_cookie: boolean;
+    account?: string | null;
+    items?: LiveXContextItem[];
+    warning?: string | null;
+  };
+  linkedin?: {
+    connected: boolean;
+    has_session_cookie: boolean;
+    account?: string | null;
+    messages?: LiveSocialMessageItem[];
+    warning?: string | null;
+  };
+  reddit?: {
+    connected: boolean;
+    has_session_cookie: boolean;
+    account?: string | null;
+    messages?: LiveSocialMessageItem[];
+    warning?: string | null;
+  };
+}
+
+/** `GET /v1/personal/connectors/context?scope=...` — live GitHub, X, LinkedIn, Reddit & connected accounts snapshot. */
+export async function fetchLiveConnectorsContext(
+  scope: string = "all",
+  signal?: AbortSignal,
+): Promise<LiveConnectorsContext | null> {
+  const qs = scope.trim() ? `?scope=${encodeURIComponent(scope.trim())}` : "";
+  const res = await inagentHttp("GET", `/v1/personal/connectors/context${qs}`, undefined, signal);
+  if (!res.ok) return null;
+  const obj = asRecord(res.data);
+  return {
+    scope: asString(obj.scope, scope),
+    connected_accounts: Array.isArray(obj.connected_accounts)
+      ? (obj.connected_accounts as ConnectedAccountStatus[])
+      : [],
+    github: obj.github && typeof obj.github === "object" ? (obj.github as LiveConnectorsContext["github"]) : undefined,
+    x: obj.x && typeof obj.x === "object" ? (obj.x as LiveConnectorsContext["x"]) : undefined,
+    linkedin:
+      obj.linkedin && typeof obj.linkedin === "object"
+        ? (obj.linkedin as LiveConnectorsContext["linkedin"])
+        : undefined,
+    reddit:
+      obj.reddit && typeof obj.reddit === "object"
+        ? (obj.reddit as LiveConnectorsContext["reddit"])
+        : undefined,
+  };
+}
+
+/** Fetch live connected personal apps (Gmail, Calendar, WhatsApp, GitHub, X, LinkedIn, Reddit) for onboarding chips. */
 export async function fetchConnectedAppsSummary(
   signal?: AbortSignal,
 ): Promise<ConnectedAppBadge[]> {
-  const [oauthRes, waRes] = await Promise.all([
+  const [oauthRes, waRes, liveRes] = await Promise.all([
     inagentHttp("GET", "/v1/personal/oauth/status", undefined, signal),
     inagentHttp("GET", "/v1/personal/whatsapp/status", undefined, signal),
+    inagentHttp("GET", "/v1/personal/connectors/live/status", undefined, signal),
   ]);
   const badges: ConnectedAppBadge[] = [];
   if (oauthRes.ok) {
@@ -1024,6 +1145,18 @@ export async function fetchConnectedAppsSummary(
     const wa = asRecord(asRecord(waRes.data).whatsapp);
     if (wa.connected || wa.paired) {
       badges.push({ id: "whatsapp", label: "WhatsApp", connected: true });
+    }
+  }
+  if (liveRes.ok) {
+    const conns = asRecord(asRecord(liveRes.data).connectors);
+    if (asRecord(conns.x).configured && !asRecord(conns.x).needs_login) {
+      badges.push({ id: "x", label: "X", connected: true });
+    }
+    if (asRecord(conns.linkedin).configured && !asRecord(conns.linkedin).needs_login) {
+      badges.push({ id: "linkedin", label: "LinkedIn", connected: true });
+    }
+    if (asRecord(conns.reddit).configured && !asRecord(conns.reddit).needs_login) {
+      badges.push({ id: "reddit", label: "Reddit", connected: true });
     }
   }
   return badges;

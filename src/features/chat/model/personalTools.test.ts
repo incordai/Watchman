@@ -18,6 +18,9 @@ describe("detectPersonalToolNeeds", () => {
     calendar: false,
     email: false,
     whatsapp: false,
+    github: false,
+    social: false,
+    connectors: false,
     feed: false,
     research: false,
     interests: false,
@@ -62,6 +65,26 @@ describe("detectPersonalToolNeeds", () => {
     });
   });
 
+  it("detects GitHub, X/social, and connected accounts queries", () => {
+    expect(detectPersonalToolNeeds("check my github issues and repos")).toEqual({
+      ...none,
+      github: true,
+    });
+    expect(detectPersonalToolNeeds("any new notifications on my X account?")).toEqual({
+      ...none,
+      social: true,
+      feed: true,
+    });
+    expect(detectPersonalToolNeeds("check my linkedin and reddit")).toEqual({
+      ...none,
+      social: true,
+    });
+    expect(detectPersonalToolNeeds("which accounts are connected right now?")).toEqual({
+      ...none,
+      connectors: true,
+    });
+  });
+
   it("stays silent for ordinary non-personal prompts", () => {
     expect(detectPersonalToolNeeds("hi")).toEqual(none);
     expect(detectPersonalToolNeeds("explain photosynthesis in simple words")).toEqual(none);
@@ -92,6 +115,63 @@ describe("detectChatRelationshipAndMedia", () => {
 });
 
 describe("fetchPersonalContextBlock", () => {
+  it("injects live GitHub repos/issues and X/social activity when asked", async () => {
+    const block = await fetchPersonalContextBlock("check my github issues and my X account", undefined, {
+      fetchFeed: async () => [],
+      fetchConnectorsContext: async (scope) => ({
+        scope,
+        connected_accounts: [
+          { connector: "github", connected: true, account: "blockmandev", auth: "oauth", mode: "draft" },
+          { connector: "x", connected: true, account: "Ravi", auth: "browser_cookies", mode: "draft" },
+        ],
+        github: {
+          connected: true,
+          auth_source: "oauth",
+          login: "blockmandev",
+          orgs: ["incordai"],
+          repos: [
+            { full_name: "incordai/Watchman", private: false, open_issues_count: 2, html_url: "https://github.com/incordai/Watchman" },
+          ],
+          open_issues_and_prs: [
+            {
+              id: "1",
+              repo: "incordai/Watchman",
+              number: 42,
+              is_pr: false,
+              title: "Add Linux tray icon",
+              author: "contributor1",
+              state: "open",
+              html_url: "https://github.com/incordai/Watchman/issues/42",
+            },
+          ],
+          notifications: [],
+        },
+        x: {
+          connected: true,
+          has_session_cookie: true,
+          account: "Ravi",
+          items: [
+            {
+              id: "notif:1",
+              kind: "notification",
+              author_handle: "samir_kotak",
+              author_name: "Samir",
+              text: "Liked your Watchman 1.0.5 announcement",
+              url: "https://x.com/i/web/status/123",
+            },
+          ],
+        },
+      }),
+    });
+
+    expect(block).toContain("Connected Accounts & Connectors Status:");
+    expect(block).toContain("github (blockmandev): CONNECTED");
+    expect(block).toContain("x (Ravi): CONNECTED");
+    expect(block).toContain("[Issue #42 · incordai/Watchman] Add Linux tray icon (by @contributor1)");
+    expect(block).toContain("Live X (Twitter) Account & Activity:");
+    expect(block).toContain("@samir_kotak: Liked your Watchman 1.0.5 announcement");
+  });
+
   it("combines Apple Calendar, Inagent feed, and newest-first DnaEpisodicEvent rows", async () => {
     const block = await fetchPersonalContextBlock("check my email and clader and whatsapp", undefined, {
       fetchCalendar: async () => [
