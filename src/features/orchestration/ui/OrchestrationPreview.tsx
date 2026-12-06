@@ -40,9 +40,13 @@ import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
 import { ModelFlyoutAccountBar } from "../../sessions/ui/ModelFlyoutAccountBar";
 import {
   DEFAULT_PROVIDER_ACCOUNT_ID,
+  providerAccountLabel,
+  providerAccounts,
   selectedProviderAccountId,
+  subscribeProviderAccounts,
   supportsProviderAccounts,
 } from "../../providers/model/providerAccounts";
+import { bestAccountIdForHarness } from "../../../app/hooks/useCliFallback";
 import { Popover } from "../../../shared/ui/Popover";
 import {
   Check,
@@ -188,6 +192,8 @@ function AssignmentModel({
   const [inEffort, setInEffort] = useState(false);
   const [activeRow, setActiveRow] = useState<HTMLButtonElement | null>(null);
   const [pendingAccounts, setPendingAccounts] = useState<Record<string, string>>({});
+  const [, setAccountsTick] = useState(0);
+  useEffect(() => subscribeProviderAccounts(() => setAccountsTick((n) => n + 1)), []);
   const anchor = useRef<HTMLButtonElement>(null);
   const search = useRef<HTMLInputElement>(null);
 
@@ -212,18 +218,30 @@ function AssignmentModel({
   const selectedEffortLabel =
     selectedModel?.harness === selected?.harness ? modelEffortLabel(selectedModel!, task.modelSettings) : undefined;
 
-  const accountFor = (harness: HarnessId): string => {
+  const accountFor = (harness: HarnessId, modelId?: string): string => {
     if (!supportsProviderAccounts(harness)) return DEFAULT_PROVIDER_ACCOUNT_ID;
     if (pendingAccounts[harness]) return pendingAccounts[harness];
     if (harness === task.harness && task.providerAccountId) return task.providerAccountId;
-    return selectedProviderAccountId(harness, undefined);
+    const best = bestAccountIdForHarness(harness, Date.now(), modelId);
+    return best || selectedProviderAccountId(harness, undefined);
   };
+  const taskAccounts = supportsProviderAccounts(task.harness)
+    ? providerAccounts(task.harness)
+    : [];
+  const showAccountBadge = taskAccounts.length > 1;
+  const activeTaskAccountId = showAccountBadge
+    ? accountFor(task.harness, task.model)
+    : DEFAULT_PROVIDER_ACCOUNT_ID;
+  const activeTaskAccountLabel =
+    showAccountBadge && supportsProviderAccounts(task.harness)
+      ? providerAccountLabel(task.harness, activeTaskAccountId)
+      : undefined;
 
   useAssignmentModelEffects({ open, search, activeRow, effort, selectedEffortValue, setEffortActive });
 
   const pick = (choice: OrchestrationChoice, modelSettings: Record<string, string>, acctOverride?: string) => {
     const resolvedAcct = supportsProviderAccounts(choice.harness)
-      ? (acctOverride ?? accountFor(choice.harness))
+      ? (acctOverride ?? accountFor(choice.harness, choice.model))
       : undefined;
     onChange(choice, modelSettings, resolvedAcct);
     setOpen(false);
@@ -253,7 +271,9 @@ function AssignmentModel({
       >
         <HarnessIcon harness={task.harness} className="size-3.5 shrink-0" />
         <span className="truncate">
-          {selected?.name ?? task.model}{selectedEffortLabel ? ` · ${selectedEffortLabel}` : ""}
+          {selected?.name ?? task.model}
+          {selectedEffortLabel ? ` · ${selectedEffortLabel}` : ""}
+          {activeTaskAccountLabel ? ` · ${activeTaskAccountLabel}` : ""}
         </span>
         <ChevronDown className="size-3 shrink-0" />
       </button>
@@ -261,7 +281,7 @@ function AssignmentModel({
         <AssignmentModelPopover
           anchor={anchor} searchRef={search} query={query} tabs={tabs} activeTab={activeTab}
           matches={matches} active={active} inEffort={inEffort} selected={selected}
-          activeAccountId={accountFor(activeTab)}
+          activeAccountId={accountFor(activeTab, selected?.harness === activeTab ? selected.model : undefined)}
           onSelectTab={(nextTab) => { setTab(nextTab); setQuery(""); setActive(0); setInEffort(false); }}
           onSelectAccount={(accountId) => {
             setPendingAccounts((prev) => ({ ...prev, [activeTab]: accountId }));

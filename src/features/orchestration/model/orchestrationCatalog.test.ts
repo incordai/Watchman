@@ -48,6 +48,14 @@ import { resetHarnessModelOverlays, setHarnessModels } from "../../sessions/mode
 import { unavailableRateLimits } from "../../providers/model/rateLimits";
 import { clearCachedRateLimits, setCachedRateLimits } from "../../providers/model/rateLimitsCache";
 import { clearHarnessStandingForTest, markHarnessOut } from "../../providers/model/cliFallback";
+import { saveProviderAccount } from "../../providers/model/providerAccounts";
+import {
+  clearSlotProviderAccountId,
+  explicitSlotProviderAccountId,
+  orchRoleAccountSlotKey,
+  orchTaskAccountSlotKey,
+  setSlotProviderAccountId,
+} from "../../providers/model/slotAccounts";
 import { noteApiRouteError, resetIncordCreditsForTest } from "../../providers/model/incordCredits";
 
 // The owner, 2026-11-25: in a Supervised session agy (on its CLI) only leads and plans; its editing tasks go to a
@@ -334,5 +342,70 @@ describe("logged-out, depleted, and limit-reached models are excluded from orche
       (_h, m) => (m === "codex:mid" ? 1 : 50),
     );
     expect(kept.map((m) => m.id)).toEqual(["antigravity:neon"]);
+  });
+
+  it("keeps provider models selectable in Orchestrator when default account expires/depletes but a secondary account is healthy", async () => {
+    localStorage.clear();
+    vi.mocked(isHarnessAvailable).mockImplementation(
+      (id) => id === "antigravity" || id === "codex",
+    );
+    setHarnessModels("antigravity", [
+      { id: "antigravity:gemini-3-pro", harness: "antigravity", name: "Gemini 3 Pro" },
+    ]);
+    setHarnessModels("codex", [
+      { id: "codex:gpt-6", harness: "codex", name: "GPT-6" },
+    ]);
+    saveProviderAccount({
+      id: "account-backup-agy",
+      provider: "antigravity",
+      label: "Backup Agy",
+    });
+    // Default Antigravity account is expired / 100% depleted, while Backup Agy has 85% left.
+    setCachedRateLimits(
+      "antigravity",
+      "default",
+      unavailableRateLimits("antigravity", "Antigravity token has expired"),
+    );
+    setCachedRateLimits("antigravity", "account-backup-agy", {
+      provider: "antigravity",
+      status: "ok",
+      session: { usedPercent: 15, resetsAt: Date.now() + 3_600_000 },
+      fetchedAt: Date.now(),
+    });
+
+    const settings = await discoverOrchestrationSettings("antigravity", "full-access");
+    const agyChoice = settings.choices.find((c) => c.model === "antigravity:gemini-3-pro");
+    expect(agyChoice).toBeDefined();
+    expect(agyChoice?.nearLimit).toBeUndefined();
+
+    // When ALL Antigravity accounts are expired, its models ARE dropped.
+    setCachedRateLimits(
+      "antigravity",
+      "account-backup-agy",
+      unavailableRateLimits("antigravity", "Antigravity token has expired"),
+    );
+    const allOut = await discoverOrchestrationSettings("codex", "full-access");
+    expect(allOut.choices.some((c) => c.harness === "antigravity")).toBe(false);
+    localStorage.clear();
+  });
+
+  it("persists and resolves per-task and per-role multi-account overrides for Orchestrator", () => {
+    localStorage.clear();
+    saveProviderAccount({
+      id: "account-ext-test",
+      provider: "antigravity",
+      label: "External Test Agy",
+    });
+    const taskKey = orchTaskAccountSlotKey("run-1", "External E2E Test");
+    setSlotProviderAccountId(taskKey, "antigravity", "account-ext-test");
+    expect(explicitSlotProviderAccountId(taskKey, "antigravity")).toBe("account-ext-test");
+
+    const roleKey = orchRoleAccountSlotKey("antigravity", "builder");
+    setSlotProviderAccountId(roleKey, "antigravity", "account-ext-test");
+    expect(explicitSlotProviderAccountId(roleKey, "antigravity")).toBe("account-ext-test");
+
+    clearSlotProviderAccountId(roleKey, "antigravity");
+    expect(explicitSlotProviderAccountId(roleKey, "antigravity")).toBeUndefined();
+    localStorage.clear();
   });
 });

@@ -27,6 +27,19 @@ import {
   type OrchestratorRole,
   type RoleChoice,
 } from "../../orchestration/model/orchestratorRoles";
+import {
+  providerAccounts,
+  subscribeProviderAccounts,
+  supportsProviderAccounts,
+} from "../../providers/model/providerAccounts";
+import {
+  clearSlotProviderAccountId,
+  explicitSlotProviderAccountId,
+  orchRoleAccountSlotKey,
+  setSlotProviderAccountId,
+  slotProviderAccountsRevision,
+  subscribeSlotProviderAccounts,
+} from "../../providers/model/slotAccounts";
 import { isModelSpec, resolvedEffortLabel, resolvedModelName } from "../model/resolvedDefaults";
 import { Row, Select } from "./settingsControls";
 import { subagentEffortOptions } from "./SubagentSettings";
@@ -98,12 +111,21 @@ function RoleRow({
     !isModelSpec(choice.model) &&
     choice.model !== roleModelDefault &&
     !models.some((model) => cliModelId(model) === choice.model);
+  const roleSlotKey = orchRoleAccountSlotKey(lead, role);
+  const accounts = supportsProviderAccounts(choice.harness) ? providerAccounts(choice.harness) : [];
+  const savedAccountId = supportsProviderAccounts(choice.harness)
+    ? explicitSlotProviderAccountId(roleSlotKey, choice.harness)
+    : undefined;
+  const accountNote =
+    accounts.length > 1
+      ? `, ${savedAccountId ? (accounts.find((a) => a.id === savedAccountId)?.label ?? "Auto") : "Auto (healthiest account)"}`
+      : "";
   return (
     <Row
       // One lead's rows show at a time, so the role alone names the row (the settings search index's id).
       id={`orchestrator-${role}`}
       label={text.label}
-      description={`${text.description} Now: ${named}, ${effort}.`}
+      description={`${text.description} Now: ${named}, ${effort}${accountNote}.`}
     >
       <Select
         label={`Model for the ${text.label.toLowerCase()}`}
@@ -126,6 +148,21 @@ function RoleRow({
         onChange={(value) => save({ ...choice, effort: value === DEFAULT ? "" : value })}
         options={subagentEffortOptions(models, choice.model, fallback?.model ?? "", choice.effort)}
       />
+      {accounts.length > 1 && supportsProviderAccounts(choice.harness) ? (
+        <Select
+          label={`Account for the ${text.label.toLowerCase()}`}
+          value={savedAccountId ?? DEFAULT}
+          onChange={(value) => {
+            if (!supportsProviderAccounts(choice.harness)) return;
+            if (value === DEFAULT) clearSlotProviderAccountId(roleSlotKey, choice.harness);
+            else setSlotProviderAccountId(roleSlotKey, choice.harness, value);
+          }}
+          options={[
+            { value: DEFAULT, label: "Auto (healthiest)" },
+            ...accounts.map((account) => ({ value: account.id, label: account.label })),
+          ]}
+        />
+      ) : null}
     </Row>
   );
 }
@@ -138,6 +175,9 @@ export function OrchestratorRoles() {
   useRoleChoicesVersion();
   useSyncExternalStore(subscribeModels, getModelSnapshot, getModelSnapshot);
   useSyncExternalStore(subscribeHarnessAvailability, getHarnessAvailabilitySnapshot, getHarnessAvailabilitySnapshot);
+  useSyncExternalStore(subscribeSlotProviderAccounts, slotProviderAccountsRevision, slotProviderAccountsRevision);
+  const [, setAccountsTick] = useState(0);
+  useEffect(() => subscribeProviderAccounts(() => setAccountsTick((n) => n + 1)), []);
   const installed = [...new Set(ORCHESTRATOR_ROLES.flatMap((role) => roleAgents(role)))].filter((harness) => isHarnessAvailable(harness));
   const leads = leadAgents(installed);
   // The lead picked last, kept with the roles, so the page opens on the setup the owner was working on.

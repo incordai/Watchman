@@ -5,6 +5,7 @@
 
 import {
   DEFAULT_PROVIDER_ACCOUNT_ID,
+  providerAccounts,
   selectedProviderAccountId,
   type ProviderAccountProvider,
 } from "./providerAccounts";
@@ -72,12 +73,21 @@ export function slotProviderAccountId(
   return selectedProviderAccountId(provider, fallbackCwd) || DEFAULT_PROVIDER_ACCOUNT_ID;
 }
 
-/** Per-slot overrides are disabled so every role follows the main selected account. */
+/**
+ * Returns an explicit per-slot account override (used by Orchestrator tasks and
+ * Orchestrator role settings so each worker or role can target a specific
+ * multi-account profile, e.g. a second Antigravity/Codex/Claude account).
+ * Returns `undefined` if no override is stored or the saved account was removed.
+ */
 export function explicitSlotProviderAccountId(
-  _slotKey: string,
-  _provider: ProviderAccountProvider,
+  slotKey: string,
+  provider: ProviderAccountProvider,
 ): string | undefined {
-  return undefined;
+  const saved = readMap()[keyOf(slotKey, provider)];
+  if (!saved) return undefined;
+  return providerAccounts(provider).some((account) => account.id === saved)
+    ? saved
+    : undefined;
 }
 
 export function setSlotProviderAccountId(
@@ -89,7 +99,23 @@ export function setSlotProviderAccountId(
   writeMap(next);
 }
 
+export function clearSlotProviderAccountId(
+  slotKey: string,
+  provider: ProviderAccountProvider,
+): void {
+  const cur = readMap();
+  const key = keyOf(slotKey, provider);
+  if (!(key in cur)) return;
+  const { [key]: _removed, ...rest } = cur;
+  writeMap(rest);
+}
+
 /** Canonical slot key for a confirmed orchestration run task (keyed by runId + title). */
 export function orchTaskAccountSlotKey(runId: string, taskTitle: string): string {
   return `orch-task:${runId}:${taskTitle.trim().toLowerCase()}`;
+}
+
+/** Canonical slot key for an Orchestrator role setting (Settings › Agents › Orchestrator). */
+export function orchRoleAccountSlotKey(lead: string, role: string): string {
+  return `orch-role:${lead}:${role}`;
 }

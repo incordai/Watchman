@@ -17,6 +17,11 @@ import { roleChoice, roleChoices, type RoleChoice } from "./orchestratorRoles";
 import { SUBAGENT_LIMIT_DEFAULT, fetchSubagentLimit } from "../../settings/model/subagentLimit";
 import { headroomOf, incodeDrivenTarget, modelDisabledReason, nearLimit } from "../../providers/model/cliFallback";
 import { refreshApiCredits, refreshIncordCredits } from "../../providers/model/incordCredits";
+import {
+  DEFAULT_PROVIDER_ACCOUNT_ID,
+  providerAccounts,
+  supportsProviderAccounts,
+} from "../../providers/model/providerAccounts";
 import type { RateLimitProvider } from "../../providers/model/rateLimits";
 import { getCachedRateLimits, loadRateLimits } from "../../providers/model/rateLimitsCache";
 import { offerSandboxSetup } from "./sandboxSetup";
@@ -31,15 +36,22 @@ const METERED_HARNESS: Partial<Record<HarnessId, RateLimitProvider>> = {
 };
 
 /**
- * Warm live CLI auth/quota readings and API credit balances once before building the orchestrator catalog so logged-out
- * CLIs (e.g. Claude) and $0/429 API routes are known before the lead plans. Bounded so offline/slow probes never hang.
+ * Warm live CLI auth/quota readings across ALL configured accounts of each metered provider
+ * (plus API credit balances) before building the orchestrator catalog, so expired/depleted
+ * primary accounts never hide models that a healthy secondary account can still run.
  */
 async function warmProviderAvailability(installed: readonly HarnessId[]): Promise<void> {
   const tasks: Promise<unknown>[] = [];
   for (const harness of installed) {
     const provider = METERED_HARNESS[harness];
-    if (provider && getCachedRateLimits(provider).status === "idle") {
-      tasks.push(loadRateLimits(provider).catch(() => undefined));
+    if (!provider) continue;
+    const accounts = supportsProviderAccounts(harness)
+      ? providerAccounts(harness)
+      : [{ id: DEFAULT_PROVIDER_ACCOUNT_ID }];
+    for (const account of accounts) {
+      if (getCachedRateLimits(provider, account.id).status === "idle") {
+        tasks.push(loadRateLimits(provider, account.id).catch(() => undefined));
+      }
     }
   }
   if (installed.includes("incode")) {
@@ -53,36 +65,98 @@ async function warmProviderAvailability(installed: readonly HarnessId[]): Promis
   ]);
 }
 
+function accountIdsForModel(
+  harness: HarnessId,
+  modelId: string,
+  nativeId?: string,
+): string[] {
+  const effectiveHarness =
+    harness === "incode" || harness === "api"
+      ? (incodeDrivenTarget(nativeId ?? modelId)?.cli ?? harness)
+      : harness;
+  if (!supportsProviderAccounts(effectiveHarness)) {
+    return [DEFAULT_PROVIDER_ACCOUNT_ID];
+  }
+  const accounts = providerAccounts(effectiveHarness);
+  return accounts.length > 0 ? accounts.map((a) => a.id) : [DEFAULT_PROVIDER_ACCOUNT_ID];
+}
+
+/**
+ * Best live headroom across all configured accounts of `harness` (skipping signed-out/disabled
+ * accounts when a healthy sibling account exists), so multi-account providers stay available
+ * whenever at least one account can serve `model`.
+ */
+export function bestMultiAccountHeadroom(
+  harness: HarnessId,
+  model: string,
+  harnessAvailable: (id: HarnessId) => boolean = () => true,
+  nativeId?: string,
+): number | null {
+  const ids = accountIdsForModel(harness, model, nativeId);
+  if (ids.length <= 1) return headroomOf(harness, model, ids[0]);
+  let best: number | null = null;
+  let sawUnmeteredHealthy = false;
+  for (const accountId of ids) {
+    const reason = modelDisabledReason(
+      { id: model, harness, ...(nativeId ? { nativeId } : {}) },
+      harnessAvailable,
+      accountId,
+    );
+    if (reason != null) continue;
+    const left = headroomOf(harness, model, accountId);
+    if (left == null) {
+      sawUnmeteredHealthy = true;
+      continue;
+    }
+    if (best == null || left > best) best = left;
+  }
+  if (best != null && !nearLimit(best)) return best;
+  if (sawUnmeteredHealthy) return null;
+  return best ?? headroomOf(harness, model, ids[0]);
+}
+
 /**
  * NEVER GIVE THE ORCHESTRATOR A LOGGED-OUT, UNAVAILABLE, OR LIMIT-REACHED MODEL (the owner, 2026-12-01):
- * drops any model whose provider/account is signed out, expired, auth-failed, 429 rate-limited, $0-credit,
- * or at/below the 1% usage limit floor (`nearLimit`), so the lead can never assign a task to it.
+ * drops any model only when EVERY configured account of its provider is signed out, expired, auth-failed,
+ * 429 rate-limited, $0-credit, or at/below the 1% usage limit floor (`nearLimit`). When a secondary
+ * Antigravity/Claude/Codex account is healthy, the provider's models remain selectable for orchestration.
  */
 export function filterSelectableOrchestrationModels<
   T extends Pick<AgentModel, "id" | "harness" | "nativeId">,
 >(
   models: readonly T[],
   harnessAvailable: (id: HarnessId) => boolean = isHarnessAvailable,
-  headroom: (harness: HarnessId, model: string) => number | null = (h, m) => headroomOf(h, m),
-  disabled: (item: Pick<AgentModel, "id" | "harness" | "nativeId">) => unknown = (item) =>
-    modelDisabledReason(item, harnessAvailable),
+  headroom?: (harness: HarnessId, model: string) => number | null,
+  disabled?: (item: Pick<AgentModel, "id" | "harness" | "nativeId">) => unknown,
 ): T[] {
   return models.filter((item) => {
-    if (disabled(item) != null) return false;
-    if (nearLimit(headroom(item.harness, item.id))) return false;
-    return true;
+    if (headroom || disabled) {
+      const dis = disabled
+        ? disabled(item)
+        : modelDisabledReason(item, harnessAvailable);
+      if (dis != null) return false;
+      const left = headroom ? headroom(item.harness, item.id) : headroomOf(item.harness, item.id);
+      return !nearLimit(left);
+    }
+    const ids = accountIdsForModel(item.harness, item.id, item.nativeId);
+    return ids.some((accountId) => {
+      if (modelDisabledReason(item, harnessAvailable, accountId) != null) return false;
+      const left = headroomOf(item.harness, item.id, accountId);
+      return !nearLimit(left);
+    });
   });
 }
 
 /**
  * NEVER A PROVIDER NEAR ITS USAGE LIMIT (the owner, 2026-11-23): each catalog model whose provider has 1% or less left of
- * its tightest usage window (`cliFallback.ts` `headroomOf`, `nearLimit`, the same live numbers the usage chips show) is
- * marked `nearLimit`; the engine tells the lead never to give it a task while another model fits, and refuses a plan that
- * does (Inmem `plan.rs` price_check). A model with no usage data is not marked. `headroom` is the reading, for tests.
+ * its tightest usage window across ALL configured accounts is marked `nearLimit`; the engine tells the lead never to give
+ * it a task while another model fits, and refuses a plan that does (Inmem `plan.rs` price_check). A model with no usage
+ * data is not marked. `headroom` is the reading, for tests.
  */
 export function markNearLimit<T extends { harness: HarnessId; model: string }>(
   choices: readonly T[],
-  headroom: (harness: HarnessId, model: string) => number | null = (harness, model) => headroomOf(harness, model),
+  headroom: (harness: HarnessId, model: string) => number | null = (harness, model) =>
+    bestMultiAccountHeadroom(harness, model),
 ): (T & { nearLimit?: true })[] {
   return choices.map((choice) => (nearLimit(headroom(choice.harness, choice.model)) ? { ...choice, nearLimit: true as const } : choice));
 }
