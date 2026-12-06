@@ -108,6 +108,10 @@ fn inject_watchman_connector_env(
     if let Ok(app_dir) = app.path().app_local_data_dir() {
         cmd.env("WATCHMAN_APP_DATA_DIR", &app_dir);
     }
+    cmd.env(
+        "INBROWSE_API_ORIGIN",
+        crate::inbrowse_service::DEFAULT_ORIGIN,
+    );
     if let Some(wr) = crate::web_reader::reader_path(app) {
         cmd.env("WATCHMAN_WEB_READER_BIN", wr);
     } else if let Some(dir) = inagent_bin.parent() {

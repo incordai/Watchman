@@ -484,6 +484,8 @@ macro_rules! app_invoke_handler {
             inagent_service::inagent_ensure,
             inagent_service::inagent_http,
             inagent_service::inagent_push_approval_card,
+            inbrowse_service::inbrowse_status,
+            inbrowse_service::inbrowse_ensure,
             calendar::calendar_list_events,
             calendar::calendar_create_event,
             app_log::app_log,

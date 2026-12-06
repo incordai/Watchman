@@ -80,6 +80,8 @@ mod harness_updates;
 mod inagent_service;
 #[path = "agents/inbrowse_plugin.rs"]
 mod inbrowse_plugin;
+#[path = "agents/inbrowse_service.rs"]
+mod inbrowse_service;
 #[path = "agents/incode_settings.rs"]
 mod incode_settings;
 #[path = "agents/insi_errors.rs"]
@@ -283,6 +285,7 @@ pub fn run() {
         .manage(window_transfer::WindowTransferState::new())
         .manage(insi_errors::InsiErrorsHost::new())
         .manage(inagent_service::InagentHost::new())
+        .manage(inbrowse_service::InbrowseHost::new())
         .setup(app_setup::setup_app)
         .on_menu_event(|app, event| {
             menu::dispatch(app, event.id().as_ref());

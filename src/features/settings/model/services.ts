@@ -60,7 +60,15 @@ export type ServiceState = { connected: boolean; note: string };
 /** Watchman's own checks, as the app runs them. */
 export const LIVE_CHECKS: ServiceChecks = {
   engine: async () => (await fetchEngineHealth()).ok,
-  webReader: webReaderAvailable,
+  webReader: async () => {
+    try {
+      const status = await invoke<{ running: boolean; inbrowseFound: boolean }>("inbrowse_status");
+      if (status?.running || status?.inbrowseFound) return true;
+    } catch {
+      // Fall back to binary availability check when command is unavailable (e.g. web/tests).
+    }
+    return webReaderAvailable();
+  },
   incode: async () => {
     await probeHarnessAvailability();
     return isHarnessAvailable("incode");

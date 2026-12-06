@@ -74,6 +74,7 @@ fn init_core_services(handle: &tauri::AppHandle) -> Result<(), Box<dyn std::erro
     crate::memory_engine::init(handle);
     crate::insi_errors::init(handle);
     crate::inagent_service::init(handle);
+    crate::inbrowse_service::init(handle);
     // The CLI's way in. Watchman works without it, so a failure to
     // listen is reported, not fatal.
     if let Err(e) = crate::runtime::start(handle) {
