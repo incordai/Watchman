@@ -60,6 +60,14 @@ export const ENGINE_API = {
    */
   research: "/v1/memory/research",
   /*
+   * Category-based one-call live context (in-process Inveda, pure HTTP, 0 MCP):
+   *   POST ← { category?, query, symbol?, window?: "4h"|"12h"|"24h"|"7d"|"30d", news_category?, limit?, budget_ms? }
+   *        → { ok, category, window, news_category?, sections, rows, sources_used, warnings, elapsed_ms, cached }
+   */
+  researchContext: "/v1/memory/research/context",
+  /** GET → { default_window, windows, context_categories, news_categories }. */
+  researchCategories: "/v1/memory/research/categories",
+  /*
    * Research's keys and access (engine `agents/research/keys.rs`), owner only: GET → { <name>: saved? }; POST
    * { <name>: value | null } saves or removes. Only Watchman's Rust sends values (`src-tauri/src/research_engine.rs`):
    * a key never passes through this side.
@@ -396,6 +404,9 @@ export const ENGINE_API = {
   /* The guard's per-check enforcement, autopilot and approve-everything flags. */
   guard: {
     enforcement: "/v1/memory/enforcement",
+    /** GET/POST/DELETE remembered project-scoped file/function edit approvals. */
+    approvals: (cwd?: string) =>
+      cwd ? `/v1/memory/enforcement/approvals?cwd=${enc(cwd)}` : "/v1/memory/enforcement/approvals",
     /** POST {cwd}: the secret scan of what is staged there → `{files: [..]}`; Watchman's first commit of a project asks it (engine `api/commit_scan_api.rs`). */
     commitScan: "/v1/memory/guard/commit-scan",
     /**
@@ -715,6 +726,26 @@ export const ENGINE_API = {
     link: "/v1/memory/link-account",
     /** The MCP endpoint other apps add as a connector (joined to `ENGINE_ORIGIN`). */
     mcp: "/v1/memory/mcp",
+  },
+
+  /*
+   * Open-standard Workload Authorization Grants (WAG) + Ed25519 JWKS + RFC 8693
+   * / RFC 7523 token exchange (free, built directly into the local engine).
+   */
+  wag: {
+    jwks: "/.well-known/jwks.json",
+    openidConfiguration: "/.well-known/openid-configuration",
+    oauthToken: "/oauth/token",
+    status: "/v1/memory/wag/status",
+    rotateKeys: "/v1/memory/wag/keys/rotate",
+    issue: "/v1/memory/wag/issue",
+    verify: "/v1/memory/wag/verify",
+    revoke: "/v1/memory/wag/revoke",
+    grants: "/v1/memory/wag/grants",
+    audit: "/v1/memory/wag/audit",
+    providers: "/v1/memory/wag/providers",
+    provider: (id: string) => `/v1/memory/wag/providers/${enc(id)}`,
+    exchange: "/v1/memory/wag/exchange",
   },
 } as const;
 

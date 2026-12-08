@@ -231,7 +231,7 @@ pub const TOOL_ACTIONS: [&str; 34] = [
 ];
 /// The sources `research` reads (`agentResearch.ts` RESEARCH_SOURCES, same ids; the engine's own order, Inmem
 /// `agents/research` SOURCES), then the engine's pickers: `auto` (by the question) and `hf` (Hugging Face's).
-pub(crate) const RESEARCH_SOURCES: [&str; 24] = [
+pub(crate) const RESEARCH_SOURCES: [&str; 29] = [
     "web",
     "github",
     "hackernews",
@@ -241,6 +241,11 @@ pub(crate) const RESEARCH_SOURCES: [&str; 24] = [
     "youtube-transcript",
     "x",
     "polymarket",
+    "markets",
+    "crypto",
+    "edgar",
+    "news",
+    "docs",
     "github-repos",
     "hf-models",
     "hf-datasets",
@@ -321,7 +326,7 @@ Terminal and browser — every Watchman agent, during its turn:
                   requests), hackernews, reddit, reddit-comments (query: a
                   thread's address), youtube, youtube-transcript (query: a
                   video's address or id), x (through the X connector),
-                  polymarket, github-repos, hf-models, hf-datasets, hf-spaces
+                  polymarket, markets, crypto, edgar, news, docs, github-repos, hf-models, hf-datasets, hf-spaces
                   (demos), hf-papers (today's Hugging Face papers),
                   hf-paper-search, hf-collections, semantic-scholar,
                   openalex, arxiv, crates, npm, or pypi (exact package names,

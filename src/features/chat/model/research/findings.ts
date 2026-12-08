@@ -7,7 +7,7 @@ import type { Finding } from "../research";
 import type { CommunityResult } from "./pipeline";
 import type { Scored } from "./scoring";
 import { SOURCE_NAMES, type ResearchItem, type SourceOutcome } from "./types";
-import { windowLabel, windowStart } from "./window";
+import { windowHeading, windowLabel, windowStart } from "./window";
 
 /*
  * The last-30-days stage's result (pipeline.ts) as Research findings
@@ -48,7 +48,7 @@ export function storyFinding(story: { lead: Scored; also: Scored[] }, days: numb
   }
   if (story.lead.grounded === false) lines.push("(Never names the subject: may be about something else.)");
   return {
-    task: `Last ${days} days · ${SOURCE_NAMES[item.source]}: ${clip(item.title, TASK_TITLE_CHARS)}`,
+    task: `${windowHeading(days)} · ${SOURCE_NAMES[item.source]}: ${clip(item.title, TASK_TITLE_CHARS)}`,
     text: lines.join("\n"),
   };
 }
@@ -79,7 +79,7 @@ export function communityFindings(result: CommunityResult, now: number): Finding
   if (result.solid === 0) {
     return [
       {
-        task: `Last ${days} days · nothing solid`,
+        task: `${windowHeading(days)} · nothing solid`,
         text: `Nothing solid in ${windowLabel(days)} about "${result.plan.entity}". ${coverage}`,
       },
     ];
@@ -87,6 +87,6 @@ export function communityFindings(result: CommunityResult, now: number): Finding
   const thin = result.solid === 1 ? " Only one solid item: treat it as thin evidence." : "";
   return [
     ...result.stories.map((story) => storyFinding(story, days)),
-    { task: `Last ${days} days · what was searched`, text: `${coverage}${thin}` },
+    { task: `${windowHeading(days)} · what was searched`, text: `${coverage}${thin}` },
   ];
 }

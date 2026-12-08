@@ -43,7 +43,7 @@ export const SOCIAL_SITES = [
 export type SocialSite = (typeof SOCIAL_SITES)[number];
 export const isSocialSite = (kind: string): kind is SocialSite => (SOCIAL_SITES as readonly string[]).includes(kind);
 
-export type ConnectorKind = "database" | "email" | "agent_mail" | "github" | SocialSite;
+export type ConnectorKind = "database" | "email" | "agent_mail" | "github" | "discord" | SocialSite;
 
 /** How a connector signs in, as connectors.rs keeps it. An agent mail service is a mail "server" or "resend". */
 export type ConnectorAuth = "credentials" | "token" | "login-window" | "api" | "server" | "resend";
@@ -99,6 +99,12 @@ export const CONNECTOR_KINDS: readonly ConnectorKindInfo[] = [
     id: "github",
     label: "GitHub",
     description: "Issues, pull requests and discussions, with a personal access token.",
+    auth: "token",
+  },
+  {
+    id: "discord",
+    label: "Discord",
+    description: "Watch channels, welcome members, post GitHub releases, and reply with text or voice notes.",
     auth: "token",
   },
   {
@@ -291,6 +297,34 @@ export interface GithubDraft {
 
 export const blankGithub = (): GithubDraft => ({ token: "", repos: "" });
 
+export interface DiscordDraft {
+  token: string;
+  guildId: string;
+  serverName: string;
+  watchChannels: string;
+  welcomeChannelId: string;
+  releasesChannelId: string;
+  versionStatChannelId: string;
+  githubRepos: string;
+  voiceGuideUrl: string;
+  voiceReplies: boolean;
+  ttsVoice: string;
+}
+
+export const blankDiscord = (): DiscordDraft => ({
+  token: "",
+  guildId: "",
+  serverName: "",
+  watchChannels: "",
+  welcomeChannelId: "",
+  releasesChannelId: "",
+  versionStatChannelId: "",
+  githubRepos: "",
+  voiceGuideUrl: "",
+  voiceReplies: true,
+  ttsVoice: "af_heart",
+});
+
 /** A social site: "My account" in its log-in window, or (Reddit, X) its official API with the user's keys. */
 export interface SessionDraft {
   way: "account" | "api";
@@ -310,6 +344,7 @@ export type ConnectorDraft =
   | { kind: "email"; value: EmailDraft }
   | { kind: "agent_mail"; value: AgentMailDraft }
   | { kind: "github"; value: GithubDraft }
+  | { kind: "discord"; value: DiscordDraft }
   | { kind: SocialSite; value: SessionDraft };
 
 /**
@@ -328,6 +363,8 @@ export function blankDraft(kind: ConnectorKind): ConnectorDraft {
       return { kind, value: blankAgentMail() };
     case "github":
       return { kind, value: blankGithub() };
+    case "discord":
+      return { kind, value: blankDiscord() };
     default:
       return { kind, value: blankSession() };
   }
@@ -362,6 +399,17 @@ export function draftProblem(draft: ConnectorDraft): string | null {
       const bad = splitList(d.repos).find((repo) => !/^[\w.-]+\/[\w.-]+$/.test(repo));
       return bad ? `"${bad}" is not owner/name.` : null;
     }
+    case "discord": {
+      const d = draft.value;
+      if (!d.token.trim()) return "Paste your Discord bot token.";
+      if (!/^\d{15,22}$/.test(d.guildId.trim())) return "Enter a valid numeric Discord Server (Guild) ID.";
+      const badRepo = splitList(d.githubRepos).find((repo) => !/^[\w.-]+\/[\w.-]+$/.test(repo));
+      if (badRepo) return `"${badRepo}" is not owner/name.`;
+      if (d.voiceGuideUrl.trim() && !/^https?:\/\/\S+$/i.test(d.voiceGuideUrl.trim())) {
+        return "Voice guide URL must start with https:// or http://.";
+      }
+      return null;
+    }
     default: {
       const api = connectorKind(draft.kind).api;
       if (draft.value.way === "api" && api) {
@@ -394,6 +442,10 @@ export function draftLabel(draft: ConnectorDraft): string {
     case "github": {
       const repos = splitList(draft.value.repos);
       return repos.length ? `GitHub · ${repos.join(", ")}` : "GitHub · all repositories";
+    }
+    case "discord": {
+      const name = draft.value.serverName.trim() || draft.value.guildId.trim();
+      return name ? `Discord · ${name}` : "Discord Bot";
     }
     default: {
       const way = draft.value.way === "api" ? " API" : "";
@@ -463,6 +515,27 @@ export function createRequest(draft: ConnectorDraft): CreateRequest {
         secrets: { GITHUB_TOKEN: draft.value.token.trim() },
         profile: "",
       };
+    case "discord": {
+      const d = draft.value;
+      return {
+        kind: "discord",
+        auth: "token",
+        label,
+        config: {
+          guild_id: d.guildId.trim(),
+          ...(splitList(d.watchChannels).length ? { watch_channels: splitList(d.watchChannels) } : {}),
+          ...(d.welcomeChannelId.trim() ? { welcome_channel_id: d.welcomeChannelId.trim() } : {}),
+          ...(d.releasesChannelId.trim() ? { releases_channel_id: d.releasesChannelId.trim() } : {}),
+          ...(d.versionStatChannelId.trim() ? { version_stat_channel_id: d.versionStatChannelId.trim() } : {}),
+          ...(splitList(d.githubRepos).length ? { github_repos: splitList(d.githubRepos) } : {}),
+          ...(d.voiceGuideUrl.trim() ? { voice_guide_url: d.voiceGuideUrl.trim() } : {}),
+          voice_replies: d.voiceReplies,
+          ...(d.ttsVoice.trim() ? { tts_voice: d.ttsVoice.trim() } : {}),
+        },
+        secrets: { DISCORD_BOT_TOKEN: d.token.trim() },
+        profile: "",
+      };
+    }
     default: {
       const d = draft.value;
       const api = connectorKind(draft.kind).api;

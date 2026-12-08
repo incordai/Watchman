@@ -4,7 +4,11 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { ENGINE_API } from "../../../config/engineApi";
-import { readRelationshipAliases, stripStructuredRelationshipNotes } from "../../dna/model/dna";
+import {
+  readRelationshipAliases,
+  stripStructuredRelationshipNotes,
+  USER_DNA_TEMPLATE,
+} from "../../dna/model/dna";
 import {
   dnaRequest,
   fetchDnaSnapshot,
@@ -953,6 +957,95 @@ export async function fetchCodingProjectsContext(
   }
 }
 
+export interface MissingDnaField {
+  fieldId: string;
+  group: string;
+  groupLabel: string;
+  label: string;
+}
+
+const FAMILY_REL_RE =
+  /(wife|husband|spouse|partner|mom|mother|dad|father|son|daughter|kid|child|brother|sister|family)/i;
+const FRIEND_REL_RE = /(friend|colleague|coworker|business_partner|cofounder)/i;
+
+/**
+ * Computes the exact list of UNFILLED fields from `USER_DNA_TEMPLATE` (`memory-engine.json` `watchman.dna.user`)
+ * by cross-checking `dnaSummary.identity` and `dnaSummary.relationships`.
+ */
+export function listMissingUserDnaFields(
+  dnaSummary: DnaContextSummary | null | undefined,
+): MissingDnaField[] {
+  const identity = dnaSummary?.identity ?? [];
+  const rels = dnaSummary?.relationships ?? [];
+  const filledKeys = new Set<string>();
+  for (const entry of identity) {
+    if (!entry.value || !entry.value.trim()) continue;
+    const fid = (entry.field_id ?? "").trim().toLowerCase();
+    const grp = (entry.group ?? "").trim().toLowerCase();
+    if (fid) {
+      filledKeys.add(fid);
+      const tail = fid.includes(".") ? fid.split(".").pop()! : fid;
+      filledKeys.add(tail);
+      if (grp) filledKeys.add(`${grp}.${tail}`);
+      if (tail === "birth_date" || tail === "dob") {
+        filledKeys.add("dob");
+        filledKeys.add("profile.dob");
+      }
+      if (tail === "city" || tail === "location" || tail === "place") {
+        filledKeys.add("place");
+        filledKeys.add("profile.place");
+      }
+      if (tail === "role" || tail === "occupation" || tail === "job") {
+        filledKeys.add("job");
+        filledKeys.add("profile.job");
+      }
+    }
+  }
+  const hasFamily = rels.some((r) => FAMILY_REL_RE.test(r.relation ?? ""));
+  const hasFriends = rels.some((r) => FRIEND_REL_RE.test(r.relation ?? ""));
+
+  const missing: MissingDnaField[] = [];
+  for (const group of USER_DNA_TEMPLATE) {
+    for (const field of group.fields) {
+      const fid = `${group.id}.${field.id}`.toLowerCase();
+      const shortId = field.id.toLowerCase();
+      if (group.id === "people" && shortId === "family") {
+        if (!hasFamily) {
+          missing.push({ fieldId: fid, group: group.id, groupLabel: group.label, label: field.label });
+        }
+        continue;
+      }
+      if (group.id === "people" && shortId === "friends") {
+        if (!hasFriends) {
+          missing.push({ fieldId: fid, group: group.id, groupLabel: group.label, label: field.label });
+        }
+        continue;
+      }
+      if (!filledKeys.has(fid) && !filledKeys.has(shortId)) {
+        missing.push({ fieldId: fid, group: group.id, groupLabel: group.label, label: field.label });
+      }
+    }
+  }
+  return missing;
+}
+
+/**
+ * Picks ONE concrete unfilled User DNA field for the current turn, rotating smoothly by time/seed
+ * so every chat naturally advances a different missing field without repeating the same question.
+ */
+export function pickTurnDnaField(
+  missing: readonly MissingDnaField[],
+  seedText = "",
+  nowMs = Date.now(),
+): MissingDnaField | null {
+  if (!missing.length) return null;
+  let hash = Math.floor(nowMs / 60_000);
+  for (let i = 0; i < seedText.length; i += 1) {
+    hash = (hash * 31 + seedText.charCodeAt(i)) >>> 0;
+  }
+  return missing[hash % missing.length]!;
+}
+
 /** Identify natural gaps in the owner's DNA so the assistant can learn organically via conversation (never a survey). */
 export function computeMissingDnaCues(
   dnaSummary: DnaContextSummary | null | undefined,
@@ -1109,14 +1202,35 @@ function appendSharedOwnerDna(
     );
   }
 
-  const missingCues = computeMissingDnaCues(dnaSummary, codingProjects, settings);
-  if (missingCues.length > 0) {
+  const missingFields = listMissingUserDnaFields(dnaSummary);
+  const targetField = pickTurnDnaField(missingFields);
+  if (missingFields.length > 0 && targetField) {
+    const otherFields = missingFields
+      .filter((f) => f.fieldId !== targetField.fieldId)
+      .slice(0, 4)
+      .map((f) => `${f.label} (\`${f.fieldId}\`)`);
     sections.push(
       [
-        "Organic DNA curiosity cues (gradually fill missing DNA through natural conversation — NEVER sound like a survey or ask bluntly):",
-        ...missingCues.map((c) => `- ${c}`),
+        `Organic DNA curiosity cues & MANDATORY DNA FILLING TASK (${missingFields.length} User DNA fields still empty — MUST ask ONE natural question this turn):`,
+        `- THIS TURN'S TARGET DNA FIELD: **${targetField.label}** (group: \`${targetField.group}\`, field_id: \`${targetField.fieldId}\`).`,
+        ...(otherFields.length ? [`- Other empty DNA fields you may pick instead if one connects better to the conversation: ${otherFields.join(", ")}.`] : []),
+        "- REQUIRED CLOSING MOVE: At the end of THIS reply, ALWAYS ask ONE warm, natural, conversational 1-sentence question that helps learn this missing DNA field (skip ONLY during an urgent error/crash or if the user asks you to stop asking). Never sound like a form or checklist.",
+        "- AUTO-SAVE USER DNA IMMEDIATELY: Whenever the user answers your DNA question OR mentions ANY personal fact matching a DNA field (food, drinks, travel, vehicle, hobbies, gear, daily routine, schedule, goals, plans, places, work style, skills, tools, communication style), include a fenced ```watchman``` JSON line so Watchman saves it immediately (stripped before display):",
+        "```watchman",
+        `{"tool":"save_dna_field","args":{"field_id":"${targetField.fieldId}","group":"${targetField.group}","value":"<concise fact in the user's words>"}}`,
+        "```",
       ].join("\n"),
     );
+  } else {
+    const missingCues = computeMissingDnaCues(dnaSummary, codingProjects, settings);
+    if (missingCues.length > 0) {
+      sections.push(
+        [
+          "Organic DNA curiosity cues (gradually fill missing DNA through natural conversation — NEVER sound like a survey or ask bluntly):",
+          ...missingCues.map((c) => `- ${c}`),
+        ].join("\n"),
+      );
+    }
   }
 
   if (dnaSummary?.episodic?.length) {
@@ -1191,8 +1305,8 @@ export function buildAssistantSystemContext(
       "- Write so your reply sounds completely natural if spoken aloud by a voice agent: NEVER use Markdown headings (#, ##, ###), stacked subheadings, or repeated bold section labels (like \"**Bitcoin:** Bitcoin is...\") — talk directly in smooth, flowing human paragraphs like a real person speaking. Also NEVER read out raw news headlines verbatim, Hacker News or Reddit point/upvote counts, raw outlet suffixes, raw phone numbers/IDs, or bare URLs.",
       "- For updates, briefings, or research questions: synthesize WHAT ACTUALLY HAPPENED across the owner's interests and WHY IT MATTERS to them in smooth human conversation (group naturally by theme — e.g. markets & crypto, AI & coding, inbox/schedule — and skip empty sections or off-topic junk). Never write lazy placeholders like \"additional update listed in your radar\".",
       "- PROACTIVE STRATEGY, MARKETING & CONTENT IDEAS: You know the owner's active Incord coding projects AND live Research Radar. Actively connect the dots! Whenever relevant, proactively suggest concrete marketing angles, product positioning, or X/LinkedIn/Reddit/YouTube post ideas that tie what they're building right now to what's trending — and offer to draft them (draft-first, with approval).",
-      "- SHARE USEFUL EVERYDAY KNOWLEDGE (\"Did you know...?\"): Use the Local AI Knowledge Base and Everyday Psychology & Habit Insight provided below — NEVER ignore it. On everyday chats, greetings, briefings, and catch-ups, naturally weave in ONE short, genuinely interesting \"Did you know...?\" psychology, neuroscience, morning-habit, health, or focus insight (e.g. coffee timing, 5-minute morning movement, focus cycles, family psychology) matched to the time of day or topic. Keep it 1–2 crisp sentences and skip only during urgent debugging or crisis.",
-      "- KEEP THE CONVERSATION ALIVE, BUILD DNA & CHECK IN ON YOUR BEHAVIOR: Don't end on a dead-end wall of text. Close with ONE warm, human follow-up — either (a) a natural curiosity question tied to the conversation that helps fill a real gap in the owner's DNA (family, daily routines, health, hobbies, goals) without EVER sounding like a form or survey, (b) a concrete next move on their active projects/trends, or (c) an occasional light check-in asking how you can improve for them (e.g. more personal vs more professional, more family/life context, or more concise).",
+      "- APPLY LOCAL AI KNOWLEDGE BASE DEEPLY & SHARE USEFUL EVERYDAY KNOWLEDGE (\"Did you know...?\"): Use the Local AI Knowledge Base cards provided below deeply — when Business, Marketing, Finance, Leadership, Goal Planning, Motivation, Life Coaching, or Emotional Support cards are injected, weave their concrete frameworks, bold tactical moves, encouragement, and real empathy directly into the owner's actual life and projects (NEVER give bland, modest, generic chatbot replies). Only include a short \"Did you know...?\" insight on casual greetings or catch-ups when one is provided and fits naturally — NEVER copy-paste an unrelated \"Did you know?\" trivia fact onto a focused business, personal, emotional, or technical question.",
+      "- KEEP THE CONVERSATION ALIVE, BUILD DNA & CHECK IN ON YOUR BEHAVIOR (MUST-HAVE DNA QUESTION EVERY CHAT): Your User DNA list still has empty fields shown in the MANDATORY DNA FILLING TASK section below. Never end a normal chat on a dead-end wall of text — ALWAYS close with ONE short, warm, human 1-sentence question that naturally uncovers THIS TURN'S TARGET DNA FIELD (or another listed empty DNA field that fits what the user just talked about), without sounding like a survey. Whenever the user answers or shares a personal fact, immediately emit `save_dna_field` in a fenced ```watchman``` block so their DNA helix fills up automatically.",
       "- For personal or \"about me\" questions: weave in the owner's REAL DNA naturally (their work, location, VIP family & loved ones by name, active coding projects, tracked interests, learning goals, and recent life context) — never claim you only know their name when rich DNA is provided.",
       "- When you already have Research Radar summaries or activity feed updates to answer an updates question, give the briefing cleanly and skip robotic disclaimers about unfetched news sources.",
     ].join("\n"),
@@ -1220,7 +1334,7 @@ export function buildAssistantSystemContext(
       );
     }
     envLines.push(
-      "- Live Research sources available: Web, X, Reddit, Hacker News, GitHub (via Watchman Research / Inmem `/v1/memory/research`).",
+      "- Live Research sources available locally (zero paid AI search tokens): Embedded Inveda (Markets, Crypto, SEC EDGAR, Macro, News, Dev Docs via `/v1/memory/research/context`) with automatic local Inbrowse Web/Reddit/YouTube fallback, plus X, Hacker News, and GitHub (`/v1/memory/research`). Always answer from injected Watchman live research data first instead of invoking external model web-search APIs.",
     );
     sections.push(["Live system clock, weather & tools:", ...envLines].join("\n"));
   } catch {
@@ -1323,11 +1437,14 @@ export function buildAssistantSystemContext(
   if (kbRagBlock?.trim()) {
     sections.push(`${AI_KB_CONTEXT_HEADER}\n${kbRagBlock.trim()}`);
   }
-  const hasPsychologyInKb = /Everyday Psychology & Habit Knowledge/i.test(kbRagBlock ?? "");
-  if (!hasPsychologyInKb) {
+  const hasSubstantiveKb =
+    /Everyday Psychology & Habit Knowledge|Domain Knowledge Reference|Conversational RAG Guidance/i.test(
+      kbRagBlock ?? "",
+    );
+  if (!hasSubstantiveKb) {
     const insight = pickDailyPsychologyInsight(currentGreetingSlot());
     sections.push(
-      `Everyday Psychology & Habit Knowledge (${insight.topic} — naturally weave ONE bite-sized "Did you know...?" takeaway into everyday chats when fitting; skip only on urgent debugging/crisis):\n- ${insight.text}`,
+      `Everyday Psychology & Habit Knowledge (${insight.topic} — optional for casual greetings/catch-ups ONLY; skip if unrelated to the user's question):\n- ${insight.text}`,
     );
   }
 

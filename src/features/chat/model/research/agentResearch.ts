@@ -8,6 +8,7 @@ import { engineJson, list, record } from "../../../memory/model/memoryEngine";
 import { withTimeout } from "./fetcher";
 import type { ResearchRow } from "./lookupRow";
 import { loadResearchSettings, type ResearchSettings } from "./researchSettings";
+import { windowToken } from "./window";
 
 /*
  * `watchman app research {source, query, limit}`: research for a coding agent (the owner, 2026-11-15), so an
@@ -35,6 +36,11 @@ export const RESEARCH_SOURCES = [
   "youtube-transcript",
   "x",
   "polymarket",
+  "markets",
+  "crypto",
+  "edgar",
+  "news",
+  "docs",
   "github-repos",
   "hf-models",
   "hf-datasets",
@@ -61,7 +67,13 @@ export const RESEARCH_LIMIT_DEFAULT = 10;
 /** The whole call (`control.rs` RESEARCH_WORST waits longer). */
 export const RESEARCH_TIMEOUT_MS = 38_000;
 
-export type ResearchRequest = { source: ResearchSource; query: string; limit: number };
+export type ResearchRequest = {
+  source: ResearchSource;
+  query: string;
+  limit: number;
+  window?: string;
+  news_category?: string;
+};
 
 export type ResearchAnswer = {
   /** The source asked, or what `auto`/`hf` read ("auto (hf-models, github-repos)"). */
@@ -96,7 +108,84 @@ export function researchRequest(input: Record<string, unknown>): ResearchRequest
 }
 
 /** One engine research request: a source (or a picker), the query, how many rows and how many days back. */
-export type EngineRequest = { source: string; query: string; limit: number; days: number };
+/** One engine research request: a source (or a picker), the query, how many rows and how far back. */
+export type EngineRequest = {
+  source: string;
+  query: string;
+  limit: number;
+  days: number;
+  window?: string;
+  news_category?: string;
+};
+
+/** Category-based one-call context bundle request (`POST /v1/memory/research/context`, pure HTTP, 0 MCP). */
+export type ResearchContextRequest = {
+  category?: "auto" | "equity" | "crypto" | "macro" | "company" | "dev_docs" | "news_brief";
+  query?: string;
+  symbol?: string;
+  window?: string;
+  news_category?: string;
+  ecosystem?: string;
+  limit?: number;
+  budget_ms?: number;
+};
+
+/** Full-picture structured response from `POST /v1/memory/research/context`. */
+export type ResearchContextAnswer = {
+  ok: boolean;
+  category: string;
+  query: string;
+  symbol?: string;
+  window: string;
+  max_age_hours: number;
+  news_category?: string;
+  cached: boolean;
+  budget_ms: number;
+  elapsed_ms: number;
+  fetched_at: string;
+  sections: Record<string, ResearchRow[]>;
+  rows: ResearchRow[];
+  sources_used: string[];
+  warnings: string[];
+  note: string;
+};
+
+/** One-call category context fetch directly over Watchman's local engine HTTP API (0 MCP). */
+export async function fetchResearchContext(
+  request: ResearchContextRequest,
+  signal?: AbortSignal,
+): Promise<ResearchContextAnswer> {
+  const settings = loadResearchSettings();
+  const body: ResearchContextRequest = {
+    window: windowToken(settings.windowDays),
+    ...(settings.newsCategory !== "auto" ? { news_category: settings.newsCategory } : {}),
+    ...request,
+  };
+  const answer = record(
+    await engineJson(ENGINE_API.researchContext, { json: body, timeoutMs: RESEARCH_TIMEOUT_MS, signal }),
+  );
+  return {
+    ok: Boolean(answer.ok),
+    category: typeof answer.category === "string" ? answer.category : body.category ?? "auto",
+    query: typeof answer.query === "string" ? answer.query : body.query ?? "",
+    symbol: typeof answer.symbol === "string" ? answer.symbol : undefined,
+    window: typeof answer.window === "string" ? answer.window : body.window ?? "24h",
+    max_age_hours: typeof answer.max_age_hours === "number" ? answer.max_age_hours : 24,
+    news_category: typeof answer.news_category === "string" ? answer.news_category : undefined,
+    cached: Boolean(answer.cached),
+    budget_ms: typeof answer.budget_ms === "number" ? answer.budget_ms : 6000,
+    elapsed_ms: typeof answer.elapsed_ms === "number" ? answer.elapsed_ms : 0,
+    fetched_at: typeof answer.fetched_at === "string" ? answer.fetched_at : "",
+    sections:
+      answer.sections && typeof answer.sections === "object"
+        ? (answer.sections as Record<string, ResearchRow[]>)
+        : {},
+    rows: list(answer.rows) as ResearchRow[],
+    sources_used: list(answer.sources_used).filter((s): s is string => typeof s === "string"),
+    warnings: list(answer.warnings).filter((s): s is string => typeof s === "string"),
+    note: typeof answer.note === "string" ? answer.note : ROWS_NOTE,
+  };
+}
 
 /** Asks the engine for one research answer (`POST /v1/memory/research`); tests give their own. */
 export type EngineResearch = (request: EngineRequest, signal?: AbortSignal) => Promise<ResearchAnswer>;
@@ -125,8 +214,23 @@ export async function defaultResearchDeps(): Promise<ResearchDeps> {
 /** One research call: the engine's answer for the source, or an error saying why there is none. */
 export async function runResearch(request: ResearchRequest, deps: ResearchDeps): Promise<ResearchAnswer> {
   const { source } = request;
+  const wholeDays = Math.max(1, Math.ceil(deps.settings.windowDays));
+  const engineReq: EngineRequest = {
+    ...request,
+    days: wholeDays,
+    ...(request.window
+      ? { window: request.window }
+      : deps.settings.windowDays < 1
+        ? { window: windowToken(deps.settings.windowDays) }
+        : {}),
+    ...(request.news_category
+      ? { news_category: request.news_category }
+      : source === "news" && deps.settings.newsCategory !== "auto"
+        ? { news_category: deps.settings.newsCategory }
+        : {}),
+  };
   return withTimeout(
-    deps.engine({ ...request, days: deps.settings.windowDays }, deps.signal),
+    deps.engine(engineReq, deps.signal),
     RESEARCH_TIMEOUT_MS,
     deps.signal,
     `${source} did not answer within ${RESEARCH_TIMEOUT_MS / 1000} s`,

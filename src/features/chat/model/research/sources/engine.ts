@@ -7,7 +7,7 @@ import { engineResearch, ROWS_NOTE, RESEARCH_LIMIT_MAX, type EngineResearch } fr
 import { row, type ResearchRow } from "../lookupRow";
 import { cleanText, COMMENT_CHARS, safeUrl, TEXT_CHARS } from "../text";
 import type { Engagement, ResearchItem, SourceAdapter, SourceContext, SourceId } from "../types";
-import { inWindow } from "../window";
+import { inWindow, windowToken } from "../window";
 import { countWord, log1p, logScale, money, words } from "./rating";
 
 /*
@@ -43,6 +43,11 @@ const redditAudience = (e: Engagement, topComment?: number) =>
 
 export const SCALES: Record<SourceId, Scale> = {
   web: { quality: 0.75, thread: false, followUps: true, audience: () => null, stats: () => "" },
+  news: { quality: 0.85, thread: false, followUps: true, audience: () => null, stats: () => "" },
+  markets: { quality: 0.9, thread: false, followUps: false, audience: () => null, stats: () => "" },
+  crypto: { quality: 0.9, thread: false, followUps: false, audience: () => null, stats: () => "" },
+  edgar: { quality: 0.95, thread: false, followUps: false, audience: () => null, stats: () => "" },
+  docs: { quality: 0.9, thread: false, followUps: false, audience: () => null, stats: () => "" },
   reddit: {
     quality: 0.6,
     thread: true,
@@ -136,19 +141,21 @@ export function itemsOf(source: SourceId, rows: ResearchRow[], query: string, ct
     if (!checked) continue;
     const { date } = checked;
     if (date !== null && !inWindow(date, ctx.now, ctx.sinceDays)) continue;
-    // Only the web may be undated (a search result often is); a post the engine could not date is not evidence.
-    if (date === null && source !== "web") continue;
+    // Only the web and official docs may be undated; a post/article without a date is not evidence.
+    if (date === null && source !== "web" && source !== "docs") continue;
     const engagement = engagementOf(answered);
     const where = cleanText(answered.where, WHERE_CHARS);
     // What it links to (a Hacker News story's own address): fusion.ts joins it with the same story found elsewhere.
     const link = safeUrl(answered.link);
+    const usesSummaryAsText =
+      source === "web" || source === "news" || source === "markets" || source === "crypto" || source === "edgar" || source === "docs";
     items.push({
       ...(link ? { link } : {}),
       source,
       url: checked.url,
       title: checked.title,
-      // The web's text is its snippet; elsewhere the summary leads with counts, so only the body is the text.
-      text: cleanText(answered.text ?? (source === "web" ? answered.summary : ""), TEXT_CHARS),
+      // The web and live-data feeds carry their snippet in summary; discussion threads put counts in summary.
+      text: cleanText(answered.text ?? (usesSummaryAsText ? answered.summary : ""), TEXT_CHARS),
       date,
       engagement,
       audience: scale.audience(engagement),
@@ -180,7 +187,22 @@ export function refusal(e: unknown): string {
 
 async function ask(engine: EngineResearch, source: string, query: string, ctx: SourceContext) {
   try {
-    return await engine({ source, query, limit: Math.min(ctx.limit, RESEARCH_LIMIT_MAX), days: ctx.sinceDays }, ctx.signal);
+    const wholeDays = Math.max(1, Math.ceil(ctx.sinceDays));
+    return await engine(
+      {
+        source,
+        query,
+        limit: Math.min(ctx.limit, RESEARCH_LIMIT_MAX),
+        days: wholeDays,
+        ...(ctx.sinceDays < 1 || source === "news" || source === "markets" || source === "crypto"
+          ? { window: windowToken(ctx.sinceDays) }
+          : {}),
+        ...(source === "news" && ctx.newsCategory && ctx.newsCategory !== "auto"
+          ? { news_category: ctx.newsCategory }
+          : {}),
+      },
+      ctx.signal,
+    );
   } catch (e) {
     throw new Error(refusal(e));
   }

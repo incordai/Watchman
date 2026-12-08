@@ -87,6 +87,44 @@ describe("labels", () => {
   it("rejects a repository that is not owner/name", () => {
     expect(draftProblem({ kind: "github", value: { token: "t", repos: "acme/api, nope" } })).toBe('"nope" is not owner/name.');
   });
+
+  it("validates Discord bot token, numeric server ID, repos, and voice guide URL without leaking the secret", () => {
+    const empty = blankDraft("discord");
+    expect(draftProblem(empty)).toBe("Paste your Discord bot token.");
+    const badGuild: ConnectorDraft = {
+      kind: "discord",
+      value: { ...(empty as Extract<ConnectorDraft, { kind: "discord" }>).value, token: "bot_secret_123", guildId: "abc" },
+    };
+    expect(draftProblem(badGuild)).toBe("Enter a valid numeric Discord Server (Guild) ID.");
+    const valid: ConnectorDraft = {
+      kind: "discord",
+      value: {
+        ...(empty as Extract<ConnectorDraft, { kind: "discord" }>).value,
+        token: "bot_secret_123",
+        guildId: "946447046339068004",
+        serverName: "Incord AI",
+        watchChannels: "watchman-general, community-help",
+        releasesChannelId: "1579273419000000001",
+        githubRepos: "incordai/Watchman, incordai/Insi",
+        voiceGuideUrl: "https://incord.ai/voice-guide/index.json",
+        voiceReplies: true,
+      },
+    };
+    expect(draftProblem(valid)).toBeNull();
+    const req = createRequest(valid);
+    expect(req.kind).toBe("discord");
+    expect(req.auth).toBe("token");
+    expect(req.label).toBe("Discord · Incord AI");
+    expect(req.secrets).toEqual({ DISCORD_BOT_TOKEN: "bot_secret_123" });
+    expect(JSON.stringify(req.config) + req.label).not.toContain("bot_secret_123");
+    expect(req.config).toMatchObject({
+      guild_id: "946447046339068004",
+      watch_channels: ["watchman-general", "community-help"],
+      github_repos: ["incordai/Watchman", "incordai/Insi"],
+      voice_guide_url: "https://incord.ai/voice-guide/index.json",
+      voice_replies: true,
+    });
+  });
 });
 
 describe("social sites", () => {

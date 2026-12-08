@@ -253,6 +253,14 @@ export async function awaitJobsRun(
 
 /* ── Code auditor ─────────────────────────────────────────────────────────── */
 
+export type AuditPairingPolicy = "same_vendor_tiered" | "cross_family" | "follow_active";
+
+export const AUDIT_PAIRING_POLICIES: { value: AuditPairingPolicy; label: string }[] = [
+  { value: "same_vendor_tiered", label: "Same-vendor tiered" },
+  { value: "cross_family", label: "Cross-family" },
+  { value: "follow_active", label: "Follow active" },
+];
+
 export interface AuditSettings {
   enabled: boolean;
   folders: string[];
@@ -271,6 +279,16 @@ export interface AuditSettings {
    * checks run (size, complexity, import cycles) and no model is used to find problems.
    */
   llm_enabled: boolean;
+  /**
+   * Auditor vs worker model pairing strategy (W2): supports both same-vendor tiered
+   * (e.g. Carbon auditor + Neon coder) and cross-family (e.g. Opus auditor + Neon coder).
+   */
+  pairing_policy: AuditPairingPolicy | null;
+  /**
+   * Cold unanchored audit (W2): auditor inspects artifacts without the worker's chain-of-thought
+   * narrative to avoid confirmation bias.
+   */
+  cold_unanchored: boolean | null;
   /**
    * Folders still listed but not audited: the auditor is off there while
    * `enabled` stays on for the rest. Null from an engine without the
@@ -313,10 +331,14 @@ const AUDIT_FIELDS = [
   "settle_minutes",
   "max_rounds",
   "llm_enabled",
+  "pairing_policy",
+  "cold_unanchored",
   "paused_folders",
   "insi_daily_minutes",
   "insi_research",
 ] as const;
+
+const PAIRING_POLICY_VALUES = ["same_vendor_tiered", "cross_family", "follow_active"] as const;
 
 export const AUDIT_CADENCES = [
   { value: "hourly", label: "Hourly" },
@@ -342,6 +364,12 @@ export function parseAudit(body: unknown): AuditState {
       settle_minutes: num(s.settle_minutes, 2),
       max_rounds: num(s.max_rounds, 6),
       llm_enabled: s.llm_enabled === true,
+      pairing_policy:
+        typeof s.pairing_policy === "string" &&
+        (PAIRING_POLICY_VALUES as readonly string[]).includes(s.pairing_policy)
+          ? (s.pairing_policy as AuditPairingPolicy)
+          : null,
+      cold_unanchored: typeof s.cold_unanchored === "boolean" ? s.cold_unanchored : null,
       paused_folders: Array.isArray(s.paused_folders)
         ? s.paused_folders.filter((f): f is string => typeof f === "string")
         : null,
@@ -366,7 +394,15 @@ function parseResolved(value: unknown): AuditState["resolved"] {
 }
 
 export function auditBody(settings: AuditSettings): Record<string, unknown> {
-  const { extra, paused_folders, insi_daily_minutes, insi_research, ...known } = settings;
+  const {
+    extra,
+    paused_folders,
+    insi_daily_minutes,
+    insi_research,
+    pairing_policy,
+    cold_unanchored,
+    ...known
+  } = settings;
   // An engine without the switch (or without Insi) is sent nothing it would not keep.
   return {
     ...extra,
@@ -374,6 +410,8 @@ export function auditBody(settings: AuditSettings): Record<string, unknown> {
     ...(paused_folders === null ? {} : { paused_folders }),
     ...(insi_daily_minutes === null ? {} : { insi_daily_minutes }),
     ...(insi_research === null ? {} : { insi_research }),
+    ...(pairing_policy === null ? {} : { pairing_policy }),
+    ...(cold_unanchored === null ? {} : { cold_unanchored }),
   };
 }
 

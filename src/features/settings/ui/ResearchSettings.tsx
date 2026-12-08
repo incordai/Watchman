@@ -13,8 +13,15 @@ import {
   type ResearchSettings,
 } from "../../chat/model/research/researchSettings";
 import type { Depth } from "../../chat/model/research/topic";
-import { SOURCE_IDS, SOURCE_NAMES, type SourceId } from "../../chat/model/research/types";
-import { WINDOW_CHOICES } from "../../chat/model/research/window";
+import {
+  NEWS_CATEGORY_CHOICES,
+  NEWS_CATEGORY_LABELS,
+  SOURCE_IDS,
+  SOURCE_NAMES,
+  type NewsCategoryChoice,
+  type SourceId,
+} from "../../chat/model/research/types";
+import { WINDOW_CHOICES, windowShortLabel } from "../../chat/model/research/window";
 import { researchDefaultLabel } from "../../chat/model/research";
 import { modelsFor } from "../../sessions/model/models";
 import { HARNESS_TITLE, type HarnessId } from "../../sessions/model/session";
@@ -53,6 +60,11 @@ const PROVIDERS: readonly HarnessId[] = MODEL_CLIS;
 
 const SOURCE_HELP: Record<SourceId, string> = {
   web: "Search results from the web search chosen below, dated where the result says when.",
+  news: "Live curated RSS news strictly isolated by category (never mixes tech, finance, crypto, sports, etc.) within your chosen timing window.",
+  markets: "Live stock, ETF, index, forex, and commodity quotes with technical indicators (in-process HTTP, 0 MCP).",
+  crypto: "Live crypto spot quotes, technical indicators, perpetual funding rates, open interest, and on-chain stats.",
+  edgar: "Live SEC EDGAR filings (10-K, 10-Q, 8-K, Form 4) and company submissions.",
+  docs: "Live official library and API documentation (docs.rs, PyPI, npm, MDN, Go).",
   reddit: "Threads and their top comments, from Reddit's own pages.",
   hackernews: "Stories and their points and comments, from Hacker News search.",
   youtube: "Videos, their views, and their captions where YouTube lets them be read.",
@@ -162,14 +174,15 @@ export function ResearchSettingsPage() {
           description: "Searched beside the planned tasks, on this machine's web reader, with no accounts or keys. A source that fails or is slow is skipped and named in the answer.",
           settingIds: [
             ...SOURCE_IDS.map((source) => `research-source-${source}`),
+            "research-news-category",
             "research-connectors",
             "research-web-search",
           ],
           content: (
             <>
               <Group
-                title="Recent community sources"
-                description="Searched beside the planned tasks, on this machine's web reader, with no accounts or keys. A source that fails or is slow is skipped and named in the answer."
+                title="Live data & community sources"
+                description="Served directly by the local engine over HTTP (0 MCP). A source that fails or is slow is skipped and named in the answer."
               >
                 {SOURCE_IDS.map((source) => (
                   <Row key={source} id={`research-source-${source}`} label={SOURCE_NAMES[source]} description={SOURCE_HELP[source]}>
@@ -180,6 +193,18 @@ export function ResearchSettingsPage() {
                     />
                   </Row>
                 ))}
+                <Row
+                  id="research-news-category"
+                  label="News article category"
+                  description="Locks News fetches to one vertical so articles never mix across categories. Auto isolates the single best category per question."
+                >
+                  <Select
+                    label="News article category"
+                    value={settings.newsCategory}
+                    options={NEWS_CATEGORY_CHOICES.map((cat) => ({ value: cat, label: NEWS_CATEGORY_LABELS[cat] }))}
+                    onChange={(value) => save({ ...settings, newsCategory: value as NewsCategoryChoice })}
+                  />
+                </Row>
               </Group>
               <ResearchConnectors settings={settings} save={save} />
               <ResearchWebSearch settings={settings} save={save} />
@@ -199,7 +224,7 @@ export function ResearchSettingsPage() {
                   id="research-window"
                   label="Time window"
                   description={[
-                    "Only posts, videos, issues and markets from this many days back count as evidence.",
+                    "Only articles, posts, videos, issues and markets inside this timing window count as evidence (24h by default).",
                     webWindowNote(settings) ?? "",
                   ]
                     .filter(Boolean)
@@ -208,7 +233,7 @@ export function ResearchSettingsPage() {
                   <Segmented
                     label="Time window"
                     value={String(settings.windowDays)}
-                    options={WINDOW_CHOICES.map((days) => ({ value: String(days), label: `${days} days` }))}
+                    options={WINDOW_CHOICES.map((days) => ({ value: String(days), label: windowShortLabel(days) }))}
                     onChange={(value) => save({ ...settings, windowDays: Number(value) })}
                   />
                 </Row>

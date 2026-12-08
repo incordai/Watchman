@@ -26,7 +26,7 @@ import { loadVoicePreferences, subscribeVoicePreferences } from "./voicePreferen
  * and a coding session's (app/App.tsx onSubmit).
  */
 
-export type AckKind = "answer" | "research" | "agent" | "plan";
+export type AckKind = "answer" | "research" | "agent" | "plan" | "followup";
 
 /** Each kind's lines, said in turn so the same words don't come every time. */
 const LINES: Record<AckKind, ((name: string) => string)[]> = {
@@ -47,7 +47,50 @@ const LINES: Record<AckKind, ((name: string) => string)[]> = {
     (n) => `Let me plan that out for you${n ? `, ${n}` : ""}.`,
     (n) => `Okay${n ? ` ${n}` : ""}, let me work out a plan.`,
   ],
+  followup: [
+    (n) => `Got it${n ? ` ${n}` : ""}, let me process that.`,
+    (n) => `Thanks${n ? ` ${n}` : ""}, let me take that in.`,
+    (n) => `Makes sense${n ? `, ${n}` : ""}. Give me just a second.`,
+    (n) => `Noted${n ? `, ${n}` : ""}, processing that now.`,
+  ],
 };
+
+/**
+ * Pick the acknowledgement kind for a Chat turn:
+ * - Research mode → `"research"`.
+ * - If the assistant's previous message ended with a question (e.g. a follow-up
+ *   or DNA question) — or the user is answering in an ongoing thread without
+ *   asking a brand-new lookup question — use `"followup"` ("Got it, let me
+ *   process that") instead of `"On it, let me look into that"`.
+ */
+export function chatAcknowledgement(options: {
+  withResearch: boolean;
+  history?: ReadonlyArray<{ role: string; text: string }>;
+  userText?: string;
+}): AckKind {
+  if (options.withResearch) return "research";
+  const hist = options.history ?? [];
+  let lastAssistant = "";
+  for (let i = hist.length - 1; i >= 0; i -= 1) {
+    const msg = hist[i];
+    if (msg && msg.role === "assistant" && msg.text.trim()) {
+      lastAssistant = msg.text.trim();
+      break;
+    }
+  }
+  if (!lastAssistant) return "answer";
+  const tail = lastAssistant.slice(-260);
+  const assistantAsked = /\?\s*(?:["')\]*_`]*)$/.test(tail) || /\?\s*\n/.test(tail);
+  const user = (options.userText ?? "").trim();
+  const userAskedNewLookup =
+    /\?$/.test(user) &&
+    /^(?:what|who|when|where|why|how|can you|could you|find|search|check|show|draw|create|make)\b/i.test(user);
+  if (assistantAsked && !userAskedNewLookup) return "followup";
+  if (hist.length >= 2 && !userAskedNewLookup && user.length > 0 && user.length <= 220 && !/\?$/.test(user)) {
+    return "followup";
+  }
+  return "answer";
+}
 
 /**
  * The line for a coding session's message: a plan or the Orchestrator is
@@ -80,7 +123,7 @@ export function acknowledgementLines(name: string): string[] {
   return out;
 }
 
-const turns: Record<AckKind, number> = { answer: 0, research: 0, agent: 0, plan: 0 };
+const turns: Record<AckKind, number> = { answer: 0, research: 0, agent: 0, plan: 0, followup: 0 };
 
 /** The next line for `kind`, by `name`. */
 export function nextAcknowledgement(kind: AckKind, name: string): string {

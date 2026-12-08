@@ -70,6 +70,8 @@ import { loadResearchSettings } from "./research/researchSettings";
 import { LOCAL_READER_NAME, localWebReader, newTally, webReaderAvailable, type ReadTally } from "./webReader";
 import { WEB_TOOL_RULES, mayBeSearchRequest, runSearches, searchRequests } from "./webTool";
 import { extractWhiteboardCalls, runWhiteboardCalls, shouldAutoWhiteboard } from "./whiteboardApi";
+import { judgeChatReply, recordReplyJudgeTurn, SELF_CORRECT_MESSAGE } from "./replyQualityJudge";
+import { recordAutoTaskBenchmark } from "../../settings/model/modelUserBenchmark";
 import {
   extractWatchmanActionCalls,
   fetchPersonalContextBlock,
@@ -522,15 +524,16 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
     sentPromptPreview: promptPreviewSource.slice(0, 600),
   };
 
-  const finalizeReply = async (rawReply: string): Promise<string> => {
+  const finalizeReply = async (rawReply: string, allowSelfCorrect = true): Promise<string> => {
     const syncRestored = privacyProtected ? detokenizeStreamingText(rawReply, localTokenMap, true) : rawReply;
     const detokenized = privacyProtected ? await detokenizeLocal(syncRestored) : syncRestored;
     const wb = extractWhiteboardCalls(detokenized);
     const wm = extractWatchmanActionCalls(wb.cleanText);
-    if (!wb.calls.length && !wm.calls.length) return detokenized;
 
     let out = wm.cleanText;
     const notes: string[] = [];
+    let wbExecutedCount = 0;
+    let wbFailed = false;
 
     if (wb.calls.length) {
       const res = await runWhiteboardCalls(wb.calls, {
@@ -539,6 +542,8 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
           if (!turn.toolsUsed.includes(toolName)) turn.toolsUsed.push(toolName);
         },
       });
+      wbExecutedCount = res.executed.length;
+      wbFailed = res.failed.length > 0;
       if (res.executed.length) {
         turn.parts.push({
           label: "Watchman Whiteboard · HTTP API",
@@ -577,7 +582,90 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
     if (notes.length) {
       out = out ? `${out}\n\n${notes.join(" ")}` : notes.join(" ");
     }
-    hooks.onText(out);
+
+    const whiteboardRequested = Boolean(prompt.whiteboard || prompt.autoWhiteboard);
+    const hasLiveData = Boolean(prompt.personalContext?.trim() || findings?.trim());
+    const hasMissingDnaTask = Boolean(prompt.instructions && prompt.instructions.includes("MANDATORY DNA FILLING TASK"));
+    const verdict = judgeChatReply({
+      question: req.text || req.asked,
+      reply: out,
+      chatWindow: Boolean(req.scope.chatWindow),
+      whiteboardRequested,
+      whiteboardCallsExecuted: wbExecutedCount,
+      whiteboardFailed: wbFailed,
+      hasLiveData,
+      hasMissingDnaTask,
+    });
+
+    // Live self-correction: if the first reply clearly missed requirements, tell the user
+    // "I think I can do better — just a moment…" and retry ONCE with exact judge guidance.
+    if (allowSelfCorrect && !local && verdict.needsRetry && !req.signal.aborted) {
+      appLog("chat.reply_judge", `retry issues=${verdict.issues.map((i) => i.code).join(",")}`);
+      hooks.onText(SELF_CORRECT_MESSAGE);
+      let retryPrompt = `${outboundPrompt}\n\n${verdict.retryInstructions}`;
+      if (privacyProtected) {
+        const maskedRetry = await tokenizeForCloud(retryPrompt);
+        retryPrompt = maskedRetry.text;
+        if (maskedRetry.token_map) {
+          Object.assign(localTokenMap, buildProfileTokenMap(undefined, maskedRetry.token_map));
+        }
+      }
+      try {
+        const improvedRaw = await ask(retryPrompt, false);
+        const improvedOut = await finalizeReply(improvedRaw, false);
+        recordReplyJudgeTurn({
+          question: req.text || req.asked,
+          reply: improvedOut,
+          mode: req.scope.chatWindow ? "assistant" : "plain",
+          issues: verdict.issues,
+          retried: true,
+          hadLiveData: hasLiveData,
+          hadWhiteboard: whiteboardRequested,
+        });
+        return improvedOut;
+      } catch {
+        // If retry fails, fall back cleanly to the original reply below.
+      }
+    }
+
+    if (req.scope.chatWindow) {
+      recordReplyJudgeTurn({
+        question: req.text || req.asked,
+        reply: out,
+        mode: "assistant",
+        issues: verdict.issues,
+        retried: !allowSelfCorrect,
+        hadLiveData: hasLiveData,
+        hadWhiteboard: whiteboardRequested,
+      });
+    }
+
+    // Passively capture real Chat / Research turn performance into the background Model Benchmark.
+    const wasSelfCorrected = !allowSelfCorrect;
+    const am = turn.answerMetrics;
+    recordAutoTaskBenchmark({
+      source: req.withResearch ? "research" : "chat",
+      agent: req.harness,
+      model: req.model,
+      taskLabel: req.text || req.asked,
+      outcome: verdict.pass ? (wasSelfCorrected ? "corrected" : "pass") : "fail",
+      remediations: wasSelfCorrected ? 1 : 0,
+      inputTokens: am?.inputTokens ?? 0,
+      cachedInputTokens: am?.cacheReadTokens ?? 0,
+      outputTokens: (am?.outputTokens ?? 0) + (am?.thinkingTokens ?? 0),
+      costUsd: am?.costUsd ?? 0,
+      evidence: wasSelfCorrected
+        ? "reply_judge: self-corrected"
+        : verdict.pass
+          ? req.withResearch
+            ? "inveda+research pass"
+            : "reply_judge: pass"
+          : verdict.issues.map((i) => i.code).join(", "),
+    });
+
+    if (wb.calls.length || wm.calls.length || !allowSelfCorrect) {
+      hooks.onText(out);
+    }
     return out;
   };
 

@@ -13,6 +13,7 @@ export type ConnectorBrandId =
   | "github"
   | "linkedin"
   | "telegram"
+  | "discord"
   | "calendar"
   | "apple_calendar"
   | "google_calendar";
@@ -55,6 +56,11 @@ export const CONNECTOR_BRAND_META: Record<
     label: "Telegram",
     accentClass: "text-[#26A5E4]",
     badgeBgClass: "bg-[#26A5E4]/15 border-[#26A5E4]/35",
+  },
+  discord: {
+    label: "Discord",
+    accentClass: "text-[#5865F2]",
+    badgeBgClass: "bg-[#5865F2]/15 border-[#5865F2]/35",
   },
   calendar: {
     label: "Calendar",
@@ -139,6 +145,16 @@ export function ConnectorBrandIcon({ brand, className = "size-4", ...rest }: Con
         <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" data-connector-icon="telegram" className={className} {...rest}>
           <circle cx="12" cy="12" r="10" fill="#26A5E4" />
           <path d="M17.2 7.4 15.1 16.8c-.2.7-.6.9-1.2.5l-3.2-2.4-1.5 1.5c-.2.2-.3.3-.7.3l.2-3.3 6-5.4c.3-.2-.1-.4-.4-.1l-7.4 4.7-3.2-1c-.7-.2-.7-.7.1-1L16.3 6.5c.6-.2 1.1.1.9.9Z" fill="#FFFFFF" />
+        </svg>
+      );
+    case "discord":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" data-connector-icon="discord" className={className} {...rest}>
+          <circle cx="12" cy="12" r="10" fill="#5865F2" />
+          <path
+            d="M16.5 8.6a10.4 10.4 0 0 0-2.6-.8l-.3.6a9.6 9.6 0 0 0-3.2 0l-.3-.6a10.4 10.4 0 0 0-2.6.8C5.9 11 5.4 13.4 5.7 15.7c1.1.8 2.1 1.3 3.2 1.6l.7-1.1a6.7 6.7 0 0 1-1-.5l.2-.2c2 .9 4.4.9 6.4 0l.2.2a6.7 6.7 0 0 1-1 .5l.7 1.1c1.1-.3 2.1-.8 3.2-1.6.3-2.6-.5-5-1.8-7.1ZM9.8 14.3c-.6 0-1.1-.6-1.1-1.3s.5-1.3 1.1-1.3 1.1.6 1.1 1.3-.5 1.3-1.1 1.3Zm4.4 0c-.6 0-1.1-.6-1.1-1.3s.5-1.3 1.1-1.3 1.1.6 1.1 1.3-.5 1.3-1.1 1.3Z"
+            fill="#FFFFFF"
+          />
         </svg>
       );
     case "apple_calendar":

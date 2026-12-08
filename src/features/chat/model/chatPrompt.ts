@@ -31,11 +31,11 @@ export const LOCAL_HISTORY_CHARS = 8_000;
 /** What the reply can do for itself: the agent's own web tools (chatTools.ts), Watchman's HTTP tools, or nothing. */
 const NO_TOOLS = "You cannot run tools or read files here; if something needs them, say so. ";
 const WATCHMAN_HTTP_TOOLS =
-  "Watchman connects you to live local tools over HTTP and Incode's assistant toolbox in this chat (Email, Calendar, WhatsApp, GitHub repos/issues/PRs/notifications, X/Twitter, LinkedIn, Reddit, Whiteboard, Deep Multi-Source Research, Tracked Interests/Watchlist, WebSearch, WebFetch, and Memory/Recall). " +
-  "Use any native tools, live data, or fenced tool blocks provided below directly — never claim you lack tools or access for capabilities or connected accounts Watchman provides here. ";
+  "Watchman connects you to live local tools over HTTP and Incode's assistant toolbox in this chat (Email, Calendar, WhatsApp, GitHub repos/issues/PRs/notifications, X/Twitter, LinkedIn, Reddit, Whiteboard, Embedded Inveda + Inbrowse Local Research, Tracked Interests/Watchlist, and Memory/Recall). " +
+  "Use any live data, native tools, or fenced tool blocks provided below directly — prefer Watchman's zero-token local Inveda + Inbrowse results over paid external AI web-search calls, and never claim you lack tools or access for capabilities or connected accounts Watchman provides here. ";
 const OWN_TOOLS =
-  "You can search the web and read web pages with your own tools: use them for anything current, " +
-  "recent or that you are not sure of, instead of answering from memory, and cite the pages you used. ";
+  "When Watchman has already injected live local Inveda/Inbrowse research results below, answer directly from them to save tokens instead of calling external web search. " +
+  "Only use your own web search or fetch tools when Watchman did not provide live data for something current/recent or a specific page still needs reading, and cite the pages you used. ";
 /**
  * With a news source switched on (Settings › Plugins › MCP sources), news
  * comes from its tools first (the owner, 2026-10-30: "they still use a search

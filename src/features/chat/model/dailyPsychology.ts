@@ -130,16 +130,20 @@ export const DAILY_PSYCHOLOGY_INSIGHTS: readonly DailyPsychologyInsight[] = [
   },
 ];
 
+let sessionInsightCursor = 0;
+
 /**
  * Picks a rotating, time-of-day-matched everyday psychology insight so the AI
  * always has fresh, practical "Did you know?" knowledge without repeating itself.
  */
 export function pickDailyPsychologyInsight(
   slot: GreetingSlot,
-  seed = Math.floor(Date.now() / 60_000),
+  seed?: number,
 ): DailyPsychologyInsight {
   const pool = DAILY_PSYCHOLOGY_INSIGHTS.filter((i) => i.slot === slot || i.slot === "any");
   const list = pool.length ? pool : DAILY_PSYCHOLOGY_INSIGHTS;
-  const idx = Math.abs(seed) % list.length;
+  const effectiveSeed =
+    typeof seed === "number" ? seed : Math.floor(Date.now() / 60_000) + sessionInsightCursor++;
+  const idx = Math.abs(effectiveSeed) % list.length;
   return list[idx]!;
 }

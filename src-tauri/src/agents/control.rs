@@ -93,10 +93,18 @@ struct ActiveTurn {
     cwd: String,
     app_allowed: bool,
 }
+#[derive(Clone)]
+struct WagGrantEnv {
+    token: String,
+    issuer: String,
+    jwks_url: String,
+    token_endpoint: String,
+}
 #[derive(Default)]
 struct Inner {
     grants: HashMap<String, Grant>,
     app_grants: HashMap<String, Grant>,
+    wag_grants: HashMap<String, WagGrantEnv>,
     pending: HashMap<String, Pending>,
     workers: HashMap<String, String>,
     scratch: HashMap<String, PathBuf>,
@@ -598,7 +606,11 @@ pub fn configure_child(app: &AppHandle, session_id: &str, cmd: &mut Command) {
     cmd.env_remove("WATCHMAN_CONTROL_ENDPOINT")
         .env_remove("WATCHMAN_CONTROL_TOKEN")
         .env_remove("WATCHMAN_APP_ENDPOINT")
-        .env_remove("WATCHMAN_APP_TOKEN");
+        .env_remove("WATCHMAN_APP_TOKEN")
+        .env_remove("WATCHMAN_WAG_TOKEN")
+        .env_remove("WATCHMAN_WAG_ISSUER")
+        .env_remove("WATCHMAN_WAG_JWKS_URL")
+        .env_remove("WATCHMAN_WAG_TOKEN_ENDPOINT");
     let Some(host) = app.try_state::<ControlHost>() else {
         return;
     };
@@ -611,6 +623,12 @@ pub fn configure_child(app: &AppHandle, session_id: &str, cmd: &mut Command) {
         if let Some(grant) = inner.app_grants.get(key) {
             cmd.env("WATCHMAN_APP_ENDPOINT", &host.endpoint)
                 .env("WATCHMAN_APP_TOKEN", &grant.token);
+        }
+        if let Some(wag) = inner.wag_grants.get(key) {
+            cmd.env("WATCHMAN_WAG_TOKEN", &wag.token)
+                .env("WATCHMAN_WAG_ISSUER", &wag.issuer)
+                .env("WATCHMAN_WAG_JWKS_URL", &wag.jwks_url)
+                .env("WATCHMAN_WAG_TOKEN_ENDPOINT", &wag.token_endpoint);
         }
         if let Some(scratch) = inner.scratch.get(key) {
             configure_worker_scratch(cmd, scratch);
@@ -679,6 +697,23 @@ pub fn control_session_env(
             env.insert("WATCHMAN_APP_TOKEN".into(), Value::Null);
         }
     }
+    match inner.wag_grants.get(key) {
+        Some(wag) => {
+            env.insert("WATCHMAN_WAG_TOKEN".into(), Value::String(wag.token.clone()));
+            env.insert("WATCHMAN_WAG_ISSUER".into(), Value::String(wag.issuer.clone()));
+            env.insert("WATCHMAN_WAG_JWKS_URL".into(), Value::String(wag.jwks_url.clone()));
+            env.insert(
+                "WATCHMAN_WAG_TOKEN_ENDPOINT".into(),
+                Value::String(wag.token_endpoint.clone()),
+            );
+        }
+        None => {
+            env.insert("WATCHMAN_WAG_TOKEN".into(), Value::Null);
+            env.insert("WATCHMAN_WAG_ISSUER".into(), Value::Null);
+            env.insert("WATCHMAN_WAG_JWKS_URL".into(), Value::Null);
+            env.insert("WATCHMAN_WAG_TOKEN_ENDPOINT".into(), Value::Null);
+        }
+    }
     match inner.scratch.get(&session_id) {
         Some(scratch) => {
             let path = scratch.to_string_lossy().into_owned();
@@ -693,6 +728,46 @@ pub fn control_session_env(
         }
     }
     Ok(env)
+}
+
+#[tauri::command]
+pub fn control_wag_set(
+    host: State<'_, ControlHost>,
+    session_id: String,
+    token: String,
+    issuer: String,
+    jwks_url: String,
+    token_endpoint: String,
+) -> Result<(), String> {
+    let mut inner = host
+        .inner
+        .lock()
+        .map_err(|_| "Control service unavailable")?;
+    let key = canonical_session_id(&session_id).to_string();
+    inner.wag_grants.insert(
+        key,
+        WagGrantEnv {
+            token,
+            issuer,
+            jwks_url,
+            token_endpoint,
+        },
+    );
+    Ok(())
+}
+
+#[tauri::command]
+pub fn control_wag_clear(
+    host: State<'_, ControlHost>,
+    session_id: String,
+) -> Result<(), String> {
+    let mut inner = host
+        .inner
+        .lock()
+        .map_err(|_| "Control service unavailable")?;
+    let key = canonical_session_id(&session_id);
+    inner.wag_grants.remove(key);
+    Ok(())
 }
 
 #[tauri::command]

@@ -346,7 +346,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     description:
       "Sign in once to a database, mailbox, GitHub, X or LinkedIn. Companies use connectors to fill their memory; agents to reach the account.",
     keywords:
-      "connector connectors data source ingest ingestion database sqlite postgres mysql email gmail imap github x twitter linkedin telegram whatsapp calendar login sign in live sync watch draft reply autonomous assistant permissions",
+      "connector connectors data source ingest ingestion database sqlite postgres mysql email gmail imap github x twitter linkedin telegram whatsapp discord calendar login sign in live sync watch draft reply autonomous assistant permissions",
     // API/credential connectors, testing, uses, and agent mail bridged via `connectors.*` & `agentMail.*`.
     phone: true,
   },
@@ -956,7 +956,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     section: "connectors",
     label: "Assistant permissions",
     keywords:
-      "watch draft reply autonomous assistant whatsapp gmail email x github linkedin telegram calendar permissions earned autonomy auto-reply",
+      "watch draft reply autonomous assistant whatsapp gmail email x github linkedin telegram discord calendar permissions earned autonomy auto-reply",
   },
   {
     id: "follow-up",
@@ -969,6 +969,24 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     section: "agents",
     label: "Before the cache expires",
     keywords: "cache prompt cache expire cold warm handoff clear compact auto 55 minutes cost",
+  },
+  {
+    id: "wag-issuer",
+    section: "agents",
+    label: "Workload Authorization Grant (WAG) Issuer",
+    keywords: "wag workload authorization grant identity agent jwt ed25519 jwks okta auth0 entra keycloak cloudflare idp oauth token exchange",
+  },
+  {
+    id: "wag-jwks",
+    section: "agents",
+    label: "Public JWKS (Ed25519 / EdDSA)",
+    keywords: "jwks well-known openid-configuration public key rotate ed25519 wag",
+  },
+  {
+    id: "wag-token-endpoint",
+    section: "agents",
+    label: "Built-in Auth Server (RFC 8693 / RFC 7523)",
+    keywords: "oauth token exchange rfc 8693 jwt bearer mcp access token wag",
   },
   {
     id: "coverage-tools",

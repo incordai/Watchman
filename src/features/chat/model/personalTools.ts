@@ -71,7 +71,8 @@ export interface WatchmanActionCall {
     | "track_interest"
     | "remove_interest"
     | "deep_research"
-    | "set_relationship";
+    | "set_relationship"
+    | "save_dna_field";
   args: Record<string, unknown>;
 }
 
@@ -93,7 +94,7 @@ const GITHUB_RE =
   /\b(?:git\s*hub|my\s+repos?(?:itor(?:y|ies))?|repos?(?:itor(?:y|ies))?\s+(?:issues?|activity|prs?|updates?)|(?:new|open|any|recent)\s+(?:issues?|pull\s*requests?|prs?)|pull\s*requests?|github\s+(?:notifications?|activity|issues?|prs?|repos?))\b/i;
 
 const SOCIAL_RE =
-  /\b(?:twitter|tweets?|tweeted|tweeting|retweets?|reposts?|reposted|linkedin|reddit|social\s*(?:media|accounts?|feed|notif\w*|messages?|activity)|(?:my|check|on|about|from|in)\s+x\b|\bx\s+(?:account|posts?|feed|timeline|notif\w*|mentions?|dms?|messages?|activity|replies|reposts?))\b/i;
+  /\b(?:twitter|tweets?|tweeted|tweeting|retweets?|reposts?|reposted|linkedin|reddit|youtube|social\s*(?:media|accounts?|feed|notif\w*|messages?|activity|growth|visibility)|(?:my|check|on|about|from|in|grow)\s+x\b|\bx\s+(?:account|posts?|feed|timeline|notif\w*|mentions?|dms?|messages?|activity|replies|reposts?|trends?|trending|hashtags?|growth|visibility|analytics|drafts?)|hashtags?|#[a-z0-9_]{2,}|(?:trending|trends?)\s+(?:in\s+my\s+niche|hashtags?|on\s+(?:x|twitter|reddit|linkedin|youtube))|my\s+(?:recent\s+)?posts?|more\s+visibility|post\s+ideas?|content\s+(?:ideas?|calendar|repurpos\w*)|grow\s+my\s+(?:audience|reach|account|socials?))\b/i;
 
 const CONNECTORS_RE =
   /\b(?:connectors?|connected\s+(?:accounts?|apps?|services?)|which\s+accounts?|what\s+(?:accounts?|apps?)\s+(?:are|do\s+you)|(?:have|no)\s+access\s+to\s+(?:my\s+)?(?:x|twitter|github|linkedin|reddit|gmail|email|whatsapp|calendar|accounts?)|logged\s*in\s+(?:to\s+)?(?:x|twitter|github|linkedin|reddit))\b/i;
@@ -102,7 +103,7 @@ const FEED_RE =
   /\b(?:notifications?|alerts?|pending\s+(?:drafts?|approvals?)|activity\s+feed|personal\s+feed|what(?:'s| is)\s+new(?:\s+updates?)?|new\s+updates?|latest\s+updates?|any\s+updates?|daily\s+brief(?:ing)?|morning\s+brief(?:ing)?|evening\s+(?:brief(?:ing)?|recap)|catch\s+me\s+up|research\s+radar)\b/i;
 
 const RESEARCH_RE =
-  /\b(?:deep\s+)?(?:rese?arch|reserch|investigate|latest\s+(?:news|updates?|developments?)\s+(?:on|about)|what(?:'s| is)\s+(?:new|happening|trending)\s+(?:with|in|on)|look\s+up\s+.+\s+on\s+(?:reddit|x|twitter|hn|hacker\s*news|github|youtube))\b/i;
+  /\b(?:deep\s+)?(?:rese?arch|reserch|investigate|latest\s+(?:news|updates?|developments?|version|release|price)|breaking\s+news|headlines|news\s+today|what(?:'s| is)\s+(?:new|happening|trending|the\s+price|the\s+latest|going\s+on)\s+(?:with|in|on|of|for)|look\s+up\s+\S+|search\s+(?:the\s+web|online|for)\s+\S+|bitcoin|btc|ethereum|eth|solana|sol|crypto(?:currency|currencies)?|defi|funding\s+rates?|open\s+interest|fear\s+and\s+greed|stock\s+price|share\s+price|stock\s+quote|market\s+cap|earnings\s+(?:report|call|date|results?)|10-?k|10-?q|8-?k|sec\s+filings?|edgar|fomc|cpi\s+(?:data|report|inflation|today)|interest\s+rates?|s&p\s*500|nasdaq|dow\s+jones|gold\s+price|oil\s+price|forex|exchange\s+rate|official\s+docs?\s+(?:for|of)|release\s+notes\s+(?:for|of)|changelog\s+(?:for|of)|current\s+(?:price|version|release|ceo|score)\s+(?:of|for))\b/i;
 
 const INTEREST_RE =
   /\b(?:i(?:'m| am)\s+interest(?:ed|ing)\s+in|my\s+interests?|watch\s*list|keep\s+me\s+updated|stay\s+updated\s+on|track\s+(?:this|that|updates?|news|price|my\s+interest)|add\s+.+\s+to\s+(?:my\s+)?(?:interests?|watch\s*list)|stop\s+tracking|untrack|remove\s+.+\s+from\s+(?:my\s+)?(?:interests?|watch\s*list))\b/i;
@@ -389,9 +390,32 @@ async function fetchWatchAlerts(signal?: AbortSignal): Promise<WatchAlertItem[]>
 }
 
 async function fetchQuickResearch(query: string, signal?: AbortSignal): Promise<ResearchRowItem[]> {
+  const cleanQuery = query.replace(/\s+/g, " ").trim().slice(0, 220);
+  if (!cleanQuery) return [];
+  // 1. Prefer embedded Inveda one-call context bundle (markets, crypto, EDGAR, macro, news, dev_docs)
+  //    which automatically falls back to local Inbrowse web reader when structured feeds are sparse —
+  //    saving paid AI provider web-search tokens completely.
   try {
-    const cleanQuery = query.replace(/\s+/g, " ").trim().slice(0, 220);
-    if (!cleanQuery) return [];
+    const ctxRaw = (await engineJson("/v1/memory/research/context", {
+      json: {
+        category: "auto",
+        query: cleanQuery,
+        window: "24h",
+        limit: 6,
+        budget_ms: 8_000,
+      },
+      signal,
+      timeoutMs: 14_000,
+    })) as { rows?: unknown; items?: unknown };
+    const ctxList = ctxRaw?.rows ?? ctxRaw?.items;
+    if (Array.isArray(ctxList) && ctxList.length > 0) {
+      return ctxList as ResearchRowItem[];
+    }
+  } catch {
+    // Fall through to multi-source /v1/memory/research.
+  }
+  // 2. Fallback to Inmem multi-source auto research (GitHub, HN, HF, packages, Inbrowse web).
+  try {
     const raw = (await engineJson("/v1/memory/research", {
       json: { source: "auto", query: cleanQuery, limit: 8, days: 30 },
       signal,
@@ -651,7 +675,8 @@ export async function fetchPersonalContextBlock(
         xLines.push(`Account: ${x.account || "Signed in"} (Watchman browser cookies active)`);
         const items = x.items ?? [];
         if (items.length > 0) {
-          for (const it of items.slice(0, 12)) {
+          xLines.push("Recent Notifications & Mentions:");
+          for (const it of items.slice(0, 8)) {
             const who = it.author_handle ? `@${it.author_handle}` : it.author_name || "X";
             const link = it.url ? ` — ${it.url}` : "";
             xLines.push(`- [${it.kind}] ${who}: ${it.text}${link}`);
@@ -663,7 +688,83 @@ export async function fetchPersonalContextBlock(
       } else {
         xLines.push(x.warning || "X is not signed in — open Settings -> Connectors -> X.");
       }
-      sections.push(`Live X (Twitter) Account & Activity:\n${xLines.join("\n")}`);
+
+      const g = x.growth;
+      if (g) {
+        xLines.push(
+          `X Growth & Niche Visibility Intelligence (niche: ${g.niche_topics.join(", ") || "auto"}; auth: ${g.auth_mode}):`,
+        );
+        if (g.niche_stats && g.niche_stats.post_count > 0) {
+          const vel = g.niche_stats.velocity_per_hour != null ? ` (${g.niche_stats.velocity_per_hour}/h)` : "";
+          xLines.push(
+            `- Niche Pulse: ${g.niche_stats.post_count} posts sampled${vel} · likes ${g.niche_stats.total_likes} (median ${g.niche_stats.median_likes}) · replies ${g.niche_stats.total_replies} · reposts ${g.niche_stats.total_reposts} · verified ${g.niche_stats.verified_share_pct}% · sentiment: ${g.niche_stats.sentiment_label} (${g.niche_stats.sentiment_score})`,
+          );
+        }
+        if (g.trending_hashtags?.length) {
+          xLines.push("Trending Niche #Hashtags:");
+          for (const ht of g.trending_hashtags.slice(0, 8)) {
+            const badge = ht.is_new ? " [NEW]" : "";
+            xLines.push(
+              `- ${ht.tag}${badge} (${ht.mentions} mentions, score ${ht.engagement_score}) — ${ht.sample_topic}`,
+            );
+          }
+        }
+        if (g.trends?.length) {
+          xLines.push("Live X Trends & Why They're Trending:");
+          for (const tr of g.trends.slice(0, 6)) {
+            const flags = [tr.is_niche_match ? "NICHE" : "", tr.is_new ? "NEW" : ""].filter(Boolean).join(",");
+            const vol = tr.tweet_volume ? ` (${tr.tweet_volume.toLocaleString()} posts)` : "";
+            const why = tr.why_trending ? ` — ${tr.why_trending}` : "";
+            xLines.push(`- ${tr.name}${flags ? ` [${flags}]` : ""}${vol}${why}`);
+          }
+        }
+        if (g.post_changes?.length) {
+          xLines.push("What Happened to Your Posts Since Last Check:");
+          for (const ch of g.post_changes.slice(0, 6)) {
+            xLines.push(`- ${ch}`);
+          }
+        }
+        if (g.my_posts?.length) {
+          const h = g.account_health;
+          const gap = h?.hours_since_last_post != null ? ` · last post ${h.hours_since_last_post}h ago` : "";
+          xLines.push(
+            `Your Recent Posts Performance (${h?.posts_last_7d ?? g.my_posts.length} in last 7d${gap} · avg score ${h?.avg_engagement_score ?? 0}):`,
+          );
+          for (const p of g.my_posts.slice(0, 5)) {
+            const deltas = [
+              p.delta_likes > 0 ? `+${p.delta_likes} likes` : "",
+              p.delta_replies > 0 ? `+${p.delta_replies} replies` : "",
+              p.delta_reposts > 0 ? `+${p.delta_reposts} reposts` : "",
+            ]
+              .filter(Boolean)
+              .join(", ");
+            xLines.push(
+              `- "${p.text.slice(0, 100)}" (${p.likes}L / ${p.replies}R / ${p.retweets}RT${deltas ? ` · NEW: ${deltas}` : ""}) — ${p.status_note} (${p.url})`,
+            );
+          }
+        }
+        if (g.reply_opportunities?.length) {
+          xLines.push("High-Leverage Niche Threads to Reply To (for Reach):");
+          for (const op of g.reply_opportunities.slice(0, 4)) {
+            xLines.push(
+              `- @${op.author_handle}${op.author_verified ? " [verified]" : ""}: "${op.text.slice(0, 120)}" — ${op.why_reply} (${op.url})`,
+            );
+          }
+        }
+        if (g.draft_suggestions?.length) {
+          xLines.push("Ready-to-Post Visibility Drafts (Draft-First — offer to queue for approval, NEVER auto-post):");
+          for (const d of g.draft_suggestions.slice(0, 4)) {
+            xLines.push(`- [${d.style} · ${d.char_count} chars] ${d.draft_text} (${d.why_it_works})`);
+          }
+        }
+        if (g.growth_recommendations?.length) {
+          xLines.push("What More You Need to Grow Visibility:");
+          for (const rec of g.growth_recommendations.slice(0, 5)) {
+            xLines.push(`- ${rec}`);
+          }
+        }
+      }
+      sections.push(`Live X (Twitter) Account, Niche Trends & Growth Copilot:\n${xLines.join("\n")}`);
     }
 
     const li = connectorsCtx?.linkedin;
@@ -694,6 +795,54 @@ export async function fetchPersonalContextBlock(
         rdLines.push(rd.warning || "Reddit session needs sign-in in Settings -> Connectors -> Reddit.");
       }
       sections.push(`Live Reddit Account & Inbox:\n${rdLines.join("\n")}`);
+    }
+
+    const sg = connectorsCtx?.social_growth;
+    if (sg) {
+      const sgLines: string[] = [
+        `Platforms Covered: ${(sg.platforms_covered ?? []).join(", ")} · Niche: ${(sg.niche_topics ?? []).join(", ")}`,
+      ];
+      if (sg.cross_platform_trends?.length) {
+        sgLines.push("Cross-Platform Converging Trends (Multi-Channel Reach Multipliers):");
+        for (const t of sg.cross_platform_trends.slice(0, 5)) {
+          sgLines.push(`- ${t.topic} [${t.platforms.join(" + ")}] — ${t.why_trending}`);
+        }
+      }
+      if (sg.opportunities?.length) {
+        sgLines.push("Top Cross-Platform Conversations to Engage On (X / Reddit / YouTube / HN):");
+        for (const op of sg.opportunities.slice(0, 6)) {
+          sgLines.push(
+            `- [${op.platform} · ${op.community_or_handle}] "${op.title}" (rel ${op.relevance_score}/100) — ${op.why_engage} (${op.url})`,
+          );
+        }
+      }
+      if (sg.cross_platform_drafts?.length) {
+        sgLines.push("Cross-Platform Repurposed Drafts (Policy-Checked · Draft-First Approval Only):");
+        for (const d of sg.cross_platform_drafts.slice(0, 4)) {
+          const assist = d.assisted_submit_required ? " · assisted human submit" : "";
+          const comm = d.target_community ? ` · ${d.target_community}` : "";
+          sgLines.push(`- [${d.platform}/${d.style}${comm}${assist}] ${d.draft_text}`);
+        }
+      }
+      if (sg.own_post_changes?.length) {
+        sgLines.push("Cross-Platform Own-Post Changes Since Last Check:");
+        for (const ch of sg.own_post_changes.slice(0, 5)) {
+          sgLines.push(`- ${ch}`);
+        }
+      }
+      if (sg.current_streak_days != null || sg.scheduled_posts?.length) {
+        const activeSched = (sg.scheduled_posts ?? []).filter((p) => p.status === "scheduled").length;
+        sgLines.push(
+          `Posting Streak & Schedule: current ${sg.current_streak_days ?? 0}d (best ${sg.longest_streak_days ?? 0}d) · ${activeSched} scheduled post(s) queued.`,
+        );
+      }
+      if (sg.growth_playbook?.length) {
+        sgLines.push("Unified Multi-Platform Growth Playbook:");
+        for (const step of sg.growth_playbook.slice(0, 5)) {
+          sgLines.push(`- ${step}`);
+        }
+      }
+      sections.push(`Cross-Platform Social Media Growth Copilot:\n${sgLines.join("\n")}`);
     }
   }
 
@@ -751,12 +900,16 @@ export async function fetchPersonalContextBlock(
         const dt = r.date ? ` (${r.date})` : "";
         const title = r.title || "Result";
         const url = r.url ? ` — ${r.url}` : "";
-        const sum = (r.summary || "").replace(/\s+/g, " ").trim().slice(0, 180);
+        const sum = (r.summary || "").replace(/\s+/g, " ").trim().slice(0, 240);
         return `- ${src}${title}${dt}${url}${sum ? ` · ${sum}` : ""}`;
       });
-      sections.push(`Live Multi-Source Research Results (Web / X / Reddit / HN / GitHub via Inmem):\n${rLines.join("\n")}`);
+      sections.push(
+        `Live Research Results (Watchman embedded Inveda + Inbrowse via local Inmem — zero AI search tokens; answer directly from this live data and DO NOT invoke paid external AI WebSearch tools when these results already answer the user):\n${rLines.join("\n")}`,
+      );
     } else {
-      sections.push("Live Multi-Source Research: 0 rows returned from quick auto-research; you may also use WebSearch / PluginCall personal.deep_research if available.");
+      sections.push(
+        "Live Research (Inveda + Inbrowse): 0 rows returned from quick local lookup; prefer Watchman's local research tool (`deep_research`) before any paid external search.",
+      );
     }
   }
 
@@ -789,6 +942,7 @@ export async function fetchPersonalContextBlock(
       '{"tool":"track_interest","args":{"name":"AI Agents","kind":"topic","breaking_news_alerts":true}}',
       '{"tool":"remove_interest","args":{"id":"interest:ai-agents"}}',
       '{"tool":"set_relationship","args":{"display_name":"My Queen of Heart","aliases":["Marjorie"],"relation":"wife","channel":"whatsapp","media_sharing":"allow"}}',
+      '{"tool":"save_dna_field","args":{"field_id":"food.food_likes","group":"food","value":"Spicy Indian food"}}',
       "```",
     ].join("\n"),
   );
@@ -806,6 +960,7 @@ const ALLOWED_ACTIONS = new Set<WatchmanActionCall["tool"]>([
   "remove_interest",
   "deep_research",
   "set_relationship",
+  "save_dna_field",
 ]);
 
 function parseActionObj(raw: unknown): WatchmanActionCall | null {
@@ -932,15 +1087,54 @@ export async function runWatchmanActionCalls(
       } else if (call.tool === "deep_research") {
         const query = String(call.args.query ?? "").trim();
         if (!query) throw new Error("deep_research requires query");
-        await engineJson("/v1/memory/research", {
+        const source = typeof call.args.source === "string" ? call.args.source.trim().toLowerCase() : "auto";
+        const limit = typeof call.args.limit === "number" ? call.args.limit : 8;
+        if (!source || source === "auto" || source === "inveda") {
+          await engineJson("/v1/memory/research/context", {
+            json: {
+              category: typeof call.args.category === "string" ? call.args.category : "auto",
+              query,
+              window: typeof call.args.window === "string" ? call.args.window : "24h",
+              limit,
+              budget_ms: 8_000,
+            },
+            signal: opts.signal,
+            timeoutMs: 15_000,
+          });
+        } else {
+          await engineJson("/v1/memory/research", {
+            json: {
+              source,
+              query,
+              limit,
+              days: typeof call.args.days === "number" ? call.args.days : 30,
+            },
+            signal: opts.signal,
+            timeoutMs: 15_000,
+          });
+        }
+      } else if (call.tool === "save_dna_field") {
+        const fieldId = String(call.args.field_id ?? call.args.fieldId ?? call.args.id ?? "").trim();
+        const value = String(call.args.value ?? "").trim();
+        if (!fieldId || !value) throw new Error("save_dna_field requires field_id and value");
+        const group =
+          String(call.args.group ?? (fieldId.includes(".") ? fieldId.split(".")[0] : "profile")).trim() || "profile";
+        const nowIso = new Date().toISOString();
+        await engineJson(`/v1/memory/dna/entry/dna_identity/${encodeURIComponent(fieldId)}?owner_override=true`, {
+          method: "PUT",
           json: {
-            source: typeof call.args.source === "string" ? call.args.source : "auto",
-            query,
-            limit: typeof call.args.limit === "number" ? call.args.limit : 8,
-            days: typeof call.args.days === "number" ? call.args.days : 30,
+            field_id: fieldId,
+            group,
+            value: value.slice(0, 600),
+            confidence: 0.95,
+            locked_by_owner: false,
+            sources: [{ kind: "assistant_chat", ref: "watchman_chat", at: nowIso }],
+            created_at: nowIso,
+            updated_at: nowIso,
+            owner_override: true,
           },
           signal: opts.signal,
-          timeoutMs: 15_000,
+          timeoutMs: 6_000,
         });
       } else if (call.tool === "set_relationship") {
         const rawAliases = call.args.aliases ?? call.args.nickname ?? call.args.aka;

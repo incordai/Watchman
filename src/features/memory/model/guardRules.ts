@@ -56,6 +56,57 @@ export const setAllGuardChecks = (always: boolean) => setEnforcement({ all: alwa
 export const armGuardOnce = () => setEnforcement({ once: true });
 export const setAutopilot = (on: boolean) => setEnforcement({ autopilot: on });
 
+export interface ApprovedEditEntry {
+  id: string;
+  path: string;
+  symbol?: string | null;
+  gate: string;
+  note: string;
+  approved_by: string;
+  created_ms: number;
+}
+
+export async function fetchApprovedEdits(cwd: string): Promise<ApprovedEditEntry[]> {
+  if (!cwd.trim()) return [];
+  const body = record(await engineJson(ENGINE_API.guard.approvals(cwd)));
+  return list(body.entries).flatMap((raw) => {
+    const r = record(raw);
+    return typeof r.id === "string" && typeof r.path === "string"
+      ? [
+          {
+            id: r.id,
+            path: r.path,
+            symbol: typeof r.symbol === "string" ? r.symbol : null,
+            gate: typeof r.gate === "string" ? r.gate : "*",
+            note: typeof r.note === "string" ? r.note : "",
+            approved_by: typeof r.approved_by === "string" ? r.approved_by : "owner",
+            created_ms: typeof r.created_ms === "number" ? r.created_ms : 0,
+          },
+        ]
+      : [];
+  });
+}
+
+export async function addApprovedEdit(params: {
+  cwd: string;
+  path: string;
+  symbol?: string;
+  gate?: string;
+  note?: string;
+}): Promise<unknown> {
+  return engineJson(ENGINE_API.guard.approvals(), {
+    method: "POST",
+    json: params,
+  });
+}
+
+export async function revokeApprovedEdit(cwd: string, id: string): Promise<unknown> {
+  return engineJson(ENGINE_API.guard.approvals(), {
+    method: "DELETE",
+    json: { cwd, id },
+  });
+}
+
 /* ── Rules: the working rules delivered to every agent ───────────────────── */
 
 export interface RuleItem {

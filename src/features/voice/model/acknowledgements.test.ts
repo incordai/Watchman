@@ -24,6 +24,7 @@ vi.mock("../../profile/model/userProfile", () => ({
 
 const {
   acknowledgementLines,
+  chatAcknowledgement,
   firstName,
   nextAcknowledgement,
   preparedAcknowledgement,
@@ -56,6 +57,19 @@ describe("what hands-free says as a message is sent", () => {
     const said = [1, 2, 3, 4].map(() => nextAcknowledgement("answer", ""));
     expect(new Set(said.slice(0, 3)).size).toBe(3);
     expect(said[3]).toBe(said[0]);
+  });
+
+  it("uses conversational processing acknowledgements on follow-up replies to assistant questions", () => {
+    const history = [
+      { role: "user", text: "Help me grow my startup" },
+      { role: "assistant", text: "Here is a plan. Quick question — what is your main focus this month?" },
+    ];
+    expect(chatAcknowledgement({ withResearch: false, history, userText: "Getting our first 100 paying users" })).toBe("followup");
+    expect(nextAcknowledgement("followup", "Ravi")).toBe("Got it Ravi, let me process that.");
+    expect(nextAcknowledgement("followup", "")).toBe("Thanks, let me take that in.");
+    // Fresh lookup questions still use "answer", and research mode uses "research".
+    expect(chatAcknowledgement({ withResearch: false, history: [], userText: "What is Bitcoin's price?" })).toBe("answer");
+    expect(chatAcknowledgement({ withResearch: true, history, userText: "Let's check" })).toBe("research");
   });
 
   it("fits what a coding session was asked", () => {

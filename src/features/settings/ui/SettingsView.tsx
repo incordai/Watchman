@@ -228,7 +228,7 @@ export function SettingsView(props: Props) {
   const [headerSlot, setHeaderSlot] = useState<HTMLDivElement | null>(null);
   const fullBleedPage =
     section === "skills" ? <SkillsPage key={cwd} cwd={cwd} /> :
-    section === "guards" ? <GuardsPage /> :
+    section === "guards" ? <GuardsPage cwd={cwd} /> :
     section === "rules" ? <RulesPage /> : null;
 
   return (

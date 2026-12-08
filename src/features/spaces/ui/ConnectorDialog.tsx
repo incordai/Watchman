@@ -8,6 +8,7 @@ import {
   ArrowLeft,
   Check,
   Database,
+  Discord,
   Facebook,
   Github,
   Instagram,
@@ -41,6 +42,7 @@ import {
   type ConnectorKind,
   type DatabaseDraft,
   type DbType,
+  type DiscordDraft,
   type EmailDraft,
   type EmailProvider,
   type GithubDraft,
@@ -65,6 +67,7 @@ export const CONNECTOR_ICONS: Record<ConnectorKind, typeof Mail> = {
   email: Mail,
   agent_mail: Mail,
   github: Github,
+  discord: Discord,
   x: XLogo,
   linkedin: Linkedin,
   youtube: Youtube,
@@ -125,6 +128,9 @@ function ConnectorDraftFields({
   }
   if (draft.kind === "github") {
     return <GithubForm value={draft.value} onChange={(value) => setDraft({ kind: "github", value })} />;
+  }
+  if (draft.kind === "discord") {
+    return <DiscordForm value={draft.value} onChange={(value) => setDraft({ kind: "discord", value })} />;
   }
   return (
     <SessionForm
@@ -602,6 +608,115 @@ function GithubForm({ value, onChange }: { value: GithubDraft; onChange: (value:
       <p className="text-[11.5px] leading-relaxed text-content/50">
         GitHub › Settings › Developer settings › Fine-grained tokens. Read-only access to issues, pull requests and
         contents is enough.
+      </p>
+    </div>
+  );
+}
+
+function DiscordForm({ value, onChange }: { value: DiscordDraft; onChange: (value: DiscordDraft) => void }) {
+  return (
+    <div className="space-y-3">
+      <Field label="Bot token">
+        <SecretInput
+          alwaysMask={true}
+          revealLabel="Discord bot token"
+          value={value.token}
+          onChange={(e) => onChange({ ...value, token: e.target.value })}
+          placeholder="Discord Developer Portal › Bot › Token"
+          autoComplete="new-password"
+          className={INPUT}
+        />
+      </Field>
+      <div className="grid grid-cols-2 gap-2.5">
+        <Field label="Server (Guild) ID">
+          <input
+            value={value.guildId}
+            onChange={(e) => onChange({ ...value, guildId: e.target.value })}
+            placeholder="e.g. 946447046339068004"
+            className={INPUT}
+          />
+        </Field>
+        <Field label="Server name" hint="(optional)">
+          <input
+            value={value.serverName}
+            onChange={(e) => onChange({ ...value, serverName: e.target.value })}
+            placeholder="e.g. Incord AI"
+            className={INPUT}
+          />
+        </Field>
+      </div>
+      <Field label="Channels to watch" hint="(optional, names or IDs, comma separated)">
+        <input
+          value={value.watchChannels}
+          onChange={(e) => onChange({ ...value, watchChannels: e.target.value })}
+          placeholder="Blank = all public chat channels (ignores staff & read-only)"
+          className={INPUT}
+        />
+      </Field>
+      <div className="grid grid-cols-2 gap-2.5">
+        <Field label="Releases channel ID" hint="(optional)">
+          <input
+            value={value.releasesChannelId}
+            onChange={(e) => onChange({ ...value, releasesChannelId: e.target.value })}
+            placeholder="Auto-post GitHub releases"
+            className={INPUT}
+          />
+        </Field>
+        <Field label="Welcome channel ID" hint="(optional)">
+          <input
+            value={value.welcomeChannelId}
+            onChange={(e) => onChange({ ...value, welcomeChannelId: e.target.value })}
+            placeholder="Greet new members"
+            className={INPUT}
+          />
+        </Field>
+      </div>
+      <Field label="GitHub repos to announce" hint="(optional, owner/name, comma separated)">
+        <input
+          value={value.githubRepos}
+          onChange={(e) => onChange({ ...value, githubRepos: e.target.value })}
+          placeholder="e.g. incordai/Watchman, incordai/Incode, incordai/Insi"
+          className={INPUT}
+        />
+      </Field>
+      <Field label="Website Voice Guide index.json" hint="(optional — pre-recorded help audio)">
+        <input
+          value={value.voiceGuideUrl}
+          onChange={(e) => onChange({ ...value, voiceGuideUrl: e.target.value })}
+          placeholder="e.g. https://incord.ai/voice-guide/index.json"
+          className={INPUT}
+        />
+      </Field>
+      <div className="grid grid-cols-2 gap-2.5">
+        <Field label="Version stat channel ID" hint="(optional)">
+          <input
+            value={value.versionStatChannelId}
+            onChange={(e) => onChange({ ...value, versionStatChannelId: e.target.value })}
+            placeholder="Auto-updates version stat"
+            className={INPUT}
+          />
+        </Field>
+        <Field label="Local TTS voice" hint="(Kokoro voice ID)">
+          <input
+            value={value.ttsVoice}
+            onChange={(e) => onChange({ ...value, ttsVoice: e.target.value })}
+            placeholder="af_heart"
+            className={INPUT}
+          />
+        </Field>
+      </div>
+      <label className="flex cursor-pointer items-center gap-2 text-[12px] text-content/80">
+        <input
+          type="checkbox"
+          checked={value.voiceReplies}
+          onChange={(e) => onChange({ ...value, voiceReplies: e.target.checked })}
+          className="rounded border-content/25"
+        />
+        <span>Create &amp; send native Discord voice notes using website help audio + Watchman local TTS</span>
+      </label>
+      <p className="text-[11.5px] leading-relaxed text-content/50">
+        Discord Developer Portal › Bot › enable Message Content Intent (and Server Members Intent for welcomes). Kept in
+        your OS credential store on this machine, never shown again.
       </p>
     </div>
   );

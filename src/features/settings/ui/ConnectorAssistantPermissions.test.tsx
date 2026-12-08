@@ -25,6 +25,7 @@ const EXPECTED_CONNECTORS = [
   { id: "github", label: "GitHub" },
   { id: "linkedin", label: "LinkedIn" },
   { id: "telegram", label: "Telegram" },
+  { id: "discord", label: "Discord" },
   { id: "calendar", label: "Calendar" },
 ] as const;
 
@@ -47,6 +48,7 @@ const SAMPLE_PAYLOAD = {
       per_contact_reply: [],
     },
     { connector: "telegram", watch: false, draft: false, reply: false, undo_window_secs: 30, reply_locked_reason: null, per_contact_reply: [] },
+    { connector: "discord", watch: true, draft: true, reply: false, undo_window_secs: 30, reply_locked_reason: null, per_contact_reply: [] },
     { connector: "calendar", watch: true, draft: true, reply: false, undo_window_secs: 30, reply_locked_reason: null, per_contact_reply: [] },
   ],
   earned_autonomy: [

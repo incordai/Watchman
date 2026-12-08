@@ -39,6 +39,7 @@ import {
 import { explainBlock } from "../../explain/model/explainTool";
 import { clearError, reasonText, reportError, reportInfo } from "../../notifications/model/errorNotices";
 import { acknowledgeSend, readReplyAloud } from "../../voice/model/readAloud";
+import { chatAcknowledgement } from "../../voice/model/acknowledgements";
 import { beginChatSpeech, finishChatSpeech, observeChatText } from "../../voice/model/turnSpeech";
 import { applyPromptTransform } from "./chatPageSlots";
 
@@ -467,7 +468,7 @@ export function startChatTurn(params: {
   params.setBusy(true);
   params.setLive({ id: reply.id, text: "" });
   beginChatSpeech();
-  acknowledgeSend(withResearch ? "research" : "answer");
+  acknowledgeSend(chatAcknowledgement({ withResearch, history: chat.messages, userText: text }));
 
   void runChatTurnAsync({
     chatId: chat.id,

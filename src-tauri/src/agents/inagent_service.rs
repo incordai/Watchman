@@ -131,6 +131,7 @@ fn inject_watchman_connector_env(
     let mut github_set = false;
     let mut email_set = false;
     let mut x_set = false;
+    let mut discord_set = false;
     for rec in records {
         match (rec.kind.as_str(), rec.auth.as_str()) {
             ("github", "token") if !github_set => {
@@ -190,6 +191,67 @@ fn inject_watchman_connector_env(
                     if !tok.trim().is_empty() {
                         cmd.env("X_BEARER_TOKEN", tok.trim());
                         x_set = true;
+                    }
+                }
+            }
+            ("discord", "token") if !discord_set => {
+                if let Ok(tok) = crate::connectors::secret(&rec.id, "DISCORD_BOT_TOKEN") {
+                    if !tok.trim().is_empty() {
+                        cmd.env("DISCORD_BOT_TOKEN", tok.trim());
+                        let cfg_str = |key: &str| -> Option<String> {
+                            rec.config
+                                .get(key)
+                                .and_then(|v| v.as_str())
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(String::from)
+                        };
+                        let cfg_csv = |key: &str| -> Option<String> {
+                            match rec.config.get(key) {
+                                Some(serde_json::Value::Array(arr)) => {
+                                    let joined: Vec<&str> = arr
+                                        .iter()
+                                        .filter_map(|v| v.as_str())
+                                        .map(str::trim)
+                                        .filter(|s| !s.is_empty())
+                                        .collect();
+                                    (!joined.is_empty()).then(|| joined.join(","))
+                                }
+                                Some(serde_json::Value::String(s)) => {
+                                    let t = s.trim();
+                                    (!t.is_empty()).then(|| t.to_string())
+                                }
+                                _ => None,
+                            }
+                        };
+                        if let Some(v) = cfg_str("guild_id") {
+                            cmd.env("DISCORD_GUILD_ID", v);
+                        }
+                        if let Some(v) = cfg_csv("watch_channels") {
+                            cmd.env("DISCORD_WATCH_CHANNELS", v);
+                        }
+                        if let Some(v) = cfg_str("welcome_channel_id") {
+                            cmd.env("DISCORD_WELCOME_CHANNEL_ID", v);
+                        }
+                        if let Some(v) = cfg_str("releases_channel_id") {
+                            cmd.env("DISCORD_RELEASES_CHANNEL_ID", v);
+                        }
+                        if let Some(v) = cfg_str("version_stat_channel_id") {
+                            cmd.env("DISCORD_VERSION_STAT_CHANNEL_ID", v);
+                        }
+                        if let Some(v) = cfg_csv("github_repos") {
+                            cmd.env("DISCORD_GITHUB_REPOS", v);
+                        }
+                        if let Some(v) = cfg_str("voice_guide_url") {
+                            cmd.env("DISCORD_VOICE_GUIDE_URL", v);
+                        }
+                        if let Some(b) = rec.config.get("voice_replies").and_then(|v| v.as_bool()) {
+                            cmd.env("DISCORD_VOICE_REPLIES", if b { "true" } else { "false" });
+                        }
+                        if let Some(v) = cfg_str("tts_voice") {
+                            cmd.env("DISCORD_TTS_VOICE", v);
+                        }
+                        discord_set = true;
                     }
                 }
             }

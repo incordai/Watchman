@@ -6,7 +6,7 @@
 import type { Candidate } from "./fusion";
 import type { TopicPlan } from "./topic";
 import type { ResearchItem } from "./types";
-import { ageDays } from "./window";
+import { ageDays, ageHours } from "./window";
 
 /*
  * Ranking the fused candidates (fusion.ts) for pipeline.ts, with no model:
@@ -111,7 +111,8 @@ export function relevance(item: ResearchItem, terms: readonly string[]): number 
 /** 0–100: newest highest, falling to 10 at the window's edge; undated items get UNDATED_RECENCY. */
 export function recency(date: string | null, now: number, days: number): number {
   if (!date || !Number.isFinite(Date.parse(date))) return UNDATED_RECENCY;
-  const fresh = 100 * Math.max(0, 1 - ageDays(date, now) / days);
+  const ratio = days <= 1 ? ageHours(date, now) / Math.max(1, days * 24) : ageDays(date, now) / days;
+  const fresh = 100 * Math.max(0, 1 - ratio);
   return 0.8 * fresh + 10;
 }
 

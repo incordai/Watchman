@@ -94,9 +94,21 @@ pub async fn orch_run_action(run_id: String, body: Value) -> Result<Value, Strin
     }
     let token = saved_token(&id)?;
     let origin = crate::runtime::engine::default_origin();
-    tauri::async_runtime::spawn_blocking(move || post_action(&origin, &id, &token, &body))
+    let action_name = body
+        .get("action")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown")
+        .to_string();
+    let t0 = std::time::Instant::now();
+    let res = tauri::async_runtime::spawn_blocking(move || post_action(&origin, &id, &token, &body))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    let elapsed_us = t0.elapsed().as_micros() as u64;
+    let ok = res
+        .as_ref()
+        .is_ok_and(|v| v.get("ok").and_then(Value::as_bool).unwrap_or(true));
+    crate::inmetric_service::record_orch_action(&action_name, elapsed_us, ok);
+    res
 }
 
 fn post_action(origin: &str, id: &str, token: &str, body: &Value) -> Result<Value, String> {

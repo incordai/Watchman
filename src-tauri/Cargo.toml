@@ -32,6 +32,7 @@ ring = "0.17"
 uuid = { version = "1", features = ["v4"] }
 base64 = "0.22"
 tauri-plugin-dialog = "2"
+inmetric = { path = "../inmetric" }
 rusqlite = { version = "0.40.2", features = ["bundled", "hooks"], default-features = false }
 ureq = { version = "2.12.1", default-features = false, features = ["tls", "gzip"] }
 # The TLS roots for an agent mail server's SMTP and IMAP (agent_email/wire.rs, over ureq::rustls): the same Mozilla roots

@@ -9,7 +9,7 @@ import { clusters, fuse, type Candidate, type Identity } from "./fusion";
 import { enrichmentOrder, KEEPER_SLOTS, markKeepers, scoreCandidates, selectRanked, type Scored } from "./scoring";
 import { defaultAdapters } from "./sources";
 import type { Depth, TopicPlan } from "./topic";
-import { SOURCE_IDS, type ResearchItem, type SourceAdapter, type SourceContext, type SourceId, type SourceOutcome } from "./types";
+import { SOURCE_IDS, type NewsCategoryChoice, type ResearchItem, type SourceAdapter, type SourceContext, type SourceId, type SourceOutcome } from "./types";
 
 /*
  * Research's last-30-days stage, start to end: every enabled source's adapter
@@ -36,7 +36,8 @@ const SEARCH_SHARE = 0.7;
 export const SOLID_RELEVANCE = 0.2;
 
 export type CommunitySettings = {
-  sources: Record<SourceId, boolean>;
+  sources: Partial<Record<SourceId, boolean>>;
+  newsCategory?: NewsCategoryChoice;
   depth: Depth;
   windowDays: number;
 };
@@ -97,6 +98,7 @@ export async function researchCommunity(opts: CommunityOptions): Promise<Communi
   const ctx: SourceContext = {
     now: opts.now ?? Date.now(),
     sinceDays: settings.windowDays,
+    newsCategory: settings.newsCategory,
     depth: settings.depth,
     limit: ITEMS_PER_SOURCE[settings.depth],
     signal: opts.signal,

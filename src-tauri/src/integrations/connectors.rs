@@ -51,7 +51,7 @@ pub(crate) fn auth_allowed(kind: &str, auth: &str) -> bool {
         (kind, auth),
         ("database" | "email", "credentials")
             | ("agent_mail", "server" | "resend")
-            | ("github", "token")
+            | ("github" | "discord", "token")
             | ("reddit" | "x", "login-window" | "api")
             | (
                 "linkedin"
@@ -71,6 +71,7 @@ pub(crate) fn auth_allowed(kind: &str, auth: &str) -> bool {
 pub(crate) fn secret_fields(kind: &str, auth: &str) -> &'static [&'static str] {
     match (kind, auth) {
         ("github", "token") => &["GITHUB_TOKEN"],
+        ("discord", "token") => &["DISCORD_BOT_TOKEN"],
         ("reddit", "api") => &["REDDIT_CLIENT_ID", "REDDIT_CLIENT_SECRET"],
         ("x", "api") => &["X_BEARER_TOKEN"],
         ("email", "credentials") => &["EMAIL_APP_PASSWORD"],
@@ -604,6 +605,13 @@ pub async fn connector_test(app: AppHandle, id: String) -> Result<TestResult, St
                 .map_err(|e| e.to_string())?
                 .map_or_else(bad, ok)
         }
+        ("discord", "token") => {
+            let record = record.clone();
+            tauri::async_runtime::spawn_blocking(move || check_discord_bot(&record))
+                .await
+                .map_err(|e| e.to_string())?
+                .map_or_else(bad, ok)
+        }
         // A check would spend X API quota; the first search checks it.
         ("x", "api") => ok(format!(
             "{}'s bearer token is saved; the first search checks it.",
@@ -614,6 +622,65 @@ pub async fn connector_test(app: AppHandle, id: String) -> Result<TestResult, St
             .await
             .map_or_else(bad, ok),
         _ => ok(format!("{} is saved on this machine.", record.label)),
+    }
+}
+
+/// Verifies a saved Discord Bot token + optional Guild ID via Discord REST API (never leaks the token).
+fn check_discord_bot(record: &Record) -> Result<String, String> {
+    let tok = secret(&record.id, "DISCORD_BOT_TOKEN")?;
+    let tok = tok.trim();
+    if tok.is_empty() {
+        return Err("Discord bot token is empty.".into());
+    }
+    let auth = format!("Bot {tok}");
+    let me_resp = ureq::get("https://discord.com/api/v10/users/@me")
+        .set("Authorization", &auth)
+        .timeout(std::time::Duration::from_secs(8))
+        .call()
+        .map_err(|e| format!("Discord bot token check failed: {e}"))?;
+    let me_body = me_resp
+        .into_string()
+        .map_err(|e| format!("Could not read Discord bot profile: {e}"))?;
+    let me: Value = serde_json::from_str(&me_body)
+        .map_err(|e| format!("Could not parse Discord bot profile: {e}"))?;
+    let bot_name = me
+        .get("username")
+        .and_then(Value::as_str)
+        .unwrap_or("Bot");
+    let guild_id = record
+        .config
+        .get("guild_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(gid) = guild_id {
+        let g_url = format!("https://discord.com/api/v10/guilds/{gid}?with_counts=true");
+        let g_resp = ureq::get(&g_url)
+            .set("Authorization", &auth)
+            .timeout(std::time::Duration::from_secs(8))
+            .call()
+            .map_err(|_| {
+                format!(
+                    "Bot @{bot_name} authenticated, but could not access server {gid} — make sure the bot is invited to that server."
+                )
+            })?;
+        let g_body = g_resp
+            .into_string()
+            .map_err(|e| format!("Could not read Discord server info: {e}"))?;
+        let guild: Value = serde_json::from_str(&g_body)
+            .map_err(|e| format!("Could not parse Discord server info: {e}"))?;
+        let gname = guild.get("name").and_then(Value::as_str).unwrap_or(gid);
+        let members = guild
+            .get("approximate_member_count")
+            .and_then(Value::as_u64)
+            .map(|n| format!(" ({n} members)"))
+            .unwrap_or_default();
+        Ok(format!(
+            "{} (@{bot_name}) connected to {gname}{members}.",
+            record.label
+        ))
+    } else {
+        Ok(format!("{} (@{bot_name}) authenticated.", record.label))
     }
 }
 

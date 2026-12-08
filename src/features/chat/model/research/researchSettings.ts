@@ -4,9 +4,9 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import type { Depth } from "./topic";
-import { SOURCE_IDS, type SourceId } from "./types";
+import { NEWS_CATEGORY_CHOICES, SOURCE_IDS, type NewsCategoryChoice, type SourceId } from "./types";
 import { isWebSearchChoice, WEB_PROVIDER_IDS, type WebProviderId, type WebSearchChoice } from "./webProviders";
-import { DEFAULT_WINDOW_DAYS, windowDays } from "./window";
+import { DEFAULT_WINDOW_DAYS, windowDays, windowHours } from "./window";
 
 /*
  * Settings › Research (settings/ui/ResearchSettings.tsx): which model plans
@@ -34,7 +34,10 @@ export type ResearchSettings = {
    */
   efforts: Record<string, string>;
   sources: Record<SourceId, boolean>;
+  /** Strict news category filter (`auto` infers the single best vertical without cross-mixing). */
+  newsCategory: NewsCategoryChoice;
   depth: Depth;
+  /** How far back evidence may be, in days (`4/24` = 4h, `12/24` = 12h, `1` = 24h default, `7`, `14`, `30`, `90`). */
   windowDays: number;
   /** Who runs the web source's searches: this machine's web reader, or a paid API with the user's key (webProviders.ts). */
   webSearch: WebSearchChoice;
@@ -55,8 +58,23 @@ export type ConnectorSource = (typeof CONNECTOR_SOURCES)[number];
 export const DEFAULT_RESEARCH_SETTINGS: ResearchSettings = {
   models: {},
   efforts: {},
-  // X is read only through a connector, so it starts off.
-  sources: { web: true, reddit: true, hackernews: true, youtube: true, polymarket: true, github: true, x: false },
+  // X is read only through a connector, so it starts off; live vertical sources (markets/crypto/edgar/docs)
+  // are opt-in per-source toggles alongside always-on isolated News (24h default).
+  sources: {
+    web: true,
+    news: true,
+    markets: false,
+    crypto: false,
+    edgar: false,
+    docs: false,
+    reddit: true,
+    hackernews: true,
+    youtube: true,
+    polymarket: true,
+    github: true,
+    x: false,
+  },
+  newsCategory: "auto",
   depth: "default",
   windowDays: DEFAULT_WINDOW_DAYS,
   webSearch: "builtin",
@@ -86,12 +104,20 @@ export function parseResearchSettings(raw: unknown): ResearchSettings {
     value.allowPaid && typeof value.allowPaid === "object" ? (value.allowPaid as Record<string, unknown>) : {};
   const storedConnectors =
     value.connectors && typeof value.connectors === "object" ? (value.connectors as Record<string, unknown>) : {};
+  const parsedWindowDays =
+    typeof value.windowHours === "number" ? windowHours(value.windowHours) / 24 : windowDays(value.windowDays);
+  const parsedNewsCategory =
+    typeof value.newsCategory === "string" &&
+    (NEWS_CATEGORY_CHOICES as readonly string[]).includes(value.newsCategory)
+      ? (value.newsCategory as NewsCategoryChoice)
+      : DEFAULT_RESEARCH_SETTINGS.newsCategory;
   return {
     models,
     efforts,
     sources,
+    newsCategory: parsedNewsCategory,
     depth: DEPTHS.includes(value.depth as Depth) ? (value.depth as Depth) : DEFAULT_RESEARCH_SETTINGS.depth,
-    windowDays: windowDays(value.windowDays),
+    windowDays: parsedWindowDays,
     webSearch: isWebSearchChoice(value.webSearch) ? value.webSearch : DEFAULT_RESEARCH_SETTINGS.webSearch,
     allowPaid: Object.fromEntries(
       WEB_PROVIDER_IDS.filter((id) => storedAllowPaid[id] === true).map((id) => [id, true]),

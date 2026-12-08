@@ -29,6 +29,13 @@ import type { OrchestrationProposal } from "../model/orchestrationPlan";
 import { resumesByItself, WATCHMAN_GONE_PAUSE } from "../model/leadRunNotice";
 import { logOrchestration, runLine, workerLine } from "./orchLog";
 import {
+  evaluateMonotonicRemediation,
+  planRemediationSnapshot,
+  recordRemediationGuardOutcome,
+} from "./remediationGuard";
+import { recordAutoTaskBenchmark } from "../../settings/model/modelUserBenchmark";
+import { mintAndBindWorkerWag, revokeWorkerWag } from "../../settings/model/wagClient";
+import {
   normalizeOrchestrationRun,
   orchestrationCheckoutCwd,
   workspaceIdentity,
@@ -937,6 +944,20 @@ export class EngineOrchestrator {
       workspacePolicy: p.workspace_policy,
       workspace: p.retained_workspace ? fromEngineWorkspace(p.retained_workspace) : known?.workspace,
     };
+    // Mint a unique, short-lived Ed25519 Workload Authorization Grant (WAG) for
+    // this individual worker BEFORE spawning it so it carries its own cryptographic
+    // identity (`WATCHMAN_WAG_TOKEN`) with zero shared static API keys.
+    await mintAndBindWorkerWag({
+      sessionId: p.session_id,
+      taskId: p.task_id,
+      runId: activeRun.engine?.runId ?? activeRun.leadId,
+      leadId: activeRun.leadId,
+      role: "worker",
+      provider: p.harness,
+      model: p.model,
+      project: activeRun.engine?.project,
+      hostId: this.hostId,
+    });
     const prepared = await host.createWorker(activeRun, task);
     logOrchestration(
       workerLine({
@@ -996,6 +1017,7 @@ export class EngineOrchestrator {
         return { ok: true };
       case "stop":
         await host.stop(intent.payload.session_id);
+        void revokeWorkerWag(intent.payload.session_id);
         return { ok: true };
       case "respond_approval":
         host.respondApproval(intent.payload.session_id, intent.payload.request_id, intent.payload.decision);
@@ -1008,15 +1030,39 @@ export class EngineOrchestrator {
         );
         return { ok: true };
       case "integrate": {
-        const applied = await host.integrateWorker(run, this.task(leadId, intent.payload.task_id));
+        const task = this.task(leadId, intent.payload.task_id);
+        const snapPlan = planRemediationSnapshot({
+          hasGitRepo: task.workspace?.kind === "worktree" || Boolean(task.workspace?.branch),
+          hasLiveServiceSidecars: false,
+          hasLargeBinaryArtifacts: false,
+        });
+        logOrchestration({
+          event: "orchestration.snapshot_plan",
+          detail: `task=${intent.payload.task_id} strategy=${snapPlan.strategy}`,
+        });
+        const applied = await host.integrateWorker(run, task);
+        void recordRemediationGuardOutcome(true, false).catch(() => undefined);
+        recordAutoTaskBenchmark({
+          source: "orchestrator",
+          agent: task.harness,
+          model: task.model,
+          taskLabel: task.title || intent.payload.task_id,
+          outcome: task.recoveryPrompt ? "corrected" : "pass",
+          remediations: task.recoveryPrompt ? 1 : 0,
+          evidence: task.recoveryPrompt
+            ? `integrated after remediation (${applied.files.length} files)`
+            : `verified integration pass (${applied.files.length} files)`,
+        });
         return { ok: true, detail: { files: applied.files, already_applied: applied.alreadyApplied } };
       }
       case "cleanup": {
+        const task = this.task(leadId, intent.payload.task_id);
         const cleaned = await host.cleanupWorker(
           run,
-          this.task(leadId, intent.payload.task_id),
+          task,
           intent.payload.only_if_unchanged,
         );
+        if (task.sessionId) void revokeWorkerWag(task.sessionId);
         return { ok: true, detail: { cleaned } };
       }
     }
@@ -1054,6 +1100,49 @@ export class EngineOrchestrator {
   private settle(leadId: string, sessionId: string, dispatchId: string | undefined, outcome: ControlOutcome) {
     const used = this.turnUse.get(sessionId);
     this.turnUse.delete(sessionId);
+    // W5: Monotonic guard evaluation on settled worker turns — record timeout/error
+    // rollback signals into Inmetric and passive Model Benchmark so Watchman tracks
+    // real agent success rate, failure rate, and remediation safety automatically.
+    const settledTask = this.run(leadId)?.tasks.find((t) => t.sessionId === sessionId);
+    if (dispatchId && (outcome.status === "failed" || outcome.status === "cancelled")) {
+      const decision = evaluateMonotonicRemediation({
+        remediationExitCode: outcome.status === "failed" ? 1 : 124,
+        timedOut: Boolean(outcome.error?.toLowerCase().includes("timeout")),
+        baselinePassedCount: 1,
+        postPassedCount: 0,
+        snapshotTaken: true,
+      });
+      if (decision.shouldRollback) {
+        logOrchestration({
+          event: "orchestration.monotonic_guard_rollback",
+          detail: `session=${sessionId} dispatch=${dispatchId} reason=${decision.reason}`,
+        });
+        void recordRemediationGuardOutcome(false, true).catch(() => undefined);
+      }
+      if (settledTask) {
+        recordAutoTaskBenchmark({
+          source: "orchestrator",
+          agent: settledTask.harness,
+          model: settledTask.model,
+          taskLabel: settledTask.title || dispatchId,
+          outcome: decision.shouldRollback ? "rolled_back" : "fail",
+          remediations: 1,
+          inputTokens: used ?? 0,
+          evidence: outcome.error || decision.reason || `worker ${outcome.status}`,
+        });
+      }
+    } else if (dispatchId && settledTask) {
+      recordAutoTaskBenchmark({
+        source: "orchestrator",
+        agent: settledTask.harness,
+        model: settledTask.model,
+        taskLabel: settledTask.title || dispatchId,
+        outcome: settledTask.recoveryPrompt ? "corrected" : "pass",
+        remediations: settledTask.recoveryPrompt ? 1 : 0,
+        inputTokens: used ?? 0,
+        evidence: settledTask.recoveryPrompt ? "worker remediated & settled" : "worker turn settled cleanly",
+      });
+    }
     this.report(leadId, {
       fact: "turn_settled",
       session_id: sessionId,

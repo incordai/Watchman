@@ -6,11 +6,15 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Eye, X } from "../../../shared/ui/icons";
 import {
+  addApprovedEdit,
   armGuardOnce,
+  fetchApprovedEdits,
   fetchGuardState,
+  revokeApprovedEdit,
   setAllGuardChecks,
   setAutopilot,
   setGuardCheck,
+  type ApprovedEditEntry,
   type GuardCheck,
   type GuardState,
 } from "../model/guardRules";
@@ -88,10 +92,59 @@ function useGuardsState() {
  * Hard blocks — a recursive delete of a critical path, secret files,
  * `curl | bash` — are never listed and never bypassable.
  */
-export function GuardsPage({ header }: { header?: ReactNode }) {
+export function GuardsPage({ header, cwd = "" }: { header?: ReactNode; cwd?: string }) {
   const { state, failed, busy, message, load, run } = useGuardsState();
   const [query, setQuery] = useState("");
   const [viewKey, setViewKey] = useState<string | null>(null);
+  const [approvals, setApprovals] = useState<ApprovedEditEntry[]>([]);
+  const [newPath, setNewPath] = useState("");
+  const [newSymbol, setNewSymbol] = useState("");
+  const [newGate, setNewGate] = useState("*");
+
+  const loadApprovals = useCallback(() => {
+    if (!cwd.trim()) {
+      setApprovals([]);
+      return;
+    }
+    void fetchApprovedEdits(cwd)
+      .then(setApprovals)
+      .catch(() => setApprovals([]));
+  }, [cwd]);
+
+  useEffect(() => {
+    loadApprovals();
+  }, [loadApprovals]);
+
+  const onAddApproval = () => {
+    const cleanPath = newPath.trim();
+    if (!cwd.trim() || !cleanPath) return;
+    void run(
+      async () => {
+        await addApprovedEdit({
+          cwd,
+          path: cleanPath,
+          symbol: newSymbol.trim() || undefined,
+          gate: newGate,
+          note: "Remembered from Settings > Guards",
+        });
+        setNewPath("");
+        setNewSymbol("");
+        await fetchApprovedEdits(cwd).then(setApprovals).catch(() => undefined);
+      },
+      `Remembered edit approval for ${cleanPath}.`,
+    );
+  };
+
+  const onRevokeApproval = (entry: ApprovedEditEntry) => {
+    if (!cwd.trim()) return;
+    void run(
+      async () => {
+        await revokeApprovedEdit(cwd, entry.id);
+        await fetchApprovedEdits(cwd).then(setApprovals).catch(() => undefined);
+      },
+      `Revoked remembered approval for ${entry.path}.`,
+    );
+  };
 
   const toggle = (check: GuardCheck, always: boolean) =>
     void run(() => setGuardCheck(check.key, always), `${check.title}: ${always ? "allow-always" : "strict"}.`);
@@ -150,6 +203,16 @@ export function GuardsPage({ header }: { header?: ReactNode }) {
           filtered={filtered}
           viewKey={viewKey}
           busy={busy}
+          cwd={cwd}
+          approvals={approvals}
+          newPath={newPath}
+          newSymbol={newSymbol}
+          newGate={newGate}
+          onNewPathChange={setNewPath}
+          onNewSymbolChange={setNewSymbol}
+          onNewGateChange={setNewGate}
+          onAddApproval={onAddApproval}
+          onRevokeApproval={onRevokeApproval}
           onView={setViewKey}
           onToggle={toggle}
           onAutopilot={(on) => void run(() => setAutopilot(on), `Autopilot ${on ? "on" : "off"}.`)}
@@ -260,11 +323,40 @@ function GuardsListBody(props: {
   filtered: GuardCheck[];
   viewKey: string | null;
   busy: boolean;
+  cwd: string;
+  approvals: ApprovedEditEntry[];
+  newPath: string;
+  newSymbol: string;
+  newGate: string;
+  onNewPathChange: (v: string) => void;
+  onNewSymbolChange: (v: string) => void;
+  onNewGateChange: (v: string) => void;
+  onAddApproval: () => void;
+  onRevokeApproval: (entry: ApprovedEditEntry) => void;
   onView: (key: string) => void;
   onToggle: (check: GuardCheck, always: boolean) => void;
   onAutopilot: (on: boolean) => void;
 }) {
-  const { state, checksTotal, filtered, viewKey, busy, onView, onToggle, onAutopilot } = props;
+  const {
+    state,
+    checksTotal,
+    filtered,
+    viewKey,
+    busy,
+    cwd,
+    approvals,
+    newPath,
+    newSymbol,
+    newGate,
+    onNewPathChange,
+    onNewSymbolChange,
+    onNewGateChange,
+    onAddApproval,
+    onRevokeApproval,
+    onView,
+    onToggle,
+    onAutopilot,
+  } = props;
   return (
     <>
       <div className={`mb-3 ${LIST_FRAME}`}>
@@ -330,6 +422,84 @@ function GuardsListBody(props: {
           ))
         )}
       </div>
+
+      {cwd.trim() ? (
+        <div className={`mt-4 ${LIST_FRAME}`}>
+          <div className={LIST_ROW}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[12px] font-medium text-content">
+                Remembered project file approvals ({approvals.length})
+              </span>
+              <span className="truncate font-mono text-[11px] text-content/45">{cwd}</span>
+            </div>
+            <p className="mt-0.5 text-[11.5px] text-content/55">
+              Once approved for a file or function here, non-security edit gates and redundant edit-rule reminders won&apos;t stop the agent on it again. Read-before-edit and secret-file blocks always remain enforced.
+            </p>
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={newPath}
+                onChange={(e) => onNewPathChange(e.target.value)}
+                placeholder="File or prefix (e.g. src/features/chat/*)"
+                className="h-7 min-w-[200px] flex-1 rounded-md border border-content/10 bg-transparent px-2 text-[12px] text-content outline-none focus:border-content/25"
+              />
+              <input
+                type="text"
+                value={newSymbol}
+                onChange={(e) => onNewSymbolChange(e.target.value)}
+                placeholder="Function / symbol (optional)"
+                className="h-7 w-44 rounded-md border border-content/10 bg-transparent px-2 text-[12px] text-content outline-none focus:border-content/25"
+              />
+              <select
+                value={newGate}
+                onChange={(e) => onNewGateChange(e.target.value)}
+                className="h-7 rounded-md border border-content/10 bg-surface px-2 text-[11.5px] text-content outline-none"
+              >
+                <option value="*">All non-security edit gates</option>
+                <option value="comment_gate">Comment gate</option>
+                <option value="style_gate">Style gate</option>
+                <option value="docs_gate">Docs gate</option>
+                <option value="project_layout">Layout gate</option>
+                <option value="commit_gate">Commit gate</option>
+              </select>
+              <button
+                type="button"
+                className={TOOLBAR_BUTTON}
+                disabled={busy || !newPath.trim()}
+                onClick={onAddApproval}
+              >
+                Remember
+              </button>
+            </div>
+          </div>
+          {approvals.length === 0 ? (
+            <p className="px-3 py-2.5 text-[11.5px] text-content/45">
+              No remembered file approvals in this project yet. Approving an edit card or adding a path above saves it here.
+            </p>
+          ) : (
+            approvals.map((entry) => (
+              <div key={entry.id} className={`${LIST_ROW} flex items-center justify-between gap-2`}>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-content">
+                    <span className="truncate font-mono">{entry.path}</span>
+                    {entry.symbol ? <Badge tone="accent">fn: {entry.symbol}</Badge> : null}
+                    <Badge>{entry.gate === "*" ? "all edit gates" : entry.gate}</Badge>
+                  </div>
+                  {entry.note ? <p className="mt-0.5 truncate text-[11px] text-content/45">{entry.note}</p> : null}
+                </div>
+                <button
+                  type="button"
+                  className={TOOLBAR_BUTTON}
+                  disabled={busy}
+                  onClick={() => onRevokeApproval(entry)}
+                >
+                  Revoke
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+      ) : null}
 
       <p className="pt-3 text-[12px] text-content/40">
         Hard blocks (recursive delete of a critical path, secret files, <span className="font-mono">curl | bash</span>) are

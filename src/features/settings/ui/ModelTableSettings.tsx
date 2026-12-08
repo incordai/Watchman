@@ -10,6 +10,7 @@ import { companiesOf, formatIndex, formatPrice, rowsOf } from "../model/modelCha
 import { INPUT, PRIMARY_BUTTON, SECONDARY_BUTTON } from "../../team/ui/parts";
 import { Group, InfoTooltip, Row, Segmented } from "./settingsControls";
 import { ChartHeader, IndexChart, PriceChart } from "./ModelCharts";
+import { ModelUserBenchmark } from "./ModelUserBenchmark";
 
 /*
  * Settings › Agents › Models (the owner, 2026-11-23, redrawn 2026-11-27: "show all those figures as graphs instead of text
@@ -248,6 +249,7 @@ export function ModelTableSettings() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [company, setCompany] = useState("all");
+  const [view, setView] = useState<"catalog" | "benchmark">("catalog");
   const load = () =>
     orchEngine
       .modelTable()
@@ -305,7 +307,21 @@ export function ModelTableSettings() {
             {busy ? "Reading…" : "Read now"}
           </button>
         </Row>
-        {companies.length > 1 ? (
+        <Row
+          label="View"
+          description="Switch between public prices/scores and a live benchmark running on your own tasks and local engines."
+        >
+          <Segmented
+            label="Models view"
+            value={view}
+            options={[
+              { value: "catalog", label: "Prices & scores" },
+              { value: "benchmark", label: "Your task benchmark" },
+            ]}
+            onChange={(next) => setView(next as "catalog" | "benchmark")}
+          />
+        </Row>
+        {view === "catalog" && companies.length > 1 ? (
           <Row label="Company" description="Shows one company's models in the charts and the table below.">
             <Segmented
               label="Company"
@@ -316,7 +332,9 @@ export function ModelTableSettings() {
           </Row>
         ) : null}
       </Group>
-      {table.rows.length ? (
+      {view === "benchmark" ? (
+        <ModelUserBenchmark rows={table.rows} />
+      ) : table.rows.length ? (
         <div className={`pt-6 transition-opacity ${busy ? "opacity-60" : ""}`} aria-busy={busy || undefined}>
           <Group title="Price per 1M tokens">
             <PriceChart rows={rows} />

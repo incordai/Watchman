@@ -29,6 +29,7 @@ export type AssistantConnectorId =
   | "github"
   | "linkedin"
   | "telegram"
+  | "discord"
   | "calendar";
 
 export type PermissionField = "watch" | "draft" | "reply";
@@ -87,6 +88,7 @@ const CONNECTOR_ORDER: readonly {
     replyLockReason: LINKEDIN_REPLY_LOCK_REASON,
   },
   { connector: "telegram", label: "Telegram", hint: "Direct chats & channels" },
+  { connector: "discord", label: "Discord", hint: "Servers, GitHub updates & voice notes" },
   { connector: "calendar", label: "Calendar", hint: "Apple & Google schedules" },
 ];
 

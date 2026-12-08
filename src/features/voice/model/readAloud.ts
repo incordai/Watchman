@@ -39,6 +39,63 @@ export { setVoiceModeOpen } from "./notificationSpeech";
 
 const SUMMARY_TIMEOUT_MS = 30_000;
 
+/** Last spoken reply text per voice scope so "come again" / "repeat that" replays with 0 tokens. */
+const lastSpokenByScope = new Map<string, string>();
+
+const REPEAT_REQUEST_RE =
+  /^(?:(?:hey|hi|ok|okay|um+|uh+|sorry|excuse me|please|pls|plz)[,\s]+)*(?:come again|repeat(?:\s+(?:that|it|this|again|please|pls|plz|one more time|the last (?:message|reply|one)))*|can\s+(?:you|u)\s+repea?t(?:\s+(?:that|it|again|please|pls|plz|one more time))*|could\s+(?:you|u)\s+repea?t(?:\s+(?:that|it|again|please|pls|plz))*|say\s+(?:that|it)?\s*again|tell\s+me\s+(?:that\s+)?again|read\s+(?:that|it|the last (?:message|reply|one))\s+again|replay(?:\s+(?:that|it|last))?|pardon(?:\s+me)?|what\s+did\s+(?:you|u)\s+say|(?:i\s+)?didn'?t\s+(?:catch|hear)\s+(?:that|you)|(?:i\s+)?did\s+not\s+(?:catch|hear)\s+(?:that|you)|(?:i\s+)?missed\s+that|phir\s*se\s+bolo|dobara\s+bolo|ek\s+baar\s+phir(?:\s+bolo)?|firse\s+bolo)(?:\s+(?:please|pls|plz))?[?.!\s]*$/i;
+
+/**
+ * True when the user is simply asking the assistant to repeat / re-read its
+ * previous message (e.g. "come again", "can you repeat that", "say that again").
+ * Strictly bounded so real questions containing the word "repeat" still go to AI.
+ */
+export function isRepeatLastRequest(raw: string): boolean {
+  const clean = raw.trim();
+  if (!clean || clean.length > 72) return false;
+  return REPEAT_REQUEST_RE.test(clean);
+}
+
+export function rememberSpokenReply(scope: VoiceScope, text: string, append = false): void {
+  const clean = text.trim();
+  if (!clean) return;
+  if (append) {
+    const prev = lastSpokenByScope.get(scope);
+    lastSpokenByScope.set(scope, prev ? `${prev} ${clean}`.slice(-4000) : clean);
+  } else {
+    lastSpokenByScope.set(scope, clean.slice(-4000));
+  }
+}
+
+export function hasLastSpokenReply(scope: VoiceScope = CHAT_VOICE_SCOPE): boolean {
+  return Boolean(lastSpokenByScope.get(scope)?.trim());
+}
+
+/**
+ * Re-reads the previous assistant reply aloud with ZERO LLM calls / ZERO tokens.
+ * Returns true if there was a previous message to replay, false otherwise.
+ */
+export async function repeatLastReplyAloud(
+  fallbackReply?: string,
+  scope: VoiceScope = CHAT_VOICE_SCOPE,
+): Promise<boolean> {
+  const cached = lastSpokenByScope.get(scope)?.trim() || "";
+  let words = cached;
+  if (!words && fallbackReply?.trim()) {
+    // Pure local speech cleanup — pass no summarizer so 0 LLM tokens are spent.
+    words = await spokenReply(fallbackReply, undefined);
+  }
+  if (!words) return false;
+  logSpeech("repeat", { scope, chars: words.length, zeroTokens: true, voiceMode: isVoiceModeOpen() });
+  await speechQueue.say(SPEECH_RANK.main, words, {
+    scope,
+    opening: true,
+    allowReadAloud: true,
+    leadIn: leadInFor,
+  });
+  return true;
+}
+
 /**
  * Why a finished reply may be said now, or null when it may not: voice mode
  * is open, or the owner turned "Read replies aloud" on. Asked before the
@@ -166,6 +223,9 @@ export function sayInOrder(
   opening: boolean,
   scope?: VoiceScope,
 ): Promise<void> {
+  if (rank === SPEECH_RANK.main && words.trim()) {
+    rememberSpokenReply(scope ?? CHAT_VOICE_SCOPE, words, !opening);
+  }
   return speechQueue.say(rank, words, {
     scope,
     opening,
@@ -268,6 +328,7 @@ export async function readReplyAloud(input: {
   // Tagged with its page scope so a reply arriving while the owner is on another
   // page pre-records in the background and plays as soon as they return.
   const scope: VoiceScope = input.sessionId ? sessionVoiceScope(input.sessionId) : CHAT_VOICE_SCOPE;
+  rememberSpokenReply(scope, words, false);
   await speechQueue.say(SPEECH_RANK.main, words, {
     scope,
     opening: true,

@@ -23,12 +23,14 @@
 
 <p align="center"><strong>Different agents. One memory. Your rules.</strong></p>
 <p align="center">
-  <a href="https://incord.ai">Website</a> · <a href="https://incord.ai/download">Download</a> · <a href="#quick-start">Quick start</a> · <a href="#how-watchman-works">Architecture</a> · <a href="#autonomous-personal-assistant">Personal Assistant</a> · <a href="#supported-agents">Supported agents</a> · <a href="#roadmap">Roadmap</a> · <a href="#license">License</a>
+  <a href="https://incord.ai">Website</a> · <a href="https://incord.ai/download">Download</a> · <a href="https://github.com/incordai/watchman-benchmarks">Benchmarks</a> · <a href="#quick-start">Quick start</a> · <a href="#how-watchman-works">Architecture</a> · <a href="#autonomous-personal-assistant">Personal Assistant</a> · <a href="#supported-agents">Supported agents</a> · <a href="#roadmap">Roadmap</a> · <a href="#license">License</a>
 </p>
 <p align="center">
   <img alt="Windows, macOS, Linux" src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-444444" />
   <img alt="Local-first" src="https://img.shields.io/badge/Architecture-Local--first-E78F72" />
   <img alt="Zero-MCP Local API" src="https://img.shields.io/badge/Zero--MCP-Direct%20Local%20HTTP%20API-2EA043" />
+  <a href="https://incord.ai/benchmarks/"><img alt="Watchman Benchmarks" src="https://img.shields.io/badge/Benchmarks-Watchman%20Suite-38BDF8" /></a>
+  <a href="https://huggingface.co/incordai"><img alt="Hugging Face" src="https://img.shields.io/badge/HuggingFace-incordai-FFD21E" /></a>
   <img alt="Apache 2.0" src="https://img.shields.io/badge/License-Apache--2.0-E78F72" />
   <img alt="Early preview" src="https://img.shields.io/badge/Status-Early%20preview-888888" />
 </p>
@@ -47,7 +49,7 @@ Watchman is a local-first engineering workspace and agent harness by Incord AI. 
 | Repeating dead-end approaches and old mistakes | **Topic-linked mistakes & lessons** stop agents before they repeat failed paths | **20,000–50,000+ tokens / avoided loop** |
 | Giant static persona & instruction prompts in chat | **Hybrid conversational & domain RAG** pulls only the top 3–5 matching cards (~400–800 tokens) out of **11,785** pre-embedded cards | **Thousands of tokens / turn** |
 
-Combined across multi-session engineering and personal workflows, Watchman typically eliminates **50–70% of exploratory and boilerplate prompt tokens** compared to stateless agents with MCP — cutting API bills, speeding up responses, and working identically across **every** coding CLI and direct model API without requiring MCP support.
+Combined across multi-session engineering and personal workflows, Watchman typically eliminates **50–70% of exploratory and boilerplate prompt tokens** compared to stateless agents with MCP — cutting API bills, speeding up responses, and working identically across **every** coding CLI and direct model API without requiring MCP support. See our reproducible **Successful Tasks per Dollar** benchmark suite (measuring **-97.73% tool schema overhead vs Eager MCP**, **-95.06% vs Deferred MCP**, and **100% Recall@1 / Recall@3 / Temporal Supersede** on live production `Inmem` HTTP retrieval, with transparent `measured_component` / `simulation` / `pending` status labels and Terminal-Bench [`tbench.ai/run`](https://www.tbench.ai/run), SWE-bench Live, and [Hugging Face](https://huggingface.co/incordai) adapters) at **[incord.ai/benchmarks](https://incord.ai/benchmarks/)**, **[incordai/watchman-benchmarks](https://github.com/incordai/watchman-benchmarks)**, and the [live interactive dashboard](https://incordai.github.io/watchman-benchmarks/).
 
 Start with an idea. Research it, design the architecture, assemble a team of agents, implement in parallel, review the changes, run tests and approve the result — from one workspace. Switch models without abandoning the knowledge your project has accumulated.
 

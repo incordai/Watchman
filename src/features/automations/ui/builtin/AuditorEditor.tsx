@@ -26,12 +26,14 @@ import type { HarnessId } from "../../../sessions/model/session";
 import { Switch } from "../../../memory/ui/Switch";
 import {
   AUDIT_CADENCES,
+  AUDIT_PAIRING_POLICIES,
   auditOnFor,
   auditPerFolder,
   fetchAudit,
   parseAudit,
   runInsiNow,
   saveAudit,
+  type AuditPairingPolicy,
   type AuditSettings,
   type AuditState,
 } from "../../../memory/model/backgroundAgents";
@@ -305,6 +307,27 @@ function AuditorTriggersAndReview({
           </Row>
           <Row label="Rounds" hint="Exchanges between the auditor and the checker on one finding before it comes to you.">
             <NumberField label="Rounds" value={settings.max_rounds} min={1} max={20} onChange={(max_rounds) => onPatch({ max_rounds })} />
+          </Row>
+          <Row
+            label="Pairing policy"
+            hint="Supports both same-vendor tiered (e.g. stronger auditor + faster coder) and cross-family auditing."
+          >
+            <Pill
+              label="Pairing policy"
+              value={settings.pairing_policy ?? "same_vendor_tiered"}
+              options={AUDIT_PAIRING_POLICIES}
+              onChange={(pairing_policy) => onPatch({ pairing_policy: pairing_policy as AuditPairingPolicy })}
+            />
+          </Row>
+          <Row
+            label="Cold unanchored audit"
+            hint="Auditor reads code fresh without the worker's chain-of-thought narrative to eliminate confirmation bias."
+          >
+            <Switch
+              label="Cold unanchored audit"
+              on={settings.cold_unanchored ?? true}
+              onChange={(cold_unanchored) => onPatch({ cold_unanchored })}
+            />
           </Row>
         </div>
         <p className="mt-2 px-1 text-[11px] text-content/35">

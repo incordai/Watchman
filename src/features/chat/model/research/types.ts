@@ -26,18 +26,76 @@ import type { Depth } from "./topic";
  */
 
 /** The keyless sources, in the order the Settings page lists them. */
-export const SOURCE_IDS = ["web", "reddit", "hackernews", "youtube", "polymarket", "github", "x"] as const;
+export const SOURCE_IDS = [
+  "web",
+  "news",
+  "markets",
+  "crypto",
+  "edgar",
+  "docs",
+  "reddit",
+  "hackernews",
+  "youtube",
+  "polymarket",
+  "github",
+  "x",
+] as const;
 export type SourceId = (typeof SOURCE_IDS)[number];
 
 /** How each source is named to the user and to the answering model. */
 export const SOURCE_NAMES: Record<SourceId, string> = {
   web: "Web",
+  news: "News",
+  markets: "Markets",
+  crypto: "Crypto",
+  edgar: "SEC Filings",
+  docs: "Official Docs",
   reddit: "Reddit",
   hackernews: "Hacker News",
   youtube: "YouTube",
   polymarket: "Polymarket",
   github: "GitHub",
   x: "X",
+};
+
+/** Strictly isolated news categories matching Inveda's RSS verticals (never cross-mixed). */
+export const NEWS_CATEGORY_CHOICES = [
+  "auto",
+  "news",
+  "finance",
+  "tech",
+  "crypto",
+  "geopolitics",
+  "central_bank",
+  "science",
+  "health",
+  "environment",
+  "politics",
+  "entertainment",
+  "sports",
+  "automotive",
+  "real_estate",
+  "all",
+] as const;
+export type NewsCategoryChoice = (typeof NEWS_CATEGORY_CHOICES)[number];
+
+export const NEWS_CATEGORY_LABELS: Record<NewsCategoryChoice, string> = {
+  auto: "Auto (isolated by topic)",
+  news: "World & General News",
+  finance: "Finance & Markets",
+  tech: "Tech & AI",
+  crypto: "Crypto & Web3",
+  geopolitics: "Geopolitics",
+  central_bank: "Central Banks & Macro",
+  science: "Science & Space",
+  health: "Health & Biotech",
+  environment: "Climate & Environment",
+  politics: "Politics & Policy",
+  entertainment: "Entertainment & Media",
+  sports: "Sports",
+  automotive: "Automotive & EVs",
+  real_estate: "Real Estate & Housing",
+  all: "All Categories",
 };
 
 /** The audience counts a source reports, in its own units; absent when it reports none. */
@@ -87,8 +145,10 @@ export type ResearchItem = {
 export type SourceContext = {
   /** The run's "now", in ms. */
   now: number;
-  /** How far back evidence may be (Settings › Research; window.ts WINDOW_CHOICES). */
+  /** How far back evidence may be (Settings › Research; window.ts WINDOW_CHOICES, fractional for 4h/12h). */
   sinceDays: number;
+  /** Optional strict news category (Settings › Research; never mixes verticals). */
+  newsCategory?: NewsCategoryChoice;
   depth: Depth;
   /** How many items to ask for. */
   limit: number;

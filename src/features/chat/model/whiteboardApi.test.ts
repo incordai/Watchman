@@ -7,6 +7,8 @@ import { describe, expect, it, vi } from "vitest";
 import { buildChatPrompt } from "./chatPrompt";
 import {
   extractWhiteboardCalls,
+  extractWhiteboardError,
+  normalizeWhiteboardArgs,
   runWhiteboardCalls,
   shouldAutoWhiteboard,
   whiteboardApiProtocolHint,
@@ -118,5 +120,83 @@ describe("extractWhiteboardCalls & runWhiteboardCalls (pure HTTP API)", () => {
     expect(explicitPrompt).toContain("<watchman_whiteboard_mode>");
     expect(explicitPrompt).toContain(whiteboardApiProtocolHint(true));
     expect(explicitPrompt).not.toContain("<watchman_whiteboard_auto>");
+  });
+
+  it("normalizes draw_chart aliases, sets fresh:true on first new drawing, and detects MCP isError payloads", async () => {
+    expect(shouldAutoWhiteboard("create bitcoin graph in whiteboard")).toBe(true);
+    expect(shouldAutoWhiteboard("create a bitcoin price chart")).toBe(true);
+
+    const normalized = normalizeWhiteboardArgs(
+      "draw_chart",
+      {
+        type: "line",
+        title: "Bitcoin 7d Price",
+        labels: ["Mon", "Tue", "Wed"],
+        datasets: [{ label: "BTC", data: ["$92,000", 95500, 97200], borderColor: "orange" }],
+        explanation: "BTC trended higher.",
+        say: "Bitcoin price trend over three days.",
+        unknownExtraField: true,
+      },
+      true,
+    );
+    expect(normalized).toEqual({
+      kind: "line",
+      fresh: true,
+      title: "Bitcoin 7d Price",
+      categories: ["Mon", "Tue", "Wed"],
+      series: [{ name: "BTC", values: [92000, 95500, 97200], color: "orange" }],
+      explain: "BTC trended higher.",
+      say: ["Bitcoin price trend over three days."],
+    });
+    expect("unknownExtraField" in normalized).toBe(false);
+    expect("labels" in normalized).toBe(false);
+    expect("datasets" in normalized).toBe(false);
+
+    expect(
+      extractWhiteboardError({
+        isError: true,
+        content: [{ type: "text", text: "Invalid arguments: kind is required" }],
+      }),
+    ).toContain("kind is required");
+    expect(
+      extractWhiteboardError('InvalidArguments field=kind "kind is required"\nnext: fix that argument and call again'),
+    ).toContain("InvalidArguments");
+    expect(
+      extractWhiteboardError("ok op=5 kind=chart n=30 box=124,104,745,522 prefix=c1"),
+    ).toBeNull();
+
+    const seen: { tool: string; args: Record<string, unknown> }[] = [];
+    const res = await runWhiteboardCalls(
+      [
+        { tool: "open_board", args: {} },
+        {
+          tool: "draw_chart",
+          args: {
+            type: "line",
+            labels: ["Day 1", "Day 2"],
+            datasets: [{ label: "BTC", data: [90000, 95000] }],
+          },
+        },
+        {
+          tool: "draw_math",
+          args: { latex: "x^2 + 1 = 0" },
+        },
+      ],
+      {
+        executor: async (tool, args) => {
+          seen.push({ tool, args });
+          if (tool === "draw_math") {
+            return { isError: true, content: [{ type: "text", text: "rejected step" }] };
+          }
+          return { ok: true };
+        },
+      },
+    );
+
+    expect(seen[1]?.args).toMatchObject({ kind: "line", fresh: true, categories: ["Day 1", "Day 2"] });
+    expect(seen[2]?.args).toMatchObject({ steps: [{ tex: "x^2 + 1 = 0" }] });
+    expect(seen[2]?.args.fresh).toBeUndefined();
+    expect(res.executed).toEqual(["whiteboard.open_board", "whiteboard.draw_chart"]);
+    expect(res.failed).toEqual([{ tool: "whiteboard.draw_math", error: "rejected step" }]);
   });
 });

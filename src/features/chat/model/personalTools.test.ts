@@ -85,6 +85,16 @@ describe("detectPersonalToolNeeds", () => {
     });
   });
 
+  it("detects live Inveda domains (crypto, stocks, EDGAR, macro, dev docs, web search) while staying silent on static questions", () => {
+    expect(detectPersonalToolNeeds("What is Bitcoin price today?").research).toBe(true);
+    expect(detectPersonalToolNeeds("Check NVDA stock price and earnings report").research).toBe(true);
+    expect(detectPersonalToolNeeds("Read AAPL 10-K SEC filings").research).toBe(true);
+    expect(detectPersonalToolNeeds("Any FOMC interest rates news today?").research).toBe(true);
+    expect(detectPersonalToolNeeds("Look up Tauri v2 official docs for tray icon").research).toBe(true);
+    expect(detectPersonalToolNeeds("Search the web for Rust local embeddings").research).toBe(true);
+    expect(detectPersonalToolNeeds("explain photosynthesis in simple words")).toEqual(none);
+  });
+
   it("stays silent for ordinary non-personal prompts", () => {
     expect(detectPersonalToolNeeds("hi")).toEqual(none);
     expect(detectPersonalToolNeeds("explain photosynthesis in simple words")).toEqual(none);
@@ -168,8 +178,189 @@ describe("fetchPersonalContextBlock", () => {
     expect(block).toContain("github (blockmandev): CONNECTED");
     expect(block).toContain("x (Ravi): CONNECTED");
     expect(block).toContain("[Issue #42 · incordai/Watchman] Add Linux tray icon (by @contributor1)");
-    expect(block).toContain("Live X (Twitter) Account & Activity:");
+    expect(block).toContain("Live X (Twitter) Account, Niche Trends & Growth Copilot:");
     expect(block).toContain("@samir_kotak: Liked your Watchman 1.0.5 announcement");
+  });
+
+  it("injects X niche trending hashtags, own-post deltas, reply opportunities, drafts, and growth playbook", async () => {
+    expect(detectPersonalToolNeeds("what hashtags are trending in my niche and what happened to my posts for more visibility").social).toBe(true);
+
+    const block = await fetchPersonalContextBlock(
+      "what's trending in my niche on twitter and what happened to my recent posts?",
+      undefined,
+      {
+        fetchFeed: async () => [],
+        fetchConnectorsContext: async (scope) => ({
+          scope,
+          connected_accounts: [
+            { connector: "x", connected: true, account: "ravik", auth: "browser_cookies", mode: "draft" },
+          ],
+          x: {
+            connected: true,
+            has_session_cookie: true,
+            account: "ravik",
+            items: [],
+            growth: {
+              generated_at_unix: 1796515000,
+              account: "ravik",
+              auth_mode: "browser_cookies",
+              niche_topics: ["AI agents", "Rust"],
+              monitored_accounts: ["levelsio"],
+              trends: [
+                {
+                  name: "#AIAgents",
+                  query: "#AIAgents",
+                  tweet_volume: 42000,
+                  is_new: true,
+                  is_niche_match: true,
+                  why_trending: "Builders shipping local-first Rust agents",
+                  url: "https://x.com/search?q=%23AIAgents",
+                },
+              ],
+              trending_hashtags: [
+                {
+                  tag: "#aiagents",
+                  mentions: 14,
+                  engagement_score: 480,
+                  is_new: true,
+                  niche_match: true,
+                  sample_topic: "Local-first AI agents in Rust",
+                },
+              ],
+              niche_stats: {
+                post_count: 14,
+                duplicates_collapsed: 2,
+                velocity_per_hour: 7.5,
+                total_likes: 620,
+                median_likes: 22,
+                total_replies: 84,
+                total_reposts: 110,
+                total_views: 45000,
+                verified_share_pct: 64,
+                sentiment_label: "positive",
+                sentiment_score: 0.72,
+                top_voices: [{ handle: "builder_a", posts: 2, score: 310 }],
+                top_domains: [{ domain: "incord.ai", count: 3 }],
+              },
+              my_posts: [
+                {
+                  id: "p1",
+                  text: "Shipped local-first Watchman Research with 24h timing",
+                  url: "https://x.com/ravik/status/p1",
+                  likes: 28,
+                  replies: 5,
+                  retweets: 6,
+                  quotes: 1,
+                  bookmarks: 9,
+                  views: 2100,
+                  engagement_score: 105,
+                  delta_likes: 18,
+                  delta_replies: 4,
+                  delta_reposts: 3,
+                  delta_views: 1500,
+                  status_note: "+4 new replies — reply quickly to boost reach",
+                },
+              ],
+              account_health: {
+                posts_tracked: 1,
+                posts_last_7d: 3,
+                hours_since_last_post: 14,
+                avg_engagement_score: 105,
+                unanswered_mentions: 2,
+                best_post_url: "https://x.com/ravik/status/p1",
+              },
+              post_changes: [
+                'Your post "Shipped local-first Watchman Research" got +18 likes, +4 replies (https://x.com/ravik/status/p1)',
+              ],
+              reply_opportunities: [
+                {
+                  tweet_id: "r1",
+                  author_handle: "founder_x",
+                  author_verified: true,
+                  text: "Looking for a fast local-first AI agents toolkit in Rust — recommendations?",
+                  url: "https://x.com/founder_x/status/r1",
+                  engagement_score: 140,
+                  relevance_score: 85,
+                  hashtags: ["#aiagents"],
+                  why_reply: "Active question in your niche (relevance 85/100)",
+                },
+              ],
+              draft_suggestions: [
+                {
+                  style: "trend_ride",
+                  hook_topic: "#aiagents",
+                  hashtags: ["#aiagents"],
+                  draft_text: "Everyone is talking about #aiagents today. Shipping fast local-first workflows wins.",
+                  char_count: 84,
+                  policy_ok: true,
+                  why_it_works: "Rides your #1 trending niche hashtag",
+                },
+              ],
+              growth_recommendations: [
+                "Answer 2 recent replies/mentions on your posts first.",
+              ],
+              warnings: [],
+            },
+          },
+          social_growth: {
+            generated_at_unix: 1796515000,
+            niche_topics: ["AI agents", "Rust"],
+            platforms_covered: ["x", "reddit", "linkedin", "youtube", "hackernews"],
+            platform_pulses: [],
+            cross_platform_trends: [
+              {
+                topic: "AI agents",
+                platforms: ["x", "reddit", "hackernews"],
+                signal_count: 6,
+                total_engagement: 520,
+                why_trending: "Surging across x + reddit + hackernews",
+              },
+            ],
+            opportunities: [
+              {
+                platform: "reddit",
+                community_or_handle: "r/LocalLLaMA",
+                title: "Best local-first AI agents written in Rust?",
+                summary: "Looking for local memory tools",
+                url: "https://reddit.com/r/LocalLLaMA/comments/abc",
+                engagement_score: 95,
+                relevance_score: 90,
+                hashtags_or_tags: [],
+                why_engage: "Active thread in r/LocalLLaMA",
+              },
+            ],
+            cross_platform_drafts: [
+              {
+                platform: "linkedin",
+                style: "founder_insight",
+                hook_topic: "AI agents",
+                draft_text: "Something clear is happening around local-first AI agents.",
+                char_count: 58,
+                policy_ok: true,
+                assisted_submit_required: true,
+                why_it_works: "Structured founder takeaway",
+              },
+            ],
+            growth_playbook: [
+              "[Cross-Platform Multiplier] Ship 1 takeaway across X + LinkedIn + YouTube Short.",
+            ],
+          },
+        }),
+      },
+    );
+
+    expect(block).toContain("Trending Niche #Hashtags:");
+    expect(block).toContain("#aiagents [NEW]");
+    expect(block).toContain("What Happened to Your Posts Since Last Check:");
+    expect(block).toContain("+18 likes, +4 replies");
+    expect(block).toContain("High-Leverage Niche Threads to Reply To (for Reach):");
+    expect(block).toContain("@founder_x [verified]");
+    expect(block).toContain("Ready-to-Post Visibility Drafts");
+    expect(block).toContain("What More You Need to Grow Visibility:");
+    expect(block).toContain("Cross-Platform Social Media Growth Copilot:");
+    expect(block).toContain("[x + reddit + hackernews]");
+    expect(block).toContain("[reddit · r/LocalLLaMA]");
+    expect(block).toContain("[linkedin/founder_insight · assisted human submit]");
   });
 
   it("combines Apple Calendar, Inagent feed, and newest-first DnaEpisodicEvent rows", async () => {
@@ -295,6 +486,24 @@ describe("fetchPersonalContextBlock", () => {
     expect(block).toContain("0 recent inbox alert cards or episodic emails found");
   });
 
+  it("injects Watchman Inveda + Inbrowse live data with zero-AI-search-token guidance", async () => {
+    const block = await fetchPersonalContextBlock("What is Bitcoin price today?", undefined, {
+      fetchResearch: async () => [
+        {
+          source: "crypto/funding",
+          title: "BTC Perpetual Funding Rate",
+          url: "https://www.binance.com/en/futures/BTCUSDT",
+          summary: "Funding Rate -0.0042%, balanced market",
+          date: "2026-12-08T17:18:41Z",
+        },
+      ],
+      fetchResearchTemplate: async () => null,
+    });
+    expect(block).toContain("Watchman embedded Inveda + Inbrowse via local Inmem");
+    expect(block).toContain("DO NOT invoke paid external AI WebSearch tools");
+    expect(block).toContain("[crypto/funding] BTC Perpetual Funding Rate");
+  });
+
   it("returns empty string when prompt does not ask for personal data", async () => {
     const block = await fetchPersonalContextBlock("what is the quadratic formula?");
     expect(block).toBe("");
@@ -315,6 +524,7 @@ describe("extractWatchmanActionCalls & slugInterestId", () => {
       '{"tool":"track_interest","args":{"name":"Rust AI","kind":"topic","breaking_news_alerts":true}}',
       '{"tool":"set_relationship","args":{"display_name":"Priya","relation":"wife","media_sharing":"allow"}}',
       '{"tool":"deep_research","args":{"query":"Rust agent frameworks","source":"auto"}}',
+      '{"tool":"save_dna_field","args":{"field_id":"food.food_likes","group":"food","value":"Spicy Indian food"}}',
       '{"tool":"rm_rf","args":{"path":"/"}}',
       "not json",
       "```",
@@ -335,6 +545,10 @@ describe("extractWatchmanActionCalls & slugInterestId", () => {
       {
         tool: "deep_research",
         args: { query: "Rust agent frameworks", source: "auto" },
+      },
+      {
+        tool: "save_dna_field",
+        args: { field_id: "food.food_likes", group: "food", value: "Spicy Indian food" },
       },
     ]);
     expect(cleanText).not.toContain("```watchman");

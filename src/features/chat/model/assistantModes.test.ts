@@ -535,5 +535,20 @@ describe("autoClassifyAssistantMode and classifyAssistantTurn", () => {
     );
     const occurrences = withKbPsych.match(/Everyday Psychology & Habit Knowledge/g) ?? [];
     expect(occurrences).toHaveLength(1);
+
+    // When KB supplies Domain Knowledge or Coaching/Emotional Support, never tack on unrelated Did-you-know trivia.
+    const withDomainKb = buildAssistantSystemContext(
+      "assistant",
+      DEFAULT_ASSISTANT_SETTINGS,
+      { identity: [{ field_id: "basic.name", group: "basic", value: "Ravi" }] },
+      [],
+      [],
+      null,
+      [],
+      null,
+      "Domain Knowledge Reference (topic=marketing_growth):\n- [openstax_marketing] Enterprise GTM: Start with 3 design-partner logos.",
+    );
+    expect(withDomainKb).toContain("Domain Knowledge Reference");
+    expect(withDomainKb).not.toContain("Everyday Psychology & Habit Knowledge (");
   });
 });

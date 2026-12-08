@@ -47,6 +47,7 @@ import { ModelTableSettings } from "./ModelTableSettings";
 import { AgentModelsSettings } from "./AgentModelsSettings";
 import { SubagentSettings } from "./SubagentSettings";
 import { BtwSettings } from "./BtwSettings";
+import { WorkloadIdentitySettings } from "./WorkloadIdentitySettings";
 import { TOOLS_NOT_REACHED } from "../../agent-app/model/agentTools";
 import { cacheLifetimeCoverage } from "../../sessions/model/cacheGuard";
 import { sandboxPoolAvailable, sandboxPoolCanSetUp } from "../../../integrations/harness/core/sandboxPool";
@@ -150,6 +151,13 @@ export function AgentsPage() {
               <NewAgentSetting />
             </>
           ),
+        },
+        {
+          id: "identity",
+          label: "Identity (WAG)",
+          description: "Open-standard Workload Authorization Grants (Ed25519 JWKS, per-agent tokens, and external IdP exchange — free).",
+          settingIds: ["wag-issuer", "wag-jwks", "wag-token-endpoint"],
+          content: <WorkloadIdentitySettings />,
         },
         {
           id: "coverage",

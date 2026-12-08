@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Bell,
+  ChartBreakoutSquare,
   Pause,
   RefreshCw,
   Shield,
@@ -13,6 +14,7 @@ import {
   Sparkles,
   X,
 } from "../../../shared/ui/icons";
+import { SocialGrowthPanel } from "./SocialGrowthPanel";
 import { fetchAiSoul, type AiDnaExemplar, type DnaApiError } from "../../dna/model/dnaEngine";
 import {
   ASSISTANT_CHANNELS,
@@ -270,11 +272,11 @@ function ProactiveAlertsStrip({
   return (
     <div
       data-assistant-alerts
-      className="border-t border-stroke bg-content/[0.03] px-3 py-2 text-[12px]"
+      className="flex max-h-full min-h-0 flex-col border-t border-stroke bg-content/[0.03] text-[12px]"
       role="region"
       aria-label="Proactive alerts"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-stroke/50 px-3 py-2">
         <div className="flex items-center gap-1.5 font-medium text-content/80">
           <Bell className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
           <span>Proactive Alerts</span>
@@ -306,65 +308,67 @@ function ProactiveAlertsStrip({
         </div>
       </div>
 
-      {error ? (
-        <p data-assistant-alerts-error className="mt-1.5 rounded border border-stroke bg-content/5 px-2.5 py-1.5 text-[11.5px] text-content/75">
-          {error.message}
-        </p>
-      ) : null}
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-2">
+        {error ? (
+          <p data-assistant-alerts-error className="mb-1.5 rounded border border-stroke bg-content/5 px-2.5 py-1.5 text-[11.5px] text-content/75">
+            {error.message}
+          </p>
+        ) : null}
 
-      {notice ? (
-        <p data-assistant-alerts-notice className="mt-1.5 text-[11.5px] text-content/65">
-          {notice}
-        </p>
-      ) : null}
+        {notice ? (
+          <p data-assistant-alerts-notice className="mb-1.5 text-[11.5px] text-content/65">
+            {notice}
+          </p>
+        ) : null}
 
-      {alerts.length > 0 ? (
-        <ul className="mt-2 flex flex-col gap-1.5">
-          {alerts.map((alert) => (
-            <li
-              key={alert.id}
-              data-assistant-alert={alert.id}
-              className="flex items-start justify-between gap-2 rounded-md border border-stroke bg-content/5 px-2.5 py-1.5"
-            >
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span
-                    className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
-                      alert.severity === "urgent"
-                        ? "bg-accent text-white"
-                        : alert.severity === "warning"
-                          ? "border border-accent/40 bg-accent/15 text-accent"
-                          : "bg-content/10 text-content/75"
-                    }`}
-                  >
-                    {severityLabel(alert.severity)}
-                  </span>
-                  {alert.symbol ? (
-                    <span className="rounded bg-content/10 px-1.5 py-0.5 font-mono text-[10.5px] text-content/80">
-                      {alert.symbol}
-                    </span>
-                  ) : null}
-                  <span className="font-medium text-content">{alert.title}</span>
-                </div>
-                {alert.body ? <p className="mt-0.5 text-[11.5px] leading-snug text-content/70">{alert.body}</p> : null}
-              </div>
-              <button
-                type="button"
-                data-assistant-alert-dismiss={alert.id}
-                aria-label={`Dismiss alert: ${alert.title}`}
-                onClick={() => onDismiss(alert.id)}
-                className="shrink-0 rounded p-1 text-content/50 hover:bg-content/10 hover:text-content"
+        {alerts.length > 0 ? (
+          <ul className="flex flex-col gap-1.5">
+            {alerts.map((alert) => (
+              <li
+                key={alert.id}
+                data-assistant-alert={alert.id}
+                className="flex items-start justify-between gap-2 rounded-md border border-stroke bg-content/5 px-2.5 py-1.5"
               >
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : !error && !notice ? (
-        <p className="mt-1.5 text-[11.5px] text-content/55">
-          No active alerts. Click Check Now to evaluate your watched holdings and local weather.
-        </p>
-      ) : null}
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                        alert.severity === "urgent"
+                          ? "bg-accent text-white"
+                          : alert.severity === "warning"
+                            ? "border border-accent/40 bg-accent/15 text-accent"
+                            : "bg-content/10 text-content/75"
+                      }`}
+                    >
+                      {severityLabel(alert.severity)}
+                    </span>
+                    {alert.symbol ? (
+                      <span className="rounded bg-content/10 px-1.5 py-0.5 font-mono text-[10.5px] text-content/80">
+                        {alert.symbol}
+                      </span>
+                    ) : null}
+                    <span className="font-medium text-content">{alert.title}</span>
+                  </div>
+                  {alert.body ? <p className="mt-0.5 text-[11.5px] leading-snug text-content/70">{alert.body}</p> : null}
+                </div>
+                <button
+                  type="button"
+                  data-assistant-alert-dismiss={alert.id}
+                  aria-label={`Dismiss alert: ${alert.title}`}
+                  onClick={() => onDismiss(alert.id)}
+                  className="shrink-0 rounded p-1 text-content/50 hover:bg-content/10 hover:text-content"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : !error && !notice ? (
+          <p className="text-[11.5px] text-content/55">
+            No active alerts. Click Check Now to evaluate your watched holdings and local weather.
+          </p>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -1011,7 +1015,7 @@ export function useAssistantComposerControls({
   );
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<DnaApiError | null>(null);
-  const [activePanel, setActivePanel] = useState<"controls" | "alerts" | null>(null);
+  const [activePanel, setActivePanel] = useState<"controls" | "alerts" | "growth" | null>(null);
   const [alerts, setAlerts] = useState<WatchAlert[]>([]);
   const [checkingAlerts, setCheckingAlerts] = useState(false);
   const [alertsError, setAlertsError] = useState<DnaApiError | null>(null);
@@ -1043,6 +1047,16 @@ export function useAssistantComposerControls({
     }, 5 * 60 * 1000);
     return () => window.clearInterval(timer);
   }, [enabled, onSyncComplete]);
+
+  // Close open Alerts/Controls panel cleanly on Escape without disturbing the input box.
+  useEffect(() => {
+    if (!activePanel) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setActivePanel(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activePanel]);
 
   const visibleAlerts = useMemo(
     () => alerts.filter((a) => !dismissedIds.includes(a.id)),
@@ -1157,6 +1171,7 @@ export function useAssistantComposerControls({
 
   const controlsOpen = activePanel === "controls";
   const alertsOpen = activePanel === "alerts";
+  const growthOpen = activePanel === "growth";
 
   const toolbarIcons = (
     <div data-assistant-composer-icons className="inline-flex items-center gap-0.5">
@@ -1209,13 +1224,30 @@ export function useAssistantComposerControls({
           </span>
         ) : null}
       </button>
+
+      <button
+        type="button"
+        data-assistant-growth-toggle
+        aria-expanded={growthOpen}
+        aria-label="Social growth copilot"
+        title="Social Growth · Trends, #hashtags, post deltas & schedule"
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => setActivePanel((prev) => (prev === "growth" ? null : "growth"))}
+        className={`relative inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors ${
+          growthOpen
+            ? "bg-accent/15 text-accent"
+            : "text-content/55 hover:bg-content/8 hover:text-content"
+        }`}
+      >
+        <ChartBreakoutSquare className="h-3.5 w-3.5" aria-hidden="true" />
+      </button>
     </div>
   );
 
   const slideInPanel = activePanel ? (
     <div
       data-assistant-slide-panel={activePanel}
-      className="mb-1.5 overflow-hidden rounded-lg border border-stroke bg-surface/95 shadow-lg backdrop-blur-md transition-all duration-200 ease-out"
+      className="flex max-h-full min-h-0 flex-col overflow-hidden rounded-lg border border-stroke bg-surface/95 shadow-xl backdrop-blur-md transition-all duration-200 ease-out"
     >
       {alertsOpen ? (
         <ProactiveAlertsStrip
@@ -1229,8 +1261,8 @@ export function useAssistantComposerControls({
         />
       ) : null}
       {controlsOpen ? (
-        <div>
-          <div className="flex items-center justify-between border-b border-stroke/60 px-3 py-1.5">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div className="flex shrink-0 items-center justify-between border-b border-stroke/60 px-3 py-1.5">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-content/70">
               <SlidersHorizontal className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
               <span>Assistant Controls</span>
@@ -1244,18 +1276,26 @@ export function useAssistantComposerControls({
               <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
-          <AssistantSettingsDrawer
-            settings={settings}
-            saving={saving}
-            saveError={saveError}
-            onToggleKillAll={handleToggleKillAll}
-            onToggleChannel={handleToggleChannel}
-            onUpdatePersona={handleUpdatePersona}
-            onUpdateField={handleUpdateField}
-            onToggleWatcher={handleToggleWatcher}
-            onResearchComplete={onSyncComplete}
-          />
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+            <AssistantSettingsDrawer
+              settings={settings}
+              saving={saving}
+              saveError={saveError}
+              onToggleKillAll={handleToggleKillAll}
+              onToggleChannel={handleToggleChannel}
+              onUpdatePersona={handleUpdatePersona}
+              onUpdateField={handleUpdateField}
+              onToggleWatcher={handleToggleWatcher}
+              onResearchComplete={onSyncComplete}
+            />
+          </div>
         </div>
+      ) : null}
+      {growthOpen ? (
+        <SocialGrowthPanel
+          onClose={() => setActivePanel(null)}
+          onSyncComplete={onSyncComplete}
+        />
       ) : null}
     </div>
   ) : null;

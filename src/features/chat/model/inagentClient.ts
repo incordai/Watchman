@@ -1048,6 +1048,228 @@ export interface LiveXContextItem {
   created_at?: string | null;
 }
 
+export interface XTrendItem {
+  name: string;
+  query: string;
+  category?: string | null;
+  tweet_volume?: number | null;
+  is_new: boolean;
+  is_niche_match: boolean;
+  why_trending?: string | null;
+  url: string;
+}
+
+export interface XTrendingHashtag {
+  tag: string;
+  mentions: number;
+  engagement_score: number;
+  is_new: boolean;
+  niche_match: boolean;
+  sample_topic: string;
+}
+
+export interface XTopicStats {
+  post_count: number;
+  duplicates_collapsed: number;
+  velocity_per_hour?: number | null;
+  total_likes: number;
+  median_likes: number;
+  total_replies: number;
+  total_reposts: number;
+  total_views?: number | null;
+  verified_share_pct: number;
+  sentiment_label: string;
+  sentiment_score: number;
+  top_voices: Array<{ handle: string; posts: number; score: number }>;
+  top_domains: Array<{ domain: string; count: number }>;
+}
+
+export interface XOwnPostPerformance {
+  id: string;
+  text: string;
+  url: string;
+  created_at?: string | null;
+  likes: number;
+  replies: number;
+  retweets: number;
+  quotes: number;
+  bookmarks: number;
+  views?: number | null;
+  engagement_score: number;
+  delta_likes: number;
+  delta_replies: number;
+  delta_reposts: number;
+  delta_views: number;
+  status_note: string;
+}
+
+export interface XAccountHealth {
+  posts_tracked: number;
+  posts_last_7d: number;
+  hours_since_last_post?: number | null;
+  avg_engagement_score: number;
+  unanswered_mentions: number;
+  best_post_url?: string | null;
+}
+
+export interface XReplyOpportunity {
+  tweet_id: string;
+  author_handle: string;
+  author_verified: boolean;
+  text: string;
+  url: string;
+  engagement_score: number;
+  relevance_score: number;
+  hashtags: string[];
+  why_reply: string;
+}
+
+export interface XDraftSuggestion {
+  style: string;
+  hook_topic: string;
+  hashtags: string[];
+  draft_text: string;
+  char_count: number;
+  policy_ok: boolean;
+  reply_to_url?: string | null;
+  why_it_works: string;
+}
+
+export interface XGrowthSnapshot {
+  generated_at_unix: number;
+  account?: string | null;
+  auth_mode: string;
+  niche_topics: string[];
+  monitored_accounts: string[];
+  trends: XTrendItem[];
+  trending_hashtags: XTrendingHashtag[];
+  niche_stats: XTopicStats;
+  my_posts: XOwnPostPerformance[];
+  account_health: XAccountHealth;
+  post_changes: string[];
+  reply_opportunities: XReplyOpportunity[];
+  draft_suggestions: XDraftSuggestion[];
+  growth_recommendations: string[];
+  warnings: string[];
+}
+
+export interface XGrowthConfig {
+  niche_topics: string[];
+  monitored_accounts: string[];
+  semantic_criteria: string[];
+  location_woeid: number;
+  interval_secs: number;
+  reddit_username?: string | null;
+  youtube_channel?: string | null;
+  linkedin_handle?: string | null;
+}
+
+export interface CrossPlatformOwnPost {
+  platform: string;
+  id: string;
+  community?: string | null;
+  title: string;
+  url: string;
+  created_at_unix?: number | null;
+  likes_or_score: number;
+  comments_or_replies: number;
+  reposts_or_shares: number;
+  views?: number | null;
+  delta_likes_or_score: number;
+  delta_comments_or_replies: number;
+  delta_views: number;
+  status_note: string;
+}
+
+export interface DailyActivityCell {
+  date: string;
+  total_posts: number;
+  total_engagement: number;
+  by_platform: Record<string, number>;
+  level: number;
+}
+
+export interface ScheduledSocialPost {
+  id: string;
+  platform: string;
+  body: string;
+  target: string;
+  target_community?: string | null;
+  reply_to_id?: string | null;
+  scheduled_at_unix: number;
+  created_at_unix: number;
+  status: string;
+  assisted_submit_required: boolean;
+  approved: boolean;
+  activity_id?: string | null;
+  note?: string | null;
+}
+
+export interface ScheduleSocialPostRequest {
+  platform: string;
+  body: string;
+  scheduled_at_unix: number;
+  target?: string;
+  target_community?: string;
+  reply_to_id?: string;
+  approved?: boolean;
+}
+
+export interface SocialPlatformOpportunity {
+  platform: string;
+  community_or_handle: string;
+  title: string;
+  summary: string;
+  url: string;
+  engagement_score: number;
+  relevance_score: number;
+  hashtags_or_tags: string[];
+  why_engage: string;
+}
+
+export interface CrossPlatformTrend {
+  topic: string;
+  platforms: string[];
+  signal_count: number;
+  total_engagement: number;
+  why_trending: string;
+}
+
+export interface MultiPlatformDraft {
+  platform: string;
+  style: string;
+  hook_topic: string;
+  draft_text: string;
+  char_count: number;
+  policy_ok: boolean;
+  assisted_submit_required: boolean;
+  target_url?: string | null;
+  target_community?: string | null;
+  why_it_works: string;
+}
+
+export interface SocialGrowthSnapshot {
+  generated_at_unix: number;
+  niche_topics: string[];
+  platforms_covered: string[];
+  platform_pulses: Array<{
+    platform: string;
+    items_scanned: number;
+    opportunities_found: number;
+    top_signal?: string | null;
+  }>;
+  cross_platform_trends: CrossPlatformTrend[];
+  opportunities: SocialPlatformOpportunity[];
+  cross_platform_drafts: MultiPlatformDraft[];
+  own_posts?: CrossPlatformOwnPost[];
+  own_post_changes?: string[];
+  activity_heatmap?: DailyActivityCell[];
+  current_streak_days?: number;
+  longest_streak_days?: number;
+  scheduled_posts?: ScheduledSocialPost[];
+  growth_playbook: string[];
+}
+
 export interface LiveSocialMessageItem {
   id: string;
   sender: string;
@@ -1075,6 +1297,7 @@ export interface LiveConnectorsContext {
     account?: string | null;
     items?: LiveXContextItem[];
     warning?: string | null;
+    growth?: XGrowthSnapshot | null;
   };
   linkedin?: {
     connected: boolean;
@@ -1090,6 +1313,7 @@ export interface LiveConnectorsContext {
     messages?: LiveSocialMessageItem[];
     warning?: string | null;
   };
+  social_growth?: SocialGrowthSnapshot | null;
 }
 
 /** `GET /v1/personal/connectors/context?scope=...` — live GitHub, X, LinkedIn, Reddit & connected accounts snapshot. */
@@ -1116,6 +1340,185 @@ export async function fetchLiveConnectorsContext(
       obj.reddit && typeof obj.reddit === "object"
         ? (obj.reddit as LiveConnectorsContext["reddit"])
         : undefined,
+    social_growth:
+      obj.social_growth && typeof obj.social_growth === "object"
+        ? (obj.social_growth as SocialGrowthSnapshot)
+        : undefined,
+  };
+}
+
+/** `GET /v1/personal/social/growth` — cross-platform Social Growth Copilot (X, Reddit, LinkedIn, YouTube, HN; pure HTTP, 0 MCP). */
+export async function fetchSocialGrowthSnapshot(
+  signal?: AbortSignal,
+): Promise<InagentResult<{ config: XGrowthConfig; x_growth: XGrowthSnapshot; social_growth: SocialGrowthSnapshot }>> {
+  const res = await inagentHttp("GET", "/v1/personal/social/growth", undefined, signal);
+  if (!res.ok) return res;
+  const obj = asRecord(res.data);
+  return {
+    ok: true,
+    status: res.status,
+    source: "inagent",
+    data: {
+      config: obj.config as XGrowthConfig,
+      x_growth: obj.x_growth as XGrowthSnapshot,
+      social_growth: obj.social_growth as SocialGrowthSnapshot,
+    },
+  };
+}
+
+/** `POST /v1/personal/social/growth/refresh` — force live multi-platform Social Growth sweep. */
+export async function refreshSocialGrowthSnapshot(
+  signal?: AbortSignal,
+): Promise<InagentResult<{ cards_created: number; social_growth: SocialGrowthSnapshot }>> {
+  const res = await inagentHttp("POST", "/v1/personal/social/growth/refresh", {}, signal);
+  if (!res.ok) return res;
+  const obj = asRecord(res.data);
+  return {
+    ok: true,
+    status: res.status,
+    source: "inagent",
+    data: {
+      cards_created: asNumber(obj.cards_created) ?? 0,
+      social_growth: obj.social_growth as SocialGrowthSnapshot,
+    },
+  };
+}
+
+/** `PUT /v1/personal/social/growth/config` — save cross-platform niche topics, handles, monitored accounts & semantic watch rules. */
+export async function updateSocialGrowthConfig(
+  patch: Partial<XGrowthConfig>,
+  signal?: AbortSignal,
+): Promise<InagentResult<XGrowthConfig>> {
+  const res = await inagentHttp("PUT", "/v1/personal/social/growth/config", patch, signal);
+  if (!res.ok) return res;
+  const obj = asRecord(res.data);
+  return {
+    ok: true,
+    status: res.status,
+    source: "inagent",
+    data: obj.config as XGrowthConfig,
+  };
+}
+
+/** `GET /v1/personal/social/schedule` — list all scheduled social posts. */
+export async function fetchScheduledSocialPosts(
+  signal?: AbortSignal,
+): Promise<InagentResult<ScheduledSocialPost[]>> {
+  const res = await inagentHttp("GET", "/v1/personal/social/schedule", undefined, signal);
+  if (!res.ok) return res;
+  const obj = asRecord(res.data);
+  return {
+    ok: true,
+    status: res.status,
+    source: "inagent",
+    data: Array.isArray(obj.scheduled_posts) ? (obj.scheduled_posts as ScheduledSocialPost[]) : [],
+  };
+}
+
+/** `POST /v1/personal/social/schedule` — schedule a policy-checked post for a future timestamp. */
+export async function scheduleSocialPost(
+  req: ScheduleSocialPostRequest,
+  signal?: AbortSignal,
+): Promise<InagentResult<ScheduledSocialPost>> {
+  const res = await inagentHttp("POST", "/v1/personal/social/schedule", req, signal);
+  if (!res.ok) return res;
+  const obj = asRecord(res.data);
+  return {
+    ok: true,
+    status: res.status,
+    source: "inagent",
+    data: obj.post as ScheduledSocialPost,
+  };
+}
+
+/** `DELETE /v1/personal/social/schedule/{id}` — cancel a scheduled post before it fires. */
+export async function cancelScheduledSocialPost(
+  id: string,
+  signal?: AbortSignal,
+): Promise<InagentResult<ScheduledSocialPost>> {
+  const res = await inagentHttp(
+    "DELETE",
+    `/v1/personal/social/schedule/${encodeURIComponent(id)}`,
+    undefined,
+    signal,
+  );
+  if (!res.ok) return res;
+  const obj = asRecord(res.data);
+  return {
+    ok: true,
+    status: res.status,
+    source: "inagent",
+    data: obj.post as ScheduledSocialPost,
+  };
+}
+
+/** `POST /v1/personal/social/schedule/flush` — flush any due scheduled posts now. */
+export async function flushScheduledSocialPosts(
+  signal?: AbortSignal,
+): Promise<InagentResult<{ processed_count: number; processed: ScheduledSocialPost[] }>> {
+  const res = await inagentHttp("POST", "/v1/personal/social/schedule/flush", {}, signal);
+  if (!res.ok) return res;
+  const obj = asRecord(res.data);
+  return {
+    ok: true,
+    status: res.status,
+    source: "inagent",
+    data: {
+      processed_count: asNumber(obj.processed_count) ?? 0,
+      processed: Array.isArray(obj.processed) ? (obj.processed as ScheduledSocialPost[]) : [],
+    },
+  };
+}
+
+/** `GET /v1/personal/x/growth` — live X niche trends, hashtags, own-post performance, reply opportunities & visibility drafts (pure HTTP, 0 MCP). */
+export async function fetchXGrowthSnapshot(
+  signal?: AbortSignal,
+): Promise<InagentResult<{ config: XGrowthConfig; growth: XGrowthSnapshot }>> {
+  const res = await inagentHttp("GET", "/v1/personal/x/growth", undefined, signal);
+  if (!res.ok) return res;
+  const obj = asRecord(res.data);
+  return {
+    ok: true,
+    status: res.status,
+    source: "inagent",
+    data: {
+      config: obj.config as XGrowthConfig,
+      growth: obj.growth as XGrowthSnapshot,
+    },
+  };
+}
+
+/** `POST /v1/personal/x/growth/refresh` — force live X niche growth & own-post sweep now. */
+export async function refreshXGrowthSnapshot(
+  signal?: AbortSignal,
+): Promise<InagentResult<{ cards_created: number; growth: XGrowthSnapshot }>> {
+  const res = await inagentHttp("POST", "/v1/personal/x/growth/refresh", {}, signal);
+  if (!res.ok) return res;
+  const obj = asRecord(res.data);
+  return {
+    ok: true,
+    status: res.status,
+    source: "inagent",
+    data: {
+      cards_created: asNumber(obj.cards_created) ?? 0,
+      growth: obj.growth as XGrowthSnapshot,
+    },
+  };
+}
+
+/** `PUT /v1/personal/x/growth/config` — customize niche topics, monitored X accounts, semantic criteria, or trend location WOEID. */
+export async function updateXGrowthConfig(
+  patch: Partial<XGrowthConfig>,
+  signal?: AbortSignal,
+): Promise<InagentResult<XGrowthConfig>> {
+  const res = await inagentHttp("PUT", "/v1/personal/x/growth/config", patch, signal);
+  if (!res.ok) return res;
+  const obj = asRecord(res.data);
+  return {
+    ok: true,
+    status: res.status,
+    source: "inagent",
+    data: obj.config as XGrowthConfig,
   };
 }
 

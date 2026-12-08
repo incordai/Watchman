@@ -86,6 +86,7 @@ import {
   triggerDailyBriefing,
 } from "../model/inagentClient";
 import { CHAT_VOICE_SCOPE } from "../../voice/model/voiceSurface";
+import { hasLastSpokenReply, isRepeatLastRequest, repeatLastReplyAloud } from "../../voice/model/readAloud";
 import { chatDateKey, dailyChatTitle, ensureTodayAssistantChat, isDailyAssistantChat, localDateKey } from "../model/dailyRollover";
 
 /*
@@ -679,6 +680,24 @@ function useChatPageController(params: {
 
   const send = (raw: string, attached: readonly Attachment[] = []): boolean => {
     if (busy || (!raw.trim() && attached.length === 0)) return false;
+    // Zero-token local replay: if the user says "come again" / "can you repeat
+    // that" / "say that again", re-read the previous assistant reply directly
+    // instead of spending LLM tokens on a brand-new chat turn.
+    if (attached.length === 0 && isRepeatLastRequest(raw)) {
+      const msgs = activeChat?.messages ?? [];
+      let lastAssistant = "";
+      for (let i = msgs.length - 1; i >= 0; i -= 1) {
+        if (msgs[i]?.role === "assistant" && msgs[i]?.text.trim()) {
+          lastAssistant = msgs[i]!.text;
+          break;
+        }
+      }
+      if (lastAssistant || hasLastSpokenReply(CHAT_VOICE_SCOPE)) {
+        appLog("chat.repeat", `zero_tokens=true chars=${lastAssistant.length}`);
+        void repeatLastReplyAloud(lastAssistant, CHAT_VOICE_SCOPE);
+        return true;
+      }
+    }
     const dispatch = async () => {
       // Fast local Hybrid RAG lookup (Haru + Tantivy BM25 + Embedder, bounded fail-soft)
       // so the LLM gets the exact Permanent Soul anchor + top 3 conversational guidance cards
@@ -1177,7 +1196,6 @@ function ChatMainSection(props: {
     ctl.activeChat?.messages.length ?? 0,
     ctl.scope.errorKey,
   );
-  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [feedbackDismissed, setFeedbackDismissed] = useState(false);
   const messageCount = ctl.activeChat?.messages.length ?? 0;
   const autoShowFeedback =
@@ -1187,7 +1205,7 @@ function ChatMainSection(props: {
       Boolean(ctl.assistant.settingsLoaded && ctl.assistant.settings.onboarding_completed),
       messageCount,
     );
-  const showFeedbackCard = ctl.personalAssistantEnabled && (feedbackOpen || autoShowFeedback);
+  const showFeedbackCard = ctl.personalAssistantEnabled && autoShowFeedback;
   const assistantDock = useAssistantComposerControls({
     enabled: ctl.personalAssistantEnabled,
     onSettingsChange: ctl.assistant.setSettings,
@@ -1195,67 +1213,58 @@ function ChatMainSection(props: {
   });
   return (
     <section
-      className={`min-h-0 min-w-0 flex-1 flex-col ${(ctl.scope.chatWindow && ctl.tabCtl.target) || ctl.browsing ? "hidden" : "flex"}`}
+      className={`min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${(ctl.scope.chatWindow && ctl.tabCtl.target) || ctl.browsing ? "hidden" : "flex"}`}
       aria-label="Conversation"
     >
-      {messageCount > 0 ? (
-        <div className="flex shrink-0 items-center justify-end gap-2 border-b border-stroke/60 px-4 py-1">
-          {ctl.personalAssistantEnabled ? (
-            <button
-              type="button"
-              data-chat-tune-ai-toggle
-              onClick={() => {
-                setFeedbackDismissed(false);
-                setFeedbackOpen((v) => !v);
-              }}
-              className="inline-flex items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] text-content/60 transition hover:bg-content/5 hover:text-content/85 active:scale-[0.97]"
-              title="Give feedback on how your AI behaves — more personal, more professional, family context, or daily insights"
-            >
-              <span>Tune AI</span>
-            </button>
-          ) : null}
-          <button
-            type="button"
-            role="switch"
-            aria-checked={ctl.showAiView}
-            data-chat-ai-view-toggle
-            onClick={() => ctl.setShowAiView((v) => !v)}
-            className="inline-flex items-center gap-2 rounded-sm px-2 py-0.5 text-[11px] text-content/60 transition hover:bg-content/5 hover:text-content/85 active:scale-[0.97]"
-            title="Slide open to inspect exactly what the AI saw, what privacy tokens were shielded, and what thinking or tools were used"
+      <div data-chat-view-area className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        <ChatTranscriptArea
+          hasActiveChat={Boolean(ctl.activeChat)}
+          hasMessages={(ctl.activeChat?.messages.length ?? 0) > 0}
+          blocks={ctl.blocks}
+          busy={ctl.busy}
+          researchProgress={ctl.researchProgress}
+          harness={ctl.harness}
+          model={ctl.model}
+          modelSettings={ctl.state.modelSettings}
+          heading={ctl.scope.heading}
+          blurb={ctl.scope.blurb}
+          aboveTranscript={props.aboveTranscript}
+          afterTranscript={props.afterTranscript}
+          inlineTimeline={combinedTimeline}
+          onAddToChat={(text) => ctl.addToChat(text, "quote")}
+        />
+        {showFeedbackCard && !assistantDock.slideInPanel ? (
+          <div
+            data-chat-feedback-overlay
+            className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-end p-2.5 sm:p-3"
           >
-            <span>AI View &amp; Thinking</span>
-            <span
-              className={`relative inline-flex h-4 w-7 items-center rounded-sm transition-colors ${
-                ctl.showAiView ? "bg-emerald-500/75" : "bg-content/20"
-              }`}
-            >
-              <span
-                className={`inline-block size-3 rounded-[2px] bg-white shadow transition-transform ${
-                  ctl.showAiView ? "translate-x-3.5" : "translate-x-0.5"
-                }`}
+            <div className="pointer-events-auto mx-auto flex max-h-full w-full max-w-4xl flex-col overflow-y-auto overscroll-contain">
+              <AssistantFeedbackCard
+                assistantName={ctl.assistant.settings.assistant_name}
+                ownerName={ctl.assistant.ownerName}
+                settings={ctl.assistant.settings}
+                onSettingsSaved={ctl.assistant.setSettings}
+                onSoulUpdated={ctl.assistant.setSoulAnchorBlock}
+                onClose={() => {
+                  setFeedbackDismissed(true);
+                }}
               />
-            </span>
-          </button>
-        </div>
-      ) : null}
-      <ChatTranscriptArea
-        hasActiveChat={Boolean(ctl.activeChat)}
-        hasMessages={(ctl.activeChat?.messages.length ?? 0) > 0}
-        blocks={ctl.blocks}
-        busy={ctl.busy}
-        researchProgress={ctl.researchProgress}
-        harness={ctl.harness}
-        model={ctl.model}
-        modelSettings={ctl.state.modelSettings}
-        heading={ctl.scope.heading}
-        blurb={ctl.scope.blurb}
-        aboveTranscript={props.aboveTranscript}
-        afterTranscript={props.afterTranscript}
-        inlineTimeline={combinedTimeline}
-        onAddToChat={(text) => ctl.addToChat(text, "quote")}
-      />
+            </div>
+          </div>
+        ) : null}
+        {assistantDock.slideInPanel ? (
+          <div
+            data-chat-assistant-overlay
+            className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-end p-2.5 sm:p-3"
+          >
+            <div className="pointer-events-auto mx-auto flex max-h-full min-h-0 w-full max-w-4xl flex-col overflow-hidden">
+              {assistantDock.slideInPanel}
+            </div>
+          </div>
+        ) : null}
+      </div>
       {showProfile ? (
-        <div className="max-h-[70%] min-h-0 overflow-y-auto overscroll-contain px-3 pb-2" data-profile-card-slot>
+        <div className="max-h-[45%] min-h-0 shrink-0 overflow-y-auto overscroll-contain px-3 pb-2" data-profile-card-slot>
           <ProfileCard onClose={() => ctl.setProfileDismissed(true)} onSaved={() => ctl.setProfileDismissed(false)} />
         </div>
       ) : null}
@@ -1264,25 +1273,7 @@ function ChatMainSection(props: {
         plusMenu={props.plusMenu}
         plusChip={props.plusChip}
         toolbarAfterPlus={assistantDock.toolbarIcons}
-        composerTop={
-          <>
-            {showFeedbackCard ? (
-              <AssistantFeedbackCard
-                assistantName={ctl.assistant.settings.assistant_name}
-                ownerName={ctl.assistant.ownerName}
-                settings={ctl.assistant.settings}
-                onSettingsSaved={ctl.assistant.setSettings}
-                onSoulUpdated={ctl.assistant.setSoulAnchorBlock}
-                onClose={() => {
-                  setFeedbackOpen(false);
-                  setFeedbackDismissed(true);
-                }}
-              />
-            ) : null}
-            {assistantDock.slideInPanel}
-            {props.composerTop}
-          </>
-        }
+        composerTop={props.composerTop}
         renderComposer={props.renderComposer}
         onDraftChange={props.onDraftChange}
         onModelSettingsChange={props.onModelSettingsChange}
@@ -1317,7 +1308,9 @@ function ChatMainComposer(props: {
         })
       ) : (
         <>
-          {props.composerTop}
+          {props.composerTop ? (
+            <div className="max-h-[35vh] overflow-y-auto overscroll-contain">{props.composerTop}</div>
+          ) : null}
           <Composer
             compact
             focused={false}

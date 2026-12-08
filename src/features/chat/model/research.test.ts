@@ -411,7 +411,7 @@ describe("research", () => {
       onProgress: (p) => progress.push(p),
       reader,
       community: {
-        settings: { ...DEFAULT_RESEARCH_SETTINGS, sources: { ...NONE, hackernews: true } },
+        settings: { ...DEFAULT_RESEARCH_SETTINGS, windowDays: 30, sources: { ...NONE, hackernews: true } },
         engine: async (request) => {
           asked.push(request.query);
           return { source: request.source, query: request.query, rows: recorded[request.source], note: "" };
@@ -446,7 +446,7 @@ describe("research", () => {
     expect(out.findings).toEqual([
       { task: "a", text: "facts" },
       {
-        task: "Last 30 days on Web, Reddit, Hacker News, YouTube, Polymarket, GitHub",
+        task: "Last 24h on Web, News, Reddit, Hacker News, YouTube, Polymarket, GitHub",
         text: "Not searched: unit tests never reach the running engine",
         failed: true,
       },
