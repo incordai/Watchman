@@ -166,17 +166,37 @@ Beyond coding sessions, Watchman includes a local-first **Autonomous Personal As
 - **Approval-gated Web3 payments:** Supports preparing unsigned EVM transactions (BNB, ETH, Polygon, Base) pushed via WalletConnect to your mobile wallet so you always approve and sign on your own phone.
 - **User DNA, Permanent AI Soul & 11,785-Card Hybrid Conversational + Business RAG (powered by Inmem):** Combines your scoped User DNA, a locked Permanent AI Soul with calm-decaying emotional posture, and a bundled **11,785-card 100% pre-embedded hybrid RAG knowledge base** (`redb` + Tantivy BM25 + 256-dim Matryoshka `int8` vectors) spanning Life Coach, Medical Psychology, JokeGPT, ESConv, VentSet, Everyday Psychology, OpenStax (Business, Marketing, Finance, Organizational Behavior), Finance Q&A, Goal-Step WikiHow, and Social Reasoning — wired into both Personal Chat and autonomous business/orchestration agents with zero runtime embedding lag.
 
-## Governance, auditing and Insi
+## Governance, Workload Identity (WAG), auditing and Insi
 
-Watchman separates implementation from supervision:
+Watchman separates implementation from supervision — and gives every agent its own verifiable cryptographic identity backed by deterministic enforcement:
 
-- **Guards:** enforce configured rules at action time and stop prohibited operations before they execute.
-- **Proxy:** evaluates permission requests using project documents, standing beliefs, rules and previous decisions. It can recommend, decide within configured authority or ask you.
-- **Auditor:** independently reviews code changes and communicates findings back to the coding agent for correction.
-- **Insi:** coordinates project-appropriate validation such as builds, tests, CI checks and pre-commit verification. Failed checks can feed back into implementation before changes are accepted.
-- **Git worktrees:** isolate parallel changes and provide a reviewable merge workflow.
+### Workload Authorization Grants (WAG) — Free, Local-First Agent Identity
+Watchman implements the open **Workload Authorization Grants (WAG)** standard (`typ: "wag+jwt"`, Ed25519 `EdDSA`, RFC 7638 JWK thumbprints, `/.well-known/jwks.json`, `/.well-known/openid-configuration`, RFC 8693 Token Exchange, and RFC 7523 JWT-Bearer) directly inside your local engine — **100% free, zero cloud lock-in, and not tied to a single model vendor**:
+
+| Capability | Cloud-Locked WAG (Single Vendor) | Watchman WAG (Free, Local-First) |
+| --- | --- | --- |
+| **Supported agents** | One vendor's cloud agents | **Every agent:** Claude Code, Codex, Antigravity (Gemini), Copilot, Incode, OpenRouter/Z.ai & local models |
+| **Signing keys & issuer** | Hosted on vendor cloud | **Sovereign local Ed25519 issuer** (`auth.redb`) with zero-downtime key rotation + 24h JWKS grace window |
+| **Worker lifecycle** | Session-managed | **Auto-mint per worker on spawn → instant `jti` revocation on stop/cleanup**, strict scope narrowing (`act` + `workload` claims) |
+| **Sandbox isolation** | Managed runtime | **Explicit token stripping in `Insi` eval/test sandboxes** (`WATCHMAN_WAG_TOKEN` + control tokens scrubbed) so test code can never steal the worker's grant |
+| **Federation & UI** | Cloud console | **Built-in Okta, Auth0, Entra ID, Keycloak, Cloudflare & custom IdP presets**, live Mint & Exchange tester, and 500-row audit trail in **Settings › Agents › Identity (WAG)** |
+| **Behavior enforcement** | Auth layer only | **Identity + Runtime Security Stack:** Pre-Tool/Pre-Commit Secret Guards, Read-Before-Edit, Privacy Vault, Cross-Family Code Auditor & Proxy Auto-Commit |
+
+### Guards, Proxy, Auditor & Insi
+- **Guards + Project-Scoped Approval Memory:** Enforce rules at action time and stop prohibited operations before they execute. Approved non-security file edits are remembered per project (`.incord/approved_edits.json`, manageable in **Settings › Guards**) to cut redundant prompts — while **read-before-edit**, **secret/credential blocks (Rule 4/5)**, and **commit/auditor gates** stay 100% enforced.
+- **Proxy + Auto-Commit Guarantee:** Evaluates permission requests using project documents, standing beliefs, rules, and previous decisions. If an orchestrator or idle coding agent finishes work without committing, the Proxy automatically stages and commits safe project files (excluding `.incord/`, `.env`, keys, and DBs) after running the full in-process secret + open Code Auditor commit gate.
+- **Cross-Family Code Auditor:** Independently reviews code changes and feeds findings back to the coding agent for correction, inspecting both primary outputs and structured metadata/embedded fields with a built-in self-contradiction guard so reproduced leaks or failures are never rationalized away.
+- **Insi (Verification + Proactive Evolution Research):** Runs project checks, builds, tests, and multi-scanner security gates (`gitleaks`, `cargo audit`, `npm audit`, `zizmor`, `trivy`, `bandit`) in isolated clones with baseline-aware comparison so pre-existing findings in one subsystem never deadlock fixes in another. When **Research** is enabled, Insi proactively scans new developments in similar projects (GitHub, Hacker News, Hugging Face, ecosystem), evaluates fit against your codebase and docs, writes a new experimental design doc (`docs/experiments/<slug>.md`), implements and verifies the change against frozen `.insi-bench/` tests, and opens a draft PR with the full research brief.
+- **Git worktrees:** Isolate parallel changes and provide a reviewable merge workflow.
 
 These mechanisms support engineering oversight; they do not guarantee bug-free code or replace security review. Worktrees isolate Git changes, not operating-system privileges.
+
+## Inmetric Local Insights & Live Model Benchmarks
+
+Measure real engineering performance locally with zero cloud telemetry required:
+
+- **Inmetric Insights (`inmetric` crate + Insights dashboard):** Tracks local token usage, cache hit rates, real vs. estimated compaction savings, Inmem recall latency, guard latency, auditor outcomes, and verified tasks per dollar — stored locally with optional opt-in Ed25519-signed, zero-PII community manifests for [incord.ai/benchmarks](https://incord.ai/benchmarks/).
+- **Live User Model Benchmarks (`Settings › Model Table › Benchmark`):** Run live side-by-side benchmarks across your own connected CLIs and API models (TTFT, latency, tokens/sec, cost, and answer quality) so you pick the best model for your real workload instead of guessing from marketing charts.
 
 ## Work from anywhere
 
@@ -237,7 +257,7 @@ Talk to your agents hands-free.
 - **Speak, it types.** Your words go into the composer as you speak, transcribed on your computer. Turn on **Send after a pause** (off by default; 1, 2, 3 or 5 seconds) to send on its own, or say "send". It never sends while you are still talking, while your words are still being transcribed, or while the voice is speaking; anything you say meanwhile is kept and sent after.
 - **Voice commands**, each with several phrasings: stop or start listening, quiet, sleep and wake, end voice mode, goodbye, chat mode (to the `/btw` side thread) and work mode. Approve and deny take exact phrases only. Other commands also match close pronunciations, for accents; **Teach your voice** records three takes of a command so it learns how you say it.
 - **Clean input.** A voice detector cuts at your pauses, the character's own voice is never picked up again, and noise and filler words are dropped.
-- **Read aloud.** Full-sentence streaming replies, notifications and approval cards in the engine's Kokoro voice (or system voice fallback) without mid-sentence comma breaks, with natural pronunciation for numbers and financial shorthand (e.g., `$1.5 billion`, `$2.3M`, `1.5`), and on-device privacy detokenization before synthesis. Dictation in 12 languages via fast local STT with idle-gated background jobs so voice is never starved.
+- **Read aloud & zero-token voice polish.** Full-sentence streaming replies, notifications and approval cards in the engine's Kokoro voice (or system voice fallback) without mid-sentence comma breaks, with natural pronunciation for numbers and financial shorthand (e.g., `$1.5 billion`, `$2.3M`, `1.5`), and on-device privacy detokenization before synthesis. Contextual follow-up acknowledgements avoid repeating `"On it, let me look into that"` mid-conversation, and saying `"come again"`, `"can you repeat that"`, `"say that again"`, or `"phir se bolo"` replays the last spoken reply locally with **zero LLM tokens**. Dictation in 12 languages via fast local STT with idle-gated background jobs so voice is never starved.
 - **A character that works with you.** Rin, a 3D character, greets you ("Hi", or "Welcome back"), then acts out what the agent is doing: thinking at a desk while it reads, typing at a laptop while it edits, a laptop on her lap while tests run, a phone while it browses, waiting on the floor while it queues, a cheer when tests pass, a nod when you approve. Four sizes, extra large by default. Add your own `.vrm` characters and `.vrma` animations, or download more characters from the gallery; each download is checked against the gallery's list before use.
 
 Pets (Ravi, and more from the pet gallery) keep you company in the terminal and the floating bar.
@@ -337,9 +357,11 @@ Watchman is building toward one unified, local-first + cloud platform that gives
 - **Autonomous Deep Research & Market Intelligence:** Scheduled and on-demand multi-source research agents (web, news, social, academic, GitHub, competitor & pricing monitors) turning raw signals into executive briefings, SEO audits, and actionable strategy memos backed by our embedded Business, Marketing, Finance & Leadership KB.
 - **Operations, CRM & Meeting Automation:** Contact/relationship memory, calendar negotiation & booking, invoice/proposal drafting, and owner-approved workflow execution across business departments (`CEO`, `Marketing`, `Finance`, `HR`, `IR`, `Operations`).
 
-### 2. Next-Gen Coding, Quality & Multi-Agent Orchestration
+### 2. Next-Gen Coding, Quality, Identity & Multi-Agent Orchestration
+- **Open-Standard Workload Identity (WAG) — Shipped:** Local-first Ed25519 `wag+jwt` issuer, JWKS/OIDC discovery, RFC 8693/7523 exchange, IdP federation presets, per-worker auto-mint/revoke, and sandbox token isolation across all connected agents.
+- **Local Telemetry & User Model Benchmarks (`Inmetric`) — Shipped:** Local Insights dashboard, live user-runnable model benchmarking in Settings, and reproducible Harbor / Terminal-Bench / SWE-bench Live adapters ([incordai/watchman-benchmarks](https://github.com/incordai/watchman-benchmarks)).
 - **Cross-Provider Quota & Smart Model Routing:** Automatic rotation across every connected subscription and API bucket (Claude Opus/Sonnet, Gemini, Codex/GPT, OpenRouter, local models) so strong models handle architecture/review while lean models execute scoped tasks.
-- **Automated Quality & Delivery Pipelines:** End-to-end verification loops combining unit/integration/E2E tests, visual UI diffing, accessibility & performance audits, security/secret scanning, self-healing CI fixes, and automated PR creation & merge governance.
+- **Automated Quality, Evolution & Delivery Pipelines:** End-to-end verification loops combining Cross-Family Code Auditing, **Insi** proactive evolution research (`docs/experiments/` + frozen tests + rich draft PRs), Proxy Auto-Commit guarantees, visual UI diffing, accessibility & performance audits, and security/secret scanning.
 - **Zero-Config Onboarding & Continuous Maintenance:** Instant repository mapping, automated tech-debt/dependency/security sweeps, scheduled background auditors, and full rollback-safe worktree isolation across any language stack.
 
 ### 3. Mobile: From PWA to Native iOS & Android Apps
