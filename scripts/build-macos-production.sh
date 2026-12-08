@@ -94,7 +94,16 @@ if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
   npx tauri build --bundles app,dmg --config "$MERGED_CONF"
   rm -f "$MERGED_CONF"
 else
-  npx tauri build --bundles app --config src-tauri/tauri.engine.macos.conf.json
+  MERGED_CONF="$(mktemp /tmp/tauri.macos.local.XXXXXX.json)"
+  node -e '
+    const fs = require("fs");
+    const eng = JSON.parse(fs.readFileSync("src-tauri/tauri.engine.macos.conf.json", "utf8"));
+    const rel = JSON.parse(fs.readFileSync("src-tauri/tauri.release.conf.json", "utf8"));
+    const merged = { ...eng, plugins: { ...(eng.plugins || {}), ...(rel.plugins || {}) } };
+    fs.writeFileSync(process.argv[1], JSON.stringify(merged, null, 2));
+  ' "$MERGED_CONF"
+  npx tauri build --bundles app --config "$MERGED_CONF"
+  rm -f "$MERGED_CONF"
 fi
 
 NEW_APP="$ROOT/target/release/bundle/macos/Watchman.app"

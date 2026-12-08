@@ -934,10 +934,11 @@ export async function fetchPersonalContextBlock(
 
   sections.push(
     [
-      "If the user asks to sync their inbox/calendar, draft a reply, clean up emails, create a calendar event, save/remove a tracked interest, or update a contact's relationship/media-sharing rule, you may include ONE fenced ```watchman``` JSON-lines block (executed via Watchman's fast local HTTP API and stripped before display):",
+      "If the user asks to sync their inbox/calendar, draft or send a reply/social post, clean up emails, create a calendar event, save/remove a tracked interest, or update a contact's relationship/media-sharing rule, include ONE fenced ```watchman``` JSON-lines block (executed via Watchman's fast local HTTP API and stripped before display). For `draft_reply`, ALWAYS write the exact finished, ready-to-send message inside `draft_text` (zero extra tokens — NEVER put a prompt instruction inside `draft_text`!):",
       "```watchman",
       '{"tool":"sync_inbox","args":{}}',
-      '{"tool":"draft_reply","args":{"platform":"email","target":"person@example.com","subject":"Re: ...","draft_text":"..."}}',
+      '{"tool":"draft_reply","args":{"platform":"whatsapp","contact_name":"Marjorie","target":"Marjorie","is_reply":true,"draft_text":"<exact finished ready-to-send message>"}}',
+      '{"tool":"draft_reply","args":{"platform":"email","target":"person@example.com","subject":"Re: ...","draft_text":"<exact finished ready-to-send message>"}}',
       '{"tool":"create_calendar_event","args":{"title":"Meeting","start_iso":"2026-12-05T10:00:00Z","end_iso":"2026-12-05T11:00:00Z"}}',
       '{"tool":"track_interest","args":{"name":"AI Agents","kind":"topic","breaking_news_alerts":true}}',
       '{"tool":"remove_interest","args":{"id":"interest:ai-agents"}}',

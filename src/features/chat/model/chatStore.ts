@@ -114,7 +114,7 @@ export const newChatId = (prefix = CHAT_ID_PREFIX) => `${prefix}${uid()}`;
 export const newWorkspaceId = () => `ws-${uid()}`;
 
 /** Starting chat harness/model from the user's active CLI/model so new chat windows don't fall back to logged-out Claude. */
-function initialChatChoice(): { harness: ChatHarness; model: string } {
+export function initialChatChoice(): { harness: ChatHarness; model: string } {
   const cli = activeCli();
   const picked = activeModel() ?? "";
   if (cli === "incode" && picked) {

@@ -9,7 +9,11 @@ import { START_TABS, closeTab, openBeside, showInTabs, withNewTab, type ChatTab 
 import { ChatTabs } from "./ChatTabs";
 import { ChatBrowserBar, ChatBrowserPage, ChatListHeaderActions, ChatTopBarActions, ChatTopBarSlot } from "./chatTopBar";
 import { WorkspaceTitleActions } from "../../../app/shell/TitleBarControls";
-import { isHarnessAvailable } from "../../../integrations/harness/core/availability";
+import {
+  hasProbedHarnessAvailability,
+  isHarnessAvailable,
+  subscribeHarnessAvailability,
+} from "../../../integrations/harness/core/availability";
 import { preferredModelId } from "../../sessions/model/models";
 import { DEFAULT_RUNTIME_MODE, type Attachment, type HarnessId } from "../../sessions/model/session";
 import { Composer } from "../../sessions/ui/Composer";
@@ -79,8 +83,8 @@ import {
 } from "../model/assistantModes";
 import { queryAiKb } from "../../dna/model/dnaEngine";
 import { appLog } from "../../../shared/appLog";
+import { initialChatChoice } from "../model/chatStore";
 import {
-  draftSocialAction,
   fetchDailyFeed,
   pushResearchChatSignals,
   triggerDailyBriefing,
@@ -663,6 +667,30 @@ function useChatPageController(params: {
     access.reportStorage(access.commit((s) => ({ ...s, harness: next, model: nextModel })));
   };
 
+  // Never stay stuck on `local` (Incord Mini) when the engine reports it unavailable
+  // (e.g. systems with <10 GB RAM where Incord Mini is never downloaded or offered).
+  useEffect(() => {
+    if (harness !== "local") return;
+    const maybeFallback = () => {
+      if (!hasProbedHarnessAvailability() || isHarnessAvailable("local")) return;
+      const preferred = initialChatChoice();
+      const fallbacks: ChatHarness[] = [
+        ...(preferred.harness !== "local" ? [preferred.harness] : []),
+        "antigravity",
+        "claude",
+        "codex",
+        "api",
+        "copilot",
+      ];
+      const nextHarness = fallbacks.find((h) => isHarnessAvailable(h)) ?? (preferred.harness !== "local" ? preferred.harness : "claude");
+      const nextModel = nextHarness === preferred.harness ? preferred.model : "";
+      access.reportStorage(access.commit((s) => (s.harness === "local" ? { ...s, harness: nextHarness, model: nextModel } : s)));
+    };
+    maybeFallback();
+    return subscribeHarnessAvailability(maybeFallback);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only re-check when harness becomes local
+  }, [harness]);
+
   const activeChat = state.chats.find((c) => c.id === activeChatId) ?? null;
   const selectedChatDate = useMemo(() => chatDateKey(activeChat), [activeChat]);
   const [runningChatId, setRunningChatId] = useState<string | null>(null);
@@ -745,15 +773,24 @@ function useChatPageController(params: {
         return;
       }
       const routedSystemContext = assistant.classifyMessage(raw, undefined, kbRagBlock, soulOverride);
-      const mergedExtra =
-        [extraSystemContext?.trim(), routedSystemContext].filter(Boolean).join("\n\n") || undefined;
-      const turnScope = withExtraSystemContext(withGroupMemory(pageScope, state), mergedExtra);
       const draftCmd = detectOutboundDraftCommand(raw);
-      if (draftCmd) {
-        void draftSocialAction(draftCmd).then((res) => {
-          if (res.ok) bumpFeedRefresh();
-        });
-      }
+      // Zero-extra-token drafting: instead of firing a second separate LLM call to Inagent,
+      // have the Chat AI already answering this turn write the finished ready-to-send message
+      // directly into `draft_text` of a ```watchman draft_reply``` block. Inagent queues a Draft
+      // card in draft-only mode OR dispatches immediately when auto-reply is enabled.
+      const draftDirective = draftCmd
+        ? [
+            `OUTBOUND MESSAGE / DRAFT REQUEST (platform: ${draftCmd.platform}):`,
+            "Write the finished, ready-to-send message yourself in THIS reply — do NOT trigger a separate drafting model and NEVER put instructions like 'Draft a reply...' inside `draft_text`.",
+            "Include ONE fenced ```watchman``` JSON line with the exact ready message in `draft_text` (and `contact_name` / `target` when known):",
+            "```watchman",
+            `{"tool":"draft_reply","args":{"platform":"${draftCmd.platform}","contact_name":"${draftCmd.contact_name ?? ""}","target":"${draftCmd.target ?? draftCmd.contact_name ?? ""}","is_reply":${draftCmd.is_reply ? "true" : "false"},"draft_text":"<exact ready-to-send message>"}}`,
+            "```",
+          ].join("\n")
+        : "";
+      const mergedExtra =
+        [extraSystemContext?.trim(), routedSystemContext, draftDirective].filter(Boolean).join("\n\n") || undefined;
+      const turnScope = withExtraSystemContext(withGroupMemory(pageScope, state), mergedExtra);
       // Cross-check Reddit communities (`r/...`) or websites shared in chat with the Personal Research Template.
       if (/(?:\br\/[a-z0-9_]{2,32}\b|https?:\/\/)/i.test(raw)) {
         void pushResearchChatSignals([raw.slice(0, 400)]);

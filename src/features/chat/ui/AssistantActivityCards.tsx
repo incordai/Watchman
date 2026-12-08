@@ -3,7 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   CONNECTOR_BRAND_META,
   ConnectorBrandIcon,
@@ -17,7 +17,11 @@ import {
   ExternalLink,
   File,
   ImagePlus,
+  Mic,
+  MicOff,
   PenLine,
+  Play,
+  RefreshCw,
   Sparkles,
   Undo2,
   User,
@@ -31,6 +35,14 @@ import {
   type ActivityCard,
   type EarnedAutonomySuggestion,
 } from "../model/inagentClient";
+import { Dictation, type DictationState } from "../../voice/model/dictation";
+import { fetchEngineVoices, type EngineVoices } from "../../voice/model/engineSpeech";
+import { speak, stopSpeaking } from "../../voice/model/speech";
+import {
+  dictationLanguage,
+  loadVoicePreferences,
+  saveEngineVoice,
+} from "../../voice/model/voicePreferences";
 import { GreetingDotArt, parseBriefingSlot } from "./GreetingDotArt";
 
 /*
@@ -464,25 +476,118 @@ function ReceiptCardRow({
   );
 }
 
+let cachedVoicesPromise: Promise<EngineVoices> | null = null;
+function loadLocalVoicesOnce(): Promise<EngineVoices> {
+  if (!cachedVoicesPromise) {
+    cachedVoicesPromise = fetchEngineVoices().catch(() => ({ voices: [], defaultVoice: "" }));
+  }
+  return cachedVoicesPromise;
+}
+
+function formatVoiceLabel(voiceId: string): string {
+  const parts = voiceId.split("_");
+  if (parts.length < 2) return voiceId;
+  const name = parts.slice(1).join(" ");
+  return `${name.charAt(0).toUpperCase()}${name.slice(1)} (${parts[0]})`;
+}
+
 function DraftApprovalCardRow({
   card,
   busy,
   error,
   onDecide,
+  onAskToDraft,
   onDismiss,
 }: {
   card: ActivityCard;
   busy: boolean;
   error?: string;
   onDecide: (card: ActivityCard, decision: "approve" | "reject", editedBody?: string) => void;
+  onAskToDraft?: (prompt: string) => void;
   onDismiss: (id: string) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [draftText, setDraftText] = useState(card.body);
+  const [rewriteOpen, setRewriteOpen] = useState(false);
+  const [rewriteInput, setRewriteInput] = useState("");
+  const [micState, setMicState] = useState<DictationState>("idle");
+  const [micError, setMicError] = useState("");
+  const [voices, setVoices] = useState<string[]>([]);
+  const [selectedVoice, setSelectedVoice] = useState<string>(() => loadVoicePreferences().engineVoice);
+  const [previewingVoice, setPreviewingVoice] = useState(false);
+  const dictationRef = useRef<Dictation | null>(null);
 
   useEffect(() => {
     setDraftText(card.body);
   }, [card.body]);
+
+  useEffect(() => {
+    let alive = true;
+    void loadLocalVoicesOnce().then((res) => {
+      if (!alive || res.voices.length === 0) return;
+      setVoices(res.voices);
+      setSelectedVoice((prev) => prev || res.defaultVoice || res.voices[0] || "");
+    });
+    return () => {
+      alive = false;
+      dictationRef.current?.stop();
+      dictationRef.current = null;
+    };
+  }, []);
+
+  const toggleRewriteMic = () => {
+    setMicError("");
+    if (dictationRef.current?.listening) {
+      dictationRef.current.stop();
+      return;
+    }
+    const d = new Dictation(
+      {
+        onText: (spoken) => {
+          const clean = spoken.trim();
+          if (!clean) return;
+          setRewriteInput((prev) => (prev ? `${prev.trim()} ${clean}` : clean));
+        },
+        onState: (st) => setMicState(st),
+        onError: (msg) => setMicError(msg),
+      },
+      dictationLanguage,
+    );
+    dictationRef.current = d;
+    d.start();
+  };
+
+  const handleVoiceChange = (nextVoice: string) => {
+    setSelectedVoice(nextVoice);
+    saveEngineVoice(nextVoice);
+  };
+
+  const handlePreviewVoice = () => {
+    const text = draftText.trim();
+    if (!text) return;
+    if (previewingVoice) {
+      stopSpeaking();
+      setPreviewingVoice(false);
+      return;
+    }
+    setPreviewingVoice(true);
+    void speak(text, {
+      source: "engine",
+      engineVoice: selectedVoice || undefined,
+      what: "draft_preview",
+    }).finally(() => setPreviewingVoice(false));
+  };
+
+  const submitRewrite = () => {
+    dictationRef.current?.stop();
+    const addon = rewriteInput.trim();
+    if (!addon || !onAskToDraft) return;
+    const target = view.partyName || view.partyAddress || card.recipient || card.title;
+    const prompt = `Rewrite this ${card.connector} draft for ${target} with these changes: ${addon}\n\nCurrent draft:\n${draftText.trim()}`;
+    onAskToDraft(prompt);
+    setRewriteInput("");
+    setRewriteOpen(false);
+  };
 
   const isPending = card.status === "pending_approval";
   const timeText = formatCardTimestamp(card);
@@ -553,8 +658,37 @@ function DraftApprovalCardRow({
         </div>
 
         <div className="space-y-1">
-          <div className="text-[10px] font-semibold uppercase tracking-wide text-content/45">
-            Proposed Reply
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[10px] font-semibold uppercase tracking-wide text-content/45">
+              Proposed Reply
+            </span>
+            {voices.length > 0 ? (
+              <div className="inline-flex items-center gap-1.5">
+                <select
+                  data-card-voice-select={card.id}
+                  aria-label="Voice for reply and social preview"
+                  value={selectedVoice}
+                  onChange={(e) => handleVoiceChange(e.target.value)}
+                  className="rounded border border-stroke/70 bg-transparent px-1.5 py-0.5 text-[10.5px] text-content/80 outline-none focus:border-accent/60"
+                >
+                  {voices.map((v) => (
+                    <option key={v} value={v}>
+                      {formatVoiceLabel(v)}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  data-card-voice-preview={card.id}
+                  onClick={handlePreviewVoice}
+                  title={previewingVoice ? "Stop voice preview" : "Preview draft in selected voice"}
+                  className="inline-flex items-center gap-1 rounded border border-stroke/70 px-1.5 py-0.5 text-[10.5px] text-content/75 hover:bg-content/8 hover:text-content"
+                >
+                  <Play className="h-2.5 w-2.5" aria-hidden="true" />
+                  <span>{previewingVoice ? "Stop" : "Listen"}</span>
+                </button>
+              </div>
+            ) : null}
           </div>
           {editing && isPending ? (
             <textarea
@@ -573,6 +707,81 @@ function DraftApprovalCardRow({
             </div>
           ) : null}
         </div>
+
+        {rewriteOpen && isPending ? (
+          <div
+            data-card-rewrite-popup={card.id}
+            className="space-y-2 rounded-sm border border-accent/35 bg-accent/[0.05] p-2.5"
+          >
+            <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-content/80">
+              <span>Add to or rewrite this message (voice or text)</span>
+              <button
+                type="button"
+                onClick={() => {
+                  dictationRef.current?.stop();
+                  setRewriteOpen(false);
+                }}
+                aria-label="Close rewrite popup"
+                className="rounded p-0.5 text-content/50 hover:bg-content/10 hover:text-content"
+              >
+                <X className="h-3 w-3" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="flex items-start gap-1.5">
+              <textarea
+                data-card-rewrite-input={card.id}
+                aria-label="What would you like to add or change?"
+                placeholder="Type or tap the mic to add details (e.g. 'make it warmer and mention I will call at 7pm')…"
+                value={rewriteInput}
+                onChange={(e) => setRewriteInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    submitRewrite();
+                  }
+                }}
+                rows={2}
+                className="flex-1 rounded-sm border border-content/20 bg-surface px-2 py-1.5 text-[12px] text-content outline-none focus:border-accent"
+              />
+              <button
+                type="button"
+                data-card-rewrite-mic={card.id}
+                onClick={toggleRewriteMic}
+                aria-label={micState === "listening" ? "Stop voice dictation" : "Speak rewrite instructions"}
+                title={micState === "listening" ? "Stop listening" : "Speak rewrite instructions"}
+                className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm border transition ${
+                  micState === "listening"
+                    ? "border-red-500/60 bg-red-500/15 text-red-400"
+                    : "border-stroke bg-content/[0.04] text-content/75 hover:bg-content/10 hover:text-content"
+                }`}
+              >
+                {micState === "listening" ? (
+                  <MicOff className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <Mic className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+              </button>
+            </div>
+            {micState === "listening" ? (
+              <p className="text-[10.5px] text-accent">Listening… speak what you want to add or change.</p>
+            ) : micState === "transcribing" ? (
+              <p className="text-[10.5px] text-content/60">Transcribing…</p>
+            ) : null}
+            {micError ? <p className="text-[10.5px] text-red-400">{micError}</p> : null}
+            <div className="flex items-center justify-end gap-1.5">
+              <button
+                type="button"
+                data-card-rewrite-submit={card.id}
+                disabled={!rewriteInput.trim() || !onAskToDraft}
+                onClick={submitRewrite}
+                className={`${PRIMARY_BTN} inline-flex items-center gap-1 disabled:opacity-45`}
+              >
+                <Sparkles className="h-3 w-3" aria-hidden="true" />
+                <span>Rewrite Draft</span>
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         <CardMediaStrip imageUrls={view.imageUrls} mediaBadges={view.mediaBadges} />
 
@@ -597,7 +806,17 @@ function DraftApprovalCardRow({
             className={`${PRIMARY_BTN} inline-flex items-center gap-1`}
           >
             <Check className="h-3 w-3" aria-hidden="true" />
-            <span>{busy ? "Sending…" : "Approve & Send"}</span>
+            <span>{busy ? "Sending…" : "Send"}</span>
+          </button>
+          <button
+            type="button"
+            data-card-rewrite={card.id}
+            disabled={busy}
+            onClick={() => setRewriteOpen((v) => !v)}
+            className={`${SECONDARY_BTN} inline-flex items-center gap-1`}
+          >
+            <RefreshCw className="h-3 w-3" aria-hidden="true" />
+            <span>Rewrite</span>
           </button>
           <button
             type="button"
@@ -1133,6 +1352,7 @@ export function useAssistantActivityTimeline({
             onDecide={(c, decision, editedBody) =>
               void handleDecideApproval(c, decision, editedBody)
             }
+            onAskToDraft={onAskToDraft}
             onDismiss={handleDismissCard}
           />
         ) : (
