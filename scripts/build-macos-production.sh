@@ -54,6 +54,10 @@ for BIN in insi mailpit gitleaks trivy insbx incode inagent; do
   SRC=""
   if [ "$BIN" = "inagent" ] && [ -x "$PROJECTS_DIR/inagent/target/release/inagent" ]; then
     SRC="$PROJECTS_DIR/inagent/target/release/inagent"
+  elif [ "$BIN" = "insi" ] && [ -x "$PROJECTS_DIR/insi/target/release/insi" ]; then
+    SRC="$PROJECTS_DIR/insi/target/release/insi"
+  elif [ "$BIN" = "incode" ] && [ -x "$PROJECTS_DIR/incord-code/target/release/incode" ]; then
+    SRC="$PROJECTS_DIR/incord-code/target/release/incode"
   elif [ -x "$APP_DEST/Contents/MacOS/$BIN" ]; then
     SRC="$APP_DEST/Contents/MacOS/$BIN"
   fi
@@ -120,6 +124,23 @@ if [ -n "${WATCHMAN_RELEASE_EXPORT_DIR:-}" ]; then
     fi
   done
   ls -lh "$WATCHMAN_RELEASE_EXPORT_DIR"
+fi
+
+if [ "${SKIP_INSTALL:-0}" = "1" ]; then
+  echo "=== 7. SKIP_INSTALL=1 set — cleaning staged binaries & build duplicate without touching $APP_DEST ==="
+  LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+  for DUP in \
+    "$ROOT/target/release/bundle/macos/Watchman.app" \
+    "$ROOT/src-tauri/target/release/bundle/macos/Watchman.app"
+  do
+    if [ -e "$DUP" ]; then
+      "$LSREG" -u "$DUP" 2>/dev/null || true
+      rm -rf "$DUP"
+    fi
+  done
+  rm -rf "$ROOT/src-tauri/binaries"
+  echo "Release artifacts exported; existing $APP_DEST preserved untouched."
+  exit 0
 fi
 
 echo "=== 7. Installing clean $APP_DEST & removing duplicates ==="
