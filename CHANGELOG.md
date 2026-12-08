@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.7] - 2026-12-08
+
+### Added
+
+- **Open-Standard Workload Authorization Grants (WAG) — Free & Local-First:** Local sovereign Ed25519 `wag+jwt` issuer (`auth.redb`), `/.well-known/jwks.json`, `/.well-known/openid-configuration`, RFC 8693 Token Exchange & RFC 7523 JWT-Bearer on `POST /oauth/token`, zero-downtime key rotation (24h grace), instant `jti` revocation, Okta/Auth0/Entra/Keycloak/Cloudflare IdP presets, and **Settings › Agents › Identity (WAG)**. Orchestrator workers auto-mint scoped grants on spawn and revoke on stop/cleanup; `Incode` allowlists `WATCHMAN_WAG_*`; `Inagent` supports automatic RFC 8693/7523 token exchange + 401 refresh; `Insi` scrubs parent session/WAG tokens from eval sandboxes.
+- **Inmetric Local Insights & Live User Model Benchmarks:** Added local `inmetric` telemetry engine, Watchman Insights page, and **Settings › Model Table › Benchmark** for live side-by-side model testing (latency, TTFT, throughput, cost, quality) plus opt-in Ed25519-signed zero-PII community manifests for `incord.ai/benchmarks/`.
+- **Inveda Live Research & 11,785-Card Hybrid RAG KB:** In-process Inveda category research endpoints (`/v1/memory/research/context`, `/categories`) and expanded pre-embedded hybrid RAG KB (11,785 cards including OpenStax Business/Marketing/Finance/Org Behavior, Finance Q&A, Goal-Step WikiHow, Everyday Psychology, and Social Reasoning), plus Background Heartbeat Reply Quality Judge, Discord Bot connector, and Social/X Growth tracking.
+- **Project-Scoped Guard Approval Memory:** Remembers approved non-security file/symbol edits per project (`.incord/approved_edits.json`, manageable in **Settings › Guards**) while keeping read-before-edit, secret/credential blocks (Rule 4/5), and open Code Auditor commit gates strictly enforced.
+- **Proxy Auto-Commit Guarantee:** Automatically commits safe finished project files when an orchestrator finishes or an idle agent leaves work uncommitted, gated by the full in-process secret scan and open Code Auditor checks.
+- **Insi Proactive Evolution Research & Baseline Multi-Scanner Security Gate:** When Research is enabled, Insi scans developments in similar projects, writes `docs/experiments/<slug>.md`, implements and verifies changes with frozen `.insi-bench/` tests, and opens rich draft PRs with full research & project-fit analysis. Whole-repo security scanners compare against baseline so pre-existing findings in another subsystem do not deadlock unrelated fixes.
+- **Voice Follow-Up Polish & Zero-Token Repeat-Last:** Contextual follow-up acknowledgements instead of repeating `"On it, let me look into that"`, plus instant zero-token local replay for `"come again"`, `"can you repeat that"`, `"say that again"`, and `"phir se bolo"`.
+
+### Fixed
+
+- Fixed `.incord/` untracked runtime files (such as `.incord/intake/*.md`) causing Insi to remain stuck in `"waiting"`.
+- Fixed macOS GUI and non-login shell `PATH` resolution in `Insi`, `insi doctor`, and `insi_runner` so bundled `incode`, `cargo`, and Homebrew scanners are always found.
+- Added `GET /v1/memory/rules/for?compact=1` (cutting rule prompt overhead from ~7.3K to <1K tokens), strengthened `AUDIT_SYSTEM` for metadata/embedded-field leak inspection, and added a reviewer self-contradiction guard in `task_board::submit_review`.
+
 ## [1.0.6] - 2026-12-06
 
 ### Added
