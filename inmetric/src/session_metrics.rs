@@ -22,6 +22,7 @@ pub struct SessionMetricsSnapshot {
     pub redundant_file_rereads: u64,
 }
 
+#[derive(Default)]
 pub struct SessionMetrics {
     handouts_generated: u64,
     handout_tokens_sum: u64,
@@ -30,20 +31,6 @@ pub struct SessionMetrics {
     tokens_before_sum: u64,
     tokens_after_sum: u64,
     redundant_file_rereads: u64,
-}
-
-impl Default for SessionMetrics {
-    fn default() -> Self {
-        Self {
-            handouts_generated: 0,
-            handout_tokens_sum: 0,
-            handout_recovery_lat: LatencyRecorder::new(),
-            compactions_completed: 0,
-            tokens_before_sum: 0,
-            tokens_after_sum: 0,
-            redundant_file_rereads: 0,
-        }
-    }
 }
 
 impl SessionMetrics {

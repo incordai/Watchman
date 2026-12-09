@@ -16,7 +16,7 @@ use crate::aggregation::MeasurementTier;
 use crate::privacy::sanitize_categorical_label;
 
 /// How a provider reports `input_tokens` relative to `cached_input_tokens`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TokenAccountingMode {
     /// `input_tokens` is ALREADY uncached input (e.g. `agy` stream-json, Anthropic Messages API).
@@ -24,13 +24,8 @@ pub enum TokenAccountingMode {
     /// `input_tokens` includes `cached_input_tokens` (e.g. OpenAI Responses API).
     InclusiveTotal,
     /// Auto-detect: if `cached_input_tokens > input_tokens`, treat as `SplitUncached`, else `InclusiveTotal`.
+    #[default]
     Auto,
-}
-
-impl Default for TokenAccountingMode {
-    fn default() -> Self {
-        Self::Auto
-    }
 }
 
 /// One provider-reported token usage observation.

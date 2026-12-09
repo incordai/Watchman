@@ -643,10 +643,7 @@ fn check_discord_bot(record: &Record) -> Result<String, String> {
         .map_err(|e| format!("Could not read Discord bot profile: {e}"))?;
     let me: Value = serde_json::from_str(&me_body)
         .map_err(|e| format!("Could not parse Discord bot profile: {e}"))?;
-    let bot_name = me
-        .get("username")
-        .and_then(Value::as_str)
-        .unwrap_or("Bot");
+    let bot_name = me.get("username").and_then(Value::as_str).unwrap_or("Bot");
     let guild_id = record
         .config
         .get("guild_id")

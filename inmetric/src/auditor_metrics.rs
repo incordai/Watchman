@@ -43,6 +43,7 @@ pub struct AuditorMetricsSnapshot {
     pub guard_latency: LatencySummary,
 }
 
+#[derive(Default)]
 pub struct AuditorMetrics {
     audits_total: u64,
     audits_pass: u64,
@@ -60,29 +61,6 @@ pub struct AuditorMetrics {
     guard_false_positives: u64,
     guard_secret_leaks_blocked: u64,
     guard_lat: LatencyRecorder,
-}
-
-impl Default for AuditorMetrics {
-    fn default() -> Self {
-        Self {
-            audits_total: 0,
-            audits_pass: 0,
-            audits_fail_with_repro: 0,
-            audits_fail_no_repro: 0,
-            audits_uncertain_timeout: 0,
-            audits_uncertain_parse_error: 0,
-            cold_audits_count: 0,
-            by_pairing_mode: BTreeMap::new(),
-            audit_lat: LatencyRecorder::new(),
-            insi_runs_total: 0,
-            insi_fail_before_pass_after: 0,
-            guard_checks_total: 0,
-            guard_blocks_total: 0,
-            guard_false_positives: 0,
-            guard_secret_leaks_blocked: 0,
-            guard_lat: LatencyRecorder::new(),
-        }
-    }
 }
 
 impl AuditorMetrics {

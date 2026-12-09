@@ -82,10 +82,10 @@ mod inagent_service;
 mod inbrowse_plugin;
 #[path = "agents/inbrowse_service.rs"]
 mod inbrowse_service;
-#[path = "agents/inmetric_service.rs"]
-mod inmetric_service;
 #[path = "agents/incode_settings.rs"]
 mod incode_settings;
+#[path = "agents/inmetric_service.rs"]
+mod inmetric_service;
 #[path = "agents/insi_errors.rs"]
 mod insi_errors;
 #[path = "agents/mcp_sources.rs"]

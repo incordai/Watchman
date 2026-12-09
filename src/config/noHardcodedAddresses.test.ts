@@ -165,6 +165,22 @@ const THIRD_PARTY: Group[] = [
     files: ["src/features/profile/model/privacyVault.ts"],
     hosts: ["buy.stripe.com"],
   },
+  {
+    why: "Discord Bot REST API used to verify a saved Discord connector token and guild",
+    files: ["src-tauri/src/integrations/connectors.rs"],
+    hosts: ["discord.com"],
+  },
+  {
+    why: "official third-party IdP placeholder templates in Settings › Agents › Identity (WAG)",
+    files: ["src/features/settings/model/wagClient.ts"],
+    hosts: [
+      "*.okta.com",
+      "*.auth0.com",
+      "login.microsoftonline.com",
+      "graph.microsoft.com",
+      "*.cloudflareaccess.com",
+    ],
+  },
 ];
 
 const isReserved = (host: string): boolean =>

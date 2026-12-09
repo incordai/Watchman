@@ -699,9 +699,18 @@ pub fn control_session_env(
     }
     match inner.wag_grants.get(key) {
         Some(wag) => {
-            env.insert("WATCHMAN_WAG_TOKEN".into(), Value::String(wag.token.clone()));
-            env.insert("WATCHMAN_WAG_ISSUER".into(), Value::String(wag.issuer.clone()));
-            env.insert("WATCHMAN_WAG_JWKS_URL".into(), Value::String(wag.jwks_url.clone()));
+            env.insert(
+                "WATCHMAN_WAG_TOKEN".into(),
+                Value::String(wag.token.clone()),
+            );
+            env.insert(
+                "WATCHMAN_WAG_ISSUER".into(),
+                Value::String(wag.issuer.clone()),
+            );
+            env.insert(
+                "WATCHMAN_WAG_JWKS_URL".into(),
+                Value::String(wag.jwks_url.clone()),
+            );
             env.insert(
                 "WATCHMAN_WAG_TOKEN_ENDPOINT".into(),
                 Value::String(wag.token_endpoint.clone()),
@@ -757,10 +766,7 @@ pub fn control_wag_set(
 }
 
 #[tauri::command]
-pub fn control_wag_clear(
-    host: State<'_, ControlHost>,
-    session_id: String,
-) -> Result<(), String> {
+pub fn control_wag_clear(host: State<'_, ControlHost>, session_id: String) -> Result<(), String> {
     let mut inner = host
         .inner
         .lock()

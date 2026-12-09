@@ -18,11 +18,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Proxy Auto-Commit Guarantee:** Automatically commits safe finished project files when an orchestrator finishes or an idle agent leaves work uncommitted, gated by the full in-process secret scan and open Code Auditor checks.
 - **Insi Proactive Evolution Research & Baseline Multi-Scanner Security Gate:** When Research is enabled, Insi scans developments in similar projects, writes `docs/experiments/<slug>.md`, implements and verifies changes with frozen `.insi-bench/` tests, and opens rich draft PRs with full research & project-fit analysis. Whole-repo security scanners compare against baseline so pre-existing findings in another subsystem do not deadlock unrelated fixes.
 - **Voice Follow-Up Polish & Zero-Token Repeat-Last:** Contextual follow-up acknowledgements instead of repeating `"On it, let me look into that"`, plus instant zero-token local replay for `"come again"`, `"can you repeat that"`, `"say that again"`, and `"phir se bolo"`.
+- **Zero-Extra-Token Chat Drafting, Rewrite Popup (Voice Mic + Text) & Local TTS Voice Picker:** Draft cards are written in the same AI turn with zero extra token calls, respect Draft-only vs Auto-send per-contact permissions, and include an inline **Rewrite** popup with both Voice Mic dictation and text instructions plus a local Kokoro TTS voice selector & audio preview right on every social/reply draft card.
 
 ### Fixed
 
 - Fixed `.incord/` untracked runtime files (such as `.incord/intake/*.md`) causing Insi to remain stuck in `"waiting"`.
 - Fixed macOS GUI and non-login shell `PATH` resolution in `Insi`, `insi doctor`, and `insi_runner` so bundled `incode`, `cargo`, and Homebrew scanners are always found.
+- Fixed `< 10 GB` RAM machines (such as 8 GB Apple Silicon Macs) attempting to download or load `incord-mini` for auto-routed requests — all entry points now share `local_llm_fits()` (`10 GB`) and route directly to the configured default CLI/API model, never echoing raw prompts into draft cards on LLM errors.
+- Fixed transient GPU proof speed failures permanently disabling healthy GPUs (speed-only marks now expire after 10 minutes while structural driver errors remain sticky) and ensured macOS builds always merge the signed updater configuration.
 - Added `GET /v1/memory/rules/for?compact=1` (cutting rule prompt overhead from ~7.3K to <1K tokens), strengthened `AUDIT_SYSTEM` for metadata/embedded-field leak inspection, and added a reviewer self-contradiction guard in `task_board::submit_review`.
 
 ## [1.0.6] - 2026-12-06

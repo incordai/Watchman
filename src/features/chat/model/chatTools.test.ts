@@ -27,14 +27,14 @@ describe("what the chat prompt tells the agent it can do", () => {
 
   it("tells an agent with its own tools to use them, never that it cannot", () => {
     const prompt = buildChatPrompt({ ...base, agentTools: true });
-    expect(prompt).toContain("You can search the web and read web pages with your own tools");
+    expect(prompt).toContain("Only use your own web search or fetch tools when Watchman did not provide live data");
     expect(prompt).not.toContain("You cannot run tools");
   });
 
   it("keeps saying it cannot when it runs without tools", () => {
     const prompt = buildChatPrompt(base);
     expect(prompt).toContain("You cannot run tools");
-    expect(prompt).not.toContain("with your own tools");
+    expect(prompt).not.toContain("own web search or fetch tools");
   });
 
   // The owner, 2026-10-30: "they still use a search engine to find news".
@@ -42,7 +42,7 @@ describe("what the chat prompt tells the agent it can do", () => {
     const prompt = buildChatPrompt({ ...base, agentTools: true, newsSource: true });
     expect(prompt).toContain(NEWS_SOURCE_RULE.trim());
     expect(prompt).toContain("For news, use the news source's tools (search_articles, get_article) before web search");
-    expect(prompt.indexOf("For news")).toBeLessThan(prompt.indexOf("You can search the web"));
+    expect(prompt.indexOf("For news")).toBeLessThan(prompt.indexOf("Only use your own web search"));
     expect(buildChatPrompt({ ...base, agentTools: true })).not.toContain("For news");
     expect(buildChatPrompt({ ...base, newsSource: true })).not.toContain("For news");
   });

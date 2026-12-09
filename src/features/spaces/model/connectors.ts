@@ -406,7 +406,7 @@ export function draftProblem(draft: ConnectorDraft): string | null {
       const badRepo = splitList(d.githubRepos).find((repo) => !/^[\w.-]+\/[\w.-]+$/.test(repo));
       if (badRepo) return `"${badRepo}" is not owner/name.`;
       if (d.voiceGuideUrl.trim() && !/^https?:\/\/\S+$/i.test(d.voiceGuideUrl.trim())) {
-        return "Voice guide URL must start with https:// or http://.";
+        return "Voice guide URL must start with http:// or https://";
       }
       return null;
     }

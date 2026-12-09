@@ -201,7 +201,13 @@ pub fn inmetric_record_event(input: FrontendMetricInput) -> Result<bool, String>
             reranked,
             temporal,
         } => {
-            c.record_memory_recall(MeasurementTier::ActualMeasured, latency_us, hit, reranked, temporal);
+            c.record_memory_recall(
+                MeasurementTier::ActualMeasured,
+                latency_us,
+                hit,
+                reranked,
+                temporal,
+            );
         }
         FrontendMetricInput::RulesFor {
             output_tokens,
@@ -288,5 +294,8 @@ pub fn inmetric_export_manifest(preview_only: bool) -> Result<SignedBenchmarkMan
 #[tauri::command]
 pub async fn inmetric_prune() -> Result<usize, String> {
     let a = api().ok_or_else(|| "Inmetric is not initialized yet".to_string())?;
-    a.collector().prune_retention().await.map_err(|e| e.to_string())
+    a.collector()
+        .prune_retention()
+        .await
+        .map_err(|e| e.to_string())
 }

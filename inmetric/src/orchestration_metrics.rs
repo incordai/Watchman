@@ -34,6 +34,7 @@ pub struct OrchestrationMetricsSnapshot {
     pub inbrowse_fallback_rate: f64,
 }
 
+#[derive(Default)]
 pub struct OrchestrationMetrics {
     runs_started: u64,
     runs_completed: u64,
@@ -52,30 +53,6 @@ pub struct OrchestrationMetrics {
     tool_lat: BTreeMap<String, LatencyRecorder>,
     inbrowse_calls: u64,
     inbrowse_playwright_fallbacks: u64,
-}
-
-impl Default for OrchestrationMetrics {
-    fn default() -> Self {
-        Self {
-            runs_started: 0,
-            runs_completed: 0,
-            delegations: 0,
-            tier_escalations_evidenced: 0,
-            tier_escalations_blind: 0,
-            snapshots_taken: 0,
-            rollbacks_triggered: 0,
-            circuit_breakers_tripped: 0,
-            hung_subprocess_interventions: 0,
-            phase1_lat: LatencyRecorder::new(),
-            phase2_lat: LatencyRecorder::new(),
-            phase3_lat: LatencyRecorder::new(),
-            tool_calls_total: 0,
-            tool_errors_total: 0,
-            tool_lat: BTreeMap::new(),
-            inbrowse_calls: 0,
-            inbrowse_playwright_fallbacks: 0,
-        }
-    }
 }
 
 impl OrchestrationMetrics {

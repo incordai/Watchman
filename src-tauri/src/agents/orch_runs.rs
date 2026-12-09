@@ -100,9 +100,10 @@ pub async fn orch_run_action(run_id: String, body: Value) -> Result<Value, Strin
         .unwrap_or("unknown")
         .to_string();
     let t0 = std::time::Instant::now();
-    let res = tauri::async_runtime::spawn_blocking(move || post_action(&origin, &id, &token, &body))
-        .await
-        .map_err(|e| e.to_string())?;
+    let res =
+        tauri::async_runtime::spawn_blocking(move || post_action(&origin, &id, &token, &body))
+            .await
+            .map_err(|e| e.to_string())?;
     let elapsed_us = t0.elapsed().as_micros() as u64;
     let ok = res
         .as_ref()

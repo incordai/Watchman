@@ -683,7 +683,7 @@ function DiscordForm({ value, onChange }: { value: DiscordDraft; onChange: (valu
         <input
           value={value.voiceGuideUrl}
           onChange={(e) => onChange({ ...value, voiceGuideUrl: e.target.value })}
-          placeholder="e.g. https://incord.ai/voice-guide/index.json"
+          placeholder="e.g. https://example.com/voice-guide/index.json"
           className={INPUT}
         />
       </Field>
