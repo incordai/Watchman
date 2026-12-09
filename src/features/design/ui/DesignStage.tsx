@@ -3,7 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { AlertCircle, Key, LoaderCircle, Sparkles, X } from "../../../shared/ui/icons";
+import { AlertCircle, Key, LoaderCircle, X } from "../../../shared/ui/icons";
 import { getSubTypeDef } from "../model/designCatalog";
 import type {
   DesignSubTypeId,
@@ -11,6 +11,7 @@ import type {
   StudioErrorGuidance,
   StudioJobStatus,
 } from "../model/designTypes";
+import { DesignComingSoon } from "./DesignComingSoon";
 import { DesignMediaCard } from "./DesignMediaCard";
 import { WatchmanEmptyStage } from "../../../shared/ui/WatchmanEmptyStage";
 
@@ -105,10 +106,12 @@ export function DesignStage({
   selectedAsset,
   activeRun,
   guidance,
+  comingSoonRun = 0,
   modelId,
   provider,
   onSelectAsset,
   onDismissGuidance,
+  onDismissComingSoon,
   onOpenProvidersSettings,
   onCancelRun,
   onUseAsFirstFrame,
@@ -120,10 +123,13 @@ export function DesignStage({
   selectedAsset: StudioAsset | null;
   activeRun: ActiveStudioRun | null;
   guidance: StudioErrorGuidance | null;
+  /** Non-zero counter when Generate was clicked while Design Studio is in Coming Soon preview. */
+  comingSoonRun?: number;
   modelId?: string | null;
   provider?: string | null;
   onSelectAsset: (asset: StudioAsset) => void;
   onDismissGuidance: () => void;
+  onDismissComingSoon?: () => void;
   onOpenProvidersSettings?: () => void;
   onCancelRun: () => void;
   onUseAsFirstFrame: (dataOrUrl: string, prompt: string) => void;
@@ -134,30 +140,34 @@ export function DesignStage({
   const subAssets = assets.filter((a) => a.subType === subType);
   const featured = selectedAsset && selectedAsset.subType === subType ? selectedAsset : subAssets[0] ?? null;
 
-  const stageHeader = (
-    <div className="min-w-0">
-      <div className="flex items-center gap-2">
-        <Sparkles className="size-4 shrink-0 text-accent" />
-        <h2 className="truncate text-[14px] font-semibold text-content">{def.label} Studio</h2>
+  // Screen-reader title (the visible studio title + description tooltip live in DesignView's top bar).
+  const srTitle = <h2 className="sr-only">{def.label} Studio</h2>;
+
+  if (comingSoonRun > 0) {
+    return (
+      <div className="mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col overflow-hidden">
+        {srTitle}
+        <DesignComingSoon
+          key={comingSoonRun}
+          studioLabel={def.label}
+          onDismiss={() => onDismissComingSoon?.()}
+        />
       </div>
-      <p className="mt-0.5 text-[12px] text-content/55">{def.description}</p>
-    </div>
-  );
+    );
+  }
 
   if (!featured && !activeRun && !guidance) {
     return (
-      <div className="mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col justify-between gap-2 px-3 py-2.5 sm:px-4 sm:py-3">
-        <div className="flex shrink-0 items-center justify-between gap-3">{stageHeader}</div>
-        <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden">
-          <WatchmanEmptyStage model={modelId} provider={provider} />
-        </div>
+      <div className="mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col items-center justify-center overflow-hidden px-3 py-2 sm:px-4">
+        {srTitle}
+        <WatchmanEmptyStage model={modelId} provider={provider} />
       </div>
     );
   }
 
   return (
     <div className="mx-auto w-full max-w-4xl space-y-2.5 px-3 py-2.5 sm:px-4 sm:py-3">
-      {!featured ? stageHeader : null}
+      {srTitle}
       {guidance ? (
         <StudioGuidanceBanner
           guidance={guidance}

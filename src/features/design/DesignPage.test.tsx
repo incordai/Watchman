@@ -289,6 +289,34 @@ describe("DesignComposerBar unified single-box composer and Watchman dropdowns",
     act(() => dismiss.click());
     expect(onDismiss).toHaveBeenCalledTimes(1);
   });
+
+  it("shows animated falling-words Coming Soon notice in DesignStage when Generate is clicked and allows dismiss", () => {
+    const onDismissComingSoon = vi.fn();
+    const host = mount(
+      <DesignStage
+        subType="create-image"
+        assets={[]}
+        selectedAsset={null}
+        activeRun={null}
+        guidance={null}
+        comingSoonRun={1}
+        onSelectAsset={vi.fn()}
+        onDismissGuidance={vi.fn()}
+        onDismissComingSoon={onDismissComingSoon}
+        onCancelRun={vi.fn()}
+        onUseAsFirstFrame={vi.fn()}
+        onEditImage={vi.fn()}
+        onAskAgent={vi.fn()}
+      />,
+    );
+
+    const coming = host.querySelector<HTMLElement>("[data-design-coming-soon]")!;
+    expect(coming).toBeTruthy();
+    expect(coming.textContent).toContain("Coming Soon");
+    expect(coming.querySelectorAll("[data-falling-word]").length).toBeGreaterThanOrEqual(8);
+    clickButtonWithText(coming, "Got it");
+    expect(onDismissComingSoon).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("studioApi wire contract and error guidance", () => {

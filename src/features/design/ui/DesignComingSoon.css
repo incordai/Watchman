@@ -1,0 +1,62 @@
+/* Copyright (c) 2026-2027 Incord Ai.
+ * https://incord.ai
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+ */
+
+@keyframes design-word-fall {
+  0% {
+    transform: translate3d(0, -140%, 0) rotate(var(--fall-rot-start, -6deg));
+    opacity: 0;
+  }
+  12% {
+    opacity: var(--fall-opacity, 0.55);
+  }
+  82% {
+    opacity: var(--fall-opacity, 0.55);
+  }
+  100% {
+    transform: translate3d(var(--fall-drift, 0px), 420px, 0) rotate(var(--fall-rot-end, 8deg));
+    opacity: 0;
+  }
+}
+
+@keyframes design-coming-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(-14px) scale(0.96);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(2px) scale(1.01);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.design-falling-word {
+  position: absolute;
+  top: 0;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+  animation: design-word-fall var(--fall-duration, 4.6s) cubic-bezier(0.32, 0.08, 0.48, 1) var(--fall-delay, 0s) infinite;
+  will-change: transform, opacity;
+}
+
+.design-coming-card {
+  animation: design-coming-pop 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .design-falling-word {
+    animation: none;
+    top: var(--fall-static-top, 30%);
+    opacity: 0.25;
+  }
+  .design-coming-card {
+    animation: none;
+  }
+}

@@ -8,6 +8,7 @@ import { OverlayNav } from "../../../app/shell/TitleBar";
 import { WorkspaceTitleActions } from "../../../app/shell/TitleBarControls";
 import { WindowControls } from "../../../app/shell/WindowControls";
 import { IS_MAC } from "../../../platform/tauri/platform";
+import { Sparkles } from "../../../shared/ui/icons";
 import { ChatPage } from "../../chat/ui/ChatPage";
 import type { ChatPageBridge } from "../../chat/ui/chatPageSlots";
 import {
@@ -18,6 +19,8 @@ import {
   ChatTopBarSlot,
   type ChatPageActions,
 } from "../../chat/ui/chatTopBar";
+import { getSubTypeDef } from "../model/designCatalog";
+import type { DesignSubTypeId } from "../model/designTypes";
 import { DesignComposerBar } from "./DesignComposerBar";
 import { DesignSidebar } from "./DesignSidebar";
 import { DesignStage } from "./DesignStage";
@@ -37,23 +40,35 @@ type Props = {
 function DesignWindowHeader({
   besideRail,
   compactRail,
+  subType,
   actions,
   onClose,
   onToggleSidebar,
 }: {
   besideRail: boolean;
   compactRail: boolean;
+  subType: DesignSubTypeId;
   actions: ComponentProps<typeof WorkspaceTitleActions> | null;
   onClose: () => void;
   onToggleSidebar?: () => void;
 }) {
+  const def = getSubTypeDef(subType);
   return (
     <div className="flex h-10 shrink-0 select-none items-center border-b border-stroke" data-tauri-drag-region="deep">
       {IS_MAC && compactRail ? <div className="w-4 shrink-0" /> : null}
       {IS_MAC && !besideRail ? <div className="w-[78px] shrink-0" /> : null}
       {besideRail ? null : <OverlayNav onBack={onClose} onToggleSidebar={onToggleSidebar} />}
       <div className="flex min-w-0 flex-1 items-center gap-2 px-3 text-[13px]">
-        <span className="truncate font-medium text-content">Design</span>
+        <span className="shrink-0 font-medium text-content/55">Design</span>
+        <span aria-hidden className="text-content/25">/</span>
+        <span
+          data-design-topbar-title
+          title={def.description}
+          className="inline-flex min-w-0 items-center gap-1.5 truncate font-medium text-content"
+        >
+          <Sparkles className="size-3.5 shrink-0 text-accent" aria-hidden="true" />
+          <span className="truncate">{def.label}</span>
+        </span>
       </div>
       {actions ? <WorkspaceTitleActions {...actions} /> : null}
       {IS_MAC ? null : <WindowControls />}
@@ -72,6 +87,7 @@ export function DesignView({
   titleActions,
 }: Props) {
   const [pageActions, setPageActions] = useState<ChatPageActions | null>(null);
+  const [comingSoonRun, setComingSoonRun] = useState(0);
   const bridgeRef = useRef<ChatPageBridge | null>(null);
   const studio = useDesignStudioController(cwd, bridgeRef);
 
@@ -82,6 +98,7 @@ export function DesignView({
       <DesignWindowHeader
         besideRail={besideRail}
         compactRail={compactRail}
+        subType={studio.subType}
         actions={actions}
         onClose={onClose}
         onToggleSidebar={onToggleSidebar}
@@ -106,10 +123,16 @@ export function DesignView({
                         <DesignSidebar
                           {...sidebarProps}
                           activeSubType={studio.subType}
-                          onSelectSubType={studio.handleSelectSubType}
+                          onSelectSubType={(next) => {
+                            setComingSoonRun(0);
+                            studio.handleSelectSubType(next);
+                          }}
                           assets={studio.assets}
                           activeAssetId={studio.selectedAssetId}
-                          onSelectAsset={studio.onSelectSidebarAsset}
+                          onSelectAsset={(asset) => {
+                            setComingSoonRun(0);
+                            studio.onSelectSidebarAsset(asset);
+                          }}
                           onDeleteAsset={studio.onDeleteAsset}
                           threadSubTypes={studio.threadSubTypes}
                         />
@@ -121,10 +144,12 @@ export function DesignView({
                           selectedAsset={studio.selectedAsset}
                           activeRun={studio.activeRun}
                           guidance={studio.guidance}
+                          comingSoonRun={comingSoonRun}
                           modelId={studio.params.model}
                           provider={studio.models.find((m) => m.id === studio.params.model)?.provider ?? null}
                           onSelectAsset={(a) => studio.setSelectedAssetId(a.id)}
                           onDismissGuidance={() => studio.setGuidance(null)}
+                          onDismissComingSoon={() => setComingSoonRun(0)}
                           onOpenProvidersSettings={onOpenProvidersSettings}
                           onCancelRun={studio.cancelRun}
                           onUseAsFirstFrame={studio.onUseAsFirstFrame}
@@ -143,12 +168,12 @@ export function DesignView({
                           generating={studio.activeRun !== null}
                           planning={studio.planning}
                           chatBusy={busy}
-                          canGenerate={studio.canGenerate}
+                          canGenerate={true}
                           onChangeDraft={studio.setDraft}
                           onChangeParams={studio.updateParams}
                           onChangeReferences={studio.updateReferences}
                           onAutoDirect={() => void studio.handleAutoDirect()}
-                          onGenerate={() => void studio.handleGenerate()}
+                          onGenerate={() => setComingSoonRun((n) => n + 1)}
                           onAskAgentChat={onSubmitChat}
                           onOpenDesignSettings={onOpenDesignSettings}
                         />
