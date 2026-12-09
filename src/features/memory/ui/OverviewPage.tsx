@@ -90,9 +90,9 @@ export function OverviewPage() {
   return (
     <div
       ref={lockOverscroll}
-      className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-none"
+      className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-none"
     >
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-3 px-6 pt-5 pb-10">
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-3 px-3.5 pt-5 pb-10 sm:px-6">
         {/* The same row as Tool records: two across, four from 900px. */}
         <div className="grid grid-cols-2 gap-3 min-[900px]:grid-cols-4">
           <Tile>
@@ -140,7 +140,7 @@ export function OverviewPage() {
           </Tile>
         </div>
 
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(340px,1fr))] gap-3">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(340px,100%),1fr))] gap-3">
           <Tile
             title="Memory growth"
             aside={stats ? `${stats.stampedCount.toLocaleString()} dated · latest ${latest}` : undefined}
@@ -168,7 +168,7 @@ export function OverviewPage() {
           </Tile>
         </div>
 
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(340px,1fr))] gap-3">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(340px,100%),1fr))] gap-3">
           <Tile title="Biggest spaces" aside={stats ? `${stats.spaces} total` : undefined}>
             {stats ? (
               <RankBars
@@ -232,14 +232,14 @@ export function Tile({
   return (
     // On hover the surface lifts a hair and its edge catches the light, as the
     // Incord dashboard's tiles do.
-    <section className="min-w-0 rounded-xl border border-stroke bg-content/[0.03] p-4 shadow-[0_18px_40px_-22px_rgba(0,0,0,0.9)] transition-[transform,box-shadow,border-color] duration-200 ease-[cubic-bezier(.2,.8,.2,1)] hover:-translate-y-0.5 hover:border-content/15 hover:shadow-[0_22px_46px_-20px_rgba(0,0,0,0.92)] motion-reduce:transition-none motion-reduce:hover:translate-y-0">
+    <section className="min-w-0 overflow-hidden rounded-xl border border-stroke bg-content/[0.03] p-4 shadow-[0_18px_40px_-22px_rgba(0,0,0,0.9)] transition-[transform,box-shadow,border-color] duration-200 ease-[cubic-bezier(.2,.8,.2,1)] hover:-translate-y-0.5 hover:border-content/15 hover:shadow-[0_22px_46px_-20px_rgba(0,0,0,0.92)] motion-reduce:transition-none motion-reduce:hover:translate-y-0">
       {title ? (
-        <header className="mb-3 flex items-baseline gap-2">
+        <header className="mb-3 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <h2 className="min-w-0 flex-1 truncate text-[13px] font-medium text-content">
             {title}
           </h2>
           {aside ? (
-            <span className="shrink-0 text-[11px] tabular-nums text-content/45">
+            <span className="max-w-full shrink-0 truncate text-[11px] tabular-nums text-content/45">
               {aside}
             </span>
           ) : null}

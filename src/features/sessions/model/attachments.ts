@@ -9,6 +9,7 @@ import {
   pickFiles as pickFilePaths,
   type FileDialogFilter,
 } from "../../../platform/tauri/fs";
+import { isWebClient } from "../../../platform/web/mode";
 import { loadReadAttachmentsLocally } from "../../settings/model/displayPrefs";
 import type { Attachment, AttachmentKind, AttachmentRead } from "./session";
 
@@ -268,13 +269,65 @@ const UPLOAD_PRESET_DIALOG: Record<UploadPreset, { title: string; filters: FileD
   },
 };
 
+const UPLOAD_PRESET_ACCEPT: Record<UploadPreset, string> = {
+  video: "video/*,.mp4,.webm,.mkv,.mov,.m4v",
+  audio: "audio/*,.m4a,.aac,.wav,.mp3,.ogg,.flac",
+  image: "image/*,.png,.jpg,.jpeg,.webp,.gif,.bmp",
+  "pdf-scan": "application/pdf,.pdf",
+};
+
+/** Native browser/mobile file picker used when the web/phone client runs without Tauri's dialog. */
+function pickBrowserFiles(accept?: string): Promise<File[]> {
+  if (typeof document === "undefined") return Promise.resolve([]);
+  return new Promise((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.multiple = true;
+    if (accept) input.accept = accept;
+    input.style.position = "fixed";
+    input.style.left = "-9999px";
+    input.style.opacity = "0";
+    let settled = false;
+    const finish = (files: File[]) => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener("focus", onWindowFocus);
+      input.remove();
+      resolve(files);
+    };
+    const onWindowFocus = () => {
+      // Mobile/desktop browsers fire focus right before or after cancel; give `change` a beat to run.
+      window.setTimeout(() => {
+        if (!settled) finish(input.files ? Array.from(input.files) : []);
+      }, 350);
+    };
+    input.addEventListener("change", () => {
+      finish(input.files ? Array.from(input.files) : []);
+    });
+    input.addEventListener("cancel", () => finish([]));
+    document.body.append(input);
+    window.addEventListener("focus", onWindowFocus, { once: true });
+    input.click();
+  });
+}
+
 export async function pickAttachments(): Promise<Attachment[]> {
+  if (isWebClient()) {
+    const files = await pickBrowserFiles();
+    if (!files.length) return [];
+    return attachmentsFromFiles(files);
+  }
   const paths = await pickFilePaths();
   if (!paths?.length) return [];
   return attachmentsFromPaths(paths);
 }
 
 export async function pickAttachmentsFor(preset: UploadPreset): Promise<Attachment[]> {
+  if (isWebClient()) {
+    const files = await pickBrowserFiles(UPLOAD_PRESET_ACCEPT[preset]);
+    if (!files.length) return [];
+    return attachmentsFromFiles(files);
+  }
   const cfg = UPLOAD_PRESET_DIALOG[preset];
   const paths = await pickFilePaths(cfg.title, cfg.filters);
   if (!paths?.length) return [];
@@ -585,9 +638,70 @@ async function attachmentFromBlob(file: File): Promise<Attachment | null> {
       previewUrl,
     };
   } catch {
+    // On the phone/web client `write_attachment` is not carried over the bridge;
+    // read plain text/code documents directly in the browser so both Session and Chat
+    // can deliver them inline to every model without needing a desktop path.
+    if (isBrowserTextFile(file, mimeType)) {
+      const inline = await readBrowserTextDocument(file);
+      if (inline) {
+        return {
+          id: crypto.randomUUID(),
+          name,
+          mimeType,
+          kind,
+          size: file.size,
+          read: inline,
+          previewUrl,
+        };
+      }
+    }
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     return null;
   }
+}
+
+const MAX_BROWSER_TEXT_CHARS = 80_000;
+
+function isBrowserTextFile(file: File, mimeType: string): boolean {
+  if (mimeType.startsWith("text/")) return true;
+  if (
+    mimeType === "application/json" ||
+    mimeType === "application/xml" ||
+    mimeType === "application/sql" ||
+    mimeType === "application/graphql" ||
+    mimeType === "application/toml" ||
+    mimeType === "application/javascript" ||
+    mimeType === "image/svg+xml"
+  ) {
+    return true;
+  }
+  return isTextExt(extension(file.name));
+}
+
+async function readBrowserTextDocument(file: File): Promise<AttachmentRead | null> {
+  if (file.size > MAX_EMBED_BYTES) return null;
+  try {
+    const raw = typeof file.text === "function" ? await file.text() : await readBlobText(file);
+    if (raw === null) return null;
+    const truncated = raw.length > MAX_BROWSER_TEXT_CHARS;
+    return {
+      kind: "document",
+      text: truncated ? raw.slice(0, MAX_BROWSER_TEXT_CHARS) : raw,
+      truncated,
+      notes: [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+function readBlobText(file: File): Promise<string | null> {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : null);
+    reader.onerror = () => resolve(null);
+    reader.readAsText(file);
+  });
 }
 
 function mimeFromFile(file: File): string {

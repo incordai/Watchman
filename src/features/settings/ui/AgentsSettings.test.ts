@@ -131,7 +131,7 @@ describe("the Agents page", () => {
     for (const id of ids) {
       expect(seen.has(id), id).toBe(true);
     }
-    await clickTab("Sub-agents");
+    await clickTab("Helpers");
     expect(tooltipOf(row("subagent-limit"))).toContain(
       "Each agent builds the same code in its own worktree, so more only makes everything slower.",
     );
@@ -146,7 +146,7 @@ describe("the Agents page", () => {
 
   // Fails if the limit is not the engine's, or a pick is not saved there.
   it("reads the sub-agent limit from the engine and saves a pick there", async () => {
-    await clickTab("Sub-agents");
+    await clickTab("Helpers");
     expect(limit.fetch).toHaveBeenCalledTimes(1);
     expect(row("subagent-limit").textContent).toContain("Sub-agents at once2");
     expect(row("subagent-limit").textContent).not.toContain("(default)");
@@ -160,7 +160,7 @@ describe("the Agents page", () => {
     expect(core.invoke).toHaveBeenCalledWith("agent_memory", { sessionIds: null });
     expect(row("agent-memory").textContent).toContain("2 agents use 900 MB in all");
     expect(row("machine-memory").textContent).toContain("2.0 GB of 8.0 GB");
-    await clickTab("Sub-agents");
+    await clickTab("Helpers");
     expect(tooltipOf(row("subagent-limit"))).toContain("Each agent uses about 450 MB here; with 2.0 GB free, 2 at a time are safe.");
   });
 
@@ -206,7 +206,7 @@ describe("the Agents page", () => {
   });
 
   it("lets the user drag AI reply token and turn sliders from 30K up to Max", async () => {
-    await clickTab("Tokens & limits");
+    await clickTab("Limits");
     expect(row("incode-max-tokens").textContent).toContain("30K · 50K · 100K · Max");
     const slider = row("incode-max-tokens").querySelector<HTMLInputElement>('input[type="range"]')!;
     expect(slider).toBeTruthy();

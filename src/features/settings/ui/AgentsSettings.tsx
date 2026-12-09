@@ -91,7 +91,7 @@ export function AgentsPage() {
         },
         {
           id: "limits",
-          label: "Tokens & limits",
+          label: "Limits",
           description: "Coding reply limits (Max by default), Chat reply limit (30K by default), context window, unfolded code turns, and tool steps per turn.",
           settingIds: [
             "incode-max-tokens",
@@ -106,7 +106,7 @@ export function AgentsPage() {
         },
         {
           id: "subagents",
-          label: "Sub-agents",
+          label: "Helpers",
           description: "How many helpers an agent runs at once, and which models sub-agents and side questions use.",
           settingIds: ["subagent-limit", "subagents", "subagents-cli", "btw", "btw-cli"],
           content: (
@@ -154,7 +154,7 @@ export function AgentsPage() {
         },
         {
           id: "identity",
-          label: "Identity (WAG)",
+          label: "Identity",
           description: "Open-standard Workload Authorization Grants (Ed25519 JWKS, per-agent tokens, and external IdP exchange — free).",
           settingIds: ["wag-issuer", "wag-jwks", "wag-token-endpoint"],
           content: <WorkloadIdentitySettings />,

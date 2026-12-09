@@ -184,7 +184,7 @@ function SettingsHeaderBar({
             className="flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-[12px] text-content/50 hover:bg-content/10 hover:text-content"
           >
             <RotateCcw className="size-3.5" strokeWidth={1.75} />
-            <span className="max-sm:hidden">Restore defaults</span>
+            <span className="max-sm:hidden">Reset</span>
           </button>
         ) : null}
         {phone ? (
@@ -193,14 +193,13 @@ function SettingsHeaderBar({
             aria-label={masked ? "Show private details" : "Hide private details"}
             title={masked ? "Private details hidden — tap to show" : "Private details visible — tap to hide"}
             onClick={() => saveMaskEmails(!masked)}
-            className={`flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11.5px] transition-colors ${
+            className={`grid size-7 shrink-0 place-items-center rounded-md transition-colors ${
               masked
                 ? "text-content/65 hover:bg-content/10 hover:text-content"
                 : "bg-accent/15 text-accent hover:bg-accent/20"
             }`}
           >
             {masked ? <EyeOff className="size-3.5" strokeWidth={1.75} /> : <Eye className="size-3.5" strokeWidth={1.75} />}
-            <span>{masked ? "Hide" : "Show"}</span>
           </button>
         ) : null}
         {worksHere("settings:search") ? <SettingsSearch onReveal={onReveal} /> : null}

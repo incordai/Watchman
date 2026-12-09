@@ -317,7 +317,7 @@ export function VoicePage() {
           },
           {
             id: "dictation",
-            label: "Dictation & commands",
+            label: "Dictation",
             description: "How the microphone in the chat box behaves and short spoken commands.",
             content: <DictationSection prefs={prefs} onTeach={() => setTeaching(true)} />,
           },
@@ -334,7 +334,7 @@ export function VoicePage() {
           },
           {
             id: "voice-mode",
-            label: "Voice mode",
+            label: "Mode",
             description: "Who you talk to in hands-free voice mode.",
             content: (
               <Card title="Voice mode" description="Who you talk to in hands-free voice mode.">

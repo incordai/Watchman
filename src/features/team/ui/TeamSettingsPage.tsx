@@ -115,7 +115,7 @@ export function TeamSettingsPage() {
           },
           {
             id: "owner-key",
-            label: "Owner key",
+            label: "Key",
             description: "Seals what your agents ask you and what the proxy notes for you, so only your own devices can open it. Carry it to your other devices to approve from them too.",
             content: (
               <Card

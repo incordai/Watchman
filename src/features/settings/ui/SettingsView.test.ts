@@ -521,7 +521,7 @@ describe("settings pages", () => {
       return undefined;
     });
     await render("providers");
-    await clickTab("Agent CLIs");
+    await clickTab("CLIs");
 
     const details = container.querySelector<HTMLButtonElement>(
       '[aria-label="Show Codex CLI details"]',
@@ -644,7 +644,7 @@ describe("settings pages", () => {
       return undefined;
     });
     await render("providers");
-    await clickTab("Agent CLIs");
+    await clickTab("CLIs");
     await act(async () =>
       container
         .querySelector<HTMLButtonElement>(
@@ -883,7 +883,7 @@ describe("settings pages", () => {
 
   it("shows path details for every Agent CLI", async () => {
     await render("providers");
-    await clickTab("Agent CLIs");
+    await clickTab("CLIs");
     expect(
       vi.mocked(invoke).mock.calls.some(([command]) => command === "harness_exec"),
     ).toBe(false);
@@ -898,7 +898,7 @@ describe("settings pages", () => {
 
   it("returns focus to the CLI trigger when the details popover closes", async () => {
     await render("providers");
-    await clickTab("Agent CLIs");
+    await clickTab("CLIs");
     const trigger = container.querySelector<HTMLButtonElement>(
       '[aria-label="Show Codex CLI details"]',
     )!;
@@ -920,8 +920,8 @@ describe("settings pages", () => {
       return undefined;
     });
     await render("providers");
-    await clickTab("Agent CLIs");
-    await clickTab("Agent CLIs");
+    await clickTab("CLIs");
+    await clickTab("CLIs");
     await act(async () =>
       container
         .querySelector<HTMLButtonElement>(
@@ -990,7 +990,7 @@ describe("how agents reach Incord", () => {
       steps: [{ id: "unwire", label: "Hooks removed", status: "ok", detail: "backed up" }],
     });
     await render("providers");
-    await clickTab("Hooks & delivery");
+    await clickTab("Hooks");
 
     expect(rowOf("Codex hooks")?.textContent).toContain("C:/h/.codex/hooks.json");
     expect(rowOf("Windsurf hooks")?.textContent).toContain("Not on this computer");
@@ -1017,7 +1017,7 @@ describe("how agents reach Incord", () => {
       steps: [],
     });
     await render("providers");
-    await clickTab("Hooks & delivery");
+    await clickTab("Hooks");
 
     expect(deliveryButtons()).toHaveLength(2);
     expect(deliveryButtons().every((button) => button.disabled)).toBe(true);
@@ -1032,11 +1032,12 @@ describe("how agents reach Incord", () => {
 });
 
 describe("settings search on the phone", () => {
-  it("renders compact search on both phone and desktop alongside Restore defaults", async () => {
+  it("renders a compact search icon button (not an inline input box) alongside Restore defaults", async () => {
     markWebClient();
     try {
       await render("appearance");
-      expect(container.querySelector('[aria-label="Search settings"]')).not.toBeNull();
+      expect(container.querySelector("input[aria-label='Search settings']")).toBeNull();
+      expect(container.querySelector("button[data-settings-search-trigger]")).not.toBeNull();
       expect(container.textContent).toContain("Appearance");
       // Restore defaults keeps its icon and its name for a screen reader.
       expect(container.querySelector('[aria-label="Restore defaults"]')).not.toBeNull();
@@ -1044,23 +1045,33 @@ describe("settings search on the phone", () => {
       resetWebMode();
     }
     await render("appearance");
-    expect(container.querySelector('[aria-label="Search settings"]')).not.toBeNull();
+    expect(container.querySelector("input[aria-label='Search settings']")).toBeNull();
+    expect(container.querySelector("button[data-settings-search-trigger]")).not.toBeNull();
   });
 });
 
 describe("settings search", () => {
   async function type(value: string) {
-    const input = container.querySelector<HTMLInputElement>(
-      '[aria-label="Search settings"]',
-    )!;
+    let input = document.querySelector<HTMLInputElement>(
+      'input[aria-label="Search settings"]',
+    );
+    if (!input) {
+      const trigger = container.querySelector<HTMLButtonElement>(
+        "[data-settings-search-trigger]",
+      )!;
+      await act(async () => trigger.click());
+      input = document.querySelector<HTMLInputElement>(
+        'input[aria-label="Search settings"]',
+      )!;
+    }
     await act(async () => {
       Object.getOwnPropertyDescriptor(
         HTMLInputElement.prototype,
         "value",
-      )!.set!.call(input, value);
-      input.dispatchEvent(new Event("input", { bubbles: true }));
+      )!.set!.call(input!, value);
+      input!.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    return input;
+    return input!;
   }
 
   function options(): HTMLButtonElement[] {
@@ -1127,7 +1138,7 @@ describe("settings search", () => {
     const input = await type("sounds");
     expect(options().length).toBeGreaterThan(0);
     await act(async () => {
-      container
+      document
         .querySelector<HTMLButtonElement>(
           '[aria-label="Clear settings search"]',
         )!
@@ -1342,7 +1353,7 @@ describe("providers scope inheritance", () => {
       JSON.stringify(["cursor"]),
     );
     await render("providers");
-    await clickTab("Agent CLIs");
+    await clickTab("CLIs");
 
     await selectScope("repo");
 

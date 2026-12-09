@@ -394,7 +394,6 @@ export function DesignSidebar(props: DesignSidebarProps) {
   const {
     ref,
     className = "",
-    top,
     chats,
     activeChatId,
     onNewChat,
@@ -439,10 +438,10 @@ export function DesignSidebar(props: DesignSidebarProps) {
     ? `No ${tabDef.label.toLowerCase()} creations match.`
     : `No ${tabDef.label.toLowerCase()} creations yet.`;
 
+  // Design sidebar starts directly with Image / Video / Other tabs and Studio modes
+  // (`Create Image`, etc.) rather than Chat's Personal workspace dropdown on mobile.
   return (
     <aside ref={ref} className={`flex w-68 shrink-0 flex-col border-r border-stroke ${className}`}>
-      {top ? <div className="p-2 pb-0">{top}</div> : null}
-
       <div className="border-b border-stroke p-2">
         <TopCategoryTabs activeTab={activeTab} onSelectTab={handleSelectTab} />
         <SubMenuTopBox

@@ -143,7 +143,7 @@ function providerPageTabs(
     },
     {
       id: "clis",
-      label: "Agent CLIs",
+      label: "CLIs",
       description:
         scope === GLOBAL_PROVIDER_SCOPE
           ? "Default model and picker visibility for each installed agent CLI."
@@ -160,7 +160,7 @@ function providerPageTabs(
     },
     {
       id: "keys",
-      label: "API keys",
+      label: "Keys",
       description: "Multi-key Gemini, OpenAI/ChatGPT, and free API pools with serial 429 fallback, plus system credential keys.",
       settingIds: ["api-key-pool", "provider-keys", "api-fallback"],
       content: (
@@ -182,7 +182,7 @@ function providerPageTabs(
     },
     {
       id: "hooks",
-      label: "Hooks & delivery",
+      label: "Hooks",
       description: "How each agent connects to Incord's memory, rules, and guard.",
       settingIds: ["claude-delivery", "claude-hooks"],
       content: (

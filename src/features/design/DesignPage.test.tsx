@@ -317,6 +317,31 @@ describe("DesignComposerBar unified single-box composer and Watchman dropdowns",
     clickButtonWithText(coming, "Got it");
     expect(onDismissComingSoon).toHaveBeenCalledTimes(1);
   });
+
+  it("omits Chat's Personal workspace dropdown at the top of DesignSidebar on mobile and shows Design studios directly", () => {
+    const host = mount(
+      <DesignSidebar
+        top={<button type="button">Personal</button>}
+        chats={[]}
+        activeChatId={null}
+        onNewChat={vi.fn()}
+        onOpenChat={vi.fn()}
+        onRenameChat={vi.fn()}
+        onDeleteChat={vi.fn()}
+        activeSubType="create-image"
+        onSelectSubType={vi.fn()}
+        assets={[]}
+        activeAssetId={null}
+        onSelectAsset={vi.fn()}
+        onDeleteAsset={vi.fn()}
+        threadSubTypes={{}}
+      />,
+    );
+
+    expect(host.textContent).not.toContain("Personal");
+    expect(host.textContent).toContain("Create Image");
+    expect(host.querySelector('[role="tablist"][aria-label="Design studio tabs"]')).toBeTruthy();
+  });
 });
 
 describe("studioApi wire contract and error guidance", () => {

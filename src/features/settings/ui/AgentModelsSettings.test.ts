@@ -82,9 +82,19 @@ afterEach(async () => {
 });
 
 describe("Settings › Agents › Job models", () => {
-  it("has the orchestrator's tabs, a CLI not installed marked not available", async () => {
+  it("has the orchestrator's tabs, a CLI not installed marked not available via aria-label", async () => {
     await render();
     expect(tabs()).toEqual([
+      "Claude",
+      "Codex",
+      "Antigravity",
+      "Copilot",
+      "Incode",
+      "Local",
+      "Manthan",
+    ]);
+    const ariaLabels = [...container.querySelectorAll('[role=tab]')].map((el) => el.getAttribute("aria-label"));
+    expect(ariaLabels).toEqual([
       "Claude",
       "Codex (not available)",
       "Antigravity (not available)",

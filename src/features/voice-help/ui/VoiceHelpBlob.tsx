@@ -591,27 +591,29 @@ export function VoiceHelpBlob({
                     type="button"
                     role="tab"
                     aria-selected={listScope === "page"}
+                    title="Topics for this page"
                     onClick={() => {
                       setMenu(null);
                       setListScope("page");
                     }}
-                    className={`rounded px-1.5 py-0.5 transition-colors ${
+                    className={`rounded px-2 py-0.5 transition-colors ${
                       listScope === "page"
                         ? "bg-accent/20 font-medium text-accent"
                         : "text-content/60 hover:text-content"
                     }`}
                   >
-                    This page
+                    This
                   </button>
                   <button
                     type="button"
                     role="tab"
                     aria-selected={listScope === "all"}
+                    title="All Watchman help topics"
                     onClick={() => {
                       setMenu(null);
                       setListScope("all");
                     }}
-                    className={`rounded px-1.5 py-0.5 transition-colors ${
+                    className={`rounded px-2 py-0.5 transition-colors ${
                       listScope === "all"
                         ? "bg-accent/20 font-medium text-accent"
                         : "text-content/60 hover:text-content"

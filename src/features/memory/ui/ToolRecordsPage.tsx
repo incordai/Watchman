@@ -172,7 +172,7 @@ export function ToolRecordsPage() {
   const project = projects?.find((p) => p.task === task);
 
   return (
-    <div ref={lockOverscroll} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-none">
+    <div ref={lockOverscroll} className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-none">
       <MenuPanel>
         <MenuSearchList
           label="Project"
@@ -189,7 +189,7 @@ export function ToolRecordsPage() {
         <span className="shrink-0">last captured {project ? timeAgo(project.lastCapturedMs) : "—"}</span>
       </HeaderPanel>
 
-      <div className="mx-auto flex w-full max-w-5xl flex-col gap-3 px-6 py-5 pb-10">
+      <div className="mx-auto flex w-full max-w-5xl flex-col gap-3 px-3.5 py-5 pb-10 sm:px-6">
         {projects?.length === 0 ? (
           <p className="px-1 text-[12px] leading-relaxed text-content/50">
             The recorder has nothing yet. As agents use tools it records the calls, and learns which ones are repeatable

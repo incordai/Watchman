@@ -456,7 +456,7 @@ export function ChatSection({ cwd, recents }: { cwd: string; recents?: RecentPro
         },
         {
           id: "session-log",
-          label: "Session log",
+          label: "Logs",
           description:
             "Watchman keeps everything an agent says and is told in a chat, and sends it to memory.",
           settingIds: ["session-capture", "session-capture-send", "session-capture-keep"],

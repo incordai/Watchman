@@ -7,6 +7,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { markWebClient, resetWebMode } from "../../../platform/web/mode";
 
 // The owner, 2026-10-28: a file added to a session's box stays there until
 // Send, and Send sends it even with no words. Only the computer's file dialog
@@ -38,6 +39,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetWebMode();
   act(() => root.unmount());
   host.remove();
   vi.unstubAllGlobals();
@@ -116,5 +118,32 @@ describe("a file in a session's box", () => {
     expect(menuText).toContain("Upload image");
     expect(menuText).toContain("Direct image (no OCR)");
     expect(menuText).toContain("PDF scan (OCR)");
+  });
+
+  it("shows the same top-left upload menu on the phone app in both Session and Chat composers", async () => {
+    markWebClient();
+    for (const hideTopBar of [false, true]) {
+      act(() =>
+        root.render(
+          createElement(Composer, {
+            focused: true,
+            hideTopBar,
+            harness: "claude",
+            model: "claude-sonnet",
+            runtimeMode: "supervised",
+            executionCwd: "/repo",
+            hideProjectPicker: true,
+            hideBranchPicker: true,
+            onFocus: () => {},
+            onCwdChange: () => {},
+            onModelChange: () => {},
+            onRuntimeModeChange: () => {},
+            onSubmit: vi.fn(),
+          }),
+        ),
+      );
+      const trigger = button("Upload media or scan PDF");
+      expect(trigger, `hideTopBar=${String(hideTopBar)}`).toBeTruthy();
+    }
   });
 });

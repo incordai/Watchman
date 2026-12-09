@@ -201,7 +201,7 @@ export function TopicsPage() {
         ) : null}
       </HeaderPanel>
 
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-6 py-5 pb-10">
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-3.5 py-5 pb-10 sm:px-6">
         <p className="text-[12.5px] leading-relaxed text-content/55">
           What this project's memory is about. Every lesson, fact, handoff, run record, piece of code, session-record
           line and finding joins the topics it is about.

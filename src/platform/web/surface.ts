@@ -98,12 +98,12 @@ export const PHONE_ENTRIES = {
   "project:reveal": { phone: false, reason: "Opens the computer's file manager (reveal_path, not carried)." },
   "project:external-editor": { phone: false, reason: "Opens an editor on the computer (open_in_external_editor, not carried)." },
   "project:notifications-settings": { phone: true, reason: "Opens Settings › Inbox, which is bridged on mobile." },
-  // The composer's + menu (`features/sessions/ui/Composer.tsx`). Its modes
-  // (Plan, Operator, Orchestrator, Draft) are the phone's own, and a pasted
-  // image is sent inline.
+  // The composer's top-left upload menu (`features/sessions/ui/ComposerTopBar.tsx`).
+  // On the phone app it opens the device's native file picker (`<input type="file">`)
+  // and sends images and text/code documents inline in both Sessions and Chat.
   "composer:upload-file": {
-    phone: false,
-    reason: "Picks files with the computer's file dialog (plugin:dialog|open, not carried).",
+    phone: true,
+    reason: "Uses the browser file picker on mobile and sends images and text documents inline.",
   },
   // Settings' top bar (`features/settings/ui/SettingsView.tsx`).
   "settings:search": {

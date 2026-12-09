@@ -42,7 +42,6 @@ const HIDDEN_ON_PHONE: PhoneEntryId[] = [
   "file-menu:open-default",
   "project:reveal",
   "project:external-editor",
-  "composer:upload-file",
   "changes:git-writes",
 ];
 
@@ -60,7 +59,7 @@ describe("entry points on the phone", () => {
       expect(worksHere(id, "phone"), id).toBe(false);
       expect(worksHere(id, "desktop"), id).toBe(true);
     }
-    for (const id of ["footer:sessions", "footer:chat", "footer:explorer", "footer:changes", "footer:settings"] as const) {
+    for (const id of ["footer:sessions", "footer:chat", "footer:explorer", "footer:changes", "footer:settings", "composer:upload-file"] as const) {
       expect(worksHere(id, "phone"), id).toBe(true);
     }
     for (const id of Object.keys(PHONE_ENTRIES) as PhoneEntryId[]) {

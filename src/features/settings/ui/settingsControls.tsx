@@ -15,7 +15,52 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
-import { Check, ChevronDown, Info } from "../../../shared/ui/icons";
+import {
+  AppWindow,
+  Bell,
+  Bot,
+  Brain,
+  Building,
+  CaseSensitive,
+  Check,
+  ChevronDown,
+  Clock,
+  CloudUpload,
+  Database,
+  Eye,
+  FileScript,
+  Folder,
+  Gauge,
+  GitBranch,
+  Globe,
+  ImagePlus,
+  Info,
+  Key,
+  PanelTop,
+  ListBullet,
+  LogIn,
+  Mail,
+  MessageMultiple,
+  MessageSquare,
+  Mic,
+  Monitor,
+  Palette,
+  Pencil,
+  Pipette,
+  Plug,
+  Share,
+  Shield,
+  SlidersHorizontal,
+  Smartphone,
+  Sparkles,
+  Terminal,
+  Trash2,
+  User,
+  UserCircle,
+  Users,
+  Wrench,
+  type IconComponent,
+} from "../../../shared/ui/icons";
 import {
   ColorPickerPopover,
   ColorSwatchRow,
@@ -86,9 +131,84 @@ export type SettingsTabItem = {
   content: ReactNode;
 };
 
+const TAB_ICON_BY_ID: Record<string, IconComponent> = {
+  // General
+  text: CaseSensitive,
+  alerts: Bell,
+  workspace: AppWindow,
+  about: Info,
+  // Appearance
+  theme: Palette,
+  color: Pipette,
+  translucency: Eye,
+  background: ImagePlus,
+  layout: PanelTop,
+  // Agents
+  sessions: Clock,
+  limits: Gauge,
+  subagents: Users,
+  models: Sparkles,
+  orchestrator: Share,
+  identity: Shield,
+  coverage: ListBullet,
+  // Chat
+  transcript: MessageMultiple,
+  chat: MessageSquare,
+  composer: Pencil,
+  editor: FileScript,
+  extras: Sparkles,
+  browser: Globe,
+  "session-log": Database,
+  // Providers
+  accounts: UserCircle,
+  clis: Terminal,
+  keys: Key,
+  hooks: Plug,
+  // Inbox & Research
+  notifications: Bell,
+  model: Sparkles,
+  sources: Globe,
+  // Voice
+  dictation: Mic,
+  replies: MessageSquare,
+  "voice-mode": Bot,
+  // Phones
+  "phone-link": CloudUpload,
+  "local-access": Smartphone,
+  // Account & Connectors & Team
+  sync: UserCircle,
+  apps: Key,
+  engine: Brain,
+  connectors: Plug,
+  "agent-mail": Mail,
+  teams: Users,
+  "owner-key": Key,
+  // Plugins, Archive, Worktrees
+  library: Plug,
+  "sign-in": LogIn,
+  "mcp-sources": Database,
+  projects: Folder,
+  conversations: MessageMultiple,
+  worktrees: GitBranch,
+  cleanup: Trash2,
+  // DNA / fallback
+  user: User,
+  agent: Bot,
+  company: Building,
+  privacy: Shield,
+};
+
+function resolveTabIcon(tab: SettingsTabItem): ReactNode {
+  if (tab.icon) return tab.icon;
+  const Icon = TAB_ICON_BY_ID[tab.id] ?? (tab.id.includes("local") ? Monitor : tab.id.includes("tool") ? Wrench : SlidersHorizontal);
+  return <Icon className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />;
+}
+
 /**
- * Tab bar dividing a Settings page into focused sections (`Text`, `Alerts`, ...).
- * Automatically switches tabs when `RevealedSetting` jumps from Settings search.
+ * Single-row icon tab bar dividing a Settings page into focused sections.
+ * Desktop: active tab shows icon + one-word label; inactive tabs are icon-only
+ * at rest and slide open smoothly on hover/focus so tabs never wrap to 2–3 lines.
+ * Mobile: compact icon-only tabs with active highlight and tooltip/aria-label.
  */
 export function SettingsTabs({
   label,
@@ -126,30 +246,37 @@ export function SettingsTabs({
   return (
     <div>
       {visibleTabs.length > 1 ? (
-        <div className="mb-5 flex flex-wrap items-center gap-2">
+        <div className="mb-5 flex min-w-0 items-center gap-2">
           <div
             role="tablist"
             aria-label={label}
-            className="inline-flex max-w-full flex-wrap gap-0.5 rounded-md border border-content/10 p-0.5 text-[12px]"
+            data-settings-tablist
+            className="inline-flex max-w-full flex-nowrap items-center gap-0.5 overflow-x-auto rounded-lg border border-content/10 bg-content/[0.02] p-0.5 text-[12px] [scrollbar-width:none]"
           >
             {visibleTabs.map((tab) => {
               const selected = tab.id === currentTab.id;
+              const tooltip = tab.description ? `${tab.label} — ${tab.description}` : tab.label;
               return (
                 <button
                   key={tab.id}
                   type="button"
                   role="tab"
                   aria-selected={selected}
-                  title={tab.description}
+                  aria-label={tab.label}
+                  title={tooltip}
+                  data-settings-tab={tab.id}
+                  data-active={selected ? "true" : undefined}
                   onClick={() => setSelectedId(tab.id)}
-                  className={`flex min-w-0 items-center gap-1.5 rounded-[5px] px-2.5 py-1 transition-colors ${
+                  className={`settings-tab-btn inline-flex h-7 shrink-0 items-center rounded-[6px] transition-[background-color,color,padding,gap] duration-200 ease-out ${
                     selected
-                      ? "bg-selection text-content"
-                      : "text-content/50 hover:text-content"
+                      ? "bg-selection font-medium text-content max-sm:text-accent"
+                      : "text-content/55 hover:bg-content/5 hover:text-content"
                   }`}
                 >
-                  {tab.icon}
-                  {tab.label}
+                  <span className="grid size-4 shrink-0 place-items-center">
+                    {resolveTabIcon(tab)}
+                  </span>
+                  <span className="settings-tab-label">{tab.label}</span>
                 </button>
               );
             })}

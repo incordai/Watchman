@@ -381,9 +381,9 @@ describe("DnaPage", () => {
     await flush(4);
   }
 
-  it("renders all four tabs (User DNA, Agent DNA, Company DNA, Privacy & Audit), with helix and field list on User and Agent", async () => {
+  it("renders all four one-word icon tabs (User, Agent, Company, Policy), with helix and field list on User and Agent", async () => {
     await render();
-    expect(tabs().map((tab) => tab.textContent)).toEqual(["User DNA", "Agent DNA", "Company DNA", "Privacy & Audit"]);
+    expect(tabs().map((tab) => tab.textContent)).toEqual(["User", "Agent", "Company", "Policy"]);
     expect(tabs()[0]!.getAttribute("aria-selected")).toBe("true");
     expect(container.querySelector("[data-dna-helix]")).not.toBeNull();
     expect(container.querySelectorAll("[data-dna-field]")).toHaveLength(USER_FIELDS.length);

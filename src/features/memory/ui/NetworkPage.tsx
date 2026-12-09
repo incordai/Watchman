@@ -195,17 +195,17 @@ export function NetworkPage() {
   const notice = renderNetworkNotice({ teams, teamsFailed, roster, failure, self });
 
   return (
-    <div ref={lockOverscroll} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-none">
-      <div className="mx-auto flex w-full max-w-5xl flex-col gap-3 px-6 py-5 pb-10">
+    <div ref={lockOverscroll} className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-none">
+      <div className="mx-auto flex w-full max-w-5xl flex-col gap-3 px-3.5 py-5 pb-10 sm:px-6">
         <div className="flex flex-wrap items-center gap-4 border-b border-stroke px-1 pb-3.5">
-          <div className="grid min-w-[300px] flex-1 grid-cols-4 gap-3.5">
+          <div className="grid min-w-0 flex-1 grid-cols-2 gap-3 sm:grid-cols-4">
             <Stat label="Machines" value={roster ? String(vitals.total) : "—"} />
             <Stat label="Live now" value={roster ? String(vitals.live) : "—"} />
             <Stat label="Countries" value={roster ? String(vitals.countries) : "—"} />
             <Stat label="Via relay" value={roster ? String(vitals.relay) : "—"} />
           </div>
           {teams && teams.length > 1 ? (
-            <div className="w-60 shrink-0">
+            <div className="w-full sm:w-60 sm:shrink-0">
               <SearchableSelect
                 label="Team"
                 value={teamId}
@@ -222,7 +222,7 @@ export function NetworkPage() {
         </div>
 
         <section className="px-1">
-          <header className="mb-3 flex items-center gap-2">
+          <header className="mb-3 flex flex-wrap items-center gap-2">
             <h2 className="min-w-0 flex-1 truncate text-[13px] font-medium text-content">Team machines</h2>
             <div role="radiogroup" aria-label="Map view" className="flex gap-1">
               {MODES.map((m) => (

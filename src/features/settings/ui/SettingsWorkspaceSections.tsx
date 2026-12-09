@@ -50,9 +50,9 @@ export function renderWorkspaceSettingsSection(props: WorkspaceSectionProps): Re
         <SettingsTabs
           label="Plugin sections"
           tabs={[
-            { id: "library", label: "Plugins", settingIds: ["plugins"], content: <PluginLibrary /> },
-            { id: "sign-in", label: "Sign in", settingIds: ["plugin-sign-in"], content: <PluginSignIn /> },
-            { id: "mcp-sources", label: "MCP sources", settingIds: ["mcp-sources"], content: <McpSources /> },
+            { id: "library", label: "Plugins", description: "Installed plugins and extensions.", settingIds: ["plugins"], content: <PluginLibrary /> },
+            { id: "sign-in", label: "Auth", description: "Sign in to plugin services.", settingIds: ["plugin-sign-in"], content: <PluginSignIn /> },
+            { id: "mcp-sources", label: "MCP", description: "Model Context Protocol server sources.", settingIds: ["mcp-sources"], content: <McpSources /> },
           ]}
         />
       );

@@ -51,6 +51,49 @@ body {
   }
 }
 
+/* Settings hover-slide single-row icon tabs (`settingsControls.tsx` SettingsTabs):
+   inactive tabs stay icon-only at rest and slide open smoothly on hover/focus so
+   even 8-tab pages (Agents, Chat) never wrap into 2-3 lines. On mobile/phone screens
+   tabs stay icon-only at rest for a clean single-row bar. */
+.settings-tab-btn {
+  gap: 0;
+  padding-inline: 0.45rem;
+}
+.settings-tab-label {
+  display: inline-block;
+  max-width: 0;
+  opacity: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  transition: max-width 200ms ease-out, opacity 150ms ease-out;
+}
+@media (min-width: 640px) {
+  html:not(.is-phone) .settings-tab-btn[data-active="true"],
+  html:not(.is-phone) .settings-tab-btn:hover,
+  html:not(.is-phone) .settings-tab-btn:focus-visible {
+    gap: 0.375rem;
+    padding-inline: 0.625rem;
+  }
+  html:not(.is-phone) .settings-tab-btn[data-active="true"] .settings-tab-label,
+  html:not(.is-phone) .settings-tab-btn:hover .settings-tab-label,
+  html:not(.is-phone) .settings-tab-btn:focus-visible .settings-tab-label {
+    max-width: 9rem;
+    opacity: 1;
+  }
+}
+html.is-phone .settings-tab-btn[data-active="true"] {
+  color: var(--color-accent);
+}
+html.is-phone [data-icon-tab-label] {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-tab-btn,
+  .settings-tab-label {
+    transition: none;
+  }
+}
+
 @theme {
   /* Preserve descenders in compact labels, including two 10px lines in a 30px tab. */
   --leading-label: 1.4;

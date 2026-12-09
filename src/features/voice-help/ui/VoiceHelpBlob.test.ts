@@ -192,7 +192,7 @@ describe("VoiceHelpBlob", () => {
 
     const win = document.body.querySelector<HTMLElement>("[data-voice-help-window]")!;
     const tabs = [...win.querySelectorAll('[role="tab"]')];
-    const pageTab = tabs.find((b) => b.textContent?.trim() === "This page");
+    const pageTab = tabs.find((b) => b.textContent?.trim() === "This");
     const allTab = tabs.find((b) => b.textContent?.trim() === "All") as
       | HTMLButtonElement
       | undefined;

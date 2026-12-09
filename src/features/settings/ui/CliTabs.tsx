@@ -175,9 +175,10 @@ export function CliTabsRow({
           narrow (the owner, 2026-11-20: "keep the company name on one line, more space for the tabs"). A tab whose
           models cannot be chosen is marked not available. */}
       {shown ? (
-        <div role="tablist" aria-label={label} className="flex flex-wrap gap-1 px-1 pb-2">
+        <div role="tablist" aria-label={label} className="flex flex-nowrap gap-1 overflow-x-auto px-1 pb-2 [scrollbar-width:none]">
           {clis.map((tab) => {
             const available = tab === MANTHAN_TAB || tabAvailable(tab);
+            const title = tabTitle(tab);
             return (
               <button
                 key={tab}
@@ -185,19 +186,21 @@ export function CliTabsRow({
                 type="button"
                 role="tab"
                 aria-selected={tab === shown}
+                aria-label={available ? title : `${title} (not available)`}
+                title={available ? title : `${title} — not available`}
                 onClick={() => onShow(tab)}
-                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border px-3 py-1 text-[12px] ${
+                className={`inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2.5 text-[12px] max-sm:px-2 ${
                   tab === shown
-                    ? "border-content/25 bg-selection text-content"
+                    ? "border-content/25 bg-selection text-content max-sm:text-accent"
                     : "border-content/10 text-content/65 hover:bg-content/5 hover:text-content"
-                } ${available ? "" : "opacity-60"}`}
+                } ${available ? "" : "opacity-55"}`}
               >
                 {tab === MANTHAN_TAB || isApiSource(tab) ? (
                   <ApiCompanyIcon route={tab} className="size-3.5 shrink-0" />
                 ) : (
                   <HarnessIcon harness={tab} className="size-3.5 shrink-0" />
                 )}
-                <span>{available ? tabTitle(tab) : `${tabTitle(tab)} (not available)`}</span>
+                <span data-icon-tab-label className="max-sm:hidden">{title}</span>
               </button>
             );
           })}

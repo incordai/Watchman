@@ -281,7 +281,8 @@ export function ConnectorsPage() {
           },
           {
             id: "agent-mail",
-            label: "Email for agents",
+            label: "Mail",
+            description: "Email address used by your agents.",
             content: <AgentMailCard chosen={chosenMail} onChosen={() => void load()} />,
           },
         ]}

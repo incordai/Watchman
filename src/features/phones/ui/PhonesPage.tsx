@@ -52,7 +52,7 @@ export function PhonesPage() {
       tabs={[
         {
           id: "phone-link",
-          label: "Remote & Cloud box",
+          label: "Remote",
           description: "Pair a phone away from home over the relay, or use a cloud box.",
           content: (
             <div className="space-y-6">
@@ -63,7 +63,7 @@ export function PhonesPage() {
         },
         {
           id: "local-access",
-          label: "Local network & devices",
+          label: "Local",
           description: "Open Watchman in your phone's browser on the same Wi-Fi network and manage device tokens.",
           content: (
             <div className="space-y-6">
@@ -84,7 +84,9 @@ function ThisPhoneCard() {
       title="This phone"
       description="Notifications, the microphone and the camera, each allowed from its own button."
     >
-      <PhonePermissionRows />
+      <div className="px-4 py-1">
+        <PhonePermissionRows />
+      </div>
     </Card>
   );
 }
@@ -310,7 +312,7 @@ function DevicesCard() {
             Paste it on the phone's sign-in page. It is shown only now: Watchman
             keeps no copy it could show again.
           </p>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <code className="min-w-0 flex-1 break-all rounded-md bg-content/5 px-2 py-1 font-mono text-[12px] text-content">
               {added.token}
             </code>
@@ -332,7 +334,7 @@ function DevicesCard() {
           {devices.map((device) => (
             <li
               key={device.id}
-              className="flex items-center gap-4 border-b border-content/5 px-4 py-3 last:border-b-0"
+              className="flex flex-wrap items-center gap-3 border-b border-content/5 px-4 py-3 last:border-b-0"
             >
               <div className="min-w-0 flex-1">
                 <div className="truncate text-[13px] font-medium text-content">{device.name}</div>
@@ -392,14 +394,16 @@ function SettingRow({
   children?: ReactNode;
 }) {
   return (
-    <div className="flex items-start gap-6 border-b border-content/5 px-4 py-3.5 last:border-b-0">
+    <div className="settings-row flex items-start gap-6 border-b border-content/5 px-4 py-3.5 last:border-b-0">
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5 text-[13px] font-medium text-content">
           <span className="min-w-0">{label}</span>
           <InfoTooltip text={description} />
         </div>
       </div>
-      <div className="flex shrink-0 items-center gap-2">{children}</div>
+      <div className="settings-row-control flex min-w-0 max-w-[60%] shrink-0 flex-wrap items-center justify-end gap-2">
+        {children}
+      </div>
     </div>
   );
 }

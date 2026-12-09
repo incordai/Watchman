@@ -224,7 +224,7 @@ export function AccountPage() {
         tabs={[
           {
             id: "sync",
-            label: "Incord account",
+            label: "Account",
             description:
               "Cloud sync puts this machine's memory under your Incord account id, so every device reads the same memory.",
             content: (
@@ -246,13 +246,13 @@ export function AccountPage() {
           },
           {
             id: "apps",
-            label: "API keys & apps",
+            label: "Apps",
             description: "API keys and OAuth MCP connection for external AI apps on this computer.",
             content: <ConnectAppsTab />,
           },
           {
             id: "engine",
-            label: "Memory engine",
+            label: "Engine",
             description:
               "The Incord engine on this computer that Watchman reads and writes, plus embedding configuration.",
             content: <MemoryEngineTab engine={engine} onRefresh={refresh} />,

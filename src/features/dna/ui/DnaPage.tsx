@@ -4,7 +4,22 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useCallback, useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
-import { Check, ChevronDown, Eye, Lock, Pencil, Play, RefreshCw, Trash2, X } from "../../../shared/ui/icons";
+import {
+  Bot,
+  Building,
+  Check,
+  ChevronDown,
+  Eye,
+  Lock,
+  Pencil,
+  Play,
+  RefreshCw,
+  Shield,
+  Trash2,
+  User,
+  X,
+  type IconComponent,
+} from "../../../shared/ui/icons";
 import { PrivateText } from "../../../shared/ui/PrivateText";
 import { useUserProfile } from "../../profile/ui/ProfilePage";
 import type { ProfileState } from "../../profile/model/userProfile";
@@ -48,11 +63,11 @@ import { DnaTablesSection } from "./DnaTablesSection";
 
 type Tab = "user" | "agent" | "company" | "privacy";
 
-const TABS: { id: Tab; label: string }[] = [
-  { id: "user", label: "User DNA" },
-  { id: "agent", label: "Agent DNA" },
-  { id: "company", label: "Company DNA" },
-  { id: "privacy", label: "Privacy & Audit" },
+const TABS: { id: Tab; label: string; title: string; Icon: IconComponent }[] = [
+  { id: "user", label: "User", title: "User DNA", Icon: User },
+  { id: "agent", label: "Agent", title: "Agent DNA", Icon: Bot },
+  { id: "company", label: "Company", title: "Company DNA", Icon: Building },
+  { id: "privacy", label: "Policy", title: "Privacy & Audit policy", Icon: Shield },
 ];
 
 function EyeOffIcon({ className = "size-3.5" }: { className?: string }) {
@@ -89,24 +104,37 @@ export function DnaPage({ header, unlocked = dnaUnlocked() }: { header?: ReactNo
   return (
     <div data-dna-page className="flex min-w-0 flex-col">
       {header}
-      <div role="tablist" aria-label="Whose DNA" className="mb-5 flex flex-wrap gap-1 border-b border-stroke">
-        {TABS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            role="tab"
-            id={`${id}-tab-${item.id}`}
-            aria-selected={tab === item.id}
-            aria-controls={`${id}-panel`}
-            data-dna-tab={item.id}
-            onClick={() => setTab(item.id)}
-            className={`-mb-px border-b-2 px-3 py-1.5 text-[13px] ${
-              tab === item.id ? "border-accent font-medium text-content" : "border-transparent text-content/55 hover:text-content"
-            }`}
-          >
-            {item.label}
-          </button>
-        ))}
+      <div
+        role="tablist"
+        aria-label="Whose DNA"
+        className="mb-5 inline-flex max-w-full flex-nowrap items-center gap-0.5 self-start overflow-x-auto rounded-lg border border-content/10 bg-content/[0.02] p-0.5 text-[12px] [scrollbar-width:none]"
+      >
+        {TABS.map((item) => {
+          const selected = tab === item.id;
+          const Icon = item.Icon;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              id={`${id}-tab-${item.id}`}
+              aria-selected={selected}
+              aria-controls={`${id}-panel`}
+              aria-label={item.label}
+              title={item.title}
+              data-dna-tab={item.id}
+              onClick={() => setTab(item.id)}
+              className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[6px] px-2.5 transition-colors max-sm:px-2 ${
+                selected
+                  ? "bg-selection font-medium text-content max-sm:text-accent"
+                  : "text-content/55 hover:bg-content/5 hover:text-content"
+              }`}
+            >
+              <Icon className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
+              <span data-icon-tab-label className="max-sm:hidden">{item.label}</span>
+            </button>
+          );
+        })}
       </div>
       <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-tab-${tab}`} data-dna-panel={tab} className="min-w-0">
         {tab === "user" ? (

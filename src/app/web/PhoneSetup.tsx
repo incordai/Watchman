@@ -132,10 +132,10 @@ function Row({
 }) {
   return (
     <div className="flex items-start gap-3 py-3">
-      <span className="mt-0.5 text-content/70">{icon}</span>
+      <span className="mt-0.5 shrink-0 text-content/70">{icon}</span>
       <div className="min-w-0 flex-1">
         <div className="text-[13.5px] font-medium text-content">{title}</div>
-        <p className="mt-0.5 text-[12px] leading-relaxed text-content/55">{detail}</p>
+        <p className="mt-0.5 break-words text-[12px] leading-relaxed text-content/55">{detail}</p>
       </div>
       {state === "granted" ? (
         <span className="flex shrink-0 items-center gap-1 pt-0.5 text-[12px] text-emerald-400">
@@ -144,13 +144,18 @@ function Row({
       ) : state === "denied" ? (
         <span className="shrink-0 pt-0.5 text-[12px] text-amber-300">Blocked</span>
       ) : state === "unsupported" ? (
-        <span className="shrink-0 pt-0.5 text-[12px] text-content/40">Not on this browser</span>
+        <span
+          title="Not supported on this browser"
+          className="shrink-0 pt-0.5 text-[11.5px] text-content/40"
+        >
+          Unavailable
+        </span>
       ) : state === "install-first" ? null : (
         <button
           type="button"
           disabled={busy}
           onClick={onAllow}
-          className="primary-action shrink-0 rounded-full px-3.5 py-1.5 text-[12.5px] font-medium"
+          className="primary-action shrink-0 rounded-full px-3 py-1.5 text-[12px] font-medium"
         >
           {busy ? "Asking…" : "Allow"}
         </button>

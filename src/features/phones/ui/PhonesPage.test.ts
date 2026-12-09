@@ -97,7 +97,7 @@ function type(selector: string, value: string) {
 
 async function openLocalTab() {
   await act(async () => {
-    button("Local network & devices").click();
+    button("Local").click();
   });
   await settle();
 }
