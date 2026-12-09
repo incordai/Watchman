@@ -64,8 +64,14 @@ async fn end_to_end_continuous_telemetry_separation_privacy_and_signing() {
             mode: TokenAccountingMode::SplitUncached,
         },
     );
-    collector.record_task_outcome(MeasurementTier::ActualMeasured, TaskOutcomeStatus::VerifiedPass);
-    collector.record_task_outcome(MeasurementTier::ControlledBenchmark, TaskOutcomeStatus::VerifiedFail);
+    collector.record_task_outcome(
+        MeasurementTier::ActualMeasured,
+        TaskOutcomeStatus::VerifiedPass,
+    );
+    collector.record_task_outcome(
+        MeasurementTier::ControlledBenchmark,
+        TaskOutcomeStatus::VerifiedFail,
+    );
 
     // 4. Record domain metrics & trigger automatic diagnostics (rules bloat + timeout + blind escalation).
     collector.record_memory_recall(MeasurementTier::ActualMeasured, 12_500, true, false, true);
@@ -97,9 +103,18 @@ async fn end_to_end_continuous_telemetry_separation_privacy_and_signing() {
 
     // Verify automated bottleneck diagnostics caught W10, W4, W6.
     let alert_ids: Vec<&str> = snap.diagnostics.iter().map(|a| a.id.as_str()).collect();
-    assert!(alert_ids.contains(&"W10-rules-bloat"), "missing W10 alert: {alert_ids:?}");
-    assert!(alert_ids.contains(&"W4-auditor-timeouts"), "missing W4 alert: {alert_ids:?}");
-    assert!(alert_ids.contains(&"W6-blind-escalation"), "missing W6 alert: {alert_ids:?}");
+    assert!(
+        alert_ids.contains(&"W10-rules-bloat"),
+        "missing W10 alert: {alert_ids:?}"
+    );
+    assert!(
+        alert_ids.contains(&"W4-auditor-timeouts"),
+        "missing W4 alert: {alert_ids:?}"
+    );
+    assert!(
+        alert_ids.contains(&"W6-blind-escalation"),
+        "missing W6 alert: {alert_ids:?}"
+    );
 
     // Verify SQLite persistence + self-overhead measurement.
     let store = InmetricStorage::open(&StorageConfig::in_path(&db_path)).expect("reopen");
@@ -114,7 +129,9 @@ async fn end_to_end_continuous_telemetry_separation_privacy_and_signing() {
     // 6. Grant explicit consent -> signed Ed25519 manifest verifies cleanly and contains zero PII/paths.
     let mut consented = PrivacyConfig::default();
     consented.grant_external_consent("2026-12-v1");
-    collector.set_privacy_config(consented).expect("save consent");
+    collector
+        .set_privacy_config(consented)
+        .expect("save consent");
 
     let manifest = export_signed_manifest(&collector, "1.0.6", false).expect("signed export");
     assert!(manifest.verify().expect("verify"));
@@ -148,12 +165,20 @@ async fn end_to_end_continuous_telemetry_separation_privacy_and_signing() {
 #[test]
 fn privacy_firewall_blocks_secrets_paths_prompts_and_emails() {
     assert!(contains_sensitive_pattern("sk-proj-1234567890"));
-    assert!(contains_sensitive_pattern("D:\\Projects\\watchman\\secret.rs"));
+    assert!(contains_sensitive_pattern(
+        "D:\\Projects\\watchman\\secret.rs"
+    ));
     assert!(contains_sensitive_pattern("/Users/ravi/.ssh/id_ed25519"));
     assert!(contains_sensitive_pattern("ravi@incord.ai"));
     assert!(contains_sensitive_pattern("line 1\nline 2 prompt"));
-    assert_eq!(sanitize_categorical_label("C:\\Users\\ravi\\app", 32), "redacted");
-    assert_eq!(sanitize_categorical_label("gemini-4-neon-high", 32), "gemini-4-neon-high");
+    assert_eq!(
+        sanitize_categorical_label("C:\\Users\\ravi\\app", 32),
+        "redacted"
+    );
+    assert_eq!(
+        sanitize_categorical_label("gemini-4-neon-high", 32),
+        "gemini-4-neon-high"
+    );
 }
 
 #[test]
@@ -161,8 +186,9 @@ fn starts_cleanly_from_non_tokio_sync_thread() {
     let dir = tempfile::tempdir().expect("tempdir");
     let db_path = dir.path().join("sync_start.sqlite");
     // Must never panic when called from a synchronous OS GUI thread (e.g. macOS AppKit main thread).
-    let collector = InmetricCollector::start(StorageConfig::in_path(&db_path), EventBusConfig::default())
-        .expect("start collector without tokio reactor");
+    let collector =
+        InmetricCollector::start(StorageConfig::in_path(&db_path), EventBusConfig::default())
+            .expect("start collector without tokio reactor");
     collector.record_orchestration_event("snapshot");
     let snap = collector.snapshot();
     assert_eq!(snap.orchestration.snapshots_taken, 1);
