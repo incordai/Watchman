@@ -8,6 +8,7 @@ import type { ChatScope } from "../model/chatScope";
 import { findModel } from "../../sessions/model/models";
 import type { Block, HarnessId } from "../../sessions/model/session";
 import { AgentTranscript } from "../../sessions/ui/AgentTranscript";
+import { WatchmanEmptyStage } from "../../../shared/ui/WatchmanEmptyStage";
 import { researchStatus, type ResearchProgress } from "../model/research";
 import { ChatSidebar } from "./ChatSidebar";
 
@@ -115,7 +116,8 @@ export function ChatTranscriptArea({
   inlineCards?: ReactNode;
   onAddToChat: (text: string) => void;
 }) {
-  const showTranscript = hasActiveChat && (hasMessages || (inlineTimeline?.length ?? 0) > 0 || !aboveTranscript);
+  const hasConversation = hasMessages || (inlineTimeline?.length ?? 0) > 0 || busy;
+  const showTranscript = hasActiveChat && (hasConversation || Boolean(inlineCards));
   const liveStatus =
     busy && researchProgress
       ? researchStatus(researchProgress, findModel(model)?.name ?? model)
@@ -128,7 +130,7 @@ export function ChatTranscriptArea({
           className={
             showTranscript
               ? "max-h-[56%] min-h-0 shrink-0 overflow-y-auto border-b border-stroke"
-              : "min-h-0 flex-1 overflow-y-auto"
+              : "flex min-h-0 flex-1 flex-col overflow-y-auto"
           }
         >
           {aboveTranscript}
@@ -151,13 +153,14 @@ export function ChatTranscriptArea({
           />
         </div>
       ) : !aboveTranscript ? (
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-4">
-          <div className="grid flex-1 place-items-center px-2 py-6">
-            <div className="max-w-md text-center">
-              <h1 className="text-[20px] font-semibold text-content">{heading}</h1>
-              <p className="mt-2 text-[12.5px] leading-relaxed text-content/45">{blurb}</p>
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden px-4 py-3">
+          <WatchmanEmptyStage harness={harness} model={model} />
+          {!hasActiveChat ? (
+            <div className="mt-1 max-w-md text-center">
+              <h1 className="text-[18px] font-semibold text-content">{heading}</h1>
+              <p className="mt-1 text-[12px] leading-relaxed text-content/45">{blurb}</p>
             </div>
-          </div>
+          ) : null}
         </div>
       ) : null}
 

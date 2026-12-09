@@ -33,10 +33,10 @@ describe("when the orchestrator intro shows", () => {
     expect(showsIntro("s1", { started: false, handsFree: true })).toBe(false);
   });
 
-  it("never plays again in a session where it ended, but does in another", () => {
+  it("never plays again once seen on first launch, including in new sessions or windows", () => {
     markIntroDone("s1");
     expect(showsIntro("s1", { started: false, handsFree: false })).toBe(false);
-    expect(showsIntro("s2", { started: false, handsFree: false })).toBe(true);
+    expect(showsIntro("s2", { started: false, handsFree: false })).toBe(false);
   });
 
   it("does not show without a session", () => {

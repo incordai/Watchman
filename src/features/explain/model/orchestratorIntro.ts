@@ -18,25 +18,51 @@
 export const INTRO_VOICE_DIR = "/decks/watchman-orchestrator";
 
 const MUTED_KEY = "watchman.orchestratorIntro.muted";
+/** First-launch persistence key: once played/dismissed once, never auto-plays in subsequent windows. */
+const SEEN_ONCE_KEY = "watchman.orchestratorIntro.seenOnce";
 
-/** Sessions whose intro was dismissed, finished or overtaken by the chat: it never plays there again. */
+/** Sessions whose intro was dismissed, finished or overtaken by the chat. */
 const done = new Set<string>();
+let seenOnceMemory = false;
 
-/** Who is told when a session's intro ends: `ui/OrchestratorIntro.tsx`, so a skip or a close made elsewhere hides it. */
+/** Who is told when the intro ends: `ui/OrchestratorIntro.tsx` and `EmptySession.tsx`. */
 const listeners = new Set<() => void>();
 
-/** Whether the intro has already ended in `sessionId`. */
-export const introDone = (sessionId: string): boolean => done.has(sessionId);
+/** Whether the first-launch intro video has already been seen once on this machine. */
+export function introSeenOnce(): boolean {
+  if (seenOnceMemory) return true;
+  try {
+    if (window.localStorage.getItem(SEEN_ONCE_KEY) === "1") {
+      seenOnceMemory = true;
+      return true;
+    }
+  } catch {
+    // Storage unavailable: fall back to in-memory flag for this app run.
+  }
+  return false;
+}
+
+/** Whether the intro has already ended (either globally after first launch, or for `sessionId`). */
+export const introDone = (sessionId: string): boolean => introSeenOnce() || done.has(sessionId);
 
 /**
- * The intro ended in `sessionId`: skipped, finished, the user started the chat, or the user closed the orchestrator
- * (the owner, 2026-11-25: closing it leaves the normal greeting; `sessions/ui/Composer.tsx` calls this when the
- * orchestrator is taken off). Every listener hears it.
+ * The intro ended: skipped, finished, the user started the chat, or the user closed the orchestrator.
+ * Marks the first-launch intro as seen permanently so subsequent new windows show the lightweight
+ * dotted Watchman + model particle logo stage instead of replaying the video.
  */
 export function markIntroDone(sessionId: string): void {
-  if (!sessionId || done.has(sessionId)) return;
+  if (!sessionId) return;
+  const already = seenOnceMemory && done.has(sessionId);
   done.add(sessionId);
-  listeners.forEach((listener) => listener());
+  seenOnceMemory = true;
+  try {
+    window.localStorage.setItem(SEEN_ONCE_KEY, "1");
+  } catch {
+    // Storage refused (a private window): the in-memory flag still holds for this run.
+  }
+  if (!already) {
+    listeners.forEach((listener) => listener());
+  }
 }
 
 /** Hear every intro that ends, for `useSyncExternalStore`; returns the unsubscribe. */
@@ -45,9 +71,15 @@ export function subscribeIntroDone(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-/** For tests: forget every session. */
+/** For tests: forget every session and reset the first-launch flag. */
 export function resetIntroSessions(): void {
   done.clear();
+  seenOnceMemory = false;
+  try {
+    window.localStorage.removeItem(SEEN_ONCE_KEY);
+  } catch {
+    // Ignore storage errors in non-DOM test contexts.
+  }
 }
 
 /**

@@ -121,6 +121,8 @@ export function DesignView({
                           selectedAsset={studio.selectedAsset}
                           activeRun={studio.activeRun}
                           guidance={studio.guidance}
+                          modelId={studio.params.model}
+                          provider={studio.models.find((m) => m.id === studio.params.model)?.provider ?? null}
                           onSelectAsset={(a) => studio.setSelectedAssetId(a.id)}
                           onDismissGuidance={() => studio.setGuidance(null)}
                           onOpenProvidersSettings={onOpenProvidersSettings}

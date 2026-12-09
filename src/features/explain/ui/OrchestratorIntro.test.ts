@@ -72,9 +72,9 @@ describe("the orchestrator intro", () => {
     expect(card()).toBeNull();
   });
 
-  it("another session's close leaves this one playing", async () => {
+  it("once dismissed in one session, stays dismissed across new sessions and windows", async () => {
     await act(async () => root.render(createElement(OrchestratorIntro, { sessionId: "s3" })));
     await act(async () => markIntroDone("other"));
-    expect(card()).not.toBeNull();
+    expect(card()).toBeNull();
   });
 });

@@ -19,6 +19,9 @@ import {
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
 import { TerminalGridBackground } from "../../terminal/ui/TerminalGridBackground";
 import { OrchestratorIntro } from "../../explain/ui/OrchestratorIntro";
+import { introDone, subscribeIntroDone } from "../../explain/model/orchestratorIntro";
+import { isVoiceModeOpen, subscribeVoiceMode } from "../../voice/model/notificationSpeech";
+import { WatchmanEmptyStage } from "../../../shared/ui/WatchmanEmptyStage";
 import {
   closeGameWindow,
   isGameWindowOpen,
@@ -29,6 +32,8 @@ type Props = {
   cwd: string;
   /** The session shown; its tab names the game while one is played here. */
   sessionId?: string;
+  harness?: string;
+  model?: string;
   hasChatBackground?: boolean;
 };
 
@@ -70,7 +75,7 @@ export function belowGames(games: boolean, gameWindowOpen: boolean): string {
   return gameWindowOpen ? "top-16" : "top-[clamp(6rem,32%,24rem)]";
 }
 
-export function EmptySession({ cwd, sessionId, hasChatBackground }: Props) {
+export function EmptySession({ cwd, sessionId, harness, model, hasChatBackground }: Props) {
   const lockOverscroll = useLockOverscroll<HTMLDivElement>();
   const arcadeEnabled = useSyncExternalStore(
     subscribeGridArcadeEnabled,
@@ -82,6 +87,17 @@ export function EmptySession({ cwd, sessionId, hasChatBackground }: Props) {
     isGameWindowOpen,
     () => false,
   );
+  const introEnded = useSyncExternalStore(
+    subscribeIntroDone,
+    () => (sessionId ? introDone(sessionId) : true),
+    () => true,
+  );
+  const handsFree = useSyncExternalStore(
+    subscribeVoiceMode,
+    isVoiceModeOpen,
+    isVoiceModeOpen,
+  );
+  const showFirstLaunchIntro = Boolean(sessionId) && !introEnded && !handsFree;
   const getProjectLabel = () =>
     looksLikeProject(cwd)
       ? resolveTabGroupLabel(
@@ -114,17 +130,15 @@ export function EmptySession({ cwd, sessionId, hasChatBackground }: Props) {
       {/*
         The greeting: the composer is docked at the bottom of the pane
         (SessionPane.tsx), the same place as in a session with messages, so it
-        never moves when the first one is sent. The greeting and, until the user
-        starts the chat, the orchestrator intro under it fill the composer's
-        column (max-w-4xl) FROM JUST BELOW THE GAMES' SLIDER DOWN TO THE MESSAGE
-        BOX, never over the slider, so it stays playable while the intro plays,
-        and the intro is sized to that space, so nothing scrolls (the owner,
-        2026-11-26: "below that slider and till the top of the text input box,
-        so no scroll needed"; not a box of its own; explain/ui/OrchestratorIntro.tsx).
+        never moves when the first one is sent. The greeting and, below it, either
+        the first-launch Orchestrator intro video (played once) or the lightweight
+        dotted Watchman + active model particle logo fill the composer's column
+        (max-w-4xl) FROM JUST BELOW THE GAMES' SLIDER DOWN TO THE MESSAGE BOX,
+        never overlapping the top game strip or bottom text input.
       */}
       <div
         data-empty-session-column
-        className={`pointer-events-none absolute inset-x-0 bottom-0 z-10 mx-auto flex w-full max-w-4xl flex-col items-stretch justify-center gap-3 px-4 py-3 ${belowGames(arcadeEnabled && !hasChatBackground, gameWindowOpen)}`}
+        className={`pointer-events-none absolute inset-x-0 bottom-0 z-10 mx-auto flex w-full max-w-4xl flex-col items-stretch justify-center gap-2 overflow-hidden px-4 py-2 ${belowGames(arcadeEnabled && !hasChatBackground, gameWindowOpen)}`}
       >
         <h1
           data-empty-session-greeting
@@ -133,7 +147,11 @@ export function EmptySession({ cwd, sessionId, hasChatBackground }: Props) {
         >
           {title}
         </h1>
-        <OrchestratorIntro sessionId={sessionId} />
+        {showFirstLaunchIntro ? (
+          <OrchestratorIntro sessionId={sessionId} />
+        ) : !hasChatBackground ? (
+          <WatchmanEmptyStage harness={harness} model={model} compact />
+        ) : null}
       </div>
     </div>
   );

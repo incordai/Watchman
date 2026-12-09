@@ -12,6 +12,7 @@ import type {
   StudioJobStatus,
 } from "../model/designTypes";
 import { DesignMediaCard } from "./DesignMediaCard";
+import { WatchmanEmptyStage } from "../../../shared/ui/WatchmanEmptyStage";
 
 export interface ActiveStudioRun {
   jobId?: string;
@@ -104,6 +105,8 @@ export function DesignStage({
   selectedAsset,
   activeRun,
   guidance,
+  modelId,
+  provider,
   onSelectAsset,
   onDismissGuidance,
   onOpenProvidersSettings,
@@ -117,6 +120,8 @@ export function DesignStage({
   selectedAsset: StudioAsset | null;
   activeRun: ActiveStudioRun | null;
   guidance: StudioErrorGuidance | null;
+  modelId?: string | null;
+  provider?: string | null;
   onSelectAsset: (asset: StudioAsset) => void;
   onDismissGuidance: () => void;
   onOpenProvidersSettings?: () => void;
@@ -141,8 +146,11 @@ export function DesignStage({
 
   if (!featured && !activeRun && !guidance) {
     return (
-      <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-3 px-3 py-2.5 sm:px-4 sm:py-3">
-        {stageHeader}
+      <div className="mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col justify-between gap-2 px-3 py-2.5 sm:px-4 sm:py-3">
+        <div className="flex shrink-0 items-center justify-between gap-3">{stageHeader}</div>
+        <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden">
+          <WatchmanEmptyStage model={modelId} provider={provider} />
+        </div>
       </div>
     );
   }
