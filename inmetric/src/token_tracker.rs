@@ -84,7 +84,8 @@ pub struct ModelTokenSummary {
 
 impl ModelTokenSummary {
     pub fn total_input_tokens(&self) -> u64 {
-        self.uncached_input_tokens.saturating_add(self.cached_input_tokens)
+        self.uncached_input_tokens
+            .saturating_add(self.cached_input_tokens)
     }
 
     pub fn cache_hit_ratio(&self) -> f64 {
@@ -148,7 +149,8 @@ impl TokenTracker {
         snap.cache_hit_ratio = if total_in == 0 {
             0.0
         } else {
-            ((snap.total_cached_input_tokens as f64 / total_in as f64) * 10_000.0).round() / 10_000.0
+            ((snap.total_cached_input_tokens as f64 / total_in as f64) * 10_000.0).round()
+                / 10_000.0
         };
         snap
     }

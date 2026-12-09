@@ -166,7 +166,8 @@ pub fn export_signed_manifest(
         manifest_id: uuid::Uuid::new_v4().to_string(),
         algorithm: "Ed25519+SHA256".to_string(),
         payload_sha256: payload_sha256.clone(),
-        public_key_b64: base64::engine::general_purpose::STANDARD.encode(keypair.public_key().as_ref()),
+        public_key_b64: base64::engine::general_purpose::STANDARD
+            .encode(keypair.public_key().as_ref()),
         signature_b64: base64::engine::general_purpose::STANDARD.encode(sig.as_ref()),
         aggregate,
     };

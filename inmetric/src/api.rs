@@ -96,12 +96,18 @@ impl InmetricApi {
         self.collector.privacy_config()
     }
 
-    pub fn update_privacy_config(&self, cfg: PrivacyConfig) -> Result<PrivacyConfig, InmetricError> {
+    pub fn update_privacy_config(
+        &self,
+        cfg: PrivacyConfig,
+    ) -> Result<PrivacyConfig, InmetricError> {
         self.collector.set_privacy_config(cfg.clone())?;
         Ok(cfg)
     }
 
-    pub fn export_manifest(&self, preview_only: bool) -> Result<SignedBenchmarkManifest, InmetricError> {
+    pub fn export_manifest(
+        &self,
+        preview_only: bool,
+    ) -> Result<SignedBenchmarkManifest, InmetricError> {
         export_signed_manifest(&self.collector, &self.watchman_version, preview_only)
     }
 }

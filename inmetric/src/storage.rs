@@ -102,7 +102,8 @@ impl InmetricStorage {
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             )?;
             for ev in events {
-                let attrs = serde_json::to_string(&ev.attributes).unwrap_or_else(|_| "{}".to_string());
+                let attrs =
+                    serde_json::to_string(&ev.attributes).unwrap_or_else(|_| "{}".to_string());
                 stmt.execute(params![
                     ev.id,
                     ev.timestamp.timestamp_millis(),
@@ -123,9 +124,12 @@ impl InmetricStorage {
 
     /// Prunes events older than `retention_days`. Returns count of deleted rows.
     pub fn prune_older_than_days(&self, retention_days: u32) -> Result<usize, rusqlite::Error> {
-        let cutoff_ms = (Utc::now() - Duration::days(i64::from(retention_days.max(1)))).timestamp_millis();
-        self.conn
-            .execute("DELETE FROM metric_events WHERE ts_ms < ?1", params![cutoff_ms])
+        let cutoff_ms =
+            (Utc::now() - Duration::days(i64::from(retention_days.max(1)))).timestamp_millis();
+        self.conn.execute(
+            "DELETE FROM metric_events WHERE ts_ms < ?1",
+            params![cutoff_ms],
+        )
     }
 
     /// Total persisted event count.
@@ -160,7 +164,12 @@ impl InmetricStorage {
     }
 
     /// Persists a generated signed benchmark manifest locally for auditability.
-    pub fn save_manifest(&self, manifest_id: &str, payload_sha256: &str, manifest_json: &str) -> Result<(), rusqlite::Error> {
+    pub fn save_manifest(
+        &self,
+        manifest_id: &str,
+        payload_sha256: &str,
+        manifest_json: &str,
+    ) -> Result<(), rusqlite::Error> {
         self.conn.execute(
             "INSERT OR REPLACE INTO signed_manifests (manifest_id, created_ms, payload_sha256, manifest_json)
              VALUES (?1, ?2, ?3, ?4)",
@@ -171,7 +180,9 @@ impl InmetricStorage {
 
     /// Returns total on-disk bytes for the SQLite DB plus WAL/SHM sidecar files.
     pub fn storage_bytes(&self) -> u64 {
-        let base = std::fs::metadata(&self.db_path).map(|m| m.len()).unwrap_or(0);
+        let base = std::fs::metadata(&self.db_path)
+            .map(|m| m.len())
+            .unwrap_or(0);
         let wal = Path::new(&format!("{}-wal", self.db_path.display()))
             .metadata()
             .map(|m| m.len())

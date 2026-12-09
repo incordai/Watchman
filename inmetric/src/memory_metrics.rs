@@ -114,7 +114,8 @@ impl MemoryMetrics {
         let temporal_accuracy = if self.temporal_queries == 0 {
             0.0
         } else {
-            ((self.temporal_hits as f64 / self.temporal_queries as f64) * 10_000.0).round() / 10_000.0
+            ((self.temporal_hits as f64 / self.temporal_queries as f64) * 10_000.0).round()
+                / 10_000.0
         };
         let avg_rules_for_tokens = if self.rules_for_calls == 0 {
             0.0

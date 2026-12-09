@@ -110,7 +110,12 @@ impl OrchestrationMetrics {
         self.tool_lat.entry(key).or_default().record_us(latency_us);
     }
 
-    pub fn record_inbrowse_call(&mut self, fell_back_to_playwright: bool, latency_us: u64, ok: bool) {
+    pub fn record_inbrowse_call(
+        &mut self,
+        fell_back_to_playwright: bool,
+        latency_us: u64,
+        ok: bool,
+    ) {
         self.inbrowse_calls += 1;
         if fell_back_to_playwright {
             self.inbrowse_playwright_fallbacks += 1;
@@ -122,7 +127,9 @@ impl OrchestrationMetrics {
         let inbrowse_fallback_rate = if self.inbrowse_calls == 0 {
             0.0
         } else {
-            ((self.inbrowse_playwright_fallbacks as f64 / self.inbrowse_calls as f64) * 10_000.0).round() / 10_000.0
+            ((self.inbrowse_playwright_fallbacks as f64 / self.inbrowse_calls as f64) * 10_000.0)
+                .round()
+                / 10_000.0
         };
         OrchestrationMetricsSnapshot {
             runs_started: self.runs_started,
@@ -139,7 +146,11 @@ impl OrchestrationMetrics {
             phase3_latency: self.phase3_lat.summary(),
             tool_calls_total: self.tool_calls_total,
             tool_errors_total: self.tool_errors_total,
-            tool_latency_by_name: self.tool_lat.iter().map(|(k, r)| (k.clone(), r.summary())).collect(),
+            tool_latency_by_name: self
+                .tool_lat
+                .iter()
+                .map(|(k, r)| (k.clone(), r.summary()))
+                .collect(),
             inbrowse_calls: self.inbrowse_calls,
             inbrowse_playwright_fallbacks: self.inbrowse_playwright_fallbacks,
             inbrowse_fallback_rate,

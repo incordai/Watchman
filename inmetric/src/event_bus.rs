@@ -73,7 +73,10 @@ impl EventBus {
             let mut ticker = tokio::time::interval(flush_every);
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
-            let flush_now = |buf: &mut Vec<MetricEvent>, store: &mut InmetricStorage, sys: &Arc<Mutex<SystemMetrics>>| -> Result<usize, String> {
+            let flush_now = |buf: &mut Vec<MetricEvent>,
+                             store: &mut InmetricStorage,
+                             sys: &Arc<Mutex<SystemMetrics>>|
+             -> Result<usize, String> {
                 if buf.is_empty() {
                     return Ok(0);
                 }

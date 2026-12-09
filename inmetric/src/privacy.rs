@@ -94,11 +94,7 @@ pub fn anonymize_id(raw: &str, salt: &str) -> String {
 }
 
 fn hex_prefix(bytes: &[u8], len: usize) -> String {
-    bytes
-        .iter()
-        .take(len)
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    bytes.iter().take(len).map(|b| format!("{b:02x}")).collect()
 }
 
 /// Allowed safe categorical tags (model names, component names, OS family, verdict enums).
@@ -161,7 +157,11 @@ pub fn looks_like_filesystem_path(s: &str) -> bool {
         return true;
     }
     let bytes = s.as_bytes();
-    if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && (bytes[2] == b'/' || bytes[2] == b'\\') {
+    if bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'/' || bytes[2] == b'\\')
+    {
         return true;
     }
     if s.starts_with('/') || s.starts_with("~/") || s.starts_with("./") || s.starts_with("../") {

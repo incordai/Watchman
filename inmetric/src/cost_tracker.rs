@@ -34,17 +34,41 @@ impl ModelRate {
 pub fn default_rate_for_model(model: &str) -> ModelRate {
     let m = model.to_ascii_lowercase();
     if m.contains("hydrogen") || m.contains("haiku") || m.contains("-mini") || m.ends_with("mini") {
-        ModelRate { uncached_input_per_m: 0.15, cached_input_per_m: 0.015, output_per_m: 0.60 }
+        ModelRate {
+            uncached_input_per_m: 0.15,
+            cached_input_per_m: 0.015,
+            output_per_m: 0.60,
+        }
     } else if m.contains("neon") || m.contains("flash") {
-        ModelRate { uncached_input_per_m: 0.50, cached_input_per_m: 0.05, output_per_m: 3.00 }
+        ModelRate {
+            uncached_input_per_m: 0.50,
+            cached_input_per_m: 0.05,
+            output_per_m: 3.00,
+        }
     } else if m.contains("carbon") || m.contains("gemini-2.5-pro") || m.contains("terra") {
-        ModelRate { uncached_input_per_m: 2.00, cached_input_per_m: 0.20, output_per_m: 12.00 }
+        ModelRate {
+            uncached_input_per_m: 2.00,
+            cached_input_per_m: 0.20,
+            output_per_m: 12.00,
+        }
     } else if m.contains("opus") {
-        ModelRate { uncached_input_per_m: 5.00, cached_input_per_m: 0.50, output_per_m: 25.00 }
+        ModelRate {
+            uncached_input_per_m: 5.00,
+            cached_input_per_m: 0.50,
+            output_per_m: 25.00,
+        }
     } else if m.contains("sonnet") {
-        ModelRate { uncached_input_per_m: 3.00, cached_input_per_m: 0.30, output_per_m: 15.00 }
+        ModelRate {
+            uncached_input_per_m: 3.00,
+            cached_input_per_m: 0.30,
+            output_per_m: 15.00,
+        }
     } else {
-        ModelRate { uncached_input_per_m: 2.00, cached_input_per_m: 0.20, output_per_m: 12.00 }
+        ModelRate {
+            uncached_input_per_m: 2.00,
+            cached_input_per_m: 0.20,
+            output_per_m: 12.00,
+        }
     }
 }
 
@@ -68,7 +92,8 @@ pub struct CostTracker {
 
 impl CostTracker {
     pub fn set_rate(&mut self, model: impl Into<String>, rate: ModelRate) {
-        self.custom_rates.insert(model.into().to_ascii_lowercase(), rate);
+        self.custom_rates
+            .insert(model.into().to_ascii_lowercase(), rate);
     }
 
     pub fn rate_for(&self, model: &str) -> ModelRate {
@@ -81,19 +106,37 @@ impl CostTracker {
     /// Computes and records USD cost from a provider-reported `TokenUsageSample` (W14-safe!).
     pub fn record_token_sample(&mut self, component: &str, sample: &TokenUsageSample) -> f64 {
         let (uncached, cached, _) = sample.normalized_input();
-        let usd = self.rate_for(&sample.model).compute_usd(uncached, cached, sample.output_tokens);
+        let usd = self
+            .rate_for(&sample.model)
+            .compute_usd(uncached, cached, sample.output_tokens);
         self.record_explicit_cost(sample.tier, component, &sample.model, usd);
         usd
     }
 
-    pub fn record_explicit_cost(&mut self, tier: MeasurementTier, component: &str, model: &str, usd: f64) {
+    pub fn record_explicit_cost(
+        &mut self,
+        tier: MeasurementTier,
+        component: &str,
+        model: &str,
+        usd: f64,
+    ) {
         if !usd.is_finite() || usd < 0.0 {
             return;
         }
         let m = sanitize_categorical_label(model, 64);
         let c = sanitize_categorical_label(component, 48);
-        *self.by_tier_model.entry(tier).or_default().entry(m).or_insert(0.0) += usd;
-        *self.by_tier_component.entry(tier).or_default().entry(c).or_insert(0.0) += usd;
+        *self
+            .by_tier_model
+            .entry(tier)
+            .or_default()
+            .entry(m)
+            .or_insert(0.0) += usd;
+        *self
+            .by_tier_component
+            .entry(tier)
+            .or_default()
+            .entry(c)
+            .or_insert(0.0) += usd;
     }
 
     pub fn record_verified_task_completion(&mut self, tier: MeasurementTier) {

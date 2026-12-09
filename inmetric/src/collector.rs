@@ -74,8 +74,12 @@ pub struct InmetricCollector {
 
 impl InmetricCollector {
     /// Starts Inmetric with an embedded SQLite database (WAL mode) and bounded async event bus.
-    pub fn start(storage_cfg: StorageConfig, bus_cfg: EventBusConfig) -> Result<Self, InmetricError> {
-        let storage = InmetricStorage::open(&storage_cfg).map_err(|e| InmetricError::Storage(e.to_string()))?;
+    pub fn start(
+        storage_cfg: StorageConfig,
+        bus_cfg: EventBusConfig,
+    ) -> Result<Self, InmetricError> {
+        let storage = InmetricStorage::open(&storage_cfg)
+            .map_err(|e| InmetricError::Storage(e.to_string()))?;
         let saved_privacy = storage.load_privacy_config();
         let initial_bytes = storage.storage_bytes();
 
@@ -146,7 +150,8 @@ impl InmetricCollector {
 
         if let Some(us) = ev.latency_us {
             if let Ok(mut s) = self.state.lock() {
-                s.latencies.record(ev.tier, format!("{}:{}", ev.component, ev.operation), us);
+                s.latencies
+                    .record(ev.tier, format!("{}:{}", ev.component, ev.operation), us);
             }
         }
         self.telemetry.record_event(&ev);
@@ -165,27 +170,47 @@ impl InmetricCollector {
             0.0
         };
         let (uncached, cached, _) = sample.normalized_input();
-        let ev = MetricEvent::new(sample.tier, MetricKind::TokenUsage, component, "llm_call", true)
-            .with_value(usd)
-            .with_attr("model", serde_json::json!(sanitize_categorical_label(&sample.model, 64)))
-            .with_attr("uncached_input_tokens", serde_json::json!(uncached))
-            .with_attr("cached_input_tokens", serde_json::json!(cached))
-            .with_attr("output_tokens", serde_json::json!(sample.output_tokens))
-            .with_attr("thinking_tokens", serde_json::json!(sample.thinking_tokens))
-            .with_attr("total_tokens", serde_json::json!(sample.total_tokens()))
-            .with_attr("cost_usd", serde_json::json!(usd));
+        let ev = MetricEvent::new(
+            sample.tier,
+            MetricKind::TokenUsage,
+            component,
+            "llm_call",
+            true,
+        )
+        .with_value(usd)
+        .with_attr(
+            "model",
+            serde_json::json!(sanitize_categorical_label(&sample.model, 64)),
+        )
+        .with_attr("uncached_input_tokens", serde_json::json!(uncached))
+        .with_attr("cached_input_tokens", serde_json::json!(cached))
+        .with_attr("output_tokens", serde_json::json!(sample.output_tokens))
+        .with_attr("thinking_tokens", serde_json::json!(sample.thinking_tokens))
+        .with_attr("total_tokens", serde_json::json!(sample.total_tokens()))
+        .with_attr("cost_usd", serde_json::json!(usd));
         self.emit(ev);
         usd
     }
 
-    pub fn record_memory_recall(&self, tier: MeasurementTier, latency_us: u64, hit: bool, reranked: bool, temporal: bool) {
+    pub fn record_memory_recall(
+        &self,
+        tier: MeasurementTier,
+        latency_us: u64,
+        hit: bool,
+        reranked: bool,
+        temporal: bool,
+    ) {
         if !self.is_local_enabled() {
             return;
         }
         if let Ok(mut s) = self.state.lock() {
             s.memory.record_recall(latency_us, hit, reranked, temporal);
         }
-        let op = if reranked { "recall_rerank" } else { "recall_hybrid" };
+        let op = if reranked {
+            "recall_rerank"
+        } else {
+            "recall_hybrid"
+        };
         let ev = MetricEvent::new(tier, MetricKind::MemoryRetrieval, "inmem", op, hit)
             .with_latency_us(latency_us)
             .with_attr("temporal", serde_json::json!(temporal));
@@ -199,8 +224,14 @@ impl InmetricCollector {
         if let Ok(mut s) = self.state.lock() {
             s.memory.record_ingest(latency_us);
         }
-        let ev = MetricEvent::new(MeasurementTier::ActualMeasured, MetricKind::MemoryRetrieval, "inmem", "ingest", true)
-            .with_latency_us(latency_us);
+        let ev = MetricEvent::new(
+            MeasurementTier::ActualMeasured,
+            MetricKind::MemoryRetrieval,
+            "inmem",
+            "ingest",
+            true,
+        )
+        .with_latency_us(latency_us);
         self.emit(ev);
     }
 
@@ -229,9 +260,15 @@ impl InmetricCollector {
         if let Ok(mut s) = self.state.lock() {
             s.memory.record_rules_for(output_tokens);
         }
-        let ev = MetricEvent::new(MeasurementTier::ActualMeasured, MetricKind::MemoryRetrieval, "inmem", "rules_for", true)
-            .with_latency_us(latency_us)
-            .with_value(output_tokens as f64);
+        let ev = MetricEvent::new(
+            MeasurementTier::ActualMeasured,
+            MetricKind::MemoryRetrieval,
+            "inmem",
+            "rules_for",
+            true,
+        )
+        .with_latency_us(latency_us)
+        .with_value(output_tokens as f64);
         self.emit(ev);
     }
 
@@ -246,7 +283,8 @@ impl InmetricCollector {
             return;
         }
         if let Ok(mut s) = self.state.lock() {
-            s.sessions.record_handout(handout_tokens, recovery_latency_us);
+            s.sessions
+                .record_handout(handout_tokens, recovery_latency_us);
         }
         let ev = MetricEvent::new(
             MeasurementTier::ActualMeasured,
@@ -322,7 +360,10 @@ impl InmetricCollector {
             MetricKind::Orchestration,
             "orchestrator",
             event_kind,
-            !matches!(event_kind, "escalation_blind" | "rollback" | "circuit_breaker" | "hung_subprocess"),
+            !matches!(
+                event_kind,
+                "escalation_blind" | "rollback" | "circuit_breaker" | "hung_subprocess"
+            ),
         );
         self.emit(ev);
     }
@@ -345,7 +386,12 @@ impl InmetricCollector {
         self.emit(ev);
     }
 
-    pub fn record_inbrowse_execution(&self, fell_back_to_playwright: bool, latency_us: u64, ok: bool) {
+    pub fn record_inbrowse_execution(
+        &self,
+        fell_back_to_playwright: bool,
+        latency_us: u64,
+        ok: bool,
+    ) {
         if !self.is_local_enabled() {
             return;
         }
@@ -357,7 +403,11 @@ impl InmetricCollector {
             MeasurementTier::ActualMeasured,
             MetricKind::ToolExecution,
             "inbrowse",
-            if fell_back_to_playwright { "playwright_fallback" } else { "inbrowse_direct" },
+            if fell_back_to_playwright {
+                "playwright_fallback"
+            } else {
+                "inbrowse_direct"
+            },
             ok,
         )
         .with_latency_us(latency_us);
@@ -376,13 +426,26 @@ impl InmetricCollector {
             return;
         }
         if let Ok(mut s) = self.state.lock() {
-            s.auditor.record_audit(verdict, pairing_mode, cold_unanchored, latency_us);
+            s.auditor
+                .record_audit(verdict, pairing_mode, cold_unanchored, latency_us);
         }
-        let ok = !matches!(verdict, AuditVerdictKind::UncertainTimeout | AuditVerdictKind::UncertainParseError);
-        let ev = MetricEvent::new(tier, MetricKind::AuditorOutcome, "auditor", "audit_pass", ok)
-            .with_latency_us(latency_us)
-            .with_attr("pairing_mode", serde_json::json!(sanitize_categorical_label(pairing_mode, 32)))
-            .with_attr("cold_unanchored", serde_json::json!(cold_unanchored));
+        let ok = !matches!(
+            verdict,
+            AuditVerdictKind::UncertainTimeout | AuditVerdictKind::UncertainParseError
+        );
+        let ev = MetricEvent::new(
+            tier,
+            MetricKind::AuditorOutcome,
+            "auditor",
+            "audit_pass",
+            ok,
+        )
+        .with_latency_us(latency_us)
+        .with_attr(
+            "pairing_mode",
+            serde_json::json!(sanitize_categorical_label(pairing_mode, 32)),
+        )
+        .with_attr("cold_unanchored", serde_json::json!(cold_unanchored));
         self.emit(ev);
     }
 
@@ -391,7 +454,8 @@ impl InmetricCollector {
             return;
         }
         if let Ok(mut s) = self.state.lock() {
-            s.auditor.record_insi_verification(proved_fail_before_pass_after);
+            s.auditor
+                .record_insi_verification(proved_fail_before_pass_after);
         }
         let ev = MetricEvent::new(
             MeasurementTier::ActualMeasured,
@@ -404,12 +468,19 @@ impl InmetricCollector {
         self.emit(ev);
     }
 
-    pub fn record_security_guard(&self, blocked: bool, secret_leak: bool, false_positive: bool, latency_us: u64) {
+    pub fn record_security_guard(
+        &self,
+        blocked: bool,
+        secret_leak: bool,
+        false_positive: bool,
+        latency_us: u64,
+    ) {
         if !self.is_local_enabled() {
             return;
         }
         if let Ok(mut s) = self.state.lock() {
-            s.auditor.record_guard_check(blocked, secret_leak, false_positive, latency_us);
+            s.auditor
+                .record_guard_check(blocked, secret_leak, false_positive, latency_us);
         }
         let ev = MetricEvent::new(
             MeasurementTier::ActualMeasured,
@@ -487,7 +558,8 @@ impl InmetricCollector {
         let otel_points = self.telemetry.flush_and_count_points();
 
         let alerts = Self::diagnose(&memory, &orchestration, &auditor, &overhead);
-        let components = Self::build_component_health(&memory, &sessions, &orchestration, &auditor, &overhead);
+        let components =
+            Self::build_component_health(&memory, &sessions, &orchestration, &auditor, &overhead);
 
         InsightsSnapshot {
             generated_at: chrono::Utc::now(),
@@ -558,8 +630,12 @@ impl InmetricCollector {
                 id: "inbrowse-fallback-spike".to_string(),
                 component: "inbrowse".to_string(),
                 severity: DiagnosticSeverity::Warning,
-                title: format!("Inbrowse Playwright fallback rate {:.1}%", orch.inbrowse_fallback_rate * 100.0),
-                detail: "Check local Inbrowse REST API (:9187) and document_extract capabilities.".to_string(),
+                title: format!(
+                    "Inbrowse Playwright fallback rate {:.1}%",
+                    orch.inbrowse_fallback_rate * 100.0
+                ),
+                detail: "Check local Inbrowse REST API (:9187) and document_extract capabilities."
+                    .to_string(),
             });
         }
         if orch.hung_subprocess_interventions > 0 {
@@ -576,8 +652,12 @@ impl InmetricCollector {
                 id: "inmetric-queue-drops".to_string(),
                 component: "inmetric".to_string(),
                 severity: DiagnosticSeverity::Warning,
-                title: format!("Inmetric dropped {} events under backpressure", ovh.events_dropped),
-                detail: "Increase EventBusConfig::queue_capacity or reduce flush_interval_ms.".to_string(),
+                title: format!(
+                    "Inmetric dropped {} events under backpressure",
+                    ovh.events_dropped
+                ),
+                detail: "Increase EventBusConfig::queue_capacity or reduce flush_interval_ms."
+                    .to_string(),
             });
         }
         out
@@ -593,7 +673,12 @@ impl InmetricCollector {
         vec![
             ComponentHealth {
                 name: "Inmem Memory".to_string(),
-                status: if mem.max_rules_for_tokens > 1_500 { "degraded" } else { "healthy" }.to_string(),
+                status: if mem.max_rules_for_tokens > 1_500 {
+                    "degraded"
+                } else {
+                    "healthy"
+                }
+                .to_string(),
                 headline: format!(
                     "p50 {:.1}ms · R@hit {:.1}% · rules/for max {} tok · {:.0} MB",
                     mem.recall_latency.p50_ms(),
@@ -604,7 +689,12 @@ impl InmetricCollector {
             },
             ComponentHealth {
                 name: "Code Auditor".to_string(),
-                status: if aud.timeout_rate > 0.05 { "degraded" } else { "healthy" }.to_string(),
+                status: if aud.timeout_rate > 0.05 {
+                    "degraded"
+                } else {
+                    "healthy"
+                }
+                .to_string(),
                 headline: format!(
                     "{} audits · {} pass · {} fail · {:.1}% timeout · {} cold",
                     aud.audits_total,
@@ -616,7 +706,12 @@ impl InmetricCollector {
             },
             ComponentHealth {
                 name: "Orchestrator & Manthan".to_string(),
-                status: if orch.tier_escalations_blind > 0 { "degraded" } else { "healthy" }.to_string(),
+                status: if orch.tier_escalations_blind > 0 {
+                    "degraded"
+                } else {
+                    "healthy"
+                }
+                .to_string(),
                 headline: format!(
                     "{} runs · {} snapshots · {} rollbacks · {} evidenced esc",
                     orch.runs_started,
@@ -653,15 +748,28 @@ impl InmetricCollector {
             },
             ComponentHealth {
                 name: "Security Guards".to_string(),
-                status: if aud.guard_false_positives > 0 { "degraded" } else { "healthy" }.to_string(),
+                status: if aud.guard_false_positives > 0 {
+                    "degraded"
+                } else {
+                    "healthy"
+                }
+                .to_string(),
                 headline: format!(
                     "{} checks · p95 {} µs · {} blocks · {} FP",
-                    aud.guard_checks_total, aud.guard_latency.p95_us, aud.guard_blocks_total, aud.guard_false_positives
+                    aud.guard_checks_total,
+                    aud.guard_latency.p95_us,
+                    aud.guard_blocks_total,
+                    aud.guard_false_positives
                 ),
             },
             ComponentHealth {
                 name: "Inmetric Self-Overhead".to_string(),
-                status: if ovh.events_dropped > 0 { "degraded" } else { "healthy" }.to_string(),
+                status: if ovh.events_dropped > 0 {
+                    "degraded"
+                } else {
+                    "healthy"
+                }
+                .to_string(),
                 headline: format!(
                     "CPU {:.1}% · RSS {:.1} MB · DB {:.1} KB · flush p95 {:.2}ms · {} drops",
                     ovh.process_cpu_percent,

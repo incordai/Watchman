@@ -33,7 +33,9 @@ pub mod telemetry;
 pub mod token_tracker;
 
 pub use aggregation::{LatencySummary, MeasurementTier, MetricEvent, MetricKind};
-pub use api::{ComponentHealth, DiagnosticAlert, DiagnosticSeverity, InmetricApi, InsightsSnapshot};
+pub use api::{
+    ComponentHealth, DiagnosticAlert, DiagnosticSeverity, InmetricApi, InsightsSnapshot,
+};
 pub use collector::{InmetricCollector, InmetricError};
 pub use exporter::{AnonymousAggregate, SignedBenchmarkManifest};
 pub use privacy::{ConsentRecord, PrivacyConfig};

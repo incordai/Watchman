@@ -94,7 +94,13 @@ impl AuditorMetrics {
         }
     }
 
-    pub fn record_guard_check(&mut self, blocked: bool, secret_leak: bool, false_positive: bool, latency_us: u64) {
+    pub fn record_guard_check(
+        &mut self,
+        blocked: bool,
+        secret_leak: bool,
+        false_positive: bool,
+        latency_us: u64,
+    ) {
         self.guard_checks_total += 1;
         if blocked {
             self.guard_blocks_total += 1;
@@ -112,7 +118,8 @@ impl AuditorMetrics {
         let timeout_rate = if self.audits_total == 0 {
             0.0
         } else {
-            ((self.audits_uncertain_timeout as f64 / self.audits_total as f64) * 10_000.0).round() / 10_000.0
+            ((self.audits_uncertain_timeout as f64 / self.audits_total as f64) * 10_000.0).round()
+                / 10_000.0
         };
         AuditorMetricsSnapshot {
             audits_total: self.audits_total,

@@ -54,9 +54,11 @@ impl SessionMetrics {
         let avg_handout_tokens = if self.handouts_generated == 0 {
             0.0
         } else {
-            ((self.handout_tokens_sum as f64 / self.handouts_generated as f64) * 10.0).round() / 10.0
+            ((self.handout_tokens_sum as f64 / self.handouts_generated as f64) * 10.0).round()
+                / 10.0
         };
-        let estimated_tokens_saved_by_compaction = self.tokens_before_sum.saturating_sub(self.tokens_after_sum);
+        let estimated_tokens_saved_by_compaction =
+            self.tokens_before_sum.saturating_sub(self.tokens_after_sum);
         SessionMetricsSnapshot {
             handouts_generated: self.handouts_generated,
             avg_handout_tokens,

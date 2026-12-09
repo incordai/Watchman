@@ -99,7 +99,12 @@ impl SystemMetrics {
         let (cpu, rss_mb) = self
             .sys
             .process(self.pid)
-            .map(|p| (p.cpu_usage(), (p.memory() as f64 / (1024.0 * 1024.0) * 100.0).round() / 100.0))
+            .map(|p| {
+                (
+                    p.cpu_usage(),
+                    (p.memory() as f64 / (1024.0 * 1024.0) * 100.0).round() / 100.0,
+                )
+            })
             .unwrap_or((0.0, 0.0));
         let total_mb = (self.sys.total_memory() as f64 / (1024.0 * 1024.0)).round();
         let avail_mb = (self.sys.available_memory() as f64 / (1024.0 * 1024.0)).round();
