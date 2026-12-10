@@ -19,6 +19,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 const DEFAULT_BASE_URL = process.env.INCORD_MEMORY_URL || "http://127.0.0.1:9180";
 
@@ -54,7 +55,7 @@ const ALWAYS_KEEP_KINDS = new Set([
 
 // Extracts a readable canonical text string from any Watchman item record schema (fact, mistake, decision, issue, etc.).
 // Topic: selective memory backfill
-function formatItemText(kind, record) {
+export function formatItemText(kind, record) {
   if (!record || typeof record !== "object") return "";
   if (typeof record.text === "string" && record.text.trim()) return record.text.trim();
   const k = String(kind || "").toLowerCase();
@@ -87,7 +88,7 @@ function formatItemText(kind, record) {
 
 // Parses CLI flags into a plain options object.
 // Topic: selective memory backfill
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const cmd = argv[2] || "";
   const opts = {
     baseUrl: DEFAULT_BASE_URL,
@@ -136,7 +137,7 @@ async function apiJson(baseUrl, route, init = {}) {
 
 // Returns true when a registry project is an ephemeral benchmark or test folder that should be skipped.
 // Topic: selective memory backfill
-function isEphemeralProject(project) {
+export function isEphemeralProject(project) {
   if (project.retired) return true;
   const roots = Array.isArray(project.roots) ? project.roots : [];
   if (roots.length === 0) return true;
@@ -385,7 +386,9 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error(err?.stack || String(err));
-  process.exit(1);
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  main().catch((err) => {
+    console.error(err?.stack || String(err));
+    process.exit(1);
+  });
+}
