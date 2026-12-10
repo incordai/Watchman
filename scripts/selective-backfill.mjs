@@ -33,6 +33,11 @@ const EPHEMERAL_ROOT_PATTERNS = [
   /[\\/]claude-probe(?:$|[\\/])/i,
   /[\\/]live-proj(?:$|[\\/])/i,
   /[\\/]topic-live-/i,
+  /[\\/]mod-probe(?:$|[\\/])/i,
+  /[\\/]incord-backup-/i,
+  /[\\/]incord-test-shop(?:$|[\\/])/i,
+  /[\\/]incord-e2e-shop(?:$|[\\/])/i,
+  /[\\/]hook-shadow-repo(?:$|[\\/])/i,
 ];
 
 const ALWAYS_KEEP_KINDS = new Set([
@@ -42,9 +47,43 @@ const ALWAYS_KEEP_KINDS = new Set([
   "belief",
   "rule",
   "decision",
+  "issue",
   "brief",
   "preference",
 ]);
+
+// Extracts a readable canonical text string from any Watchman item record schema (fact, mistake, decision, issue, etc.).
+// Topic: selective memory backfill
+function formatItemText(kind, record) {
+  if (!record || typeof record !== "object") return "";
+  if (typeof record.text === "string" && record.text.trim()) return record.text.trim();
+  const k = String(kind || "").toLowerCase();
+  if (k === "mistake") {
+    const parts = [];
+    if (record.topic) parts.push(`[${record.topic}]`);
+    if (record.claim) parts.push(String(record.claim).trim());
+    if (record.outcome) parts.push(`Outcome: ${String(record.outcome).trim()}`);
+    if (record.evidence) parts.push(`Evidence: ${String(record.evidence).trim()}`);
+    return parts.join(" — ").trim();
+  }
+  if (k === "decision") {
+    const parts = [];
+    if (record.decision) parts.push(String(record.decision).trim());
+    if (record.why) parts.push(`Why: ${String(record.why).trim()}`);
+    return parts.join(" — ").trim();
+  }
+  if (k === "issue") {
+    const parts = [];
+    if (record.issue) parts.push(String(record.issue).trim());
+    if (record.root_cause) parts.push(`Cause: ${String(record.root_cause).trim()}`);
+    if (record.fix) parts.push(`Fix: ${String(record.fix).trim()}`);
+    return parts.join(" — ").trim();
+  }
+  return Object.values(record)
+    .filter((v) => typeof v === "string" && v.trim())
+    .join(" — ")
+    .trim();
+}
 
 // Parses CLI flags into a plain options object.
 // Topic: selective memory backfill
@@ -201,8 +240,9 @@ async function runExport(opts) {
       items: items.map((it) => ({
         kind: it.kind || "fact",
         age_days: it.age_days ?? null,
-        tags: it.record?.tags || "",
-        text: it.record?.text || "",
+        tags: it.record?.tags || it.record?.topic || "",
+        text: formatItemText(it.kind, it.record),
+        record: it.record || null,
       })),
       recent_topics: recentTopics.map((t) => ({
         id: t.id,
