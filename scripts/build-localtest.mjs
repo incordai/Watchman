@@ -94,7 +94,9 @@ function main() {
   step('insi: build from source and stage it', [join(root, 'scripts', 'stage-built-tool.mjs'), 'insi'], env)
   step('insbx: build the sandbox from source and stage it', [join(root, 'scripts', 'stage-built-tool.mjs'), 'insbx'], env)
   step('incode: build Watchman\'s coder from source and stage it', [join(root, 'scripts', 'stage-built-tool.mjs'), 'incode'], env)
+  step('incu: build desktop computer-use server from source and stage it', [join(root, 'scripts', 'stage-built-tool.mjs'), 'incu'], env)
   step('inagent: build the Personal Assistant from source and stage it', [join(root, 'scripts', 'stage-built-tool.mjs'), 'inagent'], env)
+  step('inveda: build live fetcher CLI from source and stage it', [join(root, 'scripts', 'stage-built-tool.mjs'), 'inveda'], env)
   step('mail server: stage the pinned release', [join(root, 'scripts', 'stage-mailpit.mjs')], env)
   step('security tools: stage the pinned releases', [join(root, 'scripts', 'stage-security-tools.mjs')], env)
 

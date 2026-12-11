@@ -86,6 +86,22 @@ pub const SOFTWARE: &[Software] = &[
         purpose: "Branches, worktrees and history of every project",
     },
     Software {
+        id: "gh",
+        name: "GitHub CLI",
+        purpose: "Pull requests, issues, releases and GitHub sign-in for agents",
+    },
+    Software {
+        id: "docker",
+        name: "Docker",
+        purpose: "Containers and sandboxed test environments for agents",
+    },
+    #[cfg(not(windows))]
+    Software {
+        id: "colima",
+        name: "Colima",
+        purpose: "Lightweight open-source Docker container runtime on macOS and Linux",
+    },
+    Software {
         id: "blender",
         name: "Blender",
         purpose: "3D models and scenes",
@@ -278,6 +294,9 @@ fn path_of(id: &str) -> Option<std::path::PathBuf> {
             crate::harness::resolve_agy_cli().or_else(crate::harness::resolve_antigravity)
         }
         "git" => crate::harness::which_via_login_shell("git"),
+        "gh" => crate::harness::which_via_login_shell("gh"),
+        "docker" => crate::harness::which_via_login_shell("docker"),
+        "colima" => crate::harness::which_via_login_shell("colima"),
         "blender" => blender_path(),
         _ => None,
     }
@@ -458,6 +477,18 @@ mod tests {
         assert_eq!(
             version_of("git version 2.45.1.windows.1").as_deref(),
             Some("2.45.1")
+        );
+        assert_eq!(
+            version_of("gh version 2.81.0 (2026-10-01)\n").as_deref(),
+            Some("2.81.0")
+        );
+        assert_eq!(
+            version_of("Docker version 29.10.2, build 12345\n").as_deref(),
+            Some("29.10.2")
+        );
+        assert_eq!(
+            version_of("colima version 0.10.3\n").as_deref(),
+            Some("0.10.3")
         );
         assert_eq!(
             version_of("Blender 4.2.3 LTS\n\tbuild date: 2026-09-01").as_deref(),

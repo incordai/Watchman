@@ -2,7 +2,7 @@
 
 [package]
 name = "watchman-headless"
-version = "1.0.8"
+version = "1.0.9"
 edition = "2021"
 description = "Headless Watchman CLI & orchestration runtime for Linux, macOS, and Windows"
 authors = ["Incord AI"]

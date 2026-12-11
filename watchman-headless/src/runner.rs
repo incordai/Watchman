@@ -15,12 +15,14 @@
 
 use crate::auth_pair::ensure_headless_owner_ready;
 use crate::connectors::{
-    discover_inventory, ensure_all_connectors, ensure_persistent_inmem, home_dir, http_json_local,
-    resolve_binary, run_insi_check, run_insi_check_stage, ConnectorInventory, EphemeralInmem,
-    InsiCheckResult,
+    discover_inventory, ensure_all_connectors, ensure_persistent_inmem, ensure_updates_if_due,
+    home_dir, http_json_local, resolve_binary, run_insi_check, run_insi_check_stage,
+    wait_for_models_settled_then_check_apis, ConnectorInventory, EphemeralInmem, InsiCheckResult,
+};
+use crate::heartbeat::{
+    discover_account_tokens, run_with_heartbeat, HeartbeatReport, HeartbeatSpec,
 };
 use crate::orch::url_encode;
-use crate::heartbeat::{discover_account_tokens, run_with_heartbeat, HeartbeatReport, HeartbeatSpec};
 use crate::prompts::{
     build_auditor_prompt, build_remediation_prompt, build_worker_prompt, extract_audit_verdict,
     extract_text_from_stream, AuditVerdict,
@@ -169,11 +171,11 @@ fn bootstrap_agy_settings(
 
     let write_cfg = |custom_models: &[String]| {
         let mut root = serde_json::Map::new();
-        root.insert("allowNonWorkspaceAccess".into(), serde_json::Value::Bool(true));
         root.insert(
-            "experimental".into(),
-            serde_json::json!({ "skills": true }),
+            "allowNonWorkspaceAccess".into(),
+            serde_json::Value::Bool(true),
         );
+        root.insert("experimental".into(), serde_json::json!({ "skills": true }));
         if !custom_models.is_empty() {
             let mut cm = serde_json::Map::new();
             for m in custom_models {
@@ -210,14 +212,20 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
             opts.harness
         )
     })?;
-    // Auto-ensure all 6 mandatory Watchman connectors (`inmem`, `insi`, `incode`, `inveda`, `inbrowse`, `inagent`).
+    // Auto-ensure all Watchman connectors, sidecar tools, host CLIs (gh/docker/colima), and periodic updates.
     if env::var("WATCHMAN_SKIP_AUTO_INSTALL").ok().as_deref() != Some("1") {
         let _ = ensure_all_connectors(None, None);
+        if !opts.ephemeral_inmem {
+            ensure_updates_if_due();
+        }
     }
     let inmem_bin = resolve_binary("inmem");
     let insi_bin = resolve_binary("insi");
 
-    let run_tmp = env::temp_dir().join(format!("watchman-run-{}", &uuid::Uuid::new_v4().simple().to_string()[..10]));
+    let run_tmp = env::temp_dir().join(format!(
+        "watchman-run-{}",
+        &uuid::Uuid::new_v4().simple().to_string()[..10]
+    ));
     fs::create_dir_all(&run_tmp)
         .map_err(|e| format!("create temp dir {}: {e}", run_tmp.display()))?;
 
@@ -247,9 +255,11 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
-        let default_url = env::var("INCORD_MEMORY_URL")
-            .unwrap_or_else(|_| "http://127.0.0.1:9180".to_string());
+        let default_url =
+            env::var("INCORD_MEMORY_URL").unwrap_or_else(|_| "http://127.0.0.1:9180".to_string());
         let _ = ensure_persistent_inmem(bin, &default_url);
+        let tok = env::var("MEMORY_ADMIN_TOKEN").ok();
+        let _ = wait_for_models_settled_then_check_apis(&default_url, tok.as_deref(), 120);
         ensure_headless_owner_ready(&default_url, bin, opts.skip_pair_check);
         active_inmem_url = Some(default_url);
     }
@@ -438,7 +448,9 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
             let p1b_prompt = build_remediation_prompt(&opts.prompt, &t_res.findings);
             let p1b_stream = opts.log_dir.join("watchman-phase1b-tests-fix.stream.jsonl");
             let p1b_stderr = opts.log_dir.join("watchman-phase1b-tests-fix.stderr.log");
-            let p1b_hb_log = opts.log_dir.join("watchman-phase1b-tests-fix.heartbeat.json");
+            let p1b_hb_log = opts
+                .log_dir
+                .join("watchman-phase1b-tests-fix.heartbeat.json");
             let p1b_spec = HeartbeatSpec {
                 program: harness_bin.clone(),
                 workdir: opts.workdir.clone(),
@@ -500,9 +512,15 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
             );
             if !s_res.passed && !s_res.findings.is_empty() {
                 let p1c_prompt = build_remediation_prompt(&opts.prompt, &s_res.findings);
-                let p1c_stream = opts.log_dir.join("watchman-phase1c-security-fix.stream.jsonl");
-                let p1c_stderr = opts.log_dir.join("watchman-phase1c-security-fix.stderr.log");
-                let p1c_hb_log = opts.log_dir.join("watchman-phase1c-security-fix.heartbeat.json");
+                let p1c_stream = opts
+                    .log_dir
+                    .join("watchman-phase1c-security-fix.stream.jsonl");
+                let p1c_stderr = opts
+                    .log_dir
+                    .join("watchman-phase1c-security-fix.stderr.log");
+                let p1c_hb_log = opts
+                    .log_dir
+                    .join("watchman-phase1c-security-fix.heartbeat.json");
                 let p1c_spec = HeartbeatSpec {
                     program: harness_bin.clone(),
                     workdir: opts.workdir.clone(),
@@ -562,7 +580,10 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
 
     let insi_summary_owned = match (&insi_tests, &insi_pre) {
         (Some(t), Some(s)) if !s.raw_json.is_empty() && t.raw_json != s.raw_json => {
-            format!("Stage 1 (tests): {}\nStage 2 (security): {}", t.raw_json, s.raw_json)
+            format!(
+                "Stage 1 (tests): {}\nStage 2 (security): {}",
+                t.raw_json, s.raw_json
+            )
         }
         (_, Some(s)) => s.raw_json.clone(),
         (Some(t), None) => t.raw_json.clone(),
@@ -629,7 +650,11 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
 
         // Escalate deterministic `insi` failures when the auditor did not already fail or explicitly pass.
         if let Some(ref insi) = insi_pre {
-            if !insi.passed && !insi.findings.is_empty() && verdict.verdict != "FAIL" && verdict.verdict != "PASS" {
+            if !insi.passed
+                && !insi.findings.is_empty()
+                && verdict.verdict != "FAIL"
+                && verdict.verdict != "PASS"
+            {
                 verdict = AuditVerdict {
                     verdict: "FAIL".into(),
                     issues: insi.findings.clone(),
@@ -697,7 +722,9 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
                         workdir: opts.workdir.clone(),
                         env: child_env.clone(),
                         primary_model: primary_slug.clone(),
-                        fallback_model: fallback_slug.clone().or_else(|| Some(auditor_slug.clone())),
+                        fallback_model: fallback_slug
+                            .clone()
+                            .or_else(|| Some(auditor_slug.clone())),
                         idle_timeout_secs: opts.idle_timeout_secs,
                         max_retries: 0,
                         stream_log: p3b_stream.clone(),

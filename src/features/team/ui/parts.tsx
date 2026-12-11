@@ -14,7 +14,7 @@ import { InfoTooltip, InsideSettingsTab } from "../../settings/ui/settingsContro
 /* Settings › Team's small building blocks, in the Settings pages' visual family. */
 
 export const INPUT =
-  "h-8 w-full min-w-0 rounded-md border border-content/10 bg-transparent px-2.5 text-[12.5px] text-content placeholder:text-content/35 focus:border-accent/60 focus:outline-none";
+  "ui-control h-8 w-full min-w-0 rounded-md border border-content/10 px-2.5 text-[12.5px] text-content placeholder:text-content/35 focus:border-accent/60 focus:outline-none";
 
 /** The team pages' actions: the app's buttons (`.btn`, styles/index.css). */
 export const SECONDARY_BUTTON = "btn btn-sm";
@@ -119,7 +119,7 @@ export function SecretBox({ label, value, warning }: { label?: string; value: st
     <div className="space-y-1.5">
       {label ? <div className="text-[10.5px] font-medium uppercase tracking-[0.06em] text-content/45">{label}</div> : null}
       <div className="flex items-start gap-2">
-        <div className="min-w-0 flex-1 rounded-md border border-content/10 bg-background-base/60 px-2.5 py-1.5 font-mono text-[11.5px] text-content/90">
+        <div className="ui-control min-w-0 flex-1 rounded-md border border-content/10 px-2.5 py-1.5 font-mono text-[11.5px] text-content/90">
           <PrivateText
             value={value}
             label={label ?? "secret"}

@@ -244,6 +244,15 @@ export function warmFailures(models: EngineModel[] | null): EngineModel[] {
   return (counted(models) ?? []).filter((model) => downloaded(model) && !WARM_EXEMPT.has(model.id) && model.warm?.state === "failed");
 }
 
+/**
+ * A model held back externally (e.g. owner's custom linked folder): Restart cannot replace it,
+ * so the screen offers "Open without" just like a model that could not warm.
+ * Topic: engine boot gate
+ */
+export function blockedModels(models: EngineModel[] | null): EngineModel[] {
+  return (counted(models) ?? []).filter((model) => model.download.state === "blocked");
+}
+
 /** How much of a model's share is really done: all when it is in place, the bytes received while downloading. */
 function modelShare(model: EngineModel): number {
   const d = model.download;
@@ -375,8 +384,9 @@ export function currentStep(
   const done = stagesDone(state, engine, boot);
   const stage = BOOT_STAGES.find((id) => !done[id]);
   if (stage) return stage;
-  if (!state.ready && state.waiting.length > 0) return "apis";
-  return modelsWaiting(models) ? "models" : "apis";
+  // Post-model API health checks stay gated until every required model finishes downloading and warming.
+  if (modelsWaiting(models)) return "models";
+  return !state.ready && state.waiting.length > 0 ? "apis" : "apis";
 }
 
 /** The last line `install` printed, cut to fit the screen; "" when there is none. */
@@ -787,15 +797,17 @@ function evaluateGateTick(
   run.best = Math.max(run.best, modelsUnread ? Math.min(99, percent) : percent);
   // Only an engine that does not answer offers to open anyway: its APIs never answering
   // (Rust's own limit), or its model list unread past `MODELS_UNREAD_LIMIT_MS`.
+  // While active models are still downloading or warming, never show "Memory isn't answering".
   const listStuck = run.unreadSince !== null && nowMs - run.unreadSince >= MODELS_UNREAD_LIMIT_MS;
-  const overdue = (state.overdue && !state.ready) || listStuck;
+  const activeModelsWait = modelsWaiting(models) && !modelsUnread;
+  const overdue = (!activeModelsWait && state.overdue && !state.ready) || listStuck;
   const elapsedSecs = (deps.now() - (run.since.get(key) ?? nowMs)) / 1000;
   const text =
     modelsUnread && state.ready
       ? MODELS_UNREAD_TEXT
       : loadingText(state, engine, elapsedSecs, models, overdue, boot);
   const { isOffline, stopped } = updateNetworkAndStoppedState(run, deps, engine, models);
-  const failed = warmFailures(models)[0];
+  const failed = warmFailures(models)[0] ?? blockedModels(models)[0];
   return {
     text: isOffline ? OFFLINE_TEXT : text,
     overdue,
@@ -894,6 +906,7 @@ export function whenMemoryReady(
     const onSkip = (id: string) => {
       console.warn(`[watchman] opening without the model ${id}: it could not warm up`);
       run.skipped.add(id);
+      void invoke("memory_engine_skip_model", { id }).catch(() => undefined);
       showSkip(undefined);
     };
     const easeTo = async (to: number, view: (percent: number) => CheckView) => {

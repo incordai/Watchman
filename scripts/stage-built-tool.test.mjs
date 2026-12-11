@@ -119,3 +119,43 @@ test('inagent is a tool built from source, shipped in every bundle config and st
   }
   assert.match(readFileSync(join(root, 'scripts', 'build-localtest.mjs'), 'utf8'), /'stage-built-tool\.mjs'\), 'inagent'\]/)
 })
+
+test('inveda is a tool built from source, shipped in every bundle config and staged by every build', () => {
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+  const inveda = JSON.parse(readFileSync(join(root, 'src-tauri', 'memory-engine.json'), 'utf8')).tools.inveda
+  assert.equal(inveda.binary, 'inveda')
+  assert.equal(inveda.package, 'inveda')
+  assert.equal(inveda.source, '../inveda')
+  const confs = Object.fromEntries(
+    ['tauri.engine.conf.json', 'tauri.engine.macos.conf.json', 'tauri.engine.windows.conf.json'].map((name) => [
+      name,
+      JSON.parse(readFileSync(join(root, 'src-tauri', name), 'utf8')).bundle.externalBin,
+    ]),
+  )
+  assert.deepEqual(missingFromBundle(confs, inveda), [])
+  const scripts = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).scripts
+  for (const build of ['build:linux', 'build:fedora', 'build:windows', 'build:macos']) {
+    assert.match(scripts[build], /npm run stage:inveda/, build)
+  }
+  assert.match(readFileSync(join(root, 'scripts', 'build-localtest.mjs'), 'utf8'), /'stage-built-tool\.mjs'\), 'inveda'\]/)
+})
+
+test('incu is a tool built from source, shipped in every bundle config and staged by every build', () => {
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+  const incu = JSON.parse(readFileSync(join(root, 'src-tauri', 'memory-engine.json'), 'utf8')).tools.incu
+  assert.equal(incu.binary, 'incu')
+  assert.equal(incu.package, 'incord-desktop')
+  assert.equal(incu.source, '../incord-code')
+  const confs = Object.fromEntries(
+    ['tauri.engine.conf.json', 'tauri.engine.macos.conf.json', 'tauri.engine.windows.conf.json'].map((name) => [
+      name,
+      JSON.parse(readFileSync(join(root, 'src-tauri', name), 'utf8')).bundle.externalBin,
+    ]),
+  )
+  assert.deepEqual(missingFromBundle(confs, incu), [])
+  const scripts = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).scripts
+  for (const build of ['build:linux', 'build:fedora', 'build:windows', 'build:macos']) {
+    assert.match(scripts[build], /npm run stage:incu/, build)
+  }
+  assert.match(readFileSync(join(root, 'scripts', 'build-localtest.mjs'), 'utf8'), /'stage-built-tool\.mjs'\), 'incu'\]/)
+})

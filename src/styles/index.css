@@ -284,6 +284,41 @@ html.is-phone [data-icon-tab-label] {
     inset 0 1px 0 0 rgb(255 255 255 / 0.07),
     0 8px 24px -4px rgb(0 0 0 / 0.4),
     0 24px 64px -12px rgb(0 0 0 / 0.45);
+  /* Global slight-edge UI tokens (matching Memory Overview tiles + glass buttons). */
+  --ui-edge-top: rgb(255 255 255 / 0.09);
+  --ui-edge-bottom: rgb(0 0 0 / 0.26);
+  --ui-edge-card-shadow:
+    inset 0 1px 0 0 var(--ui-edge-top),
+    inset 0 -1px 0 0 var(--ui-edge-bottom),
+    0 14px 32px -20px rgb(0 0 0 / 0.82),
+    0 1px 2px rgb(0 0 0 / 0.2);
+  --ui-edge-card-shadow-hover:
+    inset 0 1px 0 0 rgb(255 255 255 / 0.13),
+    inset 0 -1px 0 0 var(--ui-edge-bottom),
+    0 18px 38px -18px rgb(0 0 0 / 0.88),
+    0 2px 6px rgb(0 0 0 / 0.26);
+  --ui-edge-tray-shadow:
+    inset 0 1px 2px 0 rgb(0 0 0 / 0.24),
+    inset 0 -1px 0 0 rgb(255 255 255 / 0.06);
+  --ui-edge-btn-sheen: linear-gradient(
+    180deg,
+    rgb(255 255 255 / 0.12) 0%,
+    rgb(255 255 255 / 0.04) 55%,
+    rgb(255 255 255 / 0.08) 100%
+  );
+  --ui-edge-btn-shadow:
+    inset 0 1px 0 0 rgb(255 255 255 / 0.22),
+    inset 0 -1px 0 0 rgb(255 255 255 / 0.06),
+    0 1px 3px rgb(0 0 0 / 0.12);
+  --ui-edge-btn-shadow-active:
+    inset 0 1px 2px rgb(0 0 0 / 0.18);
+  --ui-edge-field-shadow:
+    inset 0 1px 2px rgb(0 0 0 / 0.22),
+    inset 0 -1px 0 rgb(255 255 255 / 0.06);
+  /* Unified control & dropdown surface: theme gray (matches Connect URL), never pure black. */
+  --ui-control-bg: color-mix(in srgb, var(--color-content) 6%, var(--glass-composite));
+  --ui-control-bg-hover: color-mix(in srgb, var(--color-content) 9%, var(--glass-composite));
+  --ui-menu-bg: color-mix(in srgb, var(--color-content) 5%, var(--glass-composite));
 }
 
 html {
@@ -343,6 +378,39 @@ html.theme-light {
   --shadow-overlay:
     0 8px 24px -4px rgb(0 0 0 / 0.1),
     0 24px 48px -12px rgb(0 0 0 / 0.12);
+  --ui-edge-top: rgb(255 255 255 / 0.85);
+  --ui-edge-bottom: rgb(0 0 0 / 0.06);
+  --ui-edge-card-shadow:
+    inset 0 1px 0 0 var(--ui-edge-top),
+    inset 0 -1px 0 0 var(--ui-edge-bottom),
+    0 10px 24px -16px rgb(0 0 0 / 0.16),
+    0 1px 2px rgb(0 0 0 / 0.05);
+  --ui-edge-card-shadow-hover:
+    inset 0 1px 0 0 rgb(255 255 255 / 0.96),
+    inset 0 -1px 0 0 var(--ui-edge-bottom),
+    0 14px 28px -14px rgb(0 0 0 / 0.2),
+    0 2px 6px rgb(0 0 0 / 0.08);
+  --ui-edge-tray-shadow:
+    inset 0 1px 2px 0 rgb(0 0 0 / 0.06),
+    0 1px 0 0 rgb(255 255 255 / 0.72);
+  --ui-edge-btn-sheen: linear-gradient(
+    180deg,
+    rgb(255 255 255 / 0.72) 0%,
+    rgb(255 255 255 / 0.36) 60%,
+    rgb(255 255 255 / 0.52) 100%
+  );
+  --ui-edge-btn-shadow:
+    inset 0 1px 0 0 rgb(255 255 255 / 0.88),
+    inset 0 -1px 0 0 rgb(0 0 0 / 0.08),
+    0 1px 3px rgb(0 0 0 / 0.08);
+  --ui-edge-btn-shadow-active:
+    inset 0 1px 2px rgb(0 0 0 / 0.12);
+  --ui-edge-field-shadow:
+    inset 0 1px 2px rgb(0 0 0 / 0.06),
+    0 1px 0 rgb(255 255 255 / 0.75);
+  --ui-control-bg: color-mix(in srgb, var(--color-background-base) 82%, var(--color-content) 3%);
+  --ui-control-bg-hover: color-mix(in srgb, var(--color-background-base) 90%, var(--color-content) 5%);
+  --ui-menu-bg: var(--color-background-base);
   color-scheme: light;
 }
 
@@ -1836,15 +1904,12 @@ html.is-resizing * {
     cursor: pointer;
     user-select: none;
     color: var(--color-content);
-    border: 1px solid color-mix(in srgb, var(--color-content) 14%, transparent);
-    background: linear-gradient(
-      to bottom,
-      color-mix(in srgb, var(--color-content) 10%, transparent),
-      color-mix(in srgb, var(--color-content) 5%, transparent)
-    );
+    border: 1px solid color-mix(in srgb, var(--color-content) 16%, transparent);
+    background: var(--ui-edge-btn-sheen);
     box-shadow:
-      inset 0 1px 0 color-mix(in srgb, var(--color-content) 14%, transparent),
-      0 1px 2px rgb(0 0 0 / 0.12);
+      inset 0 1px 0 rgb(255 255 255 / 0.22),
+      inset 0 -1px 0 rgb(255 255 255 / 0.06),
+      0 1px 3px rgb(0 0 0 / 0.12);
     -webkit-backdrop-filter: blur(12px) saturate(1.4);
     backdrop-filter: blur(12px) saturate(1.4);
     transition:
@@ -1929,30 +1994,35 @@ html.is-resizing * {
     }
   }
 
-  /* Liquid glass buttons (the owner's Liquid-Glass-minibar-and-butuns.md,
-     2026-10-29), scaled from its 150px panel to a 32px button: the theme's
-     faint tint, a crisp edge highlight (white on dark, black on light), a
-     soft inner shade and drop. And the owner's choice: a light that runs around the edge
-     on hover (`.edge-light`), in the accent, still under reduced motion.
-     The minibar's pill wears the same (`minibar/ui/MiniBar.tsx`). */
+  /* Apple liquid glass buttons: crisp translucent top highlight + subtle bottom rim,
+     without dark interior shadow or opaque backdrop-filter muddying native Acrylic. */
   .btn,
   .btn-primary,
   .primary-action {
     position: relative;
-    --glass-edge: rgb(255 255 255 / 0.35);
+    --glass-edge: rgb(255 255 255 / 0.24);
     box-shadow:
-      inset -1px -1px 2px 0 var(--glass-edge),
-      inset 6px -6px 10px 0 rgb(0 0 0 / 0.18),
-      0 2px 6px rgb(0 0 0 / 0.12);
+      inset 0 1px 0 0 var(--glass-edge),
+      inset 0 -1px 0 0 rgb(255 255 255 / 0.06),
+      0 1px 3px rgb(0 0 0 / 0.12);
   }
   html.theme-light .btn,
   html.theme-light .btn-primary,
   html.theme-light .primary-action {
     --glass-edge: rgb(0 0 0 / 0.22);
     box-shadow:
-      inset -1px -1px 2px 0 var(--glass-edge),
-      inset 6px -6px 10px 0 rgb(0 0 0 / 0.06),
-      0 2px 6px rgb(0 0 0 / 0.08);
+      inset 0 1px 0 0 rgb(255 255 255 / 0.88),
+      inset 0 -1px 0 0 color-mix(in srgb, var(--glass-edge) 55%, transparent),
+      0 1px 3px rgb(0 0 0 / 0.08);
+  }
+  /* Inline buttons over native Windows Acrylic / macOS vibrancy must skip
+     CSS backdrop-filter: in WebView2 over transparent native glass, an inner
+     backdrop-filter loses the wallpaper pass-through and turns dark gray/black. */
+  html.has-native-glass .btn:not(.liquid-glass, .liquid-glass-edge),
+  html.has-native-glass .btn-primary:not(.liquid-glass, .liquid-glass-edge),
+  html.has-native-glass .primary-action:not(.liquid-glass, .liquid-glass-edge) {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
   /* No top highlight strip (the file's `:before`): at button size it read as
      a stray line across the top (the owner, 2026-10-29); the inset edge
@@ -4078,5 +4148,173 @@ html.theme-light .btw-burst {
     > :not(button, a, [role="button"]) > svg[data-icon]:not([class*="rotate-"]):not([class*="scale-"]):not([class*="animate-"]) {
     scale: 1.15;
     rotate: -6deg;
+  }
+}
+
+/*
+ * Global slight-edge UI system (dev preview): brings every bordered card,
+ * settings group, list frame, tab/segmented tray, form input, and bordered
+ * button onto one cohesive visual language matching Memory Overview's tiles
+ * and `.btn` liquid-glass buttons, instead of mixing flat boxes/buttons with
+ * glass controls. Kept in `@layer components` with `:where()` so intentional
+ * overrides (`.liquid-glass`, `.btn-ghost`, `[data-composer-box]`, switches)
+ * remain untouched.
+ */
+@layer components {
+  /* Cards, panels, settings groups and list frames: Memory Overview slight edge. */
+  :where(section, div, article, aside, form):is(
+    [class~="rounded-xl"],
+    [class~="rounded-2xl"],
+    [class~="rounded-lg"]
+  )[class~="border"]:not(
+    .liquid-glass,
+    .liquid-glass-edge,
+    .sidebar-glass,
+    .body-glass,
+    .popover-backdrop,
+    .btw-morph-frame,
+    [data-composer-box],
+    [role="tablist"],
+    [role="radiogroup"],
+    [role="switch"],
+    [role="progressbar"]
+  ) {
+    box-shadow: var(--ui-edge-card-shadow);
+    transition:
+      border-color 180ms var(--motion-ease-out),
+      box-shadow 180ms var(--motion-ease-out),
+      background-color 180ms var(--motion-ease-out);
+  }
+
+  @media (hover: hover) {
+    :where(section, div, article, aside, form):is(
+      [class~="rounded-xl"],
+      [class~="rounded-2xl"],
+      [class~="rounded-lg"]
+    )[class~="border"]:not(
+      .liquid-glass,
+      .liquid-glass-edge,
+      .sidebar-glass,
+      .body-glass,
+      .popover-backdrop,
+      .btw-morph-frame,
+      [data-composer-box],
+      [role="tablist"],
+      [role="radiogroup"],
+      [role="switch"],
+      [role="progressbar"]
+    ):hover {
+      border-color: color-mix(in srgb, var(--color-content) 15%, transparent);
+      box-shadow: var(--ui-edge-card-shadow-hover);
+    }
+  }
+
+  /* Tab bars and segmented trays: recessed housing with raised glass active pill. */
+  :where([role="tablist"], [role="radiogroup"])[class~="border"] {
+    box-shadow: var(--ui-edge-tray-shadow);
+  }
+
+  :where(
+    [role="tab"][aria-selected="true"],
+    [role="radio"][aria-checked="true"]
+  ):not(.btn, .btn-ghost) {
+    border: 1px solid color-mix(in srgb, var(--color-content) 14%, transparent);
+    background-image: var(--ui-edge-btn-sheen);
+    box-shadow: var(--ui-edge-btn-shadow);
+  }
+
+  html:not(.has-native-glass) :where(button, a[href])[class~="border"]:not(
+    .btn,
+    .btn-primary,
+    .btn-ghost,
+    .primary-action,
+    .liquid-glass,
+    [role="switch"],
+    [role="tab"],
+    [role="radio"]
+  ) {
+    -webkit-backdrop-filter: blur(10px) saturate(1.3);
+    backdrop-filter: blur(10px) saturate(1.3);
+  }
+
+  /* Every bordered button outside `.btn` inherits the same transparent glass slight edge. */
+  :where(button, a[href])[class~="border"]:not(
+    .btn,
+    .btn-primary,
+    .btn-ghost,
+    .primary-action,
+    .liquid-glass,
+    [role="switch"],
+    [role="tab"],
+    [role="radio"]
+  ) {
+    background-image: var(--ui-edge-btn-sheen);
+    box-shadow: var(--ui-edge-btn-shadow);
+    transition:
+      background-color var(--motion-feedback-duration) var(--motion-ease-out),
+      border-color var(--motion-feedback-duration) var(--motion-ease-out),
+      box-shadow var(--motion-feedback-duration) var(--motion-ease-out),
+      color var(--motion-feedback-duration) var(--motion-ease-out);
+  }
+
+  :where(button, a[href])[class~="border"]:not(
+    .btn,
+    .btn-primary,
+    .btn-ghost,
+    .primary-action,
+    .liquid-glass,
+    [role="switch"],
+    [role="tab"],
+    [role="radio"]
+  ):active:not(:disabled, [aria-disabled="true"]) {
+    box-shadow: var(--ui-edge-btn-shadow-active);
+  }
+
+  @media (hover: hover) {
+    :where(button, a[href])[class~="border"]:not(
+      .btn,
+      .btn-primary,
+      .btn-ghost,
+      .primary-action,
+      .liquid-glass,
+      [role="switch"],
+      [role="tab"],
+      [role="radio"]
+    ):hover:not(:disabled, [aria-disabled="true"]) {
+      border-color: color-mix(in srgb, var(--color-accent) 38%, transparent);
+    }
+  }
+
+  /* Bordered text inputs, selects and textareas: gentle recessed edge. */
+  :where(
+    input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]),
+    textarea,
+    select
+  )[class~="border"]:not(.composer-field, .markdown-source-field) {
+    box-shadow: var(--ui-edge-field-shadow);
+    transition:
+      background-color var(--motion-feedback-duration) var(--motion-ease-out),
+      border-color var(--motion-feedback-duration) var(--motion-ease-out),
+      box-shadow var(--motion-feedback-duration) var(--motion-ease-out);
+  }
+
+  /* Unified theme-gray surface for dropdowns, selects, and readouts (e.g. Connect URL). */
+  .ui-control,
+  :where(select)[class~="border"] {
+    background-color: var(--ui-control-bg);
+    color: var(--color-content);
+  }
+
+  @media (hover: hover) {
+    :where(button, select).ui-control:hover:not(:disabled, [aria-disabled="true"]),
+    :where(select)[class~="border"]:hover:not(:disabled) {
+      background-color: var(--ui-control-bg-hover);
+    }
+  }
+
+  :where(select) option,
+  :where(select) optgroup {
+    background-color: var(--ui-menu-bg);
+    color: var(--color-content);
   }
 }

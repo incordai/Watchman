@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.9] - 2026-12-11
+
+### Added
+
+- **All-in-One Engine, Sidecar & Host CLI Provisioning (`stage:engine`, `stage:incu`, `stage:insbx`, `stage:inveda`, `stage:insi`, `stage:incode`, `stage:inagent`):** Bundles `inmem`, `inagent`, `incode`, `incu`, `insbx`, `insi`, `inveda`, `web-reader`, `mailpit`, `gitleaks`, `trivy`, `whiteboard`, and `voice` across desktop installers and headless CLI bundles, with auto-provisioning for `gh`, `docker`, and `colima` (non-Windows).
+- **Zero-MCP Loopback HTTP APIs:** Added internal loopback HTTP REST endpoints on `insi` (`127.0.0.1:9184`, `INSI_HTTP_ADDR`), `incu` (`127.0.0.1:9189`, `INCU_HTTP_ADDR`), and `insbx` (`127.0.0.1:9190`, `INSBX_HTTP_ADDR`).
+- **Headless CLI Self-Update (`watchman update` / `watchman install-connectors --update`):** Added package/connector update commands and checks in `watchman-headless`.
+
+### Fixed
+
+- **Post-Warm Startup Readiness Gate (`ready_window.rs`, `memory_engine/mod.rs`, `watchman-headless`):** Defers startup API readiness checks until `voice` and counted local model downloads and warmups settle.
+- **Windows Acrylic Liquid Glass & Control Surfaces (`index.css`, `WorkloadIdentitySettings.tsx`):** Removed button `backdrop-filter` glass-blocking layers under `html.has-native-glass` so Settings › Agents › Identity and action buttons render as transparent Apple Liquid Glass instead of dark rectangles, and aligned Account, Agent Identity, and Whiteboard control surfaces.
+- **Windows Single NSIS Installer (`Watchman_1.0.9_x64-setup.exe`) & Clean Builds:** Standardized Windows distribution on the signed `.exe` NSIS installer with Watchman branding and eliminated compiler/clippy/manifest warnings across repositories.
+
 ## [1.0.8] - 2026-12-11
 
 ### Added

@@ -43,41 +43,50 @@
   @media (prefers-reduced-motion: reduce) { .wbp-working svg { animation: none; } }
   .wbp-btn[data-tip]:hover::after, .wbp-btn[data-tip]:focus-visible::after { content: attr(data-tip); position: absolute;
     right: calc(100% + 10px); top: 50%; transform: translateY(-50%); white-space: nowrap; pointer-events: none; z-index: 5;
-    font: 12px/1.4 system-ui, sans-serif; padding: 4px 8px; border-radius: 6px; background: #1e1e1e; color: #fff; }
-  .theme--dark .wbp-btn[data-tip]:hover::after, .theme--dark .wbp-btn[data-tip]:focus-visible::after { background: #e3e3e8; color: #121212; }
+    font: 12px/1.4 system-ui, sans-serif; padding: 4px 8px; border-radius: 6px; background: var(--wb-panel); color: var(--wb-ink);
+    border: 1px solid var(--wb-edge); box-shadow: var(--wb-shadow); }
   .excalidraw--mobile .wbp-btn[data-tip]:hover::after, .excalidraw--mobile .wbp-btn[data-tip]:focus-visible::after { white-space: normal; width: 180px; }
-  /* Watchman Whiteboard: every menu, panel and dialog of the board looks exactly like Watchman's browser bar, the
-     pick box at the browser's lower right (the owner, 2026-11-17), in the same theme: the same values as
-     src-tauri/src/browser/design.js (its "Watchman's own browser bar" style sheet). Change them together. The theme is
-     Excalidraw's, which follows Watchman's (look.mjs); outside Watchman, Excalidraw's own light. Excalidraw draws its
-     panels from the variables below (index.css of @excalidraw/excalidraw 0.18.1); the canvas is not touched. */
+  /* Watchman Whiteboard: every menu, panel, dropdown, input and dialog uses Watchman's unified theme-gray
+     surface and slight-edge elevation (never pure black #121212/#181818), matching src/styles/index.css and
+     src-tauri/src/browser/design.js. Excalidraw reads every panel/input/popup color from the variables below
+     (index.css of @excalidraw/excalidraw 0.18.1); the drawing canvas itself is not touched. */
   :root {
-    --wb-panel: rgba(249, 249, 249, 0.96); --wb-edge: rgba(0, 0, 0, 0.1); --wb-ink: rgba(46, 46, 46, 0.95);
-    --wb-ink-faint: rgba(46, 46, 46, 0.55); --wb-hover: rgba(46, 46, 46, 0.08); --wb-on: rgba(46, 46, 46, 0.12);
-    --wb-field: rgba(46, 46, 46, 0.04); --wb-shadow: 0 6px 24px rgba(0, 0, 0, 0.12);
+    --wb-surface: rgb(245 245 247); --wb-panel: rgba(249, 249, 249, 0.96); --wb-panel-raised: rgba(255, 255, 255, 0.96);
+    --wb-edge: rgba(0, 0, 0, 0.1); --wb-edge-top: rgba(255, 255, 255, 0.85); --wb-edge-bottom: rgba(0, 0, 0, 0.06);
+    --wb-ink: rgba(46, 46, 46, 0.95); --wb-ink-faint: rgba(46, 46, 46, 0.55);
+    --wb-hover: rgba(46, 46, 46, 0.08); --wb-on: rgba(46, 46, 46, 0.12);
+    --wb-field: rgba(46, 46, 46, 0.05); --wb-field-hover: rgba(46, 46, 46, 0.08);
+    --wb-shadow: inset 0 1px 0 var(--wb-edge-top), inset 0 -1px 0 var(--wb-edge-bottom), 0 10px 24px -14px rgba(0, 0, 0, 0.18), 0 1px 2px rgba(0, 0, 0, 0.06);
     --wb-accent: rgba(217, 119, 87, 0.7);
   }
   :root:has(.excalidraw.theme--dark) {
-    --wb-panel: rgba(33, 33, 33, 0.96); --wb-edge: rgba(235, 235, 235, 0.1); --wb-ink: rgba(235, 235, 235, 0.95);
-    --wb-ink-faint: rgba(235, 235, 235, 0.55); --wb-hover: rgba(235, 235, 235, 0.1); --wb-on: rgba(235, 235, 235, 0.14);
-    --wb-field: rgba(235, 235, 235, 0.05); --wb-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+    --wb-surface: rgb(32 32 36); --wb-panel: rgba(38, 38, 42, 0.96); --wb-panel-raised: rgba(48, 48, 54, 0.96);
+    --wb-edge: rgba(235, 235, 235, 0.11); --wb-edge-top: rgba(255, 255, 255, 0.09); --wb-edge-bottom: rgba(0, 0, 0, 0.28);
+    --wb-ink: rgba(235, 235, 235, 0.95); --wb-ink-faint: rgba(235, 235, 235, 0.58);
+    --wb-hover: rgba(235, 235, 235, 0.1); --wb-on: rgba(235, 235, 235, 0.15);
+    --wb-field: rgba(50, 50, 56, 0.92); --wb-field-hover: rgba(58, 58, 66, 0.95);
+    --wb-shadow: inset 0 1px 0 var(--wb-edge-top), inset 0 -1px 0 var(--wb-edge-bottom), 0 14px 32px -18px rgba(0, 0, 0, 0.8), 0 1px 2px rgba(0, 0, 0, 0.22);
   }
   .excalidraw, .excalidraw.theme--dark {
-    --island-bg-color: var(--wb-panel); --popup-bg-color: var(--wb-panel); --sidebar-bg-color: var(--wb-panel);
+    --default-bg-color: var(--wb-surface);
+    --island-bg-color: var(--wb-panel); --popup-bg-color: var(--wb-panel); --popup-secondary-bg-color: var(--wb-panel-raised);
+    --sidebar-bg-color: var(--wb-panel); --userlist-hint-bg-color: var(--wb-panel);
     --shadow-island: var(--wb-shadow); --modal-shadow: var(--wb-shadow);
     --default-border-color: var(--wb-edge); --sidebar-border-color: var(--wb-edge);
+    --dialog-border-color: var(--wb-edge); --list-border-color: var(--wb-edge);
     --text-primary-color: var(--wb-ink); --popup-text-color: var(--wb-ink); --icon-fill-color: var(--wb-ink);
-    --button-hover-bg: var(--wb-hover); --button-gray-1: var(--wb-hover); --button-gray-2: var(--wb-on);
-    --color-surface-low: var(--wb-panel); --color-surface-mid: var(--wb-hover); --color-surface-high: var(--wb-on);
+    --button-hover-bg: var(--wb-hover); --button-gray-1: var(--wb-field); --button-gray-2: var(--wb-panel-raised); --button-gray-3: var(--wb-panel-raised);
+    --color-surface-lowest: var(--wb-surface); --color-surface-low: var(--wb-panel); --color-surface-mid: var(--wb-panel-raised); --color-surface-high: var(--wb-on);
     --color-surface-primary-container: var(--wb-on); --color-on-primary-container: var(--wb-ink);
     /* Excalidraw's purple accent becomes Watchman's clay, the pick bar's focus colour. */
     --color-primary: #d97757; --color-primary-darker: #c4623f; --color-primary-darkest: #a9502f;
     --color-primary-hover: #c4623f; --color-primary-light: rgba(217, 119, 87, 0.2); --color-brand-active: #c4623f;
-    --input-bg-color: var(--wb-field); --input-border-color: var(--wb-edge); --input-label-color: var(--wb-ink);
+    --input-bg-color: var(--wb-field); --input-hover-bg-color: var(--wb-field-hover); --input-border-color: var(--wb-edge); --input-label-color: var(--wb-ink);
   }
   .excalidraw .Island, .excalidraw .dropdown-menu-container, .excalidraw .Modal__content, .excalidraw .sidebar,
   .excalidraw .popover {
-    border: 1px solid var(--wb-edge); border-radius: 10px; color: var(--wb-ink);
+    border: 1px solid var(--wb-edge); border-radius: 10px; color: var(--wb-ink); background-color: var(--wb-panel);
+    box-shadow: var(--wb-shadow);
     font-family: system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased;
   }
   .excalidraw .ToolIcon__icon, .excalidraw .dropdown-menu-item { color: var(--wb-ink-faint); border-radius: 6px; }

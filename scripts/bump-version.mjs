@@ -61,5 +61,10 @@ replaceFirst(
   /(name = "watchman"\r?\nversion = ")[^"]+(")/,
   `$1${version}$2`,
 );
+replaceFirst(
+  join(root, "watchman-headless/Cargo.toml"),
+  /^(version = ")[^"]+(")/m,
+  `$1${version}$2`,
+);
 
 console.log(`version ${version}`);

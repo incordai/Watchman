@@ -218,16 +218,13 @@ fn activate_token(src: &Path, dest: &Path) -> bool {
     if let Some(parent) = dest.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    if fs::copy(src, dest).is_ok() {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(dest, fs::Permissions::from_mode(0o600));
-        }
-        true
-    } else {
-        false
+    let copied = fs::copy(src, dest).is_ok();
+    #[cfg(unix)]
+    if copied {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(dest, fs::Permissions::from_mode(0o600));
     }
+    copied
 }
 
 fn now_millis() -> u64 {
@@ -436,7 +433,10 @@ where
         .min(16);
 
     // Ensure primary account (index 0, e.g. Shinee) is active before attempt 1.
-    if let (Some(first_tok), Some(dest)) = (spec.account_tokens.first(), spec.active_token_dest.as_deref()) {
+    if let (Some(first_tok), Some(dest)) = (
+        spec.account_tokens.first(),
+        spec.active_token_dest.as_deref(),
+    ) {
         let _ = activate_token(first_tok, dest);
     }
 
@@ -447,7 +447,10 @@ where
         model_used: model_used.clone(),
         fallback_triggered: false,
         account_switches: 0,
-        account_used: spec.account_tokens.get(account_idx).map(|p| account_label_from_token(p)),
+        account_used: spec
+            .account_tokens
+            .get(account_idx)
+            .map(|p| account_label_from_token(p)),
         elapsed_ms: 0,
         bytes_stdout: 0,
         bytes_stderr: 0,
@@ -522,7 +525,8 @@ where
         let child_pid = child.id();
         let mut prev_fp = workdir_activity_fingerprint(&spec.workdir);
         let mut prev_cpu_ticks = process_tree_cpu_ticks(child_pid).unwrap_or(0);
-        let probe_interval = Duration::from_secs(5).min(Duration::from_millis((idle_ms / 3).max(200)));
+        let probe_interval =
+            Duration::from_secs(5).min(Duration::from_millis((idle_ms / 3).max(200)));
         let min_cpu_ticks = ((probe_interval.as_millis() as u64).saturating_mul(5) / 1000).max(2);
         let mut last_fp_check = Instant::now();
         let mut stalled_this_attempt = false;
@@ -548,7 +552,8 @@ where
                         last_fp_check = Instant::now();
                     }
 
-                    let idle_for = now_millis().saturating_sub(last_activity.load(Ordering::Relaxed));
+                    let idle_for =
+                        now_millis().saturating_sub(last_activity.load(Ordering::Relaxed));
                     if idle_for >= idle_ms {
                         stalled_this_attempt = true;
                         stalls += 1;
@@ -642,9 +647,10 @@ where
                     .as_deref()
                     .filter(|s| !s.is_empty() && *s != model_used)
                 {
-                    if let (Some(first_tok), Some(dest)) =
-                        (spec.account_tokens.first(), spec.active_token_dest.as_deref())
-                    {
+                    if let (Some(first_tok), Some(dest)) = (
+                        spec.account_tokens.first(),
+                        spec.active_token_dest.as_deref(),
+                    ) {
                         if account_idx != 0 && activate_token(first_tok, dest) {
                             account_idx = 0;
                         }

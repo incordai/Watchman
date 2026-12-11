@@ -81,6 +81,37 @@ jobs:
 
       - run: npm ci
 
+      - name: Checkout private core engine & sidecar repos
+        env:
+          CORE_TOKEN: ${{ secrets.INCORD_CORE_TOKEN || secrets.GH_PAT }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CORE_TOKEN:-}" ]; then
+            echo "::error::INCORD_CORE_TOKEN (or GH_PAT) secret is required to clone Inmem-core, insi-core, incode-core, Inagent-core, and inveda-core." >&2
+            exit 1
+          fi
+          for pair in "Inmem-core:../Inmem" "insi-core:../insi" "incode-core:../incord-code" "Inagent-core:../inagent" "inveda-core:../inveda"; do
+            repo="${pair%%:*}"
+            dir="${pair#*:}"
+            if [ ! -d "$dir/.git" ]; then
+              git clone --depth 1 "https://x-access-token:${CORE_TOKEN}@github.com/incordai/${repo}.git" "$dir"
+            fi
+          done
+
+      - name: Stage sidecar binaries and engines (owner_push + gpu-metal)
+        run: |
+          npm run stage:engine
+          npm run stage:web-reader
+          npm run stage:mailpit
+          npm run stage:insi
+          npm run stage:insbx
+          npm run stage:incode
+          npm run stage:incu
+          npm run stage:inagent
+          npm run stage:inveda
+          npm run stage:security-tools
+          npm run stage:whiteboard
+
       - name: Write macOS release config
         env:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -138,8 +169,8 @@ jobs:
           [ -n "${APPLE_SIGNING_IDENTITY:-}" ] || unset APPLE_SIGNING_IDENTITY
           [ -n "${APPLE_API_KEY:-}" ] || unset APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_PATH
           [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ] || unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
-          npx tauri build --target aarch64-apple-darwin --bundles app,dmg --config "$RUNNER_TEMP/tauri.release.conf.json"
-          npx tauri build --target x86_64-apple-darwin --bundles app,dmg --config "$RUNNER_TEMP/tauri.release.conf.json"
+          npx tauri build --target aarch64-apple-darwin --bundles app,dmg --config src-tauri/tauri.engine.macos.conf.json --config "$RUNNER_TEMP/tauri.release.conf.json"
+          npx tauri build --target x86_64-apple-darwin --bundles app,dmg --config src-tauri/tauri.engine.macos.conf.json --config "$RUNNER_TEMP/tauri.release.conf.json"
 
       - name: Verify macOS package architectures
         run: |
@@ -393,7 +424,6 @@ jobs:
           APPIMAGES=("$BUNDLE"/linux/*.AppImage)
           RPMS=("$BUNDLE"/rpm/*.rpm)
           EXES=("$BUNDLE"/windows/*.exe)
-          MSIS=("$BUNDLE"/windows/*.msi)
 
           for label_count in \
             "macOS Apple Silicon DMG:${#ARM_DMGS[@]}" \
@@ -421,9 +451,6 @@ jobs:
             "${RPMS[0]}"
             "${EXES[0]}"
           )
-          if (( ${#MSIS[@]} >= 1 )); then
-            ASSETS+=("${MSIS[0]}")
-          fi
 
           if [[ "${HAS_UPDATER:-false}" == "true" ]]; then
             ARM_TARS=("$ARM_BUNDLE"/macos/*.app.tar.gz)
@@ -451,7 +478,7 @@ jobs:
           Download the installer for your platform below:
           - **macOS (Apple Silicon M1–M4):** \`Watchman_${VERSION}_aarch64.dmg\`
           - **macOS (Intel):** \`Watchman_${VERSION}_x64.dmg\`
-          - **Windows (x64):** \`Watchman_${VERSION}_x64-setup.exe\` (NSIS) or \`.msi\`
+          - **Windows (x64):** \`Watchman_${VERSION}_x64-setup.exe\` (All-in-one NSIS installer)
           - **Linux (Ubuntu / Debian):** \`Watchman_${VERSION}_amd64.deb\` or \`.AppImage\`
           - **Linux (Fedora / RHEL / AlmaLinux 10):** \`.rpm\`
 
@@ -486,10 +513,27 @@ jobs:
 
       - run: npm ci
 
+      - name: Checkout private core engine & sidecar repos
+        env:
+          CORE_TOKEN: ${{ secrets.INCORD_CORE_TOKEN || secrets.GH_PAT }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CORE_TOKEN:-}" ]; then
+            echo "::error::INCORD_CORE_TOKEN (or GH_PAT) secret is required to clone Inmem-core, insi-core, incode-core, Inagent-core, and inveda-core." >&2
+            exit 1
+          fi
+          for pair in "Inmem-core:../Inmem" "insi-core:../insi" "incode-core:../incord-code" "Inagent-core:../inagent" "inveda-core:../inveda"; do
+            repo="${pair%%:*}"
+            dir="${pair#*:}"
+            if [ ! -d "$dir/.git" ]; then
+              git clone --depth 1 "https://x-access-token:${CORE_TOKEN}@github.com/incordai/${repo}.git" "$dir"
+            fi
+          done
+
       - name: Build Linux packages
         env:
           NODE_OPTIONS: --max-old-space-size=6144
-        run: npm run build:linux:standalone
+        run: npm run build:linux
 
       - name: Stage Linux packages
         run: |
@@ -535,10 +579,27 @@ jobs:
 
       - run: npm ci
 
+      - name: Checkout private core engine & sidecar repos
+        env:
+          CORE_TOKEN: ${{ secrets.INCORD_CORE_TOKEN || secrets.GH_PAT }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CORE_TOKEN:-}" ]; then
+            echo "::error::INCORD_CORE_TOKEN (or GH_PAT) secret is required to clone Inmem-core, insi-core, incode-core, Inagent-core, and inveda-core." >&2
+            exit 1
+          fi
+          for pair in "Inmem-core:../Inmem" "insi-core:../insi" "incode-core:../incord-code" "Inagent-core:../inagent" "inveda-core:../inveda"; do
+            repo="${pair%%:*}"
+            dir="${pair#*:}"
+            if [ ! -d "$dir/.git" ]; then
+              git clone --depth 1 "https://x-access-token:${CORE_TOKEN}@github.com/incordai/${repo}.git" "$dir"
+            fi
+          done
+
       - name: Build rpm package
         env:
           NODE_OPTIONS: --max-old-space-size=6144
-        run: npm run build:fedora:standalone
+        run: npm run build:fedora
 
       - name: Install and stage the generated rpm
         run: |
@@ -569,7 +630,7 @@ jobs:
           if-no-files-found: error
 
   windows:
-    name: Windows packages (.exe + .msi)
+    name: Windows installer (.exe)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -611,20 +672,50 @@ jobs:
           }
           $config | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 "$env:RUNNER_TEMP\tauri.release.conf.json"
 
-      - name: Build Windows packages
+      - name: Checkout private core engine & sidecar repos
+        env:
+          CORE_TOKEN: ${{ secrets.INCORD_CORE_TOKEN || secrets.GH_PAT }}
+        run: |
+          $token = $env:CORE_TOKEN
+          if ([string]::IsNullOrWhiteSpace($token)) {
+            Write-Error "INCORD_CORE_TOKEN (or GH_PAT) secret is required to clone Inmem-core, insi-core, incode-core, Inagent-core, and inveda-core."
+            exit 1
+          }
+          foreach ($entry in @(@('Inmem-core','..\Inmem'), @('insi-core','..\insi'), @('incode-core','..\incord-code'), @('Inagent-core','..\inagent'), @('inveda-core','..\inveda'))) {
+            $repo = $entry[0]; $dir = $entry[1]
+            if (-not (Test-Path "$dir\.git")) {
+              git clone --depth 1 "https://x-access-token:${token}@github.com/incordai/${repo}.git" $dir
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          }
+
+      - name: Stage sidecar binaries and engines (owner_push + gpu)
+        run: |
+          npm run stage:engine
+          npm run stage:web-reader
+          npm run stage:mailpit
+          npm run stage:insi
+          npm run stage:insbx
+          npm run stage:incode
+          npm run stage:incu
+          npm run stage:inagent
+          npm run stage:inveda
+          npm run stage:security-tools
+          npm run stage:whiteboard
+
+      - name: Build Windows installer (.exe only, all-in-one)
         env:
           NODE_OPTIONS: --max-old-space-size=6144
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           $env:RUSTUP_TOOLCHAIN = "stable-x86_64-pc-windows-msvc"
-          npx tauri build --bundles nsis,msi --config "$env:RUNNER_TEMP\tauri.release.conf.json"
+          npx tauri build --bundles nsis --config src-tauri/tauri.engine.windows.conf.json --config "$env:RUNNER_TEMP\tauri.release.conf.json"
 
-      - name: Stage Windows packages
+      - name: Stage Windows installer
         run: |
           $installers = @(Get-ChildItem "target/release/bundle/nsis" -Filter "*.exe" -ErrorAction SilentlyContinue)
           $signatures = @(Get-ChildItem "target/release/bundle/nsis" -Filter "*.exe.sig" -ErrorAction SilentlyContinue)
-          $msis = @(Get-ChildItem "target/release/bundle/msi" -Filter "*.msi" -ErrorAction SilentlyContinue)
           if ($installers.Count -lt 1) {
             throw "Expected at least one NSIS .exe installer"
           }
@@ -632,9 +723,6 @@ jobs:
           Copy-Item -Path $installers[0].FullName -Destination "release-artifacts/"
           if ($signatures.Count -ge 1) {
             Copy-Item -Path $signatures[0].FullName -Destination "release-artifacts/"
-          }
-          if ($msis.Count -ge 1) {
-            Copy-Item -Path $msis[0].FullName -Destination "release-artifacts/"
           }
 
       - name: Upload Windows packages

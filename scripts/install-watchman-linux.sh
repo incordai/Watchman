@@ -16,14 +16,16 @@ set -euo pipefail
 DEST="${WATCHMAN_INSTALL_DIR:-$HOME/.local/bin}"
 BASE_URL="${WATCHMAN_BASE_URL:-https://incord.ai/dl}"
 FROM_DIR=""
+UPDATE_FLAG=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --from-dir) FROM_DIR="$2"; shift 2 ;;
     --dest)     DEST="$2"; shift 2 ;;
     --base-url) BASE_URL="$2"; shift 2 ;;
+    --update)   UPDATE_FLAG="--update"; shift 1 ;;
     -h|--help)
-      echo "Usage: $0 [--from-dir <DIR>] [--dest <DIR>] [--base-url <URL>]"
+      echo "Usage: $0 [--from-dir <DIR>] [--dest <DIR>] [--base-url <URL>] [--update]"
       exit 0
       ;;
     *)
@@ -44,7 +46,7 @@ case "$ARCH_RAW" in
 esac
 
 mkdir -p "$DEST"
-TOOLS=(watchman inmem insi incode inveda inbrowse inagent)
+TOOLS=(watchman inmem insi insbx incode incu inveda inbrowse inagent)
 MISSING=()
 
 for tool in "${TOOLS[@]}"; do
@@ -82,6 +84,7 @@ echo "Installed Watchman headless suite into: $DEST"
 if ! printf '%s' ":$PATH:" | grep -q ":${DEST}:"; then
   echo "Add to your shell profile: export PATH=\"${DEST}:\$PATH\""
 fi
+"${DEST}/watchman" install-connectors ${UPDATE_FLAG:+$UPDATE_FLAG} >/dev/null 2>&1 || true
 "${DEST}/watchman" setup --json >/dev/null 2>&1 || true
 "${DEST}/watchman" status
 echo ""

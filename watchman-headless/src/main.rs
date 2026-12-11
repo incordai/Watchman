@@ -19,7 +19,10 @@ mod prompts;
 mod runner;
 
 use auth_pair::{cmd_devices, cmd_login, cmd_pair, fetch_owner_link_status};
-use connectors::{default_inmem_url, discover_inventory, ensure_all_connectors, resolve_binary};
+use connectors::{
+    default_inmem_url, discover_inventory, ensure_or_update_all, resolve_binary,
+    wait_for_models_settled_then_check_apis,
+};
 use orch::cmd_orch;
 use runner::{run_task, RunOptions};
 use std::env;
@@ -34,9 +37,10 @@ fn print_help() {
            watchman login [--cloud <URL>]      Sign in to incord.ai (free account enables Owner Mobile App relay)\n  \
            watchman pair [--wait] [--json]     Show QR code & link to pair your Owner Mobile App\n  \
            watchman devices [revoke <ID>]      List or revoke paired Owner Mobile App devices\n  \
-           watchman status [--json]            Show health & paths of all 6 Watchman connectors + mobile link\n  \
-           watchman install-connectors [OPTS]  Auto-install all 6 mandatory connectors (inmem, insi, incode, inveda, inbrowse, inagent)\n  \
-           watchman setup [ARGS...]            Wire hooks, MCP, guards, rules & skills into all CLIs\n  \
+           watchman status [--json]            Show health & paths of all Watchman connectors, tools, host CLIs & mobile link\n  \
+           watchman install-connectors [OPTS]  Install or update (--update) all connectors, scanners, mailpit, gh, docker, colima\n  \
+           watchman update [OPTS]              Update Watchman CLI, connectors, tools, host CLIs, and model packs (--check / --json)\n  \
+           watchman setup [ARGS...]            Ensure binaries, install model packs, and wire hooks, MCP, guards, rules & skills\n  \
            watchman run [OPTIONS]              Run a task with Watchman (inmem + insi + auditor + heartbeat)\n  \
            watchman orch <SUBCMD>              Drive multi-worker Orchestrator runs (/v1/orch/*)\n  \
            watchman serve [ARGS...]            Start the Watchman memory engine (inmem serve)\n  \
@@ -93,9 +97,14 @@ fn cmd_status(args: &[String]) -> ExitCode {
 
     println!("Watchman v{} (headless)", inv.watchman_version);
     println!(
-        "  inmem health: {} ({})",
+        "  inmem health: {} ({}, models={})",
         if inv.inmem_healthy { "UP" } else { "DOWN" },
-        inv.inmem_url.as_deref().unwrap_or("-")
+        inv.inmem_url.as_deref().unwrap_or("-"),
+        if inv.models_settled {
+            "ready"
+        } else {
+            "warming/pending"
+        }
     );
     println!(
         "  owner mobile: {} (relay={}, paired_devices={})",
@@ -116,6 +125,24 @@ fn cmd_status(args: &[String]) -> ExitCode {
             c.path.as_deref().unwrap_or("not installed")
         );
     }
+    println!("Tools (security & mail):");
+    for t in inv.tools.values() {
+        println!(
+            "  - {:<10} {} {}",
+            t.name,
+            if t.available { "[OK]" } else { "[--]" },
+            t.path.as_deref().unwrap_or("not installed")
+        );
+    }
+    println!("Host CLIs (auto-provisioned):");
+    for h in inv.host_tools.values() {
+        println!(
+            "  - {:<10} {} {}",
+            h.name,
+            if h.available { "[OK]" } else { "[--]" },
+            h.path.as_deref().unwrap_or("not installed")
+        );
+    }
     println!("Harnesses:");
     for h in inv.harnesses.values() {
         println!(
@@ -133,14 +160,15 @@ fn exec_connector(name: &str, prefix_args: &[&str], args: &[String]) -> ExitCode
         eprintln!("[watchman] error: connector '{name}' not found in Watchman bin dir, ~/.local/bin, or PATH");
         return ExitCode::from(1);
     };
-    let status = Command::new(&bin)
-        .args(prefix_args)
-        .args(args)
-        .status();
+    let status = Command::new(&bin).args(prefix_args).args(args).status();
     match status {
         Ok(s) => ExitCode::from(s.code().unwrap_or(1) as u8),
         Err(e) => {
-            eprintln!("[watchman] error: failed to run {} ({}): {e}", name, bin.display());
+            eprintln!(
+                "[watchman] error: failed to run {} ({}): {e}",
+                name,
+                bin.display()
+            );
             ExitCode::from(1)
         }
     }
@@ -331,19 +359,87 @@ fn main() -> ExitCode {
                 .windows(2)
                 .find(|w| w[0] == "--base-url")
                 .map(|w| w[1].clone());
-            let rep = ensure_all_connectors(from_dir.as_deref(), base_url.as_deref());
+            let update_mode = args[1..].iter().any(|a| a == "--update");
+            let check_only = args[1..].iter().any(|a| a == "--check");
+            let rep = ensure_or_update_all(
+                from_dir.as_deref(),
+                base_url.as_deref(),
+                update_mode,
+                check_only,
+            );
             println!(
                 "{}",
                 serde_json::to_string_pretty(&rep).unwrap_or_else(|_| "{}".to_string())
             );
-            let all_ok = rep.values().all(|v| !v.starts_with("missing"));
+            let all_ok = rep
+                .iter()
+                .filter(|(k, _)| connectors::CONNECTOR_NAMES.contains(&k.as_str()))
+                .all(|(_, v)| !v.starts_with("missing"));
             if all_ok {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::from(1)
             }
         }
-        "setup" => exec_connector("inmem", &["setup"], &args[1..]),
+        "update" | "upgrade" => {
+            let from_dir = args[1..]
+                .windows(2)
+                .find(|w| w[0] == "--from-dir")
+                .map(|w| PathBuf::from(&w[1]));
+            let base_url = args[1..]
+                .windows(2)
+                .find(|w| w[0] == "--base-url")
+                .map(|w| w[1].clone());
+            let check_only = args[1..].iter().any(|a| a == "--check");
+            let as_json = args[1..].iter().any(|a| a == "--json");
+            let rep =
+                ensure_or_update_all(from_dir.as_deref(), base_url.as_deref(), true, check_only);
+            if as_json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&rep).unwrap_or_else(|_| "{}".to_string())
+                );
+            } else {
+                for (name, status) in &rep {
+                    println!("  {name:<12} {status}");
+                }
+            }
+            let all_ok = rep
+                .iter()
+                .filter(|(k, _)| connectors::CONNECTOR_NAMES.contains(&k.as_str()))
+                .all(|(_, v)| !v.starts_with("missing"));
+            if all_ok {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            }
+        }
+        "setup" => {
+            let update_mode = args[1..].iter().any(|a| a == "--update");
+            if env::var("WATCHMAN_SKIP_AUTO_INSTALL").ok().as_deref() != Some("1") {
+                let _ = ensure_or_update_all(None, None, update_mode, false);
+            }
+            if let Some(inmem) = resolve_binary("inmem") {
+                let _ = Command::new(&inmem)
+                    .arg("install")
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status();
+            }
+            let forwarded: Vec<String> = args[1..]
+                .iter()
+                .filter(|a| *a != "--update")
+                .cloned()
+                .collect();
+            let code = exec_connector("inmem", &["setup"], &forwarded);
+            let url = default_inmem_url();
+            let tok = env::var("MEMORY_ADMIN_TOKEN").ok();
+            if connectors::check_inmem_health(&url) {
+                let _ = wait_for_models_settled_then_check_apis(&url, tok.as_deref(), 5);
+            }
+            code
+        }
         "orch" => cmd_orch(&args[1..]),
         "guard" => exec_connector("inmem", &["guard"], &args[1..]),
         "handoff" => exec_connector("inmem", &["handoff"], &args[1..]),
@@ -428,8 +524,16 @@ mod tests {
             super::prompts::build_remediation_prompt("Task X", &["test failed".into()]),
         )
         .to_lowercase();
-        for forbidden in ["sourcemap", "sourcemappingurl", "vigenere", "pretrain-shard"] {
-            assert!(!combined.contains(forbidden), "unexpected benchmark hint: {forbidden}");
+        for forbidden in [
+            "sourcemap",
+            "sourcemappingurl",
+            "vigenere",
+            "pretrain-shard",
+        ] {
+            assert!(
+                !combined.contains(forbidden),
+                "unexpected benchmark hint: {forbidden}"
+            );
         }
     }
 
@@ -440,6 +544,32 @@ mod tests {
             "gemini-4-hydrogen"
         );
         assert_eq!(strip_provider_prefix("gemini-4-carbon"), "gemini-4-carbon");
+    }
+
+    #[test]
+    fn headless_models_gate_matches_desktop_after_warm_rule() {
+        use super::connectors::{eval_models_settled, latest_docker_archive};
+        let busy = serde_json::json!({
+            "models": [
+                { "id": "speech", "choice": "fast", "download": { "state": "ready" }, "warm": { "state": "warm" } },
+                { "id": "voice", "download": { "state": "ready" }, "warm": { "state": "warming" } }
+            ]
+        });
+        assert!(!eval_models_settled(&busy));
+
+        let ready = serde_json::json!({
+            "models": [
+                { "id": "text", "download": { "state": "ready" }, "warm": { "state": "exempt" } },
+                { "id": "speech", "choice": "fast", "download": { "state": "ready" }, "warm": { "state": "warm" } },
+                { "id": "speech-small", "choice": "fast", "download": { "state": "none" } },
+                { "id": "voice", "download": { "state": "ready" }, "warm": { "state": "warm" } }
+            ]
+        });
+        assert!(eval_models_settled(&ready));
+        assert_eq!(
+            latest_docker_archive("<a href=\"docker-29.10.2.tgz\"></a>", ".tgz").as_deref(),
+            Some("docker-29.10.2.tgz")
+        );
     }
 
     #[test]

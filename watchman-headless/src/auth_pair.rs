@@ -79,7 +79,10 @@ pub fn fetch_owner_link_status(base_url: &str) -> OwnerLinkStatus {
     }
     out.inmem_up = true;
     out.linked = val.get("linked").and_then(Value::as_bool).unwrap_or(false);
-    out.connected = val.get("connected").and_then(Value::as_bool).unwrap_or(false);
+    out.connected = val
+        .get("connected")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     out.account = val
         .get("account")
         .and_then(Value::as_str)
@@ -122,7 +125,9 @@ pub fn owner_approval_disabled_env() -> bool {
         }
     }
     if let Some(home) = env::var_os("HOME").or_else(|| env::var_os("USERPROFILE")) {
-        let flag = std::path::PathBuf::from(home).join(".incord").join("OWNER_APPROVAL_OFF");
+        let flag = std::path::PathBuf::from(home)
+            .join(".incord")
+            .join("OWNER_APPROVAL_OFF");
         if flag.exists() {
             return true;
         }
@@ -133,13 +138,19 @@ pub fn owner_approval_disabled_env() -> bool {
 /// Run `inmem login [--cloud <URL>]` interactively so the user signs in to `incord.ai`.
 pub fn run_inmem_login(cloud: Option<&str>) -> Result<(), String> {
     let Some(inmem_bin) = resolve_binary("inmem") else {
-        return Err("connector 'inmem' not found; run `watchman install-connectors` first".to_string());
+        return Err(
+            "connector 'inmem' not found; run `watchman install-connectors` first".to_string(),
+        );
     };
     let target_cloud = cloud
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(String::from)
-        .or_else(|| env::var("INCORD_CLOUD_URL").ok().filter(|s| !s.trim().is_empty()))
+        .or_else(|| {
+            env::var("INCORD_CLOUD_URL")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        })
         .unwrap_or_else(|| DEFAULT_CLOUD_URL.to_string());
 
     println!("[watchman] Connecting to Incord ({target_cloud}) — a free incord.ai account is enough for Owner Mobile App notifications.");
@@ -148,7 +159,10 @@ pub fn run_inmem_login(cloud: Option<&str>) -> Result<(), String> {
         .status()
         .map_err(|e| format!("failed to launch `inmem login`: {e}"))?;
     if !status.success() {
-        return Err(format!("`inmem login` exited with status {}", status.code().unwrap_or(1)));
+        return Err(format!(
+            "`inmem login` exited with status {}",
+            status.code().unwrap_or(1)
+        ));
     }
     Ok(())
 }
@@ -158,7 +172,10 @@ fn print_pair_banner(resp: &Value) {
     let url = resp.get("url").and_then(Value::as_str).unwrap_or("");
     let code = resp.get("code").and_then(Value::as_str).unwrap_or("");
     let account = resp.get("account").and_then(Value::as_str).unwrap_or("");
-    let engine_name = resp.get("engine_name").and_then(Value::as_str).unwrap_or("");
+    let engine_name = resp
+        .get("engine_name")
+        .and_then(Value::as_str)
+        .unwrap_or("");
 
     println!();
     println!("============================================================");
@@ -288,7 +305,8 @@ pub fn cmd_pair(args: &[String]) -> ExitCode {
     }
 
     let baseline_devices = st.paired_devices;
-    let (status, resp) = match http_json_local(&base_url, "POST", "/v1/link/pair/start", None, None) {
+    let (status, resp) = match http_json_local(&base_url, "POST", "/v1/link/pair/start", None, None)
+    {
         Ok(pair) => pair,
         Err(err) => {
             eprintln!("[watchman] failed to start mobile pairing: {err}");
@@ -297,7 +315,10 @@ pub fn cmd_pair(args: &[String]) -> ExitCode {
     };
     if status != 200 {
         if as_json {
-            println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_else(|_| "{}".to_string()));
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&resp).unwrap_or_else(|_| "{}".to_string())
+            );
         } else {
             let msg = resp
                 .get("error")
@@ -320,7 +341,10 @@ pub fn cmd_pair(args: &[String]) -> ExitCode {
                 }
             }
         }
-        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_else(|_| "{}".to_string()));
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&out).unwrap_or_else(|_| "{}".to_string())
+        );
         return ExitCode::SUCCESS;
     }
 
@@ -358,7 +382,10 @@ pub fn cmd_devices(args: &[String]) -> ExitCode {
         let path = format!("/v1/link/devices/{dev_id}");
         match http_json_local(&base_url, "DELETE", &path, None, None) {
             Ok((200, val)) => {
-                println!("{}", serde_json::to_string_pretty(&val).unwrap_or_else(|_| "{}".to_string()));
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&val).unwrap_or_else(|_| "{}".to_string())
+                );
                 return ExitCode::SUCCESS;
             }
             Ok((code, val)) => {
@@ -376,17 +403,27 @@ pub fn cmd_devices(args: &[String]) -> ExitCode {
     match http_json_local(&base_url, "GET", "/v1/link/devices", None, None) {
         Ok((200, val)) => {
             if as_json {
-                println!("{}", serde_json::to_string_pretty(&val).unwrap_or_else(|_| "{}".to_string()));
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&val).unwrap_or_else(|_| "{}".to_string())
+                );
                 return ExitCode::SUCCESS;
             }
-            let devs = val.get("devices").and_then(Value::as_array).cloned().unwrap_or_default();
+            let devs = val
+                .get("devices")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
             if devs.is_empty() {
                 println!("No paired mobile devices yet. Run `watchman pair` to scan a QR code.");
             } else {
                 println!("Paired Owner Mobile App devices ({}):", devs.len());
                 for d in devs {
                     let id = d.get("device_id").and_then(Value::as_str).unwrap_or("-");
-                    let name = d.get("name").and_then(Value::as_str).unwrap_or("Mobile device");
+                    let name = d
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Mobile device");
                     println!("  - {name} ({id})");
                 }
             }

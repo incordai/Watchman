@@ -401,7 +401,7 @@ export function WorkloadIdentitySettings() {
             <select
               value={idpGrantMode}
               onChange={(e) => setIdpGrantMode(e.target.value as "token_exchange" | "jwt_bearer")}
-              className="h-8 w-full min-w-0 rounded-md border border-content/10 bg-surface px-2 text-[12px] text-content outline-none"
+              className="ui-control h-8 w-full min-w-0 rounded-md border border-content/10 px-2 text-[12px] text-content outline-none"
             >
               <option value="token_exchange">RFC 8693 token-exchange</option>
               <option value="jwt_bearer">RFC 7523 jwt-bearer</option>
@@ -482,7 +482,7 @@ export function WorkloadIdentitySettings() {
             <select
               value={testProviderId}
               onChange={(e) => setTestProviderId(e.target.value)}
-              className="h-8 w-full min-w-0 rounded-md border border-content/10 bg-surface px-2 text-[12px] text-content outline-none"
+              className="ui-control h-8 w-full min-w-0 rounded-md border border-content/10 px-2 text-[12px] text-content outline-none"
             >
               <option value="">Built-in Watchman Auth Server</option>
               {(status?.providers ?? []).map((p) => (
@@ -512,14 +512,14 @@ export function WorkloadIdentitySettings() {
             <div className="grid grid-cols-1 gap-2 rounded-lg border border-content/10 bg-content/[0.02] p-3 text-[11.5px] sm:grid-cols-2">
               <div>
                 <div className="mb-1 font-medium text-content">1. Signed WAG Claims ({lastIssued.jti})</div>
-                <pre className="max-h-44 overflow-auto rounded bg-black/20 p-2 text-[11px] text-content/80">
+                <pre className="max-h-44 overflow-auto rounded border border-content/10 bg-content/[0.03] p-2 text-[11px] text-content/80">
                   {JSON.stringify({ header: decodedPreview.header, claims: decodedPreview.payload }, null, 2)}
                 </pre>
               </div>
               <div>
                 <div className="mb-1 font-medium text-content">2. Exchanged Scoped Access Token</div>
                 {lastExchanged ? (
-                  <pre className="max-h-44 overflow-auto rounded bg-black/20 p-2 text-[11px] text-emerald-300/90">
+                  <pre className="max-h-44 overflow-auto rounded border border-content/10 bg-content/[0.03] p-2 text-[11px] text-emerald-300/90">
                     {JSON.stringify(
                       {
                         mode: lastExchanged.mode,

@@ -52,9 +52,7 @@ pub fn cmd_orch(args: &[String]) -> ExitCode {
     let rest = &args[1..];
 
     let flag_val = |name: &str| -> Option<String> {
-        rest.windows(2)
-            .find(|w| w[0] == name)
-            .map(|w| w[1].clone())
+        rest.windows(2).find(|w| w[0] == name).map(|w| w[1].clone())
     };
     let cwd = flag_val("--cwd")
         .or_else(|| env::current_dir().ok().map(|p| p.display().to_string()))
@@ -70,7 +68,11 @@ pub fn cmd_orch(args: &[String]) -> ExitCode {
                 eprintln!("[watchman orch] error: missing <RUN_ID>");
                 return ExitCode::from(2);
             };
-            let path = format!("/v1/orch/runs/{}?cwd={}", url_encode(run_id), url_encode(&cwd));
+            let path = format!(
+                "/v1/orch/runs/{}?cwd={}",
+                url_encode(run_id),
+                url_encode(&cwd)
+            );
             http_json_local(&base, "GET", &path, None, tok.as_deref())
         }
         "start" => {

@@ -43,3 +43,29 @@ command = "node scripts/checks/usage-auto-refresh.mjs"
 every_minutes = 1440
 timeout_secs = 120
 paths = ["src/app/shell/useUsageLimits.ts", "src/features/providers/model/incordCredits.ts", "src/app/shell/usageAutoRefresh.test.ts", "scripts/checks/usage-auto-refresh.mjs"]
+
+# Added by the engine: the template checks this project's stack runs that this file did not have yet.
+
+[[check]]
+name = "builds and type-checks"
+command = "cargo check --workspace --all-targets"
+every_minutes = 30
+timeout_secs = 900
+
+[[check]]
+name = "tests pass"
+command = "cargo test --workspace"
+every_minutes = 60
+timeout_secs = 1800
+
+[[check]]
+name = "type-checks"
+command = "node -e \"try{require.resolve('typescript/package.json',{paths:[process.cwd()]})}catch(e){console.error('TypeScript is not installed in this project: run npm i -D typescript');process.exit(1)}\" && npx --no-install tsc --noEmit"
+every_minutes = 30
+timeout_secs = 600
+
+[[check]]
+name = "folder boundaries"
+command = "node -e \"try{require.resolve('dependency-cruiser/package.json',{paths:[process.cwd()]})}catch(e){console.error('dependency-cruiser is not installed in this project: run npm i -D dependency-cruiser @swc/core');process.exit(1)}\" && npx --no-install depcruise --config .incord/generated/.dependency-cruiser.json --output-type json src | node -e \"const s=JSON.parse(require('fs').readFileSync(0,'utf8')).summary;if(!s.totalCruised){console.error('the boundary check read 0 files: dependency-cruiser cannot parse this project');process.exit(1)}if(s.error){console.error(s.error+' folder-boundary violations');process.exit(1)}console.log(s.totalCruised+' files, no boundary violation')\""
+every_minutes = 60
+timeout_secs = 300

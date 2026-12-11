@@ -50,7 +50,7 @@ npm run stage:engine
 echo "=== 4. Staging web-reader & remaining production sidecars ($TRIPLE) ==="
 mkdir -p src-tauri/binaries
 npm run stage:web-reader
-for BIN in insi mailpit gitleaks trivy insbx incode inagent; do
+for BIN in insi mailpit gitleaks trivy insbx incode incu inagent inveda; do
   SRC=""
   if [ "$BIN" = "inagent" ] && [ -x "$PROJECTS_DIR/inagent/target/release/inagent" ]; then
     SRC="$PROJECTS_DIR/inagent/target/release/inagent"
@@ -58,6 +58,10 @@ for BIN in insi mailpit gitleaks trivy insbx incode inagent; do
     SRC="$PROJECTS_DIR/insi/target/release/insi"
   elif [ "$BIN" = "incode" ] && [ -x "$PROJECTS_DIR/incord-code/target/release/incode" ]; then
     SRC="$PROJECTS_DIR/incord-code/target/release/incode"
+  elif [ "$BIN" = "incu" ] && [ -x "$PROJECTS_DIR/incord-code/target/release/incu" ]; then
+    SRC="$PROJECTS_DIR/incord-code/target/release/incu"
+  elif [ "$BIN" = "inveda" ] && [ -x "$PROJECTS_DIR/inveda/target/release/inveda" ]; then
+    SRC="$PROJECTS_DIR/inveda/target/release/inveda"
   elif [ -x "$APP_DEST/Contents/MacOS/$BIN" ]; then
     SRC="$APP_DEST/Contents/MacOS/$BIN"
   fi

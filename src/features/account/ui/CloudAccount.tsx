@@ -4,7 +4,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { SearchableSelect } from "../../../shared/ui/SearchableSelect";
 import { PrivateEmail } from "../../../shared/ui/PrivateEmail";
 import { PrivateText } from "../../../shared/ui/PrivateText";
 import { clearError, reportError } from "../../notifications/model/errorNotices";
@@ -27,7 +26,6 @@ import {
   createCloudKey,
   fetchCloudKeys,
   fetchCloudOverview,
-  KEY_SERVICES,
   keyLimitReached,
   keyNameProblem,
   MAX_KEY_NAME,
@@ -37,7 +35,6 @@ import {
   signOutCloud,
   type CloudKeyList,
   type CloudOverview,
-  type KeyService,
 } from "../model/cloudAuth";
 import { memoryServer, onMemoryServerChange, type MemoryServer } from "../model/memoryServer";
 
@@ -182,12 +179,11 @@ export function CloudSignInRow({ syncOn, overview }: { syncOn: boolean; overview
   );
 }
 
-/** Settings › Account › API keys: the account's keys for Incord cloud services. */
+/** Settings › Account › Apps › Manthan API keys. */
 export function ApiKeysCard() {
   const signedIn = useCloudSignedIn();
   const [list, setList] = useState<CloudKeyList | null>(null);
   const [name, setName] = useState("");
-  const [service, setService] = useState<KeyService>("memory");
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState<{ name: string; secret: string } | null>(null);
   const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
@@ -212,7 +208,7 @@ export function ApiKeysCard() {
     if (keyNameProblem(name)) return;
     setBusy(true);
     try {
-      const key = await createCloudKey(name, service);
+      const key = await createCloudKey(name, "llm");
       clearError("account:cloud-key-create");
       setCreated({ name: key.name, secret: key.secret });
       setName("");
@@ -237,24 +233,22 @@ export function ApiKeysCard() {
 
   return (
     <Card
-      title="API keys"
-      description={`Keys let your own code and tools call Incord cloud services as your account. Each key is for one service.${
+      title="Manthan API key"
+      description={`Create a Manthan key so your own code and tools can call Incord's smart model API as your account.${
         list?.max ? ` ${list.activeCount} of ${list.max} in use.` : ""
       }`}
     >
       {!signedIn ? (
         <Block>
-          <span className="text-[12px] text-content/45">Sign in to your Incord account above to make API keys.</span>
+          <span className="text-[12px] text-content/45">Sign in to your Incord account above to make a Manthan API key.</span>
         </Block>
       ) : (
         <ApiKeysBody
           list={list}
           name={name}
-          service={service}
           busy={busy}
           created={created}
           onNameChange={setName}
-          onServiceChange={setService}
           onClearCreated={() => setCreated(null)}
           onCreate={() => void create()}
           onAskRevoke={(key) =>
@@ -285,22 +279,18 @@ export function ApiKeysCard() {
 function ApiKeysBody({
   list,
   name,
-  service,
   busy,
   created,
   onNameChange,
-  onServiceChange,
   onClearCreated,
   onCreate,
   onAskRevoke,
 }: {
   list: CloudKeyList | null;
   name: string;
-  service: KeyService;
   busy: boolean;
   created: { name: string; secret: string } | null;
   onNameChange: (next: string) => void;
-  onServiceChange: (next: KeyService) => void;
   onClearCreated: () => void;
   onCreate: () => void;
   onAskRevoke: (key: CloudKeyList["keys"][number]) => void;
@@ -314,7 +304,7 @@ function ApiKeysBody({
       {created ? (
         <Block>
           <SecretBox
-            label={`New key “${created.name}”`}
+            label={`New Manthan key “${created.name}”`}
             value={created.secret}
             warning="Copy it now — it is shown only this once."
           />
@@ -327,7 +317,7 @@ function ApiKeysBody({
       ) : null}
       <Block>
         <form
-          className="flex gap-2"
+          className="flex items-center gap-2"
           onSubmit={(event) => {
             event.preventDefault();
             onCreate();
@@ -338,20 +328,11 @@ function ApiKeysBody({
             value={name}
             maxLength={MAX_KEY_NAME}
             onChange={(event) => onNameChange(event.target.value)}
-            placeholder="Key name, e.g. Build server"
+            placeholder="Manthan key name, e.g. Build server"
             className={INPUT}
           />
-          <div className="w-36 shrink-0">
-            <SearchableSelect
-              label="Service"
-              value={service}
-              options={KEY_SERVICES}
-              onChange={(next) => onServiceChange(next as KeyService)}
-              searchable={false}
-            />
-          </div>
           <button type="submit" className={PRIMARY_BUTTON} disabled={busy || full || !name.trim() || problem !== null}>
-            {busy ? "Creating…" : "Create key"}
+            {busy ? "Creating…" : "Create Manthan key"}
           </button>
         </form>
         {problem ? <span className="mt-1 block text-[11.5px] text-red-400">{problem}</span> : null}

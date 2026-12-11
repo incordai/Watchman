@@ -25,7 +25,7 @@
   "timeouts": {
     "probe_ms": 400,
     "health_ms": 3000,
-    "start_secs": 60,
+    "start_secs": 300,
     "stop_wait_secs": 25,
     "poll_ms": 500,
     "ready_ms": 30000,
@@ -274,19 +274,45 @@
       "fingerprint_files": ["Cargo.toml", "Cargo.lock"],
       "marker": { "name": "incode help line", "text": "autonomous coding harness" }
     },
-    "inagent": {
-      "note": "Inagent (Personal Assistant service, templates/personal) ships beside Watchman so the Assistant service runs locally on 127.0.0.1:9186 and connects to Inmem.",
-      "binary": "inagent",
-      "package": "inagent-template-personal",
-      "source": "../inagent",
-      "source_env": "INAGENT_SRC",
-      "prebuilt_env": "INAGENT_BIN",
-      "force_env": "FORCE_INAGENT_BUILD",
+    "incu": {
+      "note": "Incu (incord-code crates/desktop), Watchman's computer-use server (screenshots, UI trees, mouse/keyboard, routines) with both loopback HTTP API (0 MCP, `incu http`) and stdio MCP (`incu serve`). Shipped beside incode and insbx.",
+      "binary": "incu",
+      "package": "incord-desktop",
+      "source": "../incord-code",
+      "source_env": "INCU_SRC",
+      "prebuilt_env": "INCU_BIN",
+      "force_env": "FORCE_INCU_BUILD",
       "out_dir": "src-tauri/binaries",
-      "fingerprint_dirs": ["crates", "templates/personal"],
+      "fingerprint_dirs": ["crates/desktop"],
       "fingerprint_files": ["Cargo.toml", "Cargo.lock"],
-      "marker": { "name": "Inagent personal service", "text": "inagent-personal" }
+      "marker": { "name": "incu computer-use usage", "text": "incu - computer use for an agent" }
     },
+        "inagent": {
+            "note": "Inagent (Personal Assistant service, templates/personal) ships beside Watchman so the Assistant service runs locally on 127.0.0.1:9186 and connects to Inmem.",
+            "binary": "inagent",
+            "package": "inagent-template-personal",
+            "source": "../inagent",
+            "source_env": "INAGENT_SRC",
+            "prebuilt_env": "INAGENT_BIN",
+            "force_env": "FORCE_INAGENT_BUILD",
+            "out_dir": "src-tauri/binaries",
+            "fingerprint_dirs": ["crates", "templates/personal"],
+            "fingerprint_files": ["Cargo.toml", "Cargo.lock"],
+            "marker": { "name": "Inagent personal service", "text": "inagent-personal" }
+        },
+        "inveda": {
+            "note": "Inveda (github.com/incordai/Inveda), live markets/crypto/SEC EDGAR/news/docs fetcher: compiled inside Inmem AND shipped standalone beside Watchman so CLI and MCP stdio callers find it immediately.",
+            "binary": "inveda",
+            "package": "inveda",
+            "source": "../inveda",
+            "source_env": "INVEDA_SRC",
+            "prebuilt_env": "INVEDA_BIN",
+            "force_env": "FORCE_INVEDA_BUILD",
+            "out_dir": "src-tauri/binaries",
+            "fingerprint_dirs": ["src", "crates"],
+            "fingerprint_files": ["Cargo.toml", "Cargo.lock"],
+            "marker": { "name": "Inveda CLI", "text": "Stateless real-time live data fetcher for AI agents" }
+        },
     "inbrowse": {
       "releases_url": "https://api.github.com/repos/incordai/Inbrowse/releases?per_page=100",
       "checksums_file": "SHA256SUMS",
@@ -812,6 +838,50 @@
           "linux": "https://docs.blender.org/manual/en/latest/getting_started/installing/linux.html"
         },
         "command": { "linux": "sudo snap install blender --classic" }
+      },
+      "gh": {
+        "page": {
+          "windows": "https://cli.github.com/",
+          "mac": "https://cli.github.com/",
+          "linux": "https://github.com/cli/cli/blob/trunk/docs/install_linux.md",
+          "default": "https://cli.github.com/"
+        },
+        "command": {
+          "windows": "winget install --id GitHub.cli -e --source winget",
+          "mac_brew": "brew install gh",
+          "mac": "brew install gh",
+          "apt": "sudo apt-get install gh",
+          "dnf": "sudo dnf install gh",
+          "pacman": "sudo pacman -S github-cli",
+          "zypper": "sudo zypper install gh",
+          "apk": "apk add github-cli"
+        }
+      },
+      "docker": {
+        "page": {
+          "windows": "https://docs.docker.com/desktop/setup/install/windows-install/",
+          "mac": "https://docs.docker.com/engine/install/",
+          "linux": "https://docs.docker.com/engine/install/",
+          "default": "https://docs.docker.com/get-started/get-docker/"
+        },
+        "command": {
+          "windows": "winget install --id Docker.DockerDesktop -e --source winget",
+          "mac_brew": "brew install colima docker && colima start",
+          "linux": "curl -fsSL https://get.docker.com | sh"
+        }
+      },
+      "colima": {
+        "page": {
+          "windows": "https://colima.run",
+          "mac": "https://colima.run",
+          "linux": "https://colima.run",
+          "default": "https://colima.run"
+        },
+        "command": {
+          "mac_brew": "brew install colima docker && colima start",
+          "apt": "brew install colima || curl -fsSL https://github.com/abiosoft/colima/releases/latest/download/colima-Linux-x86_64 -o ~/.local/bin/colima && chmod +x ~/.local/bin/colima",
+          "dnf": "brew install colima || curl -fsSL https://github.com/abiosoft/colima/releases/latest/download/colima-Linux-x86_64 -o ~/.local/bin/colima && chmod +x ~/.local/bin/colima"
+        }
       }
     },
     "agent_cli": {

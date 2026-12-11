@@ -166,8 +166,8 @@ describe("the one line", () => {
     expect(loadingText(apis(1), null, 0, ready)).toMatch(/^checking skills… \d+\/\d+$/);
   });
 
-  // Fails if each new step is added under the last instead of replacing it.
-  it("is replaced by the next step, never stacked", async () => {
+  // Fails if each new step is added under the last instead of replacing it, or if API health checks run before models warm.
+  it("runs model downloads/warm before post-health API checks, replacing each step line cleanly", async () => {
     const lines: string[] = [];
     let at = 0;
     await whenMemoryReady(
@@ -178,10 +178,19 @@ describe("the one line", () => {
         expect(document.getElementById("boot-splash-status")!.childElementCount, "text only").toBe(0);
         at += 1;
       },
-      { askModels: async () => (at < 3 ? withWarm("voice", "warming") : ready), askEngine: async () => null, askBoot: async () => null, easeMs: 0 },
+      { askModels: async () => (at === 0 ? withWarm("voice", "warming") : ready), askEngine: async () => null, askBoot: async () => null, easeMs: 0 },
     );
-    expect(lines[0]).toMatch(/^checking skills… \d+\/\d+$/);
-    expect(lines[2]).toMatch(/^warming the voice model… \d+\/\d+$/);
+    expect(lines[0]).toMatch(/^warming the voice model… \d+\/\d+$/);
+    expect(lines[1]).toMatch(/^checking skills… \d+\/\d+$/);
+  });
+
+  // Fails if overdue triggers "Memory isn't answering" while models are still downloading or warming.
+  it("suppresses overdue 'Memory isn't answering' while models download or warm", () => {
+    const downloadingVoice = [...ready.slice(0, 3), model("voice", "downloading", 100, 1000)];
+    const staleOverdueApis = { ready: false, waiting: PATHS.slice(1), total: PATHS.length, overdue: true };
+    const text = loadingText(staleOverdueApis, null, 0, downloadingVoice, false);
+    expect(text).toContain("downloading the voice model");
+    expect(text).not.toContain("Memory isn't answering");
   });
 
   // Fails if the box (and its rows) came back to the page.
@@ -297,6 +306,39 @@ describe("the start screen's other words", () => {
     expect(installStopped(held("failed"))).toBe(true);
     expect(installStopped(held("downloading"))).toBe(false);
     expect(installStopped(ready)).toBe(false);
+  });
+
+  it("offers Open without <model> when a model is blocked by an external link or custom folder", async () => {
+    document.body.insertAdjacentHTML("beforeend", `<button id="boot-splash-restart" hidden></button>`);
+    const blocked = [
+      ...ready.slice(0, 3),
+      {
+        id: "language",
+        label: "The local language model",
+        download: {
+          state: "blocked" as const,
+          receivedBytes: 0,
+          totalBytes: 1635125861,
+          reason: "The model's folder is a link that does not hold the whole model, so it is left as it is.",
+          retryInSecs: 2197,
+        },
+      },
+    ];
+    const skip = () => document.getElementById("boot-splash-skip") as HTMLButtonElement;
+    const seen: { hidden: boolean; text: string }[] = [];
+    let at = 0;
+    await whenMemoryReady(
+      async () => apis(3),
+      async () => {
+        seen.push({ hidden: skip().hidden, text: skip().textContent ?? "" });
+        if (at === 0) skip().click();
+        at += 1;
+      },
+      { askModels: async () => blocked, askEngine: async () => null, askBoot: async () => null, easeMs: 0 },
+    );
+    expect(seen[0]!.hidden).toBe(false);
+    expect(seen[0]!.text).toBe("Open without the local language model");
+    expect(skip().hidden).toBe(true);
   });
 
   it("offers to open anyway when a serving engine never says where its models stand", async () => {

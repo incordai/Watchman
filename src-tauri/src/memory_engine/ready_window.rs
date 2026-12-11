@@ -38,7 +38,8 @@ pub struct ReadyStatus {
 pub(crate) struct Readiness {
     waiting: Mutex<Vec<String>>,
     total: usize,
-    started: Instant,
+    /// When the current wait window started; `None` while paused during install/models download+warmup.
+    started: Mutex<Option<Instant>>,
     overdue_after: Duration,
     /// The health check: while it does not answer, the engine is not serving, so the
     /// other APIs are not asked this round (each would only wait out its timeout).
@@ -50,7 +51,7 @@ impl Readiness {
         Self {
             total: paths.len(),
             waiting: Mutex::new(paths),
-            started: Instant::now(),
+            started: Mutex::new(Some(Instant::now())),
             overdue_after,
             gate: None,
         }
@@ -62,15 +63,40 @@ impl Readiness {
         self
     }
 
+    /// Hold off starting the overdue clock until [`arm_overdue`] is called (once setup + model warm complete).
+    pub(crate) fn deferred(self) -> Self {
+        self.defer_overdue();
+        self
+    }
+
+    /// Pause/clear the overdue clock while engine install or model download+warmup is running.
+    pub(crate) fn defer_overdue(&self) {
+        *self.started.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    }
+
+    /// Start the overdue clock once (no-op if already ticking), when post-model API checks begin.
+    pub(crate) fn arm_overdue(&self) {
+        let mut started = self.started.lock().unwrap_or_else(|p| p.into_inner());
+        if started.is_none() {
+            *started = Some(Instant::now());
+        }
+    }
+
     pub(crate) fn status(&self) -> ReadyStatus {
         let waiting = self
             .waiting
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .clone();
+        let overdue = !waiting.is_empty()
+            && self
+                .started
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .is_some_and(|started| started.elapsed() >= self.overdue_after);
         ReadyStatus {
             ready: waiting.is_empty(),
-            overdue: !waiting.is_empty() && self.started.elapsed() >= self.overdue_after,
+            overdue,
             waiting,
             total: self.total,
         }
@@ -80,21 +106,32 @@ impl Readiness {
     /// 2026-11-05: so each answer is its own step on the loading screen), and take
     /// each off the waiting list the moment it answers, so the window sees it. The
     /// ones that do not answer stay. If the health check (the gate) does not answer,
-    /// the engine is not serving and the others wait for the next round. Whether
-    /// none is left.
-    fn ask(&self, answers: &(impl Fn(&str) -> bool + Sync)) -> bool {
+    /// or `allow_after_gate()` returns false (models still downloading/warming), the
+    /// remaining APIs wait for the next round. Returns whether none is left.
+    pub(crate) fn ask_with(
+        &self,
+        answers: &(impl Fn(&str) -> bool + Sync),
+        allow_after_gate: impl Fn() -> bool,
+    ) -> bool {
         let asking = self
             .waiting
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .clone();
         for path in &asking {
+            let is_gate = self.gate.as_deref() == Some(path.as_str());
+            if !is_gate && !allow_after_gate() {
+                break;
+            }
             if answers(path.as_str()) {
                 self.waiting
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())
                     .retain(|waiting| waiting != path);
-            } else if self.gate.as_deref() == Some(path.as_str()) {
+                if is_gate && !allow_after_gate() {
+                    break;
+                }
+            } else if is_gate {
                 break;
             }
         }
@@ -104,15 +141,17 @@ impl Readiness {
             .is_empty()
     }
 
-    /// Ask until every API has answered 200, with `sleep(every)` between rounds.
+    /// Ask until every API has answered 200, with `sleep(every)` between rounds,
+    /// pausing post-health APIs until `allow_after_gate()` returns true.
     /// Run on its own thread by `memory_engine::init`.
-    pub(crate) fn watch(
+    pub(crate) fn watch_with(
         &self,
         answers: impl Fn(&str) -> bool + Sync,
+        allow_after_gate: impl Fn() -> bool,
         every: Duration,
         sleep: impl Fn(Duration),
     ) {
-        while !self.ask(&answers) {
+        while !self.ask_with(&answers, &allow_after_gate) {
             sleep(every);
         }
     }
@@ -122,7 +161,22 @@ impl Readiness {
 mod tests {
     use super::*;
     use std::collections::HashMap;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    impl Readiness {
+        fn ask(&self, answers: &(impl Fn(&str) -> bool + Sync)) -> bool {
+            self.ask_with(answers, || true)
+        }
+
+        fn watch(
+            &self,
+            answers: impl Fn(&str) -> bool + Sync,
+            every: Duration,
+            sleep: impl Fn(Duration),
+        ) {
+            self.watch_with(answers, || true, every, sleep);
+        }
+    }
 
     fn paths(list: &[&str]) -> Vec<String> {
         list.iter().map(|p| p.to_string()).collect()
@@ -260,5 +314,61 @@ mod tests {
         let r = Readiness::new(Vec::new(), LONG);
         assert!(r.status().ready);
         assert!(!r.status().overdue);
+    }
+
+    #[test]
+    fn post_health_apis_wait_and_overdue_stays_paused_until_models_finish() {
+        let r = Readiness::new(paths(&["/health", "/skills", "/rules"]), Duration::ZERO)
+            .gated_by("/health")
+            .deferred();
+        let asked: Mutex<Vec<String>> = Mutex::default();
+        let ready_for_apis = AtomicBool::new(false);
+
+        // Round 1: /health answers 200, but models are still downloading/warming.
+        assert!(!r.ask_with(
+            &|p: &str| {
+                asked.lock().unwrap().push(p.to_string());
+                p == "/health"
+            },
+            || ready_for_apis.load(Ordering::SeqCst),
+        ));
+        assert_eq!(*asked.lock().unwrap(), ["/health"]);
+        assert_eq!(r.status().waiting, ["/skills", "/rules"]);
+        assert!(
+            !r.status().overdue,
+            "overdue stays paused while waiting on models"
+        );
+
+        // Round 2: even with /health removed, /skills is not asked yet while models run.
+        asked.lock().unwrap().clear();
+        assert!(!r.ask_with(
+            &|p: &str| {
+                asked.lock().unwrap().push(p.to_string());
+                true
+            },
+            || ready_for_apis.load(Ordering::SeqCst),
+        ));
+        assert!(
+            asked.lock().unwrap().is_empty(),
+            "no post-health API probed yet"
+        );
+        assert!(!r.status().overdue);
+
+        // Models finish & arm overdue countdown: now remaining APIs are asked.
+        ready_for_apis.store(true, Ordering::SeqCst);
+        r.arm_overdue();
+        assert!(
+            r.status().overdue,
+            "once armed, 0ms overdue applies when still waiting"
+        );
+        assert!(r.ask_with(
+            &|p: &str| {
+                asked.lock().unwrap().push(p.to_string());
+                true
+            },
+            || ready_for_apis.load(Ordering::SeqCst),
+        ));
+        assert_eq!(*asked.lock().unwrap(), ["/skills", "/rules"]);
+        assert!(r.status().ready);
     }
 }

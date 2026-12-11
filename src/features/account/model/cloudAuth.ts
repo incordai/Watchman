@@ -397,12 +397,9 @@ export const hasMemoryPlan = (overview: CloudOverview) =>
 
 /* ── API keys ────────────────────────────────────────────────────────────── */
 
-/** What a key can be made for (`server/src/auth/service.rs` `Service::parse`). */
+/** What a key can be made for (`server/src/auth/service.rs` `Service::parse`): Manthan only. */
 export const KEY_SERVICES = [
-  { value: "memory", label: "Memory" },
-  { value: "llm", label: "LLM" },
-  { value: "agents", label: "Agents" },
-  { value: "brain", label: "Brain" },
+  { value: "llm", label: "Manthan" },
 ] as const;
 
 export type KeyService = (typeof KEY_SERVICES)[number]["value"];
@@ -462,7 +459,7 @@ export function keyNameProblem(name: string): string | null {
 }
 
 /** Creates a key. The secret comes back only here, once. */
-export async function createCloudKey(name: string, service: KeyService): Promise<{ id: string; name: string; secret: string }> {
+export async function createCloudKey(name: string, service: string = "llm"): Promise<{ id: string; name: string; secret: string }> {
   const body = await cloudCall(CLOUD_API.keys.create, { json: { name: name.trim(), service } });
   const secret = str(body.raw_key);
   if (!secret) throw new CloudError("The key was made, but its secret was not returned.");

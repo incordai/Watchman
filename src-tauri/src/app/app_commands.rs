@@ -27,6 +27,7 @@ macro_rules! app_invoke_handler {
             memory_engine::local_models::local_models_choose,
             memory_engine::local_models::local_models_restart_engine,
             memory_engine::memory_engine_ready,
+            memory_engine::memory_engine_skip_model,
             memory_engine_boot_status::memory_engine_boot,
             memory_engine::memory_engine_show_window,
             orch_runs::orch_run_token_save,

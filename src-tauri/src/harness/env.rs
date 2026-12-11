@@ -136,6 +136,7 @@ fn gui_search_path_from(
         parts.extend(std::env::split_paths(&existing));
     }
     if let Some(home) = home {
+        parts.push(format!("{home}/.incord/bin").into());
         parts.push(format!("{home}/.local/bin").into());
         parts.push(format!("{home}/.cargo/bin").into());
         parts.push(format!("{home}/.claude/local").into());
@@ -160,6 +161,8 @@ fn gui_search_path_from(
     #[cfg(windows)]
     {
         parts.push(r"C:\Program Files\Git\cmd".into());
+        parts.push(r"C:\Program Files\GitHub CLI".into());
+        parts.push(r"C:\Program Files\Docker\Docker\resources\bin".into());
         parts.push(r"C:\Program Files\nodejs".into());
     }
     // EACH FOLDER ONCE, in its first place: the login PATH and the inherited one are usually the same list, so the

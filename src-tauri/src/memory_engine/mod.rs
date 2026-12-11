@@ -32,6 +32,7 @@ pub mod local_models;
 mod ready_window;
 pub mod supervisor;
 
+use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -112,6 +113,8 @@ pub struct EngineHost {
     running: AtomicBool,
     /// Which start-up APIs have answered 200 (`ready_window.rs`).
     readiness: Arc<ready_window::Readiness>,
+    /// Models the owner skipped via "Open without <model>" so API checks may proceed.
+    skipped_models: Mutex<HashSet<String>>,
     /// The main window was brought up for this start (`show_main_window`).
     window_shown: AtomicBool,
 }
@@ -158,29 +161,86 @@ pub fn init(app: &tauri::AppHandle) {
     };
     let readiness = Arc::new(
         ready_window::Readiness::new(paths, Duration::from_secs(cfg.timeouts.ready_overdue_secs))
-            .gated_by(&cfg.health_path),
+            .gated_by(&cfg.health_path)
+            .deferred(),
     );
     app.manage(EngineHost {
         status: Mutex::new(status),
         running: AtomicBool::new(false),
         readiness: Arc::clone(&readiness),
+        skipped_models: Mutex::new(HashSet::new()),
         window_shown: AtomicBool::new(false),
     });
     spawn_pass(app.clone());
+    let watch_app = app.clone();
     std::thread::spawn(move || {
         let timeout = Duration::from_millis(cfg.timeouts.ready_ms);
+        let health_timeout = Duration::from_millis(cfg.timeouts.health_ms);
         let key = crate::runtime::engine::engine_key();
         let answers = |path: &str| {
             let url = format!("{}{}", cfg.origin(), path);
             // The health check also says it is our engine on that port.
             if path == cfg.health_path {
-                healthy(&url, timeout, &cfg.service_names(), key)
+                let up = healthy(&url, timeout, &cfg.service_names(), key);
+                if !up {
+                    if let Some(host) = watch_app.try_state::<EngineHost>() {
+                        let setup_errored = host
+                            .status
+                            .lock()
+                            .map(|s| s.stage == host::Stage::Error)
+                            .unwrap_or(false);
+                        let pass_active = host.running.load(Ordering::SeqCst) && !setup_errored;
+                        if pass_active {
+                            readiness.defer_overdue();
+                        } else {
+                            readiness.arm_overdue();
+                        }
+                    }
+                }
+                up
             } else {
                 answers_200(&url, timeout, key)
             }
         };
-        readiness.watch(
+        let allow_after_gate = || {
+            let Some(host) = watch_app.try_state::<EngineHost>() else {
+                readiness.arm_overdue();
+                return true;
+            };
+            let skipped = host
+                .skipped_models
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone();
+            match models_settled(
+                &cfg.origin(),
+                health_timeout,
+                key,
+                &cfg.setup_sources,
+                &skipped,
+            ) {
+                ModelsGate::Settled => {
+                    readiness.arm_overdue();
+                    true
+                }
+                ModelsGate::Waiting => {
+                    readiness.defer_overdue();
+                    false
+                }
+                ModelsGate::Unreadable => {
+                    let pass_active = host.running.load(Ordering::SeqCst);
+                    if pass_active {
+                        readiness.defer_overdue();
+                    } else {
+                        readiness.arm_overdue();
+                    }
+                    false
+                }
+            }
+        };
+        readiness.watch_with(
             answers,
+            allow_after_gate,
             Duration::from_millis(cfg.timeouts.poll_ms),
             std::thread::sleep,
         );
@@ -246,6 +306,122 @@ pub fn engine_owner_key() -> Result<String, String> {
 #[tauri::command]
 pub fn memory_engine_ready(host: tauri::State<'_, EngineHost>) -> ready_window::ReadyStatus {
     host.readiness.status()
+}
+
+/// Skip waiting on a model that failed to warm/download ("Open without <model>")
+/// so post-model API readiness checks can proceed (`src/app/engineGate.ts`).
+#[tauri::command]
+pub fn memory_engine_skip_model(id: String, host: tauri::State<'_, EngineHost>) {
+    host.skipped_models
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .insert(id);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ModelsGate {
+    Settled,
+    Waiting,
+    Unreadable,
+}
+
+fn speech_ids_for(setting: &str) -> Vec<&'static str> {
+    match setting.trim().to_ascii_lowercase().as_str() {
+        "small" => vec!["speech-small"],
+        "both" => vec!["speech", "speech-small"],
+        _ => vec!["speech"],
+    }
+}
+
+fn eval_models_settled(
+    body: &serde_json::Value,
+    setup_sources: &serde_json::Value,
+    skipped: &HashSet<String>,
+) -> ModelsGate {
+    let Some(models) = body.get("models").and_then(|v| v.as_array()) else {
+        return ModelsGate::Unreadable;
+    };
+    let configured_speech = speech_ids_for(
+        setup_sources
+            .get("speech_model")
+            .and_then(|v| v.as_str())
+            .unwrap_or("fast"),
+    );
+    let mut listed_ids: HashSet<String> = HashSet::new();
+    if let Some(packs) = setup_sources.get("model_packs").and_then(|v| v.as_array()) {
+        for pack in packs {
+            if let Some(id) = pack.get("id").and_then(|v| v.as_str()) {
+                if !id.starts_with("speech") || configured_speech.contains(&id) {
+                    listed_ids.insert(id.to_string());
+                }
+            }
+        }
+    }
+    for model in models {
+        let Some(id) = model.get("id").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        if skipped.contains(id) {
+            continue;
+        }
+        let dl_state = model
+            .get("download")
+            .and_then(|d| d.get("state"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("none");
+        let counted = if dl_state != "none" {
+            true
+        } else if id.starts_with("speech") {
+            let active = model
+                .get("choice")
+                .and_then(|v| v.as_str())
+                .map(speech_ids_for)
+                .unwrap_or_else(|| configured_speech.clone());
+            active.contains(&id)
+        } else {
+            listed_ids.contains(id)
+        };
+        if !counted {
+            continue;
+        }
+        if dl_state != "ready" {
+            return ModelsGate::Waiting;
+        }
+        if id != "text" {
+            if let Some(warm_state) = model
+                .get("warm")
+                .and_then(|w| w.get("state"))
+                .and_then(|v| v.as_str())
+            {
+                if warm_state != "warm" && warm_state != "exempt" {
+                    return ModelsGate::Waiting;
+                }
+            }
+        }
+    }
+    ModelsGate::Settled
+}
+
+fn models_settled(
+    origin: &str,
+    timeout: Duration,
+    key: Option<&str>,
+    setup_sources: &serde_json::Value,
+    skipped: &HashSet<String>,
+) -> ModelsGate {
+    let url = format!("{origin}/v1/memory/models/status");
+    let agent = ureq::AgentBuilder::new().timeout(timeout).build();
+    match crate::runtime::engine::with_key(agent.get(&url), key).call() {
+        Ok(resp) => {
+            match serde_json::from_str::<serde_json::Value>(&resp.into_string().unwrap_or_default())
+            {
+                Ok(body) => eval_models_settled(&body, setup_sources, skipped),
+                Err(_) => ModelsGate::Unreadable,
+            }
+        }
+        Err(ureq::Error::Status(404 | 405 | 501, _)) => ModelsGate::Settled,
+        Err(_) => ModelsGate::Unreadable,
+    }
 }
 
 /// Whether `url` answers 200. `ureq` turns any other status into an error.
@@ -874,6 +1050,79 @@ mod tests {
             engine_in(&dir, &cfg),
             Some(dir.join(cfg.file_name())),
             "both: the new name wins"
+        );
+    }
+
+    #[test]
+    fn models_gate_holds_until_voice_and_all_counted_models_download_and_warm() {
+        let sources = serde_json::json!({
+            "speech_model": "fast",
+            "model_packs": [
+                { "id": "search" },
+                { "id": "text" },
+                { "id": "speech" },
+                { "id": "speech-small" },
+                { "id": "voice" },
+                { "id": "language" }
+            ]
+        });
+        let report = |voice_dl: &str, voice_warm: &str, lang_dl: &str, lang_warm: &str| {
+            serde_json::json!({
+                "models": [
+                    { "id": "search", "download": { "state": "ready" }, "warm": { "state": "warm" } },
+                    { "id": "text", "download": { "state": "ready" }, "warm": { "state": "exempt" } },
+                    { "id": "speech", "choice": "fast", "download": { "state": "ready" }, "warm": { "state": "warm" } },
+                    { "id": "speech-small", "choice": "fast", "download": { "state": "none" } },
+                    { "id": "voice", "download": { "state": voice_dl }, "warm": { "state": voice_warm } },
+                    { "id": "language", "download": { "state": lang_dl }, "warm": { "state": lang_warm } }
+                ]
+            })
+        };
+        let empty_skip = HashSet::new();
+        assert_eq!(
+            eval_models_settled(
+                &report("downloading", "none", "queued", "none"),
+                &sources,
+                &empty_skip
+            ),
+            ModelsGate::Waiting
+        );
+        assert_eq!(
+            eval_models_settled(
+                &report("ready", "warming", "ready", "warm"),
+                &sources,
+                &empty_skip
+            ),
+            ModelsGate::Waiting
+        );
+        assert_eq!(
+            eval_models_settled(
+                &report("ready", "warm", "ready", "none"),
+                &sources,
+                &empty_skip
+            ),
+            ModelsGate::Waiting
+        );
+        assert_eq!(
+            eval_models_settled(
+                &report("ready", "warm", "ready", "warm"),
+                &sources,
+                &empty_skip
+            ),
+            ModelsGate::Settled
+        );
+        let skip_lang = HashSet::from(["language".to_string()]);
+        assert_eq!(
+            eval_models_settled(
+                &report("ready", "warm", "ready", "failed"),
+                &sources,
+                &skip_lang
+            ),
+            ModelsGate::Settled
+        );
+        assert_eq!(
+            eval_models_settled(&serde_json::json!({ "models": [] }), &sources, &empty_skip),
+            ModelsGate::Settled
         );
     }
 }
