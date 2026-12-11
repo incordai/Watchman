@@ -19,13 +19,13 @@ use crate::connectors::{
     resolve_binary, run_insi_check, ConnectorInventory, EphemeralInmem, InsiCheckResult,
 };
 use crate::orch::url_encode;
-use crate::heartbeat::{run_with_heartbeat, HeartbeatReport, HeartbeatSpec};
+use crate::heartbeat::{discover_account_tokens, run_with_heartbeat, HeartbeatReport, HeartbeatSpec};
 use crate::prompts::{
     build_auditor_prompt, build_remediation_prompt, build_worker_prompt, extract_audit_verdict,
     extract_text_from_stream, AuditVerdict,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -191,45 +191,10 @@ fn bootstrap_agy_settings(
     };
 
     write_cfg(&[]);
-
-    if candidate_slugs.is_empty() {
-        return;
-    }
-
-    let mut known: HashSet<String> = HashSet::new();
-    if let Ok(out) = Command::new(agy_bin)
-        .arg("models")
-        .envs(env_map)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-    {
-        let text = String::from_utf8_lossy(&out.stdout);
-        for line in text.lines() {
-            let parts: Vec<&str> = line.split('\t').map(str::trim).collect();
-            if parts.len() >= 2 && !parts[0].is_empty() && !parts[0].contains(' ') {
-                known.insert(parts[0].to_string());
-            }
-        }
-    }
-
-    if !known.is_empty() {
-        let efforts = ["low", "medium", "high", "max"];
-        let unknown: Vec<String> = candidate_slugs
-            .iter()
-            .filter(|slug| {
-                !known.contains(*slug)
-                    && !efforts
-                        .iter()
-                        .any(|e| known.contains(&format!("{slug}-{e}")))
-            })
-            .cloned()
-            .collect();
-        if !unknown.is_empty() {
-            write_cfg(&unknown);
-        }
-    }
+    // Never poison settings.json with customModelsConfig for models missing on account #0
+    // when multi-account failover is configured; let heartbeat rotate to an account that natively
+    // exposes the model (or cleanly fall back to fallback_model).
+    let _ = (agy_bin, candidate_slugs, env_map);
 }
 
 /// Execute a full Watchman headless run with all available connectors (`inmem`, `insi`, `incode`, etc.).
@@ -407,6 +372,8 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
         bootstrap_agy_settings(&harness_bin, &candidates, &child_env);
     }
 
+    let (account_tokens, active_token_dest) = discover_account_tokens(home_dir().as_deref());
+
     let mut phases: Vec<PhaseOutcome> = Vec::new();
     let mut overall_exit = 0;
 
@@ -426,6 +393,8 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
         stream_log: p1_stream.clone(),
         stderr_log: p1_stderr.clone(),
         heartbeat_log: p1_hb_log.clone(),
+        account_tokens: account_tokens.clone(),
+        active_token_dest: active_token_dest.clone(),
     };
     let p1_hb = run_with_heartbeat(&p1_spec, |m| {
         build_harness_args(
@@ -494,6 +463,8 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
             stream_log: p2_stream.clone(),
             stderr_log: p2_stderr.clone(),
             heartbeat_log: p2_hb_log.clone(),
+            account_tokens: account_tokens.clone(),
+            active_token_dest: active_token_dest.clone(),
         };
         let p2_hb = run_with_heartbeat(&p2_spec, |m| {
             build_harness_args(
@@ -547,6 +518,8 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
                 stream_log: p3_stream.clone(),
                 stderr_log: p3_stderr.clone(),
                 heartbeat_log: p3_hb_log.clone(),
+                account_tokens: account_tokens.clone(),
+                active_token_dest: active_token_dest.clone(),
             };
             let p3_hb = run_with_heartbeat(&p3_spec, |m| {
                 build_harness_args(
@@ -592,6 +565,8 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
                         stream_log: p3b_stream.clone(),
                         stderr_log: p3b_stderr.clone(),
                         heartbeat_log: p3b_hb_log.clone(),
+                        account_tokens: account_tokens.clone(),
+                        active_token_dest: active_token_dest.clone(),
                     };
                     if let Ok(p3b_hb) = run_with_heartbeat(&p3b_spec, |m| {
                         build_harness_args(

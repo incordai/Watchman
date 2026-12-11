@@ -34,6 +34,10 @@ pub struct HeartbeatSpec {
     pub stream_log: PathBuf,
     pub stderr_log: PathBuf,
     pub heartbeat_log: PathBuf,
+    /// Ordered list of Watchman OAuth token files for multi-account failover (index 0 = primary).
+    pub account_tokens: Vec<PathBuf>,
+    /// Destination path where the active OAuth token is written when rotating accounts.
+    pub active_token_dest: Option<PathBuf>,
 }
 
 /// Telemetry emitted to `heartbeat_log` and returned to Watchman's runner.
@@ -44,10 +48,186 @@ pub struct HeartbeatReport {
     pub stalls: u32,
     pub model_used: String,
     pub fallback_triggered: bool,
+    pub account_switches: u32,
+    pub account_used: Option<String>,
     pub elapsed_ms: u64,
     pub bytes_stdout: u64,
     pub bytes_stderr: u64,
     pub timed_out: bool,
+}
+
+/// Topic: Watchman headless multi-account OAuth pool discovery
+/// Discover ordered Watchman Antigravity OAuth token files for automatic failover.
+pub fn discover_account_tokens(home: Option<&Path>) -> (Vec<PathBuf>, Option<PathBuf>) {
+    let mut tokens: Vec<PathBuf> = Vec::new();
+    let active_dest = home.map(|h| {
+        h.join(".gemini")
+            .join("antigravity-cli")
+            .join("antigravity-oauth-token")
+    });
+
+    if let Ok(raw) = std::env::var("WATCHMAN_ACCOUNT_TOKENS") {
+        let sep = if cfg!(windows) { ';' } else { ':' };
+        for part in raw.split(sep).map(str::trim).filter(|s| !s.is_empty()) {
+            let p = PathBuf::from(part);
+            if p.is_file() && !tokens.contains(&p) {
+                tokens.push(p);
+            }
+        }
+    }
+
+    if tokens.is_empty() {
+        if let Some(h) = home {
+            // 1. Container / headless staged pool: ~/.watchman-accounts/<ordered-name>/antigravity-oauth-token
+            let staged_root = h.join(".watchman-accounts");
+            if let Ok(entries) = fs::read_dir(&staged_root) {
+                let mut dirs: Vec<PathBuf> = entries
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.is_dir())
+                    .collect();
+                dirs.sort();
+                for dir in dirs {
+                    let cand = dir.join("antigravity-oauth-token");
+                    if cand.is_file() {
+                        tokens.push(cand);
+                    }
+                }
+            }
+        }
+    }
+
+    if tokens.is_empty() {
+        // 2. Desktop Watchman provider-accounts pool (Linux/macOS/Windows)
+        let mut roots: Vec<PathBuf> = Vec::new();
+        if let Ok(dir) = std::env::var("WATCHMAN_ACCOUNTS_DIR") {
+            roots.push(PathBuf::from(dir));
+        }
+        if let Some(h) = home {
+            roots.push(
+                h.join("Library")
+                    .join("Application Support")
+                    .join("ai.incord.watchman")
+                    .join("provider-accounts")
+                    .join("antigravity"),
+            );
+            roots.push(
+                h.join(".local")
+                    .join("share")
+                    .join("ai.incord.watchman")
+                    .join("provider-accounts")
+                    .join("antigravity"),
+            );
+            roots.push(
+                h.join("AppData")
+                    .join("Roaming")
+                    .join("ai.incord.watchman")
+                    .join("provider-accounts")
+                    .join("antigravity"),
+            );
+        }
+        for root in roots {
+            if let Ok(entries) = fs::read_dir(&root) {
+                let mut dirs: Vec<PathBuf> = entries
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.is_dir())
+                    .collect();
+                dirs.sort();
+                for dir in dirs {
+                    let cand = dir
+                        .join(".gemini")
+                        .join("antigravity-cli")
+                        .join("antigravity-oauth-token");
+                    if cand.is_file() {
+                        tokens.push(cand);
+                    }
+                }
+                if !tokens.is_empty() {
+                    break;
+                }
+            }
+        }
+    }
+
+    (tokens, active_dest)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FailureClass {
+    QuotaOrAuth,
+    ModelOrEffort,
+    Transient,
+    Other,
+}
+
+fn read_tail_lower(path: &Path, max_bytes: usize) -> String {
+    let Ok(bytes) = fs::read(path) else {
+        return String::new();
+    };
+    let start = bytes.len().saturating_sub(max_bytes);
+    String::from_utf8_lossy(&bytes[start..]).to_ascii_lowercase()
+}
+
+fn classify_failure(stderr_path: &Path, stream_path: &Path) -> FailureClass {
+    let text = format!(
+        "{}\n{}",
+        read_tail_lower(stderr_path, 8192),
+        read_tail_lower(stream_path, 8192)
+    );
+    if text.contains("resource_exhausted")
+        || text.contains("unauthenticated")
+        || text.contains("usage limit")
+        || text.contains("quota")
+        || text.contains("rate limit")
+        || text.contains("rate_limit")
+        || text.contains("invalid_grant")
+        || text.contains("429")
+    {
+        return FailureClass::QuotaOrAuth;
+    }
+    if text.contains("invalid model selection")
+        || text.contains("--effort is not supported")
+        || text.contains("model not found")
+        || text.contains("not available")
+        || text.contains("not_found")
+        || text.contains("unsupported model")
+    {
+        return FailureClass::ModelOrEffort;
+    }
+    if text.contains("unavailable")
+        || text.contains("overloaded")
+        || text.contains("deadline_exceeded")
+        || text.contains("internal")
+        || text.contains("503")
+        || text.contains("502")
+    {
+        return FailureClass::Transient;
+    }
+    FailureClass::Other
+}
+
+fn account_label_from_token(tok: &Path) -> String {
+    tok.parent()
+        .and_then(|p| p.file_name())
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| tok.display().to_string())
+}
+
+fn activate_token(src: &Path, dest: &Path) -> bool {
+    if let Some(parent) = dest.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if fs::copy(src, dest).is_ok() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(dest, fs::Permissions::from_mode(0o600));
+        }
+        true
+    } else {
+        false
+    }
 }
 
 fn now_millis() -> u64 {
@@ -223,13 +403,13 @@ fn kill_descendant_tree(root_pid: u32) {
 #[cfg(not(target_os = "linux"))]
 fn kill_descendant_tree(_root_pid: u32) {}
 
-/// Execute a command built by `build_args(model_slug)` with native activity-aware stall recovery.
+/// Execute a command built by `build_args(model_slug)` with native activity-aware stall recovery,
+/// automatic multi-account rotation on quota/model errors, and fallback-model escalation.
 pub fn run_with_heartbeat<F>(spec: &HeartbeatSpec, build_args: F) -> Result<HeartbeatReport, String>
 where
     F: Fn(&str) -> Vec<String>,
 {
     let started = Instant::now();
-    let max_attempts = spec.max_retries.saturating_add(1).max(1);
     let idle_ms = spec.idle_timeout_secs.max(1) * 1000;
 
     if let Some(parent) = spec.stream_log.parent() {
@@ -243,27 +423,39 @@ where
     }
 
     let mut stalls: u32 = 0;
-    let mut last_exit_code: i32 = -1;
-    let mut total_stdout: u64 = 0;
-    let mut total_stderr: u64 = 0;
+    let mut stall_retries_used: u32 = 0;
+    let mut account_idx: usize = 0;
+    let mut account_switches: u32 = 0;
+    let mut attempt: u32 = 0;
     let mut model_used = spec.primary_model.clone();
     let mut fallback_triggered = false;
-    let mut last_timed_out = false;
 
-    for attempt in 1..=max_attempts {
-        if attempt > 1 {
-            if let Some(fb) = spec
-                .fallback_model
-                .as_deref()
-                .filter(|s| !s.is_empty() && *s != spec.primary_model)
-            {
-                model_used = fb.to_string();
-                fallback_triggered = true;
-            }
-        } else {
-            model_used = spec.primary_model.clone();
-        }
+    let max_total_attempts: u32 = (spec.max_retries.saturating_add(1))
+        .saturating_add(spec.account_tokens.len() as u32)
+        .saturating_add(2)
+        .min(16);
 
+    // Ensure primary account (index 0, e.g. Shinee) is active before attempt 1.
+    if let (Some(first_tok), Some(dest)) = (spec.account_tokens.first(), spec.active_token_dest.as_deref()) {
+        let _ = activate_token(first_tok, dest);
+    }
+
+    let mut last_report = HeartbeatReport {
+        exit_code: -1,
+        attempts: 0,
+        stalls: 0,
+        model_used: model_used.clone(),
+        fallback_triggered: false,
+        account_switches: 0,
+        account_used: spec.account_tokens.get(account_idx).map(|p| account_label_from_token(p)),
+        elapsed_ms: 0,
+        bytes_stdout: 0,
+        bytes_stderr: 0,
+        timed_out: false,
+    };
+
+    while attempt < max_total_attempts {
+        attempt += 1;
         let args = build_args(&model_used);
         let mut cmd = Command::new(&spec.program);
         cmd.args(&args)
@@ -380,41 +572,95 @@ where
         let _ = t_out.join();
         let _ = t_err.join();
 
-        last_exit_code = exit_code;
-        total_stdout = bytes_out.load(Ordering::Relaxed);
-        total_stderr = bytes_err.load(Ordering::Relaxed);
-        last_timed_out = stalled_this_attempt;
+        let total_stdout = bytes_out.load(Ordering::Relaxed);
+        let total_stderr = bytes_err.load(Ordering::Relaxed);
+        let account_used = spec
+            .account_tokens
+            .get(account_idx)
+            .map(|p| account_label_from_token(p));
 
         let report = HeartbeatReport {
-            exit_code: last_exit_code,
+            exit_code,
             attempts: attempt,
             stalls,
             model_used: model_used.clone(),
             fallback_triggered,
+            account_switches,
+            account_used,
             elapsed_ms: started.elapsed().as_millis() as u64,
             bytes_stdout: total_stdout,
             bytes_stderr: total_stderr,
-            timed_out: last_timed_out,
+            timed_out: stalled_this_attempt,
         };
         if let Ok(json) = serde_json::to_string_pretty(&report) {
             let _ = fs::write(&spec.heartbeat_log, json);
         }
+        last_report = report.clone();
 
-        // Only retry on genuine stall timeout (124); normal completion or hard error returns immediately.
-        if !stalled_this_attempt || attempt == max_attempts {
+        if exit_code == 0 {
             return Ok(report);
+        }
+
+        // Case 1: Genuine stall timeout (124) -> retry & escalate to fallback_model.
+        if stalled_this_attempt {
+            if stall_retries_used < spec.max_retries {
+                stall_retries_used += 1;
+                if let Some(fb) = spec
+                    .fallback_model
+                    .as_deref()
+                    .filter(|s| !s.is_empty() && *s != model_used)
+                {
+                    model_used = fb.to_string();
+                    fallback_triggered = true;
+                }
+                continue;
+            }
+            return Ok(report);
+        }
+
+        // Case 2: Non-zero failure -> classify quota/auth/model/transient errors for Watchman failover.
+        let class = classify_failure(&spec.stderr_log, &spec.stream_log);
+        match class {
+            FailureClass::QuotaOrAuth | FailureClass::ModelOrEffort | FailureClass::Transient => {
+                // Step 2a: Rotate to the next logged-in Watchman account if available.
+                if let Some(dest) = spec.active_token_dest.as_deref() {
+                    if account_idx + 1 < spec.account_tokens.len() {
+                        account_idx += 1;
+                        if activate_token(&spec.account_tokens[account_idx], dest) {
+                            account_switches += 1;
+                            eprintln!(
+                                "[watchman] failover ({class:?}): switched to Watchman account '{}'",
+                                account_label_from_token(&spec.account_tokens[account_idx])
+                            );
+                            continue;
+                        }
+                    }
+                }
+                // Step 2b: All accounts tried (or single account) -> escalate to fallback_model on primary account.
+                if let Some(fb) = spec
+                    .fallback_model
+                    .as_deref()
+                    .filter(|s| !s.is_empty() && *s != model_used)
+                {
+                    if let (Some(first_tok), Some(dest)) =
+                        (spec.account_tokens.first(), spec.active_token_dest.as_deref())
+                    {
+                        if account_idx != 0 && activate_token(first_tok, dest) {
+                            account_idx = 0;
+                        }
+                    }
+                    model_used = fb.to_string();
+                    fallback_triggered = true;
+                    eprintln!(
+                        "[watchman] failover ({class:?}): escalating to fallback model '{model_used}'"
+                    );
+                    continue;
+                }
+                return Ok(report);
+            }
+            FailureClass::Other => return Ok(report),
         }
     }
 
-    Ok(HeartbeatReport {
-        exit_code: last_exit_code,
-        attempts: max_attempts,
-        stalls,
-        model_used,
-        fallback_triggered,
-        elapsed_ms: started.elapsed().as_millis() as u64,
-        bytes_stdout: total_stdout,
-        bytes_stderr: total_stderr,
-        timed_out: last_timed_out,
-    })
+    Ok(last_report)
 }

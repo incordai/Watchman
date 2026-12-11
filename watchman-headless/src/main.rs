@@ -467,6 +467,8 @@ mod tests {
             stream_log: tmp.path().join("out.jsonl"),
             stderr_log: tmp.path().join("err.log"),
             heartbeat_log: tmp.path().join("hb.json"),
+            account_tokens: Vec::new(),
+            active_token_dest: None,
         };
 
         let report = run_with_heartbeat(&spec, |_| arg_list.clone()).expect("heartbeat run");
@@ -497,6 +499,8 @@ mod tests {
             stream_log: tmp.path().join("stall_out.jsonl"),
             stderr_log: tmp.path().join("stall_err.log"),
             heartbeat_log: tmp.path().join("stall_hb.json"),
+            account_tokens: Vec::new(),
+            active_token_dest: None,
         };
 
         let report = run_with_heartbeat(&spec, |model| {
@@ -542,6 +546,8 @@ mod tests {
             stream_log: tmp.path().join("cpu_out.jsonl"),
             stderr_log: tmp.path().join("cpu_err.log"),
             heartbeat_log: tmp.path().join("cpu_hb.json"),
+            account_tokens: Vec::new(),
+            active_token_dest: None,
         };
 
         // Quiet 3.2-second pure-CPU child (zero stdout until exit) must NOT be killed at idle_timeout_secs=2.
@@ -558,5 +564,90 @@ mod tests {
         assert_eq!(report.stalls, 0);
         assert!(!report.timed_out);
         assert!(report.bytes_stdout > 0);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn heartbeat_fails_over_across_accounts_on_quota_or_model_error() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let acc0_dir = tmp.path().join("00_shinee");
+        let acc1_dir = tmp.path().join("01_backup");
+        std::fs::create_dir_all(&acc0_dir).unwrap();
+        std::fs::create_dir_all(&acc1_dir).unwrap();
+        let tok0 = acc0_dir.join("antigravity-oauth-token");
+        let tok1 = acc1_dir.join("antigravity-oauth-token");
+        let active = tmp.path().join("active-token");
+        std::fs::write(&tok0, "ACC_SHINEE").unwrap();
+        std::fs::write(&tok1, "ACC_BACKUP").unwrap();
+
+        let spec = HeartbeatSpec {
+            program: PathBuf::from("sh"),
+            workdir: tmp.path().to_path_buf(),
+            env: BTreeMap::new(),
+            primary_model: "gemini-4-carbon".to_string(),
+            fallback_model: Some("gemini-4-hydrogen".to_string()),
+            idle_timeout_secs: 5,
+            max_retries: 1,
+            stream_log: tmp.path().join("acc_out.jsonl"),
+            stderr_log: tmp.path().join("acc_err.log"),
+            heartbeat_log: tmp.path().join("acc_hb.json"),
+            account_tokens: vec![tok0, tok1],
+            active_token_dest: Some(active.clone()),
+        };
+
+        let active_str = active.display().to_string();
+        let report = run_with_heartbeat(&spec, |model| {
+            vec![
+                "-c".into(),
+                format!(
+                    "tok=$(cat {active_str}); if [ \"$tok\" = \"ACC_SHINEE\" ]; then echo 'error: invalid model selection (--model \"{model}\"): not available' >&2; exit 1; else echo \"ok-$tok-{model}\"; fi"
+                ),
+            ]
+        })
+        .expect("account failover");
+
+        assert_eq!(report.exit_code, 0);
+        assert_eq!(report.attempts, 2);
+        assert_eq!(report.account_switches, 1);
+        assert_eq!(report.account_used.as_deref(), Some("01_backup"));
+        assert_eq!(report.model_used, "gemini-4-carbon");
+        assert!(!report.fallback_triggered);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn heartbeat_falls_back_to_fallback_model_on_nonzero_model_error() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let spec = HeartbeatSpec {
+            program: PathBuf::from("sh"),
+            workdir: tmp.path().to_path_buf(),
+            env: BTreeMap::new(),
+            primary_model: "gemini-4-carbon".to_string(),
+            fallback_model: Some("gemini-4-hydrogen".to_string()),
+            idle_timeout_secs: 5,
+            max_retries: 1,
+            stream_log: tmp.path().join("mod_out.jsonl"),
+            stderr_log: tmp.path().join("mod_err.log"),
+            heartbeat_log: tmp.path().join("mod_hb.json"),
+            account_tokens: Vec::new(),
+            active_token_dest: None,
+        };
+
+        let report = run_with_heartbeat(&spec, |model| {
+            vec![
+                "-c".into(),
+                if model == "gemini-4-carbon" {
+                    "echo 'error: --effort is not supported for model \"gemini-4-carbon\"' >&2; exit 1".into()
+                } else {
+                    format!("echo ok-fallback-{model}")
+                },
+            ]
+        })
+        .expect("model error fallback");
+
+        assert_eq!(report.exit_code, 0);
+        assert_eq!(report.attempts, 2);
+        assert!(report.fallback_triggered);
+        assert_eq!(report.model_used, "gemini-4-hydrogen");
     }
 }
