@@ -90,15 +90,17 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
           node <<'NODE'
-          const { writeFileSync, appendFileSync } = require("node:fs");
+          const { readFileSync, writeFileSync, appendFileSync } = require("node:fs");
+          const repoRelease = JSON.parse(readFileSync("src-tauri/tauri.release.conf.json", "utf8"));
           const identity = (process.env.APPLE_SIGNING_IDENTITY || "").trim() || "-";
-          const pubkey = (process.env.TAURI_UPDATER_PUBKEY || "").trim();
+          const pubkey = (process.env.TAURI_UPDATER_PUBKEY || "").trim() || (repoRelease?.plugins?.updater?.pubkey || "").trim();
           const privkey = (process.env.TAURI_SIGNING_PRIVATE_KEY || "").trim();
           const endpoint =
             (process.env.TAURI_UPDATER_ENDPOINT || "").trim() ||
             (process.env.R2_PUBLIC_BASE_URL
               ? `${process.env.R2_PUBLIC_BASE_URL.replace(/\/$/, "")}/latest.json`
-              : "");
+              : "") ||
+            (repoRelease?.plugins?.updater?.endpoints?.[0] || "").trim();
           const hasUpdater = Boolean(pubkey && privkey && endpoint);
           const conf = {
             bundle: {
@@ -115,7 +117,7 @@ jobs:
           );
           appendFileSync(
             process.env.GITHUB_ENV,
-            `MACOS_SIGNED=${identity !== "-" ? "true" : "false"}\nHAS_UPDATER=${hasUpdater ? "true" : "false"}\n`,
+            `MACOS_SIGNED=${identity !== "-" ? "true" : "false"}\nHAS_UPDATER=${hasUpdater ? "true" : "false"}\nUPDATER_ENDPOINT=${endpoint}\n`,
           );
           NODE
 
@@ -275,6 +277,103 @@ jobs:
           aws s3 cp "$ARM_DMG" "s3://${R2_BUCKET_NAME}/Watchman.dmg" --cache-control "$NO_CACHE" --endpoint-url "$ENDPOINT"
           aws s3 cp "$INTEL_DMG" "s3://${R2_BUCKET_NAME}/Watchman_x64.dmg" --cache-control "$NO_CACHE" --endpoint-url "$ENDPOINT"
           aws s3 cp latest.json "s3://${R2_BUCKET_NAME}/latest.json" --content-type "application/json" --cache-control "$NO_CACHE" --endpoint-url "$ENDPOINT"
+
+      - name: Upload signed updater feed to incord.ai VPS (when configured)
+        if: env.HAS_UPDATER == 'true'
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_DL_DIR: ${{ secrets.VPS_DL_DIR }}
+        run: |
+          set -euo pipefail
+          if [ -z "${VPS_SSH_KEY:-}" ] || [ -z "${VPS_HOST:-}" ]; then
+            echo "VPS_SSH_KEY / VPS_HOST not configured; skipping VPS updater upload."
+            exit 0
+          fi
+          VERSION="$RELEASE_VERSION"
+          REMOTE_USER="${VPS_USER:-root}"
+          REMOTE_DIR="${VPS_DL_DIR:-/opt/incord/web/dl/watchman}"
+          FEED_URL="${UPDATER_ENDPOINT:-https://incord.ai/dl/watchman/latest.json}"
+          BASE_URL="${FEED_URL%/*}"
+          BUNDLE="target/release/bundle"
+          ARM_BUNDLE="target/aarch64-apple-darwin/release/bundle"
+          INTEL_BUNDLE="target/x86_64-apple-darwin/release/bundle"
+          shopt -s nullglob
+          ARM_TARS=("$ARM_BUNDLE"/macos/*.app.tar.gz)
+          ARM_DMGS=("$ARM_BUNDLE"/dmg/*.dmg)
+          INTEL_TARS=("$INTEL_BUNDLE"/macos/*.app.tar.gz)
+          INTEL_DMGS=("$INTEL_BUNDLE"/dmg/*.dmg)
+          WIN_EXES=("$BUNDLE"/windows/*.exe)
+          WIN_SIGS=("$BUNDLE"/windows/*.exe.sig)
+
+          STAGE="$RUNNER_TEMP/vps-watchman-dl"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE"
+
+          ARM_TAR_NAME="Watchman_${VERSION}_aarch64.app.tar.gz"
+          ARM_DMG_NAME="Watchman_${VERSION}_aarch64.dmg"
+          INTEL_TAR_NAME="Watchman_${VERSION}_x64.app.tar.gz"
+          INTEL_DMG_NAME="Watchman_${VERSION}_x64.dmg"
+          WIN_EXE_NAME="Watchman_${VERSION}_x64-setup.exe"
+
+          cp "${ARM_TARS[0]}" "$STAGE/$ARM_TAR_NAME"
+          cp "${ARM_TARS[0]}.sig" "$STAGE/${ARM_TAR_NAME}.sig"
+          cp "${ARM_DMGS[0]}" "$STAGE/$ARM_DMG_NAME"
+          cp "${INTEL_TARS[0]}" "$STAGE/$INTEL_TAR_NAME"
+          cp "${INTEL_TARS[0]}.sig" "$STAGE/${INTEL_TAR_NAME}.sig"
+          cp "${INTEL_DMGS[0]}" "$STAGE/$INTEL_DMG_NAME"
+          cp "${WIN_EXES[0]}" "$STAGE/$WIN_EXE_NAME"
+          cp "${WIN_SIGS[0]}" "$STAGE/${WIN_EXE_NAME}.sig"
+
+          VERSION="$VERSION" \
+            BASE_URL="$BASE_URL" \
+            STAGE="$STAGE" \
+            ARM_TAR_NAME="$ARM_TAR_NAME" \
+            INTEL_TAR_NAME="$INTEL_TAR_NAME" \
+            WIN_EXE_NAME="$WIN_EXE_NAME" \
+            node <<'NODE'
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const version = process.env.VERSION;
+          const base = process.env.BASE_URL.replace(/\/$/, "");
+          const stage = process.env.STAGE;
+          const changelog = fs.readFileSync("CHANGELOG.md", "utf8").replace(/\r\n/g, "\n");
+          const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const m = changelog.match(new RegExp(`^## \\[${escaped}\\][^\\n]*\\n([\\s\\S]*?)(?=^## \\[|(?![\\s\\S]))`, "m"));
+          const notes = m ? m[1].trim() : `Watchman ${version}`;
+          const latest = {
+            version,
+            notes,
+            pub_date: new Date().toISOString(),
+            platforms: {
+              "windows-x86_64": {
+                signature: fs.readFileSync(path.join(stage, `${process.env.WIN_EXE_NAME}.sig`), "utf8").trim(),
+                url: `${base}/${process.env.WIN_EXE_NAME}`,
+              },
+              "darwin-aarch64": {
+                signature: fs.readFileSync(path.join(stage, `${process.env.ARM_TAR_NAME}.sig`), "utf8").trim(),
+                url: `${base}/${process.env.ARM_TAR_NAME}`,
+              },
+              "darwin-x86_64": {
+                signature: fs.readFileSync(path.join(stage, `${process.env.INTEL_TAR_NAME}.sig`), "utf8").trim(),
+                url: `${base}/${process.env.INTEL_TAR_NAME}`,
+              },
+            },
+          };
+          fs.writeFileSync(path.join(stage, "latest.json"), JSON.stringify(latest, null, 2) + "\n");
+          NODE
+
+          SSH_KEY_PATH="$RUNNER_TEMP/vps_deploy_key"
+          printf '%s\n' "$VPS_SSH_KEY" > "$SSH_KEY_PATH"
+          chmod 600 "$SSH_KEY_PATH"
+          SSH_OPTS="-i $SSH_KEY_PATH -o StrictHostKeyChecking=accept-new -o BatchMode=yes"
+          ssh $SSH_OPTS "${REMOTE_USER}@${VPS_HOST}" "mkdir -p '${REMOTE_DIR}'"
+          # Upload versioned installers first, then atomically swap latest.json last so clients never see a broken URL.
+          scp $SSH_OPTS "$STAGE"/Watchman_* "${REMOTE_USER}@${VPS_HOST}:${REMOTE_DIR}/"
+          scp $SSH_OPTS "$STAGE/latest.json" "${REMOTE_USER}@${VPS_HOST}:${REMOTE_DIR}/latest.json.tmp"
+          ssh $SSH_OPTS "${REMOTE_USER}@${VPS_HOST}" "mv -f '${REMOTE_DIR}/latest.json.tmp' '${REMOTE_DIR}/latest.json' && ln -sfn '${WIN_EXE_NAME}' '${REMOTE_DIR}/Watchman_x64-setup.exe'"
+          rm -f "$SSH_KEY_PATH"
 
       - name: GitHub Release
         env:
@@ -491,15 +590,19 @@ jobs:
           R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
+          $repoRelease = Get-Content "src-tauri\tauri.release.conf.json" -Raw | ConvertFrom-Json
+          $pubkey = $env:TAURI_UPDATER_PUBKEY
+          if ([string]::IsNullOrWhiteSpace($pubkey)) { $pubkey = $repoRelease.plugins.updater.pubkey }
           $endpoint = $env:TAURI_UPDATER_ENDPOINT
           if ([string]::IsNullOrWhiteSpace($endpoint) -and -not [string]::IsNullOrWhiteSpace($env:R2_PUBLIC_BASE_URL)) {
             $endpoint = "$($env:R2_PUBLIC_BASE_URL.TrimEnd('/'))/latest.json"
           }
-          $hasUpdater = (-not [string]::IsNullOrWhiteSpace($env:TAURI_UPDATER_PUBKEY)) -and (-not [string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) -and (-not [string]::IsNullOrWhiteSpace($endpoint))
+          if ([string]::IsNullOrWhiteSpace($endpoint)) { $endpoint = $repoRelease.plugins.updater.endpoints[0] }
+          $hasUpdater = (-not [string]::IsNullOrWhiteSpace($pubkey)) -and (-not [string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) -and (-not [string]::IsNullOrWhiteSpace($endpoint))
           if ($hasUpdater) {
             $config = @{
               bundle = @{ createUpdaterArtifacts = $true }
-              plugins = @{ updater = @{ pubkey = $env:TAURI_UPDATER_PUBKEY; endpoints = @($endpoint) } }
+              plugins = @{ updater = @{ pubkey = $pubkey; endpoints = @($endpoint) } }
             }
           } else {
             $config = @{
