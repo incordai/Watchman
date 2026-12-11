@@ -23,7 +23,7 @@
 
 <p align="center"><strong>Different agents. One memory. Your rules.</strong></p>
 <p align="center">
-  <a href="https://incord.ai">Website</a> · <a href="https://incord.ai/download">Download</a> · <a href="https://github.com/incordai/watchman-benchmarks">Benchmarks</a> · <a href="#quick-start">Quick start</a> · <a href="#how-watchman-works">Architecture</a> · <a href="#autonomous-personal-assistant">Personal Assistant</a> · <a href="#supported-agents">Supported agents</a> · <a href="#roadmap">Roadmap</a> · <a href="#license">License</a>
+  <a href="https://incord.ai">Website</a> · <a href="https://incord.ai/download">Download</a> · <a href="#benchmarks">Benchmarks</a> · <a href="#quick-start">Quick start</a> · <a href="#how-watchman-works">Architecture</a> · <a href="#autonomous-personal-assistant">Personal Assistant</a> · <a href="#supported-agents">Supported agents</a> · <a href="#roadmap">Roadmap</a> · <a href="#license">License</a>
 </p>
 <p align="center">
   <img alt="Windows, macOS, Linux" src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-444444" />
@@ -69,6 +69,29 @@ Use your existing supported subscriptions or configure your own model APIs. Watc
 </p>
 
 <p align="center"><img src="/assets/readme-watchman-system.svg" alt="Watchman system architecture" width="100%"></p>
+
+## Benchmarks
+
+Watchman is evaluated end-to-end on **Terminal-Bench 4.1** (resolution rate vs. average cost per rollout), **Zero-MCP tool schema overhead**, and **Inmem progressive memory retrieval** against top frontier baselines.
+
+<p align="center">
+  <a href="https://incord.ai/benchmarks/">
+    <img src="assets/terminal-bench-4-1.png" alt="Terminal-Bench 4.1 — Resolution Rate vs. Cost per Rollout (Watchman vs. top tbench.ai leaderboard systems)" width="880" />
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://incord.ai/benchmarks/"><strong>Live Benchmarks Dashboard (incord.ai/benchmarks) →</strong></a> ·
+  <a href="https://github.com/incordai/watchman-benchmarks">Reproducible Benchmark Suite (<code>incordai/watchman-benchmarks</code>)</a> ·
+  <a href="https://www.tbench.ai/">Official Terminal-Bench 4.1 Leaderboard (<code>tbench.ai</code>)</a> ·
+  <a href="https://huggingface.co/incordai">Hugging Face Datasets</a>
+</p>
+
+| Benchmark Track | What Is Measured | Key Result / Links |
+| --- | --- | --- |
+| **Terminal-Bench 4.1 (Accuracy vs. Cost)** | End-to-end resolution rate & average cost per rollout against top `tbench.ai` frontier baselines | Live Pareto frontier & tasks-per-dollar chart at **[incord.ai/benchmarks](https://incord.ai/benchmarks/)** (synced live from [`data/charts.json`](https://github.com/incordai/watchman-benchmarks/blob/main/data/charts.json)) |
+| **Zero-MCP Schema Overhead** | Per-turn prompt tokens injected for tool definitions (Eager MCP vs. Deferred MCP vs. Watchman Direct Local HTTP) | **-97.73%** vs. Eager MCP · **-95.06%** vs. Deferred MCP ([reproducible runner](https://github.com/incordai/watchman-benchmarks)) |
+| **Inmem Memory Retrieval** | Live production `Inmem` HTTP Recall@1, Recall@3, and temporal supersede accuracy | **100%** Recall@1 / Recall@3 / Temporal Supersede ([LoCoMo & LongMemEval track](https://incord.ai/benchmarks/)) |
 
 ## Why Watchman?
 
