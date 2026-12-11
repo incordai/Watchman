@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.8] - 2026-12-11
+
+### Added
+
+- **Watchman Linux Headless CLI & All-in-One Connector Suite (`watchman-headless`):** Unified headless Watchman runtime with CPU-aware activity heartbeat, multi-account & model-error failover, 3-stage pre-audit verification gate (`insi` cheap tests → committed `insi` security scan → independent AI auditor), and mobile owner QR pairing for headless servers.
+- **Configurable Guard Escalation Limits:** User-configurable block/escalation thresholds in **Settings › Guards** so autonomous agents escalate cleanly to proxy or owner without stalling in retry loops.
+- **Selective High-Signal Memory Backfill (`scripts/selective-backfill.mjs`):** Paced export and topic-indexed backfill for high-signal facts, decisions, mistakes, and lessons from legacy stores, with full unit test coverage.
+
+### Fixed
+
+- **Insights, Overview, Topics & Agent Identity UI Polish (Desktop + Mobile PWA):** Renamed sidebar/top-bar entry to **Insights**, moved page subtitles into top-bar info tooltips, rebuilt Insights cards with Overview tile/stat styling, removed redundant small gauge sub-labels on Overview, added 3 Tool-Records-style topic status cards on Topics, unified single-line inline approval cards across Desktop and Mobile PWA, and fixed right-edge button clipping and overflow on Agent Identity settings.
+
 ## [1.0.7] - 2026-12-08
 
 ### Added
