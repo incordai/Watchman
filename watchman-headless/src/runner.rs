@@ -16,7 +16,8 @@
 use crate::auth_pair::ensure_headless_owner_ready;
 use crate::connectors::{
     discover_inventory, ensure_all_connectors, ensure_persistent_inmem, home_dir, http_json_local,
-    resolve_binary, run_insi_check, ConnectorInventory, EphemeralInmem, InsiCheckResult,
+    resolve_binary, run_insi_check, run_insi_check_stage, ConnectorInventory, EphemeralInmem,
+    InsiCheckResult,
 };
 use crate::orch::url_encode;
 use crate::heartbeat::{discover_account_tokens, run_with_heartbeat, HeartbeatReport, HeartbeatSpec};
@@ -418,21 +419,158 @@ pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
         heartbeat: p1_hb,
     });
 
-    // ── Automatic deterministic `insi check --json` ──────────────────────
-    let insi_pre = insi_bin.as_deref().map(|bin| {
-        run_insi_check(
+    // ── Stage 1: Cheap Deterministic Tests & Build Gate ($0, zero AI) ───
+    // If any cheap test/compiler/syntax check fails, bounce exact findings straight back to the
+    // cheap primary coder before spending on Insi deep security or the AI auditor.
+    let mut insi_tests: Option<InsiCheckResult> = None;
+    let mut insi_pre: Option<InsiCheckResult> = None;
+
+    if let Some(bin) = insi_bin.as_deref() {
+        let mut t_res = run_insi_check_stage(
             bin,
             &opts.workdir,
-            Some(&opts.log_dir.join("watchman-insi.json")),
-            Some(&opts.log_dir.join("watchman-insi.stderr.log")),
-        )
-    });
-    let insi_summary = insi_pre
-        .as_ref()
-        .map(|r| r.raw_json.as_str())
-        .unwrap_or("");
+            Some("tests"),
+            false,
+            Some(&opts.log_dir.join("watchman-insi-tests.json")),
+            Some(&opts.log_dir.join("watchman-insi-tests.stderr.log")),
+        );
+        if !t_res.passed && !t_res.findings.is_empty() {
+            let p1b_prompt = build_remediation_prompt(&opts.prompt, &t_res.findings);
+            let p1b_stream = opts.log_dir.join("watchman-phase1b-tests-fix.stream.jsonl");
+            let p1b_stderr = opts.log_dir.join("watchman-phase1b-tests-fix.stderr.log");
+            let p1b_hb_log = opts.log_dir.join("watchman-phase1b-tests-fix.heartbeat.json");
+            let p1b_spec = HeartbeatSpec {
+                program: harness_bin.clone(),
+                workdir: opts.workdir.clone(),
+                env: child_env.clone(),
+                primary_model: primary_slug.clone(),
+                fallback_model: fallback_slug.clone(),
+                idle_timeout_secs: effective_idle_secs,
+                max_retries: effective_retries,
+                stream_log: p1b_stream.clone(),
+                stderr_log: p1b_stderr.clone(),
+                heartbeat_log: p1b_hb_log.clone(),
+                account_tokens: account_tokens.clone(),
+                active_token_dest: active_token_dest.clone(),
+            };
+            if let Ok(p1b_hb) = run_with_heartbeat(&p1b_spec, |m| {
+                build_harness_args(
+                    &opts.harness,
+                    m,
+                    opts.effort.as_deref(),
+                    opts.print_timeout_secs,
+                    &opts.workdir,
+                    &p1b_prompt,
+                )
+            }) {
+                phases.push(PhaseOutcome {
+                    phase: "phase1b_tests_fix".into(),
+                    model: opts.model.clone(),
+                    stream_log: p1b_stream.display().to_string(),
+                    stderr_log: p1b_stderr.display().to_string(),
+                    heartbeat_log: p1b_hb_log.display().to_string(),
+                    heartbeat: p1b_hb,
+                });
+            }
+            t_res = run_insi_check_stage(
+                bin,
+                &opts.workdir,
+                Some("tests"),
+                false,
+                Some(&opts.log_dir.join("watchman-insi-tests.json")),
+                Some(&opts.log_dir.join("watchman-insi-tests.stderr.log")),
+            );
+        }
+        let tests_passed = t_res.passed;
+        insi_tests = Some(t_res);
 
-    // ── Phase 2: Cold independent Auditor ────────────────────────────────
+        // ── Stage 2: Deep Insi Security & Integrity Gate ($0, zero AI) ───
+        // Runs ONLY after Stage 1 tests pass. In normal (non-ephemeral) git repos, enforces
+        // clean committed code so Insi inspects committed state; on failure, bounces back to
+        // the cheap primary coder before calling the AI auditor.
+        if tests_passed {
+            let require_committed = !opts.ephemeral_inmem;
+            let mut s_res = run_insi_check_stage(
+                bin,
+                &opts.workdir,
+                Some("security"),
+                require_committed,
+                Some(&opts.log_dir.join("watchman-insi.json")),
+                Some(&opts.log_dir.join("watchman-insi.stderr.log")),
+            );
+            if !s_res.passed && !s_res.findings.is_empty() {
+                let p1c_prompt = build_remediation_prompt(&opts.prompt, &s_res.findings);
+                let p1c_stream = opts.log_dir.join("watchman-phase1c-security-fix.stream.jsonl");
+                let p1c_stderr = opts.log_dir.join("watchman-phase1c-security-fix.stderr.log");
+                let p1c_hb_log = opts.log_dir.join("watchman-phase1c-security-fix.heartbeat.json");
+                let p1c_spec = HeartbeatSpec {
+                    program: harness_bin.clone(),
+                    workdir: opts.workdir.clone(),
+                    env: child_env.clone(),
+                    primary_model: primary_slug.clone(),
+                    fallback_model: fallback_slug.clone(),
+                    idle_timeout_secs: effective_idle_secs,
+                    max_retries: effective_retries,
+                    stream_log: p1c_stream.clone(),
+                    stderr_log: p1c_stderr.clone(),
+                    heartbeat_log: p1c_hb_log.clone(),
+                    account_tokens: account_tokens.clone(),
+                    active_token_dest: active_token_dest.clone(),
+                };
+                if let Ok(p1c_hb) = run_with_heartbeat(&p1c_spec, |m| {
+                    build_harness_args(
+                        &opts.harness,
+                        m,
+                        opts.effort.as_deref(),
+                        opts.print_timeout_secs,
+                        &opts.workdir,
+                        &p1c_prompt,
+                    )
+                }) {
+                    phases.push(PhaseOutcome {
+                        phase: "phase1c_security_fix".into(),
+                        model: opts.model.clone(),
+                        stream_log: p1c_stream.display().to_string(),
+                        stderr_log: p1c_stderr.display().to_string(),
+                        heartbeat_log: p1c_hb_log.display().to_string(),
+                        heartbeat: p1c_hb,
+                    });
+                }
+                // Re-verify both Stage 1 tests and Stage 2 security after coder's security fix.
+                insi_tests = Some(run_insi_check_stage(
+                    bin,
+                    &opts.workdir,
+                    Some("tests"),
+                    false,
+                    Some(&opts.log_dir.join("watchman-insi-tests.json")),
+                    Some(&opts.log_dir.join("watchman-insi-tests.stderr.log")),
+                ));
+                s_res = run_insi_check_stage(
+                    bin,
+                    &opts.workdir,
+                    Some("security"),
+                    require_committed,
+                    Some(&opts.log_dir.join("watchman-insi.json")),
+                    Some(&opts.log_dir.join("watchman-insi.stderr.log")),
+                );
+            }
+            insi_pre = Some(s_res);
+        } else {
+            insi_pre = insi_tests.clone();
+        }
+    }
+
+    let insi_summary_owned = match (&insi_tests, &insi_pre) {
+        (Some(t), Some(s)) if !s.raw_json.is_empty() && t.raw_json != s.raw_json => {
+            format!("Stage 1 (tests): {}\nStage 2 (security): {}", t.raw_json, s.raw_json)
+        }
+        (_, Some(s)) => s.raw_json.clone(),
+        (Some(t), None) => t.raw_json.clone(),
+        (None, None) => String::new(),
+    };
+    let insi_summary = insi_summary_owned.as_str();
+
+    // ── Stage 3 (Phase 2): Cold independent AI Auditor (final check) ─────
     let mut audit_verdict: Option<AuditVerdict> = None;
     let mut insi_post: Option<InsiCheckResult> = None;
 

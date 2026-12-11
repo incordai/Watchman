@@ -596,10 +596,27 @@ pub fn run_insi_check(
     out_json_path: Option<&Path>,
     out_stderr_path: Option<&Path>,
 ) -> InsiCheckResult {
-    let output = Command::new(insi_bin)
-        .arg("check")
-        .arg("--repo")
-        .arg(workdir)
+    run_insi_check_stage(insi_bin, workdir, None, false, out_json_path, out_stderr_path)
+}
+
+/// Run staged deterministic `insi check --repo <dir> [--stage tests|security] [--require-committed] --json`.
+pub fn run_insi_check_stage(
+    insi_bin: &Path,
+    workdir: &Path,
+    stage: Option<&str>,
+    require_committed: bool,
+    out_json_path: Option<&Path>,
+    out_stderr_path: Option<&Path>,
+) -> InsiCheckResult {
+    let mut cmd = Command::new(insi_bin);
+    cmd.arg("check").arg("--repo").arg(workdir);
+    if let Some(st) = stage.filter(|s| !s.trim().is_empty()) {
+        cmd.arg("--stage").arg(st);
+    }
+    if require_committed {
+        cmd.arg("--require-committed");
+    }
+    let output = cmd
         .arg("--json")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
