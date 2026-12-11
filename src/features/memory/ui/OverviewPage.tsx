@@ -100,7 +100,6 @@ export function OverviewPage() {
               value={stats?.nodeCount ?? 0}
               max={Math.max(2000, stats?.nodeCount ?? 0)}
               label="Memories"
-              sub="nodes"
               color={CHART_COLORS.project}
               format={dash}
             />
@@ -110,7 +109,6 @@ export function OverviewPage() {
               value={stats?.edgeCount ?? 0}
               max={Math.max(5000, stats?.edgeCount ?? 0)}
               label="Connections"
-              sub="edges"
               color={CHART_COLORS.conversation}
               delay={90}
               format={dash}
@@ -121,7 +119,6 @@ export function OverviewPage() {
               value={Math.round(stats?.connectedPct ?? 0)}
               max={100}
               label="Linked"
-              sub="% wired"
               color={CHART_COLORS.file}
               format={dash ?? ((v) => `${Math.round(v)}%`)}
               delay={180}
@@ -132,7 +129,6 @@ export function OverviewPage() {
               value={stats?.spaces ?? 0}
               max={Math.max(10, stats?.spaces ?? 0)}
               label="Spaces"
-              sub="projects"
               color={CHART_COLORS.company}
               delay={270}
               format={dash}

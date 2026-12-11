@@ -242,7 +242,7 @@ export function WorkloadIdentitySettings() {
   );
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex min-w-0 flex-col gap-5 overflow-x-hidden">
       {error ? (
         <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-[12px] text-red-300">
           {error}
@@ -258,7 +258,7 @@ export function WorkloadIdentitySettings() {
         title="Workload Authorization Grant (WAG) — Open Standard (Free)"
         description="Every Watchman agent and Orchestrator worker gets its own short-lived Ed25519 cryptographic identity (WATCHMAN_WAG_TOKEN) instead of shared static API keys. Configure your IdP or MCP server once to trust Watchman's JWKS."
         action={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             <SecondaryButton onClick={() => void refreshAll()} disabled={busy}>
               Refresh
             </SecondaryButton>
@@ -273,8 +273,11 @@ export function WorkloadIdentitySettings() {
           label="Platform Issuer"
           description="Set up trust once: point Okta, Auth0, Entra ID, Keycloak, or your MCP server at this issuer URL."
         >
-          <div className="flex items-center gap-2">
-            <code className="rounded bg-content/5 px-2 py-1 text-[11.5px] text-content/85">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
+            <code
+              title={status?.issuer ?? "http://127.0.0.1:9180"}
+              className="min-w-0 max-w-full break-all rounded bg-content/5 px-2 py-1 text-[11.5px] text-content/85"
+            >
               {status?.issuer ?? "http://127.0.0.1:9180"}
             </code>
             <SecondaryButton
@@ -290,8 +293,11 @@ export function WorkloadIdentitySettings() {
           label="Public JWKS (Ed25519 / EdDSA)"
           description="RFC 7517 / RFC 8037 public key set published at /.well-known/jwks.json (and OIDC discovery at /.well-known/openid-configuration)."
         >
-          <div className="flex flex-wrap items-center gap-2">
-            <code className="rounded bg-content/5 px-2 py-1 text-[11.5px] text-content/85">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
+            <code
+              title={status?.jwks_url ?? "http://127.0.0.1:9180/.well-known/jwks.json"}
+              className="min-w-0 max-w-full break-all rounded bg-content/5 px-2 py-1 text-[11.5px] text-content/85"
+            >
               {status?.jwks_url ?? "http://127.0.0.1:9180/.well-known/jwks.json"}
             </code>
             <SecondaryButton
@@ -316,11 +322,14 @@ export function WorkloadIdentitySettings() {
           label="Built-in Auth Server (RFC 8693 / RFC 7523)"
           description="Exchanges signed WAGs for short-lived scoped Bearer tokens accepted by Watchman MCP and APIs."
         >
-          <div className="flex items-center gap-2">
-            <code className="rounded bg-content/5 px-2 py-1 text-[11.5px] text-content/85">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
+            <code
+              title={status?.token_endpoint ?? "http://127.0.0.1:9180/oauth/token"}
+              className="min-w-0 max-w-full break-all rounded bg-content/5 px-2 py-1 text-[11.5px] text-content/85"
+            >
               {status?.token_endpoint ?? "http://127.0.0.1:9180/oauth/token"}
             </code>
-            <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-300">
+            <span className="shrink-0 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-300">
               kid: {status?.active_kid ?? "initializing"}
             </span>
           </div>
@@ -331,7 +340,7 @@ export function WorkloadIdentitySettings() {
         title="External Auth Servers & IdPs (Zero Static Keys)"
         description="Connect Okta, Auth0, Microsoft Entra ID, Keycloak, Cloudflare Access, or any remote MCP Auth Server so Watchman agents present a signed WAG and receive short-lived scoped access tokens."
       >
-        <div className="flex flex-col gap-3 px-4 py-3">
+        <div className="flex min-w-0 flex-col gap-3 px-4 py-3">
           <div className="flex flex-wrap gap-1.5">
             {WAG_IDP_PRESETS.map((preset) => (
               <button
@@ -353,58 +362,58 @@ export function WorkloadIdentitySettings() {
             ))}
           </div>
           <p className="text-[11.5px] text-content/55">{selectedPreset.description}</p>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
             <input
               type="text"
               value={idpName}
               onChange={(e) => setIdpName(e.target.value)}
               placeholder={`Display name (e.g. Corp ${selectedPreset.label})`}
-              className="h-8 rounded-md border border-content/10 bg-transparent px-2.5 text-[12px] text-content outline-none focus:border-content/25"
+              className="h-8 w-full min-w-0 rounded-md border border-content/10 bg-transparent px-2.5 text-[12px] text-content outline-none focus:border-content/25"
             />
             <input
               type="url"
               value={idpTokenEndpoint}
               onChange={(e) => setIdpTokenEndpoint(e.target.value)}
               placeholder={selectedPreset.tokenEndpointPlaceholder}
-              className="h-8 rounded-md border border-content/10 bg-transparent px-2.5 text-[12px] text-content outline-none focus:border-content/25"
+              className="h-8 w-full min-w-0 rounded-md border border-content/10 bg-transparent px-2.5 text-[12px] text-content outline-none focus:border-content/25"
             />
             <input
               type="url"
               value={idpIssuer}
               onChange={(e) => setIdpIssuer(e.target.value)}
               placeholder={selectedPreset.issuerPlaceholder}
-              className="h-8 rounded-md border border-content/10 bg-transparent px-2.5 text-[12px] text-content outline-none focus:border-content/25"
+              className="h-8 w-full min-w-0 rounded-md border border-content/10 bg-transparent px-2.5 text-[12px] text-content outline-none focus:border-content/25"
             />
             <input
               type="text"
               value={idpAudience}
               onChange={(e) => setIdpAudience(e.target.value)}
               placeholder={`Audience (${selectedPreset.audiencePlaceholder})`}
-              className="h-8 rounded-md border border-content/10 bg-transparent px-2.5 text-[12px] text-content outline-none focus:border-content/25"
+              className="h-8 w-full min-w-0 rounded-md border border-content/10 bg-transparent px-2.5 text-[12px] text-content outline-none focus:border-content/25"
             />
             <input
               type="text"
               value={idpScopes}
               onChange={(e) => setIdpScopes(e.target.value)}
               placeholder="Default scopes (space separated)"
-              className="h-8 rounded-md border border-content/10 bg-transparent px-2.5 text-[12px] text-content outline-none focus:border-content/25"
+              className="h-8 w-full min-w-0 rounded-md border border-content/10 bg-transparent px-2.5 text-[12px] text-content outline-none focus:border-content/25"
             />
-            <div className="flex items-center gap-2">
-              <select
-                value={idpGrantMode}
-                onChange={(e) => setIdpGrantMode(e.target.value as "token_exchange" | "jwt_bearer")}
-                className="h-8 flex-1 rounded-md border border-content/10 bg-surface px-2 text-[12px] text-content outline-none"
-              >
-                <option value="token_exchange">RFC 8693 token-exchange</option>
-                <option value="jwt_bearer">RFC 7523 jwt-bearer</option>
-              </select>
-              <input
-                type="text"
-                value={idpClientId}
-                onChange={(e) => setIdpClientId(e.target.value)}
-                placeholder="Client ID (optional)"
-                className="h-8 flex-1 rounded-md border border-content/10 bg-transparent px-2.5 text-[12px] text-content outline-none focus:border-content/25"
-              />
+            <select
+              value={idpGrantMode}
+              onChange={(e) => setIdpGrantMode(e.target.value as "token_exchange" | "jwt_bearer")}
+              className="h-8 w-full min-w-0 rounded-md border border-content/10 bg-surface px-2 text-[12px] text-content outline-none"
+            >
+              <option value="token_exchange">RFC 8693 token-exchange</option>
+              <option value="jwt_bearer">RFC 7523 jwt-bearer</option>
+            </select>
+            <input
+              type="text"
+              value={idpClientId}
+              onChange={(e) => setIdpClientId(e.target.value)}
+              placeholder="Client ID (optional)"
+              className="h-8 w-full min-w-0 rounded-md border border-content/10 bg-transparent px-2.5 text-[12px] text-content outline-none focus:border-content/25"
+            />
+            <div className="flex items-center justify-end">
               <SecondaryButton onClick={() => void onSaveProvider()} disabled={busy}>
                 Add IdP
               </SecondaryButton>
@@ -415,9 +424,9 @@ export function WorkloadIdentitySettings() {
             <div className="mt-1 divide-y divide-content/10 rounded-lg border border-content/10">
               {status!.providers.map((p) => (
                 <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[12px]">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 font-medium text-content">
-                      <span>{p.name}</span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2 font-medium text-content">
+                      <span className="truncate">{p.name}</span>
                       <span className="rounded bg-content/10 px-1.5 py-0.5 text-[10.5px] uppercase text-content/70">
                         {p.kind}
                       </span>
@@ -447,33 +456,33 @@ export function WorkloadIdentitySettings() {
         title="Mint & Exchange Live WAG Tester"
         description="Test the full end-to-end Workload Authorization Grant flow: sign a short-lived Ed25519 WAG for an agent, inspect its claims, and exchange it for a scoped Bearer access token."
       >
-        <div className="flex flex-col gap-3 px-4 py-3">
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-5">
+        <div className="flex min-w-0 flex-col gap-3 px-4 py-3">
+          <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
             <input
               type="text"
               value={testAgentId}
               onChange={(e) => setTestAgentId(e.target.value)}
               placeholder="Agent ID"
-              className="h-8 rounded-md border border-content/10 bg-transparent px-2.5 text-[12px] text-content outline-none"
+              className="h-8 w-full min-w-0 rounded-md border border-content/10 bg-transparent px-2.5 text-[12px] text-content outline-none"
             />
             <input
               type="text"
               value={testRole}
               onChange={(e) => setTestRole(e.target.value)}
               placeholder="Role (builder, reviewer)"
-              className="h-8 rounded-md border border-content/10 bg-transparent px-2.5 text-[12px] text-content outline-none"
+              className="h-8 w-full min-w-0 rounded-md border border-content/10 bg-transparent px-2.5 text-[12px] text-content outline-none"
             />
             <input
               type="text"
               value={testScopes}
               onChange={(e) => setTestScopes(e.target.value)}
               placeholder="Scopes"
-              className="h-8 rounded-md border border-content/10 bg-transparent px-2.5 text-[12px] text-content outline-none"
+              className="h-8 w-full min-w-0 rounded-md border border-content/10 bg-transparent px-2.5 text-[12px] text-content outline-none"
             />
             <select
               value={testProviderId}
               onChange={(e) => setTestProviderId(e.target.value)}
-              className="h-8 rounded-md border border-content/10 bg-surface px-2 text-[12px] text-content outline-none"
+              className="h-8 w-full min-w-0 rounded-md border border-content/10 bg-surface px-2 text-[12px] text-content outline-none"
             >
               <option value="">Built-in Watchman Auth Server</option>
               {(status?.providers ?? []).map((p) => (
@@ -482,16 +491,17 @@ export function WorkloadIdentitySettings() {
                 </option>
               ))}
             </select>
-            <div className="flex items-center gap-2">
-              <input
-                type="number"
-                min={30}
-                max={3600}
-                value={testTtl}
-                onChange={(e) => setTestTtl(e.target.value)}
-                title="TTL in seconds (30-3600)"
-                className="h-8 w-20 rounded-md border border-content/10 bg-transparent px-2 text-[12px] text-content outline-none"
-              />
+            <input
+              type="number"
+              min={30}
+              max={3600}
+              value={testTtl}
+              onChange={(e) => setTestTtl(e.target.value)}
+              placeholder="TTL (sec)"
+              title="TTL in seconds (30-3600)"
+              className="h-8 w-full min-w-0 rounded-md border border-content/10 bg-transparent px-2.5 text-[12px] text-content outline-none"
+            />
+            <div className="flex items-center justify-end">
               <SecondaryButton onClick={() => void onMintAndExchange()} disabled={busy}>
                 Mint &amp; Exchange
               </SecondaryButton>

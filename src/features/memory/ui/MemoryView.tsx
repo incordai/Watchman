@@ -12,6 +12,7 @@ import { Brain, ChevronRight } from "../../../shared/ui/icons";
 import { MEMORY_PAGES, type MemoryPage, type MemoryPageId } from "./memoryPages";
 import { MemoryHeaderSlot, MemoryMenuSlot } from "./menuSlot";
 import { usePhoneSplit } from "../../../app/mobile/phoneSplit";
+import { InfoTooltip } from "../../settings/ui/settingsControls";
 
 type Props = {
   besideRail?: boolean;
@@ -72,6 +73,7 @@ export function MemoryView({
           <span className="shrink-0 text-content/50">Memory</span>
           <ChevronRight className="size-3 shrink-0 text-content/30" />
           <span className="min-w-0 truncate text-content">{page.label}</span>
+          {page.description ? <InfoTooltip text={page.description} /> : null}
         </div>
         <div
           ref={setHeaderSlot}

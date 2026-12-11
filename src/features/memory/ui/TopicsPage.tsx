@@ -22,7 +22,9 @@ import {
   type TopicRow,
   type TopicView,
 } from "../model/topics";
+import { CHART_COLORS, Gauge } from "./charts";
 import { HeaderPanel, MenuPanel, MenuSearchList } from "./menuSlot";
+import { Tile } from "./OverviewPage";
 
 // Remembered for the run, like the other Memory pages' choices.
 let rememberedProject = "";
@@ -173,12 +175,24 @@ export function TopicsPage() {
   );
   const counts = useMemo(() => {
     const rows = data.topics ?? [];
-    return { dormant: rows.filter((t) => t.dormant).length, unnamed: rows.filter((t) => !t.session && !t.summary).length };
+    const dormantCount = rows.filter((t) => t.dormant).length;
+    const unnamedCount = rows.filter((t) => !t.session && !t.summary).length;
+    const activeCount = rows.length - dormantCount;
+    const summarizedCount = rows.filter((t) => Boolean(t.summary)).length;
+    return {
+      total: rows.length,
+      active: activeCount,
+      dormant: dormantCount,
+      unnamed: unnamedCount,
+      summarized: summarizedCount,
+    };
   }, [data.topics]);
   const chosen = data.projects?.find((p) => p.id === data.project);
+  const dash = data.topics ? undefined : () => "—";
+  const maxGauge = Math.max(10, counts.total);
 
   return (
-    <div ref={lockOverscroll} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-none">
+    <div ref={lockOverscroll} className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-none">
       <MenuPanel>
         <MenuSearchList
           label="Project"
@@ -201,11 +215,39 @@ export function TopicsPage() {
         ) : null}
       </HeaderPanel>
 
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-3.5 py-5 pb-10 sm:px-6">
-        <p className="text-[12.5px] leading-relaxed text-content/55">
-          What this project's memory is about. Every lesson, fact, handoff, run record, piece of code, session-record
-          line and finding joins the topics it is about.
-        </p>
+      <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-3.5 py-5 pb-10 sm:px-6">
+        {/* 3 topic status boxes matching Tool records / Overview gauges */}
+        <div className="grid grid-cols-1 gap-3 min-[520px]:grid-cols-3">
+          <Tile>
+            <Gauge
+              value={counts.active}
+              max={maxGauge}
+              label="Active"
+              color={CHART_COLORS.file}
+              format={dash}
+            />
+          </Tile>
+          <Tile>
+            <Gauge
+              value={counts.dormant}
+              max={maxGauge}
+              label="Dormant"
+              color={CHART_COLORS.topic}
+              delay={90}
+              format={dash}
+            />
+          </Tile>
+          <Tile>
+            <Gauge
+              value={counts.summarized}
+              max={maxGauge}
+              label="Summarized"
+              color={CHART_COLORS.conversation}
+              delay={180}
+              format={dash}
+            />
+          </Tile>
+        </div>
 
         <TopicsSearchToolbar
           query={query} find={find} kind={kind} dormant={dormant}
