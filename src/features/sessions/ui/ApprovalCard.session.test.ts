@@ -162,27 +162,24 @@ function App() {
   );
 }
 
-const card = () => document.querySelector<HTMLElement>(".approval-toast");
+const popupCard = () => document.querySelector<HTMLElement>(".approval-toast");
+const inlineCard = () => document.querySelector<HTMLElement>("[data-inline-approval]");
+const card = () => inlineCard() ?? popupCard();
 const cardButton = (label: string) =>
   [...(card()?.querySelectorAll("button") ?? [])].find(
     (button) => button.textContent?.trim() === label,
   );
-const inlineButton = (label: string) =>
-  [...container.querySelectorAll("button")].find(
-    (button) => button.textContent?.trim() === label,
-  );
 
 describe("a session's permission request with no proxy answering it", () => {
-  it("shows as a card for the session on screen, and the transcript only records it", async () => {
+  it("shows inline inside an open desktop terminal without duplicating a floating popup", async () => {
     await act(async () => root.render(createElement(App)));
 
-    expect(card()).not.toBeNull();
+    expect(inlineCard()).not.toBeNull();
+    expect(popupCard()).toBeNull();
     expect(card()!.textContent).toContain(COMMAND);
     expect(cardButton("Allow")).toBeDefined();
     expect(cardButton("Deny")).toBeDefined();
 
-    expect(inlineButton("Allow")).toBeUndefined();
-    expect(inlineButton("Deny")).toBeUndefined();
     expect(container.textContent).toContain("Waiting for approval");
     expect(container.textContent).toContain("git push");
   });

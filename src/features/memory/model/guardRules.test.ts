@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { describe, expect, it } from "vitest";
-import { parseRuleTags, ruleBody, ruleHeading, withRuleTags } from "./guardRules";
+import { parseGuardState, parseRuleTags, ruleBody, ruleHeading, withRuleTags } from "./guardRules";
 
 const tagged =
   "GLOBAL RULE 10 — Git safety: diff before commit\n[always] [on: git_commit, git_push]";
@@ -63,5 +63,36 @@ describe("ruleHeading", () => {
       badge: "•",
       title: "prefer small commits",
     });
+  });
+});
+
+describe("parseGuardState", () => {
+  it("parses autopilot, owner_approval_off, escalation limits, once_armed, and rules cleanly", () => {
+    expect(
+      parseGuardState({
+        rules: [{ key: "git_push", title: "Git push", desc: "Push to remote", always: true }],
+        once_armed: true,
+        autopilot: true,
+        owner_approval_off: true,
+        repeat_block_limit: 4,
+        max_revise_rounds: 3,
+        dir: "C:/Users/r/.incord",
+      }),
+    ).toEqual({
+      checks: [{ key: "git_push", title: "Git push", desc: "Push to remote", always: true }],
+      onceArmed: true,
+      autopilot: true,
+      ownerApprovalOff: true,
+      repeatBlockLimit: 4,
+      maxReviseRounds: 3,
+      dir: "C:/Users/r/.incord",
+    });
+  });
+
+  it("defaults ownerApprovalOff to false and escalation limits to 2 on older engines", () => {
+    const parsed = parseGuardState({ rules: [], autopilot: false });
+    expect(parsed.ownerApprovalOff).toBe(false);
+    expect(parsed.repeatBlockLimit).toBe(2);
+    expect(parsed.maxReviseRounds).toBe(2);
   });
 });

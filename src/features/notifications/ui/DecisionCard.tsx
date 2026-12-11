@@ -30,6 +30,7 @@ import { clearError, reasonText, reportError } from "../model/errorNotices";
 import { hasVisual } from "../../sessions/model/questionVisuals";
 import { OptionTile } from "../../sessions/ui/OptionTile";
 import { NoticeDetails } from "../../../shared/ui/NoticeDetails";
+import { Check, CircleHelp, MessageSquare, Pencil, Terminal, X } from "../../../shared/ui/icons";
 
 /*
  * One decision waiting on the owner, answered in place, as the Incord desktop's
@@ -55,8 +56,8 @@ const RUNNING_OUT = 0.1;
  * A decision's answers; also the session approval cards' (`sessions/ui/ApprovalToasts.tsx`):
  * the app's buttons (`.btn`, styles/index.css).
  */
-export const PRIMARY = "btn btn-primary btn-xs";
-export const SECONDARY = "btn btn-xs";
+export const PRIMARY = "btn btn-primary btn-xs inline-flex shrink items-center justify-center gap-1 whitespace-nowrap px-2 py-1 text-[11px] leading-none";
+export const SECONDARY = "btn btn-xs inline-flex shrink items-center justify-center gap-1 whitespace-nowrap px-2 py-1 text-[11px] leading-none";
 
 function age(createdAt: number, nowSecs: number): string {
   if (!createdAt) return "";
@@ -229,20 +230,12 @@ export function DecisionCard({
 }
 
 function DecisionCardBodyDetails({ command, rest, proxyNote }: { command: string | null; rest: string; proxyNote?: string }) {
-  return (
-    <>
-      {command ? <NoticeDetails text={command} /> : null}
-      {rest ? (
-        <p className="max-h-48 overflow-auto whitespace-pre-wrap text-[12px] leading-relaxed text-content/70 select-text">{rest}</p>
-      ) : null}
-      {proxyNote ? (
-        <p className="whitespace-pre-wrap rounded-md border border-content/10 bg-content/5 px-2.5 py-1.5 text-[12px] leading-relaxed text-content/75">
-          <span className="font-semibold text-content/85">Proxy: </span>
-          {proxyNote}
-        </p>
-      ) : null}
-    </>
-  );
+  const sections: string[] = [];
+  if (command?.trim()) sections.push(command.trim());
+  if (rest.trim()) sections.push(rest.trim());
+  if (proxyNote?.trim()) sections.push(`Proxy: ${proxyNote.trim()}`);
+  const combined = sections.join("\n\n");
+  return combined ? <NoticeDetails text={combined} label="Show details" hideLabel="Hide details" /> : null;
 }
 
 function DecisionCardInputs(props: {
@@ -462,14 +455,15 @@ function DecisionCardFooter(props: {
   return (
     <>
       {inWords ? (
-        <div className="flex flex-wrap gap-1.5 border-t border-stroke px-3.5 py-2.5">
+        <div className="scrollbar-none flex flex-nowrap items-center gap-1 overflow-x-auto border-t border-stroke px-3 py-2">
           <button
             type="button"
             className={PRIMARY}
             disabled={busy || pinMissing || words.trim() === ""}
             onClick={() => props.onAnswer("change", words.trim())}
           >
-            Send answer
+            <Check className="size-3 shrink-0" strokeWidth={2} />
+            <span>Send answer</span>
           </button>
           <button
             type="button"
@@ -478,11 +472,12 @@ function DecisionCardFooter(props: {
             title="Don't answer here — the question stays in the proxy chat"
             onClick={() => props.onAnswer("dismiss")}
           >
-            Answer in the chat
+            <MessageSquare className="size-3 shrink-0" strokeWidth={2} />
+            <span>Answer in the chat</span>
           </button>
         </div>
       ) : (
-        <div className="flex flex-wrap gap-1.5 border-t border-stroke px-3.5 py-2.5">
+        <div className="scrollbar-none flex flex-nowrap items-center gap-1 overflow-x-auto border-t border-stroke px-3 py-2">
           {isQuestion ? (
             answersOnOneClick(card.questions) && !typing ? null : (
               <button
@@ -491,12 +486,14 @@ function DecisionCardFooter(props: {
                 disabled={busy || pinMissing || !answerComplete(card.questions, sentPicks)}
                 onClick={() => props.onAnswer("change", answerNote(card.questions, sentPicks))}
               >
-                Send answer
+                <Check className="size-3 shrink-0" strokeWidth={2} />
+                <span>Send answer</span>
               </button>
             )
           ) : (
             <button type="button" className={PRIMARY} disabled={busy || pinMissing} onClick={() => props.onAnswer("approve")}>
-              Approve
+              <Check className="size-3 shrink-0" strokeWidth={2} />
+              <span>Approve</span>
             </button>
           )}
           <button
@@ -506,15 +503,24 @@ function DecisionCardFooter(props: {
             title={dismissTitle}
             onClick={() => props.onAnswer("dismiss")}
           >
-            {proxyAsk ? "Answer in the chat" : isQuestion ? "Answer in terminal" : "Dismiss"}
+            {proxyAsk ? (
+              <MessageSquare className="size-3 shrink-0" strokeWidth={2} />
+            ) : isQuestion ? (
+              <Terminal className="size-3 shrink-0" strokeWidth={2} />
+            ) : (
+              <X className="size-3 shrink-0" strokeWidth={2} />
+            )}
+            <span>{proxyAsk ? "Answer in the chat" : isQuestion ? "Answer in terminal" : "Dismiss"}</span>
           </button>
           {isQuestion ? null : (
             <button type="button" className={SECONDARY} disabled={busy} onClick={() => props.onAnswer("info")}>
-              What is it?
+              <CircleHelp className="size-3 shrink-0" strokeWidth={2} />
+              <span>What is it?</span>
             </button>
           )}
           <button type="button" className={SECONDARY} disabled={busy} onClick={props.onToggleRevise}>
-            {isQuestion ? "Other answer…" : "Revise…"}
+            <Pencil className="size-3 shrink-0" strokeWidth={2} />
+            <span>{isQuestion ? "Other answer…" : "Revise…"}</span>
           </button>
         </div>
       )}
@@ -558,7 +564,8 @@ function DecisionReviseForm({
         className="h-7 min-w-0 flex-1 rounded-md border border-content/15 bg-transparent px-2 text-[12px] text-content outline-none focus:border-content/35"
       />
       <button type="submit" className={PRIMARY} disabled={disabled || note.trim() === ""}>
-        Send
+        <Check className="size-3 shrink-0" strokeWidth={2} />
+        <span>Send</span>
       </button>
     </form>
   );

@@ -182,7 +182,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     description:
       "How agents work for you: the heartbeat that keeps them going, how many sub-agents may run at once, roadmap continuation, how their questions reach you, and who runs the Orchestrator.",
     keywords:
-      "agent agents heartbeat nudge idle continue background job monitor test ci sub-agent subagent limit parallel max running roadmap milestone question popup card orchestrator worktree",
+      "agent agents heartbeat stall timeout retries fallback model nudge idle continue background job monitor test ci sub-agent subagent limit parallel max running roadmap milestone question popup card orchestrator worktree",
     // Synced live with desktop (`prefsSync.ts`) and Incode token limits (`providers.incodeTokenLimits*`).
     phone: true,
   },
@@ -280,7 +280,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     description:
       "Checks every risky action an agent attempts before it runs: strict, or allowed without asking.",
     keywords:
-      "guard enforcement autopilot strict allow block git push delete deploy sudo safety",
+      "guard enforcement autopilot owner approval popups unattended hard blocks strict allow block git push delete deploy sudo safety",
     // The engine's guards, reached through the desktop.
     phone: true,
   },
@@ -506,6 +506,30 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     section: "agents",
     label: "Heartbeat",
     keywords: "heartbeat interval minutes nudge idle continue background job monitor test ci stuck blocked card",
+  },
+  {
+    id: "heartbeat-idle-timeout",
+    section: "agents",
+    label: "Idle stall timeout",
+    keywords: "heartbeat idle timeout stall seconds minutes smart activity watcher extend",
+  },
+  {
+    id: "heartbeat-extend-step",
+    section: "agents",
+    label: "Activity extension step",
+    keywords: "heartbeat extend step seconds minutes activity progress timer",
+  },
+  {
+    id: "heartbeat-stall-retries",
+    section: "agents",
+    label: "Retries before failover",
+    keywords: "heartbeat stall retries retry attempt kill failover fallback model",
+  },
+  {
+    id: "heartbeat-fallback-model",
+    section: "agents",
+    label: "Fallback model on stall",
+    keywords: "heartbeat fallback model stall failover reallocate backup",
   },
   {
     id: "agent-memory",

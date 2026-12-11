@@ -8,6 +8,12 @@ import { act, createElement, Fragment, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NoticeStack } from "../../../app/shell/NoticeStack";
+import {
+  claimInlineSession,
+  releaseInlineSession,
+  resetInlineClaimsForTests,
+} from "../../notifications/model/inlineCardClaims";
+import { setWindowOnBar } from "../../notifications/model/noticePlace";
 import { updateNotificationPreferences } from "../../notifications/model/notificationPreferences";
 import { ApprovalToasts } from "./ApprovalToasts";
 
@@ -48,6 +54,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   act(() => root.unmount());
+  resetInlineClaimsForTests();
+  setWindowOnBar(false);
   container.remove();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -358,6 +366,21 @@ describe("a question's card", () => {
     expect(chip).not.toBeNull();
     expect(chip.textContent).toContain("Question");
     act(() => chip.click());
+    expect(visibleRequests()).toHaveLength(1);
+  });
+
+  it("suppresses floating desktop approval toasts for an open inline session until minimized or closed", async () => {
+    claimInlineSession("pane-work", "work");
+    await act(async () => render([notice("work", "approval", 7)]));
+    expect(visibleRequests()).toHaveLength(0);
+
+    act(() => setWindowOnBar(true));
+    expect(visibleRequests()).toHaveLength(1);
+
+    act(() => {
+      setWindowOnBar(false);
+      releaseInlineSession("pane-work");
+    });
     expect(visibleRequests()).toHaveLength(1);
   });
 });

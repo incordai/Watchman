@@ -4,6 +4,8 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { emit } from "@tauri-apps/api/event";
+import { Check, ExternalLink, X } from "../../../shared/ui/icons";
+import { NoticeDetails } from "../../../shared/ui/NoticeDetails";
 import { DecisionCard, MinimizeButton } from "../../notifications/ui/DecisionCard";
 import { QuestionForm } from "../../sessions/ui/QuestionForm";
 import {
@@ -84,20 +86,19 @@ export function BarPopups({
           <div className="flex items-start gap-2">
             <span className="min-w-0 flex-1">
               <span className="block text-[12.5px] font-semibold">{reply.title}</span>
-              <span className="mt-1 block max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-[12px] leading-relaxed text-content/70">
-                {reply.body}
-              </span>
+              {reply.body ? <NoticeDetails text={reply.body} label="Show details" hideLabel="Hide details" /> : null}
             </span>
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1">
               <button
                 type="button"
-                className="shrink-0 rounded-md bg-content/10 px-2 py-0.5 text-[11px] text-content/70 hover:bg-content/20"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-content/10 px-2 py-0.5 text-[11px] text-content/70 hover:bg-content/20"
                 onClick={() => {
                   onAnswered(reply.id);
                   answer({ kind: "reply-dismissed", id: reply.id });
                 }}
               >
-                Dismiss
+                <X className="size-3 shrink-0" strokeWidth={2} />
+                <span>Dismiss</span>
               </button>
               <MinimizeButton onMinimize={() => onSetAside(reply.id)} />
             </div>
@@ -142,7 +143,7 @@ function AskCard({ ask, onAnswered, onSetAside }: { ask: BarAsk; onAnswered: () 
     onAnswered();
     answer(sent);
   };
-  const button = "rounded-md px-2.5 py-1 text-[12px] font-medium";
+  const button = "inline-flex shrink items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-[11px] font-medium leading-none";
   const form = ask.kind === "question" && !ask.options && (ask.questions?.length ?? 0) > 0;
   return (
     <article data-notice role="status" className={`${SURFACE} px-3.5 py-3`}>
@@ -155,11 +156,7 @@ function AskCard({ ask, onAnswered, onSetAside }: { ask: BarAsk; onAnswered: () 
         </span>
         <MinimizeButton onMinimize={onSetAside} />
       </div>
-      {ask.detail && !form ? (
-        <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-md bg-content/5 px-2 py-1.5 font-mono text-[11px] text-content/75">
-          {ask.detail}
-        </pre>
-      ) : null}
+      {ask.detail && !form ? <NoticeDetails text={ask.detail} label="Show details" hideLabel="Hide details" /> : null}
       {form ? (
         // More than one tap: the same form as the popup card and the transcript, every part of the
         // ask at once, scrolling inside a share of the bar's window.
@@ -171,18 +168,20 @@ function AskCard({ ask, onAnswered, onSetAside }: { ask: BarAsk; onAnswered: () 
           />
         </div>
       ) : null}
-      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+      <div className="scrollbar-none mt-2.5 flex flex-nowrap items-center gap-1 overflow-x-auto">
         {ask.kind === "approval" ? (
           <>
             <button type="button" className={`${button} primary-action`} onClick={() => done({ kind: "approval", sessionId, requestId, decision: "allow" })}>
-              Allow
+              <Check className="size-3 shrink-0" strokeWidth={2} />
+              <span>Allow</span>
             </button>
             <button
               type="button"
               className={`${button} bg-content/10 text-content/80 hover:bg-content/20`}
               onClick={() => done({ kind: "approval", sessionId, requestId, decision: "deny" })}
             >
-              Deny
+              <X className="size-3 shrink-0" strokeWidth={2} />
+              <span>Deny</span>
             </button>
           </>
         ) : (
@@ -194,16 +193,17 @@ function AskCard({ ask, onAnswered, onSetAside }: { ask: BarAsk; onAnswered: () 
               className={`${button} bg-content/10 text-content/85 hover:bg-content/20`}
               onClick={() => done({ kind: "question", sessionId, requestId, optionId: option.id })}
             >
-              {option.label}
+              <span>{option.label}</span>
             </button>
           ))
         )}
         <button
           type="button"
           onClick={() => void restoreFromBar()}
-          className="ml-auto text-[11px] text-content/55 hover:text-content"
+          className="ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[11px] text-content/55 hover:text-content"
         >
-          {ask.kind === "question" && !ask.options && !form ? "Answer in Watchman" : "Open in Watchman"}
+          <ExternalLink className="size-3 shrink-0" strokeWidth={2} />
+          <span>{ask.kind === "question" && !ask.options && !form ? "Answer" : "Open"}</span>
         </button>
       </div>
     </article>

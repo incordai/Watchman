@@ -3,7 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import {
   Check,
   CheckCircle,
@@ -20,6 +20,7 @@ import { DEFAULT_RUNTIME_MODE, type HarnessId } from "../../../sessions/model/se
 import { ENGINE_API } from "../../../../config/engineApi";
 import { MEMORY_ENGINE_ORIGIN } from "../../../memory/model/memoryEngine";
 import { DecisionCard } from "../../../notifications/ui/DecisionCard";
+import { claimInlineTokens, releaseInlineTokens } from "../../../notifications/model/inlineCardClaims";
 import { cardMove, isExpired } from "../../../memory/model/decisionCards";
 import { fetchProxyConfig, proxyWatches, type ProxyConfig } from "../../../memory/model/proxy";
 import {
@@ -312,6 +313,12 @@ function ProxyWaitingSection({
   onDone: () => void;
   onExpired: (token: string) => void;
 }) {
+  const ownerId = useId();
+  const tokensKey = waiting.map((c) => c.token).join(",");
+  useEffect(() => {
+    claimInlineTokens(ownerId, tokensKey ? tokensKey.split(",") : []);
+    return () => releaseInlineTokens(ownerId);
+  }, [ownerId, tokensKey]);
   if (waiting.length === 0) return null;
   return (
     <section aria-label="Waiting on you" className="flex max-h-[45%] shrink-0 flex-col gap-2 overflow-y-auto px-3 pb-2">

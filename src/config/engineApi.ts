@@ -362,6 +362,11 @@ export const ENGINE_API = {
      * project without `cwd`. While it is off the engine's end-of-turn answer is "allow".
      */
     roadmap: "/v1/memory/settings/roadmap",
+    /**
+     * Activity-aware stall heartbeat defaults (`inmem timeout --idle`, engine `app/settings.rs`
+     * `HeartbeatTimeoutSettings`): GET/POST `{ idle_timeout_secs, extend_secs, retries, fallback_model }`.
+     */
+    heartbeatTimeout: "/v1/memory/settings/heartbeat-timeout",
   },
 
   /*

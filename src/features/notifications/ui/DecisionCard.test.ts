@@ -120,17 +120,25 @@ const twoOptions = {
 };
 
 describe("a decision card", () => {
-  it("shows the command, the proxy's recommendation, whose move it is and when it expires", () => {
+  it("hides command, guard details, and proxy recommendation inside slide-open details and keeps icon buttons on one line", () => {
     render({});
-    // The command is code: behind "Show details", closed until clicked (the owner, 2026-11-22).
+    // Guard/proxy extra info (command, files/rest, proxy note) stays hidden inside slide-open details until opened.
     expect(container.textContent).not.toContain("cargo test");
+    expect(container.textContent).not.toContain("Proxy: recommends approve — tests only");
     expect(container.querySelector("[data-notice-details-text]")).toBeNull();
     act(() => container.querySelector<HTMLButtonElement>("[data-notice-details] button")!.click());
-    expect(container.querySelector("[data-notice-details-text]")?.textContent).toBe("cargo test");
-    expect(container.textContent).toContain("Proxy: recommends approve — tests only");
+    const detailsText = container.querySelector("[data-notice-details-text]")?.textContent ?? "";
+    expect(detailsText).toContain("cargo test");
+    expect(detailsText).toContain("Proxy: recommends approve — tests only");
     expect(container.textContent).toContain("Your call");
     expect(container.textContent).toContain("2 h 0 min left");
     expect(container.textContent).toContain("Guard blocked");
+    // Footer action buttons keep icons and stay on one non-wrapping row.
+    const approveBtn = button("Approve")!;
+    const dismissBtn = button("Dismiss")!;
+    expect(approveBtn.querySelector("svg")).not.toBeNull();
+    expect(dismissBtn.querySelector("svg")).not.toBeNull();
+    expect(approveBtn.parentElement?.className).toContain("flex-nowrap");
   });
 
   it("answers an agent's single choose-one question on one click, with the option it picked", async () => {

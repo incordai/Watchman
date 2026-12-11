@@ -1,0 +1,562 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
+//! Topic: Watchman headless Linux/CLI binary entrypoint
+//!
+//! Single unified Watchman CLI for Linux, macOS, and Windows:
+//!   - `watchman status [--json]`      — check Watchman + all connectors (`inmem`, `insi`, `incode`, `inagent`, `inbrowse`, harnesses)
+//!   - `watchman connectors [--json]`  — alias of `status`
+//!   - `watchman run ...`              — run Watchman's unified worker + `insi` + auditor + heartbeat pipeline
+//!   - `watchman config ...`           — forward configuration management to `inmem config`
+
+mod auth_pair;
+mod connectors;
+mod heartbeat;
+mod orch;
+mod prompts;
+mod runner;
+
+use auth_pair::{cmd_devices, cmd_login, cmd_pair, fetch_owner_link_status};
+use connectors::{default_inmem_url, discover_inventory, ensure_all_connectors, resolve_binary};
+use orch::cmd_orch;
+use runner::{run_task, RunOptions};
+use std::env;
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, ExitCode};
+
+fn print_help() {
+    println!(
+        "watchman {} — Unified Headless Watchman CLI (Linux / macOS / Windows)\n\n\
+         USAGE:\n  \
+           watchman login [--cloud <URL>]      Sign in to incord.ai (free account enables Owner Mobile App relay)\n  \
+           watchman pair [--wait] [--json]     Show QR code & link to pair your Owner Mobile App\n  \
+           watchman devices [revoke <ID>]      List or revoke paired Owner Mobile App devices\n  \
+           watchman status [--json]            Show health & paths of all 6 Watchman connectors + mobile link\n  \
+           watchman install-connectors [OPTS]  Auto-install all 6 mandatory connectors (inmem, insi, incode, inveda, inbrowse, inagent)\n  \
+           watchman setup [ARGS...]            Wire hooks, MCP, guards, rules & skills into all CLIs\n  \
+           watchman run [OPTIONS]              Run a task with Watchman (inmem + insi + auditor + heartbeat)\n  \
+           watchman orch <SUBCMD>              Drive multi-worker Orchestrator runs (/v1/orch/*)\n  \
+           watchman serve [ARGS...]            Start the Watchman memory engine (inmem serve)\n  \
+           watchman guard <ARGS...>            Control guards (status, owner-approval on|off, repeat-limit [N], revise-rounds [N], once)\n  \
+           watchman handoff [ARGS...]          Read or write session handoff\n  \
+           watchman recall <QUERY...>          Query Watchman memory from the shell\n  \
+           watchman doctor [ARGS...]           Run Watchman / inmem health diagnostics\n  \
+           watchman memory <ARGS...>           Run inmem CLI commands (recall, context, config, ...)\n  \
+           watchman code <ARGS...>             Run incode CLI commands (index, search, config, ...)\n  \
+           watchman inspect <ARGS...>          Run insi CLI commands (check, audit, config, ...)\n  \
+           watchman veda <ARGS...>             Run inveda live data/docs/market research CLI\n  \
+           watchman agent <ARGS...>            Run inagent CLI commands (status, config, ...)\n  \
+           watchman browse <ARGS...>           Run inbrowse headless browser/research CLI\n  \
+           watchman config [MODULE] <ARGS...>  Configure Watchman (default: inmem; or incode|insi|inagent)\n\n\
+         RUN OPTIONS:\n  \
+           --prompt <TEXT> | -p <TEXT>  Task prompt (or pass --prompt-file <PATH>)\n  \
+           --workdir <DIR>              Workspace directory (default: current directory)\n  \
+           --log-dir <DIR>              Directory for phase streams & watchman-run.json\n  \
+           --harness <NAME>             Harness CLI: agy | claude | codex (default: agy)\n  \
+           --model <MODEL>              Primary coding model (default: google/gemini-4-hydrogen)\n  \
+           --auditor-model <MODEL>      Independent auditor model (default: same as --model)\n  \
+           --fallback-model <MODEL>     Fallback model on heartbeat stall\n  \
+           --effort <LEVEL>             Reasoning effort: low | medium | high | max\n  \
+           --idle-timeout <SECS>        Activity heartbeat idle timeout in seconds (default: 300)\n  \
+           --retries <N>                Heartbeat stall retries (default: 1)\n  \
+           --print-timeout <SECS>       Harness max print timeout in seconds (default: 3600)\n  \
+           --no-auditor                 Skip Phase 2 independent auditor & Phase 3 remediation\n  \
+           --ephemeral-inmem            Start isolated per-run inmem serve & clean up on exit\n  \
+           --keep-owner-popups          Do not write OWNER_APPROVAL_OFF in ephemeral inmem\n  \
+           --no-pair-check              Skip Owner Mobile App login/QR pre-flight check\n  \
+           --json                       Print full JSON RunReport to stdout",
+        env!("CARGO_PKG_VERSION")
+    );
+}
+
+fn cmd_status(args: &[String]) -> ExitCode {
+    let as_json = args.iter().any(|a| a == "--json");
+    let inv = discover_inventory(None);
+    let link = fetch_owner_link_status(inv.inmem_url.as_deref().unwrap_or(&default_inmem_url()));
+    if as_json {
+        let mut val = serde_json::to_value(&inv).unwrap_or_else(|_| serde_json::json!({}));
+        if let Some(obj) = val.as_object_mut() {
+            obj.insert(
+                "owner_link".to_string(),
+                serde_json::to_value(&link).unwrap_or(serde_json::Value::Null),
+            );
+        }
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&val).unwrap_or_else(|_| "{}".to_string())
+        );
+        return ExitCode::SUCCESS;
+    }
+
+    println!("Watchman v{} (headless)", inv.watchman_version);
+    println!(
+        "  inmem health: {} ({})",
+        if inv.inmem_healthy { "UP" } else { "DOWN" },
+        inv.inmem_url.as_deref().unwrap_or("-")
+    );
+    println!(
+        "  owner mobile: {} (relay={}, paired_devices={})",
+        if link.linked {
+            "LINKED"
+        } else {
+            "NOT LINKED — run `watchman login` then `watchman pair`"
+        },
+        if link.connected { "connected" } else { "idle" },
+        link.paired_devices
+    );
+    println!("Connectors:");
+    for c in inv.connectors.values() {
+        println!(
+            "  - {:<10} {} {}",
+            c.name,
+            if c.available { "[OK]" } else { "[--]" },
+            c.path.as_deref().unwrap_or("not installed")
+        );
+    }
+    println!("Harnesses:");
+    for h in inv.harnesses.values() {
+        println!(
+            "  - {:<10} {} {}",
+            h.name,
+            if h.available { "[OK]" } else { "[--]" },
+            h.path.as_deref().unwrap_or("not installed")
+        );
+    }
+    ExitCode::SUCCESS
+}
+
+fn exec_connector(name: &str, prefix_args: &[&str], args: &[String]) -> ExitCode {
+    let Some(bin) = resolve_binary(name) else {
+        eprintln!("[watchman] error: connector '{name}' not found in Watchman bin dir, ~/.local/bin, or PATH");
+        return ExitCode::from(1);
+    };
+    let status = Command::new(&bin)
+        .args(prefix_args)
+        .args(args)
+        .status();
+    match status {
+        Ok(s) => ExitCode::from(s.code().unwrap_or(1) as u8),
+        Err(e) => {
+            eprintln!("[watchman] error: failed to run {} ({}): {e}", name, bin.display());
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn cmd_config(args: &[String]) -> ExitCode {
+    if let Some(first) = args.first().map(String::as_str) {
+        if matches!(first, "inmem" | "incode" | "insi" | "inagent") {
+            return exec_connector(first, &["config"], &args[1..]);
+        }
+    }
+    exec_connector("inmem", &["config"], args)
+}
+
+fn cmd_run(args: &[String]) -> ExitCode {
+    let mut prompt: Option<String> = None;
+    let mut prompt_file: Option<PathBuf> = None;
+    let mut workdir = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let mut log_dir: Option<PathBuf> = None;
+    let mut harness = "agy".to_string();
+    let mut model = "google/gemini-4-hydrogen".to_string();
+    let mut auditor_model: Option<String> = None;
+    let mut fallback_model: Option<String> = None;
+    let mut effort: Option<String> = None;
+    let mut idle_timeout_secs: u64 = 300;
+    let mut retries: u32 = 1;
+    let mut print_timeout_secs: u64 = 3600;
+    let mut enable_auditor = true;
+    let mut ephemeral_inmem = false;
+    let mut disable_owner_popups = true;
+    let mut skip_pair_check = false;
+    let mut output_json = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        let flag = args[i].as_str();
+        let next = |idx: &mut usize, name: &str| -> Result<String, String> {
+            *idx += 1;
+            args.get(*idx)
+                .cloned()
+                .ok_or_else(|| format!("missing value for {name}"))
+        };
+        let parsed: Result<(), String> = match flag {
+            "--prompt" | "-p" => next(&mut i, flag).map(|v| prompt = Some(v)),
+            "--prompt-file" => next(&mut i, flag).map(|v| prompt_file = Some(PathBuf::from(v))),
+            "--workdir" | "-w" => next(&mut i, flag).map(|v| workdir = PathBuf::from(v)),
+            "--log-dir" => next(&mut i, flag).map(|v| log_dir = Some(PathBuf::from(v))),
+            "--harness" => next(&mut i, flag).map(|v| harness = v),
+            "--model" | "-m" => next(&mut i, flag).map(|v| model = v),
+            "--auditor-model" => next(&mut i, flag).map(|v| auditor_model = Some(v)),
+            "--fallback-model" => next(&mut i, flag).map(|v| fallback_model = Some(v)),
+            "--effort" => next(&mut i, flag).map(|v| effort = Some(v)),
+            "--idle-timeout" => next(&mut i, flag).and_then(|v| {
+                v.parse::<u64>()
+                    .map(|n| idle_timeout_secs = n)
+                    .map_err(|_| format!("invalid --idle-timeout: {v}"))
+            }),
+            "--retries" => next(&mut i, flag).and_then(|v| {
+                v.parse::<u32>()
+                    .map(|n| retries = n)
+                    .map_err(|_| format!("invalid --retries: {v}"))
+            }),
+            "--print-timeout" => next(&mut i, flag).and_then(|v| {
+                v.parse::<u64>()
+                    .map(|n| print_timeout_secs = n)
+                    .map_err(|_| format!("invalid --print-timeout: {v}"))
+            }),
+            "--no-auditor" => {
+                enable_auditor = false;
+                Ok(())
+            }
+            "--ephemeral-inmem" => {
+                ephemeral_inmem = true;
+                Ok(())
+            }
+            "--keep-owner-popups" => {
+                disable_owner_popups = false;
+                Ok(())
+            }
+            "--no-pair-check" => {
+                skip_pair_check = true;
+                Ok(())
+            }
+            "--json" => {
+                output_json = true;
+                Ok(())
+            }
+            "--help" | "-h" => {
+                print_help();
+                return ExitCode::SUCCESS;
+            }
+            other => Err(format!("unknown option: {other}")),
+        };
+        if let Err(err) = parsed {
+            eprintln!("[watchman] error: {err}");
+            return ExitCode::from(2);
+        }
+        i += 1;
+    }
+
+    let prompt_text = match (prompt, prompt_file) {
+        (Some(p), _) => p,
+        (None, Some(path)) => match fs::read_to_string(&path) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("[watchman] error: read prompt file {}: {e}", path.display());
+                return ExitCode::from(2);
+            }
+        },
+        (None, None) => {
+            eprintln!("[watchman] error: --prompt or --prompt-file is required");
+            return ExitCode::from(2);
+        }
+    };
+
+    let resolved_log_dir = log_dir.unwrap_or_else(|| {
+        let container_logs = PathBuf::from("/logs/agent");
+        if container_logs.parent().is_some_and(|p| p.is_dir()) {
+            container_logs
+        } else {
+            workdir.join(".watchman-logs")
+        }
+    });
+
+    let opts = RunOptions {
+        prompt: prompt_text,
+        workdir,
+        log_dir: resolved_log_dir,
+        harness,
+        model,
+        auditor_model,
+        fallback_model,
+        effort,
+        idle_timeout_secs,
+        retries,
+        print_timeout_secs,
+        enable_auditor,
+        ephemeral_inmem,
+        disable_owner_popups,
+        skip_pair_check,
+    };
+
+    match run_task(&opts) {
+        Ok(report) => {
+            if output_json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string())
+                );
+            } else {
+                println!(
+                    "[watchman] finished in {}ms (phases={}, exit={})",
+                    report.elapsed_ms,
+                    report.phases.len(),
+                    report.exit_code
+                );
+            }
+            ExitCode::from(if report.exit_code == 0 {
+                0
+            } else {
+                (report.exit_code & 0xff) as u8
+            })
+        }
+        Err(err) => {
+            eprintln!("[watchman] fatal: {err}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = env::args().skip(1).collect();
+    if args.is_empty() {
+        print_help();
+        return ExitCode::SUCCESS;
+    }
+    match args[0].as_str() {
+        "login" | "auth" => cmd_login(&args[1..]),
+        "pair" | "qr" => cmd_pair(&args[1..]),
+        "devices" => cmd_devices(&args[1..]),
+        "status" | "connectors" => cmd_status(&args[1..]),
+        "install-connectors" => {
+            let from_dir = args[1..]
+                .windows(2)
+                .find(|w| w[0] == "--from-dir")
+                .map(|w| PathBuf::from(&w[1]));
+            let base_url = args[1..]
+                .windows(2)
+                .find(|w| w[0] == "--base-url")
+                .map(|w| w[1].clone());
+            let rep = ensure_all_connectors(from_dir.as_deref(), base_url.as_deref());
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&rep).unwrap_or_else(|_| "{}".to_string())
+            );
+            let all_ok = rep.values().all(|v| !v.starts_with("missing"));
+            if all_ok {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            }
+        }
+        "setup" => exec_connector("inmem", &["setup"], &args[1..]),
+        "orch" => cmd_orch(&args[1..]),
+        "guard" => exec_connector("inmem", &["guard"], &args[1..]),
+        "handoff" => exec_connector("inmem", &["handoff"], &args[1..]),
+        "recall" => exec_connector("inmem", &["recall"], &args[1..]),
+        "doctor" => exec_connector("inmem", &["doctor"], &args[1..]),
+        "run" => cmd_run(&args[1..]),
+        "serve" => exec_connector("inmem", &["serve"], &args[1..]),
+        "memory" | "inmem" => exec_connector("inmem", &[], &args[1..]),
+        "code" | "incode" => exec_connector("incode", &[], &args[1..]),
+        "veda" | "inveda" => exec_connector("inveda", &[], &args[1..]),
+        "inspect" | "check" | "insi" => {
+            if args[0] == "check" {
+                exec_connector("insi", &["check"], &args[1..])
+            } else {
+                exec_connector("insi", &[], &args[1..])
+            }
+        }
+        "agent" | "inagent" => exec_connector("inagent", &[], &args[1..]),
+        "browse" | "inbrowse" => exec_connector("inbrowse", &[], &args[1..]),
+        "config" => cmd_config(&args[1..]),
+        "--version" | "-V" | "version" => {
+            println!("watchman {}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
+        }
+        "--help" | "-h" | "help" => {
+            print_help();
+            ExitCode::SUCCESS
+        }
+        other => {
+            eprintln!("[watchman] unknown subcommand: {other}");
+            print_help();
+            ExitCode::from(2)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::connectors::parse_insi_json;
+    use super::heartbeat::{run_with_heartbeat, HeartbeatSpec};
+    use super::prompts::{extract_audit_verdict, extract_text_from_stream};
+    use super::runner::strip_provider_prefix;
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+
+    #[test]
+    fn parses_insi_json_findings() {
+        let raw = r#"{"passed":false,"findings":[{"code":"SOURCEMAP_LOCAL_PATH_LEAK","file":"dist/app.js.map","message":"leaked /app/src"}]}"#;
+        let (passed, findings) = parse_insi_json(raw, 1);
+        assert!(!passed);
+        assert_eq!(findings.len(), 1);
+        assert!(findings[0].contains("SOURCEMAP_LOCAL_PATH_LEAK"));
+        assert!(findings[0].contains("dist/app.js.map"));
+    }
+
+    #[test]
+    fn extracts_last_auditor_verdict_from_stream_json() {
+        let stream = concat!(
+            "{\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"Checking files...\"}]}}\n",
+            "{\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"Found leak.\\n{\\\"verdict\\\":\\\"FAIL\\\",\\\"issues\\\":[\\\"sourcemap leaks /app\\\"]}\"}]}}\n"
+        );
+        let text = extract_text_from_stream(stream);
+        let verdict = extract_audit_verdict(&text);
+        assert!(verdict.parsed_cleanly);
+        assert_eq!(verdict.verdict, "FAIL");
+        assert_eq!(verdict.issues, vec!["sourcemap leaks /app"]);
+
+        // Also verify Antigravity (`agy >= 1.5`) `result.response` stream-json format
+        let agy_stream = "{\"event\":\"result\",\"result\":{\"response\":\"Verified all checks.\\n{\\\"verdict\\\":\\\"FAIL\\\",\\\"issues\\\":[\\\"missing manifest field\\\"]}\"}}\n";
+        let agy_verdict = extract_audit_verdict(&extract_text_from_stream(agy_stream));
+        assert!(agy_verdict.parsed_cleanly);
+        assert_eq!(agy_verdict.verdict, "FAIL");
+        assert_eq!(agy_verdict.issues, vec!["missing manifest field"]);
+    }
+
+    #[test]
+    fn prompts_stay_strictly_general_purpose() {
+        let combined = format!(
+            "{}\n{}\n{}",
+            super::prompts::build_worker_prompt("Task X", &["inmem".into(), "insi".into()], None),
+            super::prompts::build_auditor_prompt("Task X", ""),
+            super::prompts::build_remediation_prompt("Task X", &["test failed".into()]),
+        )
+        .to_lowercase();
+        for forbidden in ["sourcemap", "sourcemappingurl", "vigenere", "pretrain-shard"] {
+            assert!(!combined.contains(forbidden), "unexpected benchmark hint: {forbidden}");
+        }
+    }
+
+    #[test]
+    fn strips_provider_prefix_cleanly() {
+        assert_eq!(
+            strip_provider_prefix("google/gemini-4-hydrogen"),
+            "gemini-4-hydrogen"
+        );
+        assert_eq!(strip_provider_prefix("gemini-4-carbon"), "gemini-4-carbon");
+    }
+
+    #[test]
+    fn heartbeat_runs_and_records_telemetry() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        #[cfg(windows)]
+        let (prog, arg_list) = (
+            PathBuf::from("cmd"),
+            vec!["/C".to_string(), "echo hello-watchman".to_string()],
+        );
+        #[cfg(not(windows))]
+        let (prog, arg_list) = (
+            PathBuf::from("sh"),
+            vec!["-c".to_string(), "echo hello-watchman".to_string()],
+        );
+
+        let spec = HeartbeatSpec {
+            program: prog,
+            workdir: tmp.path().to_path_buf(),
+            env: BTreeMap::new(),
+            primary_model: "gemini-4-hydrogen".to_string(),
+            fallback_model: Some("gemini-4-carbon".to_string()),
+            idle_timeout_secs: 10,
+            max_retries: 1,
+            stream_log: tmp.path().join("out.jsonl"),
+            stderr_log: tmp.path().join("err.log"),
+            heartbeat_log: tmp.path().join("hb.json"),
+        };
+
+        let report = run_with_heartbeat(&spec, |_| arg_list.clone()).expect("heartbeat run");
+        assert_eq!(report.exit_code, 0);
+        assert_eq!(report.attempts, 1);
+        assert_eq!(report.stalls, 0);
+        assert!(!report.fallback_triggered);
+        assert!(report.bytes_stdout > 0);
+        assert!(tmp.path().join("hb.json").is_file());
+    }
+
+    #[test]
+    fn heartbeat_recovers_from_stall_and_escalates_to_fallback_model() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        #[cfg(windows)]
+        let prog = PathBuf::from("cmd");
+        #[cfg(not(windows))]
+        let prog = PathBuf::from("sh");
+
+        let spec = HeartbeatSpec {
+            program: prog,
+            workdir: tmp.path().to_path_buf(),
+            env: BTreeMap::new(),
+            primary_model: "primary-model".to_string(),
+            fallback_model: Some("fallback-model".to_string()),
+            idle_timeout_secs: 1,
+            max_retries: 1,
+            stream_log: tmp.path().join("stall_out.jsonl"),
+            stderr_log: tmp.path().join("stall_err.log"),
+            heartbeat_log: tmp.path().join("stall_hb.json"),
+        };
+
+        let report = run_with_heartbeat(&spec, |model| {
+            #[cfg(windows)]
+            {
+                if model == "primary-model" {
+                    vec!["/C".into(), "ping -n 6 127.0.0.1 >nul".into()]
+                } else {
+                    vec!["/C".into(), "echo recovered-on-fallback".into()]
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                if model == "primary-model" {
+                    vec!["-c".into(), "sleep 5".into()]
+                } else {
+                    vec!["-c".into(), "echo recovered-on-fallback".into()]
+                }
+            }
+        })
+        .expect("heartbeat fallback");
+
+        assert_eq!(report.exit_code, 0);
+        assert_eq!(report.attempts, 2);
+        assert_eq!(report.stalls, 1);
+        assert!(report.fallback_triggered);
+        assert_eq!(report.model_used, "fallback-model");
+        assert!(!report.timed_out);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn heartbeat_keeps_quiet_cpu_busy_child_alive() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let spec = HeartbeatSpec {
+            program: PathBuf::from("sh"),
+            workdir: tmp.path().to_path_buf(),
+            env: BTreeMap::new(),
+            primary_model: "primary-model".to_string(),
+            fallback_model: Some("fallback-model".to_string()),
+            idle_timeout_secs: 2,
+            max_retries: 0,
+            stream_log: tmp.path().join("cpu_out.jsonl"),
+            stderr_log: tmp.path().join("cpu_err.log"),
+            heartbeat_log: tmp.path().join("cpu_hb.json"),
+        };
+
+        // Quiet 3.2-second pure-CPU child (zero stdout until exit) must NOT be killed at idle_timeout_secs=2.
+        let report = run_with_heartbeat(&spec, |_| {
+            vec![
+                "-c".into(),
+                "end=$(($(date +%s) + 3)); i=0; while [ $(date +%s) -lt $end ]; do i=$((i + 1)); done; echo cpu-done-$i".into(),
+            ]
+        })
+        .expect("cpu-active heartbeat");
+
+        assert_eq!(report.exit_code, 0);
+        assert_eq!(report.attempts, 1);
+        assert_eq!(report.stalls, 0);
+        assert!(!report.timed_out);
+        assert!(report.bytes_stdout > 0);
+    }
+}

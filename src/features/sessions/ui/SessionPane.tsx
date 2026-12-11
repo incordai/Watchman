@@ -64,6 +64,7 @@ import { BtwSheet, useBtwConversation } from "./BtwSheet";
 import { AgentTranscript } from "./AgentTranscript";
 import { OlderBlocks } from "./OlderBlocks";
 import { CacheNotice, useMinuteClock } from "./CacheNotice";
+import { InlineSessionCards } from "./InlineSessionCards";
 import { LeadRunNotice } from "../../orchestration/ui/LeadRunNotice";
 import { LiveWorkersTerminalPanel } from "../../orchestration/ui/LiveWorkersTerminalPanel";
 import { cacheDot } from "../model/cacheGuard";
@@ -565,6 +566,7 @@ export const SessionPane = memo(function SessionPane({
     {!session.orchestrationLeadId ? <LeadRunNotice leadId={session.id} checkoutCwd={workCwd} /> : null}
     <CacheNotice session={session} onCompact={() => onCompactContext(session.id, { away: true })} />
     {!session.inboxAsk && !session.orchestrationLeadId ? <RoadmapProgress cwd={workCwd} busy={session.busy === true} /> : null}
+    <InlineSessionCards session={session} visible={visible} />
     <Composer
       key={session.id}
       disabled={workspaceSwitchingSessionId === session.id}

@@ -14,6 +14,8 @@ import {
   setAllGuardChecks,
   setAutopilot,
   setGuardCheck,
+  setGuardEscalationLimits,
+  setOwnerApprovalOff,
   type ApprovedEditEntry,
   type GuardCheck,
   type GuardState,
@@ -216,6 +218,26 @@ export function GuardsPage({ header, cwd = "" }: { header?: ReactNode; cwd?: str
           onView={setViewKey}
           onToggle={toggle}
           onAutopilot={(on) => void run(() => setAutopilot(on), `Autopilot ${on ? "on" : "off"}.`)}
+          onOwnerApproval={(on) =>
+            void run(
+              () => setOwnerApprovalOff(!on),
+              on
+                ? "Owner approval popups on — confirmable actions escalate to Owner Console."
+                : "Owner approval popups off — hard guards stay enforced; unattended runs won't pause for popups.",
+            )
+          }
+          onRepeatBlockLimit={(n) =>
+            void run(
+              () => setGuardEscalationLimits({ repeatBlockLimit: n }),
+              `Repeat guard-block escalation limit set to ${n}.`,
+            )
+          }
+          onMaxReviseRounds={(n) =>
+            void run(
+              () => setGuardEscalationLimits({ maxReviseRounds: n }),
+              `Proxy revise-round cap set to ${n} before escalating to Owner.`,
+            )
+          }
         />
       )}
     </ListPageFrame>
@@ -336,6 +358,9 @@ function GuardsListBody(props: {
   onView: (key: string) => void;
   onToggle: (check: GuardCheck, always: boolean) => void;
   onAutopilot: (on: boolean) => void;
+  onOwnerApproval: (on: boolean) => void;
+  onRepeatBlockLimit: (n: number) => void;
+  onMaxReviseRounds: (n: number) => void;
 }) {
   const {
     state,
@@ -356,6 +381,9 @@ function GuardsListBody(props: {
     onView,
     onToggle,
     onAutopilot,
+    onOwnerApproval,
+    onRepeatBlockLimit,
+    onMaxReviseRounds,
   } = props;
   return (
     <>
@@ -370,6 +398,95 @@ function GuardsListBody(props: {
             {state.autopilot
               ? "Routine, checked-safe calls run without asking you. Risky decisions still go to your phone; hard blocks still block."
               : "You confirm routine calls in the terminal yourself. Turn on so only the important decisions reach you."}
+          </p>
+        </div>
+        <div className={LIST_ROW}>
+          <div className="flex items-center gap-2">
+            <span className="mr-auto min-w-0 truncate text-[12px] text-content">Owner approval popups</span>
+            {state.ownerApprovalOff ? <Badge tone="warn">Off (hard guards only)</Badge> : <Badge tone="ok">On</Badge>}
+            <Switch
+              label="Owner approval popups"
+              on={!state.ownerApprovalOff}
+              disabled={busy}
+              onChange={onOwnerApproval}
+            />
+          </div>
+          <p className="mt-0.5 text-[12px] text-content/55">
+            {state.ownerApprovalOff
+              ? "Interactive accept/reject popup cards are off for unattended runs and tests. Hard blocks (secrets, credentials, destructive commands) still enforce."
+              : "Confirmable operations escalate to your Owner Console popup for approval. Turn off for unattended runs while keeping hard guards enforced."}
+          </p>
+        </div>
+        <div className={LIST_ROW}>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="mr-auto min-w-0 truncate text-[12px] text-content">
+              Repeat guard-block escalation limit
+            </span>
+            <div className="flex items-center gap-1">
+              {[2, 4].map((preset) => (
+                <button
+                  key={`repeat-${preset}`}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onRepeatBlockLimit(preset)}
+                  className={`${TOOLBAR_BUTTON} ${state.repeatBlockLimit === preset ? "border-accent text-accent" : ""}`}
+                >
+                  {preset}
+                </button>
+              ))}
+              <input
+                aria-label="Repeat guard-block escalation limit"
+                type="number"
+                min={1}
+                max={10}
+                disabled={busy}
+                value={state.repeatBlockLimit}
+                onChange={(e) => {
+                  const n = Number(e.target.value);
+                  if (Number.isFinite(n) && n >= 1 && n <= 10) onRepeatBlockLimit(Math.round(n));
+                }}
+                className="w-14 rounded border border-border bg-surface px-2 py-0.5 text-center font-mono text-[12px] text-content"
+              />
+            </div>
+          </div>
+          <p className="mt-0.5 text-[12px] text-content/55">
+            After this many identical guard blocks on the same task (default 2, range 1–10), Proxy steps in with a final ruling or escalates to Owner.
+          </p>
+        </div>
+        <div className={LIST_ROW}>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="mr-auto min-w-0 truncate text-[12px] text-content">
+              Proxy revise rounds before Owner escalation
+            </span>
+            <div className="flex items-center gap-1">
+              {[2, 4].map((preset) => (
+                <button
+                  key={`revise-${preset}`}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onMaxReviseRounds(preset)}
+                  className={`${TOOLBAR_BUTTON} ${state.maxReviseRounds === preset ? "border-accent text-accent" : ""}`}
+                >
+                  {preset}
+                </button>
+              ))}
+              <input
+                aria-label="Proxy revise rounds before Owner escalation"
+                type="number"
+                min={1}
+                max={10}
+                disabled={busy}
+                value={state.maxReviseRounds}
+                onChange={(e) => {
+                  const n = Number(e.target.value);
+                  if (Number.isFinite(n) && n >= 1 && n <= 10) onMaxReviseRounds(Math.round(n));
+                }}
+                className="w-14 rounded border border-border bg-surface px-2 py-0.5 text-center font-mono text-[12px] text-content"
+              />
+            </div>
+          </div>
+          <p className="mt-0.5 text-[12px] text-content/55">
+            Maximum Proxy revision rounds on a guarded card (default 2, range 1–10) before escalating straight to the Owner Console.
           </p>
         </div>
       </div>
@@ -507,7 +624,7 @@ function GuardsListBody(props: {
         {state.dir ? (
           <>
             {" "}Flags live in <span className="select-text font-mono">{state.dir}</span>; the CLI is{" "}
-            <span className="font-mono">inmem guard allow|block|once|status</span>.
+            <span className="font-mono">inmem guard allow|block|once|autopilot|owner-approval|status</span>.
           </>
         ) : null}
       </p>

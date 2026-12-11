@@ -3,8 +3,10 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { X } from "../../../shared/ui/icons";
+import { isPhoneMode } from "../../../app/mobile/phoneLayout";
 import { unlessServing } from "../../../platform/tauri/serving";
 import { noticeGroup, useNoticeLayer } from "../../../app/shell/noticeLayer";
 import { ENGINE_API } from "../../../config/engineApi";
@@ -24,7 +26,14 @@ import { announceIncord } from "../model/notifications";
 import type { Session } from "../../sessions/model/session";
 import { useDecisionFooterSlot } from "../model/decisionFooterSlot";
 import { dismissEngineNotice, engineNotice, engineNoticeCleared, engineNoticeDismissed } from "../model/engineNotices";
-import { retireNotice } from "../model/noticePlace";
+import {
+  inlineClaimsVersion,
+  isSessionClaimedInline,
+  isTokenClaimedInline,
+  publishInlineDecisionCards,
+  subscribeInlineClaims,
+} from "../model/inlineCardClaims";
+import { noticePlacesVersion, retireNotice, subscribeNoticePlaces, windowState } from "../model/noticePlace";
 import { NoticeDetails } from "../../../shared/ui/NoticeDetails";
 import { publishBarCards, setBarCardHandlers } from "../../minibar/model/barCards";
 import { DecisionCard, MinimizeButton, TimeoutBar } from "./DecisionCard";
@@ -83,6 +92,8 @@ export function IncordCardToasts({
   onOpenSession?: (sessionId: string) => void;
 }) {
   useProjectNotificationPreferences();
+  useSyncExternalStore(subscribeInlineClaims, inlineClaimsVersion, inlineClaimsVersion);
+  useSyncExternalStore(subscribeNoticePlaces, noticePlacesVersion, noticePlacesVersion);
   const [cards, setCards] = useState<OwnerCard[]>([]);
   const [proxy, setProxy] = useState<Pick<ProxyConfig, "briefs">>({ briefs: [] });
   const [replies, setReplies] = useState<ProxyReply[]>([]);
@@ -215,10 +226,44 @@ export function IncordCardToasts({
         Number(cardMove(a, watching(a), levelOf(a)) === "proxy") - Number(cardMove(b, watching(b), levelOf(b)) === "proxy") ||
         a.createdAt - b.createdAt,
     );
+  // Publish live pending cards to open desktop sessions so they can render theirs inline
+  // above the composer; while claimed inline (or in ProxyChat), NoticeStack suppresses the duplicate.
+  useEffect(() => {
+    publishInlineDecisionCards(
+      visible.map((card) => ({
+        card,
+        proxyWatching: watching(card),
+        onDone: () => {
+          hide(card.token);
+          loadCards();
+        },
+        onExpired: () => {
+          hide(card.token);
+          if (!autoOpenedOnExpiry.has(card.token)) {
+            autoOpenedOnExpiry.add(card.token);
+            originOf(card)?.onOpen();
+          }
+        },
+      })),
+    );
+  });
+  useEffect(() => () => publishInlineDecisionCards([]), []);
+
+  // Desktop inline deduplication: when the originating terminal/session or ProxyChat is open
+  // and Watchman is not minimized to the floating bar, that view owns the card — never show a
+  // second floating popup on desktop. Mobile and minimized bar always receive the card.
+  const suppressInline = !isPhoneMode() && !windowState().onBar;
+  const floatingVisible = suppressInline
+    ? visible.filter((card) => {
+        if (isTokenClaimedInline(card.token)) return false;
+        const from = cardOrigin(card, sessions);
+        return !(from && isSessionClaimedInline(from.sessionId));
+      })
+    : visible;
   // A minimized card leaves the shared stack for its own chip in the footer.
-  const onScreen = visible.filter((card) => !tucked.has(card.token));
+  const onScreen = floatingVisible.filter((card) => !tucked.has(card.token));
   const spokenCard = onScreen[0];
-  const tuckedCards = visible.filter((card) => tucked.has(card.token));
+  const tuckedCards = floatingVisible.filter((card) => tucked.has(card.token));
   const shownReplies = replies.filter((reply) => !tucked.has(reply.id));
   const tuckedReplies = replies.filter((reply) => tucked.has(reply.id));
 
@@ -300,7 +345,7 @@ export function IncordCardToasts({
 
   // All pending decisions participate in the shared stack, alongside other notices.
   const layer = useNoticeLayer();
-  if ((visible.length === 0 && replies.length === 0) || !layer) return null;
+  if ((floatingVisible.length === 0 && replies.length === 0) || !layer) return null;
 
   // One chip per minimized card or reply; a click brings that one back.
   const chips = [
@@ -359,15 +404,16 @@ export function IncordCardToasts({
                           <span className="ml-1.5 text-[11px] font-normal tabular-nums text-content/40">×{reply.count}</span>
                         ) : null}
                       </span>
-                      <span className="mt-1 block whitespace-pre-wrap text-[12px] leading-relaxed text-content/70">
-                        {reply.body}
-                      </span>
-                      <NoticeDetails text={reply.details} />
+                      <NoticeDetails
+                        text={[reply.body, reply.details].filter((part) => part.trim()).join("\n\n")}
+                        label="Show details"
+                        hideLabel="Hide details"
+                      />
                     </span>
                     <MinimizeButton onMinimize={() => tuck(reply.id)} />
                     <button
                       type="button"
-                      className="shrink-0 rounded-md bg-content/10 px-2 py-0.5 text-[11px] text-content/70 hover:bg-content/20"
+                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-content/10 px-2 py-0.5 text-[11px] text-content/70 hover:bg-content/20"
                       onClick={() => {
                         // Closed for this app session: the engine raising it again does not bring it back.
                         dismissEngineNotice(reply.id);
@@ -375,7 +421,8 @@ export function IncordCardToasts({
                         setReplies((current) => current.filter((r) => r.id !== reply.id));
                       }}
                     >
-                      Dismiss
+                      <X className="size-3 shrink-0" strokeWidth={2} />
+                      <span>Dismiss</span>
                     </button>
                   </div>
                 </article>

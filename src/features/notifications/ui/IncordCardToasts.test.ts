@@ -39,6 +39,14 @@ import { engineJson } from "../../memory/model/memoryEngine";
 import { setDecisionFooterSlot } from "../model/decisionFooterSlot";
 import { NoticeStack } from "../../../app/shell/NoticeStack";
 import type { Session } from "../../sessions/model/session";
+import {
+  claimInlineSession,
+  claimInlineTokens,
+  releaseInlineSession,
+  releaseInlineTokens,
+  resetInlineClaimsForTests,
+} from "../model/inlineCardClaims";
+import { setWindowOnBar } from "../model/noticePlace";
 import { IncordCardToasts } from "./IncordCardToasts";
 
 let container: HTMLDivElement;
@@ -60,6 +68,8 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root.unmount());
+  resetInlineClaimsForTests();
+  setWindowOnBar(false);
   container.remove();
   document.body.innerHTML = "";
   vi.unstubAllGlobals();
@@ -275,5 +285,34 @@ describe("decision cards over the app", () => {
     await minimizeFront();
     expect(document.body.querySelector("h3")).toBeNull();
     expect(document.body.querySelector<HTMLButtonElement>('button[title="Owner card"]')).not.toBeNull();
+  });
+
+  it("suppresses floating desktop popups for cards claimed inline by an open terminal or ProxyChat, and restores them when minimized to the bar", async () => {
+    engine.pending = [
+      { ...card("t-inline-session", "D:/Projects/small-poll", "Terminal guard card"), session_id: "cli-open-1" },
+      card("t-inline-proxy", "D:/Projects/small-poll", "Proxy chat card"),
+    ];
+    const sessions = [
+      { id: "s-open", providerSessionId: "cli-open-1", title: "Open terminal", harness: "claude", cwd: "D:/Projects/small-poll", blocks: [] },
+    ] as unknown as Session[];
+    claimInlineSession("pane-1", "s-open");
+    claimInlineTokens("proxy-chat-1", ["t-inline-proxy"]);
+    await act(async () =>
+      root.render(createElement(Fragment, null, createElement(NoticeStack), createElement(IncordCardToasts, { sessions }))),
+    );
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(document.body.querySelector("article")).toBeNull();
+
+    // When minimized to the bar, floating delivery resumes so the user still gets the notification.
+    act(() => setWindowOnBar(true));
+    expect(document.body.textContent).toContain("Terminal guard card");
+
+    // Back on desktop: releasing claims restores the floating popups.
+    act(() => {
+      setWindowOnBar(false);
+      releaseInlineSession("pane-1");
+      releaseInlineTokens("proxy-chat-1");
+    });
+    expect(document.body.querySelector("article:not([hidden])")).not.toBeNull();
   });
 });

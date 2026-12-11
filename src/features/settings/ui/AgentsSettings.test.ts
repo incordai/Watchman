@@ -28,6 +28,21 @@ vi.mock("../model/roadmapContinuation", async (importOriginal) => ({
   fetchRoadmapContinuation: continuation.fetch,
   saveRoadmapContinuationOnEngine: continuation.save,
 }));
+const heartbeatTimeout = vi.hoisted(() => ({
+  fetch: vi.fn(async () => ({ idleTimeoutSecs: 300, extendSecs: 300, retries: 1, fallbackModel: "" })),
+  save: vi.fn(async (patch: Record<string, unknown>) => ({
+    idleTimeoutSecs: 300,
+    extendSecs: 300,
+    retries: 1,
+    fallbackModel: "",
+    ...patch,
+  })),
+}));
+vi.mock("../model/heartbeatTimeout", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../model/heartbeatTimeout")>()),
+  fetchHeartbeatTimeout: heartbeatTimeout.fetch,
+  saveHeartbeatTimeout: heartbeatTimeout.save,
+}));
 
 const core = vi.hoisted(() => ({
   invoke: vi.fn(async (command: string, args?: { sessionIds?: string[] | null }) => {
@@ -65,6 +80,8 @@ beforeEach(async () => {
   limit.save.mockClear();
   continuation.fetch.mockClear();
   continuation.save.mockClear();
+  heartbeatTimeout.fetch.mockClear();
+  heartbeatTimeout.save.mockClear();
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -142,6 +159,16 @@ describe("the Agents page", () => {
     expect(row("agent-heartbeat").textContent).toContain("10 minutes");
     await pick("agent-heartbeat", "30 minutes");
     expect(loadHeartbeatMinutes()).toBe(30);
+  });
+
+  // Fails if the activity stall timeout settings are not read from and saved to the engine.
+  it("reads and saves activity heartbeat timeout settings on the engine", async () => {
+    expect(heartbeatTimeout.fetch).toHaveBeenCalledTimes(1);
+    expect(row("heartbeat-idle-timeout").textContent).toContain("5 minutes");
+    await pick("heartbeat-idle-timeout", "10 minutes");
+    expect(heartbeatTimeout.save).toHaveBeenCalledWith({ idleTimeoutSecs: 600 });
+    await pick("heartbeat-stall-retries", "2 (3 attempts)");
+    expect(heartbeatTimeout.save).toHaveBeenCalledWith({ retries: 2 });
   });
 
   // Fails if the limit is not the engine's, or a pick is not saved there.

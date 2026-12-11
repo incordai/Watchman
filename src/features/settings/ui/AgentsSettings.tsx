@@ -40,6 +40,16 @@ import {
   SUBAGENT_LIMIT_WHY,
   type SubagentLimit,
 } from "../model/subagentLimit";
+import {
+  fetchHeartbeatTimeout,
+  HEARTBEAT_EXTEND_CHOICES,
+  HEARTBEAT_IDLE_CHOICES,
+  HEARTBEAT_RETRY_CHOICES,
+  retriesLabel,
+  saveHeartbeatTimeout,
+  secondsLabel,
+  type HeartbeatTimeoutConfig,
+} from "../model/heartbeatTimeout";
 import { Group, Row, Segmented, Select, SettingsTabs, Toggle } from "./settingsControls";
 import { AgentTokenLimitsSettings } from "./AgentTokenLimitsSettings";
 import { OrchestratorRoles } from "./OrchestratorRolesSettings";
@@ -192,27 +202,169 @@ function EveryAgentCoverage() {
   );
 }
 
+type HeartbeatTimeoutState =
+  | { kind: "loading" }
+  | { kind: "ready"; config: HeartbeatTimeoutConfig }
+  | { kind: "failed"; why: string };
+
 function HeartbeatSetting() {
   const minutes = useSyncExternalStore(subscribeAgentSettings, loadHeartbeatMinutes);
   const choices = HEARTBEAT_CHOICES.includes(minutes)
     ? HEARTBEAT_CHOICES
     : [...HEARTBEAT_CHOICES, minutes].sort((a, b) => a - b);
+  const [timeoutState, setTimeoutState] = useState<HeartbeatTimeoutState>({ kind: "loading" });
+  const [fallbackDraft, setFallbackDraft] = useState("");
+
+  useEffect(() => {
+    let live = true;
+    fetchHeartbeatTimeout().then(
+      (config) => {
+        if (!live) return;
+        setTimeoutState({ kind: "ready", config });
+        setFallbackDraft(config.fallbackModel);
+      },
+      () => {
+        if (live) {
+          setTimeoutState({
+            kind: "failed",
+            why: "The memory engine did not answer, so activity timeout settings cannot be read.",
+          });
+        }
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const updateTimeout = (patch: Partial<HeartbeatTimeoutConfig>) => {
+    if (timeoutState.kind !== "ready") return;
+    const optimistic: HeartbeatTimeoutConfig = { ...timeoutState.config, ...patch };
+    setTimeoutState({ kind: "ready", config: optimistic });
+    saveHeartbeatTimeout(patch).then(
+      (saved) => {
+        setTimeoutState({ kind: "ready", config: saved });
+        setFallbackDraft(saved.fallbackModel);
+      },
+      (error: unknown) =>
+        setTimeoutState({
+          kind: "failed",
+          why: error instanceof Error ? error.message : "The engine refused the change.",
+        }),
+    );
+  };
+
+  const idleChoices =
+    timeoutState.kind === "ready" && !HEARTBEAT_IDLE_CHOICES.includes(timeoutState.config.idleTimeoutSecs)
+      ? [...HEARTBEAT_IDLE_CHOICES, timeoutState.config.idleTimeoutSecs].sort((a, b) => a - b)
+      : HEARTBEAT_IDLE_CHOICES;
+  const extendChoices =
+    timeoutState.kind === "ready" && !HEARTBEAT_EXTEND_CHOICES.includes(timeoutState.config.extendSecs)
+      ? [...HEARTBEAT_EXTEND_CHOICES, timeoutState.config.extendSecs].sort((a, b) => a - b)
+      : HEARTBEAT_EXTEND_CHOICES;
+
   return (
     <Group
       title="Heartbeat"
-      description="Watchman checks on every agent at work in this window, so none sits idle with work left."
+      description="Watchman checks on every agent at work in this window and extends live runs automatically instead of killing active models on a fixed clock."
     >
       <Row
         id="agent-heartbeat"
-        label="Heartbeat"
+        label="Session check-in"
         description={`This often, an idle agent with a finished background job, an open roadmap or a card you just answered is told, once, exactly what to continue; one that has not moved over two checks raises a card saying what blocks it. ${backgroundJobCoverage()}`}
       >
         <Select
-          label="Heartbeat"
+          label="Session check-in"
           value={String(minutes)}
           options={choices.map((value) => ({ value: String(value), label: heartbeatLabel(value) }))}
           onChange={(value) => saveHeartbeatMinutes(Number(value))}
         />
+      </Row>
+      <Row
+        id="heartbeat-idle-timeout"
+        label="Activity stall timeout"
+        description="While an agent is actively streaming output or tool calls, Watchman keeps extending its run. It only stops and recovers after this much consecutive silence."
+      >
+        {timeoutState.kind === "ready" ? (
+          <Select
+            label="Activity stall timeout"
+            value={String(timeoutState.config.idleTimeoutSecs)}
+            options={idleChoices.map((value) => ({ value: String(value), label: secondsLabel(value) }))}
+            onChange={(value) => updateTimeout({ idleTimeoutSecs: Number(value) })}
+          />
+        ) : (
+          <span className="text-[12px] text-content/45">
+            {timeoutState.kind === "loading" ? "Reading…" : timeoutState.why}
+          </span>
+        )}
+      </Row>
+      <Row
+        id="heartbeat-extend-step"
+        label="Auto-extend step"
+        description="Extra budget added each time an active agent reaches its soft timer while still producing output."
+      >
+        {timeoutState.kind === "ready" ? (
+          <Select
+            label="Auto-extend step"
+            value={String(timeoutState.config.extendSecs)}
+            options={extendChoices.map((value) => ({ value: String(value), label: secondsLabel(value) }))}
+            onChange={(value) => updateTimeout({ extendSecs: Number(value) })}
+          />
+        ) : (
+          <span className="text-[12px] text-content/45">
+            {timeoutState.kind === "loading" ? "Reading…" : "Unavailable"}
+          </span>
+        )}
+      </Row>
+      <Row
+        id="heartbeat-stall-retries"
+        label="Stall retries"
+        description="How many times Watchman automatically restarts a stalled or failed run before giving up (inmem timeout --retries)."
+      >
+        {timeoutState.kind === "ready" ? (
+          <Select
+            label="Stall retries"
+            value={String(timeoutState.config.retries)}
+            options={HEARTBEAT_RETRY_CHOICES.map((value) => ({ value: String(value), label: retriesLabel(value) }))}
+            onChange={(value) => updateTimeout({ retries: Number(value) })}
+          />
+        ) : (
+          <span className="text-[12px] text-content/45">
+            {timeoutState.kind === "loading" ? "Reading…" : "Unavailable"}
+          </span>
+        )}
+      </Row>
+      <Row
+        id="heartbeat-fallback-model"
+        label="Fallback model on retry"
+        description="Optional model to re-allocate to if the first attempt stalls or fails (leave blank to retry the same model)."
+      >
+        {timeoutState.kind === "ready" ? (
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              aria-label="Fallback model on retry"
+              value={fallbackDraft}
+              onChange={(e) => setFallbackDraft(e.target.value)}
+              onBlur={() => {
+                if (fallbackDraft.trim() !== timeoutState.config.fallbackModel) {
+                  updateTimeout({ fallbackModel: fallbackDraft.trim() });
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.currentTarget.blur();
+                }
+              }}
+              placeholder="Same model (or e.g. gemini-4-carbon)"
+              className="h-7 w-56 rounded-md border border-content/10 bg-transparent px-2 text-[12px] text-content outline-none focus:border-content/25"
+            />
+          </div>
+        ) : (
+          <span className="text-[12px] text-content/45">
+            {timeoutState.kind === "loading" ? "Reading…" : "Unavailable"}
+          </span>
+        )}
       </Row>
     </Group>
   );

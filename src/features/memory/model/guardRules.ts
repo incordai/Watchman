@@ -20,12 +20,23 @@ export interface GuardState {
   checks: GuardCheck[];
   onceArmed: boolean;
   autopilot: boolean;
+  /** True = hard guards stay enforced; interactive owner accept/reject popups & waits are skipped. */
+  ownerApprovalOff: boolean;
+  /** Number of identical silent guard blocks (1..=10, default 2) before Proxy/Owner steps in. */
+  repeatBlockLimit: number;
+  /** Number of Proxy revision rounds (1..=10, default 2) before escalating straight to Owner. */
+  maxReviseRounds: number;
   /** Where the guard keeps its flag files, when the engine reports it. */
   dir: string | null;
 }
 
-export async function fetchGuardState(): Promise<GuardState> {
-  const body = record(await engineJson(ENGINE_API.guard.enforcement));
+function parseLimit(raw: unknown, fallback: number): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return fallback;
+  return Math.max(1, Math.min(10, Math.round(raw)));
+}
+
+export function parseGuardState(rawBody: unknown): GuardState {
+  const body = record(rawBody);
   const checks = list(body.rules).flatMap((raw) => {
     const r = record(raw);
     return typeof r.key === "string"
@@ -43,8 +54,15 @@ export async function fetchGuardState(): Promise<GuardState> {
     checks,
     onceArmed: body.once_armed === true,
     autopilot: body.autopilot === true,
+    ownerApprovalOff: body.owner_approval_off === true,
+    repeatBlockLimit: parseLimit(body.repeat_block_limit, 2),
+    maxReviseRounds: parseLimit(body.max_revise_rounds, 2),
     dir: typeof body.dir === "string" ? body.dir : null,
   };
+}
+
+export async function fetchGuardState(): Promise<GuardState> {
+  return parseGuardState(await engineJson(ENGINE_API.guard.enforcement));
 }
 
 const setEnforcement = (json: Record<string, unknown>) =>
@@ -55,6 +73,19 @@ export const setGuardCheck = (key: string, always: boolean) =>
 export const setAllGuardChecks = (always: boolean) => setEnforcement({ all: always });
 export const armGuardOnce = () => setEnforcement({ once: true });
 export const setAutopilot = (on: boolean) => setEnforcement({ autopilot: on });
+export const setOwnerApprovalOff = (off: boolean) => setEnforcement({ owner_approval_off: off });
+export const setGuardEscalationLimits = (limits: {
+  repeatBlockLimit?: number;
+  maxReviseRounds?: number;
+}) =>
+  setEnforcement({
+    ...(limits.repeatBlockLimit !== undefined
+      ? { repeat_block_limit: Math.max(1, Math.min(10, Math.round(limits.repeatBlockLimit))) }
+      : {}),
+    ...(limits.maxReviseRounds !== undefined
+      ? { max_revise_rounds: Math.max(1, Math.min(10, Math.round(limits.maxReviseRounds))) }
+      : {}),
+  });
 
 export interface ApprovedEditEntry {
   id: string;

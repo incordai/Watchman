@@ -3,8 +3,17 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { Check, X } from "../../../shared/ui/icons";
+import { isPhoneMode } from "../../../app/mobile/phoneLayout";
+import {
+  inlineClaimsVersion,
+  isSessionClaimedInline,
+  setInlineApprovalHandler,
+  subscribeInlineClaims,
+} from "../../notifications/model/inlineCardClaims";
+import { noticePlacesVersion, subscribeNoticePlaces, windowState } from "../../notifications/model/noticePlace";
 import { useDecisionFooterSlot } from "../../../app/shell/decisionFooterSlot";
 import { allowsProjectNotification } from "../../notifications/model/notificationPreferences";
 import { knownNotificationProject } from "../../notifications/model/notificationProjects";
@@ -73,14 +82,24 @@ export function ApprovalToasts({
   onQuestionInteraction,
 }: Props) {
   useProjectNotificationPreferences();
+  useSyncExternalStore(subscribeInlineClaims, inlineClaimsVersion, inlineClaimsVersion);
+  useSyncExternalStore(subscribeNoticePlaces, noticePlacesVersion, noticePlacesVersion);
+  useEffect(() => {
+    setInlineApprovalHandler(onApproval);
+    return () => setInlineApprovalHandler(null);
+  }, [onApproval]);
   const layer = useNoticeLayer();
   const footerSlot = useDecisionFooterSlot();
   const [tucked, setTucked] = useState<ReadonlySet<string>>(() => new Set());
-  if (notices.length === 0 || !layer) return null;
+  const suppressInline = !isPhoneMode() && !windowState().onBar;
+  const visibleNotices = suppressInline
+    ? notices.filter((notice) => !isSessionClaimedInline(notice.sessionId))
+    : notices;
+  if (visibleNotices.length === 0 || !layer) return null;
 
   const keyOf = (notice: Notice) => `${notice.sessionId}:${notice.kind}:${notice.requestId}`;
-  const tuckedNotices = notices.filter((notice) => tucked.has(keyOf(notice)));
-  const shownNotices = notices.filter((notice) => !tucked.has(keyOf(notice)));
+  const tuckedNotices = visibleNotices.filter((notice) => tucked.has(keyOf(notice)));
+  const shownNotices = visibleNotices.filter((notice) => !tucked.has(keyOf(notice)));
   const tuck = (key: string) => setTucked((prev) => new Set(prev).add(key));
   const untuck = (key: string) =>
     setTucked((prev) => {
@@ -232,7 +251,7 @@ function ApprovalToastButtons({
   onAskDeny: (confirm: () => void) => void;
 }) {
   return (
-    <div className="flex flex-wrap gap-1.5 border-t border-stroke px-3.5 py-2.5">
+    <div className="scrollbar-none flex flex-nowrap items-center gap-1 overflow-x-auto border-t border-stroke px-3 py-2">
       <button
         type="button"
         className={PRIMARY}
@@ -241,7 +260,8 @@ function ApprovalToastButtons({
           onApproval(sessionId, requestId, "allow");
         }}
       >
-        Allow
+        <Check className="size-3 shrink-0" strokeWidth={2} />
+        <span>Allow</span>
       </button>
       <button
         type="button"
@@ -253,7 +273,8 @@ function ApprovalToastButtons({
           })
         }
       >
-        Deny
+        <X className="size-3 shrink-0" strokeWidth={2} />
+        <span>Deny</span>
       </button>
     </div>
   );

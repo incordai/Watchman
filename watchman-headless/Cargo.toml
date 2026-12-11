@@ -1,0 +1,23 @@
+[workspace]
+
+[package]
+name = "watchman-headless"
+version = "1.0.7"
+edition = "2021"
+description = "Headless Watchman CLI & orchestration runtime for Linux, macOS, and Windows"
+authors = ["Incord AI"]
+repository = "https://github.com/incordai/Watchman"
+license = "Apache-2.0"
+
+[[bin]]
+name = "watchman"
+path = "src/main.rs"
+
+[dependencies]
+qrcode = { version = "0.14", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3"

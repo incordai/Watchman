@@ -1,0 +1,683 @@
+// Copyright (c) 2026-2027 Incord Ai.
+// https://incord.ai
+//
+// SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
+
+//! Topic: Watchman headless end-to-end task runner
+//!
+//! Runs Watchman's complete pipeline in one unified process:
+//!   1. Connector discovery & isolated `inmem` lifecycle
+//!   2. Phase 1: Worker under Watchman's native Rust activity heartbeat
+//!   3. Deterministic `insi check --json` verification
+//!   4. Phase 2: Cold independent read-only Auditor
+//!   5. Phase 3: Surgical Remediation + automatic post-fix `insi` regression guard
+//!   6. Structured JSON run report (`watchman-run.json`)
+
+use crate::auth_pair::ensure_headless_owner_ready;
+use crate::connectors::{
+    discover_inventory, ensure_all_connectors, ensure_persistent_inmem, home_dir, http_json_local,
+    resolve_binary, run_insi_check, ConnectorInventory, EphemeralInmem, InsiCheckResult,
+};
+use crate::orch::url_encode;
+use crate::heartbeat::{run_with_heartbeat, HeartbeatReport, HeartbeatSpec};
+use crate::prompts::{
+    build_auditor_prompt, build_remediation_prompt, build_worker_prompt, extract_audit_verdict,
+    extract_text_from_stream, AuditVerdict,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashSet};
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Instant;
+
+/// Configuration for a single `watchman run` invocation.
+#[derive(Debug, Clone)]
+pub struct RunOptions {
+    pub prompt: String,
+    pub workdir: PathBuf,
+    pub log_dir: PathBuf,
+    pub harness: String,
+    pub model: String,
+    pub auditor_model: Option<String>,
+    pub fallback_model: Option<String>,
+    pub effort: Option<String>,
+    pub idle_timeout_secs: u64,
+    pub retries: u32,
+    pub print_timeout_secs: u64,
+    pub enable_auditor: bool,
+    pub ephemeral_inmem: bool,
+    pub disable_owner_popups: bool,
+    pub skip_pair_check: bool,
+}
+
+/// Telemetry for one executed phase.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PhaseOutcome {
+    pub phase: String,
+    pub model: String,
+    pub stream_log: String,
+    pub stderr_log: String,
+    pub heartbeat_log: String,
+    pub heartbeat: HeartbeatReport,
+}
+
+/// Structured top-level JSON report written to `<log_dir>/watchman-run.json` and stdout.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RunReport {
+    pub watchman_version: String,
+    pub harness: String,
+    pub workdir: String,
+    pub log_dir: String,
+    pub primary_model: String,
+    pub auditor_model: String,
+    pub inventory: ConnectorInventory,
+    pub inmem_ephemeral_started: bool,
+    pub phases: Vec<PhaseOutcome>,
+    pub insi_pre_audit: Option<InsiCheckResult>,
+    pub audit_verdict: Option<AuditVerdict>,
+    pub insi_post_remediation: Option<InsiCheckResult>,
+    pub elapsed_ms: u64,
+    pub exit_code: i32,
+}
+
+pub fn strip_provider_prefix(model: &str) -> String {
+    let trimmed = model.trim();
+    if let Some((_, slug)) = trimmed.split_once('/') {
+        slug.trim().to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn build_harness_args(
+    harness: &str,
+    model_slug: &str,
+    effort: Option<&str>,
+    print_timeout_secs: u64,
+    workdir: &Path,
+    prompt_text: &str,
+) -> Vec<String> {
+    match harness {
+        "claude" => {
+            let mut args = vec![
+                "--dangerously-skip-permissions".to_string(),
+                "--output-format".to_string(),
+                "stream-json".to_string(),
+                "--verbose".to_string(),
+                "-p".to_string(),
+                prompt_text.to_string(),
+            ];
+            if !model_slug.is_empty() {
+                args.push("--model".to_string());
+                args.push(model_slug.to_string());
+            }
+            args
+        }
+        "codex" => {
+            let mut args = vec![
+                "exec".to_string(),
+                "--dangerously-bypass-approvals-and-sandbox".to_string(),
+                "--json".to_string(),
+            ];
+            if !model_slug.is_empty() {
+                args.push("--model".to_string());
+                args.push(model_slug.to_string());
+            }
+            args.push(prompt_text.to_string());
+            args
+        }
+        // Default: Antigravity (`agy`)
+        _ => {
+            let mut args = vec![
+                "--dangerously-skip-permissions".to_string(),
+                "--print-timeout".to_string(),
+                format!("{print_timeout_secs}s"),
+                "--output-format".to_string(),
+                "stream-json".to_string(),
+                "--add-dir".to_string(),
+                workdir.display().to_string(),
+            ];
+            if !model_slug.is_empty() {
+                args.push("--model".to_string());
+                args.push(model_slug.to_string());
+            }
+            if let Some(eff) = effort.filter(|s| !s.trim().is_empty()) {
+                args.push("--effort".to_string());
+                args.push(eff.trim().to_string());
+            }
+            args.push(format!("--prompt={prompt_text}"));
+            args
+        }
+    }
+}
+
+/// Write clean headless Antigravity settings.json and register any custom model slugs.
+fn bootstrap_agy_settings(
+    agy_bin: &Path,
+    candidate_slugs: &[String],
+    env_map: &BTreeMap<String, String>,
+) {
+    let Some(home) = home_dir() else {
+        return;
+    };
+    let settings_dir = home.join(".gemini").join("antigravity-cli");
+    let _ = fs::create_dir_all(&settings_dir);
+    let settings_path = settings_dir.join("settings.json");
+
+    let write_cfg = |custom_models: &[String]| {
+        let mut root = serde_json::Map::new();
+        root.insert("allowNonWorkspaceAccess".into(), serde_json::Value::Bool(true));
+        root.insert(
+            "experimental".into(),
+            serde_json::json!({ "skills": true }),
+        );
+        if !custom_models.is_empty() {
+            let mut cm = serde_json::Map::new();
+            for m in custom_models {
+                if !m.is_empty() {
+                    cm.insert(m.clone(), serde_json::json!({ "modelName": m }));
+                }
+            }
+            root.insert(
+                "customModelsConfig".into(),
+                serde_json::json!({ "customModels": cm }),
+            );
+        }
+        if let Ok(text) = serde_json::to_string_pretty(&serde_json::Value::Object(root)) {
+            let _ = fs::write(&settings_path, text);
+        }
+    };
+
+    write_cfg(&[]);
+
+    if candidate_slugs.is_empty() {
+        return;
+    }
+
+    let mut known: HashSet<String> = HashSet::new();
+    if let Ok(out) = Command::new(agy_bin)
+        .arg("models")
+        .envs(env_map)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+    {
+        let text = String::from_utf8_lossy(&out.stdout);
+        for line in text.lines() {
+            let parts: Vec<&str> = line.split('\t').map(str::trim).collect();
+            if parts.len() >= 2 && !parts[0].is_empty() && !parts[0].contains(' ') {
+                known.insert(parts[0].to_string());
+            }
+        }
+    }
+
+    if !known.is_empty() {
+        let efforts = ["low", "medium", "high", "max"];
+        let unknown: Vec<String> = candidate_slugs
+            .iter()
+            .filter(|slug| {
+                !known.contains(*slug)
+                    && !efforts
+                        .iter()
+                        .any(|e| known.contains(&format!("{slug}-{e}")))
+            })
+            .cloned()
+            .collect();
+        if !unknown.is_empty() {
+            write_cfg(&unknown);
+        }
+    }
+}
+
+/// Execute a full Watchman headless run with all available connectors (`inmem`, `insi`, `incode`, etc.).
+pub fn run_task(opts: &RunOptions) -> Result<RunReport, String> {
+    let started = Instant::now();
+    fs::create_dir_all(&opts.log_dir)
+        .map_err(|e| format!("create log dir {}: {e}", opts.log_dir.display()))?;
+
+    let harness_bin = resolve_binary(&opts.harness).ok_or_else(|| {
+        format!(
+            "Watchman could not find harness binary '{}' in PATH or ~/.local/bin",
+            opts.harness
+        )
+    })?;
+    // Auto-ensure all 6 mandatory Watchman connectors (`inmem`, `insi`, `incode`, `inveda`, `inbrowse`, `inagent`).
+    if env::var("WATCHMAN_SKIP_AUTO_INSTALL").ok().as_deref() != Some("1") {
+        let _ = ensure_all_connectors(None, None);
+    }
+    let inmem_bin = resolve_binary("inmem");
+    let insi_bin = resolve_binary("insi");
+
+    let run_tmp = env::temp_dir().join(format!("watchman-run-{}", &uuid::Uuid::new_v4().simple().to_string()[..10]));
+    fs::create_dir_all(&run_tmp)
+        .map_err(|e| format!("create temp dir {}: {e}", run_tmp.display()))?;
+
+    // Start isolated ephemeral `inmem` if requested and available.
+    let mut ephemeral_guard: Option<EphemeralInmem> = None;
+    let mut active_inmem_url: Option<String> = None;
+    let mut inmem_ephemeral_started = false;
+
+    if opts.ephemeral_inmem {
+        if let Some(bin) = inmem_bin.as_deref() {
+            match EphemeralInmem::start(bin, run_tmp.join("inmem"), opts.disable_owner_popups) {
+                Ok(guard) => {
+                    active_inmem_url = Some(guard.url.clone());
+                    inmem_ephemeral_started = guard.healthy;
+                    ephemeral_guard = Some(guard);
+                }
+                Err(err) => {
+                    eprintln!("[watchman] warning: failed to start ephemeral inmem: {err}");
+                }
+            }
+        }
+    } else if let Some(bin) = inmem_bin.as_deref() {
+        // Normal day-to-day headless usage: wire hooks/MCP idempotently (Gap #1) & auto-boot persistent `inmem serve`.
+        let _ = Command::new(bin)
+            .args(["setup", "--json"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let default_url = env::var("INCORD_MEMORY_URL")
+            .unwrap_or_else(|_| "http://127.0.0.1:9180".to_string());
+        let _ = ensure_persistent_inmem(bin, &default_url);
+        ensure_headless_owner_ready(&default_url, bin, opts.skip_pair_check);
+        active_inmem_url = Some(default_url);
+    }
+
+    // Gap #2: auto-read saved heartbeat-timeout defaults & prior session handoff from live `inmem`.
+    let admin_tok_for_api = ephemeral_guard
+        .as_ref()
+        .map(|g| g.admin_token.clone())
+        .or_else(|| env::var("MEMORY_ADMIN_TOKEN").ok());
+    let mut effective_idle_secs = opts.idle_timeout_secs;
+    let mut effective_retries = opts.retries;
+    let mut effective_fallback = opts.fallback_model.clone();
+    let mut prior_handoff: Option<String> = None;
+
+    if let Some(ref url) = active_inmem_url {
+        if let Ok((200, val)) = http_json_local(
+            url,
+            "GET",
+            "/v1/memory/settings/heartbeat-timeout",
+            None,
+            admin_tok_for_api.as_deref(),
+        ) {
+            let cfg = val.get("settings").unwrap_or(&val);
+            if effective_idle_secs == 300 {
+                if let Some(v) = cfg.get("idle_timeout_secs").and_then(|x| x.as_u64()) {
+                    if v >= 30 {
+                        effective_idle_secs = v;
+                    }
+                }
+            }
+            if effective_retries == 1 {
+                if let Some(v) = cfg.get("retries").and_then(|x| x.as_u64()) {
+                    effective_retries = v as u32;
+                }
+            }
+            if effective_fallback.is_none() {
+                if let Some(fb) = cfg
+                    .get("fallback_model")
+                    .and_then(|x| x.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    effective_fallback = Some(fb.to_string());
+                }
+            }
+        }
+        if !opts.ephemeral_inmem {
+            let cwd_q = url_encode(&opts.workdir.display().to_string());
+            if let Ok((200, val)) = http_json_local(
+                url,
+                "GET",
+                &format!("/v1/memory/handoff?cwd={cwd_q}"),
+                None,
+                admin_tok_for_api.as_deref(),
+            ) {
+                prior_handoff = val
+                    .get("text")
+                    .or_else(|| val.get("handoff"))
+                    .and_then(|x| x.as_str())
+                    .map(ToString::to_string);
+            }
+        }
+    }
+
+    let inventory = discover_inventory(active_inmem_url.as_deref());
+    let active_connectors: Vec<String> = inventory
+        .connectors
+        .values()
+        .filter(|c| c.available)
+        .map(|c| c.name.clone())
+        .collect();
+
+    // Build shared child env pointing agents to our live `inmem` instance and ensuring
+    // all Watchman connectors (`watchman`, `inmem`, `insi`, `incode`, `inagent`, `inbrowse`) are on PATH.
+    let mut child_env: BTreeMap<String, String> = env::vars().collect();
+    let mut extra_dirs: Vec<PathBuf> = Vec::new();
+    if let Ok(exe) = env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            extra_dirs.push(dir.to_path_buf());
+        }
+    }
+    if let Some(home) = home_dir() {
+        extra_dirs.push(home.join(".local").join("bin"));
+        extra_dirs.push(home.join(".incord").join("bin"));
+    }
+    if !extra_dirs.is_empty() {
+        let mut combined: Vec<PathBuf> = extra_dirs;
+        if let Some(existing) = child_env.get("PATH") {
+            combined.extend(env::split_paths(existing));
+        }
+        if let Ok(joined) = env::join_paths(combined) {
+            child_env.insert("PATH".into(), joined.to_string_lossy().into_owned());
+        }
+    }
+    if let Some(ref guard) = ephemeral_guard {
+        child_env.insert("INCORD_MEMORY_URL".into(), guard.url.clone());
+        child_env.insert("MEMORY_BIND".into(), guard.bind.clone());
+        child_env.insert("MEMORY_SERVICE_BIND".into(), guard.bind.clone());
+        child_env.insert("MEMORY_ADMIN_TOKEN".into(), guard.admin_token.clone());
+        child_env.insert("INCORD_HOME".into(), guard.root_dir.display().to_string());
+    }
+
+    let primary_slug = strip_provider_prefix(&opts.model);
+    let auditor_model_full = opts
+        .auditor_model
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| opts.model.clone());
+    let auditor_slug = strip_provider_prefix(&auditor_model_full);
+    let fallback_slug = effective_fallback
+        .as_deref()
+        .map(strip_provider_prefix)
+        .filter(|s| !s.is_empty());
+
+    if opts.harness == "agy" {
+        let mut candidates = vec![primary_slug.clone(), auditor_slug.clone()];
+        if let Some(ref fb) = fallback_slug {
+            candidates.push(fb.clone());
+        }
+        candidates.retain(|s| !s.is_empty());
+        bootstrap_agy_settings(&harness_bin, &candidates, &child_env);
+    }
+
+    let mut phases: Vec<PhaseOutcome> = Vec::new();
+    let mut overall_exit = 0;
+
+    // ── Phase 1: Worker ──────────────────────────────────────────────────
+    let p1_prompt = build_worker_prompt(&opts.prompt, &active_connectors, prior_handoff.as_deref());
+    let p1_stream = opts.log_dir.join("watchman-phase1.stream.jsonl");
+    let p1_stderr = opts.log_dir.join("watchman-phase1.stderr.log");
+    let p1_hb_log = opts.log_dir.join("watchman-phase1.heartbeat.json");
+    let p1_spec = HeartbeatSpec {
+        program: harness_bin.clone(),
+        workdir: opts.workdir.clone(),
+        env: child_env.clone(),
+        primary_model: primary_slug.clone(),
+        fallback_model: fallback_slug.clone(),
+        idle_timeout_secs: effective_idle_secs,
+        max_retries: effective_retries,
+        stream_log: p1_stream.clone(),
+        stderr_log: p1_stderr.clone(),
+        heartbeat_log: p1_hb_log.clone(),
+    };
+    let p1_hb = run_with_heartbeat(&p1_spec, |m| {
+        build_harness_args(
+            &opts.harness,
+            m,
+            opts.effort.as_deref(),
+            opts.print_timeout_secs,
+            &opts.workdir,
+            &p1_prompt,
+        )
+    })?;
+    if p1_hb.exit_code != 0 {
+        overall_exit = p1_hb.exit_code;
+    }
+    phases.push(PhaseOutcome {
+        phase: "phase1_worker".into(),
+        model: opts.model.clone(),
+        stream_log: p1_stream.display().to_string(),
+        stderr_log: p1_stderr.display().to_string(),
+        heartbeat_log: p1_hb_log.display().to_string(),
+        heartbeat: p1_hb,
+    });
+
+    // ── Automatic deterministic `insi check --json` ──────────────────────
+    let insi_pre = insi_bin.as_deref().map(|bin| {
+        run_insi_check(
+            bin,
+            &opts.workdir,
+            Some(&opts.log_dir.join("watchman-insi.json")),
+            Some(&opts.log_dir.join("watchman-insi.stderr.log")),
+        )
+    });
+    let insi_summary = insi_pre
+        .as_ref()
+        .map(|r| r.raw_json.as_str())
+        .unwrap_or("");
+
+    // ── Phase 2: Cold independent Auditor ────────────────────────────────
+    let mut audit_verdict: Option<AuditVerdict> = None;
+    let mut insi_post: Option<InsiCheckResult> = None;
+
+    if opts.enable_auditor {
+        let p2_prompt = build_auditor_prompt(&opts.prompt, insi_summary);
+        let p2_stream = opts.log_dir.join("watchman-phase2.stream.jsonl");
+        let p2_stderr = opts.log_dir.join("watchman-phase2.stderr.log");
+        let p2_hb_log = opts.log_dir.join("watchman-phase2.heartbeat.json");
+        let auditor_fallback = fallback_slug
+            .as_ref()
+            .filter(|m| !m.is_empty() && *m != &auditor_slug)
+            .cloned()
+            .or_else(|| {
+                if !primary_slug.is_empty() && primary_slug != auditor_slug {
+                    Some(primary_slug.clone())
+                } else {
+                    None
+                }
+            });
+        let p2_spec = HeartbeatSpec {
+            program: harness_bin.clone(),
+            workdir: opts.workdir.clone(),
+            env: child_env.clone(),
+            primary_model: auditor_slug.clone(),
+            fallback_model: auditor_fallback,
+            idle_timeout_secs: opts.idle_timeout_secs,
+            max_retries: opts.retries,
+            stream_log: p2_stream.clone(),
+            stderr_log: p2_stderr.clone(),
+            heartbeat_log: p2_hb_log.clone(),
+        };
+        let p2_hb = run_with_heartbeat(&p2_spec, |m| {
+            build_harness_args(
+                &opts.harness,
+                m,
+                opts.effort.as_deref(),
+                opts.print_timeout_secs,
+                &opts.workdir,
+                &p2_prompt,
+            )
+        })?;
+        phases.push(PhaseOutcome {
+            phase: "phase2_auditor".into(),
+            model: auditor_model_full.clone(),
+            stream_log: p2_stream.display().to_string(),
+            stderr_log: p2_stderr.display().to_string(),
+            heartbeat_log: p2_hb_log.display().to_string(),
+            heartbeat: p2_hb,
+        });
+
+        let p2_raw = fs::read_to_string(&p2_stream).unwrap_or_default();
+        let p2_text = extract_text_from_stream(&p2_raw);
+        let mut verdict = extract_audit_verdict(&p2_text);
+
+        // Escalate deterministic `insi` failures when the auditor did not already fail or explicitly pass.
+        if let Some(ref insi) = insi_pre {
+            if !insi.passed && !insi.findings.is_empty() && verdict.verdict != "FAIL" && verdict.verdict != "PASS" {
+                verdict = AuditVerdict {
+                    verdict: "FAIL".into(),
+                    issues: insi.findings.clone(),
+                    source: "insi_deterministic_check".into(),
+                    parsed_cleanly: true,
+                };
+            }
+        }
+
+        // ── Phase 3: Surgical Remediation + Post-Fix `insi` Guard ────────
+        if verdict.verdict == "FAIL" {
+            let p3_prompt = build_remediation_prompt(&opts.prompt, &verdict.issues);
+            let p3_stream = opts.log_dir.join("watchman-phase3.stream.jsonl");
+            let p3_stderr = opts.log_dir.join("watchman-phase3.stderr.log");
+            let p3_hb_log = opts.log_dir.join("watchman-phase3.heartbeat.json");
+            let p3_spec = HeartbeatSpec {
+                program: harness_bin.clone(),
+                workdir: opts.workdir.clone(),
+                env: child_env.clone(),
+                primary_model: primary_slug.clone(),
+                fallback_model: fallback_slug.clone().or_else(|| Some(auditor_slug.clone())),
+                idle_timeout_secs: opts.idle_timeout_secs,
+                max_retries: opts.retries,
+                stream_log: p3_stream.clone(),
+                stderr_log: p3_stderr.clone(),
+                heartbeat_log: p3_hb_log.clone(),
+            };
+            let p3_hb = run_with_heartbeat(&p3_spec, |m| {
+                build_harness_args(
+                    &opts.harness,
+                    m,
+                    opts.effort.as_deref(),
+                    opts.print_timeout_secs,
+                    &opts.workdir,
+                    &p3_prompt,
+                )
+            })?;
+            phases.push(PhaseOutcome {
+                phase: "phase3_remediation".into(),
+                model: opts.model.clone(),
+                stream_log: p3_stream.display().to_string(),
+                stderr_log: p3_stderr.display().to_string(),
+                heartbeat_log: p3_hb_log.display().to_string(),
+                heartbeat: p3_hb,
+            });
+
+            // Watchman automatically re-runs deterministic `insi check` after remediation
+            // so Watchman catches any regression introduced by its own fix (at most 1 bounded repair).
+            if let Some(bin) = insi_bin.as_deref() {
+                let post = run_insi_check(
+                    bin,
+                    &opts.workdir,
+                    Some(&opts.log_dir.join("watchman-insi-post.json")),
+                    Some(&opts.log_dir.join("watchman-insi-post.stderr.log")),
+                );
+                if !post.passed && !post.findings.is_empty() {
+                    let p3b_prompt = build_remediation_prompt(&opts.prompt, &post.findings);
+                    let p3b_stream = opts.log_dir.join("watchman-phase3b.stream.jsonl");
+                    let p3b_stderr = opts.log_dir.join("watchman-phase3b.stderr.log");
+                    let p3b_hb_log = opts.log_dir.join("watchman-phase3b.heartbeat.json");
+                    let p3b_spec = HeartbeatSpec {
+                        program: harness_bin.clone(),
+                        workdir: opts.workdir.clone(),
+                        env: child_env.clone(),
+                        primary_model: primary_slug.clone(),
+                        fallback_model: fallback_slug.clone().or_else(|| Some(auditor_slug.clone())),
+                        idle_timeout_secs: opts.idle_timeout_secs,
+                        max_retries: 0,
+                        stream_log: p3b_stream.clone(),
+                        stderr_log: p3b_stderr.clone(),
+                        heartbeat_log: p3b_hb_log.clone(),
+                    };
+                    if let Ok(p3b_hb) = run_with_heartbeat(&p3b_spec, |m| {
+                        build_harness_args(
+                            &opts.harness,
+                            m,
+                            opts.effort.as_deref(),
+                            opts.print_timeout_secs,
+                            &opts.workdir,
+                            &p3b_prompt,
+                        )
+                    }) {
+                        phases.push(PhaseOutcome {
+                            phase: "phase3b_post_insi_fix".into(),
+                            model: opts.model.clone(),
+                            stream_log: p3b_stream.display().to_string(),
+                            stderr_log: p3b_stderr.display().to_string(),
+                            heartbeat_log: p3b_hb_log.display().to_string(),
+                            heartbeat: p3b_hb,
+                        });
+                    }
+                    insi_post = Some(run_insi_check(
+                        bin,
+                        &opts.workdir,
+                        Some(&opts.log_dir.join("watchman-insi-post.json")),
+                        Some(&opts.log_dir.join("watchman-insi-post.stderr.log")),
+                    ));
+                } else {
+                    insi_post = Some(post);
+                }
+            }
+        }
+        audit_verdict = Some(verdict);
+    }
+
+    // Gap #2: in normal persistent mode, record a compact JSON handoff to `inmem`.
+    if !opts.ephemeral_inmem {
+        if let Some(ref url) = active_inmem_url {
+            let handoff_text = serde_json::json!({
+                "v": 1,
+                "channel": "watchman_handoff",
+                "workdir": opts.workdir.display().to_string(),
+                "model": opts.model,
+                "phases": phases.iter().map(|p| p.phase.as_str()).collect::<Vec<_>>(),
+                "verdict": audit_verdict.as_ref().map(|v| v.verdict.as_str()),
+                "exit_code": overall_exit,
+            })
+            .to_string();
+            let body = serde_json::json!({
+                "cwd": opts.workdir.display().to_string(),
+                "session_id": format!("watchman-{}", &uuid::Uuid::new_v4().simple().to_string()[..10]),
+                "text": handoff_text
+            });
+            let _ = http_json_local(
+                url,
+                "POST",
+                "/v1/memory/handoff",
+                Some(&body),
+                admin_tok_for_api.as_deref(),
+            );
+        }
+    }
+
+    // Explicitly drop ephemeral `inmem` and remove temporary trial state.
+    drop(ephemeral_guard);
+    let _ = fs::remove_dir_all(&run_tmp);
+
+    let report = RunReport {
+        watchman_version: env!("CARGO_PKG_VERSION").to_string(),
+        harness: opts.harness.clone(),
+        workdir: opts.workdir.display().to_string(),
+        log_dir: opts.log_dir.display().to_string(),
+        primary_model: opts.model.clone(),
+        auditor_model: auditor_model_full,
+        inventory,
+        inmem_ephemeral_started,
+        phases,
+        insi_pre_audit: insi_pre,
+        audit_verdict,
+        insi_post_remediation: insi_post,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+        exit_code: overall_exit,
+    };
+
+    if let Ok(json) = serde_json::to_string_pretty(&report) {
+        let _ = fs::write(opts.log_dir.join("watchman-run.json"), json);
+    }
+
+    Ok(report)
+}

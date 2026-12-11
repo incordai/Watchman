@@ -14,6 +14,7 @@ import { orchestrator } from "../../features/orchestration/model/orchestrator";
 import { roadmapStop } from "../../features/projects/model/roadmapFlow";
 import { noteOwnerStop } from "../../features/sessions/model/heartbeat";
 import { cancelTurnSpeech, setApprovalResponder } from "../../features/voice/model/turnSpeech";
+import { setInlineApprovalHandler } from "../../features/notifications/model/inlineCardClaims";
 import { sessionWorkCwd, type Session } from "../../features/sessions/model/session";
 import {
   completeHandoff,
@@ -260,7 +261,11 @@ export function useTurnControls(input: TurnControlsInput) {
 
   useEffect(() => {
     setApprovalResponder(onApproval);
-    return () => setApprovalResponder(null);
+    setInlineApprovalHandler(onApproval);
+    return () => {
+      setApprovalResponder(null);
+      setInlineApprovalHandler(null);
+    };
   }, [onApproval]);
 
   const onQuestionReply = useCallback(
