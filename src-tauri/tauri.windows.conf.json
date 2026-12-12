@@ -19,7 +19,8 @@
   },
   "bundle": {
     "targets": [
-      "nsis"
+      "nsis",
+      "msi"
     ],
     "createUpdaterArtifacts": false,
     "category": "DeveloperTool",

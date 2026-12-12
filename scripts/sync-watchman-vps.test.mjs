@@ -345,3 +345,59 @@ test('webhook coalesces concurrent release events so trailing asset uploads trig
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('includes optional Windows .msi in folder, SHA256SUMS.txt, and desktop-version.json when present', async () => {
+  const dest = mkdtempSync(join(tmpdir(), 'wm-sync-msi-'))
+  const blobs = {
+    'Watchman_1.0.9_x64-setup.exe': Buffer.from('win-exe-bytes'),
+    'Watchman_1.0.9_x64_en-US.msi': Buffer.from('win-msi-bytes'),
+    'Watchman_1.0.9_aarch64.dmg': Buffer.from('mac-arm-dmg-bytes'),
+    'Watchman_1.0.9_x64.dmg': Buffer.from('mac-x64-dmg-bytes'),
+    'Watchman_1.0.9_amd64.deb': Buffer.from('linux-deb-bytes'),
+    'Watchman_1.0.9_amd64.AppImage': Buffer.from('linux-appimage-bytes'),
+    'Watchman-1.0.9-1.x86_64.rpm': Buffer.from('linux-rpm-bytes'),
+  }
+  const sha = (buf) => `sha256:${createHash('sha256').update(buf).digest('hex')}`
+
+  const srv = await withServer((req, res) => {
+    if (req.url === '/latest') {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(
+        JSON.stringify({
+          tag_name: 'v1.0.9',
+          published_at: '2026-12-12T03:00:00Z',
+          assets: Object.entries(blobs).map(([name, buf], idx) => ({
+            id: idx + 1,
+            name,
+            size: buf.length,
+            digest: sha(buf),
+            updated_at: '2026-12-12T03:00:00Z',
+            browser_download_url: `${srv.url}/files/${name}`,
+          })),
+        }),
+      )
+      return
+    }
+    const fname = req.url?.replace('/files/', '')
+    if (fname && blobs[fname]) {
+      res.writeHead(200)
+      res.end(blobs[fname])
+      return
+    }
+    res.writeHead(404).end()
+  })
+
+  try {
+    const out = await runSync(['--api-url', `${srv.url}/latest`, '--dest', dest, '--base-url', 'https://incord.ai/dl/watchman'])
+    assert.match(out, /synced: 1\.0\.9/)
+    const msiName = 'Watchman_1.0.9_x64_en-US.msi'
+    assert.ok(existsSync(join(dest, '1.0.9', msiName)))
+    const sums = readFileSync(join(dest, '1.0.9', 'SHA256SUMS.txt'), 'utf8')
+    assert.match(sums, /Watchman_1\.0\.9_x64_en-US\.msi/)
+    const desktopManifest = JSON.parse(readFileSync(join(dest, 'desktop-version.json'), 'utf8'))
+    assert.equal(desktopManifest.installers.windows_msi, 'https://incord.ai/dl/watchman/1.0.9/Watchman_1.0.9_x64_en-US.msi')
+  } finally {
+    await srv.close()
+    rmSync(dest, { recursive: true, force: true })
+  }
+})

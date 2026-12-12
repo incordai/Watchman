@@ -293,14 +293,14 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
-      - name: Build Windows installer (.exe only, all-in-one)
+      - name: Build Windows installers (.exe + .msi, all-in-one)
         env:
           NODE_OPTIONS: --max-old-space-size=6144
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           $env:RUSTUP_TOOLCHAIN = "stable-x86_64-pc-windows-msvc"
-          npx tauri build --bundles nsis --config src-tauri/tauri.engine.windows.conf.json --config "$env:RUNNER_TEMP\tauri.release.conf.json"
+          npx tauri build --bundles nsis,msi --config src-tauri/tauri.engine.windows.conf.json --config "$env:RUNNER_TEMP\tauri.release.conf.json"
 
       - name: Clean temporary git auth
         if: always()
@@ -310,15 +310,20 @@ jobs:
             git config --global --unset-all "$k" || true
           done
 
-      - name: Stage Windows installer
+      - name: Stage Windows installers
         run: |
           $installers = @(Get-ChildItem "target/release/bundle/nsis" -Filter "*.exe" -ErrorAction SilentlyContinue)
+          $msiInstallers = @(Get-ChildItem "target/release/bundle/msi" -Filter "*.msi" -ErrorAction SilentlyContinue)
           $signatures = @(Get-ChildItem "target/release/bundle/nsis" -Filter "*.exe.sig" -ErrorAction SilentlyContinue)
           if ($installers.Count -lt 1) {
             throw "Expected at least one NSIS .exe installer"
           }
+          if ($msiInstallers.Count -lt 1) {
+            throw "Expected at least one WiX .msi installer"
+          }
           New-Item -ItemType Directory -Force "release-artifacts" | Out-Null
           Copy-Item -Path $installers[0].FullName -Destination "release-artifacts/"
+          Copy-Item -Path $msiInstallers[0].FullName -Destination "release-artifacts/"
           if ($signatures.Count -ge 1) {
             Copy-Item -Path $signatures[0].FullName -Destination "release-artifacts/"
           }
@@ -741,6 +746,7 @@ jobs:
           APPIMAGES=(dist-release/linux/*.AppImage)
           RPMS=(dist-release/rpm/*.rpm)
           WIN_EXES=(dist-release/windows/*.exe)
+          WIN_MSIS=(dist-release/windows/*.msi)
           WIN_SIGS=(dist-release/windows/*.exe.sig)
 
           STAGE="$RUNNER_TEMP/vps-watchman-dl"
@@ -756,6 +762,7 @@ jobs:
           APPIMAGE_NAME="Watchman_${VERSION}_amd64.AppImage"
           RPM_NAME="Watchman-${VERSION}-1.x86_64.rpm"
           WIN_EXE_NAME="Watchman_${VERSION}_x64-setup.exe"
+          WIN_MSI_NAME="Watchman_${VERSION}_x64_en-US.msi"
 
           cp "${ARM_DMGS[0]}" "$STAGE_VER/$ARM_DMG_NAME"
           cp "${INTEL_DMGS[0]}" "$STAGE_VER/$INTEL_DMG_NAME"
@@ -763,6 +770,11 @@ jobs:
           cp "${APPIMAGES[0]}" "$STAGE_VER/$APPIMAGE_NAME"
           cp "${RPMS[0]}" "$STAGE_VER/$RPM_NAME"
           cp "${WIN_EXES[0]}" "$STAGE_VER/$WIN_EXE_NAME"
+          HAS_WIN_MSI=false
+          if (( ${#WIN_MSIS[@]} >= 1 )); then
+            HAS_WIN_MSI=true
+            cp "${WIN_MSIS[0]}" "$STAGE_VER/$WIN_MSI_NAME"
+          fi
 
           HAS_SIGS=false
           if [[ "${HAS_UPDATER:-false}" == "true" ]] && (( ${#WIN_SIGS[@]} >= 1 )) && (( ${#ARM_TARS[@]} >= 1 )) && [[ -f "${ARM_TARS[0]}.sig" ]] && (( ${#INTEL_TARS[@]} >= 1 )) && [[ -f "${INTEL_TARS[0]}.sig" ]]; then
@@ -781,6 +793,7 @@ jobs:
             STAGE="$STAGE" \
             STAGE_VER="$STAGE_VER" \
             HAS_SIGS="$HAS_SIGS" \
+            HAS_WIN_MSI="$HAS_WIN_MSI" \
             ARM_TAR_NAME="$ARM_TAR_NAME" \
             ARM_DMG_NAME="$ARM_DMG_NAME" \
             INTEL_TAR_NAME="$INTEL_TAR_NAME" \
@@ -789,6 +802,7 @@ jobs:
             APPIMAGE_NAME="$APPIMAGE_NAME" \
             RPM_NAME="$RPM_NAME" \
             WIN_EXE_NAME="$WIN_EXE_NAME" \
+            WIN_MSI_NAME="$WIN_MSI_NAME" \
             node <<'NODE'
           const fs = require("node:fs");
           const path = require("node:path");
@@ -809,6 +823,9 @@ jobs:
             base_url: verBase,
             installers: {
               windows: `${verBase}/${process.env.WIN_EXE_NAME}`,
+              ...(process.env.HAS_WIN_MSI === "true"
+                ? { windows_msi: `${verBase}/${process.env.WIN_MSI_NAME}` }
+                : {}),
               mac_arm64: `${verBase}/${process.env.ARM_DMG_NAME}`,
               mac_x64: `${verBase}/${process.env.INTEL_DMG_NAME}`,
               linux_deb: `${verBase}/${process.env.DEB_NAME}`,
@@ -863,6 +880,9 @@ jobs:
             ln -sfn '${VERSION}/${DEB_NAME}' '${REMOTE_DIR}/Watchman_amd64.deb' && \
             ln -sfn '${VERSION}/${APPIMAGE_NAME}' '${REMOTE_DIR}/Watchman_amd64.AppImage' && \
             ln -sfn '${VERSION}/${RPM_NAME}' '${REMOTE_DIR}/Watchman_x86_64.rpm'"
+          if [[ "$HAS_WIN_MSI" == "true" ]]; then
+            ssh $SSH_OPTS "${REMOTE_USER}@${VPS_HOST}" "ln -sfn '${VERSION}/${WIN_MSI_NAME}' '${REMOTE_DIR}/Watchman_x64.msi'"
+          fi
           rm -f "$SSH_KEY_PATH"
 
       - name: GitHub Release
@@ -880,6 +900,7 @@ jobs:
           APPIMAGES=(dist-release/linux/*.AppImage)
           RPMS=(dist-release/rpm/*.rpm)
           EXES=(dist-release/windows/*.exe)
+          MSIS=(dist-release/windows/*.msi)
 
           for label_count in \
             "macOS Apple Silicon DMG:${#ARM_DMGS[@]}" \
@@ -887,7 +908,8 @@ jobs:
             "Linux DEB:${#DEBS[@]}" \
             "Linux AppImage:${#APPIMAGES[@]}" \
             "Linux RPM:${#RPMS[@]}" \
-            "Windows NSIS EXE:${#EXES[@]}"; do
+            "Windows NSIS EXE:${#EXES[@]}" \
+            "Windows MSI:${#MSIS[@]}"; do
             label="${label_count%%:*}"
             count="${label_count##*:}"
             if (( count < 1 )); then
@@ -920,6 +942,7 @@ jobs:
             "${APPIMAGES[0]}"
             "${RPMS[0]}"
             "${EXES[0]}"
+            "${MSIS[0]}"
           )
 
           NOTES_FILE="$RUNNER_TEMP/release-notes.md"
@@ -929,7 +952,7 @@ jobs:
           Download the installer for your platform below:
           - **macOS (Apple Silicon M1–M4):** \`Watchman_${VERSION}_aarch64.dmg\`
           - **macOS (Intel):** \`Watchman_${VERSION}_x64.dmg\`
-          - **Windows (x64):** \`Watchman_${VERSION}_x64-setup.exe\` (All-in-one NSIS installer)
+          - **Windows (x64):** \`Watchman_${VERSION}_x64-setup.exe\` (recommended NSIS installer) or \`Watchman_${VERSION}_x64_en-US.msi\` (Windows Installer)
           - **Linux (Ubuntu / Debian):** \`Watchman_${VERSION}_amd64.deb\` or \`.AppImage\`
           - **Linux (Fedora / RHEL / AlmaLinux 10):** \`.rpm\`
 

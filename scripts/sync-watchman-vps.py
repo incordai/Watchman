@@ -76,6 +76,15 @@ ASSET_SPECS: tuple[dict[str, Any], ...] = (
     },
 )
 
+OPTIONAL_ASSET_SPECS: tuple[dict[str, Any], ...] = (
+    {
+        "key": "windows_msi",
+        "filename": "Watchman_{version}_x64_en-US.msi",
+        "symlink": "Watchman_x64.msi",
+        "match": lambda n: n.lower().endswith(".msi") and not n.endswith(".sig"),
+    },
+)
+
 UPDATER_SPECS: tuple[dict[str, Any], ...] = (
     {
         "platform": "windows-x86_64",
@@ -220,6 +229,12 @@ def sync_release(api_url: str, dest_dir: Path, base_url: str, token: str | None)
             return f"waiting: {version} missing {spec['key']} asset"
         resolved_installers[spec["key"]] = (spec, matched)
 
+    resolved_optional: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
+    for spec in OPTIONAL_ASSET_SPECS:
+        matched = find_asset(assets, spec["match"])
+        if matched:
+            resolved_optional[spec["key"]] = (spec, matched)
+
     any_updater = any(
         find_asset(assets, uspec["match_sig"]) or (uspec["match_tar"] and find_asset(assets, uspec["match_tar"]))
         for uspec in UPDATER_SPECS
@@ -239,6 +254,10 @@ def sync_release(api_url: str, dest_dir: Path, base_url: str, token: str | None)
             [
                 f"{spec['key']}:{asset.get('id')}:{asset.get('updated_at')}:{asset.get('size')}"
                 for spec, asset in resolved_installers.values()
+            ]
+            + [
+                f"opt:{spec['key']}:{asset.get('id')}:{asset.get('updated_at')}:{asset.get('size')}"
+                for spec, asset in resolved_optional.values()
             ]
             + [
                 f"upd:{us['platform']}:{(tar or {}).get('id')}:{sig.get('id')}:{sig.get('updated_at')}"
@@ -268,7 +287,7 @@ def sync_release(api_url: str, dest_dir: Path, base_url: str, token: str | None)
         downloaded_names: set[str] = set()
         installers_urls: dict[str, str] = {}
 
-        for key, (spec, asset) in resolved_installers.items():
+        for key, (spec, asset) in [*resolved_installers.items(), *resolved_optional.items()]:
             filename = spec["filename"].format(version=version)
             hex_digest = download_asset(asset, staging / filename, token)
             checksum_lines.append(f"{hex_digest}  {filename}")
@@ -323,8 +342,13 @@ def sync_release(api_url: str, dest_dir: Path, base_url: str, token: str | None)
         atomic_write_json(dest_dir / "desktop-version.json", manifest)
 
         update_symlink(dest_dir / "latest", version)
-        for spec, _ in resolved_installers.values():
+        for spec, _ in [*resolved_installers.values(), *resolved_optional.values()]:
             update_symlink(dest_dir / spec["symlink"], f"{version}/{spec['filename'].format(version=version)}")
+        for spec in OPTIONAL_ASSET_SPECS:
+            if spec["key"] not in resolved_optional:
+                symlink_path = dest_dir / spec["symlink"]
+                if symlink_path.is_symlink() or symlink_path.exists():
+                    symlink_path.unlink(missing_ok=True)
 
         return f"synced: {version} ({len(downloaded_names)} files)"
     finally:
