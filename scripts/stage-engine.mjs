@@ -31,6 +31,7 @@ import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { resolveTargetTriple } from './stage-built-tool-lib.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const settings = JSON.parse(readFileSync(join(root, 'src-tauri', 'memory-engine.json'), 'utf8'))
@@ -52,13 +53,16 @@ if (!externalBin.includes(`${build.out_dir.replace(/^src-tauri\//, '')}/${settin
   throw new Error(`tauri.engine.conf.json externalBin ${JSON.stringify(externalBin)} does not name ${settings.binary}`)
 }
 
-const exe = process.platform === 'win32' ? '.exe' : ''
-const triple = hostTriple()
+const host = hostTriple()
+const triple = resolveTargetTriple(process.argv, process.env, host)
+const isWindows = triple.includes('-windows-')
+const isDarwin = triple.includes('-darwin')
+const exe = isWindows ? '.exe' : ''
 const outDir = join(root, build.out_dir)
 const staged = join(outDir, `${settings.binary}-${triple}${exe}`)
 const stampPath = `${staged}.stamp`
 const sha256File = (p) => createHash('sha256').update(readFileSync(p)).digest('hex')
-const features = (build.features[process.platform] ?? build.features.default).join(',')
+const features = (isDarwin ? build.features.darwin : build.features.default).join(',')
 mkdirSync(outDir, { recursive: true })
 
 /// A hash of every source file's path, size and mtime: a reverted file or a
@@ -89,7 +93,7 @@ function sourceFingerprint(source) {
     const p = join(source, file)
     if (existsSync(p)) parts.push(`${p}${SEP}${statSync(p).size}${SEP}${statSync(p).mtimeMs}`)
   }
-  return createHash('sha256').update(`${features}${SEP}${parts.join(SEP)}`).digest('hex')
+  return createHash('sha256').update(`${triple}${SEP}${features}${SEP}${parts.join(SEP)}`).digest('hex')
 }
 
 const prebuilt = process.env[build.prebuilt_env]
@@ -134,12 +138,12 @@ if (prebuilt) {
   if (upToDate && !process.env[build.force_env]) {
     console.log(`[engine] the staged engine matches the sources (set ${build.force_env}=1 to rebuild)`)
   } else {
-    console.log(`[engine] building ${source} (features: ${features})`)
-    execFileSync('cargo', ['build', '--release', '--features', features, '--manifest-path', join(source, 'Cargo.toml')], {
-      stdio: 'inherit',
-    })
+    console.log(`[engine] building ${source} (${triple}, features: ${features})`)
+    const cargoArgs = ['build', '--release', '--features', features, '--manifest-path', join(source, 'Cargo.toml')]
+    if (triple !== host) cargoArgs.push('--target', triple)
+    execFileSync('cargo', cargoArgs, { stdio: 'inherit' })
     const targetDir = process.env.CARGO_TARGET_DIR ? resolve(process.env.CARGO_TARGET_DIR) : join(source, 'target')
-    const built = join(targetDir, 'release', `${settings.binary}${exe}`)
+    const built = join(targetDir, ...(triple !== host ? [triple] : []), 'release', `${settings.binary}${exe}`)
     requireMarkers(built)
     copyFileSync(built, staged)
     writeFileSync(stampPath, JSON.stringify({ sources: fingerprint, binary: sha256File(staged) }))

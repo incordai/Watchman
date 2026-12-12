@@ -14,6 +14,8 @@
 //   - a cargo build of the package in `source` (or `source_env`), skipped when a stamp says the staged copy was
 //     built from the current sources.
 // Either way the file must be the tool (its marker string), checked before it is staged.
+// The build TARGET is the machine this runs on unless --target, WATCHMAN_TARGET,
+// TAURI_ENV_TARGET_TRIPLE or CARGO_BUILD_TARGET names another.
 //
 // Neither publishes a release yet, so this builds from source like scripts/stage-engine.mjs. Run by
 // `npm run stage:insi` and `npm run stage:insbx`, which the bundle builds run first. Decisions live in
@@ -24,7 +26,7 @@ import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { isCurrent, missingFromBundle, requireTool, stagedPath, toolSource } from './stage-built-tool-lib.mjs'
+import { isCurrent, missingFromBundle, requireTool, resolveTargetTriple, stagedPath, toolSource } from './stage-built-tool-lib.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const name = process.argv[2]
@@ -46,7 +48,10 @@ const line = execFileSync('rustc', ['-vV'], { encoding: 'utf8' })
   .split('\n')
   .find((l) => l.startsWith('host:'))
 if (!line) throw new Error('could not read the host triple from `rustc -vV`')
-const staged = stagedPath(root, settings, line.slice('host:'.length).trim(), process.platform)
+const host = line.slice('host:'.length).trim()
+const triple = resolveTargetTriple(process.argv, process.env, host)
+const targetPlatform = triple.includes('-windows-') ? 'win32' : process.platform
+const staged = stagedPath(root, settings, triple, targetPlatform)
 const stampPath = `${staged}.stamp`
 const sha256File = (p) => createHash('sha256').update(readFileSync(p)).digest('hex')
 mkdirSync(dirname(staged), { recursive: true })
@@ -72,7 +77,7 @@ function sourceFingerprint(source) {
     const p = join(source, file)
     if (existsSync(p)) parts.push(`${p}${SEP}${statSync(p).size}${SEP}${statSync(p).mtimeMs}`)
   }
-  return createHash('sha256').update(parts.join(SEP)).digest('hex')
+  return createHash('sha256').update(`${triple}${SEP}${parts.join(SEP)}`).digest('hex')
 }
 
 const prebuilt = process.env[settings.prebuilt_env]
@@ -98,12 +103,12 @@ if (prebuilt) {
   if (isCurrent({ exists, stamp, fingerprint, binaryHash: exists ? sha256File(staged) : '' }) && !process.env[settings.force_env]) {
     console.log(`[${name}] the staged copy matches the sources (set ${settings.force_env}=1 to rebuild)`)
   } else {
-    console.log(`[${name}] building ${source}`)
-    execFileSync('cargo', ['build', '--release', '-p', settings.package, '--manifest-path', join(source, 'Cargo.toml')], {
-      stdio: 'inherit',
-    })
+    console.log(`[${name}] building ${source} (${triple})`)
+    const cargoArgs = ['build', '--release', '-p', settings.package, '--manifest-path', join(source, 'Cargo.toml')]
+    if (triple !== host) cargoArgs.push('--target', triple)
+    execFileSync('cargo', cargoArgs, { stdio: 'inherit' })
     const targetDir = process.env.CARGO_TARGET_DIR ? resolve(process.env.CARGO_TARGET_DIR) : join(source, 'target')
-    const built = join(targetDir, 'release', `${settings.binary}${process.platform === 'win32' ? '.exe' : ''}`)
+    const built = join(targetDir, ...(triple !== host ? [triple] : []), 'release', `${settings.binary}${targetPlatform === 'win32' ? '.exe' : ''}`)
     requireTool(built, settings)
     copyFileSync(built, staged)
     writeFileSync(stampPath, JSON.stringify({ sources: fingerprint, binary: sha256File(staged) }))

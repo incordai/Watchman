@@ -14,6 +14,19 @@ export function stagedPath(root, settings, triple, platform) {
   return join(root, settings.out_dir, `${settings.binary}-${triple}${exe}`)
 }
 
+/// Resolve the Cargo/Tauri build target triple from CLI `--target`, build env vars, or the host triple.
+export function resolveTargetTriple(argv, env, host) {
+  const targetArg = argv.indexOf('--target')
+  const flagTarget = targetArg >= 0 ? argv[targetArg + 1] : undefined
+  return (
+    flagTarget ||
+    env.WATCHMAN_TARGET ||
+    env.TAURI_ENV_TARGET_TRIPLE ||
+    env.CARGO_BUILD_TARGET ||
+    host
+  )
+}
+
 /// The checkout to build: the folder in `settings.source_env` when set, else `settings.source` (relative to the
 /// Watchman checkout, so `../insi` is the repository beside it).
 export function toolSource(root, settings, env) {

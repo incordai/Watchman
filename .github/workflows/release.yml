@@ -90,15 +90,19 @@ jobs:
             echo "::error::INCORD_CORE_TOKEN (or GH_PAT) secret is required to clone Inmem-core, insi-core, incode-core, Inagent-core, and inveda-core." >&2
             exit 1
           fi
+          git config --global "url.https://x-access-token:${CORE_TOKEN}@github.com/incordai/.insteadOf" "https://github.com/incordai/"
+          echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
           for pair in "Inmem-core:../Inmem" "insi-core:../insi" "incode-core:../incord-code" "Inagent-core:../inagent" "inveda-core:../inveda"; do
             repo="${pair%%:*}"
             dir="${pair#*:}"
             if [ ! -d "$dir/.git" ]; then
-              git clone --depth 1 "https://x-access-token:${CORE_TOKEN}@github.com/incordai/${repo}.git" "$dir"
+              git clone --depth 1 "https://github.com/incordai/${repo}.git" "$dir"
             fi
           done
 
-      - name: Stage sidecar binaries and engines (owner_push + gpu-metal)
+      - name: Stage sidecar binaries and engines (aarch64-apple-darwin)
+        env:
+          TAURI_ENV_TARGET_TRIPLE: aarch64-apple-darwin
         run: |
           npm run stage:engine
           npm run stage:web-reader
@@ -152,7 +156,7 @@ jobs:
           );
           NODE
 
-      - name: Build macOS packages (Apple Silicon + Intel)
+      - name: Build macOS Apple Silicon package
         env:
           NODE_OPTIONS: --max-old-space-size=6144
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -170,7 +174,46 @@ jobs:
           [ -n "${APPLE_API_KEY:-}" ] || unset APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_PATH
           [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ] || unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
           npx tauri build --target aarch64-apple-darwin --bundles app,dmg --config src-tauri/tauri.engine.macos.conf.json --config "$RUNNER_TEMP/tauri.release.conf.json"
+
+      - name: Stage sidecar binaries and engines (x86_64-apple-darwin)
+        env:
+          TAURI_ENV_TARGET_TRIPLE: x86_64-apple-darwin
+        run: |
+          npm run stage:engine
+          npm run stage:web-reader
+          npm run stage:mailpit
+          npm run stage:insi
+          npm run stage:insbx
+          npm run stage:incode
+          npm run stage:incu
+          npm run stage:inagent
+          npm run stage:inveda
+          npm run stage:security-tools
+
+      - name: Build macOS Intel package
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [ -n "${APPLE_CERTIFICATE:-}" ] || unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD
+          [ -n "${APPLE_SIGNING_IDENTITY:-}" ] || unset APPLE_SIGNING_IDENTITY
+          [ -n "${APPLE_API_KEY:-}" ] || unset APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_PATH
+          [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ] || unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
           npx tauri build --target x86_64-apple-darwin --bundles app,dmg --config src-tauri/tauri.engine.macos.conf.json --config "$RUNNER_TEMP/tauri.release.conf.json"
+
+      - name: Clean temporary git auth
+        if: always()
+        run: |
+          for k in $(git config --global --name-only --get-regexp '^url\..*github\.com/incordai/\.insteadof$' 2>/dev/null || true); do
+            git config --global --unset-all "$k" || true
+          done
 
       - name: Verify macOS package architectures
         run: |
@@ -522,11 +565,13 @@ jobs:
             echo "::error::INCORD_CORE_TOKEN (or GH_PAT) secret is required to clone Inmem-core, insi-core, incode-core, Inagent-core, and inveda-core." >&2
             exit 1
           fi
+          git config --global "url.https://x-access-token:${CORE_TOKEN}@github.com/incordai/.insteadOf" "https://github.com/incordai/"
+          echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
           for pair in "Inmem-core:../Inmem" "insi-core:../insi" "incode-core:../incord-code" "Inagent-core:../inagent" "inveda-core:../inveda"; do
             repo="${pair%%:*}"
             dir="${pair#*:}"
             if [ ! -d "$dir/.git" ]; then
-              git clone --depth 1 "https://x-access-token:${CORE_TOKEN}@github.com/incordai/${repo}.git" "$dir"
+              git clone --depth 1 "https://github.com/incordai/${repo}.git" "$dir"
             fi
           done
 
@@ -534,6 +579,13 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=6144
         run: npm run build:linux
+
+      - name: Clean temporary git auth
+        if: always()
+        run: |
+          for k in $(git config --global --name-only --get-regexp '^url\..*github\.com/incordai/\.insteadof$' 2>/dev/null || true); do
+            git config --global --unset-all "$k" || true
+          done
 
       - name: Stage Linux packages
         run: |
@@ -588,11 +640,13 @@ jobs:
             echo "::error::INCORD_CORE_TOKEN (or GH_PAT) secret is required to clone Inmem-core, insi-core, incode-core, Inagent-core, and inveda-core." >&2
             exit 1
           fi
+          git config --global "url.https://x-access-token:${CORE_TOKEN}@github.com/incordai/.insteadOf" "https://github.com/incordai/"
+          echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
           for pair in "Inmem-core:../Inmem" "insi-core:../insi" "incode-core:../incord-code" "Inagent-core:../inagent" "inveda-core:../inveda"; do
             repo="${pair%%:*}"
             dir="${pair#*:}"
             if [ ! -d "$dir/.git" ]; then
-              git clone --depth 1 "https://x-access-token:${CORE_TOKEN}@github.com/incordai/${repo}.git" "$dir"
+              git clone --depth 1 "https://github.com/incordai/${repo}.git" "$dir"
             fi
           done
 
@@ -600,6 +654,13 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=6144
         run: npm run build:fedora
+
+      - name: Clean temporary git auth
+        if: always()
+        run: |
+          for k in $(git config --global --name-only --get-regexp '^url\..*github\.com/incordai/\.insteadof$' 2>/dev/null || true); do
+            git config --global --unset-all "$k" || true
+          done
 
       - name: Install and stage the generated rpm
         run: |
@@ -681,10 +742,12 @@ jobs:
             Write-Error "INCORD_CORE_TOKEN (or GH_PAT) secret is required to clone Inmem-core, insi-core, incode-core, Inagent-core, and inveda-core."
             exit 1
           }
+          git config --global "url.https://x-access-token:${token}@github.com/incordai/.insteadOf" "https://github.com/incordai/"
+          "CARGO_NET_GIT_FETCH_WITH_CLI=true" | Add-Content -Encoding utf8 $env:GITHUB_ENV
           foreach ($entry in @(@('Inmem-core','..\Inmem'), @('insi-core','..\insi'), @('incode-core','..\incord-code'), @('Inagent-core','..\inagent'), @('inveda-core','..\inveda'))) {
             $repo = $entry[0]; $dir = $entry[1]
             if (-not (Test-Path "$dir\.git")) {
-              git clone --depth 1 "https://x-access-token:${token}@github.com/incordai/${repo}.git" $dir
+              git clone --depth 1 "https://github.com/incordai/${repo}.git" $dir
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             }
           }
@@ -711,6 +774,14 @@ jobs:
         run: |
           $env:RUSTUP_TOOLCHAIN = "stable-x86_64-pc-windows-msvc"
           npx tauri build --bundles nsis --config src-tauri/tauri.engine.windows.conf.json --config "$env:RUNNER_TEMP\tauri.release.conf.json"
+
+      - name: Clean temporary git auth
+        if: always()
+        shell: bash
+        run: |
+          for k in $(git config --global --name-only --get-regexp '^url\..*github\.com/incordai/\.insteadof$' 2>/dev/null || true); do
+            git config --global --unset-all "$k" || true
+          done
 
       - name: Stage Windows installer
         run: |

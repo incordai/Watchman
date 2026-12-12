@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { isCurrent, missingFromBundle, requireTool, stagedPath, toolSource } from './stage-built-tool-lib.mjs'
+import { isCurrent, missingFromBundle, requireTool, resolveTargetTriple, stagedPath, toolSource } from './stage-built-tool-lib.mjs'
 
 const SETTINGS = {
   binary: 'insi',
@@ -158,4 +158,16 @@ test('incu is a tool built from source, shipped in every bundle config and stage
     assert.match(scripts[build], /npm run stage:incu/, build)
   }
   assert.match(readFileSync(join(root, 'scripts', 'build-localtest.mjs'), 'utf8'), /'stage-built-tool\.mjs'\), 'incu'\]/)
+})
+
+test('resolveTargetTriple honors --target flag, Tauri/Cargo env vars, and falls back to host', () => {
+  assert.equal(
+    resolveTargetTriple(['node', 'script', '--target', 'x86_64-apple-darwin'], { TAURI_ENV_TARGET_TRIPLE: 'aarch64-apple-darwin' }, 'aarch64-apple-darwin'),
+    'x86_64-apple-darwin',
+  )
+  assert.equal(
+    resolveTargetTriple(['node', 'script'], { TAURI_ENV_TARGET_TRIPLE: 'x86_64-apple-darwin' }, 'aarch64-apple-darwin'),
+    'x86_64-apple-darwin',
+  )
+  assert.equal(resolveTargetTriple(['node', 'script'], {}, 'aarch64-apple-darwin'), 'aarch64-apple-darwin')
 })
