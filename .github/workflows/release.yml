@@ -15,11 +15,331 @@ permissions:
   contents: read
 
 jobs:
-  release:
-    needs: [linux, linux-rpm, windows]
+  linux:
+    name: Linux packages (.deb + .AppImage)
+    runs-on: ubuntu-22.04
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux system dependencies
+        run: bash scripts/install-linux-deps-debian.sh
+
+      - name: Ensure GCC 12 for AVX-512 FP16 engine builds
+        run: |
+          if ! command -v gcc-12 >/dev/null 2>&1 || ! command -v g++-12 >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y gcc-12 g++-12
+          fi
+
+      - run: npm ci
+
+      - name: Checkout private core engine & sidecar repos
+        env:
+          CORE_TOKEN: ${{ secrets.INCORD_CORE_TOKEN || secrets.GH_PAT }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CORE_TOKEN:-}" ]; then
+            echo "::error::INCORD_CORE_TOKEN (or GH_PAT) secret is required to clone Inmem-core, insi-core, incode-core, Inagent-core, and inveda-core." >&2
+            exit 1
+          fi
+          git config --global "url.https://x-access-token:${CORE_TOKEN}@github.com/incordai/.insteadOf" "https://github.com/incordai/"
+          echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
+          for pair in "Inmem-core:../Inmem" "insi-core:../insi" "incode-core:../incord-code" "Inagent-core:../inagent" "inveda-core:../inveda"; do
+            repo="${pair%%:*}"
+            dir="${pair#*:}"
+            if [ ! -d "$dir/.git" ]; then
+              git clone --depth 1 "https://github.com/incordai/${repo}.git" "$dir"
+            fi
+          done
+          SIDECAR_LOCK_HASH=$(sha256sum ../Inmem/Cargo.lock ../insi/Cargo.lock ../incord-code/Cargo.lock ../inagent/Cargo.lock ../inveda/Cargo.lock | sha256sum | awk '{print $1}')
+          echo "SIDECAR_LOCK_HASH=${SIDECAR_LOCK_HASH}" >> "$GITHUB_ENV"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-linux-deb
+          key: ${{ env.SIDECAR_LOCK_HASH }}
+
+      - name: Build Linux packages
+        env:
+          CC: gcc-12
+          CXX: g++-12
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: npm run build:linux
+
+      - name: Clean temporary git auth
+        if: always()
+        run: |
+          for k in $(git config --global --name-only --get-regexp '^url\..*github\.com/incordai/\.insteadof$' 2>/dev/null || true); do
+            git config --global --unset-all "$k" || true
+          done
+
+      - name: Stage Linux packages
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          deb=(target/release/bundle/deb/*.deb)
+          appimage=(target/release/bundle/appimage/*.AppImage)
+          if (( ${#deb[@]} != 1 || ${#appimage[@]} != 1 )); then
+            echo "Expected exactly one .deb and one AppImage" >&2
+            exit 1
+          fi
+          mkdir -p release-artifacts
+          cp "${deb[0]}" "${appimage[0]}" release-artifacts/
+
+      - name: Upload Linux packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: linux-packages
+          path: release-artifacts/
+          if-no-files-found: error
+
+  linux-rpm:
+    name: Linux rpm package (AlmaLinux 10 / Fedora)
+    runs-on: ubuntu-latest
+    container: almalinux:10
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - name: Install git and tar
+        run: dnf install -y git tar
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Enterprise Linux system dependencies
+        run: bash scripts/install-linux-deps-fedora.sh
+
+      - run: npm ci
+
+      - name: Checkout private core engine & sidecar repos
+        env:
+          CORE_TOKEN: ${{ secrets.INCORD_CORE_TOKEN || secrets.GH_PAT }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CORE_TOKEN:-}" ]; then
+            echo "::error::INCORD_CORE_TOKEN (or GH_PAT) secret is required to clone Inmem-core, insi-core, incode-core, Inagent-core, and inveda-core." >&2
+            exit 1
+          fi
+          git config --global "url.https://x-access-token:${CORE_TOKEN}@github.com/incordai/.insteadOf" "https://github.com/incordai/"
+          echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
+          for pair in "Inmem-core:../Inmem" "insi-core:../insi" "incode-core:../incord-code" "Inagent-core:../inagent" "inveda-core:../inveda"; do
+            repo="${pair%%:*}"
+            dir="${pair#*:}"
+            if [ ! -d "$dir/.git" ]; then
+              git clone --depth 1 "https://github.com/incordai/${repo}.git" "$dir"
+            fi
+          done
+          SIDECAR_LOCK_HASH=$(sha256sum ../Inmem/Cargo.lock ../insi/Cargo.lock ../incord-code/Cargo.lock ../inagent/Cargo.lock ../inveda/Cargo.lock | sha256sum | awk '{print $1}')
+          echo "SIDECAR_LOCK_HASH=${SIDECAR_LOCK_HASH}" >> "$GITHUB_ENV"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-linux-rpm
+          key: ${{ env.SIDECAR_LOCK_HASH }}
+
+      - name: Build rpm package
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: npm run build:fedora
+
+      - name: Clean temporary git auth
+        if: always()
+        run: |
+          for k in $(git config --global --name-only --get-regexp '^url\..*github\.com/incordai/\.insteadof$' 2>/dev/null || true); do
+            git config --global --unset-all "$k" || true
+          done
+
+      - name: Install and stage the generated rpm
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          bundle=(target/release/bundle/rpm/*.rpm)
+          if (( ${#bundle[@]} != 1 )); then
+            echo "Expected exactly one .rpm" >&2
+            exit 1
+          fi
+          requires="$(rpm -qp --requires "${bundle[0]}")"
+          for dep in webkit2gtk4.1 gtk3 libappindicator-gtk3 librsvg2 openssl-libs; do
+            if ! grep -qx "$dep" <<<"$requires"; then
+              echo "rpm is missing Requires: $dep" >&2
+              exit 1
+            fi
+          done
+          dnf install -y "${bundle[0]}"
+          rpm -q "$(rpm -qp --queryformat '%{NAME}' "${bundle[0]}")"
+          mkdir -p release-artifacts
+          cp "${bundle[0]}" release-artifacts/
+
+      - name: Upload rpm package
+        uses: actions/upload-artifact@v7
+        with:
+          name: linux-rpm-package
+          path: release-artifacts/
+          if-no-files-found: error
+
+  windows:
+    name: Windows installer (.exe)
+    runs-on: windows-latest
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - run: npm ci
+
+      - name: Write Windows release config
+        env:
+          TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
+          TAURI_UPDATER_ENDPOINT: ${{ secrets.TAURI_UPDATER_ENDPOINT }}
+          R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          $repoRelease = Get-Content "src-tauri\tauri.release.conf.json" -Raw | ConvertFrom-Json
+          $pubkey = $env:TAURI_UPDATER_PUBKEY
+          if ([string]::IsNullOrWhiteSpace($pubkey)) { $pubkey = $repoRelease.plugins.updater.pubkey }
+          $endpoint = $env:TAURI_UPDATER_ENDPOINT
+          if ([string]::IsNullOrWhiteSpace($endpoint) -and -not [string]::IsNullOrWhiteSpace($env:R2_PUBLIC_BASE_URL)) {
+            $endpoint = "$($env:R2_PUBLIC_BASE_URL.TrimEnd('/'))/latest.json"
+          }
+          if ([string]::IsNullOrWhiteSpace($endpoint)) { $endpoint = $repoRelease.plugins.updater.endpoints[0] }
+          $hasUpdater = (-not [string]::IsNullOrWhiteSpace($pubkey)) -and (-not [string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) -and (-not [string]::IsNullOrWhiteSpace($endpoint))
+          if ($hasUpdater) {
+            $config = @{
+              bundle = @{ createUpdaterArtifacts = $true }
+              plugins = @{ updater = @{ pubkey = $pubkey; endpoints = @($endpoint) } }
+            }
+          } else {
+            $config = @{
+              bundle = @{ createUpdaterArtifacts = $false }
+            }
+          }
+          $config | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 "$env:RUNNER_TEMP\tauri.release.conf.json"
+
+      - name: Checkout private core engine & sidecar repos
+        env:
+          CORE_TOKEN: ${{ secrets.INCORD_CORE_TOKEN || secrets.GH_PAT }}
+        run: |
+          $token = $env:CORE_TOKEN
+          if ([string]::IsNullOrWhiteSpace($token)) {
+            Write-Error "INCORD_CORE_TOKEN (or GH_PAT) secret is required to clone Inmem-core, insi-core, incode-core, Inagent-core, and inveda-core."
+            exit 1
+          }
+          git config --global "url.https://x-access-token:${token}@github.com/incordai/.insteadOf" "https://github.com/incordai/"
+          "CARGO_NET_GIT_FETCH_WITH_CLI=true" | Add-Content -Encoding utf8 $env:GITHUB_ENV
+          foreach ($entry in @(@('Inmem-core','..\Inmem'), @('insi-core','..\insi'), @('incode-core','..\incord-code'), @('Inagent-core','..\inagent'), @('inveda-core','..\inveda'))) {
+            $repo = $entry[0]; $dir = $entry[1]
+            if (-not (Test-Path "$dir\.git")) {
+              git clone --depth 1 "https://github.com/incordai/${repo}.git" $dir
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          }
+          $hashes = @('..\Inmem\Cargo.lock','..\insi\Cargo.lock','..\incord-code\Cargo.lock','..\inagent\Cargo.lock','..\inveda\Cargo.lock') |
+            ForEach-Object { (Get-FileHash $_ -Algorithm SHA256).Hash }
+          $joined = $hashes -join "`n"
+          $sha = [System.BitConverter]::ToString(
+            [System.Security.Cryptography.SHA256]::Create().ComputeHash([System.Text.Encoding]::UTF8.GetBytes($joined))
+          ).Replace('-', '').ToLowerInvariant()
+          "SIDECAR_LOCK_HASH=$sha" | Add-Content -Encoding utf8 $env:GITHUB_ENV
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-windows-x64
+          key: ${{ env.SIDECAR_LOCK_HASH }}
+
+      - name: Stage sidecar binaries and engines (owner_push + gpu)
+        run: |
+          npm run stage:engine
+          npm run stage:web-reader
+          npm run stage:mailpit
+          npm run stage:insi
+          npm run stage:insbx
+          npm run stage:incode
+          npm run stage:incu
+          npm run stage:inagent
+          npm run stage:inveda
+          npm run stage:security-tools
+          npm run stage:whiteboard
+
+      - name: Build Windows installer (.exe only, all-in-one)
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $env:RUSTUP_TOOLCHAIN = "stable-x86_64-pc-windows-msvc"
+          npx tauri build --bundles nsis --config src-tauri/tauri.engine.windows.conf.json --config "$env:RUNNER_TEMP\tauri.release.conf.json"
+
+      - name: Clean temporary git auth
+        if: always()
+        shell: bash
+        run: |
+          for k in $(git config --global --name-only --get-regexp '^url\..*github\.com/incordai/\.insteadof$' 2>/dev/null || true); do
+            git config --global --unset-all "$k" || true
+          done
+
+      - name: Stage Windows installer
+        run: |
+          $installers = @(Get-ChildItem "target/release/bundle/nsis" -Filter "*.exe" -ErrorAction SilentlyContinue)
+          $signatures = @(Get-ChildItem "target/release/bundle/nsis" -Filter "*.exe.sig" -ErrorAction SilentlyContinue)
+          if ($installers.Count -lt 1) {
+            throw "Expected at least one NSIS .exe installer"
+          }
+          New-Item -ItemType Directory -Force "release-artifacts" | Out-Null
+          Copy-Item -Path $installers[0].FullName -Destination "release-artifacts/"
+          if ($signatures.Count -ge 1) {
+            Copy-Item -Path $signatures[0].FullName -Destination "release-artifacts/"
+          }
+
+      - name: Upload Windows packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-packages
+          path: release-artifacts/
+          if-no-files-found: error
+
+  macos:
+    name: macOS (${{ matrix.label }})
     runs-on: macos-latest
-    permissions:
-      contents: write
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Apple Silicon
+            target: aarch64-apple-darwin
+            lipo_arch: arm64
+            updater_tar: Watchman.app.tar.gz
+            artifact: macos-arm64-packages
+          - label: Intel
+            target: x86_64-apple-darwin
+            lipo_arch: x86_64
+            updater_tar: Watchman_x64.app.tar.gz
+            artifact: macos-x64-packages
     steps:
       - uses: actions/checkout@v7
         with:
@@ -32,41 +352,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
-
-      - name: Resolve release tag and version
-        env:
-          INPUT_TAG: ${{ inputs.tag }}
-        run: |
-          set -euo pipefail
-          PKG=$(node -p "require('./package.json').version")
-          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
-            TAG_NAME="${INPUT_TAG:-v$PKG}"
-          else
-            TAG_NAME="${GITHUB_REF_NAME}"
-          fi
-          VERSION="${TAG_NAME#v}"
-          echo "RELEASE_TAG=$TAG_NAME" >> "$GITHUB_ENV"
-          echo "RELEASE_VERSION=$VERSION" >> "$GITHUB_ENV"
-          CONF=$(node -p "require('./src-tauri/tauri.conf.json').version")
-          CARGO=$(awk '/^\[workspace.package\]/{f=1} f && /^version = /{gsub(/"/, "", $3); print $3; exit}' Cargo.toml)
-          if [ "$VERSION" != "$CONF" ] || [ "$VERSION" != "$PKG" ] || [ "$VERSION" != "$CARGO" ]; then
-            echo "Tag $TAG_NAME does not match package.json ($PKG), Cargo.toml ($CARGO), or tauri.conf.json ($CONF)" >&2
-            exit 1
-          fi
-          node - "$VERSION" <<'NODE'
-          const { readFileSync } = require("node:fs");
-          const version = process.argv[2];
-          const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-          const heading = new RegExp(
-            `^## \\[${escaped}\\](?: - \\d{4}-\\d{2}-\\d{2})?$`,
-            "m",
-          );
-          if (!heading.test(readFileSync("CHANGELOG.md", "utf8"))) {
-            console.error(`CHANGELOG.md has no valid release section for ${version}`);
-            process.exit(1);
-          }
-          NODE
+          targets: ${{ matrix.target }}
 
       - name: Write Apple API key (when configured)
         env:
@@ -99,10 +385,17 @@ jobs:
               git clone --depth 1 "https://github.com/incordai/${repo}.git" "$dir"
             fi
           done
+          SIDECAR_LOCK_HASH=$(shasum -a 256 ../Inmem/Cargo.lock ../insi/Cargo.lock ../incord-code/Cargo.lock ../inagent/Cargo.lock ../inveda/Cargo.lock | shasum -a 256 | awk '{print $1}')
+          echo "SIDECAR_LOCK_HASH=${SIDECAR_LOCK_HASH}" >> "$GITHUB_ENV"
 
-      - name: Stage sidecar binaries and engines (aarch64-apple-darwin)
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-macos-${{ matrix.target }}
+          key: ${{ env.SIDECAR_LOCK_HASH }}
+
+      - name: Stage sidecar binaries and engines (${{ matrix.target }})
         env:
-          TAURI_ENV_TARGET_TRIPLE: aarch64-apple-darwin
+          TAURI_ENV_TARGET_TRIPLE: ${{ matrix.target }}
         run: |
           npm run stage:engine
           npm run stage:web-reader
@@ -152,45 +445,11 @@ jobs:
           );
           appendFileSync(
             process.env.GITHUB_ENV,
-            `MACOS_SIGNED=${identity !== "-" ? "true" : "false"}\nHAS_UPDATER=${hasUpdater ? "true" : "false"}\nUPDATER_ENDPOINT=${endpoint}\n`,
+            `MACOS_SIGNED=${identity !== "-" ? "true" : "false"}\nHAS_UPDATER=${hasUpdater ? "true" : "false"}\n`,
           );
           NODE
 
-      - name: Build macOS Apple Silicon package
-        env:
-          NODE_OPTIONS: --max-old-space-size=6144
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          # Tauri treats an empty env var as set and tries to import an empty .p12 / key; unset blank secrets.
-          [ -n "${APPLE_CERTIFICATE:-}" ] || unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD
-          [ -n "${APPLE_SIGNING_IDENTITY:-}" ] || unset APPLE_SIGNING_IDENTITY
-          [ -n "${APPLE_API_KEY:-}" ] || unset APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_PATH
-          [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ] || unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
-          npx tauri build --target aarch64-apple-darwin --bundles app,dmg --config src-tauri/tauri.engine.macos.conf.json --config "$RUNNER_TEMP/tauri.release.conf.json"
-
-      - name: Stage sidecar binaries and engines (x86_64-apple-darwin)
-        env:
-          TAURI_ENV_TARGET_TRIPLE: x86_64-apple-darwin
-        run: |
-          npm run stage:engine
-          npm run stage:web-reader
-          npm run stage:mailpit
-          npm run stage:insi
-          npm run stage:insbx
-          npm run stage:incode
-          npm run stage:incu
-          npm run stage:inagent
-          npm run stage:inveda
-          npm run stage:security-tools
-
-      - name: Build macOS Intel package
+      - name: Build macOS package (${{ matrix.label }})
         env:
           NODE_OPTIONS: --max-old-space-size=6144
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -206,7 +465,7 @@ jobs:
           [ -n "${APPLE_SIGNING_IDENTITY:-}" ] || unset APPLE_SIGNING_IDENTITY
           [ -n "${APPLE_API_KEY:-}" ] || unset APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_PATH
           [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ] || unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
-          npx tauri build --target x86_64-apple-darwin --bundles app,dmg --config src-tauri/tauri.engine.macos.conf.json --config "$RUNNER_TEMP/tauri.release.conf.json"
+          npx tauri build --target "${{ matrix.target }}" --bundles app,dmg --config src-tauri/tauri.engine.macos.conf.json --config "$RUNNER_TEMP/tauri.release.conf.json"
 
       - name: Clean temporary git auth
         if: always()
@@ -215,44 +474,137 @@ jobs:
             git config --global --unset-all "$k" || true
           done
 
-      - name: Verify macOS package architectures
+      - name: Verify and stage macOS package (${{ matrix.label }})
         run: |
           set -euo pipefail
-          verify_app() {
-            local app="$1"
-            local expected_arch="$2"
-            local executable
-            local actual_arch
-            executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
-            actual_arch=$(lipo -archs "$app/Contents/MacOS/$executable")
-            if [[ "$actual_arch" != "$expected_arch" ]]; then
-              echo "Expected $app to contain only $expected_arch, got: $actual_arch" >&2
-              exit 1
-            fi
-            if [[ "${MACOS_SIGNED:-false}" == "true" ]]; then
-              codesign --verify --deep --strict --verbose=2 "$app"
-            fi
+          shopt -s nullglob
+          BUNDLE="target/${{ matrix.target }}/release/bundle"
+          APP="$BUNDLE/macos/Watchman.app"
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")
+          actual_arch=$(lipo -archs "$APP/Contents/MacOS/$executable")
+          if [[ "$actual_arch" != "${{ matrix.lipo_arch }}" ]]; then
+            echo "Expected $APP to contain only ${{ matrix.lipo_arch }}, got: $actual_arch" >&2
+            exit 1
+          fi
+          if [[ "${MACOS_SIGNED:-false}" == "true" ]]; then
+            codesign --verify --deep --strict --verbose=2 "$APP"
+          fi
+          dmgs=("$BUNDLE"/dmg/*.dmg)
+          if (( ${#dmgs[@]} != 1 )); then
+            echo "Expected exactly one .dmg in $BUNDLE/dmg" >&2
+            exit 1
+          fi
+          mkdir -p release-artifacts
+          cp "${dmgs[0]}" release-artifacts/
+          tars=("$BUNDLE"/macos/*.app.tar.gz)
+          if [[ "${HAS_UPDATER:-false}" == "true" ]] && (( ${#tars[@]} >= 1 )) && [[ -f "${tars[0]}.sig" ]]; then
+            cp "${tars[0]}" "release-artifacts/${{ matrix.updater_tar }}"
+            cp "${tars[0]}.sig" "release-artifacts/${{ matrix.updater_tar }}.sig"
+          fi
+
+      - name: Upload macOS package (${{ matrix.label }})
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: release-artifacts/
+          if-no-files-found: error
+
+  release:
+    name: Publish release assets
+    needs: [linux, linux-rpm, windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Resolve release tag, version, and updater metadata
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
+          TAURI_UPDATER_ENDPOINT: ${{ secrets.TAURI_UPDATER_ENDPOINT }}
+          R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          PKG=$(node -p "require('./package.json').version")
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            TAG_NAME="${INPUT_TAG:-v$PKG}"
+          else
+            TAG_NAME="${GITHUB_REF_NAME}"
+          fi
+          VERSION="${TAG_NAME#v}"
+          echo "RELEASE_TAG=$TAG_NAME" >> "$GITHUB_ENV"
+          echo "RELEASE_VERSION=$VERSION" >> "$GITHUB_ENV"
+          CONF=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          CARGO=$(awk '/^\[workspace.package\]/{f=1} f && /^version = /{gsub(/"/, "", $3); print $3; exit}' Cargo.toml)
+          if [ "$VERSION" != "$CONF" ] || [ "$VERSION" != "$PKG" ] || [ "$VERSION" != "$CARGO" ]; then
+            echo "Tag $TAG_NAME does not match package.json ($PKG), Cargo.toml ($CARGO), or tauri.conf.json ($CONF)" >&2
+            exit 1
+          fi
+          node - "$VERSION" <<'NODE'
+          const { readFileSync, appendFileSync } = require("node:fs");
+          const version = process.argv[2];
+          const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const heading = new RegExp(
+            `^## \\[${escaped}\\](?: - \\d{4}-\\d{2}-\\d{2})?$`,
+            "m",
+          );
+          if (!heading.test(readFileSync("CHANGELOG.md", "utf8"))) {
+            console.error(`CHANGELOG.md has no valid release section for ${version}`);
+            process.exit(1);
           }
-          verify_app "target/aarch64-apple-darwin/release/bundle/macos/Watchman.app" arm64
-          verify_app "target/x86_64-apple-darwin/release/bundle/macos/Watchman.app" x86_64
+          const repoRelease = JSON.parse(readFileSync("src-tauri/tauri.release.conf.json", "utf8"));
+          const pubkey = (process.env.TAURI_UPDATER_PUBKEY || "").trim() || (repoRelease?.plugins?.updater?.pubkey || "").trim();
+          const privkey = (process.env.TAURI_SIGNING_PRIVATE_KEY || "").trim();
+          const endpoint =
+            (process.env.TAURI_UPDATER_ENDPOINT || "").trim() ||
+            (process.env.R2_PUBLIC_BASE_URL
+              ? `${process.env.R2_PUBLIC_BASE_URL.replace(/\/$/, "")}/latest.json`
+              : "") ||
+            (repoRelease?.plugins?.updater?.endpoints?.[0] || "").trim();
+          const hasUpdater = Boolean(pubkey && privkey && endpoint);
+          appendFileSync(
+            process.env.GITHUB_ENV,
+            `HAS_UPDATER=${hasUpdater ? "true" : "false"}\nUPDATER_ENDPOINT=${endpoint}\n`,
+          );
+          NODE
 
       - name: Download Linux packages
         uses: actions/download-artifact@v8
         with:
           name: linux-packages
-          path: target/release/bundle/linux
+          path: dist-release/linux
 
       - name: Download Linux rpm package
         uses: actions/download-artifact@v8
         with:
           name: linux-rpm-package
-          path: target/release/bundle/rpm
+          path: dist-release/rpm
 
       - name: Download Windows packages
         uses: actions/download-artifact@v8
         with:
           name: windows-packages
-          path: target/release/bundle/windows
+          path: dist-release/windows
+
+      - name: Download macOS Apple Silicon packages
+        uses: actions/download-artifact@v8
+        with:
+          name: macos-arm64-packages
+          path: dist-release/macos-arm64
+
+      - name: Download macOS Intel packages
+        uses: actions/download-artifact@v8
+        with:
+          name: macos-x64-packages
+          path: dist-release/macos-x64
 
       - name: Upload to R2 (when configured)
         if: env.HAS_UPDATER == 'true'
@@ -270,16 +622,13 @@ jobs:
             exit 0
           fi
           VERSION="$RELEASE_VERSION"
-          BUNDLE="target/release/bundle"
-          ARM_BUNDLE="target/aarch64-apple-darwin/release/bundle"
-          INTEL_BUNDLE="target/x86_64-apple-darwin/release/bundle"
           shopt -s nullglob
-          ARM_TARS=("$ARM_BUNDLE"/macos/*.app.tar.gz)
-          ARM_DMGS=("$ARM_BUNDLE"/dmg/*.dmg)
-          INTEL_TARS=("$INTEL_BUNDLE"/macos/*.app.tar.gz)
-          INTEL_DMGS=("$INTEL_BUNDLE"/dmg/*.dmg)
-          WINDOWS_INSTALLERS=("$BUNDLE"/windows/*.exe)
-          WINDOWS_SIGNATURES=("$BUNDLE"/windows/*.exe.sig)
+          ARM_TARS=(dist-release/macos-arm64/*.app.tar.gz)
+          ARM_DMGS=(dist-release/macos-arm64/*.dmg)
+          INTEL_TARS=(dist-release/macos-x64/*.app.tar.gz)
+          INTEL_DMGS=(dist-release/macos-x64/*.dmg)
+          WINDOWS_INSTALLERS=(dist-release/windows/*.exe)
+          WINDOWS_SIGNATURES=(dist-release/windows/*.exe.sig)
           ARM_TAR="${ARM_TARS[0]}"
           ARM_SIG="${ARM_TAR}.sig"
           ARM_DMG="${ARM_DMGS[0]}"
@@ -337,7 +686,9 @@ jobs:
           );
           NODE
 
-          brew list awscli >/dev/null 2>&1 || brew install awscli
+          if ! command -v aws >/dev/null 2>&1; then
+            sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y awscli
+          fi
           IMMUTABLE_CACHE="public,max-age=31536000,immutable"
           NO_CACHE="no-store,max-age=0,must-revalidate"
           aws s3 cp "$ARM_DMG" "s3://${R2_BUCKET_NAME}/${ARM_DMG_KEY}" --cache-control "$IMMUTABLE_CACHE" --endpoint-url "$ENDPOINT"
@@ -361,7 +712,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${VPS_SSH_KEY:-}" ] || [ -z "${VPS_HOST:-}" ]; then
-            echo "VPS_SSH_KEY / VPS_HOST not configured; skipping incord.ai VPS direct installer upload."
+            echo "VPS_SSH_KEY / VPS_HOST not configured; skipping VPS push (GitHub release webhook handles VPS pull)."
             exit 0
           fi
           VERSION="$RELEASE_VERSION"
@@ -371,19 +722,16 @@ jobs:
           FEED_URL="${UPDATER_ENDPOINT:-https://incord.ai/dl/watchman/latest.json}"
           BASE_URL="${FEED_URL%/*}"
           VER_BASE_URL="${BASE_URL}/${VERSION}"
-          BUNDLE="target/release/bundle"
-          ARM_BUNDLE="target/aarch64-apple-darwin/release/bundle"
-          INTEL_BUNDLE="target/x86_64-apple-darwin/release/bundle"
           shopt -s nullglob
-          ARM_TARS=("$ARM_BUNDLE"/macos/*.app.tar.gz)
-          ARM_DMGS=("$ARM_BUNDLE"/dmg/*.dmg)
-          INTEL_TARS=("$INTEL_BUNDLE"/macos/*.app.tar.gz)
-          INTEL_DMGS=("$INTEL_BUNDLE"/dmg/*.dmg)
-          DEBS=("$BUNDLE"/linux/*.deb)
-          APPIMAGES=("$BUNDLE"/linux/*.AppImage)
-          RPMS=("$BUNDLE"/rpm/*.rpm)
-          WIN_EXES=("$BUNDLE"/windows/*.exe)
-          WIN_SIGS=("$BUNDLE"/windows/*.exe.sig)
+          ARM_TARS=(dist-release/macos-arm64/*.app.tar.gz)
+          ARM_DMGS=(dist-release/macos-arm64/*.dmg)
+          INTEL_TARS=(dist-release/macos-x64/*.app.tar.gz)
+          INTEL_DMGS=(dist-release/macos-x64/*.dmg)
+          DEBS=(dist-release/linux/*.deb)
+          APPIMAGES=(dist-release/linux/*.AppImage)
+          RPMS=(dist-release/rpm/*.rpm)
+          WIN_EXES=(dist-release/windows/*.exe)
+          WIN_SIGS=(dist-release/windows/*.exe.sig)
 
           STAGE="$RUNNER_TEMP/vps-watchman-dl"
           STAGE_VER="$STAGE/${VERSION}"
@@ -416,7 +764,7 @@ jobs:
             cp "${WIN_SIGS[0]}" "$STAGE_VER/${WIN_EXE_NAME}.sig"
           fi
 
-          (cd "$STAGE_VER" && shasum -a 256 Watchman* > SHA256SUMS.txt)
+          (cd "$STAGE_VER" && sha256sum Watchman* > SHA256SUMS.txt)
 
           VERSION="$VERSION" \
             VER_BASE_URL="$VER_BASE_URL" \
@@ -490,7 +838,6 @@ jobs:
           chmod 600 "$SSH_KEY_PATH"
           SSH_OPTS="-i $SSH_KEY_PATH -o StrictHostKeyChecking=accept-new -o BatchMode=yes"
           ssh $SSH_OPTS "${REMOTE_USER}@${VPS_HOST}" "mkdir -p '${REMOTE_VER_DIR}'"
-          # Upload versioned installers inside /dl/watchman/<version>/ first, then atomically swap manifests and convenience symlinks.
           scp $SSH_OPTS "$STAGE_VER"/* "${REMOTE_USER}@${VPS_HOST}:${REMOTE_VER_DIR}/"
           scp $SSH_OPTS "$STAGE/desktop-version.json" "${REMOTE_USER}@${VPS_HOST}:${REMOTE_DIR}/desktop-version.json.tmp"
           if [[ "$HAS_SIGS" == "true" ]]; then
@@ -515,17 +862,14 @@ jobs:
           set -euo pipefail
           VERSION="$RELEASE_VERSION"
           TAG="$RELEASE_TAG"
-          BUNDLE="target/release/bundle"
-          ARM_BUNDLE="target/aarch64-apple-darwin/release/bundle"
-          INTEL_BUNDLE="target/x86_64-apple-darwin/release/bundle"
           shopt -s nullglob
 
-          ARM_DMGS=("$ARM_BUNDLE"/dmg/*.dmg)
-          INTEL_DMGS=("$INTEL_BUNDLE"/dmg/*.dmg)
-          DEBS=("$BUNDLE"/linux/*.deb)
-          APPIMAGES=("$BUNDLE"/linux/*.AppImage)
-          RPMS=("$BUNDLE"/rpm/*.rpm)
-          EXES=("$BUNDLE"/windows/*.exe)
+          ARM_DMGS=(dist-release/macos-arm64/*.dmg)
+          INTEL_DMGS=(dist-release/macos-x64/*.dmg)
+          DEBS=(dist-release/linux/*.deb)
+          APPIMAGES=(dist-release/linux/*.AppImage)
+          RPMS=(dist-release/rpm/*.rpm)
+          EXES=(dist-release/windows/*.exe)
 
           for label_count in \
             "macOS Apple Silicon DMG:${#ARM_DMGS[@]}" \
@@ -542,9 +886,6 @@ jobs:
             fi
           done
 
-          RELEASE_ASSETS="$RUNNER_TEMP/github-release-assets"
-          mkdir -p "$RELEASE_ASSETS"
-
           ASSETS=(
             "${ARM_DMGS[0]}"
             "${INTEL_DMGS[0]}"
@@ -555,18 +896,14 @@ jobs:
           )
 
           if [[ "${HAS_UPDATER:-false}" == "true" ]]; then
-            ARM_TARS=("$ARM_BUNDLE"/macos/*.app.tar.gz)
-            INTEL_TARS=("$INTEL_BUNDLE"/macos/*.app.tar.gz)
-            WIN_SIGS=("$BUNDLE"/windows/*.exe.sig)
+            ARM_TARS=(dist-release/macos-arm64/*.app.tar.gz)
+            INTEL_TARS=(dist-release/macos-x64/*.app.tar.gz)
+            WIN_SIGS=(dist-release/windows/*.exe.sig)
             if (( ${#ARM_TARS[@]} >= 1 )) && [[ -f "${ARM_TARS[0]}.sig" ]]; then
-              cp "${ARM_TARS[0]}" "$RELEASE_ASSETS/Watchman.app.tar.gz"
-              cp "${ARM_TARS[0]}.sig" "$RELEASE_ASSETS/Watchman.app.tar.gz.sig"
-              ASSETS+=("$RELEASE_ASSETS/Watchman.app.tar.gz" "$RELEASE_ASSETS/Watchman.app.tar.gz.sig")
+              ASSETS+=("${ARM_TARS[0]}" "${ARM_TARS[0]}.sig")
             fi
             if (( ${#INTEL_TARS[@]} >= 1 )) && [[ -f "${INTEL_TARS[0]}.sig" ]]; then
-              cp "${INTEL_TARS[0]}" "$RELEASE_ASSETS/Watchman_x64.app.tar.gz"
-              cp "${INTEL_TARS[0]}.sig" "$RELEASE_ASSETS/Watchman_x64.app.tar.gz.sig"
-              ASSETS+=("$RELEASE_ASSETS/Watchman_x64.app.tar.gz" "$RELEASE_ASSETS/Watchman_x64.app.tar.gz.sig")
+              ASSETS+=("${INTEL_TARS[0]}" "${INTEL_TARS[0]}.sig")
             fi
             if (( ${#WIN_SIGS[@]} >= 1 )); then
               ASSETS+=("${WIN_SIGS[0]}")
@@ -596,277 +933,3 @@ jobs:
               --notes-file "$NOTES_FILE" \
               "${ASSETS[@]}"
           fi
-
-  linux:
-    name: Linux packages (.deb + .AppImage)
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - name: Install Linux system dependencies
-        run: bash scripts/install-linux-deps-debian.sh
-
-      - name: Ensure GCC 12 for AVX-512 FP16 engine builds
-        run: |
-          if ! command -v gcc-12 >/dev/null 2>&1 || ! command -v g++-12 >/dev/null 2>&1; then
-            sudo apt-get update
-            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y gcc-12 g++-12
-          fi
-
-      - run: npm ci
-
-      - name: Checkout private core engine & sidecar repos
-        env:
-          CORE_TOKEN: ${{ secrets.INCORD_CORE_TOKEN || secrets.GH_PAT }}
-        run: |
-          set -euo pipefail
-          if [ -z "${CORE_TOKEN:-}" ]; then
-            echo "::error::INCORD_CORE_TOKEN (or GH_PAT) secret is required to clone Inmem-core, insi-core, incode-core, Inagent-core, and inveda-core." >&2
-            exit 1
-          fi
-          git config --global "url.https://x-access-token:${CORE_TOKEN}@github.com/incordai/.insteadOf" "https://github.com/incordai/"
-          echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
-          for pair in "Inmem-core:../Inmem" "insi-core:../insi" "incode-core:../incord-code" "Inagent-core:../inagent" "inveda-core:../inveda"; do
-            repo="${pair%%:*}"
-            dir="${pair#*:}"
-            if [ ! -d "$dir/.git" ]; then
-              git clone --depth 1 "https://github.com/incordai/${repo}.git" "$dir"
-            fi
-          done
-
-      - name: Build Linux packages
-        env:
-          CC: gcc-12
-          CXX: g++-12
-          NODE_OPTIONS: --max-old-space-size=6144
-        run: npm run build:linux
-
-      - name: Clean temporary git auth
-        if: always()
-        run: |
-          for k in $(git config --global --name-only --get-regexp '^url\..*github\.com/incordai/\.insteadof$' 2>/dev/null || true); do
-            git config --global --unset-all "$k" || true
-          done
-
-      - name: Stage Linux packages
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          deb=(target/release/bundle/deb/*.deb)
-          appimage=(target/release/bundle/appimage/*.AppImage)
-          if (( ${#deb[@]} != 1 || ${#appimage[@]} != 1 )); then
-            echo "Expected exactly one .deb and one AppImage" >&2
-            exit 1
-          fi
-          mkdir -p release-artifacts
-          cp "${deb[0]}" "${appimage[0]}" release-artifacts/
-
-      - name: Upload Linux packages
-        uses: actions/upload-artifact@v7
-        with:
-          name: linux-packages
-          path: release-artifacts/
-          if-no-files-found: error
-
-  linux-rpm:
-    name: Linux rpm package (AlmaLinux 10 / Fedora)
-    runs-on: ubuntu-latest
-    container: almalinux:10
-    steps:
-      - name: Install git
-        run: dnf install -y git
-
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - name: Install Enterprise Linux system dependencies
-        run: bash scripts/install-linux-deps-fedora.sh
-
-      - run: npm ci
-
-      - name: Checkout private core engine & sidecar repos
-        env:
-          CORE_TOKEN: ${{ secrets.INCORD_CORE_TOKEN || secrets.GH_PAT }}
-        run: |
-          set -euo pipefail
-          if [ -z "${CORE_TOKEN:-}" ]; then
-            echo "::error::INCORD_CORE_TOKEN (or GH_PAT) secret is required to clone Inmem-core, insi-core, incode-core, Inagent-core, and inveda-core." >&2
-            exit 1
-          fi
-          git config --global "url.https://x-access-token:${CORE_TOKEN}@github.com/incordai/.insteadOf" "https://github.com/incordai/"
-          echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
-          for pair in "Inmem-core:../Inmem" "insi-core:../insi" "incode-core:../incord-code" "Inagent-core:../inagent" "inveda-core:../inveda"; do
-            repo="${pair%%:*}"
-            dir="${pair#*:}"
-            if [ ! -d "$dir/.git" ]; then
-              git clone --depth 1 "https://github.com/incordai/${repo}.git" "$dir"
-            fi
-          done
-
-      - name: Build rpm package
-        env:
-          NODE_OPTIONS: --max-old-space-size=6144
-        run: npm run build:fedora
-
-      - name: Clean temporary git auth
-        if: always()
-        run: |
-          for k in $(git config --global --name-only --get-regexp '^url\..*github\.com/incordai/\.insteadof$' 2>/dev/null || true); do
-            git config --global --unset-all "$k" || true
-          done
-
-      - name: Install and stage the generated rpm
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          bundle=(target/release/bundle/rpm/*.rpm)
-          if (( ${#bundle[@]} != 1 )); then
-            echo "Expected exactly one .rpm" >&2
-            exit 1
-          fi
-          requires="$(rpm -qp --requires "${bundle[0]}")"
-          for dep in webkit2gtk4.1 gtk3 libappindicator-gtk3 librsvg2 openssl-libs; do
-            if ! grep -qx "$dep" <<<"$requires"; then
-              echo "rpm is missing Requires: $dep" >&2
-              exit 1
-            fi
-          done
-          dnf install -y "${bundle[0]}"
-          rpm -q "$(rpm -qp --queryformat '%{NAME}' "${bundle[0]}")"
-          mkdir -p release-artifacts
-          cp "${bundle[0]}" release-artifacts/
-
-      - name: Upload rpm package
-        uses: actions/upload-artifact@v7
-        with:
-          name: linux-rpm-package
-          path: release-artifacts/
-          if-no-files-found: error
-
-  windows:
-    name: Windows installer (.exe)
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - run: npm ci
-
-      - name: Write Windows release config
-        env:
-          TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
-          TAURI_UPDATER_ENDPOINT: ${{ secrets.TAURI_UPDATER_ENDPOINT }}
-          R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-        run: |
-          $repoRelease = Get-Content "src-tauri\tauri.release.conf.json" -Raw | ConvertFrom-Json
-          $pubkey = $env:TAURI_UPDATER_PUBKEY
-          if ([string]::IsNullOrWhiteSpace($pubkey)) { $pubkey = $repoRelease.plugins.updater.pubkey }
-          $endpoint = $env:TAURI_UPDATER_ENDPOINT
-          if ([string]::IsNullOrWhiteSpace($endpoint) -and -not [string]::IsNullOrWhiteSpace($env:R2_PUBLIC_BASE_URL)) {
-            $endpoint = "$($env:R2_PUBLIC_BASE_URL.TrimEnd('/'))/latest.json"
-          }
-          if ([string]::IsNullOrWhiteSpace($endpoint)) { $endpoint = $repoRelease.plugins.updater.endpoints[0] }
-          $hasUpdater = (-not [string]::IsNullOrWhiteSpace($pubkey)) -and (-not [string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) -and (-not [string]::IsNullOrWhiteSpace($endpoint))
-          if ($hasUpdater) {
-            $config = @{
-              bundle = @{ createUpdaterArtifacts = $true }
-              plugins = @{ updater = @{ pubkey = $pubkey; endpoints = @($endpoint) } }
-            }
-          } else {
-            $config = @{
-              bundle = @{ createUpdaterArtifacts = $false }
-            }
-          }
-          $config | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 "$env:RUNNER_TEMP\tauri.release.conf.json"
-
-      - name: Checkout private core engine & sidecar repos
-        env:
-          CORE_TOKEN: ${{ secrets.INCORD_CORE_TOKEN || secrets.GH_PAT }}
-        run: |
-          $token = $env:CORE_TOKEN
-          if ([string]::IsNullOrWhiteSpace($token)) {
-            Write-Error "INCORD_CORE_TOKEN (or GH_PAT) secret is required to clone Inmem-core, insi-core, incode-core, Inagent-core, and inveda-core."
-            exit 1
-          }
-          git config --global "url.https://x-access-token:${token}@github.com/incordai/.insteadOf" "https://github.com/incordai/"
-          "CARGO_NET_GIT_FETCH_WITH_CLI=true" | Add-Content -Encoding utf8 $env:GITHUB_ENV
-          foreach ($entry in @(@('Inmem-core','..\Inmem'), @('insi-core','..\insi'), @('incode-core','..\incord-code'), @('Inagent-core','..\inagent'), @('inveda-core','..\inveda'))) {
-            $repo = $entry[0]; $dir = $entry[1]
-            if (-not (Test-Path "$dir\.git")) {
-              git clone --depth 1 "https://github.com/incordai/${repo}.git" $dir
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            }
-          }
-
-      - name: Stage sidecar binaries and engines (owner_push + gpu)
-        run: |
-          npm run stage:engine
-          npm run stage:web-reader
-          npm run stage:mailpit
-          npm run stage:insi
-          npm run stage:insbx
-          npm run stage:incode
-          npm run stage:incu
-          npm run stage:inagent
-          npm run stage:inveda
-          npm run stage:security-tools
-          npm run stage:whiteboard
-
-      - name: Build Windows installer (.exe only, all-in-one)
-        env:
-          NODE_OPTIONS: --max-old-space-size=6144
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          $env:RUSTUP_TOOLCHAIN = "stable-x86_64-pc-windows-msvc"
-          npx tauri build --bundles nsis --config src-tauri/tauri.engine.windows.conf.json --config "$env:RUNNER_TEMP\tauri.release.conf.json"
-
-      - name: Clean temporary git auth
-        if: always()
-        shell: bash
-        run: |
-          for k in $(git config --global --name-only --get-regexp '^url\..*github\.com/incordai/\.insteadof$' 2>/dev/null || true); do
-            git config --global --unset-all "$k" || true
-          done
-
-      - name: Stage Windows installer
-        run: |
-          $installers = @(Get-ChildItem "target/release/bundle/nsis" -Filter "*.exe" -ErrorAction SilentlyContinue)
-          $signatures = @(Get-ChildItem "target/release/bundle/nsis" -Filter "*.exe.sig" -ErrorAction SilentlyContinue)
-          if ($installers.Count -lt 1) {
-            throw "Expected at least one NSIS .exe installer"
-          }
-          New-Item -ItemType Directory -Force "release-artifacts" | Out-Null
-          Copy-Item -Path $installers[0].FullName -Destination "release-artifacts/"
-          if ($signatures.Count -ge 1) {
-            Copy-Item -Path $signatures[0].FullName -Destination "release-artifacts/"
-          }
-
-      - name: Upload Windows packages
-        uses: actions/upload-artifact@v7
-        with:
-          name: windows-packages
-          path: release-artifacts/
-          if-no-files-found: error
