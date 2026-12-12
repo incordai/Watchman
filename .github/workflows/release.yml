@@ -554,6 +554,13 @@ jobs:
       - name: Install Linux system dependencies
         run: bash scripts/install-linux-deps-debian.sh
 
+      - name: Ensure GCC 12 for AVX-512 FP16 engine builds
+        run: |
+          if ! command -v gcc-12 >/dev/null 2>&1 || ! command -v g++-12 >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y gcc-12 g++-12
+          fi
+
       - run: npm ci
 
       - name: Checkout private core engine & sidecar repos
@@ -577,6 +584,8 @@ jobs:
 
       - name: Build Linux packages
         env:
+          CC: gcc-12
+          CXX: g++-12
           NODE_OPTIONS: --max-old-space-size=6144
         run: npm run build:linux
 
