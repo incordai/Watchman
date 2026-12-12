@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { MAILPIT_ASSETS, MAILPIT_TAG, mailpitAssetFor, mailpitReusable, mailpitUrl, stageMailpit } from './stage-mailpit-lib.mjs'
+import { MAILPIT_ASSETS, MAILPIT_TAG, MAILPIT_VERSION_ARGS, mailpitAssetFor, mailpitReusable, mailpitUrl, stageMailpit } from './stage-mailpit-lib.mjs'
 
 test('pins a release and a full SHA-256 for every platform asset', () => {
   assert.equal(MAILPIT_TAG, 'v1.33.1')
@@ -65,6 +65,10 @@ test('reuses a staged Mailpit only when its record names the pinned tag', () => 
   assert.equal(mailpitReusable(`${MAILPIT_TAG} abc\n`), true)
   assert.equal(mailpitReusable('v1.34.0 abc'), false)
   assert.equal(mailpitReusable(''), false)
+})
+
+test('passes --no-release-check when probing staged mailpit version offline', () => {
+  assert.deepEqual(MAILPIT_VERSION_ARGS, ['version', '--no-release-check'])
 })
 
 test('is listed in the settings and the Windows and macOS bundles, and the build scripts stage it', () => {

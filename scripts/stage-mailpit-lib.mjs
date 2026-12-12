@@ -27,6 +27,8 @@ import { dirname, join } from 'node:path'
 import { fetchBytes, targetOf, unpack } from './stage-web-reader-lib.mjs'
 
 export const MAILPIT_TAG = 'v1.33.1'
+/** Pass `--no-release-check` so CI verification never fails with exit 1 on GitHub API 403 rate limits. */
+export const MAILPIT_VERSION_ARGS = ['version', '--no-release-check']
 
 /** Each platform's asset and its SHA-256, in full. */
 export const MAILPIT_ASSETS = {

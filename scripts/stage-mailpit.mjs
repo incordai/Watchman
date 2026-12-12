@@ -19,7 +19,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { mailpitRecord, mailpitReusable, stageMailpit } from './stage-mailpit-lib.mjs'
+import { MAILPIT_VERSION_ARGS, mailpitRecord, mailpitReusable, stageMailpit } from './stage-mailpit-lib.mjs'
 import { targetOf } from './stage-web-reader-lib.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -60,7 +60,7 @@ if (existsSync(staged) && mailpitReusable(readRecord())) {
 
 // A staged copy that can run here must answer its version, so a wrong or broken file fails the build.
 if (triple === host) {
-  const said = execFileSync(staged, ['version'], { encoding: 'utf8', timeout: 30_000 })
+  const said = execFileSync(staged, MAILPIT_VERSION_ARGS, { encoding: 'utf8', timeout: 30_000 })
   if (!/mailpit/i.test(said)) throw new Error(`${staged} is not Mailpit: \`version\` printed ${JSON.stringify(said.slice(0, 200))}`)
 }
 console.log(`[mailpit] staged ${staged} (${(statSync(staged).size / (1024 * 1024)).toFixed(1)} MB)`)
