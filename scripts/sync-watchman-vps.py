@@ -220,12 +220,18 @@ def sync_release(api_url: str, dest_dir: Path, base_url: str, token: str | None)
             return f"waiting: {version} missing {spec['key']} asset"
         resolved_installers[spec["key"]] = (spec, matched)
 
+    any_updater = any(
+        find_asset(assets, uspec["match_sig"]) or (uspec["match_tar"] and find_asset(assets, uspec["match_tar"]))
+        for uspec in UPDATER_SPECS
+    )
     resolved_updater: list[tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any]]] = []
     for uspec in UPDATER_SPECS:
         sig_asset = find_asset(assets, uspec["match_sig"])
         tar_asset = find_asset(assets, uspec["match_tar"]) if uspec["match_tar"] else None
         if sig_asset and (uspec["match_tar"] is None or tar_asset):
             resolved_updater.append((uspec, tar_asset, sig_asset))
+        elif any_updater:
+            return f"waiting: {version} missing {uspec['platform']} updater asset"
 
     stamp = {
         "version": version,
@@ -246,7 +252,10 @@ def sync_release(api_url: str, dest_dir: Path, base_url: str, token: str | None)
     if stamp_path.exists():
         try:
             existing = json.loads(stamp_path.read_text(encoding="utf-8"))
-            if existing == stamp and (dest_dir / "desktop-version.json").exists():
+            manifests_ok = (dest_dir / "desktop-version.json").exists() and (
+                len(resolved_updater) < len(UPDATER_SPECS) or (dest_dir / "latest.json").exists()
+            )
+            if existing == stamp and manifests_ok:
                 return f"up-to-date: {version}"
         except (OSError, json.JSONDecodeError):
             pass

@@ -896,14 +896,7 @@ jobs:
             fi
           done
 
-          ASSETS=(
-            "${ARM_DMGS[0]}"
-            "${INTEL_DMGS[0]}"
-            "${DEBS[0]}"
-            "${APPIMAGES[0]}"
-            "${RPMS[0]}"
-            "${EXES[0]}"
-          )
+          ASSETS=()
 
           if [[ "${HAS_UPDATER:-false}" == "true" ]]; then
             ARM_TARS=(dist-release/macos-arm64/*.app.tar.gz)
@@ -919,6 +912,15 @@ jobs:
               ASSETS+=("${WIN_SIGS[0]}")
             fi
           fi
+
+          ASSETS+=(
+            "${ARM_DMGS[0]}"
+            "${INTEL_DMGS[0]}"
+            "${DEBS[0]}"
+            "${APPIMAGES[0]}"
+            "${RPMS[0]}"
+            "${EXES[0]}"
+          )
 
           NOTES_FILE="$RUNNER_TEMP/release-notes.md"
           cat > "$NOTES_FILE" <<EOF

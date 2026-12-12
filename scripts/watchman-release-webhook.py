@@ -56,9 +56,26 @@ def should_trigger_release(event: str | None, data: dict[str, Any]) -> tuple[boo
 def make_handler(secret: bytes, route_path: str, trigger_cmd: list[str], lock: threading.Lock):
     """Build a request handler bound to the shared secret and trigger command."""
 
-    def run_trigger() -> None:
+    def schedule_trigger() -> None:
         with lock:
-            subprocess.run(trigger_cmd, check=False)
+            if state["running"]:
+                state["pending"] = True
+                return
+            state["running"] = True
+
+        def worker() -> None:
+            while True:
+                subprocess.run(trigger_cmd, check=False)
+                with lock:
+                    if state["pending"]:
+                        state["pending"] = False
+                        continue
+                    state["running"] = False
+                    return
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    state = {"running": False, "pending": False}
 
     class WebhookHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -117,7 +134,7 @@ def make_handler(secret: bytes, route_path: str, trigger_cmd: list[str], lock: t
                 self.send_json(200, {"ok": True, "ignored": True, "reason": detail})
                 return
 
-            threading.Thread(target=run_trigger, daemon=True).start()
+            schedule_trigger()
             self.send_json(202, {"ok": True, "triggered": True, "tag": detail})
 
     return WebhookHandler
@@ -133,7 +150,7 @@ def main() -> int:
     parser.add_argument(
         "--trigger-cmd",
         nargs="+",
-        default=["/usr/bin/systemctl", "start", "--no-block", "watchman-dl-sync.service"],
+        default=["/usr/bin/systemctl", "start", "watchman-dl-sync.service"],
     )
     args = parser.parse_args()
 

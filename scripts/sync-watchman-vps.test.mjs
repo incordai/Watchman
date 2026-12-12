@@ -152,6 +152,47 @@ test('downloads full release into <version>/ folder, verifies digests, and write
   }
 })
 
+test('waits when partial updater assets are attached while .app.tar.gz is still uploading', async () => {
+  const dest = mkdtempSync(join(tmpdir(), 'wm-sync-partial-upd-'))
+  const partialAssets = [
+    'Watchman_1.0.9_x64-setup.exe',
+    'Watchman_1.0.9_x64-setup.exe.sig',
+    'Watchman_1.0.9_aarch64.dmg',
+    'Watchman_1.0.9_x64.dmg',
+    'Watchman_1.0.9_amd64.deb',
+    'Watchman_1.0.9_amd64.AppImage',
+    'Watchman-1.0.9-1.x86_64.rpm',
+  ]
+  const srv = await withServer((req, res) => {
+    if (req.url === '/latest') {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(
+        JSON.stringify({
+          tag_name: 'v1.0.9',
+          assets: partialAssets.map((name, idx) => ({
+            id: idx + 1,
+            name,
+            size: 10,
+            updated_at: '2026-12-12T03:00:00Z',
+            browser_download_url: `${srv.url}/files/${name}`,
+          })),
+        }),
+      )
+      return
+    }
+    res.writeHead(404).end()
+  })
+  try {
+    const out = await runSync(['--api-url', `${srv.url}/latest`, '--dest', dest])
+    assert.match(out, /waiting: 1\.0\.9 missing darwin-aarch64 updater asset/)
+    assert.equal(existsSync(join(dest, '1.0.9')), false)
+    assert.equal(existsSync(join(dest, 'latest.json')), false)
+  } finally {
+    await srv.close()
+    rmSync(dest, { recursive: true, force: true })
+  }
+})
+
 test('webhook rejects bad signatures, acknowledges ping, ignores drafts, and triggers on published release', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'wm-hook-'))
   const secret = 'test-webhook-secret-123'
@@ -238,6 +279,67 @@ test('webhook rejects bad signatures, acknowledges ping, ignores drafts, and tri
       await new Promise((r) => setTimeout(r, 50))
     }
     assert.equal(existsSync(markerFile), true)
+  } finally {
+    child.kill()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('webhook coalesces concurrent release events so trailing asset uploads trigger one follow-up sync', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wm-hook-coal-'))
+  const secret = 'test-webhook-secret-456'
+  const secretFile = join(dir, 'secret.txt')
+  const countFile = join(dir, 'runs.txt')
+  const triggerPy = join(dir, 'trigger.py')
+  writeFileSync(secretFile, secret, 'utf8')
+  writeFileSync(
+    triggerPy,
+    `import time\nfrom pathlib import Path\np = Path(${JSON.stringify(countFile)})\nwith p.open('a', encoding='utf-8') as f:\n    f.write('start\\n')\ntime.sleep(0.25)\n`,
+    'utf8',
+  )
+
+  const child = spawn(
+    pythonBin,
+    ['-u', webhookScript, '--port', '0', '--secret-file', secretFile, '--trigger-cmd', pythonBin, triggerPy],
+    { stdio: ['ignore', 'pipe', 'pipe'] },
+  )
+
+  try {
+    const url = await new Promise((resolve, reject) => {
+      let buf = ''
+      const timer = setTimeout(() => reject(new Error(`webhook failed to start: ${buf}`)), 5000)
+      child.stdout.on('data', (chunk) => {
+        buf += chunk.toString()
+        const m = buf.match(/listening on (http:\/\/\S+)/)
+        if (m) {
+          clearTimeout(timer)
+          resolve(m[1])
+        }
+      })
+      child.stderr.on('data', (chunk) => {
+        buf += chunk.toString()
+      })
+    })
+    const sign = (body) => 'sha256=' + createHmac('sha256', secret).update(body).digest('hex')
+    const relBody = JSON.stringify({ action: 'edited', release: { draft: false, prerelease: false, tag_name: 'v1.0.9' } })
+    const headers = { 'X-GitHub-Event': 'release', 'X-Hub-Signature-256': sign(relBody) }
+
+    // Fire 3 rapid webhooks while the first 0.25s sync is still active: should run 2 total (initial + 1 coalesced trailing pass).
+    const responses = await Promise.all([
+      fetch(url, { method: 'POST', headers, body: relBody }),
+      fetch(url, { method: 'POST', headers, body: relBody }),
+      fetch(url, { method: 'POST', headers, body: relBody }),
+    ])
+    for (const r of responses) assert.equal(r.status, 202)
+
+    for (let i = 0; i < 60; i++) {
+      const runs = existsSync(countFile) ? readFileSync(countFile, 'utf8').trim().split(/\r?\n/).filter(Boolean).length : 0
+      if (runs >= 2) break
+      await new Promise((r) => setTimeout(r, 50))
+    }
+    await new Promise((r) => setTimeout(r, 350))
+    const finalRuns = readFileSync(countFile, 'utf8').trim().split(/\r?\n/).filter(Boolean).length
+    assert.equal(finalRuns, 2)
   } finally {
     child.kill()
     rmSync(dir, { recursive: true, force: true })
