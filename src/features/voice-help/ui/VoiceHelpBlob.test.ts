@@ -20,6 +20,7 @@ vi.mock("../../voice/model/speech", () => ({
 
 import { resetVoiceHelpClipIndexCache } from "../model/voiceHelpAudio";
 import { VOICE_HELP_ENTRIES, getVoiceHelpPageEntries } from "../model/voiceHelpCatalog";
+import { PageShownContext } from "../../../app/shell/KeptOpen";
 import { VoiceHelpBlob } from "./VoiceHelpBlob";
 
 describe("VoiceHelpBlob", () => {
@@ -287,5 +288,55 @@ describe("VoiceHelpBlob", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("shows floating help blob on other pages when composer orb is hidden via PageShownContext or DOM, and hides it when composer is visibly shown", () => {
+    const renderPair = (composerShown: boolean) =>
+      createElement(
+        "div",
+        null,
+        createElement(
+          PageShownContext.Provider,
+          { value: composerShown },
+          createElement(VoiceHelpBlob, { pageId: "composer", variant: "composer" }),
+        ),
+        createElement(VoiceHelpBlob, { pageId: "settings/general", variant: "floating" }),
+      );
+
+    // When a composer orb is kept mounted in the background (PageShownContext=false),
+    // the floating orb on Settings/Memory/etc. stays visible.
+    act(() => {
+      root.render(renderPair(false));
+    });
+    expect(host.querySelector('[data-voice-help-blob="floating"][data-voice-help-page="settings/general"]')).not.toBeNull();
+
+    // When a composer orb is actually shown on screen, the floating orb yields to it.
+    act(() => {
+      root.render(renderPair(true));
+    });
+    expect(host.querySelector('[data-voice-help-blob="floating"]')).toBeNull();
+
+    // Returning to Settings/other pages hides the background composer context and restores the floating orb.
+    act(() => {
+      root.render(renderPair(false));
+    });
+    expect(host.querySelector('[data-voice-help-blob="floating"][data-voice-help-page="settings/general"]')).not.toBeNull();
+
+    // Even without PageShownContext, a DOM-hidden composer (.hidden / aria-hidden) never hides floating orbs.
+    act(() => {
+      root.render(
+        createElement(
+          "div",
+          null,
+          createElement(
+            "div",
+            { className: "hidden", "aria-hidden": "true" },
+            createElement(VoiceHelpBlob, { pageId: "composer", variant: "composer" }),
+          ),
+          createElement(VoiceHelpBlob, { pageId: "memory", variant: "floating" }),
+        ),
+      );
+    });
+    expect(host.querySelector('[data-voice-help-blob="floating"][data-voice-help-page="memory"]')).not.toBeNull();
   });
 });

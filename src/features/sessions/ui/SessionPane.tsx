@@ -8,6 +8,7 @@ import { whereItWorks } from "../../../platform/web/surface";
 import {
   memo,
   useCallback,
+  useContext,
   useEffect,
   useRef,
   useState,
@@ -15,6 +16,7 @@ import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { PageShownContext } from "../../../app/shell/KeptOpen";
 import { Composer } from "./Composer";
 import { sessionVoiceScope } from "../../voice/model/voiceSurface";
 import type { Worktree } from "../../source-control/model/worktrees";
@@ -309,6 +311,7 @@ export const SessionPane = memo(function SessionPane({
   onPaneDragStart,
   transcriptPool,
 }: Props) {
+  const parentShown = useContext(PageShownContext);
   const orchestrationRuns = useSyncExternalStore(
     orchestrator.subscribe,
     orchestrator.snapshot,
@@ -1021,7 +1024,9 @@ export const SessionPane = memo(function SessionPane({
             inert={btw.open}
             className="mx-auto w-full max-w-4xl shrink-0"
           >
-            {composer}
+            <PageShownContext.Provider value={parentShown && visible}>
+              {composer}
+            </PageShownContext.Provider>
           </div>
         ) : null}
         <BtwSheet

@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import type { ReactNode } from "react";
+import { PageShownContext } from "../shell/KeptOpen";
 import { sameProjectPath } from "../../features/projects/model/recents";
 import { PaneTree } from "../../features/workspace/ui/PaneTree";
 import { SessionPane } from "../../features/sessions/ui/SessionPane";
@@ -72,35 +73,37 @@ function WorkspaceTabPanes({ model }: { model: WorkspaceModel }) {
             aria-hidden={!isActive}
             className={isActive ? "absolute inset-0 flex h-full min-h-0 flex-col" : "hidden"}
           >
-            <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-              <PaneTree
-                {...pageAndKeys.sessionPaneProps}
-                visible={isActive && !core.inboxViewOpen}
-                layout={tab.layout}
-                sessions={bridge.paneSessions}
-                editorPanes={[...tab.editorPanes, ...(tab.terminalPanes ?? [])]}
-                dirtyFileIds={core.dirtyFiles}
-                fileErrorCounts={core.fileErrorCounts}
-                focusedId={resolveTabFocusedId(tab, model)}
-                addToChatSessionId={isActive ? derived.active?.id : undefined}
-                composerFocused={core.composerFocused && !core.projectTerminalFocused}
-                composerFocusToken={core.composerFocusToken}
-                onSelectFile={tabAndSession.onSelectFileSurface}
-                onCloseFile={tabAndSession.onCloseFile}
-                onCloseOtherFiles={tabAndSession.onCloseOtherFiles}
-                onPinFile={tabAndSession.onPinFile}
-                onReorderFiles={tabAndSession.onReorderFiles}
-                onFileDirtyChange={tabAndSession.onFileDirtyChange}
-                onFileErrorCountChange={tabAndSession.onFileErrorCountChange}
-                transcriptPool={core.transcriptPool}
-                onRatio={(splitId, index, ratio) => tabAndSession.onRatio(tab.id, splitId, index, ratio)}
-                editorNavigation={core.editorNavigation}
-                onUpdatePlan={turnAndAgent.onUpdatePlan}
-                onMovePane={tabAndSession.onMovePane}
-                onDetachPane={tabAndSession.onDetachPane}
-                onTerminalMetaChange={tabAndSession.onTerminalMetaChange}
-              />
-            </div>
+            <PageShownContext.Provider value={!pageAndKeys.chromeSurfaceOpen && isActive}>
+              <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+                <PaneTree
+                  {...pageAndKeys.sessionPaneProps}
+                  visible={isActive && !core.inboxViewOpen}
+                  layout={tab.layout}
+                  sessions={bridge.paneSessions}
+                  editorPanes={[...tab.editorPanes, ...(tab.terminalPanes ?? [])]}
+                  dirtyFileIds={core.dirtyFiles}
+                  fileErrorCounts={core.fileErrorCounts}
+                  focusedId={resolveTabFocusedId(tab, model)}
+                  addToChatSessionId={isActive ? derived.active?.id : undefined}
+                  composerFocused={core.composerFocused && !core.projectTerminalFocused}
+                  composerFocusToken={core.composerFocusToken}
+                  onSelectFile={tabAndSession.onSelectFileSurface}
+                  onCloseFile={tabAndSession.onCloseFile}
+                  onCloseOtherFiles={tabAndSession.onCloseOtherFiles}
+                  onPinFile={tabAndSession.onPinFile}
+                  onReorderFiles={tabAndSession.onReorderFiles}
+                  onFileDirtyChange={tabAndSession.onFileDirtyChange}
+                  onFileErrorCountChange={tabAndSession.onFileErrorCountChange}
+                  transcriptPool={core.transcriptPool}
+                  onRatio={(splitId, index, ratio) => tabAndSession.onRatio(tab.id, splitId, index, ratio)}
+                  editorNavigation={core.editorNavigation}
+                  onUpdatePlan={turnAndAgent.onUpdatePlan}
+                  onMovePane={tabAndSession.onMovePane}
+                  onDetachPane={tabAndSession.onDetachPane}
+                  onTerminalMetaChange={tabAndSession.onTerminalMetaChange}
+                />
+              </div>
+            </PageShownContext.Provider>
           </div>
         );
       })}
@@ -144,20 +147,21 @@ export function WorkspaceInboxAskPortals({ model }: { model: WorkspaceModel }) {
         .map((session) => {
           const visible = core.inboxViewOpen && core.inboxAskPortal?.sessionId === session.id;
           return (
-            <SessionSurface
-              key={session.id}
-              host={visible ? core.inboxAskPortal?.host : undefined}
-            >
-              <SessionPane
-                {...pageAndKeys.sessionPaneProps}
-                session={session}
-                visible={visible}
-                focused={visible}
-                inSplit={false}
-                composerFocused={core.composerFocused}
-                composerFocusToken={core.composerFocusToken}
-              />
-            </SessionSurface>
+            <PageShownContext.Provider key={session.id} value={visible}>
+              <SessionSurface
+                host={visible ? core.inboxAskPortal?.host : undefined}
+              >
+                <SessionPane
+                  {...pageAndKeys.sessionPaneProps}
+                  session={session}
+                  visible={visible}
+                  focused={visible}
+                  inSplit={false}
+                  composerFocused={core.composerFocused}
+                  composerFocusToken={core.composerFocusToken}
+                />
+              </SessionSurface>
+            </PageShownContext.Provider>
           );
         })}
     </div>
@@ -174,23 +178,25 @@ export function WorkspaceMainStage({
   const { pageAndKeys } = model;
   const hidden = pageAndKeys.chromeSurfaceOpen;
   return (
-    <div
-      className={hidden ? "hidden" : "flex min-h-0 min-w-0 flex-1 flex-col"}
-      aria-hidden={hidden}
-      inert={hidden || undefined}
-    >
-      {pageAndKeys.compactTitleBar ? null : titleBar}
-      <main className="relative flex min-h-0 min-w-0 flex-1">
-        <div ref={pageAndKeys.dockGridRef} className="grid h-full min-h-0 min-w-0 flex-1">
-          <WorkspaceDockList model={model} />
-          <div className="relative flex min-h-0 min-w-0 flex-row" style={{ gridArea: "main" }}>
-            <div className="relative min-h-0 min-w-0 flex-1">
-              <WorkspaceTabPanes model={model} />
+    <PageShownContext.Provider value={!hidden}>
+      <div
+        className={hidden ? "hidden" : "flex min-h-0 min-w-0 flex-1 flex-col"}
+        aria-hidden={hidden}
+        inert={hidden || undefined}
+      >
+        {pageAndKeys.compactTitleBar ? null : titleBar}
+        <main className="relative flex min-h-0 min-w-0 flex-1">
+          <div ref={pageAndKeys.dockGridRef} className="grid h-full min-h-0 min-w-0 flex-1">
+            <WorkspaceDockList model={model} />
+            <div className="relative flex min-h-0 min-w-0 flex-row" style={{ gridArea: "main" }}>
+              <div className="relative min-h-0 min-w-0 flex-1">
+                <WorkspaceTabPanes model={model} />
+              </div>
             </div>
           </div>
-        </div>
-        <WorkspaceLinkedPanels model={model} />
-      </main>
-    </div>
+          <WorkspaceLinkedPanels model={model} />
+        </main>
+      </div>
+    </PageShownContext.Provider>
   );
 }

@@ -3,7 +3,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
+import { PageShownContext } from "../../../app/shell/KeptOpen";
 import { Popover } from "../../../shared/ui/Popover";
 import { X } from "../../../shared/ui/icons";
 import { LAYER } from "../../../shared/lib/layers";
@@ -126,9 +127,18 @@ export function VoiceHelpBlob({
   onNavigateSetting,
   className = "",
 }: Props) {
+  const pageShown = useContext(PageShownContext);
   const [composerOrbActive, setComposerOrbActive] = useState(() => activeComposerOrbs > 0);
   useEffect(() => {
     if (variant === "composer") {
+      // Only a visibly shown composer orb suppresses a page-level floating orb;
+      // kept-mounted sessions/tabs hidden while viewing Settings, Memory, etc. must not.
+      if (
+        !pageShown ||
+        orbRef.current?.closest("[hidden], .hidden, [inert], [aria-hidden='true']")
+      ) {
+        return;
+      }
       activeComposerOrbs += 1;
       notifyComposerOrbListeners();
       return () => {
@@ -142,7 +152,7 @@ export function VoiceHelpBlob({
     return () => {
       composerOrbListeners.delete(sync);
     };
-  }, [variant]);
+  }, [pageShown, variant]);
   const normalizedPage = normalizePageId(pageId);
   const inputId = useId();
   const orbRef = useRef<HTMLDivElement | null>(null);
@@ -825,7 +835,7 @@ export function VoiceHelpBlob({
   if (variant === "composer") {
     return orbMarkup;
   }
-  if (composerOrbActive) {
+  if (!pageShown || composerOrbActive) {
     return null;
   }
 
