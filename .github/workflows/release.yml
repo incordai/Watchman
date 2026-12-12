@@ -73,6 +73,7 @@ jobs:
           CC: gcc-12
           CXX: g++-12
           NODE_OPTIONS: --max-old-space-size=6144
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npm run build:linux
 
       - name: Clean temporary git auth
@@ -157,6 +158,7 @@ jobs:
       - name: Build rpm package
         env:
           NODE_OPTIONS: --max-old-space-size=6144
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npm run build:fedora
 
       - name: Clean temporary git auth
@@ -271,18 +273,25 @@ jobs:
           key: ${{ env.SIDECAR_LOCK_HASH }}
 
       - name: Stage sidecar binaries and engines (owner_push + gpu)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          npm run stage:engine
-          npm run stage:web-reader
-          npm run stage:mailpit
-          npm run stage:insi
-          npm run stage:insbx
-          npm run stage:incode
-          npm run stage:incu
-          npm run stage:inagent
-          npm run stage:inveda
-          npm run stage:security-tools
-          npm run stage:whiteboard
+          foreach ($s in @(
+            'stage:web-reader',
+            'stage:mailpit',
+            'stage:security-tools',
+            'stage:whiteboard',
+            'stage:engine',
+            'stage:insi',
+            'stage:insbx',
+            'stage:incode',
+            'stage:incu',
+            'stage:inagent',
+            'stage:inveda'
+          )) {
+            npm run $s
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
 
       - name: Build Windows installer (.exe only, all-in-one)
         env:
@@ -396,18 +405,19 @@ jobs:
       - name: Stage sidecar binaries and engines (${{ matrix.target }})
         env:
           TAURI_ENV_TARGET_TRIPLE: ${{ matrix.target }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          npm run stage:engine
           npm run stage:web-reader
           npm run stage:mailpit
+          npm run stage:security-tools
+          npm run stage:whiteboard
+          npm run stage:engine
           npm run stage:insi
           npm run stage:insbx
           npm run stage:incode
           npm run stage:incu
           npm run stage:inagent
           npm run stage:inveda
-          npm run stage:security-tools
-          npm run stage:whiteboard
 
       - name: Write macOS release config
         env:
