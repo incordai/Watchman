@@ -352,8 +352,7 @@ jobs:
           aws s3 cp "$INTEL_DMG" "s3://${R2_BUCKET_NAME}/Watchman_x64.dmg" --cache-control "$NO_CACHE" --endpoint-url "$ENDPOINT"
           aws s3 cp latest.json "s3://${R2_BUCKET_NAME}/latest.json" --content-type "application/json" --cache-control "$NO_CACHE" --endpoint-url "$ENDPOINT"
 
-      - name: Upload signed updater feed to incord.ai VPS (when configured)
-        if: env.HAS_UPDATER == 'true'
+      - name: Upload versioned installers & updater feed to incord.ai VPS (when configured)
         env:
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
           VPS_HOST: ${{ secrets.VPS_HOST }}
@@ -362,14 +361,16 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${VPS_SSH_KEY:-}" ] || [ -z "${VPS_HOST:-}" ]; then
-            echo "VPS_SSH_KEY / VPS_HOST not configured; skipping VPS updater upload."
+            echo "VPS_SSH_KEY / VPS_HOST not configured; skipping incord.ai VPS direct installer upload."
             exit 0
           fi
           VERSION="$RELEASE_VERSION"
           REMOTE_USER="${VPS_USER:-root}"
           REMOTE_DIR="${VPS_DL_DIR:-/opt/incord/web/dl/watchman}"
+          REMOTE_VER_DIR="${REMOTE_DIR}/${VERSION}"
           FEED_URL="${UPDATER_ENDPOINT:-https://incord.ai/dl/watchman/latest.json}"
           BASE_URL="${FEED_URL%/*}"
+          VER_BASE_URL="${BASE_URL}/${VERSION}"
           BUNDLE="target/release/bundle"
           ARM_BUNDLE="target/aarch64-apple-darwin/release/bundle"
           INTEL_BUNDLE="target/x86_64-apple-darwin/release/bundle"
@@ -378,75 +379,133 @@ jobs:
           ARM_DMGS=("$ARM_BUNDLE"/dmg/*.dmg)
           INTEL_TARS=("$INTEL_BUNDLE"/macos/*.app.tar.gz)
           INTEL_DMGS=("$INTEL_BUNDLE"/dmg/*.dmg)
+          DEBS=("$BUNDLE"/linux/*.deb)
+          APPIMAGES=("$BUNDLE"/linux/*.AppImage)
+          RPMS=("$BUNDLE"/rpm/*.rpm)
           WIN_EXES=("$BUNDLE"/windows/*.exe)
           WIN_SIGS=("$BUNDLE"/windows/*.exe.sig)
 
           STAGE="$RUNNER_TEMP/vps-watchman-dl"
+          STAGE_VER="$STAGE/${VERSION}"
           rm -rf "$STAGE"
-          mkdir -p "$STAGE"
+          mkdir -p "$STAGE_VER"
 
           ARM_TAR_NAME="Watchman_${VERSION}_aarch64.app.tar.gz"
           ARM_DMG_NAME="Watchman_${VERSION}_aarch64.dmg"
           INTEL_TAR_NAME="Watchman_${VERSION}_x64.app.tar.gz"
           INTEL_DMG_NAME="Watchman_${VERSION}_x64.dmg"
+          DEB_NAME="Watchman_${VERSION}_amd64.deb"
+          APPIMAGE_NAME="Watchman_${VERSION}_amd64.AppImage"
+          RPM_NAME="Watchman-${VERSION}-1.x86_64.rpm"
           WIN_EXE_NAME="Watchman_${VERSION}_x64-setup.exe"
 
-          cp "${ARM_TARS[0]}" "$STAGE/$ARM_TAR_NAME"
-          cp "${ARM_TARS[0]}.sig" "$STAGE/${ARM_TAR_NAME}.sig"
-          cp "${ARM_DMGS[0]}" "$STAGE/$ARM_DMG_NAME"
-          cp "${INTEL_TARS[0]}" "$STAGE/$INTEL_TAR_NAME"
-          cp "${INTEL_TARS[0]}.sig" "$STAGE/${INTEL_TAR_NAME}.sig"
-          cp "${INTEL_DMGS[0]}" "$STAGE/$INTEL_DMG_NAME"
-          cp "${WIN_EXES[0]}" "$STAGE/$WIN_EXE_NAME"
-          cp "${WIN_SIGS[0]}" "$STAGE/${WIN_EXE_NAME}.sig"
+          cp "${ARM_DMGS[0]}" "$STAGE_VER/$ARM_DMG_NAME"
+          cp "${INTEL_DMGS[0]}" "$STAGE_VER/$INTEL_DMG_NAME"
+          cp "${DEBS[0]}" "$STAGE_VER/$DEB_NAME"
+          cp "${APPIMAGES[0]}" "$STAGE_VER/$APPIMAGE_NAME"
+          cp "${RPMS[0]}" "$STAGE_VER/$RPM_NAME"
+          cp "${WIN_EXES[0]}" "$STAGE_VER/$WIN_EXE_NAME"
+
+          HAS_SIGS=false
+          if [[ "${HAS_UPDATER:-false}" == "true" ]] && (( ${#WIN_SIGS[@]} >= 1 )) && (( ${#ARM_TARS[@]} >= 1 )) && [[ -f "${ARM_TARS[0]}.sig" ]] && (( ${#INTEL_TARS[@]} >= 1 )) && [[ -f "${INTEL_TARS[0]}.sig" ]]; then
+            HAS_SIGS=true
+            cp "${ARM_TARS[0]}" "$STAGE_VER/$ARM_TAR_NAME"
+            cp "${ARM_TARS[0]}.sig" "$STAGE_VER/${ARM_TAR_NAME}.sig"
+            cp "${INTEL_TARS[0]}" "$STAGE_VER/$INTEL_TAR_NAME"
+            cp "${INTEL_TARS[0]}.sig" "$STAGE_VER/${INTEL_TAR_NAME}.sig"
+            cp "${WIN_SIGS[0]}" "$STAGE_VER/${WIN_EXE_NAME}.sig"
+          fi
+
+          (cd "$STAGE_VER" && shasum -a 256 Watchman* > SHA256SUMS.txt)
 
           VERSION="$VERSION" \
-            BASE_URL="$BASE_URL" \
+            VER_BASE_URL="$VER_BASE_URL" \
             STAGE="$STAGE" \
+            STAGE_VER="$STAGE_VER" \
+            HAS_SIGS="$HAS_SIGS" \
             ARM_TAR_NAME="$ARM_TAR_NAME" \
+            ARM_DMG_NAME="$ARM_DMG_NAME" \
             INTEL_TAR_NAME="$INTEL_TAR_NAME" \
+            INTEL_DMG_NAME="$INTEL_DMG_NAME" \
+            DEB_NAME="$DEB_NAME" \
+            APPIMAGE_NAME="$APPIMAGE_NAME" \
+            RPM_NAME="$RPM_NAME" \
             WIN_EXE_NAME="$WIN_EXE_NAME" \
             node <<'NODE'
           const fs = require("node:fs");
           const path = require("node:path");
           const version = process.env.VERSION;
-          const base = process.env.BASE_URL.replace(/\/$/, "");
+          const verBase = process.env.VER_BASE_URL.replace(/\/$/, "");
           const stage = process.env.STAGE;
+          const stageVer = process.env.STAGE_VER;
           const changelog = fs.readFileSync("CHANGELOG.md", "utf8").replace(/\r\n/g, "\n");
           const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
           const m = changelog.match(new RegExp(`^## \\[${escaped}\\][^\\n]*\\n([\\s\\S]*?)(?=^## \\[|(?![\\s\\S]))`, "m"));
           const notes = m ? m[1].trim() : `Watchman ${version}`;
-          const latest = {
+          const pub_date = new Date().toISOString();
+
+          const manifest = {
             version,
             notes,
-            pub_date: new Date().toISOString(),
-            platforms: {
-              "windows-x86_64": {
-                signature: fs.readFileSync(path.join(stage, `${process.env.WIN_EXE_NAME}.sig`), "utf8").trim(),
-                url: `${base}/${process.env.WIN_EXE_NAME}`,
-              },
-              "darwin-aarch64": {
-                signature: fs.readFileSync(path.join(stage, `${process.env.ARM_TAR_NAME}.sig`), "utf8").trim(),
-                url: `${base}/${process.env.ARM_TAR_NAME}`,
-              },
-              "darwin-x86_64": {
-                signature: fs.readFileSync(path.join(stage, `${process.env.INTEL_TAR_NAME}.sig`), "utf8").trim(),
-                url: `${base}/${process.env.INTEL_TAR_NAME}`,
-              },
+            pub_date,
+            base_url: verBase,
+            installers: {
+              windows: `${verBase}/${process.env.WIN_EXE_NAME}`,
+              mac_arm64: `${verBase}/${process.env.ARM_DMG_NAME}`,
+              mac_x64: `${verBase}/${process.env.INTEL_DMG_NAME}`,
+              linux_deb: `${verBase}/${process.env.DEB_NAME}`,
+              linux_appimage: `${verBase}/${process.env.APPIMAGE_NAME}`,
+              linux_rpm: `${verBase}/${process.env.RPM_NAME}`,
             },
           };
-          fs.writeFileSync(path.join(stage, "latest.json"), JSON.stringify(latest, null, 2) + "\n");
+          fs.writeFileSync(path.join(stage, "desktop-version.json"), JSON.stringify(manifest, null, 2) + "\n");
+          fs.writeFileSync(path.join(stageVer, "desktop-version.json"), JSON.stringify(manifest, null, 2) + "\n");
+
+          if (process.env.HAS_SIGS === "true") {
+            const latest = {
+              version,
+              notes,
+              pub_date,
+              platforms: {
+                "windows-x86_64": {
+                  signature: fs.readFileSync(path.join(stageVer, `${process.env.WIN_EXE_NAME}.sig`), "utf8").trim(),
+                  url: `${verBase}/${process.env.WIN_EXE_NAME}`,
+                },
+                "darwin-aarch64": {
+                  signature: fs.readFileSync(path.join(stageVer, `${process.env.ARM_TAR_NAME}.sig`), "utf8").trim(),
+                  url: `${verBase}/${process.env.ARM_TAR_NAME}`,
+                },
+                "darwin-x86_64": {
+                  signature: fs.readFileSync(path.join(stageVer, `${process.env.INTEL_TAR_NAME}.sig`), "utf8").trim(),
+                  url: `${verBase}/${process.env.INTEL_TAR_NAME}`,
+                },
+              },
+            };
+            fs.writeFileSync(path.join(stage, "latest.json"), JSON.stringify(latest, null, 2) + "\n");
+          }
           NODE
 
           SSH_KEY_PATH="$RUNNER_TEMP/vps_deploy_key"
           printf '%s\n' "$VPS_SSH_KEY" > "$SSH_KEY_PATH"
           chmod 600 "$SSH_KEY_PATH"
           SSH_OPTS="-i $SSH_KEY_PATH -o StrictHostKeyChecking=accept-new -o BatchMode=yes"
-          ssh $SSH_OPTS "${REMOTE_USER}@${VPS_HOST}" "mkdir -p '${REMOTE_DIR}'"
-          # Upload versioned installers first, then atomically swap latest.json last so clients never see a broken URL.
-          scp $SSH_OPTS "$STAGE"/Watchman_* "${REMOTE_USER}@${VPS_HOST}:${REMOTE_DIR}/"
-          scp $SSH_OPTS "$STAGE/latest.json" "${REMOTE_USER}@${VPS_HOST}:${REMOTE_DIR}/latest.json.tmp"
-          ssh $SSH_OPTS "${REMOTE_USER}@${VPS_HOST}" "mv -f '${REMOTE_DIR}/latest.json.tmp' '${REMOTE_DIR}/latest.json' && ln -sfn '${WIN_EXE_NAME}' '${REMOTE_DIR}/Watchman_x64-setup.exe'"
+          ssh $SSH_OPTS "${REMOTE_USER}@${VPS_HOST}" "mkdir -p '${REMOTE_VER_DIR}'"
+          # Upload versioned installers inside /dl/watchman/<version>/ first, then atomically swap manifests and convenience symlinks.
+          scp $SSH_OPTS "$STAGE_VER"/* "${REMOTE_USER}@${VPS_HOST}:${REMOTE_VER_DIR}/"
+          scp $SSH_OPTS "$STAGE/desktop-version.json" "${REMOTE_USER}@${VPS_HOST}:${REMOTE_DIR}/desktop-version.json.tmp"
+          if [[ "$HAS_SIGS" == "true" ]]; then
+            scp $SSH_OPTS "$STAGE/latest.json" "${REMOTE_USER}@${VPS_HOST}:${REMOTE_DIR}/latest.json.tmp"
+            ssh $SSH_OPTS "${REMOTE_USER}@${VPS_HOST}" "mv -f '${REMOTE_DIR}/latest.json.tmp' '${REMOTE_DIR}/latest.json'"
+          fi
+          ssh $SSH_OPTS "${REMOTE_USER}@${VPS_HOST}" "\
+            mv -f '${REMOTE_DIR}/desktop-version.json.tmp' '${REMOTE_DIR}/desktop-version.json' && \
+            ln -sfn '${VERSION}' '${REMOTE_DIR}/latest' && \
+            ln -sfn '${VERSION}/${WIN_EXE_NAME}' '${REMOTE_DIR}/Watchman_x64-setup.exe' && \
+            ln -sfn '${VERSION}/${ARM_DMG_NAME}' '${REMOTE_DIR}/Watchman_aarch64.dmg' && \
+            ln -sfn '${VERSION}/${INTEL_DMG_NAME}' '${REMOTE_DIR}/Watchman_x64.dmg' && \
+            ln -sfn '${VERSION}/${DEB_NAME}' '${REMOTE_DIR}/Watchman_amd64.deb' && \
+            ln -sfn '${VERSION}/${APPIMAGE_NAME}' '${REMOTE_DIR}/Watchman_amd64.AppImage' && \
+            ln -sfn '${VERSION}/${RPM_NAME}' '${REMOTE_DIR}/Watchman_x86_64.rpm'"
           rm -f "$SSH_KEY_PATH"
 
       - name: GitHub Release

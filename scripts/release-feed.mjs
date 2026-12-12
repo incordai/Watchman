@@ -54,7 +54,7 @@ const latest = {
   platforms: {
     'windows-x86_64': {
       signature: readFileSync(sigPath, 'utf8').trim(),
-      url: `${base}${installer}`,
+      url: `${base}${version}/${installer}`,
     },
   },
 }
@@ -65,7 +65,7 @@ const macArmAsset = process.env.WATCHMAN_MAC_ARM_ASSET || `Watchman_${version}_a
 if (macArmSig && existsSync(macArmSig)) {
   latest.platforms['darwin-aarch64'] = {
     signature: readFileSync(macArmSig, 'utf8').trim(),
-    url: `${base}${macArmAsset}`,
+    url: `${base}${version}/${macArmAsset}`,
   }
 }
 
