@@ -82,3 +82,13 @@ test('the installer stops, keeps and removes the old engine name as well as the 
   assert.equal((hooks.match(/!ifdef WATCHMAN_OLD_ENGINE_FILE/g) ?? []).length, 5)
   assert.ok((hooks.match(/Goes in the release after this one\./g) ?? []).length >= 5, 'each piece says it goes in the release after this one')
 })
+
+test('real uninstall ends active engine tasks, covers standalone builds, and removes launcher scripts', () => {
+  const hooks = read('src-tauri', 'windows', 'hooks.nsh')
+  const pre = macro(hooks, 'NSIS_HOOK_PREUNINSTALL')
+  const post = macro(hooks, 'NSIS_HOOK_POSTUNINSTALL')
+  assert.match(pre, /schtasks \/End \/TN "\$\{WATCHMAN_ENGINE_TASK\}"/, 'preuninstall ends the active engine task before disabling it')
+  assert.match(pre, /!ifndef WATCHMAN_ENGINE_FILE[\s\S]*schtasks \/End \/TN "Inmem"[\s\S]*schtasks \/Change \/TN "Inmem" \/DISABLE/, 'standalone uninstall also stops/disables Inmem')
+  assert.match(post, /!ifndef WATCHMAN_ENGINE_FILE[\s\S]*schtasks \/Delete \/TN "Inmem" \/F/, 'standalone uninstall also deletes Inmem task')
+  assert.match(post, /Delete "\$PROFILE\\\.incord\\start-inmem\.vbs"/, 'real uninstall cleans up start-inmem.vbs launcher script')
+})

@@ -147,11 +147,15 @@ FunctionEnd
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Watchman"
   ${EndIf}
 !ifdef WATCHMAN_ENGINE_FILE
+  nsExec::ExecToLog 'schtasks /End /TN "${WATCHMAN_ENGINE_TASK}"'
+  Pop $0
   nsExec::ExecToLog 'schtasks /Change /TN "${WATCHMAN_ENGINE_TASK}" /DISABLE'
   Pop $0
 !ifdef WATCHMAN_OLD_ENGINE_FILE
   ; The old name's task too, so it does not start the engine again while it is stopped.
   ; Goes in the release after this one.
+  nsExec::ExecToLog 'schtasks /End /TN "${WATCHMAN_OLD_ENGINE_TASK}"'
+  Pop $0
   nsExec::ExecToLog 'schtasks /Change /TN "${WATCHMAN_OLD_ENGINE_TASK}" /DISABLE'
   Pop $0
 !endif
@@ -177,6 +181,20 @@ FunctionEnd
       DetailPrint "Some coding agent settings could not be removed (exit $0); each is named above."
   watchman_engine_gone:
 !endif
+!ifndef WATCHMAN_ENGINE_FILE
+  ; Standalone builds omit engine.nsh, yet Watchman may have registered the
+  ; scheduled task at runtime. Stop and disable it on a real uninstall.
+  ${If} $UpdateMode <> 1
+    nsExec::ExecToLog 'schtasks /End /TN "Inmem"'
+    Pop $0
+    nsExec::ExecToLog 'schtasks /Change /TN "Inmem" /DISABLE'
+    Pop $0
+    nsExec::ExecToLog 'schtasks /End /TN "Incord Memory"'
+    Pop $0
+    nsExec::ExecToLog 'schtasks /Change /TN "Incord Memory" /DISABLE'
+    Pop $0
+  ${EndIf}
+!endif
 !macroend
 
 ; The engine's file is gone, so its task would only fail every minute. The
@@ -193,4 +211,22 @@ FunctionEnd
   Delete "$INSTDIR\${WATCHMAN_OLD_ENGINE_FILE}"
 !endif
 !endif
+!ifndef WATCHMAN_ENGINE_FILE
+  ${If} $UpdateMode <> 1
+    nsExec::ExecToLog 'schtasks /Delete /TN "Inmem" /F'
+    Pop $0
+    nsExec::ExecToLog 'schtasks /Delete /TN "Incord Memory" /F'
+    Pop $0
+  ${EndIf}
+!endif
+  ; On a real uninstall, remove the task-scheduler launcher scripts too while
+  ; keeping the owner's memory data directory intact.
+  ${If} $UpdateMode <> 1
+    Delete "$PROFILE\.incord\start-inmem.vbs"
+    Delete "$PROFILE\.incord\start-inmem.cmd"
+    Delete "$PROFILE\.incord\inmem-task.xml"
+    Delete "$PROFILE\.incord\start-memory.vbs"
+    Delete "$PROFILE\.incord\start-memory.cmd"
+    Delete "$PROFILE\.incord\incord-memory-task.xml"
+  ${EndIf}
 !macroend
