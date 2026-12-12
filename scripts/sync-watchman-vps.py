@@ -337,7 +337,7 @@ def main() -> int:
 
     with lock_path.open("w", encoding="utf-8") as lock_fh:
         if fcntl is not None:
-            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
         try:
             status = sync_release(args.api_url, dest_dir, args.base_url, token)
             print(status)

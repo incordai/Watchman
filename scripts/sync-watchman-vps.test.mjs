@@ -3,11 +3,11 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
-// Offline integration tests for scripts/sync-watchman-vps.py against a local HTTP mock release server.
+// Offline integration tests for scripts/sync-watchman-vps.py and scripts/watchman-release-webhook.py.
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { execFile, spawn } from 'node:child_process'
+import { createHash, createHmac } from 'node:crypto'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -18,6 +18,7 @@ import { promisify } from 'node:util'
 const execFileAsync = promisify(execFile)
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const script = join(root, 'scripts', 'sync-watchman-vps.py')
+const webhookScript = join(root, 'scripts', 'watchman-release-webhook.py')
 const pythonBin = process.platform === 'win32' ? 'python' : 'python3'
 
 async function runSync(args) {
@@ -148,5 +149,97 @@ test('downloads full release into <version>/ folder, verifies digests, and write
   } finally {
     await srv.close()
     rmSync(dest, { recursive: true, force: true })
+  }
+})
+
+test('webhook rejects bad signatures, acknowledges ping, ignores drafts, and triggers on published release', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wm-hook-'))
+  const secret = 'test-webhook-secret-123'
+  const secretFile = join(dir, 'secret.txt')
+  const markerFile = join(dir, 'triggered.txt')
+  const triggerPy = join(dir, 'trigger.py')
+  writeFileSync(secretFile, secret, 'utf8')
+  writeFileSync(triggerPy, `from pathlib import Path\nPath(${JSON.stringify(markerFile)}).write_text("ok", encoding="utf-8")\n`, 'utf8')
+
+  const child = spawn(
+    pythonBin,
+    [
+      '-u',
+      webhookScript,
+      '--port',
+      '0',
+      '--secret-file',
+      secretFile,
+      '--trigger-cmd',
+      pythonBin,
+      triggerPy,
+    ],
+    { stdio: ['ignore', 'pipe', 'pipe'] },
+  )
+
+  try {
+    // Wait for fixed port? Bind to ephemeral free port chosen in Node first would race minimally; read stdout line!
+    // Wait: stdout prints "listening on http://127.0.0.1:<port>/_hook/watchman-release"
+    const url = await new Promise((resolve, reject) => {
+      let buf = ''
+      const timer = setTimeout(() => reject(new Error(`webhook failed to start: ${buf}`)), 5000)
+      child.stdout.on('data', (chunk) => {
+        buf += chunk.toString()
+        const m = buf.match(/listening on (http:\/\/\S+)/)
+        if (m) {
+          clearTimeout(timer)
+          resolve(m[1])
+        }
+      })
+      child.stderr.on('data', (chunk) => {
+        buf += chunk.toString()
+      })
+    })
+
+    const sign = (body) => 'sha256=' + createHmac('sha256', secret).update(body).digest('hex')
+
+    const bad = await fetch(url, {
+      method: 'POST',
+      headers: { 'X-GitHub-Event': 'release', 'X-Hub-Signature-256': 'sha256=deadbeef' },
+      body: '{}',
+    })
+    assert.equal(bad.status, 403)
+
+    const pingBody = JSON.stringify({ zen: 'ok' })
+    const ping = await fetch(url, {
+      method: 'POST',
+      headers: { 'X-GitHub-Event': 'ping', 'X-Hub-Signature-256': sign(pingBody) },
+      body: pingBody,
+    })
+    assert.equal(ping.status, 200)
+    assert.equal((await ping.json()).pong, true)
+
+    const draftBody = JSON.stringify({ action: 'published', release: { draft: true, tag_name: 'v1.0.10' } })
+    const draftRes = await fetch(url, {
+      method: 'POST',
+      headers: { 'X-GitHub-Event': 'release', 'X-Hub-Signature-256': sign(draftBody) },
+      body: draftBody,
+    })
+    assert.equal(draftRes.status, 200)
+    assert.equal((await draftRes.json()).ignored, true)
+    assert.equal(existsSync(markerFile), false)
+
+    const relBody = JSON.stringify({ action: 'published', release: { draft: false, prerelease: false, tag_name: 'v1.0.10' } })
+    const relRes = await fetch(url, {
+      method: 'POST',
+      headers: { 'X-GitHub-Event': 'release', 'X-Hub-Signature-256': sign(relBody) },
+      body: relBody,
+    })
+    assert.equal(relRes.status, 202)
+    assert.equal((await relRes.json()).triggered, true)
+
+    // Poll briefly for background trigger script to create markerFile
+    for (let i = 0; i < 40 && !existsSync(markerFile); i++) {
+      await new Promise((r) => setTimeout(r, 50))
+    }
+    assert.equal(existsSync(markerFile), true)
+  } finally {
+    child.kill()
+    rmSync(dir, { recursive: true, force: true })
   }
 })
