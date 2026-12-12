@@ -17,7 +17,7 @@ const SETTINGS = {
   source: '../insi',
   source_env: 'INSI_SRC',
   out_dir: 'src-tauri/binaries',
-  marker: { name: 'Insi heartbeat', text: 'heartbeat requires configured test_cmd' },
+  marker: { name: 'Insi heartbeat', text: 'heartbeat not due until ' },
 }
 
 test('the staged file is named the way Tauri looks for an externalBin', () => {
@@ -53,7 +53,7 @@ test('a file that is not Insi is refused before it is staged', () => {
   const dir = mkdtempSync(join(tmpdir(), 'stage-insi-'))
   const good = join(dir, 'good')
   const bad = join(dir, 'bad')
-  writeFileSync(good, `\0junk heartbeat requires configured test_cmd junk`)
+  writeFileSync(good, `\0junk heartbeat not due until  junk`)
   writeFileSync(bad, 'some other program')
   assert.doesNotThrow(() => requireTool(good, SETTINGS))
   assert.throws(() => requireTool(bad, SETTINGS), /Insi heartbeat/)
@@ -66,7 +66,7 @@ test('insbx is a tool built from source and shipped in every bundle config', () 
   const insbx = JSON.parse(readFileSync(join(root, 'src-tauri', 'memory-engine.json'), 'utf8')).tools.insbx
   assert.equal(insbx.binary, 'insbx')
   assert.equal(insbx.package, 'incord-sandbox')
-  assert.equal(insbx.marker.text, '__insbx-enter')
+  assert.equal(insbx.marker.text, 'insbx - run any command under one sandbox policy')
   const confs = Object.fromEntries(
     ['tauri.engine.conf.json', 'tauri.engine.macos.conf.json', 'tauri.engine.windows.conf.json'].map((name) => [
       name,

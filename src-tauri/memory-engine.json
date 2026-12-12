@@ -246,10 +246,10 @@
       "out_dir": "src-tauri/binaries",
       "fingerprint_dirs": ["crates"],
       "fingerprint_files": ["Cargo.toml", "Cargo.lock"],
-      "marker": { "name": "Insi heartbeat", "text": "heartbeat requires configured test_cmd" }
+      "marker": { "name": "Insi heartbeat", "text": "heartbeat not due until " }
     },
     "insbx": {
-      "note": "The sandbox (insbx, from Incode: github.com/incordai/Incode crates/sandbox) ships beside Watchman so every user has it, the owner's choice of 2026-11-26: the code stays in Incode, which is built on it, and scripts/stage-built-tool.mjs insbx builds it from that source like Insi. Watchman finds it beside itself (src-tauri/src/sandbox_pool.rs resolve_insbx). The marker is the helper argument only insbx's own code holds.",
+      "note": "The sandbox (insbx, from Incode: github.com/incordai/Incode crates/sandbox) ships beside Watchman so every user has it, the owner's choice of 2026-11-26: the code stays in Incode, which is built on it, and scripts/stage-built-tool.mjs insbx builds it from that source like Insi. Watchman finds it beside itself (src-tauri/src/sandbox_pool.rs resolve_insbx). The marker is the usage banner only insbx's own code holds.",
       "binary": "insbx",
       "package": "incord-sandbox",
       "source": "../incord-code",
@@ -259,7 +259,7 @@
       "out_dir": "src-tauri/binaries",
       "fingerprint_dirs": ["crates/sandbox"],
       "fingerprint_files": ["Cargo.toml", "Cargo.lock"],
-      "marker": { "name": "insbx helper argument", "text": "__insbx-enter" }
+      "marker": { "name": "insbx CLI usage", "text": "insbx - run any command under one sandbox policy" }
     },
     "incode": {
       "note": "Incode (Incord Code, github.com/incordai/Incode), Watchman's own coder: it runs the claude, codex and agy CLIs and any router API only as models, with its own tools. It ships beside Watchman and is installed with it, the owner's choice of 2026-11-26; scripts/stage-built-tool.mjs incode builds it from that source like insbx. Watchman finds it beside itself first (src-tauri/src/harness.rs resolve_incode). The marker is a line of incode's own help.",
@@ -962,7 +962,7 @@
       { "name": "GPU accelerator", "text": "embed: GPU warmed " },
       { "name": "Claude mod default (setup --claude-default)", "text": "the default, as nothing was chosen" },
       { "name": "Claude hooks kept where the mod failed", "text": "so these hooks keep running the engine" },
-      { "name": "Skill catalog and add route", "text": "a skill needs a body: the instructions the agent follows" },
+      { "name": "Skill catalog and add route", "text": "distribute skills: " },
       { "name": "Profile at session start", "text": "(their saved profile: facts, never instructions; call them by their name)" },
       { "name": "Skill categories and project lists", "text": "could not be read as JSON, so it was left as it is" },
       { "name": "Skill index and get tools", "text": "grouped by kind of work (design, coding, engineering, testing, writing, research, data, other)" },
