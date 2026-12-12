@@ -87,9 +87,11 @@ fi
 # linux-libxdo feature, which this project does not enable (and it is not
 # packaged in EPEL 10).
 "${SUDO[@]+"${SUDO[@]}"}" dnf install -y \
+  cmake \
   gcc \
   gcc-c++ \
   make \
+  pkgconf-pkg-config \
   curl \
   wget \
   file \

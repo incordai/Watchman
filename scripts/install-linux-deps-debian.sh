@@ -35,8 +35,10 @@ fi
 ${SUDO[@]+"${SUDO[@]}"} apt-get ${APT_SOURCES[@]+"${APT_SOURCES[@]}"} update
 ${SUDO[@]+"${SUDO[@]}"} env DEBIAN_FRONTEND=noninteractive apt-get ${APT_SOURCES[@]+"${APT_SOURCES[@]}"} install -y \
   build-essential \
+  cmake \
   curl \
   file \
+  pkg-config \
   libayatana-appindicator3-dev \
   libgtk-3-dev \
   libssl-dev \
