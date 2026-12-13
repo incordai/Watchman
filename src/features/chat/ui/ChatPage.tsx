@@ -1279,27 +1279,28 @@ function ChatMainSection(props: {
       .filter((m) => m.role === "assistant" && m.visualCards)
       .map((m) => {
         const vc = m.visualCards!;
+        const hasCharts = Boolean(vc.charts && vc.charts.length > 0);
+        const hasWeather = Boolean(vc.weather);
+        const hasNews = Boolean(vc.news && vc.news.length > 0);
         return {
           id: `chat-visual:${m.id}`,
           timestampMs: m.at + 1,
           node: (
-            <div className="flex flex-col gap-2" data-chat-turn-visuals={m.id}>
-              {vc.charts && vc.charts.length > 0 ? <RadarChartBox assets={vc.charts} /> : null}
-              {vc.weather && vc.news && vc.news.length > 0 ? (
-                <div className="wm-cards-duo">
-                  <WeatherBox weather={vc.weather} />
-                  <NewsBox
-                    items={vc.news}
-                    onAskAboutNews={(item) =>
-                      onAskToDraft(`Summarize and draft a note about "${item.title}" (${item.source}).`)
-                    }
-                  />
-                </div>
-              ) : vc.weather ? (
-                <WeatherBox weather={vc.weather} />
-              ) : vc.news && vc.news.length > 0 ? (
+            <div
+              className="wm-msg-draft-card liquid-glass min-w-0 max-w-full overflow-hidden"
+              data-chat-turn-visuals={m.id}
+            >
+              {hasCharts && vc.charts ? (
+                <RadarChartBox assets={vc.charts} embedded embeddedFirst />
+              ) : null}
+              {hasWeather && vc.weather ? (
+                <WeatherBox weather={vc.weather} embedded embeddedFirst={!hasCharts} />
+              ) : null}
+              {hasNews && vc.news ? (
                 <NewsBox
                   items={vc.news}
+                  embedded
+                  embeddedFirst={!hasCharts && !hasWeather}
                   onAskAboutNews={(item) =>
                     onAskToDraft(`Summarize and draft a note about "${item.title}" (${item.source}).`)
                   }

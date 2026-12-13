@@ -8,6 +8,10 @@ import type { WeatherCardData } from "../model/chatCardsData";
 
 export interface WeatherBoxProps {
   weather: WeatherCardData;
+  /** Render seamlessly inside an existing card without creating a second nested box. */
+  embedded?: boolean;
+  /** Omit top divider when this embedded section is the first block in its container. */
+  embeddedFirst?: boolean;
 }
 
 function WeatherGlyph({ condition }: { condition: string }) {
@@ -71,7 +75,11 @@ function buildSmoothCurve(pts: Array<{ x: number; y: number }>): string {
   return d;
 }
 
-export function WeatherBox({ weather }: WeatherBoxProps) {
+export function WeatherBox({
+  weather,
+  embedded = false,
+  embeddedFirst = false,
+}: WeatherBoxProps) {
   const [selectedIdx, setSelectedIdx] = useState<number>(0);
   const hours = weather.hourly.slice(0, 6);
   const activeHour = hours[selectedIdx] ?? hours[0];
@@ -84,7 +92,7 @@ export function WeatherBox({ weather }: WeatherBoxProps) {
   const W = 280;
   const H = 64;
   const pts = hours.map((h, i) => ({
-    x: 12 + (i / Math.max(1, hours.length - 1)) * (W - 24),
+    x: 14 + (i / Math.max(1, hours.length - 1)) * (W - 28),
     y: H - 14 - ((h.temp - minT) / spanT) * (H - 26),
     rainH: (Math.max(0, Math.min(100, h.rain)) / 100) * 16,
   }));
@@ -105,40 +113,45 @@ export function WeatherBox({ weather }: WeatherBoxProps) {
           : "Low";
   const uvPct = Math.min(100, Math.round((weather.uvIndex / 11) * 100));
 
+  const boxClass = embedded
+    ? `wm-weather-box is-embedded${embeddedFirst ? " is-embedded-first" : ""}`
+    : "wm-weather-box liquid-glass";
+
   return (
     <section
-      className="wm-weather-box liquid-glass"
+      className={boxClass}
       aria-label={`Weather in ${weather.location}`}
       data-weather-box="true"
+      data-embedded={embedded ? "true" : "false"}
     >
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-content/15 bg-content/[0.05] px-2.5 py-0.5 text-[11px] font-medium text-content">
-          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <div className="mb-2 flex min-w-0 flex-wrap items-center justify-between gap-2">
+        <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-[11px] font-medium text-content/85">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="shrink-0 text-accent" aria-hidden="true">
             <path d="M12 21s-6-5.4-6-10a6 6 0 1 1 12 0c0 4.6-6 10-6 10Z" />
             <circle cx="12" cy="11" r="2.2" />
           </svg>
-          <span>{weather.location}</span>
+          <span className="truncate">{weather.location}</span>
         </span>
         {weather.localTime ? (
-          <span className="font-mono text-[10.5px] text-content/55 tabular-nums">
+          <span className="shrink-0 font-mono text-[10.5px] text-content/55 tabular-nums">
             Local {weather.localTime}
           </span>
         ) : null}
       </div>
 
-      <div className="mb-2.5 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
+      <div className="mb-2.5 flex min-w-0 flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2.5">
           <WeatherGlyph condition={weather.condition} />
-          <div>
-            <div className="text-[28px] font-semibold leading-none tracking-tight text-content tabular-nums">
+          <div className="min-w-0">
+            <div className="text-[26px] font-semibold leading-none tracking-tight text-content tabular-nums">
               {weather.tempC}°C
             </div>
-            <div className="mt-1 text-[11.5px] text-content/65">
+            <div className="mt-1 truncate text-[11.5px] text-content/65">
               {weather.condition} · Feels {weather.feelsLikeC}°C
             </div>
           </div>
         </div>
-        <div className="text-right font-mono text-[11px] text-content/60 tabular-nums">
+        <div className="min-w-0 text-right font-mono text-[11px] text-content/60 tabular-nums">
           <div>H {weather.hiC}° · L {weather.loC}°</div>
           {activeHour ? (
             <div className="mt-0.5 text-[10.5px] text-[var(--wm-chart-blue)]">
@@ -150,7 +163,7 @@ export function WeatherBox({ weather }: WeatherBoxProps) {
 
       {hours.length > 0 ? (
         <div className="wm-weather-curve-wrap">
-          <div className="mb-1 flex items-center justify-between text-[10px] text-content/55">
+          <div className="mb-1 flex items-center justify-between gap-2 text-[10px] text-content/55">
             <span>Next 18h Temp &amp; Rain</span>
             <span className="font-mono tabular-nums">
               Peak {Math.max(...hours.map((h) => h.rain))}% rain
@@ -158,7 +171,7 @@ export function WeatherBox({ weather }: WeatherBoxProps) {
           </div>
           <svg
             viewBox={`0 0 ${W} ${H}`}
-            className="block h-[58px] w-full overflow-visible"
+            className="block h-[58px] w-full overflow-hidden"
             role="img"
             aria-label="Hourly temperature and precipitation forecast"
           >
@@ -210,7 +223,7 @@ export function WeatherBox({ weather }: WeatherBoxProps) {
               <button
                 key={`${h.label}-${idx}`}
                 type="button"
-                className={`rounded px-0.5 py-0.5 transition-colors ${
+                className={`min-w-0 truncate rounded px-0.5 py-0.5 transition-colors ${
                   idx === selectedIdx ? "bg-content/10 text-content font-semibold" : "hover:text-content"
                 }`}
                 onClick={() => setSelectedIdx(idx)}

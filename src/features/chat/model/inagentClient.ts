@@ -678,11 +678,16 @@ export interface DraftSocialActionResponse {
   activity_id?: string | null;
 }
 
-/** `GET /v1/personal/context/live` — fetch live weather, date/day, and research capabilities. */
+/** `GET /v1/personal/context/live` — fetch live weather (owner location or optional city), date/day, and research capabilities. */
 export async function fetchLiveSystemContext(
   signal?: AbortSignal,
+  location?: string,
 ): Promise<InagentResult<LiveSystemContext>> {
-  const res = await inagentHttp("GET", "/v1/personal/context/live", undefined, signal);
+  const cleanLoc = location?.trim();
+  const path = cleanLoc
+    ? `/v1/personal/context/live?location=${encodeURIComponent(cleanLoc)}`
+    : "/v1/personal/context/live";
+  const res = await inagentHttp("GET", path, undefined, signal);
   if (!res.ok) return res;
   const obj = asRecord(res.data);
   const w = obj.weather && typeof obj.weather === "object" ? asRecord(obj.weather) : null;

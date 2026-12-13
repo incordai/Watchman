@@ -15,6 +15,7 @@ import {
 
 describe("detectPersonalToolNeeds", () => {
   const none = {
+    weather: false,
     calendar: false,
     email: false,
     whatsapp: false,

@@ -8,6 +8,7 @@ import { modelText } from "./chatFiles";
 import type { ChatMessage } from "./chatStore";
 import { whiteboardModeInstructions } from "../../whiteboard/model/whiteboardMode";
 import { whiteboardApiProtocolHint } from "./whiteboardApi";
+import { WATCHMAN_LIVE_TOOL_RULES } from "./personalTools";
 
 /*
  * The one prompt a reply is made from. The model runs isolated (no session
@@ -31,7 +32,7 @@ export const LOCAL_HISTORY_CHARS = 8_000;
 /** What the reply can do for itself: the agent's own web tools (chatTools.ts), Watchman's HTTP tools, or nothing. */
 const NO_TOOLS = "You cannot run tools or read files here; if something needs them, say so. ";
 const WATCHMAN_HTTP_TOOLS =
-  "Watchman connects you to live local tools over HTTP and Incode's assistant toolbox in this chat (Email, Calendar, WhatsApp, GitHub repos/issues/PRs/notifications, X/Twitter, LinkedIn, Reddit, Whiteboard, Embedded Inveda + Inbrowse Local Research, Tracked Interests/Watchlist, and Memory/Recall). " +
+  "Watchman connects you to live local tools over HTTP and Incode's assistant toolbox in this chat (Live Weather for user's location or any city, Global Markets & Crypto via Yahoo Finance/Inveda including Indian NSE/BSE, US & world shares, Email, Calendar, WhatsApp, GitHub repos/issues/PRs/notifications, X/Twitter, LinkedIn, Reddit, Whiteboard, Embedded Inveda + Inbrowse Local Research, Tracked Interests/Watchlist, and Memory/Recall). " +
   "Use any live data, native tools, or fenced tool blocks provided below directly — prefer Watchman's zero-token local Inveda + Inbrowse results over paid external AI web-search calls, and never claim you lack tools or access for capabilities or connected accounts Watchman provides here. ";
 const OWN_TOOLS =
   "When Watchman has already injected live local Inveda/Inbrowse research results below, answer directly from them to save tokens instead of calling external web search. " +
@@ -529,6 +530,7 @@ export function buildChatPrompt(opts: {
     REPLY_TOPIC_FORMAT,
   ];
   if (opts.tools?.trim()) parts.push(opts.tools.trim());
+  if (opts.watchmanTools) parts.push(WATCHMAN_LIVE_TOOL_RULES);
   if (opts.who?.trim()) parts.push(opts.who.trim());
   if (opts.instructions?.trim()) {
     parts.push(`Your instructions for this conversation:\n${opts.instructions.trim()}`);

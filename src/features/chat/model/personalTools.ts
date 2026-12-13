@@ -36,12 +36,15 @@ import {
 import {
   draftSocialAction,
   fetchLiveConnectorsContext,
+  fetchLiveSystemContext,
   fetchResearchTemplate,
   fetchSystemCalendarEvents,
   inagentHttp,
   triggerWatchCollect,
   type ActivityCard,
   type LiveConnectorsContext,
+  type LiveSystemContext,
+  type LiveSystemWeather,
   type ResearchTemplateState,
   type SystemCalendarEvent,
 } from "./inagentClient";
@@ -54,6 +57,7 @@ import {
 import { appLog } from "../../../shared/appLog";
 
 export interface PersonalToolNeeds {
+  weather: boolean;
   calendar: boolean;
   email: boolean;
   whatsapp: boolean;
@@ -67,6 +71,44 @@ export interface PersonalToolNeeds {
   mediaSharing: boolean;
   coding: boolean;
 }
+
+export interface WatchmanLiveToolCall {
+  tool:
+    | "get_weather"
+    | "market_quote"
+    | "search_news"
+    | "web_search"
+    | "check_calendar"
+    | "check_inbox"
+    | "coding_status";
+  args: Record<string, unknown>;
+}
+
+export interface WatchmanLiveToolRunResult {
+  toolResultsBlock: string;
+  liveWeather?: LiveSystemWeather | null;
+  researchRows: ResearchRowItem[];
+  executed: string[];
+  failed: { tool: string; error: string }[];
+}
+
+export const WATCHMAN_LIVE_TOOL_RULES = [
+  "LIVE CHAT TOOLS (zero-token local HTTP — available for EVERY question in this chat):",
+  "You have real-time tools for weather (user's location or any city), global market quotes/charts via Yahoo Finance/Inveda (crypto, Indian NSE/BSE `.NS`/`.BO`/Nifty/Sensex, US, UK, Japan, Hong Kong, Europe shares, forex, commodities), live news, web search, calendar, inbox, and coding stations.",
+  "- If `<watchman_live_personal_data>` below ALREADY contains the live weather, market quote, calendar, or inbox data needed to answer, answer directly from it right now — do NOT call another tool.",
+  "- If you STILL need live data that is NOT already injected below (e.g. weather in another city, a stock/crypto/Indian share quote, live news, web search, calendar, or inbox), reply ONLY with one ```watchman_tool``` JSON-lines block (Watchman runs it locally and returns the live data to you in the next turn so you can answer accurately):",
+  "```watchman_tool",
+  '{"tool":"get_weather","location":"Delhi"}',
+  '{"tool":"market_quote","query":"Reliance Industries NSE","symbol":"RELIANCE.NS","category":"equity"}',
+  '{"tool":"market_quote","query":"Bitcoin","symbol":"BTC-USD","category":"crypto"}',
+  '{"tool":"search_news","query":"AI agents today"}',
+  '{"tool":"web_search","query":"exact lookup query"}',
+  '{"tool":"check_calendar","days":7}',
+  '{"tool":"check_inbox","channel":"all"}',
+  '{"tool":"coding_status"}',
+  "```",
+  "- NEVER say 'I cannot check live weather', 'I do not have real-time market/news access', or 'I have no tools' — use `<watchman_live_personal_data>` or emit a ```watchman_tool``` block instead.",
+].join("\n");
 
 export interface WatchmanActionCall {
   tool:
@@ -91,6 +133,9 @@ export interface WatchmanActionResult {
   failed: { tool: string; error: string }[];
 }
 
+const WEATHER_RE =
+  /\b(?:weath?er|wether|wetehr|temp(?:erature)?|forecast|rain(?:ing|y)?|snow(?:ing|y)?|humid(?:ity)?|uv\s+index|how\s+(?:hot|cold|warm)|outside\s+temp|umbrella|climate\s+today)\b/i;
+
 const CALENDAR_RE =
   /\b(?:cal[ea]nd[ae]r|clader|calder|schedul\w*|meetings?|appointments?|agenda|events?\s+(?:today|tomorrow|this\s+week|upcoming)|what(?:'s| is)\s+on\s+(?:my\s+)?(?:day|today|tomorrow|this\s+week|schedule))\b/i;
 
@@ -113,7 +158,7 @@ const FEED_RE =
   /\b(?:notifications?|alerts?|pending\s+(?:drafts?|approvals?)|activity\s+feed|personal\s+feed|what(?:'s| is)\s+new(?:\s+updates?)?|new\s+updates?|latest\s+updates?|any\s+updates?|daily\s+brief(?:ing)?|morning\s+brief(?:ing)?|evening\s+(?:brief(?:ing)?|recap)|catch\s+me\s+up|research\s+radar)\b/i;
 
 const RESEARCH_RE =
-  /\b(?:deep\s+)?(?:rese?arch|reserch|investigate|latest\s+(?:news|updates?|developments?|version|release|price)|breaking\s+news|headlines|news\s+today|what(?:'s| is)\s+(?:new|happening|trending|the\s+price|the\s+latest|going\s+on)\s+(?:with|in|on|of|for)|look\s+up\s+\S+|search\s+(?:the\s+web|online|for)\s+\S+|bitcoin|btc|ethereum|eth|solana|sol|crypto(?:currency|currencies)?|defi|funding\s+rates?|open\s+interest|fear\s+and\s+greed|stock\s+price|share\s+price|stock\s+quote|market\s+cap|earnings\s+(?:report|call|date|results?)|10-?k|10-?q|8-?k|sec\s+filings?|edgar|fomc|cpi\s+(?:data|report|inflation|today)|interest\s+rates?|s&p\s*500|nasdaq|dow\s+jones|gold\s+price|oil\s+price|forex|exchange\s+rate|official\s+docs?\s+(?:for|of)|release\s+notes\s+(?:for|of)|changelog\s+(?:for|of)|current\s+(?:price|version|release|ceo|score)\s+(?:of|for))\b/i;
+  /\b(?:deep\s+)?(?:rese?arch|reserch|investigate|latest\s+(?:news|updates?|developments?|version|release|price)|breaking\s+news|headlines|news\s+today|what(?:'s| is)\s+(?:new|happening|trending|the\s+price|the\s+latest|going\s+on)\s+(?:with|in|on|of|for)|look\s+up\s+\S+|search\s+(?:the\s+web|online|for)\s+\S+|bitcoin|btc|ethereum|eth|solana|sol|crypto(?:currency|currencies)?|defi|funding\s+rates?|open\s+interest|fear\s+and\s+greed|stock\s+price|share\s+price|shares?\s+(?:of|price)|stock\s+quote|market\s+cap|earnings\s+(?:report|call|date|results?)|10-?k|10-?q|8-?k|sec\s+filings?|edgar|fomc|cpi\s+(?:data|report|inflation|today)|interest\s+rates?|s&p\s*500|nasdaq|dow\s+jones|nifty(?:\s*50)?|sensex|bank\s*nifty|nse|bse|reliance|tcs|infosys|hdfc|icici|tata\s+(?:motors|steel)|nvda|nvidia|aapl|apple|tsla|tesla|msft|googl|amzn|gold\s+price|silver\s+price|oil\s+price|crude|forex|usd\/?inr|rupee|exchange\s+rate|[a-z0-9]{2,12}\.(?:ns|bo|hk|l|de|t|pa|to|ax)\b|official\s+docs?\s+(?:for|of)|release\s+notes\s+(?:for|of)|changelog\s+(?:for|of)|current\s+(?:price|version|release|ceo|score)\s+(?:of|for))\b/i;
 
 const INTEREST_RE =
   /\b(?:i(?:'m| am)\s+interest(?:ed|ing)\s+in|my\s+interests?|watch\s*list|keep\s+me\s+updated|stay\s+updated\s+on|track\s+(?:this|that|updates?|news|price|my\s+interest)|add\s+.+\s+to\s+(?:my\s+)?(?:interests?|watch\s*list)|stop\s+tracking|untrack|remove\s+.+\s+from\s+(?:my\s+)?(?:interests?|watch\s*list))\b/i;
@@ -127,11 +172,54 @@ const MEDIA_SHARING_RE =
 const CODING_RE =
   /\b(?:cod(?:ing|er|e)\s+(?:work|status|statu\w*|session\w*|agent\w*|station\w*|task\w*|progress|update\w*|chat)|cosig\s+work|statu(?:s|rd)\s+of\s+(?:my\s+)?cod\w*|tell\s+(?:the\s+)?cod(?:er|ing\s+agent)|send\s+(?:to|this\s+to)\s+(?:the\s+)?(?:cod(?:er|ing)|station)|ask\s+(?:the\s+)?cod(?:er|ing\s+agent)|add\s+(?:this|that)\s+to\s+(?:the\s+)?cod(?:er|ing)|draft\s+(?:for|to)\s+(?:the\s+)?cod(?:er|ing)|active\s+(?:coding\s+)?stations?|what(?:'s| is)\s+(?:the\s+)?(?:cod(?:er|ing\s+agent)|station)\s+(?:doing|working)|check\s+(?:the\s+)?(?:coding|station|coder|work)\s+statu\w*)\b/i;
 
+/** Extracts an explicit city/place from a weather query (e.g. "weather in Mumbai", "Tokyo forecast"). */
+export function extractRequestedWeatherLocation(message: string): string | undefined {
+  const trimmed = message.trim();
+  const inMatch = trimmed.match(
+    /\b(?:weath?er|wether|wetehr|temp(?:erature)?|forecast|rain(?:ing)?|climate)\s+(?:in|at|for|of)\s+([a-zA-Z][a-zA-Z\s,.-]{1,42}?)(?:\s+(?:today|tomorrow|now|right\s+now|this\s+week|please)\b|[?!.\n]|$)/i,
+  );
+  if (inMatch?.[1]) {
+    const city = inMatch[1].trim().replace(/[,.\s]+$/, "");
+    if (city && !/^(?:my\s+(?:city|area|location|place)|here|outside|today|now)$/i.test(city)) {
+      return city;
+    }
+  }
+  const leadMatch = trimmed.match(
+    /^([A-Z][a-zA-Z]+(?:\s+[A-Z][a-zA-Z]+){0,2})\s+(?:weath?er|wether|forecast|temperature)\b/,
+  );
+  if (leadMatch?.[1]) {
+    const city = leadMatch[1].trim();
+    if (!/^(?:Today|Tomorrow|Current|Local|Live|Check|Show|Tell|Give|What)$/i.test(city)) {
+      return city;
+    }
+  }
+  return undefined;
+}
+
+/** Format a live weather snapshot into a compact, factual prompt section. */
+export function formatLiveWeatherBlock(w: LiveSystemWeather): string {
+  const loc = w.location?.trim() || "your location";
+  const parts = [
+    `Live Weather (${loc}${w.local_time ? ` · Local ${w.local_time}` : ""}):`,
+    `- Current: ${w.temp_c || "?"}°C${w.feels_like_c ? ` (feels like ${w.feels_like_c}°C)` : ""}, ${w.condition || "Unknown"}`,
+    `- Details: High ${w.hi_c || "?"}°C / Low ${w.lo_c || "?"}°C, Humidity ${w.humidity_pct || "?"}%, Wind ${w.wind_kmph || "?"} km/h${typeof w.uv_index === "number" ? `, UV Index ${w.uv_index}` : ""}`,
+  ];
+  if (Array.isArray(w.hourly) && w.hourly.length > 0) {
+    const hourlyStr = w.hourly
+      .slice(0, 6)
+      .map((h) => `${h.label}: ${h.temp}°C (${h.rain}% rain)`)
+      .join(" | ");
+    parts.push(`- Next hours: ${hourlyStr}`);
+  }
+  return parts.join("\n");
+}
+
 /** Detects which live personal data sources a chat message is asking about (typo-tolerant). */
 export function detectPersonalToolNeeds(message: string): PersonalToolNeeds {
   const text = message.trim();
   if (text.length < 4) {
     return {
+      weather: false,
       calendar: false,
       email: false,
       whatsapp: false,
@@ -147,6 +235,7 @@ export function detectPersonalToolNeeds(message: string): PersonalToolNeeds {
     };
   }
   return {
+    weather: WEATHER_RE.test(text),
     calendar: CALENDAR_RE.test(text),
     email: EMAIL_RE.test(text),
     whatsapp: WHATSAPP_RE.test(text),
@@ -164,6 +253,7 @@ export function detectPersonalToolNeeds(message: string): PersonalToolNeeds {
 
 export function hasAnyPersonalToolNeed(needs: PersonalToolNeeds): boolean {
   return (
+    needs.weather ||
     needs.calendar ||
     needs.email ||
     needs.whatsapp ||
@@ -456,6 +546,7 @@ export function slugInterestId(name: string): string {
 }
 
 export interface PersonalContextDeps {
+  fetchWeather?: (location?: string, signal?: AbortSignal) => Promise<LiveSystemWeather | null>;
   fetchCalendar?: (days: number) => Promise<SystemCalendarEvent[]>;
   fetchFeed?: (signal?: AbortSignal) => Promise<ActivityCard[]>;
   fetchEpisodic?: (signal?: AbortSignal) => Promise<EpisodicItem[]>;
@@ -468,19 +559,23 @@ export interface PersonalContextDeps {
 }
 
 /**
- * Fetches live local Email, Calendar, WhatsApp, Research, Tracked Interests, Relationships
- * (with media sharing rules), and Feed context over pure HTTP + native Calendar bridge so
- * EVERY model (Z.AI API, OpenAI, Anthropic, Claude, Codex, Antigravity, Incode) has
- * real-time interconnected access with zero MCP.
+ * Fetches live local Weather, Email, Calendar, WhatsApp, Research (Inveda global markets/crypto/news),
+ * Tracked Interests, Relationships (with media sharing rules), and Feed context over pure HTTP +
+ * native Calendar bridge so EVERY model (Z.AI API, OpenAI, Anthropic, Claude, Codex, Antigravity,
+ * Incode) has real-time interconnected access with zero MCP.
  */
 export async function fetchPersonalContextWithData(
   message: string,
   signal?: AbortSignal,
   deps: PersonalContextDeps = {},
-): Promise<{ block: string; researchRows: ResearchRowItem[] }> {
+  fallbackLiveContext?: LiveSystemContext | null,
+): Promise<{ block: string; researchRows: ResearchRowItem[]; liveWeather: LiveSystemWeather | null }> {
   const needs = detectPersonalToolNeeds(message);
-  if (!hasAnyPersonalToolNeed(needs)) return { block: "", researchRows: [] };
+  if (!hasAnyPersonalToolNeed(needs)) {
+    return { block: "", researchRows: [], liveWeather: null };
+  }
 
+  const requestedWeatherLoc = needs.weather ? extractRequestedWeatherLocation(message) : undefined;
   const needFeed = needs.email || needs.whatsapp || needs.feed || needs.calendar || needs.github || needs.social;
   const needRel = needs.relationships || needs.mediaSharing;
   const needResearchTemplate = needs.feed || needs.research || needs.interests;
@@ -495,7 +590,18 @@ export async function fetchPersonalContextWithData(
   const useCombinedDna = needDna && !deps.fetchEpisodic && !deps.fetchInterests && !deps.fetchRelationships;
   const combinedDnaPromise = useCombinedDna ? fetchDnaPersonalSlice(signal) : Promise.resolve(null);
 
+  const weatherPromise: Promise<LiveSystemWeather | null> = !needs.weather
+    ? Promise.resolve(null)
+    : deps.fetchWeather
+      ? deps.fetchWeather(requestedWeatherLoc, signal).catch(() => null)
+      : !requestedWeatherLoc && fallbackLiveContext?.weather?.temp_c
+        ? Promise.resolve(fallbackLiveContext.weather)
+        : fetchLiveSystemContext(signal, requestedWeatherLoc)
+            .then((r) => (r.ok ? r.data.weather : null))
+            .catch(() => fallbackLiveContext?.weather ?? null);
+
   const [
+    liveWeather,
     calendarEvents,
     feedCards,
     combinedDna,
@@ -508,6 +614,7 @@ export async function fetchPersonalContextWithData(
     connectorsCtx,
     codingSnapshot,
   ] = await Promise.all([
+    weatherPromise,
     needs.calendar
       ? (deps.fetchCalendar ?? fetchSystemCalendarEvents)(14).catch(() => [] as SystemCalendarEvent[])
       : Promise.resolve([] as SystemCalendarEvent[]),
@@ -563,9 +670,19 @@ export async function fetchPersonalContextWithData(
 
   const sections: string[] = [
     "<watchman_live_personal_data>",
-    "Watchman fetched this LIVE personal data from the user's connected local services (Inagent + Inmem + System Calendar + OAuth + Watchman Browser Sessions) for this turn. Answer directly from this real data — NEVER claim you lack tools or access to email, calendar, WhatsApp, GitHub, X, LinkedIn, or Reddit when connected below.",
+    "Watchman fetched this LIVE personal data from the user's connected local services (Inagent + Inmem + Inveda + System Calendar + OAuth + Watchman Browser Sessions) for this turn. Answer directly from this real data — NEVER claim you lack tools or access to weather, markets, email, calendar, WhatsApp, GitHub, X, LinkedIn, or Reddit when connected below.",
     `Local clock right now: ${new Date().toLocaleString([], { weekday: "long", year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}`,
   ];
+
+  if (needs.weather) {
+    if (liveWeather && (liveWeather.temp_c || liveWeather.condition)) {
+      sections.push(formatLiveWeatherBlock(liveWeather));
+    } else {
+      sections.push(
+        `Live Weather (${requestedWeatherLoc || "current location"}): weather service did not return data right now (you may retry with \`\`\`watchman_tool\`\`\` {"tool":"get_weather","location":"<city>"} or let the user know).`,
+      );
+    }
+  }
 
   if (connectorsCtx?.connected_accounts?.length) {
     const accLines = connectorsCtx.connected_accounts.map((a) => {
@@ -978,6 +1095,7 @@ export async function fetchPersonalContextWithData(
   return {
     block: sections.join("\n\n"),
     researchRows,
+    liveWeather,
   };
 }
 
@@ -988,6 +1106,204 @@ export async function fetchPersonalContextBlock(
 ): Promise<string> {
   const res = await fetchPersonalContextWithData(message, signal, deps);
   return res.block;
+}
+
+const WATCHMAN_LIVE_TOOL_FENCE_RE = /```watchman_tool[ \t]*\r?\n([\s\S]*?)```/gi;
+const ALLOWED_LIVE_TOOLS = new Set<WatchmanLiveToolCall["tool"]>([
+  "get_weather",
+  "market_quote",
+  "search_news",
+  "web_search",
+  "check_calendar",
+  "check_inbox",
+  "coding_status",
+]);
+
+/** True while a streamed reply may still be opening a ```watchman_tool``` request block. */
+export function mayBeWatchmanToolCall(streamed: string): boolean {
+  const t = streamed.trimStart();
+  if (!t) return true;
+  if ("```watchman_tool".startsWith(t.toLowerCase())) return true;
+  return /^```watchman_tool\b/i.test(t);
+}
+
+/** Extract on-demand read/lookup ```watchman_tool``` calls emitted by any Chat model. */
+export function extractWatchmanLiveToolCalls(reply: string): {
+  calls: WatchmanLiveToolCall[];
+  cleanText: string;
+} {
+  const calls: WatchmanLiveToolCall[] = [];
+  const cleanText = reply
+    .replace(WATCHMAN_LIVE_TOOL_FENCE_RE, (_full, body: string) => {
+      for (const rawLine of body.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (!line) continue;
+        try {
+          const parsed = JSON.parse(line) as { tool?: unknown; args?: unknown } & Record<string, unknown>;
+          const toolName = String(parsed.tool ?? "").trim() as WatchmanLiveToolCall["tool"];
+          if (!ALLOWED_LIVE_TOOLS.has(toolName)) continue;
+          const nested =
+            parsed.args && typeof parsed.args === "object" && !Array.isArray(parsed.args)
+              ? (parsed.args as Record<string, unknown>)
+              : undefined;
+          const flat: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(parsed)) {
+            if (k !== "tool" && k !== "args") flat[k] = v;
+          }
+          calls.push({ tool: toolName, args: nested ?? flat });
+        } catch {
+          // Skip malformed tool line
+        }
+      }
+      return "";
+    })
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return { calls: calls.slice(0, 4), cleanText };
+}
+
+/** Execute on-demand ```watchman_tool``` read calls locally over HTTP and format results for the follow-up turn. */
+export async function runWatchmanLiveToolCalls(
+  calls: readonly WatchmanLiveToolCall[],
+  opts: {
+    signal?: AbortSignal;
+    onTool?: (name: string) => void;
+    deps?: PersonalContextDeps;
+  } = {},
+): Promise<WatchmanLiveToolRunResult> {
+  const executed: string[] = [];
+  const failed: { tool: string; error: string }[] = [];
+  const blocks: string[] = [];
+  const researchRows: ResearchRowItem[] = [];
+  let liveWeather: LiveSystemWeather | null = null;
+
+  for (const call of calls) {
+    opts.signal?.throwIfAborted();
+    const label = `watchman_tool.${call.tool}`;
+    opts.onTool?.(label);
+    try {
+      if (call.tool === "get_weather") {
+        const location = typeof call.args.location === "string" ? call.args.location.trim() : undefined;
+        const w = opts.deps?.fetchWeather
+          ? await opts.deps.fetchWeather(location, opts.signal)
+          : await fetchLiveSystemContext(opts.signal, location).then((r) => (r.ok ? r.data.weather : null));
+        if (w && (w.temp_c || w.condition)) {
+          liveWeather = w;
+          blocks.push(formatLiveWeatherBlock(w));
+        } else {
+          blocks.push(`Live Weather (${location || "current location"}): no data returned.`);
+        }
+      } else if (call.tool === "market_quote" || call.tool === "search_news") {
+        const query = String(call.args.query ?? call.args.symbol ?? "").trim();
+        if (!query) throw new Error(`${call.tool} requires query or symbol`);
+        const symbol = typeof call.args.symbol === "string" ? call.args.symbol.trim() : undefined;
+        const category =
+          typeof call.args.category === "string" && call.args.category.trim()
+            ? call.args.category.trim()
+            : call.tool === "search_news"
+              ? "news_brief"
+              : "auto";
+        const rows = opts.deps?.fetchResearch
+          ? await opts.deps.fetchResearch(query, opts.signal)
+          : await engineJson("/v1/memory/research/context", {
+              json: {
+                category,
+                query,
+                ...(symbol ? { symbol } : {}),
+                window: typeof call.args.window === "string" ? call.args.window : "24h",
+                limit: 6,
+                budget_ms: 8_000,
+              },
+              signal: opts.signal,
+              timeoutMs: 14_000,
+            }).then((raw) => {
+              const r = raw as { rows?: unknown; items?: unknown };
+              const list = r?.rows ?? r?.items;
+              return Array.isArray(list) ? (list as ResearchRowItem[]) : [];
+            });
+        researchRows.push(...rows);
+        if (rows.length > 0) {
+          const lines = rows.slice(0, 6).map((row) => {
+            const src = row.source ? `[${row.source}] ` : "";
+            const url = row.url ? ` (${row.url})` : "";
+            const sum = row.summary ? ` — ${sanitizeResearchText(row.summary).slice(0, 260)}` : "";
+            return `- ${src}${sanitizeResearchText(row.title || query)}${sum}${url}`;
+          });
+          blocks.push(
+            `${call.tool === "market_quote" ? "Live Market Data (Inveda / Yahoo Finance)" : "Live News (Inveda)"} for "${query}":\n${lines.join("\n")}`,
+          );
+        } else {
+          blocks.push(`No live results found for "${query}".`);
+        }
+      } else if (call.tool === "web_search") {
+        const query = String(call.args.query ?? "").trim();
+        if (!query) throw new Error("web_search requires query");
+        const rows = opts.deps?.fetchResearch
+          ? await opts.deps.fetchResearch(query, opts.signal)
+          : await fetchQuickResearch(query, opts.signal);
+        researchRows.push(...rows);
+        const lines = rows.slice(0, 6).map((row) => {
+          const url = row.url ? ` (${row.url})` : "";
+          const sum = row.summary ? ` — ${sanitizeResearchText(row.summary).slice(0, 260)}` : "";
+          return `- ${sanitizeResearchText(row.title || query)}${sum}${url}`;
+        });
+        blocks.push(
+          lines.length > 0
+            ? `Web Search Results for "${query}":\n${lines.join("\n")}`
+            : `Web Search for "${query}": 0 results found.`,
+        );
+      } else if (call.tool === "check_calendar") {
+        const days = typeof call.args.days === "number" ? Math.max(1, Math.min(30, call.args.days)) : 7;
+        const events = await (opts.deps?.fetchCalendar ?? fetchSystemCalendarEvents)(days);
+        const lines = events.slice(0, 12).map((ev) => {
+          const loc = ev.location ? ` @ ${ev.location}` : "";
+          return `- [${ev.calendarName}] ${ev.startIso} -> ${ev.endIso} · ${ev.title}${loc}`;
+        });
+        blocks.push(
+          lines.length > 0
+            ? `Upcoming Calendar Events (next ${days} days):\n${lines.join("\n")}`
+            : `Upcoming Calendar Events (next ${days} days): 0 events found.`,
+        );
+      } else if (call.tool === "check_inbox") {
+        const channel = String(call.args.channel ?? "all").toLowerCase();
+        const cards = await (opts.deps?.fetchFeed ?? fetchAllFeedCards)(opts.signal);
+        const filtered =
+          channel === "all"
+            ? cards
+            : cards.filter((c) => String(c.connector ?? "").toLowerCase().includes(channel));
+        const lines = filtered.slice(0, 10).map((c) => {
+          const when = formatWhen(c.timestamp ?? c.created_at_unix);
+          return `- [${c.connector}${when ? ` · ${when}` : ""}] ${c.title}: ${(c.body || c.summary || "").replace(/\s+/g, " ").slice(0, 180)}`;
+        });
+        blocks.push(
+          lines.length > 0
+            ? `Recent Inbox / Activity (${channel}):\n${lines.join("\n")}`
+            : `Recent Inbox / Activity (${channel}): 0 items found.`,
+        );
+      } else if (call.tool === "coding_status") {
+        const snap = await buildLiveCodingSnapshot(opts.signal);
+        blocks.push(snap?.text || "Active Coding Stations: none currently open.");
+      }
+      executed.push(label);
+    } catch (reason) {
+      if (opts.signal?.aborted) throw reason;
+      const msg = reason instanceof Error ? reason.message : String(reason);
+      appLog("chat.watchman_live_tool_error", `${label}: ${msg}`);
+      failed.push({ tool: label, error: msg });
+      blocks.push(`${label} failed: ${msg}`);
+    }
+  }
+
+  const toolResultsBlock = blocks.length
+    ? [
+        "<watchman_tool_results>",
+        "Watchman executed your requested live tools locally. Answer the user's question directly and conversationally from these exact results (do NOT emit another watchman_tool block):",
+        ...blocks,
+        "</watchman_tool_results>",
+      ].join("\n\n")
+    : "";
+
+  return { toolResultsBlock, liveWeather, researchRows, executed, failed };
 }
 
 const WATCHMAN_FENCE_RE = /```watchman[ \t]*\r?\n([\s\S]*?)```/gi;

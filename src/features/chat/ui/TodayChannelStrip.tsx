@@ -49,7 +49,7 @@ export function TodayChannelStrip({
 
   return (
     <section
-      className="wm-today-strip liquid-glass"
+      className="wm-today-strip liquid-glass min-w-0 max-w-full overflow-hidden"
       aria-label="So far today channel summary"
       data-today-channel-strip="true"
     >

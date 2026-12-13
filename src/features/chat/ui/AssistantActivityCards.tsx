@@ -388,8 +388,8 @@ function ConnectorLogo({ connector }: { connector: string }) {
   );
 }
 
-const CARD_SURFACE = "wm-msg-draft-card liquid-glass relative";
-const CARD_BODY = "flex flex-col gap-1.5";
+const CARD_SURFACE = "wm-msg-draft-card liquid-glass relative min-w-0 max-w-full overflow-hidden";
+const CARD_BODY = "flex min-w-0 max-w-full flex-col gap-2";
 const CARD_FOOTER = "mt-1.5 flex flex-wrap items-center gap-1.5";
 const PRIMARY_BTN = "btn btn-ghost btn-xs text-accent font-semibold active:scale-[0.97]";
 const SECONDARY_BTN = "btn btn-ghost btn-xs active:scale-[0.97]";
@@ -958,24 +958,24 @@ function WatchTrendCalendarCardRow({
             sparkOverride={card.summary}
             compact
           />
-        ) : null}
-
-        {/* Clean structured From + Subject header on top */}
-        <div className="space-y-1 border-b border-stroke/60 pb-2">
-          {view.partyLabel ? (
-            <div data-card-sender={card.id} className="flex flex-wrap items-center gap-1.5 text-[11px] text-content/70">
-              <User className="h-3 w-3 shrink-0 opacity-60" aria-hidden="true" />
-              <span className="font-medium text-content/50">{view.partyLabel}:</span>
-              <span className="font-medium text-content">{view.partyName || view.partyAddress}</span>
-              {view.partyName && view.partyAddress ? (
-                <span className="font-mono text-[10.5px] text-content/50">&lt;{view.partyAddress}&gt;</span>
-              ) : null}
-            </div>
-          ) : null}
-          <h3 data-card-subject={card.id} className="text-[13px] font-semibold leading-snug text-content">
-            {view.subject}
-          </h3>
-        </div>
+        ) : (
+          /* Clean structured From + Subject header on top (skipped on briefing cards where GreetingDotArt is the header) */
+          <div className="min-w-0 space-y-1 border-b border-stroke/50 pb-2">
+            {view.partyLabel ? (
+              <div data-card-sender={card.id} className="flex min-w-0 flex-wrap items-center gap-1.5 text-[11px] text-content/70">
+                <User className="h-3 w-3 shrink-0 opacity-60" aria-hidden="true" />
+                <span className="font-medium text-content/50">{view.partyLabel}:</span>
+                <span className="break-words font-medium text-content">{view.partyName || view.partyAddress}</span>
+                {view.partyName && view.partyAddress ? (
+                  <span className="break-all font-mono text-[10.5px] text-content/50">&lt;{view.partyAddress}&gt;</span>
+                ) : null}
+              </div>
+            ) : null}
+            <h3 data-card-subject={card.id} className="break-words text-[13px] font-semibold leading-snug text-content">
+              {view.subject}
+            </h3>
+          </div>
+        )}
 
         {/* Dedicated Calendar free slots strip when present */}
         {view.calendarSlots ? (
@@ -996,30 +996,15 @@ function WatchTrendCalendarCardRow({
           <p className="text-[11.5px] font-medium leading-snug text-content/80">{view.summaryLine}</p>
         ) : null}
 
-        {/* High-end graphical Market Radar Charts + AI Up/Down Outlook */}
-        {radarCharts.length > 0 ? <RadarChartBox assets={radarCharts} /> : null}
+        {/* High-end graphical Market Radar Charts + AI Up/Down Outlook (embedded in same single card box) */}
+        {radarCharts.length > 0 ? <RadarChartBox assets={radarCharts} embedded /> : null}
 
-        {/* Location Weather Box & Structured News Box */}
-        {showWeather && newsItems.length > 0 && weather ? (
-          <div className="wm-cards-duo">
-            <WeatherBox weather={weather} />
-            <NewsBox
-              items={newsItems}
-              onAskAboutNews={
-                onAskToDraft
-                  ? (item) =>
-                      onAskToDraft(
-                        `Summarize and draft a takeaway about "${item.title}" (${item.source}).`,
-                      )
-                  : undefined
-              }
-            />
-          </div>
-        ) : showWeather && weather ? (
-          <WeatherBox weather={weather} />
-        ) : newsItems.length > 0 ? (
+        {/* Location Weather & Structured News — embedded seamlessly inside this same card */}
+        {showWeather && weather ? <WeatherBox weather={weather} embedded /> : null}
+        {newsItems.length > 0 ? (
           <NewsBox
             items={newsItems}
+            embedded
             onAskAboutNews={
               onAskToDraft
                 ? (item) =>
@@ -1033,8 +1018,8 @@ function WatchTrendCalendarCardRow({
 
         {/* Clean message body (stripped of raw From:/Subject: headers; hidden when visual charts/news replace raw dump) */}
         {shownBody ? (
-          <div className="space-y-1">
-            <p className="whitespace-pre-wrap text-[12px] leading-relaxed text-content/75 select-text">
+          <div className="min-w-0 space-y-1">
+            <p className="whitespace-pre-wrap break-words text-[12px] leading-relaxed text-content/75 select-text">
               {shownBody}
             </p>
             {isLongBody ? (

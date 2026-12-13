@@ -24,6 +24,7 @@ export interface RadarChartAsset {
   symbol: string;
   name: string;
   assetClass: string;
+  currency?: string;
   price: number;
   changePct: number;
   rsi: number;
@@ -353,10 +354,26 @@ export function hydrateChartAsset(raw: Record<string, unknown>): RadarChartAsset
   const computedOutlook = computeAiOutlookFromSeries(closes, rsiVal, macdHistVal, ema20Val);
   const aiOutlook = normalizeAiOutlook(raw.ai_outlook ?? raw.aiOutlook, computedOutlook);
 
+  const currencyRaw = asStr(raw.currency).toUpperCase();
+  const currency =
+    currencyRaw ||
+    (symbol.endsWith(".NS") || symbol.endsWith(".BO") || symbol === "^NSEI" || symbol === "^BSESN"
+      ? "INR"
+      : symbol.endsWith(".L")
+        ? "GBP"
+        : symbol.endsWith(".T")
+          ? "JPY"
+          : symbol.endsWith(".HK")
+            ? "HKD"
+            : symbol.endsWith(".DE") || symbol.endsWith(".PA")
+              ? "EUR"
+              : "USD");
+
   return {
     symbol,
     name,
     assetClass,
+    currency,
     price,
     changePct: Number(changePct.toFixed(2)),
     rsi: Number(rsiVal.toFixed(1)),
@@ -396,14 +413,21 @@ const KNOWN_ASSET_NAMES: Record<string, { symbol: string; name: string; assetCla
   spy: { symbol: "SPY", name: "S&P 500 ETF", assetClass: "equity" },
 };
 
+const FALLBACK_MIN_REALISTIC_PRICE: Record<string, number> = {
+  BTC: 1000,
+  ETH: 50,
+  XAU: 500,
+};
+
 function parseChartLineFallback(line: string): RadarChartAsset | null {
   const clean = line.replace(/^[•\-*\s]+/, "").trim();
   if (!clean) return null;
 
-  // Match e.g. "Bitcoin: trading at $89,420 (+3.4%) RSI(14)=64.2" or "NVDA ($142.80, +2.15%, RSI 61)"
+  // Reject dollar figures that are news magnitudes like "$2B", "$2M", "$2.4 billion", "$500K" —
+  // those are headlines (e.g. "Bitcoin ETFs saw $2B inflows"), NEVER an asset quote!
   const priceMatch =
-    clean.match(/\$\s*([0-9][0-9,]*(?:\.[0-9]+)?)/) ||
-    clean.match(/(?:trading at|close=|price[:\s]+)\s*([0-9][0-9,]*(?:\.[0-9]+)?)/i);
+    clean.match(/\$\s*([0-9][0-9,]*(?:\.[0-9]+)?)(?!\s*(?:[kmbKtT]\b|bn\b|mn\b|thousand|million|billion|trillion))/i) ||
+    clean.match(/(?:trading at|close=|price[:\s]+)\s*\$?\s*([0-9][0-9,]*(?:\.[0-9]+)?)(?!\s*(?:[kmbKtT]\b|bn\b|mn\b|thousand|million|billion|trillion))/i);
   if (!priceMatch) return null;
   const price = Number(priceMatch[1].replace(/,/g, ""));
   if (!Number.isFinite(price) || price <= 0) return null;
@@ -412,6 +436,13 @@ function parseChartLineFallback(line: string): RadarChartAsset | null {
   const rsiMatch = clean.match(/RSI(?:\(\d+\))?[\s:=]+([0-9]+(?:\.[0-9]+)?)/i);
   const emaMatch = clean.match(/EMA(?:\(\d+\))?[\s:=]+\$?([0-9][0-9,]*(?:\.[0-9]+)?)/i);
   const macdMatch = clean.match(/MACD[\s:=]+([+-]?[0-9]+(?:\.[0-9]+)?)/i);
+
+  // Require an explicit quote/indicator cue so plain news headlines containing a dollar figure
+  // never get misclassified as a market chart.
+  const hasMarketCue =
+    Boolean(pctMatch || rsiMatch || emaMatch || macdMatch) ||
+    /\b(?:trading at|close=|price[:\s]|24h|quote)\b/i.test(clean);
+  if (!hasMarketCue) return null;
 
   const prefix = clean.split(/[:(]/)[0]?.trim() || "";
   const lowerPrefix = prefix.toLowerCase();
@@ -427,6 +458,9 @@ function parseChartLineFallback(line: string): RadarChartAsset | null {
   const tickerMatch = clean.match(/\(([A-Z]{2,6}(?:-USD)?)\)/);
   const symbol = matched?.symbol ?? tickerMatch?.[1] ?? (prefix.length >= 2 && prefix.length <= 6 ? prefix.toUpperCase() : "");
   if (!symbol) return null;
+
+  const minRealistic = FALLBACK_MIN_REALISTIC_PRICE[symbol];
+  if (minRealistic && price < minRealistic) return null;
 
   return hydrateChartAsset({
     symbol,
@@ -674,15 +708,19 @@ export function buildChatVisualsFromTurn(args: {
   userPrompt: string;
   news?: ChatNews | null;
   liveContext?: LiveSystemContext | null;
+  liveWeather?: LiveSystemWeather | null;
   researchRows?: Array<Record<string, unknown>>;
 }): ChatVisualPayload | undefined {
   const prompt = args.userPrompt.toLowerCase();
   const payload: ChatVisualPayload = {};
 
   const wantsWeather =
-    /\b(weather|temperature|forecast|rain|humid|climate|how hot|how cold|outside)\b/.test(prompt);
-  if (wantsWeather && args.liveContext?.weather) {
-    const w = normalizeWeatherCardData(args.liveContext.weather);
+    /\b(weath?er|wether|wetehr|temp(?:erature)?|forecast|rain(?:ing|y)?|humid(?:ity)?|climate|how hot|how cold|outside|umbrella)\b/.test(
+      prompt,
+    );
+  const weatherSource = args.liveWeather ?? (wantsWeather ? args.liveContext?.weather : null);
+  if (weatherSource) {
+    const w = normalizeWeatherCardData(weatherSource);
     if (w) payload.weather = w;
   }
 

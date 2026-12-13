@@ -10,6 +10,10 @@ export interface NewsBoxProps {
   items: NewsCardItem[];
   title?: string;
   onAskAboutNews?: (item: NewsCardItem) => void;
+  /** Render seamlessly inside an existing card without creating a second nested box. */
+  embedded?: boolean;
+  /** Omit top divider when this embedded section is the first block in its container. */
+  embeddedFirst?: boolean;
 }
 
 function sentimentBadge(s: NewsSentiment): { text: string; cls: string } {
@@ -25,7 +29,13 @@ function sourceMonogram(source: string): string {
   return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
 }
 
-export function NewsBox({ items, title = "News & Signals", onAskAboutNews }: NewsBoxProps) {
+export function NewsBox({
+  items,
+  title = "News & Signals",
+  onAskAboutNews,
+  embedded = false,
+  embeddedFirst = false,
+}: NewsBoxProps) {
   const categories = useMemo(() => {
     const uniq = Array.from(new Set(items.map((i) => i.category).filter(Boolean)));
     return uniq.length > 1 ? ["All", ...uniq] : [];
@@ -43,11 +53,16 @@ export function NewsBox({ items, title = "News & Signals", onAskAboutNews }: New
 
   if (items.length === 0) return null;
 
+  const boxClass = embedded
+    ? `wm-news-box is-embedded${embeddedFirst ? " is-embedded-first" : ""}`
+    : "wm-news-box liquid-glass";
+
   return (
     <section
-      className="wm-news-box liquid-glass"
+      className={boxClass}
       aria-label={title}
       data-news-box="true"
+      data-embedded={embedded ? "true" : "false"}
     >
       <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 text-[11.5px] font-semibold uppercase tracking-[0.04em] text-content/80">
@@ -118,17 +133,17 @@ export function NewsBox({ items, title = "News & Signals", onAskAboutNews }: New
                     href={item.url}
                     target="_blank"
                     rel="noreferrer"
-                    className="block text-[12.5px] font-semibold leading-snug text-content hover:underline"
+                    className="block break-words text-[12.5px] font-semibold leading-snug text-content hover:underline"
                   >
                     {item.title}
                   </a>
                 ) : (
-                  <div className="text-[12.5px] font-semibold leading-snug text-content">
+                  <div className="break-words text-[12.5px] font-semibold leading-snug text-content">
                     {item.title}
                   </div>
                 )}
                 {item.why ? (
-                  <p className="mt-0.5 text-[11.5px] leading-snug text-content/60">
+                  <p className="mt-0.5 break-words text-[11.5px] leading-snug text-content/60">
                     {item.why}
                   </p>
                 ) : null}

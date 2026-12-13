@@ -74,8 +74,11 @@ import { judgeChatReply, recordReplyJudgeTurn, SELF_CORRECT_MESSAGE } from "./re
 import { recordAutoTaskBenchmark } from "../../settings/model/modelUserBenchmark";
 import {
   extractWatchmanActionCalls,
+  extractWatchmanLiveToolCalls,
   fetchPersonalContextWithData,
+  mayBeWatchmanToolCall,
   runWatchmanActionCalls,
+  runWatchmanLiveToolCalls,
   syncChatDetectedRelationshipAndMedia,
 } from "./personalTools";
 import { buildChatVisualsFromTurn, type ChatVisualPayload } from "./chatCardsData";
@@ -351,7 +354,8 @@ function handleReplyHarnessEvent(
   }
   if (event.type === "message.delta") {
     turn.streamed += event.text;
-    if (!local && (!holdSearch || !mayBeSearchRequest(turn.streamed))) hooks.onText(turn.streamed);
+    const holdTool = !local && ((holdSearch && mayBeSearchRequest(turn.streamed)) || mayBeWatchmanToolCall(turn.streamed));
+    if (!local && !holdTool) hooks.onText(turn.streamed);
   }
 }
 
@@ -405,14 +409,19 @@ async function buildReplyPromptInput(params: {
         }).catch(() => null)
       : Promise.resolve(null),
     !local
-      ? fetchPersonalContextWithData(req.text || req.asked, req.signal).catch(() => ({ block: "", researchRows: [] }))
-      : Promise.resolve({ block: "", researchRows: [] }),
+      ? fetchPersonalContextWithData(req.text || req.asked, req.signal, {}, req.liveContext).catch(() => ({
+          block: "",
+          researchRows: [],
+          liveWeather: null,
+        }))
+      : Promise.resolve({ block: "", researchRows: [], liveWeather: null }),
     req.scope.chatWindow
       ? syncChatDetectedRelationshipAndMedia(req.text || req.asked, req.images.length > 0, req.signal).catch(() => false)
       : Promise.resolve(false),
   ]);
   const personalContext = personalContextData.block;
   const researchRows = personalContextData.researchRows;
+  const liveWeather = personalContextData.liveWeather;
   const indexedDnaLines: string[] = [];
   const rawDnaResults = indexedDnaRes?.ok ? (indexedDnaRes.data as { results?: unknown }).results : null;
   if (Array.isArray(rawDnaResults)) {
@@ -460,6 +469,7 @@ async function buildReplyPromptInput(params: {
     plainFor,
     prompt,
     researchRows,
+    liveWeather,
     profile: profile.status === "saved" ? profile.profile : undefined,
     privacyProtected: profile.status === "saved" ? profile.privacyProtected !== false : true,
   };
@@ -499,7 +509,7 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
   });
   const reader = tools.localReader ? localWebReader : undefined;
   const findings = req.withResearch ? await researchFindings(req, hooks, turn, cwd, reader) : undefined;
-  const { plainFor, prompt, researchRows, profile, privacyProtected } = await buildReplyPromptInput({
+  const { plainFor, prompt, researchRows, liveWeather, profile, privacyProtected } = await buildReplyPromptInput({
     req,
     agentTools: tools.agentTools,
     local,
@@ -510,6 +520,7 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
     userPrompt: req.text || req.asked,
     news,
     liveContext: req.liveContext,
+    liveWeather,
     researchRows: researchRows as Array<Record<string, unknown>>,
   });
 
@@ -695,6 +706,58 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
 
   const said = await ask(outboundPrompt, webTool);
   if (local) return cleanOrRetryLocalReply(said, req, ask, plainFor);
+
+  // 1. Universal pure-HTTP live Chat tool calls (weather, global Yahoo/Inveda markets, news, web, calendar, inbox, coding).
+  const liveTools = extractWatchmanLiveToolCalls(said);
+  if (liveTools.calls.length > 0) {
+    turn.parts[turn.parts.length - 1] = {
+      ...turn.parts[turn.parts.length - 1]!,
+      label: `Using live tools · ${answerer}`,
+    };
+    hooks.onText("");
+    hooks.onProgress({
+      stage: "researching",
+      worker: "Watchman Live Tools",
+      tasks: liveTools.calls.map((c) => `${c.tool}${typeof c.args.location === "string" ? `: ${c.args.location}` : typeof c.args.query === "string" ? `: ${c.args.query}` : ""}`),
+      done: 0,
+    });
+    const toolRun = await runWatchmanLiveToolCalls(liveTools.calls, {
+      signal: req.signal,
+      onTool: (toolName) => {
+        if (!turn.toolsUsed.includes(toolName)) turn.toolsUsed.push(toolName);
+      },
+    });
+    if (toolRun.executed.length) {
+      turn.parts.push({
+        label: "Watchman Live Tools · HTTP API",
+        note: toolRun.executed.join(", "),
+      });
+    }
+    if (toolRun.liveWeather || toolRun.researchRows.length > 0) {
+      turn.visualCards = buildChatVisualsFromTurn({
+        userPrompt: req.text || req.asked,
+        news,
+        liveContext: req.liveContext,
+        liveWeather: toolRun.liveWeather ?? liveWeather,
+        researchRows: [...researchRows, ...toolRun.researchRows] as Array<Record<string, unknown>>,
+      });
+    }
+    hooks.onProgress({ stage: "answering" });
+    const mergedPersonal = [prompt.personalContext?.trim(), toolRun.toolResultsBlock].filter(Boolean).join("\n\n");
+    let toolFollowup = buildChatPrompt({ ...prompt, personalContext: mergedPersonal, findings });
+    if (privacyProtected) {
+      const maskedToolFollowup = await tokenizeForCloud(toolFollowup);
+      toolFollowup = maskedToolFollowup.text;
+      if (maskedToolFollowup.token_map) {
+        Object.assign(localTokenMap, buildProfileTokenMap(undefined, maskedToolFollowup.token_map));
+      }
+      for (const t of maskedToolFollowup.tokens_used ?? []) {
+        if (!turn.aiTrace.tokensProtected.includes(t)) turn.aiTrace.tokensProtected.push(t);
+      }
+    }
+    const toolAnswered = await ask(toolFollowup, false);
+    return finalizeReply(toolAnswered);
+  }
 
   const searches = webTool && reader ? searchRequests(said) : null;
   if (!searches || !reader) {

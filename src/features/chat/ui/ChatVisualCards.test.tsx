@@ -20,6 +20,13 @@ import { NewsBox } from "./NewsBox";
 import { RadarChartBox } from "./RadarChartBox";
 import { TodayChannelStrip } from "./TodayChannelStrip";
 import { WeatherBox } from "./WeatherBox";
+import {
+  detectPersonalToolNeeds,
+  extractRequestedWeatherLocation,
+  extractWatchmanLiveToolCalls,
+  fetchPersonalContextWithData,
+  runWatchmanLiveToolCalls,
+} from "../model/personalTools";
 
 function makeAsset(symbol: string, name: string, price: number, changePct: number, rsiVal: number) {
   const asset = hydrateChartAsset({
@@ -253,5 +260,132 @@ describe("Chat visual cards & data hydration", () => {
     });
     expect(turnVisuals?.weather?.location).toBe("Delhi");
     expect(turnVisuals?.weather?.hourly.length).toBe(6);
+  });
+
+  it("never misparses Bitcoin ETF $2B inflow headlines as a $2 BTC chart", () => {
+    const headlineCard: ActivityCard = {
+      id: "radar-etf-headline",
+      connector: "research",
+      kind: "trend",
+      title: "Research Radar · Bitcoin news",
+      summary: "Bitcoin ETF update",
+      body: "• Bitcoin: Spot Bitcoin ETFs saw $2B in weekly inflows as institutional desks rotated capital",
+      status: "open",
+    };
+    const charts = extractRadarChartsFromCard(headlineCard);
+    expect(charts.length).toBe(0);
+
+    const news = extractNewsFromCard(headlineCard, new Set());
+    expect(news.length).toBe(1);
+    expect(news[0]!.topic).toBe("Bitcoin");
+  });
+
+  it("renders WeatherBox, NewsBox, and RadarChartBox without nested liquid-glass when embedded", async () => {
+    const btc = makeAsset("BTC", "Bitcoin", 89420, 3.42, 64.2);
+    const weather = normalizeWeatherCardData({
+      location: "Austin, US",
+      temp_c: "24",
+      feels_like_c: "24",
+      condition: "Clear",
+      humidity_pct: "40",
+      wind_kmph: "10",
+    })!;
+    await act(async () => {
+      root.render(
+        createElement(
+          "div",
+          null,
+          createElement(RadarChartBox, { assets: [btc], embedded: true }),
+          createElement(WeatherBox, { weather, embedded: true }),
+          createElement(NewsBox, {
+            embedded: true,
+            items: [
+              {
+                id: "n1",
+                category: "Crypto",
+                source: "Reuters",
+                title: "Bitcoin climbs on spot demand",
+                why: "ETF volume ticked up.",
+                sentiment: "positive",
+                topic: "Bitcoin",
+                timeLabel: "1h ago",
+              },
+            ],
+          }),
+        ),
+      );
+    });
+    expect(host.querySelectorAll(".liquid-glass").length).toBe(0);
+    expect(host.querySelectorAll('[data-embedded="true"]').length).toBe(3);
+  });
+
+  it("renders Indian NSE share prices with INR currency symbol (₹)", async () => {
+    const reliance = hydrateChartAsset({
+      symbol: "RELIANCE.NS",
+      name: "Reliance Industries",
+      asset_class: "stock",
+      currency: "INR",
+      price: 2945.5,
+      change_pct: 1.85,
+      rsi: 59.2,
+    })!;
+    await act(async () => {
+      root.render(createElement(RadarChartBox, { assets: [reliance], embedded: true }));
+    });
+    expect(host.textContent).toContain("₹2,946");
+    expect(host.textContent).toContain("RELIANCE.NS");
+  });
+
+  it("detects live weather queries, extracts city, injects weather context, and executes watchman_tool calls", async () => {
+    expect(detectPersonalToolNeeds("what is the wether in Mumbai today?").weather).toBe(true);
+    expect(extractRequestedWeatherLocation("what is the weather in Mumbai today?")).toBe("Mumbai");
+    expect(detectPersonalToolNeeds("check Reliance share price on NSE").research).toBe(true);
+
+    const ctx = await fetchPersonalContextWithData(
+      "What is the weather in Mumbai?",
+      undefined,
+      {
+        fetchWeather: async (loc) => ({
+          location: loc || "Mumbai",
+          temp_c: "31",
+          feels_like_c: "34",
+          condition: "Humid & Partly Cloudy",
+          humidity_pct: "72",
+          wind_kmph: "14",
+        }),
+      },
+    );
+    expect(ctx.liveWeather?.location).toBe("Mumbai");
+    expect(ctx.block).toContain("Live Weather (Mumbai)");
+    expect(ctx.block).toContain("31°C");
+
+    const extracted = extractWatchmanLiveToolCalls(
+      '```watchman_tool\n{"tool":"get_weather","location":"Tokyo"}\n{"tool":"market_quote","query":"Reliance NSE","symbol":"RELIANCE.NS","category":"equity"}\n```',
+    );
+    expect(extracted.calls.length).toBe(2);
+    const run = await runWatchmanLiveToolCalls(extracted.calls, {
+      deps: {
+        fetchWeather: async (loc) => ({
+          location: loc || "Tokyo",
+          temp_c: "12",
+          feels_like_c: "11",
+          condition: "Clear",
+          humidity_pct: "50",
+          wind_kmph: "9",
+        }),
+        fetchResearch: async () => [
+          {
+            source: "markets/yahoo",
+            title: "Reliance Industries (RELIANCE.NS) Live Quote",
+            summary: "Trading at 2945.50 INR (+1.85%)",
+            metrics: { symbol: "RELIANCE.NS", price: 2945.5, currency: "INR" },
+          },
+        ],
+      },
+    });
+    expect(run.executed).toEqual(["watchman_tool.get_weather", "watchman_tool.market_quote"]);
+    expect(run.liveWeather?.location).toBe("Tokyo");
+    expect(run.toolResultsBlock).toContain("Live Weather (Tokyo)");
+    expect(run.toolResultsBlock).toContain("RELIANCE.NS");
   });
 });

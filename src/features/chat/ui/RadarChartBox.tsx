@@ -9,15 +9,45 @@ import type { AiOutlook, RadarChartAsset } from "../model/chatCardsData";
 
 export interface RadarChartBoxProps {
   assets: RadarChartAsset[];
+  /** Render seamlessly inside an existing card without creating a second nested box. */
+  embedded?: boolean;
+  /** Omit top divider when this embedded section is the first block in its container. */
+  embeddedFirst?: boolean;
 }
 
 type TimeframeKey = "24H" | "7D" | "30D";
 
-function fmtPrice(v: number): string {
+function currencyPrefix(currency?: string): string {
+  switch ((currency ?? "USD").toUpperCase()) {
+    case "INR":
+      return "₹";
+    case "GBP":
+    case "GBX":
+      return "£";
+    case "EUR":
+      return "€";
+    case "JPY":
+    case "CNY":
+      return "¥";
+    case "HKD":
+      return "HK$";
+    case "CAD":
+      return "C$";
+    case "AUD":
+      return "A$";
+    case "KRW":
+      return "₩";
+    default:
+      return "$";
+  }
+}
+
+function fmtPrice(v: number, currency?: string): string {
   if (!Number.isFinite(v)) return "--";
-  if (Math.abs(v) >= 1000) return `$${v.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
-  if (Math.abs(v) >= 10) return `$${v.toFixed(2)}`;
-  return `$${v.toFixed(4)}`;
+  const prefix = currencyPrefix(currency);
+  if (Math.abs(v) >= 1000) return `${prefix}${v.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+  if (Math.abs(v) >= 10) return `${prefix}${v.toFixed(2)}`;
+  return `${prefix}${v.toFixed(4)}`;
 }
 
 function fmtSignedPct(v: number): string {
@@ -124,7 +154,7 @@ function AiOutlookBadge({ outlook }: { outlook: AiOutlook }) {
           <circle cx="26" cy="27" r="2.6" fill="var(--color-content)" />
         </svg>
       </div>
-      <div className="flex min-w-[156px] flex-col gap-1">
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className="flex items-center justify-between gap-2 text-[11px] font-semibold">
           <span className={dirClass}>
             {outlook.direction === "up" ? "▲" : outlook.direction === "down" ? "▼" : "•"}{" "}
@@ -202,8 +232,8 @@ function SingleAssetChart({ asset, compact = false }: { asset: RadarChartAsset; 
   const { closes, volumes, emaSlice, rsiSlice, macdLine, macdSig, macdHist } = sliced;
   const W = 520;
   const H = compact ? 132 : 162;
-  const plotW = showAiCone ? W * 0.84 : W - 8;
-  const padY = 12;
+  const plotW = showAiCone ? W * 0.84 : W - 12;
+  const padY = 14;
 
   const projTarget = asset.price * (1 + asset.aiOutlook.projDeltaPct / 100);
   const projUpper = projTarget * (1 + 0.014);
@@ -233,8 +263,8 @@ function SingleAssetChart({ asset, compact = false }: { asset: RadarChartAsset; 
       ? `${pricePath} L ${pricePts[pricePts.length - 1].x.toFixed(1)} ${H - 2} L ${pricePts[0].x.toFixed(1)} ${H - 2} Z`
       : "";
 
-  const lastPt = pricePts[pricePts.length - 1] ?? { x: plotW - 4, y: H / 2 };
-  const projX = W - 8;
+  const lastPt = pricePts[pricePts.length - 1] ?? { x: plotW - 6, y: H / 2 };
+  const projX = W - 12;
   const projY = yForPrice(projTarget);
   const projUpY = yForPrice(projUpper);
   const projLoY = yForPrice(projLower);
@@ -320,7 +350,7 @@ function SingleAssetChart({ asset, compact = false }: { asset: RadarChartAsset; 
             </span>
           </div>
           <div className="mt-0.5 flex flex-wrap items-baseline gap-2">
-            <span className="wm-asset-price text-content">{fmtPrice(asset.price)}</span>
+            <span className="wm-asset-price text-content">{fmtPrice(asset.price, asset.currency)}</span>
             <span
               className={`font-mono text-[12.5px] font-semibold tabular-nums ${
                 asset.changePct >= 0 ? "wm-up-text" : "wm-down-text"
@@ -362,8 +392,8 @@ function SingleAssetChart({ asset, compact = false }: { asset: RadarChartAsset; 
           </button>
         </div>
 
-        <div className="flex items-center gap-2.5 font-mono text-[10.5px] text-content/60 tabular-nums">
-          <span>EMA20 {fmtPrice(activeEma)}</span>
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-[10.5px] text-content/60 tabular-nums">
+          <span>EMA20 {fmtPrice(activeEma, asset.currency)}</span>
           <span>RSI {activeRsi.toFixed(1)}</span>
           <span>MACD {asset.macdHist >= 0 ? "+" : ""}{asset.macdHist.toFixed(2)}</span>
         </div>
@@ -373,8 +403,8 @@ function SingleAssetChart({ asset, compact = false }: { asset: RadarChartAsset; 
         <div className="wm-scaled-chart">
           {hoverIdx !== null ? (
             <div className="wm-hover-callout" data-chart-callout="true">
-              <span className="font-semibold text-content">{fmtPrice(activePrice)}</span>
-              <span className="text-content/65">EMA {fmtPrice(activeEma)}</span>
+              <span className="font-semibold text-content">{fmtPrice(activePrice, asset.currency)}</span>
+              <span className="text-content/65">EMA {fmtPrice(activeEma, asset.currency)}</span>
               <span className="text-content/65">RSI {activeRsi.toFixed(1)}</span>
             </div>
           ) : null}
@@ -493,9 +523,9 @@ function SingleAssetChart({ asset, compact = false }: { asset: RadarChartAsset; 
             ) : null}
           </svg>
 
-          <span className="wm-scale-tick wm-tick-top">{fmtPrice(maxP)}</span>
-          <span className="wm-scale-tick wm-tick-mid">{fmtPrice((maxP + minP) / 2)}</span>
-          <span className="wm-scale-tick wm-tick-bot">{fmtPrice(minP)}</span>
+          <span className="wm-scale-tick wm-tick-top">{fmtPrice(maxP, asset.currency)}</span>
+          <span className="wm-scale-tick wm-tick-mid">{fmtPrice((maxP + minP) / 2, asset.currency)}</span>
+          <span className="wm-scale-tick wm-tick-bot">{fmtPrice(minP, asset.currency)}</span>
         </div>
 
         <div className="wm-subcharts-grid">
@@ -508,7 +538,7 @@ function SingleAssetChart({ asset, compact = false }: { asset: RadarChartAsset; 
               </span>
             </div>
             <div className="flex items-center gap-2.5">
-              <svg viewBox={`0 0 ${rsiW} ${rsiH}`} className="block h-[54px] flex-1 overflow-visible">
+              <svg viewBox={`0 0 ${rsiW} ${rsiH}`} className="block h-[54px] min-w-0 flex-1 overflow-hidden">
                 <rect x="0" y={rsiH * 0.3} width={rsiW} height={rsiH * 0.4} fill="var(--wm-chart-grid)" opacity="0.5" />
                 <line x1="0" x2={rsiW} y1={rsiH * 0.3} y2={rsiH * 0.3} stroke="var(--wm-chart-orange)" strokeWidth="0.9" strokeDasharray="3 3" opacity="0.6" />
                 <line x1="0" x2={rsiW} y1={rsiH * 0.7} y2={rsiH * 0.7} stroke="var(--wm-chart-sage)" strokeWidth="0.9" strokeDasharray="3 3" opacity="0.6" />
@@ -544,7 +574,7 @@ function SingleAssetChart({ asset, compact = false }: { asset: RadarChartAsset; 
                 {asset.macdHist >= 0 ? "+" : ""}{asset.macdHist.toFixed(2)}
               </span>
             </div>
-            <svg viewBox={`0 0 ${macdW} ${macdH}`} className="block h-[54px] w-full overflow-visible">
+            <svg viewBox={`0 0 ${macdW} ${macdH}`} className="block h-[54px] w-full overflow-hidden">
               <line x1="0" x2={macdW} y1={macdH / 2} y2={macdH / 2} stroke="var(--wm-chart-grid)" strokeWidth="1" />
               {macdHist.map((h, i) => {
                 if (h === null) return null;
@@ -587,8 +617,8 @@ function SingleAssetChart({ asset, compact = false }: { asset: RadarChartAsset; 
             <div className="wm-range-pin" style={{ left: `${dayPos}%` }} />
           </div>
           <div className="mt-1 flex justify-between font-mono text-[9.5px] text-content/55 tabular-nums">
-            <span>{fmtPrice(asset.dayLow)}</span>
-            <span>{fmtPrice(asset.dayHigh)}</span>
+            <span>{fmtPrice(asset.dayLow, asset.currency)}</span>
+            <span>{fmtPrice(asset.dayHigh, asset.currency)}</span>
           </div>
         </div>
 
@@ -602,8 +632,8 @@ function SingleAssetChart({ asset, compact = false }: { asset: RadarChartAsset; 
             <div className="wm-range-pin" style={{ left: `${w52Pos}%` }} />
           </div>
           <div className="mt-1 flex justify-between font-mono text-[9.5px] text-content/55 tabular-nums">
-            <span>{fmtPrice(asset.w52Low)}</span>
-            <span>{fmtPrice(asset.w52High)}</span>
+            <span>{fmtPrice(asset.w52Low, asset.currency)}</span>
+            <span>{fmtPrice(asset.w52High, asset.currency)}</span>
           </div>
         </div>
 
@@ -626,19 +656,27 @@ function SingleAssetChart({ asset, compact = false }: { asset: RadarChartAsset; 
   );
 }
 
-export function RadarChartBox({ assets }: RadarChartBoxProps) {
+export function RadarChartBox({
+  assets,
+  embedded = false,
+  embeddedFirst = false,
+}: RadarChartBoxProps) {
   const [selectedIndex, setSelectedIndex] = useState(0);
   if (assets.length === 0) return null;
 
   const useTabs = assets.length >= 3;
   const safeIndex = Math.min(selectedIndex, assets.length - 1);
+  const boxClass = embedded
+    ? `wm-radar-box is-embedded${embeddedFirst ? " is-embedded-first" : ""}`
+    : "wm-radar-box liquid-glass";
 
   return (
     <section
-      className="wm-radar-box liquid-glass"
+      className={boxClass}
       aria-label="Market charts and AI outlook"
       data-radar-chart-box="true"
       data-radar-tabbed={useTabs ? "true" : "false"}
+      data-embedded={embedded ? "true" : "false"}
     >
       {useTabs ? (
         <>
@@ -696,10 +734,7 @@ export function RadarChartBox({ assets }: RadarChartBoxProps) {
       ) : assets.length === 2 ? (
         <div className="wm-two-asset-stack">
           {assets.map((asset) => (
-            <div
-              key={asset.symbol}
-              className="rounded-xl border border-content/10 bg-content/[0.02] p-3"
-            >
+            <div key={asset.symbol} className="wm-two-asset-item">
               <SingleAssetChart asset={asset} compact />
             </div>
           ))}
