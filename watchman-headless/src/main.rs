@@ -41,6 +41,7 @@ fn print_help() {
            watchman install-connectors [OPTS]  Install or update (--update) all connectors, scanners, mailpit, gh, docker, colima\n  \
            watchman update [OPTS]              Update Watchman CLI, connectors, tools, host CLIs, and model packs (--check / --json)\n  \
            watchman setup [ARGS...]            Ensure binaries, install model packs, and wire hooks, MCP, guards, rules & skills\n  \
+           watchman uninstall [OPTS]           Disconnect coding agents & git hooks, stop background services (--restore-originals / --remove-data / --dry-run / --json)\n  \
            watchman run [OPTIONS]              Run a task with Watchman (inmem + insi + auditor + heartbeat)\n  \
            watchman orch <SUBCMD>              Drive multi-worker Orchestrator runs (/v1/orch/*)\n  \
            watchman serve [ARGS...]            Start the Watchman memory engine (inmem serve)\n  \
@@ -339,6 +340,169 @@ fn cmd_run(args: &[String]) -> ExitCode {
     }
 }
 
+fn cmd_uninstall(args: &[String]) -> ExitCode {
+    let mut restore_originals = false;
+    let mut remove_data = false;
+    let mut dry_run = false;
+    let mut as_json = false;
+    for arg in args {
+        match arg.as_str() {
+            "--restore-originals" => restore_originals = true,
+            "--remove-data" => remove_data = true,
+            "--dry-run" => dry_run = true,
+            "--json" => as_json = true,
+            other => {
+                eprintln!(
+                    "[watchman] unknown option {other:?}; usage: watchman uninstall [--restore-originals] [--remove-data] [--dry-run] [--json]"
+                );
+                return ExitCode::from(2);
+            }
+        }
+    }
+
+    let mut steps: Vec<serde_json::Value> = Vec::new();
+    let mut ok = true;
+
+    // 1. Stop inagent sidecar if active
+    if !dry_run {
+        #[cfg(windows)]
+        let _ = Command::new("taskkill")
+            .args(["/F", "/IM", "inagent.exe"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+        #[cfg(not(windows))]
+        let _ = Command::new("pkill")
+            .args(["-x", "inagent"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+    steps.push(serde_json::json!({
+        "id": "stop_inagent",
+        "status": if dry_run { "dry_run" } else { "ok" },
+        "detail": if dry_run { "Would stop running inagent process" } else { "Stopped inagent (or not running)" }
+    }));
+
+    // 2. Run inmem unsetup --force-stop [--restore-originals] [--dry-run] [--json]
+    if let Some(inmem) = resolve_binary("inmem") {
+        let mut unsetup_args = vec!["unsetup".to_string(), "--force-stop".to_string()];
+        if restore_originals {
+            unsetup_args.push("--restore-originals".to_string());
+        }
+        if dry_run {
+            unsetup_args.push("--dry-run".to_string());
+        }
+        if as_json {
+            unsetup_args.push("--json".to_string());
+        }
+        match Command::new(&inmem).args(&unsetup_args).output() {
+            Ok(out) if out.status.success() => {
+                steps.push(serde_json::json!({
+                    "id": "inmem_unsetup",
+                    "status": if dry_run { "dry_run" } else { "ok" },
+                    "detail": String::from_utf8_lossy(&out.stdout).trim()
+                }));
+            }
+            Ok(out) => {
+                ok = false;
+                let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                steps.push(serde_json::json!({
+                    "id": "inmem_unsetup",
+                    "status": "error",
+                    "detail": if err.is_empty() { format!("inmem unsetup exited {}", out.status) } else { err }
+                }));
+            }
+            Err(e) => {
+                ok = false;
+                steps.push(serde_json::json!({
+                    "id": "inmem_unsetup",
+                    "status": "error",
+                    "detail": format!("failed to run inmem: {e}")
+                }));
+            }
+        }
+    } else {
+        steps.push(serde_json::json!({
+            "id": "inmem_unsetup",
+            "status": if dry_run { "dry_run" } else { "skipped" },
+            "detail": "inmem binary not found"
+        }));
+    }
+
+    // 3. Optionally remove ~/.incord/data
+    let incord_home = env::var_os("INCORD_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| connectors::home_dir().map(|h| h.join(".incord")));
+    if let Some(ih) = incord_home {
+        let data_dir = ih.join("data");
+        if !remove_data {
+            steps.push(serde_json::json!({
+                "id": "memory_data",
+                "status": "skipped",
+                "detail": format!("Kept local memory data at {}", data_dir.display())
+            }));
+        } else if dry_run {
+            steps.push(serde_json::json!({
+                "id": "memory_data",
+                "status": "dry_run",
+                "detail": format!("Would delete {}", data_dir.display())
+            }));
+        } else if data_dir.exists() {
+            match fs::remove_dir_all(&data_dir) {
+                Ok(()) => steps.push(serde_json::json!({
+                    "id": "memory_data",
+                    "status": "ok",
+                    "detail": format!("Deleted {}", data_dir.display())
+                })),
+                Err(e) => {
+                    ok = false;
+                    steps.push(serde_json::json!({
+                        "id": "memory_data",
+                        "status": "error",
+                        "detail": format!("Could not delete {}: {e}", data_dir.display())
+                    }));
+                }
+            }
+        } else {
+            steps.push(serde_json::json!({
+                "id": "memory_data",
+                "status": "ok",
+                "detail": format!("No data directory at {}", data_dir.display())
+            }));
+        }
+    }
+
+    let report = serde_json::json!({
+        "ok": ok,
+        "dry_run": dry_run,
+        "restore_originals": restore_originals,
+        "remove_data": remove_data,
+        "steps": steps,
+    });
+    if as_json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string())
+        );
+    } else {
+        for s in report["steps"].as_array().into_iter().flatten() {
+            println!(
+                "  [{:<7}] {}: {}",
+                s["status"].as_str().unwrap_or(""),
+                s["id"].as_str().unwrap_or(""),
+                s["detail"].as_str().unwrap_or("")
+            );
+        }
+    }
+    if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.is_empty() {
@@ -440,6 +604,7 @@ fn main() -> ExitCode {
             }
             code
         }
+        "uninstall" | "unsetup" => cmd_uninstall(&args[1..]),
         "orch" => cmd_orch(&args[1..]),
         "guard" => exec_connector("inmem", &["guard"], &args[1..]),
         "handoff" => exec_connector("inmem", &["handoff"], &args[1..]),
