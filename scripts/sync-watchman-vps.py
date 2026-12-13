@@ -22,8 +22,11 @@ import os
 import re
 import shutil
 import sys
+import tarfile
 import urllib.error
 import urllib.request
+import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +39,15 @@ DEFAULT_RELEASE_API = "https://api.github.com/repos/incordai/Watchman/releases/l
 DEFAULT_DEST = "/opt/incord/web/dl/watchman"
 DEFAULT_BASE_URL = "https://incord.ai/dl/watchman"
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
+TOOL_NAMES: tuple[str, ...] = ("inmem", "inagent", "inveda", "incode", "insi", "insbx")
+TOOL_ARCHIVE_RE = re.compile(
+    r"^(inmem|inagent|inveda|incode|insi|insbx)-([a-z0-9_]+-[a-z0-9_-]+)\.(tar\.gz|zip)$",
+    re.I,
+)
+TOOL_RAW_BIN_RE = re.compile(
+    r"^(inmem|inagent|inveda|incode|insi|insbx)-([a-z0-9_]+-[a-z0-9_-]+?)(\.exe)?$",
+    re.I,
+)
 
 ASSET_SPECS: tuple[dict[str, Any], ...] = (
     {
@@ -205,7 +217,233 @@ def extract_notes(raw_body: Any, version: str) -> str:
     return f"Watchman {version}"
 
 
-def sync_release(api_url: str, dest_dir: Path, base_url: str, token: str | None) -> str:
+def sha256_file(path: Path) -> str:
+    """Return lowercase hex SHA-256 of a local file."""
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def parse_tool_archive_name(name: str) -> tuple[str, str, str] | None:
+    """Parse `<tool>-<target>.(tar.gz|zip)` into `(tool, target, ext)`."""
+    m = TOOL_ARCHIVE_RE.match(name.strip())
+    if not m:
+        return None
+    return (m.group(1).lower(), m.group(2), m.group(3).lower())
+
+
+def derive_tools_dest(dest_dir: Path, override: str | None = None) -> Path:
+    """Return the standalone tools download directory (sibling `tools/` by default)."""
+    if override and override.strip():
+        return Path(override.strip())
+    return dest_dir.parent / "tools"
+
+
+def derive_tools_base_url(base_url: str, override: str | None = None) -> str:
+    """Return the public base URL for standalone core tools (sibling `/tools` by default)."""
+    if override and override.strip():
+        return override.strip().rstrip("/")
+    clean = base_url.rstrip("/")
+    parent = clean.rsplit("/", 1)[0] if "/" in clean else clean
+    return f"{parent}/tools"
+
+
+def publish_tools_bundle(
+    tools_dest: Path,
+    tools_base_url: str,
+    version: str,
+    pub_date: str,
+    tool_files: list[tuple[str, str, Path, str]],
+    merge_existing: bool = False,
+) -> dict[str, dict[str, dict[str, Any]]]:
+    """Publish standalone core binaries into `<tools_dest>/<tool>/<version>/` and update `manifest.json`."""
+    if not tool_files:
+        return {}
+    tools_dest.mkdir(parents=True, exist_ok=True)
+    tools_base_url = tools_base_url.rstrip("/")
+    manifest_path = tools_dest / "manifest.json"
+    tools_map: dict[str, dict[str, dict[str, Any]]] = {}
+    if merge_existing and manifest_path.exists():
+        try:
+            prev = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if isinstance(prev, dict) and prev.get("version") == version and isinstance(prev.get("tools"), dict):
+                for tname, targets in prev["tools"].items():
+                    if isinstance(tname, str) and isinstance(targets, dict):
+                        tools_map[tname] = dict(targets)
+        except (OSError, json.JSONDecodeError):
+            pass
+
+    for tool, target, src_path, hex_digest in tool_files:
+        tool_ver_dir = tools_dest / tool / version
+        tool_ver_dir.mkdir(parents=True, exist_ok=True)
+        out_path = tool_ver_dir / src_path.name
+        tmp = out_path.with_suffix(out_path.suffix + ".part")
+        shutil.copy2(src_path, tmp)
+        os.replace(tmp, out_path)
+        size = out_path.stat().st_size
+        update_symlink(tools_dest / tool / "latest", version)
+        update_symlink(tools_dest / tool / src_path.name, f"{version}/{src_path.name}")
+        tools_map.setdefault(tool, {})[target] = {
+            "filename": src_path.name,
+            "url": f"{tools_base_url}/{tool}/{version}/{src_path.name}",
+            "latest_url": f"{tools_base_url}/{tool}/{src_path.name}",
+            "sha256": hex_digest,
+            "size": size,
+        }
+
+    manifest = {
+        "version": version,
+        "pub_date": pub_date,
+        "base_url": tools_base_url,
+        "tools": tools_map,
+    }
+    atomic_write_json(manifest_path, manifest)
+    return tools_map
+
+
+def package_raw_tool_binary(raw_bin: Path, tool: str, target: str, is_exe: bool, out_dir: Path) -> Path:
+    """Wrap a raw compiled binary (`inmem-aarch64-apple-darwin` or `.exe`) into a `.tar.gz` or `.zip`."""
+    if is_exe or "windows" in target.lower():
+        archive = out_dir / f"{tool}-{target}.zip"
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.write(raw_bin, arcname=f"{tool}.exe")
+        return archive
+    archive = out_dir / f"{tool}-{target}.tar.gz"
+    with tarfile.open(archive, "w:gz") as tf:
+        info = tf.gettarinfo(str(raw_bin), arcname=tool)
+        info.mode = 0o755
+        with raw_bin.open("rb") as fh:
+            tf.addfile(info, fh)
+    return archive
+
+
+def publish_local_dir(
+    local_dir: Path,
+    version_raw: str,
+    dest_dir: Path,
+    base_url: str,
+    tools_dest: Path,
+    tools_base_url: str,
+) -> str:
+    """Publish locally built core tool binaries and/or Watchman installers directly to the VPS without GitHub."""
+    version = normalize_version(version_raw)
+    if not version:
+        raise RuntimeError(f"invalid semver version: {version_raw!r}")
+    if not local_dir.is_dir():
+        raise RuntimeError(f"local build directory not found: {local_dir}")
+
+    pub_date = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    staging = dest_dir / f".local-stage-{version}"
+    shutil.rmtree(staging, ignore_errors=True)
+    staging.mkdir(parents=True, exist_ok=True)
+    try:
+        tool_entries: list[tuple[str, str, Path, str]] = []
+        seen_tools: set[tuple[str, str]] = set()
+        entries = sorted(p for p in local_dir.iterdir() if p.is_file())
+
+        # Pass 1: pre-packaged archives (`<tool>-<target>.tar.gz` / `.zip`).
+        for path in entries:
+            parsed = parse_tool_archive_name(path.name)
+            if parsed:
+                tool, target, _ = parsed
+                seen_tools.add((tool, target))
+                tool_entries.append((tool, target, path, sha256_file(path)))
+
+        # Pass 2: raw compiled binaries (`<tool>-<target>[.exe]`), auto-packed for download.
+        for path in entries:
+            if parse_tool_archive_name(path.name):
+                continue
+            m = TOOL_RAW_BIN_RE.match(path.name)
+            if not m:
+                continue
+            tool, target, exe_ext = m.group(1).lower(), m.group(2), bool(m.group(3))
+            if (tool, target) in seen_tools:
+                continue
+            packed = package_raw_tool_binary(path, tool, target, exe_ext, staging)
+            seen_tools.add((tool, target))
+            tool_entries.append((tool, target, packed, sha256_file(packed)))
+
+        tools_map = publish_tools_bundle(
+            tools_dest,
+            tools_base_url,
+            version,
+            pub_date,
+            tool_entries,
+            merge_existing=True,
+        )
+
+        # Optional Watchman desktop installers found in local_dir.
+        installer_count = 0
+        ver_dir = dest_dir / version
+        all_specs = [*ASSET_SPECS, *OPTIONAL_ASSET_SPECS]
+        matched_installers: list[tuple[dict[str, Any], Path]] = []
+        for spec in all_specs:
+            for path in entries:
+                if spec["match"](path.name):
+                    matched_installers.append((spec, path))
+                    break
+
+        if matched_installers:
+            ver_dir.mkdir(parents=True, exist_ok=True)
+            existing_manifest: dict[str, Any] = {}
+            manifest_file = dest_dir / "desktop-version.json"
+            if manifest_file.exists():
+                try:
+                    prev = json.loads(manifest_file.read_text(encoding="utf-8"))
+                    if isinstance(prev, dict) and prev.get("version") == version:
+                        existing_manifest = prev
+                except (OSError, json.JSONDecodeError):
+                    pass
+            installers_urls: dict[str, str] = dict(existing_manifest.get("installers") or {})
+            base_clean = base_url.rstrip("/")
+            for spec, src_path in matched_installers:
+                filename = spec["filename"].format(version=version)
+                target_file = ver_dir / filename
+                tmp = target_file.with_suffix(target_file.suffix + ".part")
+                shutil.copy2(src_path, tmp)
+                os.replace(tmp, target_file)
+                installers_urls[spec["key"]] = f"{base_clean}/{version}/{filename}"
+                update_symlink(dest_dir / spec["symlink"], f"{version}/{filename}")
+                installer_count += 1
+            update_symlink(dest_dir / "latest", version)
+            sums = [
+                f"{sha256_file(p)}  {p.name}"
+                for p in sorted(ver_dir.iterdir())
+                if p.is_file() and p.name not in {"SHA256SUMS.txt", "desktop-version.json", ".sync-meta.json"}
+            ]
+            (ver_dir / "SHA256SUMS.txt").write_text("\n".join(sums) + "\n", encoding="utf-8")
+            manifest = {
+                "version": version,
+                "notes": existing_manifest.get("notes") or f"Watchman {version}",
+                "pub_date": pub_date,
+                "base_url": f"{base_clean}/{version}",
+                "url": installers_urls.get("windows") or next(iter(installers_urls.values()), ""),
+                "installers": installers_urls,
+                **({"tools": tools_map} if tools_map else {}),
+            }
+            atomic_write_json(ver_dir / "desktop-version.json", manifest)
+            atomic_write_json(manifest_file, manifest)
+
+        if not tool_entries and not matched_installers:
+            return f"skipped: no tool binaries or Watchman installers found in {local_dir}"
+        return f"published-local: {version} ({len(tool_entries)} tools, {installer_count} installers)"
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+def sync_release(
+    api_url: str,
+    dest_dir: Path,
+    base_url: str,
+    token: str | None,
+    tools_dest: Path | None = None,
+    tools_base_url: str | None = None,
+) -> str:
     """Fetch the latest complete release and update dest_dir atomically."""
     dest_dir.mkdir(parents=True, exist_ok=True)
     base_url = base_url.rstrip("/")
@@ -235,6 +473,18 @@ def sync_release(api_url: str, dest_dir: Path, base_url: str, token: str | None)
         if matched:
             resolved_optional[spec["key"]] = (spec, matched)
 
+    resolved_tools: list[tuple[str, str, dict[str, Any]]] = []
+    seen_tool_keys: set[tuple[str, str]] = set()
+    for asset in assets:
+        name = asset.get("name")
+        url = asset.get("browser_download_url")
+        if not (isinstance(name, str) and isinstance(url, str) and url.startswith(("https://", "http://"))):
+            continue
+        parsed = parse_tool_archive_name(name)
+        if parsed and (parsed[0], parsed[1]) not in seen_tool_keys:
+            seen_tool_keys.add((parsed[0], parsed[1]))
+            resolved_tools.append((parsed[0], parsed[1], asset))
+
     any_updater = any(
         find_asset(assets, uspec["match_sig"]) or (uspec["match_tar"] and find_asset(assets, uspec["match_tar"]))
         for uspec in UPDATER_SPECS
@@ -262,6 +512,10 @@ def sync_release(api_url: str, dest_dir: Path, base_url: str, token: str | None)
             + [
                 f"upd:{us['platform']}:{(tar or {}).get('id')}:{sig.get('id')}:{sig.get('updated_at')}"
                 for us, tar, sig in resolved_updater
+            ]
+            + [
+                f"tool:{tool}:{target}:{asset.get('id')}:{asset.get('updated_at')}:{asset.get('size')}"
+                for tool, target, asset in resolved_tools
             ]
         ),
     }
@@ -309,12 +563,35 @@ def sync_release(api_url: str, dest_dir: Path, base_url: str, token: str | None)
                 "url": f"{base_url}/{version}/{url_name}",
             }
 
+        tools_stage = staging / "tools"
+        downloaded_tools: list[tuple[str, str, Path, str]] = []
+        if resolved_tools:
+            tools_stage.mkdir(parents=True, exist_ok=True)
+            for tool, target, asset in resolved_tools:
+                filename = str(asset["name"])
+                out_path = tools_stage / filename
+                hex_digest = download_asset(asset, out_path, token)
+                checksum_lines.append(f"{hex_digest}  tools/{filename}")
+                downloaded_names.add(f"tools/{filename}")
+                downloaded_tools.append((tool, target, out_path, hex_digest))
+
         (staging / "SHA256SUMS.txt").write_text("\n".join(checksum_lines) + "\n", encoding="utf-8")
 
         notes = extract_notes(rel.get("body"), version)
         pub_date = str(rel.get("published_at") or rel.get("created_at") or "")
+        effective_tools_dest = tools_dest if tools_dest is not None else derive_tools_dest(dest_dir)
+        effective_tools_base = derive_tools_base_url(base_url, tools_base_url)
+        tools_manifest_map = publish_tools_bundle(
+            effective_tools_dest,
+            effective_tools_base,
+            version,
+            pub_date,
+            downloaded_tools,
+            merge_existing=False,
+        )
+
         ver_base = f"{base_url}/{version}"
-        manifest = {
+        manifest: dict[str, Any] = {
             "version": version,
             "notes": notes,
             "pub_date": pub_date,
@@ -322,6 +599,8 @@ def sync_release(api_url: str, dest_dir: Path, base_url: str, token: str | None)
             "url": installers_urls["windows"],
             "installers": installers_urls,
         }
+        if tools_manifest_map:
+            manifest["tools"] = tools_manifest_map
         (staging / "desktop-version.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         (staging / ".sync-meta.json").write_text(json.dumps(stamp, indent=2) + "\n", encoding="utf-8")
 
@@ -357,14 +636,28 @@ def sync_release(api_url: str, dest_dir: Path, base_url: str, token: str | None)
 
 def main() -> int:
     """CLI entry point with single-instance file locking."""
-    parser = argparse.ArgumentParser(description="Pull latest Watchman installers into local version folders.")
+    parser = argparse.ArgumentParser(description="Pull latest Watchman installers & standalone core tools into local version folders.")
     parser.add_argument("--api-url", default=os.environ.get("WATCHMAN_RELEASE_API", DEFAULT_RELEASE_API))
     parser.add_argument("--dest", default=os.environ.get("VPS_DL_DIR", DEFAULT_DEST))
     parser.add_argument("--base-url", default=os.environ.get("WATCHMAN_DL_BASE_URL", DEFAULT_BASE_URL))
+    parser.add_argument("--tools-dest", default=os.environ.get("VPS_TOOLS_DL_DIR", ""))
+    parser.add_argument("--tools-base-url", default=os.environ.get("TOOLS_DL_BASE_URL", ""))
+    parser.add_argument(
+        "--publish-local",
+        default="",
+        help="Publish locally built core binaries and/or installers from this folder directly to the VPS (no GitHub required).",
+    )
+    parser.add_argument(
+        "--version",
+        default="",
+        help="Release semver version (e.g. 1.0.9) required when using --publish-local.",
+    )
     args = parser.parse_args()
 
     dest_dir = Path(args.dest)
     dest_dir.mkdir(parents=True, exist_ok=True)
+    tools_dest = derive_tools_dest(dest_dir, args.tools_dest or None)
+    tools_base_url = derive_tools_base_url(args.base_url, args.tools_base_url or None)
     lock_path = dest_dir / ".sync.lock"
     token = (os.environ.get("GITHUB_TOKEN") or "").strip() or None
 
@@ -372,7 +665,27 @@ def main() -> int:
         if fcntl is not None:
             fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
         try:
-            status = sync_release(args.api_url, dest_dir, args.base_url, token)
+            if args.publish_local:
+                if not args.version:
+                    print("error: --version is required with --publish-local", file=sys.stderr)
+                    return 2
+                status = publish_local_dir(
+                    Path(args.publish_local),
+                    args.version,
+                    dest_dir,
+                    args.base_url,
+                    tools_dest,
+                    tools_base_url,
+                )
+            else:
+                status = sync_release(
+                    args.api_url,
+                    dest_dir,
+                    args.base_url,
+                    token,
+                    tools_dest=tools_dest,
+                    tools_base_url=tools_base_url,
+                )
             print(status)
             return 0
         except (urllib.error.URLError, TimeoutError, OSError, RuntimeError) as exc:

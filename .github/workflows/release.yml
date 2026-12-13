@@ -95,6 +95,16 @@ jobs:
           fi
           mkdir -p release-artifacts
           cp "${deb[0]}" "${appimage[0]}" release-artifacts/
+          for tool in inmem inagent inveda incode insi insbx; do
+            bin="src-tauri/binaries/${tool}-x86_64-unknown-linux-gnu"
+            if [[ -f "$bin" ]]; then
+              stage_tool="$(mktemp -d)"
+              cp "$bin" "$stage_tool/$tool"
+              chmod +x "$stage_tool/$tool"
+              tar -czf "release-artifacts/${tool}-x86_64-unknown-linux-gnu.tar.gz" -C "$stage_tool" "$tool"
+              rm -rf "$stage_tool"
+            fi
+          done
 
       - name: Upload Linux packages
         uses: actions/upload-artifact@v7
@@ -327,6 +337,17 @@ jobs:
           if ($signatures.Count -ge 1) {
             Copy-Item -Path $signatures[0].FullName -Destination "release-artifacts/"
           }
+          foreach ($tool in @("inmem", "inagent", "inveda", "incode", "insi", "insbx")) {
+            $bin = "src-tauri/binaries/$tool-x86_64-pc-windows-msvc.exe"
+            if (Test-Path $bin) {
+              $tmpTool = Join-Path $env:RUNNER_TEMP "tool-$tool"
+              Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $tmpTool
+              New-Item -ItemType Directory -Force $tmpTool | Out-Null
+              Copy-Item -Path $bin -Destination (Join-Path $tmpTool "$tool.exe")
+              Compress-Archive -Path (Join-Path $tmpTool "$tool.exe") -DestinationPath "release-artifacts/$tool-x86_64-pc-windows-msvc.zip" -Force
+              Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $tmpTool
+            }
+          }
 
       - name: Upload Windows packages
         uses: actions/upload-artifact@v7
@@ -516,6 +537,16 @@ jobs:
             cp "${tars[0]}" "release-artifacts/${{ matrix.updater_tar }}"
             cp "${tars[0]}.sig" "release-artifacts/${{ matrix.updater_tar }}.sig"
           fi
+          for tool in inmem inagent inveda incode insi insbx; do
+            bin="src-tauri/binaries/${tool}-${{ matrix.target }}"
+            if [[ -f "$bin" ]]; then
+              stage_tool="$(mktemp -d)"
+              cp "$bin" "$stage_tool/$tool"
+              chmod +x "$stage_tool/$tool"
+              tar -czf "release-artifacts/${tool}-${{ matrix.target }}.tar.gz" -C "$stage_tool" "$tool"
+              rm -rf "$stage_tool"
+            fi
+          done
 
       - name: Upload macOS package (${{ matrix.label }})
         uses: actions/upload-artifact@v7
@@ -944,6 +975,14 @@ jobs:
             "${EXES[0]}"
             "${MSIS[0]}"
           )
+
+          for tool in inmem inagent inveda incode insi insbx; do
+            for archive in dist-release/*/"${tool}"-*.tar.gz dist-release/*/"${tool}"-*.zip; do
+              if [[ -f "$archive" ]]; then
+                ASSETS+=("$archive")
+              fi
+            done
+          done
 
           NOTES_FILE="$RUNNER_TEMP/release-notes.md"
           cat > "$NOTES_FILE" <<EOF

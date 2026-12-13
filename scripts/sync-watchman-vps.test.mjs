@@ -401,3 +401,107 @@ test('includes optional Windows .msi in folder, SHA256SUMS.txt, and desktop-vers
     rmSync(dest, { recursive: true, force: true })
   }
 })
+
+test('syncs standalone core tool archives (inmem/inagent/inveda/incode/insi) into sibling tools/ and manifest.json', async () => {
+  const rootTmp = mkdtempSync(join(tmpdir(), 'wm-sync-tools-'))
+  const dest = join(rootTmp, 'watchman')
+  const toolsDest = join(rootTmp, 'tools')
+  const blobs = {
+    'Watchman_1.0.9_x64-setup.exe': Buffer.from('win-exe-bytes'),
+    'Watchman_1.0.9_aarch64.dmg': Buffer.from('mac-arm-dmg-bytes'),
+    'Watchman_1.0.9_x64.dmg': Buffer.from('mac-x64-dmg-bytes'),
+    'Watchman_1.0.9_amd64.deb': Buffer.from('linux-deb-bytes'),
+    'Watchman_1.0.9_amd64.AppImage': Buffer.from('linux-appimage-bytes'),
+    'Watchman-1.0.9-1.x86_64.rpm': Buffer.from('linux-rpm-bytes'),
+    'inmem-aarch64-apple-darwin.tar.gz': Buffer.from('inmem-mac-arm'),
+    'inagent-x86_64-pc-windows-msvc.zip': Buffer.from('inagent-win'),
+    'inveda-x86_64-unknown-linux-gnu.tar.gz': Buffer.from('inveda-linux'),
+    'incode-aarch64-apple-darwin.tar.gz': Buffer.from('incode-mac'),
+    'insi-x86_64-unknown-linux-gnu.tar.gz': Buffer.from('insi-linux'),
+  }
+  const sha = (buf) => `sha256:${createHash('sha256').update(buf).digest('hex')}`
+  const srv = await withServer((req, res) => {
+    if (req.url === '/latest') {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(
+        JSON.stringify({
+          tag_name: 'v1.0.9',
+          published_at: '2026-12-13T12:00:00Z',
+          assets: Object.entries(blobs).map(([name, buf], idx) => ({
+            id: idx + 1,
+            name,
+            size: buf.length,
+            digest: sha(buf),
+            updated_at: '2026-12-13T12:00:00Z',
+            browser_download_url: `${srv.url}/files/${name}`,
+          })),
+        }),
+      )
+      return
+    }
+    const fname = req.url?.replace('/files/', '')
+    if (fname && blobs[fname]) {
+      res.writeHead(200)
+      res.end(blobs[fname])
+      return
+    }
+    res.writeHead(404).end()
+  })
+  try {
+    const out = await runSync(['--api-url', `${srv.url}/latest`, '--dest', dest, '--base-url', 'https://incord.ai/dl/watchman'])
+    assert.match(out, /synced: 1\.0\.9/)
+    assert.ok(existsSync(join(toolsDest, 'inmem', '1.0.9', 'inmem-aarch64-apple-darwin.tar.gz')))
+    assert.ok(existsSync(join(toolsDest, 'inagent', '1.0.9', 'inagent-x86_64-pc-windows-msvc.zip')))
+    assert.ok(existsSync(join(toolsDest, 'inveda', '1.0.9', 'inveda-x86_64-unknown-linux-gnu.tar.gz')))
+    assert.ok(existsSync(join(toolsDest, 'incode', '1.0.9', 'incode-aarch64-apple-darwin.tar.gz')))
+    assert.ok(existsSync(join(toolsDest, 'insi', '1.0.9', 'insi-x86_64-unknown-linux-gnu.tar.gz')))
+    const toolsManifest = JSON.parse(readFileSync(join(toolsDest, 'manifest.json'), 'utf8'))
+    assert.equal(toolsManifest.version, '1.0.9')
+    assert.equal(
+      toolsManifest.tools.inmem['aarch64-apple-darwin'].url,
+      'https://incord.ai/dl/tools/inmem/1.0.9/inmem-aarch64-apple-darwin.tar.gz',
+    )
+    assert.equal(
+      toolsManifest.tools.inagent['x86_64-pc-windows-msvc'].sha256,
+      createHash('sha256').update(blobs['inagent-x86_64-pc-windows-msvc.zip']).digest('hex'),
+    )
+    const desktopManifest = JSON.parse(readFileSync(join(dest, 'desktop-version.json'), 'utf8'))
+    assert.equal(
+      desktopManifest.tools.inveda['x86_64-unknown-linux-gnu'].url,
+      'https://incord.ai/dl/tools/inveda/1.0.9/inveda-x86_64-unknown-linux-gnu.tar.gz',
+    )
+  } finally {
+    await srv.close()
+    rmSync(rootTmp, { recursive: true, force: true })
+  }
+})
+
+test('publishes locally built core binaries directly without GitHub via --publish-local and merges platforms', async () => {
+  const rootTmp = mkdtempSync(join(tmpdir(), 'wm-local-pub-'))
+  const dest = join(rootTmp, 'watchman')
+  const toolsDest = join(rootTmp, 'tools')
+  const macDir = join(rootTmp, 'mac-drop')
+  const winDir = join(rootTmp, 'win-drop')
+  try {
+    const { mkdirSync } = await import('node:fs')
+    mkdirSync(macDir, { recursive: true })
+    mkdirSync(winDir, { recursive: true })
+    writeFileSync(join(macDir, 'inmem-aarch64-apple-darwin'), Buffer.from('raw-mac-inmem-bin'))
+    writeFileSync(join(winDir, 'inmem-x86_64-pc-windows-msvc.exe'), Buffer.from('raw-win-inmem-exe'))
+    writeFileSync(join(winDir, 'inveda-x86_64-pc-windows-msvc.exe'), Buffer.from('raw-win-inveda-exe'))
+
+    const r1 = await runSync(['--publish-local', macDir, '--version', '1.0.9', '--dest', dest, '--base-url', 'https://incord.ai/dl/watchman'])
+    assert.match(r1, /published-local: 1\.0\.9 \(1 tools, 0 installers\)/)
+    const r2 = await runSync(['--publish-local', winDir, '--version', '1.0.9', '--dest', dest, '--base-url', 'https://incord.ai/dl/watchman'])
+    assert.match(r2, /published-local: 1\.0\.9 \(2 tools, 0 installers\)/)
+
+    const toolsManifest = JSON.parse(readFileSync(join(toolsDest, 'manifest.json'), 'utf8'))
+    assert.ok(toolsManifest.tools.inmem['aarch64-apple-darwin'], 'macOS entry preserved on merge')
+    assert.ok(toolsManifest.tools.inmem['x86_64-pc-windows-msvc'], 'Windows entry added on merge')
+    assert.ok(toolsManifest.tools.inveda['x86_64-pc-windows-msvc'], 'inveda Windows entry published')
+    assert.ok(existsSync(join(toolsDest, 'inmem', '1.0.9', 'inmem-aarch64-apple-darwin.tar.gz')))
+    assert.ok(existsSync(join(toolsDest, 'inmem', '1.0.9', 'inmem-x86_64-pc-windows-msvc.zip')))
+  } finally {
+    rmSync(rootTmp, { recursive: true, force: true })
+  }
+})
