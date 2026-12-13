@@ -8,6 +8,7 @@ macro_rules! app_invoke_handler {
         tauri::generate_handler![
             autostart::autostart_enabled,
             autostart::autostart_set,
+            uninstall::watchman_disconnect_and_uninstall,
             control::control_enable,
             control::control_disable,
             control::control_session_env,

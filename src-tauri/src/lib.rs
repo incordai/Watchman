@@ -53,6 +53,8 @@ mod software;
 #[cfg(target_os = "windows")]
 #[path = "app/tray.rs"]
 mod tray;
+#[path = "app/uninstall.rs"]
+pub mod uninstall;
 #[path = "app/window.rs"]
 mod window;
 #[path = "app/window_transfer.rs"]

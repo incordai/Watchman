@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { invoke } from "@tauri-apps/api/core";
+import { ask } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
 import { ArrowDownCircle, Loader, RefreshCw } from "../../../shared/ui/icons";
 import { SecondaryButton } from "../../../shared/ui/SecondaryButton";
@@ -416,6 +417,149 @@ function UpdateRow({ onOpenWhatsNew }: { onOpenWhatsNew: (version: string) => vo
   );
 }
 
+type UninstallStep = {
+  id: string;
+  label: string;
+  status: string;
+  detail: string;
+};
+
+type UninstallReport = {
+  ok: boolean;
+  dryRun: boolean;
+  restoreOriginals: boolean;
+  removeData: boolean;
+  steps: UninstallStep[];
+  nextStep: string;
+};
+
+function DisconnectUninstallRow() {
+  const [restoreOriginals, setRestoreOriginals] = useState(true);
+  const [removeData, setRemoveData] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [report, setReport] = useState<UninstallReport | null>(null);
+
+  const runUninstall = async (dryRun: boolean) => {
+    if (busy) return;
+    if (!dryRun) {
+      const confirmed = await ask(
+        removeData
+          ? "Disconnect all coding agents, restore git hooks, stop background services, and permanently delete ~/.incord/data?"
+          : "Disconnect all coding agents, restore git hooks, and stop background services? Your local memory data (~/.incord/data) will be kept.",
+        {
+          title: "Disconnect Agents & Uninstall Watchman",
+          kind: "warning",
+          okLabel: "Disconnect",
+          cancelLabel: "Cancel",
+        },
+      );
+      if (!confirmed) return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await invoke<UninstallReport>("watchman_disconnect_and_uninstall", {
+        restoreOriginals,
+        removeData,
+        dryRun,
+      });
+      setReport(next);
+    } catch (err: unknown) {
+      setError(String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Row
+      id="uninstall"
+      label="Disconnect & Uninstall"
+      description={
+        IS_MAC
+          ? "Disconnect Codex, Claude, Antigravity, Cursor, and git hooks, stop background services, and restore pre-install configs before dragging Watchman.app to Trash."
+          : "Disconnect coding agents and tracked git hooks, stop background services, and restore pre-install agent configs before uninstalling Watchman."
+      }
+      status={error ?? undefined}
+    >
+      <div className="flex flex-col items-end gap-2.5 max-w-[380px]">
+        <div className="flex flex-col gap-1.5 text-left text-[12px] text-content/75">
+          <label className="flex items-center gap-2 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={restoreOriginals}
+              disabled={busy}
+              onChange={(event) => setRestoreOriginals(event.target.checked)}
+              aria-label="Restore untouched pre-install agent config backups"
+              className="accent-accent"
+            />
+            <span>Restore untouched pre-install agent backups</span>
+          </label>
+          <label className="flex items-center gap-2 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={removeData}
+              disabled={busy}
+              onChange={(event) => setRemoveData(event.target.checked)}
+              aria-label="Also delete local memory database (~/.incord/data)"
+              className="accent-accent"
+            />
+            <span>Also delete local memory database (~/.incord/data)</span>
+          </label>
+        </div>
+        <div className="flex items-center gap-2">
+          <SecondaryButton onClick={() => void runUninstall(true)} disabled={busy}>
+            Preview
+          </SecondaryButton>
+          <SecondaryButton onClick={() => void runUninstall(false)} disabled={busy}>
+            {busy ? <Loader className="size-3.5 animate-spin" aria-hidden /> : null}
+            Disconnect agents
+          </SecondaryButton>
+        </div>
+        {report ? (
+          <div
+            data-uninstall-report
+            className="w-full rounded-lg border border-content/10 bg-content/[0.03] p-2.5 text-left text-[11.5px] text-content/80 space-y-1.5"
+          >
+            <div className="font-medium text-content">
+              {report.dryRun
+                ? "Dry-run preview (nothing changed)"
+                : report.ok
+                  ? "Cleanup completed"
+                  : "Cleanup finished with warnings"}
+            </div>
+            <ul className="space-y-1">
+              {report.steps.map((item) => (
+                <li key={item.id} className="flex items-start gap-1.5">
+                  <span
+                    className={`shrink-0 font-mono text-[10.5px] uppercase ${
+                      item.status === "error"
+                        ? "text-danger"
+                        : item.status === "ok"
+                          ? "text-accent"
+                          : "text-content/45"
+                    }`}
+                  >
+                    [{item.status}]
+                  </span>
+                  <span className="min-w-0">
+                    <strong className="font-medium text-content/90">{item.label}:</strong>{" "}
+                    {item.detail}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            {!report.dryRun ? (
+              <p className="pt-1 border-t border-content/10 text-content/65">{report.nextStep}</p>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    </Row>
+  );
+}
+
 export function GeneralPage({ onOpenWhatsNew }: { onOpenWhatsNew: (version: string) => void }) {
   return (
     <SettingsTabs
@@ -447,7 +591,7 @@ export function GeneralPage({ onOpenWhatsNew }: { onOpenWhatsNew: (version: stri
         {
           id: "about",
           label: "About",
-          settingIds: ["update", "social"],
+          settingIds: ["update", "social", "uninstall"],
           content: (
             <Group title="About">
               {isSettingShown("update") ? <UpdateRow onOpenWhatsNew={onOpenWhatsNew} /> : null}
@@ -458,6 +602,7 @@ export function GeneralPage({ onOpenWhatsNew }: { onOpenWhatsNew: (version: stri
               >
                 <SocialLinks />
               </Row>
+              {isSettingShown("uninstall") ? <DisconnectUninstallRow /> : null}
             </Group>
           ),
         },

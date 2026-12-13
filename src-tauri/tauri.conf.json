@@ -82,7 +82,11 @@
       "signingIdentity": "-"
     },
     "linux": {
+      "deb": {
+        "preRemoveScript": "linux/prerm.sh"
+      },
       "rpm": {
+        "preRemoveScript": "linux/prerm.sh",
         "depends": [
           "gtk3",
           "libappindicator-gtk3",

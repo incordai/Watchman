@@ -419,6 +419,7 @@ export const PHONE_HIDDEN_SETTINGS: Readonly<Record<string, string>> = {
   autostart: "Starts Watchman with the computer (autostart_*, not carried).",
   "close-to-tray": "The desktop window's close button.",
   "minimize-to-bar": "The desktop window's minimize button.",
+  uninstall: "Disconnecting agents and uninstalling runs on this computer only.",
   // Appearance
   translucency: "Window glass over the computer's desktop.",
   "sidebar-opacity": "Window glass over the computer's desktop.",
@@ -724,6 +725,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     section: "general",
     label: "Incord",
     keywords: "about github x twitter linkedin youtube social follow news",
+  },
+  {
+    id: "uninstall",
+    section: "general",
+    label: "Disconnect & Uninstall",
+    keywords: "uninstall remove disconnect agents hooks restore backup codex claude cleanup",
   },
   {
     // Let Settings search reveal the font slider directly in General.

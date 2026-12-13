@@ -140,6 +140,10 @@ FunctionEnd
 ; (NSIS_HOOK_POSTINSTALL).
 !macro NSIS_HOOK_PREUNINSTALL
   nsExec::ExecToLog '"$INSTDIR\watchman-cli.exe" path remove'
+  ; Stop the personal-assistant sidecar so it releases file handles and stops
+  ; talking to the memory engine during uninstall.
+  nsExec::ExecToLog 'taskkill /F /IM inagent.exe'
+  Pop $0
   ; Starting with the computer (src-tauri/src/autostart.rs) ends with the app.
   ; An update reinstalls through the uninstaller too, so only a real
   ; uninstall ($UpdateMode unset) removes it: the owner's choice survives updates.
@@ -170,13 +174,20 @@ FunctionEnd
       DetailPrint "This memory engine cannot disconnect the coding agents; their memory hooks stay in place."
       Goto watchman_engine_gone
     watchman_unsetup_known:
-    DetailPrint "Disconnecting your coding agents from memory…"
-    nsExec::ExecToLog '"$INSTDIR\${WATCHMAN_ENGINE_FILE}" ${WATCHMAN_ENGINE_UNSETUP}'
+    DetailPrint "Disconnecting your coding agents and git hooks from memory…"
+    ; Prefer `--force-stop` so a lingering engine is shut down cleanly instead
+    ; of refusing with exit 2; fall back to plain `unsetup` on older engines
+    ; that reject `--force-stop` with clap exit 2.
+    nsExec::ExecToLog '"$INSTDIR\${WATCHMAN_ENGINE_FILE}" ${WATCHMAN_ENGINE_UNSETUP} --force-stop'
     Pop $0
     StrCmp $0 "0" watchman_engine_gone
     StrCmp $0 "2" 0 watchman_unsetup_partial
-      DetailPrint "The memory engine is still running, so your coding agents were left connected."
-      Goto watchman_engine_gone
+      nsExec::ExecToLog '"$INSTDIR\${WATCHMAN_ENGINE_FILE}" ${WATCHMAN_ENGINE_UNSETUP}'
+      Pop $0
+      StrCmp $0 "0" watchman_engine_gone
+      StrCmp $0 "2" 0 watchman_unsetup_partial
+        DetailPrint "The memory engine is still running, so your coding agents were left connected."
+        Goto watchman_engine_gone
     watchman_unsetup_partial:
       DetailPrint "Some coding agent settings could not be removed (exit $0); each is named above."
   watchman_engine_gone:

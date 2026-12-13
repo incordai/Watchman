@@ -1328,6 +1328,60 @@ describe("settings search", () => {
     expect(fontRow.querySelector("p")).toBeNull();
     expect(fontRow.querySelector("[title]")?.getAttribute("title")).toContain("0%");
   });
+
+  it("disconnects coding agents and shows the uninstall step report from General > About", async () => {
+    vi.mocked(ask).mockResolvedValueOnce(true);
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "watchman_disconnect_and_uninstall") {
+        return {
+          ok: true,
+          dryRun: false,
+          restoreOriginals: true,
+          removeData: true,
+          steps: [
+            {
+              id: "inmem_unsetup",
+              label: "Disconnect coding agents & git hooks",
+              status: "ok",
+              detail: "Completed agent & git hook cleanup: 2 item(s) updated, 0 error(s).",
+            },
+          ],
+          nextStep:
+            "All coding agents and background services are disconnected. You can now remove Watchman.",
+        };
+      }
+      return undefined;
+    });
+
+    await render("general");
+    await clickTab("About");
+
+    const row = container.querySelector('[data-setting-id="uninstall"]');
+    expect(row).not.toBeNull();
+
+    const removeDataBox = container.querySelector<HTMLInputElement>(
+      'input[aria-label="Also delete local memory database (~/.incord/data)"]',
+    )!;
+    expect(removeDataBox.checked).toBe(false);
+    await act(async () => removeDataBox.click());
+    expect(removeDataBox.checked).toBe(true);
+
+    const disconnectBtn = Array.from(row!.querySelectorAll<HTMLButtonElement>("button")).find(
+      (button) => button.textContent?.includes("Disconnect agents"),
+    )!;
+    await act(async () => disconnectBtn.click());
+
+    expect(ask).toHaveBeenCalled();
+    expect(invoke).toHaveBeenCalledWith("watchman_disconnect_and_uninstall", {
+      restoreOriginals: true,
+      removeData: true,
+      dryRun: false,
+    });
+    const report = container.querySelector("[data-uninstall-report]");
+    expect(report?.textContent).toContain("Cleanup completed");
+    expect(report?.textContent).toContain("2 item(s) updated");
+    expect(report?.textContent).toContain("All coding agents and background services are disconnected");
+  });
 });
 
 describe("providers scope inheritance", () => {

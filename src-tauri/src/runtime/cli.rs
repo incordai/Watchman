@@ -35,6 +35,10 @@ Usage:
   watchman-cli path add|remove|status
       Put the folder holding watchman-cli on your PATH (Windows; the installer
       does this), take it off, or say whether it is there.
+  watchman-cli uninstall [--restore-originals] [--remove-data] [--dry-run]
+      Disconnect coding agents and tracked git hooks, stop background services
+      (inmem, inagent, autostart), and optionally restore untouched pre-install
+      agent backups (--restore-originals) or delete ~/.incord/data (--remove-data).
 
 Output is one JSON line. The exit code tells a script how it went:
   0  the command worked
@@ -66,6 +70,9 @@ pub fn run(args: &[String], dir: Option<&Path>, out: &mut dyn Write) -> i32 {
     // Needs no running Watchman and no app-data folder: the installer runs it.
     if args.first().map(String::as_str) == Some("path") {
         return path(&args[1..], out);
+    }
+    if args.first().map(String::as_str) == Some("uninstall") {
+        return uninstall(&args[1..], out);
     }
     let dir: PathBuf = match dir
         .map(Path::to_path_buf)
@@ -142,6 +149,30 @@ fn path(args: &[String], out: &mut dyn Write) -> i32 {
         Ok(message) => emit(out, EXIT_OK, json!({"ok": true, "result": message})),
         Err(message) => emit(out, EXIT_FAILED, failure(&message)),
     }
+}
+
+/// `watchman-cli uninstall [--restore-originals] [--remove-data] [--dry-run]`.
+fn uninstall(args: &[String], out: &mut dyn Write) -> i32 {
+    let mut opts = crate::uninstall::UninstallOptions::default();
+    for arg in args {
+        match arg.as_str() {
+            "--restore-originals" => opts.restore_originals = true,
+            "--remove-data" => opts.remove_data = true,
+            "--dry-run" => opts.dry_run = true,
+            other => {
+                return emit(
+                    out,
+                    EXIT_USAGE,
+                    failure(&format!(
+                        "unknown option {other:?}; usage: watchman-cli uninstall [--restore-originals] [--remove-data] [--dry-run]"
+                    )),
+                );
+            }
+        }
+    }
+    let report = crate::uninstall::run_uninstall(opts);
+    let code = if report.ok { EXIT_OK } else { EXIT_FAILED };
+    emit(out, code, json!({"ok": report.ok, "result": report}))
 }
 
 fn failure(message: &str) -> Value {
@@ -357,6 +388,7 @@ mod tests {
             &["call", "a.b", "--params", "{}", "--params", "{}"],
             &["call", "a.b", "--wat"],
             &["status", "extra"],
+            &["uninstall", "--bogus"],
         ] {
             let (code, out) = run_cli(args, &dir);
             assert_eq!(code, EXIT_USAGE, "{args:?}");
@@ -395,8 +427,23 @@ mod tests {
             // The asker's folder places the tab (the owner, 2026-11-17: the board opened as a standalone page).
             "Add \"cwd\" (an absolute folder)",
             "Chat page's tabs",
+            "watchman-cli uninstall",
         ] {
             assert!(text.contains(want), "help lacks {want:?}: {text}");
         }
+    }
+
+    #[test]
+    fn uninstall_dry_run_works_without_running_watchman() {
+        let dir = empty_dir("uninstall-dry-run");
+        let (code, out) = run_cli(&["uninstall", "--dry-run", "--restore-originals"], &dir);
+        assert_eq!(code, EXIT_OK, "output: {out}");
+        assert_eq!(out["ok"], true);
+        assert_eq!(out["result"]["dryRun"], true);
+        assert_eq!(out["result"]["restoreOriginals"], true);
+        assert_eq!(out["result"]["removeData"], false);
+        assert!(out["result"]["steps"]
+            .as_array()
+            .is_some_and(|s| s.len() == 6));
     }
 }
