@@ -83,10 +83,12 @@ pub async fn chat_codex_servers(
         }
         let list: serde_json::Value = serde_json::from_slice(&output.stdout)
             .map_err(|e| format!("codex mcp list --json was not JSON: {e}"))?;
-        Ok(crate::memory_engine::chat_board::codex_chat_servers_for_home(
-            &list,
-            codex_home.as_deref(),
-        ))
+        Ok(
+            crate::memory_engine::chat_board::codex_chat_servers_for_home(
+                &list,
+                codex_home.as_deref(),
+            ),
+        )
     })
     .await
     .map_err(|e| e.to_string())?

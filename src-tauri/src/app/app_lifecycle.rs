@@ -117,7 +117,8 @@ pub(crate) fn handle_run_event(handle: &tauri::AppHandle, event: tauri::RunEvent
             // minimized from `--autostart`, or has no visible windows must always bring it forward.
             if crate::minibar::has_hidden() {
                 crate::minibar::restore_hidden(handle);
-            } else if !has_visible_windows || crate::window::any_minimized_workspace_window(handle) {
+            } else if !has_visible_windows || crate::window::any_minimized_workspace_window(handle)
+            {
                 let _ = crate::window::show_hidden_or_open_new(handle);
             }
         }

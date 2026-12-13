@@ -64,6 +64,8 @@ export function newClipPools(): ClipPools {
  */
 export function poolLoadedClip(pools: ClipPools, path: string, motion: number) {
   const name = clipsByName([path]).keys().next().value ?? "";
+  // Retired floor-sitting clip — keep out of every pool even if an older file remains on disk.
+  if (name === "floor_crosslegged") return;
   const clip = { path, motion };
   if ((WORK_MIX_SET.has(name) || MOMENT_CLIPS.working.includes(name)) && !pools.working.some((c) => c.path === path)) {
     pools.working.push(clip);

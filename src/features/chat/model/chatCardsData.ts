@@ -354,20 +354,22 @@ export function hydrateChartAsset(raw: Record<string, unknown>): RadarChartAsset
   const computedOutlook = computeAiOutlookFromSeries(closes, rsiVal, macdHistVal, ema20Val);
   const aiOutlook = normalizeAiOutlook(raw.ai_outlook ?? raw.aiOutlook, computedOutlook);
 
-  const currencyRaw = asStr(raw.currency).toUpperCase();
+  const currencyRaw = asStr(raw.currency).trim();
   const currency =
-    currencyRaw ||
-    (symbol.endsWith(".NS") || symbol.endsWith(".BO") || symbol === "^NSEI" || symbol === "^BSESN"
-      ? "INR"
-      : symbol.endsWith(".L")
-        ? "GBP"
-        : symbol.endsWith(".T")
-          ? "JPY"
-          : symbol.endsWith(".HK")
-            ? "HKD"
-            : symbol.endsWith(".DE") || symbol.endsWith(".PA")
-              ? "EUR"
-              : "USD");
+    currencyRaw === "GBp"
+      ? "GBp"
+      : currencyRaw.toUpperCase() ||
+        (symbol.endsWith(".NS") || symbol.endsWith(".BO") || symbol === "^NSEI" || symbol === "^BSESN"
+          ? "INR"
+          : symbol.endsWith(".L")
+            ? "GBp"
+            : symbol.endsWith(".T")
+              ? "JPY"
+              : symbol.endsWith(".HK")
+                ? "HKD"
+                : symbol.endsWith(".DE") || symbol.endsWith(".PA")
+                  ? "EUR"
+                  : "USD");
 
   return {
     symbol,
@@ -731,10 +733,34 @@ export function buildChatVisualsFromTurn(args: {
 
     const bySym = new Map<string, Record<string, unknown>>();
     for (const row of args.researchRows) {
+      const source = asStr(row.source).toLowerCase();
+      if (
+        source.includes("funding") ||
+        source.includes("open_interest") ||
+        source.includes("etf_flows") ||
+        source.includes("fear_greed") ||
+        source.includes("onchain") ||
+        source.includes("whales")
+      ) {
+        continue;
+      }
       const metrics = asRecord(row.metrics);
-      const sym = (asStr(metrics.symbol) || "").toUpperCase();
-      if (sym && (metrics.price !== undefined || metrics.close !== undefined || metrics.closes !== undefined)) {
-        bySym.set(sym, { ...bySym.get(sym), ...metrics, source_url: asStr(row.url) || undefined });
+      const rawSym = (asStr(metrics.symbol) || "").toUpperCase();
+      const normKey = rawSym.endsWith("-USD") ? rawSym.slice(0, -4) : rawSym;
+      if (normKey && (metrics.price !== undefined || metrics.close !== undefined || metrics.closes !== undefined)) {
+        const prev = bySym.get(normKey) ?? {};
+        // Keep the full Yahoo symbol (e.g. BTC-USD) and real quote price/currency over TA-only close rows.
+        const mergedSymbol =
+          (asStr(prev.symbol).endsWith("-USD") ? asStr(prev.symbol) : "") ||
+          (rawSym.endsWith("-USD") ? rawSym : rawSym || asStr(prev.symbol));
+        bySym.set(normKey, {
+          ...prev,
+          ...metrics,
+          symbol: mergedSymbol || normKey,
+          ...(prev.price !== undefined && metrics.price === undefined ? { price: prev.price } : {}),
+          ...(prev.currency && !metrics.currency ? { currency: prev.currency } : {}),
+          source_url: asStr(row.url) || asStr(prev.source_url) || undefined,
+        });
       } else {
         const title = asStr(row.title);
         if (title) {

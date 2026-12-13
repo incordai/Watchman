@@ -89,7 +89,14 @@ fn clip(text: &str) -> String {
 pub(crate) fn article_brief(item: &mut NewsItem, article: &Value) {
     item.summary = clip(article.get("summary").and_then(Value::as_str).unwrap_or(""));
     if item.image_url.is_empty() {
-        for key in ["imageUrl", "image_url", "featuredImage", "featured_image", "image", "thumbnail"] {
+        for key in [
+            "imageUrl",
+            "image_url",
+            "featuredImage",
+            "featured_image",
+            "image",
+            "thumbnail",
+        ] {
             if let Some(raw) = article.get(key).and_then(Value::as_str).map(str::trim) {
                 if raw.starts_with("https://") || raw.starts_with("http://") {
                     item.image_url = raw.to_string();

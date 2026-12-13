@@ -42,8 +42,23 @@ function currencyPrefix(currency?: string): string {
   }
 }
 
-function fmtPrice(v: number, currency?: string): string {
+function fmtPrice(v: number, currency?: string, assetClass?: string, symbol?: string): string {
   if (!Number.isFinite(v)) return "--";
+  const upperSym = (symbol ?? "").toUpperCase();
+  if (assetClass === "yield" || upperSym === "^TNX" || upperSym === "^TYX" || upperSym === "^FVX" || upperSym === "^IRX") {
+    return `${v.toFixed(3)}%`;
+  }
+  if (assetClass === "index" || upperSym.startsWith("^") || upperSym === "000001.SS" || upperSym === "399001.SZ") {
+    return Math.abs(v) >= 1000
+      ? v.toLocaleString(undefined, { maximumFractionDigits: 2 })
+      : v.toFixed(2);
+  }
+  if (currency === "GBp") {
+    const num = Math.abs(v) >= 1000
+      ? v.toLocaleString(undefined, { maximumFractionDigits: 1 })
+      : v.toFixed(2);
+    return `${num}p`;
+  }
   const prefix = currencyPrefix(currency);
   if (Math.abs(v) >= 1000) return `${prefix}${v.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
   if (Math.abs(v) >= 10) return `${prefix}${v.toFixed(2)}`;
@@ -350,7 +365,7 @@ function SingleAssetChart({ asset, compact = false }: { asset: RadarChartAsset; 
             </span>
           </div>
           <div className="mt-0.5 flex flex-wrap items-baseline gap-2">
-            <span className="wm-asset-price text-content">{fmtPrice(asset.price, asset.currency)}</span>
+            <span className="wm-asset-price text-content">{fmtPrice(asset.price, asset.currency, asset.assetClass, asset.symbol)}</span>
             <span
               className={`font-mono text-[12.5px] font-semibold tabular-nums ${
                 asset.changePct >= 0 ? "wm-up-text" : "wm-down-text"
@@ -393,7 +408,7 @@ function SingleAssetChart({ asset, compact = false }: { asset: RadarChartAsset; 
         </div>
 
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-[10.5px] text-content/60 tabular-nums">
-          <span>EMA20 {fmtPrice(activeEma, asset.currency)}</span>
+          <span>EMA20 {fmtPrice(activeEma, asset.currency, asset.assetClass, asset.symbol)}</span>
           <span>RSI {activeRsi.toFixed(1)}</span>
           <span>MACD {asset.macdHist >= 0 ? "+" : ""}{asset.macdHist.toFixed(2)}</span>
         </div>
@@ -403,8 +418,8 @@ function SingleAssetChart({ asset, compact = false }: { asset: RadarChartAsset; 
         <div className="wm-scaled-chart">
           {hoverIdx !== null ? (
             <div className="wm-hover-callout" data-chart-callout="true">
-              <span className="font-semibold text-content">{fmtPrice(activePrice, asset.currency)}</span>
-              <span className="text-content/65">EMA {fmtPrice(activeEma, asset.currency)}</span>
+              <span className="font-semibold text-content">{fmtPrice(activePrice, asset.currency, asset.assetClass, asset.symbol)}</span>
+              <span className="text-content/65">EMA {fmtPrice(activeEma, asset.currency, asset.assetClass, asset.symbol)}</span>
               <span className="text-content/65">RSI {activeRsi.toFixed(1)}</span>
             </div>
           ) : null}
@@ -523,9 +538,9 @@ function SingleAssetChart({ asset, compact = false }: { asset: RadarChartAsset; 
             ) : null}
           </svg>
 
-          <span className="wm-scale-tick wm-tick-top">{fmtPrice(maxP, asset.currency)}</span>
-          <span className="wm-scale-tick wm-tick-mid">{fmtPrice((maxP + minP) / 2, asset.currency)}</span>
-          <span className="wm-scale-tick wm-tick-bot">{fmtPrice(minP, asset.currency)}</span>
+          <span className="wm-scale-tick wm-tick-top">{fmtPrice(maxP, asset.currency, asset.assetClass, asset.symbol)}</span>
+          <span className="wm-scale-tick wm-tick-mid">{fmtPrice((maxP + minP) / 2, asset.currency, asset.assetClass, asset.symbol)}</span>
+          <span className="wm-scale-tick wm-tick-bot">{fmtPrice(minP, asset.currency, asset.assetClass, asset.symbol)}</span>
         </div>
 
         <div className="wm-subcharts-grid">
@@ -617,8 +632,8 @@ function SingleAssetChart({ asset, compact = false }: { asset: RadarChartAsset; 
             <div className="wm-range-pin" style={{ left: `${dayPos}%` }} />
           </div>
           <div className="mt-1 flex justify-between font-mono text-[9.5px] text-content/55 tabular-nums">
-            <span>{fmtPrice(asset.dayLow, asset.currency)}</span>
-            <span>{fmtPrice(asset.dayHigh, asset.currency)}</span>
+            <span>{fmtPrice(asset.dayLow, asset.currency, asset.assetClass, asset.symbol)}</span>
+            <span>{fmtPrice(asset.dayHigh, asset.currency, asset.assetClass, asset.symbol)}</span>
           </div>
         </div>
 
@@ -632,8 +647,8 @@ function SingleAssetChart({ asset, compact = false }: { asset: RadarChartAsset; 
             <div className="wm-range-pin" style={{ left: `${w52Pos}%` }} />
           </div>
           <div className="mt-1 flex justify-between font-mono text-[9.5px] text-content/55 tabular-nums">
-            <span>{fmtPrice(asset.w52Low, asset.currency)}</span>
-            <span>{fmtPrice(asset.w52High, asset.currency)}</span>
+            <span>{fmtPrice(asset.w52Low, asset.currency, asset.assetClass, asset.symbol)}</span>
+            <span>{fmtPrice(asset.w52High, asset.currency, asset.assetClass, asset.symbol)}</span>
           </div>
         </div>
 

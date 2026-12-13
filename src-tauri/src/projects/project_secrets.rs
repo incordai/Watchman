@@ -705,9 +705,15 @@ fn runtime_values(store: &dyn Store, root: &Path) -> Vec<(String, String)> {
                 merged.insert("SERVER_USER".into(), srv.user.trim().to_string());
             }
             merged.insert("SERVER_PORT".into(), srv.port.to_string());
-            merged.insert("SERVER_AUTH".into(), normalize_ssh_auth(&srv.auth).to_string());
+            merged.insert(
+                "SERVER_AUTH".into(),
+                normalize_ssh_auth(&srv.auth).to_string(),
+            );
             if !srv.remote_path.trim().is_empty() {
-                merged.insert("SERVER_REMOTE_PATH".into(), srv.remote_path.trim().to_string());
+                merged.insert(
+                    "SERVER_REMOTE_PATH".into(),
+                    srv.remote_path.trim().to_string(),
+                );
             }
         }
     }
@@ -1127,7 +1133,12 @@ fn is_env_template(base_lower: &str) -> bool {
 fn is_production_env_file(base_lower: &str) -> bool {
     matches!(
         base_lower,
-        ".env.production" | ".env.prod" | ".env.production.local" | ".env.prod.local" | "prod.env" | "production.env"
+        ".env.production"
+            | ".env.prod"
+            | ".env.production.local"
+            | ".env.prod.local"
+            | "prod.env"
+            | "production.env"
     ) || base_lower.starts_with(".env.prod.")
         || base_lower.starts_with(".env.production.")
 }
@@ -1232,7 +1243,10 @@ fn discover_env_files(root: &Path) -> Vec<(String, bool)> {
         found.push((env_file_priority(&low), name, prod));
     }
     found.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-    found.into_iter().map(|(_, name, prod)| (name, prod)).collect()
+    found
+        .into_iter()
+        .map(|(_, name, prod)| (name, prod))
+        .collect()
 }
 
 /// Scan top-level `.env*` files in `root` and return file/key names only (never values).
@@ -1309,7 +1323,10 @@ pub(crate) fn import_env_files(
             if let Some((name, value)) = parse_env_assignment(line) {
                 found_in_file = true;
                 merged.insert((env.clone(), name), (value, file.clone(), idx + 1));
-                file_lines_to_strip.entry(file.clone()).or_default().push(idx);
+                file_lines_to_strip
+                    .entry(file.clone())
+                    .or_default()
+                    .push(idx);
             }
         }
         if found_in_file {

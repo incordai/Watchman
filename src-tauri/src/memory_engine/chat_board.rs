@@ -143,7 +143,10 @@ pub(crate) fn codex_configured_mcp_names(codex_home: &Path) -> Option<HashSet<St
 
 /// [`CodexChatServers`] from `codex mcp list --json`, filtered to servers defined in `codex_home/config.toml`
 /// so plugin-injected servers (e.g. `cua_repl`) are never disabled via invalid `-c mcp_servers.<name>.enabled=false`.
-pub(crate) fn codex_chat_servers_for_home(list: &Value, codex_home: Option<&Path>) -> CodexChatServers {
+pub(crate) fn codex_chat_servers_for_home(
+    list: &Value,
+    codex_home: Option<&Path>,
+) -> CodexChatServers {
     let configured = codex_home.and_then(codex_configured_mcp_names);
     codex_chat_servers_with_config(
         list,
@@ -492,12 +495,9 @@ url = "https://trendkia.com/mcp"
             {"name": "cua_repl", "enabled": true, "transport": {"type": "stdio", "command": "/bin/cua_repl", "args": []}},
             {"name": "trendkia", "enabled": true, "transport": {"type": "streamable_http", "url": "https://trendkia.com/mcp"}},
         ]);
-        let found = serde_json::to_value(codex_chat_servers_with_config(
-            &list,
-            "",
-            Some(&configured),
-        ))
-        .unwrap();
+        let found =
+            serde_json::to_value(codex_chat_servers_with_config(&list, "", Some(&configured)))
+                .unwrap();
         assert_eq!(
             found,
             json!({"servers": ["node_repl", "trendkia"], "board": false})

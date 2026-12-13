@@ -181,6 +181,14 @@ const THIRD_PARTY: Group[] = [
       "*.cloudflareaccess.com",
     ],
   },
+  {
+    why: "GitHub git-remote SSH-to-HTTPS normalizer and placeholder example in Settings › Secrets › Project Connections",
+    files: [
+      "src/features/settings/ui/ProjectConnectionsPanel.tsx",
+      "src-tauri/src/projects/project_secrets.rs",
+    ],
+    hosts: ["github.com"],
+  },
 ];
 
 const isReserved = (host: string): boolean =>
