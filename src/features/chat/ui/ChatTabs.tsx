@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0
 
 import { useContext } from "react";
+import { isPhoneMode } from "../../../app/mobile/phoneLayout";
 import { X } from "../../../shared/ui/icons";
 import { BrowserTabIcon } from "../../browser/ui/BrowserTabIcon";
 import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
@@ -11,35 +12,75 @@ import type { HarnessId } from "../../sessions/model/session";
 import type { ChatTab } from "../model/chatTabs";
 import { ChatBrowserBar } from "./chatTopBar";
 
-/** How a tab looks on the top bar, the same as a session's (`SurfaceTabs.tsx`). */
-const tabClass = (on: boolean) =>
-  `flex h-7.5 w-56 min-w-28 shrink items-center rounded-md text-[13px] ${
-    on ? "bg-selection text-content" : "text-content/50 hover:bg-content/5 hover:text-content"
-  }`;
+/** Flat session-window tab styling matching `TitleTabItem.tsx`: subtle active fill, hover-only × close button. */
+function tabButtonClass(on: boolean, phone: boolean): string {
+  const room = phone ? "pr-9" : "pr-7";
+  const tone = on
+    ? "bg-selection text-content"
+    : "text-content/50 hover:bg-content/5 hover:text-content";
+  return `relative flex h-7.5 min-w-0 flex-1 cursor-default items-center gap-1.5 self-center rounded-md px-2 text-left text-[13px] ${room} ${tone}`;
+}
 
-/** One tab: what opens it, and its ×. A chat and a browser page differ only in what they show. */
-function BarTab({ title, on, icon, onShow, onClose }: { title: string; on: boolean; icon?: React.ReactNode; onShow: () => void; onClose: () => void }) {
+/** One tab: flat title-bar style matching `TitleTabItem.tsx`, with hover-revealed × on desktop and middle-click close. */
+function BarTab({
+  title,
+  on,
+  icon,
+  onShow,
+  onClose,
+}: {
+  title: string;
+  on: boolean;
+  icon?: React.ReactNode;
+  onShow: () => void;
+  onClose: () => void;
+}) {
+  const phone = isPhoneMode();
   return (
-    <div className={tabClass(on)}>
+    <div
+      className={`group relative flex h-full cursor-default items-center self-stretch ${
+        phone ? "min-w-[calc(50%-2px)] flex-1" : "w-56 min-w-28 shrink"
+      }`}
+      data-tauri-drag-region="false"
+      onMouseDownCapture={(event) => {
+        if (event.button === 1) event.preventDefault();
+      }}
+      onAuxClick={(event) => {
+        if (event.button !== 1) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+      }}
+    >
       <button
         type="button"
         role="tab"
         aria-selected={on}
         title={title}
+        data-tauri-drag-region="false"
         onClick={onShow}
-        className="flex h-full min-w-0 flex-1 cursor-default items-center gap-1.5 px-2 text-left"
+        className={tabButtonClass(on, phone)}
       >
-        {icon}
-        <span className="min-w-0 flex-1 truncate">{title}</span>
+        {icon ? (
+          <span className={`flex shrink-0 ${on ? "opacity-100" : "opacity-55"}`}>{icon}</span>
+        ) : null}
+        <span className="min-w-0 flex-1 truncate leading-tight">{title}</span>
       </button>
       <button
         type="button"
         aria-label={`Close ${title}`}
         title={`Close ${title}`}
-        onClick={onClose}
-        className="mr-1 grid size-5 shrink-0 cursor-default place-items-center rounded text-content/45 hover:bg-content/10 hover:text-content"
+        data-no-drag
+        data-tauri-drag-region="false"
+        onClick={(event) => {
+          event.stopPropagation();
+          onClose();
+        }}
+        className={`absolute right-1 top-1/2 grid -translate-y-1/2 cursor-default place-items-center rounded text-content/50 transition-opacity hover:bg-content/10 hover:text-content ${
+          phone ? "size-7 opacity-100" : "size-5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+        }`}
       >
-        <X className="size-3" strokeWidth={2} />
+        <X className={phone ? "size-4" : "size-3"} strokeWidth={1.75} />
       </button>
     </div>
   );
@@ -72,7 +113,12 @@ export function ChatTabs({
   const browser = useContext(ChatBrowserBar);
   const browsing = !!browser && browser.active !== null;
   return (
-    <div role="tablist" aria-label="Open chats" className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto px-1 [scrollbar-width:none]" data-tauri-drag-region="false">
+    <div
+      role="tablist"
+      aria-label="Open chats"
+      className="scrollbar-none flex h-full min-w-0 flex-1 cursor-default items-center gap-0.5 overflow-x-auto overflow-y-hidden overscroll-none pl-1.5 pr-2.5 [scrollbar-width:none]"
+      data-tauri-drag-region="false"
+    >
       {tabs.map((tab) => {
         const harness = harnessOf(tab);
         return (

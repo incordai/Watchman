@@ -31,6 +31,8 @@ export interface IntakePacket {
   code: Array<{ symbol?: string; path: string; line?: number | null }>;
   links: Array<{ url: string; excerpt: string }>;
   research: Array<{ title: string; source: string; url?: string; summary: string }>;
+  secrets?: string[];
+  project_profile?: Record<string, unknown>;
 }
 
 export interface IntakePackResponse {
@@ -93,6 +95,8 @@ export function formatIntakeEnvelope(
     code: [...(packet.code ?? [])],
     links: [...(packet.links ?? [])],
     research: [...(packet.research ?? [])],
+    ...(packet.secrets && packet.secrets.length > 0 ? { secrets: [...packet.secrets] } : {}),
+    ...(packet.project_profile ? { project_profile: packet.project_profile } : {}),
   };
 
   const serialize = () => JSON.stringify(clone);

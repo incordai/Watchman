@@ -17,7 +17,6 @@ import {
   tierForRelation,
   type RelationshipCategoryId,
 } from "../../dna/model/relationshipCatalog";
-import { InfoTooltip } from "../../settings/ui/settingsControls";
 
 const PROFILE_GROUP_ORDER: readonly { id: RelationshipCategoryId; label: string }[] = [
   { id: "family", label: "Family" },
@@ -130,15 +129,13 @@ export function ProfilePeopleCard() {
   })).filter((g) => g.items.length > 0);
 
   return (
-    <div data-profile-people className="mt-5">
-      <div className="flex items-center gap-1.5 pb-2">
-        <h3 className="text-[13px] font-semibold text-content">Key people</h3>
-        <InfoTooltip text="People you tagged with a specific relationship (Family, Friends, Business, Home & Services) in Settings › DNA appear here and guide how your assistant drafts replies and prioritizes messages." />
-        <span className="ml-auto text-[11px] text-content/45">
+    <div data-profile-people className="space-y-3">
+      <div className="flex items-center gap-1.5">
+        <span className="text-[12px] text-content/55">
           {people.length} tagged{totalContacts > people.length ? ` of ${totalContacts} contacts` : ""}
         </span>
       </div>
-      <div className="rounded-md border border-content/10 bg-content/3 p-3.5">
+      <div className="overflow-hidden rounded-xl border border-content/10 bg-content/3 p-4">
         {grouped.length === 0 ? (
           <p className="text-[12px] leading-relaxed text-content/55">
             No contacts have a specific relationship assigned yet. Open{" "}

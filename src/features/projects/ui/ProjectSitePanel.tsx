@@ -6,7 +6,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { projectName } from "../../../shared/lib/paths";
 import { QrCode } from "../../../shared/ui/QrCode";
+import { Key } from "../../../shared/ui/icons";
 import { PrivateText } from "../../../shared/ui/PrivateText";
+import { projectSecrets } from "../../settings/model/projectSecrets";
 import {
   tauriSiteCloud,
   type PublishedSiteStatus,
@@ -107,10 +109,12 @@ export function ProjectSitePanel({
   folder,
   host,
   cloud = tauriSiteCloud,
+  onOpenSecrets,
 }: {
   folder: string;
   host: SiteHost;
   cloud?: SiteCloudClient;
+  onOpenSecrets?: (folder: string) => void;
 }) {
   const { phase, link, setLink, lan, busy, start, restartForPhone } = useProjectSiteController(folder, host);
   const [draft, setDraft] = useState(link.name);
@@ -118,6 +122,21 @@ export function ProjectSitePanel({
   const [live, setLive] = useState<PublishedSiteStatus | null>(null);
   const [cloudBusy, setCloudBusy] = useState(false);
   const [cloudError, setCloudError] = useState<string | null>(null);
+  const [secretStats, setSecretStats] = useState<{ total: number; missing: number } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void projectSecrets(folder)
+      .then((list) => {
+        if (!active || !Array.isArray(list)) return;
+        const missing = list.filter((s) => s.has_value === false).length;
+        setSecretStats({ total: list.length, missing });
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [folder]);
   const [customDomain, setCustomDomain] = useState("");
   const [showDomainInput, setShowDomainInput] = useState(false);
 
@@ -184,9 +203,33 @@ export function ProjectSitePanel({
 
   return (
     <section data-project-site={folder} className="liquid-glass flex flex-col gap-3 rounded-2xl p-4">
-      <header className="flex items-baseline justify-between gap-3">
+      <header className="flex items-center justify-between gap-2">
         <h3 className="min-w-0 truncate text-[13px] font-semibold text-content">{projectName(folder)}</h3>
-        <span className="shrink-0 text-[11px] text-content/45">Its link name</span>
+        <div className="flex shrink-0 items-center gap-2">
+          {onOpenSecrets ? (
+            <button
+              type="button"
+              data-project-site-secrets-btn={folder}
+              onClick={() => onOpenSecrets(folder)}
+              className={`btn btn-ghost btn-xs inline-flex items-center gap-1 text-[11px] ${
+                secretStats && secretStats.missing > 0
+                  ? "text-amber-400 hover:text-amber-300"
+                  : "text-content/65 hover:text-content"
+              }`}
+              title={`Manage secrets for ${projectName(folder)}`}
+            >
+              <Key className="size-3 shrink-0" />
+              <span>
+                {secretStats === null
+                  ? "Secrets"
+                  : secretStats.missing > 0
+                    ? `Secrets (${secretStats.total} · ${secretStats.missing} missing)`
+                    : `Secrets (${secretStats.total})`}
+              </span>
+            </button>
+          ) : null}
+          <span className="shrink-0 text-[11px] text-content/45">Its link name</span>
+        </div>
       </header>
 
       <div className="flex flex-col gap-1">

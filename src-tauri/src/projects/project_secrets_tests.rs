@@ -374,3 +374,213 @@ fn an_agent_cli_gets_no_project_secret() {
         "prepare_child injects the project's secrets into an agent CLI:\n{body}"
     );
 }
+
+#[test]
+fn list_with_status_reports_missing_vs_saved_without_exposing_values() {
+    let dir = Folder::new("status");
+    let root = dir.0.as_path();
+    let store = MemoryStore::default();
+    let req = request(&store, root, "STRIPE_SECRET_KEY", None, None, None).unwrap();
+    assert!(!req.already_set);
+
+    let before = list_with_status(&store, root);
+    assert_eq!(before.len(), 1);
+    assert_eq!(before[0].name, "STRIPE_SECRET_KEY");
+    assert_eq!(before[0].has_value, Some(false));
+
+    store.set(root, "STRIPE_SECRET_KEY", "sk_live_abc123456").unwrap();
+    let after = list_with_status(&store, root);
+    assert_eq!(after[0].has_value, Some(true));
+    // Committed `.incord/secrets.json` must never persist `has_value` or any secret value.
+    let index_raw = std::fs::read_to_string(root.join(INDEX_FILE)).unwrap();
+    assert!(!index_raw.contains("has_value"));
+    assert!(!index_raw.contains("sk_live_abc123456"));
+}
+
+#[test]
+fn import_env_files_merges_per_environment_with_vault_precedence_and_prod_isolation() {
+    let dir = Folder::new("env-import");
+    let root = dir.0.as_path();
+    let store = MemoryStore::default();
+    // Existing Vault secret in `default` MUST NOT be overwritten by `.env`.
+    store.set(root, "EXISTING_KEY", "vault_wins_999999").unwrap();
+
+    std::fs::write(
+        root.join(".env"),
+        "# comment\nEXISTING_KEY=from_dotenv_111\nAPI_TOKEN=base_token_12345\nSHARED_KEY=shared_base_12345\nNODE_ENV=development\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join(".env.development"),
+        "API_TOKEN=dev_override_67890\nDEV_SECRET=dev_only_secret_42\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join(".env.production"),
+        "API_TOKEN=prod_override_98765\nPROD_ONLY_KEY=prod_secret_98765\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join(".env.example"),
+        "EXAMPLE_ONLY=placeholder_value\n",
+    )
+    .unwrap();
+
+    let scan = scan_env_files(root);
+    assert_eq!(scan.production_files, vec![".env.production".to_string()]);
+    assert!(scan.files.iter().any(|f| f.file == ".env" && f.env == "default"));
+    assert!(scan.files.iter().any(|f| f.file == ".env.development" && f.env == "development"));
+    assert!(scan.files.iter().any(|f| f.file == ".env.production" && f.env == "production"));
+    assert!(!scan.files.iter().any(|f| f.file == ".env.example"));
+
+    // Import across all environments: each env gets its own Vault slot with ZERO collision!
+    let res = import_env_files(&store, root, false, true).unwrap();
+    assert_eq!(
+        res.files,
+        vec![
+            ".env".to_string(),
+            ".env.development".to_string(),
+            ".env.production".to_string()
+        ]
+    );
+    assert!(res.imported.contains(&"API_TOKEN".to_string()));
+    assert!(res.imported.contains(&"API_TOKEN (development)".to_string()));
+    assert!(res.imported.contains(&"API_TOKEN (production)".to_string()));
+    assert!(res.imported.contains(&"DEV_SECRET (development)".to_string()));
+    assert!(res.imported.contains(&"PROD_ONLY_KEY (production)".to_string()));
+    assert_eq!(res.already_in_vault, vec!["EXISTING_KEY".to_string()]);
+    assert!(res.stripped_files.is_empty());
+
+    // Vault holds distinct encrypted values per env scope; existing default Vault value preserved.
+    assert_eq!(
+        store.get(root, "EXISTING_KEY").unwrap().as_deref(),
+        Some("vault_wins_999999")
+    );
+    assert_eq!(
+        store.get(root, "API_TOKEN").unwrap().as_deref(),
+        Some("base_token_12345")
+    );
+    assert_eq!(
+        store.get(root, "development:API_TOKEN").unwrap().as_deref(),
+        Some("dev_override_67890")
+    );
+    assert_eq!(
+        store.get(root, "production:API_TOKEN").unwrap().as_deref(),
+        Some("prod_override_98765")
+    );
+    assert_eq!(
+        store.get(root, "production:PROD_ONLY_KEY").unwrap().as_deref(),
+        Some("prod_secret_98765")
+    );
+
+    // Local runtime injection merges `default` + `development` (development wins) and NEVER injects production!
+    let local_env: std::collections::BTreeMap<String, String> =
+        runtime_values(&store, root).into_iter().collect();
+    assert_eq!(local_env.get("SHARED_KEY").map(String::as_str), Some("shared_base_12345"));
+    assert_eq!(local_env.get("API_TOKEN").map(String::as_str), Some("dev_override_67890"));
+    assert_eq!(local_env.get("DEV_SECRET").map(String::as_str), Some("dev_only_secret_42"));
+    assert_eq!(local_env.get("PROD_ONLY_KEY"), None, "production secrets must NEVER be injected into local terminals");
+
+    // Redaction (`values`) covers ALL environments including production so prod values can never leak!
+    let redacted = redact(&store, root, "leaked prod_secret_98765 and dev_override_67890");
+    assert!(!redacted.contains("prod_secret_98765"));
+    assert!(!redacted.contains("dev_override_67890"));
+    assert!(redacted.contains("[secret:PROD_ONLY_KEY]"));
+    assert!(redacted.contains("[secret:API_TOKEN]"));
+
+    // .gitignore and .env.example updated
+    let gitignore = std::fs::read_to_string(root.join(".gitignore")).unwrap();
+    assert!(gitignore.contains(".env.development"));
+    assert!(gitignore.contains(".env.production"));
+    let example = std::fs::read_to_string(root.join(".env.example")).unwrap();
+    assert!(example.contains("DEV_SECRET="));
+
+    // Explicit strip_files=true removes migrated plaintext lines while keeping comments/non-secret lines.
+    let stripped = import_env_files(&store, root, true, false).unwrap();
+    assert_eq!(
+        stripped.stripped_files,
+        vec![".env".to_string(), ".env.development".to_string()]
+    );
+    let env_after = std::fs::read_to_string(root.join(".env")).unwrap();
+    assert!(env_after.contains("# comment"));
+    assert!(env_after.contains("NODE_ENV=development"));
+    assert!(!env_after.contains("base_token_12345"));
+}
+
+#[test]
+fn project_profile_and_server_ssh_keep_credentials_in_vault_and_isolate_production() {
+    let dir = Folder::new("server-profile");
+    let root = dir.0.as_path();
+    let store = MemoryStore::default();
+
+    save_profile_links(
+        root,
+        "https://github.com/incordai/Watchman".into(),
+        "https://incord.ai".into(),
+        String::new(),
+        "http://localhost:5173".into(),
+        "npm run build".into(),
+        "npm test".into(),
+        "bash deploy.sh".into(),
+    )
+    .unwrap();
+
+    save_server_config(
+        &store,
+        root,
+        Some("development"),
+        "Mac Test Box".into(),
+        "192.168.1.3".into(),
+        "ravikash".into(),
+        22,
+        "password".into(),
+        "/Users/ravikash/Desktop/Projects/watchman".into(),
+        Some("mac_dev_pass_1234".into()),
+    )
+    .unwrap();
+
+    save_server_config(
+        &store,
+        root,
+        Some("production"),
+        "VPS Prod".into(),
+        "62.171.168.196".into(),
+        "root".into(),
+        22,
+        "ssh_key".into(),
+        "/usr/local/bin".into(),
+        Some("-----BEGIN OPENSSH PRIVATE KEY-----\nprod_secret_key_body_999".into()),
+    )
+    .unwrap();
+
+    let prof = get_profile(&store, root);
+    assert_eq!(prof.github_url, "https://github.com/incordai/Watchman");
+    assert_eq!(prof.live_url, "https://incord.ai");
+    assert_eq!(prof.servers.len(), 2);
+    assert!(prof.servers.iter().all(|s| s.has_credential == Some(true)));
+
+    // Committed `.incord/project-profile.json` MUST NEVER contain passwords or private keys!
+    let raw_profile = std::fs::read_to_string(root.join(PROFILE_FILE)).unwrap();
+    assert!(!raw_profile.contains("mac_dev_pass_1234"));
+    assert!(!raw_profile.contains("prod_secret_key_body_999"));
+    assert!(!raw_profile.contains("has_credential"));
+
+    // Local runtime env injects development server host + pass, NEVER production server!
+    let local_env: std::collections::BTreeMap<String, String> =
+        runtime_values(&store, root).into_iter().collect();
+    assert_eq!(local_env.get("SERVER_HOST").map(String::as_str), Some("192.168.1.3"));
+    assert_eq!(local_env.get("SERVER_USER").map(String::as_str), Some("ravikash"));
+    assert_eq!(local_env.get("SERVER_SSH_PASS").map(String::as_str), Some("mac_dev_pass_1234"));
+    assert_eq!(local_env.get("SERVER_SSH_KEY"), None, "production SSH key must never enter local dev terminal");
+
+    // Redaction covers BOTH dev password and production SSH key!
+    let redacted = redact(&store, root, "leak mac_dev_pass_1234 and -----BEGIN OPENSSH PRIVATE KEY-----\nprod_secret_key_body_999");
+    assert!(!redacted.contains("mac_dev_pass_1234"));
+    assert!(!redacted.contains("prod_secret_key_body_999"));
+
+    // Deleting production server removes it from profile AND removes its Vault key.
+    delete_server_config(&store, root, Some("production")).unwrap();
+    let after = get_profile(&store, root);
+    assert_eq!(after.servers.len(), 1);
+    assert_eq!(store.get(root, "production:SERVER_SSH_KEY").unwrap(), None);
+}

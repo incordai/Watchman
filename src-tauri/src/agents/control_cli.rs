@@ -169,7 +169,7 @@ const APP_ACTIONS: [&str; 13] = [
 /// terminal or run as administrator first passes the memory engine's guard
 /// (`agent_tools.rs`). Every agent is told about them by that file's
 /// `watchmanToolsInstructions`, sent from `src/app/App.tsx` submitSession.
-pub const TOOL_ACTIONS: [&str; 34] = [
+pub const TOOL_ACTIONS: [&str; 35] = [
     // Research for a coding agent (`agentResearch.ts`, served by the memory
     // engine): library comparison, current versions and licences.
     "research",
@@ -178,6 +178,7 @@ pub const TOOL_ACTIONS: [&str; 34] = [
     "secret.hide",
     "secret.list",
     "secret.request",
+    "secret.import_env",
     // An email inbox for a login or auth test: a Mailpit on this machine for the owner's own app, or a
     // real internet address (`agent_email`, `agentTools.ts`; the owner, 2026-11-22).
     "email.new",
@@ -502,6 +503,8 @@ A project's secrets (passwords, API keys, tokens) — you USE them, never SEE th
                   Declare a secret env var the project needs (adds it to
                   .incord/secrets.json and .env.example with no value) and
                   checks whether the owner already set it in Settings > Secrets.
+  secret.import_env {}  Import .env / .env.development / .env.staging / .env.production
+                  into the project's Vault per environment (never returns values).
                   Never ask the owner to paste a secret in chat; tell them to
                   enter it in Settings > Secrets, then read it via process.env /
                   os.environ / std::env::var in your Watchman terminal.
@@ -943,6 +946,7 @@ fn validate_tool(action: &str, input: &Value) -> Result<(), String> {
         "secret.hide" => (&["file"], &["line"]),
         "secret.list" => (&[], &[]),
         "secret.request" => (&["name"], &["kind", "file", "line", "reason"]),
+        "secret.import_env" => (&[], &[]),
         _ => return Err(format!("Unknown action: {action}")),
     };
     if action == "secret.hide"

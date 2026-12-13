@@ -13,7 +13,13 @@ import { ProjectSitePanel } from "../../projects/ui/ProjectSitePanel";
  * project's website, open it by a link named after the project, and open it on a phone on the same Wi-Fi. The
  * terminal, files and browser come from the window (`app/hooks/useProjectSiteHost.ts`).
  */
-export function ProjectSitesPage({ recents }: { recents?: RecentProject[] } = {}) {
+export function ProjectSitesPage({
+  recents,
+  onOpenSecrets,
+}: {
+  recents?: RecentProject[];
+  onOpenSecrets?: (folder: string) => void;
+} = {}) {
   const projects = useMemo(
     () => (recents && recents.length > 0 ? recents : loadRecents()),
     [recents],
@@ -39,7 +45,12 @@ export function ProjectSitesPage({ recents }: { recents?: RecentProject[] } = {}
       className="grid w-full min-w-0 grid-cols-1 gap-4 @min-[700px]/settings:grid-cols-2"
     >
       {projects.map((project) => (
-        <ProjectSitePanel key={project.path} folder={project.path} host={host} />
+        <ProjectSitePanel
+          key={project.path}
+          folder={project.path}
+          host={host}
+          onOpenSecrets={onOpenSecrets}
+        />
       ))}
     </div>
   );

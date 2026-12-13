@@ -32,6 +32,8 @@ export type IntegrationSectionProps = {
   notificationProjectPath: string | null;
   notificationSettingsRequest: number;
   onSelectSection?: (section: SettingsSectionId) => void;
+  secretsProjectPath?: string | null;
+  onOpenProjectSecrets?: (folder: string) => void;
 };
 
 function renderAgentAndProjectSection(props: IntegrationSectionProps): ReactNode {
@@ -41,9 +43,14 @@ function renderAgentAndProjectSection(props: IntegrationSectionProps): ReactNode
     case "services":
       return <ServicesPage />;
     case "project-sites":
-      return <ProjectSitesPage recents={props.recents} />;
+      return <ProjectSitesPage recents={props.recents} onOpenSecrets={props.onOpenProjectSecrets} />;
     case "project-secrets":
-      return <ProjectSecretsPage recents={props.recents} />;
+      return (
+        <ProjectSecretsPage
+          cwd={props.secretsProjectPath || props.cwd}
+          recents={props.recents}
+        />
+      );
     case "design":
       return <DesignModelsSettings />;
     case "research":

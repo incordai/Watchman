@@ -652,6 +652,8 @@ struct SecretSetParams {
     cwd: String,
     name: String,
     value: String,
+    #[serde(default)]
+    env: Option<String>,
 }
 
 fn secrets_set(_: &dyn Host, params: SecretSetParams) -> Result<(), RpcError> {
@@ -659,6 +661,7 @@ fn secrets_set(_: &dyn Host, params: SecretSetParams) -> Result<(), RpcError> {
         params.cwd,
         params.name,
         params.value,
+        params.env,
     ))
     .map_err(failed)
 }
@@ -668,12 +671,15 @@ fn secrets_set(_: &dyn Host, params: SecretSetParams) -> Result<(), RpcError> {
 struct SecretDeleteParams {
     cwd: String,
     name: String,
+    #[serde(default)]
+    env: Option<String>,
 }
 
 fn secrets_delete(_: &dyn Host, params: SecretDeleteParams) -> Result<(), RpcError> {
     tauri::async_runtime::block_on(crate::project_secrets::project_secret_delete(
         params.cwd,
         params.name,
+        params.env,
     ))
     .map_err(failed)
 }

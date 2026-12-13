@@ -10,6 +10,7 @@ import { adoptStaged, type Scanned } from "../../files/model/ownerImport";
 import { engineJson, list, record } from "../../memory/model/memoryEngine";
 import { awaitProxyVerdict, raiseCard } from "../../memory/model/proxyReview";
 import { reportError, reportInfo } from "../../notifications/model/errorNotices";
+import { importProjectEnvFiles } from "../../settings/model/projectSecrets";
 import { looksLikeProject, onProjectRemembered } from "./recents";
 
 /*
@@ -379,10 +380,42 @@ export function announce(
     speak("info", "large", "Large files were left out of the first commit", keptOutMessage(outcome.keptOut));
 }
 
+/** Folders whose `.env*` files have already been auto-synced into the Vault this session. */
+const envSynced = new Set<string>();
+
+/**
+ * Automatically imports `.env`, `.env.development`, `.env.dev`, and `.env.local` values into the
+ * project's Vault + `.incord/secrets.json` + `.env.example` + `.gitignore` when a project opens.
+ * Non-destructive: never overwrites existing Vault values, skips production files, never deletes
+ * lines from disk automatically, and never exposes secret values.
+ */
+export function syncProjectEnvSecretsOnce(path: string): void {
+  if (isWebClient() || !looksLikeProject(path)) return;
+  const key = path.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  if (envSynced.has(key)) return;
+  envSynced.add(key);
+  void importProjectEnvFiles(path, { stripFiles: false, includeProduction: true })
+    .then((res) => {
+      if (res && Array.isArray(res.imported) && res.imported.length > 0) {
+        reportInfo(
+          `env-sync:${key}`,
+          `Synced ${res.imported.length} secret${res.imported.length === 1 ? "" : "s"} into Secrets`,
+          {
+            say: `Synced ${res.imported.join(", ")} from ${res.files.join(", ")} into Settings › Secrets for ${folderName(path)}. Open Settings › Secrets if you also want to clean plaintext lines from those .env files.`,
+          },
+        );
+      }
+    })
+    .catch(() => undefined);
+}
+
 /** Every folder that becomes a project is made ready, by itself. Desktop only: the phone has no git to run. */
 onProjectRemembered((path) => {
   if (isWebClient() || !looksLikeProject(path)) return;
   void ensureOnce(path)
-    .then((outcome) => announce(path, outcome))
+    .then((outcome) => {
+      announce(path, outcome);
+      syncProjectEnvSecretsOnce(path);
+    })
     .catch(() => undefined);
 });

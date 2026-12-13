@@ -225,6 +225,14 @@ export function SettingsView(props: Props) {
     anchor, section, notificationProjectPath, notificationSettingsRequest, onClose, onSelectSection,
   });
   const [headerSlot, setHeaderSlot] = useState<HTMLDivElement | null>(null);
+  const [secretsProjectPath, setSecretsProjectPath] = useState<string | null>(null);
+  const handleOpenProjectSecrets = useCallback(
+    (folder: string) => {
+      setSecretsProjectPath(folder);
+      onSelectSection?.("project-secrets");
+    },
+    [onSelectSection],
+  );
   const fullBleedPage =
     section === "skills" ? <SkillsPage key={cwd} cwd={cwd} /> :
     section === "guards" ? <GuardsPage cwd={cwd} /> :
@@ -253,6 +261,8 @@ export function SettingsView(props: Props) {
                   renderIntegrationSettingsSection({
                     section, cwd, recents, notificationProjectPath,
                     notificationSettingsRequest, onSelectSection,
+                    secretsProjectPath,
+                    onOpenProjectSecrets: handleOpenProjectSecrets,
                   })}
               </div>
             </div>

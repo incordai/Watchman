@@ -322,7 +322,7 @@ export function CryptoPaymentsCard({ onChanged }: { onChanged?: () => void }) {
   const activeChainMeta = chainMeta(testChain);
 
   return (
-    <div className="mt-6 space-y-4">
+    <div className="space-y-4">
       <div className="flex items-center justify-between gap-2">
         <div>
           <h3 className="text-[13px] font-semibold text-content">Crypto payments (Web3)</h3>
@@ -363,7 +363,7 @@ export function CryptoPaymentsCard({ onChanged }: { onChanged?: () => void }) {
       )}
 
       {/* 1. WalletConnect v2 Mobile Push Bridge */}
-      <div className="rounded-md border border-content/10 bg-content/3 p-4 space-y-3">
+      <div className="overflow-hidden rounded-xl border border-content/10 bg-content/3 p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <WalletAppLogo app="walletconnect" />

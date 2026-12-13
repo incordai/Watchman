@@ -158,12 +158,8 @@ export function PrivacyVaultPanel({ onChanged }: { onChanged?: () => void }) {
 
   if (!view) {
     return (
-      <section className="mt-6">
-        <div className="flex items-center gap-1.5 pb-2">
-          <Shield className="size-3.5 text-content/60" />
-          <h2 className="text-[13px] font-semibold text-content">Privacy Shield &amp; Personal Vault</h2>
-        </div>
-        <div className="rounded-md border border-content/10 bg-content/3 p-4 text-[12px] text-content/55">
+      <section>
+        <div className="overflow-hidden rounded-xl border border-content/10 bg-content/3 p-4 text-[12px] text-content/55">
           Update the local memory engine to manage your local-only Privacy Shield and Personal Vault.
         </div>
       </section>
@@ -171,7 +167,7 @@ export function PrivacyVaultPanel({ onChanged }: { onChanged?: () => void }) {
   }
 
   return (
-    <section className="mt-6 space-y-4" data-privacy-vault-panel>
+    <section className="space-y-4" data-privacy-vault-panel>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <Shield className="size-3.5 text-emerald-400" />
@@ -207,7 +203,7 @@ export function PrivacyVaultPanel({ onChanged }: { onChanged?: () => void }) {
       </div>
 
       {/* Live side-by-side comparison: Your Device vs What Cloud AI Sees */}
-      <div className="grid gap-3 rounded-md border border-stroke bg-content/[0.025] p-4 md:grid-cols-2">
+      <div className="grid gap-3 overflow-hidden rounded-xl border border-content/10 bg-content/3 p-4 md:grid-cols-2">
         <div className="rounded-sm border border-stroke bg-background-base/40 p-3">
           <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-content/60">
             <span>Stored Locally on Your Device</span>

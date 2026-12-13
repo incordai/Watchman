@@ -276,6 +276,12 @@ export function buildAgentToolDeps(input: OrchestrationHostInput): AgentToolDeps
           line: opts?.line,
           reason: opts?.reason,
         }),
+      importEnv: (cwd) =>
+        invoke("project_secrets_import_env", {
+          cwd,
+          stripFiles: false,
+          includeProduction: true,
+        }),
     },
     redact: async (cwd, answer) =>
       answer === undefined

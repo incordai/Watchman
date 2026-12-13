@@ -402,7 +402,14 @@ describe("every folder that becomes a project", () => {
   // Fails if adding or opening a project does not make it ready by itself.
   it("is made ready by itself when it is remembered as a project", async () => {
     rememberProject("/Users/me/Projects/new-app");
-    await vi.waitFor(() => expect(invoked.map(([command]) => command)).toEqual(["project_repo_prepare", "engine_owner_key", "project_repo_commit"]));
+    await vi.waitFor(() =>
+      expect(invoked.map(([command]) => command)).toEqual([
+        "project_repo_prepare",
+        "engine_owner_key",
+        "project_repo_commit",
+        "project_secrets_import_env",
+      ]),
+    );
     expect(invoked[0]![1]).toEqual({ cwd: "/Users/me/Projects/new-app", baseline: false });
   });
 

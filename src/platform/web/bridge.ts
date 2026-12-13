@@ -379,8 +379,8 @@ export const ROUTES: Record<string, Route> = {
   incode_token_limits_set: { method: "providers.incodeTokenLimitsSet", params: pick("limits") },
   // Project secrets (write-only values, never returned to mobile).
   project_secrets_list: { method: "secrets.list", params: pick("cwd") },
-  project_secret_set: { method: "secrets.set", params: pick("cwd", "name", "value") },
-  project_secret_delete: { method: "secrets.delete", params: pick("cwd", "name") },
+  project_secret_set: { method: "secrets.set", params: pick("cwd", "name", "value", "env") },
+  project_secret_delete: { method: "secrets.delete", params: pick("cwd", "name", "env") },
   // Connectors & agent mail.
   connectors_list: { method: "connectors.list" },
   connector_create: {
