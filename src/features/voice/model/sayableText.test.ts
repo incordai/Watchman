@@ -229,4 +229,20 @@ describe("decimals, billions, commas, and privacy tags in speech", () => {
     expect(spoken).toContain("Worker task 2");
     expect(spoken).toContain("passed.");
   });
+
+  it("spells uppercase country & currency acronyms clearly without touching the English word 'us'", () => {
+    expect(sayableText("The US dollar strengthened while U.S. GDP beat forecasts.")).toBe(
+      "The U S dollar strengthened while U S GDP beat forecasts.",
+    );
+    expect(sayableText("Bitcoin is at 47,920 USD and Wipro is at ₹197.74 in INR.")).toBe(
+      "Bitcoin is at 47,920 U S dollars and Wipro is at 197.74 rupees in Indian rupee.",
+    );
+    expect(sayableText("Markets in the UK, EU, and UAE opened higher.")).toBe(
+      "Markets in the U K, E U, and U A E opened higher.",
+    );
+    expect(sayableText("Please tell us what works best for us.")).toBe(
+      "Please tell us what works best for us.",
+    );
+    expect(sayableText("ABOUT US")).toBe("ABOUT US");
+  });
 });

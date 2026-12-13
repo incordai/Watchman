@@ -84,6 +84,7 @@ import {
   updateQueuedChatMessage,
   type QueuedChatMessage,
 } from "../model/chatQueue";
+import { DocsBox } from "./DocsBox";
 import { NewsBox } from "./NewsBox";
 import { RadarChartBox } from "./RadarChartBox";
 import { WeatherBox } from "./WeatherBox";
@@ -93,7 +94,7 @@ import {
   detectOutboundDraftCommand,
   saveAssistantSettings,
 } from "../model/assistantModes";
-import { queryAiKb } from "../../dna/model/dnaEngine";
+import { fetchAiKbJoke, queryAiKb } from "../../dna/model/dnaEngine";
 import { appLog } from "../../../shared/appLog";
 import { initialChatChoice } from "../model/chatStore";
 import {
@@ -805,13 +806,19 @@ function useChatPageController(params: {
       if (raw.trim().length >= 2) {
         try {
           const ragController = new AbortController();
-          const ragTimer = window.setTimeout(() => ragController.abort(), 1800);
-          const ragRes = await queryAiKb(raw, {
-            top_k: 3,
-            use_haru: true,
-            live_chat: true,
-            signal: ragController.signal,
-          });
+          const ragTimer = window.setTimeout(() => ragController.abort(), 3000);
+          const wantsJoke = /\b(joke|jokes|funny|make me laugh|cheer me up|humor|pun|roast me|crack me up)\b/i.test(raw);
+          const [ragRes, directJokeRes] = await Promise.all([
+            queryAiKb(raw, {
+              top_k: 5,
+              use_haru: true,
+              live_chat: true,
+              signal: ragController.signal,
+            }),
+            wantsJoke
+              ? fetchAiKbJoke(String(Date.now()), ragController.signal).catch(() => null)
+              : Promise.resolve(null),
+          ]);
           window.clearTimeout(ragTimer);
           if (ragRes.ok) {
             kbRagBlock = ragRes.data.prompt_block;
@@ -822,6 +829,13 @@ function useChatPageController(params: {
               "chat.ai_kb",
               `topic=${cls.topic} emotion=${cls.emotion} strategy=${cls.strategy} matches=${ragRes.data.matches.length} sources=${sources} block_chars=${kbRagBlock.length}`,
             );
+          }
+          if (wantsJoke && directJokeRes?.ok && directJokeRes.data?.example_reply?.trim()) {
+            const directJoke = directJokeRes.data.example_reply.trim();
+            if (!kbRagBlock.includes(directJoke.slice(0, 32))) {
+              const jokeLine = `JokeGPT Local Knowledge Base — the user asked for a joke; deliver this clean joke naturally:\n- "${directJoke}"`;
+              kbRagBlock = kbRagBlock.trim() ? `${jokeLine}\n\n${kbRagBlock.trim()}` : jokeLine;
+            }
           }
         } catch {
           // Fail-soft when offline or timed out
@@ -1282,6 +1296,7 @@ function ChatMainSection(props: {
         const hasCharts = Boolean(vc.charts && vc.charts.length > 0);
         const hasWeather = Boolean(vc.weather);
         const hasNews = Boolean(vc.news && vc.news.length > 0);
+        const hasDocs = Boolean(vc.docs && vc.docs.length > 0);
         return {
           id: `chat-visual:${m.id}`,
           timestampMs: m.at + 1,
@@ -1304,6 +1319,13 @@ function ChatMainSection(props: {
                   onAskAboutNews={(item) =>
                     onAskToDraft(`Summarize and draft a note about "${item.title}" (${item.source}).`)
                   }
+                />
+              ) : null}
+              {hasDocs && vc.docs ? (
+                <DocsBox
+                  items={vc.docs}
+                  embedded
+                  embeddedFirst={!hasCharts && !hasWeather && !hasNews}
                 />
               ) : null}
             </div>

@@ -1165,7 +1165,7 @@ fn is_env_placeholder(value: &str) -> bool {
         return true;
     }
     let low = trimmed.to_ascii_lowercase();
-    if trimmed.starts_with('$')
+    trimmed.starts_with('$')
         || (trimmed.starts_with('<') && trimmed.ends_with('>'))
         || low.starts_with("your_")
         || low.starts_with("your-")
@@ -1178,10 +1178,6 @@ fn is_env_placeholder(value: &str) -> bool {
         || low == "localhost"
         || low == "127.0.0.1"
         || low.chars().all(|c| c == 'x' || c == '*')
-    {
-        return true;
-    }
-    false
 }
 
 /// Parse one `.env*` line into `(ENV_NAME, value)` if it holds a real value worth importing.
@@ -1632,6 +1628,7 @@ pub(crate) fn get_profile(store: &dyn Store, root: &Path) -> ProjectProfile {
 }
 
 /// Save non-secret project links and commands (preserving existing `servers`).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn save_profile_links(
     root: &Path,
     github_url: String,
@@ -1655,6 +1652,7 @@ pub(crate) fn save_profile_links(
 
 /// Save or update one environment's Server/SSH config and (optionally) write its password or SSH private key
 /// into the OS Vault (`SERVER_SSH_PASS` or `SERVER_SSH_KEY`) + `.incord/secrets.json`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn save_server_config(
     store: &dyn Store,
     root: &Path,
@@ -1764,6 +1762,7 @@ pub async fn project_profile_get(cwd: String) -> Result<ProjectProfile, String> 
 }
 
 /// Settings › Secrets: save the project's GitHub URL, site URLs, and key commands.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn project_profile_save_links(
     cwd: String,
@@ -1793,6 +1792,7 @@ pub async fn project_profile_save_links(
 }
 
 /// Settings › Secrets: save/update Server/SSH host/user/port/auth and optional write-only Vault password/key.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn project_server_save(
     cwd: String,

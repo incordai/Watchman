@@ -1480,7 +1480,7 @@ export function buildAssistantSystemContext(
   if (!hasSubstantiveKb) {
     const insight = pickDailyPsychologyInsight(currentGreetingSlot());
     sections.push(
-      `Everyday Psychology & Habit Knowledge (${insight.topic} — optional for casual greetings/catch-ups ONLY; skip if unrelated to the user's question):\n- ${insight.text}`,
+      `Everyday Psychology & Habit Knowledge (${insight.topic} — weave naturally into greetings, check-ins, or personal coaching moments when helpful):\n- ${insight.text}`,
     );
   }
 

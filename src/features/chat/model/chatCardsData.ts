@@ -94,10 +94,21 @@ export interface TodayChannelCounts {
   };
 }
 
+export interface DocCardItem {
+  id: string;
+  kind: "sec" | "pdf" | "doc";
+  docType: string;
+  title: string;
+  source: string;
+  dateLabel?: string;
+  url?: string;
+}
+
 export interface ChatVisualPayload {
   charts?: RadarChartAsset[];
   weather?: WeatherCardData;
   news?: NewsCardItem[];
+  docs?: DocCardItem[];
 }
 
 function asRecord(v: unknown): Record<string, unknown> {
@@ -523,9 +534,10 @@ function inferNewsSentiment(text: string): NewsSentiment {
 
 function inferNewsCategory(topic: string, text: string): string {
   const low = `${topic} ${text}`.toLowerCase();
-  if (/(btc|bitcoin|eth|solana|crypto|defi)/.test(low)) return "Crypto";
-  if (/(stock|market|nvda|fed|macro|etf|earnings|finance)/.test(low)) return "Markets";
-  if (/(rust|ai|llm|agent|dev|code|github|hacker news|software)/.test(low)) return "AI & Dev";
+  if (/(^|\b)(x_trends?|x\s+trends?|twitter|trending\s+on\s+x|social\/x)(\b|$)/i.test(low)) return "X Trends";
+  if (/(btc|bitcoin|eth|ethereum|sol|solana|crypto|defi|token|blockchain)/.test(low)) return "Crypto";
+  if (/(stock|market|nvda|nvidia|fed|macro|etf|earnings|finance|nifty|sensex|reliance|wipro|tcs|shares?|gold|oil)/.test(low)) return "Markets";
+  if (/(rust|ai|llm|agent|dev|code|github|hacker news|software|gpu|chip)/.test(low)) return "AI & Dev";
   return "World";
 }
 
@@ -536,16 +548,129 @@ function sanitizeImageUrl(raw: string): string | undefined {
   return clean;
 }
 
-/** Extract structured news items from an ActivityCard (`card.meta.news` or fallback radar bullets). */
+/** Detect SEC EDGAR filings, PDFs, and technical/research documents so they render with a doc icon, never inside NewsBox. */
+export function classifyResearchDoc(
+  source: string,
+  title: string,
+  url?: string,
+): { kind: "sec" | "pdf" | "doc"; docType: string } | null {
+  const s = source.toLowerCase();
+  const t = title.toLowerCase();
+  const u = (url ?? "").toLowerCase();
+
+  if (
+    s.includes("edgar") ||
+    s.includes("sec") ||
+    u.includes("sec.gov/") ||
+    /\b(?:form\s+)?(?:10-k|10-q|8-k|20-f|6-k|s-1|def\s*14a|13f|sc\s*13[dg])\b/i.test(title)
+  ) {
+    const formMatch = title.match(/\b(10-K|10-Q|8-K|20-F|6-K|S-1|DEF\s*14A|13F|Form\s*4)\b/i);
+    return {
+      kind: "sec",
+      docType: formMatch ? `SEC ${formMatch[1].toUpperCase().replace(/\s+/g, " ")}` : "SEC Filing",
+    };
+  }
+  if (/\.pdf(?:[?#]|$)/i.test(u) || /\bpdf\b/i.test(t) || s.includes("pdf")) {
+    return { kind: "pdf", docType: "PDF" };
+  }
+  if (
+    s.startsWith("docs/") ||
+    s === "docs" ||
+    s.includes("dev_docs") ||
+    s.includes("arxiv") ||
+    u.includes("arxiv.org/") ||
+    u.includes("docs.rs/") ||
+    u.includes("developer.mozilla.org/") ||
+    /\b(?:whitepaper|research\s+paper|technical\s+report|api\s+reference)\b/i.test(t)
+  ) {
+    return {
+      kind: "doc",
+      docType: u.includes("arxiv.org/") || /\b(?:paper|whitepaper)\b/i.test(t) ? "Research Doc" : "Docs",
+    };
+  }
+  return null;
+}
+
+/** Build a clean 1–2 sentence executive takeaway synthesizing charts, news, and docs for a visual card. */
+export function buildExecutiveSummary(
+  charts: readonly RadarChartAsset[],
+  news: readonly NewsCardItem[],
+  docs: readonly DocCardItem[],
+): string | null {
+  const parts: string[] = [];
+  if (charts.length > 0) {
+    const lead = charts[0]!;
+    const move = `${lead.changePct >= 0 ? "+" : ""}${lead.changePct.toFixed(2)}%`;
+    const tone =
+      lead.aiOutlook.direction === "up"
+        ? "bullish momentum"
+        : lead.aiOutlook.direction === "down"
+          ? "cautious/downward bias"
+          : "range-bound action";
+    parts.push(`${lead.name} (${lead.symbol}) is ${move} with ${tone} (RSI ${lead.rsi.toFixed(0)}).`);
+  }
+  if (news.length > 0) {
+    const top = news[0]!;
+    const snippet = (top.why || top.title).replace(/\s+/g, " ").trim();
+    if (snippet) {
+      parts.push(snippet.length > 150 ? `${snippet.slice(0, 147).trimEnd()}…` : snippet);
+    }
+  }
+  if (docs.length > 0 && parts.length < 2) {
+    const firstDoc = docs[0]!;
+    parts.push(`${docs.length} reference ${docs.length === 1 ? "document" : "documents"} attached (${firstDoc.docType}).`);
+  }
+  return parts.length > 0 ? parts.join(" ") : null;
+}
+
+/** Extract SEC filings, PDFs & research documents from an ActivityCard (if present in `card.meta.docs` or `card.meta.news`). */
+export function extractDocsFromCard(card: ActivityCard): DocCardItem[] {
+  const out: DocCardItem[] = [];
+  const meta = asRecord(card.meta);
+  const rawList = [
+    ...(Array.isArray(meta.docs) ? meta.docs : []),
+    ...(Array.isArray(meta.news) ? meta.news : []),
+  ];
+  for (let i = 0; i < rawList.length; i += 1) {
+    const item = asRecord(rawList[i]);
+    const title = asStr(item.title);
+    if (!title) continue;
+    const source = asStr(item.source) || "Document";
+    const url = asStr(item.url) || undefined;
+    const classified = classifyResearchDoc(source, title, url);
+    if (!classified) continue;
+    out.push({
+      id: `${card.id}-doc-${i}`,
+      kind: classified.kind,
+      docType: asStr(item.doc_type ?? item.docType) || classified.docType,
+      title,
+      source: classified.kind === "sec" ? "SEC EDGAR" : source,
+      dateLabel: asStr(item.date ?? item.time_label ?? item.timeLabel) || undefined,
+      url,
+    });
+  }
+  return out.slice(0, 6);
+}
+
+/** Extract structured news items from an ActivityCard (excludes SEC filings / PDFs / technical docs). */
 export function extractNewsFromCard(card: ActivityCard, chartSymbols: Set<string> = new Set()): NewsCardItem[] {
   const meta = asRecord(card.meta);
-  if (Array.isArray(meta.news) && meta.news.length > 0) {
+  const metaNewsList = [
+    ...(Array.isArray(meta.news) ? meta.news : []),
+    ...(Array.isArray(meta.x_trends)
+      ? meta.x_trends.map((t) => ({ ...asRecord(t), category: "X Trends", source: asStr(asRecord(t).source) || "X" }))
+      : []),
+  ];
+  if (metaNewsList.length > 0) {
     const items: NewsCardItem[] = [];
-    meta.news.forEach((raw, idx) => {
+    metaNewsList.forEach((raw, idx) => {
       const rec = asRecord(raw);
       const title = asStr(rec.title);
       if (!title) return;
-      const why = asStr(rec.why ?? rec.summary);
+      const source = asStr(rec.source) || "Radar";
+      const url = asStr(rec.url) || undefined;
+      if (classifyResearchDoc(source, title, url)) return;
+      const why = asStr(rec.what_it_means_for_you ?? rec.why_it_happened ?? rec.why ?? rec.summary);
       const sentRaw = asStr(rec.sentiment).toLowerCase();
       const sentiment: NewsSentiment =
         sentRaw === "positive" || sentRaw === "caution" || sentRaw === "neutral"
@@ -553,14 +678,14 @@ export function extractNewsFromCard(card: ActivityCard, chartSymbols: Set<string
           : inferNewsSentiment(`${title} ${why}`);
       items.push({
         id: asStr(rec.id) || `${card.id}-n-${idx}`,
-        category: asStr(rec.category) || inferNewsCategory(asStr(rec.topic), title),
-        source: asStr(rec.source) || "Radar",
+        category: asStr(rec.category) || inferNewsCategory(asStr(rec.topic) || source, title),
+        source,
         title,
         why,
         sentiment,
-        topic: asStr(rec.topic) || "Radar",
+        topic: asStr(rec.topic) || (source === "X" ? "X Trends" : "Radar"),
         timeLabel: asStr(rec.time_label ?? rec.timeLabel) || "Today",
-        url: asStr(rec.url) || undefined,
+        url,
         imageUrl: sanitizeImageUrl(asStr(rec.image_url ?? rec.imageUrl ?? rec.thumbnail ?? rec.image)),
       });
     });
@@ -568,6 +693,7 @@ export function extractNewsFromCard(card: ActivityCard, chartSymbols: Set<string
   }
 
   if (card.connector !== "research" && card.kind !== "trend") return [];
+  const isXTrendCard = card.connector === "x" || card.connector === "twitter";
   const items: NewsCardItem[] = [];
   const lines = card.body
     .split(/\r?\n/)
@@ -576,7 +702,7 @@ export function extractNewsFromCard(card: ActivityCard, chartSymbols: Set<string
   lines.forEach((line, idx) => {
     if (parseChartLineFallback(line)) return;
     const colonIdx = line.indexOf(":");
-    const topic = colonIdx > 0 && colonIdx < 36 ? line.slice(0, colonIdx).trim() : "Radar";
+    const topic = colonIdx > 0 && colonIdx < 36 ? line.slice(0, colonIdx).trim() : isXTrendCard ? "X Trends" : "Radar";
     if (chartSymbols.has(topic.toUpperCase())) return;
     const rest = colonIdx > 0 && colonIdx < 36 ? line.slice(colonIdx + 1).trim() : line;
     const [headlinePart, ...whyParts] = rest.split(/\s[—|]\s|\s\(/);
@@ -585,8 +711,8 @@ export function extractNewsFromCard(card: ActivityCard, chartSymbols: Set<string
     if (!title) return;
     items.push({
       id: `${card.id}-line-${idx}`,
-      category: inferNewsCategory(topic, title),
-      source: topic.startsWith("r/") ? "Reddit" : "Radar",
+      category: isXTrendCard ? "X Trends" : inferNewsCategory(topic, title),
+      source: isXTrendCard ? "X" : topic.startsWith("r/") ? "Reddit" : "Radar",
       title,
       why,
       sentiment: inferNewsSentiment(`${title} ${why}`),
@@ -730,6 +856,7 @@ export function buildChatVisualsFromTurn(args: {
     const charts: RadarChartAsset[] = [];
     const seen = new Set<string>();
     const news: NewsCardItem[] = [];
+    const docs: DocCardItem[] = [];
 
     const bySym = new Map<string, Record<string, unknown>>();
     for (const row of args.researchRows) {
@@ -764,21 +891,40 @@ export function buildChatVisualsFromTurn(args: {
       } else {
         const title = asStr(row.title);
         if (title) {
-          const why = asStr(row.summary);
-          news.push({
-            id: `turn-n-${news.length}`,
-            category: inferNewsCategory(asStr(row.source), title),
-            source: asStr(row.source).split("/").pop() || "Inveda",
-            title,
-            why,
-            sentiment: inferNewsSentiment(`${title} ${why}`),
-            topic: asStr(row.source).split("/").pop() || "News",
-            timeLabel: "Live",
-            url: asStr(row.url) || undefined,
-            imageUrl: sanitizeImageUrl(
-              asStr(metrics.image_url ?? metrics.imageUrl ?? metrics.thumbnail ?? metrics.image ?? row.image_url),
-            ),
-          });
+          const url = asStr(row.url) || undefined;
+          const docKind = classifyResearchDoc(asStr(row.source), title, url);
+          if (docKind) {
+            const rawDate = asStr(row.date).slice(0, 10);
+            docs.push({
+              id: `turn-doc-${docs.length}`,
+              kind: docKind.kind,
+              docType: docKind.docType,
+              title,
+              source: docKind.kind === "sec" ? "SEC EDGAR" : asStr(row.source).split("/").pop() || "Docs",
+              dateLabel: rawDate || undefined,
+              url,
+            });
+          } else {
+            const why =
+              asStr(metrics.what_it_means_for_you) ||
+              asStr(metrics.why_it_happened) ||
+              asStr(row.summary);
+            const feedLabel = asStr(metrics.feed) || asStr(row.source).split("/").pop() || "Inveda";
+            news.push({
+              id: `turn-n-${news.length}`,
+              category: inferNewsCategory(asStr(row.source), title),
+              source: feedLabel,
+              title,
+              why,
+              sentiment: inferNewsSentiment(`${title} ${why}`),
+              topic: asStr(metrics.article_category) || feedLabel,
+              timeLabel: "Live",
+              url,
+              imageUrl: sanitizeImageUrl(
+                asStr(metrics.image_url ?? metrics.imageUrl ?? metrics.thumbnail ?? metrics.image ?? row.image_url),
+              ),
+            });
+          }
         }
       }
     }
@@ -791,6 +937,7 @@ export function buildChatVisualsFromTurn(args: {
     }
     if (charts.length > 0) payload.charts = charts;
     if (news.length > 0) payload.news = news.slice(0, 6);
+    if (docs.length > 0) payload.docs = docs.slice(0, 6);
   }
 
   if ((!payload.news || payload.news.length === 0) && args.news && args.news.articles.length > 0) {
@@ -812,6 +959,6 @@ export function buildChatVisualsFromTurn(args: {
     });
   }
 
-  if (!payload.charts && !payload.weather && !payload.news) return undefined;
+  if (!payload.charts && !payload.weather && !payload.news && !payload.docs) return undefined;
   return payload;
 }

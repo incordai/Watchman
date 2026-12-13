@@ -413,7 +413,7 @@ function keepMeaningfulMarks(text: string): string {
  * `2026-11-04`, `24/7`, `3.5/4.5`, `x > 5`, `a = b`, `C#` and `.env` stay as written.
  * Contractions are said in full (`fullWords`).
  */
-const CURRENCY_PLURAL: Record<string, string> = { $: "dollars", "£": "pounds", "€": "euros" };
+const CURRENCY_PLURAL: Record<string, string> = { $: "dollars", "£": "pounds", "€": "euros", "₹": "rupees" };
 const SCALE_LETTER: Record<string, string> = { K: "thousand", k: "thousand", M: "million", B: "billion", T: "trillion" };
 const SCALE_LETTER_CURRENCY: Record<string, string> = {
   ...SCALE_LETTER,
@@ -424,32 +424,76 @@ const SCALE_LETTER_CURRENCY: Record<string, string> = {
 
 /**
  * Expand financial & compact scale shorthand for clear speech:
- * `$1.5 billion` / `$1.5B` -> `1.5 billion dollars`, `1.5B` -> `1.5 billion`, `$1.5` -> `1.5 dollars`.
+ * `$1.5 billion` / `$1.5B` -> `1.5 billion dollars`, `1.5B` -> `1.5 billion`, `$1.5` -> `1.5 dollars`,
+ * `₹426.5` -> `426.5 rupees`.
  * Leaves `1.5`, `$5.21`, `10GB`, `v1.2.3`, and ranges like `1.5-2.5 GB` untouched.
  */
 function normalizeSpokenNumbers(text: string): string {
   return (
     text
-      // `$1.5B`, `€2.3M`, `£500K`, `$1.2T`
-      .replace(/(?<![\w])([$£€])(\d+(?:,\d{3})*(?:\.\d+)?)([KkMmBbTt])(?![A-Za-z0-9])/g, (_m, cur: string, num: string, s: string) => {
+      // `$1.5B`, `€2.3M`, `£500K`, `$1.2T`, `₹500K`
+      .replace(/(?<![\w])([$£€₹])(\d+(?:,\d{3})*(?:\.\d+)?)([KkMmBbTt])(?![A-Za-z0-9])/g, (_m, cur: string, num: string, s: string) => {
         const scale = SCALE_LETTER_CURRENCY[s];
         const unit = CURRENCY_PLURAL[cur];
         return scale && unit ? `${num} ${scale} ${unit}` : _m;
       })
-      // `$1.5 billion`, `€2 million`, `£50 thousand`
+      // `$1.5 billion`, `€2 million`, `£50 thousand`, `₹10 billion`
       .replace(
-        /(?<![\w])([$£€])(\d+(?:,\d{3})*(?:\.\d+)?)\s+(thousand|million|billion|trillion)\b/gi,
+        /(?<![\w])([$£€₹])(\d+(?:,\d{3})*(?:\.\d+)?)\s+(thousand|million|billion|trillion)\b/gi,
         (_m, cur: string, num: string, scale: string) => `${num} ${scale.toLowerCase()} ${CURRENCY_PLURAL[cur] ?? ""}`.trim(),
       )
-      // `$1.5` (1 decimal digit or 3+ decimals, NOT two-digit cents like `$5.21`)
-      .replace(/(?<![\w])([$£€])(\d+(?:,\d{3})*)\.(\d+)(?![\d.])/g, (m, cur: string, whole: string, frac: string) =>
+      // `$1.5` or `₹426.5` (1 decimal digit or 3+ decimals, NOT two-digit cents like `$5.21`)
+      .replace(/(?<![\w])([$£€₹])(\d+(?:,\d{3})*)\.(\d+)(?![\d.])/g, (m, cur: string, whole: string, frac: string) =>
         frac.length === 2 ? m : `${whole}.${frac} ${CURRENCY_PLURAL[cur] ?? ""}`.trim(),
       )
+      // Whole `₹426` (TTS engines often skip or misread the rupee symbol `₹`)
+      .replace(/(?<![\w])₹(\d+(?:,\d{3})*(?:\.\d{2})?)(?![\d.])/g, "$1 rupees")
       // Plain `1.5B`, `2.3M`, `500K`, `500k`, `1.2T` (uppercase M/B/T so `1.5m` meters stays intact)
-      .replace(/(?<![\w$£€])(\d+(?:,\d{3})*(?:\.\d+)?)([KkMBT])(?![A-Za-z0-9])/g, (_m, num: string, s: string) => {
+      .replace(/(?<![\w$£€₹])(\d+(?:,\d{3})*(?:\.\d+)?)([KkMBT])(?![A-Za-z0-9])/g, (_m, num: string, s: string) => {
         const scale = SCALE_LETTER[s];
         return scale ? `${num} ${scale}` : _m;
       })
+  );
+}
+
+/**
+ * Spell out uppercase country & currency abbreviations so TTS engines never misread
+ * `US` ("US dollar", "US markets") as the English pronoun "us", or `UK`/`EU`/`UAE`/`USD` as words.
+ * Case-sensitive and guarded against ALL-CAPS phrases like `ABOUT US` or `CONTACT US`.
+ */
+function normalizeSpokenCountryAndCurrency(text: string): string {
+  return (
+    text
+      // `US$` / `U.S.$` before a number -> `U S dollars`
+      .replace(/(?<![A-Za-z])(?:U\.S\.|US)\$(\d+(?:,\d{3})*(?:\.\d+)?)/g, "$1 U S dollars")
+      // Currency codes right after a number: `47,920 USD` -> `47,920 U S dollars`
+      .replace(/(\d+(?:,\d{3})*(?:\.\d+)?)\s*USD\b/g, "$1 U S dollars")
+      .replace(/(\d+(?:,\d{3})*(?:\.\d+)?)\s*INR\b/g, "$1 Indian rupees")
+      .replace(/(\d+(?:,\d{3})*(?:\.\d+)?)\s*GBP\b/g, "$1 British pounds")
+      .replace(/(\d+(?:,\d{3})*(?:\.\d+)?)\s*EUR\b/g, "$1 euros")
+      .replace(/(\d+(?:,\d{3})*(?:\.\d+)?)\s*JPY\b/g, "$1 Japanese yen")
+      .replace(/(\d+(?:,\d{3})*(?:\.\d+)?)\s*CAD\b/g, "$1 Canadian dollars")
+      .replace(/(\d+(?:,\d{3})*(?:\.\d+)?)\s*AUD\b/g, "$1 Australian dollars")
+      // Standalone currency codes
+      .replace(/\bUSD\b/g, "U S dollar")
+      .replace(/\bINR\b/g, "Indian rupee")
+      .replace(/\bGBP\b/g, "British pound")
+      .replace(/\bEUR\b/g, "euro")
+      .replace(/\bJPY\b/g, "Japanese yen")
+      // Dotted country abbreviations (unambiguous in any case position)
+      .replace(/\bU\.S\.A\.(?=\s|$|[,!?;:)])/g, "U S A")
+      .replace(/\bU\.S\.(?=\s|$|[,!?;:)])/g, "U S")
+      .replace(/\bU\.K\.(?=\s|$|[,!?;:)])/g, "U K")
+      .replace(/\bU\.A\.E\.(?=\s|$|[,!?;:)])/g, "U A E")
+      .replace(/\bE\.U\.(?=\s|$|[,!?;:)])/g, "E U")
+      .replace(/\bU\.N\.(?=\s|$|[,!?;:)])/g, "U N")
+      // Uppercase country short names (never touching lowercase `us`, nor ALL-CAPS `ABOUT US` / `CONTACT US`)
+      .replace(/(?<![A-Z]{2}\s)\bUSA\b/g, "U S A")
+      .replace(/(?<![A-Z]{2}\s)\bUS\b/g, "U S")
+      .replace(/(?<![A-Z]{2}\s)\bUK\b/g, "U K")
+      .replace(/(?<![A-Z]{2}\s)\bUAE\b/g, "U A E")
+      .replace(/(?<![A-Z]{2}\s)\bEU\b/g, "E U")
+      .replace(/(?<![A-Z]{2}\s)\bUN\b/g, "U N")
   );
 }
 
@@ -461,7 +505,7 @@ export function sayableText(text: string): string {
   const withoutIds = humanizeIdsAndCodeForSpeech(
     cleanInlineCodeForSpeech(text.replace(TOPIC_LINE, "").replace(PRIVACY_TAG, " ")),
   );
-  const words = normalizeSpokenNumbers(withoutIds);
+  const words = normalizeSpokenCountryAndCurrency(normalizeSpokenNumbers(withoutIds));
   const cleaned = keepMeaningfulMarks(shortenPaths(addressesAsWords(fullWords(words))).replace(FLAG, "$1"))
     .replace(/\s*[—–]\s*|\s+-+\s+/g, ", ") // a dash between words is a pause
     .replace(/([A-Za-z0-9])[-_/\\]+(?=[A-Za-z0-9])/g, "$1 ") // kebab-case, snake_case, either/or

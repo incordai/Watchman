@@ -54,6 +54,7 @@ import {
   dispatchCodingMessageFromUma,
   getCodingBridgeHost,
 } from "./codingBridge";
+import { fetchAiKbJoke, queryAiKb } from "../../dna/model/dnaEngine";
 import { appLog } from "../../../shared/appLog";
 
 export interface PersonalToolNeeds {
@@ -80,7 +81,9 @@ export interface WatchmanLiveToolCall {
     | "web_search"
     | "check_calendar"
     | "check_inbox"
-    | "coding_status";
+    | "coding_status"
+    | "get_joke"
+    | "query_ai_kb";
   args: Record<string, unknown>;
 }
 
@@ -106,8 +109,12 @@ export const WATCHMAN_LIVE_TOOL_RULES = [
   '{"tool":"check_calendar","days":7}',
   '{"tool":"check_inbox","channel":"all"}',
   '{"tool":"coding_status"}',
+  '{"tool":"get_joke"}',
+  '{"tool":"query_ai_kb","query":"procrastination habit psychology","topic":"daily_psychology"}',
   "```",
+  "- LOCAL AI KNOWLEDGE BASE (Inmem · 11,785+ cards: JokeGPT, Daily Psychology, Medical Psychology, Life Coach, ESConv, Business/Finance/Marketing): When Watchman injects AI KB jokes, psychology facts, or coaching cards in your context, USE them naturally and directly (never ignore them or invent generic advice when grounded KB cards are provided).",
   "- NEVER say 'I cannot check live weather', 'I do not have real-time market/news access', or 'I have no tools' — use `<watchman_live_personal_data>` or emit a ```watchman_tool``` block instead.",
+  "- RESPONSE QUALITY: When Watchman provides live data (weather, market quotes/RSI/MACD, TrendKia news summaries/What-Why/FAQ, or SEC/PDF/research docs), ALWAYS write a crisp, readable 2–4 sentence executive summary synthesizing ALL of those signals together in plain language. Never dump raw JSON, SEC accession IDs, or long noisy lists — the UI cards already show the visual chart, news thumbnails, and document links.",
 ].join("\n");
 
 export interface WatchmanActionCall {
@@ -1117,6 +1124,8 @@ const ALLOWED_LIVE_TOOLS = new Set<WatchmanLiveToolCall["tool"]>([
   "check_calendar",
   "check_inbox",
   "coding_status",
+  "get_joke",
+  "query_ai_kb",
 ]);
 
 /** True while a streamed reply may still be opening a ```watchman_tool``` request block. */
@@ -1226,8 +1235,15 @@ export async function runWatchmanLiveToolCalls(
           const lines = rows.slice(0, 6).map((row) => {
             const src = row.source ? `[${row.source}] ` : "";
             const url = row.url ? ` (${row.url})` : "";
+            const m = (row.metrics ?? {}) as Record<string, unknown>;
+            const whatMeans = typeof m.what_it_means_for_you === "string" && m.what_it_means_for_you.trim()
+              ? ` | Impact: ${sanitizeResearchText(m.what_it_means_for_you).slice(0, 180)}`
+              : "";
+            const whyHap = typeof m.why_it_happened === "string" && m.why_it_happened.trim()
+              ? ` | Why: ${sanitizeResearchText(m.why_it_happened).slice(0, 180)}`
+              : "";
             const sum = row.summary ? ` — ${sanitizeResearchText(row.summary).slice(0, 260)}` : "";
-            return `- ${src}${sanitizeResearchText(row.title || query)}${sum}${url}`;
+            return `- ${src}${sanitizeResearchText(row.title || query)}${sum}${whyHap}${whatMeans}${url}`;
           });
           blocks.push(
             `${call.tool === "market_quote" ? "Live Market Data (Inveda / Yahoo Finance)" : "Live News (Inveda)"} for "${query}":\n${lines.join("\n")}`,
@@ -1283,6 +1299,30 @@ export async function runWatchmanLiveToolCalls(
       } else if (call.tool === "coding_status") {
         const snap = await buildLiveCodingSnapshot(opts.signal);
         blocks.push(snap?.text || "Active Coding Stations: none currently open.");
+      } else if (call.tool === "get_joke") {
+        const seed = typeof call.args.seed === "string" ? call.args.seed : String(Date.now());
+        const res = await fetchAiKbJoke(seed, opts.signal);
+        if (res.ok && res.data?.example_reply?.trim()) {
+          blocks.push(`JokeGPT Local Knowledge Base:\n- "${res.data.example_reply.trim()}"`);
+        } else {
+          blocks.push("JokeGPT Local Knowledge Base: no joke returned.");
+        }
+      } else if (call.tool === "query_ai_kb") {
+        const query = String(call.args.query ?? call.args.message ?? "").trim();
+        if (!query) throw new Error("query_ai_kb requires query");
+        const topic = typeof call.args.topic === "string" && call.args.topic.trim() ? call.args.topic.trim() : undefined;
+        const res = await queryAiKb(query, {
+          topic,
+          top_k: 4,
+          use_haru: true,
+          live_chat: true,
+          signal: opts.signal,
+        });
+        if (res.ok && res.data.prompt_block.trim()) {
+          blocks.push(res.data.prompt_block.trim());
+        } else {
+          blocks.push(`Local AI Knowledge Base: no matching cards for "${query}".`);
+        }
       }
       executed.push(label);
     } catch (reason) {

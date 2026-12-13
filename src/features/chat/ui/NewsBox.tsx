@@ -29,6 +29,56 @@ function sourceMonogram(source: string): string {
   return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
 }
 
+export function siteFaviconUrls(url?: string): string[] {
+  if (!url) return [];
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return [];
+    const origin = parsed.origin;
+    return [`${origin}/favicon.ico`, `${origin}/icon.svg`];
+  } catch {
+    return [];
+  }
+}
+
+export function SiteFavicon({
+  url,
+  source,
+  size = "xs",
+  fallback,
+}: {
+  url?: string;
+  source: string;
+  size?: "xs" | "md";
+  fallback?: React.ReactNode;
+}) {
+  const candidates = useMemo(() => siteFaviconUrls(url), [url]);
+  const [attempt, setAttempt] = useState(0);
+  const src = candidates[attempt];
+
+  if (!src) {
+    if (fallback !== undefined) return <>{fallback}</>;
+    return size === "md" ? (
+      <div className="wm-source-badge" title={source}>
+        {sourceMonogram(source)}
+      </div>
+    ) : null;
+  }
+
+  return (
+    <img
+      src={src}
+      alt=""
+      aria-hidden="true"
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      data-site-favicon={source}
+      className={size === "md" ? "wm-source-favicon-lg" : "wm-source-favicon"}
+      onError={() => setAttempt((prev) => prev + 1)}
+    />
+  );
+}
+
 export function NewsBox({
   items,
   title = "News & Signals",
@@ -37,7 +87,16 @@ export function NewsBox({
   embeddedFirst = false,
 }: NewsBoxProps) {
   const categories = useMemo(() => {
+    const order = ["Crypto", "Markets", "AI & Dev", "World", "X Trends"];
     const uniq = Array.from(new Set(items.map((i) => i.category).filter(Boolean)));
+    uniq.sort((a, b) => {
+      const ia = order.indexOf(a);
+      const ib = order.indexOf(b);
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
+      return a.localeCompare(b);
+    });
     return uniq.length > 1 ? ["All", ...uniq] : [];
   }, [items]);
 
@@ -115,11 +174,17 @@ export function NewsBox({
                 />
               ) : (
                 <div className="wm-source-badge" title={item.source}>
-                  {sourceMonogram(item.source)}
+                  <SiteFavicon
+                    url={item.url}
+                    source={item.source}
+                    size="md"
+                    fallback={sourceMonogram(item.source)}
+                  />
                 </div>
               )}
               <div className="min-w-0 flex-1">
                 <div className="mb-0.5 flex flex-wrap items-center gap-1.5 text-[10.5px] text-content/55">
+                  <SiteFavicon url={item.url} source={item.source} size="xs" />
                   <span className="font-medium text-content/75">{item.source}</span>
                   <span>·</span>
                   <span>{item.timeLabel}</span>

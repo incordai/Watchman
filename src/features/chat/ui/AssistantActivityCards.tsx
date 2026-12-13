@@ -37,7 +37,9 @@ import {
   type LiveSystemContext,
 } from "../model/inagentClient";
 import {
+  buildExecutiveSummary,
   classifyCardChannel,
+  extractDocsFromCard,
   extractNewsFromCard,
   extractRadarChartsFromCard,
   extractTodayChannelCounts,
@@ -45,6 +47,7 @@ import {
   type TodayChannelKey,
   type WeatherCardData,
 } from "../model/chatCardsData";
+import { DocsBox } from "./DocsBox";
 import { NewsBox } from "./NewsBox";
 import { RadarChartBox } from "./RadarChartBox";
 import { TodayChannelStrip } from "./TodayChannelStrip";
@@ -124,7 +127,95 @@ export interface StructuredCardView {
   mediaBadges: Array<{ kind: "image" | "video" | "audio" | "file"; label: string }>;
 }
 
-const IMAGE_URL_RE = /https?:\/\/[^\s<>"')]+?\.(?:png|jpe?g|webp|gif|avif|svg)(?:\?[^\s<>"')]*)?/gi;
+const IMAGE_URL_RE =
+  /https?:\/\/(?:pbs\.twimg\.com\/(?:media|ext_tw_video_thumb|tweet_video_thumb|card_img)\/[^\s<>"')]+|[^\s<>"')]+?\.(?:png|jpe?g|webp|gif|avif)(?:\?[^\s<>"')]*)?)/gi;
+
+/** Strip noisy scraped X/social UI chrome ("New post notifications for...", t.co shortlinks, raw counters) so only clean readable content shows. */
+export function cleanReadableSocialBody(raw: string, connector: string): string {
+  const brand = normalizeConnectorBrand(connector);
+  let text = raw
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+    .replace(/\r\n/g, "\n");
+  const lowConn = connector.toLowerCase();
+  if (brand === "x" || brand === "linkedin" || lowConn.includes("reddit")) {
+    const lines = text
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => {
+        if (!l) return false;
+        if (/^new\s+post\s+notifications?\s+for\b/i.test(l)) return false;
+        if (/^(?:show\s+more|show\s+less|translate\s+post|view\s+more\s+replies|reposted|liked\s+your|quoted|bookmarked|views?|follow\s+back)$/i.test(l)) return false;
+        if (/^replying\s+to\s+@[\w_]+(?:\s+and\s+@[\w_]+)*$/i.test(l)) return false;
+        if (/^(?:\d+(?:\.\d+)?[KMB]?\s*(?:likes?|reposts?|retweets?|replies|views?|bookmarks?)|\d+(?:\.\d+)?[KMB]?)$/i.test(l)) return false;
+        return true;
+      })
+      .map((l) =>
+        l
+          .replace(/https?:\/\/t\.co\/[A-Za-z0-9]+/gi, "")
+          .replace(IMAGE_URL_RE, "")
+          .replace(/\s{2,}/g, " ")
+          .trim(),
+      )
+      .filter(Boolean);
+    text = lines.join("\n");
+  }
+  return text.replace(/\n{3,}/g, "\n\n").trim();
+}
+
+const SPAM_PROMO_RE =
+  /\b(?:giveaway|airdrop|claim\s+now|dm\s+(?:for|me\s+for)\s+promo|follow\s*\+?\s*(?:rt|retweet)|retweet\s+to\s+win|100x\s+gem|join\s+(?:my|our)\s+telegram|free\s+signals?|limited\s+time\s+offer|discount\s+code|use\s+code\b|sponsored\s+post|click\s+the\s+link\s+in\s+bio|new\s+post\s+notifications?\s+for)\b/i;
+
+function countMeaningfulWords(text: string): number {
+  const stripped = text
+    .replace(/https?:\/\/\S+/gi, " ")
+    .replace(/[@#][\w_]+/g, " ")
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .trim();
+  if (!stripped) return 0;
+  return stripped.split(/\s+/).filter((w) => w.length >= 2).length;
+}
+
+/**
+ * Filter out noisy, spammy, textless image-only, or unreadable scraped items so the Chat UI
+ * only displays important, high-signal, readable content.
+ */
+export function isCardReadableForUi(card: ActivityCard): boolean {
+  if (card.kind === "draft" || card.kind === "receipt" || card.kind === "calendar") return true;
+  if (parseBriefingSlot(card.connector, card.title)) return true;
+  const meta = (card.meta ?? {}) as Record<string, unknown>;
+  if (
+    (Array.isArray(meta.charts) && meta.charts.length > 0) ||
+    (Array.isArray(meta.news) && meta.news.length > 0) ||
+    (Array.isArray(meta.docs) && meta.docs.length > 0)
+  ) {
+    return true;
+  }
+  const brand = normalizeConnectorBrand(card.connector);
+  const lowConn = card.connector.toLowerCase();
+  const isSocialFeed = brand === "x" || brand === "linkedin" || lowConn.includes("reddit");
+  const combinedRaw = `${card.title || ""}\n${card.body || ""}`;
+  if (SPAM_PROMO_RE.test(combinedRaw)) {
+    return false;
+  }
+  const bodyClean = cleanReadableSocialBody(card.body || "", card.connector);
+  const summaryClean = (card.summary || "").trim();
+  const meaningfulWords = countMeaningfulWords(bodyClean || summaryClean);
+
+  // Never show raw unparsed JSON blobs or empty stubs.
+  if (bodyClean.startsWith("{") && bodyClean.endsWith("}") && bodyClean.includes('":')) {
+    return false;
+  }
+  // For social/X watch posts: drop textless image-only posts, hashtag/mention-only fluff, and low-value fragments.
+  if (isSocialFeed) {
+    if (bodyClean.length < 24 || meaningfulWords < 4) {
+      return false;
+    }
+  }
+  if (!bodyClean && !summaryClean && card.title.trim().length < 12) {
+    return false;
+  }
+  return true;
+}
 const MEDIA_TAG_PATTERNS: Array<{ re: RegExp; kind: "image" | "video" | "audio" | "file"; label: string }> = [
   { re: /\[(?:image|photo|picture|img)\]/i, kind: "image", label: "Image attachment" },
   { re: /\[(?:video|gif|reel)\]/i, kind: "video", label: "Video attachment" },
@@ -233,13 +324,22 @@ export function parseStructuredCard(card: ActivityCard): StructuredCardView {
     }
   }
 
-  // Extract image URLs & media placeholders from body/url
+  // Extract image URLs & media placeholders from raw body/url/meta BEFORE stripping image links from display prose
+  const metaRec = (card.meta ?? {}) as Record<string, unknown>;
+  const metaMediaUrls = Array.isArray(metaRec.media_urls)
+    ? metaRec.media_urls.filter((u): u is string => typeof u === "string")
+    : [];
+  const metaSingleImg = typeof metaRec.image_url === "string" ? [metaRec.image_url] : [];
   const searchSpace = `${cleanBody}\n${card.url ?? ""}`;
-  const imageUrlSet = new Set<string>();
+  const imageUrlSet = new Set<string>([...metaSingleImg, ...metaMediaUrls]);
   for (const match of searchSpace.matchAll(IMAGE_URL_RE)) {
     if (match[0]) imageUrlSet.add(match[0]);
   }
-  const imageUrls = Array.from(imageUrlSet).slice(0, 3);
+  const imageUrls = Array.from(imageUrlSet)
+    .filter((u) => /^https?:\/\//i.test(u) && !/\.svg(?:\?|$)/i.test(u))
+    .slice(0, 4);
+
+  cleanBody = cleanReadableSocialBody(cleanBody, card.connector);
 
   const mediaBadges: Array<{ kind: "image" | "video" | "audio" | "file"; label: string }> = [];
   for (const pat of MEDIA_TAG_PATTERNS) {
@@ -904,9 +1004,14 @@ function WatchTrendCalendarCardRow({
     () => extractNewsFromCard(card, chartSymbolSet),
     [card, chartSymbolSet],
   );
+  const docItems = useMemo(() => extractDocsFromCard(card), [card]);
+  const executiveSummary = useMemo(
+    () => view.summaryLine || (radarCharts.length > 0 || newsItems.length > 0 || docItems.length > 0 ? buildExecutiveSummary(radarCharts, newsItems, docItems) : null),
+    [view.summaryLine, radarCharts, newsItems, docItems],
+  );
   const showWeather = Boolean(briefingSlot && weather);
   const isRadarCard = card.connector === "research" || card.kind === "trend";
-  const hideRawDump = isRadarCard && (radarCharts.length > 0 || newsItems.length > 0);
+  const hideRawDump = isRadarCard && (radarCharts.length > 0 || newsItems.length > 0 || docItems.length > 0);
   const isLongBody = view.cleanBody.length > 220;
   const shownBody =
     hideRawDump
@@ -991,9 +1096,9 @@ function WatchTrendCalendarCardRow({
           </div>
         ) : null}
 
-        {/* Concise AI summary (only if distinct from body) */}
-        {view.summaryLine ? (
-          <p className="text-[11.5px] font-medium leading-snug text-content/80">{view.summaryLine}</p>
+        {/* Concise AI summary synthesizing charts, news, and docs */}
+        {executiveSummary ? (
+          <p className="break-words text-[12px] leading-relaxed text-content/85">{executiveSummary}</p>
         ) : null}
 
         {/* High-end graphical Market Radar Charts + AI Up/Down Outlook (embedded in same single card box) */}
@@ -1015,6 +1120,7 @@ function WatchTrendCalendarCardRow({
             }
           />
         ) : null}
+        {docItems.length > 0 ? <DocsBox items={docItems} embedded /> : null}
 
         {/* Clean message body (stripped of raw From:/Subject: headers; hidden when visual charts/news replace raw dump) */}
         {shownBody ? (
@@ -1196,7 +1302,7 @@ export function useAssistantActivityTimeline({
   // restart or duplicate trigger never renders two morning/afternoon/evening/night cards.
   const visibleCards = useMemo(() => {
     const sorted = cards
-      .filter((c) => !dismissedIds.includes(c.id))
+      .filter((c) => !dismissedIds.includes(c.id) && isCardReadableForUi(c))
       .sort((a, b) => activityCardTimestampMs(a) - activityCardTimestampMs(b));
     const latestBriefingBySlot = new Map<string, string>();
     for (const c of sorted) {

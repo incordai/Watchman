@@ -1,0 +1,2729 @@
+<!doctype html>
+<!-- Copyright (c) 2026-2027 Incord Ai. -->
+<!-- https://incord.ai -->
+<!-- SPDX-License-Identifier: Apache-2.0 WITH LicenseRef-Commons-Clause-1.0 -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Watchman Chat · Research Radar, Charts, Weather & News Preview</title>
+  <style>
+    /* ==========================================================================
+       Watchman Design System Tokens (mirrored from src/styles/index.css &
+       src/features/browser/ui/incordSearchResults.css)
+       ========================================================================== */
+    :root {
+      --theme-hue: 250;
+      --theme-saturation: 8%;
+      --theme-dark-lightness: 8%;
+      --background-lightness: var(--theme-dark-lightness);
+      --content-lightness: 92%;
+      --sidebar-opacity: 0.85;
+      --window-glass: rgb(64 64 64);
+      --window-shell-alpha: 40%;
+      --theme-base: hsl(var(--theme-hue) var(--theme-saturation) var(--background-lightness));
+      --color-background-base: var(--theme-base);
+      --color-content: hsl(var(--theme-hue) var(--theme-saturation) var(--content-lightness));
+      --color-accent: #d97757;
+      --color-logo: color-mix(in srgb, var(--color-accent) 85%, white);
+      --color-stroke: color-mix(in srgb, var(--color-content) 8%, transparent);
+      --color-selection-subtle: color-mix(in srgb, var(--color-content) 8%, transparent);
+      --color-selection: color-mix(in srgb, var(--color-content) 10%, transparent);
+      --glass-composite: color-mix(
+        in srgb,
+        var(--theme-base) calc(var(--sidebar-opacity) * 100%),
+        color-mix(in srgb, var(--theme-base) var(--window-shell-alpha), var(--window-glass))
+      );
+
+      /* Validated color-blind & contrast-safe chart + signal palette */
+      --chart-blue: #3987e5;
+      --chart-orange: #e06538;
+      --chart-sage: oklch(74% 0.085 152);
+      --chart-amber: #eab308;
+      --chart-muted: color-mix(in srgb, var(--color-content) 56%, transparent);
+      --chart-grid: color-mix(in srgb, var(--color-content) 8%, transparent);
+      --chart-ref: color-mix(in srgb, var(--color-content) 22%, transparent);
+
+      --ui-edge-btn-sheen: linear-gradient(
+        180deg,
+        rgb(255 255 255 / 0.12) 0%,
+        rgb(255 255 255 / 0.04) 55%,
+        rgb(255 255 255 / 0.08) 100%
+      );
+      --ui-edge-card-shadow:
+        inset 0 1px 0 0 rgb(255 255 255 / 0.09),
+        inset 0 -1px 0 0 rgb(0 0 0 / 0.26),
+        0 14px 32px -20px rgb(0 0 0 / 0.82),
+        0 1px 2px rgb(0 0 0 / 0.2);
+
+      --font-sans: "Inter Variable", "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-mono: "Geist Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    }
+
+    html.theme-light {
+      --background-lightness: 97%;
+      --content-lightness: 18%;
+      --window-glass: rgb(249 249 249);
+      --chart-blue: #256ec9;
+      --chart-orange: #d95224;
+      --chart-sage: oklch(52% 0.095 152);
+      --chart-amber: #b45309;
+      --ui-edge-btn-sheen: linear-gradient(
+        180deg,
+        rgb(255 255 255 / 0.72) 0%,
+        rgb(255 255 255 / 0.36) 60%,
+        rgb(255 255 255 / 0.52) 100%
+      );
+      --ui-edge-card-shadow:
+        inset 0 1px 0 0 rgb(255 255 255 / 0.85),
+        inset 0 -1px 0 0 rgb(0 0 0 / 0.06),
+        0 10px 24px -16px rgb(0 0 0 / 0.16),
+        0 1px 2px rgb(0 0 0 / 0.05);
+    }
+
+    * { box-sizing: border-box; }
+    /* Watchman subtle thin scrollbars */
+    ::-webkit-scrollbar { width: 7px; height: 7px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb {
+      background: color-mix(in srgb, var(--color-content) 18%, transparent);
+      border-radius: 999px;
+      border: 2px solid transparent;
+      background-clip: content-box;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: color-mix(in srgb, var(--color-content) 30%, transparent);
+      border: 2px solid transparent;
+      background-clip: content-box;
+    }
+    * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--color-content) 20%, transparent) transparent; }
+    html, body {
+      margin: 0;
+      min-height: 100%;
+      font-family: var(--font-sans);
+      color: var(--color-content);
+      background:
+        radial-gradient(1200px 700px at 15% -10%, rgb(217 119 87 / 0.13), transparent 55%),
+        radial-gradient(900px 600px at 90% 10%, rgb(57 135 229 / 0.11), transparent 50%),
+        #121216;
+      transition: background 240ms ease, color 180ms ease;
+    }
+    html.theme-light body {
+      background:
+        radial-gradient(1100px 650px at 15% -5%, rgb(217 119 87 / 0.12), transparent 55%),
+        radial-gradient(900px 600px at 90% 10%, rgb(37 110 201 / 0.1), transparent 50%),
+        #efeff3;
+    }
+
+    /* Watchman Apple Liquid Glass */
+    .liquid-glass {
+      position: relative;
+      isolation: isolate;
+      -webkit-backdrop-filter: blur(40px) saturate(180%);
+      backdrop-filter: blur(40px) saturate(180%);
+      background:
+        linear-gradient(
+          135deg,
+          rgb(255 255 255 / 0.11) 0%,
+          rgb(255 255 255 / 0.065) 32%,
+          rgb(255 255 255 / 0.03) 70%,
+          rgb(255 255 255 / 0.05) 100%
+        ),
+        color-mix(in srgb, var(--color-background-base) 42%, transparent);
+      border: 1px solid rgb(255 255 255 / 0.16);
+      box-shadow: var(--ui-edge-card-shadow);
+    }
+    html.theme-light .liquid-glass {
+      background:
+        linear-gradient(
+          135deg,
+          rgb(255 255 255 / 0.62) 0%,
+          rgb(255 255 255 / 0.42) 32%,
+          rgb(255 255 255 / 0.3) 70%,
+          rgb(255 255 255 / 0.46) 100%
+        ),
+        color-mix(in srgb, var(--color-background-base) 45%, transparent);
+      border-color: rgb(0 0 0 / 0.1);
+    }
+    .liquid-glass::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      border-radius: inherit;
+      pointer-events: none;
+      background-image: linear-gradient(
+        115deg,
+        transparent 35%,
+        rgb(255 255 255 / 0.08) 47%,
+        rgb(255 255 255 / 0.02) 55%,
+        transparent 65%
+      );
+      background-size: 250% 100%;
+      animation: glass-sheen 9s ease-in-out infinite;
+    }
+    html.theme-light .liquid-glass::before {
+      background-image: linear-gradient(
+        115deg,
+        transparent 35%,
+        rgb(255 255 255 / 0.5) 47%,
+        rgb(255 255 255 / 0.14) 55%,
+        transparent 65%
+      );
+    }
+    @keyframes glass-sheen {
+      0%, 100% { background-position: 100% 0; }
+      50% { background-position: 0% 0; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .liquid-glass::before { animation: none; }
+    }
+
+    /* Watchman Glass Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 28px;
+      padding: 0 11px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      user-select: none;
+      color: var(--color-content);
+      border: 1px solid color-mix(in srgb, var(--color-content) 15%, transparent);
+      background: var(--ui-edge-btn-sheen);
+      box-shadow:
+        inset 0 1px 0 rgb(255 255 255 / 0.22),
+        inset 0 -1px 0 rgb(255 255 255 / 0.05),
+        0 1px 3px rgb(0 0 0 / 0.12);
+      transition:
+        background-color 140ms var(--ease-out),
+        border-color 140ms var(--ease-out),
+        transform 100ms var(--ease-out);
+    }
+    html.theme-light .btn {
+      box-shadow:
+        inset 0 1px 0 rgb(255 255 255 / 0.9),
+        inset 0 -1px 0 rgb(0 0 0 / 0.08),
+        0 1px 3px rgb(0 0 0 / 0.07);
+    }
+    .btn:hover {
+      border-color: color-mix(in srgb, var(--color-accent) 42%, transparent);
+      background: color-mix(in srgb, var(--color-accent) 12%, transparent);
+    }
+    .btn:active { transform: scale(0.97); }
+    .btn-xs { height: 24px; padding: 0 9px; font-size: 11px; border-radius: 7px; }
+    .btn-active {
+      border-color: color-mix(in srgb, var(--color-accent) 55%, transparent);
+      background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+      color: var(--color-content);
+      font-weight: 600;
+    }
+
+    /* ==========================================================================
+       Preview Control Ribbon (outside simulated app frame)
+       ========================================================================== */
+    .preview-bar {
+      max-width: 1240px;
+      margin: 12px auto 10px;
+      padding: 8px 14px;
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .preview-brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+    .preview-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      background: var(--chart-sage);
+      box-shadow: 0 0 10px var(--chart-sage);
+    }
+    .preview-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .control-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px;
+      border-radius: 9px;
+      border: 1px solid var(--color-stroke);
+      background: color-mix(in srgb, var(--color-content) 4%, transparent);
+    }
+
+    /* ==========================================================================
+       Watchman Simulated Chat Window Shell
+       ========================================================================== */
+    .app-shell {
+      max-width: 1240px;
+      height: calc(100vh - 80px);
+      min-height: 700px;
+      margin: 0 auto 16px;
+      border-radius: 14px;
+      border: 1px solid color-mix(in srgb, var(--color-content) 14%, transparent);
+      background: var(--glass-composite);
+      box-shadow: 0 28px 80px -24px rgb(0 0 0 / 0.65);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      transition: max-width 220ms var(--ease-out);
+    }
+    .app-shell.mobile-mode { max-width: 430px; }
+
+    .titlebar {
+      height: 40px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--color-stroke);
+      padding: 0 12px;
+      font-size: 12.5px;
+      background: color-mix(in srgb, var(--color-background-base) 55%, transparent);
+    }
+    .titlebar-tabs {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .win-tab {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 11px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 500;
+      background: color-mix(in srgb, var(--color-content) 8%, transparent);
+      border: 1px solid var(--color-stroke);
+    }
+    .win-controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 11px;
+      color: var(--chart-muted);
+    }
+    .mobile-mode .win-controls .hide-mobile { display: none; }
+
+    .app-body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+    }
+
+    /* Left ChatSidebar */
+    .chat-sidebar {
+      width: 244px;
+      flex-shrink: 0;
+      border-right: 1px solid var(--color-stroke);
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      background: color-mix(in srgb, var(--color-background-base) 30%, transparent);
+    }
+    .mobile-mode .chat-sidebar { display: none; }
+    @media (max-width: 820px) { .chat-sidebar { display: none; } }
+
+    .side-btn {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      height: 32px;
+      padding: 0 9px;
+      border-radius: 7px;
+      border: 1px solid color-mix(in srgb, var(--color-content) 10%, transparent);
+      background: transparent;
+      color: var(--color-content);
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+    .side-section-label {
+      margin: 6px 6px 2px;
+      font-size: 10.5px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--chart-muted);
+    }
+    .side-chat-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 7px 9px;
+      border-radius: 7px;
+      font-size: 12.5px;
+      color: color-mix(in srgb, var(--color-content) 76%, transparent);
+    }
+    .side-chat-item.active {
+      background: color-mix(in srgb, var(--color-content) 9%, transparent);
+      color: var(--color-content);
+      font-weight: 500;
+    }
+    .side-time { font-size: 10.5px; color: var(--chart-muted); font-variant-numeric: tabular-nums; }
+
+    /* Center Transcript Area */
+    .chat-main {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .transcript-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 18px 22px 24px;
+    }
+    .mobile-mode .transcript-scroll { padding: 12px 10px 18px; }
+    .transcript-inner {
+      max-width: 840px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    /* User message bubble */
+    .user-msg-row {
+      display: flex;
+      justify-content: flex-end;
+    }
+    .user-bubble {
+      max-width: min(560px, 85%);
+      padding: 9px 13px;
+      border-radius: 12px 12px 4px 12px;
+      border: 1px solid color-mix(in srgb, var(--color-content) 12%, transparent);
+      background: color-mix(in srgb, var(--color-content) 7%, transparent);
+      font-size: 13.5px;
+      line-height: 1.48;
+    }
+
+    /* Old raw text dump comparison */
+    .legacy-dump-card {
+      border-left: 2px solid color-mix(in srgb, var(--color-content) 18%, transparent);
+      padding: 6px 0 6px 14px;
+      font-size: 12.5px;
+      line-height: 1.7;
+      color: color-mix(in srgb, var(--color-content) 78%, transparent);
+    }
+    .legacy-badge {
+      display: inline-block;
+      margin-bottom: 6px;
+      padding: 2px 7px;
+      border-radius: 5px;
+      font-size: 10px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      background: rgb(224 101 56 / 0.16);
+      color: var(--chart-orange);
+    }
+
+    /* ==========================================================================
+       NEW COMPONENT 0: "So Far Today" Strip (Email, WhatsApp, X, Calendar icons)
+       ========================================================================== */
+    .today-strip {
+      border-radius: 13px;
+      padding: 9px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .today-strip-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: color-mix(in srgb, var(--color-content) 86%, transparent);
+    }
+    .today-channels {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .chan-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 9px;
+      border: 1px solid color-mix(in srgb, var(--color-content) 12%, transparent);
+      background: color-mix(in srgb, var(--color-content) 4%, transparent);
+      color: var(--color-content);
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 140ms var(--ease-out);
+    }
+    .chan-pill:hover {
+      background: color-mix(in srgb, var(--color-content) 9%, transparent);
+      border-color: color-mix(in srgb, var(--color-accent) 42%, transparent);
+    }
+    .chan-pill[aria-pressed="true"] {
+      border-color: color-mix(in srgb, var(--color-accent) 55%, transparent);
+      background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+      box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16);
+    }
+    .chan-pill.empty {
+      opacity: 0.56;
+    }
+    .chan-count {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 18px;
+      height: 18px;
+      padding: 0 5px;
+      border-radius: 999px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      background: color-mix(in srgb, var(--color-content) 12%, transparent);
+    }
+    .chan-count.has-new {
+      background: color-mix(in srgb, var(--color-accent) 22%, transparent);
+      color: var(--color-accent);
+    }
+    .chan-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--color-accent);
+      box-shadow: 0 0 8px var(--color-accent);
+    }
+
+    /* ==========================================================================
+       NEW COMPONENT 4: WhatsApp / X / Email Inbox + Draft Approval Boxes
+       ========================================================================== */
+    .inbox-section {
+      border-radius: 14px;
+      padding: 13px 15px 14px;
+    }
+    .mobile-mode .inbox-section { padding: 11px; }
+    .inbox-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .inbox-cards-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+      gap: 10px;
+    }
+    .mobile-mode .inbox-cards-grid { grid-template-columns: 1fr; }
+    .msg-draft-card {
+      border-radius: 11px;
+      border: 1px solid color-mix(in srgb, var(--color-content) 10%, transparent);
+      background: color-mix(in srgb, var(--color-background-base) 26%, transparent);
+      padding: 10px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: border-color 140ms var(--ease-out);
+    }
+    .msg-draft-card:hover {
+      border-color: color-mix(in srgb, var(--color-accent) 32%, transparent);
+    }
+    .msg-card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 11px;
+    }
+    .msg-card-who {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+    .msg-sender {
+      font-weight: 600;
+      font-size: 12.5px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .msg-handle {
+      font-size: 10.5px;
+      color: var(--chart-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .status-pill {
+      padding: 1.5px 6px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 650;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .status-pending { background: color-mix(in srgb, var(--color-accent) 18%, transparent); color: var(--color-accent); }
+    .status-undo { background: color-mix(in srgb, var(--chart-sage) 18%, transparent); color: var(--chart-sage); }
+    .status-sent { background: color-mix(in srgb, var(--chart-blue) 18%, transparent); color: var(--chart-blue); }
+    .status-rejected { background: color-mix(in srgb, var(--color-content) 12%, transparent); color: var(--chart-muted); }
+
+    .incoming-quote {
+      border-left: 2px solid color-mix(in srgb, var(--color-content) 18%, transparent);
+      padding: 3px 0 3px 8px;
+      font-size: 11.5px;
+      line-height: 1.42;
+      color: var(--chart-muted);
+    }
+    .draft-box {
+      border-radius: 9px;
+      border: 1px solid color-mix(in srgb, var(--color-content) 10%, transparent);
+      background: color-mix(in srgb, var(--color-content) 4%, transparent);
+      padding: 8px 9px;
+    }
+    .draft-box-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 10px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--chart-muted);
+      margin-bottom: 4px;
+    }
+    .draft-body {
+      margin: 0;
+      font-size: 12px;
+      line-height: 1.48;
+      white-space: pre-wrap;
+      color: color-mix(in srgb, var(--color-content) 92%, transparent);
+    }
+    .draft-textarea {
+      width: 100%;
+      border-radius: 7px;
+      border: 1px solid color-mix(in srgb, var(--color-accent) 45%, transparent);
+      background: color-mix(in srgb, var(--color-background-base) 50%, transparent);
+      color: var(--color-content);
+      font-family: inherit;
+      font-size: 12px;
+      line-height: 1.45;
+      padding: 6px 8px;
+      resize: vertical;
+    }
+    .msg-actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-top: auto;
+    }
+    .btn-primary-glass {
+      border-color: color-mix(in srgb, var(--color-accent) 55%, transparent);
+      background: color-mix(in srgb, var(--color-accent) 22%, transparent);
+      font-weight: 600;
+    }
+    .rewrite-tray {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      padding: 7px;
+      border-radius: 8px;
+      border: 1px solid color-mix(in srgb, var(--color-accent) 28%, transparent);
+      background: color-mix(in srgb, var(--color-accent) 7%, transparent);
+    }
+
+    /* ==========================================================================
+       NEW COMPONENT 1: Chart Box (High-End Responsive Graph + RSI + MACD + AI Up/Down)
+       ========================================================================== */
+    .radar-box {
+      border-radius: 14px;
+      padding: 14px 16px 15px;
+      overflow: hidden;
+    }
+    .mobile-mode .radar-box { padding: 12px; }
+
+    /* Tab Strip when >= 3 Charts */
+    .asset-tabs-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding-bottom: 12px;
+      margin-bottom: 12px;
+      border-bottom: 1px solid var(--color-stroke);
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .asset-tab {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 11px;
+      border-radius: 9px;
+      border: 1px solid color-mix(in srgb, var(--color-content) 11%, transparent);
+      background: color-mix(in srgb, var(--color-content) 3.5%, transparent);
+      color: color-mix(in srgb, var(--color-content) 75%, transparent);
+      font-size: 12px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 140ms var(--ease-out);
+    }
+    .asset-tab:hover {
+      background: color-mix(in srgb, var(--color-content) 8%, transparent);
+      color: var(--color-content);
+    }
+    .asset-tab[aria-selected="true"] {
+      border-color: color-mix(in srgb, var(--color-accent) 48%, transparent);
+      background: color-mix(in srgb, var(--color-accent) 12%, transparent);
+      color: var(--color-content);
+      box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16);
+    }
+    .tab-sym { font-weight: 650; letter-spacing: -0.01em; }
+    .tab-delta { font-family: var(--font-mono); font-size: 11px; font-variant-numeric: tabular-nums; }
+    .dir-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 2px 6px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+    }
+    .dir-up { background: color-mix(in srgb, var(--chart-sage) 18%, transparent); color: var(--chart-sage); }
+    .dir-down { background: color-mix(in srgb, var(--chart-orange) 18%, transparent); color: var(--chart-orange); }
+    .dir-neutral { background: color-mix(in srgb, var(--color-content) 12%, transparent); color: var(--chart-muted); }
+
+    .two-asset-stack {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+    @media (max-width: 720px) { .two-asset-stack { grid-template-columns: 1fr; } }
+    .mobile-mode .two-asset-stack { grid-template-columns: 1fr; }
+
+    /* Chart Header */
+    .chart-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 10px;
+    }
+    .asset-title-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--chart-muted);
+    }
+    .asset-sym-pill {
+      padding: 1px 6px;
+      border-radius: 5px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      background: color-mix(in srgb, var(--color-content) 9%, transparent);
+      color: var(--color-content);
+    }
+    .asset-price-row {
+      display: flex;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 3px;
+    }
+    .asset-price {
+      font-size: 24px;
+      font-weight: 650;
+      letter-spacing: -0.025em;
+      font-variant-numeric: tabular-nums;
+    }
+    .asset-change {
+      font-size: 12.5px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+    .up-text { color: var(--chart-sage); }
+    .down-text { color: var(--chart-orange); }
+
+    /* Processed AI Direction / Imminent Momentum Indicator */
+    .ai-outlook-box {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      padding: 7px 11px;
+      border-radius: 10px;
+      border: 1px solid color-mix(in srgb, var(--color-content) 12%, transparent);
+      background: color-mix(in srgb, var(--color-content) 4%, transparent);
+    }
+    .ai-gauge-wrap {
+      position: relative;
+      width: 52px;
+      height: 32px;
+      flex-shrink: 0;
+    }
+    .ai-outlook-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 162px;
+    }
+    .ai-outlook-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .ai-meter-track {
+      height: 5px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--color-content) 10%, transparent);
+      display: flex;
+      overflow: hidden;
+      gap: 1.5px;
+    }
+    .ai-sig-dots {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 10px;
+      color: var(--chart-muted);
+    }
+    .sig-dot {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+    }
+    .sig-dot i {
+      width: 5px;
+      height: 5px;
+      border-radius: 999px;
+      display: inline-block;
+    }
+
+    /* Toolbar Row: Timeframe Pills + AI Projection Option + Live HUD */
+    .chart-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .chart-toolbar-left {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .tf-pills {
+      display: inline-flex;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 8px;
+      border: 1px solid var(--color-stroke);
+      background: color-mix(in srgb, var(--color-content) 3%, transparent);
+    }
+    .tf-btn {
+      border: 0;
+      background: transparent;
+      color: var(--chart-muted);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 120ms ease;
+    }
+    .tf-btn[aria-pressed="true"] {
+      background: color-mix(in srgb, var(--color-content) 13%, transparent);
+      color: var(--color-content);
+    }
+    .chart-hud {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--chart-muted);
+      font-variant-numeric: tabular-nums;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    /* Responsive Chart Containers (non-distorting HTML scale labels) */
+    .chart-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .scaled-chart {
+      position: relative;
+      padding-right: 68px;
+      border-radius: 10px;
+      border: 1px solid color-mix(in srgb, var(--color-content) 7%, transparent);
+      background: color-mix(in srgb, var(--color-background-base) 26%, transparent);
+      padding-top: 8px;
+      padding-bottom: 6px;
+      padding-left: 6px;
+    }
+    .chart-svg {
+      display: block;
+      width: 100%;
+      height: auto;
+      cursor: crosshair;
+      touch-action: none;
+      overflow: visible;
+    }
+    .scale-tick {
+      position: absolute;
+      right: 8px;
+      width: 58px;
+      text-align: right;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-variant-numeric: tabular-nums;
+      color: var(--chart-muted);
+      pointer-events: none;
+    }
+    .tick-top { top: 8px; }
+    .tick-mid { top: 50%; transform: translateY(-50%); }
+    .tick-bot { bottom: 7px; }
+
+    /* Floating hover badge inside price chart */
+    .hover-callout {
+      position: absolute;
+      top: 8px;
+      left: 10px;
+      padding: 4px 8px;
+      border-radius: 7px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-variant-numeric: tabular-nums;
+      pointer-events: none;
+      background: color-mix(in srgb, var(--color-background-base) 82%, transparent);
+      border: 1px solid color-mix(in srgb, var(--color-content) 16%, transparent);
+      backdrop-filter: blur(12px);
+      display: none;
+      gap: 8px;
+      align-items: center;
+    }
+    .hover-callout.active { display: inline-flex; }
+
+    .subcharts-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+      gap: 8px;
+    }
+    @media (max-width: 720px) { .subcharts-grid { grid-template-columns: 1fr; } }
+    .mobile-mode .subcharts-grid { grid-template-columns: 1fr; }
+
+    .subchart-card {
+      border-radius: 10px;
+      border: 1px solid color-mix(in srgb, var(--color-content) 7%, transparent);
+      background: color-mix(in srgb, var(--color-background-base) 22%, transparent);
+      padding: 8px 10px;
+    }
+    .subchart-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 4px;
+      font-size: 10.5px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--chart-muted);
+    }
+    .rsi-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    /* Graphical Range & Strength Footer Tracks */
+    .levels-grid {
+      margin-top: 10px;
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+    @media (max-width: 680px) { .levels-grid { grid-template-columns: 1fr; } }
+    .mobile-mode .levels-grid { grid-template-columns: 1fr; }
+    .level-track-card {
+      padding: 7px 9px;
+      border-radius: 8px;
+      border: 1px solid color-mix(in srgb, var(--color-content) 7%, transparent);
+      background: color-mix(in srgb, var(--color-content) 3%, transparent);
+    }
+    .level-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 10.5px;
+      color: var(--chart-muted);
+      margin-bottom: 5px;
+      font-variant-numeric: tabular-nums;
+    }
+    .range-track {
+      position: relative;
+      height: 5px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--color-content) 11%, transparent);
+    }
+    .range-fill {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--chart-blue), var(--chart-sage));
+    }
+    .range-pin {
+      position: absolute;
+      top: 50%;
+      width: 9px;
+      height: 9px;
+      border-radius: 999px;
+      transform: translate(-50%, -50%);
+      background: var(--color-content);
+      border: 2px solid var(--chart-blue);
+      box-shadow: 0 0 8px rgb(57 135 229 / 0.6);
+    }
+    .level-bounds {
+      display: flex;
+      justify-content: space-between;
+      margin-top: 4px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--chart-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* ==========================================================================
+       NEW COMPONENT 2 & 3: Weather + News Boxes (Side by Side on Desktop)
+       ========================================================================== */
+    .cards-duo {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+      gap: 12px;
+      align-items: start;
+    }
+    @media (max-width: 780px) { .cards-duo { grid-template-columns: 1fr; } }
+    .mobile-mode .cards-duo { grid-template-columns: 1fr; }
+
+    /* Weather Box */
+    .weather-box {
+      border-radius: 14px;
+      padding: 14px 15px;
+    }
+    .weather-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+    .loc-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      border: 1px solid color-mix(in srgb, var(--color-content) 12%, transparent);
+      background: color-mix(in srgb, var(--color-content) 5%, transparent);
+      font-size: 11px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .loc-pill:hover { border-color: color-mix(in srgb, var(--color-accent) 45%, transparent); }
+    .weather-hero {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 10px;
+    }
+    .temp-main {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .temp-deg {
+      font-size: 32px;
+      font-weight: 650;
+      letter-spacing: -0.03em;
+      font-variant-numeric: tabular-nums;
+      line-height: 1;
+    }
+    .temp-sub {
+      font-size: 11.5px;
+      color: var(--chart-muted);
+      margin-top: 3px;
+    }
+    .weather-curve-wrap {
+      border-radius: 10px;
+      border: 1px solid color-mix(in srgb, var(--color-content) 7%, transparent);
+      background: color-mix(in srgb, var(--color-background-base) 22%, transparent);
+      padding: 8px 10px 6px;
+      margin-bottom: 10px;
+    }
+    .weather-curve-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 10px;
+      color: var(--chart-muted);
+      margin-bottom: 3px;
+      font-variant-numeric: tabular-nums;
+    }
+    .weather-hours {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 4px;
+      margin-top: 4px;
+      text-align: center;
+      font-size: 10px;
+      color: var(--chart-muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .weather-gauges {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 7px;
+    }
+    .w-gauge {
+      padding: 6px 8px;
+      border-radius: 8px;
+      border: 1px solid color-mix(in srgb, var(--color-content) 7%, transparent);
+      background: color-mix(in srgb, var(--color-content) 3%, transparent);
+    }
+    .w-gauge-label { font-size: 10px; color: var(--chart-muted); }
+    .w-gauge-val { font-size: 12.5px; font-weight: 600; margin: 2px 0 4px; font-variant-numeric: tabular-nums; }
+    .mini-bar {
+      height: 4px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--color-content) 10%, transparent);
+      overflow: hidden;
+    }
+    .mini-bar > span { display: block; height: 100%; border-radius: inherit; }
+
+    /* News Box */
+    .news-box {
+      border-radius: 14px;
+      padding: 14px 15px;
+    }
+    .news-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .news-title {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: color-mix(in srgb, var(--color-content) 82%, transparent);
+    }
+    .news-filter-pills {
+      display: flex;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+    .news-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .news-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 8px 9px;
+      border-radius: 10px;
+      border: 1px solid color-mix(in srgb, var(--color-content) 8%, transparent);
+      background: color-mix(in srgb, var(--color-content) 3%, transparent);
+      transition: background 140ms var(--ease-out), border-color 140ms var(--ease-out);
+    }
+    .news-item:hover {
+      background: color-mix(in srgb, var(--color-content) 6.5%, transparent);
+      border-color: color-mix(in srgb, var(--color-accent) 30%, transparent);
+    }
+    .source-badge {
+      width: 24px;
+      height: 24px;
+      border-radius: 7px;
+      display: grid;
+      place-items: center;
+      font-size: 11px;
+      font-weight: 700;
+      flex-shrink: 0;
+      border: 1px solid color-mix(in srgb, var(--color-content) 14%, transparent);
+      background: color-mix(in srgb, var(--color-content) 8%, transparent);
+    }
+    .news-item-body { flex: 1; min-width: 0; }
+    .news-meta {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: 10.5px;
+      color: var(--chart-muted);
+      margin-bottom: 2px;
+    }
+    .match-chip {
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-size: 9.5px;
+      font-weight: 600;
+      background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+      color: var(--color-accent);
+    }
+    .news-headline {
+      display: block;
+      font-size: 12.5px;
+      font-weight: 600;
+      line-height: 1.35;
+      color: var(--color-content);
+      text-decoration: none;
+      margin-bottom: 2px;
+    }
+    .news-headline:hover { text-decoration: underline; text-underline-offset: 2px; }
+    .news-why {
+      margin: 0;
+      font-size: 11.5px;
+      line-height: 1.42;
+      color: var(--chart-muted);
+    }
+
+    /* Composer Area */
+    .composer-wrap {
+      flex-shrink: 0;
+      padding: 0 14px 10px;
+    }
+    .composer-box {
+      max-width: 840px;
+      margin: 0 auto;
+      border-radius: 14px;
+      padding: 10px 12px 8px;
+      border: 1px solid color-mix(in srgb, var(--color-content) 14%, transparent);
+      background: color-mix(in srgb, var(--color-background-base) 52%, transparent);
+      box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08);
+    }
+    .composer-input {
+      width: 100%;
+      border: 0;
+      outline: 0;
+      resize: none;
+      background: transparent;
+      color: var(--color-content);
+      font-family: inherit;
+      font-size: 13px;
+      line-height: 1.45;
+      min-height: 22px;
+    }
+    .composer-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 8px;
+      gap: 8px;
+    }
+    .composer-left { display: flex; align-items: center; gap: 6px; }
+    .research-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 24px;
+      padding: 0 8px;
+      border-radius: 6px;
+      font-size: 11px;
+      background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+      color: var(--color-accent);
+      font-weight: 500;
+    }
+    .send-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      border: 0;
+      display: grid;
+      place-items: center;
+      background: var(--color-accent);
+      color: #fff;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <!-- Preview Control Bar -->
+  <div class="preview-bar liquid-glass">
+    <div class="preview-brand">
+      <span class="preview-dot"></span>
+      <span>Watchman Chat Preview · Chart Box (Graphs + AI Up/Down), Weather &amp; News</span>
+    </div>
+    <div class="preview-controls">
+      <div class="control-group" role="group" aria-label="Chart count demo">
+        <button class="btn btn-xs" data-count="1" onclick="setAssetCount(1)">1 Chart</button>
+        <button class="btn btn-xs" data-count="2" onclick="setAssetCount(2)">2 Charts</button>
+        <button class="btn btn-xs btn-active" data-count="4" onclick="setAssetCount(4)">4 Charts (Tabs)</button>
+      </div>
+      <div class="control-group" role="group" aria-label="Compare mode">
+        <button class="btn btn-xs btn-active" id="btnNewUi" onclick="setCompareMode(false)">New Visual Cards</button>
+        <button class="btn btn-xs" id="btnOldDump" onclick="setCompareMode(true)">Compare Old Text Dump</button>
+      </div>
+      <div class="control-group" role="group" aria-label="Theme">
+        <button class="btn btn-xs btn-active" id="btnDark" onclick="setTheme('dark')">Dark Glass</button>
+        <button class="btn btn-xs" id="btnLight" onclick="setTheme('light')">Light Glass</button>
+      </div>
+      <div class="control-group" role="group" aria-label="Viewport">
+        <button class="btn btn-xs btn-active" id="btnDesktop" onclick="setViewport('desktop')">Desktop</button>
+        <button class="btn btn-xs" id="btnMobile" onclick="setViewport('mobile')">Mobile</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Authentic Watchman Chat Window Shell -->
+  <div class="app-shell" id="appShell">
+    <header class="titlebar">
+      <div class="titlebar-tabs">
+        <span style="font-weight:700; letter-spacing:0.06em; font-size:11px; color:var(--color-accent); margin-right:6px;">WATCHMAN</span>
+        <span class="win-tab">
+          <span style="width:6px;height:6px;border-radius:99px;background:var(--chart-sage);"></span>
+          Daily Assistant · Dec 12
+        </span>
+      </div>
+      <div class="win-controls">
+        <span class="hide-mobile">Autonomous · Research Radar Active</span>
+        <span class="hide-mobile">·</span>
+        <span id="headerLocation">Patna, India</span>
+      </div>
+    </header>
+
+    <div class="app-body">
+      <aside class="chat-sidebar" aria-label="Chats">
+        <button class="side-btn" type="button">+ New chat</button>
+        <div class="side-section-label">Today</div>
+        <div class="side-chat-item active">
+          <span>Daily Assistant · Dec 12</span>
+          <span class="side-time">12:17</span>
+        </div>
+        <div class="side-chat-item">
+          <span>Market &amp; Crypto Radar</span>
+          <span class="side-time">09:40</span>
+        </div>
+        <div class="side-section-label">Yesterday</div>
+        <div class="side-chat-item">
+          <span>Watchman MSI &amp; Release</span>
+          <span class="side-time">Dec 11</span>
+        </div>
+        <div class="side-chat-item">
+          <span>Rust Memory Benchmarks</span>
+          <span class="side-time">Dec 11</span>
+        </div>
+      </aside>
+
+      <main class="chat-main">
+        <div class="transcript-scroll">
+          <div class="transcript-inner">
+            <!-- User turn -->
+            <div class="user-msg-row">
+              <div class="user-bubble">
+                Show my Research Radar assets, weather for my location, and top news.
+              </div>
+            </div>
+
+            <!-- OLD DUMP VIEW (Compare Before) -->
+            <div id="legacyDumpView" class="legacy-dump-card" style="display:none;">
+              <span class="legacy-badge">Before · Old Text &amp; Number Dump</span>
+              <div><strong>Good Afternoon · Your assistant</strong></div>
+              <div>
+                • So far today: 1 important email(s), 1 WhatsApp message(s), 1 X mention(s), 3 draft(s) awaiting approval, 0 calendar item(s).<br/>
+                • Reply draft to Marjorie (WhatsApp): Hey! Are we still on for coffee around 7:30? -> Proposed: Still good for 7:30! I'll wrap up my release build by 7.<br/>
+                • Reply draft on X (@dev_arjun): @incordai Does Watchman run locally on Windows? -> Proposed: Yes — bundled natively on Windows.<br/>
+                • Bitcoin (BTC): trading at 98,420.50 USD (+2.84% vs prev close). RSI(14)=61.4, EMA(20)=96,180.20, MACD=+412.50 (sig 328.10), Bollinger=[92,100, 96,180, 100,450], 52W 58,400–103,800.<br/>
+                • NVIDIA (NVDA): trading at 142.80 USD (-1.42%). RSI(14)=44.8, EMA(20)=145.10, MACD=-0.84.<br/>
+                • Local weather: 26°C (feels like 27°C), Partly cloudy, humidity 54%, wind 12 km/h.<br/>
+                • News: Open-weight reasoning models cut inference cost 40% (142 pts) https://news.ycombinator.com/...
+              </div>
+            </div>
+
+            <!-- NEW VISUAL CARDS VIEW -->
+            <div id="newCardsView" style="display:flex; flex-direction:column; gap:14px;">
+              <!-- Strip 0: So Far Today Pulse (Email, WhatsApp, X, Calendar) -->
+              <section class="today-strip liquid-glass" aria-label="So far today" id="todayStrip"></section>
+
+              <!-- Inbox & Draft Approval Boxes (WhatsApp, X, Email) -->
+              <section class="inbox-section liquid-glass" aria-label="Messages and Draft Replies" id="inboxSection"></section>
+
+              <!-- Card Box 1: Only Charts + AI Up/Down Projection/Sentiment Indicator (>=3 assets -> Tabs) -->
+              <section class="radar-box liquid-glass" aria-label="Research Radar Charts" id="chartSection">
+                <div id="assetTabsContainer"></div>
+                <div id="chartsHost"></div>
+              </section>
+
+              <!-- Card Boxes 2 & 3: Weather + News -->
+              <div class="cards-duo">
+                <section class="weather-box liquid-glass" aria-label="Local Weather" id="weatherBox"></section>
+                <section class="news-box liquid-glass" aria-label="Research Radar News" id="newsBox"></section>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom Composer -->
+        <div class="composer-wrap">
+          <div class="composer-box">
+            <textarea
+              id="previewComposer"
+              rows="1"
+              class="composer-input"
+              placeholder="Reply or ask about any chart, weather alert, or news story…"
+            ></textarea>
+            <div class="composer-toolbar">
+              <div class="composer-left">
+                <button class="btn btn-xs" type="button" title="Tools &amp; Targets">+</button>
+                <span class="research-chip">Globe · Research</span>
+                <span style="font-size:11px; color:var(--chart-muted);">Synced via Watchman Radar</span>
+              </div>
+              <button class="send-btn" type="button" title="Send" onclick="sendMock()">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 19V5M5 12l7-7 7 7" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 0. Brand Icons (Mirrored from ConnectorBrandIcon.tsx) & Today Inbox Data
+    // =========================================================================
+    function brandSvg(kind, size = 16) {
+      if (kind === "whatsapp") {
+        return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#25D366"/><path d="M16.6 14.3c-.2-.1-1.3-.6-1.5-.7-.2-.1-.3-.1-.5.1-.1.2-.6.7-.7.9-.1.1-.3.2-.5.1-.2-.1-1-.4-1.9-1.2-.7-.6-1.2-1.4-1.3-1.6-.1-.2 0-.3.1-.4l.3-.4c.1-.1.1-.2.2-.4.1-.1 0-.3 0-.4 0-.1-.5-1.2-.7-1.6-.2-.4-.4-.4-.5-.4h-.4c-.2 0-.4.1-.6.3-.2.2-.8.8-.8 1.9s.8 2.2.9 2.3c.1.2 1.6 2.5 3.9 3.5.5.2 1 .4 1.3.5.5.2 1 .1 1.4.1.4-.1 1.3-.5 1.5-1 .2-.5.2-.9.1-1-.1-.1-.2-.1-.4-.2Z" fill="#FFFFFF"/></svg>`;
+      }
+      if (kind === "gmail" || kind === "email") {
+        return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3" fill="#FFFFFF" stroke="#E5E7EB" stroke-width="1"/><path d="M3.5 6.5 12 12.75 20.5 6.5" stroke="#EA4335" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M3.5 6.5V18" stroke="#4285F4" stroke-width="2.2" stroke-linecap="round"/><path d="M20.5 6.5V18" stroke="#34A853" stroke-width="2.2" stroke-linecap="round"/></svg>`;
+      }
+      if (kind === "x") {
+        return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="5" fill="#18181c" stroke="rgb(255 255 255 / 0.18)" stroke-width="1"/><path d="M16.1 6.2h2.1l-4.58 5.24L19 18h-4.2l-3.29-4.3L7.75 18H5.65l4.9-5.6L5.5 6.2h4.3l2.97 3.93L16.1 6.2Zm-.74 10.6h1.16L9.1 7.34H7.86l7.5 9.46Z" fill="#ffffff"/></svg>`;
+      }
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="3" fill="#FFFFFF" stroke="currentColor" stroke-opacity="0.25" stroke-width="1.2"/><path d="M3 7a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v2.5H3V7Z" fill="#F59E0B"/><path d="M8 2.5v3M16 2.5v3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><text x="12" y="17.2" text-anchor="middle" font-size="8" font-weight="700" fill="#1F2937">31</text></svg>`;
+    }
+
+    const TODAY_CHANNEL_MESSAGES = [
+      {
+        id: "msg-wa-1",
+        channel: "whatsapp",
+        channelLabel: "WhatsApp",
+        sender: "Marjorie",
+        handle: "VIP · Family",
+        time: "12:24 PM",
+        incoming: "Hey! Are we still on for dinner at 7:30 tonight or pushing to 8?",
+        draft: "Still good for 7:30! Wrapping up the Watchman Windows build by 7 and heading over.",
+        altRewrites: {
+          "Shorter": "Still good for 7:30! See you right on time.",
+          "Push to 8": "Let's do 8:00 PM if that works — finishing a release push now!",
+        },
+        status: "pending_approval",
+        undoSec: 0,
+      },
+      {
+        id: "msg-x-1",
+        channel: "x",
+        channelLabel: "X · Reply Draft",
+        sender: "@dev_arjun",
+        handle: "Mention on X · 2.4k followers",
+        time: "11:52 AM",
+        incoming: "@incordai Does Watchman desktop run locally on Windows with full inmem + .msi installer?",
+        draft: "Yes — Watchman bundles Inmem and local tools natively on Windows (both .exe & .msi starting in v1.0.9). Zero cloud lock-in.",
+        altRewrites: {
+          "Punchy": "Yep! Native Windows bundle with Inmem + both .exe & .msi installers in v1.0.9+. Fully local.",
+          "Add Link": "Yes — Watchman runs 100% locally on Windows (.exe + .msi). Grab it at incord.ai/download",
+        },
+        status: "pending_approval",
+        undoSec: 0,
+      },
+      {
+        id: "msg-email-1",
+        channel: "gmail",
+        channelLabel: "Email · Gmail",
+        sender: "Samir Mehta",
+        handle: "samir@acme.dev · Re: MSI Beta",
+        time: "10:15 AM",
+        incoming: "Checking if our enterprise Windows testers can download the signed .msi package this week?",
+        draft: "Hi Samir,\nDual .exe + .msi Windows builds are queued in today's Watchman CI run. I'll send the direct incord.ai link once signed.\n\nBest,\nRavi",
+        altRewrites: {
+          "Shorter": "Hi Samir — .msi builds are running in CI today and will be live at incord.ai/download shortly.",
+          "Formal": "Hello Samir,\nOur signed WiX .msi installer is currently building in release CI. We will share the enterprise download link once published.",
+        },
+        status: "pending_approval",
+        undoSec: 0,
+      },
+    ];
+
+    // =========================================================================
+    // 1. Pre-processed Radar Asset Datasets (TA + AI Up/Down computed on sync)
+    // =========================================================================
+    const ASSETS = [
+      {
+        id: "BTC-USD",
+        symbol: "BTC",
+        pair: "BTC-USD",
+        name: "Bitcoin",
+        currency: "USD",
+        aiOutlook: {
+          direction: "up",
+          label: "AI Thinks: Up",
+          confidence: 76,
+          bullPct: 76,
+          neutralPct: 14,
+          bearPct: 10,
+          projDeltaPct: 3.8,
+          signals: ["Price > EMA20", "MACD +Cross"],
+        },
+        dayLow: 95820, dayHigh: 99150,
+        w52Low: 58400, w52High: 103800,
+        volRatio: 1.42,
+        seriesByTf: {
+          "24H": { base: 95680, drift: 0.0011, vol: 0.006, points: 36 },
+          "7D":  { base: 92400, drift: 0.0018, vol: 0.009, points: 42 },
+          "30D": { base: 86200, drift: 0.0029, vol: 0.015, points: 48 },
+          "90D": { base: 74500, drift: 0.0042, vol: 0.021, points: 60 },
+        }
+      },
+      {
+        id: "NVDA",
+        symbol: "NVDA",
+        pair: "NASDAQ: NVDA",
+        name: "NVIDIA Corp",
+        currency: "USD",
+        aiOutlook: {
+          direction: "down",
+          label: "AI Thinks: Down",
+          confidence: 64,
+          bullPct: 24,
+          neutralPct: 12,
+          bearPct: 64,
+          projDeltaPct: -2.9,
+          signals: ["Below EMA20", "MACD < 0"],
+        },
+        dayLow: 141.10, dayHigh: 146.20,
+        w52Low: 90.69, w52High: 152.89,
+        volRatio: 1.18,
+        seriesByTf: {
+          "24H": { base: 145.6, drift: -0.0008, vol: 0.0055, points: 36 },
+          "7D":  { base: 148.2, drift: -0.0012, vol: 0.0085, points: 42 },
+          "30D": { base: 138.0, drift: 0.0009,  vol: 0.016, points: 48 },
+          "90D": { base: 118.4, drift: 0.0031,  vol: 0.022, points: 60 },
+        }
+      },
+      {
+        id: "ETH-USD",
+        symbol: "ETH",
+        pair: "ETH-USD",
+        name: "Ethereum",
+        currency: "USD",
+        aiOutlook: {
+          direction: "up",
+          label: "AI Thinks: Up",
+          confidence: 71,
+          bullPct: 71,
+          neutralPct: 16,
+          bearPct: 13,
+          projDeltaPct: 3.1,
+          signals: ["Breakout Hold", "Vol +38%"],
+        },
+        dayLow: 3710, dayHigh: 3895,
+        w52Low: 2110, w52High: 4105,
+        volRatio: 1.38,
+        seriesByTf: {
+          "24H": { base: 3705, drift: 0.0012, vol: 0.0065, points: 36 },
+          "7D":  { base: 3560, drift: 0.0021, vol: 0.010,  points: 42 },
+          "30D": { base: 3190, drift: 0.0034, vol: 0.018,  points: 48 },
+          "90D": { base: 2680, drift: 0.0046, vol: 0.024,  points: 60 },
+        }
+      },
+      {
+        id: "SOL-USD",
+        symbol: "SOL",
+        pair: "SOL-USD",
+        name: "Solana",
+        currency: "USD",
+        aiOutlook: {
+          direction: "down",
+          label: "AI Thinks: Down",
+          confidence: 61,
+          bullPct: 26,
+          neutralPct: 13,
+          bearPct: 61,
+          projDeltaPct: -2.4,
+          signals: ["Lower High", "RSI Cooling"],
+        },
+        dayLow: 215.20, dayHigh: 226.80,
+        w52Low: 112.0, w52High: 263.8,
+        volRatio: 0.89,
+        seriesByTf: {
+          "24H": { base: 224.8, drift: -0.0011, vol: 0.007, points: 36 },
+          "7D":  { base: 232.0, drift: -0.0017, vol: 0.012, points: 42 },
+          "30D": { base: 210.5, drift: 0.0011,  vol: 0.021, points: 48 },
+          "90D": { base: 148.0, drift: 0.0052,  vol: 0.028, points: 60 },
+        }
+      }
+    ];
+
+    const WEATHER_CITIES = [
+      {
+        location: "Patna, India",
+        localTime: "12:17 PM",
+        condition: "Partly Cloudy",
+        tempC: 26, feelsLikeC: 27, hiC: 28, loC: 15,
+        humidityPct: 54, windKmph: 12, windDir: "NW", uvIndex: 4, aqiLabel: "Good · 42",
+        tip: "Clear sunny afternoon — light breeze with a cool drop to 18°C after 8 PM.",
+        hourly: [
+          { label: "Now", temp: 26, rain: 5 },
+          { label: "3PM", temp: 28, rain: 5 },
+          { label: "6PM", temp: 23, rain: 10 },
+          { label: "9PM", temp: 19, rain: 15 },
+          { label: "12AM", temp: 17, rain: 10 },
+          { label: "6AM", temp: 15, rain: 5 }
+        ]
+      },
+      {
+        location: "Austin, US",
+        localTime: "12:17 PM",
+        condition: "Sunny Breeze",
+        tempC: 22, feelsLikeC: 21, hiC: 24, loC: 12,
+        humidityPct: 41, windKmph: 16, windDir: "S", uvIndex: 6, aqiLabel: "Good · 31",
+        tip: "Dry afternoon sunshine with steady south breeze; zero rain risk today.",
+        hourly: [
+          { label: "Now", temp: 22, rain: 0 },
+          { label: "3PM", temp: 24, rain: 0 },
+          { label: "6PM", temp: 20, rain: 5 },
+          { label: "9PM", temp: 16, rain: 5 },
+          { label: "12AM", temp: 14, rain: 0 },
+          { label: "6AM", temp: 12, rain: 0 }
+        ]
+      }
+    ];
+
+    const NEWS_ITEMS = [
+      {
+        id: "n1",
+        category: "AI & Tech",
+        badge: "H",
+        source: "Hacker News",
+        age: "18m ago",
+        topic: "Local AI & Models",
+        signal: "up",
+        title: "Open-weight reasoning models cut local inference latency by 38% via fused MoE routing",
+        why: "Directly lowers hardware overhead for local agent pipelines running beside coding sessions.",
+        url: "https://news.ycombinator.com"
+      },
+      {
+        id: "n2",
+        category: "Crypto",
+        badge: "B",
+        source: "Bloomberg Markets",
+        age: "42m ago",
+        topic: "Bitcoin",
+        signal: "up",
+        title: "Spot Bitcoin ETF net inflows cross $480M streak as institutional desk positioning expands",
+        why: "Aligns with the BTC breakout above EMA20 seen in your Research Radar chart.",
+        url: "https://bloomberg.com"
+      },
+      {
+        id: "n3",
+        category: "Markets",
+        badge: "R",
+        source: "Reuters Tech",
+        age: "1h ago",
+        topic: "NVIDIA",
+        signal: "down",
+        title: "Semiconductor capex guidance shows seasonal cooling ahead of next-gen Blackwell ramp",
+        why: "Matches short-term momentum pullback visible in NVDA RSI & MACD.",
+        url: "https://reuters.com"
+      },
+      {
+        id: "n4",
+        category: "AI & Tech",
+        badge: "G",
+        source: "GitHub Engineering",
+        age: "3h ago",
+        topic: "Rust & Tooling",
+        signal: "up",
+        title: "Tauri v2 WiX + NSIS dual signing workflows cut Windows release verification overhead",
+        why: "Matches your active Watchman desktop Windows installer pipeline.",
+        url: "https://github.com"
+      },
+      {
+        id: "n5",
+        category: "Markets",
+        badge: "F",
+        source: "Financial Times",
+        age: "4h ago",
+        topic: "Macro Rates",
+        signal: "neutral",
+        title: "Treasury yields steady ahead of core CPI print as volatility stays anchored",
+        why: "Contained rate volatility supports orderly risk-on positioning.",
+        url: "https://ft.com"
+      }
+    ];
+
+    // =========================================================================
+    // 2. Deterministic TA Calculation Engine (Matches marketData.ts)
+    // =========================================================================
+    function seededRng(seedStr) {
+      let h = 2166136261 >>> 0;
+      for (let i = 0; i < seedStr.length; i++) {
+        h = Math.imul(h ^ seedStr.charCodeAt(i), 16777619) >>> 0;
+      }
+      return () => {
+        h = (h + 0x6d2b79f5) >>> 0;
+        let t = Math.imul(h ^ (h >>> 15), 1 | h);
+        t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    function calcEma(values, period) {
+      const k = 2 / (period + 1);
+      const out = [values[0]];
+      for (let i = 1; i < values.length; i++) out.push(values[i] * k + out[i - 1] * (1 - k));
+      return out;
+    }
+
+    function calcRsi(closes, period = 14) {
+      const out = closes.map(() => null);
+      if (closes.length <= period) return out;
+      let gain = 0, loss = 0;
+      for (let i = 1; i <= period; i++) {
+        const d = closes[i] - closes[i - 1];
+        gain += Math.max(d, 0);
+        loss += Math.max(-d, 0);
+      }
+      gain /= period; loss /= period;
+      const val = () => (gain === 0 && loss === 0 ? 50 : loss === 0 ? 100 : 100 - 100 / (1 + gain / loss));
+      out[period] = val();
+      for (let i = period + 1; i < closes.length; i++) {
+        const d = closes[i] - closes[i - 1];
+        gain = (gain * (period - 1) + Math.max(d, 0)) / period;
+        loss = (loss * (period - 1) + Math.max(-d, 0)) / period;
+        out[i] = val();
+      }
+      for (let i = 0; i < period; i++) out[i] = out[period] * (0.94 + 0.06 * (i / period));
+      return out;
+    }
+
+    function calcMacd(closes) {
+      const f = calcEma(closes, 12);
+      const s = calcEma(closes, 26);
+      const macd = closes.map((_, i) => f[i] - s[i]);
+      const signal = calcEma(macd, 9);
+      const hist = macd.map((v, i) => v - signal[i]);
+      return { macd, signal, hist };
+    }
+
+    const SERIES_CACHE = new Map();
+    function generateSeries(asset, tf) {
+      const key = `${asset.id}:${tf}`;
+      if (SERIES_CACHE.has(key)) return SERIES_CACHE.get(key);
+      const cfg = asset.seriesByTf[tf];
+      const rng = seededRng(key);
+      const warmup = 28;
+      const total = cfg.points + warmup;
+      const rawCloses = [];
+      const rawVolumes = [];
+      let p = cfg.base;
+      for (let i = 0; i < total; i++) {
+        const wave = Math.sin(i * 0.46) * cfg.vol * 0.55;
+        const shock = (rng() - 0.48) * cfg.vol + cfg.drift + wave;
+        p = Math.max(1, p * (1 + shock));
+        rawCloses.push(p);
+        rawVolumes.push(0.35 + rng() * 0.65 + Math.abs(shock) * 18);
+      }
+      const fullEma = calcEma(rawCloses, 12);
+      const fullRsi = calcRsi(rawCloses, 14);
+      const fullMacd = calcMacd(rawCloses);
+
+      const closes = rawCloses.slice(warmup);
+      const volumes = rawVolumes.slice(warmup);
+      const ema20 = fullEma.slice(warmup);
+      const rsi = fullRsi.slice(warmup);
+      const macd = {
+        macd: fullMacd.macd.slice(warmup),
+        signal: fullMacd.signal.slice(warmup),
+        hist: fullMacd.hist.slice(warmup),
+      };
+      const first = closes[0], last = closes[closes.length - 1];
+      const projTarget = last * (1 + asset.aiOutlook.projDeltaPct / 100);
+      const allVals = [...closes, projTarget];
+      const lo = Math.min(...allVals);
+      const hi = Math.max(...allVals);
+      const result = {
+        closes, volumes, ema20, rsi, macd,
+        last, first,
+        change: last - first,
+        changePct: ((last - first) / first) * 100,
+        projTarget, lo, hi,
+        dayLow: Math.min(asset.dayLow, last * 0.985),
+        dayHigh: Math.max(asset.dayHigh, last * 1.012),
+        w52Low: Math.min(asset.w52Low, lo * 0.88),
+        w52High: Math.max(asset.w52High, hi * 1.045),
+      };
+      SERIES_CACHE.set(key, result);
+      return result;
+    }
+
+    // =========================================================================
+    // 3. Smooth SVG Path Helpers
+    // =========================================================================
+    function fmtPrice(v) {
+      return v >= 1000
+        ? v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+        : v.toFixed(2);
+    }
+
+    function smoothPath(coords) {
+      if (!coords.length) return "";
+      if (coords.length === 1) return `M${coords[0][0].toFixed(1)},${coords[0][1].toFixed(1)}`;
+      let d = `M${coords[0][0].toFixed(1)},${coords[0][1].toFixed(1)}`;
+      for (let i = 0; i < coords.length - 1; i++) {
+        const p0 = coords[Math.max(0, i - 1)];
+        const p1 = coords[i];
+        const p2 = coords[i + 1];
+        const p3 = coords[Math.min(coords.length - 1, i + 2)];
+        const cp1x = p1[0] + (p2[0] - p0[0]) / 6;
+        const cp1y = p1[1] + (p2[1] - p0[1]) / 6;
+        const cp2x = p2[0] - (p3[0] - p1[0]) / 6;
+        const cp2y = p2[1] - (p3[1] - p1[1]) / 6;
+        d += ` C${cp1x.toFixed(1)},${cp1y.toFixed(1)} ${cp2x.toFixed(1)},${cp2y.toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`;
+      }
+      return d;
+    }
+
+    // =========================================================================
+    // 4. App State & In-Place Smooth Chart Updates
+    // =========================================================================
+    const state = {
+      assetCount: 4,
+      activeAssetIdx: 0,
+      timeframeByAsset: {},
+      aiConeByAsset: {},
+      cityIdx: 0,
+      weatherHoverIdx: null,
+      newsCategory: "All",
+      newsExpanded: false,
+      compareDump: false,
+      inboxFilter: "all", // "all" | "whatsapp" | "x" | "gmail" | "calendar"
+      editingMsgId: null,
+      rewriteMsgId: null,
+    };
+
+    function setAssetCount(n) {
+      state.assetCount = n;
+      if (state.activeAssetIdx >= n) state.activeAssetIdx = 0;
+      document.querySelectorAll("[data-count]").forEach((btn) => {
+        btn.classList.toggle("btn-active", Number(btn.dataset.count) === n);
+      });
+      renderChartSection();
+    }
+
+    function setCompareMode(oldDump) {
+      state.compareDump = oldDump;
+      document.getElementById("btnNewUi").classList.toggle("btn-active", !oldDump);
+      document.getElementById("btnOldDump").classList.toggle("btn-active", oldDump);
+      document.getElementById("legacyDumpView").style.display = oldDump ? "block" : "none";
+      document.getElementById("newCardsView").style.display = oldDump ? "none" : "flex";
+    }
+
+    function setTheme(theme) {
+      document.documentElement.classList.toggle("theme-light", theme === "light");
+      document.getElementById("btnDark").classList.toggle("btn-active", theme === "dark");
+      document.getElementById("btnLight").classList.toggle("btn-active", theme === "light");
+    }
+
+    function setViewport(vp) {
+      const mobile = vp === "mobile";
+      document.getElementById("appShell").classList.toggle("mobile-mode", mobile);
+      document.getElementById("btnDesktop").classList.toggle("btn-active", !mobile);
+      document.getElementById("btnMobile").classList.toggle("btn-active", mobile);
+    }
+
+    function buildMiniSparkSvg(asset) {
+      const s = generateSeries(asset, "24H");
+      const n = s.closes.length;
+      const span = s.hi - s.lo || 1;
+      const pts = s.closes.map((v, i) => [2 + (i / (n - 1)) * 32, 13 - ((v - s.lo) / span) * 10]);
+      const col = s.change >= 0 ? "var(--chart-sage)" : "var(--chart-orange)";
+      return `<svg width="36" height="16" viewBox="0 0 36 16" aria-hidden="true"><path d="${smoothPath(pts)}" fill="none" stroke="${col}" stroke-width="1.6" stroke-linecap="round"/></svg>`;
+    }
+
+    function renderAiGaugeArc(ai) {
+      const color = ai.direction === "up" ? "var(--chart-sage)" : ai.direction === "down" ? "var(--chart-orange)" : "var(--chart-blue)";
+      const ratio = Math.max(0.06, Math.min(0.94, (ai.direction === "down" ? 100 - ai.confidence : ai.confidence) / 100));
+      const angle = Math.PI * (1 - ratio);
+      const nx = 26 + Math.cos(angle) * 17;
+      const ny = 27 - Math.sin(angle) * 17;
+      return `
+        <div class="ai-gauge-wrap" title="${ai.label} (${ai.confidence}%)">
+          <svg viewBox="0 0 52 32" width="52" height="32" aria-hidden="true">
+            <path d="M 6 27 A 20 20 0 0 1 46 27" fill="none" stroke="color-mix(in srgb, var(--color-content) 14%, transparent)" stroke-width="4.5" stroke-linecap="round"/>
+            <path d="M 6 27 A 20 20 0 0 1 20 8" fill="none" stroke="var(--chart-orange)" stroke-opacity="0.45" stroke-width="4.5" stroke-linecap="round"/>
+            <path d="M 32 8 A 20 20 0 0 1 46 27" fill="none" stroke="var(--chart-sage)" stroke-opacity="0.55" stroke-width="4.5" stroke-linecap="round"/>
+            <line x1="26" y1="27" x2="${nx.toFixed(1)}" y2="${ny.toFixed(1)}" stroke="${color}" stroke-width="2.2" stroke-linecap="round"/>
+            <circle cx="26" cy="27" r="3" fill="${color}"/>
+          </svg>
+        </div>
+      `;
+    }
+
+    function renderRsiDial(rsiVal) {
+      const r = Math.max(0, Math.min(100, rsiVal ?? 50));
+      const color = r >= 70 ? "var(--chart-orange)" : r <= 30 ? "var(--chart-blue)" : "var(--chart-sage)";
+      const angle = Math.PI * (1 - r / 100);
+      const nx = 24 + Math.cos(angle) * 15;
+      const ny = 24 - Math.sin(angle) * 15;
+      return `
+        <svg viewBox="0 0 48 28" width="48" height="28" style="flex-shrink:0;" aria-hidden="true">
+          <path d="M 5 24 A 19 19 0 0 1 43 24" fill="none" stroke="color-mix(in srgb, var(--color-content) 12%, transparent)" stroke-width="4" stroke-linecap="round"/>
+          <path d="M 5 24 A 19 19 0 0 1 14 9" fill="none" stroke="var(--chart-blue)" stroke-opacity="0.55" stroke-width="4" stroke-linecap="round"/>
+          <path d="M 34 9 A 19 19 0 0 1 43 24" fill="none" stroke="var(--chart-orange)" stroke-opacity="0.55" stroke-width="4" stroke-linecap="round"/>
+          <line id="rsi-needle" x1="24" y1="24" x2="${nx.toFixed(1)}" y2="${ny.toFixed(1)}" stroke="${color}" stroke-width="2" stroke-linecap="round"/>
+          <circle cx="24" cy="24" r="2.6" fill="${color}"/>
+        </svg>
+      `;
+    }
+
+    function chartGeom(asset, tf, compact) {
+      const s = generateSeries(asset, tf);
+      const n = s.closes.length;
+      const aiOn = state.aiConeByAsset[asset.id] !== false;
+      const W = 640, PH = compact ? 150 : 185, RH = 66, MH = 66, PAD = 8;
+      const histW = aiOn ? (W - PAD * 2) * 0.83 : W - PAD * 2;
+      const xAt = (i) => PAD + (i / Math.max(1, n - 1)) * histW;
+      const xSubAt = (i) => PAD + (i / Math.max(1, n - 1)) * (W - PAD * 2);
+      const span = s.hi - s.lo || 1;
+      const priceY = (v) => 16 + (1 - (v - s.lo) / span) * (PH - 34);
+      const yRsi = (v) => 6 + (1 - v / 100) * (RH - 12);
+      const macdMax = Math.max(...s.macd.macd.map(Math.abs), ...s.macd.signal.map(Math.abs), ...s.macd.hist.map(Math.abs), 0.001);
+      const mY = (v) => MH / 2 - (v / macdMax) * (MH / 2 - 7);
+      return { s, n, aiOn, W, PH, RH, MH, PAD, histW, xAt, xSubAt, priceY, yRsi, mY, macdMax };
+    }
+
+    function renderSingleAssetCard(asset, compact = false) {
+      const tf = state.timeframeByAsset[asset.id] || "7D";
+      const g = chartGeom(asset, tf, compact);
+      const { s, n, aiOn, W, PH, RH, MH, PAD, xAt, xSubAt, priceY, yRsi, mY, macdMax } = g;
+
+      const pricePts = s.closes.map((v, i) => [xAt(i), priceY(v)]);
+      const emaPts = s.ema20.map((v, i) => [xAt(i), priceY(v)]);
+      const priceD = smoothPath(pricePts);
+      const areaD = `${priceD} L${xAt(n - 1).toFixed(1)},${PH} L${xAt(0).toFixed(1)},${PH} Z`;
+      const emaD = smoothPath(emaPts);
+      const maxVol = Math.max(...s.volumes, 1);
+
+      const rsiPts = s.rsi.map((v, i) => [xSubAt(i), yRsi(v ?? 50)]);
+      const rsiD = smoothPath(rsiPts);
+
+      const macdD = smoothPath(s.macd.macd.map((v, i) => [xSubAt(i), mY(v)]));
+      const sigD = smoothPath(s.macd.signal.map((v, i) => [xSubAt(i), mY(v)]));
+      const barW = Math.max(2, g.histW / n - 2);
+      const subBarW = Math.max(2, (W - PAD * 2) / n - 2);
+
+      // AI Projection Cone (Option: AI Outlook Overlay)
+      const ai = asset.aiOutlook;
+      const aiCol = ai.direction === "up" ? "var(--chart-sage)" : "var(--chart-orange)";
+      const endX = xAt(n - 1), endY = priceY(s.last);
+      const projX = W - PAD - 6;
+      const projY = Math.max(22, Math.min(PH - 18, priceY(s.projTarget)));
+      const coneSpread = Math.min(26, Math.abs(projY - endY) * 0.5 + 11);
+      const coneD = `M${endX.toFixed(1)},${endY.toFixed(1)} L${projX},${Math.max(12, projY - coneSpread).toFixed(1)} L${projX},${Math.min(PH - 10, projY + coneSpread).toFixed(1)} Z`;
+      const projPathD = `M${endX.toFixed(1)},${endY.toFixed(1)} Q${((endX + projX) / 2).toFixed(1)},${((endY + projY) / 2).toFixed(1)} ${projX},${projY.toFixed(1)}`;
+
+      const dirCls = ai.direction === "up" ? "dir-up" : ai.direction === "down" ? "dir-down" : "dir-neutral";
+      const dirArrow = ai.direction === "up" ? "▲" : ai.direction === "down" ? "▼" : "◆";
+      const lineStroke = s.change >= 0 ? "var(--chart-blue)" : "var(--chart-orange)";
+      const safeId = asset.id.replace(/[^a-z0-9]/gi, "");
+      const gradId = `pfill-${safeId}-${compact ? "c" : "f"}`;
+
+      const at = n - 1;
+      const rsiNow = s.rsi[at] ?? 50;
+      const macdNow = s.macd.macd[at] ?? 0;
+      const dayPos = Math.max(4, Math.min(96, ((s.last - s.dayLow) / Math.max(0.01, s.dayHigh - s.dayLow)) * 100));
+      const w52Pos = Math.max(4, Math.min(96, ((s.last - s.w52Low) / Math.max(0.01, s.w52High - s.w52Low)) * 100));
+      const projLabelY = ai.direction === "up"
+        ? Math.min(PH - 6, projY + coneSpread + 11)
+        : Math.max(12, projY - coneSpread - 5);
+
+      return `
+        <div class="asset-chart-pane" data-asset="${asset.id}" data-compact="${compact ? "1" : "0"}">
+          <div class="chart-head">
+            <div>
+              <div class="asset-title-row">
+                <span style="font-weight:600; color:var(--color-content);">${asset.name}</span>
+                <span class="asset-sym-pill">${asset.pair}</span>
+                <span>Live Radar · Graph View</span>
+              </div>
+              <div class="asset-price-row">
+                <span class="asset-price" data-live-price>${fmtPrice(s.last)} <span style="font-size:12px; font-weight:500; color:var(--chart-muted);">${asset.currency}</span></span>
+                <span class="asset-change ${s.change >= 0 ? "up-text" : "down-text"}">
+                  ${s.change >= 0 ? "▲" : "▼"} ${fmtPrice(Math.abs(s.change))} (${s.changePct >= 0 ? "+" : ""}${s.changePct.toFixed(2)}%)
+                </span>
+              </div>
+            </div>
+
+            <!-- Processed AI Direction / Momentum Indicator -->
+            <div class="ai-outlook-box">
+              ${renderAiGaugeArc(ai)}
+              <div class="ai-outlook-meta">
+                <div class="ai-outlook-top">
+                  <span class="dir-pill ${dirCls}">${dirArrow} ${ai.label}</span>
+                  <span style="font-family:var(--font-mono); font-size:11px;">${ai.confidence}% conf</span>
+                </div>
+                <div class="ai-meter-track" title="${ai.bullPct}% Up / ${ai.neutralPct}% Flat / ${ai.bearPct}% Down">
+                  <span style="width:${ai.bullPct}%; background:var(--chart-sage);"></span>
+                  <span style="width:${ai.neutralPct}%; background:var(--chart-muted); opacity:0.35;"></span>
+                  <span style="width:${ai.bearPct}%; background:var(--chart-orange);"></span>
+                </div>
+                <div class="ai-sig-dots">
+                  ${ai.signals.map((sig) => `
+                    <span class="sig-dot">
+                      <i style="background:${aiCol}"></i>${sig}
+                    </span>
+                  `).join("")}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Toolbar: Timeframe + AI Projection Option + Live Metrics HUD -->
+          <div class="chart-toolbar">
+            <div class="chart-toolbar-left">
+              <div class="tf-pills" role="group" aria-label="Timeframe">
+                ${["24H", "7D", "30D", "90D"].map((t) => `
+                  <button type="button" class="tf-btn" aria-pressed="${tf === t}" onclick="setTimeframe('${asset.id}','${t}')">${t}</button>
+                `).join("")}
+              </div>
+              <button
+                type="button"
+                class="btn btn-xs ${aiOn ? "btn-active" : ""}"
+                aria-pressed="${aiOn}"
+                onclick="toggleAiCone('${asset.id}')"
+                title="Show or hide AI processed Up/Down trajectory cone"
+              >
+                ${aiOn ? "✦ AI Outlook: On" : "✦ AI Outlook: Off"}
+              </button>
+            </div>
+            <div class="chart-hud" id="hud-${safeId}">
+              <span>Pt ${n}/${n}</span>
+              <span>RSI <strong style="color:var(--color-content)">${rsiNow.toFixed(1)}</strong></span>
+              <span>MACD <strong style="color:var(--color-content)">${macdNow >= 0 ? "+" : ""}${macdNow.toFixed(2)}</strong></span>
+              <span>EMA20 <strong style="color:var(--color-content)">${fmtPrice(s.ema20[at])}</strong></span>
+            </div>
+          </div>
+
+          <!-- Interactive Responsive Charts Stack -->
+          <div class="chart-stack" onpointerleave="clearHover('${asset.id}')">
+            <div class="scaled-chart">
+              <div class="hover-callout" id="callout-${safeId}"></div>
+              <span class="scale-tick tick-top">${fmtPrice(s.hi)}</span>
+              <span class="scale-tick tick-mid">${fmtPrice((s.hi + s.lo) / 2)}</span>
+              <span class="scale-tick tick-bot">${fmtPrice(s.lo)}</span>
+              <svg viewBox="0 0 ${W} ${PH}" class="chart-svg" onpointermove="onChartMove(event, '${asset.id}')" role="img" aria-label="${asset.name} price chart">
+                <defs>
+                  <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="${lineStroke}" stop-opacity="0.28"/>
+                    <stop offset="100%" stop-color="${lineStroke}" stop-opacity="0"/>
+                  </linearGradient>
+                </defs>
+                ${[0.25, 0.5, 0.75].map((f) => `<line x1="0" x2="${W}" y1="${(PH * f).toFixed(1)}" y2="${(PH * f).toFixed(1)}" stroke="var(--chart-grid)" stroke-width="1"/>`).join("")}
+                ${s.volumes.map((v, i) => {
+                  const vh = (v / maxVol) * (PH * 0.22);
+                  const upBar = i === 0 || s.closes[i] >= s.closes[i - 1];
+                  return `<rect x="${(xAt(i) - barW / 2).toFixed(1)}" y="${(PH - vh).toFixed(1)}" width="${barW.toFixed(1)}" height="${vh.toFixed(1)}" rx="1" fill="${upBar ? "var(--chart-blue)" : "var(--chart-orange)"}" opacity="0.24"/>`;
+                }).join("")}
+                <path d="${emaD}" fill="none" stroke="color-mix(in srgb, var(--color-content) 45%, transparent)" stroke-width="1.35" stroke-dasharray="4 3"/>
+                <path d="${areaD}" fill="url(#${gradId})"/>
+                <path d="${priceD}" fill="none" stroke="${lineStroke}" stroke-width="2.2" stroke-linecap="round"/>
+
+                ${aiOn ? `
+                  <line x1="${endX.toFixed(1)}" x2="${endX.toFixed(1)}" y1="6" y2="${PH}" stroke="color-mix(in srgb, var(--color-content) 14%, transparent)" stroke-dasharray="2 3"/>
+                  <path d="${coneD}" fill="${aiCol}" opacity="0.14"/>
+                  <path d="${projPathD}" fill="none" stroke="${aiCol}" stroke-width="2" stroke-dasharray="5 4" stroke-linecap="round"/>
+                  <circle cx="${projX}" cy="${projY.toFixed(1)}" r="4" fill="${aiCol}"/>
+                  <text x="${projX - 4}" y="${projLabelY.toFixed(1)}" text-anchor="end" font-size="10" font-weight="600" fill="${aiCol}" font-family="var(--font-mono)">${dirArrow} ${ai.projDeltaPct >= 0 ? "+" : ""}${ai.projDeltaPct}%</text>
+                ` : ""}
+
+                <circle cx="${endX.toFixed(1)}" cy="${endY.toFixed(1)}" r="6" fill="${lineStroke}" opacity="0.22"/>
+                <circle cx="${endX.toFixed(1)}" cy="${endY.toFixed(1)}" r="3.5" fill="${lineStroke}" stroke="var(--color-background-base)" stroke-width="1.5"/>
+
+                <line id="x-price-${safeId}" x1="0" x2="0" y1="0" y2="${PH}" stroke="color-mix(in srgb, var(--color-content) 45%, transparent)" stroke-width="1" stroke-dasharray="3 3" visibility="hidden"/>
+                <circle id="dot-price-${safeId}" cx="0" cy="0" r="4.5" fill="${lineStroke}" stroke="var(--color-background-base)" stroke-width="2" visibility="hidden"/>
+              </svg>
+            </div>
+
+            <div class="subcharts-grid">
+              <div class="subchart-card">
+                <div class="subchart-head">
+                  <span>RSI (14)</span>
+                  <span id="rsi-badge-${safeId}" style="font-family:var(--font-mono); color:${rsiNow >= 70 ? "var(--chart-orange)" : rsiNow <= 30 ? "var(--chart-blue)" : "var(--chart-sage)"}">
+                    ${rsiNow.toFixed(1)} · ${rsiNow >= 70 ? "Overbought" : rsiNow <= 30 ? "Oversold" : rsiNow >= 55 ? "Bullish" : rsiNow <= 45 ? "Cooling" : "Neutral"}
+                  </span>
+                </div>
+                <div class="rsi-row">
+                  <div style="flex:1; min-width:0;">
+                    <svg viewBox="0 0 ${W} ${RH}" class="chart-svg" onpointermove="onChartMove(event, '${asset.id}', false)" role="img" aria-label="RSI 14 chart">
+                      <rect x="0" y="${yRsi(70)}" width="${W}" height="${yRsi(30) - yRsi(70)}" fill="color-mix(in srgb, var(--color-content) 5%, transparent)"/>
+                      <line x1="0" x2="${W}" y1="${yRsi(70)}" y2="${yRsi(70)}" stroke="var(--chart-ref)" stroke-dasharray="3 3"/>
+                      <line x1="0" x2="${W}" y1="${yRsi(30)}" y2="${yRsi(30)}" stroke="var(--chart-ref)" stroke-dasharray="3 3"/>
+                      <text x="4" y="${(yRsi(70) - 3).toFixed(1)}" font-size="9" fill="var(--chart-muted)" font-family="var(--font-mono)">70</text>
+                      <text x="4" y="${(yRsi(30) + 9).toFixed(1)}" font-size="9" fill="var(--chart-muted)" font-family="var(--font-mono)">30</text>
+                      <path d="${rsiD}" fill="none" stroke="color-mix(in srgb, var(--color-content) 82%, transparent)" stroke-width="2" stroke-linecap="round"/>
+                      <line id="x-rsi-${safeId}" x1="0" x2="0" y1="0" y2="${RH}" stroke="color-mix(in srgb, var(--color-content) 45%, transparent)" stroke-dasharray="3 3" visibility="hidden"/>
+                      <circle id="dot-rsi-${safeId}" cx="0" cy="0" r="3.5" fill="var(--color-accent)" visibility="hidden"/>
+                    </svg>
+                  </div>
+                  ${renderRsiDial(rsiNow)}
+                </div>
+              </div>
+
+              <div class="subchart-card">
+                <div class="subchart-head">
+                  <span>MACD (12, 26, 9)</span>
+                  <span style="display:inline-flex; align-items:center; gap:6px; text-transform:none;">
+                    <span style="color:var(--chart-blue);">— MACD</span>
+                    <span style="color:var(--chart-orange);">— Sig</span>
+                  </span>
+                </div>
+                <svg viewBox="0 0 ${W} ${MH}" class="chart-svg" onpointermove="onChartMove(event, '${asset.id}', false)" role="img" aria-label="MACD chart">
+                  <line x1="0" x2="${W}" y1="${MH / 2}" y2="${MH / 2}" stroke="var(--chart-ref)" stroke-dasharray="3 3"/>
+                  ${s.macd.hist.map((v, i) => {
+                    const h = (Math.abs(v) / macdMax) * (MH / 2 - 5);
+                    return `<rect x="${(xSubAt(i) - subBarW / 2).toFixed(1)}" y="${(v >= 0 ? MH / 2 - h : MH / 2).toFixed(1)}" width="${subBarW.toFixed(1)}" height="${Math.max(1, h).toFixed(1)}" fill="${v >= 0 ? "var(--chart-blue)" : "var(--chart-orange)"}" opacity="0.45"/>`;
+                  }).join("")}
+                  <path d="${macdD}" fill="none" stroke="var(--chart-blue)" stroke-width="1.8"/>
+                  <path d="${sigD}" fill="none" stroke="var(--chart-orange)" stroke-width="1.6"/>
+                  <line id="x-macd-${safeId}" x1="0" x2="0" y1="0" y2="${MH}" stroke="color-mix(in srgb, var(--color-content) 45%, transparent)" stroke-dasharray="3 3" visibility="hidden"/>
+                </svg>
+              </div>
+            </div>
+          </div>
+
+          <div class="levels-grid">
+            <div class="level-track-card">
+              <div class="level-head"><span>Day Range</span><strong>${dayPos.toFixed(0)}%</strong></div>
+              <div class="range-track">
+                <div class="range-fill" style="width:${dayPos}%"></div>
+                <div class="range-pin" style="left:${dayPos}%"></div>
+              </div>
+              <div class="level-bounds"><span>${fmtPrice(s.dayLow)}</span><span>${fmtPrice(s.dayHigh)}</span></div>
+            </div>
+            <div class="level-track-card">
+              <div class="level-head"><span>52W Range</span><strong>${w52Pos.toFixed(0)}%</strong></div>
+              <div class="range-track">
+                <div class="range-fill" style="width:${w52Pos}%"></div>
+                <div class="range-pin" style="left:${w52Pos}%"></div>
+              </div>
+              <div class="level-bounds"><span>${fmtPrice(s.w52Low)}</span><span>${fmtPrice(s.w52High)}</span></div>
+            </div>
+            <div class="level-track-card">
+              <div class="level-head"><span>Rel. Volume vs 20D</span><strong>${asset.volRatio.toFixed(2)}x</strong></div>
+              <div class="range-track">
+                <div class="range-fill" style="width:${Math.min(100, (asset.volRatio / 2) * 100)}%"></div>
+              </div>
+              <div class="level-bounds"><span>0.5x</span><span>1.0x Avg</span><span>2.0x</span></div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function updateCrosshairDom(assetId, idx) {
+      const asset = ASSETS.find((a) => a.id === assetId);
+      const pane = document.querySelector(`.asset-chart-pane[data-asset="${assetId}"]`);
+      if (!asset || !pane) return;
+      const safeId = assetId.replace(/[^a-z0-9]/gi, "");
+      const tf = state.timeframeByAsset[assetId] || "7D";
+      const g = chartGeom(asset, tf, pane.dataset.compact === "1");
+      const { s, n, xAt, xSubAt, priceY, yRsi } = g;
+
+      const xp = document.getElementById(`x-price-${safeId}`);
+      const dp = document.getElementById(`dot-price-${safeId}`);
+      const xr = document.getElementById(`x-rsi-${safeId}`);
+      const dr = document.getElementById(`dot-rsi-${safeId}`);
+      const xm = document.getElementById(`x-macd-${safeId}`);
+      const hud = document.getElementById(`hud-${safeId}`);
+      const callout = document.getElementById(`callout-${safeId}`);
+      if (!xp || !dp) return;
+
+      if (idx === null) {
+        [xp, dp, xr, dr, xm].forEach((el) => el && el.setAttribute("visibility", "hidden"));
+        if (callout) callout.classList.remove("active");
+        const at = n - 1;
+        if (hud) {
+          hud.innerHTML = `<span>Pt ${n}/${n}</span><span>RSI <strong style="color:var(--color-content)">${(s.rsi[at] ?? 50).toFixed(1)}</strong></span><span>MACD <strong style="color:var(--color-content)">${(s.macd.macd[at] ?? 0) >= 0 ? "+" : ""}${(s.macd.macd[at] ?? 0).toFixed(2)}</strong></span><span>EMA20 <strong style="color:var(--color-content)">${fmtPrice(s.ema20[at])}</strong></span>`;
+        }
+        return;
+      }
+
+      const x = xAt(idx);
+      const xSub = xSubAt(idx);
+      const priceVal = s.closes[idx];
+      const rsiVal = s.rsi[idx] ?? 50;
+      const macdVal = s.macd.macd[idx] ?? 0;
+
+      xp.setAttribute("x1", x); xp.setAttribute("x2", x); xp.setAttribute("visibility", "visible");
+      dp.setAttribute("cx", x); dp.setAttribute("cy", priceY(priceVal)); dp.setAttribute("visibility", "visible");
+      if (xr) { xr.setAttribute("x1", xSub); xr.setAttribute("x2", xSub); xr.setAttribute("visibility", "visible"); }
+      if (dr) { dr.setAttribute("cx", xSub); dr.setAttribute("cy", yRsi(rsiVal)); dr.setAttribute("visibility", "visible"); }
+      if (xm) { xm.setAttribute("x1", xSub); xm.setAttribute("x2", xSub); xm.setAttribute("visibility", "visible"); }
+      if (callout) {
+        callout.classList.add("active");
+        callout.innerHTML = `<strong style="color:var(--color-content)">${fmtPrice(priceVal)}</strong><span>EMA ${fmtPrice(s.ema20[idx])}</span><span>RSI ${rsiVal.toFixed(1)}</span>`;
+      }
+      if (hud) {
+        hud.innerHTML = `<span>Pt ${idx + 1}/${n}</span><span>RSI <strong style="color:var(--color-content)">${rsiVal.toFixed(1)}</strong></span><span>MACD <strong style="color:var(--color-content)">${macdVal >= 0 ? "+" : ""}${macdVal.toFixed(2)}</strong></span><span>EMA20 <strong style="color:var(--color-content)">${fmtPrice(s.ema20[idx])}</strong></span>`;
+      }
+    }
+
+    function onChartMove(ev, assetId, isPrice = true) {
+      const asset = ASSETS.find((a) => a.id === assetId);
+      if (!asset) return;
+      const tf = state.timeframeByAsset[assetId] || "7D";
+      const s = generateSeries(asset, tf);
+      const n = s.closes.length;
+      const aiOn = isPrice && state.aiConeByAsset[assetId] !== false;
+      const rect = ev.currentTarget.getBoundingClientRect();
+      const rel = (ev.clientX - rect.left) / rect.width;
+      const maxXFrac = aiOn ? 0.83 : 1;
+      const clamped = Math.max(0, Math.min(1, rel / maxXFrac));
+      const idx = Math.max(0, Math.min(n - 1, Math.round(clamped * (n - 1))));
+      updateCrosshairDom(assetId, idx);
+    }
+
+    function clearHover(assetId) {
+      updateCrosshairDom(assetId, null);
+    }
+
+    function renderChartSection() {
+      const subset = ASSETS.slice(0, state.assetCount);
+      const tabsContainer = document.getElementById("assetTabsContainer");
+      const host = document.getElementById("chartsHost");
+
+      if (subset.length >= 3) {
+        tabsContainer.innerHTML = `
+          <div class="asset-tabs-bar" role="tablist" aria-label="Tracked Assets">
+            ${subset.map((a, idx) => {
+              const s = generateSeries(a, state.timeframeByAsset[a.id] || "7D");
+              const up = s.change >= 0;
+              const aiCls = a.aiOutlook.direction === "up" ? "dir-up" : "dir-down";
+              const aiArrow = a.aiOutlook.direction === "up" ? "▲ UP" : "▼ DN";
+              return `
+                <button
+                  type="button"
+                  role="tab"
+                  class="asset-tab"
+                  aria-selected="${idx === state.activeAssetIdx}"
+                  onclick="selectAssetTab(${idx})"
+                >
+                  <span class="tab-sym">${a.symbol}</span>
+                  ${buildMiniSparkSvg(a)}
+                  <span class="tab-delta ${up ? "up-text" : "down-text"}">${up ? "+" : ""}${s.changePct.toFixed(1)}%</span>
+                  <span class="dir-pill ${aiCls}">${aiArrow}</span>
+                </button>
+              `;
+            }).join("")}
+          </div>
+        `;
+        host.innerHTML = renderSingleAssetCard(subset[state.activeAssetIdx] || subset[0], false);
+      } else if (subset.length === 2) {
+        tabsContainer.innerHTML = "";
+        host.innerHTML = `<div class="two-asset-stack">${subset.map((a) => renderSingleAssetCard(a, true)).join("")}</div>`;
+      } else {
+        tabsContainer.innerHTML = "";
+        host.innerHTML = renderSingleAssetCard(subset[0], false);
+      }
+    }
+
+    function selectAssetTab(idx) {
+      state.activeAssetIdx = idx;
+      renderChartSection();
+    }
+    function setTimeframe(assetId, tf) {
+      state.timeframeByAsset[assetId] = tf;
+      renderChartSection();
+    }
+    function toggleAiCone(assetId) {
+      state.aiConeByAsset[assetId] = state.aiConeByAsset[assetId] === false;
+      renderChartSection();
+    }
+
+    // =========================================================================
+    // 5. Render Location Weather Box (Matching Liquid Glass + Hourly Graph)
+    // =========================================================================
+    function cycleCity() {
+      state.cityIdx = (state.cityIdx + 1) % WEATHER_CITIES.length;
+      document.getElementById("headerLocation").textContent = WEATHER_CITIES[state.cityIdx].location;
+      renderWeatherBox();
+    }
+
+    function renderWeatherBox() {
+      const w = WEATHER_CITIES[state.cityIdx];
+      const temps = w.hourly.map((h) => h.temp);
+      const tMin = Math.min(...temps) - 2, tMax = Math.max(...temps) + 2;
+      const VW = 340, VH = 74;
+      const pts = w.hourly.map((h, i) => [
+        18 + (i / (w.hourly.length - 1)) * (VW - 36),
+        16 + (1 - (h.temp - tMin) / Math.max(1, tMax - tMin)) * (VH - 28)
+      ]);
+      const lineD = smoothPath(pts);
+      const areaD = `${lineD} L${pts[pts.length - 1][0].toFixed(1)},${VH} L${pts[0][0].toFixed(1)},${VH} Z`;
+
+      document.getElementById("weatherBox").innerHTML = `
+        <div class="weather-top">
+          <button type="button" class="loc-pill" onclick="cycleCity()" title="Using Watchman location access · Click to switch sample city">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--color-accent)" stroke-width="2.2"><path d="M12 22s7-5.5 7-12a7 7 0 1 0-14 0c0 6.5 7 12 7 12Z"/><circle cx="12" cy="10" r="2.5"/></svg>
+            ${w.location}
+          </button>
+          <span style="font-size:11px; color:var(--chart-muted);">Location · ${w.localTime}</span>
+        </div>
+
+        <div class="weather-hero">
+          <div class="temp-main">
+            <svg width="48" height="44" viewBox="0 0 56 48" aria-hidden="true">
+              <defs>
+                <radialGradient id="sunG" cx="40%" cy="40%">
+                  <stop offset="0%" stop-color="#fde047"/>
+                  <stop offset="100%" stop-color="#f59e0b"/>
+                </radialGradient>
+                <linearGradient id="cloudG" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#ffffff" stop-opacity="0.92"/>
+                  <stop offset="100%" stop-color="#cbd5e1" stop-opacity="0.68"/>
+                </linearGradient>
+              </defs>
+              <circle cx="22" cy="18" r="10.5" fill="url(#sunG)"/>
+              <path d="M18 39h24a8 8 0 0 0 .8-15.95A11 11 0 0 0 21.5 20a8.5 8.5 0 0 0-3.5 16.3Z" fill="url(#cloudG)"/>
+            </svg>
+            <div>
+              <div class="temp-deg">${w.tempC}°C</div>
+              <div class="temp-sub">${w.condition} · Feels ${w.feelsLikeC}°C</div>
+            </div>
+          </div>
+          <div style="text-align:right; font-size:11.5px; font-variant-numeric:tabular-nums;">
+            <div style="font-weight:600;">H: ${w.hiC}° · L: ${w.loC}°</div>
+            <div style="color:var(--chart-sage); font-size:11px;">Open-Meteo Live</div>
+          </div>
+        </div>
+
+        <div class="weather-curve-wrap">
+          <div class="weather-curve-head">
+            <span>Temp &amp; Rain Curve</span>
+            <span id="w-hud">Next 18h</span>
+          </div>
+          <svg viewBox="0 0 ${VW} ${VH}" class="chart-svg" onpointermove="onWeatherMove(event)" onpointerleave="onWeatherLeave()" role="img" aria-label="Hourly weather curve">
+            <defs>
+              <linearGradient id="wArea" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="var(--color-accent)" stop-opacity="0.28"/>
+                <stop offset="100%" stop-color="var(--color-accent)" stop-opacity="0"/>
+              </linearGradient>
+            </defs>
+            ${w.hourly.map((h, i) => `<rect x="${(pts[i][0] - 5).toFixed(1)}" y="${(VH - (h.rain / 100) * 18).toFixed(1)}" width="10" height="${((h.rain / 100) * 18).toFixed(1)}" rx="2" fill="var(--chart-blue)" opacity="0.35"/>`).join("")}
+            <path d="${areaD}" fill="url(#wArea)"/>
+            <path d="${lineD}" fill="none" stroke="var(--color-accent)" stroke-width="2.2" stroke-linecap="round"/>
+            ${pts.map(([x, y], i) => `
+              <circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${i === 0 ? 4 : 2.5}" fill="${i === 0 ? "var(--color-accent)" : "var(--color-content)"}"/>
+              <text x="${x.toFixed(1)}" y="${(y - 6).toFixed(1)}" text-anchor="middle" font-size="9.5" fill="var(--color-content)" font-family="var(--font-mono)">${w.hourly[i].temp}°</text>
+            `).join("")}
+            <line id="x-weather" x1="0" x2="0" y1="0" y2="${VH}" stroke="color-mix(in srgb, var(--color-content) 42%, transparent)" stroke-dasharray="3 3" visibility="hidden"/>
+          </svg>
+          <div class="weather-hours">
+            ${w.hourly.map((h) => `<span>${h.label}</span>`).join("")}
+          </div>
+        </div>
+
+        <div class="weather-gauges">
+          <div class="w-gauge">
+            <div class="w-gauge-label">Humidity</div>
+            <div class="w-gauge-val">${w.humidityPct}%</div>
+            <div class="mini-bar"><span style="width:${w.humidityPct}%; background:var(--chart-blue);"></span></div>
+          </div>
+          <div class="w-gauge">
+            <div class="w-gauge-label">Wind · ${w.windDir}</div>
+            <div class="w-gauge-val">${w.windKmph} km/h</div>
+            <div class="mini-bar"><span style="width:${Math.min(100, w.windKmph * 2.5)}%; background:var(--chart-sage);"></span></div>
+          </div>
+          <div class="w-gauge">
+            <div class="w-gauge-label">Air &amp; UV</div>
+            <div class="w-gauge-val">${w.aqiLabel}</div>
+            <div class="mini-bar"><span style="width:${Math.min(100, w.uvIndex * 11)}%; background:var(--chart-amber);"></span></div>
+          </div>
+        </div>
+
+        <div style="margin-top:9px; font-size:11px; color:var(--chart-muted);">${w.tip}</div>
+      `;
+    }
+
+    function onWeatherMove(ev) {
+      const w = WEATHER_CITIES[state.cityIdx];
+      const rect = ev.currentTarget.getBoundingClientRect();
+      const idx = Math.max(0, Math.min(w.hourly.length - 1, Math.round(((ev.clientX - rect.left) / rect.width) * (w.hourly.length - 1))));
+      const ptX = 18 + (idx / (w.hourly.length - 1)) * 304;
+      const xw = document.getElementById("x-weather");
+      const hud = document.getElementById("w-hud");
+      if (xw) { xw.setAttribute("x1", ptX); xw.setAttribute("x2", ptX); xw.setAttribute("visibility", "visible"); }
+      if (hud) hud.textContent = `${w.hourly[idx].label}: ${w.hourly[idx].temp}°C · ${w.hourly[idx].rain}% rain`;
+    }
+    function onWeatherLeave() {
+      const xw = document.getElementById("x-weather");
+      const hud = document.getElementById("w-hud");
+      if (xw) xw.setAttribute("visibility", "hidden");
+      if (hud) hud.textContent = "Next 18h";
+    }
+
+    // =========================================================================
+    // 6. Render News Box (Matching Same Watchman Glass Styling)
+    // =========================================================================
+    function renderNewsBox() {
+      const cats = ["All", "AI & Tech", "Crypto", "Markets"];
+      const filtered = state.newsCategory === "All"
+        ? NEWS_ITEMS
+        : NEWS_ITEMS.filter((n) => n.category === state.newsCategory);
+      const visible = state.newsExpanded ? filtered : filtered.slice(0, 3);
+
+      document.getElementById("newsBox").innerHTML = `
+        <div class="news-head">
+          <div class="news-title">
+            <span style="width:7px;height:7px;border-radius:99px;background:var(--color-accent);"></span>
+            <span>Research Radar · News</span>
+            <span style="font-size:10.5px; color:var(--chart-muted); font-weight:500;">(${filtered.length})</span>
+          </div>
+          <div class="news-filter-pills">
+            ${cats.map((c) => `
+              <button type="button" class="btn btn-xs ${state.newsCategory === c ? "btn-active" : ""}" onclick="setNewsCat('${c}')">${c}</button>
+            `).join("")}
+          </div>
+        </div>
+
+        <div class="news-list">
+          ${visible.map((item) => `
+            <article class="news-item">
+              <span class="source-badge" aria-hidden="true">${item.badge}</span>
+              <div class="news-item-body">
+                <div class="news-meta">
+                  <strong style="color:var(--color-content);">${item.source}</strong>
+                  <span>· ${item.age}</span>
+                  <span class="match-chip">${item.topic}</span>
+                  <span class="dir-pill ${item.signal === "up" ? "dir-up" : item.signal === "down" ? "dir-down" : "dir-neutral"}">
+                    ${item.signal === "up" ? "▲ Positive" : item.signal === "down" ? "▼ Caution" : "• Neutral"}
+                  </span>
+                </div>
+                <a href="${item.url}" target="_blank" rel="noreferrer" class="news-headline">${item.title}</a>
+                <p class="news-why">${item.why}</p>
+              </div>
+              <button type="button" class="btn btn-xs" onclick="askFromNews('${item.title.replace(/'/g, "\\'")}')">Ask</button>
+            </article>
+          `).join("")}
+        </div>
+
+        ${filtered.length > 3 ? `
+          <div style="margin-top:9px; display:flex; justify-content:space-between; align-items:center;">
+            <span style="font-size:11px; color:var(--chart-muted);">Filtered from tracked DNA topics</span>
+            <button type="button" class="btn btn-xs" onclick="toggleNewsExpand()">
+              ${state.newsExpanded ? "Show less" : `Show ${filtered.length - 3} more stories`}
+            </button>
+          </div>
+        ` : ""}
+      `;
+    }
+
+    function setNewsCat(cat) {
+      state.newsCategory = cat;
+      state.newsExpanded = false;
+      renderNewsBox();
+    }
+    function toggleNewsExpand() {
+      state.newsExpanded = !state.newsExpanded;
+      renderNewsBox();
+    }
+    function askFromNews(title) {
+      const box = document.getElementById("previewComposer");
+      box.value = `Summarize how "${title}" affects my tracked watchlist and projects.`;
+      box.focus();
+    }
+    function sendMock() {
+      const box = document.getElementById("previewComposer");
+      if (!box.value.trim()) return;
+      box.value = "";
+      box.placeholder = "Queued to Watchman Chat (preview only)…";
+    }
+
+    // =========================================================================
+    // 7. Render "So Far Today" Strip & WhatsApp / X / Email Draft Boxes
+    // =========================================================================
+    function renderTodayStrip() {
+      const waCount = TODAY_CHANNEL_MESSAGES.filter((m) => m.channel === "whatsapp" && m.status !== "rejected").length;
+      const xCount = TODAY_CHANNEL_MESSAGES.filter((m) => m.channel === "x" && m.status !== "rejected").length;
+      const emailCount = TODAY_CHANNEL_MESSAGES.filter((m) => m.channel === "gmail" && m.status !== "rejected").length;
+      const pendingDrafts = TODAY_CHANNEL_MESSAGES.filter((m) => m.status === "pending_approval").length;
+      const calCount = 0;
+
+      const pills = [
+        { key: "all", label: "All", count: waCount + xCount + emailCount, icon: "" },
+        { key: "gmail", label: "Email", count: emailCount, icon: brandSvg("gmail", 15) },
+        { key: "whatsapp", label: "WhatsApp", count: waCount, icon: brandSvg("whatsapp", 15) },
+        { key: "x", label: "X", count: xCount, icon: brandSvg("x", 14) },
+        { key: "calendar", label: "Calendar", count: calCount, icon: brandSvg("calendar", 15) },
+      ];
+
+      document.getElementById("todayStrip").innerHTML = `
+        <div class="today-strip-left">
+          <span class="preview-dot" style="background:var(--color-accent); box-shadow:0 0 8px var(--color-accent);"></span>
+          <span>So far today</span>
+          <span style="font-size:11px; font-weight:500; color:var(--chart-muted);">
+            ${pendingDrafts > 0 ? `· ${pendingDrafts} draft${pendingDrafts === 1 ? "" : "s"} awaiting approval` : "· All caught up"}
+          </span>
+        </div>
+        <div class="today-channels" role="group" aria-label="Today channel counts">
+          ${pills.map((p) => {
+            const active = state.inboxFilter === p.key;
+            const hasPending = p.key !== "all" && p.key !== "calendar" && TODAY_CHANNEL_MESSAGES.some((m) => m.channel === p.key && m.status === "pending_approval");
+            return `
+              <button
+                type="button"
+                class="chan-pill ${p.count === 0 ? "empty" : ""}"
+                aria-pressed="${active}"
+                onclick="setInboxFilter('${p.key}')"
+                title="${p.label}: ${p.count} item(s)"
+              >
+                ${p.icon}
+                <span>${p.label}</span>
+                <span class="chan-count ${p.count > 0 ? "has-new" : ""}">${p.count}</span>
+                ${hasPending ? `<span class="chan-dot" title="Draft ready"></span>` : ""}
+              </button>
+            `;
+          }).join("")}
+        </div>
+      `;
+    }
+
+    function renderInboxSection() {
+      const host = document.getElementById("inboxSection");
+      if (state.inboxFilter === "calendar") {
+        host.innerHTML = `
+          <div class="inbox-head">
+            <div class="news-title">${brandSvg("calendar", 15)}<span>Calendar · Today</span></div>
+            <button type="button" class="btn btn-xs" onclick="setInboxFilter('all')">Back to All Channels</button>
+          </div>
+          <div style="font-size:12px; color:var(--chart-muted); padding:6px 2px;">
+            No urgent meetings remaining today — inbox clear for focused shipping.
+          </div>
+        `;
+        return;
+      }
+
+      const items = state.inboxFilter === "all"
+        ? TODAY_CHANNEL_MESSAGES
+        : TODAY_CHANNEL_MESSAGES.filter((m) => m.channel === state.inboxFilter);
+
+      const pendingTotal = items.filter((m) => m.status === "pending_approval").length;
+
+      host.innerHTML = `
+        <div class="inbox-head">
+          <div class="news-title">
+            <span style="width:7px;height:7px;border-radius:99px;background:var(--chart-sage);"></span>
+            <span>Messages &amp; Reply Drafts</span>
+            <span style="font-size:10.5px; color:var(--chart-muted); font-weight:500;">(${pendingTotal} pending approval)</span>
+          </div>
+          ${state.inboxFilter !== "all" ? `
+            <button type="button" class="btn btn-xs" onclick="setInboxFilter('all')">Show all channels</button>
+          ` : `
+            <span style="font-size:11px; color:var(--chart-muted);">30s Undo on send · Draft-first</span>
+          `}
+        </div>
+
+        <div class="inbox-cards-grid">
+          ${items.map((msg) => {
+            const isEditing = state.editingMsgId === msg.id;
+            const isRewrite = state.rewriteMsgId === msg.id;
+            const isPending = msg.status === "pending_approval";
+            const isUndo = msg.status === "scheduled_undo";
+            const statusHtml = isPending
+              ? `<span class="status-pill status-pending">Your move · Draft</span>`
+              : isUndo
+                ? `<span class="status-pill status-undo">Sending in ${msg.undoSec}s</span>`
+                : msg.status === "sent"
+                  ? `<span class="status-pill status-sent">Sent</span>`
+                  : `<span class="status-pill status-rejected">Skipped</span>`;
+
+            return `
+              <article class="msg-draft-card">
+                <div class="msg-card-top">
+                  <div class="msg-card-who">
+                    ${brandSvg(msg.channel, 17)}
+                    <div style="min-width:0;">
+                      <div class="msg-sender">${msg.sender}</div>
+                      <div class="msg-handle">${msg.channelLabel} · ${msg.time}</div>
+                    </div>
+                  </div>
+                  ${statusHtml}
+                </div>
+
+                <div class="incoming-quote">${msg.incoming}</div>
+
+                <div class="draft-box">
+                  <div class="draft-box-head">
+                    <span>Proposed Reply</span>
+                    ${msg.channel === "x" ? `<span style="font-family:var(--font-mono);">${msg.draft.length}/280</span>` : `<span>AI Voice Match</span>`}
+                  </div>
+                  ${isEditing ? `
+                    <textarea class="draft-textarea" id="edit-${msg.id}" rows="3" oninput="updateDraftText('${msg.id}', this.value)">${msg.draft}</textarea>
+                  ` : `
+                    <p class="draft-body">${msg.draft}</p>
+                  `}
+                </div>
+
+                ${isRewrite && isPending ? `
+                  <div class="rewrite-tray">
+                    <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+                      <span style="font-size:10px; color:var(--chart-muted);">Quick tone:</span>
+                      ${Object.keys(msg.altRewrites).map((tone) => `
+                        <button type="button" class="btn btn-xs" style="height:20px;font-size:10px;" onclick="applyToneRewrite('${msg.id}', '${tone}')">${tone}</button>
+                      `).join("")}
+                    </div>
+                  </div>
+                ` : ""}
+
+                <div class="msg-actions">
+                  ${isPending ? `
+                    <button type="button" class="btn btn-xs btn-primary-glass" onclick="approveMsg('${msg.id}')">Send</button>
+                    <button type="button" class="btn btn-xs" onclick="toggleRewriteMsg('${msg.id}')">Rewrite</button>
+                    <button type="button" class="btn btn-xs" onclick="toggleEditMsg('${msg.id}')">${isEditing ? "Done" : "Edit"}</button>
+                    <button type="button" class="btn btn-xs" onclick="rejectMsg('${msg.id}')">Reject</button>
+                  ` : isUndo ? `
+                    <button type="button" class="btn btn-xs" onclick="undoMsg('${msg.id}')">Undo (${msg.undoSec}s)</button>
+                  ` : `
+                    <button type="button" class="btn btn-xs" onclick="resetMsg('${msg.id}')">Restore Draft</button>
+                  `}
+                </div>
+              </article>
+            `;
+          }).join("")}
+        </div>
+      `;
+    }
+
+    function setInboxFilter(key) {
+      state.inboxFilter = key;
+      renderTodayStrip();
+      renderInboxSection();
+    }
+    function toggleEditMsg(id) {
+      state.editingMsgId = state.editingMsgId === id ? null : id;
+      renderInboxSection();
+    }
+    function toggleRewriteMsg(id) {
+      state.rewriteMsgId = state.rewriteMsgId === id ? null : id;
+      renderInboxSection();
+    }
+    function updateDraftText(id, val) {
+      const m = TODAY_CHANNEL_MESSAGES.find((x) => x.id === id);
+      if (m) m.draft = val;
+    }
+    function applyToneRewrite(id, tone) {
+      const m = TODAY_CHANNEL_MESSAGES.find((x) => x.id === id);
+      if (m && m.altRewrites[tone]) {
+        m.draft = m.altRewrites[tone];
+        state.rewriteMsgId = null;
+        renderInboxSection();
+      }
+    }
+    function approveMsg(id) {
+      const m = TODAY_CHANNEL_MESSAGES.find((x) => x.id === id);
+      if (!m) return;
+      state.editingMsgId = null;
+      state.rewriteMsgId = null;
+      m.status = "scheduled_undo";
+      m.undoSec = 30;
+      renderTodayStrip();
+      renderInboxSection();
+    }
+    function undoMsg(id) {
+      const m = TODAY_CHANNEL_MESSAGES.find((x) => x.id === id);
+      if (!m) return;
+      m.status = "pending_approval";
+      m.undoSec = 0;
+      renderTodayStrip();
+      renderInboxSection();
+    }
+    function rejectMsg(id) {
+      const m = TODAY_CHANNEL_MESSAGES.find((x) => x.id === id);
+      if (!m) return;
+      m.status = "rejected";
+      renderTodayStrip();
+      renderInboxSection();
+    }
+    function resetMsg(id) {
+      const m = TODAY_CHANNEL_MESSAGES.find((x) => x.id === id);
+      if (!m) return;
+      m.status = "pending_approval";
+      m.undoSec = 0;
+      renderTodayStrip();
+      renderInboxSection();
+    }
+
+    setInterval(() => {
+      let tickChanged = false;
+      for (const m of TODAY_CHANNEL_MESSAGES) {
+        if (m.status === "scheduled_undo" && m.undoSec > 0) {
+          m.undoSec -= 1;
+          if (m.undoSec <= 0) m.status = "sent";
+          tickChanged = true;
+        }
+      }
+      if (tickChanged) renderInboxSection();
+    }, 1000);
+
+    renderTodayStrip();
+    renderInboxSection();
+    renderChartSection();
+    renderWeatherBox();
+    renderNewsBox();
+  </script>
+</body>
+</html>

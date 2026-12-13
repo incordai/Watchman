@@ -83,9 +83,116 @@ fn clip(text: &str) -> String {
     format!("{}…", cut.trim_end())
 }
 
+/// Resolve an article image URL (absolute `https://`, protocol-relative `//`, or site-relative `/...`)
+/// against `article_url`'s origin, rejecting SVGs and tracking pixels.
+pub(crate) fn resolve_image_url(raw: &str, article_url: &str) -> Option<String> {
+    let trimmed = raw
+        .trim()
+        .replace("&amp;", "&")
+        .replace("&#x2F;", "/")
+        .replace("&#x2f;", "/");
+    if trimmed.is_empty() {
+        return None;
+    }
+    let resolved = if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+        trimmed
+    } else if trimmed.starts_with("//") {
+        format!("https:{trimmed}")
+    } else if trimmed.starts_with('/') {
+        let base = url::Url::parse(article_url).ok()?;
+        let host = base.host_str()?;
+        let port = base.port().map(|p| format!(":{p}")).unwrap_or_default();
+        format!("{}://{}{}{}", base.scheme(), host, port, trimmed)
+    } else {
+        return None;
+    };
+    let low = resolved.to_ascii_lowercase();
+    if low.ends_with(".svg")
+        || low.contains(".svg?")
+        || low.contains("1x1")
+        || low.contains("pixel.")
+        || low.contains("spacer.")
+        || low.ends_with("/india.webp")
+    {
+        return None;
+    }
+    let parsed = url::Url::parse(&resolved).ok()?;
+    if !matches!(parsed.scheme(), "https" | "http") || parsed.host_str().is_none() {
+        return None;
+    }
+    Some(resolved)
+}
+
+/// Extract an article's cover image (`og:image`, `twitter:image`, `image_src`) from its HTML `<head>`.
+pub(crate) fn extract_meta_image(html: &str, article_url: &str) -> Option<String> {
+    let slice: String = html.chars().take(64_000).collect();
+    let lower = slice.to_ascii_lowercase();
+    for marker in [
+        "property=\"og:image:secure_url\"",
+        "property='og:image:secure_url'",
+        "property=\"og:image\"",
+        "property='og:image'",
+        "name=\"twitter:image:src\"",
+        "name='twitter:image:src'",
+        "name=\"twitter:image\"",
+        "name='twitter:image'",
+    ] {
+        if let Some(pos) = lower.find(marker) {
+            let tag_start = slice[..pos].rfind('<').unwrap_or(pos);
+            let tag_end = slice[pos..]
+                .find('>')
+                .map(|o| pos + o + 1)
+                .unwrap_or(slice.len());
+            let tag = &slice[tag_start..tag_end];
+            let tag_low = tag.to_ascii_lowercase();
+            if let Some(cpos) = tag_low.find("content=") {
+                let after = &tag[cpos + 8..];
+                if let Some(quote) = after.chars().next().filter(|&q| q == '"' || q == '\'') {
+                    let rest = &after[1..];
+                    if let Some(end) = rest.find(quote) {
+                        if let Some(clean) = resolve_image_url(&rest[..end], article_url) {
+                            return Some(clean);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Best-effort fetch of an article's `og:image` / `twitter:image` when the MCP source's
+/// `get_article` JSON does not carry an `image` field yet (bounded to 3s & 96 KB).
+fn fetch_article_image(article_url: &str) -> Option<String> {
+    if !article_url.starts_with("https://") {
+        return None;
+    }
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(3))
+        .redirects(3)
+        .build();
+    let resp = agent
+        .get(article_url)
+        .set(
+            "user-agent",
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        )
+        .set("accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8")
+        .call()
+        .ok()?;
+    if resp.status() < 200 || resp.status() >= 300 {
+        return None;
+    }
+    use std::io::Read;
+    let mut buf = Vec::with_capacity(32_768);
+    let _ = resp.into_reader().take(96_000).read_to_end(&mut buf);
+    let html = String::from_utf8_lossy(&buf);
+    extract_meta_image(&html, article_url)
+}
+
 /// Fill `item`'s brief from a `get_article` JSON answer: its `summary` field,
-/// and the sections of its `content` under the headings above. A part the
-/// article lacks stays empty.
+/// its cover image if provided, and the sections of its `content` (or structured
+/// `whatItMeansForYou` / `whyItHappened` / `questionsAndAnswers` fields).
 pub(crate) fn article_brief(item: &mut NewsItem, article: &Value) {
     item.summary = clip(article.get("summary").and_then(Value::as_str).unwrap_or(""));
     if item.image_url.is_empty() {
@@ -97,9 +204,9 @@ pub(crate) fn article_brief(item: &mut NewsItem, article: &Value) {
             "image",
             "thumbnail",
         ] {
-            if let Some(raw) = article.get(key).and_then(Value::as_str).map(str::trim) {
-                if raw.starts_with("https://") || raw.starts_with("http://") {
-                    item.image_url = raw.to_string();
+            if let Some(raw) = article.get(key).and_then(Value::as_str) {
+                if let Some(resolved) = resolve_image_url(raw, &item.url) {
+                    item.image_url = resolved;
                     break;
                 }
             }
@@ -126,8 +233,39 @@ pub(crate) fn article_brief(item: &mut NewsItem, article: &Value) {
             .take_while(|l| !heading(l))
             .collect()
     };
-    item.for_you = clip(&section(FOR_YOU).join(" "));
-    item.why = clip(&section(WHY).join(" "));
+    item.for_you = article
+        .get("whatItMeansForYou")
+        .and_then(Value::as_str)
+        .map(clip)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| clip(&section(FOR_YOU).join(" ")));
+    item.why = article
+        .get("whyItHappened")
+        .and_then(Value::as_str)
+        .map(clip)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| clip(&section(WHY).join(" ")));
+    if let Some(first_qa) = article
+        .get("questionsAndAnswers")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.first())
+    {
+        let q = first_qa
+            .get("question")
+            .and_then(Value::as_str)
+            .map(clip)
+            .unwrap_or_default();
+        let a = first_qa
+            .get("answer")
+            .and_then(Value::as_str)
+            .map(clip)
+            .unwrap_or_default();
+        if !q.is_empty() {
+            item.question = q;
+            item.answer = a;
+            return;
+        }
+    }
     let asked = section(QUESTIONS);
     let numbered = |l: &str| {
         let digits = l.chars().take_while(char::is_ascii_digit).count();
@@ -302,9 +440,8 @@ pub(crate) fn parse_articles(markdown: &str, topic: &str) -> Vec<NewsItem> {
             } else if let Some(category) = line.strip_prefix("- Category:") {
                 item.category = category.trim().into();
             } else if let Some(img) = line.strip_prefix("- Image:") {
-                let raw = img.trim();
-                if raw.starts_with("https://") || raw.starts_with("http://") {
-                    item.image_url = raw.into();
+                if let Some(resolved) = resolve_image_url(img, &item.url) {
+                    item.image_url = resolved;
                 }
             }
         }
@@ -612,6 +749,11 @@ fn source_latest(url: &str, topic: Option<&str>, limit: usize) -> Result<Vec<New
             english_title(item, &article);
             article_brief(item, &article);
         }
+        if item.image_url.is_empty() {
+            if let Some(img) = fetch_article_image(&item.url) {
+                item.image_url = img;
+            }
+        }
     }
     Ok(news)
 }
@@ -683,6 +825,11 @@ fn source_news(
         {
             english_title(item, &article);
             article_brief(item, &article);
+        }
+        if item.image_url.is_empty() {
+            if let Some(img) = fetch_article_image(&item.url) {
+                item.image_url = img;
+            }
         }
     }
     Ok(news)
@@ -974,6 +1121,39 @@ mod tests {
         let event = format!("event: message\ndata: {json}\n\n");
         assert!(rpc_message(&event).unwrap().get("result").is_some());
         assert!(rpc_message("Not Found").is_none());
+    }
+
+    #[test]
+    fn resolves_relative_trendkia_image_and_extracts_og_image_from_html() {
+        let article_url = "https://trendkia.com/en/crypto/quantum-btc-66215";
+        let mut item = NewsItem {
+            url: article_url.into(),
+            ..NewsItem::default()
+        };
+        article_brief(
+            &mut item,
+            &json!({
+                "summary": "Post-quantum Bitcoin custody upgrades.",
+                "image": "/uploads/quantum-btc-66215.webp",
+                "whatItMeansForYou": "Exchanges are rotating cold wallets early.",
+                "whyItHappened": "NIST post-quantum standards finalized.",
+                "questionsAndAnswers": [{"question": "Is BTC broken today?", "answer": "No."}]
+            }),
+        );
+        assert_eq!(
+            item.image_url,
+            "https://trendkia.com/uploads/quantum-btc-66215.webp"
+        );
+        assert_eq!(item.for_you, "Exchanges are rotating cold wallets early.");
+        assert_eq!(item.why, "NIST post-quantum standards finalized.");
+        assert_eq!(item.question, "Is BTC broken today?");
+        assert_eq!(item.answer, "No.");
+
+        let html = r#"<html><head><meta property="og:image" content="/uploads/cover-123.webp"/></head></html>"#;
+        assert_eq!(
+            extract_meta_image(html, article_url).as_deref(),
+            Some("https://trendkia.com/uploads/cover-123.webp")
+        );
     }
 
     #[test]

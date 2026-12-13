@@ -16,10 +16,12 @@ import {
   normalizeWeatherCardData,
 } from "../model/chatCardsData";
 import type { ActivityCard } from "../model/inagentClient";
+import { DocsBox } from "./DocsBox";
 import { NewsBox } from "./NewsBox";
 import { RadarChartBox } from "./RadarChartBox";
 import { TodayChannelStrip } from "./TodayChannelStrip";
 import { WeatherBox } from "./WeatherBox";
+import { cleanReadableSocialBody, isCardReadableForUi, parseStructuredCard } from "./AssistantActivityCards";
 import {
   detectPersonalToolNeeds,
   extractRequestedWeatherLocation,
@@ -387,5 +389,109 @@ describe("Chat visual cards & data hydration", () => {
     expect(run.liveWeather?.location).toBe("Tokyo");
     expect(run.toolResultsBlock).toContain("Live Weather (Tokyo)");
     expect(run.toolResultsBlock).toContain("RELIANCE.NS");
+  });
+
+  it("routes SEC filings, PDFs & research docs to DocsBox (with doc icon) and never inside NewsBox", async () => {
+    const visuals = buildChatVisualsFromTurn({
+      userPrompt: "Check NVIDIA latest news and filings",
+      researchRows: [
+        {
+          source: "news/trendkia",
+          title: "NVIDIA expands AI inference cluster partnerships",
+          summary: "Cloud providers boosted Blackwell deployments.",
+          url: "https://trendkia.com/en/ai/nvidia-expands-ai-12345",
+          metrics: {
+            feed: "TrendKia",
+            image_url: "https://trendkia.com/uploads/nvidia-12345.webp",
+            what_it_means_for_you: "Faster enterprise AI rollouts keep GPU demand resilient.",
+          },
+        },
+        {
+          source: "edgar/sec",
+          title: "NVIDIA Corp Form 10-K Annual Report",
+          summary: "Annual filing",
+          url: "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000010/nvda-10k.htm",
+          date: "2026-02-26",
+        },
+        {
+          source: "docs/arxiv",
+          title: "Efficient Post-Quantum Signatures Whitepaper",
+          url: "https://arxiv.org/pdf/2601.12345.pdf",
+          date: "2026-12-01",
+        },
+      ],
+    });
+    expect(visuals?.news?.length).toBe(1);
+    expect(visuals?.news?.[0]?.source).toBe("TrendKia");
+    expect(visuals?.news?.[0]?.imageUrl).toBe("https://trendkia.com/uploads/nvidia-12345.webp");
+    expect(visuals?.docs?.length).toBe(2);
+    expect(visuals?.docs?.[0]?.docType).toBe("SEC 10-K");
+    expect(visuals?.docs?.[1]?.docType).toBe("PDF");
+
+    await act(async () => {
+      root.render(createElement(DocsBox, { items: visuals!.docs!, embedded: true }));
+    });
+    expect(host.querySelector('[data-docs-box="true"]')).not.toBeNull();
+    expect(host.querySelectorAll('[data-doc-item]').length).toBe(2);
+    expect(host.textContent).toContain("SEC 10-K");
+    expect(host.textContent).toContain("PDF");
+    const docFavicon = host.querySelector('[data-site-favicon="SEC EDGAR"]') as HTMLImageElement | null;
+    expect(docFavicon?.getAttribute("src")).toBe("https://www.sec.gov/favicon.ico");
+
+    await act(async () => {
+      root.render(createElement(NewsBox, { items: visuals!.news!, embedded: true }));
+    });
+    const tkFavicon = host.querySelector('[data-site-favicon="TrendKia"]') as HTMLImageElement | null;
+    expect(tkFavicon?.getAttribute("src")).toBe("https://trendkia.com/favicon.ico");
+  });
+
+  it("cleans noisy X notification chrome, extracts pbs.twimg.com images, and hides unreadable shells", () => {
+    const junkCard: ActivityCard = {
+      id: "x-junk",
+      connector: "x",
+      kind: "watch",
+      title: "New post notifications for @user",
+      summary: "",
+      body: "New post notifications for @user\nShow more",
+      status: "open",
+    };
+    expect(isCardReadableForUi(junkCard)).toBe(false);
+
+    const imageOnlyCard: ActivityCard = {
+      id: "x-img-only",
+      connector: "x",
+      kind: "watch",
+      title: "Post from @meme",
+      summary: "",
+      body: "https://pbs.twimg.com/media/Gb99999?format=jpg&name=large #crypto",
+      status: "open",
+    };
+    expect(isCardReadableForUi(imageOnlyCard)).toBe(false);
+
+    const spamCard: ActivityCard = {
+      id: "x-spam",
+      connector: "x",
+      kind: "watch",
+      title: "Crypto Giveaway",
+      summary: "",
+      body: "Huge 100x gem airdrop! Follow + RT to win and join my telegram now!",
+      status: "open",
+    };
+    expect(isCardReadableForUi(spamCard)).toBe(false);
+
+    const realXCard: ActivityCard = {
+      id: "x-real",
+      connector: "x",
+      kind: "watch",
+      title: "Post from @vitalik",
+      summary: "",
+      body: "Replying to @dev\nPost-quantum roadmap update is live for all validators https://t.co/abc123\nhttps://pbs.twimg.com/media/Gb12345?format=jpg&name=large\n12K\nShow more",
+      status: "open",
+    };
+    expect(isCardReadableForUi(realXCard)).toBe(true);
+    const parsed = parseStructuredCard(realXCard);
+    expect(parsed.imageUrls).toEqual(["https://pbs.twimg.com/media/Gb12345?format=jpg&name=large"]);
+    expect(parsed.cleanBody).toBe("Post-quantum roadmap update is live for all validators");
+    expect(cleanReadableSocialBody(realXCard.body, "x")).toBe("Post-quantum roadmap update is live for all validators");
   });
 });
